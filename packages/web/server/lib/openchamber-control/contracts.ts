@@ -79,11 +79,15 @@ export interface ControlInput {
   brief?: unknown;
   edits?: unknown;
   strands?: unknown;
+  tracks?: unknown;
   questions?: unknown;
   news?: unknown;
   suggestions?: unknown;
   leadId?: unknown;
   add?: unknown;
+  at?: unknown;
+  icon?: unknown;
+  color?: unknown;
   remove?: unknown;
   all?: unknown;
   children?: unknown;

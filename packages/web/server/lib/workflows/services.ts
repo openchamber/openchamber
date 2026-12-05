@@ -55,6 +55,7 @@ export const createWorkflowServices = ({ dataDir, fsPromises, path, agentSession
 
   const runtime = createWorkflowRuntime({
     ...options,
+    webhooksForcedReadOnly: webhookOptions.forcesReadOnly,
     store: createWorkflowRunStore({ fsPromises, path, dataDir, lighten: lightenWorkflowRun }),
     agentSessions: {
       ...agentSessions,
@@ -91,6 +92,7 @@ export const createWorkflowServices = ({ dataDir, fsPromises, path, agentSession
   const triggers = createWorkflowTriggers({
     store: triggerStore,
     webhooksBlocked: webhookOptions.isBlocked,
+    webhooksForcedReadOnly: webhookOptions.forcesReadOnly,
     webhookPayloads: {
       expand: (payload) => webhooks.payloads.expand(payload),
       release: (payload) => webhooks.payloads.release(payload),

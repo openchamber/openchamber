@@ -353,7 +353,7 @@ const digestQuestionSchema = z.object({
   options: z.array(digestOptionSchema).optional().catch(undefined),
   recommended: text,
 });
-const digestStrandSchema = z.object({ id: z.string(), close: z.boolean().optional().catch(undefined), title: text, line: text });
+const digestTrackSchema = z.object({ id: z.string(), close: z.boolean().optional().catch(undefined), title: text, line: text });
 
 const leadDigestSavedBeforeCardsSchema = z.object({
   saved: z.literal(true),
@@ -369,7 +369,7 @@ const leadDigestSavedBeforeCardsSchema = z.object({
 const leadDigestWrittenSchema = z.object({
   saved: z.literal(true),
   questions: z.array(z.string()),
-  strands: z.array(z.string()),
+  tracks: z.array(z.string()),
   news: z.number(),
   answeredRemoved: z.array(z.string()).catch([]),
   droppedFromSuggestions: z.array(z.string()).catch([]),
@@ -379,7 +379,7 @@ const leadDigestReadSchema = z.object({
   empty: z.literal(false),
   digest: z.object({
     questions: z.array(digestQuestionSchema).catch([]),
-    strands: z.array(digestStrandSchema).catch([]),
+    tracks: z.array(digestTrackSchema).catch([]),
     news: z.array(z.object({ text: z.string() })).catch([]),
     suggestions: z.array(z.string()).catch([]),
   }),
@@ -388,10 +388,10 @@ const leadDigestReadSchema = z.object({
 export const leadDigestSchema = z.union([leadDigestSavedBeforeCardsSchema, leadDigestWrittenSchema, leadDigestReadSchema]);
 
 type LeadDigestQuestionView = { id: string; closed: boolean; title: string; question: string; options: Array<{ label: string; effect?: string | undefined }>; recommended: string | undefined };
-type LeadDigestStrandView = { id: string; closed: boolean; title: string; line: string };
+type LeadDigestTrackView = { id: string; closed: boolean; title: string; line: string };
 type LeadDigestView = {
   questions: LeadDigestQuestionView[];
-  strands: LeadDigestStrandView[];
+  tracks: LeadDigestTrackView[];
   news: string[];
   suggestions: string[];
   answeredRemoved: string[];
@@ -413,7 +413,7 @@ const digestListInput = <Item extends z.ZodType>(item: Item) => z.preprocess((va
 
 const leadDigestFields = z.object({
   questions: digestListInput(digestQuestionSchema),
-  strands: digestListInput(digestStrandSchema),
+  tracks: digestListInput(digestTrackSchema),
   news: digestListInput(z.string()),
   suggestions: digestListInput(z.string()),
 });
@@ -422,26 +422,26 @@ const leadDigestCallSchema = leadDigestFields.extend({ parameters: leadDigestFie
 const digestQuestionView = ({ id, close, title, question, options, recommended }: z.infer<typeof digestQuestionSchema>): LeadDigestQuestionView => ({
   id, closed: close === true, title: title ?? '', question: question ?? '', options: options ?? [], recommended,
 });
-const digestStrandView = ({ id, close, title, line }: z.infer<typeof digestStrandSchema>): LeadDigestStrandView => ({ id, closed: close === true, title: title ?? '', line: line ?? '' });
+const digestTrackView = ({ id, close, title, line }: z.infer<typeof digestTrackSchema>): LeadDigestTrackView => ({ id, closed: close === true, title: title ?? '', line: line ?? '' });
 
 export const readLeadDigestView = (answer: z.infer<typeof leadDigestSchema>, input: ToolInput | undefined): LeadDigestView => {
   if ('saved' in answer && 'digest' in answer) {
     const { needsYou, now, news, suggestions } = answer.digest;
     return {
       questions: needsYou.map(({ question, options, recommended }) => ({ id: question, closed: false, title: question, question: '', options: options.map((label) => ({ label })), recommended })),
-      strands: now.map((line, index) => ({ id: String(index), closed: false, title: '', line })),
+      tracks: now.map((line, index) => ({ id: String(index), closed: false, title: '', line })),
       news, suggestions, answeredRemoved: [], dropped: answer.droppedFromSuggestions,
     };
   }
   if ('empty' in answer) {
-    const { questions, strands, news, suggestions } = answer.digest;
-    return { questions: questions.map(digestQuestionView), strands: strands.map(digestStrandView), news: news.map((item) => item.text), suggestions, answeredRemoved: [], dropped: [] };
+    const { questions, tracks, news, suggestions } = answer.digest;
+    return { questions: questions.map(digestQuestionView), tracks: tracks.map(digestTrackView), news: news.map((item) => item.text), suggestions, answeredRemoved: [], dropped: [] };
   }
   const call = leadDigestCallSchema.parse(input ?? {});
   const nested = call.parameters;
   return {
     questions: (nested?.questions ?? call.questions ?? []).map(digestQuestionView),
-    strands: (nested?.strands ?? call.strands ?? []).map(digestStrandView),
+    tracks: (nested?.tracks ?? call.tracks ?? []).map(digestTrackView),
     news: nested?.news ?? call.news ?? [],
     suggestions: nested?.suggestions ?? call.suggestions ?? [],
     answeredRemoved: answer.answeredRemoved,

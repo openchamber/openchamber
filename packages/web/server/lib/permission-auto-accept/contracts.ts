@@ -26,5 +26,5 @@ export interface PermissionAutoAcceptOptions {
   updateMetadata: (sessionId: string, decide: MetadataDecider, directory: string) => Promise<{ changed: boolean } | void>;
   resolveLegacyEnabledMode?: (() => Promise<PermissionMode>) | undefined;
   readDefaultMode?: (() => Promise<JsonValue | undefined>) | undefined;
-  legacyClients?: Pick<LegacyPermissionClientsOptions, 'sessionIndex' | 'broadcast' | 'announceRetryMs'> | null | undefined;
+  legacyClients?: Pick<LegacyPermissionClientsOptions, 'sessionIndex' | 'broadcast' | 'announceRetryMs' | 'allowedModes'> | null | undefined;
 }

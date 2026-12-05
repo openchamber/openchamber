@@ -129,6 +129,30 @@ Die Desktop-App lässt ihren Server weiterlaufen, wenn man sie beendet, damit Ag
 
 Die Einstellungen zeigen die Option dann als von der Administration deaktiviert, und beim Beenden der App stoppt auch der Server. Eine Umgebungsvariable gibt es dafür nicht, weil Nutzer sie selbst setzen können.
 
+### Begrenzen, was Agenten ohne Nachfrage tun
+
+Der Berechtigungsmodus einer Sitzung entscheidet, welche `ask`-Regeln von OpenCode noch nachfragen: Jedes Mal fragen behält alle, Sicherheitsnetz lässt einige vom Sicherheitsnetz beantworten, und Alles akzeptieren erlaubt alles außer einem `deny`. Workflows können außerdem ohne Freigabe starten. Damit deine `ask`-Regeln von OpenCode gelten, setze Folgendes in der Richtliniendatei. Das funktioniert mit oder ohne Enterprise-Modus.
+
+```json
+{
+  "permissionModes": ["ask", "safety"],
+  "permissionDefaultMode": "ask",
+  "workflows": {
+    "enabled": true,
+    "autoApprove": "never",
+    "webhooksReadOnly": true
+  }
+}
+```
+
+- `permissionModes` listet die Modi, die eine Sitzung verwenden darf: `ask`, `safety`, `auto`. Jedes Mal fragen ist immer erlaubt. Eine Sitzung, die schon auf einen anderen Modus gestellt ist, läuft als Jedes Mal fragen, und die Modusauswahl bietet nur die aufgeführten Modi an.
+- `permissionDefaultMode` ist der Modus, in dem jede neue Sitzung startet, egal was in den Einstellungen steht. Er muss einer der `permissionModes` sein.
+- `workflows.enabled: false` schaltet das Workflow-Werkzeug ab. Mit `true` oder ohne den Eintrag entscheiden die Leute in den Einstellungen.
+- `workflows.autoApprove` legt fest, wann der Workflow eines Agenten ohne Freigabe startet: `never`, `leads` (nur aus einer Lead-Sitzung) oder `always`. Ohne den Eintrag entscheiden die Leute in den Einstellungen.
+- `workflows.webhooksReadOnly: true` führt jeden Workflow, den ein Webhook startet, schreibgeschützt aus, egal was das eigene `readOnly` des Workflows sagt.
+
+OpenChamber wendet diese Werte dort an, wo es die jeweilige Einstellung liest, daher hat eine Änderung an `settings.json` keine Wirkung, ob von einer Person oder einem Agenten. Die Einstellungen zeigen sie als von deiner Organisation verwaltet. Der Berechtigungs-Hook in OpenCode liest `permissionModes` bei jeder Aktion selbst aus der Richtliniendatei. Ist die Datei fehlerhaft, laufen Sitzungen als Jedes Mal fragen, neue Sitzungen starten in Jedes Mal fragen, und Workflows sind aus. Eine Umgebungsvariable gibt es dafür nicht, weil Nutzer diese selbst setzen können.
+
 ### Beispiele
 
 Die Richtliniendatei auf einem Mac ablegen. Führen Sie im Terminal als Administrator aus:

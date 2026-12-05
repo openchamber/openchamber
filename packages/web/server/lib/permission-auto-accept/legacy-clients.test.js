@@ -9,7 +9,7 @@ import { mergeMetadataPatch } from '../openchamber-sessions/session-metadata-sto
 const notFound = (id) => Object.assign(new Error(`session ${id} was not found`), { _tag: 'SessionNotFoundError' });
 
 /** A server with OpenCode's sessions behind it, as an app older than the server reaches it. */
-const createServer = async ({ sessions = {}, listFails = false } = {}) => {
+const createServer = async ({ sessions = {}, listFails = false, allowedModes = null } = {}) => {
   const list = { fails: listFails };
   const records = new Map(Object.entries(sessions).map(([id, metadata]) => [id, { id, title: id, location: { directory: '/repo' }, metadata }]));
   const sessionIndex = createSessionIndex({
@@ -38,7 +38,7 @@ const createServer = async ({ sessions = {}, listFails = false } = {}) => {
       const patch = decide(record.metadata);
       if (patch) record.metadata = mergeMetadataPatch(record.metadata, patch);
     },
-    legacyClients: { sessionIndex, broadcast, announceRetryMs: 1 },
+    legacyClients: { sessionIndex, broadcast, announceRetryMs: 1, allowedModes: () => allowedModes },
   });
   runtime.start();
   const app = express();
@@ -80,6 +80,16 @@ describe('an app older than the server', () => {
 
     await request(app).put('/api/permission-auto-accept/sessions/a').send({ enabled: true });
     expect(modeOf(records, 'a')).toBe('auto');
+  });
+
+  it('shows a mode the administrator does not allow as Ask, the way the session runs', async () => {
+    const { app, records } = await createServer({ sessions: { a: {}, b: { permissions: { mode: 'auto' } }, c: { permissions: { mode: 'safety' } } }, allowedModes: ['ask', 'safety'] });
+
+    const response = await request(app).put('/api/permission-auto-accept/sessions/a').send({ mode: 'auto' });
+
+    expect(modeOf(records, 'a')).toBe('auto');
+    expect(response.body.modes).toEqual({ a: 'ask', b: 'ask', c: 'safety' });
+    expect((await request(app).get('/api/permission-auto-accept')).body.modes).toEqual({ a: 'ask', b: 'ask', c: 'safety' });
   });
 
   it('refuses a mode it does not know and a session that does not exist', async () => {

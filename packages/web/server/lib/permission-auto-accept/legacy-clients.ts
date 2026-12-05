@@ -1,5 +1,6 @@
 import express from 'express';
 import { z } from 'zod';
+import { allowedPermissionMode, readEnterprisePolicy } from '../enterprise-mode.js';
 import { isSessionNotFound } from '../openchamber-sessions/session-metadata-store.js';
 import type { GlobalMessageStreamHub, GlobalStreamEvent } from '../event-stream/global-hub.js';
 import type { SessionIndex } from '../session-index/index.js';
@@ -28,6 +29,7 @@ export interface LegacyPermissionClientsOptions {
   globalEventHub: Pick<GlobalMessageStreamHub, 'subscribeEvent'>;
   broadcast: (event: LegacyPermissionEvent) => void;
   announceRetryMs?: number;
+  allowedModes?: () => readonly PermissionMode[] | null;
 }
 
 const MODE_EVENTS = new Set(['session.created', 'session.forked', 'session.metadata.updated', 'session.deleted']);
@@ -46,7 +48,7 @@ const bodySchema = z.object({
   directory: z.string().optional().catch(undefined),
 }).catch({});
 
-export function createLegacyPermissionClients({ setSessionMode, sessionIndex, globalEventHub, broadcast, announceRetryMs = 5_000 }: LegacyPermissionClientsOptions) {
+export function createLegacyPermissionClients({ setSessionMode, sessionIndex, globalEventHub, broadcast, announceRetryMs = 5_000, allowedModes = () => readEnterprisePolicy().permissionModes }: LegacyPermissionClientsOptions) {
   let seen = false;
   let revision = 0;
   let announced = '';
@@ -66,8 +68,9 @@ export function createLegacyPermissionClients({ setSessionMode, sessionIndex, gl
   const readModes = async (): Promise<Modes | null> => {
     if (!(await sessionIndex.whenSettled())) return null;
     const modes: Modes = {};
+    const allowed = allowedModes();
     for (const entry of sessionIndex.entries()) {
-      if (entry.permissionMode) modes[entry.id] = entry.permissionMode;
+      if (entry.permissionMode) modes[entry.id] = allowedPermissionMode(entry.permissionMode, allowed);
     }
     return modes;
   };
@@ -130,7 +133,7 @@ export function createLegacyPermissionClients({ setSessionMode, sessionIndex, gl
         const body = bodySchema.parse(req.body ?? {});
         const sessionId = req.params.sessionId ?? '';
         try {
-          const mode = await setSessionMode(sessionId, body.mode ?? body.enabled, body.directory);
+          const mode = allowedPermissionMode(await setSessionMode(sessionId, body.mode ?? body.enabled, body.directory), allowedModes());
           sessionIndex.touch(sessionId);
           const modes = await readModes();
           if (modes) {

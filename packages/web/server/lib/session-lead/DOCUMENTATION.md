@@ -3,13 +3,13 @@
 ## Ownership
 
 A lead is a session the user marked, or asked an agent to start, to own a direction of work
-(`metadata.openchamber.lead = { at, digest?, dismissed?, answered? }`): it hands work to the
+(`metadata.openchamber.lead = { at, digest?, dismissed?, answered?, avatar? }`): it hands work to the
 sessions it creates with `ownWork`, checks what comes back against the
 outcome it agreed with the user, and keeps a brief and a digest. This module
 owns everything that only leads have on the server: the brief file and the
 copy of it the lead's context holds, the `lead.brief` and `lead.digest`
 actions of the `openchamber` tool, handing a session to a lead
-(`lead.handover`), recording the user's answers (`lead.answer`), the `openchamber.lead` and `openchamber.lead-brief`
+(`lead.handover`), recording the user's answers (`lead.answer`) and the face they pick (`lead.avatar`), the `openchamber.lead` and `openchamber.lead-brief`
 instruction texts, sleep compaction, the compaction callback route, and
 whether a lead's workflow runs start without approval. The UI owns the mark,
 the start points, the digest row with its answers and dismissals, and the
@@ -72,21 +72,22 @@ entries (`../session-knowledge/`), the control service routes the actions
   `/lead-compaction` on each one) brings it up to the current brief. A
   compaction of a session that is no lead drops the copy, so marking it again
   starts from the current brief.
-- The digest is `{ questions, strands, news, suggestions, updatedAt }` in
+- The digest is `{ questions, tracks, news, suggestions, updatedAt }` in
   session metadata, so every client gets it through the metadata broadcast. A
   question is `{ id, title, about, question, options: [{ label, effect? }],
-  recommended?, sessionId?, at }`, a strand `{ id, title, line, sessionId? }`,
+  recommended?, sessionId?, at }`, a track `{ id, title, line, sessionId? }`,
   a news line `{ text, at }`. The UI reads this shape
   (`packages/ui/src/lib/sessionLead.ts`); the limits are `DIGEST_LIMITS`.
 - `lead.digest` changes parts of the digest and keeps what the call leaves
-  out: `questions` and `strands` set or replace one by id or close it with
+  out: `questions` and `tracks` set or replace one by id or close it with
   `{ id, close: true }`, `news` appends lines (a line equal to a stored one,
   ignoring case and spacing, is skipped; the newest 30 stay), `suggestions`
-  replaces the list. Without any of the four it returns the open digest and
+  replaces the list. `strands` is refused here; it belongs to `lead.brief`.
+  Without any of the four the call returns the open digest and
   writes nothing. One call is one write: a question without `about` or with
   one under 40 characters, fewer than 2 options, a recommendation that is no
   option label, a field over its limit, an id named twice, a close of an
-  unknown id or more than 12 open questions or strands refuses the whole call.
+  unknown id or more than 12 open questions or tracks refuses the whole call.
   A lead without a brief file gets `409` and nothing is written, so the
   context a lead wakes up with never rests on the digest alone.
 - The server sets a question's `at` when its id is first stored and keeps it
@@ -111,11 +112,21 @@ entries (`../session-knowledge/`), the control service routes the actions
 - A digest stored as lines (`needsYou`, `now`, `news` as strings) still
   reads: each `needsYou` item is a question with `id` `q-` plus an FNV-1a
   hash of its text in base 36, the text as `title`, empty `about` and
-  `question` and the options as labels; each `now` line is a strand
+  `question` and the options as labels; each `now` line is a track
   `s-<n>` with an empty title; each news string takes `updatedAt` as `at`.
   The UI derives the same ids. The next write stores the new shape and
   removes the two old keys.
 - The server never asks the lead to update the digest.
+- `avatar` (`{ icon, color }`) is the face the user picked, written only by
+  `lead.avatar`, which is the user's alone (it refuses a call from a session,
+  `403`). It takes `sessionId`, `at` (the `lead.at` the user saw), `icon`
+  (one of `LEAD_BOT_KEYS`) and `color` (one of `LEAD_COLOR_KEYS`, a `#rrggbb`
+  hex, or null) and refuses anything else (`400`). Under the metadata lock it
+  refuses with `409` when the session is no lead or its `at` differs, and
+  otherwise writes the whole avatar, null as `none`. The key lists mirror
+  `packages/ui/src/lib/leadAvatar.ts`; a test pins them equal. Digest and
+  answer writes are merge patches of their own keys and leave it alone.
+  Without it the UI derives the face from `at`.
 - `lead.handover` is the user's alone: it refuses any call that comes from a
   session. It refuses a lead, a session another session runs, a subagent
   session, the lead itself and a lead with a staged undo (OpenCode would take
@@ -237,7 +248,7 @@ as one list of equal paragraphs left models to work out which applied;
 sections per wake say what to do in each, and limits and schemas stay in the
 tool descriptions, which enforce them.
 
-### Why questions and strands are patched by id and not replaced whole
+### Why questions and tracks are patched by id and not replaced whole
 
 A lead after a compaction does not remember its queue. While a call replaced
 the whole digest, such a lead wrote the one question it had in mind and the
@@ -251,6 +262,14 @@ id hid that new card too. With the revision in the record, the old entry names
 a card that is gone and hides nothing. That needs a card set again to be a new
 revision when it changed or when its current revision is answered, so its
 `at` moves; an unchanged, unanswered card keeps its age.
+
+### Why the face is written by an action and not by a UI metadata patch
+
+A merge patch from the UI deletes a key it sets to null, is computed against
+what the UI shows, and lands on whatever `lead` is stored when it arrives, so
+no color was lost, a lone color could be stored, and a pick could land on a
+mark made again. The action writes the whole avatar under the metadata lock,
+only for the mark the user saw, as `lead.answer` does for answers.
 
 ### Why the server records answers, before the lead is woken
 
@@ -271,10 +290,10 @@ reads a card hours later with none of that context, so a card that does not
 say which part of the product it is about is refused where it is written,
 with the reason, while the lead still knows the answer.
 
-### Why a strand's state comes from the child and not from the lead's text
+### Why a track's state comes from the child and not from the lead's text
 
-A lead writes only during its own turns, so "running" in a strand's line was
-stale as soon as the child stopped. The strand carries the child's session
+A lead writes only during its own turns, so "running" in a track's line was
+stale as soon as the child stopped. The track carries the child's session
 id, and the UI reads that session's own status, which is live. The line holds
 what the lead alone knows: what is reached and what comes next.
 

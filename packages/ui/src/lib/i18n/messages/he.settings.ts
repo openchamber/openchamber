@@ -44,7 +44,7 @@ export const settingsDict = {
   'settings.themeImport.empty': 'לא נמצאו ערכות נושא ב-Open VSX.',
   'settings.themeImport.noReadableThemes': 'לא ניתן היה לקרוא אף ערכת צבעים מהחבילה הזו.',
   'settings.themeImport.back': 'חזרה לחיפוש',
-  'settings.themeImport.chooseFile': 'בחר קובץ JSON',
+  'settings.themeImport.chooseFile': 'בחר קובץ ערכת נושא',
   'settings.themeImport.importSelected': 'ייבא את הגרסאות שנבחרו',
   'settings.themeImport.installed': 'יובא',
   'settings.themeImport.partialError': 'חלק מערכות הנושא לא נשמרו. הייבואים שהצליחו נשמרו. אפשר לנסות שוב לייבא את הגרסאות שנותרו.',

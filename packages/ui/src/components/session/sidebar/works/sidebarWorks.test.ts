@@ -3,7 +3,7 @@ import type { Session } from '@/lib/opencode/model';
 import type { SessionGroup, SessionNode } from '../types';
 import type { ProjectSection } from '../projects/sessionProjectRender';
 import { buildSessionRootIndex, buildSidebarWorkIndex, buildWorktreeArchiveAnchors, isGroupWork, orderInWorkWorks, orderSidebarWorks, resolveWorkActivity } from './sidebarWorks';
-import { pickWorkSessionToOpen } from './workActions';
+import { findWorkLead, pickLatestWorkSession } from './workActions';
 
 // SAFETY: works read only ids, forks and metadata.
 const session = (id: string, extra: Partial<Session> = {}): Session => ({ id, title: id, directory: '/repo', time: { created: 1, updated: 1 }, ...extra } as Session);
@@ -196,12 +196,19 @@ describe('sidebar works', () => {
       .toEqual(['p:empty-wt', 'session:orphan', 'p:wt', 'session:root']);
   });
 
-  test('a click opens the latest session that is not a review or fork, else the latest, else nothing', () => {
+  test('the latest session is the newest that is not a review or fork, else the newest, else nothing', () => {
     const review = node('review', [], { metadata: { openchamber: { kind: 'review', originalSessionID: 'x' } } });
     // SAFETY: only the fork's source id is read.
     const fork = node('fork', [], { fork: { sessionID: 'x' } as Session['fork'] });
-    expect(pickWorkSessionToOpen([review, fork, node('work')])?.id).toBe('work');
-    expect(pickWorkSessionToOpen([review, fork])?.id).toBe('review');
-    expect(pickWorkSessionToOpen([])).toBeNull();
+    expect(pickLatestWorkSession([review, fork, node('work')])?.id).toBe('work');
+    expect(pickLatestWorkSession([review, fork])?.id).toBe('review');
+    expect(pickLatestWorkSession([])).toBeNull();
+  });
+
+  test('a work lead is found at the top or nested under the session it came from', () => {
+    const lead = (id: string) => node(id, [], { metadata: { openchamber: { lead: { at: 1 } } } });
+    expect(findWorkLead([node('work'), lead('top')])?.id).toBe('top');
+    expect(findWorkLead([node('origin', [lead('btw')])])?.id).toBe('btw');
+    expect(findWorkLead([node('work')])).toBeNull();
   });
 });

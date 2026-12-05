@@ -61,6 +61,7 @@ export const createWorkflowRuntime = ({
   startsWithoutApproval = async (_sessionId: string) => false,
   onQuestionChange = () => {},
   onTriggeredRunEnded = () => {},
+  webhooksForcedReadOnly = () => false,
   fsPromises,
   path,
   now = Date.now,
@@ -403,6 +404,7 @@ export const createWorkflowRuntime = ({
     }
     if (run.version === 1) throw new OpenChamberControlError(EARLIER_ENGINE, 409);
     const reused = run.agents.filter((agent) => agent.state === 'completed').length;
+    if (run.trigger?.kind === 'webhook' && webhooksForcedReadOnly()) run.readOnly = true;
     await engine.admit(run, { attempt: true });
     return { runId: run.id, state: 'running', reused };
   };
@@ -516,7 +518,7 @@ export const createWorkflowRuntime = ({
     const nextArgs = args === undefined ? run.args : (storedTrigger !== undefined && isPlainObject(args) ? { ...args, trigger: storedTrigger } : args);
     const options: ProposeOptions = { approved: true, origin: 'panel', note: `Started again from run ${run.id}`, ownerless: !run.parentSessionId };
     if (source) options.savedName = source.name;
-    if (run.readOnly) options.readOnly = true;
+    if (run.readOnly || (run.trigger?.kind === 'webhook' && webhooksForcedReadOnly())) options.readOnly = true;
     if (carriesTrigger) {
       options.fromTrigger = true;
       options.argsLimit = Math.max(MAX_ARGS_LENGTH, JSON.stringify(nextArgs ?? null).length);

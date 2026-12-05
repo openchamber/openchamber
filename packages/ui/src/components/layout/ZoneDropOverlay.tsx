@@ -67,7 +67,7 @@ export const ZoneDropOverlay: React.FC = () => {
           <div
             key={zone}
             className={cn(
-              'absolute flex flex-col items-center justify-center gap-2 rounded-[10px] border border-dashed transition-colors duration-100 motion-reduce:transition-none',
+              'absolute flex flex-col items-center justify-center gap-2 rounded-[calc(10px*var(--oc-corners,1))] border border-dashed transition-colors duration-100 motion-reduce:transition-none',
               active
                 ? 'border-solid border-primary bg-[color-mix(in_srgb,var(--primary)_8%,var(--background))] text-foreground'
                 : 'border-edge-strong bg-[color-mix(in_srgb,var(--foreground)_var(--oc-tile-tone),var(--background))] text-muted-foreground',

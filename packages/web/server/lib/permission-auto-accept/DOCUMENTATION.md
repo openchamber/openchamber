@@ -18,7 +18,7 @@ A session without a mode follows its nearest ancestor that has one; with none in
 
 - The composer's shield, a draft's choice, `/btw`, review and fork flows write through the UI's `patchSessionMetadata`.
 - `setSessionMode` writes it for server callers: scheduled tasks (`execution.permissionAutoAccept` is Auto).
-- New top-level sessions get `permissionDefaultMode` (Settings → Sessions) on `session.created` when they carry no mode yet; a mode the creating flow wrote wins, `ask` writes nothing. Inside an isolated space the default comes from the file the host keeps current (`readDefaultMode`, "Default permission mode" in `../spaces/DOCUMENTATION.md`).
+- New top-level sessions get `permissionDefaultMode` (Settings → Sessions, as the administrator's policy leaves it, see *Administrator's limits*) on `session.created` when they carry no mode yet; a mode the creating flow wrote wins, `ask` writes nothing. Inside an isolated space the default comes from the file the host keeps current (`readDefaultMode`, "Default permission mode" in `../spaces/DOCUMENTATION.md`).
 - OpenCode copies a parent's metadata into a subagent. On `session.created` of a child, a copied mode equal to the parent's is removed, so the subagent follows the parent's later changes; a child created with a different mode keeps it.
 - A fork keeps the mode OpenCode copied. A fork without one (forked from a subagent that inherited) gets the effective mode of its source on `session.forked`.
 
@@ -39,6 +39,7 @@ A subagent is part of its parent's work, so it follows the parent's mode live. A
 A desktop or phone app renders the UI it was built with, so it can be older than the server it talks to. Until the modes moved into session metadata, the UI saved a mode with `PUT /api/permission-auto-accept/sessions/:id`, read all of them with `GET /api/permission-auto-accept`, and held back the card of a request in a Safety or Auto session until the server reported it as left for the user. That UI keeps working against this server:
 
 - `PUT` writes the mode through `setSessionMode` and `GET` answers the modes of every session, both in the old shape (`sessions` on/off, `modes`, `revision`). The modes come from the session index, which reads each session's `metadata.permissions.mode`; `GET` waits for an index that is still being built and answers 503 when the session list could not be read, so the app keeps what it has. A `PUT` in that state still writes the mode and answers that one session without a revision, which an app that already holds modes ignores; the modes are announced once the index can be read again (retried every 5 seconds).
+- A mode the administrator's policy does not allow is answered and announced as Ask, the way the session runs (*Administrator's limits*); the stored mode stays.
 - Every `permission.asked` is announced as `openchamber:permission-auto-accept.left-for-user`. With the hook, a request that exists always waits for the user.
 - A mode written by anyone (a current app, the default on a new session, a fork) is announced as `openchamber:permission-auto-accept.updated` with all modes, once per change.
 
@@ -63,6 +64,14 @@ An old app ignores a snapshot whose revision is lower than the last one it appli
 When a session in the chain cannot be read, the mode is unknown: shell, edit, webfetch and MCP calls ask, other actions keep the configured effect.
 
 The plugin forwards the event as OpenCode gave it, `source` included, to `POST /api/openchamber/permission-evaluate`, which checks the agent tool's callback token like the limit-failover route and hands it to the routing runtime's `evaluateHookPermission` (`../routing/DOCUMENTATION.md`). The managed OpenCode config always lists the plugin. The `openchamber` plugin for an OpenCode the user started (`../opencode/external-plugin-bridge.ts`) carries the same hook and reaches the route through the bridge file's address and token. Unlike that plugin's tools, the hook stays on while no OpenChamber server owns the bridge file: the mode belongs to the session, so Auto still allows and Safety, with no safety net to ask, asks the user. It stays out of an OpenCode OpenChamber started (`OPENCHAMBER_AGENT_TOOL_URL` set), where the managed plugin applies the mode.
+
+### Administrator's limits
+
+The policy file (`../enterprise-mode.ts`) can set `permissionModes`, the modes a session may use (Ask always among them), and `permissionDefaultMode`. A session whose mode is outside the set runs as Ask: the stored mode stays, and acts again once the policy allows it. Every reader applies the limits where it reads (`withAgentPolicy`): the default on `session.created`, the settings clients get, the default written into each isolated space. The plugin reads `permissionModes` itself, from the policy file paths baked into its source, on every evaluation: a missing file limits nothing, a file it cannot read or parse, or a `permissionModes` that is no list of modes, allows Ask only. Several files (inside a space the host's `permission-default.json` as well) allow what all of them allow. The plugin checks only `permissionModes` itself; for a file broken elsewhere, the server writes `broken-policy.json` next to the plugin with Ask only whenever it writes the plugin (start, and each policy change while it owns the managed config file), and the plugin counts it as one more limits file. The agent can delete that file, which only matters while the administrator's file is broken. Inside an isolated space the host's `permission-default.json` is writable by the agent like everything there (`../spaces/DOCUMENTATION.md`, *Default permission mode*), so the limit in a space holds against the user's clicks, not against the agent. The UI offers only the allowed modes and shows a stored other mode as Ask.
+
+### Why the plugin reads the policy file and not a copy the server keeps
+
+The agent can write the data directory, so a limits file kept there, like `settings.json`, could be loosened from inside a session. The policy file sits where only an administrator writes, and reading it per action holds the limit while OpenChamber is down and applies a policy change at the next action.
 
 ### Why the plugin catches every failure and has its own timeout
 

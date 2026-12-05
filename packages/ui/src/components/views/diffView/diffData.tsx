@@ -77,6 +77,18 @@ export const createTextDiffDataFromPatch = (filePath: string, patch: string, con
     };
 };
 
+export const keepSameDiff = (shown: DiffData | null, next: DiffData): DiffData => (
+    shown !== null
+    && shown.contextMode === next.contextMode
+    && Boolean(shown.isBinary) === Boolean(next.isBinary)
+    && shown.patch === next.patch
+    && shown.original === next.original
+    && shown.modified === next.modified
+    && JSON.stringify(shown.submodule ?? null) === JSON.stringify(next.submodule ?? null)
+        ? shown
+        : next
+);
+
 export const LARGE_PATCH_CHARS = 1_000_000;
 
 export const countPatchChangedLines = (patch: string): number => {

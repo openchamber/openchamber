@@ -17,8 +17,8 @@ import { useSessionUIStore } from '@/sync/session-ui-store';
 import { EMPTY_DIGEST_DRAFT, keepDigestItems, sendsOnLastChoice, type DigestDraft } from './leadDigestDraft';
 import { LeadQuestionCard } from './LeadQuestionCard';
 import { useLeadReplies } from './leadReplies';
-import { LeadStrandRow } from './LeadStrandRow';
-import { countStrandStates, useLeadChildren, type LeadChild, type StrandState } from './leadStrands';
+import { LeadTrackRow } from './LeadTrackRow';
+import { countTrackStates, useLeadChildren, type LeadChild, type TrackState } from './leadTracks';
 
 type Translate = ReturnType<typeof useI18n>['t'];
 
@@ -40,7 +40,7 @@ const STATE_SUMMARY_KEYS = {
   needsLead: 'chat.leadDigest.summary.needsLead',
   failed: 'chat.leadDigest.summary.failed',
   done: 'chat.leadDigest.summary.done',
-} satisfies Record<StrandState['kind'], I18nKey>;
+} satisfies Record<TrackState['kind'], I18nKey>;
 
 const SectionTitle: React.FC<{ waiting?: boolean; children: React.ReactNode }> = ({ waiting = false, children }) => (
   <h3 className={cn('typography-micro font-medium', waiting ? 'text-status-warning' : 'text-muted-foreground')}>{children}</h3>
@@ -95,7 +95,7 @@ export const LeadDigestRow: React.FC<{ sessionId: string | null; directory: stri
   const now = useMinuteTickerNow(digest !== null);
   const replies = useLeadReplies(sessionId ?? '', directory, digest?.updatedAt ?? Number.POSITIVE_INFINITY);
   const childIds = React.useMemo(() => (
-    digest ? [...digest.strands, ...digest.questions].flatMap((item) => (item.sessionId ? [item.sessionId] : [])) : []
+    digest ? [...digest.tracks, ...digest.questions].flatMap((item) => (item.sessionId ? [item.sessionId] : [])) : []
   ), [digest]);
   const childrenById = useLeadChildren(childIds);
   const popupRef = React.useRef<HTMLDivElement>(null);
@@ -116,7 +116,7 @@ export const LeadDigestRow: React.FC<{ sessionId: string | null; directory: stri
   ));
   const openSuggestions = digest.suggestions.filter((item) => !sentSuggestions.has(item));
   const news = digest.news.filter((item) => replies.lastOwnAt === null || item.at > replies.lastOwnAt);
-  if (openQuestions.length + digest.suggestions.length + digest.strands.length + news.length === 0) return null;
+  if (openQuestions.length + digest.suggestions.length + digest.tracks.length + news.length === 0) return null;
   const replyOf = (next: Draft): LeadReply => ({
     answers: openQuestions.flatMap((item) => {
       const { id, at, title } = item;
@@ -180,17 +180,17 @@ export const LeadDigestRow: React.FC<{ sessionId: string | null; directory: stri
   };
 
   const waiting = openQuestions.length;
-  const stateSummary = countStrandStates(digest.strands.map((strand) => (strand.sessionId ? childrenById.get(strand.sessionId)?.state : null)))
+  const stateSummary = countTrackStates(digest.tracks.map((track) => (track.sessionId ? childrenById.get(track.sessionId)?.state : null)))
     .map(({ kind, count }) => t(STATE_SUMMARY_KEYS[kind], { count }))
     .join(', ');
-  const [firstStrand] = digest.strands;
-  const firstLine = firstStrand ? [firstStrand.title, firstStrand.line].filter(Boolean).join(': ') : undefined;
+  const [firstTrack] = digest.tracks;
+  const firstLine = firstTrack ? [firstTrack.title, firstTrack.line].filter(Boolean).join(': ') : undefined;
   const summary = stateSummary || (firstLine ?? news[0]?.text ?? openQuestions[0]?.title ?? digest.suggestions[0] ?? '').replace(/`/g, '');
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger
         data-lead-digest=""
-        className="group/digest relative z-20 flex h-7 w-full min-w-0 shrink-0 items-center gap-1.5 bg-background px-4 text-start typography-meta text-muted-foreground hover:text-foreground focus-visible:outline-none"
+        className="group/digest relative z-20 flex h-7 w-full min-w-0 shrink-0 items-center gap-1.5 px-4 text-start typography-meta text-muted-foreground hover:text-foreground focus-visible:outline-none"
       >
         <Icon name="arrow-right-s" className="size-3.5 shrink-0 transition-transform group-data-[popup-open]/digest:rotate-90 rtl:group-data-[popup-open]/digest:-rotate-90" />
         {waiting > 0 ? (
@@ -251,15 +251,15 @@ export const LeadDigestRow: React.FC<{ sessionId: string | null; directory: stri
                   </ul>
                 </section>
               ) : null}
-              {digest.strands.length > 0 ? (
+              {digest.tracks.length > 0 ? (
                 <section className="flex flex-col gap-1">
                   <SectionTitle>{t('chat.leadDigest.now')}</SectionTitle>
                   <ul className="-mx-2 flex flex-col">
-                    {digest.strands.map((strand) => (
-                      <LeadStrandRow
-                        key={strand.id}
-                        strand={strand}
-                        child={strand.sessionId ? childrenById.get(strand.sessionId) : undefined}
+                    {digest.tracks.map((track) => (
+                      <LeadTrackRow
+                        key={track.id}
+                        track={track}
+                        child={track.sessionId ? childrenById.get(track.sessionId) : undefined}
                         now={now}
                         onOpen={openChild}
                       />

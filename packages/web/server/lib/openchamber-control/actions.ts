@@ -21,7 +21,7 @@ export const OPENCHAMBER_CONTROL_ACTION_DEFINITIONS = Object.freeze([
   { action: 'wait.stop', title: 'Stop a wait', description: 'Stop waitId (a pull request wait\'s waitId is its address), or every wait of this session without it' },
   { action: 'work.name', title: 'Name the task', description: 'Name the worktree\'s or isolated space\'s task for sessionId (default: this session), never a session; a lead\'s name is its session title, so for a lead it renames the session. In title: at most 4 words in the user\'s latest language; rename only for a different task. A user-given name stays. Main checkout and plain folders need no naming. A worktree on an OpenChamber-generated placeholder branch also requires branch, the English branch name after the task, and renames it; any other branch stays' },
   { action: 'lead.brief', title: "Keep the lead's brief", description: 'Only in a lead session. Without parameters it returns the brief. brief replaces the free text (goal, outcomes, rules) and edits changes parts of it; strands sets or closes strands of work by id. The answer says how full the brief is. A refusal throws inside a script' },
-  { action: 'lead.digest', title: "Update the lead's digest", description: 'Only in a lead session. Changes the digest the user reads above the chat: questions and strands are set or closed by id, news is appended, suggestions replaces the list; what the call leaves out stays. Without parameters it returns the digest. A refusal throws inside a script' },
+  { action: 'lead.digest', title: "Update the lead's digest", description: 'Only in a lead session. Changes the digest the user reads above the chat: questions and tracks are set or closed by id, news is appended, suggestions replaces the list; what the call leaves out stays. Without parameters it returns the digest. A refusal throws inside a script' },
   { action: 'schedule.status', title: 'Check scheduler status', description: 'No parameters', agentExposed: false },
   { action: 'schedule.list', title: 'List scheduled tasks', description: 'Tasks and scheduler status' },
   { action: 'schedule.create', title: 'Create a scheduled task', description: 'Requires name, prompt, one schedule selector, and model unless targetSessionId is set. That session keeps its model and agent unless the task names others, which then become the session\'s. A named model is checked against the catalog when the task is written. runInWorktree (git only) runs each run in a fresh worktree on baseBranch (default HEAD); cleanupWorktree false keeps it. check is a shell command that decides before each run whether there is anything to do' },
@@ -199,8 +199,13 @@ export const CONTROL_ONLY_PARAMETER_PROPERTIES = Object.freeze({
   },
   strands: {
     type: 'array',
-    items: { type: 'object', properties: { id: { type: 'string' }, text: { type: 'string' }, title: { type: 'string' }, line: { type: 'string' }, sessionId: { type: 'string' }, close: { type: 'boolean' } }, required: ['id'] },
-    description: 'Strands to change, the others stay; { id, close: true } removes a finished one. id is a short name such as relay-push. lead.brief: { id, text }, at most 600 characters: the expected result, its session, where it stands now. lead.digest: { id, title, line, sessionId }, at most 12: title names the work in plain words (60 characters), line says where it stands (200), sessionId is the child working on it',
+    items: { type: 'object', properties: { id: { type: 'string' }, text: { type: 'string' }, close: { type: 'boolean' } }, required: ['id'] },
+    description: 'lead.brief: strands to change, the others stay; { id, close: true } removes a finished one. id is a short name such as relay-push. { id, text }, at most 600 characters: the expected result, its session, where it stands now',
+  },
+  tracks: {
+    type: 'array',
+    items: { type: 'object', properties: { id: { type: 'string' }, title: { type: 'string' }, line: { type: 'string' }, sessionId: { type: 'string' }, close: { type: 'boolean' } }, required: ['id'] },
+    description: 'lead.digest: tracks to change, the others stay, at most 12 open. { id, title, line, sessionId? } sets or replaces a track; { id, close: true } removes a finished one. id is a short name such as relay-push. title names the work in plain words (60 characters), line says where it stands (200), and sessionId is the child working on it',
   },
   questions: {
     type: 'array',
@@ -318,7 +323,7 @@ export const resolveAgentToolAction = (requested: string | null, toolName: strin
   };
 };
 
-export const OPENCHAMBER_USER_ACTIONS = Object.freeze(['lead.handover', 'lead.answer']);
+export const OPENCHAMBER_USER_ACTIONS = Object.freeze(['lead.handover', 'lead.answer', 'lead.avatar']);
 
 export const OPENCHAMBER_ALL_ACTIONS = Object.freeze([
   ...OPENCHAMBER_USER_ACTIONS,

@@ -1051,12 +1051,12 @@ export const Header: React.FC = () => {
     </div>
   );
 
-  const headerClassName = 'header-safe-area relative z-10 bg-background';
+  const headerClassName = 'header-safe-area relative z-10';
 
   return (
     <>
       <header
-        ref={headerRef}
+        ref={headerRef} data-theme-part="header"
         className={headerClassName}
         style={{ ['--padding-scale' as string]: '1' } as React.CSSProperties}
       >

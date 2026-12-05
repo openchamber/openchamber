@@ -15,8 +15,10 @@ import { VSCodeApp } from './VSCodeApp';
 import { ServerUnavailableScreen } from '@/components/connection/ServerUnavailableScreen';
 import { startServerAvailabilityWatch } from '@/lib/serverAvailability';
 import { initializeSharedPreferences } from './initializeSharedPreferences';
+import { installPenDragRelay } from '@/lib/penDragRelay';
 
 export function renderVSCodeApp(apis: RuntimeAPIs) {
+  installPenDragRelay();
   initializeSharedPreferences({ logLabel: '[vscode-main]' });
 
   const rootElement = document.getElementById('root');

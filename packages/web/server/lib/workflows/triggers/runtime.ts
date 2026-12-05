@@ -52,6 +52,7 @@ interface TriggersOptions {
   store: TriggerStore;
   webhookPayloads?: WebhookPayloads;
   webhooksBlocked?: () => boolean;
+  webhooksForcedReadOnly?: () => boolean;
   saved: ReturnType<typeof createSavedWorkflows>;
   startRun: (input: TriggeredStart) => Promise<{ runId: string }>;
   openRuns: (key: string) => Promise<number>;
@@ -69,6 +70,7 @@ export const createWorkflowTriggers = ({
   store,
   webhookPayloads = { expand: async (payload) => payload, release: async () => undefined },
   webhooksBlocked = () => false,
+  webhooksForcedReadOnly = () => false,
   saved,
   startRun,
   openRuns,
@@ -178,7 +180,7 @@ export const createWorkflowTriggers = ({
     };
     if (webhook) {
       start.argsLimit = WEBHOOK_ARGS_LIMIT;
-      start.readOnly = webhook.readOnly;
+      start.readOnly = webhook.readOnly || webhooksForcedReadOnly();
     }
     const started = await startRun(start);
     if (kind === 'webhook') await webhookPayloads.release(payload);

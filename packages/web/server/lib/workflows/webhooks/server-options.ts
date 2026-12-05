@@ -1,6 +1,6 @@
 import type nodeCrypto from 'node:crypto';
 
-import { areWebhooksBlocked } from '../../enterprise-mode.js';
+import { areWebhooksBlocked, readEnterprisePolicy } from '../../enterprise-mode.js';
 import { getOctokitOrNull } from '../../github/octokit.js';
 import { resolveGitHubRepoFromDirectory } from '../../github/repo/index.js';
 import { createRelayIdentityRuntime } from '../../relay/identity.js';
@@ -24,6 +24,7 @@ export const createWebhookServerOptions = ({ crypto, relayKeyStore, readSettings
       return isRelayBaseAllowed(base) ? base : null;
     },
     isBlocked: () => areWebhooksBlocked(),
+    forcesReadOnly: () => readEnterprisePolicy().workflows.webhooksReadOnly,
     identity: () => identity.getRelayIdentity(),
     github: async (directory: string): Promise<GitHubHooksClient> => {
       const { repo } = await resolveGitHubRepoFromDirectory(directory);

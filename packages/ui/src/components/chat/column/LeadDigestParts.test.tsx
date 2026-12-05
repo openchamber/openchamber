@@ -13,13 +13,13 @@ import type { LeadQuestion } from '@/lib/sessionLead';
 import { SyncProvider } from '@/sync/sync-context';
 import { createWebAPIs } from '../../../../../web/src/api/index';
 import type { QuestionDraft } from './LeadQuestionCard';
-import type { LeadChild } from './leadStrands';
+import type { LeadChild } from './leadTracks';
 
 plugin({ name: 'lead-digest-worker-url', setup(build) {
   build.onLoad({ filter: /markdown-shiki\.worker\.ts\?worker&url$/ }, () => ({ contents: 'export default "";', loader: 'js' }));
 } });
 const { LeadQuestionCard } = await import('./LeadQuestionCard');
-const { LeadStrandRow } = await import('./LeadStrandRow');
+const { LeadTrackRow } = await import('./LeadTrackRow');
 const { loadMarkdownRendererModule } = await import('../markdownRendererLoader');
 await loadMarkdownRendererModule();
 
@@ -138,19 +138,19 @@ const child = (state: LeadChild['state']): LeadChild => ({
   state,
 });
 
-test('a strand shows what its child session reports and opens that session, and one without a session is plain text', async () => {
+test('a track shows what its child session reports and opens that session, and one without a session is plain text', async () => {
   const opened: string[] = [];
   const minute = 60_000;
   await render(
     <ul>
-      <LeadStrandRow strand={{ id: 'relay', title: 'Relay', line: 'tests on CI', sessionId: 'ses_child' }} child={child({ kind: 'waiting', waitingFor: 'CI run', at: 0, minutes: 20 })} now={5 * minute} onOpen={(entry) => opened.push(entry.session.id)} />
-      <LeadStrandRow strand={{ id: 'docs', title: 'Docs', line: 'broke the build', sessionId: 'ses_child' }} child={child({ kind: 'failed' })} now={5 * minute} onOpen={() => undefined} />
-      <LeadStrandRow strand={{ id: 's-1', title: '', line: 'an old `line`', sessionId: undefined }} child={undefined} now={5 * minute} onOpen={() => undefined} />
+      <LeadTrackRow track={{ id: 'relay', title: 'Relay', line: 'tests on CI', sessionId: 'ses_child' }} child={child({ kind: 'waiting', waitingFor: 'CI run', at: 0, minutes: 20 })} now={5 * minute} onOpen={(entry) => opened.push(entry.session.id)} />
+      <LeadTrackRow track={{ id: 'docs', title: 'Docs', line: 'broke the build', sessionId: 'ses_child' }} child={child({ kind: 'failed' })} now={5 * minute} onOpen={() => undefined} />
+      <LeadTrackRow track={{ id: 's-1', title: '', line: 'an old `line`', sessionId: undefined }} child={undefined} now={5 * minute} onOpen={() => undefined} />
     </ul>,
   );
-  const rows = Array.from(host.querySelectorAll('[data-lead-strand]'));
+  const rows = Array.from(host.querySelectorAll('[data-lead-track]'));
   expect(rows[0].textContent).toBe('Relay tests on CIWaiting: CI run · 5 of ~20 min');
-  expect(rows[1].getAttribute('data-lead-strand-state')).toBe('failed');
+  expect(rows[1].getAttribute('data-lead-track-state')).toBe('failed');
   expect(rows[1].textContent).toContain('Failed');
   expect(rows[2].textContent).toBe('an old line');
   expect(rows[2].querySelector('button')).toBeNull();

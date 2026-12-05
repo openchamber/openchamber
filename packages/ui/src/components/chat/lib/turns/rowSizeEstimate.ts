@@ -9,6 +9,7 @@ export type RowSizeMetrics = {
     lineHeight: number;
     showReasoningTraces: boolean;
     collapsibleThinkingBlocks: boolean;
+    collapsibleUserMessages: boolean;
 };
 
 const TEXT_LINE_PX = 26;
@@ -19,6 +20,8 @@ const CODE_BLOCK_CHROME_PX = 48;
 const PROMPT_CHROME_PX = 78;
 const PROMPT_ATTACHMENT_PX = 66;
 const EMPTY_PROMPT_PX = 40;
+const COLLAPSED_PROMPT_LINES = 2;
+const SHOW_MORE_PX = 31;
 const DETAILED_TOOL_EXTRA_PX = 14;
 const DETAILED_TOOLS = new Set(['patch', 'edit', 'write', 'subagent', 'task']);
 const TURN_END_PX = 76;
@@ -115,11 +118,17 @@ const messageRowHeight = (row: TurnRowOf<'turn-message'>, metrics: RowSizeMetric
 };
 
 const promptHeight = (message: ChatMessageEntry, metrics: RowSizeMetrics): number => {
+    const collapsed = metrics.collapsibleUserMessages ? COLLAPSED_PROMPT_LINES * TEXT_LINE_PX : Number.POSITIVE_INFINITY;
     let height = 0;
+    let clamped = false;
     for (const part of message.parts) {
-        if (part.type === 'text' && part.text.trim()) height += markdownHeight(part.text, metrics.columnWidth * 0.8) - PARAGRAPH_GAP_PX;
-        else if (part.type === 'file') height += PROMPT_ATTACHMENT_PX;
+        if (part.type === 'text' && part.text.trim()) {
+            const text = markdownHeight(part.text, metrics.columnWidth * 0.8) - PARAGRAPH_GAP_PX;
+            clamped ||= text > collapsed;
+            height += Math.min(text, collapsed);
+        } else if (part.type === 'file') height += PROMPT_ATTACHMENT_PX;
     }
+    if (clamped) height += SHOW_MORE_PX;
     return height > 0 ? PROMPT_CHROME_PX + height : EMPTY_PROMPT_PX;
 };
 

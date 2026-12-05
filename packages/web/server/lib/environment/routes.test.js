@@ -78,7 +78,7 @@ describe('environment routes', () => {
       .put('/api/environment/projects/path_project')
       .send({ variables: { DATABASE_URL: 'postgres://user:pw@db' }, command: 'direnv export json' });
     expect(response.status).toBe(200);
-    expect(response.body).toEqual({ names: ['DATABASE_URL'], command: 'direnv export json', secrets: [], status: null });
+    expect(response.body).toEqual({ names: ['DATABASE_URL'], command: 'direnv export json', secrets: [], agents: true, status: null });
     expect(response.text).not.toContain('postgres://');
     expect(runtime.invalidateProject).toHaveBeenCalledWith('path_project');
   });

@@ -98,8 +98,8 @@ export const sleepSummaryText = ({ sessionId, digest, children }: { sessionId: s
     if (digest.questions.length > 0) {
       sections.push(`Question cards waiting on the user, as the digest last had them (lead.digest without arguments returns them in full):\n${formatList(digest.questions.map(({ id, title, recommended }) => `${id}: ${title}${recommended ? ` (you recommended: ${recommended})` : ''}`))}`);
     }
-    if (digest.strands.length > 0) {
-      sections.push(`Strands in the digest:\n${formatList(digest.strands.map(({ id, title, line, sessionId }) => `${id}: ${[title, line].filter(Boolean).join(': ')}${sessionId ? ` (${sessionId})` : ''}`))}`);
+    if (digest.tracks.length > 0) {
+      sections.push(`Tracks in the digest:\n${formatList(digest.tracks.map(({ id, title, line, sessionId }) => `${id}: ${[title, line].filter(Boolean).join(': ')}${sessionId ? ` (${sessionId})` : ''}`))}`);
     }
     if (digest.news.length > 0) sections.push(`The last news you wrote for the user:\n${formatList(digest.news.slice(-SLEEP_NEWS_LINES).map(({ text }) => text))}`);
     if (digest.suggestions.length > 0) sections.push(`Work you offered the user next:\n${formatList(digest.suggestions)}`);

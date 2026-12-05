@@ -20,7 +20,10 @@ export const preserveScrollPosition = (wrapper: HTMLElement | null, container: H
   const height = container.getBoundingClientRect().height;
   if (!height) return () => {};
 
-  const top = wrapper.getBoundingClientRect().top - scrollParent.getBoundingClientRect().top;
+  const parentRect = scrollParent.getBoundingClientRect();
+  const wrapperRect = wrapper.getBoundingClientRect();
+  const top = wrapperRect.top - parentRect.top;
+  const inView = wrapperRect.bottom > parentRect.top && wrapperRect.top < parentRect.bottom;
   const previousMinHeight = container.style.minHeight;
   container.style.minHeight = `${Math.ceil(height)}px`;
 
@@ -29,6 +32,7 @@ export const preserveScrollPosition = (wrapper: HTMLElement | null, container: H
     if (done) return;
     done = true;
     container.style.minHeight = previousMinHeight;
+    if (!inView) return;
 
     const nextTop = wrapper.getBoundingClientRect().top - scrollParent.getBoundingClientRect().top;
     const delta = nextTop - top;

@@ -1353,6 +1353,40 @@ describe('client auth routes', () => {
     expect(dependencies.uiAuthController.handlePasskeyRename).not.toHaveBeenCalled();
   });
 
+  it('lets a tunnel session manage devices, and refuses the tunnel host without one', async () => {
+    const app = express();
+    const dependencies = createDependencies({ resolveAuthContext: async () => null });
+    const tunnelAuthController = createTunnelAuth();
+    tunnelAuthController.setActiveTunnel({ tunnelId: 'tunnel-1', publicUrl: 'https://tunnel.example.com' });
+    dependencies.tunnelAuthController = tunnelAuthController;
+    dependencies.clientPairingRuntime = {
+      createPairingSession: async () => ({ pairing: { id: 'pair_1', secret: 'secret' } }),
+    };
+    registerAuthAndAccessRoutes(app, dependencies);
+    const throughTunnel = (method, path) => request(app)[method](path).set('Host', 'tunnel.example.com');
+
+    for (const [method, path] of [['get', '/api/client-auth/clients'], ['post', '/api/client-auth/pairing/sessions'], ['delete', '/api/client-auth/clients/client-1']]) {
+      const refused = await throughTunnel(method, path);
+      expect(refused.status).toBe(401);
+      expect(refused.body.tunnelLocked).toBe(true);
+    }
+
+    const { token } = tunnelAuthController.issueBootstrapToken({ ttlMs: 60_000 });
+    const connected = await throughTunnel('get', `/connect?t=${token}`);
+    const cookie = connected.headers['set-cookie'][0].split(';')[0];
+    dependencies.testHooks.clients.push({ id: 'client-1', label: 'Phone', revokedAt: null });
+
+    const listed = await throughTunnel('get', '/api/client-auth/clients').set('Cookie', cookie);
+    expect(listed.status).toBe(200);
+    expect(listed.body.clients).toHaveLength(1);
+    await throughTunnel('post', '/api/client-auth/pairing/sessions').set('Cookie', cookie).send({}).expect(201);
+    await throughTunnel('delete', '/api/client-auth/clients/client-1').set('Cookie', cookie).expect(200);
+    await throughTunnel('get', '/api/passkeys').set('Cookie', cookie).expect(403);
+
+    tunnelAuthController.revokeTunnelArtifacts('tunnel-1');
+    await throughTunnel('get', '/api/client-auth/clients').set('Cookie', cookie).expect(401);
+  });
+
   it('treats private LAN hosts as local even when a tunnel is active', async () => {
     const app = express();
     const dependencies = createDependencies();

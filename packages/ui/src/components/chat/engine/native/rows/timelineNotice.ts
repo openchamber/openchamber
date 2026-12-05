@@ -249,7 +249,7 @@ export class TimelineNoticeView {
                 buttons.push(this.fork.button);
             }
             syncClass(this.actions, cn('flex items-center justify-end gap-1.5', (notices?.mobile ?? this.context.device.isMobile) ? 'opacity-100'
-                : 'absolute end-0 top-0.5 bg-background ps-2 pointer-events-none opacity-0 transition-opacity duration-150 group-hover/subagent-run:pointer-events-auto group-hover/subagent-run:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100'));
+                : 'absolute end-0 top-0.5 bg-background ps-2 pointer-events-none opacity-0 transition-opacity duration-150 group-hover/subagent-run:pointer-events-auto group-hover/subagent-run:opacity-100 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100'));
             syncChildren(this.actions, buttons);
             nodes.push(this.actions);
         }

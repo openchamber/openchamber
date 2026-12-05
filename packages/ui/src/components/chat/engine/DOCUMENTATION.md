@@ -85,9 +85,34 @@ Markdown, image export, follow stops, the scroll spy) keep working unchanged.
   missed the scrolls that followed; the reader's next gesture away from the
   end found it and moved the viewport back to it: a few pixels after a return,
   the whole way back to the old position after Scroll to bottom.
+- While the reader scrolls up, the anchor is the last row that starts inside
+  the viewport (`anchorAtBottom`), and 150 ms after the last scroll event it
+  steps back to the row at the top. Rows enter at the top on the way up, and a
+  row that enters before it has its final height (a shell the build has not
+  reached, a row whose skipped content is laid out as it comes into view) then
+  changes size above the anchor, where the viewport is moved for it. With the
+  anchor at the top that row was the anchor itself, its top stayed and
+  everything under it jumped: 300 to 700 px at a time in a finger scroll
+  through a long session on an iPhone. At rest, and on any press inside the
+  transcript (`settleAnchor`, from `useTranscriptList`), the top row is the
+  anchor again, so a row the reader opens grows downward; a hidden list drops
+  the direction.
+- A scroll event that arrives between an idle build and the next frame leaves
+  the anchor alone (`IdleBuilds.settling`). A row built in idle time takes its
+  final height in that frame (a prompt adds its Show more link once it has
+  measured its clamp), the resize observer then reports the height the frame
+  draws, and a scroll event before it would move the viewport for the height
+  in between: 31 px one way and back on the next frame. The skipped
+  check is not replayed when that frame begins: replayed, it met the same
+  height in between and brought the 31 px back. The next scroll or size change
+  runs it, and an anchor that left the viewport meanwhile is taken again.
 - On touch layouts a correction during a scroll is applied as a transform on
   the content and written as one scroll offset 150 ms after the last scroll
-  event; within two viewports of the start it is written at once.
+  event; within two viewports of the start it is written at once. The start is
+  judged by where the reader is, `scrollTop` plus the correction owed: judged
+  by `scrollTop` alone, a reader owed 4,000 px after a long scroll up passed
+  the start of the content with the scroll node still thousands of pixels from
+  its own and saw an empty transcript until the scroll rested.
 - A hidden list (an inactive KeepAlive entry) observes nothing and builds
   nothing; it keeps its rows and resumes on show. When the entry is evicted,
   `useTranscriptList` disposes the list and renderer after React removes the

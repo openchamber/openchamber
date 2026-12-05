@@ -1,5 +1,6 @@
 
 import { keyboardEase, keyboardKeyframes } from '@/lib/mobileKeyboardTiming';
+import { spacerGrowthAfterKeyboard } from './turnAnchor';
 
 export interface ComposerMorphEventDetail {
     phase: 'hold' | 'glide' | 'release';
@@ -56,6 +57,7 @@ export function createKeyboardFollowGlide(options: KeyboardFollowGlideOptions): 
         content: HTMLElement;
         headers: HTMLElement[];
         finalTop: number | null;
+        target: () => number;
         endsAt: number;
         observer: ResizeObserver | null;
     } | null = null;
@@ -143,13 +145,14 @@ export function createKeyboardFollowGlide(options: KeyboardFollowGlideOptions): 
     const retarget = () => {
         if (!motion || motion.finalTop === null) return;
         const offset = currentOffset(motion.content);
-        const target = endOffset();
+        const target = motion.target();
         if (Math.abs(target - motion.finalTop) < 1) return;
         const remaining = Math.max(16, motion.endsAt - performance.now());
         const visualTop = scrollNode.scrollTop - offset;
         if (crossesStickyEdge(motion.content, target - visualTop)) {
+            const follow = motion.target;
             settleMotion(false);
-            glideScrollTop(visualTop, endOffset, remaining, performance.now());
+            glideScrollTop(visualTop, follow, remaining, performance.now());
             return;
         }
         for (const animation of motion.animations) animation.cancel();
@@ -171,17 +174,19 @@ export function createKeyboardFollowGlide(options: KeyboardFollowGlideOptions): 
             frame = null;
             const content = contentNode();
             const from = scrollNode.scrollTop;
-            const target = direction === 'show'
-                ? endOffset()
-                : Math.max(0, endOffset() - slide - pendingDelta);
+            const composerShrink = pendingDelta;
             if (direction === 'hide') pendingDelta = 0;
+            const targetNow = direction === 'show'
+                ? endOffset
+                : () => Math.max(0, endOffset() - slide - composerShrink + spacerGrowthAfterKeyboard(scrollNode, slide, composerShrink));
+            const target = targetNow();
             const travel = target - from;
             if (!content || Math.abs(travel) < 0.5) {
                 if (Math.abs(travel) >= 0.5) scrollNode.scrollTop = target;
                 return;
             }
             if (crossesStickyEdge(content, travel)) {
-                glideScrollTop(from, direction === 'show' ? endOffset : () => target, durationMs, startedAt);
+                glideScrollTop(from, targetNow, durationMs, startedAt);
                 return;
             }
             const rising = travel > 0;
@@ -193,7 +198,7 @@ export function createKeyboardFollowGlide(options: KeyboardFollowGlideOptions): 
             const elapsed = Math.min(Math.max(0, now - startedAt), durationMs);
             for (const animation of animations) animation.currentTime = elapsed;
             const observer = rising && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(retarget) : null;
-            motion = { animations, content, headers, finalTop: rising ? target : null, endsAt: now - elapsed + durationMs, observer };
+            motion = { animations, content, headers, finalTop: rising ? target : null, target: targetNow, endsAt: now - elapsed + durationMs, observer };
             observer?.observe(content);
             finishWith(animations);
         });

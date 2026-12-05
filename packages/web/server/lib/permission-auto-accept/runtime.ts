@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { PERMISSION_MODES, isPermissionMode, toPermissionMode } from './modes.js';
 import { createLegacyPermissionClients } from './legacy-clients.js';
+import { withAgentPolicy } from '../enterprise-mode.js';
 import { isSessionNotFound } from '../openchamber-sessions/session-metadata-store.js';
 import { createOpenCodeClient } from '../openchamber-sessions/opencode-client.js';
 import { sessionWalkParentId } from '../session-lineage.js';
@@ -49,7 +50,7 @@ export function createPermissionAutoAcceptRuntime({
   },
   updateMetadata,
   resolveLegacyEnabledMode = async () => 'auto',
-  readDefaultMode = async () => (await readSettingsFromDiskMigrated())?.[DEFAULT_MODE_SETTINGS_KEY],
+  readDefaultMode = async () => withAgentPolicy((await readSettingsFromDiskMigrated()) ?? {})[DEFAULT_MODE_SETTINGS_KEY],
   legacyClients = null,
 }: PermissionAutoAcceptOptions) {
   let migration: Promise<void> | null = null;

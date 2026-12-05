@@ -129,6 +129,30 @@ OpenChamber 自带几个公开的技能目录（Anthropic、OpenAI、Cursor、Ma
 
 之后设置中会显示此选项已被管理员关闭，退出应用也会停止服务器。由于用户可以自行设置环境变量，此项不提供环境变量。
 
+### 限制智能体无需询问就能做的事
+
+会话的权限模式决定 OpenCode 的哪些 `ask` 规则仍会询问：每次询问保留全部规则，风险拦截让安全机制代为回答其中一部分，全部接受则允许除 `deny` 之外的一切。工作流也可以无需批准就启动。若要让你的 OpenCode `ask` 规则保持有效，请在策略文件中设置以下内容。无论是否启用企业模式都有效。
+
+```json
+{
+  "permissionModes": ["ask", "safety"],
+  "permissionDefaultMode": "ask",
+  "workflows": {
+    "enabled": true,
+    "autoApprove": "never",
+    "webhooksReadOnly": true
+  }
+}
+```
+
+- `permissionModes` 列出会话可以使用的模式：`ask`、`safety`、`auto`。每次询问始终允许。已经设为其他模式的会话会按每次询问运行，模式选择器也只提供列出的模式。
+- `permissionDefaultMode` 是每个新会话的起始模式，不受设置中的选择影响。它必须是 `permissionModes` 中的一个。
+- `workflows.enabled: false` 会关闭工作流工具。设为 `true` 或不设置时，由用户在设置中决定。
+- `workflows.autoApprove` 决定智能体的工作流何时无需批准即可启动：`never`、`leads`（仅限从负责人会话启动）或 `always`。不设置时，由用户在设置中决定。
+- `workflows.webhooksReadOnly: true` 会让 Webhook 启动的每个工作流都以只读方式运行，无论工作流自身的 `readOnly` 如何设置。
+
+OpenChamber 在读取每项设置的地方应用这些值，因此无论是人还是智能体修改 `settings.json`，都不会生效。设置中会将它们显示为由你的组织管理。OpenCode 内部的权限钩子在每次操作时都会自行从策略文件读取 `permissionModes`。如果文件损坏，会话会按每次询问运行，新会话以每次询问启动，工作流也会关闭。由于用户可以自行设置环境变量，此项不提供环境变量。
+
 ### 示例
 
 要在 Mac 上放置策略文件，以管理员身份在终端中运行：
@@ -179,7 +203,7 @@ environment:
 
 - 出站代理设置不可用。服务器使用启动环境中的代理。
 - 模型提供商只来自你的 OpenCode 配置。在 OpenChamber 中连接提供商、登录提供商、添加密钥或创建自定义提供商都会关闭；移除或切换已有账户仍然可用。这只是关上了经由应用的入口；真正的锁是下文所述的 OpenCode 策略。登录 OpenCode 配置中的 MCP 服务器仍然可用，因为它连接的是该服务器，而不是模型提供商。
-- [分类提供方（Jev）](/zh-cn/classification-providers/)保持关闭，有人在设置里填写的自定义端点也一样。安全网和 Auto 不会提供，进行中的会话也不会出现"看起来已完成"的提示。要通过你自己的基础设施使用 Jev，请用策略文件中的 `jev` 或用 `OPENCHAMBER_JEV_URL` 固定一个端点（再加上 `OPENCHAMBER_JEV_MODEL`，如有需要还有 `OPENCHAMBER_JEV_API_KEY`）。它会成为默认选项，仍然可以关闭，但不能选择其他任何来源。
+- [分类提供方（Jev）](/zh-cn/classification-providers/)保持关闭，有人在设置里填写的自定义端点也一样。风险拦截和 Auto 不会提供，进行中的会话也不会出现"看起来已完成"的提示。要通过你自己的基础设施使用 Jev，请用策略文件中的 `jev` 或用 `OPENCHAMBER_JEV_URL` 固定一个端点（再加上 `OPENCHAMBER_JEV_MODEL`，如有需要还有 `OPENCHAMBER_JEV_API_KEY`）。它会成为默认选项，仍然可以关闭，但不能选择其他任何来源。
 - 通过 OpenAI 朗读的功能会关闭。自定义的语音合成或转写服务器必须运行在同一台机器上。本地语音和本地口述模型照常工作。
 - 发往手机和浏览器的推送通知只带一个通用标题，例如“Agent response is ready”，不含消息文本或会话名称。桌面通知留在你的机器上，保留完整文本。
 - 更新检查照常运行，安全修复仍能送达，但它从不上报使用情况，连匿名安装 ID 也不上报。

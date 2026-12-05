@@ -1,4 +1,5 @@
 import React from 'react';
+import { ThemeStateAttributes } from '@/lib/theme/ThemeStateAttributes';
 import { z } from 'zod';
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
 import { RuntimeAPIProvider } from '@/contexts/RuntimeAPIProvider';
@@ -329,6 +330,7 @@ export function ElectronMiniChatApp({ apis }: ElectronMiniChatAppProps) {
           <TooltipProvider delayDuration={300} skipDelayDuration={150}>
             <div className="h-full text-foreground bg-background">
               <ElectronMiniChatContent config={config} />
+              <ThemeStateAttributes />
               <AppLinkConfirmDialog />
               <SnippetQuickCreateDialog />
               <GlobalQuestionDialogs />

@@ -17,6 +17,7 @@ import {
   type WebhookTrigger,
 } from '@/lib/workflows/api';
 import { useSavedWorkflowsStore } from '@/lib/workflows/saved';
+import { useEnterprisePolicyStore } from '@/stores/useEnterprisePolicyStore';
 
 
 const SERVICE_NAMES = new Map([
@@ -50,7 +51,13 @@ const OUTCOME_KEYS = {
 const isKnownOutcome = (outcome: string): outcome is keyof typeof OUTCOME_KEYS => outcome in OUTCOME_KEYS;
 const GOOD_OUTCOMES = new Set(['started', 'queued', 'ping', 'duplicate', 'filtered']);
 
+const useWebhooksReadOnly = (trigger: WebhookTrigger) => {
+  const forced = useEnterprisePolicyStore((state) => state.workflows.webhooksReadOnly);
+  return forced || trigger.readOnly === true;
+};
+
 export const WebhookTriggerLine: React.FC<{ trigger: WebhookTrigger }> = ({ trigger }) => {
+  const readOnly = useWebhooksReadOnly(trigger);
   const { t } = useI18n();
   const events = trigger.events?.join(', ');
   const text = trigger.webhook === 'generic'
@@ -62,7 +69,7 @@ export const WebhookTriggerLine: React.FC<{ trigger: WebhookTrigger }> = ({ trig
     <div className="flex min-w-0 items-center gap-1.5 typography-micro text-muted-foreground">
       <Icon name="link" className="size-3 shrink-0" />
       <span className="min-w-0 truncate" dir="auto" title={text}>{text}</span>
-      {trigger.readOnly ? (
+      {readOnly ? (
         <>
           <span aria-hidden className="opacity-60">·</span>
           <span className="shrink-0 text-foreground">{t('workflows.panel.webhook.readOnly')}</span>
@@ -73,11 +80,12 @@ export const WebhookTriggerLine: React.FC<{ trigger: WebhookTrigger }> = ({ trig
 };
 
 export const WebhookWarning: React.FC<{ trigger: WebhookTrigger }> = ({ trigger }) => {
+  const readOnly = useWebhooksReadOnly(trigger);
   const { t } = useI18n();
   const service = serviceName(trigger.webhook);
   const text = trigger.webhook === 'generic'
-    ? (trigger.readOnly ? t('workflows.panel.webhook.warningAnyReadOnly') : t('workflows.panel.webhook.warningAny'))
-    : (trigger.readOnly ? t('workflows.panel.webhook.warningReadOnly', { service }) : t('workflows.panel.webhook.warning', { service }));
+    ? (readOnly ? t('workflows.panel.webhook.warningAnyReadOnly') : t('workflows.panel.webhook.warningAny'))
+    : (readOnly ? t('workflows.panel.webhook.warningReadOnly', { service }) : t('workflows.panel.webhook.warning', { service }));
   return (
     <div className="flex min-w-0 items-start gap-1.5 typography-micro" style={{ color: 'var(--status-warning)' }}>
       <Icon name="error-warning" className="mt-0.5 size-3 shrink-0" />

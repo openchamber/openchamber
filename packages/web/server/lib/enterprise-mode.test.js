@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  allowedPermissionMode,
   areWebhooksBlocked,
   isCredentialListRequest,
   isEnterpriseMode,
@@ -10,6 +11,7 @@ import {
   publicEnterprisePolicy,
   readEnterprisePolicy,
   watchEnterprisePolicy,
+  withAgentPolicy,
 } from './enterprise-mode.js';
 
 const missing = () => {
@@ -67,6 +69,9 @@ describe('enterprise policy', () => {
       opencodeBinary: null,
       hideBuiltinSkillCatalogs: false,
       desktopBackgroundServer: true,
+      permissionModes: null,
+      permissionDefaultMode: null,
+      workflows: { enabled: true, autoApprove: null, webhooksReadOnly: false },
     });
   });
 
@@ -99,6 +104,9 @@ describe('enterprise policy', () => {
       opencodeBinary: null,
       hideBuiltinSkillCatalogs: false,
       desktopBackgroundServer: true,
+      permissionModes: null,
+      permissionDefaultMode: null,
+      workflows: { enabled: true, autoApprove: null, webhooksReadOnly: false },
     });
   });
 
@@ -130,6 +138,54 @@ describe('enterprise policy', () => {
 
     it('hides them when the file is broken', () => {
       expect(readEnterprisePolicy(machine({ [LINUX_POLICY]: '{"hideBuiltinSkillCatalogs": "yes"}' })).hideBuiltinSkillCatalogs).toBe(true);
+    });
+  });
+
+  describe('agent limits', () => {
+    const LOCKED = '{"organization": "Acme", "permissionModes": ["safety"], "permissionDefaultMode": "safety", "workflows": {"enabled": true, "autoApprove": "never", "webhooksReadOnly": true}}';
+
+    it('come from the file with or without enterprise mode, Ask always among the allowed modes, and are shown to clients', () => {
+      const options = machine({ [LINUX_POLICY]: LOCKED });
+      expect(readEnterprisePolicy(options)).toMatchObject({
+        enterpriseMode: false,
+        permissionModes: ['ask', 'safety'],
+        permissionDefaultMode: 'safety',
+        workflows: { enabled: true, autoApprove: 'never', webhooksReadOnly: true },
+      });
+      expect(publicEnterprisePolicy(options)).toMatchObject({ permissionModes: ['ask', 'safety'], permissionDefaultMode: 'safety', workflows: { autoApprove: 'never' } });
+    });
+
+    it('fall back to the most restrictive values when the file is broken, including a default outside the allowed modes', () => {
+      for (const text of ['{"permissionModes": ["ask"], "permissionDefaultMode": "auto"}', '{"permissionModes": []}', '{"workflows": {"autoApprove": "sometimes"}}', '{"jev": {"model": "x"}}']) {
+        expect(readEnterprisePolicy(machine({ [LINUX_POLICY]: text }))).toMatchObject({
+          permissionModes: ['ask'],
+          permissionDefaultMode: 'ask',
+          workflows: { enabled: false, autoApprove: 'never', webhooksReadOnly: true },
+        });
+      }
+    });
+
+    it('override the stored settings readers see, and leave them alone without a policy', () => {
+      const stored = { permissionDefaultMode: 'auto', agentWorkflowToolEnabled: true, agentWorkflowAutoApprove: true, agentWorkflowAutoApproveLeads: false, other: 1 };
+      expect(withAgentPolicy(stored, readEnterprisePolicy(machine({})))).toEqual(stored);
+      expect(withAgentPolicy(stored, readEnterprisePolicy(machine({ [LINUX_POLICY]: '{"permissionModes": ["ask", "safety"], "workflows": {"enabled": false, "autoApprove": "leads"}}' })))).toEqual({
+        permissionDefaultMode: 'ask',
+        agentWorkflowToolEnabled: false,
+        agentWorkflowAutoApprove: false,
+        agentWorkflowAutoApproveLeads: true,
+        other: 1,
+      });
+      expect(withAgentPolicy({}, readEnterprisePolicy(machine({ [LINUX_POLICY]: LOCKED })))).toEqual({
+        permissionDefaultMode: 'safety',
+        agentWorkflowAutoApprove: false,
+        agentWorkflowAutoApproveLeads: false,
+      });
+    });
+
+    it('run a mode outside the allowed set as Ask', () => {
+      expect(allowedPermissionMode('auto', ['ask', 'safety'])).toBe('ask');
+      expect(allowedPermissionMode('safety', ['ask', 'safety'])).toBe('safety');
+      expect(allowedPermissionMode('auto', null)).toBe('auto');
     });
   });
 
@@ -293,7 +349,10 @@ describe('enterprise policy', () => {
     const policy = publicEnterprisePolicy(machine({
       [LINUX_POLICY]: '{"enterpriseMode": true, "organization": "Acme", "jev": {"url": "https://x.test", "apiKey": "secret"}}',
     }));
-    expect(policy).toEqual({ enterpriseMode: true, source: 'policy-file', organization: 'Acme', policyError: null, networkAccessBlocked: true, opencodeBinary: null });
+    expect(policy).toEqual({
+      enterpriseMode: true, source: 'policy-file', organization: 'Acme', policyError: null, networkAccessBlocked: true, opencodeBinary: null,
+      permissionModes: null, permissionDefaultMode: null, workflows: { enabled: true, autoApprove: null, webhooksReadOnly: false },
+    });
   });
 
   describe('file location', () => {

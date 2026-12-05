@@ -6,9 +6,10 @@ import { loadDesktopSettings, updateDesktopSettings } from '@/lib/persistence';
 interface ProviderAccountSwitchToggleProps {
   providerId: string;
   accountCount: number;
+  borrows: boolean;
 }
 
-export const ProviderAccountSwitchToggle: React.FC<ProviderAccountSwitchToggleProps> = ({ providerId, accountCount }) => {
+export const ProviderAccountSwitchToggle: React.FC<ProviderAccountSwitchToggleProps> = ({ providerId, accountCount, borrows }) => {
   const { t } = useI18n();
   const [providers, setProviders] = React.useState<string[] | null>(null);
 
@@ -48,9 +49,9 @@ export const ProviderAccountSwitchToggle: React.FC<ProviderAccountSwitchTogglePr
       checked={canSwitch && providers.includes(providerId)}
       onChange={(checked) => void handleChange(checked)}
       disabled={!canSwitch}
-      label={t('settings.providers.accounts.switchOnLimit')}
-      ariaLabel={t('settings.providers.accounts.switchOnLimit')}
-      info={t('settings.providers.accounts.switchOnLimitInfo')}
+      label={borrows ? t('settings.providers.accounts.borrowOnLimit') : t('settings.providers.accounts.switchOnLimit')}
+      ariaLabel={borrows ? t('settings.providers.accounts.borrowOnLimit') : t('settings.providers.accounts.switchOnLimit')}
+      info={borrows ? t('settings.providers.accounts.borrowOnLimitInfo') : t('settings.providers.accounts.switchOnLimitInfo')}
       description={canSwitch ? undefined : t('settings.providers.accounts.switchOnLimitNeedsAccounts')}
     />
   );

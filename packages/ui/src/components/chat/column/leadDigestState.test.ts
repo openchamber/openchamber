@@ -4,7 +4,7 @@ import type { Message } from '@/lib/opencode/model';
 import type { LeadQuestion } from '@/lib/sessionLead';
 import { EMPTY_DIGEST_DRAFT, keepDigestItems, sendsOnLastChoice, type DigestDraft } from './leadDigestDraft';
 import { readLeadReplies } from './leadReplies';
-import { countStrandStates, strandState } from './leadStrands';
+import { countTrackStates, trackState } from './leadTracks';
 
 const user = (at: number): Message => ({ id: `u${at}`, sessionID: 's', role: 'user', time: { created: at } });
 const reply = (at: number, value: unknown): Message => ({
@@ -69,21 +69,21 @@ describe('digest draft', () => {
   });
 });
 
-describe('strand state', () => {
+describe('track state', () => {
   const report = (state: 'done' | 'waiting' | 'needs-decision' | 'failed') => ({ state, summary: '', waitingFor: 'CI run', minutes: 20, question: undefined, at: 7 });
 
   test('a child that asks the user or runs now outranks its last report, and an idle one shows what it reported', () => {
-    expect(strandState(report('done'), true, { permission: true, form: false })).toEqual({ kind: 'asksYou', permission: true, form: false });
-    expect(strandState(report('done'), true, null)).toEqual({ kind: 'working' });
-    expect(strandState(report('waiting'), false, null)).toEqual({ kind: 'waiting', waitingFor: 'CI run', at: 7, minutes: 20 });
-    expect(strandState(report('needs-decision'), false, null)).toEqual({ kind: 'needsLead' });
-    expect(strandState(report('failed'), false, null)).toEqual({ kind: 'failed' });
-    expect(strandState(report('done'), false, null)).toEqual({ kind: 'done' });
-    expect(strandState(null, false, null)).toBeNull();
+    expect(trackState(report('done'), true, { permission: true, form: false })).toEqual({ kind: 'asksYou', permission: true, form: false });
+    expect(trackState(report('done'), true, null)).toEqual({ kind: 'working' });
+    expect(trackState(report('waiting'), false, null)).toEqual({ kind: 'waiting', waitingFor: 'CI run', at: 7, minutes: 20 });
+    expect(trackState(report('needs-decision'), false, null)).toEqual({ kind: 'needsLead' });
+    expect(trackState(report('failed'), false, null)).toEqual({ kind: 'failed' });
+    expect(trackState(report('done'), false, null)).toEqual({ kind: 'done' });
+    expect(trackState(null, false, null)).toBeNull();
   });
 
-  test('the row counts strands by state and skips those without one', () => {
-    expect(countStrandStates([{ kind: 'done' }, { kind: 'working' }, null, undefined, { kind: 'working' }, { kind: 'failed' }]))
+  test('the row counts tracks by state and skips those without one', () => {
+    expect(countTrackStates([{ kind: 'done' }, { kind: 'working' }, null, undefined, { kind: 'working' }, { kind: 'failed' }]))
       .toEqual([{ kind: 'working', count: 2 }, { kind: 'failed', count: 1 }, { kind: 'done', count: 1 }]);
   });
 });

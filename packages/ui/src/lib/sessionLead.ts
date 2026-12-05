@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { LEAD_NO_COLOR, resolveLeadAvatar, type LeadAvatar } from '@/lib/leadAvatar';
 import { parseMetadata } from '@/lib/metadataParse';
 import type { Metadata, Session } from '@/lib/opencode/model';
 
@@ -18,14 +19,14 @@ const questionSchema = z.object({
 
 export type LeadQuestion = z.infer<typeof questionSchema>;
 
-const strandSchema = z.object({
+const trackSchema = z.object({
   id: z.string(),
   title: z.string().catch(''),
   line: z.string().catch(''),
   sessionId: z.string().optional().catch(undefined),
 });
 
-export type LeadStrand = z.infer<typeof strandSchema>;
+export type LeadTrack = z.infer<typeof trackSchema>;
 
 const newsSchema = z.object({ text: z.string(), at: z.number().finite() });
 
@@ -50,14 +51,14 @@ const questionFromBeforeCards = ({ question, options, recommended }: z.infer<typ
 const digestSchema = z.object({
   questions: z.array(questionSchema).optional().catch(undefined),
   needsYou: z.array(questionBeforeCardsSchema).optional().catch(undefined),
-  strands: z.array(strandSchema).optional().catch(undefined),
+  tracks: z.array(trackSchema).optional().catch(undefined),
   now: z.array(z.string()).optional().catch(undefined),
   news: z.array(z.union([z.string().transform((text) => ({ text, at: undefined })), newsSchema])).catch([]),
   suggestions: z.array(z.string()).catch([]),
   updatedAt: z.number().finite(),
-}).transform(({ questions, needsYou, strands, now, news, suggestions, updatedAt }) => ({
+}).transform(({ questions, needsYou, tracks, now, news, suggestions, updatedAt }) => ({
   questions: questions ?? (needsYou ?? []).map((item) => questionFromBeforeCards(item, updatedAt)),
-  strands: strands ?? (now ?? []).map((line, index): LeadStrand => ({ id: `s-${index + 1}`, title: '', line, sessionId: undefined })),
+  tracks: tracks ?? (now ?? []).map((line, index): LeadTrack => ({ id: `s-${index + 1}`, title: '', line, sessionId: undefined })),
   news: news.map(({ text, at }) => ({ text, at: at ?? updatedAt })),
   suggestions,
   updatedAt,
@@ -72,6 +73,7 @@ const leadSchema = z.object({
       digest: digestSchema.optional().catch(undefined),
       dismissed: z.array(z.string()).optional().catch(undefined),
       answered: z.array(z.string()).optional().catch(undefined),
+      avatar: z.object({ icon: z.string(), color: z.string().optional().catch(undefined) }).optional().catch(undefined),
     }),
   }),
 });
@@ -135,6 +137,13 @@ const readSessionLead = (session: Session | null | undefined) => (session?.paren
 
 export const isLeadSession = (session: Session | null | undefined): boolean => readSessionLead(session) !== null;
 
+export const getLeadMarkAt = (session: Session | null | undefined): number | null => readSessionLead(session)?.at ?? null;
+
+export const getLeadAvatar = (session: Session | null | undefined): LeadAvatar | null => {
+  const lead = readSessionLead(session);
+  return lead ? resolveLeadAvatar(lead.at, lead.avatar) : null;
+};
+
 export const answeredQuestionKey = ({ id, at }: Pick<LeadQuestion, 'id' | 'at'>): string => `${id}@${at}`;
 
 const sameText = (text: string) => text.toLowerCase().replace(/\s+/g, ' ').trim();
@@ -150,7 +159,7 @@ export const getLeadDigest = (session: Session | null | undefined): LeadDigest |
     questions: digest.questions.filter((item) => !answered.has(answeredQuestionKey(item))),
     suggestions: digest.suggestions.filter((item) => !dismissed.has(sameText(item))),
   };
-  if (visible.questions.length + visible.strands.length + visible.news.length + visible.suggestions.length === 0) return null;
+  if (visible.questions.length + visible.tracks.length + visible.news.length + visible.suggestions.length === 0) return null;
   return visible;
 };
 
@@ -185,6 +194,12 @@ export const withDismissedSuggestions = (metadata: Metadata, items: readonly str
   const added = new Set(items.map(sameText));
   const dismissed = [...(lead.dismissed ?? []).filter((entry) => !added.has(sameText(entry))), ...items].slice(-DISMISSED_LIMIT);
   return { ...metadata, openchamber: { ...namespace, lead: { ...stored, dismissed } } };
+};
+
+export const withLeadAvatar = (metadata: Metadata, at: number, avatar: LeadAvatar): Metadata => {
+  if (readLead(metadata)?.at !== at) return metadata;
+  const { namespace, stored } = storedLead(metadata);
+  return { ...metadata, openchamber: { ...namespace, lead: { ...stored, avatar: { icon: avatar.icon, color: avatar.color ?? LEAD_NO_COLOR } } } };
 };
 
 export const newLeadMarker = (now: number) => ({ at: now });

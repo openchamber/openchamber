@@ -28,7 +28,7 @@ import {
   isUnsafeUnauthenticatedLanAllowed,
   readAdvertisedLanUrl,
 } from './lib/security/bind-host.js';
-import { isEnterpriseMode, isNetworkAccessBlocked, NETWORK_ACCESS_BLOCKED_ERROR, readEnterprisePolicy, watchEnterprisePolicy } from './lib/enterprise-mode.js';
+import { isEnterpriseMode, isNetworkAccessBlocked, NETWORK_ACCESS_BLOCKED_ERROR, readEnterprisePolicy, watchEnterprisePolicy, withAgentPolicy } from './lib/enterprise-mode.js';
 import {
   TUNNEL_MODE_MANAGED_LOCAL,
   TUNNEL_MODE_MANAGED_REMOTE,
@@ -69,7 +69,7 @@ import { createOpenCodeAuthStateRuntime } from './lib/opencode/auth-state-runtim
 import { createProjectDirectoryRuntime } from './lib/projects/project-directory-runtime.js';
 import { createServerCanonicalPaths } from './lib/settings/canonical-paths.js';
 import { createSettingsNormalizationRuntime } from './lib/settings/settings-normalization-runtime.js';
-import { createSettingsHelpers, isMessageSearchEnabled } from './lib/settings/settings-helpers.js';
+import { createSettingsHelpers, isMessageSearchEnabled, type SettingsDocument } from './lib/settings/settings-helpers.js';
 import { createThemeRuntime } from './lib/appearance/theme-runtime.js';
 import { createFeatureRoutesRuntime } from './lib/server-frame/feature-routes-runtime.js';
 import { createPluginSwitchStore } from './lib/opencode/plugin-switches.js';
@@ -458,9 +458,6 @@ const themeRuntime = createThemeRuntime({
   logger: console,
 });
 
-const readCustomThemesFromDisk: typeof themeRuntime.readCustomThemesFromDisk = (...args) => themeRuntime.readCustomThemesFromDisk(...args);
-const saveImportedTheme: typeof themeRuntime.saveImportedTheme = (...args) => themeRuntime.saveImportedTheme(...args);
-const deleteImportedTheme: typeof themeRuntime.deleteImportedTheme = (...args) => themeRuntime.deleteImportedTheme(...args);
 
 let agentToolRuntime: ReturnType<typeof createAgentToolRuntime> | null = null;
 let limitFailoverRuntime: ReturnType<typeof createLimitFailoverRuntime> | null = null;
@@ -551,7 +548,7 @@ const projectDirectoryRuntime = createProjectDirectoryRuntime({
   normalizeDirectoryPath,
   getReadSettingsFromDiskMigrated: () => readSettingsFromDiskMigrated,
   sanitizeProjects,
-  refuseDirectory: (candidate) => spacesHost?.refuseDirectory(candidate) ?? null,
+  refuseDirectory: (candidate) => spacesHost?.refuseDirectory(candidate) ?? null, noProjectDirectory: OPENCHAMBER_CHATS_DIR,
 });
 
 const resolveDirectoryCandidate: typeof projectDirectoryRuntime.resolveDirectoryCandidate = (...args) => projectDirectoryRuntime.resolveDirectoryCandidate(...args);
@@ -1372,7 +1369,7 @@ const mergeFollowRuntime = createMergeFollowRuntime({
 });
 
 const getSessionDirectoryCanonicalizer = createSessionDirectoryCanonicalizer({ sharesFilesystem: () => openCodePluginDelivery({ external: isExternalOpenCode || ENV_SKIP_OPENCODE_START, origin: ENV_CONFIGURED_OPENCODE_HOST?.origin || openCodeBaseUrl || null, ownsConfigFile: true }) !== 'remote' });
-const readWorkflowSettings = () => readSettingsFromDiskMigrated().catch(() => null);
+const readWorkflowSettings = async () => withAgentPolicy(await readSettingsFromDiskMigrated().catch((): SettingsDocument => ({})));
 const isWorkflowToolEnabled = async () => (await readWorkflowSettings())?.agentWorkflowToolEnabled === true;
 const workflowAgentSessions = createWorkflowAgentSessions({
   getSessionDirectoryCanonicalizer,
@@ -1710,7 +1707,7 @@ const bootstrapRuntime = createBootstrapRuntime({
   registerOpenChamberRoutes,
   registerAgentToolRoutes: (app, options) => {
     options.agentToolRuntime.registerRoutes(app, options.express);
-    for (const callbacks of [sessionLead, routingRuntime]) callbacks.registerRoutes(app, options.express, options.agentToolRuntime.authorizeRequest);
+    for (const callbacks of [sessionLead, routingRuntime, environmentRuntime]) callbacks.registerRoutes(app, options.express, options.agentToolRuntime.authorizeRequest);
   },
   express,
 });
@@ -2396,10 +2393,11 @@ async function main(options: WebUiServerOptions = {}) {
     env: process.env,
     agentToolRuntime,
     limitFailoverRuntime,
-    readSettings: () => readSettingsFromDiskMigrated(),
+    readSettings: async () => withAgentPolicy(await readSettingsFromDiskMigrated()),
     listExtensionSkillDirectories: guestAgentContext.skillDirectories,
     listExtensionPluginDirectories: guestAgentContext.pluginDirectories,
     openchamberVersion: OPENCHAMBER_VERSION,
+    materializeAuthoringCommands: themeRuntime.materializeAuthoringCommands,
     readPluginDenials: () => pluginSwitchStore.denials(),
     getOpenCodePluginDelivery,
   });
@@ -2609,7 +2607,7 @@ async function main(options: WebUiServerOptions = {}) {
     threshold: 1024,
   }));
   expressApp = app;
-  server = http.createServer(app);
+  server = requestSecurityRuntime.guardPasswordlessHosts(http.createServer(app), () => uiAuthController?.enabled === true);
   server.keepAliveTimeout = 125_000;
   server.headersTimeout = 126_000;
   gracefulShutdownRuntime.trackServerConnections(server);
@@ -2890,9 +2888,7 @@ async function main(options: WebUiServerOptions = {}) {
     resolveOptionalProjectDirectory,
     validateDirectoryPath,
     customThemesDir: OPENCHAMBER_USER_THEMES_DIR,
-    readCustomThemesFromDisk,
-    saveImportedTheme,
-    deleteImportedTheme,
+    themeRuntime,
     refreshOpenCodeAfterConfigChange,
     getOpenCodeResolutionSnapshot,
     getOpenCodeUpgradeCapability,

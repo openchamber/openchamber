@@ -4,7 +4,7 @@ import type { SessionMetadata as KnowledgeSessionMetadata } from '../session-kno
 
 export const DIGEST_LIMITS = Object.freeze({
   questions: 12,
-  strands: 12,
+  tracks: 12,
   news: 30,
   suggestions: 3,
   title: 120,
@@ -15,8 +15,8 @@ export const DIGEST_LIMITS = Object.freeze({
   options: 5,
   label: 60,
   effect: 200,
-  strandTitle: 60,
-  strandLine: 200,
+  trackTitle: 60,
+  trackLine: 200,
   newsLine: 400,
   suggestion: 300,
 });
@@ -36,17 +36,17 @@ const questionSchema = z.object({
   at: z.number().finite(),
 });
 
-const strandSchema = z.object({ id: z.string(), title: z.string(), line: z.string(), sessionId: z.string().optional().catch(undefined) });
+const trackSchema = z.object({ id: z.string(), title: z.string(), line: z.string(), sessionId: z.string().optional().catch(undefined) });
 
 const newsSchema = z.object({ text: z.string(), at: z.number().finite() });
 
 export type LeadQuestion = z.infer<typeof questionSchema>;
-export type LeadStrand = z.infer<typeof strandSchema>;
+export type LeadTrack = z.infer<typeof trackSchema>;
 export type LeadNews = z.infer<typeof newsSchema>;
 
 export type LeadDigest = {
   questions: LeadQuestion[];
-  strands: LeadStrand[];
+  tracks: LeadTrack[];
   news: LeadNews[];
   suggestions: string[];
   updatedAt: number;
@@ -65,13 +65,13 @@ const shortHash = (text: string) => {
 
 const digestSchema = z.object({
   questions: z.array(questionSchema).optional().catch(undefined),
-  strands: z.array(strandSchema).optional().catch(undefined),
+  tracks: z.array(trackSchema).optional().catch(undefined),
   needsYou: z.array(lineQuestionSchema).catch([]),
   now: z.array(z.string()).catch([]),
   news: z.array(z.union([z.string().transform((text) => ({ text, at: undefined })), newsSchema])).catch([]),
   suggestions: z.array(z.string()).catch([]),
   updatedAt: z.number().finite(),
-}).transform(({ questions, strands, needsYou, now, news, suggestions, updatedAt }): LeadDigest => ({
+}).transform(({ questions, tracks, needsYou, now, news, suggestions, updatedAt }): LeadDigest => ({
   questions: questions ?? needsYou.map(({ question, options, recommended }): LeadQuestion => {
     const card: LeadQuestion = {
       id: `q-${shortHash(question)}`,
@@ -84,11 +84,23 @@ const digestSchema = z.object({
     if (recommended) card.recommended = recommended;
     return card;
   }),
-  strands: strands ?? now.map((line, index) => ({ id: `s-${index + 1}`, title: '', line })),
+  tracks: tracks ?? now.map((line, index) => ({ id: `s-${index + 1}`, title: '', line })),
   news: news.map(({ text, at }) => ({ text, at: at ?? updatedAt })),
   suggestions,
   updatedAt,
 }));
+
+export const LEAD_BOT_KEYS = Object.freeze([
+  'antenna', 'wizard', 'crown', 'halo', 'flag', 'bowler', 'horns', 'cat',
+  'headphones', 'sprout', 'visor', 'cyclops', 'heart', 'bolt', 'antlers', 'tophat',
+  'bear', 'bunny', 'chef', 'graduate', 'cowboy', 'signal', 'shades', 'glasses',
+] as const);
+
+export const LEAD_COLOR_KEYS = Object.freeze(['keyword', 'string', 'number', 'function', 'type'] as const);
+
+export const LEAD_NO_COLOR = 'none';
+
+export const LEAD_HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
 
 export const leadMarkSchema = z.object({
   at: z.number().finite(),
@@ -98,6 +110,7 @@ const leadSchema = leadMarkSchema.extend({
   digest: digestSchema.optional().catch(undefined),
   dismissed: z.array(z.string()).catch([]).optional(),
   answered: z.array(z.string()).catch([]).optional(),
+  avatar: z.object({ icon: z.string(), color: z.string().optional().catch(undefined) }).optional().catch(undefined),
 });
 
 const metadataSchema = z.object({ openchamber: z.object({ lead: leadSchema }) });
@@ -141,7 +154,7 @@ const jsonListSchema = z.string().transform((text, context) => {
 export const sectionInputSchema = z.union([z.array(z.unknown()), z.string(), z.null()]).optional();
 type SectionInput = z.infer<typeof sectionInputSchema>;
 
-export const DIGEST_SECTIONS = ['questions', 'strands', 'news', 'suggestions'] as const;
+export const DIGEST_SECTIONS = ['questions', 'tracks', 'news', 'suggestions'] as const;
 export type DigestInput = Partial<Record<typeof DIGEST_SECTIONS[number], SectionInput>>;
 
 const listOf = (value: SectionInput): unknown[] | null => {
@@ -184,11 +197,11 @@ const questionInputSchema = z.union([closeInputSchema, z.object({
   recommended: optionalText,
   sessionId: optionalText,
 })]);
-const strandInputSchema = z.union([closeInputSchema, z.object({ id: z.string(), title: optionalText, line: optionalText, sessionId: optionalText })]);
+const trackInputSchema = z.union([closeInputSchema, z.object({ id: z.string(), title: optionalText, line: optionalText, sessionId: optionalText })]);
 
 type Close = z.infer<typeof closeInputSchema>;
 export type QuestionChange = Close | Omit<LeadQuestion, 'at'>;
-export type StrandChange = Close | LeadStrand;
+export type TrackChange = Close | LeadTrack;
 
 const invalidId = (id: string) => (DIGEST_ID.test(id) ? null : `"${id.slice(0, 60)}" is not an id: use lowercase letters, digits and hyphens, at most 40`);
 
@@ -230,16 +243,16 @@ const readQuestion = (input: z.infer<typeof questionInputSchema>): Parsed<Questi
   return { value };
 };
 
-const readStrand = (input: z.infer<typeof strandInputSchema>): Parsed<StrandChange> => {
+const readTrack = (input: z.infer<typeof trackInputSchema>): Parsed<TrackChange> => {
   if ('close' in input) return { value: input };
   const title = cleanLine(input.title);
   const line = cleanLine(input.line);
-  if (!title) return { error: `Strand ${input.id} has no title: name the work in plain words` };
-  if (!line) return { error: `Strand ${input.id} has no line: one plain line saying where it stands` };
-  const long = overLimit(`The title of strand ${input.id}`, title, DIGEST_LIMITS.strandTitle) ?? overLimit(`The line of strand ${input.id}`, line, DIGEST_LIMITS.strandLine);
+  if (!title) return { error: `Track ${input.id} has no title: name the work in plain words` };
+  if (!line) return { error: `Track ${input.id} has no line: one plain line saying where it stands` };
+  const long = overLimit(`The title of track ${input.id}`, title, DIGEST_LIMITS.trackTitle) ?? overLimit(`The line of track ${input.id}`, line, DIGEST_LIMITS.trackLine);
   if (long) return { error: long };
   const sessionId = cleanLine(input.sessionId);
-  const value: LeadStrand = { id: input.id, title, line };
+  const value: LeadTrack = { id: input.id, title, line };
   if (sessionId) value.sessionId = sessionId;
   return { value };
 };
@@ -266,7 +279,7 @@ const readChanges = <Input extends { id: string }, Change extends { id: string }
 
 export interface DigestChanges {
   questions: QuestionChange[];
-  strands: StrandChange[];
+  tracks: TrackChange[];
   news: string[];
   suggestions: string[] | null;
 }
@@ -274,15 +287,15 @@ export interface DigestChanges {
 export const parseDigestInput = (input: DigestInput): { changes: DigestChanges } | { error: string } => {
   const questions = readChanges(input.questions, questionInputSchema, readQuestion, 'questions is a list of { id, title, about, question, options: [{ label, effect }], recommended, sessionId } or { id, close: true }');
   if ('error' in questions) return questions;
-  const strands = readChanges(input.strands, strandInputSchema, readStrand, 'strands is a list of { id, title, line, sessionId } or { id, close: true }');
-  if ('error' in strands) return strands;
+  const tracks = readChanges(input.tracks, trackInputSchema, readTrack, 'tracks is a list of { id, title, line, sessionId } or { id, close: true }');
+  if ('error' in tracks) return tracks;
   const news = readLines(input.news, 'news', DIGEST_LIMITS.newsLine);
   if ('error' in news) return news;
   const suggestions = readLines(input.suggestions, 'suggestions', DIGEST_LIMITS.suggestion);
   if ('error' in suggestions) return suggestions;
   if (suggestions.value.length > DIGEST_LIMITS.suggestions) return { error: `suggestions takes at most ${DIGEST_LIMITS.suggestions} items; keep only what matters most` };
   const givesSuggestions = input.suggestions !== undefined && input.suggestions !== null;
-  return { changes: { questions: questions.value, strands: strands.value, news: news.value, suggestions: givesSuggestions ? suggestions.value : null } };
+  return { changes: { questions: questions.value, tracks: tracks.value, news: news.value, suggestions: givesSuggestions ? suggestions.value : null } };
 };
 
 const openIds = (items: readonly { id: string }[]) => items.map(({ id }) => id).join(', ') || 'none';
@@ -325,16 +338,16 @@ export const applyDigestChanges = (lead: Pick<Lead, 'digest' | 'answered' | 'dis
   const answered = (lead.answered ?? []).filter((entry) => storedKeys.has(entry));
   if (questions.length > DIGEST_LIMITS.questions) return { error: `That would leave ${questions.length} open questions; the queue takes at most ${DIGEST_LIMITS.questions}. Close the ones that no longer need the user` };
 
-  let strands = stored?.strands ?? [];
-  for (const change of changes.strands) {
+  let tracks = stored?.tracks ?? [];
+  for (const change of changes.tracks) {
     if (!('close' in change)) {
-      strands = withChange(strands, change);
+      tracks = withChange(tracks, change);
       continue;
     }
-    if (!strands.some(({ id }) => id === change.id)) return { error: `There is no strand ${change.id}. Strands in the digest: ${openIds(strands)}` };
-    strands = strands.filter(({ id }) => id !== change.id);
+    if (!tracks.some(({ id }) => id === change.id)) return { error: `There is no track ${change.id}. Tracks in the digest: ${openIds(tracks)}` };
+    tracks = tracks.filter(({ id }) => id !== change.id);
   }
-  if (strands.length > DIGEST_LIMITS.strands) return { error: `That would leave ${strands.length} strands; the digest takes at most ${DIGEST_LIMITS.strands}. Close the finished ones` };
+  if (tracks.length > DIGEST_LIMITS.tracks) return { error: `That would leave ${tracks.length} tracks; the digest takes at most ${DIGEST_LIMITS.tracks}. Close the finished ones` };
 
   const news = [...(stored?.news ?? [])];
   const known = new Set(news.map(({ text }) => sameText(text)));
@@ -347,7 +360,7 @@ export const applyDigestChanges = (lead: Pick<Lead, 'digest' | 'answered' | 'dis
   const refused = new Set((lead.dismissed ?? []).map(sameText));
   const offered = changes.suggestions ?? stored?.suggestions ?? [];
   return {
-    digest: { questions, strands, news: news.slice(-DIGEST_LIMITS.news), suggestions: offered.filter((item) => !refused.has(sameText(item))), updatedAt: at },
+    digest: { questions, tracks, news: news.slice(-DIGEST_LIMITS.news), suggestions: offered.filter((item) => !refused.has(sameText(item))), updatedAt: at },
     answered: answered.length === (lead.answered ?? []).length ? null : answered,
     answeredRemoved,
     droppedSuggestions: (changes.suggestions ?? []).filter((item) => refused.has(sameText(item))),

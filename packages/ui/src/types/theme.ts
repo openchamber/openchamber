@@ -29,6 +29,7 @@ interface SurfaceColors {
   elevatedForeground: string;
   overlay: string;
   subtle: string;
+  edge?: string;
 }
 
 interface InteractiveColors {
@@ -129,4 +130,91 @@ export interface Theme {
       slow?: string;
     };
   };
+
+  corners?: number;
+  background?: ThemeBackground;
+  parts?: ThemeParts;
+  states?: ThemeStates;
+  backgroundImageRevision?: string;
+  fontFiles?: { ui?: string; code?: string };
+  fontFileRevisions?: { ui?: string; code?: string };
+}
+
+export interface ThemeEdge {
+  color: string;
+  width?: number;
+}
+
+export interface ThemeShadow {
+  color: string;
+  x?: number;
+  y?: number;
+  blur?: number;
+  spread?: number;
+}
+
+export interface ThemePattern {
+  kind: 'grid' | 'dots';
+  color: string;
+  size?: number;
+}
+
+export interface ThemeBackground {
+  image?: string;
+  fit?: 'cover' | 'contain' | 'tile';
+  position?: 'center' | 'top' | 'bottom' | 'left' | 'right' | 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
+  dim?: number;
+  dimColor?: string;
+  pattern?: ThemePattern;
+}
+
+export interface ThemeRowLook {
+  background?: string;
+  foreground?: string;
+}
+
+export interface ThemeParts {
+  header?: { background?: string };
+  iconRail?: { background?: string };
+  sidebar?: { background?: string; edge?: ThemeEdge };
+  chat?: { background?: string };
+  contextPanel?: { background?: string };
+  workStatus?: { background?: string };
+  userMessage?: {
+    background?: string;
+    foreground?: string;
+    border?: ThemeEdge;
+    accentEdge?: ThemeEdge;
+    corners?: 'round' | 'square';
+  };
+  composer?: {
+    background?: string;
+    border?: ThemeEdge;
+    shadow?: ThemeShadow;
+    focusBorderColor?: string;
+    focusShadow?: ThemeShadow;
+  };
+  sessionRow?: {
+    selectedBackground?: string;
+    selectedForeground?: string;
+    selectedEdge?: ThemeEdge;
+    busy?: ThemeRowLook;
+    waiting?: ThemeRowLook;
+    failed?: ThemeRowLook;
+  };
+}
+
+export interface ThemeStateVariant {
+  colors?: Theme['colors'];
+  background?: Pick<ThemeBackground, 'dim' | 'dimColor' | 'pattern'>;
+  parts?: ThemeParts;
+}
+
+export type ThemeActivity = 'busy' | 'waiting' | 'failed' | 'idle';
+export type ThemeDaypart = 'morning' | 'day' | 'evening' | 'night';
+
+export interface ThemeStates {
+  daypart?: Partial<Record<ThemeDaypart, ThemeStateVariant>>;
+  agent?: Record<string, ThemeStateVariant>;
+  activity?: Partial<Record<ThemeActivity, ThemeStateVariant>>;
 }

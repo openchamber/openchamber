@@ -165,12 +165,14 @@ operation contracts belong to the runtime APIs and source-control modules.
   falling back to `working` when a repository has no base branch) switch the
   active view without overwriting the saved default.
 - The sidebar's change tree uses the file tree's rows (`ChangesTreeRows`): whole
-  names, sideways scroll, the status letter in the end lane and the stage and
-  revert buttons in a lane after it that fades in on hover. It shows no line
-  counts; the open diff's header has them.
-- A changed file's stage button is the last control in its row, in both
-  layouts: after the "Reviewed" mark in a diff header, after the status letter
-  in the sidebar tree. The expand chevron and the click area that opens a diff
+  names, sideways scroll, the status letter before the file icon and the revert
+  stage and review buttons in an end lane that takes no width and fades in on
+  hover. A reviewed file shows its check at rest at the row's very end, where
+  the review button sits on hover. It shows no line counts; the open diff's
+  header has them.
+- A diff header's stage button is its last control, after the "Reviewed" mark.
+  In the sidebar tree the review button is last, so the reviewed check needs no
+  empty column after it to stay where the button appears. The expand chevron and the click area that opens a diff
   never hold it.
 - Commits and pull requests drill down the same way (`GitDrillHeader`). Wide:
   the sidebar lists commits or pull requests, picking one turns the sidebar
@@ -510,11 +512,14 @@ Staging asks nothing, and the row start is where people reach for the expand
 chevron. With the stage button first and the chevron 8px after it, a click
 meant to open a diff staged the file instead (#7869). The sidebar tree had the
 same trap at the other end: its stage lane faded in over the status letter,
-inside the row's open-diff area, as the Files tree's hover menu does. There the
-lane now takes its own width after the row button, and the row's end lane
-sticks that far from the pane's end, so a long name scrolled sideways still
-shows its status letter. The lane paints the row's fill at rest and only its
-buttons fade, so a selected row keeps one unbroken highlight.
+inside the row's open-diff area, as the Files tree's hover menu does. A lane
+that reserved its own width after the row button fixed that but left every
+status letter standing a column away from the pane's end. The letter now sits
+before the file icon, so no status a reader aims at is under the end lane, and
+the lane fades in over the end of the name like the Files tree's menu. The
+tree's lane ends with the review button: the reviewed check shown at rest has
+to be exactly where that button appears, and only the row's end gives that
+without an empty column beside the check.
 
 ### Why find keys per entry and not per path in working changes
 

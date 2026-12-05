@@ -3,11 +3,13 @@ import type { ConnectionInfo, IntegrationInfo } from '@opencode/client';
 import {
   findIntegrationForProvider,
   getCredentialConnections,
+  getKeyIntegrationId,
   getKeyMethod,
   getProviderConnections,
   getProviderCardStatus,
   getSignInIntegrationId,
   getSignInMethods,
+  getUnusedAccountIds,
   providerHasCredentials,
   providerHoldsStoredLogin,
   providerPageSections,
@@ -83,6 +85,23 @@ describe('Console sign-in for OpenCode Go', () => {
     expect(getProviderConnections(list, 'opencode-go')).toEqual([credential]);
     expect(getProviderConnections(list, 'anthropic')).toBe(undefined);
     expect(getProviderConnections([integration({ connections: [envConnection] })], 'anthropic')).toEqual([envConnection]);
+  });
+
+  test('a Go key joins the Console accounts while a Console sign-in serves OpenCode Go', () => {
+    // OpenCode reads Go's credentials from the Console integration then, so a key kept apart is never used.
+    expect(getKeyIntegrationId({ id: 'opencode-go', integrationID: 'opencode' })).toBe('opencode');
+    expect(getKeyIntegrationId({ id: 'opencode-go', integrationID: 'opencode-go' })).toBe('opencode-go');
+    // Another provider the Console routes keeps its own key apart from the Console account.
+    expect(getKeyIntegrationId({ id: 'anthropic', integrationID: 'opencode' })).toBe('anthropic');
+    expect(getKeyIntegrationId({ id: 'anthropic' })).toBe('anthropic');
+  });
+
+  test('a Go key stranded under its own integration counts as out of use only where nothing can move it', () => {
+    const signIn: ConnectionInfo = { type: 'credential', id: 'cred_console', label: 'Default', method: 'oauth' };
+    const strandedSignIn: ConnectionInfo = { type: 'credential', id: 'cred_old', label: 'Old', method: 'oauth' };
+    const listed = [credential, strandedSignIn, signIn, envConnection];
+    expect([...getUnusedAccountIds(listed, [signIn], false)]).toEqual(['cred_1', 'cred_old']);
+    expect([...getUnusedAccountIds(listed, [signIn], true)]).toEqual(['cred_old']);
   });
 });
 

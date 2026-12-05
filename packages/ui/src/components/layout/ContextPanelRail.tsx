@@ -449,7 +449,8 @@ export const ContextPanelRail: React.FC = () => {
     <nav
       ref={railRef}
       aria-label={t('contextRail.aria.rail')}
-      className="flex h-full w-11 flex-shrink-0 flex-col items-center gap-2 bg-background pb-2"
+      data-theme-part="icon-rail"
+      className="flex h-full w-11 flex-shrink-0 flex-col items-center gap-2 pb-2"
     >
       <div className="relative flex min-h-0 w-full flex-1 flex-col">
       <ScrollShadow

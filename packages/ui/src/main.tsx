@@ -21,6 +21,7 @@ import type { RuntimeAPIs } from './lib/api/types'
 import { installRuntimeEndpointReset } from './apps/runtimeEndpointReset'
 import { forgetLayoutForSafeStart, isDesktopSafeStart } from './lib/desktopSafeStart'
 import { prefetchOpenCodeCompatibility } from './components/update/openCodeCompatibilityCheck'
+import { installPenDragRelay } from './lib/penDragRelay'
 
 declare global {
   interface Window {
@@ -35,6 +36,7 @@ const runtimeAPIs = (typeof window !== 'undefined' && window.__OPENCHAMBER_RUNTI
 initializeLocale();
 if (isDesktopSafeStart()) forgetLayoutForSafeStart();
 installRuntimeEndpointReset();
+installPenDragRelay();
 prefetchOpenCodeCompatibility();
 
 // Initialize settings asynchronously — the app renders with defaults first

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { BRIEF_MAX_LENGTH, briefFill, changeStrands, holdsStrandsSection, readBriefDocument, writeBriefDocument } from './brief-document.js';
-import { answeredAfter, applyDigestChanges, DIGEST_SECTIONS, digestPatch, openDigest, parseDigestInput, readLead, sectionInputSchema } from './metadata.js';
+import { answeredAfter, applyDigestChanges, DIGEST_SECTIONS, digestPatch, LEAD_BOT_KEYS, LEAD_COLOR_KEYS, LEAD_HEX_COLOR, LEAD_NO_COLOR, openDigest, parseDigestInput, readLead, sectionInputSchema } from './metadata.js';
 import type { AppliedDigest } from './metadata.js';
 import { createOneAtATime } from './one-at-a-time.js';
 import type { MetadataDecider, SessionMetadata } from '../openchamber-sessions/session-metadata-store.js';
@@ -22,7 +22,7 @@ export interface LeadActionDependencies {
   now?: () => number;
 }
 
-type LeadActionInput = Pick<ControlInput, 'brief' | 'edits' | 'strands' | 'questions' | 'news' | 'suggestions' | 'sessionId' | 'leadId' | 'add' | 'remove'>;
+type LeadActionInput = Pick<ControlInput, 'brief' | 'edits' | 'strands' | 'tracks' | 'questions' | 'news' | 'suggestions' | 'sessionId' | 'leadId' | 'add' | 'remove' | 'at' | 'icon' | 'color'>;
 
 type DigestWriteOutcome = { applied: AppliedDigest | { error: string } | null };
 type AnswerWriteOutcome = { answered: string[] | null };
@@ -31,7 +31,7 @@ type SavedDigest = {
   sessionId: string;
   saved: true;
   questions: string[];
-  strands: string[];
+  tracks: string[];
   news: number;
   answeredRemoved?: string[];
   droppedFromSuggestions?: string[];
@@ -54,19 +54,29 @@ const listOrJson = <Item extends z.ZodType>(item: Item) => z.union([
 const briefInputSchema = z.object({ brief: z.string().optional(), edits: listOrJson(editSchema).optional(), strands: listOrJson(strandSchema).optional() });
 const handoverInputSchema = z.object({ sessionId: z.string().min(1), leadId: z.string().min(1) });
 const answerInputSchema = z.object({ sessionId: z.string().min(1), add: z.array(z.string()).optional(), remove: z.array(z.string()).optional() });
-const digestInputSchema = z.object({ questions: sectionInputSchema, strands: sectionInputSchema, news: sectionInputSchema, suggestions: sectionInputSchema });
+const avatarInputSchema = z.object({
+  sessionId: z.string().min(1),
+  at: z.number().finite(),
+  icon: z.enum(LEAD_BOT_KEYS),
+  color: z.union([z.enum(LEAD_COLOR_KEYS), z.string().regex(LEAD_HEX_COLOR).transform((hex) => hex.toLowerCase())]).nullable(),
+});
+const digestInputSchema = z.object({ questions: sectionInputSchema, tracks: sectionInputSchema, news: sectionInputSchema, suggestions: sectionInputSchema });
 
 const BRIEF_FIELDS = briefInputSchema.keyof().options;
 const DIGEST_FIELD_HINTS = new Map(Object.entries({
   needsYou: 'What needs the user goes in questions, a card each: { id, title, about, question, options, recommended }.',
-  now: 'A line per strand of work goes in strands: { id, title, line, sessionId }.',
+  now: 'A line per piece of work goes in tracks: { id, title, line, sessionId }.',
+  strands: 'Digest rows go in tracks. strands belongs to lead.brief.',
 }));
 const CALL_FIELDS = ['action', 'sessionId', 'directory', 'projectId'];
 const placeholderSchema = z.union([z.undefined(), z.null(), z.literal(false), z.literal(''), z.array(z.unknown()).length(0), z.strictObject({})]);
 
 const unknownFieldError = (action: string, fields: readonly string[], input: LeadActionInput) => {
   const unknown = Object.entries(input)
-    .filter(([name, value]) => !fields.includes(name) && !CALL_FIELDS.includes(name) && !placeholderSchema.safeParse(value).success)
+    .filter(([name, value]) => {
+      if (action === 'lead.digest' && name === 'strands') return value !== undefined;
+      return !fields.includes(name) && !CALL_FIELDS.includes(name) && !placeholderSchema.safeParse(value).success;
+    })
     .map(([name]) => name);
   if (unknown.length === 0) return null;
   const moved = action === 'lead.digest' && unknown.some((name) => DIGEST_FIELD_HINTS.has(name))
@@ -139,7 +149,7 @@ export const createLeadActions = ({ getSession, updateMetadata, briefs, handOver
 
   const digest = async (sessionId: string | null, input: LeadActionInput) => {
     const fields = digestInputSchema.safeParse(input);
-    if (!fields.success) throw createError('questions, strands, news and suggestions are lists. Nothing was saved.', 400);
+    if (!fields.success) throw createError('questions, tracks, news and suggestions are lists. Nothing was saved.', 400);
     const session = await requireLead(sessionId);
     const lead = readLead(session.metadata);
     if (DIGEST_SECTIONS.every((name) => fields.data[name] === undefined || fields.data[name] === null)) {
@@ -170,7 +180,7 @@ export const createLeadActions = ({ getSession, updateMetadata, briefs, handOver
       sessionId: session.id,
       saved: true,
       questions: written.digest.questions.map(({ id }) => id),
-      strands: written.digest.strands.map(({ id }) => id),
+      tracks: written.digest.tracks.map(({ id }) => id),
       news: written.digest.news.length,
     };
     if (written.answeredRemoved.length > 0) saved.answeredRemoved = written.answeredRemoved;
@@ -204,9 +214,26 @@ export const createLeadActions = ({ getSession, updateMetadata, briefs, handOver
     return { sessionId: session.id, answered: outcome.answered };
   };
 
+  const avatar = async (input: LeadActionInput, contextSessionId: string | null) => {
+    if (contextSessionId) throw createError("Only the user picks a lead's face", 403);
+    const parsed = avatarInputSchema.safeParse(input);
+    if (!parsed.success) throw createError(`sessionId, at, icon (one of ${LEAD_BOT_KEYS.join(', ')}) and color (one of ${LEAD_COLOR_KEYS.join(', ')}, a #rrggbb color or null) are required`, 400);
+    const { sessionId: id, at, icon, color } = parsed.data;
+    const session = await requireLead(id);
+    const outcome = { written: false };
+    await updateMetadata(session.id, (current) => {
+      if (readLead(current)?.at !== at) return null;
+      outcome.written = true;
+      return { openchamber: { lead: { avatar: { icon, color: color ?? LEAD_NO_COLOR } } } };
+    }, session.directory);
+    if (!outcome.written) throw createError('This session stopped being that lead just now. Nothing was saved.', 409);
+    return { sessionId: session.id, avatar: { icon, color } };
+  };
+
   const execute = async (action: string, input: LeadActionInput, contextSessionId: string | null) => {
     if (action === 'lead.handover') return handover(input, contextSessionId);
     if (action === 'lead.answer') return answer(input, contextSessionId);
+    if (action === 'lead.avatar') return avatar(input, contextSessionId);
     if (action === 'lead.brief' || action === 'lead.digest') {
       const error = unknownFieldError(action, action === 'lead.brief' ? BRIEF_FIELDS : DIGEST_SECTIONS, input);
       if (error) throw createError(error, 400);

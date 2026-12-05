@@ -44,7 +44,7 @@ export const settingsDict = {
   'settings.themeImport.empty': 'Open VSX에서 테마를 찾지 못했습니다.',
   'settings.themeImport.noReadableThemes': '이 패키지의 색상 테마를 하나도 읽을 수 없습니다.',
   'settings.themeImport.back': '검색으로 돌아가기',
-  'settings.themeImport.chooseFile': 'JSON 파일 선택',
+  'settings.themeImport.chooseFile': '테마 파일 선택',
   'settings.themeImport.importSelected': '선택한 변형 가져오기',
   'settings.themeImport.installed': '가져옴',
   'settings.themeImport.partialError': '일부 테마를 저장하지 못했습니다. 성공한 가져오기는 유지됩니다. 나머지 변형을 다시 시도할 수 있습니다.',

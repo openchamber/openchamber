@@ -120,7 +120,7 @@
     --border: oklch(0.85 0.02 70); /* Warm border */
     --input: oklch(0.88 0.02 75); /* Input background */
     --ring: oklch(0.65 0.2 55); /* Focus ring color */
-    --radius: 0.5625rem;
+    --radius: calc(0.5625rem * var(--oc-corners, 1));
     --chart-1: oklch(0.58 0.15 230); /* Blue */
     --chart-2: oklch(0.58 0.15 145); /* Oasis green */
     --chart-3: oklch(0.65 0.2 55); /* Orange */
@@ -265,7 +265,7 @@
     padding-block: 0.375rem;
     overflow-wrap: anywhere;
     font-weight: 500;
-    border-radius: 0.25rem;
+    border-radius: calc(0.25rem * var(--oc-corners, 1));
   }
 
   .markdown-content details > summary::-webkit-details-marker {
@@ -879,13 +879,13 @@ button:enabled:hover > .oc-action-disc:not([data-idle]) {
 /* Window corners for modal windows. A squircle needs a larger radius than a
    circular arc to look the same size; it reads as a continuous curve. */
 .oc-window-corners {
-  border-radius: 0.75rem;
+  border-radius: calc(0.75rem * var(--oc-corners, 1));
 }
 
 @supports (corner-shape: squircle) {
   .oc-window-corners {
     corner-shape: squircle;
-    border-radius: 1.25rem;
+    border-radius: calc(1.25rem * var(--oc-corners, 1));
   }
 }
 
@@ -978,16 +978,22 @@ html[data-glass-redraw-guard] body::before {
 }
 }
 
+/* Radii stay variables in the utilities (not inlined) and scale with
+   --oc-corners, which a theme's `corners` sets (lib/theme/themeLook.ts). */
+@theme {
+  --radius-none: 0;
+  --radius-sm: calc(0.25rem * var(--oc-corners, 1)); /* 4px */
+  --radius-md: calc(0.4375rem * var(--oc-corners, 1)); /* 7px */
+  --radius-lg: calc(0.5625rem * var(--oc-corners, 1)); /* 9px */
+  --radius-xl: calc(0.75rem * var(--oc-corners, 1));
+  --radius-2xl: calc(1rem * var(--oc-corners, 1));
+  --radius-3xl: calc(1.5rem * var(--oc-corners, 1)); /* 12px */
+  --radius-full: 9999px;
+}
+
 @theme inline {
   /* `font-normal` means regular text, so it follows the text weight setting. */
   --font-weight-normal: var(--ui-regular-font-weight, 400);
-
-  --radius-none: 0;
-  --radius-sm: 0.25rem; /* 4px */
-  --radius-md: 0.4375rem; /* 7px */
-  --radius-lg: 0.5625rem; /* 9px */
-  --radius-xl: 0.75rem; /* 12px */
-  --radius-full: 9999px;
 
   /* Semantic spacing aliases (4/8px grid) */
   --space-1: var(--spacing-1); /* 4px */

@@ -16,7 +16,12 @@ session guidance, and the runtime refuses every action that proposes, runs or
 saves one. Under it, `agentWorkflowAutoApprove` (off by default) lets
 `workflow.run` start a run at once, and `agentWorkflowAutoApproveLeads` does
 the same only for a run a lead proposes (`../session-lead/`); Settings shows
-the pair as one choice: no, for leads, always. The app hides the Workflows panel, its rail entry and work-status
+the pair as one choice: no, for leads, always. The administrator's policy file
+can decide both: `workflows.enabled: false` turns the tool off and
+`workflows.autoApprove` (`never`, `leads`, `always`) sets the pair, applied by
+`withAgentPolicy` (`../enterprise-mode.ts`) in every reader, the settings
+clients get included, so an edited `settings.json` changes nothing; a broken
+policy turns the tool off. The app hides the Workflows panel, its rail entry and work-status
 section, reads no runs, and a past run's card says workflows are off
 (`packages/ui/src/lib/workflows/availability.ts`).
 
@@ -200,8 +205,9 @@ brings new ones, checked against the current declaration. The new run keeps
 the old run's owner: the session it reported to, or no session for a run that
 started on its own, in which case it is an ownerless run (`ownerless`), not a
 triggered one, so it neither counts against `meta.concurrency` nor drains the
-trigger's queue. It keeps `readOnly` from a webhook run, and the args limit of
-the run it copies.
+trigger's queue. It keeps `readOnly` from a webhook run, or takes it when the
+policy forces read-only webhooks and the run came from one, and the args limit
+of the run it copies.
 
 ## Triggers
 
@@ -380,6 +386,11 @@ delivery-id header of a `generic` sender.
   created without an agent takes the rules of the agent OpenCode lists first,
   its default (`default_agent`, else `build`). Reading them failing fails the
   agent before its prompt.
+- **Forced read-only.** With `workflows.webhooksReadOnly: true` in the policy
+  file (or a broken policy), every webhook start is read-only whatever the
+  trigger says, checked when the run starts and when a webhook run resumes or
+  runs again, and the panel shows the webhook as read-only. A copy of a copy
+  keeps only what the copy stored.
 - **Register on GitHub** creates (or updates) a repository webhook through the
   connected GitHub account's token (`repo` covers repository webhooks) for the
   folder's `origin`, with the relay address, the secret, `content_type: json`
@@ -395,7 +406,7 @@ delivery-id header of a `generic` sender.
 - No run starts for the first time without the user's approval: their click
   through the route, the workflow's trigger switch for a triggered run, or `agentWorkflowAutoApprove` (or, for a lead's run,
   `agentWorkflowAutoApproveLeads`), which the server reads from the settings
-  file and the proposing session's metadata on every `workflow.run`. The agent tool has no approve
+  file under the administrator's policy and the proposing session's metadata on every `workflow.run`. The agent tool has no approve
   action and no input that skips approval, so no client can start a run
   without one of the two. `workflow.resume` restarts a
   `failed` or `stopped` run without asking again: it is the plan the user
