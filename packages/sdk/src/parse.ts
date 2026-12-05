@@ -26,9 +26,7 @@ import {
   GUEST_TOOLS_MAX,
   GUEST_TONES,
   GUEST_TOOL_CARD_FIELDS_MAX,
-  GUEST_TOOL_CARD_TEMPLATE_ROOTS,
   GUEST_TOOL_CARD_TONES_MAX,
-  GUEST_TOOL_CARD_TONE_KEY_MAX,
   GUEST_TOOL_COLUMNS_MAX,
   GUEST_TOOL_COLUMN_MAX,
   GUEST_TOOL_LANGUAGE_MAX,
@@ -39,14 +37,12 @@ import {
   GUEST_TOOL_TEMPLATE_MAX,
   PANEL_ID,
   guestToolLinkSettingIds,
-  guestToolPlaceholderPattern,
   hasGuestPage,
   isGuestFilesystemPattern,
   isGuestPackageSvgIcon,
   isGuestProviderLogoPath,
   isSafeAssetPath,
   resolveIntegrationAuth,
-  type GuestToolCard,
   type ServicePermissions,
   type ParseManifestErrorCode,
   type ParseManifestFailure,
@@ -79,7 +75,8 @@ import {
   GUEST_LINK_KEY,
   GUEST_LINK_KEYS_MAX,
 } from './manifest.ts';
-import { isBuildableLinkTemplate, isWildcardLinkOrigin, linkOriginValidator } from './links.ts';
+import { isBuildableLinkTemplate, isHttpsUrl, isWildcardLinkOrigin, linkOriginValidator } from './links.ts';
+import { guestToolCardSchema } from './tool-card-schemas.ts';
 import { trackerCapabilitiesSchema } from './tracker-capabilities.ts';
 import { isGuestRequestPath, type JsonValue } from './contract.ts';
 import { sourceControlUrlsSchema } from './source-control-urls.ts';
@@ -108,15 +105,6 @@ import {
 const isPanelIcon = (value: string): boolean => (
   PANEL_ID.test(value) || isGuestPackageSvgIcon(value)
 );
-
-export const isHttpsUrl = (value: string): boolean => {
-  try {
-    const parsed = new URL(value);
-    return parsed.protocol === 'https:' && parsed.username === '' && parsed.password === '';
-  } catch {
-    return false;
-  }
-};
 
 const APPROVABLE_HOSTNAME = /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/;
 const isApprovableOrigin = (value: string): boolean => {
@@ -529,78 +517,6 @@ const commandSchema = z.object({
 const commandsSchema = z.array(commandSchema).min(1).max(GUEST_COMMANDS_MAX)
   .refine((commands) => uniqueBy(commands, (command) => command.name), { message: 'command names must be unique' });
 
-const cardPlaceholders = (template: string): { text: string; root: string; path: string }[] => (
-  [...template.matchAll(guestToolPlaceholderPattern(GUEST_TOOL_CARD_TEMPLATE_ROOTS))]
-    .map((match) => ({ text: match[0], root: match[1] ?? '', path: (match[2] ?? '').slice(1) }))
-);
-
-const cardTemplateSchema = z.string().trim().min(1).max(GUEST_TOOL_TEMPLATE_MAX).superRefine((template, ctx) => {
-  const placeholders = cardPlaceholders(template);
-  const foreign = placeholders.find((placeholder) => placeholder.root !== 'output');
-  if (foreign) {
-    ctx.addIssue({ code: 'custom', message: `a card reads the tool's output only: write {output.path} where it says ${foreign.text}.` });
-    return;
-  }
-  if (placeholders.length === 0) ctx.addIssue({ code: 'custom', message: 'needs at least one {output.path} placeholder.' });
-});
-
-const cardLinkUrlSchema = z.string().trim().min(1).max(GUEST_TOOL_TEMPLATE_MAX).superRefine((template, ctx) => {
-  const placeholders = cardPlaceholders(template);
-  const foreign = placeholders.find((placeholder) => placeholder.root === 'input' || placeholder.root === 'metadata');
-  if (foreign) {
-    ctx.addIssue({ code: 'custom', message: `a card link reads {output.path} and {settings.<id>} only, and it says ${foreign.text}.` });
-    return;
-  }
-  const setting = placeholders.find((placeholder) => placeholder.root === 'settings' && !PANEL_ID.test(placeholder.path));
-  if (setting) {
-    ctx.addIssue({ code: 'custom', message: `${setting.text} must name one contributes.integration.settings field, like {settings.site}.` });
-    return;
-  }
-  if (!placeholders.some((placeholder) => placeholder.root === 'output')) {
-    ctx.addIssue({ code: 'custom', message: 'needs at least one {output.path} placeholder.' });
-    return;
-  }
-  if (placeholders.length === 1 && placeholders[0]?.text === template) return;
-  if (!isHttpsUrl(template.replace(guestToolPlaceholderPattern(GUEST_TOOL_CARD_TEMPLATE_ROOTS), 'x'))) {
-    ctx.addIssue({ code: 'custom', message: 'an address written around placeholders starts with https://, has no user name or password, and takes no placeholder as its port.' });
-    return;
-  }
-  const host = template.slice('https://'.length).split(/[/?#\\]/, 1)[0] ?? '';
-  const joined = [...host.matchAll(guestToolPlaceholderPattern(GUEST_TOOL_CARD_TEMPLATE_ROOTS))].find((match) => (
-    (host[match.index - 1] ?? '.') !== '.' || (host[match.index + match[0].length] ?? '.') !== '.'
-  ));
-  if (joined) {
-    ctx.addIssue({ code: 'custom', message: `in the host ${joined[0]} stands between dots or at either end, like https://{settings.site}/… or https://{output.team}.tracker.example/…; start the path with / before a placeholder.` });
-  }
-});
-
-export const guestToolCardSchema = z.object({
-  label: cardTemplateSchema.optional(),
-  title: cardTemplateSchema.optional(),
-  status: z.object({
-    value: cardTemplateSchema,
-    tones: z.record(z.string().min(1).max(GUEST_TOOL_CARD_TONE_KEY_MAX), z.enum(GUEST_TONES))
-      .refine((tones) => Object.keys(tones).length <= GUEST_TOOL_CARD_TONES_MAX)
-      .optional(),
-  }).strict().optional(),
-  fields: z.array(z.object({
-    label: z.string().trim().min(1).max(GUEST_TOOL_NAME_MAX),
-    value: cardTemplateSchema,
-  }).strict()).min(1).max(GUEST_TOOL_CARD_FIELDS_MAX).optional(),
-  link: z.object({
-    label: z.string().trim().min(1).max(GUEST_TOOL_NAME_MAX),
-    url: cardLinkUrlSchema,
-  }).strict().optional(),
-}).strict().refine(
-  (card) => card.label !== undefined || card.title !== undefined || card.status !== undefined || card.fields !== undefined,
-  { message: 'needs label, title, status or fields; a link alone is not a card.' },
-);
-
-type ParsedToolCard = z.infer<typeof guestToolCardSchema>;
-const assertCardParsed: (value: ParsedToolCard) => GuestToolCard = (value) => value;
-const assertCardContract: (value: GuestToolCard) => ParsedToolCard = (value) => value;
-void assertCardParsed; void assertCardContract;
-
 const toolSchema = z.object({
   match: z.string().trim().min(1).max(GUEST_TOOL_MATCH_MAX).regex(GUEST_TOOL_MATCH),
   name: z.string().trim().min(1).max(GUEST_TOOL_NAME_MAX).optional(),
@@ -808,6 +724,12 @@ export const openChamberManifestSchema = z.object({
           message: field
             ? `{settings.${id}} names a secret field, and a link reads only a field without "secret".`
             : `{settings.${id}} names no contributes.integration.settings field.`,
+        });
+      }
+      if (tool.card?.open && !hasGuestPage(contributes)) {
+        ctx.addIssue({
+          code: 'custom', path: ['tools', index, 'card', 'open'],
+          message: 'opens panel.entry with the item the card shows; declare panel.entry.',
         });
       }
     });
@@ -1098,7 +1020,7 @@ const failureFromIssue = (issue: { path: ReadonlyArray<PropertyKey>; code: strin
   if (path.startsWith('contributes.tools')) {
     return fail('invalid-tools', issue.code === 'custom' && segments.includes('card')
       ? `${fieldPath(issue.path)}: ${issue.message}`
-      : `contributes.tools lists up to 16 entries with a match of 1 to 128 characters ([A-Za-z0-9_.:-], "*" only at the end), optional name (1 to 40), icon (Remixicon name or package .svg path), title and subtitle templates (1 to 200), output "auto" | "text" | "json" | "markdown" | "code" | "table" | "card", language (code only), columns (table only, 1 to 16), and card (card only): { label?, title?, status?: { value, tones?: up to ${GUEST_TOOL_CARD_TONES_MAX} of "status text": ${GUEST_TONES.map((tone) => `"${tone}"`).join(' | ')} }, fields?: 1 to ${GUEST_TOOL_CARD_FIELDS_MAX} of { label, value }, link?: { label, url } } with no other keys, where label, title, status.value, fields[].value and link.url are templates (1 to 200) and the other labels are text (1 to 40).`);
+      : `contributes.tools lists up to 16 entries with a match of 1 to 128 characters ([A-Za-z0-9_.:-], "*" only at the end), optional name (1 to 40), icon (Remixicon name or package .svg path), title and subtitle templates (1 to 200), output "auto" | "text" | "json" | "markdown" | "code" | "table" | "card", language (code only), columns (table only, 1 to 16), and card (card only): { label?, title?, status?: { value, tones?: up to ${GUEST_TOOL_CARD_TONES_MAX} of "status text": ${GUEST_TONES.map((tone) => `"${tone}"`).join(' | ')} }, fields?: 1 to ${GUEST_TOOL_CARD_FIELDS_MAX} of { label, value }, link?: { label, url }, open?: { label, item } } with no other keys, where label, title, status.value, fields[].value, link.url and open.item are templates (1 to 200) and the other labels are text (1 to 40).`);
   }
   if (path.startsWith('contributes.providerLogos')) {
     return fail(

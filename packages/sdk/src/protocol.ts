@@ -4,6 +4,7 @@ import { guestStatusControlEventSchema, guestStatusControlsSchema } from './stat
 import { guestPopoverClosedEventSchema, guestPopoverDataSchema, guestPopoverRequestSchema } from './popover-schemas.ts';
 import { GUEST_COMMIT_SHA, GUEST_WALKTHROUGH_BASE_MAX } from './navigation.ts';
 import { guestOpenSessionPayloadSchema, guestOpenSurfacePayloadSchema } from './navigation-schemas.ts';
+import { guestLinkItemSchema, guestToolItemSchema } from './open-item-schemas.ts';
 import { GUEST_MICROPHONE_END_REASONS, GUEST_MICROPHONE_FRAME_MAX, GUEST_MICROPHONE_SAMPLE_RATE_MAX, GUEST_MICROPHONE_SAMPLE_RATE_MIN } from './microphone.ts';
 import { GUEST_SHELL_END_STATUSES, GUEST_SHELL_ID_MAX, GUEST_SHELLS_MAX, GUEST_SHELL_OUTPUT_TAIL_MAX } from './shells.ts';
 
@@ -283,13 +284,7 @@ const diffItemSchema = z.object({
   side: z.enum(['additions', 'deletions']).optional(),
 });
 
-const linkItemSchema = z.object({
-  kind: z.literal('link'),
-  identifier: z.string().trim().min(1).max(GUEST_ATTACH_ID_MAX),
-  url: z.string().trim().min(1).max(GUEST_ATTACH_URL_MAX).optional(),
-}).strict();
-
-export const guestItemSchema = z.union([messageItemSchema, sessionItemSchema, selectionItemSchema, fileItemSchema, diffItemSchema, linkItemSchema, attachPayloadSchema]);
+export const guestItemSchema = z.union([messageItemSchema, sessionItemSchema, selectionItemSchema, fileItemSchema, diffItemSchema, guestLinkItemSchema, guestToolItemSchema, attachPayloadSchema]);
 
 const devicePixels = z.number().finite().min(0);
 

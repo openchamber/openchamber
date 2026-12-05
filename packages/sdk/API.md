@@ -103,7 +103,7 @@ Each returns an unsubscribe function. State subscriptions replay the last known 
 | `popover` | optional `{ id, data }` | Present in a host-created popover frame. `data` is bounded JSON from the owning frame |
 | `connection`   | `{ connected, account }` | Integration link state; a tracker extension without an integration gets its tracker account |
 | `settings`     | `Record<string, string>` | Declared keys only, without `secret` fields                                                                       |
-| `item`         | `GuestItem               | null`                                                                                    | Set when the user clicked this guest's chip on the composer, or ran one of this guest's `contributes.actions`. Narrow with `isGuestMessageItem` / `isGuestSessionItem` / `isGuestAttachItem` / `isGuestLinkItem` |
+| `item`         | `GuestItem               | null`                                                                                    | Set when the user clicked this guest's chip on the composer, ran one of this guest's `contributes.actions`, clicked an identifier or link it claims with `contributes.links`, or clicked the open control of a tool card it drew (`card.open`). Narrow with `isGuestMessageItem` / `isGuestSessionItem` / `isGuestAttachItem` / `isGuestLinkItem` / `isGuestToolItem` |
 
 
 `theme.tokens` includes `primaryText`, `successText`, `warningText`, `errorText`, and `infoText`. The host computes these for text on neutral surfaces and the UI kit's tinted controls. Keep using the base colors for fills and `primaryForeground` for text on a solid primary fill.
@@ -112,7 +112,7 @@ Each returns an unsubscribe function. State subscriptions replay the last known 
 
 `applyHostReady` exposes the computed colors as `--primary-text`, `--success-text`, `--warning-text`, `--error-text`, and `--info-text`, with matching `--oc-*-text` aliases. These are required theme fields. Apply each `onReady` snapshot to update them when the theme changes.
 
-`GuestItem` is `AttachIssueRequest | GuestMessageItem | GuestSessionItem | GuestSelectionItem | GuestFileItem | GuestDiffItem | GuestLinkItem`:
+`GuestItem` is `AttachIssueRequest | GuestMessageItem | GuestSessionItem | GuestSelectionItem | GuestFileItem | GuestDiffItem | GuestLinkItem | GuestToolItem`:
 
 ```ts
 type GuestMessageItem = {
@@ -140,6 +140,12 @@ type GuestLinkItem = {
   kind: 'link';            // the user clicked an identifier or link `contributes.links` claims, with action "open"
   identifier: string;      // what the key or `{id}` matched, e.g. "DEMO-12"
   url?: string;            // the clicked link without its fragment and other query parameters; for an identifier in text, the link the first fillable template names; absent without one, when the identifier lacks `urls.identifier`'s shape, or when `urls.origin` is a wildcard
+};
+
+type GuestToolItem = {
+  kind: 'tool';            // the user clicked the open control of a tool card this extension's `contributes.tools` drew
+  tool: string;            // the name the card's rule matched: what OpenCode reported for a direct call ("tasks_get"), or for a Code Mode script that made one call, that call with dots as underscores (tasks.get → "tasks_get")
+  value: string;           // what `card.open.item` resolved to for that card or list row, at most 2,048 chars
 };
 ```
 
@@ -633,7 +639,8 @@ In `package.json`, declare the floor inside `openchamber`. In a bare manifest, d
       { "label": "Assignee", "value": "{output.fields.assignee.displayName}" },
       { "label": "Priority", "value": "{output.fields.priority.name}" }
     ],
-    "link": { "label": "Open in Jira", "url": "{output.url}" }
+    "link": { "label": "Open in Jira", "url": "{output.url}" },
+    "open": { "label": "Open in panel", "item": "{output.key}" }
   }
 }
 ```
@@ -644,13 +651,16 @@ In `package.json`, declare the floor inside `openchamber`. In a bare manifest, d
 | `status` | Optional `{ value, tones? }`. `value` is a template like the above. `tones` maps up to 16 status texts (1–64 chars, matched exactly) to `"neutral"` \| `"info"` \| `"success"` \| `"warning"` \| `"error"`; a status without an entry is neutral |
 | `fields` | Optional, 1–8 of `{ label, value }`: `label` plain text 1–40, `value` a template |
 | `link` | Optional `{ label, url }`: `label` plain text 1–40. `url` is `{output.path}` alone (the output holds the address), or an `https://` address written around `{output.path}` placeholders, which may also read `{settings.<id>}`: a `contributes.integration.settings` field declared without `secret` |
+| `open` | Optional `{ label, item }`: `label` plain text 1–40, `item` a template like `title`. Needs `panel.entry`. The control opens the extension (its rail panel, or its dialog with `attach: "dialog"`) with a `GuestToolItem` whose `value` is the resolved `item`. Adds no capability |
 
 At least one of `label`, `title`, `status`, `fields`. Unknown keys are refused. `card` without `output: "card"`, or the reverse, is `invalid-tools`, and the message names the place (`contributes.tools[0].card.link.url: …`).
 
-- An object output is one card. An array, or an object with an `items` array, is a list: one row per item with its label, title, first field and status, the first 200 items, no link. In a row `{output.path}` reads the item.
+- An object output is one card. An array, or an object with an `items` array, is a list: one row per item with its label, title, first field, status and open control, the first 200 items, no link. In a row `{output.path}` reads the item, so each row opens its own item.
 - A path that is absent, or holds `null`, a blank string, an object or an array, is missing. A part with nothing resolved is hidden. When no label, title, status or field resolves, or the output is not JSON, the chat shows the output as it would without the rule.
 - The link shows only for an `https` address without a user name or password, at most 2,048 characters. In a written address every placeholder has to resolve and each value is percent-encoded, so a value cannot change the host or path the manifest wrote; a value that would be a `.` or `..` path step gives no link. In the host a placeholder stands between dots or at either end: `https://tracker.example{output.path}` is refused, and a placeholder that ends the host lets its value choose the host. `https://{settings.site}/browse/{output.key}` works when `site` is a bare host name; a full address, a port or a path in the setting gives no link.
-- `card` requires a release newer than 2.7.0. OpenChamber 2.7.0 and earlier can reject the tool rule before checking the floor.
+- The open control shows only where the panel can open: not on a phone when the extension has no `panel.mobile`, and for a rail panel not in the mini chat, not without a chat or project in view, and not in a folder outside the extension's folders. A dialog extension's control shows wherever the card does. It is absent when `item` resolves to nothing or to more than 2,048 characters; a value is never cut.
+- A rail panel gets the item through `onItem`, also when it is already open or detached in a window of its own. Build it with the SDK from the release that ships `card.open`: the host waits for that SDK to confirm the item and reports a failed open when no confirmation comes.
+- `card` requires a release newer than 2.7.0. OpenChamber 2.7.0 and earlier can reject the tool rule before checking the floor. `card.open` requires a release newer than 2.8.2, and 2.8.2 and earlier reject it the same way.
 
 ### 3.2 Parse / version helpers
 
@@ -684,7 +694,7 @@ At least one of `label`, `title`, `status`, `fields`. Unknown keys are refused. 
 | `hostMessageSchema` / `guestMessageSchema` (`@openchamber/sdk/schemas`)                                           | Zod schemas for `postMessage` data |
 | `clampAttachRequest` / `clampStartSessionRequest` / `clampPromptRequest`                                          | Enforce field max lengths          |
 | `isGuestRequestPath` / `isGuestRequestResult` / `isStartSessionResult` / `isPromptResult` / `isServiceStatusResult` | Narrow result payloads             |
-| `isGuestAttachItem` / `isGuestMessageItem` / `isGuestSessionItem` / `isGuestLinkItem`                             | Narrow `ready.item`                |
+| `isGuestAttachItem` / `isGuestMessageItem` / `isGuestSessionItem` / `isGuestLinkItem` / `isGuestToolItem`         | Narrow `ready.item`                |
 | `clampBadgeCount` / `guestActionsNeedConversation`                                                                | Badge range; whether declared actions need `conversation` |
 | `isHostRequestErrorCode` / `resolveHostRequestErrorCode`                                                          | Error code validation              |
 

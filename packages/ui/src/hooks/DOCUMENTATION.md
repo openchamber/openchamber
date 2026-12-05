@@ -104,6 +104,7 @@ A hook here owns the lifetime of what it subscribes to. Mechanics that another m
 ### Directories and projects
 
 - Directory priority is session, worktree attachment or metadata, draft override, chat root, then the global directory. The hook and the imperative resolver share this one ordering.
+- `useEffectiveDirectory` follows the chat column it renders in, so a chat pinned beside the view reads its own session's folder, except in the detached panel window, where the folder that window follows wins for every caller. `useChatColumnDirectory` is the column's own folder in any window. `useVisibleDirectory` is the live form of `resolveEffectiveDirectory`: the window's view, which a pinned column does not change. A control that opens something in the view compares these two.
 - A managed chat never falls back to the active project, because that project's files, commands and skills would leak into the chat, and project actions would run inside the chat folder.
 - A concrete directory that resolves to no project owns nothing. Falling back to the active project there shows one project's knowledge under another project's name; the fallback exists only for states with no directory at all.
 - Settings has its own project selector and never activates a project, so reading another project's MCP servers does not relocate the rest of the app.

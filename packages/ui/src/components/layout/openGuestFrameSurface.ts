@@ -1,5 +1,5 @@
 import type { OpenSurfaceOptions } from '@openchamber/sdk';
-import { resolveEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
+import { resolveEffectiveDirectory, useVisibleDirectory } from '@/hooks/useEffectiveDirectory';
 import { openGuestSurfaceInContextWindow } from '@/lib/contextWindow/owner';
 import { useContextWindowStore } from '@/lib/contextWindow/store';
 import { isVSCodeRuntime } from '@/lib/desktop';
@@ -10,9 +10,34 @@ import type { InstalledGuest } from '@/lib/guests/types';
 import { isMiniChatWindow } from '@/lib/miniChatWindow';
 import { isMobileSurfaceRuntime } from '@/lib/runtimeSurface';
 import { pluginModeFromId, type ContextPanelMode } from '@/lib/surfaces/modes';
-import { zoneOfMode } from '@/lib/workspace/zones';
+import { zoneOfMode, type ContextZonePlacement } from '@/lib/workspace/zones';
 import { normalizeContextPanelDirectoryKey, useUIStore } from '@/stores/useUIStore';
 import { useRightSlotStore } from './rightSlot';
+
+type FrameSurfaceView = {
+  visibleDirectory: string | undefined;
+  detached: boolean;
+  chatCovered: boolean;
+  zones: ContextZonePlacement;
+};
+
+const viewRefusal = (mode: ContextPanelMode, directory: string | null, view: FrameSurfaceView): string | null => {
+  if (directory && normalizeContextPanelDirectoryKey(directory) !== normalizeContextPanelDirectoryKey(view.visibleDirectory ?? '')) {
+    return 'The requested panel belongs to a chat or project outside the current view.';
+  }
+  if (directory && view.detached) return null;
+  return !isMobileSurfaceRuntime() && view.chatCovered && zoneOfMode(view.zones, mode) === 'bottom'
+    ? 'The current page covers the requested panel.'
+    : null;
+};
+
+export const useFrameSurfaceInView = (mode: ContextPanelMode, directory: string | null): boolean => {
+  const visibleDirectory = useVisibleDirectory();
+  const detached = useContextWindowStore((state) => state.detached);
+  const chatCovered = useRightSlotStore((state) => state.chatCovered);
+  const zones = useUIStore((state) => state.contextSurfaceZones);
+  return viewRefusal(mode, directory, { visibleDirectory, detached, chatCovered, zones }) === null;
+};
 
 export const openGuestFrameSurface = (
   mode: ContextPanelMode,
@@ -30,18 +55,18 @@ export const openGuestFrameSurface = (
       return { ok: false, code: 'UNSUPPORTED', message: 'This extension has no panel here.' };
     }
   }
-  const visibleDirectory = resolveEffectiveDirectory() ?? '';
-  if (directory && normalizeContextPanelDirectoryKey(directory) !== normalizeContextPanelDirectoryKey(visibleDirectory)) {
-    return { ok: false, code: 'UNSUPPORTED', message: 'The requested panel belongs to a chat or project outside the current view.' };
-  }
-  if (directory && useContextWindowStore.getState().detached) {
+  const detached = useContextWindowStore.getState().detached;
+  const refusal = viewRefusal(mode, directory, {
+    visibleDirectory: resolveEffectiveDirectory(),
+    detached,
+    chatCovered: useRightSlotStore.getState().chatCovered,
+    zones: useUIStore.getState().contextSurfaceZones,
+  });
+  if (refusal) return { ok: false, code: 'UNSUPPORTED', message: refusal };
+  if (directory && detached) {
     return openGuestSurfaceInContextWindow(directory, options.tab !== undefined
       ? { tab: options.tab }
       : { guestId: guest.id, item: options.item, installationKey: guestPanelInstallationKey(guest) });
-  }
-  if (!isMobileSurfaceRuntime() && useRightSlotStore.getState().chatCovered
-    && zoneOfMode(useUIStore.getState().contextSurfaceZones, mode) === 'bottom') {
-    return { ok: false, code: 'UNSUPPORTED', message: 'The current page covers the requested panel.' };
   }
   return options.item === undefined
     ? openGuestSurface({ mode, directory, supported, options })
