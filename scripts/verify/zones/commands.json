@@ -45,7 +45,7 @@
         {
           "id": "project",
           "kind": "path",
-          "title": "Create normalizes spaces in a project command name and persists its description and template",
+          "title": "Create normalizes spaces in a project command name, persists its description and template, and the next edit saves to that command",
           "steps": [
             {"do": "open"},
             {"do": "click", "on": "sidebar.settings"},
@@ -65,12 +65,16 @@
             {"do": "file.expect", "path": ".opencode/commands/net-helper.md", "contains": "Review $ARGUMENTS in @src/api/client.ts"},
             {"do": "file.expect", "path": ".opencode/commands/net-helper.md", "contains": "description: Review local changes"},
             {"do": "gone", "on": "commands.name"},
+            {"do": "click", "on": "commands.description", "clicks": 3},
+            {"do": "type", "text": "Review staged changes"},
+            {"do": "click", "on": "settings.field", "item": "commands.template"},
+            {"do": "file.expect", "path": ".opencode/commands/net-helper.md", "contains": "description: Review staged changes"},
             {"do": "click", "on": "settings.close"},
             {"do": "reload"},
             {"do": "click", "on": "sidebar.settings"},
             {"do": "click", "on": "commands.row", "text": "/net-helper", "timeout": 60},
             {"do": "field", "on": "settings.field", "item": "commands.template", "equals": "Review $ARGUMENTS in @src/api/client.ts"},
-            {"do": "field", "on": "commands.description", "equals": "Review local changes"}
+            {"do": "field", "on": "commands.description", "equals": "Review staged changes"}
           ]
         },
         {
