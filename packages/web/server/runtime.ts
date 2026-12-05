@@ -1437,7 +1437,7 @@ void sessionTodosRuntime.start().catch((error) => {
   console.warn('[session-todos] failed to start:', error?.message ?? error);
 });
 
-const usageHistoryRuntime = createUsageHistoryRuntime({ dataDir: OPENCHAMBER_DATA_DIR, buildOpenCodeUrl, getOpenCodeAuthHeaders, globalEventHub: globalMessageStreamHub, chatRoots: [path.join(OPENCHAMBER_USER_CONFIG_ROOT, 'chats'), OPENCHAMBER_CHATS_DIR] });
+const usageHistoryRuntime = createUsageHistoryRuntime({ dataDir: OPENCHAMBER_DATA_DIR, buildOpenCodeUrl, getOpenCodeAuthHeaders, globalEventHub: globalMessageStreamHub, chatRoots: [path.join(OPENCHAMBER_USER_CONFIG_ROOT, 'chats'), OPENCHAMBER_CHATS_DIR], storageIdOf });
 usageHistoryRuntime.start();
 
 const chatDirectoryCleanupRuntime = createChatDirectoryCleanupRuntime({

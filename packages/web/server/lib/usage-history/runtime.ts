@@ -38,6 +38,7 @@ export interface UsageHistoryOptions {
   buildOpenCodeUrl: (route: string, query: string) => string;
   getOpenCodeAuthHeaders: () => Record<string, string>;
   chatRoots?: readonly string[];
+  storageIdOf?: (projectId: string) => string;
   globalEventHub?: Pick<ReturnType<typeof createGlobalMessageStreamHub>, 'subscribeEvent'>;
   now?: () => number;
   timeZone?: () => string;
@@ -114,6 +115,7 @@ export function createUsageHistoryRuntime({
   buildOpenCodeUrl,
   getOpenCodeAuthHeaders,
   chatRoots = [],
+  storageIdOf,
   globalEventHub,
   now = Date.now,
   timeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
@@ -396,7 +398,7 @@ export function createUsageHistoryRuntime({
     syncIfStale,
     status,
     read(range: HistoryRange) {
-      return { ...status(), ...readHistoryRange(load({ setAsideUnreadable: false }), range, chatRoots) };
+      return { ...status(), ...readHistoryRange(load({ setAsideUnreadable: false }), range, chatRoots, storageIdOf) };
     },
   };
 }
