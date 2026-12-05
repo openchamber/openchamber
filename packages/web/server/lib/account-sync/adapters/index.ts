@@ -47,7 +47,7 @@ const factories: AccountSyncAdapterFactory[] = [
   createMagicPromptsAdapter,
   createSnippetsAdapter,
   createAgentCommandAdapters,
-  createSkillsAdapter,
+  (services) => createSkillsAdapter(services),
   createPluginsAdapter,
   createSkillCatalogsAdapter,
   secrets,

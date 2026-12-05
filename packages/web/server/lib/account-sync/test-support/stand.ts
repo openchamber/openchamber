@@ -14,6 +14,7 @@ import { startFakeSyncServer, type FakeSyncServer } from './fake-sync-server.js'
 import { newSharedKeyring } from './test-keys.js';
 
 const serverEntry = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../index.js');
+const bundledOpenCode = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../../electron/resources/opencode-server');
 
 export type StandInstance = {
   name: string;
@@ -25,7 +26,6 @@ export type StandInstance = {
   api<Result = JsonObject>(route: string, init?: { method?: string; body?: unknown; query?: Record<string, string> }): Promise<Result>;
   syncNow(namespace?: string): Promise<void>;
   syncStatus(): Promise<{ configured: boolean; policy: SyncPolicy; status: SyncStatusSnapshot | null }>;
-  syncStatus(): Promise<JsonObject>;
   restart(): Promise<void>;
   log(): string;
 };
@@ -80,7 +80,7 @@ export const startStand = async ({ instances = 2, extraEnv = {}, deviceEnv = {},
           ...cleanEnv(), HOME: home, XDG_CONFIG_HOME: xdgConfig, XDG_DATA_HOME: path.join(base, 'xdg-data'),
           XDG_CACHE_HOME: path.join(base, 'xdg-cache'), XDG_STATE_HOME: path.join(base, 'xdg-state'),
           OPENCHAMBER_DATA_DIR: dataDir, OPENCHAMBER_RELAY_HOST: 'off', OPENCHAMBER_ACCOUNT_SYNC_DEV_CONFIG: configFile,
-          OPENCHAMBER_SKIP_OPENCODE_START: skipOpenCode, ...extraEnv, ...deviceEnv[name],
+          OPENCHAMBER_SKIP_OPENCODE_START: skipOpenCode, OPENCHAMBER_BUNDLED_OPENCODE_SERVER_DIR: bundledOpenCode, ...extraEnv, ...deviceEnv[name],
         },
         stdio: ['ignore', 'pipe', 'pipe'],
         detached: true,
@@ -115,7 +115,7 @@ export const startStand = async ({ instances = 2, extraEnv = {}, deviceEnv = {},
       async syncNow(namespace) {
         await instance.api('/api/openchamber-account/sync/now', { body: namespace ? { namespace } : {} });
       },
-      syncStatus: () => instance.api('/api/openchamber-account/sync/status'),
+      syncStatus: () => instance.api<{ configured: boolean; policy: SyncPolicy; status: SyncStatusSnapshot | null }>('/api/openchamber-account/sync/status'),
       async restart() {
         const current = child;
         if (current?.pid) process.kill(-current.pid, 'SIGTERM');
