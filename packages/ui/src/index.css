@@ -3031,7 +3031,7 @@ html.desktop-runtime .session-tabs-scroll[data-tabs-overflow] {
 html.desktop-runtime .session-tabs-scroll[data-tabs-overflow] .app-region-no-drag {
   -webkit-app-region: initial;
 }
-html.desktop-runtime:not(.oc-dialog-open, .oc-menu-open) .session-tabs-scroll[data-tabs-overflow] > .session-tab-slot[data-gap-in-view]::after {
+html.desktop-runtime:not(.oc-dialog-open, .oc-menu-open) .session-tabs-scroll[data-tabs-overflow] .session-tab-slot[data-gap-in-view]::after {
   content: '';
   position: absolute;
   inset-block: 0;

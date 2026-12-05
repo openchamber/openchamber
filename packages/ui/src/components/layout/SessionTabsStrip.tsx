@@ -378,7 +378,7 @@ export const SessionTabsStrip: React.FC<{
     setEdges((prev) => (prev.left === left && prev.right === right ? prev : { left, right }));
     const bounds = node.getBoundingClientRect();
     let prev: DOMRect | null = null;
-    for (const slot of node.querySelectorAll<HTMLElement>(':scope > .session-tab-slot')) {
+    for (const slot of node.querySelectorAll<HTMLElement>('.session-tab-slot')) {
       const rect = slot.getBoundingClientRect();
       const gapStart = prev ? Math.min(prev.right, rect.right) : 0;
       const gapEnd = prev ? Math.max(prev.left, rect.left) : 0;
@@ -427,60 +427,62 @@ export const SessionTabsStrip: React.FC<{
         style={maskImage ? { maskImage, WebkitMaskImage: maskImage } : undefined}
         data-tabs-overflow={edges.left || edges.right ? '' : undefined}
       >
-        <DndContext
-          sensors={sensors}
-          collisionDetection={closestCenter}
-          modifiers={[restrictToXAxis]}
-          onDragEnd={handleDragEnd}
-        >
-          <SortableContext items={tabIdsInOrder} strategy={isRtl ? rectSortingStrategy : horizontalListSortingStrategy}>
-            {tabs.map((tab, index) => (
-              <SessionTabItem
-                tabNumber={index + 1}
-                key={tab.id}
-                tab={tab}
-                isActive={tab.id === currentSessionId}
-                isPreview={tab.id === previewTabId}
-                suppressControls={tab.id === currentSessionId && suppressActiveTabControls}
-                onSelect={handleSelect}
-                onPin={pinTab}
-                onClose={handleClose}
-                renderMenu={renderMenu}
-                closeOtherTabs={handleCloseOthers}
-                onMenuOpenChangeComplete={onMenuOpenChangeComplete}
-                menuReturnsFocus={menuReturnsFocus}
-              >
-                {tab.id === currentSessionId ? children : null}
-              </SessionTabItem>
-            ))}
-          </SortableContext>
-        </DndContext>
-        {showDraftTab ? (
-          <div
-            role="tab"
-            aria-selected
-            className="app-region-no-drag session-tab-slot flex h-7 w-44 shrink-0 items-center rounded-md bg-interactive-selection px-2 text-interactive-selection-foreground"
-            data-active="true"
-            data-active-session-tab
+        <div role="presentation" className="flex h-full w-max flex-none items-center gap-1.5 overflow-clip">
+          <DndContext
+            sensors={sensors}
+            collisionDetection={closestCenter}
+            modifiers={[restrictToXAxis]}
+            onDragEnd={handleDragEnd}
           >
-            <Icon name="edit" className="me-1.5 size-3.5 shrink-0" />
-            <div className="session-tab-title min-w-0 flex-1 overflow-hidden whitespace-nowrap italic">
-              <span dir="auto" className="block max-w-full overflow-hidden whitespace-nowrap oc-ui-start-align text-[0.8125rem] font-medium leading-4">
-                {draftFirstLine || t('sessions.switcher.draftTitle')}
-              </span>
+            <SortableContext items={tabIdsInOrder} strategy={isRtl ? rectSortingStrategy : horizontalListSortingStrategy}>
+              {tabs.map((tab, index) => (
+                <SessionTabItem
+                  tabNumber={index + 1}
+                  key={tab.id}
+                  tab={tab}
+                  isActive={tab.id === currentSessionId}
+                  isPreview={tab.id === previewTabId}
+                  suppressControls={tab.id === currentSessionId && suppressActiveTabControls}
+                  onSelect={handleSelect}
+                  onPin={pinTab}
+                  onClose={handleClose}
+                  renderMenu={renderMenu}
+                  closeOtherTabs={handleCloseOthers}
+                  onMenuOpenChangeComplete={onMenuOpenChangeComplete}
+                  menuReturnsFocus={menuReturnsFocus}
+                >
+                  {tab.id === currentSessionId ? children : null}
+                </SessionTabItem>
+              ))}
+            </SortableContext>
+          </DndContext>
+          {showDraftTab ? (
+            <div
+              role="tab"
+              aria-selected
+              className="app-region-no-drag session-tab-slot flex h-7 w-44 shrink-0 items-center rounded-md bg-interactive-selection px-2 text-interactive-selection-foreground"
+              data-active="true"
+              data-active-session-tab
+            >
+              <Icon name="edit" className="me-1.5 size-3.5 shrink-0" />
+              <div className="session-tab-title min-w-0 flex-1 overflow-hidden whitespace-nowrap italic">
+                <span dir="auto" className="block max-w-full overflow-hidden whitespace-nowrap oc-ui-start-align text-[0.8125rem] font-medium leading-4">
+                  {draftFirstLine || t('sessions.switcher.draftTitle')}
+                </span>
+              </div>
             </div>
-          </div>
-        ) : null}
-        {showPendingTab ? (
-          <div
-            role="tab"
-            aria-selected
-            className="app-region-no-drag session-tab-slot flex h-7 w-44 shrink-0 items-center rounded-md bg-interactive-selection px-2"
-            data-active="true"
-          >
-            <div className="min-w-0 flex-1">{children}</div>
-          </div>
-        ) : null}
+          ) : null}
+          {showPendingTab ? (
+            <div
+              role="tab"
+              aria-selected
+              className="app-region-no-drag session-tab-slot flex h-7 w-44 shrink-0 items-center rounded-md bg-interactive-selection px-2"
+              data-active="true"
+            >
+              <div className="min-w-0 flex-1">{children}</div>
+            </div>
+          ) : null}
+        </div>
       </div>
       <Tooltip>
         <TooltipTrigger asChild>
