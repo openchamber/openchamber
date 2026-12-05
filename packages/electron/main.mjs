@@ -113,7 +113,7 @@ import { assertUpdaterCapability, enableMacosDirectContentsUpdates, readLinuxPac
 import { relaunchAfterExit } from './linux-relaunch.mjs';
 import { installLinuxPackage } from './linux-package-install.mjs';
 import { checkForDesktopUpdate, markDesktopUpdateDownloaded } from './updater-check.mjs';
-import { downloadDesktopUpdateWithProgress, handleDesktopUpdatePreferenceCommand, isAutoUpdateSupported, readAutoUpdateEnabled, startBackgroundDesktopUpdateDownload, tryInstallUpdateOnQuit } from './auto-update.mjs';
+import { createSystemShutdownTracker, downloadDesktopUpdateWithProgress, handleDesktopUpdatePreferenceCommand, isAutoUpdateSupported, readAutoUpdateEnabled, startBackgroundDesktopUpdateDownload, tryInstallUpdateOnQuit } from './auto-update.mjs';
 import { resolveUpdaterChannel } from './updater-channel.mjs';
 import { convertShortcutComboToAccelerator, MINI_CHAT_GLOBAL_SHORTCUT_SETTING_KEY, normalizeStoredShortcutCombo, selectMiniChatGlobalShortcutAction } from './mini-chat-global-shortcut.mjs';
 import {
@@ -505,6 +505,8 @@ const relaunchApp = () => {
   return 0;
 };
 
+const systemShutdown = createSystemShutdownTracker({ log, onCommitted: () => { state.quitRequested = true; } });
+
 const performConfirmedQuit = async ({ relaunch = false, installOnQuit = true } = {}) => {
   if (state.updateInstallPending) {
     log.info('[electron] quit suppressed: update install owns the exit');
@@ -513,8 +515,10 @@ const performConfirmedQuit = async ({ relaunch = false, installOnQuit = true } =
   if (state.quitInProgress) return;
   state.quitInProgress = true;
   backgroundWindowNotifications.stop();
-  log.info('[electron] quit started', { pid: process.pid, relaunch, installOnQuit });
-  const installAfterQuit = !relaunch && installOnQuit && state.pendingUpdate?.downloaded === true && isDesktopAutoUpdateEnabled();
+  const osShuttingDown = systemShutdown.isActive();
+  const effectiveInstallOnQuit = installOnQuit && !osShuttingDown;
+  log.info('[electron] quit started', { pid: process.pid, relaunch, installOnQuit: effectiveInstallOnQuit, systemShutdown: osShuttingDown });
+  const installAfterQuit = !relaunch && effectiveInstallOnQuit && state.pendingUpdate?.downloaded === true && isDesktopAutoUpdateEnabled();
   if (installAfterQuit) state.stopServerOnQuit = true;
 
   try {
@@ -522,12 +526,7 @@ const performConfirmedQuit = async ({ relaunch = false, installOnQuit = true } =
   } catch (error) {
     log.warn('[electron] background shutdown failed:', error);
   } finally {
-    if (installAfterQuit && tryInstallUpdateOnQuit({
-      app, autoUpdater, state, log, readAutoUpdateEnabled: isDesktopAutoUpdateEnabled, isLinuxPackageInstall,
-      onFallbackExit: () => app.exit(0),
-    })) {
-      return;
-    }
+    if (installAfterQuit && !systemShutdown.isActive() && tryInstallUpdateOnQuit({ app, autoUpdater, state, log, readAutoUpdateEnabled: isDesktopAutoUpdateEnabled, isLinuxPackageInstall, onFallbackExit: () => app.exit(0) })) return;
     app.exit(relaunch ? relaunchApp() : 0);
   }
 };
@@ -5426,6 +5425,7 @@ app.whenReady().then(async () => {
     emitToAllWindows('openchamber:system-resume', { timestamp: Date.now() });
     void idleUpdateController.noteResume();
   });
+  systemShutdown.attachApp({ app, BrowserWindow, powerMonitor });
 
   if (isBackgroundStart) {
     const { localOrigin, bootOutcome, apiBaseUrl, clientToken, requestHeaders } = await resolveInitialUrl();
