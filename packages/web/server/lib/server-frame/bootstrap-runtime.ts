@@ -209,6 +209,7 @@ export const createBootstrapRuntime = (dependencies: BootstrapDependencies) => {
           `http://localhost:${getServerPort()}`,
           `http://127.0.0.1:${getServerPort()}`,
         ],
+        uiSessionsEnabled: () => uiAuthController.enabled,
         issueUiSession: (req, res, account) => uiAuthController.issueAccountSession(req, res, account),
         issueTunnelSession: async (req, res, account, isAuthorized) => tunnelAuthController.issueAuthorizedSession({
           req,

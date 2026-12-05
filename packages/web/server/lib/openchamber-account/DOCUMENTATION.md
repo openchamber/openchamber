@@ -102,6 +102,20 @@ grant redeem route belong to `client-auth`; push sealing and sending belong to
   revoked there, and `bad_proof` for a missing, stale (more than five minutes
   off), replayed (nonce seen in the last ten minutes, kept in memory) or wrongly
   signed proof, or one whose device is not the device the grant was issued to.
+- The account login to this server is the same: the instance login only says
+  the owner signed in. The session goes to a browser that is a live member of
+  this machine's pinned members and signs this server's challenge
+  (`../ui-auth/DOCUMENTATION.md`, *Account sign-in*). The redeem asks the
+  service for a browser device (`browserDevice: { name, platform }` in,
+  `browserDevice: { id, token }` out, both only in `api-client.ts`) unless
+  this browser already has one here. `browser-devices.ts` keeps those devices in
+  `<data>/account-browser-devices.json` (mode 0600): per account, per browser
+  key id, `{ deviceId, token, apiUrl, encPub, signPub }`. Their tokens never
+  reach a browser; enrolments and their status go to `/v1/keys` with them.
+  Sign-out removes the account's records, and a record whose device the
+  members list as revoked is dropped. The same module answers whether a
+  browser session's device is still live (`isLive`, three-minute cache,
+  `wasLive` for the tunnel's synchronous check).
 - The relay route this machine heartbeats carries `sig`, the owner device's
   signature over `relayRouteMessage` (keyspace, incarnation, instance id, this
   device id, relay server id, relay URL, host encryption key). Without unlocked

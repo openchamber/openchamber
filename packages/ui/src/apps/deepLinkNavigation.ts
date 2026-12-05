@@ -219,6 +219,11 @@ export const createDeepLinkQueue = <Intent extends { type: string } & InstanceTa
   };
 
   return {
+    take: (matches: (intent: Intent) => boolean): boolean => {
+      if (!pending || switching || !matches(pending)) return false;
+      pending = null;
+      return true;
+    },
     apply: (intent: Intent): Promise<void> => {
       pending = intent;
       return flush();
@@ -244,8 +249,24 @@ useProjectsStore.subscribe((state, previous) => {
   queueMicrotask(() => void shareQueue.flush());
 });
 
+let openWelcomeAccount: (() => void) | null = null;
+
+const isAccountSettings = (intent: NavigationIntent): boolean => intent.type === 'settings' && intent.section === 'account';
+
 const applyDeepLinkIntent = (intent: NavigationIntent): void => {
+  if (openWelcomeAccount && isAccountSettings(intent)) {
+    openWelcomeAccount();
+    return;
+  }
   void queue.apply(intent);
+};
+
+export const routeAccountLinksToWelcome = (open: () => void): (() => void) => {
+  openWelcomeAccount = open;
+  if (queue.take(isAccountSettings)) open();
+  return () => {
+    if (openWelcomeAccount === open) openWelcomeAccount = null;
+  };
 };
 
 export const openDeepLinkUrl = (raw: string): void => applyDeepLinkUrl(raw);

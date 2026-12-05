@@ -135,7 +135,7 @@ export const SessionAuthGate: React.FC<SessionAuthGateProps> = ({
   const [errorMessage, setErrorMessage] = React.useState('');
   const [retryAfter, setRetryAfter] = React.useState<number | undefined>(undefined);
   const [isTunnelLocked, setIsTunnelLocked] = React.useState(false);
-  const [accountLoginAvailable, setAccountLoginAvailable] = React.useState(false);
+  const [accountLoginStatus, setAccountLoginStatus] = React.useState<{ available?: boolean; ended?: string } | undefined>(undefined);
   const [passkeyStatus, setPasskeyStatus] = React.useState<PasskeyStatus>(defaultPasskeyStatus);
   const [supportsPasskeys, setSupportsPasskeys] = React.useState(false);
   const [isPasskeyBusy, setIsPasskeyBusy] = React.useState(false);
@@ -260,7 +260,7 @@ export const SessionAuthGate: React.FC<SessionAuthGateProps> = ({
           return;
         }
         if (response.status === 401) {
-          let data: { tunnelLocked?: boolean; accountLogin?: { available?: boolean } } = {};
+          let data: { tunnelLocked?: boolean; accountLogin?: { available?: boolean; ended?: string } } = {};
           try {
             data = JSON.parse(responseText);
           } catch {
@@ -268,7 +268,7 @@ export const SessionAuthGate: React.FC<SessionAuthGateProps> = ({
           }
           resetTransientRetry();
           setIsTunnelLocked(data.tunnelLocked === true);
-          setAccountLoginAvailable(data.accountLogin?.available === true);
+          setAccountLoginStatus(data.accountLogin);
           setPasskeyStatus(latestPasskeyStatus);
           setState('locked');
           setRetryAfter(undefined);
@@ -787,7 +787,7 @@ export const SessionAuthGate: React.FC<SessionAuthGateProps> = ({
             </form>
           )}
 
-          <AccountSignIn available={accountLoginAvailable} />
+          <AccountSignIn reported={accountLoginStatus} />
 
           {showHostSwitcher && (
             <div className="w-full">

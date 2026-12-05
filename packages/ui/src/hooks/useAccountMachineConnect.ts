@@ -1,12 +1,15 @@
 import React from 'react';
 
-import type { AccountMachine, MachineConnectOutcome, MachineGrant } from '@/lib/account/machines';
+import { promptAccountKeys } from '@/lib/account/accountKeysPrompt';
+import { runMachineConnect, type MachineConnectProblem, type MachineConnector } from '@/lib/account/machineConnectFlow';
+import type { AccountMachine } from '@/lib/account/machines';
 import { openExternalUrl } from '@/lib/url';
 import { accountActions } from '@/stores/useOpenChamberAccountStore';
 
-export type MachineConnector = (machine: AccountMachine, granted: MachineGrant) => Promise<MachineConnectOutcome>;
-
-export type MachineConnectState = { machineId: string; phase: 'connecting' | 'approval' | 'failed' } | null;
+export type MachineConnectState =
+  | { machineId: string; phase: 'connecting' | 'approval' }
+  | { machineId: string; phase: 'failed'; problem: MachineConnectProblem }
+  | null;
 
 export type AccountMachineConnect = { connectState: MachineConnectState; connect: (machine: AccountMachine) => void };
 
@@ -14,28 +17,30 @@ export function useAccountMachineConnect(accountId: string, connector: MachineCo
   const [connectState, setConnectState] = React.useState<MachineConnectState>(null);
 
   const connect = React.useCallback((machine: AccountMachine) => {
-    const instanceId = machine.instanceId;
-    if (!connector || !instanceId) return;
-    const fail = () => setConnectState({ machineId: machine.id, phase: 'failed' });
+    if (!connector || !machine.instanceId) return;
     setConnectState({ machineId: machine.id, phase: 'connecting' });
-    void (async () => {
-      const granted = await accountActions.connectGrant(accountId, { instanceId, machineDeviceId: machine.id });
-      if (!granted.ok) return fail();
-      if (granted.value.status === 'rejected') {
-        if (!granted.value.approvalUrl) {
-          fail();
+    void runMachineConnect(accountId, machine, {
+      grant: accountActions.connectGrant,
+      connector,
+      requestKeys: promptAccountKeys,
+      openApproval: (url) => void openExternalUrl(url),
+    }).then((result) => {
+      switch (result) {
+        case 'connected':
+        case 'cancelled':
+          setConnectState(null);
+          return;
+        case 'approval':
+          setConnectState({ machineId: machine.id, phase: 'approval' });
+          return;
+        case 'stale':
+          setConnectState({ machineId: machine.id, phase: 'failed', problem: 'failed' });
           onStale();
           return;
-        }
-        void openExternalUrl(granted.value.approvalUrl);
-        setConnectState({ machineId: machine.id, phase: 'approval' });
-        return;
+        default:
+          setConnectState({ machineId: machine.id, phase: 'failed', problem: result });
       }
-      if (granted.value.status !== 'ok') return fail();
-      const outcome = await connector(machine, granted.value).catch((): MachineConnectOutcome => 'unreachable');
-      if (outcome === 'connected') setConnectState(null);
-      else fail();
-    })();
+    });
   }, [accountId, connector, onStale]);
 
   return { connectState, connect };

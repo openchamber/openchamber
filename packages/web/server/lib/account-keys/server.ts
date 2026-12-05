@@ -10,6 +10,7 @@ import type { RelayKeyStore } from '../relay/key-store.js';
 import type { Application } from '../shared/http-contracts.js';
 import { registerAccountKeysRoutes } from './routes.js';
 import { createKeyFile } from './key-file.js';
+import { createBrowserDevices, type BrowserDevices } from '../openchamber-account/browser-devices.js';
 import { channelMessageSchema, createAccountKeysRuntime, type AccountCredential, type AccountKeysChangedEvent, type AccountKeysRuntime } from '@openchamber/account-core';
 
 type AccountKeysRuntimeOptions = Parameters<typeof createAccountKeysRuntime>[0];
@@ -87,6 +88,7 @@ export const startServerAccounts = ({ dataDir, appVersion, broadcast, forgetSync
   relayKeyStore: RelayKeyStore;
 }) => {
   let keys: AccountKeysRuntime | null = null;
+  let browsers: BrowserDevices | null = null;
   const channels = createAccountChannels({ openSocket: openOutboundWebSocket });
   const account = startServerAccountRuntime({
     dataDir,
@@ -98,6 +100,7 @@ export const startServerAccounts = ({ dataDir, appVersion, broadcast, forgetSync
       keys?.accountsChanged();
     },
     onSignedOut: (accountId, deviceId) => {
+      browsers?.forget(accountId);
       keys?.forget(accountId, deviceId).catch((error) => console.warn('[account-keys] could not remove the account\'s keys:', error instanceof Error ? error.message : error));
     },
   });
@@ -111,9 +114,11 @@ export const startServerAccounts = ({ dataDir, appVersion, broadcast, forgetSync
     onUnauthorized: () => { void account.refresh(); },
   });
   keys = started;
+  browsers = createBrowserDevices({ dataDir, keys: started });
   return {
     account,
     keys: started,
+    browsers,
     channels,
     registerRoutes(app: Application) {
       registerAccountKeysRoutes(app, started);

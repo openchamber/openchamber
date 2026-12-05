@@ -1,5 +1,6 @@
 import React from 'react';
 
+import { AccountKeysDialog } from '@/components/sections/account/AccountKeysDialog';
 import { AccountMachines } from '@/components/sections/account/AccountMachines';
 import { SettingsSection } from '@/components/sections/shared/SettingsSection';
 import { useAccountStatusOnMount } from '@/hooks/useAccountOnOpen';
@@ -25,6 +26,7 @@ export const AccountMachinesSection: React.FC = () => {
           <AccountMachines accountId={account.id} siteUrl={account.siteUrl} connector={connector} surfaces={SERVER_SURFACES} />
         </SettingsSection>
       ))}
+      {connector ? <AccountKeysDialog /> : null}
     </>
   );
 };

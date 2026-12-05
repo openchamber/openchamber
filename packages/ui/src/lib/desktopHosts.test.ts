@@ -152,6 +152,29 @@ describe('importDesktopHostFromAccount', () => {
       nextTunnel = null;
     }
   });
+
+  test('a machine that refuses the device proof names its reason', async () => {
+    let code = 'device_not_member';
+    const host = await serveTestHttp((request, response) => {
+      if (request.url === '/health') {
+        response.end(JSON.stringify({ ok: true, serverId: 'server-a' }));
+        return;
+      }
+      response.statusCode = 403;
+      response.end(JSON.stringify({ error: 'device_proof_refused', code }));
+    });
+    const lanUrl = host.url.toString();
+    try {
+      stubRelay(async () => { throw new Error('relay tunnel reset'); });
+      await expect(withDesktopBridge(installIdBridge, () => importDesktopHostFromAccount(machineWith(lanUrl), granted, []))).rejects.toThrow('device_not_member');
+      code = 'machine_not_enrolled';
+      stubRelay(async () => { throw new Error('relay tunnel reset'); });
+      await expect(withDesktopBridge(installIdBridge, () => importDesktopHostFromAccount(machineWith(lanUrl), granted, []))).rejects.toThrow('machine_not_enrolled');
+    } finally {
+      host.close();
+      nextTunnel = null;
+    }
+  });
 });
 
 describe('importDesktopHostFromAccount identity', () => {

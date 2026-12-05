@@ -1,3 +1,5 @@
+import { promptAccountKeys } from '@/lib/account/accountKeysPrompt';
+import { runMachineConnect } from '@/lib/account/machineConnectFlow';
 import { openExternalUrl } from '@/lib/url';
 import { accountActions, useOpenChamberAccountStore } from '@/stores/useOpenChamberAccountStore';
 
@@ -12,11 +14,13 @@ const connectThroughAccount = async (instanceId: string): Promise<SavedInstanceS
     const machines = await accountActions.machines(account.id);
     const machine = machines.ok ? machines.value.find((entry) => entry.instanceId === instanceId) : undefined;
     if (!machine) continue;
-    const granted = await accountActions.connectGrant(account.id, { instanceId, machineDeviceId: machine.id });
-    if (!granted.ok) return 'unavailable';
-    if (granted.value.status === 'rejected' && granted.value.approvalUrl) void openExternalUrl(granted.value.approvalUrl);
-    if (granted.value.status !== 'ok') return 'unavailable';
-    return await connectAccountMachineWithGrant(machine, granted.value) === 'connected' ? 'switched' : 'unavailable';
+    const result = await runMachineConnect(account.id, machine, {
+      grant: accountActions.connectGrant,
+      connector: connectAccountMachineWithGrant,
+      requestKeys: promptAccountKeys,
+      openApproval: (url) => void openExternalUrl(url),
+    });
+    return result === 'connected' ? 'switched' : 'unavailable';
   }
   return 'unavailable';
 };

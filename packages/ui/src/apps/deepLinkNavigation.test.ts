@@ -4,7 +4,7 @@ import type { DeepLinkIntent } from './deepLinks';
 import { useInputStore } from '@/sync/input-store';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 
-import { createDeepLinkQueue, notificationTapIntent, openShortcutSession, type InstanceTarget, type NotificationTapData } from './deepLinkNavigation';
+import { createDeepLinkQueue, notificationTapIntent, openDeepLinkUrl, openShortcutSession, routeAccountLinksToWelcome, type InstanceTarget, type NotificationTapData } from './deepLinkNavigation';
 import type { SavedInstanceSwitchOutcome } from './mobileConnections';
 
 test('a notification names its session, the message it is about, and the server that sent it', () => {
@@ -17,6 +17,24 @@ test('a notification names its session, the message it is about, and the server 
 
 test('an account enrolment notification tap opens the account settings', () => {
   expect(notificationTapIntent({ url: 'openchamber://settings/account' })).toEqual({ type: 'settings', section: 'account' });
+});
+
+test('without a connected server, an account notification tap lands on the welcome screen\'s account section', () => {
+  let opened = 0;
+  const open = () => { opened += 1; };
+
+  openDeepLinkUrl('openchamber://settings/account');
+  const stopEarly = routeAccountLinksToWelcome(open);
+  expect(opened).toBe(1);
+
+  openDeepLinkUrl('openchamber://settings/account');
+  expect(opened).toBe(2);
+  openDeepLinkUrl('openchamber://settings/appearance');
+  expect(opened).toBe(2);
+  stopEarly();
+
+  openDeepLinkUrl('openchamber://settings/account');
+  expect(opened).toBe(2);
 });
 
 test('a question of a run without a session opens that run, on the server that sent it', () => {

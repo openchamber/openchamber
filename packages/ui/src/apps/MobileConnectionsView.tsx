@@ -56,7 +56,7 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
     connect, submitPassword, cancelPassword, saveConnection, removeConnection, setError, connectAccountMachine,
   } = conn;
   const savedIds = React.useMemo(() => new Set(connections.flatMap((connection) => [connection.instanceId, pushServerIdOf(connection)].filter((id): id is string => Boolean(id)))), [connections]);
-  const accountMachines = <MobileAccountMachines savedIds={savedIds} connector={connectAccountMachine} disabled={isBusy} />;
+  const accountMachines = <MobileAccountMachines savedIds={savedIds} connector={connectAccountMachine} disabled={isBusy} welcome={mode === 'welcome'} />;
 
   const [formTarget, setFormTarget] = React.useState<FormTarget | null>(null);
   const [url, setUrl] = React.useState('');

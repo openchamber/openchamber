@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { ConnectProof } from '@openchamber/account-core';
-import type { AccountMachine, MachineGrant } from '@/lib/account/machines';
+import { machineRefusalOf, type AccountMachine, type MachineGrant, type MachineRefusal } from '@/lib/account/machines';
 import { hasDesktopInvoke, invokeDesktop } from '@/lib/desktop';
 import { createRelayTunnelClient, isRelayLimitReached } from '@/lib/relay/tunnel-client';
 import { parsePairingConnectionPayload, type PairingEndpointCandidate } from '@/lib/connectionPayload';
@@ -103,7 +103,7 @@ type DesktopRedeemBody = {
 
 type DesktopRedeemResult =
   | { status: 'ok'; directUrl?: string; relay?: DesktopHostRelay; token: string }
-  | { status: 'failed'; answeredStatuses: number[] };
+  | { status: 'failed'; answeredStatuses: number[]; refusal: MachineRefusal | null };
 
 const redeemAnswerSchema = z.object({ clientToken: z.string().trim().min(1) });
 
@@ -111,6 +111,9 @@ const readRedeemedToken = async (response: Response): Promise<string | null> => 
   if (!response.ok) return null;
   return redeemAnswerSchema.safeParse(await response.json().catch(() => null)).data?.clientToken ?? null;
 };
+
+const readRefusal = async (response: Response): Promise<MachineRefusal | null> =>
+  (response.status === 403 ? machineRefusalOf(await response.json().catch(() => null)) : null);
 
 const healthServerIdSchema = z.object({ serverId: z.string().min(1) });
 
@@ -135,6 +138,7 @@ const redeemDesktopHostToken = async (
     body: JSON.stringify(body),
   };
   const answeredStatuses: number[] = [];
+  let refusal: MachineRefusal | null = null;
   for (const candidate of candidates) {
     if (candidate.kind === 'relay') {
       const tunnel = createRelayTunnelClient({ ...candidate.relay, grant: candidate.grant });
@@ -143,6 +147,7 @@ const redeemDesktopHostToken = async (
         const token = await readRedeemedToken(response);
         if (token) return { status: 'ok', relay: candidate.relay, token };
         answeredStatuses.push(response.status);
+        refusal ??= await readRefusal(response);
       } catch {
         continue;
       } finally {
@@ -158,11 +163,12 @@ const redeemDesktopHostToken = async (
       const token = await readRedeemedToken(response);
       if (token) return { status: 'ok', directUrl, token };
       answeredStatuses.push(response.status);
+      refusal ??= await readRefusal(response);
     } catch {
       continue;
     }
   }
-  return { status: 'failed', answeredStatuses };
+  return { status: 'failed', answeredStatuses, refusal };
 };
 
 const desktopRedeemDevice = async (clientLabel: string): Promise<DesktopRedeemBody> => {
@@ -261,6 +267,7 @@ export const importDesktopHostFromAccount = async (
   const body = { ...await desktopRedeemDevice('OpenChamber Desktop'), grant, proof, usesRelay };
   const redeemed = await redeemDesktopHostToken(candidates, '/api/client-auth/account-grant/redeem', body, machine.serverId);
   if (redeemed.status !== 'ok') {
+    if (redeemed.refusal) throw new Error(redeemed.refusal);
     const rejected = redeemed.answeredStatuses.some((status) => status < 500);
     throw new Error(rejected ? 'account-grant-rejected' : 'account-grant-unreachable');
   }

@@ -110,7 +110,10 @@ export type GrantVerification = z.infer<typeof grantVerifySchema>;
 const loginRedeemSchema = z.object({
   account: z.object({ id: z.string(), email: z.string(), name: z.string(), avatarUrl: z.string().nullable().catch(null), accessEpoch: z.number().int() }),
   access: z.enum(['owner', 'shared', 'member', 'viewer']),
+  browserDevice: z.object({ id: z.string().min(1).max(80), token: z.string().startsWith('oc_app_') }).optional(),
 });
+
+export type BrowserDeviceRequest = { name: string; platform: string };
 
 export type LoginRedemption = z.infer<typeof loginRedeemSchema>;
 
@@ -321,8 +324,8 @@ export const createAccountApiClient = ({ baseUrl, fetchImpl, userAgent }: {
       return rejectedOrFailure(answer);
     }),
 
-    redeemLogin: (token: string, code: string, codeVerifier: string) => attempt(async (): Promise<{ status: 'ok'; redemption: LoginRedemption } | { status: 'revoked' } | NotEnabled | Unreachable | Rejected> => {
-      const answer = await request('/v1/instance-logins/redeem', { method: 'POST', token, body: { code, codeVerifier } });
+    redeemLogin: (token: string, code: string, codeVerifier: string, browserDevice: BrowserDeviceRequest | null) => attempt(async (): Promise<{ status: 'ok'; redemption: LoginRedemption } | { status: 'revoked' } | NotEnabled | Unreachable | Rejected> => {
+      const answer = await request('/v1/instance-logins/redeem', { method: 'POST', token, body: browserDevice ? { code, codeVerifier, browserDevice } : { code, codeVerifier } });
       if (notEnabled(answer)) return { status: 'not_enabled' };
       if (answer.status === 401 && errorCode(answer) === 'token_revoked') return { status: 'revoked' };
       const parsed = loginRedeemSchema.safeParse(answer.body);

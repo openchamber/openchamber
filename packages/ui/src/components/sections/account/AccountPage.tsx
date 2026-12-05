@@ -15,6 +15,7 @@ import { cn } from '@/lib/utils';
 import { accountActions, useOpenChamberAccountStore } from '@/stores/useOpenChamberAccountStore';
 import { useAccountAvatar, useAccountRefreshOnOpen } from '@/hooks/useAccountOnOpen';
 import { machineConnector } from '@/lib/account/machineConnector';
+import { AccountKeysDialog } from './AccountKeysDialog';
 import { AccountMachines } from './AccountMachines';
 import { accountFailureMessage } from './accountFailure';
 
@@ -226,7 +227,7 @@ export const AccountPage: React.FC = () => {
           <AccountMachines accountId={account.id} siteUrl={account.siteUrl} connector={machineConnector()} />
         </SettingsSection>
       ))}
-
+      {machineConnector() ? <AccountKeysDialog /> : null}
 
       {accounts.length > 0 ? <AccountStorageSection accounts={accounts} /> : null}
     </SettingsPageLayout>

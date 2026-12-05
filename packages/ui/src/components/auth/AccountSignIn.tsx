@@ -4,7 +4,11 @@ import { Icon } from '@/components/icon/Icon';
 import { useI18n } from '@/lib/i18n';
 import { isDesktopShell } from '@/lib/desktop';
 import { getRuntimeApiBaseUrl } from '@/lib/runtime-switch';
+import { accountSignInUrl, isTerminalProblem } from '@/lib/account/browserLogin';
 import { useAccountLoginError } from '@/hooks/useAccountLoginError';
+import { useAccountBrowserStep } from '@/hooks/useAccountBrowserStep';
+import { AccountBrowserStep } from './AccountBrowserStep';
+import { parseAccountLoginStatus, PROBLEM_KEYS } from './accountSignInText';
 
 const ERROR_KEYS = {
   expired: 'sessionAuth.account.error.expired',
@@ -20,15 +24,24 @@ const isKnownError = (value: string): value is KnownError => Object.hasOwn(ERROR
 
 const startAccountSignIn = () => {
   const { pathname, search, hash } = window.location;
-  window.location.assign(`/auth/account/start?return=${encodeURIComponent(`${pathname}${search}${hash}`)}`);
+  void accountSignInUrl(`${pathname}${search}${hash}`).then((url) => window.location.assign(url));
 };
 
-export const AccountSignIn: React.FC<{ available: boolean }> = ({ available }) => {
+export const AccountSignIn: React.FC<{ reported: { available?: boolean; ended?: string } | undefined }> = ({ reported }) => {
   const { t } = useI18n();
+  const status = parseAccountLoginStatus(reported);
   const error = useAccountLoginError();
-  const offered = available && !isDesktopShell() && !getRuntimeApiBaseUrl();
+  const step = useAccountBrowserStep(status.browserRemoved);
+  const offered = status.available && !isDesktopShell() && !getRuntimeApiBaseUrl();
 
-  if (!offered && !error) return null;
+  if (step.view && !isTerminalProblem(step.view)) return <AccountBrowserStep step={step} />;
+
+  const problem = step.view?.kind === 'problem' ? t(PROBLEM_KEYS[step.view.reason]) : null;
+  const message = problem
+    ?? (status.browserRemoved ? t('sessionAuth.account.browser.problem.removed') : null)
+    ?? (error ? t(isKnownError(error) ? ERROR_KEYS[error] : 'sessionAuth.account.error.failed') : null);
+
+  if (!offered && !message) return null;
 
   return (
     <div className="flex w-full flex-col gap-2">
@@ -38,10 +51,8 @@ export const AccountSignIn: React.FC<{ available: boolean }> = ({ available }) =
           <span>{t('sessionAuth.account.signIn')}</span>
         </Button>
       )}
-      {error && (
-        <p role="alert" className="typography-meta text-center text-destructive">
-          {t(isKnownError(error) ? ERROR_KEYS[error] : 'sessionAuth.account.error.failed')}
-        </p>
+      {message && (
+        <p role="alert" className="typography-meta text-center text-destructive">{message}</p>
       )}
     </div>
   );

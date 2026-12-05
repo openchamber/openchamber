@@ -4,12 +4,15 @@ import { Icon } from '@/components/icon/Icon';
 import type { IconName } from '@/components/icon/icons';
 import { SETTINGS_HELPER_CLASS } from '@/components/sections/shared/SettingsSection';
 import { Button } from '@/components/ui/button';
-import { useAccountMachineConnect, type MachineConnectState, type MachineConnector } from '@/hooks/useAccountMachineConnect';
+import { useAccountMachineConnect, type MachineConnectState } from '@/hooks/useAccountMachineConnect';
 import { useAccountMachines } from '@/hooks/useAccountMachines';
+import type { MachineConnector } from '@/lib/account/machineConnectFlow';
 import { isConnectable, type AccountMachine } from '@/lib/account/machines';
 import { getCurrentIntlLocale, useI18n } from '@/lib/i18n';
 import { openExternalUrl } from '@/lib/url';
 import { cn } from '@/lib/utils';
+
+import { machineConnectProblemText } from './machineConnectProblem';
 
 type T = ReturnType<typeof useI18n>['t'];
 
@@ -94,7 +97,7 @@ const MachineRow: React.FC<{
           ))}
         </div>
         {own?.phase === 'approval' ? <p className="ps-6 typography-meta text-[var(--status-warning)]">{t('settings.account.machines.approvalNeeded')}</p> : null}
-        {own?.phase === 'failed' ? <p className="ps-6 typography-meta text-[var(--status-warning)]">{t('settings.account.machines.connectFailed')}</p> : null}
+        {own?.phase === 'failed' ? <p className="ps-6 typography-meta text-[var(--status-warning)]">{machineConnectProblemText(t, own.problem, machine.name)}</p> : null}
       </div>
       {onConnect && isConnectable(machine) ? (
         <div className="ps-6 @xl:ps-0">

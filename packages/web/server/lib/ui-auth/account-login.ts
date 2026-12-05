@@ -4,7 +4,7 @@ import type { Application, Request, Response } from '../shared/http-contracts.js
 import type { AccountLogin } from '../openchamber-account/server.js';
 import { ACCOUNT_LOGIN_CALLBACK_PATH } from '../openchamber-account/host-endpoints.js';
 import { getCurrentRequestOrigin } from './ui-passkeys.js';
-import type { PasskeyAccount } from './ui-passkeys.js';
+import { ACCOUNT_BROWSER_STEP_PARAM, browserDeviceRequest, createAccountBrowserStep, type BrowserSessionAccount } from './account-browser.js';
 
 const ACCOUNT_LOGIN_START_PATH = '/auth/account/start';
 const ACCOUNT_LOGIN_ERROR_PARAM = 'account_login_error';
@@ -20,6 +20,7 @@ interface Transaction {
   state: string;
   verifier: string;
   returnPath: string;
+  browserKeys: string[];
   createdAt: number;
 }
 
@@ -27,12 +28,14 @@ interface AccountLoginRouteDependencies {
   accountLogin: AccountLogin;
   advertisedOrigins: (req: Request) => Promise<Array<string | null | undefined>>;
   classifyRequestScope: (req: Request) => 'local' | 'tunnel' | 'unknown-public';
-  issueUiSession: (req: Request, res: Response, account: PasskeyAccount) => Promise<boolean>;
-  issueTunnelSession: (req: Request, res: Response, account: PasskeyAccount, isAuthorized: () => boolean) => Promise<boolean>;
+  uiSessionsEnabled: () => boolean;
+  issueUiSession: (req: Request, res: Response, account: BrowserSessionAccount) => Promise<boolean>;
+  issueTunnelSession: (req: Request, res: Response, account: BrowserSessionAccount, isAuthorized: () => boolean) => Promise<boolean>;
   now?: () => number;
 }
 
 const queryText = z.string().min(1).max(2048);
+const browserKeysQuery = z.string().max(256).transform((value) => value.split(',').filter((key) => /^[A-Za-z0-9_-]{43}$/.test(key)).slice(0, 4)).catch([]);
 const setCookieHeader = z.union([z.string().transform((value) => [value]), z.array(z.string())]).catch([]);
 
 const randomToken = (bytes: number) => crypto.randomBytes(bytes).toString('base64url');
@@ -71,14 +74,17 @@ export const safeReturnPath = (value: string | undefined) => {
   const url = URL.parse(value, RETURN_BASE);
   if (!url || url.origin !== RETURN_BASE || url.pathname.startsWith('/auth/')) return '/';
   url.searchParams.delete(ACCOUNT_LOGIN_ERROR_PARAM);
+  url.searchParams.delete(ACCOUNT_BROWSER_STEP_PARAM);
   return `${url.pathname}${url.search}${url.hash}`;
 };
 
-const withError = (returnPath: string, code: AccountLoginError) => {
+const withParam = (returnPath: string, name: string, value: string) => {
   const url = new URL(returnPath, RETURN_BASE);
-  url.searchParams.set(ACCOUNT_LOGIN_ERROR_PARAM, code);
+  url.searchParams.set(name, value);
   return `${url.pathname}${url.search}${url.hash}`;
 };
+
+const withError = (returnPath: string, code: AccountLoginError) => withParam(returnPath, ACCOUNT_LOGIN_ERROR_PARAM, code);
 
 const sameSecret = (left: string, right: string) => {
   const a = Buffer.from(left);
@@ -87,8 +93,17 @@ const sameSecret = (left: string, right: string) => {
 };
 
 export const registerAccountLoginRoutes = (app: Application, dependencies: AccountLoginRouteDependencies) => {
-  const { accountLogin, advertisedOrigins, classifyRequestScope, issueUiSession, issueTunnelSession, now = Date.now } = dependencies;
+  const { accountLogin, advertisedOrigins, classifyRequestScope, uiSessionsEnabled, issueUiSession, issueTunnelSession, now = Date.now } = dependencies;
   const transactions = new Map<string, Transaction>();
+  const browserStep = createAccountBrowserStep({
+    browsers: accountLogin.browsers,
+    isSecureRequest,
+    now,
+    issueUiSession,
+    issueTunnelSession: (req, res, account) => issueTunnelSession(req, res, account, () => accountLogin.isCurrent(account.accountId, account.accessEpoch)
+      && accountLogin.browsers.wasLive(account.accountId, account.browserDeviceId)),
+  });
+  browserStep.register(app);
 
   const sweep = () => {
     const cutoff = now() - TRANSACTION_TTL_MS;
@@ -130,7 +145,9 @@ export const registerAccountLoginRoutes = (app: Application, dependencies: Accou
       const id = randomToken(24);
       const state = randomToken(24);
       const verifier = randomToken(32);
-      transactions.set(id, { state, verifier, returnPath: safeReturnPath(queryText.safeParse(req.query.return).data), createdAt: now() });
+      transactions.set(id, {
+        state, verifier, returnPath: safeReturnPath(queryText.safeParse(req.query.return).data), browserKeys: browserKeysQuery.parse(req.query.browser), createdAt: now(),
+      });
 
       const url = new URL('/v1/auth/instance-login', target.apiUrl);
       url.searchParams.set('instance', target.instanceId);
@@ -155,20 +172,24 @@ export const registerAccountLoginRoutes = (app: Application, dependencies: Accou
       const code = queryText.safeParse(req.query.code);
       if (!code.success) return finish(req, res, withError(transaction.returnPath, 'cancelled'));
 
-      const redeemed = await accountLogin.redeem(code.data, transaction.verifier);
+      const target = accountLogin.target();
+      if (!target) return finish(req, res, withError(transaction.returnPath, 'unavailable'));
+      const known = accountLogin.browsers.find(target.accountId, target.apiUrl, transaction.browserKeys);
+      const redeemed = await accountLogin.redeem(code.data, transaction.verifier, known ? null : browserDeviceRequest(z.string().catch('').parse(req.headers['user-agent'])));
       if (redeemed.status === 'unavailable') return finish(req, res, withError(transaction.returnPath, 'unavailable'));
-      if (redeemed.status === 'rejected') return finish(req, res, withError(transaction.returnPath, 'rejected'));
+      if (redeemed.status === 'rejected' || redeemed.account.id !== target.accountId) return finish(req, res, withError(transaction.returnPath, 'rejected'));
       if (redeemed.access !== 'owner') return finish(req, res, withError(transaction.returnPath, 'not_owner'));
 
-      const account = { accountId: redeemed.account.id, accessEpoch: redeemed.account.accessEpoch };
       const scope = classifyRequestScope(req);
-      if (scope === 'tunnel' || scope === 'unknown-public') {
-        const issued = await issueTunnelSession(req, res, account, () => accountLogin.isCurrent(account.accountId, account.accessEpoch));
-        if (!issued) return finish(req, res, withError(transaction.returnPath, 'unavailable'));
-      } else {
-        await issueUiSession(req, res, account);
-      }
-      return finish(req, res, transaction.returnPath);
+      const tunnel = scope === 'tunnel' || scope === 'unknown-public';
+      if (!tunnel && !uiSessionsEnabled()) return finish(req, res, transaction.returnPath);
+      const device = known ? { id: known.deviceId, token: known.token, keyId: known.keyId } : redeemed.browserDevice ? { ...redeemed.browserDevice, keyId: null } : null;
+      if (!device) return finish(req, res, withError(transaction.returnPath, 'unavailable'));
+      appendCookie(res, browserStep.open(req, {
+        account: { accountId: redeemed.account.id, accessEpoch: redeemed.account.accessEpoch },
+        tunnel, returnPath: transaction.returnPath, instanceId: target.instanceId, apiUrl: target.apiUrl, device,
+      }));
+      return finish(req, res, withParam(transaction.returnPath, ACCOUNT_BROWSER_STEP_PARAM, 'browser'));
     } catch (error) {
       next(error);
     }

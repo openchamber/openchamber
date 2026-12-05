@@ -117,4 +117,11 @@ export const toAccountMachines = (
   }).sort((a, b) => Number(b.instanceId !== null) - Number(a.instanceId !== null) || Number(b.online) - Number(a.online) || (b.lastSeenAt ?? 0) - (a.lastSeenAt ?? 0));
 };
 
-export type MachineConnectOutcome = 'connected' | 'unreachable' | 'rejected';
+export const machineRefusalCodeSchema = z.enum(['machine_not_enrolled', 'device_not_member', 'bad_proof']);
+export type MachineRefusal = z.infer<typeof machineRefusalCodeSchema>;
+
+const machineRefusalSchema = z.object({ error: z.literal('device_proof_refused'), code: machineRefusalCodeSchema });
+
+export const machineRefusalOf = (body: unknown): MachineRefusal | null => machineRefusalSchema.safeParse(body).data?.code ?? null;
+
+export type MachineConnectOutcome = 'connected' | 'unreachable' | 'rejected' | MachineRefusal;

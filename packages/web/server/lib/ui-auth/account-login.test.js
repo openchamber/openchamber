@@ -10,6 +10,8 @@ import { createTunnelAuth } from '../tunnels/tunnel-auth.js';
 import { registerAccountLoginRoutes, safeReturnPath } from './account-login.js';
 import { createApiAuthGate } from '../server-frame/api-auth-gate.js';
 import { clientConnections } from '../client-auth/client-connections.js';
+import { createBrowserDevices } from '../openchamber-account/browser-devices.js';
+import { browserLoginMessage, keyId, toBase64Url } from '@openchamber/account-core';
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-account-login-test-'));
 let createUiAuth;
@@ -28,17 +30,50 @@ afterAll(() => {
 const HOST = 'localhost:4000';
 const ORIGIN = `http://${HOST}`;
 
+const BROWSER_DEVICE = 'browser-device-0001';
+const HOST_DEVICE = 'host-device-00000001';
+
 const createStand = ({ access = 'owner', password = 'secret' } = {}) => {
   const lease = { accountId: 'acc-1', accessEpoch: 3, valid: true };
   const challenges = [];
+  const clock = { now: 1_700_000_000_000 };
+  const keys = {
+    state: 'ready',
+    members: { deviceId: HOST_DEVICE, keyspace: 'acct:acc-1', incarnation: 'AAAAAAAAAAAAAAAAAAAAAA', head: { seq: 2, digest: 'd' }, devices: [] },
+  };
+  const apiCalls = [];
+  const enrolments = new Map();
+  const fetchImpl = vi.fn(async (url, init) => {
+    const { pathname } = new URL(url);
+    const body = init.body ? JSON.parse(init.body) : null;
+    apiCalls.push({ method: init.method, pathname, auth: init.headers.get('authorization'), body });
+    if (init.method === 'POST' && pathname === '/v1/keys/enrolments') {
+      enrolments.set(body.id, { status: 'pending' });
+      return new Response(JSON.stringify({ expiresAt: 1_700_000_600 }), { status: 200 });
+    }
+    const enrolment = enrolments.get(pathname.split('/').pop());
+    if (init.method === 'GET' && enrolment) return new Response(JSON.stringify(enrolment), { status: 200 });
+    return new Response(JSON.stringify({ error: 'not_found' }), { status: 404 });
+  });
+  const browsers = createBrowserDevices({
+    dataDir: fs.mkdtempSync(path.join(dataDir, 'stand-')),
+    keys: { members: async () => (keys.state === 'ready' ? keys.members : null), status: () => [{ accountId: 'acc-1', keys: keys.state }] },
+    now: () => clock.now,
+    fetchImpl,
+  });
   const accountLogin = {
     target: () => (lease.valid ? { apiUrl: 'https://api.example.test', instanceId: 'inst-1', accountId: lease.accountId, accessEpoch: lease.accessEpoch } : null),
-    redeem: vi.fn(async (code, verifier) => {
+    redeem: vi.fn(async (code, verifier, browserDevice) => {
       const challenge = crypto.createHash('sha256').update(verifier).digest('base64url');
       if (code !== 'oc_login_good' || !challenges.includes(challenge)) return { status: 'rejected', reason: 'invalid_code' };
-      return { status: 'ok', account: { id: lease.accountId, email: 'a@example.test', name: 'A', accessEpoch: lease.accessEpoch }, access };
+      return {
+        status: 'ok', account: { id: lease.accountId, email: 'a@example.test', name: 'A', accessEpoch: lease.accessEpoch }, access,
+        browserDevice: browserDevice ? { id: BROWSER_DEVICE, token: 'oc_app_browser' } : null,
+      };
     }),
     isCurrent: (accountId, accessEpoch) => lease.valid && accountId === lease.accountId && accessEpoch >= lease.accessEpoch,
+    browserLive: (accountId, deviceId) => browsers.isLive(accountId, deviceId),
+    browsers,
   };
   const uiAuth = createUiAuth({ password, accountLogin });
   const tunnelAuth = createTunnelAuth();
@@ -47,10 +82,13 @@ const createStand = ({ access = 'owner', password = 'secret' } = {}) => {
     accountLogin,
     advertisedOrigins: async () => [ORIGIN, 'https://tunnel.example.com'],
     classifyRequestScope: (req) => tunnelAuth.classifyRequestScope(req),
+    uiSessionsEnabled: () => uiAuth.enabled,
     issueUiSession: (req, res, account) => uiAuth.issueAccountSession(req, res, account),
     issueTunnelSession: async (req, res, account, isAuthorized) => tunnelAuth.issueAuthorizedSession({ req, res, isAuthorized, account, sessionTtlMs: 60_000 }),
+    now: () => clock.now,
   });
   app.post('/auth/session', express.json(), (req, res) => uiAuth.handleSessionCreate(req, res));
+  app.get('/auth/session', (req, res) => uiAuth.handleSessionStatus(req, res));
   app.get('/probe', (req, res, next) => uiAuth.requireAuth(req, res, next), (_req, res) => res.json({ ok: true }));
   app.get('/tunnel-probe', (req, res) => res.json({ ok: Boolean(tunnelAuth.getTunnelSessionFromRequest(req)) }));
   app.post('/auth/url-token', (req, res) => uiAuth.handleUrlAuthToken(req, res));
@@ -62,16 +100,52 @@ const createStand = ({ access = 'owner', password = 'secret' } = {}) => {
     streams.push(res);
   });
 
-  const start = async (host = HOST, returnPath = '/sessions/abc?tab=chat', headers = {}) => {
-    const response = await request(app).get('/auth/account/start').query({ return: returnPath }).set('Host', host).set(headers);
+  const start = async (host = HOST, returnPath = '/sessions/abc?tab=chat', headers = {}, browserKeys = '') => {
+    const response = await request(app).get('/auth/account/start').query({ return: returnPath, ...(browserKeys ? { browser: browserKeys } : {}) }).set('Host', host).set(headers);
     const location = new URL(response.headers.location);
     challenges.push(location.searchParams.get('code_challenge'));
     const cookie = response.headers['set-cookie'][0].split(';')[0];
     return { response, location, cookie, state: location.searchParams.get('state') };
   };
   const callback = (cookie, query, host = HOST, headers = {}) => request(app).get('/auth/account/callback').query(query).set('Host', host).set('Cookie', cookie).set(headers);
+  const member = (browser, { id = BROWSER_DEVICE, revoked = false } = {}) => {
+    keys.members = { ...keys.members, devices: [...keys.members.devices.filter((device) => device.id !== id), { id, kind: 'browser', encPub: browser.encPub, signPub: browser.signPub, revoked }] };
+  };
 
-  return { app, lease, accountLogin, uiAuth, tunnelAuth, start, callback, streams };
+  return { app, lease, clock, keys, accountLogin, uiAuth, tunnelAuth, start, callback, streams, member, apiCalls, enrolments };
+};
+
+const createBrowser = async () => {
+  const subtle = globalThis.crypto.subtle;
+  const encryption = await subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits']);
+  const signing = await subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign', 'verify']);
+  const signRaw = new Uint8Array(await subtle.exportKey('raw', signing.publicKey));
+  return {
+    encPub: toBase64Url(new Uint8Array(await subtle.exportKey('raw', encryption.publicKey))),
+    signPub: toBase64Url(signRaw),
+    keyId: await keyId(signRaw),
+    sign: async (message) => toBase64Url(new Uint8Array(await subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, signing.privateKey, message))),
+  };
+};
+
+const stepCookieOf = (response) => (response.headers['set-cookie'] ?? []).find((value) => value.startsWith('oc_account_browser='))?.split(';')[0];
+
+const openStep = async (stand, { host = HOST, headers = {}, browserKeys = '' } = {}) => {
+  const { cookie, state } = await stand.start(host, '/sessions/abc?tab=chat', headers, browserKeys);
+  const response = await stand.callback(cookie, { code: 'oc_login_good', state }, host, headers);
+  const step = stepCookieOf(response);
+  const call = (method, route, body) => {
+    const pending = request(stand.app)[method](`/auth/account/browser${route}`).set('Host', host).set('Cookie', step).set(headers);
+    return body === undefined ? pending : pending.send(body);
+  };
+  return { response, step, call };
+};
+
+const prove = async (stand, browser, call, answer, { at = stand.clock.now, sig } = {}) => {
+  const message = await browserLoginMessage({
+    keyspace: answer.keyspace, incarnation: answer.incarnation, instanceId: answer.instanceId, browserDeviceId: answer.deviceId, challenge: answer.challenge, at,
+  });
+  return call('post', '/prove', { at, sig: sig ?? await browser.sign(message) });
 };
 
 const sessionCookieOf = (response) => (response.headers['set-cookie'] ?? []).find((value) => value.startsWith('oc_ui_session_4000='))?.split(';')[0];
@@ -120,18 +194,100 @@ describe('account login start', () => {
 });
 
 describe('account login callback', () => {
-  it('signs the owner in with a session bound to the account and returns to the stored path', async () => {
+  it('opens nothing by itself: the browser has to be added to the account first', async () => {
     const stand = createStand();
-    const { cookie, state } = await stand.start();
-    const response = await stand.callback(cookie, { code: 'oc_login_good', state });
+    const { response, step, call } = await openStep(stand);
     expect(response.status).toBe(302);
-    expect(response.headers.location).toBe('/sessions/abc?tab=chat');
-    expect(response.headers['cache-control']).toBe('no-store');
-    expect(response.headers['referrer-policy']).toBe('no-referrer');
+    expect(response.headers.location).toBe('/sessions/abc?tab=chat&account_login=browser');
     expect(response.headers['set-cookie']).toContain('oc_account_login=; Path=/auth/account; HttpOnly; SameSite=Lax; Max-Age=0');
-    const session = sessionCookieOf(response);
-    expect(decodeJwt(session)).toMatchObject({ type: 'ui-session', accountId: 'acc-1', accessEpoch: 3 });
+    expect(sessionCookieOf(response)).toBeUndefined();
+    expect(step).toMatch(/^oc_account_browser=[\w-]+$/);
+    expect(stand.accountLogin.redeem.mock.calls[0][2]).toEqual({ name: 'Browser', platform: 'web' });
+    expect((await call('get', '')).body).toEqual({ state: 'keys', accountId: 'acc-1' });
+    const browser = await createBrowser();
+    expect((await call('post', '/keys', { encPub: browser.encPub, signPub: browser.signPub })).body)
+      .toEqual({ state: 'enrol', keyspace: 'acct:acc-1', deviceId: BROWSER_DEVICE, ended: null, accountId: 'acc-1' });
+    expect((await call('post', '/prove', { at: stand.clock.now, sig: 'AAAA' })).status).toBe(400);
+    expect((await request(stand.app).get('/probe').set('Host', HOST).set('Cookie', step)).status).toBe(401);
+  });
+
+  it('posts the enrolment with the browser device token and lets the browser in once an enrolled device approved it', async () => {
+    const stand = createStand();
+    const browser = await createBrowser();
+    const { call } = await openStep(stand);
+    await call('post', '/keys', { encPub: browser.encPub, signPub: browser.signPub });
+    const enrolment = { id: 'enrolment-id-000001', enrolNonce: 'bm9uY2U', tag: 'dGFn', commit: 'Y29tbWl0' };
+    const waiting = await call('post', '/enrolment', enrolment);
+    expect(waiting.body).toMatchObject({ state: 'waiting', enrolmentId: enrolment.id, expiresAt: 1_700_000_600_000, challenge: null });
+    const posted = stand.apiCalls.find((entry) => entry.pathname === '/v1/keys/enrolments');
+    expect(posted).toMatchObject({ method: 'POST', auth: 'Bearer oc_app_browser', body: { ...enrolment, encPub: browser.encPub, signPub: browser.signPub } });
+    stand.enrolments.set(enrolment.id, { status: 'approved' });
+    stand.member(browser);
+    const ready = await call('get', '');
+    expect(ready.body).toMatchObject({ state: 'prove', keyspace: 'acct:acc-1', instanceId: 'inst-1', deviceId: BROWSER_DEVICE });
+    const done = await prove(stand, browser, call, ready.body);
+    expect(done.body).toEqual({ state: 'done', returnPath: '/sessions/abc?tab=chat' });
+    const session = sessionCookieOf(done);
+    expect(decodeJwt(session)).toMatchObject({ type: 'ui-session', accountId: 'acc-1', accessEpoch: 3, browserDeviceId: BROWSER_DEVICE });
     expect((await request(stand.app).get('/probe').set('Host', HOST).set('Cookie', session)).status).toBe(200);
+  });
+
+  it('signs a browser that already is a member in after it signs the host challenge, and reuses its browser device', async () => {
+    const stand = createStand();
+    const browser = await createBrowser();
+    const first = await openStep(stand);
+    await first.call('post', '/keys', { encPub: browser.encPub, signPub: browser.signPub });
+    stand.member(browser);
+    await first.call('delete', '');
+    const { call } = await openStep(stand, { browserKeys: browser.keyId });
+    expect(stand.accountLogin.redeem.mock.calls[1][2]).toBeNull();
+    const answer = (await call('post', '/keys', { encPub: browser.encPub, signPub: browser.signPub })).body;
+    expect(answer.state).toBe('prove');
+    const done = await prove(stand, browser, call, answer);
+    expect(done.body.state).toBe('done');
+    expect(decodeJwt(sessionCookieOf(done)).browserDeviceId).toBe(BROWSER_DEVICE);
+    expect((await call('get', '')).status).toBe(404);
+  });
+
+  it('refuses a wrong signature, a stale one and a replayed challenge', async () => {
+    const stand = createStand();
+    const browser = await createBrowser();
+    const other = await createBrowser();
+    stand.member(browser);
+    const wrong = await openStep(stand);
+    const answer = (await wrong.call('post', '/keys', { encPub: browser.encPub, signPub: browser.signPub })).body;
+    const refused = await prove(stand, other, wrong.call, answer);
+    expect(refused.body).toEqual({ state: 'ended', reason: 'refused' });
+    expect(sessionCookieOf(refused)).toBeUndefined();
+    expect((await wrong.call('get', '')).status).toBe(404);
+
+    const stale = await openStep(stand, { browserKeys: browser.keyId });
+    const staleAnswer = (await stale.call('post', '/keys', { encPub: browser.encPub, signPub: browser.signPub })).body;
+    expect((await prove(stand, browser, stale.call, staleAnswer, { at: stand.clock.now - 10 * 60_000 })).body).toEqual({ state: 'ended', reason: 'refused' });
+  });
+
+  it('refuses a removed browser and another device posing as it', async () => {
+    const stand = createStand();
+    const browser = await createBrowser();
+    stand.member(browser, { revoked: true });
+    const removed = await openStep(stand);
+    expect((await removed.call('post', '/keys', { encPub: browser.encPub, signPub: browser.signPub })).body).toEqual({ state: 'ended', reason: 'removed', accountId: 'acc-1' });
+
+    const impostor = await createBrowser();
+    stand.member(browser);
+    const posing = await openStep(stand);
+    expect((await posing.call('post', '/keys', { encPub: impostor.encPub, signPub: impostor.signPub })).body).toEqual({ state: 'ended', reason: 'removed', accountId: 'acc-1' });
+
+    await openStep(stand, { browserKeys: browser.keyId });
+    expect(stand.accountLogin.redeem.mock.calls[2][2]).not.toBeNull();
+  });
+
+  it('says so when this server is not part of the account storage', async () => {
+    const stand = createStand();
+    stand.keys.state = 'needs-setup';
+    const browser = await createBrowser();
+    const { call } = await openStep(stand);
+    expect((await call('post', '/keys', { encPub: browser.encPub, signPub: browser.signPub })).body).toEqual({ state: 'unavailable', reason: 'needs_setup', accountId: 'acc-1' });
   });
 
   it('rejects a wrong or missing state without redeeming, and the transaction is spent', async () => {
@@ -146,13 +302,13 @@ describe('account login callback', () => {
     expect(stand.accountLogin.redeem).not.toHaveBeenCalled();
   });
 
-  it('refuses a replayed transaction after a successful sign-in', async () => {
+  it('refuses a replayed transaction', async () => {
     const stand = createStand();
     const { cookie, state } = await stand.start();
     await stand.callback(cookie, { code: 'oc_login_good', state });
     const replay = await stand.callback(cookie, { code: 'oc_login_good', state });
     expect(replay.headers.location).toBe('/?account_login_error=expired');
-    expect(sessionCookieOf(replay)).toBeUndefined();
+    expect(stepCookieOf(replay)).toBeUndefined();
     expect(stand.accountLogin.redeem).toHaveBeenCalledTimes(1);
   });
 
@@ -161,7 +317,7 @@ describe('account login callback', () => {
     const { cookie, state } = await stand.start();
     const response = await stand.callback(cookie, { code: 'oc_login_good', state });
     expect(response.headers.location).toBe('/sessions/abc?tab=chat&account_login_error=not_owner');
-    expect(sessionCookieOf(response)).toBeUndefined();
+    expect(stepCookieOf(response)).toBeUndefined();
   });
 
   it('reports a code the account service rejects', async () => {
@@ -171,15 +327,18 @@ describe('account login callback', () => {
     expect(response.headers.location).toBe('/sessions/abc?tab=chat&account_login_error=rejected');
   });
 
-  it('issues a tunnel session on the tunnel host that ends with the account lease', async () => {
+  it('issues a tunnel session on the tunnel host only to a member browser, ending with the account lease', async () => {
     const stand = createStand();
+    const browser = await createBrowser();
+    stand.member(browser);
     stand.tunnelAuth.setActiveTunnel({ tunnelId: 'tunnel-1', publicUrl: 'https://tunnel.example.com' });
     const forwarded = { 'X-Forwarded-Proto': 'https' };
-    const { response: started, cookie, state } = await stand.start('tunnel.example.com', '/', forwarded);
-    expect(started.headers['set-cookie'][0]).toMatch(/; Secure$/);
-    const response = await stand.callback(cookie, { code: 'oc_login_good', state }, 'tunnel.example.com', forwarded);
-    expect(response.headers.location).toBe('/');
-    const tunnelCookie = response.headers['set-cookie'].find((value) => value.startsWith('oc_tunnel_session=')).split(';')[0];
+    const { response, call } = await openStep(stand, { host: 'tunnel.example.com', headers: forwarded });
+    expect(response.headers.location).toBe('/sessions/abc?tab=chat&account_login=browser');
+    expect(response.headers['set-cookie'].some((value) => value.startsWith('oc_tunnel_session='))).toBe(false);
+    const answer = (await call('post', '/keys', { encPub: browser.encPub, signPub: browser.signPub })).body;
+    const done = await prove(stand, browser, call, answer);
+    const tunnelCookie = done.headers['set-cookie'].find((value) => value.startsWith('oc_tunnel_session=')).split(';')[0];
     const probe = () => request(stand.app).get('/tunnel-probe').set('Host', 'tunnel.example.com').set('Cookie', tunnelCookie);
     expect((await probe()).body.ok).toBe(true);
     stand.lease.accessEpoch = 4;
@@ -188,9 +347,12 @@ describe('account login callback', () => {
 });
 
 describe('account-bound sessions', () => {
-  const signIn = async (stand) => {
-    const { cookie, state } = await stand.start();
-    return sessionCookieOf(await stand.callback(cookie, { code: 'oc_login_good', state }));
+  const signIn = async (stand, browser) => {
+    const resolved = browser ?? await createBrowser();
+    stand.member(resolved);
+    const { call } = await openStep(stand);
+    const answer = (await call('post', '/keys', { encPub: resolved.encPub, signPub: resolved.signPub })).body;
+    return sessionCookieOf(await prove(stand, resolved, call, answer));
   };
 
   it('stops accepting the session once the owner epoch moves past it', async () => {
@@ -207,6 +369,32 @@ describe('account-bound sessions', () => {
     expect((await request(stand.app).get('/probe').set('Host', HOST).set('Cookie', session)).status).toBe(401);
   });
 
+  it('ends the session of a browser removed from the account at the next check and says why', async () => {
+    const stand = createStand();
+    const browser = await createBrowser();
+    const session = await signIn(stand, browser);
+    stand.member(browser, { revoked: true });
+    const probe = () => request(stand.app).get('/probe').set('Host', HOST).set('Cookie', session);
+    expect((await probe()).status).toBe(200);
+    stand.clock.now += 3 * 60_000;
+    const refused = await probe();
+    expect(refused.status).toBe(401);
+    const marker = refused.headers['set-cookie'].find((value) => value.startsWith('oc_account_ended=')).split(';')[0];
+    expect(marker).toBe('oc_account_ended=browser_removed');
+    const status = await request(stand.app).get('/auth/session').set('Host', HOST).set('Cookie', marker);
+    expect(status.status).toBe(401);
+    expect(status.body.accountLogin).toEqual({ available: true, ended: 'browser_removed' });
+    expect(status.headers['set-cookie']).toContain('oc_account_ended=; Path=/auth/session; HttpOnly; SameSite=Strict; Max-Age=0');
+  });
+
+  it('keeps the session while the account service cannot be asked', async () => {
+    const stand = createStand();
+    const session = await signIn(stand);
+    stand.keys.state = 'offline';
+    stand.clock.now += 3 * 60_000;
+    expect((await request(stand.app).get('/probe').set('Host', HOST).set('Cookie', session)).status).toBe(200);
+  });
+
   it('leaves password sessions alone whatever the account state', async () => {
     const stand = createStand();
     stand.lease.valid = false;
@@ -218,15 +406,7 @@ describe('account-bound sessions', () => {
 
   it('tells the locked screen whether account sign-in is available', async () => {
     const stand = createStand();
-    const statusBody = async () => {
-      let body = null;
-      await stand.uiAuth.handleSessionStatus({ headers: { host: HOST } }, {
-        setHeader() {},
-        status() { return this; },
-        json(payload) { body = payload; return this; },
-      });
-      return body;
-    };
+    const statusBody = async () => (await request(stand.app).get('/auth/session').set('Host', HOST)).body;
     expect((await statusBody()).accountLogin).toEqual({ available: true });
     stand.lease.valid = false;
     expect((await statusBody()).accountLogin).toEqual({ available: false });
@@ -275,8 +455,11 @@ describe('account-bound sessions', () => {
     const stand = createStand();
     stand.tunnelAuth.setActiveTunnel({ tunnelId: 'tunnel-1', publicUrl: 'https://tunnel.example.com' });
     const forwarded = { 'X-Forwarded-Proto': 'https' };
-    const { cookie, state } = await stand.start('tunnel.example.com', '/', forwarded);
-    const response = await stand.callback(cookie, { code: 'oc_login_good', state }, 'tunnel.example.com', forwarded);
+    const browser = await createBrowser();
+    stand.member(browser);
+    const { call } = await openStep(stand, { host: 'tunnel.example.com', headers: forwarded });
+    const answer = (await call('post', '/keys', { encPub: browser.encPub, signPub: browser.signPub })).body;
+    const response = await prove(stand, browser, call, answer);
     const tunnelCookie = response.headers['set-cookie'].find((value) => value.startsWith('oc_tunnel_session=')).split(';')[0];
     const { closed } = await openStream(stand, 'tunnel.example.com', tunnelCookie, forwarded);
     expect(clientConnections.closeAccount('acc-1')).toBe(1);
@@ -289,5 +472,6 @@ describe('account-bound sessions', () => {
     const response = await stand.callback(cookie, { code: 'oc_login_good', state });
     expect(response.headers.location).toBe('/sessions/abc?tab=chat');
     expect(sessionCookieOf(response)).toBeUndefined();
+    expect(stepCookieOf(response)).toBeUndefined();
   });
 });

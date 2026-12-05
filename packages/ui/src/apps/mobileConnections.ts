@@ -909,7 +909,7 @@ export const connectAccountMachineWithGrant = async (machine: AccountMachine, { 
     chosen = established;
     const usesRelay = candidates.some((candidate) => candidate.kind === 'relay');
     const redeemed = await redeemClientToken(chosen, '/api/client-auth/account-grant/redeem', { grant, proof, usesRelay, ...mobileRedeemDevice() });
-    if (redeemed.status !== 'ok') return accountGrantFailureOutcome(redeemed.httpStatus);
+    if (redeemed.status !== 'ok') return redeemed.refusal ?? accountGrantFailureOutcome(redeemed.httpStatus);
     const saved = { label: machine.name, candidates, instanceId: machine.instanceId ?? undefined };
     if (!await adoptIssuedToken(chosen, redeemed.clientToken, saved)) return 'rejected';
     adopted = chosen.kind === 'relay';

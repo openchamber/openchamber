@@ -74,6 +74,31 @@ export const verifyConnectProof = async (input: ConnectTarget & {
   return { ok: true };
 };
 
+export const BROWSER_LOGIN_CHALLENGE_BYTES = 32;
+
+export type BrowserLoginFields = { keyspace: string; incarnation: string; instanceId: string; browserDeviceId: string; challenge: string; at: number };
+
+export const browserLoginMessage = (fields: BrowserLoginFields): Promise<Uint8Array> =>
+  sha256(aad(`${LABEL} browser login`, fields.keyspace, fields.incarnation, fields.instanceId, fields.browserDeviceId, fields.challenge, String(fields.at)));
+
+export const newBrowserLoginChallenge = (): string => toBase64Url(randomBytes(BROWSER_LOGIN_CHALLENGE_BYTES));
+
+export type BrowserLoginRefusal = 'not_member' | 'revoked' | 'other_key' | 'bad_signature' | 'stale';
+
+export const verifyBrowserLogin = async (input: {
+  members: MemberSet; instanceId: string; browserDeviceId: string; signPub: string; challenge: string; at: number; sig: string; now: number;
+}): Promise<{ ok: true } | { ok: false; reason: BrowserLoginRefusal }> => {
+  const member = liveMember(input.members, input.browserDeviceId);
+  if (!member.ok) return { ok: false, reason: member.reason === 'revoked' ? 'revoked' : 'not_member' };
+  if (member.signPub !== input.signPub) return { ok: false, reason: 'other_key' };
+  if (Math.abs(input.now - input.at) > CONNECT_PROOF_MAX_SKEW_MS) return { ok: false, reason: 'stale' };
+  const message = await browserLoginMessage({
+    keyspace: input.members.keyspace, incarnation: input.members.incarnation, instanceId: input.instanceId,
+    browserDeviceId: input.browserDeviceId, challenge: input.challenge, at: input.at,
+  });
+  return await verifiesWith(member.signPub, input.sig, message) ? { ok: true } : { ok: false, reason: 'bad_signature' };
+};
+
 export type RelayRouteJwk = { kty: string; crv: string; x: string; y: string };
 
 export type RelayRouteFields = {

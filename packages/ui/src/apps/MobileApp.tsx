@@ -73,6 +73,7 @@ import { toast } from '@/components/ui';
 
 import { SyncAppEffects } from './AppEffects';
 import { BusyDots } from '@/components/ui/busy-dots';
+import { MobileAccountKeysSheet } from './MobileAccountKeysSheet';
 import { MobileConnectionWelcome, type MobileConnectionNotice } from './MobileConnectionWelcome';
 import { MobileHeader } from './MobileHeader';
 import { MobileInstancesSurface } from './MobileInstancesSurface';
@@ -1223,12 +1224,10 @@ function MobileAppContent({ apis }: MobileAppProps) {
       );
     }
     return (
-      <>
-        <MobileConnectionWelcome
-          onConnected={() => setConnectionEpoch((value) => value + 1)}
-          notice={autoConnectNotice}
-        />
-      </>
+      <MobileConnectionWelcome
+        onConnected={() => setConnectionEpoch((value) => value + 1)}
+        notice={autoConnectNotice}
+      />
     );
   }
 
@@ -1271,6 +1270,7 @@ function MobileAppContent({ apis }: MobileAppProps) {
               <OpenCodeTrustDialog />
               {isolatedSpacesEnabled ? <><SpaceAccessDialog /><SpaceActionsSheet /><SpaceApplyDialog /><SpaceDeleteDialog /><SpaceSetupOutputDialog /></> : null}
               <MobileToaster />
+              <MobileAccountKeysSheet />
               {isInitialized ? <ConfigUpdateOverlay /> : null}
             </div>
           </TooltipProvider>

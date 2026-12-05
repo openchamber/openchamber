@@ -1,7 +1,7 @@
 
 import { takePendingDesktopHostActions } from '@/lib/desktop';
 import { runtimeKeyForDesktopHost } from '@/lib/desktopCurrentHost';
-import type { AccountMachine, MachineConnectOutcome, MachineGrant } from '@/lib/account/machines';
+import { machineRefusalCodeSchema, type AccountMachine, type MachineConnectOutcome, type MachineGrant } from '@/lib/account/machines';
 import { desktopHostsGet, desktopHostsSet, getDesktopHostApiUrl, importDesktopHostFromAccount, importDesktopHostPairing, normalizeHostUrl, type DesktopHost, type DesktopHostImport } from '@/lib/desktopHosts';
 import { restoreDesktopRelayRuntime } from '@/lib/desktopRelayRestore';
 import { switchRuntimeEndpoint } from '@/lib/runtime-switch';
@@ -55,6 +55,8 @@ export const connectDesktopAccountMachine = async (machine: AccountMachine, gran
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     console.warn('[desktop] account machine connect failed', message);
+    const refusal = machineRefusalCodeSchema.safeParse(message);
+    if (refusal.success) return refusal.data;
     return message === 'account-grant-rejected' ? 'rejected' : 'unreachable';
   }
 };

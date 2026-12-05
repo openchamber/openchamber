@@ -10,7 +10,8 @@ import { PRODUCTION_ACCOUNT_API_URL, resolveAccountApiUrl } from './endpoint.js'
 import { createOpenChamberAccountRuntime, type AccountAccessEvent, type AccountChangedEvent, type OpenChamberAccountRuntime } from './runtime.js';
 import { createHostEndpoints } from './host-endpoints.js';
 import { createAccountPush, type AccountPush } from './push.js';
-import { publicJwkSchema, type PublicJwk, type SignedRelayRoute } from './api-client.js';
+import { publicJwkSchema, type BrowserDeviceRequest, type PublicJwk, type SignedRelayRoute } from './api-client.js';
+import type { BrowserDevices } from './browser-devices.js';
 import type { RelayPairingCandidate, RelayStatus } from '../relay/service.js';
 import { registerOpenChamberAccountRoutes } from './routes.js';
 import { parseConnectNotice, type AccountChannels } from './channel.js';
@@ -122,7 +123,7 @@ export const attachServerAccount = ({ app, account, keys, channels, clientRevoke
   readSettings: () => Promise<object>;
   localPort: () => number;
 }) => {
-  registerOpenChamberAccountRoutes(app, account, keys, mayRequestConnectGrant(accountLoginFor(() => account)));
+  registerOpenChamberAccountRoutes(app, account, keys, mayRequestConnectGrant({ isCurrent: accountIsCurrent(() => account) }));
   void clientRevoker.revokeUnprovenAccountClients().catch((error) => console.warn('[openchamber-account] could not revoke account clients without a device proof:', error instanceof Error ? error.message : error));
   const accountWake = attachAccountWake({ account, relayService, channels });
   const stopEndingAccess = account.onAccess(endAccountAccess({ clientRevoker, connections: clientConnections }));
@@ -263,31 +264,40 @@ export const accountGrantVerifier = (
 
 export type AccountLogin = {
   target: () => { apiUrl: string; instanceId: string; accountId: string; accessEpoch: number } | null;
-  redeem: (code: string, codeVerifier: string) => Promise<
-    | { status: 'ok'; account: { id: string; email: string; name: string; accessEpoch: number }; access: 'owner' | 'shared' | 'member' | 'viewer' }
+  redeem: (code: string, codeVerifier: string, browserDevice: BrowserDeviceRequest | null) => Promise<
+    | { status: 'ok'; account: { id: string; email: string; name: string; accessEpoch: number }; access: 'owner' | 'shared' | 'member' | 'viewer'; browserDevice: { id: string; token: string } | null }
     | { status: 'rejected'; reason: string }
     | { status: 'unavailable' }
   >;
   isCurrent: (accountId: string, accessEpoch: number) => boolean;
+  browserLive: (accountId: string, browserDeviceId: string) => Promise<boolean>;
+  browsers: BrowserDevices;
 };
 
-export const accountLoginFor = (account: () => OpenChamberAccountRuntime): AccountLogin => ({
+const accountIsCurrent = (account: () => Pick<OpenChamberAccountRuntime, 'lease'>): AccountLogin['isCurrent'] => (accountId, accessEpoch) => {
+  const lease = account().lease();
+  return lease !== null && lease.accountId === accountId && accessEpoch >= lease.accessEpoch;
+};
+
+export const accountLoginFor = (account: () => OpenChamberAccountRuntime, browsers: BrowserDevices): AccountLogin => ({
   target: () => {
     const owner = account().ownerApi();
     const lease = account().lease();
     if (!owner || !lease || !lease.instanceId) return null;
     return { apiUrl: owner.apiUrl, instanceId: lease.instanceId, accountId: lease.accountId, accessEpoch: lease.accessEpoch };
   },
-  redeem: async (code, codeVerifier) => {
+  redeem: async (code, codeVerifier, browserDevice) => {
     const owner = account().ownerApi();
     if (!owner) return { status: 'unavailable' };
-    const result = await owner.client.redeemLogin(owner.token, code, codeVerifier);
-    if (result.status === 'ok') return { status: 'ok', account: result.redemption.account, access: result.redemption.access };
+    const result = await owner.client.redeemLogin(owner.token, code, codeVerifier, browserDevice);
+    if (result.status === 'ok') {
+      const { account: profile, access, browserDevice: created } = result.redemption;
+      return { status: 'ok', account: profile, access, browserDevice: created ?? null };
+    }
     if (result.status === 'rejected') return { status: 'rejected', reason: result.code };
     return { status: 'unavailable' };
   },
-  isCurrent: (accountId, accessEpoch) => {
-    const lease = account().lease();
-    return lease !== null && lease.accountId === accountId && accessEpoch >= lease.accessEpoch;
-  },
+  isCurrent: accountIsCurrent(account),
+  browserLive: (accountId, browserDeviceId) => browsers.isLive(accountId, browserDeviceId),
+  browsers,
 });

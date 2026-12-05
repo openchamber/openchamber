@@ -134,6 +134,12 @@ test('an account machine connects with a one-time grant and is saved under its i
 
     redeemAnswer = () => Response.json({ error: 'no_access' }, { status: 403 });
     expect(await connectMachine()).toBe('rejected');
+    for (const code of ['machine_not_enrolled', 'device_not_member', 'bad_proof'] as const) {
+      redeemAnswer = () => Response.json({ error: 'device_proof_refused', code }, { status: 403 });
+      expect(await connectMachine()).toBe(code);
+    }
+    redeemAnswer = () => Response.json({ error: 'device_proof_refused', code: 'something_new' }, { status: 403 });
+    expect(await connectMachine()).toBe('rejected');
     redeemAnswer = () => Response.json({ error: 'account_service_unreachable' }, { status: 502 });
     expect(await connectMachine()).toBe('unreachable');
     expect(connected).toBe(1);

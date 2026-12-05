@@ -3,9 +3,9 @@ import type { IncomingMessage } from 'node:http';
 import type { Request, Response, NextFunction, RequestHandler } from '../shared/http-contracts.js';
 import { admitLoginAttempt, clearRateLimit, disposeLoginRateLimit, recordFailedAttempt, startRateLimitCleanup } from './login-rate-limit.js';
 import type { BearerRequest, ClientInput, CreatedClient, RemoteClient } from '../client-auth/contracts.js';
-import { z } from 'zod';
 import type { PasskeyAccount, PasskeyOptions } from './ui-passkeys.js';
 import type { AccountLogin } from '../openchamber-account/server.js';
+import { checkAccountClaims, lockedAccountLogin, endedSessionCookies, markBrowserRemoved, sessionClaimsOf, type AccountSessionVerdict, type SessionAccount } from './account-session.js';
 import { rememberRequestAccount, rememberRequestClient, requestAccountOf } from '../client-auth/client-connections.js';
 import { hasRelayProvenance } from '../relay/provenance.js';
 
@@ -32,10 +32,8 @@ export interface UiAuthOptions {
     isClientUsable?: (clientId: string) => Promise<boolean>;
   } | null;
   requireClientAuth?: boolean;
-  accountLogin?: Pick<AccountLogin, 'target' | 'isCurrent'> | null;
+  accountLogin?: Pick<AccountLogin, 'target' | 'isCurrent' | 'browserLive'> | null;
 }
-
-const accountClaimsSchema = z.object({ accountId: z.string().min(1), accessEpoch: z.number().int() });
 
 export interface AuthContext {
   type: 'session' | 'client';
@@ -56,11 +54,6 @@ interface AuthInput extends ClientInput {
   issueClientToken?: unknown;
   clientLabel?: unknown;
   scope?: unknown;
-}
-
-interface UrlAuthScope {
-  kind: 'guest';
-  id: string;
 }
 
 interface UrlAuthEntry {
@@ -87,7 +80,7 @@ import path from 'path';
 import os from 'os';
 import { createUiPasskeys } from './ui-passkeys.js';
 import { sessionCookieNameForRequest } from './session-cookie.js';
-import { sourceControlProviderDescriptors } from '../source-control/provider-descriptors.js';
+import { canUseUrlAuthTokenForRequest, type UrlAuthScope } from './url-auth-paths.js';
 
 const SESSION_COOKIE_NAME = 'oc_ui_session';
 const HOUR_MS = 60 * 60 * 1000;
@@ -168,28 +161,6 @@ const getUrlAuthTokenFromRequest = (req: AuthRequest) => {
   return null;
 };
 
-const getRequestPathname = (req: AuthRequest) => {
-  const rawUrl = req?.originalUrl || req?.url;
-  if (rawUrl) {
-    try {
-      return new URL(rawUrl, 'http://localhost').pathname;
-    } catch {
-      void 0;
-    }
-  }
-  if (req?.baseUrl && req.path) {
-    return `${req.baseUrl}${req.path}`.replace(/\/+/g, '/');
-  }
-  if (req?.path) return req.path;
-  return '';
-};
-
-const isWebSocketUpgrade = (req: AuthRequest) => {
-  const upgrade = req?.headers?.upgrade;
-  const upgradeValue = Array.isArray(upgrade) ? upgrade[0] : upgrade;
-  return String(upgradeValue || '').toLowerCase() === 'websocket';
-};
-
 const GUEST_URL_AUTH_SCOPE = /^guest:([a-z][a-z0-9-]*)$/;
 
 const parseUrlAuthScope = (value: AuthInput['scope']): UrlAuthScope | null | undefined => {
@@ -198,54 +169,6 @@ const parseUrlAuthScope = (value: AuthInput['scope']): UrlAuthScope | null | und
   if (!isString(raw)) return undefined;
   const match = raw.trim().match(GUEST_URL_AUTH_SCOPE);
   return match?.[1] !== undefined ? { kind: 'guest', id: match[1] } : undefined;
-};
-
-const isGuestScopedPath = (pathname: string, guestId: string) => pathname.startsWith(`/api/guests/${guestId}/`);
-
-const SPACE_RAW_FILE_PATH = /^\/api\/spaces\/[0-9a-f]{12}\/fs\/raw$/;
-const SPACE_WS_PATH = /^\/api\/spaces\/[0-9a-f]{12}\/(?:terminal\/ws|dev-tunnel|event\/ws|global\/event\/ws)$/;
-
-const SOURCE_CONTROL_UPLOAD_PREFIXES = Object.freeze(sourceControlProviderDescriptors.list()
-  .filter((descriptor) => descriptor.capabilities.uploads)
-  .map((descriptor) => `/api/source-control/${descriptor.id}/uploads/`));
-
-const isUrlAuthReadableHttpPath = (pathname: string) => {
-  return pathname === '/api/event'
-    || pathname === '/api/global/event'
-    || pathname === '/api/openchamber/events'
-    || pathname === '/api/openchamber/realtime-proxy/sse'
-    || pathname === '/api/notifications/stream'
-    || pathname === '/api/fs/raw'
-    || SOURCE_CONTROL_UPLOAD_PREFIXES.some((prefix) => pathname.startsWith(prefix))
-    || pathname.startsWith('/api/preview/proxy/')
-    || /^\/api\/projects\/[^/]+\/icon$/.test(pathname)
-    || pathname === '/api/guests'
-    || /^\/api\/guests\/[a-z][a-z0-9-]*\//.test(pathname)
-    || SPACE_RAW_FILE_PATH.test(pathname);
-};
-
-const isUrlAuthWebSocketPath = (pathname: string) => {
-  return pathname === '/api/event/ws'
-    || pathname === '/api/global/event/ws'
-    || pathname === '/api/openchamber/realtime-proxy/ws'
-    || pathname === '/api/terminal/ws'
-    || pathname === '/api/dictation/ws'
-    || pathname === '/api/dev-tunnel'
-    || /^\/api\/guests\/[a-z][a-z0-9-]*\/surface\/ws$/.test(pathname)
-    || pathname.startsWith('/api/preview/proxy/')
-    || SPACE_WS_PATH.test(pathname);
-};
-
-const canUseUrlAuthTokenForRequest = (req: AuthRequest, scope: UrlAuthScope | null = null) => {
-  const method = req?.method !== undefined ? req.method.toUpperCase() : 'GET';
-  const pathname = getRequestPathname(req);
-  if (scope?.kind === 'guest') {
-    return !isWebSocketUpgrade(req) && method === 'GET' && isGuestScopedPath(pathname, scope.id);
-  }
-  if (isWebSocketUpgrade(req)) {
-    return isUrlAuthWebSocketPath(pathname);
-  }
-  return method === 'GET' && isUrlAuthReadableHttpPath(pathname);
 };
 
 const buildCookie = ({
@@ -477,7 +400,7 @@ export const createUiAuth = ({
     return {
       enabled: false,
       accountLoginStatus,
-      issueAccountSession: async (_req: Request, _res: Response, _account: PasskeyAccount) => false,
+      issueAccountSession: async (_req: Request, _res: Response, _account: SessionAccount) => false,
       requireAuth,
       requireSessionAuth,
       resolveAuthContext,
@@ -594,7 +517,7 @@ export const createUiAuth = ({
     res.setHeader('Set-Cookie', header);
   };
 
-  const clearSessionCookie = (req: Request, res: Response) => {
+  const clearSessionCookie = (req: Request, res: Response, reported = false) => {
     const secure = isSecureRequest(req);
     const header = buildCookie({
       name: sessionCookieNameForRequest(req, cookieName),
@@ -602,7 +525,7 @@ export const createUiAuth = ({
       maxAge: 0,
       secure,
     });
-    res.setHeader('Set-Cookie', header);
+    res.setHeader('Set-Cookie', [header, ...endedSessionCookies(req, secure, reported)]);
   };
 
   const verifyPassword = (candidate: string) => {
@@ -621,32 +544,28 @@ export const createUiAuth = ({
     }
   };
 
-  const verifySession = async (token: string | null | undefined): Promise<{ valid: false } | { valid: true; account: PasskeyAccount | null }> => {
-    if (!token) {
-      return { valid: false };
-    }
+  const verifySession = async (token: string | null | undefined): Promise<AccountSessionVerdict | { valid: true; account: null }> => {
+    if (!token) return { valid: false, browserRemoved: false };
     try {
       const { jwtVerify } = await loadJose();
       const { payload } = await jwtVerify(token, jwtSecret);
-      if (payload.accountId === undefined) return { valid: true, account: null };
-      const claims = accountClaimsSchema.safeParse(payload);
-      if (!claims.success || accountLogin?.isCurrent(claims.data.accountId, claims.data.accessEpoch) !== true) return { valid: false };
-      return { valid: true, account: claims.data };
+      return payload.accountId === undefined ? { valid: true, account: null } : await checkAccountClaims(payload, accountLogin);
     } catch {
-      return { valid: false };
+      return { valid: false, browserRemoved: false };
     }
   };
 
   const isSessionValid = async (token: string | null | undefined, req: AuthRequest) => {
     const session = await verifySession(token);
     if (session.valid && session.account) rememberRequestAccount(req, session.account);
+    if (!session.valid && session.browserRemoved) markBrowserRemoved(req);
     return session.valid;
   };
 
-  const issueSession = async (req: Request, res: Response, { trustDevice = false, account = null }: { trustDevice?: boolean; account?: PasskeyAccount | null } = {}) => {
+  const issueSession = async (req: Request, res: Response, { trustDevice = false, account = null }: { trustDevice?: boolean; account?: SessionAccount | null } = {}) => {
     const ttlMs = resolveSessionTtlMs(trustDevice);
     const { SignJWT } = await loadJose();
-    const token = await new SignJWT(account ? { type: 'ui-session', accountId: account.accountId, accessEpoch: account.accessEpoch } : { type: 'ui-session' })
+    const token = await new SignJWT(account ? sessionClaimsOf(account) : { type: 'ui-session' })
       .setProtectedHeader({ alg: 'HS256' })
       .setIssuedAt()
       .setExpirationTime(ttlMs / 1000 + 's')
@@ -717,8 +636,8 @@ export const createUiAuth = ({
       res.json({ authenticated: true, scope: 'client' });
       return;
     }
-    clearSessionCookie(req, res);
-    res.status(401).json({ authenticated: false, locked: true, accountLogin: accountLoginStatus() });
+    clearSessionCookie(req, res, true);
+    res.status(401).json({ authenticated: false, locked: true, accountLogin: lockedAccountLogin(accountLoginStatus(), req) });
   };
 
   const resolveAuthenticatedSessionToken = async (req: AuthRequest, { allowUrlToken = true } = {}) => {
@@ -824,7 +743,11 @@ export const createUiAuth = ({
   const handlePasskeyRegistrationVerify = async (req: Request, res: Response) => {
     try {
       const session = await verifySession(getTokenFromRequest(req));
-      const result = await passkeyController.finishRegistration(req.body, session.valid ? session.account : null);
+      if (session.valid && session.account) {
+        res.status(403).json({ error: 'A passkey is a local way in; add it after signing in with the password' });
+        return;
+      }
+      const result = await passkeyController.finishRegistration(req.body, null);
       res.json(result);
     } catch (error) {
       respondPasskeyError(res, error);
@@ -854,8 +777,8 @@ export const createUiAuth = ({
       return;
     }
     await clearRateLimit(req);
-    if (passkeyAccount && accountLogin?.isCurrent(passkeyAccount.accountId, passkeyAccount.accessEpoch) !== true) {
-      res.status(403).json({ error: 'This passkey was added through an OpenChamber account that can no longer open this server' });
+    if (passkeyAccount) {
+      res.status(403).json({ error: 'This passkey was added through an OpenChamber account; sign in with the account instead' });
       return;
     }
 
@@ -936,7 +859,7 @@ export const createUiAuth = ({
     passkeyController.dispose();
   };
 
-  const issueAccountSession = async (req: Request, res: Response, account: PasskeyAccount) => {
+  const issueAccountSession = async (req: Request, res: Response, account: SessionAccount) => {
     await issueSession(req, res, { account });
     return true;
   };
