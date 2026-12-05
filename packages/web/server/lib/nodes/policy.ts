@@ -22,6 +22,8 @@ export const READ_ONLY_ROUTES = Object.freeze(['/api/provider', '/api/providers'
 
 export const REFUSED_ACROSS_BOUNDARY_ROUTES = Object.freeze(['/api/fs/preview', '/api/fs/serve', '/api/preview/proxy']);
 
+export const LOCAL_DESKTOP_ROUTES = Object.freeze(['/api/fs/reveal']);
+
 const READ_METHODS = new Set(['GET', 'HEAD']);
 
 export interface NodeRouteRefusal {
@@ -36,6 +38,9 @@ export const classifyNodeRoute = (method: string, pathname: string): NodeRouteRe
   const lower = pathname.toLowerCase();
   if (HOST_ONLY_ROUTES.some((route) => matchesRoute(lower, route))) {
     return { status: 403, code: 'host_only_route', message: 'This route exists on the hub only and is not forwarded to a machine.' };
+  }
+  if (LOCAL_DESKTOP_ROUTES.some((route) => matchesRoute(lower, route))) {
+    return { status: 403, code: 'refused_across_boundary', message: 'This opens a window on the computer the server runs on, so it is not sent to another machine.' };
   }
   if (REFUSED_ACROSS_BOUNDARY_ROUTES.some((route) => matchesRoute(lower, route))) {
     return { status: 403, code: 'refused_across_boundary', message: 'A file of another machine is not served as a page here; open it in that machine\'s own window.' };

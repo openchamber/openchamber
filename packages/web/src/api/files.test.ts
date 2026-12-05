@@ -75,6 +75,21 @@ describe('createWebFilesAPI', () => {
     runtimeFetchMock.mockReset();
   });
 
+  it("turns the machine's own paths in a machine's answers into keys of that machine, and leaves this computer's alone", async () => {
+    const { createWebFilesAPI } = await import('./files');
+    const key = '/nodes/f0f00f5875a1/home/me/app';
+    const api = createWebFilesAPI({ urls, getDirectory: () => '/repo' });
+    runtimeFetchMock.mockReset();
+    runtimeFetchMock.mockImplementationOnce(async () => Response.json({ path: '/home/me/app', entries: [{ name: 'src', path: '/home/me/app/src', isDirectory: true }] }));
+    runtimeFetchMock.mockImplementationOnce(async () => Response.json({ success: true, path: '/home/me/app/notes.md' }));
+    runtimeFetchMock.mockImplementationOnce(async () => Response.json({ path: '/repo', entries: [{ name: 'src', path: '/repo/src', isDirectory: true }] }));
+
+    expect(await api.listDirectory(key)).toEqual({ directory: key, entries: [{ name: 'src', path: `${key}/src`, isDirectory: true }] });
+    expect((await api.writeFile?.(`${key}/notes.md`, 'x'))?.path).toBe(`${key}/notes.md`);
+    expect((await api.listDirectory('/repo')).entries[0]?.path).toBe('/repo/src');
+    runtimeFetchMock.mockReset();
+  });
+
   it('preserves the directory permission failure contract', async () => {
     const { createWebFilesAPI } = await import('./files');
     const api = createWebFilesAPI({ urls, getDirectory: () => '/workspace' });

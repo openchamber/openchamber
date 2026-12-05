@@ -23,6 +23,8 @@ import { shareFileFromNativeApp } from '@openchamber/ui/lib/nativeFileShare';
 
 const normalizePath = (path: string): string => path.replace(/\\/g, '/');
 
+const keyedOn = (reference: string | undefined, machinePath: string): string => normalizePath(directoryKeyOn(locationOf(reference), normalizePath(machinePath)));
+
 type SearchFiles = typeof opencodeClient.searchFiles;
 
 interface WebFilesAPIOptions {
@@ -64,7 +66,8 @@ const toDirectoryListResult = (fallbackDirectory: string, payload: WebDirectoryL
       reason: 'invalid-response',
     });
   }
-  const directory = normalizePath(payload?.directory || payload?.path || fallbackDirectory);
+  const answered = payload?.directory || payload?.path;
+  const directory = answered ? keyedOn(fallbackDirectory, answered) : normalizePath(fallbackDirectory);
 
   return {
     directory,
@@ -74,7 +77,7 @@ const toDirectoryListResult = (fallbackDirectory: string, payload: WebDirectoryL
       )
       .map((entry) => ({
         name: entry.name,
-        path: normalizePath(entry.path),
+        path: keyedOn(fallbackDirectory, entry.path),
         isDirectory: Boolean(entry.isDirectory),
       })),
   };
@@ -182,7 +185,7 @@ export const createWebFilesAPI = ({ getDirectory, searchFiles = defaultSearchFil
         throw new FilesystemError('File search returned an invalid response', { reason: 'invalid-response' });
       }
       return result.data.files.map((file) => ({
-        path: normalizePath(file.path),
+        path: keyedOn(directory, file.path),
         preview: [normalizePath(file.relativePath)],
       }));
     }
@@ -230,7 +233,7 @@ export const createWebFilesAPI = ({ getDirectory, searchFiles = defaultSearchFil
       }
       return {
         status: 'ok',
-        matches: parsed.data.matches.map((match) => ({ ...match, path: normalizePath(match.path) })),
+        matches: parsed.data.matches.map((match) => ({ ...match, path: keyedOn(directory, match.path) })),
         stopped: parsed.data.stopped,
       };
     }
@@ -265,7 +268,7 @@ export const createWebFilesAPI = ({ getDirectory, searchFiles = defaultSearchFil
     const result = await response.json();
     return {
       success: Boolean(result?.success),
-      path: typeof result?.path === 'string' ? normalizePath(result.path) : target,
+      path: typeof result?.path === 'string' ? keyedOn(target, result.path) : target,
     };
   },
 
@@ -291,7 +294,7 @@ export const createWebFilesAPI = ({ getDirectory, searchFiles = defaultSearchFil
 
     const result = await response.json().catch(() => ({}));
     return {
-      path: typeof (result as { path?: string }).path === 'string' ? normalizePath((result as { path: string }).path) : target,
+      path: typeof (result as { path?: string }).path === 'string' ? keyedOn(target, (result as { path: string }).path) : target,
       isFile: Boolean((result as { isFile?: boolean }).isFile),
       size: typeof (result as { size?: number }).size === 'number' ? (result as { size: number }).size : 0,
       mtimeMs: typeof (result as { mtimeMs?: number }).mtimeMs === 'number' ? (result as { mtimeMs: number }).mtimeMs : undefined,
@@ -347,7 +350,7 @@ export const createWebFilesAPI = ({ getDirectory, searchFiles = defaultSearchFil
     const result = await response.json().catch(() => ({}));
     return {
       success: Boolean((result as { success?: boolean }).success),
-      path: typeof (result as { path?: string }).path === 'string' ? normalizePath((result as { path: string }).path) : target,
+      path: typeof (result as { path?: string }).path === 'string' ? keyedOn(target, (result as { path: string }).path) : target,
     };
   },
 
@@ -372,7 +375,7 @@ export const createWebFilesAPI = ({ getDirectory, searchFiles = defaultSearchFil
     if (result?.success !== true) {
       throw new FilesystemError('This server cannot create files safely', { reason: 'unsupported', status: response.status });
     }
-    return { success: true, path: result.path ? normalizePath(result.path) : target };
+    return { success: true, path: result.path ? keyedOn(target, result.path) : target };
   },
 
   async uploadFile(path: string, file: Blob, options): Promise<{ success: boolean; path: string }> {
@@ -402,7 +405,7 @@ export const createWebFilesAPI = ({ getDirectory, searchFiles = defaultSearchFil
     const result: WebFileMutationResponse = await response.json().catch(() => ({}));
     return {
       success: Boolean(result.success),
-      path: result.path ? normalizePath(result.path) : target,
+      path: result.path ? keyedOn(target, result.path) : target,
     };
   },
 
@@ -441,7 +444,7 @@ export const createWebFilesAPI = ({ getDirectory, searchFiles = defaultSearchFil
     const result: WebFileMutationResponse = await response.json().catch(() => ({}));
     return {
       success: Boolean(result.success),
-      path: result.path ? normalizePath(result.path) : newPath,
+      path: result.path ? keyedOn(newPath, result.path) : newPath,
     };
   },
 

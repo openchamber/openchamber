@@ -221,6 +221,13 @@ describe('policy', () => {
       expect(answer.json().code).toBe('refused_across_boundary');
     }
   });
+
+  it('refuses to reveal a machine\'s file in the hub\'s file manager', async () => {
+    const answer = await send(`/api/fs/reveal?${directory}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path: key('/Users/me/project/a.ts') }) });
+    expect(answer.status).toBe(403);
+    expect(answer.json().code).toBe('refused_across_boundary');
+    expect(machine.seen).toHaveLength(0);
+  });
 });
 
 describe('credentials and answers', () => {
@@ -353,9 +360,9 @@ describe('bodies', () => {
 
   const ARRAY_FIELDS = new Set(['paths', 'directories', 'files', 'stageFiles']);
   const PATHNAMES = [
-    'POST /api/session', 'POST /api/session/ses_1/fork', 'POST /api/session/ses_1/prompt', 'POST /api/session/ses_1/command', 'POST /api/session/ses_1/move', 'POST /api/terminal/create',
+    'POST /api/session', 'POST /api/session/ses_1/fork', 'POST /api/session/ses_1/prompt', 'POST /api/session/ses_1/command', 'POST /api/session/ses_1/move', 'POST /api/terminal/create', 'POST /api/terminal/force-kill', 'POST /api/terminal/term_1/restart',
     'POST /api/message-queue/sessions/ses_1/items', 'POST /api/openchamber/sessions/ses_1/send', 'POST /api/openchamber/sessions/ses_1/fork',
-    'POST /api/fs/write', 'POST /api/fs/create', 'POST /api/fs/mkdir', 'POST /api/fs/delete', 'POST /api/fs/reveal',
+    'POST /api/fs/write', 'POST /api/fs/create', 'POST /api/fs/mkdir', 'POST /api/fs/delete',
     'POST /api/fs/rename', 'POST /api/fs/clone', 'POST /api/fs/directory-stats', 'POST /api/fs/exec',
     'POST /api/git/revert', 'POST /api/git/apply-hunk', 'POST /api/git/stage', 'POST /api/git/unstage', 'POST /api/git/diffs',
     'POST /api/git/commit', 'POST /api/git/worktrees', 'POST /api/git/worktrees/validate', 'POST /api/git/worktrees/preview',

@@ -24,6 +24,7 @@ import { createSpaceFetch } from '../spaces/space-fetch.js';
 import type { Application, ExpressFactory, Request, RequestHandler } from '../shared/http-contracts.js';
 import { readCappedText } from '../upstreams/event-sources.js';
 import { setHubIdentifier } from '../upstreams/own-origin.js';
+import { createUpgradeAuthorizer } from '../upstreams/sockets.js';
 import type { HubCandidate } from '../upstreams/own-origin.js';
 import type { MergedSessionList } from '../upstreams/session-index.js';
 import { createNodeDispatcher } from './dispatcher.js';
@@ -32,11 +33,12 @@ import type { NodeUiEvent } from './events.js';
 import { createNodesHost } from './host.js';
 import { registerNodesRoutes } from './http.js';
 import { createNoTransitGuard, skipRemotesForHub } from './no-transit.js';
-import { admissionPatch, admittedSessionOf, createTurnPushGate, createViaRecorder, deliverOnRemote, deliverOnce, viaOf } from './push-rule.js';
-import type { ViaPatch } from './push-rule.js';
+import { createNodeSockets } from './sockets.js';
+import { TURN_END_EVENT, admissionPatch, admittedSessionOf, createTurnPushGate, createViaRecorder, deliverOnRemote, deliverOnce, viaOf } from './push-rule.js';
+import type { TurnKind, ViaPatch } from './push-rule.js';
 import { createNodeRegistry } from './registry.js';
 import { createNodeSessions, nodeIdOfUpstreamKey } from './sessions.js';
-import { createTurnMessages, turnMessageFromLog } from './turn-messages.js';
+import { createTurnMessages } from './turn-messages.js';
 
 export const readServerLabel = () => {
   try {
@@ -81,8 +83,6 @@ const MODELS_TTL_MS = 60_000;
 const HUB_PROJECTS_TTL_MS = 60_000;
 const METADATA_TIMEOUT_MS = 5_000;
 const MAX_METADATA_BYTES = 1024 * 1024;
-const TURN_LOG_LIMIT = 200;
-const MAX_TURN_LOG_BYTES = 8 * 1024 * 1024;
 
 const catalogModelSchema = z.object({ providerID: z.string().min(1), id: z.string().min(1) }).passthrough();
 
@@ -105,6 +105,7 @@ const sleep = (ms: number) => new Promise<void>((resolve) => {
 
 type GlobalEventHub = ReturnType<typeof createGlobalMessageStreamHub>;
 type UpgradeListener = (req: IncomingMessage, socket: Duplex, head: Buffer) => void;
+type UpgradeAuth = Parameters<typeof createUpgradeAuthorizer>[0];
 type ClientAuthentication = { client?: { clientKind: string | null }; hubServerId?: string | null } | null;
 type Metadata = SessionMetadata | undefined;
 
@@ -118,7 +119,21 @@ let active: ActiveMachines | null = null;
 
 export const mergeMachineSessions = <Payload,>(payload: Payload) => (active ? active.mergeSessionList(payload) : Promise.resolve(payload));
 export const openMachineFetch = (remoteKey: string) => active?.remoteFetch(remoteKey) ?? null;
-export const gateMachinePush = async <Stamp,>(sessionId: string, remoteKey: string | null, stamp: Stamp) => (active ? active.gatePush(sessionId, remoteKey, stamp) : async () => undefined);
+export const gateMachinePush = async <Stamp,>(sessionId: string, remoteKey: string | null, stamp: Stamp, kind: TurnKind) => (active ? active.gatePush(sessionId, remoteKey, stamp, kind) : async () => undefined);
+
+export interface MachineTurnEnd {
+  nodeId: string;
+  sessionId: string;
+  messageId: string;
+  turnId: string;
+  kind: TurnKind;
+}
+
+const turnEndListeners = new Set<(turnEnd: MachineTurnEnd) => void>();
+export const subscribeMachineTurnEnds = (listener: (turnEnd: MachineTurnEnd) => void) => {
+  turnEndListeners.add(listener);
+  return () => { turnEndListeners.delete(listener); };
+};
 
 const ownTurns = createTurnMessages();
 export const stampOwnTurn = (payload: JsonValue) => ownTurns.stamp(payload);
@@ -196,9 +211,21 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
     },
     sessions: { holderOf: sessions.holderOf, confirmHolder: sessions.confirmHolder, isConflicting: (sessionId) => sessions.holderOf(sessionId) !== null && isSpaceSessionId(sessionId) },
   });
-  const events = createNodeEventSources({ host, sessions, hub: globalEventHub, broadcastUiEvent: (event) => broadcastUiEvent(event, { remote: true }) });
+  const events = createNodeEventSources({
+    host,
+    sessions,
+    hub: globalEventHub,
+    broadcastUiEvent: (event) => broadcastUiEvent(event, { remote: true }),
+    onTurnEnd: async (nodeId, turnEnd) => {
+      if (turnEnd.hub !== await getServerId()) return;
+      for (const listener of turnEndListeners) listener({ nodeId, sessionId: turnEnd.sessionId, messageId: turnEnd.messageId, turnId: turnEnd.turnId, kind: turnEnd.kind });
+    },
+  });
 
   const publisher = createNodeStatusPublisher({ readStatus: status.read, publish: (event) => broadcastUiEvent({ type: event.type, properties: JSON.parse(JSON.stringify(event.properties)) }, { remote: false }) });
+  const unsubscribeHubStatus = globalEventHub.subscribeStatus((hubStatus) => {
+    if (hubStatus.type === 'connect') sessions.forgetInconclusiveOwners();
+  });
   const unsubscribeStatus = globalEventHub.subscribeEvent((event) => {
     for (const translated of event.translated()) if (translated.type === 'session.status') publisher.notify();
   });
@@ -224,18 +251,10 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
   const metadataPath = (sessionId: string) => `/api/openchamber/sessions/${encodeURIComponent(sessionId)}/metadata`;
   const readNodeMetadata = async (nodeId: string, sessionId: string) => (await nodeMetadataJson(nodeId, metadataPath(sessionId))).metadata;
 
-  const readNodeLog = async (nodeId: string, sessionId: string) => {
-    const answer = await host.request(nodeId, { path: `/api/session/${encodeURIComponent(sessionId)}/message?order=desc&limit=${TURN_LOG_LIMIT}`, headers: { accept: 'application/json' }, timeoutMs: METADATA_TIMEOUT_MS });
-    if (answer.status !== 200) {
-      answer.body.resume();
-      throw new Error(`status ${answer.status}`);
-    }
-    const payload: JsonValue = JSON.parse(await readCappedText(answer.body, MAX_TURN_LOG_BYTES));
-    return isJsonObject(payload) ? payload.data ?? null : null;
-  };
-
-  const markNode = (nodeId: string, sessionId: string, messageId: string) => deliverOnRemote({
+  const markNode = async (nodeId: string, sessionId: string, messageId: string, turnId: string) => deliverOnRemote({
     messageId,
+    turnId,
+    hub: await getServerId() ?? '',
     read: () => readNodeMetadata(nodeId, sessionId),
     compareAndSet: async (expected, patch) => {
       const answer = await nodeMetadataJson(nodeId, `${metadataPath(sessionId)}/compare-and-set`, { expected, patch });
@@ -244,19 +263,17 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
   });
 
   const gatePush = createTurnPushGate({
-    ownServerId: getServerId,
     readLocalVia: async (sessionId, messageId) => viaOf(await readSessionMetadata(sessionId), messageId),
-    markLocal: async (sessionId, messageId) => { await updateSessionMetadata(sessionId, deliverOnce(messageId, 'machine')); },
-    readNodeVia: async (nodeId, sessionId, messageId) => viaOf(await readNodeMetadata(nodeId, sessionId), messageId),
+    markLocal: async (sessionId, messageId, turnId) => { await updateSessionMetadata(sessionId, deliverOnce(messageId, 'machine', turnId)); },
     markNode,
-    recoverTurnMessage: async (sessionId, nodeId) => turnMessageFromLog(nodeId === null
-      ? (await openCodeClient().message.list({ sessionID: sessionId, limit: TURN_LOG_LIMIT, order: 'desc' })).data
-      : await readNodeLog(nodeId, sessionId)),
+    whenAdmitted: ownTurns.whenAdmitted,
+    announce: (turnEnd) => broadcastUiEvent({ type: TURN_END_EVENT, properties: { sessionID: turnEnd.sessionId, messageID: turnEnd.messageId, turnID: turnEnd.turnId, kind: turnEnd.kind, hub: turnEnd.hub } }, { remote: false }),
     wait: sleep,
   });
 
   const viaRecorder = createViaRecorder({
     watchEnqueued: ownTurns.watchEnqueued,
+    admit: ownTurns.admit,
     writeVia: async (sessionId, via) => { await updateSessionMetadata(sessionId, (current) => admissionPatch(current, via.messageId, via.hub, Date.now())); },
   });
 
@@ -283,11 +300,14 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
     registerNodesRoutes(app, { express, getHost: () => (areRemoteMachinesBlocked() ? null : host), blockedMessage: REMOTE_MACHINES_BLOCKED_ERROR });
   };
 
+  let closeSockets: () => void = () => undefined;
   const close = () => {
     setHubIdentifier(null);
+    closeSockets();
     events.close();
     publisher.close();
     unsubscribeStatus();
+    unsubscribeHubStatus();
     dispatcher.close();
     host.close();
     active = null;
@@ -306,7 +326,21 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
   return {
     registerRoutes,
     routeRemotes,
-    guardUpgrade: (listener: UpgradeListener) => noTransit.guardUpgrade(listener),
+    routeUpgrades: ({ uiAuthController, isRequestOriginAllowed }: UpgradeAuth, listener: UpgradeListener) => {
+      const sockets = createNodeSockets({
+        isBlocked: areRemoteMachinesBlocked,
+        blockedMessage: REMOTE_MACHINES_BLOCKED_ERROR,
+        isKnown: host.isKnown,
+        reachOf: host.reachOf,
+        want: host.want,
+        openSocket: host.openSocket,
+        authorize: createUpgradeAuthorizer({ uiAuthController, isRequestOriginAllowed }),
+      });
+      closeSockets = sockets.close;
+      return noTransit.guardUpgrade((req, socket, head) => {
+        if (!sockets.upgradeHandler(req, socket, head)) listener(req, socket, head);
+      });
+    },
     skipsBodyParsing: (req: Request) => !areRemoteMachinesBlocked() && dispatcher.skipsBodyParsing(req),
     start: async () => {
       await host.start();

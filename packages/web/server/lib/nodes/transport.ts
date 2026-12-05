@@ -14,6 +14,8 @@ import { openCommandStream } from '../spaces/run-command.js';
 import { NodeError, failureCode, failureMessage } from './errors.js';
 import type { NodeRoute, SshRoute } from './registry.js';
 import type { RelayTunnels } from './routes/relay.js';
+import { openWsUpstream } from './upstream-socket.js';
+import type { SocketTarget, UpstreamSocket } from './upstream-socket.js';
 
 const MAX_SOCKETS_PER_NODE = 8;
 const FREE_SOCKET_TIMEOUT_MS = 4_000;
@@ -53,8 +55,11 @@ export interface StreamAnswer {
 export interface RouteConnection {
   host: string;
   request: (request: StreamRequest) => Promise<StreamAnswer>;
+  openSocket: (target: SocketTarget) => Promise<UpstreamSocket>;
   close: () => void;
 }
+
+const socketHeaders = (target: SocketTarget, origin: string) => (target.sendOrigin ? { ...target.headers, origin } : target.headers);
 
 const SSH_DESTINATION = /^(?:([A-Za-z0-9._-]+)@)?([A-Za-z0-9._-]+|\[[0-9A-Fa-f:.]+\])(?::(\d{1,5}))?$/;
 
@@ -160,7 +165,14 @@ const directConnection = (url: string): RouteConnection => {
   if (!secure && net.isIP(literal) && !isPrivateAddress(literal)) throw new NodeError('https_required', 'Over plain http the hub talks only to an address on your own network');
   const agent = new Agent({ keepAlive: true, maxSockets: MAX_SOCKETS_PER_NODE, timeout: FREE_SOCKET_TIMEOUT_MS });
   const port = parsed.port ? Number(parsed.port) : secure ? 443 : 80;
-  return { host: parsed.host, request: agentRequest({ agent, host: parsed.host, hostname: literal, port, secure, privateOnly: !secure }), close: () => agent.destroy() };
+  const origin = `${parsed.protocol}//${parsed.host}`;
+  const openSocket = (target: SocketTarget) => openWsUpstream({
+    url: `${secure ? 'wss' : 'ws'}://${parsed.host}${target.pathWithQuery}`,
+    protocols: target.protocols,
+    headers: socketHeaders(target, origin),
+    lookup: secure ? undefined : privateOnlyLookup,
+  });
+  return { host: parsed.host, request: agentRequest({ agent, host: parsed.host, hostname: literal, port, secure, privateOnly: !secure }), openSocket, close: () => agent.destroy() };
 };
 
 const sshConnection = (route: SshRoute, controlDirectory: string | null): RouteConnection => {
@@ -176,7 +188,13 @@ const sshConnection = (route: SshRoute, controlDirectory: string | null): RouteC
     },
   });
   const host = `127.0.0.1:${route.port}`;
-  return { host, request: agentRequest({ agent, host, hostname: '127.0.0.1', port: route.port, secure: false, privateOnly: false }), close: () => agent.destroy() };
+  const openSocket = (target: SocketTarget) => openWsUpstream({
+    url: `ws://${host}${target.pathWithQuery}`,
+    protocols: target.protocols,
+    headers: socketHeaders(target, `http://${host}`),
+    createConnection: () => openCommandStream('ssh', args),
+  });
+  return { host, request: agentRequest({ agent, host, hostname: '127.0.0.1', port: route.port, secure: false, privateOnly: false }), openSocket, close: () => agent.destroy() };
 };
 
 export interface RouteContext {

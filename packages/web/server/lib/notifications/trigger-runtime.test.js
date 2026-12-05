@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { createTurnPushGate } from '../nodes/push-rule.js';
 import { createNotificationTriggerRuntime } from './runtime.js';
 import { createNotificationTemplateRuntime } from './template-runtime.js';
 import { translateWireEvent } from '../event-stream/translate-v2.js';
@@ -277,6 +278,69 @@ describe('ready notification while background subagents run', () => {
     await runtime.maybeSendPushForTrigger(turnEnded('ses_1'));
     expect(emitDesktopNotification).toHaveBeenCalledTimes(1);
     vi.unstubAllGlobals();
+  });
+});
+
+describe('a machine\'s turn on the hub', () => {
+  const NODE = 'a1b2c3d4e5f6';
+  const settle = async () => { for (let index = 0; index < 20; index += 1) await new Promise((resolve) => { setImmediate(resolve); }); };
+
+  it('pushes only when the machine names this hub, ready and error alike, and tells the machine that turn was pushed', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ data: {} })));
+    try {
+      const sendPushToAllUiSessions = vi.fn(async () => true);
+      const emitDesktopNotification = vi.fn(() => true);
+      const marked = [];
+      let listener = null;
+      const gate = createTurnPushGate({
+        readLocalVia: async () => null,
+        markLocal: async () => undefined,
+        markNode: async (nodeId, sessionId, messageId, turnId) => { marked.push({ nodeId, sessionId, messageId, turnId }); },
+        whenAdmitted: async () => undefined,
+        announce: () => undefined,
+        wait: async () => undefined,
+        logger: { warn: () => undefined },
+      });
+      const runtime = createNotificationTriggerRuntime({
+        readSettingsFromDisk: async () => ({ nativeNotificationsEnabled: true, notificationMode: 'always', notifyOnCompletion: true }),
+        prepareNotificationLastMessage: async ({ message }) => message,
+        buildTemplateVariables: async () => ({ session_name: 'Remote work' }),
+        extractLastMessageText: () => 'done',
+        fetchLastAssistantMessageText: async () => 'done',
+        resolveNotificationTemplate: (template) => template,
+        shouldApplyResolvedTemplateMessage: () => false,
+        emitDesktopNotification,
+        broadcastUiNotification: vi.fn(),
+        sendPushToAllUiSessions,
+        sendApnsToAllUiSessions: vi.fn(async () => false),
+        isAnyInteractiveClientVisible: () => false,
+        buildOpenCodeUrl: (path) => `http://opencode.test${path}`,
+        getOpenCodeAuthHeaders: () => ({}),
+        openRemoteFetch: () => async () => Response.json({ data: {} }),
+        gateTurnPush: gate,
+        subscribeRemoteTurnEnds: (next) => { listener = next; return () => undefined; },
+      });
+
+      await runtime.maybeSendPushForTrigger(turnEnded('ses_m'), { spaceId: `node:${NODE}` });
+      expect(emitDesktopNotification).toHaveBeenCalledTimes(1);
+      expect(sendPushToAllUiSessions).not.toHaveBeenCalled();
+
+      listener({ nodeId: NODE, sessionId: 'ses_m', messageId: 'msg_1', turnId: 'turn_1', kind: 'ready' });
+      await settle();
+      expect(sendPushToAllUiSessions).toHaveBeenCalledTimes(1);
+      expect(sendPushToAllUiSessions.mock.calls[0][0].data).toMatchObject({ sessionId: 'ses_m', type: 'ready' });
+      expect(emitDesktopNotification).toHaveBeenCalledTimes(1);
+      expect(marked).toEqual([{ nodeId: NODE, sessionId: 'ses_m', messageId: 'msg_1', turnId: 'turn_1' }]);
+
+      listener({ nodeId: NODE, sessionId: 'ses_m', messageId: 'msg_2', turnId: 'turn_2', kind: 'error' });
+      await settle();
+      expect(sendPushToAllUiSessions).toHaveBeenCalledTimes(2);
+      expect(sendPushToAllUiSessions.mock.calls[1][0].data).toMatchObject({ sessionId: 'ses_m', type: 'error' });
+      expect(marked.map((entry) => entry.turnId)).toEqual(['turn_1', 'turn_2']);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 
