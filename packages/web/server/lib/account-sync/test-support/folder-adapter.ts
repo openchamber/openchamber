@@ -28,7 +28,7 @@ const walk = async (root: string, relative = ''): Promise<string[]> => {
   return files;
 };
 
-export const createFolderAdapter = (root: string, hooks: FolderAdapterHooks = {}, namespace = 'testfiles'): SyncAdapter & { hooks: FolderAdapterHooks } => {
+export const createFolderAdapter = (root: string, hooks: FolderAdapterHooks = {}, namespace = 'sync-test'): SyncAdapter & { hooks: FolderAdapterHooks } => {
   const fileOf = (key: string) => path.join(root, ...logicalKeyComponents(key));
   const scopeOf = (key: string) => logicalKeyComponents(key)[0] ?? '';
   const readFile = async (key: string): Promise<Uint8Array | null> => {

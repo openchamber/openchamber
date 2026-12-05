@@ -19,7 +19,7 @@ import {
   logicalKey,
   logicalKeyComponents,
   mergeFields,
-  newDeviceId,
+  newEnrolmentId,
   newIncarnation,
   openKeyGrant,
   openKeyring,
@@ -34,6 +34,8 @@ import {
   type Head,
 } from '../src/index.ts';
 
+const signInDeviceId = () => `dev_${toBase64Url(randomBytes(20)).replace(/[-_]/g, 'a').slice(0, 26)}`;
+
 const newDevice = async () => softwareDeviceKeys(await generateEcdhPair(false), await generateEcdsaPair(false));
 
 describe('ceremony building blocks', () => {
@@ -44,7 +46,7 @@ describe('ceremony building blocks', () => {
     const idKey = randomBytes(32);
     const first = await newDevice();
     const recovery = await newDevice();
-    const firstId = newDeviceId();
+    const firstId = signInDeviceId();
     const keyring = await sealKeyring({ keyspace, incarnation, generation: 1, idKey, keys: new Map([[1, adk]]) });
     const head: Head = {
       v: 1, keyspace, incarnation, seq: 1, prev: null, generation: 1,
@@ -57,8 +59,8 @@ describe('ceremony building blocks', () => {
     const verified = await verifyFirstHead({ bytes: headBytes, signature: await signHead(headBytes, first) });
 
     const second = await newDevice();
-    const secondId = newDeviceId();
-    const enrolmentId = newDeviceId();
+    const secondId = signInDeviceId();
+    const enrolmentId = newEnrolmentId();
     const code = generateEnrolmentCode();
     const enrolNonce = randomBytes(16);
     const codeKey = await enrolmentCodeKey(code, enrolNonce);
@@ -140,7 +142,7 @@ describe('org admin heads', () => {
     const incarnation = newIncarnation();
     const admin = await newDevice();
     const recovery = await newDevice();
-    const adminId = newDeviceId();
+    const adminId = signInDeviceId();
     const orgKey = async () => toBase64Url((await softwareDeviceKeys(await generateEcdhPair(false), await generateEcdsaPair(false))).encPublicKey);
     const adk1 = randomBytes(32);
     const first: Head = {

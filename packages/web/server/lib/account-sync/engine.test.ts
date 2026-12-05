@@ -16,7 +16,7 @@ import { createInstance, type SyncInstance } from './test-support/instance.js';
 import { createTestKeys, newSharedKeyring, type SharedKeyring } from './test-support/test-keys.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const NAMESPACE = 'testfiles';
+const NAMESPACE = 'sync-test';
 
 let server: FakeSyncServer;
 let shared: SharedKeyring;

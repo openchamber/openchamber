@@ -60,6 +60,7 @@ export type CommitItem = z.infer<typeof commitItemSchema>;
 
 export const commitRequestSchema = z.object({
   baseVersion: versionSchema,
+  incarnation: base64UrlBytesSchema(16),
   generation: positiveUint32Schema,
   commitId: z.string().regex(/^[A-Za-z0-9_-]{16,64}$/),
   items: z.array(commitItemSchema).min(1).max(500),
@@ -73,6 +74,9 @@ export const blobUploadResponseSchema = z.object({ blobId: blobIdSchema });
 export const syncErrorCodes = [
   'version_conflict', 'generation_stale', 'rotation_required', 'quota_exceeded', 'item_too_large', 'duplicate_oid',
   'blob_not_staged', 'cursor_expired', 'not_enrolled', 'rate_limited', 'bad_envelope', 'unknown_namespace',
+  'incarnation_changed', 'head_changed', 'already_set_up', 'keys_not_set_up', 'already_enrolled', 'enrolment_exists',
+  'enrolment_not_pending', 'no_recovery', 'bad_admission', 'invalid_head', 'bad_signature', 'fork_detected',
+  'keyspace_forbidden', 'keyspace_deleted', 'storage_not_enabled', 'invalid_request', 'not_found',
 ] as const;
 export type SyncErrorCode = (typeof syncErrorCodes)[number];
 
@@ -97,7 +101,15 @@ export const keysStatusSchema = z.object({
   enrolled: z.boolean(),
   revocations: z.array(deviceIdSchema),
   hasRecovery: z.boolean(),
-  pendingEnrolments: z.array(z.object({ id: deviceIdSchema, deviceId: deviceIdSchema, createdAt: timestampSchema })),
+  pendingEnrolments: z.array(z.object({
+    id: deviceIdSchema,
+    deviceId: deviceIdSchema,
+    createdAt: timestampSchema,
+    encPub: base64UrlBytesSchema(65).optional(),
+    signPub: base64UrlBytesSchema(65).optional(),
+    enrolNonce: base64UrlBytesSchema(16).optional(),
+    tag: digestSchema.optional(),
+  })),
   devices: z.array(z.object({ id: deviceIdSchema, kind: z.string(), name: z.string().nullable() })),
 });
 export type KeysStatus = z.infer<typeof keysStatusSchema>;
@@ -152,6 +164,9 @@ export const recoveryOpenResponseSchema = z.object({
 });
 
 export const addSelfRequestSchema = approveEnrolmentRequestSchema;
+
+export const CHANNEL_SUBPROTOCOL = 'openchamber.channel';
+export const channelTokenProtocol = (token: string): string => `token.${token}`;
 
 export const channelMessageSchema = z.discriminatedUnion('t', [
   z.object({ t: z.literal('sync'), namespace: namespaceSchema, version: versionSchema }),

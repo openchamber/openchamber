@@ -1,4 +1,4 @@
-import type { ConflictRegion, JsonObject, SyncOverview, PullPage, SnapshotPage, CommitRequest } from '@openchamber/account-core';
+import type { ConflictRegion, JsonObject, SyncOverview, PullPage, SnapshotPage, CommitRequest, SyncErrorCode } from '@openchamber/account-core';
 
 export type ItemBody = { body: Uint8Array; contentType: string; meta: JsonObject };
 export type LocalItem = { key: string; scope: string; fingerprint: string };
@@ -55,10 +55,7 @@ export interface KeyAccess {
   refresh(): Promise<void>;
 }
 
-export type SyncTransportErrorCode =
-  | 'version_conflict' | 'generation_stale' | 'rotation_required' | 'quota_exceeded' | 'item_too_large' | 'duplicate_oid'
-  | 'blob_not_staged' | 'cursor_expired' | 'not_enrolled' | 'rate_limited' | 'bad_envelope' | 'unknown_namespace'
-  | 'offline' | 'server_error' | 'unauthorized' | 'bad_response';
+export type SyncTransportErrorCode = SyncErrorCode | 'offline' | 'server_error' | 'unauthorized' | 'bad_response';
 
 export class SyncTransportError extends Error {
   readonly code: SyncTransportErrorCode;

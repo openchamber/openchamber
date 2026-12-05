@@ -414,7 +414,7 @@ export const createSyncEngine = (options: SyncEngineOptions) => {
       let version: number;
       try {
         ({ version } = await options.transport.commit(namespace, {
-          baseVersion: state.cursor, generation: options.keys.currentGeneration(), commitId: newCommitId(), items: batch.map((entry) => entry.commit),
+          baseVersion: state.cursor, incarnation: options.keys.incarnation, generation: options.keys.currentGeneration(), commitId: newCommitId(), items: batch.map((entry) => entry.commit),
         }));
       } catch (error) {
         await saveNamespace(adapter, state);
@@ -475,7 +475,7 @@ export const createSyncEngine = (options: SyncEngineOptions) => {
       }
       board.set(adapter.namespace, { state: 'error', error: { code: 'version_conflict', message: 'Another device kept committing', at: now() } });
     } catch (error) {
-      const code = error instanceof SyncTransportError ? error.code
+      const code = error instanceof SyncTransportError ? (error.code === 'incarnation_changed' ? 'incarnation-changed' : error.code)
         : error instanceof KeyRefreshError && error.cause instanceof AccountCoreError ? error.cause.code
           : error instanceof UnknownGenerationError || error instanceof KeyRefreshError ? 'keys-behind'
           : error instanceof IncarnationChangedError ? 'incarnation-changed' : 'failed';

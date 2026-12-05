@@ -44,7 +44,7 @@ describe('sync channel', () => {
     channel.start();
     await open;
     await writer.sync();
-    expect(await message).toEqual({ t: 'sync', namespace: 'testfiles', version: 1 });
+    expect(await message).toEqual({ t: 'sync', namespace: 'sync-test', version: 1 });
     channel.stop();
   });
 });

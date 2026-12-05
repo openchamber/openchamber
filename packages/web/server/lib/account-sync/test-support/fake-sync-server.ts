@@ -30,12 +30,13 @@ const readBody = (request: IncomingMessage): Promise<Buffer> => new Promise((res
 
 const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('base64url');
 
-export const startFakeSyncServer = async (options: { generation?: number; pageItems?: number } = {}) => {
+export const startFakeSyncServer = async (options: { generation?: number; pageItems?: number; incarnation?: string | null } = {}) => {
   const devices = new Map<string, string>();
   const namespaces = new Map<string, NamespaceStore>();
   const blobs = new Map<string, { namespace: string; bytes: Uint8Array; state: 'staged' | 'live' }>();
   const sockets = new Map<WebSocket, string>();
   let generation = options.generation ?? 1;
+  let incarnation: string | null = options.incarnation ?? null;
   let pageItems = options.pageItems ?? 500;
   let syncEpoch = 0;
   let commits = 0;
@@ -67,6 +68,8 @@ export const startFakeSyncServer = async (options: { generation?: number; pageIt
     if (!parsed.success) return send(response, 400, { error: 'bad_envelope' });
     const request = parsed.data;
     const store = namespaceOf(name);
+    incarnation ??= request.incarnation;
+    if (request.incarnation !== incarnation) return send(response, 409, { error: 'incarnation_changed', incarnation });
     if (request.generation !== generation) return send(response, 409, { error: 'generation_stale', generation });
     if (request.baseVersion !== store.version) return send(response, 409, { error: 'version_conflict', currentVersion: store.version });
     if (new Set(request.items.map((item) => item.oid)).size !== request.items.length) return send(response, 400, { error: 'duplicate_oid' });
@@ -113,6 +116,7 @@ export const startFakeSyncServer = async (options: { generation?: number; pageIt
       return send(response, 200, { at, items: page.map(wire), nextAfter: rows.length > page.length ? page.at(-1)?.oid ?? null : null });
     }
     const since = Number(url.searchParams.get('since') ?? 0);
+    if (since > store.version) return send(response, 400, { error: 'invalid_request' });
     if (since < store.floor) return send(response, 410, { error: 'cursor_expired' });
     const rows = [...store.rows.values()].filter((row) => row.version > since).sort((left, right) => left.version - right.version || (left.oid < right.oid ? -1 : 1));
     const page: FakeRow[] = [];
@@ -162,7 +166,8 @@ export const startFakeSyncServer = async (options: { generation?: number; pageIt
 
   const channel = new WebSocketServer({ noServer: true });
   server.on('upgrade', (request, socket, head) => {
-    const token = (request.headers.authorization ?? '').replace(/^Bearer /, '');
+    const offered = String(request.headers['sec-websocket-protocol'] ?? '').split(',').map((entry) => entry.trim());
+    const token = (request.headers.authorization ?? '').replace(/^Bearer /, '') || (offered.find((entry) => entry.startsWith('token.'))?.slice('token.'.length) ?? '');
     const device = devices.get(token);
     if (!device || !request.url?.startsWith('/v1/account/channel')) {
       socket.destroy();
@@ -202,6 +207,9 @@ export const startFakeSyncServer = async (options: { generation?: number; pageIt
     },
     dropRow(name: string, oid: string) {
       namespaceOf(name).rows.delete(oid);
+    },
+    setIncarnation(next: string) {
+      incarnation = next;
     },
     setGeneration(next: number) {
       generation = next;

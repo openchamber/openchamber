@@ -326,6 +326,7 @@ const generateHeads = async () => {
     { name: 'field changed after signing', prev: 0, bytes: b64(utf8(h2Text.replace(`"at":${h2Head.at}`, `"at":${h2Head.at + 1}`))), signature: h2.signature, digest: h2.digest, expect: 'bad-signature' },
     { name: 'new generation keeps the keyring', prev: 1, ...(await make(after(h2Head, h2, { generation: 2, keyCommit: await commit(2) }), a)), expect: 'invalid-head' },
     { name: 'new recovery key is not a P-256 point', prev: 1, ...(await make(after(h2Head, h2, { generation: 2, keyCommit: await commit(2), keyringDigest: keyringDigests[2], recovery: { ...recoveryOf(recovery2, 3), encPub: offCurve(recovery2.encPub) } }), a)), expect: 'invalid-head' },
+    { name: 'new recovery keeps one key', prev: 1, ...(await make(after(h2Head, h2, { generation: 2, keyCommit: await commit(2), keyringDigest: keyringDigests[2], recovery: { encPub: recovery1.encPub, signPub: recovery2.signPub, sinceSeq: 3 } }), a)), expect: 'invalid-head' },
     { name: 'duplicate device ids', prev: 0, ...(await make(after(h1Head, h1, { devices: [device(a, 1), device(a, 2)] }), a)), expect: 'invalid-head' },
   ];
   const firstInvalid = [

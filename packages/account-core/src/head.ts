@@ -149,6 +149,9 @@ const checkTransition = (prev: VerifiedHead, head: Head): void => {
   }
   const recoveryChanged = !sameRecovery(before.recovery, head.recovery);
   if (recoveryChanged && head.recovery.sinceSeq !== head.seq) invalid('A new recovery is dated to another head');
+  if (recoveryChanged && (head.recovery.encPub === before.recovery.encPub || head.recovery.signPub === before.recovery.signPub)) {
+    invalid('A new recovery replaces both recovery keys');
+  }
   const bumped = head.generation === before.generation + 1;
   if (!bumped && head.generation !== before.generation) invalid('Generation jumps');
   if ((revokedNow || recoveryChanged) && !bumped) invalid('A revocation or a new recovery needs a new generation');
