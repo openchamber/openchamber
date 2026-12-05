@@ -688,6 +688,7 @@ export {
   isQuotaProviderMethod,
   readQuotaProviderRequest,
 } from './service-providers.ts';
+export { TRACKER_PROVIDER_HEALTH_REASON_MAX, type TrackerProviderHealth } from './tracker-provider-health.ts';
 export type {
   BrowserCaptureData,
   BrowserCaptureParameters,
@@ -771,8 +772,7 @@ export type {
   TrackerProviderAccountData,
   TrackerProviderComment,
   TrackerProviderCommentData,
-  TrackerProviderContainer,
-  TrackerProviderContainersData,
+  TrackerProviderContainer, TrackerProviderContainersData,
   TrackerProviderDataByMethod,
   TrackerProviderError, TrackerProviderField,
   TrackerProviderInputs,

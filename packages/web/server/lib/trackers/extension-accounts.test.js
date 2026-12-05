@@ -4,7 +4,13 @@ import path from 'node:path';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { TRACKER_SESSION_RECORDS_MAX, createTrackerAccounts, trackerAccountsPersistPath } from './extension-accounts.js';
+import {
+  TRACKER_SESSION_RECORDS_MAX,
+  createTrackerAccounts,
+  trackerAccountsHealthPersistPath,
+  trackerAccountsPersistPath,
+  trackerAccountsStoreSchema,
+} from './extension-accounts.js';
 
 const dirs = [];
 const store = async () => {
@@ -185,5 +191,107 @@ describe('tracker accounts', () => {
     ]);
     expect(await accounts.preferences('ext-a')).toEqual({ sessionComments: true });
     expect(await accounts.preferences('ext-b')).toEqual({ sessionComments: false });
+  });
+
+  it('keeps a reported problem on its account until the provider reports ok, and starts a reconnected or activated account clean', async () => {
+    const { accounts } = await store();
+    await accounts.connect('ext-yt', { instance: 'https://yt.example.com', account: mona, credential: token('a') });
+    expect(await accounts.setHealth('ext-yt', 'u-1', { state: 'needs-attention', reason: 'The token was revoked' })).toMatchObject({ accepted: true, changed: true });
+    let view = await accounts.publicView('ext-yt');
+    expect(view.accounts[0]).toMatchObject({ status: 'valid', health: { state: 'needs-attention', reason: 'The token was revoked' } });
+    expect(typeof view.accounts[0].health.checkedAt).toBe('number');
+
+    expect(await accounts.setHealth('ext-yt', 'u-1', { state: 'ok' })).toMatchObject({ accepted: true, changed: true, health: null });
+    view = await accounts.publicView('ext-yt');
+    expect(view.accounts[0].health).toBeUndefined();
+
+    await accounts.setHealth('ext-yt', 'u-1', { state: 'needs-attention', reason: 'The token was revoked' });
+    await accounts.activate('ext-yt', 'u-1');
+    expect((await accounts.publicView('ext-yt')).accounts[0].health).toBeUndefined();
+
+    await accounts.setHealth('ext-yt', 'u-1', { state: 'needs-attention', reason: 'The site now needs SSO' });
+    const stored = await accounts.read('ext-yt');
+    await accounts.updateCredential('ext-yt', 'u-1', token('renewed'), stored.accounts[0].revision);
+    expect((await accounts.publicView('ext-yt')).accounts[0].health).toMatchObject({ reason: 'The site now needs SSO' });
+
+    await accounts.connect('ext-yt', { instance: 'https://yt.example.com', account: mona, credential: token('fresh') });
+    expect((await accounts.publicView('ext-yt')).accounts[0].health).toBeUndefined();
+  });
+
+  it('ignores a health report for a changed revision or an account that is gone', async () => {
+    const { accounts } = await store();
+    await accounts.connect('ext-yt', { instance: 'https://yt.example.com', account: mona, credential: token('a') });
+    const stored = await accounts.read('ext-yt');
+    const revision = stored.accounts[0].revision;
+    expect(await accounts.setHealth('ext-yt', 'u-1', { state: 'needs-attention', reason: 'x' }, '00000000-0000-4000-8000-000000000000')).toMatchObject({ accepted: false, changed: false });
+    expect(await accounts.setHealth('ext-yt', 'nobody', { state: 'needs-attention', reason: 'x' })).toMatchObject({ accepted: false, changed: false });
+    expect((await accounts.publicView('ext-yt')).accounts[0].health).toBeUndefined();
+    expect(await accounts.setHealth('ext-yt', 'u-1', { state: 'needs-attention', reason: 'x' }, revision)).toMatchObject({ accepted: true, changed: true });
+    expect((await accounts.publicView('ext-yt')).accounts[0].health).toEqual({ state: 'needs-attention', reason: 'x', checkedAt: expect.any(Number) });
+  });
+
+  it('keeps a warning out of the credential store so the previous strict reader still loads every account', async () => {
+    const { accounts, dir } = await store();
+    await accounts.connect('ext-yt', { instance: 'https://yt.example.com', account: mona, credential: token('a') });
+    await accounts.connect('ext-yt', { instance: 'https://yt.example.com', account: { id: 'u-2', login: 'bob' }, credential: token('b') });
+    await accounts.setHealth('ext-yt', 'u-1', { state: 'needs-attention', reason: 'The token was revoked' });
+
+    const raw = await fs.readFile(trackerAccountsPersistPath(dir), 'utf8');
+    const previousRelease = trackerAccountsStoreSchema.safeParse(JSON.parse(raw));
+    expect(previousRelease.success).toBe(true);
+    if (!previousRelease.success) return;
+    expect(previousRelease.data.trackers['ext-yt'].accounts.map((entry) => entry.credential)).toEqual([token('a'), token('b')]);
+
+    const health = JSON.parse(await fs.readFile(trackerAccountsHealthPersistPath(dir), 'utf8'));
+    expect(health.trackers['ext-yt']['u-1']).toMatchObject({ state: 'needs-attention', reason: 'The token was revoked' });
+    expect((await accounts.read('ext-yt')).accounts.map((entry) => entry.credential)).toEqual([token('a'), token('b')]);
+  });
+
+  it('writes nothing and keeps the first report for an identical repeat', async () => {
+    const { accounts } = await store();
+    await accounts.connect('ext-yt', { instance: 'https://yt.example.com', account: mona, credential: token('a') });
+    const writeFile = vi.spyOn(fs, 'writeFile');
+    const first = await accounts.setHealth('ext-yt', 'u-1', { state: 'needs-attention', reason: 'The token was revoked' });
+    const writes = writeFile.mock.calls.length;
+    const second = await accounts.setHealth('ext-yt', 'u-1', { state: 'needs-attention', reason: 'The token was revoked' });
+    expect(writeFile.mock.calls.length).toBe(writes);
+    expect(second).toEqual({ accepted: true, changed: false, health: first.health });
+    const cleared = await accounts.setHealth('ext-yt', 'u-1', { state: 'ok' });
+    expect(cleared).toMatchObject({ accepted: true, changed: true, health: null });
+    const writesAfterClear = writeFile.mock.calls.length;
+    expect(await accounts.setHealth('ext-yt', 'u-1', { state: 'ok' })).toMatchObject({ accepted: true, changed: false, health: null });
+    expect(writeFile.mock.calls.length).toBe(writesAfterClear);
+  });
+
+  it('fails an account change when the sidecar cannot be read and keeps every saved warning', async () => {
+    const { accounts, dir } = await store();
+    await accounts.connect('ext-yt', { instance: 'https://yt.example.com', account: mona, credential: token('a') });
+    await accounts.connect('ext-yt', { instance: 'https://yt.example.com', account: { id: 'u-2', login: 'bob' }, credential: token('b') });
+    await accounts.setHealth('ext-yt', 'u-1', { state: 'needs-attention', reason: 'first' });
+    await accounts.setHealth('ext-yt', 'u-2', { state: 'needs-attention', reason: 'second' });
+
+    const healthPath = trackerAccountsHealthPersistPath(dir);
+    const originalRead = fs.readFile.bind(fs);
+    const readFile = vi.spyOn(fs, 'readFile').mockImplementation((file, ...rest) => (
+      file === healthPath
+        ? Promise.reject(Object.assign(new Error('sidecar read failed'), { code: 'EIO' }))
+        : originalRead(file, ...rest)
+    ));
+    await expect(accounts.connect('ext-yt', { instance: 'https://yt.example.com', account: mona, credential: token('fresh') })).rejects.toMatchObject({ code: 'INVALID_TRACKER_ACCOUNTS_STORE' });
+    readFile.mockRestore();
+
+    expect((await accounts.publicView('ext-yt')).accounts.map((entry) => entry.health?.reason)).toEqual(['first', 'second']);
+    expect((await accounts.read('ext-yt')).accounts.map((entry) => entry.credential)).toEqual([token('a'), token('b')]);
+  });
+
+  it('drops a report that started before the same account was reactivated', async () => {
+    const { accounts } = await store();
+    await accounts.connect('ext-yt', { instance: 'https://yt.example.com', account: mona, credential: token('a') });
+    const revision = (await accounts.read('ext-yt')).accounts[0].revision;
+    expect(await accounts.setHealth('ext-yt', 'u-1', { state: 'needs-attention', reason: 'still there' }, revision)).toMatchObject({ accepted: true, changed: true });
+    await accounts.activate('ext-yt', 'u-1');
+    expect((await accounts.publicView('ext-yt')).accounts[0].health).toBeUndefined();
+    expect(await accounts.setHealth('ext-yt', 'u-1', { state: 'needs-attention', reason: 'stale' }, revision)).toMatchObject({ accepted: false, changed: false });
+    expect((await accounts.publicView('ext-yt')).accounts[0].health).toBeUndefined();
   });
 });

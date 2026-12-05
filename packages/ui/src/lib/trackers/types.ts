@@ -62,14 +62,18 @@ export type TrackerListOptions = {
   containerId?: string | null;
 };
 
+export type TrackerAccountHealth = { state: 'needs-attention'; reason: string; checkedAt: number };
+
 export type TrackerAccount = {
   id: string;
+  login?: string | null;
   name: string | null;
   user?: TrackerPerson | null;
   current: boolean;
   authorizedAt?: number | null;
   status?: 'valid' | 'invalid';
   invalidReason?: string;
+  health?: TrackerAccountHealth;
   method?: 'oauth' | 'token';
 };
 
