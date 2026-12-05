@@ -678,6 +678,8 @@ A connection the client resets, `ECONNRESET` or `EPIPE`, reaches the servers' `c
 
 ## Dispatcher
 
+The forwarding itself, the request and response rules, the credential renewal and the user-side socket checks, is shared with machines and lives in `../upstreams/` (its `DOCUMENTATION.md`); `dispatcher.ts` keeps the space's routing, its route lists, the two guards and the cookie login with the space's token, and `websocket.ts` the byte join. What follows describes the behavior a space gets from both.
+
 4a built HTTP and SSE forwarding under `/api/spaces/<id>/`, the two guards, and the route rules; 4b added the WebSocket forwarding, see "Sockets" below, and the merged session list with the event connection of every space, see "Sessions and events". 4c made the UI address a space through the prefix; the list the sidebar reads per project is the host's alone, and the global list, without a directory, carries the spaces. Since then a request also reaches a space by the space directory it names, and the UI addresses a space that way only; the prefix stays for the clients of earlier versions, a phone with an older app among them.
 
 ### The switch
