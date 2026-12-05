@@ -63,6 +63,11 @@ within a ten-minute overall deadline.
       alone. An empty list means the changelog has no notes for it; 502 means
       no source could be read, so the page never shows an outage as "no notes".
   - `POST /api/openchamber/update-install`
+    - A Linux npm update with a confirmed permission denial answers 409
+      `UPDATE_NPM_PERMISSION_DENIED` before clearing the previous status,
+      starting an install, or stopping the server. The response carries the
+      directory for the localized dialog and complete terminal guidance in
+      `error` for older clients. It never runs `sudo`.
     - A release that needs a newer OpenCode than this server runs answers 409
       `OPENCODE_TOO_OLD` before any command runs, and the update check marks
       it `installBlocked: 'opencode-version'` with `requiredOpenCodeVersion`

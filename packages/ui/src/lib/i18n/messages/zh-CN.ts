@@ -3525,6 +3525,8 @@ export const dict: Record<I18nKey, string> = {
   'updateDialog.status.waitingForServer': '正在等待服务器...',
   'updateDialog.status.autoReloadHint': '更新完成后页面将自动重新加载。',
   'updateDialog.fallback.updateViaTerminal': '或通过终端更新：',
+  'updateDialog.fallback.runAsRoot': '在服务器上以 root 身份运行：',
+  'updateDialog.error.npmPermissionDenied': '无法写入 {directory}。',
   'updateDialog.desktopHostInstall': 'OpenChamber {version} 已可用。请在运行它的电脑上更新。',
   'updateDialog.openCodeTooOld': 'OpenChamber {version} 需要 OpenCode {required}。此服务器为 {current}。请先更新 OpenCode。',
   'updateDialog.actions.copyCommand': '复制命令',

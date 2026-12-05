@@ -3560,6 +3560,8 @@ export const dict = {
   'updateDialog.status.waitingForServer': 'Wachten op server...',
   'updateDialog.status.autoReloadHint': 'De pagina wordt automatisch herladen zodra de update voltooid is.',
   'updateDialog.fallback.updateViaTerminal': 'Of werk bij via de terminal:',
+  'updateDialog.fallback.runAsRoot': 'Voer op de server uit als root:',
+  'updateDialog.error.npmPermissionDenied': 'Geen schrijfrechten voor {directory}.',
   'updateDialog.desktopHostInstall': 'OpenChamber {version} is beschikbaar. Werk het bij op de computer waarop het draait.',
   'updateDialog.openCodeTooOld': 'OpenChamber {version} heeft OpenCode {required} nodig. Deze server heeft {current}. Werk eerst OpenCode bij.',
   'updateDialog.actions.copyCommand': 'Opdracht kopiëren',
