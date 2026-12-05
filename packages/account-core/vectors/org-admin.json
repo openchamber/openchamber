@@ -1,0 +1,50 @@
+{
+  "keyspace": "org:org_01JVECTORS:admin",
+  "incarnation": "1HTa0s2MYM9Z9Bgox4BnfA",
+  "generation": 2,
+  "kind": "usage",
+  "account": "user_01JMEMBER",
+  "device": "devB_vectors_000000000002",
+  "key": "usage/2026-12",
+  "contentType": "application/json",
+  "at": 1796400000000,
+  "body": "eyJ0b2tlbnMiOjEyMDB9",
+  "org": {
+    "id": "org_vectors_0000000001",
+    "encJwk": {
+      "kty": "EC",
+      "crv": "P-256",
+      "x": "0hiFycopGvW19euGvUDL-WD8AC7SlSAQJmuqaP6ZXN4",
+      "y": "tOBi3HT-stIvvGqZ5AYI18rJ4ZGOKfJEibWwLUAjbTk",
+      "d": "7Ns0UO_sVHTPjJA2XehZ1csmDNhxy-UaRsE1wRDRlrg"
+    },
+    "signJwk": {
+      "kty": "EC",
+      "crv": "P-256",
+      "x": "g82nTIpT54lMjanJ2gwwNGt9SYrGLPhsDdx3r0YfRfk",
+      "y": "Sle_dIM5Z-ukcRoWxCMAa9dGxMObkbcQhM3yWRTRtp8",
+      "d": "Ah8I3cxvC-ITc5q_ePKfvYQ2dLJGjPLjJQdM6gmQtQ4"
+    },
+    "encPub": "BNIYhcnKKRr1tfXrhr1Ay_lg_AAu0pUgECZrqmj-mVzetOBi3HT-stIvvGqZ5AYI18rJ4ZGOKfJEibWwLUAjbTk",
+    "signPub": "BIPNp0yKU-eJTI2pydoMMDRrfUmKxiz4bA3cd69GH0X5Sle_dIM5Z-ukcRoWxCMAa9dGxMObkbcQhM3yWRTRtp8"
+  },
+  "ephemeral": {
+    "kty": "EC",
+    "crv": "P-256",
+    "x": "sCdROZwVLE0XM5BAi_PQINXwaAAkLIeRaChjPsN6DL4",
+    "y": "NYl6lNPrOnBufVRcz-A64sCpPxmnveef9ClppAdEu9Y",
+    "d": "HHuKZ798v7mY4gprjXwHAy7a56ng84-yxYgZiRjl1C8"
+  },
+  "contentKey": "H7NeeGsJtcUlbyZniAAI4VUuCfcMEJUCMlayBe5t9Q0",
+  "recordId": "GjgL0dzbD23XynzRW0zMxw",
+  "wrapNonce": "9KpihNP4YwPsP4Aq",
+  "nonce": "gvESVD3NBdl89CKp",
+  "record": "AQDrAQEEsCdROZwVLE0XM5BAi_PQINXwaAAkLIeRaChjPsN6DL41iXqU0-s6cG59VFzP4DriwKk_Gae955_0KWmkB0S71vSqYoTT-GMD7D-AKkh1a_EVv1V643MWLQxg5B2QXOx3XyYYwKgYTCDjV3FqgoLBeey8eoY1Bpsx_Ha_9TrE4vD_OvZULh4i27EJ3rsa7a1qmzcgOo0BADaismXihCur1Pdrfo2_1yWoRBxVkBMa3zxSd1MCU5ld892IgKq9XcTWgthjk7qDNleRFKKVod4zvVq02oD5BNC017dpU5Mj3-jMei1izrbjLgEAAAAAAoLxElQ9zQXZfPQiqV1rOdOY2truAu-nG9SweKtG-guPZEwFGO1dHW45OjuY9Z6Cm1CKgslNNJtXPrGrofc3CIPChrXTnygapuMyoiStwSFVruplRz6TcKG0i8EofQGSrA4qceMDoNqWGYw0pm2VzL8IjKvW59kmnlkYsfRA0hASo9NnbBx9JppANqb-J8Fy2X3I4TVrjBttT9v4Br2tahBTTPpbSs8fYYcwFJwmB6WwPrRVObi6cIHWA4o0mkL2Rf3jbhJMfHo",
+  "tampered": [
+    {
+      "name": "record body changed",
+      "record": "AQDrAQEEsCdROZwVLE0XM5BAi_PQINXwaAAkLIeRaChjPsN6DL41iXqU0-s6cG59VFzP4DriwKk_Gae955_0KWmkB0S71vSqYoTT-GMD7D-AKkh1a_EVv1V643MWLQxg5B2QXOx3XyYYwKgYTCDjV3FqgoLBeey8eoY1Bpsx_Ha_9TrE4vD_OvZULh4i27EJ3rsa7a1qmzcgOo0BADaismXihCur1Pdrfo2_1yWoRBxVkBMa3zxSd1MCU5ld892IgKq9XcTWgthjk7qDNleRFKKVod4zvVq02oD5BNC017dpU5Mj3-jMei1izrbjLgEAAAAAAoLxElQ9zQXZfPQiqV1rOdOY2truAu-nG9SweKtG-guPZEwFGO1dHW45OjuY9Z6Cm1CKgslNNJtXPrGrofc3CIPChrXTnygapuMyoiStwSFVruplRz6TcKG0i8EofQGSrA4qceMDoNqWGYw0pm2VzL8IjKvW59kmnlkYsfRA0hASo9NnbBx9JppANqb-J8Fy2X3I4TVrjBttT9v4Br2tahBTTPpbSs8fYYcwFJwmB6WwPrRVObi6cIHWA4o0mkL2Rf3jbhJMfXo",
+      "expect": "bad-ciphertext"
+    }
+  ]
+}
