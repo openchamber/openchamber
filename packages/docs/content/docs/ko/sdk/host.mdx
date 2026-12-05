@@ -159,6 +159,21 @@ host.onSessionLifecycle((event) => {
 
 `host.storage.get(key)`, `set(key, value)`, `delete(key)`, `keys()`는 추가 권한 없이 연결된 서버에 자체 JSON을 저장합니다. 없는 키는 `undefined`, 저장된 null은 null입니다. 키는1~128자, 값은 UTF-8 기준64 KiB, 전체는2 MiB와2,000키까지입니다. 프로젝트별 데이터는 키에 프로젝트 ID를 넣으세요. 쓰기는 직렬화되고 원자적으로 처리되며 실패 시 기존 데이터를 유지합니다. 업데이트와 재설치 후에도 유지되며 확장 프로그램 제거 시 삭제됩니다.
 
+## 프로젝트 지식
+
+`contributes.capabilities`에 `knowledge`를 선언하면 승인 후 등록된 프로젝트의 계획과 할 일을 읽을 수 있습니다. 개인 계획도 포함됩니다. 프로젝트 ID는 `listProjects()`에서 가져오세요. 노트, 에이전트 메모리, 절대 파일 경로, Chats의 지식은 비공개로 유지됩니다. 이 권한으로 내용을 변경할 수 없습니다.
+
+- `listKnowledge(projectId, options?)`는 최신 데이터를 읽어 계획과 할 일을 각각 최대 200개 반환합니다. `plansOffset`과 `todosOffset`은 0 이상의 안전한 정수입니다. `loading`은 첫 로드를 뜻합니다. 새로 고치는 동안에는 `ready`가 유지되며, `error`에는 이전 데이터가 남아 있을 수 있습니다.
+- `onKnowledge(projectId, listener)`는 첫 페이지와 그 페이지의 변경 사항을 전송합니다. 구독 등록을 기다린 뒤 해제 함수를 보관하세요. 프레임당 전체 구독 한도는 32개입니다.
+- `readKnowledgePlan(projectId, planId)`는 `{ id, title, body }`를 반환합니다. 800,000바이트를 초과하는 계획 파일도 목록에 표시될 수 있습니다. 읽거나 열면 `HOST_REJECTED`를 반환합니다.
+- `openKnowledgePlan(projectId, planId)`는 노트에 지정한 계획을 표시합니다. 탭만 열려면 `openSurface('notes', { tab: 'plans' })`를 사용하세요. 노트가 다른 프로젝트를 표시한다면 먼저 대상 프로젝트의 세션을 여세요 (`HOST_REJECTED`). 디렉터리가 없으면 `NO_DIRECTORY`입니다. Electron Mini Chat은 읽기를 지원하지만 계획을 열면 `UNSUPPORTED`를 반환합니다. VS Code는 확장을 로드하지 않습니다.
+
+오프셋은 각 목록의 현재 순서에서 0부터 셉니다. 요청 사이에 변경 사항이 생기면 항목 위치가 달라질 수 있습니다. 페이지를 읽을 때 `onKnowledge`를 확인하고 `plansTotal`과 `todosTotal`을 비교하세요. 두 값은 페이지를 나누기 전의 사용 가능한 항목 수입니다. 상태가 `ready`이고 두 목록 전체가 포함되며 공유 계획 폴더에 오류가 없을 때만 `complete`가 `true`입니다.
+
+승인되지 않은 호출은 `NOT_GRANTED`를 반환합니다. 등록되지 않은 프로젝트나 사라진 계획 또는 파일은 `NOT_FOUND`입니다. 파일 도구로 계획을 수정하면 다음 프로젝트 지식 변경, 창 포커스 또는 재연결 때까지 진행률이 늦게 표시될 수 있습니다.
+
+공유 폴더에서 바로 나열되는 계획의 ID에는 `shared:roadmap.md`처럼 파일 이름이 들어갑니다. `sessionId`는 계획을 마지막으로 보낸 세션의 ID이며, 보내지 않았다면 `null`입니다.
+
 ## request
 
 ```ts
