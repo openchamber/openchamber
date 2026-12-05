@@ -1,0 +1,194 @@
+import { z } from 'zod';
+
+import type { JsonValue } from '../event-stream/contracts.js';
+import { isJsonObject } from '../event-stream/guards.js';
+import { readCappedText } from '../upstreams/event-sources.js';
+import { createUpstreamSessionIndex } from '../upstreams/session-index.js';
+import type { MergedSessionList } from '../upstreams/session-index.js';
+import { failureCode } from './errors.js';
+import type { NodeLiveStatus, NodeProjectEntry, NodeReach } from './host.js';
+import { adaptSessionRecord, isSpaceKey, isUnderNodesRoot, nodeKeyOf } from './paths.js';
+import type { NodeRecord, NodeRoute } from './registry.js';
+import type { StreamAnswer, StreamRequest } from './transport.js';
+
+export const NODE_DROP_CODES = Object.freeze({
+  malformed: 'node_session_malformed',
+  outsideRoot: 'node_session_outside_root',
+  hostId: 'node_session_host_id',
+  claimed: 'node_session_claimed',
+  eventHostSession: 'node_event_host_session',
+  eventOutsideRoot: 'node_event_outside_root',
+});
+
+const LIST_TTL_MS = 2_000;
+const SESSION_PAGE_LIMIT = 100;
+const SESSION_MAX_PAGES = 10;
+const SESSION_LIST_TIMEOUT_MS = 10_000;
+const MAX_SESSION_LIST_BYTES = 8 * 1024 * 1024;
+const KEY_PREFIX = 'node:';
+
+const nextCursorSchema = z.string().min(1);
+const MACHINE_PATH = /^(?:\/|[A-Za-z]:\/)/;
+
+export const upstreamKeyOfNode = (nodeId: string) => `${KEY_PREFIX}${nodeId}`;
+export const nodeIdOfUpstreamKey = (key: string) => (key.startsWith(KEY_PREFIX) ? key.slice(KEY_PREFIX.length) : null);
+
+export const isMachinePath = (directory: string) => {
+  const value = directory.replace(/\\/g, '/');
+  return MACHINE_PATH.test(value) && !isUnderNodesRoot(value) && !isSpaceKey(value);
+};
+
+export interface NodeSessionsHost {
+  known(): Promise<NodeRecord[]>;
+  liveOf(nodeId: string): { reach: NodeReach; route: NodeRoute['kind'] | null; status: NodeLiveStatus | null; projects: NodeProjectEntry[] | null };
+  request(nodeId: string, request: StreamRequest): Promise<StreamAnswer>;
+  want(nodeId: string): void;
+  isBlocked(): boolean;
+}
+
+export interface HubProject {
+  directory: string;
+  identity: string | null;
+}
+
+export type NodeMarkReach = 'online' | 'unreachable' | 'needs_update' | 'refused';
+
+const markReach = (reach: NodeReach): NodeMarkReach => (reach === 'checking' ? 'unreachable' : reach);
+
+const isRecord = (value: unknown): value is { [key: string]: unknown } => z.object({}).passthrough().safeParse(value).success;
+
+const fieldOf = (value: JsonValue | undefined, key: string) => (value !== undefined && isJsonObject(value) ? value[key] : undefined);
+
+export function createNodeSessions({ host, readHubProjects, logger = console, now = Date.now }: {
+  host: NodeSessionsHost;
+  readHubProjects: () => Promise<HubProject[]>;
+  logger?: { warn?: (message: string) => void };
+  now?: () => number;
+}) {
+  const index = createUpstreamSessionIndex({
+    logTag: '[nodes]',
+    describe: (key) => `machine ${nodeIdOfUpstreamKey(key) ?? key}`,
+    ownsDirectory: isMachinePath,
+    codes: NODE_DROP_CODES,
+    keepClaimsUntilForgotten: true,
+    logger,
+  });
+  const readAt = new Map<string, number>();
+
+  const readNodeSessions = async (nodeId: string) => {
+    const records: JsonValue[] = [];
+    let cursor: string | null = null;
+    for (let page = 0; page < SESSION_MAX_PAGES; page += 1) {
+      const query = new URLSearchParams({ origin: 'own', limit: String(SESSION_PAGE_LIMIT) });
+      if (cursor !== null) query.set('cursor', cursor);
+      const answer = await host.request(nodeId, { path: `/api/session?${query}`, headers: { accept: 'application/json' }, timeoutMs: SESSION_LIST_TIMEOUT_MS });
+      if (answer.status !== 200) {
+        answer.body.resume();
+        throw new Error(`status ${answer.status}`);
+      }
+      const payload: JsonValue = JSON.parse(await readCappedText(answer.body, MAX_SESSION_LIST_BYTES));
+      const data = Array.isArray(payload) ? payload : fieldOf(payload, 'data');
+      if (!Array.isArray(data)) throw new Error('the list is not a list');
+      records.push(...data);
+      const next = nextCursorSchema.safeParse(fieldOf(fieldOf(payload, 'cursor'), 'next'));
+      if (!next.success || data.length === 0) return { records, complete: true };
+      cursor = next.data;
+    }
+    return { records, complete: false };
+  };
+
+  const refresh = async (node: NodeRecord) => {
+    const key = upstreamKeyOfNode(node.id);
+    host.want(node.id);
+    if (host.liveOf(node.id).reach !== 'online') {
+      index.markUnreachable(key);
+      readAt.delete(node.id);
+      return;
+    }
+    if (now() - (readAt.get(node.id) ?? -Infinity) < LIST_TTL_MS) return;
+    try {
+      const { records, complete } = await readNodeSessions(node.id);
+      index.acceptList(key, records, { complete, adapt: (record) => adaptSessionRecord(node.id, record) });
+      readAt.set(node.id, now());
+    } catch (error) {
+      logger.warn?.(`[nodes] the session list of machine ${node.id} did not come: ${failureCode(error) ?? (error instanceof Error ? error.message : 'error')}`);
+      index.markUnreachable(key);
+      readAt.delete(node.id);
+    }
+  };
+
+  const hubProjectsByIdentity = async () => {
+    const byIdentity = new Map<string, string>();
+    try {
+      for (const project of await readHubProjects()) if (project.identity && !byIdentity.has(project.identity)) byIdentity.set(project.identity, project.directory);
+    } catch {
+      return byIdentity;
+    }
+    return byIdentity;
+  };
+
+  const markOf = async (nodes: NodeRecord[]) => {
+    const byIdentity = await hubProjectsByIdentity();
+    const lists = new Map(index.snapshot().map((entry) => [entry.key, entry]));
+    return nodes.map((node) => {
+      const live = host.liveOf(node.id);
+      const list = lists.get(upstreamKeyOfNode(node.id));
+      return {
+        id: node.id,
+        name: node.name,
+        state: list?.state ?? 'unknown',
+        conflicts: list?.conflicts ?? 0,
+        reach: markReach(live.reach),
+        route: live.route,
+        slots: live.status?.slots ?? null,
+        projects: (live.projects ?? []).flatMap((project) => {
+          try {
+            return [{
+              directory: nodeKeyOf(node.id, project.directory),
+              path: project.directory,
+              name: project.name,
+              identity: project.identity,
+              hubProjectDirectory: project.identity ? byIdentity.get(project.identity) ?? null : null,
+            }];
+          } catch {
+            return [];
+          }
+        }),
+        records: list?.records ?? [],
+      };
+    });
+  };
+
+  const mergeSessionList = async <Payload>(payload: Payload) => {
+    const hostRecords = Array.isArray(payload) ? payload : isRecord(payload) ? payload.data : undefined;
+    if (Array.isArray(hostRecords)) index.observeHostRecords(hostRecords);
+    if (host.isBlocked()) return payload;
+    const nodes = await host.known();
+    if (nodes.length === 0) return payload;
+    await Promise.all(nodes.map(refresh));
+    const mark = await markOf(nodes);
+    const records = mark.flatMap((entry) => entry.records);
+    const marks = mark.map(({ records: _records, ...entry }) => entry);
+    if (Array.isArray(payload)) return [...payload, ...records];
+    if (isRecord(payload) && Array.isArray(payload.data)) {
+      const merged: MergedSessionList = { ...payload, data: [...payload.data, ...records], nodes: marks };
+      return merged;
+    }
+    return payload;
+  };
+
+  const holderOf = (sessionId: string) => {
+    if (index.isHostSessionId(sessionId)) return null;
+    const key = index.claimedBy(sessionId);
+    return key === null ? null : nodeIdOfUpstreamKey(key);
+  };
+
+  const forget = (nodeId: string) => {
+    index.forget(upstreamKeyOfNode(nodeId));
+    readAt.delete(nodeId);
+  };
+
+  return { index, mergeSessionList, holderOf, forget };
+}
+
+export type NodeSessions = ReturnType<typeof createNodeSessions>;

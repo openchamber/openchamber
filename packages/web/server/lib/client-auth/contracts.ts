@@ -85,9 +85,10 @@ export interface RedemptionInput {
   deviceModel?: unknown;
   appVersion?: unknown;
   dedupeKey?: unknown;
+  hubServerId?: unknown;
 }
 
-export type PairingClientKind = 'mobile' | 'desktop';
+export type PairingClientKind = 'mobile' | 'desktop' | 'hub';
 
 export interface PairingSession {
   id: string;
@@ -119,6 +120,7 @@ export interface PairingDependencies extends Partial<StoreDependencies> {
     createClient: (input: ClientInput) => Promise<CreatedClient>;
   };
   ttlMs?: number;
+  refusesClientKind?: (kind: string) => boolean;
 }
 
 export interface StoredInput extends ClientInput, PairingInput {

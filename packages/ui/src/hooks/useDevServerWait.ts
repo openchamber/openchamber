@@ -5,7 +5,7 @@ import { planErrorAnswerRetry, planFailedLoadRetry, type DevServerWaitRun } from
 import { probeLoopbackStatus } from '@/lib/browser/devServers';
 import { toDisplayUrl } from '@/lib/browser/devTunnel';
 import { isLoopbackUrl } from '@/lib/browser/url';
-import { spaceIdOfDirectory } from '@/lib/spaces/space-route';
+import { traitsOf } from '@/lib/locations/traits';
 import { isProjectActionRunningAtOrigin, useTerminalStore } from '@/stores/useTerminalStore';
 
 const GATEWAY_RETRY_DELAY_MS = 600;
@@ -116,7 +116,7 @@ export const useDevServerWait = ({
 
     let cancelled = false;
     let cancelReload: (() => void) | null = null;
-    const probe = spaceIdOfDirectory(directory) ? Promise.resolve(null) : probeLoopbackStatus(toDisplayUrl(status.url));
+    const probe = traitsOf(directory).preview !== 'direct' ? Promise.resolve(null) : probeLoopbackStatus(toDisplayUrl(status.url));
     void probe.then((httpStatus) => {
       if (cancelled) return;
       if (httpStatus === null || httpStatus < 500) {

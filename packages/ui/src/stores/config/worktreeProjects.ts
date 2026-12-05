@@ -1,7 +1,7 @@
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
-import { isSpaceDirectory } from '@/lib/spaces/space-route';
+import { traitsOf } from '@/lib/locations/traits';
 import { resolveProjectForSessionDirectory } from '@/lib/projectResolution';
 import { normalizeConfigPath } from './directories';
 
@@ -89,7 +89,7 @@ export const resolveProjectDirectory = (directory: string | null | undefined): s
     const projects = getKnownProjectDirectories();
     if (!dir) return null;
     if (projects.includes(dir)) return dir;
-    if (isSpaceDirectory(dir)) return null;
+    if (traitsOf(dir).foreignDisk) return null;
 
     const cached = normalizeConfigPath(getWorktreeProjectMap()[dir]);
     if (cached) return cached;

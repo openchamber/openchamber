@@ -6,6 +6,7 @@ import { actionPlatformOf, isActionForPlatform } from '../projects/project-setup
 import { probeUrl as fetchProbe, waitForRun } from './action-readiness.js';
 import type { ProbeUrl, RunReadiness } from './action-readiness.js';
 import type { createTerminalRuntime, TerminalListing } from '../terminal/runtime.js';
+import { remoteDirectoryKind } from '../upstreams/remote-directory.js';
 import type { ProjectAction } from '../projects/contracts.js';
 import type { ControlInput } from './contracts.js';
 
@@ -44,7 +45,6 @@ const OUTPUT_TAIL_BYTES = 4_096;
 
 type StartedBy = 'you' | 'the user' | 'another session';
 
-const SPACE_DIRECTORY = /^\/spaces\/[0-9a-f]{12}(?:\/|$)/;
 const OPEN_URL_TEMPLATE = /\{(worktree|branch)\}/g;
 const DEFAULT_BRANCHES = new Set(['main', 'master']);
 const UNTRUSTED_NOTE = "This shared action comes from the repository's .openchamber/project.json, which the user has not trusted on this computer yet."
@@ -133,7 +133,7 @@ export const createProjectActionsTool = ({
   };
 
   const hasActions = async (directory: string) => {
-    const settings = directory && !SPACE_DIRECTORY.test(directory) ? await readEnabledSettings() : null;
+    const settings = directory && remoteDirectoryKind(directory) === null ? await readEnabledSettings() : null;
     const actions = settings ? await readActions(directory, settings).catch(() => null) : null;
     return Boolean(actions?.length);
   };
@@ -249,7 +249,7 @@ export const createProjectActionsTool = ({
     if (!settings) throw new OpenChamberControlError('The project actions tool is turned off in OpenChamber settings', 403);
     const { directory, sessionId } = context;
     if (!directory) throw new OpenChamberControlError("This call carries no session folder, so it has no project's actions", 400);
-    if (SPACE_DIRECTORY.test(directory)) {
+    if (remoteDirectoryKind(directory) === 'space') {
       throw new OpenChamberControlError('This session runs in an isolated space, where project actions do not run from here. The user runs them from the actions menu', 400);
     }
     const runtime = getTerminalRuntime();

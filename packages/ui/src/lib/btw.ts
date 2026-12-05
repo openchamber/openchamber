@@ -1,5 +1,5 @@
 import { permissionModeForNewSession, type PermissionMode } from '@/stores/utils/permissionAutoAccept';
-import { isSpaceDirectory } from '@/lib/spaces/space-route';
+import { traitsOf } from '@/lib/locations/traits';
 import { useUIStore } from '@/stores/useUIStore';
 import type { Message, Part, Session } from '@/lib/opencode/model';
 import { opencodeClient, type SkillMentions } from '@/lib/opencode/client';
@@ -176,7 +176,7 @@ export async function startBtwSession(input: StartBtwInput): Promise<Session> {
       }
       const permissionMode = permissionModeForNewSession(
         input.permissionMode,
-        isSpaceDirectory(sessionDirectory),
+        traitsOf(sessionDirectory).isolated,
         useUIStore.getState().permissionDefaultMode,
       );
       if (permissionMode !== undefined) {

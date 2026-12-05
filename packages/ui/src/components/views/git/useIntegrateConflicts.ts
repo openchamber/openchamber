@@ -3,14 +3,14 @@ import { isVSCodeRuntime } from '@/lib/desktop';
 import { listIntegrateConflicts, type IntegrateConflict } from '@/lib/git/integrateWorktreeCommits';
 import { subscribeOpenchamberEvents } from '@/lib/openchamberEvents';
 import { captureRuntimeInstance, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
-import { isSpaceDirectory } from '@/lib/spaces/space-route';
+import { traitsOf } from '@/lib/locations/traits';
 
 const NONE: readonly IntegrateConflict[] = [];
 
 export const useIntegrateConflicts = (directory: string | null | undefined, isGitRepo: boolean) => {
   const [loaded, setLoaded] = React.useState<{ directory: string; conflicts: readonly IntegrateConflict[] } | null>(null);
   const latest = React.useRef(0);
-  const target = directory && isGitRepo && !isVSCodeRuntime() && !isSpaceDirectory(directory) ? directory : null;
+  const target = directory && isGitRepo && !isVSCodeRuntime() && !traitsOf(directory).isolated ? directory : null;
 
   const reload = React.useCallback(async () => {
     if (!target) return;

@@ -242,9 +242,10 @@ display can be all projects or one selected project; Chats, Pinned and In work
 keep their global scope. Rows that span projects are labelled "project · branch"
 through `resolveSidebarSessionLocations` (live root branch included). A
 session of an isolated space has the space's name where the branch goes and
-`inSpace` set on its location, so the zone rows of the desktop and the phone
+`place: 'space'` on its location, so the zone rows of the desktop and the phone
 mark it with the container icon the space's group carries, never with the
-branch icon. The phone lists the same rows (see The phone). VS Code excludes
+branch icon. A session on another machine has the machine's name there and
+`place: 'machine'`, marked with the computer icon. The phone lists the same rows (see The phone). VS Code excludes
 worktrees and, when a workspace folder is open, managed Chats. Empty VS Code
 windows show Chats. Folder windows retain their workspace-scoped grouped list
 and inline archived buckets. In empty windows the archived toggle shows a Chats
@@ -2089,3 +2090,39 @@ from about 420 to 285 ms; time in tasks over 50 ms fell by 37 percent. What
 still rebuilds the derived indexes at a turn's start and end is the ordering
 store: a session going active and settling again publishes new ranks, and
 group order reads those ranks too.
+
+## Machines
+
+Another machine the server forwards to (`lib/locations/nodes-store.ts`, the
+`nodes` mark of the global list) shows its projects in two ways, decided by
+`list/machineProjects.ts`:
+
+- A machine project whose repository matches a registered project of this
+  computer (`hubProjectDirectory` names one) is a work under that project, as a
+  space is: one group per machine project, labelled with the machine's name,
+  with its sessions under it. Sessions of that machine in other folders of the
+  same OpenCode project (its worktrees) become works of their own, labelled
+  with the folder name and the machine's name beside it. The ownership index
+  learns that OpenCode project id from sessions in the machine project's own
+  folder, so a worktree session with no such sibling yet stays out of the tree.
+- A machine project with no match becomes a project of its own, id
+  `createProjectIdFromPath(key)`, its name with the machine's name as a badge.
+  `SessionSidebar.tsx` appends these after the registered projects. They sit in
+  one section per machine, "On <machine>", placed right after the projects
+  block and folded by default; a project leaves the section for the normal
+  project list while one of its sessions is pinned or in work. The section's
+  fold is stored inverted in the same set as other folds (present means open),
+  so a new machine starts folded without a write.
+
+A machine project has no Edit, Close or reveal action (it is not in the
+projects store and its folder is not on this disk), no folder probe, and its
+works have no rename or archive; Done marks the sessions done like any other
+work. A machine that is not online shows a warning on its works with the reason
+from the mark, and offers no new chat there. VS Code shows none of this.
+
+### Why a section per machine and not every machine project in the list
+
+A machine can hold many repositories this computer never opened. Listing them
+all would bury the user's own projects; the section keeps them one click away
+and moves a project out as soon as it carries work.
+

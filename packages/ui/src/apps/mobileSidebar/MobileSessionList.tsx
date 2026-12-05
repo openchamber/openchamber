@@ -88,7 +88,7 @@ export const MobileSessionList: React.FC<SessionProjectListProps> = ({ model, vi
             actions.openNewSessionDraft({ selectedProjectId: project.id, directoryOverride: project.normalizedPath, lead: true });
             phone.close();
           }}
-          onRemove={() => actions.removeProject(project.id)}
+          onRemove={project.machine ? undefined : () => actions.removeProject(project.id)}
         />;
       }
       case 'group-header':

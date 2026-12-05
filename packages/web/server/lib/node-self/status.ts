@@ -1,0 +1,85 @@
+export const NODE_CAPABILITIES = Object.freeze(['node.hub.v1']);
+
+const GIB = 1024 ** 3;
+
+export interface NodeSlots {
+  total: number;
+  busy: number;
+  free: number;
+}
+
+export interface NodeStatus {
+  v: 1;
+  serverId: string;
+  name: string;
+  version: string;
+  platform: string;
+  capabilities: string[];
+  slots: NodeSlots;
+  models: string[];
+  satellite: [];
+}
+
+const MAX_SLOTS = 64;
+
+export const defaultSlotCount = ({ cores, totalMemoryBytes }: { cores: number; totalMemoryBytes: number }) => Math.max(
+  1,
+  Math.min(MAX_SLOTS, Math.floor(cores / 2), Math.floor(totalMemoryBytes / GIB / 4)),
+);
+
+const BUSY_STATES = new Set(['busy', 'retry']);
+
+export interface NodeStatusDependencies {
+  readServerId: () => Promise<string | null>;
+  readName: () => string;
+  version: string;
+  platform: string;
+  readSlotSetting: () => Promise<number | null>;
+  machine: () => { cores: number; totalMemoryBytes: number };
+  readSessionStates: () => Readonly<Record<string, { status: string }>>;
+  readSessionParent: (sessionId: string) => Promise<string | null>;
+  readModels: () => Promise<string[]>;
+}
+
+export function createNodeStatusReader(dependencies: NodeStatusDependencies) {
+  const parents = new Map<string, string | null>();
+
+  const parentOf = async (sessionId: string) => {
+    if (parents.has(sessionId)) return parents.get(sessionId) ?? null;
+    try {
+      const parent = await dependencies.readSessionParent(sessionId);
+      parents.set(sessionId, parent);
+      return parent;
+    } catch {
+      return null;
+    }
+  };
+
+  const countBusyRoots = async () => {
+    const busy = Object.entries(dependencies.readSessionStates())
+      .filter(([, state]) => BUSY_STATES.has(state.status))
+      .map(([sessionId]) => sessionId);
+    const roots = await Promise.all(busy.map(async (sessionId) => (await parentOf(sessionId)) === null));
+    return roots.filter(Boolean).length;
+  };
+
+  const readSlots = async (): Promise<NodeSlots> => {
+    const total = (await dependencies.readSlotSetting()) ?? defaultSlotCount(dependencies.machine());
+    const busy = await countBusyRoots();
+    return { total, busy, free: Math.max(0, total - busy) };
+  };
+
+  const read = async (): Promise<NodeStatus> => ({
+    v: 1,
+    serverId: (await dependencies.readServerId()) ?? '',
+    name: dependencies.readName(),
+    version: dependencies.version,
+    platform: dependencies.platform,
+    capabilities: [...NODE_CAPABILITIES],
+    slots: await readSlots(),
+    models: await dependencies.readModels().catch(() => []),
+    satellite: [],
+  });
+
+  return { read, readSlots };
+}

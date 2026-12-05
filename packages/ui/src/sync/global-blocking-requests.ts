@@ -3,7 +3,7 @@ import type { SyncEvent } from '@/lib/opencode/events';
 import { normalizeProjectPath } from '@/lib/projectResolution';
 import type { FormRequest, PermissionRequest } from '@/lib/opencode/model';
 import type { HostSessionStatusSnapshot } from '@/lib/opencode/session-status';
-import { isSpaceDirectory } from '@/lib/spaces/space-route';
+import { traitsOf } from '@/lib/locations/traits';
 import { collectSessionAndAncestorIds } from './global-session-status';
 import { promoteSessionAttentionOrdering } from './session-ordering';
 
@@ -308,7 +308,7 @@ export const readHostBlockingRequestsSnapshot = async (
       if (changes.get(sessionId) === null) continue;
       const current = state.bySession.get(sessionId);
       const directory = current?.directory ?? resolveDirectory(sessionId);
-      if (!directory || isSpaceDirectory(directory)) continue;
+      if (!directory || traitsOf(directory).ownServer) continue;
       const entry = pending[sessionId];
       const known = complete ? entry?.pages ?? EMPTY : [...current?.pages ?? EMPTY, ...entry?.pages ?? EMPTY];
       const pagesById = new Map(known.map(page => [page.id, page]));

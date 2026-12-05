@@ -10,6 +10,7 @@ type ConversationContextKindLabels = {
   folder: string;
   branch: string;
   space: string;
+  machine: string;
 };
 
 export function conversationContextItems(context: ConversationResultContext, kindLabels: ConversationContextKindLabels): SearchMetaItem[] {
@@ -39,6 +40,14 @@ export function conversationContextItems(context: ConversationResultContext, kin
       dir: 'auto',
       icon: React.createElement(Icon, { name: 'instance', className: 'h-3 w-3' }),
       iconLabel: kindLabels.space,
+    });
+  } else if (context.machineLabel) {
+    items.push({
+      key: 'machine',
+      text: context.machineLabel,
+      dir: 'auto',
+      icon: React.createElement(Icon, { name: 'computer', className: 'h-3 w-3' }),
+      iconLabel: kindLabels.machine,
     });
   } else if (context.branchLabel) {
     items.push({

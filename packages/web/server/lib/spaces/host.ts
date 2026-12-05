@@ -40,7 +40,7 @@ import { isRecord } from '../shared/object-guards.js';
 import type { JsonValue } from './json.js';
 import { spaceErrorProperty } from './errors.js';
 import type { RunCommand } from './command-contracts.js';
-import type { InsideRequest, InsideResponse } from './dispatcher.js';
+import type { InsideRequest, InsideResponse } from '../upstreams/forwarder.js';
 import type { SpaceJourneyOptions } from './journey.js';
 import type { LoginKeeperOptions } from './login-keeper.js';
 import type { HostCatalogOptions } from './host-catalog.js';

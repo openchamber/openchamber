@@ -29,7 +29,8 @@ import type { createMcpOAuthSignIn } from './mcp-oauth.js';
 import type { createGlobalMessageStreamHub } from '../event-stream/global-hub.js';
 import type { SessionMetadata } from '../openchamber-sessions/session-metadata-store.js';
 import type { UnreadBaselineOverlay } from '../openchamber-sessions/unread-baseline.js';
-import type { mergeSessionLists } from '../spaces/space-sessions.js';
+import type { MergedSessionList } from '../upstreams/session-index.js';
+import { isOwnOriginRequest, withoutOwnOriginQuery } from '../upstreams/own-origin.js';
 import type { Socket } from 'node:net';
 
 export interface OpenCodeProxyDependencies {
@@ -53,7 +54,7 @@ export interface OpenCodeProxyDependencies {
   getArchivedSessions?: (() => Promise<Record<string, number | null>>) | null;
   getStoredSessionMetadata?: (() => Promise<Record<string, SessionMetadata>>) | null;
   getUnreadBaseline?: (() => Promise<number | null>) | null;
-  mergeSpaceSessionList?: (<Payload>(payload: Payload) => Promise<ReturnType<typeof mergeSessionLists<Payload>>>) | null;
+  mergeSpaceSessionList?: (<Payload>(payload: Payload) => Promise<Payload | unknown[] | MergedSessionList>) | null;
   spaceEventHub?: Pick<ReturnType<typeof createGlobalMessageStreamHub>, 'subscribeEvent'> | null;
   hiddenSessions?: ReturnType<typeof createHiddenSessionRegistry> | null;
   openCodeTrust?: OpenCodeTrust | null;
@@ -687,7 +688,7 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
       const requestUrl = req.originalUrl.length > 0
         ? req.originalUrl
         : req.url;
-      const upstreamPath = requestUrl;
+      const upstreamPath = withoutOwnOriginQuery(requestUrl);
       const headers = normalizeForwardedDirectoryHeaders(
         collectForwardProxyHeaders(req.headers, getOpenCodeAuthHeaders())
       );
@@ -777,12 +778,12 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
         }
         return true;
       };
-      if (spaceEventHub && isGlobalStream) {
+      if (spaceEventHub && isGlobalStream && !isOwnOriginRequest(req)) {
         unsubscribeSpaceEvents = spaceEventHub.subscribeEvent((event) => {
-          if (event.spaceId === null) return;
+          if (event.spaceId === null && event.nodeId === null) return;
           pendingSpaceBlocks.push(`data: ${JSON.stringify(event.payload)}\n\n`);
           void flushSpaceBlocks();
-        }, { spaces: true });
+        }, { remotes: true });
       }
 
       scheduleHeartbeat();
@@ -880,10 +881,8 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
   };
 
   const getRequestUpstreamPath = async (req: Request) => {
-    const requestUrl = req.originalUrl.length > 0
-      ? req.originalUrl
-      : req.url;
-    return canonicalizeDirectoryQuery(requestUrl);
+    const requestUrl = req.originalUrl.length > 0 ? req.originalUrl : req.url;
+    return canonicalizeDirectoryQuery(withoutOwnOriginQuery(requestUrl));
   };
 
   const forwardSanitizedSessionListRequest: RequestHandler = async (req, res, next) => {
@@ -912,7 +911,7 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
       const hostList = await overlayOwnedStateOnList(sanitizeSessionListPayload(visible));
       const listQuery = new URL(upstreamPath, 'http://localhost').searchParams;
       const scopedToDirectory = Boolean(listQuery.get('directory') || req.get('x-opencode-directory'));
-      const wantsSpaces = mergeSpaceSessionList && !listQuery.get('cursor') && !scopedToDirectory;
+      const wantsSpaces = mergeSpaceSessionList && !listQuery.get('cursor') && !scopedToDirectory && !isOwnOriginRequest(req);
       res.json(wantsSpaces ? await mergeSpaceSessionList(hostList) : hostList);
     } catch (error) {
       const status = sessionRouteErrorStatus(error);

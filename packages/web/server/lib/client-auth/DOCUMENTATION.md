@@ -21,6 +21,10 @@ This module owns the two stores behind trusted-device access to an OpenChamber s
 
 ## Decisions
 
+### Why a hub is a client kind with a dedupe key the machine makes
+
+Another OpenChamber that adds this server as one of its machines holds an `oc_client_` token of kind `hub` (`hub-clients.ts`). Its dedupe key is `hub:<hub serverId>`, made here from the `hubServerId` the hub names, so adding the same hub again replaces its record instead of piling up tokens. No other kind may use a key starting with `hub:`, because a caller-supplied dedupe key replaces any record holding it, and a phone could otherwise revoke a hub. A redeem that names a kind this server does not know, or one the pairing session does not allow, is refused; only a redeem that names no kind is still taken as a phone, for apps that predate kinds. A hub's record takes the hub's own label, since the pairing session's label names this server. The policy's `remoteMachines` off refuses hub pairing, hub client creation, and every request with a hub token (`refusesClientKind`).
+
 ### Why the desktop window's token is not a trusted device
 
 The desktop main process starts this server and opens a window on it. Main mints

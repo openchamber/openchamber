@@ -1,12 +1,12 @@
 import type { Session } from '@/lib/opencode/model';
-import type { SessionNode } from '../types';
+import type { RowPlace, SessionNode } from '../types';
 import type { SidebarSessionLocation } from './sessionLocation';
 
 type SidebarActivityItem = {
   node: SessionNode;
   projectId: string | null;
   groupDirectory: string | null;
-  secondaryMeta: { projectLabel?: string | null; branchLabel?: string | null; inSpace?: boolean } | null;
+  secondaryMeta: { projectLabel?: string | null; branchLabel?: string | null; place?: RowPlace | null } | null;
   getSecondaryMeta?: (sessionId: string) => SidebarActivityItem['secondaryMeta'];
 };
 
@@ -27,7 +27,7 @@ export const deriveTimelineActivityItems = ({
     secondaryMeta: {
       projectLabel: location?.projectLabel ?? null,
       branchLabel: location?.branchLabel ?? null,
-      inSpace: location?.inSpace ?? false,
+      place: location?.place ?? null,
     },
   };
 });

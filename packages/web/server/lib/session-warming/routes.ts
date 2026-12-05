@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { isSpaceDirectory } from '../spaces/dispatcher.js';
+import { isSpaceDirectory } from '../upstreams/remote-directory.js';
 import { sessionIdSchema, warmingMinutesSchema } from './runtime.js';
 import type { createSessionWarmingRuntime } from './runtime.js';
 import type { SessionWarmingSnapshot } from './contracts.js';

@@ -18,8 +18,8 @@ import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { useComposerTextEffect } from '../../composer/state/composerText';
 import { useOpenCodeTrustPaused } from '@/components/projects/useOpenCodeTrustPause';
 import { useFolderMissing } from '@/components/session/sidebar/projects/useProjectFolderMissing';
+import { traitsOf } from '@/lib/locations/traits';
 import type { SpaceTarget } from '@/lib/spaces/space-model-offer';
-import { isSpaceDirectory } from '@/lib/spaces/space-route';
 import { useMessageSelecting } from '@/stores/useMessageSelectionStore';
 import { useScopedBlockingForms, useScopedBlockingPermissions } from '@/sync/sync-context';
 import { resolveWorkDraftComposerKey, NEW_CHAT_DRAFT_DIRECTORY } from './composerDraftIdentity';
@@ -131,7 +131,7 @@ export function useComposerSessionScope({
     }, [currentDirectory, currentSessionDirectoryForSync, currentSessionId, newSessionDraft?.directoryOverride, newSessionDraft?.pendingWorktreeRequestId, newSessionDraftOpen]);
 
     const sessionFolder = useFolderMissing(
-        !newSessionDraftOpen && !isSpaceDirectory(currentSessionDirectoryForSync) ? currentSessionDirectoryForSync ?? undefined : undefined,
+        !newSessionDraftOpen && !traitsOf(currentSessionDirectoryForSync).foreignDisk ? currentSessionDirectoryForSync ?? undefined : undefined,
         probeSessionLocation,
     );
 

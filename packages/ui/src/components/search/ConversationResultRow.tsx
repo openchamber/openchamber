@@ -31,6 +31,7 @@ export const ConversationResultRow: React.FC<Props> = ({ result, leading, age, c
     folder: t('search.omni.result.context.folder'),
     branch: t('search.omni.result.context.branch'),
     space: t('search.omni.result.context.space'),
+    machine: t('sessions.sidebar.group.machine'),
   }) : [];
   return <div data-conversation-result={result.sessionId} className={cn('flex min-w-0 items-start gap-2 rounded-md px-2 py-1.5', selected ? 'bg-interactive-selection text-interactive-selection-foreground' : 'hover:bg-interactive-hover')}>
     <div className="min-w-0 flex-1">

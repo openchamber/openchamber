@@ -1,6 +1,7 @@
 import { asNonEmptyString } from '../shared/guards.js';
 import { randomUUID } from 'node:crypto';
 import { controlErrorFields } from '../openchamber-control/error.js';
+import { isOwnOriginRequest, markOwnOriginClient } from '../upstreams/own-origin.js';
 import type { ControlErrorFields } from '../openchamber-control/error.js';
 import type { Application, Request, Response } from '../shared/http-contracts.js';
 import type { createScheduledTasksRuntime } from './runtime.js';
@@ -224,6 +225,7 @@ export const registerScheduledTaskRoutes = (app: Application, dependencies: Sche
 
     client.openchamberBrowserCapable = req.query?.browser === '1';
     client.openchamberConnectionId = randomUUID();
+    if (isOwnOriginRequest(req)) markOwnOriginClient(res);
 
     const clients = getOpenChamberEventClients();
     clients.add(res);

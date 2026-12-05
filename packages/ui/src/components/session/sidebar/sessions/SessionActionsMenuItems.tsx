@@ -13,6 +13,7 @@ import { guestSessionActions, type GuestActionEntry } from '@/lib/guests/actions
 import { runGuestSessionAction } from '@/lib/guests/session-action';
 import { getChatsRootFromDirectory } from '@/lib/chatDirectories';
 import { useI18n } from '@/lib/i18n';
+import { traitsOf } from '@/lib/locations/traits';
 import { getMultiRunIdentity } from '@/lib/multirun/identity';
 import { useMultiRunMemberIds } from '@/lib/multirun/useMultiRuns';
 import type { Session } from '@/lib/opencode/model';
@@ -23,7 +24,6 @@ import { setSessionLead } from '@/sync/session-lead';
 import { takeOverSession } from '@/sync/session-take-over';
 import { formatShortcutForDisplay, getEffectiveShortcutCombo } from '@/lib/shortcuts';
 import { DEFAULT_PIN_LIST } from '@/lib/sidebarSections';
-import { isSpaceDirectory } from '@/lib/spaces/space-route';
 import { formatDirectoryName } from '@/lib/utils';
 import {
   buildSessionTreeMoveMessages,
@@ -128,7 +128,7 @@ export function SessionActionsMenuItems({
   const perSessionWarming = useSessionWarmingStore((state) => state.enabled);
   const isWarmed = useSessionWarmUntil(session.id) !== undefined;
   const canKeepWarm = perSessionWarming && !archived && !isSubtaskSession
-    && Boolean(directory) && !isSpaceDirectory(directory);
+    && Boolean(directory) && traitsOf(directory).warming;
   const toggleSessionWarm = async () => {
     if (!directory) return;
     try {
@@ -425,7 +425,7 @@ export function SessionActionsMenuItems({
 
   const canMoveToWorktree = Boolean(startWorktreeLoad)
     && canShowSessionWorktreeMenu({ isSubtaskSession, archivedBucket: archived, isVSCode, sessionDirectory: directory });
-  const canMoveToProject = !isSubtaskSession && !archived && !isVSCode && Boolean(directory) && !isSpaceDirectory(directory);
+  const canMoveToProject = !isSubtaskSession && !archived && !isVSCode && Boolean(directory) && !traitsOf(directory).isolated;
 
   const openTargets = [
     !isVSCode ? {

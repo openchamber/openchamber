@@ -9,7 +9,7 @@ import { providerIdSchema } from './space-records.js';
 import type { StoredLogin } from '../opencode/auth.js';
 import type { ProviderModelEntity } from '../opencode/config-v2.js';
 import type { SpaceExec } from './command-contracts.js';
-import type { InsideRequest, InsideResponse } from './dispatcher.js';
+import type { InsideRequest, InsideResponse } from '../upstreams/forwarder.js';
 import type { SpaceGrant } from './space-records.js';
 import type { createHostCatalog } from './host-catalog.js';
 import type { createHostProviders } from './host-providers.js';

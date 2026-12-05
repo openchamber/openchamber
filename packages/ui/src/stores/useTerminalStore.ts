@@ -5,8 +5,8 @@ import { z } from 'zod';
 
 import { getSafeSessionStorage } from '@/stores/utils/safeStorage';
 import type { TerminalServerSession } from '@/lib/api/types';
+import { isSameUpstream } from '@/lib/locations/location';
 import { normalizeTerminalDirectory } from '@/lib/pathNormalization';
-import { spaceIdOfDirectory } from '@/lib/spaces/space-route';
 import type { TerminalTab, TerminalTabLifecycle, TerminalTabPurpose } from './terminalTab';
 export type { TerminalTab } from './terminalTab';
 
@@ -264,7 +264,7 @@ const originOf = (url: string): string | null => {
 
 export const runningProjectActionPreviewUrls = (sessions: ReadonlyMap<string, DirectoryTerminalState>, sameNetworkAs?: string): string[] => (
   [...sessions].flatMap(([directory, state]) => (
-    sameNetworkAs === undefined || spaceIdOfDirectory(directory) === spaceIdOfDirectory(sameNetworkAs) ? state.tabs : []
+    sameNetworkAs === undefined || isSameUpstream(directory, sameNetworkAs) ? state.tabs : []
   ).flatMap((tab) => (
     tab.previewUrl !== null && tab.lifecycle !== 'stopping' && isActiveProjectActionTab(tab) ? [tab.previewUrl] : []
   )))

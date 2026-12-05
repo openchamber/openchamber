@@ -2,7 +2,7 @@ import React from 'react';
 
 import { isVSCodeRuntime, isWebRuntime } from '@/lib/desktop';
 import type { SettingsRuntimeContext } from '@/lib/settings/metadata';
-import { useEnterpriseMode, useJevBlockedByEnterprise } from '@/stores/useEnterprisePolicyStore';
+import { useEnterpriseMode, useEnterprisePolicyStore, useJevBlockedByEnterprise } from '@/stores/useEnterprisePolicyStore';
 import { useAccountsAvailable } from '@/stores/useOpenChamberAccountStore';
 import { useUIStore } from '@/stores/useUIStore';
 
@@ -11,6 +11,7 @@ export function useSettingsRuntimeContext(isDesktop: boolean, isMobile: boolean)
   const enterpriseMode = useEnterpriseMode();
   const jevBlockedByEnterprise = useJevBlockedByEnterprise();
   const accountsAvailable = useAccountsAvailable();
+  const remoteMachines = useEnterprisePolicyStore((state) => state.remoteMachines);
   return React.useMemo(() => ({
     isVSCode: isVSCodeRuntime(),
     isWeb: !isDesktop && isWebRuntime(),
@@ -20,5 +21,6 @@ export function useSettingsRuntimeContext(isDesktop: boolean, isMobile: boolean)
     enterpriseMode,
     jevBlockedByEnterprise,
     accountsAvailable,
-  }), [isDesktop, isMobile, routingAvailable, enterpriseMode, jevBlockedByEnterprise, accountsAvailable]);
+    remoteMachines,
+  }), [isDesktop, isMobile, routingAvailable, enterpriseMode, jevBlockedByEnterprise, accountsAvailable, remoteMachines]);
 }

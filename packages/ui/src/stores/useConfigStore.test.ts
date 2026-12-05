@@ -468,6 +468,25 @@ describe('useConfigStore provider persistence', () => {
     });
   }
 
+  test('a model picked on this computer is not carried to a machine, and one picked on a machine stays on that machine', async () => {
+    const machine = '/nodes/a1b2c3d4e5f6/home/me/app';
+    const machineWorktree = '/nodes/a1b2c3d4e5f6/home/me/app-wt';
+    getProvidersForConfigImpl = async (directory) => (directory?.startsWith('/nodes/')
+      ? { providers: [providerInfo('remote')], models: [model('remote', 'R', ['low'])], default: { providerID: 'remote', id: 'R' } }
+      : { providers: [providerInfo('shared')], models: [model('shared', 'A', ['low']), model('shared', 'B', ['low'])], default: { providerID: 'shared', id: 'A' } });
+
+    await useConfigStore.getState().activateDirectory(DIRECTORY);
+    useConfigStore.getState().setModel('B');
+    expect(useConfigStore.getState().selectionSource).toBe('manual');
+
+    await useConfigStore.getState().activateDirectory(machine, { preserveManualModel: true });
+    expect(useConfigStore.getState()).toMatchObject({ currentProviderId: 'remote', currentModelId: 'R' });
+
+    useConfigStore.getState().setModel('R');
+    await useConfigStore.getState().activateDirectory(machineWorktree, { preserveManualModel: true });
+    expect(useConfigStore.getState()).toMatchObject({ currentProviderId: 'remote', currentModelId: 'R', selectionSource: 'manual' });
+  });
+
   for (const cached of [false, true]) for (const starting of [false, true]) {
     test(`thinking picked with the automatic model survives switching to a ${cached ? 'cached' : 'new'} ${starting ? 'starting' : 'ready'} worktree`, async () => {
       const worktree = '/workspace/effort-worktree';

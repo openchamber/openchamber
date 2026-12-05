@@ -19,12 +19,7 @@ import type { ExtensionNotificationDelivery } from './extension-channels.js';
 import type { AutoReviewOptions } from '../auto-review/runtime.js';
 import type { SessionActivityOptions, SessionReadFetch } from '../opencode/session-activity.js';
 import { isSafetyHoldMessage } from '../routing/safety-rules.js';
-import {
-  defaultNotificationTemplates,
-  notificationTexts,
-  renderNotificationText,
-  withTemplateDefaults,
-} from './template-locales.js';
+import { defaultNotificationTemplates, notificationTexts, renderNotificationText, withTemplateDefaults } from './template-locales.js';
 
 type TemplateRuntime = ReturnType<typeof createNotificationTemplateRuntime>;
 type TriggerSource = Pick<SessionActivityOptions, 'buildOpenCodeUrl' | 'getOpenCodeAuthHeaders'> & {
@@ -137,6 +132,8 @@ export interface NotificationTriggerDependencies extends Pick<TemplateRuntime,
     index: { claimedBy: (sessionId: string) => string | null };
   } | null;
   isInAutoReview?: (sessionId: string, turnEndedAt: number) => boolean;
+  openRemoteFetch?: ((remoteKey: string) => TriggerSource['fetchImpl'] | null) | null;
+  gateTurnPush?: ((sessionId: string, remoteKey: string | null) => Promise<(() => Promise<void>) | null>) | null;
   deliverToExtensionChannels?: ((delivery: ExtensionNotificationDelivery) => PromiseLike<void> | void) | null;
   getIsWindowFocused?: WindowFocusResolver | null;
 }
@@ -189,7 +186,7 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
     buildOpenCodeUrl,
     getOpenCodeAuthHeaders,
     readSessionMetadata = null,
-    getSpacesHost = () => null,
+    getSpacesHost = () => null, openRemoteFetch = null, gateTurnPush = null,
     isInAutoReview = () => false,
     deliverToExtensionChannels = null,
   } = deps;
@@ -199,7 +196,7 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
     ? {
         buildOpenCodeUrl: (fetchPath) => `http://space${fetchPath}`,
         getOpenCodeAuthHeaders: () => ({}),
-        fetchImpl: getSpacesHost()?.openCodeFetchFor(spaceId) ?? unreachableSpaceFetch,
+        fetchImpl: (spaceId.startsWith('node:') ? openRemoteFetch?.(spaceId) : getSpacesHost()?.openCodeFetchFor(spaceId)) ?? unreachableSpaceFetch,
         isSpace: true,
       }
     : hostSource);
@@ -720,7 +717,8 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
           showInOpenClients(notificationPayload);
         }
 
-        await fanoutPush(
+        const afterPush = gateTurnPush ? await gateTurnPush(sessionId, spaceId) : async () => undefined;
+        if (afterPush) await fanoutPush(
           {
             title,
             body,
@@ -736,7 +734,7 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
             },
           },
           { requireNoSse: true },
-        );
+        ).then(afterPush);
         sendToChannels({ kind: 'ready', title, body, tag: `ready-${sessionId}`, sessionId, directory: notificationDirectory, sessionName }, settings);
       }
 

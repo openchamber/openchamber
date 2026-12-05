@@ -79,7 +79,7 @@ import { MobileInstancesSurface } from './MobileInstancesSurface';
 import { MobileSessionsSheet } from './MobileSessionsSheet';
 import { MobileFullscreenSurface } from './MobileFullscreenSurface';
 import { fileNameOf, sessionLineage } from './mobileFileRequest';
-import { connectMobileSettingsNavigation } from './mobileSettingsNavigation';
+import { connectMobileSettingsNavigation, MOBILE_SETTINGS_PAGES } from './mobileSettingsNavigation';
 import { UsageStatsView } from '@/components/views/usage/UsageStatsView';
 import { ArchiveSessionsView } from '@/components/views/ArchiveView';
 import { MobileSourceBoard } from '@/components/sourceBoard/SourceBoardView';
@@ -118,34 +118,6 @@ import {
 import { ReceivedPagePanel } from '@/components/chat/sharePages/received/ReceivedPagePanel';
 import { focusChatInput } from '@/components/chat/composer/editor/dom';
 import { isSharedPagesSurfaceShown } from '@/components/chat/sharePages/sharedPagesShown';
-
-const MOBILE_SETTINGS_PAGES = [
-  'account', 'general',
-  'isolated-spaces',
-  'appearance',
-  'chat',
-  'notifications',
-  'sessions',
-  'routing',
-  'projects',
-  'git',
-  'magic-prompts',
-  'snippets',
-  'behavior',
-  'agents',
-  'commands',
-  'mcp',
-  'plugins',
-  'skills.installed',
-  'skills.catalog',
-  'providers',
-  'web-search',
-  'usage',
-  'voice',
-  'integrations',
-  'extensions',
-  'about',
-] as const;
 
 type MobileAppProps = {
   apis: RuntimeAPIs;

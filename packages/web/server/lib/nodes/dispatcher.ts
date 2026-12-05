@@ -1,0 +1,252 @@
+import type { IncomingMessage } from 'node:http';
+
+import type { JsonValue } from '../event-stream/contracts.js';
+import { isJsonObject } from '../event-stream/guards.js';
+import type { RequestHandler } from '../shared/http-contracts.js';
+import type { UpstreamFailure, UpstreamPolicy, UpstreamRequester } from '../upstreams/contracts.js';
+import { answerFailure, createUpstreamForwarder, refuseRepeatedDirectoryHeader, requestedDirectories, stripCredentialQuery } from '../upstreams/forwarder.js';
+import { NodeError, failureCode, shortText } from './errors.js';
+import { bodyRouteOf, machinePathFor, translateBody, translateQuery } from './path-fields.js';
+import { adaptSessionRecord, isUnderNodesRoot, parseNodeKey } from './paths.js';
+import { classifyNodeRoute } from './policy.js';
+import { NODE_ID } from './registry.js';
+
+export const MAX_TRANSLATED_BODY_BYTES = 1024 * 1024;
+
+const SESSION_ID_ROUTE = /^\/api\/session\/([^/]+)(?:\/|$)/;
+const ADAPTED_ROUTES: readonly { method: string; pattern: RegExp }[] = Object.freeze([
+  { method: 'GET', pattern: /^\/api\/session$/ },
+  { method: 'POST', pattern: /^\/api\/session$/ },
+  { method: 'GET', pattern: /^\/api\/session\/[^/]+$/ },
+  { method: 'PATCH', pattern: /^\/api\/session\/[^/]+$/ },
+  { method: 'POST', pattern: /^\/api\/session\/[^/]+\/fork$/ },
+  { method: 'GET', pattern: /^\/api\/session\/[^/]+\/children$/ },
+]);
+
+type DirectoryRequest = Pick<IncomingMessage, 'headers' | 'method'> & Partial<Pick<IncomingMessage, 'rawHeaders'>>;
+
+export type NodeReachState = 'checking' | 'online' | 'unreachable' | 'needs_update' | 'refused';
+
+export interface NodeDispatcherNodes {
+  isKnown(nodeId: string): Promise<boolean>;
+  reachOf(nodeId: string): NodeReachState | null;
+  tokenOf(nodeId: string): Promise<string | null>;
+  requester: UpstreamRequester;
+  want(nodeId: string): void;
+}
+
+export interface NodeDispatcherSessions {
+  holderOf(sessionId: string): string | null;
+  isConflicting(sessionId: string): boolean;
+}
+
+export type NodeRoute = { kind: 'node'; nodeId: string } | { kind: 'refused'; failure: UpstreamFailure } | null;
+
+const STATUS_OF_CODE = new Map(Object.entries({
+  node_not_found: 404,
+  node_unreachable: 503,
+  node_refused: 502,
+  node_redirected: 502,
+  node_request_body_consumed: 500,
+  node_answer_too_large: 502,
+  https_required: 502,
+}));
+
+export const describeNodeFailure = <Failure,>(error: Failure): UpstreamFailure => {
+  const code = failureCode(error);
+  if (error instanceof NodeError && code !== null) {
+    return { status: STATUS_OF_CODE.get(code) ?? 502, code, message: shortText(error.message) };
+  }
+  return { status: 502, code: 'node_unreachable', message: 'The machine could not be reached.' };
+};
+
+const outsideNode: UpstreamFailure = { status: 400, code: 'directory_outside_node', message: 'A request to a machine may name directories of that machine only.' };
+
+export const nodeRouteOf = (req: DirectoryRequest, url: URL, sessions: NodeDispatcherSessions): NodeRoute => {
+  if (!url.pathname.toLowerCase().startsWith('/api/')) return null;
+  const directories = requestedDirectories(req, url);
+  const named = directories.filter(isUnderNodesRoot);
+  if (named.length > 0) {
+    const nodeIds = new Set(named.map((directory) => parseNodeKey(directory)?.nodeId ?? ''));
+    const [nodeId] = [...nodeIds];
+    if (nodeIds.size !== 1 || !nodeId || named.length !== directories.length) return { kind: 'refused', failure: outsideNode };
+    return { kind: 'node', nodeId };
+  }
+  if (directories.length > 0) return null;
+  const sessionId = SESSION_ID_ROUTE.exec(url.pathname)?.[1];
+  if (!sessionId) return null;
+  if (sessions.isConflicting(sessionId)) {
+    return { kind: 'refused', failure: { status: 409, code: 'session_id_conflict', message: 'Two places hold a session with this id; open it from its folder.' } };
+  }
+  const holder = sessions.holderOf(sessionId);
+  return holder === null ? null : { kind: 'node', nodeId: holder };
+};
+
+const adaptsAnswer = (method: string, pathname: string) => ADAPTED_ROUTES.some((route) => route.method === method && route.pattern.test(pathname));
+
+export const adaptSessionAnswer = (nodeId: string) => (payload: JsonValue): JsonValue => {
+  if (Array.isArray(payload)) return payload.map((record) => adaptSessionRecord(nodeId, record));
+  if (isJsonObject(payload) && Array.isArray(payload.data)) {
+    return { ...payload, data: payload.data.map((record) => adaptSessionRecord(nodeId, record)) };
+  }
+  return adaptSessionRecord(nodeId, payload);
+};
+
+const readBody = (req: IncomingMessage, cap: number) => new Promise<Buffer | null>((resolve, reject) => {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  let over = false;
+  req.on('data', (chunk: Buffer) => {
+    if (over) return;
+    size += chunk.length;
+    if (size > cap) {
+      over = true;
+      resolve(null);
+      req.resume();
+      return;
+    }
+    chunks.push(chunk);
+  });
+  req.on('end', () => { if (!over) resolve(Buffer.concat(chunks)); });
+  req.on('error', reject);
+});
+
+const translateDirectoryHeader = (req: DirectoryRequest, nodeId: string) => {
+  const header = req.headers['x-opencode-directory'];
+  if (header === undefined) return true;
+  const values = requestedDirectories({ headers: { ...req.headers }, rawHeaders: [] }, new URL('http://localhost/'));
+  const [value] = values;
+  if (value === undefined) {
+    delete req.headers['x-opencode-directory'];
+    delete req.headers['x-opencode-directory-encoding'];
+    return true;
+  }
+  const result = machinePathFor(nodeId, value);
+  if (!result.ok) return false;
+  req.headers['x-opencode-directory'] = encodeURIComponent(result.value);
+  req.headers['x-opencode-directory-encoding'] = 'uri';
+  return true;
+};
+
+export function createNodeDispatcher({ nodes, sessions, logger = console }: {
+  nodes: NodeDispatcherNodes;
+  sessions: NodeDispatcherSessions;
+  logger?: { warn?: (message: string) => void };
+}) {
+  const policy: UpstreamPolicy = {
+    logTag: '[nodes]',
+    name: (nodeId) => `machine ${nodeId}`,
+    isKnown: (nodeId) => nodes.isKnown(nodeId),
+    notFound: { status: 404, code: 'node_not_found', message: 'There is no such machine.' },
+    describeFailure: describeNodeFailure,
+    isStaleStream: () => false,
+    errors: {
+      notFound: (nodeId) => new NodeError('node_not_found', `There is no machine ${nodeId}`),
+      bodyConsumed: () => new NodeError('node_request_body_consumed', 'The body of this request was read on the hub before the dispatcher saw it'),
+      redirected: () => new NodeError('node_redirected', 'The machine answered with a redirect, which is not followed'),
+      renewedRefused: () => new NodeError('node_refused', 'The machine no longer accepts the hub\'s token; add it again'),
+      timedOut: () => new NodeError('node_unreachable', 'The machine did not answer in time'),
+      tooLarge: () => new NodeError('node_answer_too_large', 'The machine sent a larger answer than the hub adapts'),
+    },
+    sessionExpired: { status: 502, code: 'node_refused', message: 'The machine no longer accepts the hub\'s token; add it again.' },
+  };
+
+  const forwarder = createUpstreamForwarder({
+    requester: nodes.requester,
+    auth: {
+      headersFor: async (nodeId) => {
+        const token = await nodes.tokenOf(nodeId);
+        if (!token) throw new NodeError('node_refused', 'The hub holds no token for this machine');
+        return { authorization: `Bearer ${token}` };
+      },
+      renew: async () => { throw new NodeError('node_refused', 'The machine no longer accepts the hub\'s token; add it again'); },
+      close: () => undefined,
+    },
+    policy,
+    logger,
+  });
+
+  const routeOf = (req: DirectoryRequest & { url?: string; originalUrl?: string }) => nodeRouteOf(req, new URL(String(req.originalUrl ?? req.url), 'http://localhost'), sessions);
+
+  const middleware: RequestHandler = (req, res, next) => {
+    const url = new URL(req.originalUrl ?? req.url, 'http://localhost');
+    if (refuseRepeatedDirectoryHeader(req, res, url.pathname)) return;
+    const route = nodeRouteOf(req, url, sessions);
+    if (route === null) {
+      next();
+      return;
+    }
+    if (route.kind === 'refused') {
+      answerFailure(res, route.failure.status, route.failure.code, route.failure.message);
+      return;
+    }
+    const { nodeId } = route;
+    if (!NODE_ID.test(nodeId)) {
+      answerFailure(res, 404, 'node_not_found', 'There is no such machine.');
+      return;
+    }
+    const method = (req.method ?? 'GET').toUpperCase();
+    const refusal = classifyNodeRoute(method, url.pathname);
+    if (refusal) {
+      answerFailure(res, refusal.status, refusal.code, refusal.message);
+      return;
+    }
+    void (async () => {
+      if (!await nodes.isKnown(nodeId)) {
+        answerFailure(res, 404, 'node_not_found', 'There is no such machine.');
+        return;
+      }
+      nodes.want(nodeId);
+      const reach = nodes.reachOf(nodeId);
+      if (reach !== null && reach !== 'online' && reach !== 'checking') {
+        answerFailure(res, 503, 'node_unreachable', 'The machine cannot be reached right now.');
+        return;
+      }
+      if (!translateQuery(nodeId, url.searchParams) || !translateDirectoryHeader(req, nodeId)) {
+        answerFailure(res, outsideNode.status, outsideNode.code, outsideNode.message);
+        return;
+      }
+      stripCredentialQuery(url);
+      const bodyRoute = bodyRouteOf(method, url.pathname);
+      let body: Buffer | null = null;
+      if (bodyRoute && !req.readableEnded) {
+        const raw = await readBody(req, MAX_TRANSLATED_BODY_BYTES);
+        if (raw === null) {
+          answerFailure(res, 413, 'body_too_large', 'This request body is larger than the hub reads for a machine.');
+          return;
+        }
+        if (raw.length > 0) {
+          let parsed: JsonValue;
+          try {
+            parsed = JSON.parse(raw.toString('utf8'));
+          } catch {
+            answerFailure(res, 400, 'invalid_body', 'This request body is not JSON.');
+            return;
+          }
+          const translated = translateBody(nodeId, bodyRoute, parsed);
+          if (!translated.ok) {
+            answerFailure(res, outsideNode.status, outsideNode.code, outsideNode.message);
+            return;
+          }
+          body = Buffer.from(JSON.stringify(translated.body), 'utf8');
+        } else {
+          body = raw;
+        }
+      }
+      const adaptJson = adaptsAnswer(method, url.pathname) ? adaptSessionAnswer(nodeId) : null;
+      await forwarder.forward(req, res, nodeId, url.pathname, url.search, { body, adaptJson });
+    })().catch((error) => {
+      const failure = describeNodeFailure(error);
+      answerFailure(res, failure.status, failure.code, failure.message);
+    });
+  };
+
+  return {
+    middleware,
+    routeOf,
+    skipsBodyParsing: (req: DirectoryRequest & { url?: string; originalUrl?: string }) => routeOf(req) !== null,
+    close: forwarder.close,
+  };
+}
+
+export type NodeDispatcher = ReturnType<typeof createNodeDispatcher>;

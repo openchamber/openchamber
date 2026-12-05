@@ -345,7 +345,7 @@ describe('createOpenCodeWatcherRuntime', () => {
     for (const subscriber of statuses) subscriber({ type: 'error', error: new Error('reset') });
     watcher.stop();
 
-    expect(onWirePayload).toHaveBeenCalledWith(messageWrite, { spaceId: null });
+    expect(onWirePayload).toHaveBeenCalledWith(messageWrite, { spaceId: null, nodeId: null });
     expect(onPayload).not.toHaveBeenCalled();
     expect(onDisconnect).toHaveBeenCalledTimes(2);
   });

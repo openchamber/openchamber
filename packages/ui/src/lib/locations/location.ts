@@ -1,0 +1,68 @@
+import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
+import { spaceDirectoryHeaders, spaceIdOfDirectory } from '@/lib/spaces/space-route';
+import { isVSCodeBootstrapPresent } from '@/lib/vscodeBootstrap';
+
+export type WorkLocation =
+  | { kind: 'local'; directory: string; path: string }
+  | { kind: 'space'; directory: string; path: string; spaceId: string }
+  | { kind: 'node'; directory: string; path: string; nodeId: string };
+
+export type UpstreamKey = 'host' | `space:${string}` | `node:${string}`;
+
+const NODE_DIRECTORY = /^\/nodes\/([0-9a-f]{12})(\/.*)?$/;
+const DRIVE_PATH = /^\/[A-Za-z]:(?:\/|$)/;
+
+const machinePathOfRest = (rest: string | undefined): string => {
+  if (!rest) return '/';
+  return DRIVE_PATH.test(rest) ? rest.slice(1) : rest;
+};
+
+export const locationOf = (directory: string | null | undefined): WorkLocation => {
+  const value = directory ?? '';
+  const spaceId = spaceIdOfDirectory(value);
+  if (spaceId !== null) return { kind: 'space', directory: value, path: value, spaceId };
+  const node = NODE_DIRECTORY.exec(value);
+  if (node) return { kind: 'node', directory: value, path: machinePathOfRest(node[2]), nodeId: node[1] };
+  return { kind: 'local', directory: value, path: value };
+};
+
+const nodeRootDirectory = (nodeId: string): string => `/nodes/${nodeId}`;
+
+export const directoryKeyOn = (location: WorkLocation, machinePath: string): string => {
+  if (location.kind !== 'node') return machinePath;
+  const path = machinePath.replace(/\\/g, '/');
+  return `${nodeRootDirectory(location.nodeId)}${path.startsWith('/') ? path : `/${path}`}`;
+};
+
+export const machinePathOf = (directory: string): string => locationOf(directory).path;
+
+export const nodeIdOfLocation = (directory: string | null | undefined): string | null => {
+  const location = locationOf(directory);
+  return location.kind === 'node' ? location.nodeId : null;
+};
+
+const upstreamKeyOfLocation = (location: WorkLocation): UpstreamKey => {
+  switch (location.kind) {
+    case 'local': return 'host';
+    case 'space': return `space:${location.spaceId}`;
+    case 'node': return `node:${location.nodeId}`;
+  }
+};
+
+export const upstreamKeyOf = (directory: string | null | undefined): UpstreamKey => upstreamKeyOfLocation(locationOf(directory));
+
+export const isSameUpstream = (a: string | null | undefined, b: string | null | undefined): boolean => upstreamKeyOf(a) === upstreamKeyOf(b);
+
+export const spaceIdOfLocation = (directory: string | null | undefined): string | null => {
+  const location = locationOf(directory);
+  return location.kind === 'space' ? location.spaceId : null;
+};
+
+const isVSCodeRuntime = (): boolean => isVSCodeBootstrapPresent() || getRegisteredRuntimeAPIs()?.runtime?.isVSCode === true;
+
+export const remoteDirectoryHeaders = (directory: string | null | undefined): Record<string, string> | null => {
+  const location = locationOf(directory);
+  if (location.kind === 'space') return spaceDirectoryHeaders(directory);
+  if (location.kind === 'local' || isVSCodeRuntime()) return null;
+  return { 'x-opencode-directory': encodeURIComponent(location.directory), 'x-opencode-directory-encoding': 'uri' };
+};

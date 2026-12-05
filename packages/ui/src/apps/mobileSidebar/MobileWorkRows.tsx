@@ -19,6 +19,7 @@ import { SessionActivityDuration } from '@/components/session/SessionActivityDur
 import { LeadAvatarIcon } from '@/components/session/LeadAvatarIcon';
 import { openLeadAppearance } from '@/components/session/leadAppearanceRequest';
 import { SpaceStatusMark } from '@/components/session/spaces/SpaceStatus';
+import { MachineStatusMark } from '@/components/session/sidebar/works/MachineStatus';
 import { useSpacesStore } from '@/lib/spaces/spaces-store';
 import { useI18n } from '@/lib/i18n';
 import { refTintStyle } from '@/lib/source-control/prVisualState';
@@ -57,8 +58,8 @@ export const MobileWorktreeRow: React.FC<{
   const actions = useMobileSidebarActions();
   const { revealed, renaming } = useMobileRowSwipe(row.key);
   const work = useWorktreeWork({ group: row.group, projectId: row.projectId, collapsed: row.collapsed, onNavigate: actions.close });
-  const { worktree, space, spaceName, project, refs, label, secondName, branch, title, inWork, selected, finishing, worktreeRemoving, activityState } = work;
-  const guestMarks = useWorkRowGuestMarks({ space: Boolean(space), projectId: project?.id ?? row.projectId ?? null, projectPath: project?.path ?? null, directory: work.directory, branch });
+  const { worktree, space, spaceName, machine, project, refs, label, secondName, branch, title, inWork, selected, finishing, worktreeRemoving, activityState } = work;
+  const guestMarks = useWorkRowGuestMarks({ space: Boolean(space) || Boolean(machine), projectId: project?.id ?? row.projectId ?? null, projectPath: project?.path ?? null, directory: work.directory, branch });
   const marks = <MobileGuestMarks marks={guestMarks} onOpenRow={() => work.open()} />;
   const projectNamed = useZoneProjectNames();
   const mixedProject = useMixedRowProject(row.projectId, row.mixed && row.detailed);
@@ -83,6 +84,8 @@ export const MobileWorktreeRow: React.FC<{
     : activityState ? <CollapsedActivityIndicator state={activityState} /> : null;
   const branchMark = space ? (
     <Icon name="instance" className="size-3.5 shrink-0 text-muted-foreground" aria-hidden={false} role="img" aria-label={t('sessions.sidebar.group.space')} />
+  ) : machine ? (
+    <Icon name="computer" className="size-3.5 shrink-0 text-muted-foreground" aria-hidden={false} role="img" aria-label={t('sessions.sidebar.group.machineNamed', { machine: machine.name })} />
   ) : (
     <Icon
       name="git-branch"
@@ -142,7 +145,7 @@ export const MobileWorktreeRow: React.FC<{
     <span className="inline-flex shrink-0 items-center text-status-warning" role="img" aria-label={t('sessions.sidebar.group.worktreeMissing')}>
       <Icon name="alert" className="size-3" />
     </span>
-  ) : space ? <SpaceStatusMark spaceId={space.id} /> : null;
+  ) : space ? <SpaceStatusMark spaceId={space.id} /> : machine ? <MachineStatusMark nodeId={machine.nodeId} /> : null;
   const directoryIndicator = row.group.directory ? <DirectoryActionIndicator directory={row.group.directory} /> : null;
   const pinMark = work.pinned && !isPinnedZoneRowKey(row.key)
     ? <Icon name="pushpin" className="size-3 shrink-0 text-muted-foreground" aria-label={t('sessions.sidebar.session.status.pinned')} />

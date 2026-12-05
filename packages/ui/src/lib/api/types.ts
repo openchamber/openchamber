@@ -1686,7 +1686,7 @@ export interface ClientAuthAPI {
   createClient(input?: { label?: string }): Promise<RemoteClientCreateResult>;
   createPairingSession(input?: {
     label?: string;
-    allowedClientKinds?: Array<'mobile' | 'desktop'>;
+    allowedClientKinds?: Array<'mobile' | 'desktop' | 'hub'>;
     serverUrl?: string;
     includeRelay?: boolean;
     includeDirect?: boolean;

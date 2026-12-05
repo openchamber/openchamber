@@ -54,6 +54,25 @@ export const decodeDeliveryAck = (payload: Uint8Array) => {
   return bytes;
 };
 
+export const encodeDeliveryAck = (receivedBytes: number) => {
+  if (!Number.isSafeInteger(receivedBytes) || receivedBytes < 0) throw new Error('invalid delivery acknowledgement');
+  const payload = new Uint8Array(8);
+  new DataView(payload.buffer).setBigUint64(0, BigInt(receivedBytes));
+  return payload;
+};
+
+export const createStreamIdAllocator = () => {
+  let next = 1;
+  return {
+    next() {
+      if (next > MAX_STREAM_ID) throw new TunnelCodecError('stream id space exhausted');
+      const id = next;
+      next += 2;
+      return id;
+    },
+  };
+};
+
 export class TunnelCodecError extends Error {
   constructor(message: string) {
     super(message);
@@ -245,7 +264,7 @@ const BUFFERED_FRAME_TYPES = new Set([
   TunnelFrameType.WsBinary,
 ]);
 
-const DEFAULT_BATCH_WINDOW_MS = 150;
+export const DEFAULT_BATCH_WINDOW_MS = 150;
 const DEFAULT_BATCH_MAX_BYTES = 24 * 1024;
 const DEFAULT_BATCH_MAX_FRAMES = 32;
 

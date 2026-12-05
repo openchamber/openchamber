@@ -1,0 +1,43 @@
+import { repositoryIdentityOfRemotes } from '../projects/repository-identity.js';
+import type { RepositoryRemote } from '../projects/repository-identity.js';
+
+export interface NodeProject {
+  directory: string;
+  name: string;
+  identity: string | null;
+  defaultBranch: string | null;
+  worktrees: { directory: string; branch: string | null }[];
+}
+
+export interface NodeProjectsDependencies {
+  readProjects: () => Promise<{ path: string; label: string | null }[]>;
+  readRemotes: (directory: string) => Promise<RepositoryRemote[]>;
+  readDefaultBranch: (directory: string) => Promise<string | null>;
+  readWorktrees: (directory: string) => Promise<{ path: string; branch: string }[]>;
+}
+
+const toForwardSlashes = (value: string) => value.replace(/\\/g, '/');
+
+const baseName = (directory: string) => toForwardSlashes(directory).replace(/\/+$/, '').split('/').pop() || directory;
+
+export function createNodeProjectsReader(dependencies: NodeProjectsDependencies) {
+  const readOne = async ({ path, label }: { path: string; label: string | null }): Promise<NodeProject> => {
+    const [remotes, defaultBranch, worktrees] = await Promise.all([
+      dependencies.readRemotes(path).catch(() => []),
+      dependencies.readDefaultBranch(path).catch(() => null),
+      dependencies.readWorktrees(path).catch(() => []),
+    ]);
+    const root = toForwardSlashes(path);
+    return {
+      directory: root,
+      name: label || baseName(path),
+      identity: repositoryIdentityOfRemotes(remotes),
+      defaultBranch,
+      worktrees: worktrees
+        .map((worktree) => ({ directory: toForwardSlashes(worktree.path), branch: worktree.branch || null }))
+        .filter((worktree) => worktree.directory !== root),
+    };
+  };
+
+  return async () => Promise.all((await dependencies.readProjects()).map(readOne));
+}

@@ -18,7 +18,7 @@ import { dropdownTriggerVariants } from '@/components/ui/dropdown-trigger';
 import { selectProvidersForDirectory, useConfigStore } from '@/stores/useConfigStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { ModelPickerList, type ModelPickerEntry, type ModelPickerProvider } from '@/components/model-picker/ModelPickerList';
-import { useSpaceCatalogDirectory } from '@/lib/spaces/useSpaceCatalogDirectory';
+import { useRemoteCatalogDirectory } from '@/lib/locations/useRemoteCatalogDirectory';
 import { useSpaceModelPicker } from '@/lib/spaces/useSpaceModelPicker';
 import { AUTO_MODEL_ID, AUTO_PROVIDER_ID, isAutoModel } from '@/lib/routing/autoModel';
 import { selectAutoReady, useRoutingStore } from '@/stores/useRoutingStore';
@@ -70,7 +70,7 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
     const isAutoSelected = isAutoModel(providerId, modelId);
     const { isReady, isUnavailable } = useOpenCodeReadiness('models', directory, true);
     const canOpen = isReady && !disabled;
-    const spaceCatalog = useSpaceCatalogDirectory(spaceDirectory);
+    const spaceCatalog = useRemoteCatalogDirectory(spaceDirectory);
     const providers: ModelPickerProvider[] = useConfigStore((state) => directory === undefined
         ? selectProvidersForDirectory(state, spaceCatalog) : selectProvidersForDirectory(state, directory));
     const loadProviders = useConfigStore((state) => state.loadProviders);

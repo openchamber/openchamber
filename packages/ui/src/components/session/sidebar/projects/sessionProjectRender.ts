@@ -9,6 +9,7 @@ export type ProjectSection = {
     color?: string;
     iconImage?: { mime: string; updatedAt: number; source: 'custom' | 'auto' };
     iconBackground?: string;
+    machine?: { nodeId: string; name: string };
   };
   groups: SessionGroup[];
 };

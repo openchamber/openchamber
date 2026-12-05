@@ -9,7 +9,7 @@ import { sessionParentID } from "@/lib/opencode/projection"
 import { runSessionListNetworkTask } from "@/lib/background-network"
 import { runtimeFetch } from "@/lib/runtime-fetch"
 import { isWindowedChildSession } from "@/lib/windowedChildSession"
-import { isSpaceDirectory } from "@/lib/spaces/space-route"
+import { traitsOf } from "@/lib/locations/traits"
 import { captureRuntimeInstance, getRuntimeKey } from "@/lib/runtime-switch"
 import { listGlobalSessionPages } from "@/stores/globalSessions"
 import { resolveGlobalSessionDirectory, useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore"
@@ -688,7 +688,7 @@ async function readDirectoryWindowChildren(
   directory: string,
   activeIds: readonly string[],
 ): Promise<Session[] | null> {
-  if (!areChildSessionsWindowed() || isSpaceDirectory(directory)) return []
+  if (!areChildSessionsWindowed() || !traitsOf(directory).windowedChildren) return []
   const isCurrent = captureRuntimeInstance()
   const scope = normalizePath(directory)
   const selected = useSessionUIStore.getState()

@@ -12,7 +12,7 @@ const hasErrorFields = (value: unknown): value is { message?: unknown; code?: un
 export interface TerminalSocketUpgradeOptions {
   getWebSocketServer: () => TerminalWebSocketServer | null;
   uiAuthController?: Pick<ReturnType<typeof createUiAuth>, 'enabled' | 'ensureSessionToken'> | null | undefined;
-  tunnelAuthController?: Pick<ReturnType<typeof createTunnelAuth>, 'classifyRequestScope' | 'getActiveTunnelOrigin' | 'getTunnelSessionFromRequest' | 'bindTunnelSession'> | undefined;
+  tunnelAuthController?: Pick<ReturnType<typeof createTunnelAuth>, 'classifyRequestScope' | 'getActiveTunnelOrigin' | 'getTunnelSessionFromRequest' | 'bindTunnelSession' | 'hubClientOf' | 'bindHubClient'> | undefined;
   isRequestOriginAllowed: RequestOriginChecker;
   rejectWebSocketUpgrade(socket: Duplex, code: number, reason: string): void;
   logger?: { warn?: typeof console.warn } | undefined;
@@ -30,6 +30,7 @@ export const createTerminalSocketUpgradeHandler = ({
     if (parseRequestPathname(req.url) !== TERMINAL_WS_PATH) return;
     const tunnelScope = () => Boolean(tunnelAuthController && tunnelAuthController.classifyRequestScope(req) !== 'local');
     let lane: 'credential' | 'local' | 'tunnel' = 'credential';
+    let hubClientId: string | null = null;
     const logUpgradeFailure = ({ error }: { error: unknown }) => {
       logger.warn?.(`[terminal] websocket upgrade failed: ${(hasErrorFields(error) && error.message) || error}`);
     };
@@ -52,6 +53,7 @@ export const createTerminalSocketUpgradeHandler = ({
             if (!release) { ws.terminate(); return; }
             ws.once('close', release);
           }
+          if (hubClientId && tunnelAuthController) ws.once('close', tunnelAuthController.bindHubClient(hubClientId, () => ws.terminate()));
           acceptingServer.emit('connection', ws, req);
         });
       } catch (error) {
@@ -66,7 +68,13 @@ export const createTerminalSocketUpgradeHandler = ({
       }).catch((error) => { logUpgradeFailure({ error }); rejectWebSocketUpgrade(socket, 500, 'Upgrade failed'); });
     };
     if (isOpaqueOriginRequest(req)) { rejectWebSocketUpgrade(socket, 403, 'Invalid origin'); return; }
-    const admitTunnelSession = () => { lane = 'tunnel'; checkOrigin(); };
+    const admitTunnelSession = () => {
+      void (tunnelAuthController?.hubClientOf(req) ?? Promise.resolve(null)).then((clientId) => {
+        hubClientId = clientId;
+        lane = clientId ? 'credential' : 'tunnel';
+        checkOrigin();
+      }).catch((error) => { logUpgradeFailure({ error }); rejectWebSocketUpgrade(socket, 500, 'Upgrade failed'); });
+    };
     if (!uiAuthController?.enabled) {
       if (tunnelScope()) { admitTunnelSession(); return; }
       lane = 'local';

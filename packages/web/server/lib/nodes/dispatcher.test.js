@@ -1,0 +1,287 @@
+// The hub's dispatcher in front of a stand-in machine: a plain HTTP server that records what arrived,
+// reached through a request function the way a route connection is.
+
+import http from 'node:http';
+import { Readable } from 'node:stream';
+
+import express from 'express';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+import { createNodeDispatcher } from './dispatcher.js';
+import { BODY_PATH_FIELDS } from './path-fields.js';
+import { createProjectIdFromKey, nodeKeyOf } from './paths.js';
+
+const NODE = 'a1b2c3d4e5f6';
+const OTHER = '0f0f0f0f0f0f';
+const TOKEN = `oc_client_${'b'.repeat(40)}`;
+
+const listen = (handler) => new Promise((resolve) => {
+  const server = http.createServer(handler);
+  server.listen(0, '127.0.0.1', () => resolve(server));
+});
+const close = (server) => new Promise((resolve) => { server.closeAllConnections?.(); server.close(() => resolve()); });
+
+const machine = { seen: [], answer: null };
+
+const machineHandler = (req, res) => {
+  const chunks = [];
+  req.on('data', (chunk) => chunks.push(chunk));
+  req.on('end', () => {
+    const body = Buffer.concat(chunks);
+    machine.seen.push({ method: req.method, url: req.url, headers: req.headers, body });
+    const answer = machine.answer?.(req, body);
+    if (answer) {
+      res.writeHead(answer.status, answer.headers);
+      res.end(answer.body);
+      return;
+    }
+    res.writeHead(200, { 'content-type': 'application/json', 'set-cookie': 'machine=1' });
+    res.end(JSON.stringify({ ok: true }));
+  });
+};
+
+let machineServer;
+let hubServer;
+let hubUrl;
+let reach = 'online';
+const holders = new Map();
+const conflicts = new Set();
+
+const requester = {
+  request: (_nodeId, { method, path, headers, body }) => new Promise((resolve, reject) => {
+    const request = http.request({ host: '127.0.0.1', port: machineServer.address().port, method, path, headers }, (response) => {
+      resolve({ status: response.statusCode, headers: response.headers, body: response });
+    });
+    request.on('error', reject);
+    if (body instanceof Readable) body.pipe(request);
+    else request.end(body ?? undefined);
+  }),
+  hostFor: () => 'machine.test',
+  close: () => undefined,
+};
+
+beforeAll(async () => {
+  machineServer = await listen(machineHandler);
+  const dispatcher = createNodeDispatcher({
+    nodes: {
+      isKnown: async (nodeId) => nodeId === NODE,
+      reachOf: () => reach,
+      tokenOf: async () => TOKEN,
+      want: () => undefined,
+      requester,
+    },
+    sessions: { holderOf: (id) => holders.get(id) ?? null, isConflicting: (id) => conflicts.has(id) },
+    logger: { warn: () => undefined },
+  });
+  const app = express();
+  app.use(dispatcher.middleware);
+  app.use((req, res) => res.status(299).json({ host: true, url: req.url }));
+  hubServer = await listen(app);
+  hubUrl = `http://127.0.0.1:${hubServer.address().port}`;
+});
+
+afterAll(async () => {
+  await close(hubServer);
+  await close(machineServer);
+});
+
+const send = async (path, { method = 'GET', headers = {}, body } = {}) => {
+  machine.seen.length = 0;
+  const response = await fetch(`${hubUrl}${path}`, { method, headers, body });
+  const text = await response.text();
+  return { status: response.status, headers: response.headers, text, json: () => JSON.parse(text) };
+};
+
+const key = (machinePath, nodeId = NODE) => nodeKeyOf(nodeId, machinePath);
+
+describe('routing', () => {
+  it('leaves a request that names no machine to the host', async () => {
+    const answer = await send('/api/session?directory=/Users/me/project');
+    expect(answer.status).toBe(299);
+    expect(machine.seen).toHaveLength(0);
+  });
+
+  it('sends a request whose directory is a machine key to that machine, with the machine path', async () => {
+    const answer = await send(`/api/file/list?directory=${encodeURIComponent(key('/Users/me/project'))}&path=${encodeURIComponent(key('/Users/me/project/src'))}`);
+    expect(answer.status).toBe(200);
+    const [seen] = machine.seen;
+    const url = new URL(seen.url, 'http://machine');
+    expect(url.searchParams.get('directory')).toBe('/Users/me/project');
+    expect(url.searchParams.get('path')).toBe('/Users/me/project/src');
+  });
+
+  it('translates the directory header and sends it URI-encoded', async () => {
+    await send('/api/config', { headers: { 'x-opencode-directory': encodeURIComponent(key('/srv/a b')), 'x-opencode-directory-encoding': 'uri' } });
+    const [seen] = machine.seen;
+    expect(seen.headers['x-opencode-directory']).toBe(encodeURIComponent('/srv/a b'));
+    expect(seen.headers['x-opencode-directory-encoding']).toBe('uri');
+  });
+
+  it('refuses a request that names two machines or a machine and the host', async () => {
+    const two = await send(`/api/config?directory=${encodeURIComponent(key('/a'))}&path=x`, { headers: { 'x-opencode-directory': key('/b', OTHER) } });
+    expect(two.status).toBe(400);
+    expect(two.json().code).toBe('directory_outside_node');
+    const mixed = await send(`/api/config?directory=${encodeURIComponent(key('/a'))}`, { headers: { 'x-opencode-directory': '/Users/me/project' } });
+    expect(mixed.json().code).toBe('directory_outside_node');
+    expect(machine.seen).toHaveLength(0);
+  });
+
+  it('refuses another machine\'s or a space\'s key in a declared path parameter', async () => {
+    for (const foreign of [key('/x', OTHER), '/spaces/a1b2c3d4e5f6/repo']) {
+      const answer = await send(`/api/file/content?directory=${encodeURIComponent(key('/a'))}&path=${encodeURIComponent(foreign)}`);
+      expect(answer.status).toBe(400);
+      expect(answer.json().code).toBe('directory_outside_node');
+    }
+    expect(machine.seen).toHaveLength(0);
+  });
+
+  it('routes a request by session id alone to the machine that holds it', async () => {
+    holders.set('ses_remote', NODE);
+    const answer = await send('/api/session/ses_remote/message');
+    expect(answer.status).toBe(200);
+    expect(machine.seen[0].url).toBe('/api/session/ses_remote/message');
+    const local = await send('/api/session/ses_local/message');
+    expect(local.status).toBe(299);
+  });
+
+  it('answers 409 for a session id two places hold', async () => {
+    holders.set('ses_both', NODE);
+    conflicts.add('ses_both');
+    const answer = await send('/api/session/ses_both');
+    expect(answer.status).toBe(409);
+    expect(answer.json().code).toBe('session_id_conflict');
+  });
+
+  it('answers 404 for an unknown machine and 503 at once for an unreachable one', async () => {
+    expect((await send(`/api/config?directory=${encodeURIComponent(key('/a', OTHER))}`)).json().code).toBe('node_not_found');
+    reach = 'unreachable';
+    try {
+      const answer = await send(`/api/config?directory=${encodeURIComponent(key('/a'))}`);
+      expect(answer.status).toBe(503);
+      expect(answer.json().code).toBe('node_unreachable');
+      expect(machine.seen).toHaveLength(0);
+    } finally {
+      reach = 'online';
+    }
+  });
+});
+
+describe('policy', () => {
+  const directory = `directory=${encodeURIComponent(key('/a'))}`;
+
+  it('keeps hub-only routes on the hub', async () => {
+    for (const route of ['/api/config/settings', '/api/client-auth/clients', '/api/openchamber/nodes', '/api/push/subscribe']) {
+      const answer = await send(`${route}?${directory}`);
+      expect(answer.status).toBe(403);
+      expect(answer.json().code).toBe('host_only_route');
+    }
+  });
+
+  it('lets a machine\'s providers and projects be read and not changed', async () => {
+    expect((await send(`/api/provider?${directory}`)).status).toBe(200);
+    const write = await send(`/api/provider/auth?${directory}`, { method: 'POST', body: '{}', headers: { 'content-type': 'application/json' } });
+    expect(write.status).toBe(403);
+    expect(write.json().code).toBe('node_read_only_route');
+  });
+
+  it('refuses to serve a machine\'s file as a page', async () => {
+    for (const route of ['/api/fs/preview', '/api/fs/serve/index.html', '/api/preview/proxy/3000/']) {
+      const answer = await send(`${route}?${directory}`);
+      expect(answer.status).toBe(403);
+      expect(answer.json().code).toBe('refused_across_boundary');
+    }
+  });
+});
+
+describe('credentials and answers', () => {
+  const directory = `directory=${encodeURIComponent(key('/a'))}`;
+
+  it('sends the hub\'s bearer and never the user\'s credentials', async () => {
+    await send(`/api/config?${directory}&oc_url_token=secret-url&oc_client_token=secret-client`, { headers: { cookie: 'oc_ui=user', authorization: 'Bearer user-token' } });
+    const [seen] = machine.seen;
+    expect(seen.headers.authorization).toBe(`Bearer ${TOKEN}`);
+    expect(seen.headers.cookie).toBeUndefined();
+    expect(seen.url).not.toContain('secret');
+  });
+
+  it('keeps the answer rules: no Set-Cookie, nosniff, a page served as text, a redirect refused', async () => {
+    machine.answer = (req) => (req.url.startsWith('/api/page')
+      ? { status: 200, headers: { 'content-type': 'text/html' }, body: '<script>1</script>' }
+      : req.url.startsWith('/api/moved') ? { status: 302, headers: { location: 'http://elsewhere' }, body: '' } : null);
+    try {
+      const plain = await send(`/api/config?${directory}`);
+      expect(plain.headers.get('set-cookie')).toBeNull();
+      expect(plain.headers.get('x-content-type-options')).toBe('nosniff');
+      const page = await send(`/api/page?${directory}`);
+      expect(page.headers.get('content-type')).toContain('text/plain');
+      const moved = await send(`/api/moved?${directory}`);
+      expect(moved.status).toBe(502);
+      expect(moved.json().code).toBe('node_redirected');
+    } finally {
+      machine.answer = null;
+    }
+  });
+
+  it('turns the directories of session records into keys on the way out', async () => {
+    const record = (id) => ({ id, location: { directory: '/Users/me/project', project: { id: 'p', directory: '/Users/me/project' } } });
+    machine.answer = (req) => (req.url.startsWith('/api/session')
+      ? { status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify(req.url.startsWith('/api/session?') ? { data: [record('a')], cursor: null } : record('b')) }
+      : null);
+    holders.set('ses_out', NODE);
+    try {
+      const list = (await send(`/api/session?${directory}`)).json();
+      expect(list.data[0].location.directory).toBe(key('/Users/me/project'));
+      expect(list.data[0].location.project).toEqual({ id: createProjectIdFromKey(key('/Users/me/project')), directory: key('/Users/me/project') });
+      const one = (await send('/api/session/ses_out')).json();
+      expect(one.location.directory).toBe(key('/Users/me/project'));
+    } finally {
+      machine.answer = null;
+    }
+  });
+});
+
+describe('bodies', () => {
+  const directory = `directory=${encodeURIComponent(key('/a'))}`;
+
+  const sample = {
+    'location.directory': (value) => ({ location: { directory: value } }),
+    directory: (value) => ({ directory: value }),
+    path: (value) => ({ directory: '/plain', path: value }),
+    cwd: (value) => ({ cwd: value }),
+  };
+
+  for (const route of BODY_PATH_FIELDS) {
+    const pathname = route.pattern.source.replace(/^\^/, '').replace(/\$$/, '').replace(/\\\//g, '/').replace('[^/]+', 'ses_1');
+    for (const field of route.fields) {
+      it(`translates ${field} of ${route.method} ${pathname}`, async () => {
+        const body = sample[field](key('/Users/me/project'));
+        const answer = await send(`${pathname}?${directory}`, { method: route.method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+        expect(answer.status).toBe(200);
+        const arrived = JSON.parse(machine.seen[0].body.toString('utf8'));
+        const value = field.split('.').reduce((holder, segment) => holder[segment], arrived);
+        expect(value).toBe('/Users/me/project');
+        expect(Number(machine.seen[0].headers['content-length'])).toBe(machine.seen[0].body.length);
+      });
+    }
+    it(`refuses a foreign key in a declared field of ${route.method} ${pathname}`, async () => {
+      const [field] = route.fields;
+      const answer = await send(`${pathname}?${directory}`, { method: route.method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(sample[field](key('/x', OTHER))) });
+      expect(answer.status).toBe(400);
+      expect(answer.json().code).toBe('directory_outside_node');
+      expect(machine.seen).toHaveLength(0);
+    });
+  }
+
+  it('sends a file body that holds its own key byte for byte', async () => {
+    const text = `const here = "${key('/Users/me/project')}";\n`;
+    const answer = await send(`/api/fs/write?${directory}&path=${encodeURIComponent(key('/Users/me/project/a.ts'))}`, { method: 'PUT', headers: { 'content-type': 'text/plain' }, body: text });
+    expect(answer.status).toBe(200);
+    expect(machine.seen[0].body.toString('utf8')).toBe(text);
+  });
+
+  it('answers 413 for a translated body over the limit', async () => {
+    const answer = await send(`/api/session?${directory}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ directory: key('/a'), pad: 'x'.repeat(1024 * 1024) }) });
+    expect(answer.status).toBe(413);
+    expect(machine.seen).toHaveLength(0);
+  });
+});

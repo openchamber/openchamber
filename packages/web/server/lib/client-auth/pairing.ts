@@ -1,5 +1,6 @@
 import type { PairingClientKind, PairingDependencies, PairingInput, PairingSession, PairingStore, RedemptionInput, StoreDependencies, StoredPairingSession } from './contracts.js';
 import { hasChmod, isInputArray, isMissingFile, isStoreInput, isStoredInput, isString } from './inputs.js';
+import { resolveClientDedupeKey } from './hub-clients.js';
 
 const STORE_VERSION = 1;
 const PAIRING_ID_PREFIX = 'pair_';
@@ -32,7 +33,7 @@ const normalizeTimestamp = (value: string | null | undefined) => {
 
 const normalizeClientKind = (value: string | null | undefined): PairingClientKind | null => {
   const normalized = normalizeOptionalString(value);
-  return normalized === 'mobile' || normalized === 'desktop' ? normalized : null;
+  return normalized === 'mobile' || normalized === 'desktop' || normalized === 'hub' ? normalized : null;
 };
 
 const normalizeAllowedClientKinds = (value: readonly string[] | null): PairingClientKind[] => {
@@ -89,6 +90,7 @@ export const createClientPairingRuntime = ({
   storePath,
   remoteClientAuthRuntime,
   ttlMs = DEFAULT_TTL_MS,
+  refusesClientKind = () => false,
 }: PairingDependencies = {}) => {
   if (!fsPromises || !path || !crypto || !storePath || !remoteClientAuthRuntime) {
     throw new Error('createClientPairingRuntime requires fsPromises, path, crypto, storePath, and remoteClientAuthRuntime');
@@ -239,11 +241,18 @@ export const createClientPairingRuntime = ({
     deviceModel,
     appVersion,
     dedupeKey,
+    hubServerId,
   }: RedemptionInput = {}) => {
     const normalizedId = normalizeOptionalString(isString(pairingId) ? pairingId : null);
     const normalizedSecret = normalizeOptionalString(isString(secret) ? secret : null);
-    const normalizedKind = normalizeClientKind(isString(clientKind) ? clientKind : null) || 'mobile';
-    if (!normalizedId || !normalizedSecret) throw redeemError();
+    const normalizedKind = clientKind === undefined || clientKind === null ? 'mobile' : normalizeClientKind(isString(clientKind) ? clientKind : null);
+    if (!normalizedId || !normalizedSecret || normalizedKind === null || refusesClientKind(normalizedKind)) throw redeemError();
+    const dedupe = resolveClientDedupeKey({
+      clientKind: normalizedKind,
+      dedupeKey: normalizeOptionalString(isString(dedupeKey) ? dedupeKey : null),
+      hubServerId: normalizeOptionalString(isString(hubServerId) ? hubServerId : null),
+    });
+    if (!dedupe.ok) throw redeemError();
 
     return withStoreMutation(async () => {
       const store = await readStore();
@@ -255,12 +264,12 @@ export const createClientPairingRuntime = ({
       if (!constantTimeEqual(session.secretHash, hashSecret(normalizedSecret), crypto)) throw redeemError();
 
       const result = await remoteClientAuthRuntime.createClient({
-        label: normalizeOptionalString(session.label),
+        label: normalizedKind === 'hub' ? normalizeOptionalString(isString(clientLabel) ? clientLabel : null) : normalizeOptionalString(session.label),
         fallbackLabel: normalizeOptionalString(isString(clientLabel) ? clientLabel : null)
           || normalizeOptionalString(isString(deviceName) ? deviceName : null)
           || 'Remote client',
         clientKind: normalizedKind,
-        dedupeKey: normalizeOptionalString(isString(dedupeKey) ? dedupeKey : null) || `pairing:${session.id}`,
+        dedupeKey: dedupe.dedupeKey || `pairing:${session.id}`,
         authMethod: 'pairing',
         pairingId: session.id,
         deviceName,

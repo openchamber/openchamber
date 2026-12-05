@@ -53,6 +53,7 @@ import { useSessionRowRename } from './useSessionRowRename';
 import { useSessionRowWork } from './useSessionRowWork';
 import { useLiveSessionNode } from './useLiveSessionNode';
 import { useShowsOpenHiddenSession } from './useShowsOpenHiddenSession';
+import { rowPlaceMark } from './rowPlace';
 
 export type { SessionNodeItemProps } from './sessionNodeItemProps';
 
@@ -121,7 +122,7 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
     timelineProject,
     tooltipProjectLabel,
     tooltipBranchLabel,
-    branchInSpace,
+    branchPlace,
     refLines,
     branchPrIconColor,
     primaryRef,
@@ -258,7 +259,7 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
         timelineProject={timelineProject}
         tooltipProjectLabel={tooltipProjectLabel}
         tooltipBranchLabel={tooltipBranchLabel}
-        branchInSpace={branchInSpace}
+        branchPlace={branchPlace}
         primaryRef={primaryRef}
         moreRefCount={moreRefCount}
         goal={goalMark}
@@ -338,7 +339,7 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
           ? 'font-semibold text-foreground'
           : isStreaming ? 'text-foreground' : 'oc-title-rest'}
       branchLabel={tooltipBranchLabel}
-      spaceMark={branchInSpace ? t('sessions.sidebar.group.space') : null}
+      placeMark={rowPlaceMark(branchPlace, { space: t('sessions.sidebar.group.space'), machine: t('sessions.sidebar.group.machine') })}
       statusDot={liveStateMark}
       pinnedMarker={isPinnedSession && !isSessionActionPending && !hidePinnedMarker ? <PinnedMark /> : null}
       timeSlot={showActivityDuration && !waitingOnUser
@@ -435,7 +436,7 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
                     compactUpdatedLabel={sessionCompactUpdatedLabel}
                     projectLabel={tooltipProjectLabel}
                     branchLabel={tooltipBranchLabel}
-                    branchInSpace={branchInSpace}
+                    branchPlace={branchPlace}
                     branchPrIconColor={branchPrIconColor}
                     refLines={refLines}
                     trackerDirectory={trackerDirectory}

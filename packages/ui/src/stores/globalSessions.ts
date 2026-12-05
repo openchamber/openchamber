@@ -1,6 +1,7 @@
 import type { Session } from "@/lib/opencode/model";
 import type { SessionListOptions, SessionPage } from "@/lib/opencode/client";
 import type { SpaceMark } from "@/lib/spaces/spaces-store";
+import { applyNodeMarks, parseNodeMarks } from "@/lib/locations/nodes-store";
 import { runSessionListNetworkTask } from '@/lib/background-network';
 import { captureRuntimeInstance, getRuntimeKey } from '@/lib/runtime-switch';
 import { retry } from "@/sync/retry";
@@ -98,7 +99,10 @@ export async function listGlobalSessionPages(
             finishPerformanceEvent("error", { retryCount: Math.max(0, attempts - 1) });
             throw new Error('Runtime instance changed');
         }
-        if (cursor === undefined) options.onSpaces?.(page.spaces ?? null);
+        if (cursor === undefined) {
+            options.onSpaces?.(page.spaces ?? null);
+            if (!options.directory) applyNodeMarks(parseNodeMarks(page.nodes));
+        }
         const payload = page.sessions.map((session) => stripSessionListDetails(session) as GlobalSessionRecord);
         finishPerformanceEvent("complete", {
             retryCount: Math.max(0, attempts - 1),

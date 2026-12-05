@@ -9,10 +9,10 @@ export interface OpenCodeWatcherDependencies {
   waitForOpenCodePort: () => Promise<number | null | void>;
   buildOpenCodeUrl: (route: string, prefix: string) => string | URL;
   getOpenCodeAuthHeaders: () => Record<string, string>;
-  onPayload: (payload: TranslatedEvent, options: { spaceId: string | null }) => void;
+  onPayload: (payload: TranslatedEvent, options: { spaceId: string | null; nodeId: string | null }) => void;
   onConnect?: (() => void | Promise<void>) | null;
   onDisconnect?: (() => void) | null;
-  onWirePayload?: ((payload: JsonValue, options: { spaceId: string | null }) => void) | null;
+  onWirePayload?: ((payload: JsonValue, options: { spaceId: string | null; nodeId: string | null }) => void) | null;
   fetchImpl?: UpstreamFetch;
   upstreamStallTimeoutMs?: TimeoutMs;
   upstreamReconnectDelayMs?: TimeoutMs;
@@ -42,9 +42,9 @@ export const createOpenCodeWatcherRuntime = (deps: OpenCodeWatcherDependencies) 
   let unsubscribeEvent: (() => void) | null = null;
   let unsubscribeStatus: (() => void) | null = null;
 
-  const emitTranslated = (payload: JsonValue, spaceId: string | null = null) => {
-    onWirePayload?.(payload, { spaceId });
-    for (const translated of translateWireEvent(payload)) onPayload(translated, { spaceId });
+  const emitTranslated = (payload: JsonValue, spaceId: string | null = null, nodeId: string | null = null) => {
+    onWirePayload?.(payload, { spaceId, nodeId });
+    for (const translated of translateWireEvent(payload)) onPayload(translated, { spaceId, nodeId });
   };
 
   const notifyConnected = () => {
@@ -82,8 +82,8 @@ export const createOpenCodeWatcherRuntime = (deps: OpenCodeWatcherDependencies) 
         if (!payload) {
           return;
         }
-        emitTranslated(payload, event.spaceId ?? null);
-      }, { spaces: true });
+        emitTranslated(payload, event.spaceId ?? null, event.nodeId ?? null);
+      }, { remotes: true });
       unsubscribeStatus = globalEventHub.subscribeStatus((status) => {
         if (signal.aborted) {
           return;

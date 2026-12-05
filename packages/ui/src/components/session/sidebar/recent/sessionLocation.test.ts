@@ -46,7 +46,7 @@ describe('resolveSidebarSessionLocations', () => {
       });
       expect(locations.get(restored.id)).toEqual({
         projectId: 'repo', groupDirectory: restored.directory, projectLabel: 'Repo',
-        branchLabel: null, inSpace: false, worktree: null,
+        branchLabel: null, place: null, worktree: null,
       });
       const items = deriveTimelineActivityItems({
         sessions: [restored], getSessionLocation: (id) => locations.get(id) ?? null,
@@ -178,9 +178,9 @@ describe('resolveSidebarSessionLocations', () => {
       spaceLabelById: new Map([[SPACE, 'Fix login']]),
     });
     expect(locations.get('in-space')).toEqual({
-      projectId: 'repo', groupDirectory: `/spaces/${SPACE}/repo`, projectLabel: 'Repo', branchLabel: 'Fix login', inSpace: true, worktree: null,
+      projectId: 'repo', groupDirectory: `/spaces/${SPACE}/repo`, projectLabel: 'Repo', branchLabel: 'Fix login', place: 'space', worktree: null,
     });
     expect(locations.get('at-root')?.branchLabel).toBeNull();
-    expect(locations.get('at-root')?.inSpace).toBe(false);
+    expect(locations.get('at-root')?.place).toBeNull();
   });
 });

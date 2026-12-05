@@ -8,7 +8,9 @@ import { getRuntimeUrlResolver } from './runtime-url';
 import { clearRuntimeUrlAuthToken, hasSameOriginTunnelSession, refreshRuntimeUrlAuthToken } from './runtime-auth';
 import { isTerminalShell } from './terminalShell';
 import { getClientPlatform } from './platform';
-import { spaceIdOfDirectory, spaceRootDirectory } from './spaces/space-route';
+import { spaceIdOfLocation, upstreamKeyOf, type UpstreamKey } from './locations/location';
+import { traitsOf } from './locations/traits';
+import { spaceRootDirectory } from './spaces/space-route';
 import { z } from 'zod';
 
 type ClientMessage =
@@ -559,20 +561,20 @@ export class TerminalTransport {
   private closeSocket(): void { this.stopKeepalive(); const socket = this.socket; this.socket = null; if (socket && (socket.readyState === SOCKET_CONNECTING || socket.readyState === SOCKET_OPEN)) socket.close(); }
 }
 
-const HOST_TARGET = '';
-const transports = new Map<string, TerminalTransport>();
+const transports = new Map<UpstreamKey, TerminalTransport>();
 
 const terminalSocketPath = (spaceId: string | null): string => (
   spaceId === null ? '/api/terminal/ws' : `/api/terminal/ws?directory=${encodeURIComponent(spaceRootDirectory(spaceId))}`
 );
 
-function hostTransportDependencies(spaceId: string | null): TerminalTransportDependencies {
-  const path = terminalSocketPath(spaceId);
+function hostTransportDependencies(directory: string | null | undefined): TerminalTransportDependencies {
+  const path = terminalSocketPath(spaceIdOfLocation(directory));
+  const ownServer = traitsOf(directory).ownServer;
   let cookieSession: { url: string; statusUrl: string; resolver: ReturnType<typeof getRuntimeUrlResolver> } | null = null;
   return {
     refreshAuth: async () => {
       cookieSession = null;
-      if (spaceId === null && getClientPlatform() === 'web') {
+      if (!ownServer && getClientPlatform() === 'web') {
         const resolver = getRuntimeUrlResolver();
         const url = resolver.sameOriginCookieWebSocket?.(path);
         const statusUrl = resolver.auth('/auth/session');
@@ -600,11 +602,10 @@ function hostTransportDependencies(spaceId: string | null): TerminalTransportDep
 }
 
 function transportFor(directory?: string | null): TerminalTransport {
-  const spaceId = spaceIdOfDirectory(directory);
-  const target = spaceId ?? HOST_TARGET;
+  const target = upstreamKeyOf(directory);
   const existing = transports.get(target);
   if (existing) return existing;
-  const created = new TerminalTransport(hostTransportDependencies(spaceId));
+  const created = new TerminalTransport(hostTransportDependencies(directory));
   transports.set(target, created);
   return created;
 }

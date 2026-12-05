@@ -18,7 +18,7 @@ const getNodeSessionDirectory = (node: SessionNode): string | null => {
 const isSecondaryMetaEqual = (prev?: SecondaryMeta | null, next?: SecondaryMeta | null): boolean => {
   return (prev?.projectLabel ?? null) === (next?.projectLabel ?? null)
     && (prev?.branchLabel ?? null) === (next?.branchLabel ?? null)
-    && (prev?.inSpace ?? false) === (next?.inSpace ?? false);
+    && (prev?.place ?? null) === (next?.place ?? null);
 };
 
 const getMenuSessionIdFromKey = (props: SessionNodeItemProps): string | null => {

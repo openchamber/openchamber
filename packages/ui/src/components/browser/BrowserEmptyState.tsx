@@ -21,9 +21,9 @@ import { clearAnnouncedDevServers, useAnnouncedDevServers } from '@/lib/browser/
 import { browserUrlLabel, isLoopbackUrl } from '@/lib/browser/url';
 import { runningProjectActionPreviewUrls, useTerminalStore } from '@/stores/useTerminalStore';
 import { isRemoteWebLoopbackUrl, isSpaceUnreachableFromHere } from '@/lib/browser/devTunnel';
+import { spaceIdOfLocation } from '@/lib/locations/location';
 import { isCapacitorApp } from '@/lib/platform';
 import { isMobileSurfaceRuntime } from '@/lib/runtimeSurface';
-import { isSpaceDirectory } from '@/lib/spaces/space-route';
 import { useSpaceMarkLabel } from '@/lib/spaces/space-mark';
 import { useSpaceDirectoryStopped } from '@/lib/spaces/spaces-store';
 import { hideDevServerPort, showHiddenDevServerPorts, useHiddenDevServerPorts } from '@/lib/browser/hiddenDevServers';
@@ -54,7 +54,7 @@ export const BrowserEmptyState: React.FC<{
   const actionUrls = useTerminalStore(useShallow((state) => runningProjectActionPreviewUrls(state.sessions, directory)));
   const [remoteOnly] = React.useState(() => isUnreachableFromHere(directory));
   const [spaceUnreachable] = React.useState(() => isSpaceUnreachableFromHere(directory));
-  const insideSpace = isSpaceDirectory(directory);
+  const insideSpace = spaceIdOfLocation(directory) !== null;
   const spaceMark = useSpaceMarkLabel(directory);
   const spaceStopped = useSpaceDirectoryStopped(directory);
 

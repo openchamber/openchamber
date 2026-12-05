@@ -258,6 +258,9 @@
     "autoDeleteAfterDays": {
       "scope": "instance"
     },
+    "nodeAgentSlots": {
+      "scope": "instance"
+    },
     "sessionRetentionOnlyArchived": {
       "scope": "instance"
     },

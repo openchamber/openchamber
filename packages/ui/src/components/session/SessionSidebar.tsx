@@ -69,6 +69,10 @@ import { resolveProjectRef } from '@/lib/worktreeSessionCreator';
 import type { SearchScope } from '@/lib/search/omniQuery';
 import { effectiveSearchScope, useSearchScopes } from '@/components/search/searchScopes';
 import type { ContentSearchStatus } from '@/hooks/useConversationSearch';
+import { useNodesStore, type NodeMark } from '@/lib/locations/nodes-store';
+import { unmatchedMachineProjects } from './sidebar/list/machineProjects';
+
+const NO_MACHINES: ReadonlyMap<string, NodeMark> = new Map();
 
 const PROJECT_ACTIVE_SESSION_STORAGE_KEY = 'oc.sessions.activeSessionByProject';
 const activeSessionByProjectSchema = z.record(z.string(), z.string().min(1).catch(''));
@@ -510,9 +514,14 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
   }
   previousSidebarRenderSourcesRef.current = sidebarRenderSources;
 
+  const machineNodes = useNodesStore((state) => (isVSCode ? NO_MACHINES : state.nodes));
+  const sidebarProjects = React.useMemo(() => {
+    const machineProjects = unmatchedMachineProjects(machineNodes, new Set(normalizedProjectPaths));
+    return machineProjects.length > 0 ? [...normalizedProjects, ...machineProjects] : normalizedProjects;
+  }, [machineNodes, normalizedProjectPaths, normalizedProjects]);
   const sortedProjects = React.useMemo(
-    () => sortProjectsByOrder(normalizedProjects, projectSortOrder, manualProjectOrder),
-    [normalizedProjects, projectSortOrder, manualProjectOrder],
+    () => sortProjectsByOrder(sidebarProjects, projectSortOrder, manualProjectOrder),
+    [sidebarProjects, projectSortOrder, manualProjectOrder],
   );
   const projectView = useSessionProjectViewState({ isVSCode, projects: sortedProjects });
 

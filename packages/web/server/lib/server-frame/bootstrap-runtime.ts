@@ -89,6 +89,7 @@ export const createBootstrapRuntime = (dependencies: BootstrapDependencies) => {
       getDirectCandidateUrls,
       getServerId,
       getServerLabel,
+      refusesClientKind,
       readSettingsFromDiskMigrated,
       normalizeTunnelSessionTtlMs,
       sayTTSCapability,
@@ -182,6 +183,7 @@ export const createBootstrapRuntime = (dependencies: BootstrapDependencies) => {
       getDirectCandidateUrls,
       getServerId,
       getServerLabel,
+      refusesClientKind,
       readSettingsFromDiskMigrated,
       normalizeTunnelSessionTtlMs,
     });

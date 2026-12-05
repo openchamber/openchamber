@@ -1,0 +1,70 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+
+import { describe, expect, it } from 'vitest';
+
+import { createClientPairingRuntime } from './pairing.js';
+import { createRemoteClientAuthRuntime } from './remote-clients.js';
+import { resolveClientCreation } from './hub-clients.js';
+
+const HUB = 'hubServerIdAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+
+const makeServer = async ({ refusesHub = false } = {}) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'openchamber-hub-clients-test-'));
+  const refusesClientKind = (kind) => refusesHub && kind === 'hub';
+  const clients = createRemoteClientAuthRuntime({ fsPromises: fs, path, crypto, storePath: path.join(dir, 'clients.json'), refusesClientKind });
+  const pairing = createClientPairingRuntime({ fsPromises: fs, path, crypto, storePath: path.join(dir, 'pairing.json'), remoteClientAuthRuntime: clients, refusesClientKind });
+  return { dir, clients, pairing };
+};
+
+const redeem = (pairing, session, fields) => pairing.redeemPairingSession({ pairingId: session.pairing.id, secret: session.pairing.secret, ...fields });
+
+describe('hub clients', () => {
+  it('pairs a hub from a link made for another OpenChamber, and pairing the same hub again replaces its record', async () => {
+    const { clients, pairing } = await makeServer();
+    const first = await redeem(pairing, await pairing.createPairingSession({ allowedClientKinds: ['hub'], label: 'island' }), { clientKind: 'hub', hubServerId: HUB, clientLabel: 'laptop' });
+    expect(first.client).toMatchObject({ clientKind: 'hub', label: 'laptop' });
+    const second = await redeem(pairing, await pairing.createPairingSession({ allowedClientKinds: ['hub'] }), { clientKind: 'hub', hubServerId: HUB, clientLabel: 'laptop' });
+    expect(second.replacedClientIds).toEqual([first.client.id]);
+    expect(await clients.authenticateBearerToken(first.token)).toBeNull();
+    expect((await clients.authenticateBearerToken(second.token))?.client?.clientKind).toBe('hub');
+    expect((await clients.listClients()).filter((client) => client.clientKind === 'hub')).toHaveLength(1);
+  });
+
+  it('refuses a hub on a link made for a phone, and a kind it does not know instead of taking it for a phone', async () => {
+    const { pairing } = await makeServer();
+    const phoneLink = await pairing.createPairingSession();
+    await expect(redeem(pairing, phoneLink, { clientKind: 'hub', hubServerId: HUB })).rejects.toThrow('Invalid or expired pairing session');
+    await expect(redeem(pairing, phoneLink, { clientKind: 'tablet' })).rejects.toThrow('Invalid or expired pairing session');
+    await expect(redeem(pairing, phoneLink, { clientKind: '' })).rejects.toThrow('Invalid or expired pairing session');
+    expect((await redeem(pairing, phoneLink, {})).client.clientKind).toBe('mobile');
+  });
+
+  it('keeps a phone from taking over the hub record by naming its dedupe key', async () => {
+    const { clients, pairing } = await makeServer();
+    const hub = await redeem(pairing, await pairing.createPairingSession({ allowedClientKinds: ['hub'] }), { clientKind: 'hub', hubServerId: HUB });
+    await expect(redeem(pairing, await pairing.createPairingSession(), { clientKind: 'mobile', dedupeKey: `hub:${HUB}` })).rejects.toThrow('Invalid or expired pairing session');
+    expect(resolveClientCreation({ clientKind: 'desktop', dedupeKey: `hub:${HUB}` }, () => false)).toMatchObject({ ok: false, status: 400 });
+    await expect(clients.createClient({ clientKind: 'mobile', dedupeKey: `hub:${HUB}` })).rejects.toThrow();
+    await expect(clients.createClient({ clientKind: 'hub', dedupeKey: 'chosen' })).rejects.toThrow();
+    expect((await clients.authenticateBearerToken(hub.token))?.client?.id).toBe(hub.client.id);
+  });
+
+  it('makes the dedupe key of a hub from its server id on client creation, and needs one', () => {
+    expect(resolveClientCreation({ clientKind: 'hub', hubServerId: HUB, dedupeKey: 'chosen' }, () => false)).toEqual({ ok: true, clientKind: 'hub', dedupeKey: `hub:${HUB}` });
+    expect(resolveClientCreation({ clientKind: 'hub' }, () => false)).toMatchObject({ ok: false, status: 400 });
+    expect(resolveClientCreation({ clientKind: 'hub', hubServerId: HUB }, () => true)).toMatchObject({ ok: false, status: 403 });
+  });
+
+  it('refuses hubs at pairing and at every request once the policy turns other machines off', async () => {
+    const open = await makeServer();
+    const hub = await redeem(open.pairing, await open.pairing.createPairingSession({ allowedClientKinds: ['hub'] }), { clientKind: 'hub', hubServerId: HUB });
+    const sameStoreClosed = createRemoteClientAuthRuntime({ fsPromises: fs, path, crypto, storePath: path.join(open.dir, 'clients.json'), refusesClientKind: (kind) => kind === 'hub' });
+    expect(await sameStoreClosed.authenticateBearerToken(hub.token)).toBeNull();
+    expect((await open.clients.authenticateBearerToken(hub.token))?.client?.id).toBe(hub.client.id);
+    const closed = await makeServer({ refusesHub: true });
+    await expect(redeem(closed.pairing, await closed.pairing.createPairingSession({ allowedClientKinds: ['hub'] }), { clientKind: 'hub', hubServerId: HUB })).rejects.toThrow('Invalid or expired pairing session');
+  });
+});

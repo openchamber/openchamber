@@ -1,5 +1,7 @@
 import crypto from 'crypto';
 import type { NextFunction, Request, Response } from '../shared/http-contracts.js';
+import type { BearerRequest, RemoteClient } from '../client-auth/contracts.js';
+import { HUB_CLIENT_KIND } from '../client-auth/hub-clients.js';
 import { rateLimitKey } from '../security/client-address.js';
 
 type ScopeRequest = Pick<Request, 'headers' | 'socket' | 'connection'> & Partial<Pick<Request, 'hostname'>>;
@@ -243,6 +245,22 @@ const isForwardedForRemoteClient = (req: ScopeRequest) => {
 
 const getRateLimitKey = (req: Request) => rateLimitKey(req, 'connect-rate-limit:no-ip');
 
+export type HubBearerCheck = (token: string, req: BearerRequest) => Promise<string | null>;
+
+export const hubBearerCheck = (authenticate: (token: string, req: BearerRequest) => Promise<{ client?: RemoteClient } | null>): HubBearerCheck => async (token, req) => {
+  const client = (await authenticate(token, req))?.client;
+  return client?.clientKind === HUB_CLIENT_KIND ? client.id : null;
+};
+
+export type SubscribeClientRevoked = (listener: (clientId: string) => void) => () => void;
+
+const HUB_BEARER = /^Bearer\s+(oc_client_\S+)$/i;
+
+const clientBearerOf = (req: BearerRequest) => {
+  const header = req.headers?.authorization;
+  return isText(header) ? HUB_BEARER.exec(header.trim())?.[1] ?? null : null;
+};
+
 const rateLimitMaxForKey = (key: string) => {
   if (key === 'connect-rate-limit:no-ip') {
     return CONNECT_RATE_LIMIT_NO_IP_MAX_ATTEMPTS;
@@ -250,7 +268,7 @@ const rateLimitMaxForKey = (key: string) => {
   return CONNECT_RATE_LIMIT_MAX_ATTEMPTS;
 };
 
-export const createTunnelAuth = () => {
+export const createTunnelAuth = ({ authenticateHubBearer, subscribeClientRevoked }: { authenticateHubBearer?: HubBearerCheck; subscribeClientRevoked?: SubscribeClientRevoked } = {}) => {
   let activeTunnelId: string | null = null;
   let activeTunnelHost: string | null = null;
   let activeTunnelOrigin: string | null = null;
@@ -525,9 +543,38 @@ export const createTunnelAuth = () => {
     };
   };
 
-  const requireTunnelSession = (req: Request, res: Response, next: NextFunction) => {
-    const session = getTunnelSessionFromRequest(req);
-    if (session) {
+  const hubClientOf = async (req: BearerRequest) => {
+    const token = clientBearerOf(req);
+    if (!token || !authenticateHubBearer) return null;
+    try {
+      return await authenticateHubBearer(token, req);
+    } catch {
+      return null;
+    }
+  };
+
+  const hasHubBearer = async (req: BearerRequest) => (await hubClientOf(req)) !== null;
+
+  const hubClientBindings = new Map<string, Set<() => void>>();
+  let unsubscribeRevoked: (() => void) | null = null;
+
+  const bindHubClient = (clientId: string, invalidate: () => void) => {
+    unsubscribeRevoked ??= subscribeClientRevoked?.((revokedId) => {
+      const bound = hubClientBindings.get(revokedId);
+      hubClientBindings.delete(revokedId);
+      for (const close of bound ?? []) close();
+    }) ?? null;
+    const bound = hubClientBindings.get(clientId) ?? new Set<() => void>();
+    bound.add(invalidate);
+    hubClientBindings.set(clientId, bound);
+    return () => {
+      bound.delete(invalidate);
+      if (bound.size === 0 && hubClientBindings.get(clientId) === bound) hubClientBindings.delete(clientId);
+    };
+  };
+
+  const requireTunnelSession = async (req: Request, res: Response, next: NextFunction) => {
+    if (getTunnelSessionFromRequest(req) || await hasHubBearer(req)) {
       return next();
     }
 
@@ -653,6 +700,9 @@ export const createTunnelAuth = () => {
     getBootstrapStatus,
     requireTunnelSession,
     getTunnelSessionFromRequest,
+    hasHubBearer,
+    hubClientOf,
+    bindHubClient,
     bindTunnelSession,
     exchangeBootstrapToken,
     listTunnelSessions,

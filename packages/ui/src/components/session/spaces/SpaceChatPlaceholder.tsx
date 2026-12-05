@@ -4,14 +4,14 @@ import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
 import { useI18n } from '@/lib/i18n';
-import { spaceIdOfDirectory } from '@/lib/spaces/space-route';
+import { spaceIdOfLocation } from '@/lib/locations/location';
 import { runSpaceAction, spaceMenuActionsOf } from '@/lib/spaces/space-repair';
 import { useSpacesStore } from '@/lib/spaces/spaces-store';
 import { SpaceStatusLines } from './SpaceStatus';
 
 export const SpaceChatPlaceholder: React.FC<{ directory: string }> = ({ directory }) => {
   const { t } = useI18n();
-  const spaceId = spaceIdOfDirectory(directory);
+  const spaceId = spaceIdOfLocation(directory);
   const entry = useSpacesStore((state) => (spaceId ? state.journey?.get(spaceId) : undefined));
   const action = useSpacesStore((state) => (spaceId ? state.actions.get(spaceId) : undefined));
   if (!spaceId || !entry) return null;

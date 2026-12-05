@@ -9,8 +9,8 @@ import { upsertSessionRecord } from "./session-records"
 import { syncDebug } from "./debug"
 import { opencodeClient } from "@/lib/opencode/client"
 import { resolveGlobalSessionDirectory, useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore"
-import { isSpaceDirectoryStopped } from "@/lib/spaces/spaces-store"
-import { isSpaceDirectory } from "@/lib/spaces/space-route"
+import { isDirectoryOffline } from "@/lib/locations/liveness"
+import { traitsOf } from "@/lib/locations/traits"
 import { applyGlobalSessionStatusEvents, buildActiveListReconcileEvents, watchGlobalSessionStatusWrites } from "./global-session-status"
 import { getRuntimeKey } from "@/lib/runtime-switch"
 import { getImperativeSessionMessageLoader } from "./session-message-loader"
@@ -34,7 +34,7 @@ export async function resyncDirectoryAfterReconnect(
   if (isStale()) return
   const current = store.getState()
   const candidateSessionIds = getActiveSessionCandidateIds(directory, current)
-  const requestSessionIds = isSpaceDirectoryStopped(directory)
+  const requestSessionIds = isDirectoryOffline(directory)
     ? candidateSessionIds
     : getReconnectRequestSessionIds(current, candidateSessionIds, indexedBlockingRequestSessionIds(directory))
   if (requestSessionIds.length === 0) return true
@@ -98,7 +98,7 @@ export async function reconcileActivityAfterGap(childStores: ChildStoreManager):
     const activeSessionIds = new Set(Object.keys(active))
     const events = buildActiveListReconcileEvents(activeSessionIds, {
       skip: (sessionId) => writes.touched.has(sessionId) || hasPromptInFlight(sessionId),
-      covers: (directory) => !isSpaceDirectory(directory),
+      covers: (directory) => !traitsOf(directory).ownServer,
       resolveDirectory: (sessionId) => {
         const session = useGlobalSessionsStore.getState().entityById.get(sessionId)
         return session ? resolveGlobalSessionDirectory(session) : null

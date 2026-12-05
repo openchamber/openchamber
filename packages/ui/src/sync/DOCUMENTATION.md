@@ -1049,7 +1049,7 @@ which `lib/spaces/space-route.ts` turns into that header for a space. Rules that
 mark: a session of a space whose answer was not `complete` may be missing from
 the snapshot without being deleted, so the authoritative cleanup skips it; the
 event pipeline hands the host's `openchamber:space-stream` announcement to
-`sync-context.tsx`, which marks a lost stream as stale and, when it is back,
+`upstream-stream-follow.ts`, which marks a lost stream as stale and, when it is back,
 re-reads that one space's directories with `refreshSessionsForDirectories`,
 whose answer marks the space reachable again; a stream back on a space the
 journey list holds as stopped means it was started from another window, so
@@ -1058,7 +1058,7 @@ project the space was made from, which the mark names; `space-catalog-sync.ts`
 reads the catalogs this page loaded for a space's folders again when that
 space's project first becomes known, since a space made while the page is
 open is chatted in before the list names it; a stopped space is skipped. While the journey list says a space is stopped or
-its container is gone (`isSpaceDirectoryStopped`), the active-session
+its container is gone (`isDirectoryOffline` in `lib/locations/liveness.ts`, which also covers a machine the `nodes` mark does not list as online), the active-session
 watchdog skips that space's directories, status poll, stale resync and child
 discovery alike, because every request would be the dispatcher's refusal
 and a log line on the host; the sessions keep the status they last reported,
@@ -1108,6 +1108,19 @@ that space to the archive directory once the global list names it, which may
 be a later page than the one that dropped the mark. A reset of the store, a
 runtime switch or the switch turned off, empties the lists without deleting
 anything and forgets nothing.
+
+**Machines.** The first global page also carries the host's `nodes` mark: one
+entry per machine it forwards to, with its reach (`online`, `unreachable`,
+`needs_update`, `refused`), the state of its last list answer and its projects.
+`globalSessions.ts` hands it to `lib/locations/nodes-store.ts` on every global
+first page; a page without the field keeps the last known machines, an empty
+list clears them, a runtime switch resets them. A machine's sessions and events
+arrive with `/nodes/<id>/…` directories, which route like a space's. The same
+rules as for a space follow from the mark through `lib/locations/liveness.ts`:
+cleanup skips a machine whose list is not `complete`, and polls, reconnect
+resync and prefetch skip a machine that is not `online`. `openchamber:node-stream`
+marks a lost stream stale, reads the global head again (the mark changes only
+there) and, when the stream is back, re-reads that machine's directories.
 
 The host also announces each step of a creation as
 `openchamber:space-progress`; the pipeline hands it to `sync-context.tsx`, which

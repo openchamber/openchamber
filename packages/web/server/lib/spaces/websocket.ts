@@ -6,17 +6,15 @@ import type { RequestOriginChecker } from '../security/request-security.js';
 import type { createUiAuth } from '../ui-auth/ui-auth.js';
 import { failureProperty, requiredFailureProperty } from './failure.js';
 import { isSpaceId } from './labels.js';
-import { isOpaqueOriginRequest, isPasswordlessSocketOriginAllowed } from '../security/request-security.js';
 import { SPACE_SERVER_HOST, SPACE_SERVER_PORT, spaceWorkPath } from './layout.js';
+import { directoryHeaderFailure, requestedDirectories, stripCredentialQuery } from '../upstreams/forwarder.js';
+import { createSocketTracker, createUpgradeAuthorizer, refuseUpgrade as refuse } from '../upstreams/sockets.js';
 import {
   classifySpacePath,
   describeFailure,
-  directoryHeaderFailure,
   forwardRequestHeaders,
   isDirectoryOfSpace,
-  requestedDirectories,
   spaceRouteOf,
-  stripCredentialQuery,
 } from './dispatcher.js';
 import type { createSpaceDispatcher } from './dispatcher.js';
 
@@ -57,7 +55,6 @@ interface SocketRefusal {
 }
 
 const SPACE_WEBSOCKET_PATHS = Object.freeze(['/api/terminal/ws', '/api/dev-tunnel', '/api/event/ws', '/api/global/event/ws']);
-const DEV_TUNNEL_PATH = '/api/dev-tunnel';
 
 const HANDSHAKE_REQUEST_HEADERS = ['sec-websocket-key', 'sec-websocket-version', 'sec-websocket-protocol', 'sec-websocket-extensions'];
 const HANDSHAKE_RESPONSE_HEADERS = new Set(['upgrade', 'connection', 'sec-websocket-accept', 'sec-websocket-protocol', 'sec-websocket-extensions']);
@@ -67,22 +64,6 @@ const MAX_HANDSHAKE_BYTES = 16 * 1024;
 const MAX_SOCKETS_PER_SPACE = 72;
 const CLOSE_REASON_BYTES = 123;
 const CLOSE_GRACE_MS = 1_000;
-
-const STATUS_TEXT = Object.fromEntries([
-  [400, 'Bad Request'], [401, 'Unauthorized'], [403, 'Forbidden'], [404, 'Not Found'],
-  [500, 'Internal Server Error'], [502, 'Bad Gateway'], [503, 'Service Unavailable'],
-]);
-
-const refuse = (socket: Duplex, status: SocketRefusal['status'], code: SocketRefusal['code'], message: SocketRefusal['message']) => {
-  if (socket.destroyed) return;
-  const body = Buffer.from(JSON.stringify({ error: message, code }), 'utf8');
-  try {
-    socket.write(`HTTP/1.1 ${status} ${STATUS_TEXT[String(status)] ?? 'Bad Request'}\r\nConnection: close\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: ${body.length}\r\n\r\n`);
-    socket.end(body);
-  } catch {
-    socket.destroy();
-  }
-};
 
 export const closeFrame = (code: number, reason: SocketRefusal['message']) => {
   const text = Buffer.from(String(reason ?? ''), 'utf8').subarray(0, CLOSE_REASON_BYTES);
@@ -128,39 +109,9 @@ export const parseHandshakeAnswer = (buffer: Buffer) => {
 };
 
 export function createSpaceWebSocketForwarder({ dispatcher, connect, uiAuthController, isRequestOriginAllowed, logger = console, maxSocketsPerSpace = MAX_SOCKETS_PER_SPACE }: ForwarderOptions) {
-  const open = new Map<string, Set<SocketPair>>();
-
-  const count = (spaceId: string) => open.get(spaceId)?.size ?? 0;
-  const track = (spaceId: string, pair: SocketPair) => {
-    if (!open.has(spaceId)) open.set(spaceId, new Set());
-    const pairs = open.get(spaceId);
-    if (pairs === undefined) throw new Error('The tracked socket set is missing');
-    pairs.add(pair);
-  };
-  const untrack = (spaceId: string, pair: SocketPair) => {
-    open.get(spaceId)?.delete(pair);
-    if (count(spaceId) === 0) open.delete(spaceId);
-  };
-
-  const authorize = async (req: SocketRequest, innerPath: string) => {
-    if (isOpaqueOriginRequest(req)) return { status: 403, code: 'invalid_origin', message: 'Invalid origin' };
-    if (!uiAuthController?.enabled) {
-      return await isPasswordlessSocketOriginAllowed(req, isRequestOriginAllowed)
-        ? null
-        : { status: 403, code: 'invalid_origin', message: 'Invalid origin' };
-    }
-    if (innerPath === DEV_TUNNEL_PATH) {
-      const auth = await uiAuthController.resolveAuthContext(req, null, { allowUrlToken: true });
-      if (!auth) return { status: 401, code: 'unauthorized', message: 'UI authentication required' };
-      const hasOrigin = String(req.headers.origin ?? '').trim() !== '';
-      if (hasOrigin && !await isRequestOriginAllowed(req)) return { status: 403, code: 'invalid_origin', message: 'Invalid origin' };
-      if (!hasOrigin && auth.type !== 'client') return { status: 403, code: 'client_auth_required', message: 'Client authentication required' };
-      return null;
-    }
-    if (!await uiAuthController.ensureSessionToken(req, null)) return { status: 401, code: 'unauthorized', message: 'UI authentication required' };
-    if (!await isRequestOriginAllowed(req)) return { status: 403, code: 'invalid_origin', message: 'Invalid origin' };
-    return null;
-  };
+  const sockets = createSocketTracker<SocketPair>();
+  const { count, track, untrack } = sockets;
+  const authorize = createUpgradeAuthorizer({ uiAuthController, isRequestOriginAllowed });
 
   const handshake = (spaceId: string, request: string, signal: AbortSignal) => new Promise<HandshakeResult>((resolve, reject) => {
     let stream: Duplex | undefined;
@@ -327,13 +278,11 @@ export function createSpaceWebSocketForwarder({ dispatcher, connect, uiAuthContr
   };
 
   const close = () => {
-    for (const pairs of open.values()) {
-      for (const pair of pairs) {
-        pair.stream?.destroy();
-        pair.socket.destroy();
-      }
+    for (const pair of sockets.all()) {
+      pair.stream?.destroy();
+      pair.socket.destroy();
     }
-    open.clear();
+    sockets.clear();
   };
 
   return { upgradeHandler, close, openSocketCount: (spaceId: string) => count(spaceId) };

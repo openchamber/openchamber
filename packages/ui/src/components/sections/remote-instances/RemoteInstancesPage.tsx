@@ -23,6 +23,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/component
 import { SettingsPageLayout } from '@/components/sections/shared/SettingsPageLayout';
 import {
   SettingsSection,
+  SettingsCheckboxRow,
   SettingsGroupTitle,
   SettingsChipGroup,
   SETTINGS_PAGE_TITLE_CLASS,
@@ -47,6 +48,7 @@ import { buildPairingConnectionPayload, encodeCompactPairingConnectionPayload, e
 import { readPairingResponse } from '@/lib/pairingResponse';
 import { RelayConflictNotice } from './RelayConflictNotice';
 import { AddDeviceFallbackOption } from './AddDeviceFallbackOption';
+import { hubPairingUrl, pairingTransportFor } from './pairingTransport';
 import {
   desktopSshLogsClear,
   desktopSshLogs,
@@ -507,6 +509,9 @@ export const RemoteInstancesPage: React.FC = () => {
   const [addDeviceCreating, setAddDeviceCreating] = React.useState(false);
   const [addDeviceTransport, setAddDeviceTransport] = React.useState<'local' | 'lan' | 'relay'>('relay');
   const [addDeviceFallback, setAddDeviceFallback] = React.useState(true);
+  const [addDeviceForHub, setForHub] = React.useState(false);
+  const remoteMachines = useEnterprisePolicyStore((state) => state.remoteMachines);
+  const forHub = remoteMachines && addDeviceForHub;
   const [transportOptions, setTransportOptions] = React.useState<{ localUrl: string | null; lanUrl: string | null; relayAvailable: boolean } | null>(null);
   const lanBlockedByEnterprise = useEnterprisePolicyStore((state) => state.networkAccessBlocked);
   const lanTransportHint = (() => {
@@ -950,8 +955,9 @@ export const RemoteInstancesPage: React.FC = () => {
     setCreatedPairingId(null);
     setAddDevicePhase('configure');
     setAddDeviceFallback(true);
+    setForHub(false);
     setAddDeviceOpen(true);
-    const opts = await resolveTransportOptions();
+    const [opts] = await Promise.all([resolveTransportOptions(), useEnterprisePolicyStore.getState().load()]);
     setTransportOptions(opts);
     setAddDeviceTransport(opts.relayAvailable ? 'relay' : opts.lanUrl ? 'lan' : 'local');
   }, [resolveTransportOptions]);
@@ -962,28 +968,15 @@ export const RemoteInstancesPage: React.FC = () => {
     setAddDeviceCreating(true);
     try {
       const label = remoteClientLabel.trim() || undefined;
-      let serverUrl: string | undefined;
-      let includeRelay: boolean;
-      let includeDirect = true;
-      if (addDeviceTransport === 'local') {
-        serverUrl = transportOptions.localUrl ?? undefined;
-        includeRelay = false;
-      } else if (addDeviceTransport === 'lan') {
-        serverUrl = transportOptions.lanUrl ?? undefined;
-        includeRelay = addDeviceFallback;
-      } else if (addDeviceFallback && transportOptions.lanUrl) {
-        serverUrl = transportOptions.lanUrl;
-        includeRelay = true;
-      } else {
-        includeDirect = false;
-        includeRelay = true;
+      const hubUrl = forHub ? hubPairingUrl(transportOptions, getRuntimeApiBaseUrl() || window.location.origin) : null;
+      if (forHub && !hubUrl) {
+        setRemoteClientError(t('settings.remoteInstances.clientAuth.addDevice.hubNeedsAddress'));
+        return;
       }
       const { pairing, server } = await clientAuth.createPairingSession({
         label,
-        allowedClientKinds: ['mobile', 'desktop'],
-        serverUrl,
-        includeRelay,
-        includeDirect,
+        allowedClientKinds: forHub ? ['hub'] : ['mobile', 'desktop'],
+        ...pairingTransportFor(transportOptions, addDeviceTransport, addDeviceFallback, hubUrl),
       });
       const payload = buildPairingConnectionPayload({
         pairingId: pairing.id,
@@ -995,7 +988,7 @@ export const RemoteInstancesPage: React.FC = () => {
       });
       const encoded = encodePairingConnectionPayload(payload);
       setPairingUrl(encoded);
-      setPairingQrDataUrl(await QRCode.toDataURL(encodeCompactPairingConnectionPayload({ ...payload, fingerprint: undefined }), { width: 1024, margin: 4, errorCorrectionLevel: 'L' }));
+      if (!forHub) setPairingQrDataUrl(await QRCode.toDataURL(encodeCompactPairingConnectionPayload({ ...payload, fingerprint: undefined }), { width: 1024, margin: 4, errorCorrectionLevel: 'L' }));
       setPairingCopied(false);
       pairingSeenPendingRef.current = false;
       setCreatedPairingId(pairing.id);
@@ -1006,7 +999,7 @@ export const RemoteInstancesPage: React.FC = () => {
     } finally {
       setAddDeviceCreating(false);
     }
-  }, [clientAuth, transportOptions, addDeviceTransport, addDeviceFallback, remoteClientLabel, loadRemoteClients]);
+  }, [clientAuth, transportOptions, addDeviceTransport, addDeviceFallback, forHub, remoteClientLabel, loadRemoteClients, t]);
 
   const handleCopyPairing = React.useCallback(() => {
     if (!pairingUrl) return;
@@ -1570,7 +1563,7 @@ export const RemoteInstancesPage: React.FC = () => {
                                 'size-1.5 shrink-0 rounded-full',
                                 client.revokedAt ? 'bg-muted-foreground/20' : isOnline ? 'bg-[var(--status-success)]' : 'bg-muted-foreground/30',
                               )} />
-                              <p className="typography-ui-label text-foreground truncate">{client.label}</p>
+                              <p className="typography-ui-label text-foreground truncate">{client.clientKind === 'hub' ? t('settings.remoteInstances.clientAuth.hubLabel', { label: client.label }) : client.label}</p>
                               {devicePlatformLabel(client.devicePlatform) ? (
                                 <span className="typography-micro text-muted-foreground oc-tile-inset px-1 rounded shrink-0 leading-none pb-px">
                                   {devicePlatformLabel(client.devicePlatform)}
@@ -1795,8 +1788,8 @@ export const RemoteInstancesPage: React.FC = () => {
         <Dialog open={addDeviceOpen} onOpenChange={setAddDeviceOpen}>
           <DialogContent className={addDevicePhase === 'result' ? 'sm:max-w-lg' : 'sm:max-w-md'}>
             <DialogHeader>
-              <DialogTitle>{addDevicePhase === 'result' ? t('settings.remoteInstances.clientAuth.qrDialogTitle') : t('settings.remoteInstances.clientAuth.actions.addDevice')}</DialogTitle>
-              <DialogDescription>{addDevicePhase === 'result' ? t('settings.remoteInstances.clientAuth.qrScanHint') : t('settings.remoteInstances.clientAuth.addDevice.subtitle')}</DialogDescription>
+              <DialogTitle>{addDevicePhase === 'result' && !forHub ? t('settings.remoteInstances.clientAuth.qrDialogTitle') : t('settings.remoteInstances.clientAuth.actions.addDevice')}</DialogTitle>
+              <DialogDescription>{addDevicePhase === 'result' ? t(forHub ? 'settings.remoteInstances.clientAuth.addDevice.hubCopy' : 'settings.remoteInstances.clientAuth.qrScanHint') : t(forHub ? 'settings.remoteInstances.clientAuth.addDevice.hubInfo' : 'settings.remoteInstances.clientAuth.addDevice.subtitle')}</DialogDescription>
             </DialogHeader>
             {addDevicePhase === 'configure' ? (
               <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); void createPairingLink(); }}>
@@ -1807,7 +1800,9 @@ export const RemoteInstancesPage: React.FC = () => {
                   placeholder={t('settings.remoteInstances.clientAuth.field.labelPlaceholder')}
                   autoFocus
                 />
-                <div className="space-y-1.5">
+                {remoteMachines && <SettingsCheckboxRow checked={forHub} onChange={setForHub} disabled={addDeviceCreating}
+                  label={t('settings.remoteInstances.clientAuth.addDevice.hub')} info={t('settings.remoteInstances.clientAuth.addDevice.hubInfo')} />}
+                {!forHub && <div className="space-y-1.5">
                   <p className="typography-ui-label text-foreground">{t('settings.remoteInstances.clientAuth.addDevice.transportLabel')}</p>
                   <div role="radiogroup" aria-label={t('settings.remoteInstances.clientAuth.addDevice.transportLabel')} className="space-y-1.5">
                     {([
@@ -1844,7 +1839,7 @@ export const RemoteInstancesPage: React.FC = () => {
                     checked={addDeviceFallback}
                     onChange={setAddDeviceFallback}
                   />
-                </div>
+                </div>}
                 {remoteClientError ? <p dir="auto" className="typography-meta text-[var(--status-error)]">{remoteClientError}</p> : null}
                 <div className="flex justify-end gap-2">
                   <Button type="button" variant="outline" size="xs" className="!font-normal" onClick={() => setAddDeviceOpen(false)} disabled={addDeviceCreating}>{t('settings.common.actions.cancel')}</Button>
