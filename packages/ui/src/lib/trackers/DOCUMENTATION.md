@@ -97,8 +97,9 @@ on the source-control side (`lib/source-control/`).
   done, canceled, unknown last), and settled (done or canceled: not followed).
 - Capabilities gate what a surface offers: `stateUpdate` the status menu,
   `children` parent and children, `labels`, `priority`, `fields` the provider's
-  own label/value rows on the item, `filters` the list filters,
-  `projectMapping` the container picker and start-in project,
+  own label/value rows on the item, `filters` the list filters (`filters.saved`
+  also the saved-filter group), `projectMapping` the container picker and
+  start-in project,
   `multipleAccounts` the account switch, `sessionComments` the session status
   post. A container's optional `kind` (`project` when absent, `board`, `sprint`)
   and `parent` nest the picker's rows (`containerTree.ts`), while project
