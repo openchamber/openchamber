@@ -1,0 +1,206 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+
+import { z } from 'zod';
+
+import { createWorktree, getWorktreeBootstrapStatus, getWorktrees, runGitCommand, waitForActiveWorktreeBootstrap } from '../git/service.js';
+import { createProjectIdFromPath } from '../projects/project-id.js';
+import type { SessionProject } from '../projects/contracts.js';
+import type { Application, ExpressFactory, Request, Response } from '../shared/http-contracts.js';
+
+export const INTAKE_ROUTE = '/api/openchamber/node';
+export const MAX_CARRIED_FILE_BYTES = 1024 * 1024;
+export const MAX_CARRIED_TOTAL_BYTES = 8 * 1024 * 1024;
+
+const registerSchema = z.object({ directory: z.string().min(1).max(4096), label: z.string().trim().max(200).optional() });
+const fileSchema = z.object({ path: z.string().min(1).max(1024), content: z.string(), mode: z.number().int().min(0).max(0o777).optional() });
+const filesSchema = z.object({ directory: z.string().min(1).max(4096), files: z.array(fileSchema).max(500) });
+const prepareSchema = z.object({
+  directory: z.string().min(1).max(4096),
+  branch: z.string().trim().min(1).max(250).nullable(),
+  commit: z.string().regex(/^[0-9a-f]{40}$/),
+  patch: z.string().nullable(),
+  untracked: z.array(fileSchema).max(500),
+});
+
+export class IntakeError extends Error {
+  readonly code: string;
+  readonly status: number;
+
+  constructor(code: string, message: string, status = 409) {
+    super(message);
+    this.code = code;
+    this.status = status;
+  }
+}
+
+export const insideRoot = (root: string, relative: string) => {
+  const normalized = relative.replace(/\\/g, '/');
+  if (path.isAbsolute(normalized) || /^[A-Za-z]:/.test(normalized)) throw new IntakeError('invalid_path', `${relative} is not a path inside the project`, 400);
+  const target = path.resolve(root, normalized);
+  const inside = path.relative(root, target);
+  if (!inside || inside.startsWith('..') || path.isAbsolute(inside)) throw new IntakeError('invalid_path', `${relative} is not a path inside the project`, 400);
+  if (inside.split(path.sep).includes('.git')) throw new IntakeError('invalid_path', `${relative} is inside .git`, 400);
+  return target;
+};
+
+const git = async (cwd: string, args: string[], input?: string) => {
+  const result = await runGitCommand(cwd, args, input === undefined ? {} : { input });
+  return result;
+};
+
+const isGitRoot = async (directory: string) => {
+  const top = await git(directory, ['rev-parse', '--show-toplevel']);
+  return top.success && path.resolve(top.stdout.trim()) === path.resolve(directory);
+};
+
+export const writeCarriedFiles = async (root: string, files: z.infer<typeof fileSchema>[]) => {
+  let total = 0;
+  const decoded = files.map((file) => {
+    const bytes = Buffer.from(file.content, 'base64');
+    if (bytes.length > MAX_CARRIED_FILE_BYTES) throw new IntakeError('file_too_large', `${file.path} is larger than 1 MB`, 413);
+    total += bytes.length;
+    return { target: insideRoot(root, file.path), relative: file.path.replace(/\\/g, '/'), bytes, mode: file.mode ?? 0o600 };
+  });
+  if (total > MAX_CARRIED_TOTAL_BYTES) throw new IntakeError('files_too_large', 'The files add up to more than 8 MB', 413);
+  for (const file of decoded) {
+    const tracked = await git(root, ['ls-files', '--error-unmatch', '--', file.relative]);
+    if (tracked.success) throw new IntakeError('file_tracked', `${file.relative} is part of the repository there; it is not replaced`);
+    const ignored = await git(root, ['check-ignore', '-q', '--no-index', '--', file.relative]);
+    if (!ignored.success) throw new IntakeError('file_not_ignored', `${file.relative} is not ignored by git there, so it would show up as a change`);
+  }
+  for (const file of decoded) {
+    await fs.mkdir(path.dirname(file.target), { recursive: true });
+    const existing = await fs.lstat(file.target).catch(() => null);
+    if (existing?.isSymbolicLink()) throw new IntakeError('invalid_path', `${file.relative} is a link there; it is not replaced`);
+    const temporary = `${file.target}.openchamber-${process.pid}-${Date.now()}.tmp`;
+    await fs.writeFile(temporary, file.bytes, { mode: file.mode });
+    await fs.chmod(temporary, file.mode);
+    await fs.rename(temporary, file.target);
+  }
+  return decoded.length;
+};
+
+const headOf = async (directory: string) => {
+  const head = await git(directory, ['rev-parse', 'HEAD']);
+  return head.success ? head.stdout.trim() : null;
+};
+
+const isClean = async (directory: string) => {
+  const status = await git(directory, ['status', '--porcelain']);
+  return status.success && status.stdout.trim() === '';
+};
+
+const isAncestor = async (directory: string, ancestor: string, descendant: string) => (
+  (await git(directory, ['merge-base', '--is-ancestor', ancestor, descendant])).success
+);
+
+const bringTo = async (directory: string, commit: string, branch: string) => {
+  const head = await headOf(directory);
+  if (head === commit) return;
+  if (!await isClean(directory)) throw new IntakeError('checkout_dirty', `${branch} is checked out at ${directory} with changes of its own; commit or stash them there first`);
+  if (!head || !await isAncestor(directory, head, commit)) throw new IntakeError('branch_diverged', `${branch} at ${directory} went another way than this commit; it is left as it is`);
+  const merged = await git(directory, ['merge', '--ff-only', commit]);
+  if (!merged.success) throw new IntakeError('branch_diverged', merged.stderr.trim() || `${branch} could not move to the commit`);
+};
+
+const createdCheckout = async (created: { path: string }) => {
+  await waitForActiveWorktreeBootstrap(created.path);
+  const status = await getWorktreeBootstrapStatus(created.path);
+  if (status.status === 'failed') throw new IntakeError('worktree_failed', `The worktree there could not be prepared${status.error ? `: ${status.error}` : ''}`);
+  return created.path;
+};
+
+export const prepareCheckout = async (input: z.infer<typeof prepareSchema>) => {
+  const project = path.resolve(input.directory);
+  if (!await isGitRoot(project)) throw new IntakeError('not_a_repository', `${project} is not a repository root there`, 400);
+  await git(project, ['fetch', '--quiet', 'origin']);
+  if (input.branch) await git(project, ['fetch', '--quiet', 'origin', input.branch]);
+  if (!(await git(project, ['cat-file', '-e', `${input.commit}^{commit}`])).success) {
+    throw new IntakeError('commit_missing', 'That commit is not on the remote yet; push it first');
+  }
+  const branch = input.branch;
+  let directory: string | null = null;
+  if (branch) {
+    const holder = (await getWorktrees(project)).find((entry) => entry.branch === branch || entry.branch === `refs/heads/${branch}`);
+    if (holder?.path) {
+      await bringTo(holder.path, input.commit, branch);
+      directory = holder.path;
+    } else {
+      const local = await git(project, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]);
+      if (local.success && !await isAncestor(project, local.stdout.trim(), input.commit)) {
+        throw new IntakeError('branch_diverged', `${branch} there went another way than this commit; it is left as it is`);
+      }
+      const created = local.success
+        ? await createWorktree(project, { mode: 'existing', existingBranch: branch, branchName: branch, worktreeName: branch })
+        : await createWorktree(project, { mode: 'new', branchName: branch, worktreeName: branch, startRef: input.commit });
+      directory = await createdCheckout(created);
+      await bringTo(directory, input.commit, branch);
+    }
+  } else {
+    const created = await createWorktree(project, { mode: 'new', branchName: `moved-${input.commit.slice(0, 8)}`, worktreeName: `moved-${input.commit.slice(0, 8)}`, startRef: input.commit });
+    directory = await createdCheckout(created);
+  }
+  if (input.patch) {
+    const applied = await git(directory, ['apply', '--binary', '--whitespace=nowarn', '-'], Buffer.from(input.patch, 'base64').toString('utf8'));
+    if (!applied.success) throw new IntakeError('patch_failed', `The uncommitted changes did not apply there: ${applied.stderr.trim()}`);
+  }
+  for (const file of input.untracked) {
+    const target = insideRoot(directory, file.path);
+    if (await fs.lstat(target).catch(() => null)) throw new IntakeError('file_exists', `${file.path} already exists there`);
+    await fs.mkdir(path.dirname(target), { recursive: true });
+    await fs.writeFile(target, Buffer.from(file.content, 'base64'), { mode: file.mode ?? 0o644 });
+  }
+  return { directory: directory.replace(/\\/g, '/') };
+};
+
+const intakeRoute = <Input,>(schema: z.ZodType<Input>, invalid: string, run: (input: Input) => Promise<object>) => async (req: Request, res: Response) => {
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: invalid, code: 'invalid_request' });
+  try {
+    return res.json(await run(parsed.data));
+  } catch (error) {
+    if (error instanceof IntakeError) return res.status(error.status).json({ error: error.message, code: error.code });
+    return res.status(500).json({ error: error instanceof Error ? error.message : String(error), code: 'intake_failed' });
+  }
+};
+
+export function registerMachineIntakeRoutes(app: Application, { express, registerProject, readProjects }: {
+  express: ExpressFactory;
+  registerProject: (resolve: (projects: SessionProject[]) => Promise<SessionProject>) => Promise<SessionProject>;
+  readProjects: () => Promise<{ path: string }[]>;
+}) {
+  const json = express.json({ limit: '16mb' });
+  const projectOf = async (directory: string) => {
+    const resolved = path.resolve(directory);
+    const projects = await readProjects();
+    const owner = projects.find((project) => {
+      const relative = path.relative(path.resolve(project.path), resolved);
+      return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
+    });
+    if (!owner) throw new IntakeError('not_a_project', `${directory} is not inside a project there`, 404);
+    return resolved;
+  };
+
+  app.post(`${INTAKE_ROUTE}/projects/register`, json, intakeRoute(registerSchema, 'Name the folder to add', async (input) => {
+    const directory = path.resolve(input.directory);
+    if (!await isGitRoot(directory)) throw new IntakeError('not_a_repository', `${directory} is not a repository root there`, 400);
+    const now = Date.now();
+    const entry: SessionProject & { label?: string; addedAt: number; lastOpenedAt: number } = {
+      id: createProjectIdFromPath(directory), path: directory, addedAt: now, lastOpenedAt: now,
+    };
+    if (input.label) entry.label = input.label;
+    const project = await registerProject(async (projects) => projects.find((candidate) => path.resolve(candidate.path) === directory) ?? entry);
+    return { project: { id: project.id, path: project.path } };
+  }));
+
+  app.post(`${INTAKE_ROUTE}/projects/files`, json, intakeRoute(filesSchema, 'Name the project and the files', async (input) => {
+    const root = await projectOf(input.directory);
+    return { written: await writeCarriedFiles(root, input.files) };
+  }));
+
+  app.post(`${INTAKE_ROUTE}/checkout/prepare`, json, intakeRoute(prepareSchema, 'Name the project, the branch and the commit', async (input) => {
+    await projectOf(input.directory);
+    return prepareCheckout(input);
+  }));
+}

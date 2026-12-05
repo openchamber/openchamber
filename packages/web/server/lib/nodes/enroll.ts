@@ -8,6 +8,7 @@ import { NodeError, failureMessage, shortText } from './errors.js';
 import { parsePairingLink } from './pairing-link.js';
 import { installRemoteOpenChamber, listRemoteOpenChambers, shellQuote, startRemoteOpenChamber } from '../ssh/remote-openchamber.js';
 import type { RemoteOpenChamber, RunRemote } from '../ssh/remote-openchamber.js';
+import { ACCOUNT_API_URL_ENV, resolveAccountApiUrl } from '../openchamber-account/endpoint.js';
 import { parseRelayRoute } from './registry.js';
 import type { NodeEnrollment, NodeRecord, NodeRoute, RelayRoute } from './registry.js';
 import { isPrivateAddress, openRouteConnection, parseJsonAnswer, sendToNode, sshArgs } from './transport.js';
@@ -18,6 +19,8 @@ const SSH_COMMAND_TIMEOUT_MS = 60_000;
 const SSH_INSTALL_TIMEOUT_MS = 10 * 60_000;
 const SAFE_REMOTE_COMMAND = /^[A-Za-z0-9_./~@:+=-]+(?: [A-Za-z0-9_./~@:+=-]+)*$/;
 const STDERR_CHARACTERS = 400;
+
+const accountApiOverride = () => (process.env[ACCOUNT_API_URL_ENV]?.trim() ? resolveAccountApiUrl(process.env) : null);
 
 const healthSchema = z.object({ serverId: z.string().min(1).optional(), openchamberVersion: z.string().optional() });
 const createdClientSchema = z.object({ client: z.object({ id: z.string(), clientKind: z.string().nullable() }), token: z.string().startsWith('oc_client_') });
@@ -265,7 +268,7 @@ export function createNodeEnrollment({ hubIdentity, context, installSpec }: { hu
     }
     if (!binary) throw new NodeError('openchamber_missing', 'OpenChamber was installed on that machine but its command could not be found');
     const running = await run(`curl -sf -o /dev/null --max-time 3 http://127.0.0.1:${port}/health && echo up || echo down`).catch(() => 'down');
-    if (running.trim() !== 'up') await startRemoteOpenChamber(run, { binPath: binary.binPath, port, bindHost: '127.0.0.1', password: null });
+    if (running.trim() !== 'up') await startRemoteOpenChamber(run, { binPath: binary.binPath, port, bindHost: '127.0.0.1', password: null, accountApiUrl: accountApiOverride() });
     return binary.binPath;
   };
 

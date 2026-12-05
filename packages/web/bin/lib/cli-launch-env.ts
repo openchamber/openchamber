@@ -19,6 +19,7 @@ const LAUNCH_SETTINGS = new Set([
   'OPENCODE_PORT',
   'OPENCODE_SKIP_START',
   'OPENCHAMBER_SKIP_OPENCODE_START',
+  'OPENCHAMBER_ACCOUNT_API_URL',
 ]);
 
 const SILENT = { warn: () => {}, error: () => {} };

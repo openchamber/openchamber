@@ -1,6 +1,7 @@
 import type { I18nKey } from './en';
 import { settingsDict } from './ko.settings';
 import { linearIssuePickerI18n } from './linear-issue-picker.i18n';
+import { machineWorkI18n } from './machine-work.i18n';
 import { referencePickerI18n } from './reference-picker.i18n';
 import { repositoryDiscussionsI18n } from './repository-discussions.i18n';
 import { sessionMenuHintsI18n } from './session-menu-hints.i18n';
@@ -218,6 +219,7 @@ export const dict: Record<I18nKey, string> = {
   'gitView.publish.cancelled': 'push를 취소했습니다. 아무것도 보내지 않았습니다.',
   'gitView.publish.succeeded': 'push 완료',
   ...linearIssuePickerI18n.ko,
+  ...machineWorkI18n.ko,
   ...referencePickerI18n.ko,
   ...repositoryDiscussionsI18n.ko,
   ...sessionMenuHintsI18n.ko,

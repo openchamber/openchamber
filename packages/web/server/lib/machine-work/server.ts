@@ -1,0 +1,149 @@
+import { parseAccountLink, type AccountKeysRuntime } from '@openchamber/account-core';
+
+import { areRemoteMachinesBlocked, REMOTE_MACHINES_BLOCKED_ERROR } from '../enterprise-mode.js';
+import { NODES_ROUTE } from '../nodes/http.js';
+import { NODE_ID } from '../nodes/registry.js';
+import type { Application, ExpressFactory, Request, Response } from '../shared/http-contracts.js';
+import { z } from 'zod';
+
+import type { NodeRecord } from '../nodes/registry.js';
+import { IntakeError } from './intake.js';
+import { callNodeJson, type RequestNode } from './node-call.js';
+import { createProvisionJobs } from './provision-jobs.js';
+import { createProjectSender, listCarryCandidates, routeCarriesSecrets } from './send-project.js';
+import { createSessionMover, refuseMovedSessions, type MoveSessionDependencies } from './move-session.js';
+import { createMovedSessions } from './moved-sessions.js';
+
+export interface MachineWorkDependencies {
+  requestNode: RequestNode;
+  isKnownNode: (nodeId: string) => Promise<boolean>;
+  knownNodes: () => Promise<NodeRecord[]>;
+  liveOfNode: (nodeId: string) => { route: string | null };
+  validateDirectory: (directory: string) => Promise<string | null>;
+  dataDir: string;
+  sessions: Pick<MoveSessionDependencies, 'exportSession' | 'sessionBusy' | 'writeMetadata' | 'hub'>;
+  accountKeys: () => AccountKeysRuntime | null;
+  logger?: Pick<Console, 'warn' | 'info'>;
+}
+
+const sendSchema = z.object({
+  directory: z.string().min(1).max(4096),
+  files: z.array(z.string().min(1).max(1024)).max(500),
+  target: z.discriminatedUnion('kind', [
+    z.object({ kind: z.literal('existing'), directory: z.string().min(1).max(4096) }),
+    z.object({ kind: z.literal('clone') }),
+  ]),
+});
+
+const moveSchema = z.object({ projectDirectory: z.string().min(1).max(4096), push: z.boolean() });
+const queryTextSchema = z.string().optional().catch(undefined);
+const sessionIdOf = (value: string | undefined) => {
+  if (value === undefined || !/^ses_[A-Za-z0-9]{8,64}$/.test(value)) throw new IntakeError('invalid_session', 'Name a session', 400);
+  return value;
+};
+
+const invitationOf = async (keys: AccountKeysRuntime, accountId: string) => {
+  const entry = keys.status().find((candidate) => candidate.accountId === accountId);
+  if (!entry || entry.keys !== 'ready') return null;
+  await keys.openInvitation(accountId);
+  const link = keys.status().find((candidate) => candidate.accountId === accountId)?.invitation?.link;
+  const parsed = link ? parseAccountLink(link) : null;
+  return parsed?.type === 'join-account' && parsed.accountId === accountId ? parsed.code : null;
+};
+
+export function createMachineWork({ requestNode, isKnownNode, knownNodes, liveOfNode, validateDirectory, dataDir, sessions, accountKeys, logger = console }: MachineWorkDependencies) {
+  const projects = createProjectSender({ requestNode });
+  const movedSessions = createMovedSessions(dataDir, logger);
+  const mover = createSessionMover({ requestNode, movedSessions, ...sessions });
+  const provisioning = createProvisionJobs({
+    callNode: (nodeId) => async (method, path, body) => callNodeJson(requestNode, nodeId, method, path, body, { timeoutMs: path.endsWith('/sync/now') ? 10 * 60_000 : 30_000 }),
+    invitationFor: async (accountId) => {
+      const keys = accountKeys();
+      return keys ? invitationOf(keys, accountId) : null;
+    },
+    ownAccountIds: () => accountKeys()?.status().map((entry) => entry.accountId) ?? [],
+    logger,
+  });
+
+  const withNode = (handler: (req: Request, res: Response, nodeId: string) => Promise<void> | void) => async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (areRemoteMachinesBlocked()) {
+      res.status(403).json({ error: REMOTE_MACHINES_BLOCKED_ERROR, code: 'enterprise_mode' });
+      return;
+    }
+    const requested = req.params.id;
+    const nodeId = requested !== undefined && NODE_ID.test(requested) ? requested : null;
+    if (!nodeId || !await isKnownNode(nodeId)) {
+      res.status(404).json({ error: 'There is no such machine', code: 'node_not_found' });
+      return;
+    }
+    try {
+      await handler(req, res, nodeId);
+    } catch (error) {
+      if (error instanceof IntakeError) {
+        if (!res.headersSent) res.status(error.status).json({ error: error.message, code: error.code });
+        return;
+      }
+      logger.warn(`[machine-work] ${req.method} ${req.path} failed: ${error instanceof Error ? error.message : error}`);
+      if (!res.headersSent) res.status(502).json({ error: error instanceof Error ? error.message : String(error), code: 'machine_work_failed' });
+    }
+  };
+
+  const localDirectory = async (value: string | undefined) => {
+    const directory = value?.trim() ? await validateDirectory(value.trim()) : null;
+    if (!directory) throw new IntakeError('invalid_directory', 'Name a project folder on this computer', 400);
+    return directory;
+  };
+
+  const registerRoutes = (app: Application, express: ExpressFactory) => {
+    app.get(`${NODES_ROUTE}/carry-candidates`, async (req, res) => {
+      res.setHeader('Cache-Control', 'no-store');
+      if (areRemoteMachinesBlocked()) return res.status(403).json({ error: REMOTE_MACHINES_BLOCKED_ERROR, code: 'enterprise_mode' });
+      try {
+        return res.json(await listCarryCandidates(await localDirectory(queryTextSchema.parse(req.query.directory))));
+      } catch (error) {
+        if (error instanceof IntakeError) return res.status(error.status).json({ error: error.message, code: error.code });
+        return res.status(500).json({ error: error instanceof Error ? error.message : String(error), code: 'machine_work_failed' });
+      }
+    });
+    app.get(`${NODES_ROUTE}/:id/projects/match`, withNode(async (req, res, nodeId) => {
+      const record = (await knownNodes()).find((node) => node.id === nodeId) ?? null;
+      res.json({ ...await projects.match(nodeId, await localDirectory(queryTextSchema.parse(req.query.directory))), routeIsSecure: routeCarriesSecrets(record, liveOfNode(nodeId).route) });
+    }));
+    app.get(`${NODES_ROUTE}/:id/sessions/:sessionId/move`, withNode(async (req, res, nodeId) => {
+      res.json(await mover.plan(nodeId, sessionIdOf(req.params.sessionId)));
+    }));
+    app.post(`${NODES_ROUTE}/:id/sessions/:sessionId/move`, express.json({ limit: '8kb' }), withNode(async (req, res, nodeId) => {
+      const parsed = moveSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'Name the project folder there', code: 'invalid_request' });
+        return;
+      }
+      const record = (await knownNodes()).find((node) => node.id === nodeId);
+      res.json(await mover.move(nodeId, sessionIdOf(req.params.sessionId), { machine: record?.name ?? nodeId, ...parsed.data }));
+    }));
+    app.post(`${NODES_ROUTE}/:id/projects/send`, express.json({ limit: '64kb' }), withNode(async (req, res, nodeId) => {
+      const parsed = sendSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'Name the project, the files and where it goes', code: 'invalid_request' });
+        return;
+      }
+      const record = (await knownNodes()).find((node) => node.id === nodeId) ?? null;
+      res.json(await projects.send(nodeId, {
+        directory: await localDirectory(parsed.data.directory),
+        files: parsed.data.files,
+        target: parsed.data.target,
+        routeIsSecure: routeCarriesSecrets(record, liveOfNode(nodeId).route),
+      }));
+    }));
+    app.get(`${NODES_ROUTE}/:id/account`, withNode((_req, res, nodeId) => { res.json({ job: provisioning.get(nodeId) }); }));
+    app.post(`${NODES_ROUTE}/:id/account`, withNode((_req, res, nodeId) => { res.json({ job: provisioning.start(nodeId) }); }));
+    app.delete(`${NODES_ROUTE}/:id/account`, withNode((_req, res, nodeId) => { res.json({ job: provisioning.cancel(nodeId) }); }));
+  };
+
+  return {
+    registerRoutes,
+    guardMovedSessions: refuseMovedSessions(movedSessions.get),
+    close: () => provisioning.close(),
+  };
+}

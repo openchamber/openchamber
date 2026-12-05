@@ -10,7 +10,7 @@ The hub side of other machines: the registry of machines this server knows, the 
 - `route-choice.ts`: which of a machine's routes a probe uses.
 - `enroll.ts`: the three ways a machine is added (pairing link, address and password, SSH), and the relay route a machine offers next to the one it was added by.
 - `host.ts`: the live state and the probe schedule, add, rename, Use for Auto, retry and remove.
-- `http.ts`: `/api/openchamber/nodes`. `wiring.ts` builds all of it and the machine-side routes for `runtime.ts`, and exports the three module-level hooks `runtime.ts` hands to code built before it (`mergeMachineSessions`, `openMachineFetch`, `gateMachinePush`).
+- `http.ts`: `/api/openchamber/nodes`. `wiring.ts` builds all of it, the machine-side routes and `../machine-work/` (its routes and the moved-session guard in `routeRemotes`) for `runtime.ts`, and exports the three module-level hooks `runtime.ts` hands to code built before it (`mergeMachineSessions`, `openMachineFetch`, `gateMachinePush`).
 - `paths.ts`: directory keys `/nodes/<nodeId><machine path>` and back, `adaptSessionRecord` and `adaptEventPayload`, and the host's refusal of a key (`refuseNodeDirectory`).
 - `path-fields.ts`: `QUERY_PATH_FIELDS` and the `BODY_PATH_FIELDS` route table, and their translation.
 - `policy.ts`: the hub-only, read-only and refused route lists.

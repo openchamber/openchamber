@@ -25,9 +25,10 @@ const reachTone = {
 interface MachineRowProps {
   machine: Machine;
   onChange: (id: string, change: (previous: Machine | undefined) => Machine | null | undefined) => void;
+  onSetUpAccount?: () => void;
 }
 
-export function MachineRow({ machine, onChange }: MachineRowProps) {
+export function MachineRow({ machine, onChange, onSetUpAccount }: MachineRowProps) {
   const { t } = useI18n();
   const { isMobile } = useDeviceInfo();
   const [dialog, setDialog] = React.useState<'rename' | 'remove' | null>(null);
@@ -131,6 +132,7 @@ export function MachineRow({ machine, onChange }: MachineRowProps) {
                 return () => node;
               })}>{t('settings.machines.retry')}</DropdownMenuItem>
             )}
+            {onSetUpAccount && online && <DropdownMenuItem onClick={onSetUpAccount}>{t('machineWork.account.menu')}</DropdownMenuItem>}
             {openUrl && <DropdownMenuItem onClick={() => void openExternalUrl(openUrl)}>{t('settings.machines.open')}</DropdownMenuItem>}
             <DropdownMenuSeparator />
             <DropdownMenuItem className="text-destructive focus:text-destructive" onClick={() => setDialog('remove')}>

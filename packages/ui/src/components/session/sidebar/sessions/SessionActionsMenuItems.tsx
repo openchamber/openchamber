@@ -14,6 +14,9 @@ import { runGuestSessionAction } from '@/lib/guests/session-action';
 import { getChatsRootFromDirectory } from '@/lib/chatDirectories';
 import { useI18n } from '@/lib/i18n';
 import { traitsOf } from '@/lib/locations/traits';
+import { openMachineWorkDialog } from '@/components/machine-work/machineWorkDialogState';
+import { movedToOf } from '@/lib/locations/machine-work-api';
+import { useNodesStore } from '@/lib/locations/nodes-store';
 import { getMultiRunIdentity } from '@/lib/multirun/identity';
 import { useMultiRunMemberIds } from '@/lib/multirun/useMultiRuns';
 import type { Session } from '@/lib/opencode/model';
@@ -121,6 +124,7 @@ export function SessionActionsMenuItems({
   const renameShortcut = formatShortcutForDisplay(getEffectiveShortcutCombo('rename_current_session', shortcutOverrides), '');
   const archiveShortcut = formatShortcutForDisplay(getEffectiveShortcutCombo('archive_current_session', shortcutOverrides), '');
   const isStreaming = useSessionTurnActivity(session.id) !== null;
+  const hasMachines = useNodesStore((state) => state.nodes.size > 0);
   const isMovingToWorktree = useIsSessionWorktreeMovePending(session.id);
   const inLiveRun = useMultiRunMemberIds(session.id).length > 0;
   const multiRunKey = React.useMemo(() => (inLiveRun ? getMultiRunIdentity(session)?.key ?? null : null), [inLiveRun, session]);
@@ -426,6 +430,8 @@ export function SessionActionsMenuItems({
   const canMoveToWorktree = Boolean(startWorktreeLoad)
     && canShowSessionWorktreeMenu({ isSubtaskSession, archivedBucket: archived, isVSCode, sessionDirectory: directory });
   const canMoveToProject = !isSubtaskSession && !archived && !isVSCode && Boolean(directory) && !traitsOf(directory).isolated;
+  const canMoveToMachine = hasMachines && !isSubtaskSession && !archived && !isVSCode && Boolean(directory) && !traitsOf(directory).ownServer
+    && movedToOf(session.metadata) === null;
 
   const openTargets = [
     !isVSCode ? {
@@ -557,6 +563,16 @@ export function SessionActionsMenuItems({
             <Item disabled={isStreaming || isMovingToWorktree} onClick={onMoveSession} className="w-full [&>svg]:me-1">
               <Icon name="folder-received" className="me-1 h-4 w-4" />
               {t('sessions.moveSession.menu')}
+            </Item>
+          </span>
+        </SessionMenuItemHint>
+      ) : null}
+      {canMoveToMachine ? (
+        <SessionMenuItemHint hint={isStreaming ? t('sessions.sidebar.session.moveToWorktree.tooltipBusy') : t('machineWork.move.hint')}>
+          <span className="block">
+            <Item disabled={isStreaming} onClick={() => openMachineWorkDialog({ kind: 'move-session', sessionId: session.id, title: sessionTitle })} className="w-full [&>svg]:me-1">
+              <Icon name="computer" className="me-1 h-4 w-4" />
+              {t('machineWork.move.menu')}
             </Item>
           </span>
         </SessionMenuItemHint>

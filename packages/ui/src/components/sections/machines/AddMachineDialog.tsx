@@ -33,7 +33,7 @@ function requestFromForm(method: Method, fields: FormData, install: boolean): Ad
 
 interface AddMachineDialogProps {
   onClose: () => void;
-  onAdded: (machine: Machine, updated: boolean) => void;
+  onAdded: (machine: Machine, updated: boolean, installed: boolean) => void;
 }
 
 export function AddMachineDialog({ onClose, onAdded }: AddMachineDialogProps) {
@@ -54,7 +54,7 @@ export function AddMachineDialog({ onClose, onAdded }: AddMachineDialogProps) {
     setError(null);
     try {
       const { node, updated } = await addMachine(request);
-      if (isCurrentRuntime()) onAdded(node, updated);
+      if (isCurrentRuntime()) onAdded(node, updated, request.method === 'ssh' && request.install === true);
     } catch (failure) {
       setError(failure);
     } finally {

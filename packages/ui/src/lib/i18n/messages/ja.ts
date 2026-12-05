@@ -1,6 +1,7 @@
 import type { I18nKey } from './en';
 import { settingsDict } from './ja.settings';
 import { linearIssuePickerI18n } from './linear-issue-picker.i18n';
+import { machineWorkI18n } from './machine-work.i18n';
 import { referencePickerI18n } from './reference-picker.i18n';
 import { repositoryDiscussionsI18n } from './repository-discussions.i18n';
 import { sessionMenuHintsI18n } from './session-menu-hints.i18n';
@@ -218,6 +219,7 @@ export const dict: Record<I18nKey, string> = {
   'gitView.publish.cancelled': 'push をキャンセルしました。何も送信していません。',
   'gitView.publish.succeeded': 'push しました',
   ...linearIssuePickerI18n.ja,
+  ...machineWorkI18n.ja,
   ...referencePickerI18n.ja,
   ...repositoryDiscussionsI18n.ja,
   ...sessionMenuHintsI18n.ja,

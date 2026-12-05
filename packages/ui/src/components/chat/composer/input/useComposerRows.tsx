@@ -34,6 +34,9 @@ import { ComposerStatusStrip } from '@/components/chat/ComposerStatusStrip';
 import { useWorktreeBootstrapPending } from '@/hooks/useWorktreeBootstrapPending';
 import { useShownAfter } from '@/hooks/useShownAfter';
 import { SessionGoalRow } from '@/components/chat/SessionGoalRow';
+import { SessionMovedRow } from '@/components/machine-work/SessionMovedRow';
+import { movedToOf } from '@/lib/locations/machine-work-api';
+import { useSession } from '@/sync/sync-context';
 import { MemoMobileModelButton, MemoMobileEffortButton, MemoMobileAgentButton } from './memoComposerControls';
 
 const CREATING_SESSION_LINE_DELAY_MS = 300;
@@ -182,7 +185,11 @@ export function useComposerRows({
         />
     ) : null;
 
-    const folderMissingRow = sessionFolder.missing && currentSessionId && currentSessionDirectoryForSync && !isBtwActive && !newSessionDraftOpen
+    const currentSession = useSession(currentSessionId ?? '', currentSessionDirectoryForSync ?? undefined);
+    const movedTo = React.useMemo(() => movedToOf(currentSession?.metadata), [currentSession?.metadata]);
+    const movedRow = movedTo && currentSessionId && !isBtwActive && !newSessionDraftOpen ? <SessionMovedRow movedTo={movedTo} /> : null;
+
+    const folderMissingRow = !movedRow && sessionFolder.missing && currentSessionId && currentSessionDirectoryForSync && !isBtwActive && !newSessionDraftOpen
         ? <SessionFolderMissingRow sessionId={currentSessionId} directory={currentSessionDirectoryForSync} busy={sessionPhase !== 'idle'} />
         : null;
 
@@ -190,8 +197,9 @@ export function useComposerRows({
         ? <SessionTrustPausedRow directory={trustPausedDirectory} />
         : null;
 
-    const composerTopRows = folderMissingRow || trustPausedRow || worktreeSetupRow || creatingSessionRow || spaceWaitRow || draftAttachmentNotesRow || goalRow || autoReviewRow || prWatchRow || extensionWaitRow || backgroundShellsRow || revertRow || queueRow || doneHintRow || reviewHintRow || suggestionRow ? (
+    const composerTopRows = movedRow || folderMissingRow || trustPausedRow || worktreeSetupRow || creatingSessionRow || spaceWaitRow || draftAttachmentNotesRow || goalRow || autoReviewRow || prWatchRow || extensionWaitRow || backgroundShellsRow || revertRow || queueRow || doneHintRow || reviewHintRow || suggestionRow ? (
         <>
+            {movedRow}
             {folderMissingRow}
             {trustPausedRow}
             {worktreeSetupRow}

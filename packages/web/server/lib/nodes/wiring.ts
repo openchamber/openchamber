@@ -15,6 +15,9 @@ import type { NodeProject } from '../node-self/projects.js';
 import { registerNodeSelfRoutes } from '../node-self/routes.js';
 import { createNodeStatusPublisher } from '../node-self/status-publisher.js';
 import { createNodeStatusReader } from '../node-self/status.js';
+import { registerMachineIntakeRoutes } from '../machine-work/intake.js';
+import { createMachineWork } from '../machine-work/server.js';
+import type { MachineWorkDependencies } from '../machine-work/server.js';
 import { readOpenCodeCatalog } from '../small-model/client.js';
 import type { SessionMetadata } from '../openchamber-sessions/session-metadata-store.js';
 import { createSpaceFetch } from '../spaces/space-fetch.js';
@@ -28,7 +31,6 @@ import { createNodesHost } from './host.js';
 import { registerNodesRoutes } from './http.js';
 import { createNoTransitGuard } from './no-transit.js';
 import { admittedSessionOf, createTurnPushGate, createViaRecorder, viaOf } from './push-rule.js';
-import type { Via } from './push-rule.js';
 import { createNodeRegistry } from './registry.js';
 import { createNodeSessions, nodeIdOfUpstreamKey } from './sessions.js';
 
@@ -112,7 +114,7 @@ export const mergeMachineSessions = <Payload,>(payload: Payload) => (active ? ac
 export const openMachineFetch = (remoteKey: string) => active?.remoteFetch(remoteKey) ?? null;
 export const gateMachinePush = async (sessionId: string, remoteKey: string | null) => (active ? active.gatePush(sessionId, remoteKey) : async () => undefined);
 
-export function createMachinesRuntime<Settings>({ dataDir, version, readSettings, readSessionStates, readSessionParent, getServerId, authenticateClientToken, readSessionMetadata, writeSessionMetadata, globalEventHub, broadcastUiEvent, isSpaceSessionId = () => false }: {
+export function createMachinesRuntime<Settings>({ dataDir, version, readSettings, readSessionStates, readSessionParent, getServerId, authenticateClientToken, readSessionMetadata, writeSessionMetadata, globalEventHub, broadcastUiEvent, isSpaceSessionId = () => false, accountKeys, validateDirectory, exportSession, registerProject }: {
   isSpaceSessionId?: (sessionId: string) => boolean;
   authenticateClientToken: (token: string, req: Request) => Promise<ClientAuthentication>;
   dataDir: string;
@@ -122,9 +124,13 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
   readSessionParent: (sessionId: string) => Promise<string | null>;
   getServerId: () => Promise<string | null>;
   readSessionMetadata: (sessionId: string) => Promise<Metadata>;
-  writeSessionMetadata: (sessionId: string, patch: { openchamber: { via: Via | { notified: 'machine' } | null } }) => Promise<Metadata>;
+  writeSessionMetadata: (sessionId: string, patch: SessionMetadata) => Promise<Metadata>;
   globalEventHub: GlobalEventHub;
   broadcastUiEvent: (event: NodeUiEvent, options: { remote: boolean }) => void;
+  accountKeys: MachineWorkDependencies['accountKeys'];
+  validateDirectory: MachineWorkDependencies['validateDirectory'];
+  exportSession: (sessionId: string) => Promise<JsonValue>;
+  registerProject: Parameters<typeof registerMachineIntakeRoutes>[1]['registerProject'];
 }) {
   const directory = path.join(dataDir, 'nodes');
   const registry = createNodeRegistry({ directory });
@@ -237,12 +243,33 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
     marksHub: (method, pathname) => admittedSessionOf(method, pathname) !== null,
   });
 
+  const machineWork = createMachineWork({
+    requestNode: host.request,
+    isKnownNode: host.isKnown,
+    knownNodes: host.known,
+    liveOfNode: host.liveOf,
+    validateDirectory,
+    dataDir,
+    sessions: {
+      exportSession,
+      sessionBusy: (sessionId) => {
+        const sessionStatus = readSessionStates()[sessionId]?.status;
+        return sessionStatus === 'busy' || sessionStatus === 'retry';
+      },
+      writeMetadata: async (sessionId, patch) => { await writeSessionMetadata(sessionId, patch); },
+      hub: async () => ({ serverId: await getServerId(), label: readServerLabel() }),
+    },
+    accountKeys,
+  });
+
   const routeRemotes = (spaces: RequestHandler): RequestHandler => (req, res, next) => {
     noTransit.middleware(req, res, () => {
       spaces(req, res, () => {
-        const local = () => viaRecorder(req, res, next);
-        if (areRemoteMachinesBlocked()) local();
-        else dispatcher.middleware(req, res, local);
+        machineWork.guardMovedSessions(req, res, () => {
+          const local = () => viaRecorder(req, res, next);
+          if (areRemoteMachinesBlocked()) local();
+          else dispatcher.middleware(req, res, local);
+        });
       });
     });
   };
@@ -250,6 +277,12 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
   const registerRoutes = (app: Application, express: ExpressFactory) => {
     registerNodeSelfRoutes(app, { readStatus: status.read, readProjects: projects, isActiveClientToken: async (token, req) => Boolean(await authenticateClientToken(token, req)) });
     registerNodesRoutes(app, { express, getHost: () => (areRemoteMachinesBlocked() ? null : host), blockedMessage: REMOTE_MACHINES_BLOCKED_ERROR });
+    machineWork.registerRoutes(app, express);
+    registerMachineIntakeRoutes(app, {
+      express,
+      registerProject,
+      readProjects: async () => projectEntries((await readMachineSettings(readSettings)).projects).map((project) => ({ path: project.path })),
+    });
   };
 
   const close = () => {

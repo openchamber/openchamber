@@ -1,6 +1,7 @@
 import type { LocaleDictionary } from './en';
 import { settingsDict } from './fr.settings';
 import { linearIssuePickerI18n } from './linear-issue-picker.i18n';
+import { machineWorkI18n } from './machine-work.i18n';
 import { referencePickerI18n } from './reference-picker.i18n';
 import { repositoryDiscussionsI18n } from './repository-discussions.i18n';
 import { sessionMenuHintsI18n } from './session-menu-hints.i18n';
@@ -218,6 +219,7 @@ export const dict: LocaleDictionary = {
   'gitView.publish.cancelled': 'Push annulé. Rien n’a été envoyé.',
   'gitView.publish.succeeded': 'Poussé',
   ...linearIssuePickerI18n.fr,
+  ...machineWorkI18n.fr,
   ...referencePickerI18n.fr,
   ...repositoryDiscussionsI18n.fr,
   ...sessionMenuHintsI18n.fr,

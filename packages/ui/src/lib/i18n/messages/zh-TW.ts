@@ -1,6 +1,7 @@
 import type { I18nKey } from './en';
 import { settingsDict } from './zh-TW.settings';
 import { linearIssuePickerI18n } from './linear-issue-picker.i18n';
+import { machineWorkI18n } from './machine-work.i18n';
 import { referencePickerI18n } from './reference-picker.i18n';
 import { repositoryDiscussionsI18n } from './repository-discussions.i18n';
 import { sessionMenuHintsI18n } from './session-menu-hints.i18n';
@@ -218,6 +219,7 @@ export const dict: Record<I18nKey, string> = {
   'gitView.publish.cancelled': '已取消 push，沒有傳送任何內容。',
   'gitView.publish.succeeded': '已 push',
   ...linearIssuePickerI18n['zh-TW'],
+  ...machineWorkI18n['zh-TW'],
   ...referencePickerI18n['zh-TW'],
   ...repositoryDiscussionsI18n['zh-TW'],
   ...sessionMenuHintsI18n['zh-TW'],

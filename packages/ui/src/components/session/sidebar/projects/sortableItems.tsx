@@ -21,6 +21,9 @@ import { useI18n } from '@/lib/i18n';
 import { CrossfadeZoneHeader } from './CrossfadeZoneHeaders';
 import { useProjectFolderMissing } from './useProjectFolderMissing';
 import { MachineStatusMark } from '../works/MachineStatus';
+import { openMachineWorkDialog } from '@/components/machine-work/machineWorkDialogState';
+import { useNodesStore } from '@/lib/locations/nodes-store';
+import { traitsOf } from '@/lib/locations/traits';
 
 type ProjectIdentityProps = {
   id: string;
@@ -241,6 +244,8 @@ export const SortableProjectItem: React.FC<SortableProjectItemProps> = ({
       .catch(() => toast.error(t('sessions.sidebar.project.copyPath.error')));
   }, [projectDirectory, t]);
 
+  const hasMachines = useNodesStore((state) => state.nodes.size > 0);
+  const canSendToMachine = hasMachines && isRepo && !hideDirectoryControls && !machine && Boolean(projectDirectory) && !traitsOf(projectDirectory).ownServer;
   const renderProjectMenuItems = (Item: React.ElementType) => (
     <>
       {showCreateButtons && !isRepo && !hideDirectoryControls && onNewSession && (
@@ -271,6 +276,12 @@ export const SortableProjectItem: React.FC<SortableProjectItemProps> = ({
         <Item onClick={onOpenSourceBoard}>
           <Icon name="git-pull-request" className="me-1.5 h-4 w-4" />
           {t('sourceBoard.title')}
+        </Item>
+      )}
+      {canSendToMachine && projectDirectory && (
+        <Item onClick={() => openMachineWorkDialog({ kind: 'send-project', directory: projectDirectory, label: projectLabel })}>
+          <Icon name="send-plane" className="me-1.5 h-4 w-4" />
+          {t('machineWork.send.menu')}
         </Item>
       )}
       {!hideDirectoryControls && onNewFolder && (

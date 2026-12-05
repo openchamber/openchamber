@@ -24,8 +24,6 @@ import {
   parseArgs,
   showHelp,
   showControlHelp,
-  showStartupHelp,
-  showConnectUrlHelp,
   showTunnelHelp,
   generateCompletionScript,
   findClosestMatch,
@@ -41,6 +39,8 @@ import { modelsCommand } from './lib/commands-models.js';
 import { projectsCommand } from './lib/commands-projects.js';
 import { createUpdateCommand } from './lib/commands-update.js';
 import { createConnectUrlCommand } from './lib/commands-connect-url.js';
+import { createHostCommand } from './lib/commands-host.js';
+import { showConnectUrlHelp, showHostHelp, showStartupHelp } from './lib/cli-help.js';
 import { createLifecycleCommands } from './lib/commands-lifecycle.js';
 import { createServeCommand } from './lib/commands-serve.js';
 import { createTunnelCommand, isValidTunnelDoctorResponse, shouldDisplayTunnelQr } from './lib/commands-tunnel.js';
@@ -228,6 +228,8 @@ const connectUrlCommand = createConnectUrlCommand({
   serveCommand,
 });
 
+const hostCommand = createHostCommand({ serveCommand });
+
 const updateCommand = createUpdateCommand({
   importFromFilePath,
   packageManagerPath: fileURLToPath(new URL('../server/lib/package-manager.js', import.meta.url)),
@@ -238,6 +240,8 @@ const commands = {
   serve: serveCommand,
 
   'connect-url': connectUrlCommand,
+
+  host: hostCommand,
 
   stop: lifecycleCommands.stop,
 
@@ -304,6 +308,8 @@ async function main() {
       showStartupHelp();
     } else if (command === 'connect-url') {
       showConnectUrlHelp();
+    } else if (command === 'host') {
+      showHostHelp();
     } else if (command === 'schedule') {
       await commands.schedule(options, 'help');
     } else if (command === 'session') {

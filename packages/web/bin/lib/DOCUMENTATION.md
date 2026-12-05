@@ -85,6 +85,13 @@ Command modules implement user-facing commands and preserve output contracts acr
   - A localhost server URL does not establish how the server is bound, and localhost can be intentional (including Windows-to-WSL forwarding), so the command warns about a localhost link instead of treating it as a misconfiguration.
   - The relay endpoint follows the administrator's pin (`pinnedRelayUrl`: policy file, then `OPENCHAMBER_RELAY_URL`) / the stored setting / the default, matching the running host; the host must be running with the relay enabled to serve the redeem over the tunnel.
 
+- `commands-host.ts`
+  - Implements `openchamber host`: turns this computer into a machine of the person's account. It makes sure a server runs here (as the startup service where the system has one, else in the background), then walks that server through device-code sign-in, key enrolment and the first sync, and ends with the logins that are not copied between machines and have to be repeated here.
+  - The steps run through the local server's own account routes, by the same `provisionWithAccount` a hub uses for another machine (`server/lib/machine-work/DOCUMENTATION.md`); the command owns only presentation in the four output modes.
+  - `--invite` takes the 12-character code or the `openchamber://join-account?…&c=<code>` link a device already in the account shows; with it the enrolment request is approved on that device without typing. Without it the command shows a code to approve, and confirms a match code interactively when it can prompt.
+  - A missing QR renderer is not an error: the link printed above the QR is enough.
+  - The command refuses to start when the build has no account service (`resolveAccountApiUrl`), and `showHelp` lists `host` only then.
+
 - `commands-update.ts`
   - Implements `openchamber update`.
   - Loads the package-manager helper, performs update flow, and coordinates restart behavior after updates.
@@ -110,6 +117,12 @@ These modules hold reusable, non-presentational logic for commands.
   - `COMMAND_OWNED_FLAGS` lists flags only one family of commands reads (schedule, session, tunnel, logs). Such a flag on any other command is an `Unknown option for <command>` error in every output mode instead of being ignored; global and shared flags are not listed and stay accepted everywhere. Add a new command-specific flag there.
   - `--port` accepts a leading `-` (`-p -1`) so an out-of-range value reaches the range check and reports a clear error instead of `Unknown option`. `--daemon` stays accepted as a no-op because daemon mode is the default and older clients still pass it.
   - An inline empty `--target-session=` (an empty shell variable) is missing like a bare flag and must not consume the next word as the target.
+
+- `cli-args-host.ts`
+  - The `host` command's flags (`--invite`, `--first-sync`, `--no-startup`) and its line in the main help. `cli-args.ts` parses them and lists them in `COMMAND_OWNED_FLAGS` as owned by `host`.
+
+- `cli-help.ts`
+  - Help text of `startup`, `host` and `connect-url`, kept out of `cli-args.ts` so the parser file stays within its size limit.
 
 - `cli-errors.ts`
   - CLI exit codes and typed tunnel CLI errors.

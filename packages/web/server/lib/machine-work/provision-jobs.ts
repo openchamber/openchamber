@@ -1,0 +1,122 @@
+import { provisionWithAccount, ProvisionError, type ProvisionCall, type ProvisionLogin, type ProvisionProgress } from './provision.js';
+
+export type ProvisionJobState = 'running' | 'done' | 'failed' | 'cancelled';
+
+export interface ProvisionJob {
+  nodeId: string;
+  state: ProvisionJobState;
+  signIn: Extract<ProvisionProgress, { step: 'sign-in' }> | null;
+  account: { accountId: string; email: string } | null;
+  storageNotSetUp: boolean;
+  enrolment: Extract<ProvisionProgress, { step: 'enrolment' }> | null;
+  invited: boolean;
+  keysReady: boolean;
+  syncing: string[] | null;
+  synced: { kinds: number; held: number } | null;
+  logins: ProvisionLogin[];
+  syncOff: boolean;
+  error: { code: string; message: string } | null;
+  startedAt: number;
+}
+
+export interface ProvisionJobsDependencies {
+  callNode: (nodeId: string) => ProvisionCall;
+  invitationFor: (accountId: string) => Promise<string | null>;
+  ownAccountIds: () => string[];
+  now?: () => number;
+  logger?: Pick<Console, 'warn'>;
+}
+
+const FINISHED_KEEP_MS = 10 * 60_000;
+
+export function createProvisionJobs({ callNode, invitationFor, ownAccountIds, now = Date.now, logger = console }: ProvisionJobsDependencies) {
+  const jobs = new Map<string, { job: ProvisionJob; controller: AbortController }>();
+
+  const prune = () => {
+    for (const [nodeId, entry] of jobs) {
+      if (entry.job.state !== 'running' && now() - entry.job.startedAt > FINISHED_KEEP_MS) jobs.delete(nodeId);
+    }
+  };
+
+  const start = (nodeId: string): ProvisionJob => {
+    prune();
+    const existing = jobs.get(nodeId);
+    if (existing?.job.state === 'running') return existing.job;
+    const job: ProvisionJob = {
+      nodeId, state: 'running', signIn: null, account: null, storageNotSetUp: false, enrolment: null, invited: false,
+      keysReady: false, syncing: null, synced: null, logins: [], syncOff: false, error: null, startedAt: now(),
+    };
+    const controller = new AbortController();
+    jobs.set(nodeId, { job, controller });
+    const apply = (progress: ProvisionProgress) => {
+      switch (progress.step) {
+        case 'sign-in': job.signIn = progress; break;
+        case 'signed-in':
+          job.signIn = null;
+          job.account = { accountId: progress.accountId, email: progress.email };
+          break;
+        case 'storage-not-set-up': job.storageNotSetUp = true; break;
+        case 'enrolment': job.enrolment = progress; break;
+        case 'keys-ready':
+          job.storageNotSetUp = false;
+          job.enrolment = null;
+          job.keysReady = true;
+          break;
+        case 'syncing': job.syncing = progress.waiting; break;
+        case 'synced':
+          job.syncing = null;
+          job.synced = { kinds: progress.kinds.length, held: progress.held };
+          break;
+        case 'done':
+          job.logins = progress.logins;
+          job.syncOff = progress.syncOff;
+          break;
+      }
+    };
+    void provisionWithAccount({
+      call: callNode(nodeId),
+      onProgress: apply,
+      acceptAccount: (accountId) => ownAccountIds().length === 0 || ownAccountIds().includes(accountId),
+      invitationFor: async (accountId) => {
+        const code = await invitationFor(accountId).catch((error) => {
+          logger.warn(`[machine-work] no invitation for ${nodeId}: ${error instanceof Error ? error.message : error}`);
+          return null;
+        });
+        job.invited = code !== null;
+        return code;
+      },
+      signal: controller.signal,
+      sleep: (ms) => new Promise<void>((resolve) => { setTimeout(resolve, ms).unref?.(); }),
+    }).then(() => {
+      job.state = 'done';
+    }, (error) => {
+      job.state = controller.signal.aborted ? 'cancelled' : 'failed';
+      job.error = error instanceof ProvisionError
+        ? { code: error.code, message: error.message }
+        : { code: 'request_failed', message: error instanceof Error ? error.message : String(error) };
+    });
+    return job;
+  };
+
+  const cancel = (nodeId: string) => {
+    const entry = jobs.get(nodeId);
+    if (!entry || entry.job.state !== 'running') return entry?.job ?? null;
+    entry.controller.abort();
+    void callNode(nodeId)('DELETE', '/api/openchamber-account/sign-in').catch(() => undefined);
+    const accountId = entry.job.account?.accountId;
+    if (accountId && entry.job.enrolment) {
+      void callNode(nodeId)('DELETE', `/api/openchamber-account/accounts/${encodeURIComponent(accountId)}/keys/enrol`).catch(() => undefined);
+    }
+    return entry.job;
+  };
+
+  return {
+    start,
+    cancel,
+    get: (nodeId: string) => jobs.get(nodeId)?.job ?? null,
+    forget: (nodeId: string) => { cancel(nodeId); jobs.delete(nodeId); },
+    close: () => { for (const nodeId of jobs.keys()) cancel(nodeId); },
+  };
+}
+
+export type ProvisionJobs = ReturnType<typeof createProvisionJobs>;

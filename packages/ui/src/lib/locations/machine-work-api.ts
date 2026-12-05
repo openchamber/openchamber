@@ -1,0 +1,93 @@
+import { z } from 'zod';
+import { runtimeFetch } from '@/lib/runtime-fetch';
+import { MachineRequestError } from './nodes-api';
+
+const nodesPath = '/api/openchamber/nodes';
+const serverError = z.object({ error: z.string(), code: z.string().optional() });
+
+async function request<T>(path: string, schema: z.ZodType<T>, init?: RequestInit): Promise<T> {
+  const response = await runtimeFetch(path, {
+    ...init,
+    headers: init?.body == null
+      ? { Accept: 'application/json' }
+      : { Accept: 'application/json', 'Content-Type': 'application/json' },
+  });
+  const payload: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    const parsed = serverError.safeParse(payload);
+    if (parsed.success) throw new MachineRequestError(parsed.data.error, parsed.data.code);
+    throw new Error(`Machine request failed (${response.status})`);
+  }
+  return schema.parse(payload);
+}
+
+const machinePath = (id: string) => `${nodesPath}/${encodeURIComponent(id)}`;
+
+const loginSchema = z.object({ provider: z.string(), account: z.string(), label: z.string(), instance: z.string().nullable() });
+const provisionJobSchema = z.object({
+  nodeId: z.string(),
+  state: z.enum(['running', 'done', 'failed', 'cancelled']),
+  signIn: z.object({ userCode: z.string(), verificationUri: z.string(), verificationUriComplete: z.string().nullable(), expiresAt: z.number() }).passthrough().nullable(),
+  account: z.object({ accountId: z.string(), email: z.string() }).nullable(),
+  storageNotSetUp: z.boolean(),
+  enrolment: z.object({ code: z.string(), link: z.string(), expiresAt: z.number(), match: z.string().nullable() }).passthrough().nullable(),
+  invited: z.boolean(),
+  keysReady: z.boolean(),
+  syncing: z.array(z.string()).nullable(),
+  synced: z.object({ kinds: z.number(), held: z.number() }).nullable(),
+  logins: z.array(loginSchema),
+  syncOff: z.boolean(),
+  error: z.object({ code: z.string(), message: z.string() }).nullable(),
+  startedAt: z.number(),
+});
+const jobAnswer = z.object({ job: provisionJobSchema.nullable() });
+
+export type MachineProvisionJob = z.infer<typeof provisionJobSchema>;
+
+export const readMachineAccountJob = (id: string, signal?: AbortSignal) => request(`${machinePath(id)}/account`, jobAnswer, { signal });
+export const startMachineAccountJob = (id: string) => request(`${machinePath(id)}/account`, jobAnswer, { method: 'POST' });
+export const cancelMachineAccountJob = (id: string) => request(`${machinePath(id)}/account`, jobAnswer, { method: 'DELETE' });
+
+const carryCandidatesSchema = z.object({
+  files: z.array(z.object({ path: z.string(), size: z.number(), suggested: z.boolean() })),
+  truncated: z.boolean(),
+});
+const checkoutSchema = z.object({ directory: z.string(), name: z.string() });
+const projectMatchSchema = z.object({ identity: z.string(), checkouts: z.array(checkoutSchema), routeIsSecure: z.boolean() });
+const sentProjectSchema = z.object({ directory: z.string(), key: z.string(), identity: z.string(), cloned: z.boolean(), written: z.number() });
+const movePlanSchema = z.object({
+  identity: z.string(),
+  branch: z.string().nullable(),
+  commit: z.string(),
+  needsPush: z.boolean(),
+  canPush: z.boolean(),
+  uncommitted: z.boolean(),
+  checkouts: z.array(checkoutSchema),
+});
+const movedSchema = z.object({
+  nodeId: z.string(), machine: z.string(), sessionId: z.string(), directory: z.string(), key: z.string(), at: z.number(), pushed: z.boolean(),
+});
+
+export type CarryCandidate = z.infer<typeof carryCandidatesSchema>['files'][number];
+export type MachineCheckout = z.infer<typeof checkoutSchema>;
+export type SessionMovePlan = z.infer<typeof movePlanSchema>;
+
+const query = (directory: string) => `directory=${encodeURIComponent(directory)}`;
+
+export const readCarryCandidates = (directory: string, signal?: AbortSignal) => request(`${nodesPath}/carry-candidates?${query(directory)}`, carryCandidatesSchema, { signal });
+export const matchProjectOnMachine = (id: string, directory: string, signal?: AbortSignal) => request(`${machinePath(id)}/projects/match?${query(directory)}`, projectMatchSchema, { signal });
+export const sendProjectToMachine = (id: string, body: { directory: string; files: string[]; target: { kind: 'existing'; directory: string } | { kind: 'clone' } }) => (
+  request(`${machinePath(id)}/projects/send`, sentProjectSchema, { method: 'POST', body: JSON.stringify(body) })
+);
+export const planSessionMove = (id: string, sessionId: string, signal?: AbortSignal) => request(`${machinePath(id)}/sessions/${encodeURIComponent(sessionId)}/move`, movePlanSchema, { signal });
+export const moveSessionToMachine = (id: string, sessionId: string, body: { projectDirectory: string; push: boolean }) => (
+  request(`${machinePath(id)}/sessions/${encodeURIComponent(sessionId)}/move`, movedSchema, { method: 'POST', body: JSON.stringify(body) })
+);
+
+const movedToSchema = z.object({ nodeId: z.string(), machine: z.string(), sessionId: z.string(), directory: z.string(), key: z.string(), at: z.number() });
+export type SessionMovedTo = z.infer<typeof movedToSchema>;
+
+export const movedToOf = (metadata: unknown): SessionMovedTo | null => {
+  const parsed = z.object({ openchamber: z.object({ movedTo: movedToSchema }).passthrough() }).passthrough().safeParse(metadata);
+  return parsed.success ? parsed.data.openchamber.movedTo : null;
+};

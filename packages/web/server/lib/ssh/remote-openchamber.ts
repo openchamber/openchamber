@@ -128,7 +128,7 @@ export const remoteHasBundledOpenCode = async (run: RunRemote, binPath: string |
   }
 };
 
-export const startRemoteOpenChamber = async (run: RunRemote, { binPath, port, bindHost, password }: { binPath: string; port: number; bindHost: '127.0.0.1' | '0.0.0.0'; password: string | null }, {
+export const startRemoteOpenChamber = async (run: RunRemote, { binPath, port, bindHost, password, accountApiUrl = null }: { binPath: string; port: number; bindHost: '127.0.0.1' | '0.0.0.0'; password: string | null; accountApiUrl?: string | null }, {
   resolveTool = (name, extra) => resolveRemoteTool(run, name, extra),
   hasBundledOpenCode: probeBundled = (path) => remoteHasBundledOpenCode(run, path),
 }: { resolveTool?: ResolveTool; hasBundledOpenCode?: (binPath: string) => Promise<boolean> } = {}) => {
@@ -141,6 +141,7 @@ export const startRemoteOpenChamber = async (run: RunRemote, { binPath, port, bi
   let envPrefix = `PATH="${REMOTE_PATH_PREFIX}:$PATH" OPENCHAMBER_RUNTIME=ssh-remote`;
   if (opencodePath) envPrefix += ` OPENCODE_BINARY=${shellQuote(opencodePath)}`;
   if (password) envPrefix += ` OPENCHAMBER_UI_PASSWORD=${shellQuote(password)}`;
+  if (accountApiUrl) envPrefix += ` OPENCHAMBER_ACCOUNT_API_URL=${shellQuote(accountApiUrl)}`;
   const output = await run(`${envPrefix} ${shellQuote(binPath)} serve --hostname ${bindHost} --port ${port}`);
   const started = output.split(/\s+/).map((token) => Number.parseInt(token, 10)).find((value) => Number.isFinite(value));
   return started || port;

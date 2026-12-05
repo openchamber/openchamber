@@ -1,0 +1,42 @@
+# Machine work
+
+## Ownership
+
+Work this computer does on another of the person's machines, and what a machine answers when a hub sends it work.
+
+Hub side, under `/api/openchamber/nodes/:id/…` and built by `createMachineWork` (`server.ts`):
+
+- Provisioning a machine with the account (`provision.ts`, `provision-jobs.ts`): device-code sign-in, key enrolment, the first sync with the account's copy, and the list of logins that cannot be copied. `provisionWithAccount` takes a `call` that reaches the server being provisioned: a hub passes a machine, the `openchamber host` CLI (`packages/web/bin/lib/commands-host.ts`) passes its local server.
+- Sending a project (`send-project.ts`): a checkout the machine already has or a fresh clone made there, plus the gitignored files the person picks.
+- Moving a session (`move-session.ts`, `moved-sessions.ts`): its checkout first, then its history, then the pointer left behind here.
+
+Machine side, under `/api/openchamber/node/…` (`intake.ts`): register a project the hub cloned, take carried files, and prepare the checkout a moved session continues in. These routes sit behind the server's normal authentication; a hub calls them with its token for this machine.
+
+`node-call.ts` is one JSON request to a machine through the hub's route and token for it. The registry, routes, tokens and transport belong to `../nodes/`; `../nodes/wiring.ts` builds this module, registers its routes after the machines routes, and installs the moved-session guard in `routeRemotes`.
+
+## Invariants
+
+- No server identity is copied. Provisioning signs the machine in and enrols its own keys; nothing of this computer's identity, relay keys or tokens goes to the machine.
+- Files travel only over a route that keeps them private: SSH and the relay always, a direct route only over https or to a loopback address (`routeCarriesSecrets`). The hub refuses to send files otherwise.
+- Only files git ignores and does not track travel, checked on both sides: the hub reads them again from disk and refuses a path that left the checkout or is not ignored; the machine refuses a path that is tracked, not ignored, a symbolic link, inside `.git`, or outside the project. Each file is at most 1 MB and all of them together at most 8 MB, on both sides.
+- A moved session gets a new id there (`newSessionId`, OpenCode's shape with a descending time part, so it sorts as the newest). The hub's own session id wins in the merged session list, so reusing the id would hide the moved copy behind the original.
+- The original session stays here as a read-only pointer. Its metadata carries `openchamber.movedTo` for the window, and `<dataDir>/machine-work/moved-sessions.json` is what the server enforces: prompts, commands, shell runs and queued messages for it are refused with `session_moved` before the dispatcher sees the request. The file is read once at start and kept in memory, so the refusal costs no request.
+- The session's paths are rewritten from this computer's checkout and project to the machine's, in any string value and in `file://` sources. Text inside a message is never searched. A file attachment from outside the checkout keeps its bytes inline and loses its path.
+- A machine clones with its own git identity profile, chosen as the UI chooses one: an account profile for that host first, then the machine's default profile, then the machine's system git.
+- An existing checkout on the machine is moved forward only when it is clean and the move is a fast-forward. A checkout with changes of its own, or a branch whose history went elsewhere, is left as it is and the move fails with that reason.
+- A provisioning job lives in memory while it runs and for ten minutes after. Nothing survives a restart, and every step is read again from the machine, so starting again continues where the machine is.
+- Every hub route refuses while policy turns remote machines off, and answers 404 for a machine that is not registered.
+
+## Decisions
+
+### Why the hub drives provisioning through the machine's own routes and not a provisioning API of its own
+
+The machine already has account routes for its own sign-in, enrolment and sync, used by its own Settings page. Driving those routes over the hub's connection keeps one implementation of each step, lets the same code serve the CLI on the machine itself, and leaves the machine's account state where the machine's own UI reads it.
+
+### Why the machine's keys are approved through an invitation from the hub and not a code the person types
+
+When this computer holds the account's keys, it opens an invitation and hands its code to the machine's enrolment request, so the request is approved here without the person copying a code between screens. When this computer holds no keys for that account, the machine shows a code to approve on any device in the account, as a fresh sign-in would.
+
+### Why the CLI's sleep keeps the process alive and the hub job's does not
+
+`openchamber host` has nothing else keeping Node running while it waits for an approval, so its poll timer must hold the process open until the run ends. A hub job runs inside a long-lived server; its timer is unreferenced so a job waiting on a person never delays shutdown.

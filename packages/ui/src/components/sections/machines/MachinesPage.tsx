@@ -8,7 +8,10 @@ import { useAgentSlots } from '@/hooks/useAgentSlots';
 import { useMachineList } from '@/hooks/useMachineList';
 import { useI18n } from '@/lib/i18n';
 import { getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
+import { useOpenChamberAccountStore } from '@/stores/useOpenChamberAccountStore';
+import type { Machine } from '@/lib/locations/nodes-api';
 import { AddMachineDialog } from './AddMachineDialog';
+import { MachineAccountDialog } from './MachineAccountDialog';
 import { MachineRow } from './MachineRow';
 import { machineRequestErrorText } from './machine-error';
 
@@ -40,6 +43,8 @@ function AgentSlotsField() {
 function MachinesSettings() {
   const { t } = useI18n();
   const [adding, setAdding] = React.useState(false);
+  const [accountFor, setAccountFor] = React.useState<{ machine: Machine; autoStart: boolean } | null>(null);
+  const hasAccount = useOpenChamberAccountStore((state) => state.status?.available === true && state.status.accounts.length > 0);
   const { machines, error, applyChange } = useMachineList();
   const failureText = error ? machineRequestErrorText(t, error, 'settings.machines.loadFailed') : null;
 
@@ -58,7 +63,14 @@ function MachinesSettings() {
         )}
         {machines === null && !error && <p className="typography-meta text-muted-foreground">{t('settings.machines.loading')}</p>}
         {machines?.length === 0 && <p className="typography-meta text-muted-foreground">{t('settings.machines.empty')}</p>}
-        {machines?.map((machine) => <MachineRow key={machine.id} machine={machine} onChange={applyChange} />)}
+        {machines?.map((machine) => (
+          <MachineRow
+            key={machine.id}
+            machine={machine}
+            onChange={applyChange}
+            onSetUpAccount={hasAccount ? () => setAccountFor({ machine, autoStart: false }) : undefined}
+          />
+        ))}
       </SettingsSection>
       <SettingsSection title={t('settings.machines.thisComputer')}>
         <AgentSlotsField />
@@ -66,13 +78,15 @@ function MachinesSettings() {
       {adding && (
         <AddMachineDialog
           onClose={() => setAdding(false)}
-          onAdded={(machine, updated) => {
+          onAdded={(machine, updated, installed) => {
             setAdding(false);
             applyChange(machine.id, () => machine);
             if (updated) toast.success(t('settings.machines.renewed', { name: machine.name }));
+            if (hasAccount && !updated) setAccountFor({ machine, autoStart: installed });
           }}
         />
       )}
+      {accountFor && <MachineAccountDialog machine={accountFor.machine} autoStart={accountFor.autoStart} onClose={() => setAccountFor(null)} />}
     </SettingsPageLayout>
   );
 }
