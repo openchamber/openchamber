@@ -1190,15 +1190,19 @@ Every provider accepts an SSH alias only when its effective `HostName` directly 
 ### Status Response
 - `current`: Current branch name.
 - `tracking`: Upstream branch (e.g., 'origin/main').
-- `ahead`: Number of commits ahead of upstream. Without an upstream, a full read counts the commits missing from the base branch instead (`origin/HEAD`, then `origin/main`, `origin/master`, `main`, `master`).
+- `ahead`: Number of commits ahead of upstream. Without an upstream, a full read counts the commits missing from the base branch instead (`origin/HEAD`, then `origin/main`, `origin/master`, `main`, `master`). A full read counts the same way when the upstream's remote branch is gone, because Git then reports nothing ahead; with no base ref found, it counts the commits missing from every remote-tracking branch. When that count fails, the status read fails, because `ahead: 0` next to a `tracking` name reads as everything pushed.
 - `behind`: Number of commits behind upstream.
-- `aheadBase`: The base ref `ahead` was counted against when there is no upstream: the branch's parent from `getBranchBase` (the base Changes compares with, so a branch made on a feature branch does not count that branch's commits), else `origin/HEAD`, `origin/main`, `origin/master`, `main` or `master`; commits already on any remote-tracking branch are not counted either, so a contributor's PR checkout, whose head arrives as a fork remote branch, starts at `ahead: 0`. `null` when no such count was made (an upstream exists, light mode, detached HEAD, or no base ref found), so `ahead: 0` alone never means nothing is unpublished.
+- `aheadBase`: The base ref `ahead` was counted against when there is no upstream or its remote branch is gone: the branch's parent from `getBranchBase` (the base Changes compares with, so a branch made on a feature branch does not count that branch's commits), else `origin/HEAD`, `origin/main`, `origin/master`, `main` or `master`; commits already on any remote-tracking branch are not counted either, so a contributor's PR checkout, whose head arrives as a fork remote branch, starts at `ahead: 0`. `null` when no base ref was counted against (an upstream whose remote branch exists, light mode, or no base ref found). A branch without an upstream then has no count, so `ahead: 0` alone never means nothing is unpublished.
 - `upstreamComparison`: Optional comparison against `upstream/<current-branch>`, with `{ remote, branch, ahead, behind }`.
 - `files`: Array of file objects with `path`, `index`, `working_dir` status codes.
 - `isClean`: Boolean indicating if working tree is clean.
 - `diffStats`: Scope-aware per-file line stats, `{ staged, working }`. `staged` is HEAD → index (`git diff --cached --numstat -z`), `working` is index → working tree (`git diff-files -M --numstat -z`). A partially staged file appears in both maps with its own scope's counts; the two are never summed together. Untracked and working-tree-added files are counted into `working`; files added to the index are counted into `staged`.
 - `mergeInProgress`: Object with `{ head, message }` if merge in progress.
 - `rebaseInProgress`: Object with `{ headName, onto }` if rebase in progress.
+
+#### Why a gone upstream keeps its `tracking` name
+
+After its remote branch is deleted and pruned, Git still names the branch's upstream and reports 0 ahead and 0 behind, so that `ahead: 0` says nothing about what is pushed. Reporting `tracking: null` for such a branch would send it down the no-upstream path everywhere, but PR status polling and the Git panel's Push and Sync read that name (`getTrackingBranch` returns the same value). So `tracking` keeps the name, and only `ahead` and `aheadBase` are counted the no-upstream way. simple-git's status parser drops Git's `[gone]` mark, so a full read of a branch level with its upstream asks `rev-parse --verify --quiet @{upstream}^{commit}` to tell a gone upstream from one in sync: one more Git process for such a read.
 
 ### Branches Response
 - `all`: Local branches plus remote-tracking refs, formatted as `remotes/<remote>/<branch>`. Listing performs no remote query, so a branch deleted on the remote stays listed and a branch pushed elsewhere is absent until a Fetch or a live listing.

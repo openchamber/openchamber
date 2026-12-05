@@ -1716,6 +1716,52 @@ describe('getStatus', () => {
     await expect(getStatus(repo)).resolves.toMatchObject({ tracking: null, ahead: 1, aheadBase: 'origin/main' });
   });
 
+  it('counts a branch whose upstream branch is gone the way it counts a branch without an upstream', async () => {
+    if (!canRunGit()) return;
+
+    const repo = createTempDir();
+    runGit(repo, ['init', '-b', 'trunk']);
+    runGit(repo, ['config', 'user.email', 'test@example.com']);
+    runGit(repo, ['config', 'user.name', 'Test User']);
+    runGit(repo, ['commit', '--allow-empty', '-m', 'Initial commit']);
+    runGit(repo, ['remote', 'add', 'origin', 'https://example.invalid/repo.git']);
+    runGit(repo, ['update-ref', 'refs/remotes/origin/main', 'HEAD']);
+    runGit(repo, ['checkout', '-q', '-b', 'feature']);
+    runGit(repo, ['commit', '--allow-empty', '-m', 'Pushed work']);
+    runGit(repo, ['update-ref', 'refs/remotes/origin/feature', 'HEAD']);
+    runGit(repo, ['branch', '-q', '--set-upstream-to=origin/feature']);
+    await expect(getStatus(repo)).resolves.toMatchObject({ tracking: 'origin/feature', ahead: 0, aheadBase: null });
+
+    // Deleted on the remote and pruned: git reports nothing ahead of a branch that is gone.
+    runGit(repo, ['commit', '--allow-empty', '-m', 'Local work']);
+    runGit(repo, ['update-ref', '-d', 'refs/remotes/origin/feature']);
+    await expect(getStatus(repo)).resolves.toMatchObject({ tracking: 'origin/feature', ahead: 2, aheadBase: 'origin/main' });
+
+    // A base ref that is also a path in the worktree is still read as a ref.
+    fs.mkdirSync(path.join(repo, 'origin'));
+    fs.writeFileSync(path.join(repo, 'origin', 'main'), 'not a ref\n');
+    await expect(getStatus(repo)).resolves.toMatchObject({ tracking: 'origin/feature', ahead: 2, aheadBase: 'origin/main' });
+    fs.rmSync(path.join(repo, 'origin'), { recursive: true });
+
+    runGit(repo, ['update-ref', 'refs/remotes/origin/main', 'HEAD']);
+    await expect(getStatus(repo)).resolves.toMatchObject({ tracking: 'origin/feature', ahead: 0, aheadBase: 'origin/main' });
+
+    // With no base ref, the commits no remote branch has still count.
+    runGit(repo, ['update-ref', '-d', 'refs/remotes/origin/main']);
+    await expect(getStatus(repo)).resolves.toMatchObject({ tracking: 'origin/feature', ahead: 3, aheadBase: null });
+
+    // A remote-tracking ref left pointing at a missing object does not stop the count.
+    fs.mkdirSync(path.join(repo, '.git', 'refs', 'remotes', 'origin'), { recursive: true });
+    fs.writeFileSync(path.join(repo, '.git', 'refs', 'remotes', 'origin', 'stale'), `${'2'.repeat(40)}\n`);
+    await expect(getStatus(repo)).resolves.toMatchObject({ tracking: 'origin/feature', ahead: 3, aheadBase: null });
+
+    // A count that fails is an error, because `ahead: 0` here would read as everything pushed.
+    const brokenCommit = path.join(createTempDir(), 'commit');
+    fs.writeFileSync(brokenCommit, `tree ${runGit(repo, ['rev-parse', 'HEAD^{tree}']).trim()}\nparent ${'1'.repeat(40)}\nauthor A <a@example.com> 0 +0000\ncommitter A <a@example.com> 0 +0000\n\nParent missing\n`);
+    runGit(repo, ['update-ref', 'refs/heads/feature', runGit(repo, ['hash-object', '-t', 'commit', '-w', '--literally', brokenCommit]).trim()]);
+    await expect(getStatus(repo)).rejects.toThrow();
+  });
+
   it('counts an upstream-less branch from the branch it was made on, as Changes does', async () => {
     if (!canRunGit()) return;
 
@@ -2090,11 +2136,13 @@ exec "${realGit}" "$@"
     const commands = fs.readFileSync(invocations, 'utf8').trim().split('\n').sort();
     // The probe also answers where the merge and rebase state lives and whether HEAD resolves.
     const probe = 'rev-parse --git-dir --show-toplevel --path-format=absolute --git-path MERGE_HEAD --git-path MERGE_MSG --git-path rebase-merge --git-path rebase-apply --verify --quiet HEAD';
+    // A branch level with its upstream is asked whether that remote branch still exists.
     expect(commands).toEqual([
       'diff --cached --numstat -z',
       'diff-files -M --numstat -z',
       'remote get-url -- upstream',
       probe,
+      'rev-parse --verify --quiet @{upstream}^{commit}',
       'status --porcelain -b -u --null -unormal',
     ]);
 
