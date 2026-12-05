@@ -46,7 +46,7 @@ const collectPages = async (transport: SyncTransport, namespace: string, since: 
       if (cursor >= page.version) return { items, cursor, snapshot: null };
     }
   } catch (error) {
-    if (!(error instanceof SyncTransportError) || error.code !== 'cursor_expired') throw error;
+    if (!(error instanceof SyncTransportError) || (error.code !== 'cursor_expired' && error.code !== 'invalid_request')) throw error;
   }
   const overview = await transport.overview();
   const at = overview.namespaces.find((entry) => entry.namespace === namespace)?.version ?? 0;
