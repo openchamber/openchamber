@@ -32,6 +32,12 @@ test('emits server and CLI with declarations, inline source maps and runtime sib
     }
     expect(files.filter((file) => /\.(?:test|spec|test-support|fixture)\./.test(file))).toEqual([]);
     expect(files.some((file) => file.includes('test-support'))).toBe(false);
+    expect((await fs.stat(path.join(output, 'server/vendor/account-core/index.js'))).isFile()).toBe(true);
+    const bareAccountCore = [];
+    for (const file of files.filter((name) => name.endsWith('.js') || name.endsWith('.d.ts'))) {
+      if ((await fs.readFile(path.join(output, file), 'utf8')).includes("'@openchamber/account-core'")) bareAccountCore.push(file);
+    }
+    expect(bareAccountCore).toEqual([]);
     const map = JSON.parse(await fs.readFile(path.join(output, 'server/index.js.map'), 'utf8'));
     expect(map.sourcesContent).toHaveLength(map.sources.length);
     expect(map.sourcesContent[0].length).toBeGreaterThan(0);
