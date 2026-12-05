@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { GUEST_CAPABILITIES } from '@openchamber/sdk';
 import type { GuestCapability } from '@openchamber/sdk';
 import { withSourceControlFileLock } from '../source-control/file-lock.js';
+import { extensionDigestSchema, extensionSourceSchema, guestPackageDigest, type ExtensionSource } from './sync-source.js';
 
 const GUEST_SOURCES = ['path', 'zip', 'git'] as const;
 
@@ -23,6 +24,10 @@ const storeSchema = z.object({
     z.record(z.string(), z.string().min(1).refine((entry) => !entry.includes('\0'))),
   ).optional(),
   storageIds: z.record(z.string(), z.unknown()).optional(),
+  portableSources: z.record(z.string(), z.object({ id: z.string(), source: extensionSourceSchema, pinPending: z.literal(true).optional() })).optional(),
+  syncApprovals: z.record(z.string(), z.unknown()).optional(),
+  importedApprovals: z.record(z.string(), z.literal(true)).optional(),
+  pendingSyncRemovals: z.record(z.string(), z.literal(true)).optional(),
 });
 
 const capabilityScopeSchema = z.object({
@@ -75,6 +80,13 @@ const capabilityScopeSchema = z.object({
 });
 
 export type CapabilityScope = z.infer<typeof capabilityScopeSchema>;
+
+export const syncApprovalSchema = z.object({
+  digest: extensionDigestSchema,
+  granted: z.array(z.enum(GUEST_CAPABILITIES)).min(1).max(GUEST_CAPABILITIES.length),
+  scope: capabilityScopeSchema,
+});
+export type SyncApproval = z.infer<typeof syncApprovalSchema>;
 
 const knownScopesOnly = (scopes: NonNullable<z.infer<typeof storeSchema>['capabilityScopes']>) => {
   const cleaned: Record<string, CapabilityScope> = {};
@@ -132,19 +144,22 @@ export const extensionsPersistPath = (dataDir: string) => {
 
 export const guestCopiesDir = (persistPath: string) => path.join(path.dirname(persistPath), 'extensions');
 
-export const withGuestCheckoutLock = async <Result>(persistPath: string, operation: () => Promise<Result>, { waitMs = 10_000 } = {}) => {
+const withGuestFileLock = async <Result>(lockPath: string, operation: () => Promise<Result>, waitMs: number) => {
   let completed: { result: Result } | undefined;
   try {
-    return await withSourceControlFileLock(`${persistPath}.checkouts.lock`, async () => {
+    return await withSourceControlFileLock(lockPath, async () => {
       completed = { result: await operation() };
       return completed.result;
     }, { waitMs });
   } catch (error) {
     if (!completed) throw error;
-    console.warn('[guests] Could not release the checkout lock.');
+    console.warn('[guests] Could not release an extension lock.');
     return completed.result;
   }
 };
+
+export const withGuestCheckoutLock = <Result>(persistPath: string, operation: () => Promise<Result>, { waitMs = 10_000 } = {}) =>
+  withGuestFileLock(`${persistPath}.checkouts.lock`, operation, waitMs);
 
 const realOrResolved = (value: string) => {
   try {
@@ -170,6 +185,10 @@ export type ExtensionStore = {
   guestFolders: Record<string, string[]>;
   serviceSocketOverrides: Record<string, Record<string, string>>;
   storageIds?: NonNullable<z.infer<typeof storeSchema>['storageIds']>;
+  portableSources?: NonNullable<z.infer<typeof storeSchema>['portableSources']>;
+  syncApprovals?: Record<string, SyncApproval>;
+  importedApprovals?: NonNullable<z.infer<typeof storeSchema>['importedApprovals']>;
+  pendingSyncRemovals?: NonNullable<z.infer<typeof storeSchema>['pendingSyncRemovals']>;
 };
 type StoreWrite = Pick<ExtensionStore, 'paths'> & Partial<Omit<ExtensionStore, 'paths'>>;
 
@@ -210,6 +229,10 @@ export const readExtensionStore = async (persistPath: string): Promise<Extension
       serviceSocketOverrides: parsed.serviceSocketOverrides ?? {},
     };
     if (parsed.storageIds) store.storageIds = knownStorageIdsOnly(parsed.storageIds);
+    if (parsed.portableSources) store.portableSources = parsed.portableSources;
+    if (parsed.syncApprovals) store.syncApprovals = z.record(z.string(), syncApprovalSchema).parse(parsed.syncApprovals);
+    if (parsed.importedApprovals) store.importedApprovals = parsed.importedApprovals;
+    if (parsed.pendingSyncRemovals) store.pendingSyncRemovals = parsed.pendingSyncRemovals;
     return store;
   } catch (error) {
     if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
@@ -231,7 +254,12 @@ const writeExtensionStoreUnlocked = async (
     guestFolders = {},
     serviceSocketOverrides = {},
     storageIds = {},
+    portableSources = {},
+    syncApprovals = {},
+    importedApprovals = {},
+    pendingSyncRemovals = {},
   }: StoreWrite,
+  origin?: 'user',
 ) => {
   const cleaned: ExtensionStore['sources'] = {};
   const origins: Record<string, GitOrigin> = {};
@@ -307,24 +335,37 @@ const writeExtensionStoreUnlocked = async (
     if (parsedIdentity.success) identities[guestId] = parsedIdentity.data;
   }
   if (Object.keys(identities).length > 0) payload.storageIds = identities;
+  const registeredSources = Object.fromEntries(paths.flatMap((entry) => (
+    portableSources[entry] && portableSources[entry].source.type === cleaned[entry] ? [[entry, portableSources[entry]]] : []
+  )));
+  if (Object.keys(registeredSources).length > 0) payload.portableSources = registeredSources;
+  if (Object.keys(syncApprovals).length > 0) payload.syncApprovals = syncApprovals;
+  if (Object.keys(importedApprovals).length > 0) payload.importedApprovals = importedApprovals;
+  if (Object.keys(pendingSyncRemovals).length > 0) payload.pendingSyncRemovals = pendingSyncRemovals;
   for (const listener of writeListeners) listener(persistPath);
   await fs.mkdir(path.dirname(persistPath), { recursive: true });
   const tmp = `${persistPath}.tmp-${process.pid}-${Date.now()}-${(writeSequence += 1)}`;
-  await fs.writeFile(tmp, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
-  await fs.rename(tmp, persistPath);
+  try {
+    await fs.writeFile(tmp, `${JSON.stringify(payload, null, 2)}\n`, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+    await fs.rename(tmp, persistPath);
+  } catch (error) {
+    await fs.rm(tmp, { force: true }).catch(() => undefined);
+    throw error;
+  }
   for (const listener of writeListeners) listener(persistPath);
+  for (const listener of publicationListeners) listener(persistPath, origin);
 };
 
 export const writeExtensionStore = (persistPath: string, store: StoreWrite) => (
   withStoreWriteLock(persistPath, () => writeExtensionStoreUnlocked(persistPath, store))
 );
 
-export const updateExtensionStore = (persistPath: string, mutate: (current: ExtensionStore) => Promise<StoreWrite | null> | StoreWrite | null) => (
+export const updateExtensionStore = (persistPath: string, mutate: (current: ExtensionStore) => Promise<StoreWrite | null> | StoreWrite | null, origin?: 'user') => (
   withStoreWriteLock(persistPath, async () => {
     const current = await readExtensionStore(persistPath);
     const next = await mutate(current);
     if (next) {
-      await writeExtensionStoreUnlocked(persistPath, next);
+      await writeExtensionStoreUnlocked(persistPath, next, origin);
     }
   })
 );
@@ -349,6 +390,12 @@ export const ensureGuestStorageIds = async (persistPath: string, descriptors: Ar
 
 let writeSequence = 0;
 const writeListeners = new Set<(persistPath: string) => void>();
+const publicationListeners = new Set<(persistPath: string, origin?: 'user') => void>();
+
+export const onExtensionStorePublished = (listener: (persistPath: string, origin?: 'user') => void) => {
+  publicationListeners.add(listener);
+  return () => { publicationListeners.delete(listener); };
+};
 
 export const onExtensionStoreWrite = (listener: (persistPath: string) => void) => {
   writeListeners.add(listener);
@@ -358,8 +405,8 @@ const writeChains = new Map<string, Promise<void>>();
 
 const withStoreWriteLock = (persistPath: string, write: () => Promise<void>) => {
   const previous = writeChains.get(persistPath) ?? Promise.resolve();
-  const next = previous.catch(() => undefined).then(write);
-  writeChains.set(persistPath, next.finally(() => {
+  const next = previous.catch(() => undefined).then(() => withGuestFileLock(`${persistPath}.write.lock`, write, 10_000));
+  writeChains.set(persistPath, next.catch(() => undefined).finally(() => {
     if (writeChains.get(persistPath) === chained) writeChains.delete(persistPath);
   }));
   const chained = writeChains.get(persistPath);
@@ -399,7 +446,7 @@ export const setGuestFolders = (guestId: string, persistPath: string, folders: r
   { ...current, guestFolders: withGuestFolders(current.guestFolders, guestId, folders) }
 ));
 
-export const setCapabilityGrants = (guestId: string, persistPath: string, granted: GuestCapability[], scope: CapabilityScope | null = null) => updateExtensionStore(persistPath, (current) => {
+export const withCapabilityGrants = (current: ExtensionStore, guestId: string, granted: GuestCapability[], scope: CapabilityScope | null) => {
   const capabilityGrants = { ...current.capabilityGrants };
   const capabilityScopes = { ...current.capabilityScopes };
   if (granted.length > 0) {
@@ -414,4 +461,26 @@ export const setCapabilityGrants = (guestId: string, persistPath: string, grante
     delete capabilityScopes[guestId];
   }
   return { ...current, capabilityGrants, capabilityScopes };
-});
+};
+
+export const withPinnedGuestSource = async (store: ExtensionStore, root: string, id: string, source: ExtensionSource) => {
+  const next = { ...store, portableSources: { ...store.portableSources, [root]: { id, source } } };
+  if (store.importedApprovals?.[id] !== true) return next;
+  const approval = store.syncApprovals?.[id];
+  if (approval && await guestPackageDigest(root).catch(() => null) === approval.digest) return next;
+  const importedApprovals = { ...store.importedApprovals };
+  delete importedApprovals[id];
+  return { ...withCapabilityGrants(next, id, [], null), importedApprovals };
+};
+
+export const setCapabilityGrants = (guestId: string, persistPath: string, granted: GuestCapability[], scope: CapabilityScope | null = null, packageRoot?: string) => updateExtensionStore(persistPath, async (current) => {
+  const syncApprovals = { ...current.syncApprovals };
+  const importedApprovals = { ...current.importedApprovals };
+  delete syncApprovals[guestId];
+  delete importedApprovals[guestId];
+  if (granted.length > 0 && scope && packageRoot && current.portableSources?.[packageRoot]?.id === guestId) {
+    const digest = await guestPackageDigest(packageRoot);
+    if (digest) syncApprovals[guestId] = { digest, granted: [...granted].sort(), scope };
+  }
+  return { ...withCapabilityGrants(current, guestId, granted, scope), syncApprovals, importedApprovals };
+}, 'user');

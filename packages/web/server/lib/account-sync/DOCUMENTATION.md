@@ -5,6 +5,8 @@
 This module is the one sync engine for account storage: per `(account, keyspace)` it scans local stores through adapters, pulls encrypted objects from `/v1/sync`, reconciles, applies, and pushes. It owns the device-side sync state under `<data>/account-sync/<keyspace dir>/`, the round order, the delete guard, first-sync handling, scheduling, status, and the change channel client.
 
 It does not own keys or ceremonies (`account-keys` provides a `KeyAccess`), byte formats and crypto (`@openchamber/account-core`), or the stores themselves (each kind has an adapter that goes through its owning module). The server exposes status, per-kind switches and first-sync choices while the Account page and production key wiring are separate.
+It does not own keys or ceremonies (`account-keys` provides a `KeyAccess`), byte formats and crypto (`@openchamber/account-core`), or the stores themselves (each kind has an adapter that goes through its owning module). The server exposes sync routes and per-machine kind switches. The Account page and production key runtime are separate work.
+The key runtime provides `KeyAccess`, `@openchamber/account-core` owns byte formats and crypto, and each adapter goes through the owning store. The development server registers the status, per-kind switches, first-sync choice, and conflict routes when it starts.
 
 `test-support/` holds the fake sync server, a folder adapter and an in-memory key access. The fake server implements the `/v1/sync` protocol as the plan describes it and is the reference the backend's `KeyspaceDO` has to match.
 
@@ -15,6 +17,9 @@ It does not own keys or ceremonies (`account-keys` provides a `KeyAccess`), byte
 - Every pulled object passes `acceptObject` (oid derived from the header key, `q` and digest against what this device saw, generation and cutover manifest) before it can reach an adapter. Rejected objects are listed in status and never applied.
 - An object written with a newer `schemaVersion` is held (`needs-update`), kept in `pending/`, and the local copy is never uploaded over it.
 - An upload's `q` is the highest `q` this device knows for the object plus 1; after a merge or a conflict the remote side's record is taken first, so the upload lands above both.
+- An item whose scope the adapter could not read (not listed, its scope not `complete`) is held: its unsent local edit is not uploaded, never as a delete, and a remote change to it waits in `pending/` as `deferred` until the scope reads again.
+- A conflict stays a conflict until it is resolved explicitly (`resolveConflict`, `POST /api/openchamber-account/sync/resolve`). Writing the chosen text through the owning store and then resolving uploads it above both sides; any other local change (a pin, a rename) leaves the conflict open. "Keep mine" is a resolve without a write.
+- Items an adapter keeps local on purpose are reported by `list()` as `skipped` with reason `machine-bound`, and the status lists them.
 - Outgoing deletes over the guard (more than 10 and 30 percent of live objects, or more than 100) pause the push until `confirmDeletes` is called with the token of that exact set.
 - `secrets` and `ssh-keys` sync only when policy allows `accountSyncSecrets`; nothing syncs when `accountSync` is off. The engine checks this, not the adapter.
 - A round never throws to its caller: failures become the namespace's `error` in status.
@@ -125,3 +130,134 @@ External OpenCode's policy entries are outside the managed switch file.
 `<catalog id>` carries a custom catalog's label, portable source and relative
 subpath. Git identity is a device selection and never enters the object. A
 feature write to settings preserves the local identity on a matching catalog.
+These adapters run on the OpenChamber server for web, Electron, hosted mobile and Capacitor. VS Code has no account-sync server. The server exposes per-machine switches and deferred or skipped items through `/api/openchamber-account/sync/status`.
+
+### secrets
+
+`provider/<integrationId>` holds a stored OpenCode API key. The SDK's stored-credential list is separate from launch-environment projection. A provider with multiple stored keys is left alone until there is one unambiguous key for the sync slot. The import leaves any OAuth login selected and intact.
+
+`env/user/<NAME>` and `env/project/<P>/<NAME>` hold saved environment variables and secrets. Project imports wait for a local project with identity `<P>`. Project commands and agent settings stay local. `git-identity/<id>` holds the portable profile with its ID, with signing paths under home rewritten. Legacy private fields remain local. `extension/<id>/<account>` holds a static source-control extension credential and preserves its credential ID. The source-control importer updates only the matching PAT.
+
+`config/document/<field path>/<destination digest>` and `config/mcp/<server>/<field path>/<destination digest>` carry inline OpenCode and MCP credentials. A credential arriving before its definition sits in a private, encrypted staging file. Its key is derived for this device and account incarnation, so staged values survive restart and key rotation without retaining another plaintext copy. Applying the definition moves the value into the owning config file and removes the staging entry. A secret arriving for an existing field updates the field through the same conditional config writer.
+
+Each import checks the expected revision inside its owning writer. File publication hooks and OpenCode credential events schedule rounds. The namespace debounces for 2 seconds, pads without compression, keeps hash-only bases and has no snapshot or conflict-body route. `accountSyncSecrets` gates the entire namespace.
+
+### ssh-keys
+
+The SSH namespace is off by default. Each fingerprint names the verified private key bytes, the original managed credential ID and its optional passphrase. The receiver verifies the fingerprint, creates a private file with a free name in its `.ssh` directory and registers that path through the managed credential store. Passphrases are separate OpenCode credentials. Imports roll back newly prepared files and credentials if registration fails. A tombstone removes the managed registration; existing key files are left in place. The namespace uses padded envelopes, hash-only bases and the secrets policy.
+
+### sign-ins
+
+`<provider>/<account>/<deviceId>` records an OAuth login on one device. The device's own login stores are authoritative for its records. Other devices' records go into an account-scoped metadata cache. Signing out removes only the record for that device. The metadata includes the provider, account, label and the information needed to open the existing sign-in flow. Access tokens, refresh tokens and launch credentials never appear in the record.
+
+`GET /api/openchamber-account/sign-ins` lists logins known on other devices and missing here, with device IDs and an action descriptor. An unreadable local source suppresses its suggestions and cannot produce sign-out tombstones. Claude uses the reported account when available and otherwise tracks login presence.
+
+### opencode-config
+
+One `opencode.json` item holds the global document outside `mcp`. If the device has only `opencode.jsonc`, the adapter uses that file. Project and custom layers stay local. Top-level fields merge independently and upload after 5 seconds. Backups and bases hold the portable form with secret references. Absolute paths inside home become relative to home; an outside path, a TLS client certificate or an opaque command argument makes an item machine-bound. The conditional config writer edits current top-level fields, so a config update leaves MCP alone and an MCP update leaves the rest of the document alone.
+
+Credential references are bound to their field and destination. Endpoints that resolve through environment or file substitutions stay local because the two machines may resolve them differently. A definition with a missing reference stays deferred as a unit. The engine only records a successful apply after it can read back the full canonical item. A secret tombstone authorizes removal of that revision; the config adapter removes it with the matching definition change. Deleting the field before the definition arrived would look like a local edit and could bring the definition back.
+
+### mcp
+
+Each key names one global server definition. It uses the default merge and a 5-second debounce. Header and environment values follow the same secret reference rules as OpenCode config. The MCP editor and sync share the conditional writer.
+
+OAuth tokens, redirect URIs, callback ports and MCP OAuth assignments stay local. An edit preserves the receiver's callback routing when it keeps an OAuth definition. A new server that uses OAuth needs to be authorized through the existing MCP settings.
+The knowledge namespaces use the server's `accountSync` policy. Web, Electron,
+hosted mobile, and Capacitor clients that use the server share these stores and
+routes. VS Code has no account-sync server and Capacitor has no on-device
+adapter here. Project keys use the Git identity. A path-only identity encodes
+an absolute checkout path, so its entries are listed as `machine-bound` and
+stay local. Incoming entries wait for an eligible checkout. Identity changes
+wake the adapters and retry deferred items. Scope reads and import checks use the
+owning stores, and the engine can back up canonical items before first sync.
+
+When an incomplete scope hides an item the engine already knows, the
+knowledge wrapper temporarily supplies its verified sync base for the scan.
+This keeps the entry visible long enough for an incoming tombstone to go
+through the engine's deferred path. Previously dirty entries resume with
+their last real hash and scan time after recovery. Uploads and tombstones
+for incomplete scopes are checked before the commit leaves the machine.
+
+### memory
+
+`global/<entryId>` and `project/<P>/<entryId>` hold individual memory entries.
+They merge by field and upload at idle, with a six-hour deadline; Memory
+panel edits upload immediately. `importEntry` preserves IDs and timestamps
+without running similarity matching. `readSyncEntries` distinguishes a failed
+scope from an empty one, and the store subscription distinguishes human edits
+from agent and import writes. The receiving store computes the threat flag
+locally. Dreaming history, snapshots and undo state are local.
+
+### notes
+
+`<P>/<id>` holds a personal note, including its original `origin.sessionId`.
+`importPersonalEntry` preserves the ID and timestamps. Fields merge
+independently, and the context subscription makes panel edits upload immediately.
+When all local checkouts use `.openchamber/notes-todos.json`, the scope is
+incomplete and incoming notes wait. Git carries the repository copies.
+
+### todos
+
+`<P>/<id>` holds a personal todo with its creation timestamp, completion and
+links. It uses the same store import, repository exclusion and upload
+schedule as notes. A todo whose plan or predecessor is missing waits for the
+target. The store checks the dependency graph before publishing an import.
+
+### plans
+
+`<P>/<planId>` holds exact markdown bytes and the personal plan's manifest
+fields. Manifest fields merge independently; `diff3` merges markdown and
+reports overlapping lines. Linked sessions, computed progress, shared
+markdown and checkout paths stay local. `importPersonalPlan` checks the
+manifest and raw-text revision under the context lock, then writes both.
+Panel writes use the context subscription, and the plan folder watcher
+detects edits outside OpenChamber. Both use the idle upload schedule.
+
+`GET /api/openchamber-account/sync/plan-conflict?key=…` returns ordered `chunks`.
+Clean chunks include the surrounding lines needed to assemble the file;
+conflict chunks contain the three versions of each overlap. The picker saves
+through `PUT /api/project-context/:projectId/plans/:planId` with `raw` and
+the current `expectedRaw`. The plan write advances its manifest edit time, so
+choosing the existing local text counts as a resolution. The wrapper records
+the plan's edit revision when it detects the conflict. It compares against
+that revision, so pinning the plan or scanning it again does not count as a
+resolution. The wrapper requeues resolved files before the next round and
+leaves the record of both sides for the engine to assign the next sequence.
+
+### tasks
+
+`<P>/<taskId>` holds an authored task definition. New imports go to the
+first sorted checkout; edits follow an existing unique copy. Run state,
+linked sessions, worktree cleanup settings and records, and loop approvals
+stay local. A task that depends on a local session for its model is
+machine-bound. `importScheduledTask` preserves the authored ID, checks the
+revision under the checkout lock and refreshes the scheduler after applying
+a change. `runsOn` follows the last enable, and the enabled intent merges with
+it as one field. An import can keep an already enabled local owner running or
+turn it off; it cannot start a task on the receiving device. Transfers take
+effect as devices reconcile.
+
+`loops/<file>` holds a regular markdown file in `~/.agents/loops`. The
+watcher picks up editor writes and the adapter keeps the file's bytes.
+Concurrent loop edits merge YAML fields and the prompt. A combined edit
+keeps the later side's YAML formatting where possible. If one side has
+unparseable frontmatter, the later whole file wins.
+The loop store writes imports atomically and holds the imported file paused
+until someone enables it on that machine. Repository loop files and task rows
+derived from any loop stay out of sync. Both task definitions and personal
+loop files upload after a five-second debounce.
+
+An imported loop has a stable file-based task ID. It keeps its own row
+when a locally authored task or loop has the same name.
+### extensions
+
+`extensions` has one global scope. A Git source key is `git_<SHA-256 of [URL, ref]>`; the item carries the resolved commit. A ZIP source key is `zip_<SHA-256 of the archive>`. The ZIP item carries the original archive bytes in base64 so the receiving device can run the standard ZIP installer with no dependence on the original download or local file. The 5 MB encoded-item limit includes that base64, so the effective ZIP limit is just under 3.75 MB. Older ZIP installations have no saved archive and become portable when reinstalled.
+
+Items contain the manifest ID, source, disabled state, and a digest-bound approval. The disabled field, source, and approval merge independently. The grant, scope and digest move together. The adapter excludes folder and bundled installs, checkout paths, Git identity selections, local folder bindings, service socket overrides, storage identities, extension data and accounts. A capability approval with an absolute filesystem or executable path stays local; home-relative manifest patterns travel with the approval.
+
+The guest store checks the revision under its write lock and runs new sources through the normal installer and its enterprise policy check. A local checkout at a different Git commit or an extension already installed from another source defers the incoming item. The local package and its data stay in place. Pending remote deletions disappear from the adapter's projection; this is how a disabled, retained package represents a tombstone without re-uploading it. A failed store read aborts the round.
+
+The engine resolves a concurrent edit and tombstone in favor of the edit, before calling an adapter. An offline approval can therefore bring an extension back. A tombstone that reaches the guest store disables the installed copy and leaves its local data.
+
+The store publication hook wakes sync on installs, Git updates, enable and disable changes, approvals, and removals. The store-file watcher covers edits made outside the app. The account routes expose the per-machine switch and deferred reasons. `GET /api/guests/sync-removals` lists IDs awaiting a local removal decision. The existing Guests routes expose missing grants and perform explicit enable or uninstall actions. Web and Electron use the server that owns the store; hosted and native mobile connections use that same server's state. VS Code has no extension store or adapter of its own.

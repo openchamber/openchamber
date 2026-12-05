@@ -5,6 +5,7 @@ import path from 'node:path';
 import { constants as fsConstants } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { withSourceControlFileLock } from '../source-control/file-lock.js';
+import { publishFileChange } from '../shared/file-publication.js';
 
 export interface ManagedSshCredentialRecord {
   id: string;
@@ -102,7 +103,7 @@ export function createManagedSshCredentialStore({ filePath, fsImpl = fs, lockWai
     if (!isString(id) || !id || id.trim() !== id || id.includes('\0')) return Promise.resolve(null);
     return enqueue(async () => (await readState()).keys.find((record) => record.id === id) ?? null);
   };
-  const writeState = async (keys: readonly ManagedSshCredentialRecord[]) => {
+  const writeState = async (keys: readonly ManagedSshCredentialRecord[], user = false) => {
     const input = { version: 1, keys };
     if (!isStore(input)) throw invalidStore();
     const state = parseStore(input);
@@ -116,9 +117,28 @@ export function createManagedSshCredentialStore({ filePath, fsImpl = fs, lockWai
       await fsImpl.rm(temporary, { force: true }).catch(() => {});
       throw error;
     }
+    publishFileChange(filePath, user);
     return state;
   };
   const replace = (keys: readonly ManagedSshCredentialRecord[]) => enqueue(() => writeState(keys));
+  const importCredential = <Result>(fingerprint: string, change: (current: ManagedSshCredentialRecord | null) => Promise<{
+    result: Result; next?: ManagedSshCredentialRecord | null; rollback?: () => Promise<void>;
+  }>) => enqueue(async () => {
+    const { keys } = await readState();
+    const matches = keys.filter((entry) => entry.fingerprint === fingerprint);
+    if (matches.length > 1) throw invalidStore();
+    const { result, next, rollback } = await change(matches[0] ?? null);
+    if (next === undefined) return result;
+    const remaining = keys.filter((entry) => entry !== matches[0]);
+    try {
+      if (next && (next.fingerprint !== fingerprint || remaining.length >= 256)) throw invalidStore();
+      await writeState(next ? [...remaining, next] : remaining);
+    } catch (error) {
+      await rollback?.();
+      throw error;
+    }
+    return result;
+  });
   const append = (record: ManagedSshCredentialRecord, { maxKeys = 256 } = {}) => {
     let committed = false;
     const operation = enqueue(async () => {
@@ -127,7 +147,7 @@ export function createManagedSshCredentialStore({ filePath, fsImpl = fs, lockWai
       if (current.keys.length >= maxKeys) {
         throw Object.assign(new Error('Managed SSH credential store is full'), { code: 'MANAGED_SSH_CREDENTIAL_LIMIT' });
       }
-      const state = await writeState([...current.keys, record]);
+      const state = await writeState([...current.keys, record], true);
       committed = true;
       return state;
     });
@@ -136,5 +156,5 @@ export function createManagedSshCredentialStore({ filePath, fsImpl = fs, lockWai
       throw error;
     });
   };
-  return Object.freeze({ read, lookup, replace, append });
+  return Object.freeze({ read, lookup, replace, append, importCredential });
 }

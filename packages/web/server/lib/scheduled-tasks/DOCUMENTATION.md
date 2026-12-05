@@ -655,6 +655,13 @@ it continues to live in the project config state store.
 
 ## Loop reconciliation rules
 
+Account sync imports personal loop markdown through `importFile`. The
+import checks the file revision under the same lock used by panel edits,
+then atomically replaces the file. The receiving machine puts a local hold
+on the file before publishing imported bytes; discovery leaves it disabled
+and checks cannot run until someone enables it here. The hold and
+repository loop approvals stay on the machine.
+
 `projectConfigRuntime.reconcileLoopTasks(projectID, loops)` runs inside the
 project write lock on every `syncProject` when the project path is known:
 

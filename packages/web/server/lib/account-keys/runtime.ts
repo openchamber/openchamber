@@ -65,7 +65,8 @@ type Entry = {
 };
 
 export type ChannelListener = (accountId: string, message: ChannelMessage | { t: 'open' }) => void;
-export type KeysListener = (accountId: string, access: KeyAccess | null) => void;
+export type EngineKeyAccess = KeyAccess & { initialKey(): Uint8Array };
+export type KeysListener = (accountId: string, access: EngineKeyAccess | null) => void;
 
 const DRAFT_TTL_MS = 30 * 60_000;
 const ENROLMENT_POLL_MS = 3_000;
@@ -153,7 +154,7 @@ export const createAccountKeysRuntime = (options: {
     if (!stopped) options.broadcast({ type: 'openchamber:account-keys.changed', properties: { accounts: snapshot() } });
   };
 
-  const keyAccess = (entry: Entry): KeyAccess | null => {
+  const keyAccess = (entry: Entry): EngineKeyAccess | null => {
     const unlocked = entry.unlocked;
     if (!unlocked || (entry.keys !== 'ready' && entry.keys !== 'rotating')) return null;
     const { keyspace, incarnation } = unlocked;
@@ -169,6 +170,11 @@ export const createAccountKeysRuntime = (options: {
         return namespaceDataKey(key, keyspace, incarnation, namespace);
       },
       objectIdKey: (namespace) => objectIdKey(current().keyring.idKey, keyspace, incarnation, namespace),
+      initialKey() {
+        const key = current().keyring.keys.get(1);
+        if (!key) throw new Error('The keyring misses its first key');
+        return key;
+      },
       async refresh() {
         await refreshEntry(entry);
         if (entry.keys !== 'ready' || entry.unlocked?.incarnation !== incarnation) {

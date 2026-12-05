@@ -2,7 +2,7 @@ import path from 'node:path';
 
 import { AccountCoreError, acceptObject, isReservedKey, type Compression } from '@openchamber/account-core';
 
-import type { ApplyOp, FirstSyncChoice, ItemBody, KeyAccess, SyncAdapter, SyncPolicy, SyncTransport } from './contracts.js';
+import type { ApplyOp, FirstSyncChoice, ItemBody, KeyAccess, Listing, SyncAdapter, SyncPolicy, SyncTransport } from './contracts.js';
 import { SyncTransportError } from './contracts.js';
 import { decodeStoredItem, encodeStoredItem, hashItem } from './item-codec.js';
 import { createObjectCodec, KeyRefreshError, UnknownGenerationError } from './object-codec.js';
@@ -18,6 +18,7 @@ export const SECRET_NAMESPACES = new Set(['secrets', 'ssh-keys']);
 const MAX_CONFLICT_RETRIES = 5;
 const MAX_APPLY_PASSES = 3;
 const FULL_READ_EVERY = 10;
+const HELD_REASON = 'The store holding this item could not be read';
 
 export type SyncEngineOptions = {
   dataDir: string;
@@ -55,6 +56,7 @@ export const createSyncEngine = (options: SyncEngineOptions) => {
   const board = createStatusBoard(options.adapters.map((adapter) => adapter.namespace), now, options.onStatus);
   let queue: Promise<void> = Promise.resolve();
   let rounds = 0;
+  const localSkips = new Map<string, NonNullable<Listing['skipped']>>();
 
   const loadEngine = async (): Promise<EngineState> => {
     const existing = await store.readEngine();
@@ -111,7 +113,13 @@ export const createSyncEngine = (options: SyncEngineOptions) => {
     board.set(namespace, { state: 'syncing' });
 
     const listing = await adapter.list();
+    localSkips.set(namespace, listing.skipped ?? []);
     const scopeComplete = new Map(listing.scopes.map((scope) => [scope.id, scope.complete]));
+    const listedKeys = new Set(listing.items.map((entry) => entry.key));
+    const isHeld = (key: string) => {
+      const item = state.items[key];
+      return !listedKeys.has(key) && !!item && item.localHash !== null && scopeComplete.get(item.scope) !== true;
+    };
     const locals = new Map<string, LocalView>();
     const reads = new Map<string, { item: ItemBody; revision: string }>();
     const scanned = new Map<string, { fingerprint: string; revision: string | null }>();
@@ -247,7 +255,13 @@ export const createSyncEngine = (options: SyncEngineOptions) => {
           item.localHash = local.hash;
           item.localT = local.t;
         }
-        if (decision.type === 'none') {
+        if (remote && isHeld(key)) {
+          item.pendingRemote = remote.record;
+          item.status = 'deferred';
+          item.reason = HELD_REASON;
+          await store.writePending(namespace, item.oid, remote.envelope);
+          pendingRemovals.delete(item.oid);
+        } else if (decision.type === 'none') {
           if (item.status === 'dirty' || item.status === 'orphaned') outgoing.add(key);
         } else if (decision.type === 'upload') {
           if (remote) item.remote = remote.record;
@@ -368,10 +382,10 @@ export const createSyncEngine = (options: SyncEngineOptions) => {
     await checkpoint('pull-saved', namespace);
 
     if (mode === 'pull-only') {
-      board.set(namespace, summarize(state));
+      board.set(namespace, summarize(namespace, state));
       return 'done';
     }
-    return push(adapter, engine, state, [...outgoing], readLocal);
+    return push(adapter, engine, state, [...outgoing].filter((key) => !isHeld(key)), readLocal);
   };
 
   const push = async (
@@ -403,7 +417,7 @@ export const createSyncEngine = (options: SyncEngineOptions) => {
     }
     if (candidates.length === 0) {
       await saveNamespace(adapter, state);
-      board.set(namespace, summarize(state));
+      board.set(namespace, summarize(namespace, state));
       return 'done';
     }
     const prepared = await prepareOutgoing(adapter, codec, options.transport, options.keys.deviceId, candidates, state.items);
@@ -450,11 +464,11 @@ export const createSyncEngine = (options: SyncEngineOptions) => {
       await store.clearJournal(namespace);
       await checkpoint('push-saved', namespace);
     }
-    board.set(namespace, summarize(state));
+    board.set(namespace, summarize(namespace, state));
     return 'done';
   };
 
-  const summarize = (state: NamespaceState): Partial<NamespaceStatus> => {
+  const summarize = (namespace: string, state: NamespaceState): Partial<NamespaceStatus> => {
     const items = Object.entries(state.items);
     const titled = (key: string) => ({ key, title: key });
     const conflicts = items.filter(([, item]) => item.status === 'conflict').map(([key]) => titled(key));
@@ -466,7 +480,10 @@ export const createSyncEngine = (options: SyncEngineOptions) => {
       pending,
       conflicts,
       deferred: items.filter(([, item]) => item.status === 'deferred').map(([key, item]) => ({ key, reason: item.reason ?? '' })),
-      skipped: items.filter(([, item]) => item.status === 'skipped').map(([key]) => ({ ...titled(key), reason: 'too-large' as const })),
+      skipped: [
+        ...items.filter(([, item]) => item.status === 'skipped').map(([key]) => ({ ...titled(key), reason: 'too-large' as const })),
+        ...(localSkips.get(namespace) ?? []),
+      ],
       rejected: state.rejected.map((entry) => ({ oid: entry.oid, reason: entry.reason })),
       error: null,
     };
@@ -489,9 +506,9 @@ export const createSyncEngine = (options: SyncEngineOptions) => {
     }
   };
 
-  const enqueue = (task: () => Promise<void>): Promise<void> => {
+  const enqueue = <Result>(task: () => Promise<Result>): Promise<Result> => {
     const run = queue.then(task, task);
-    queue = run.catch(() => undefined);
+    queue = run.then(() => undefined, () => undefined);
     return run;
   };
 
@@ -524,6 +541,16 @@ export const createSyncEngine = (options: SyncEngineOptions) => {
       const local = item.localHash === null ? null : (await adapter.read(key)).item;
       return { base: base && hashItem(engine.hashKey, base) === item.baseHash ? base : null, local, remote };
     },
+    resolveConflict: (namespace: string, key: string) => enqueue(async () => {
+      const state = await store.readNamespace(namespace);
+      const item = state?.items[key];
+      if (!state || !item || item.status !== 'conflict') return false;
+      item.status = 'dirty';
+      item.reason = null;
+      item.conflictLocalHash = null;
+      await store.writeNamespace(namespace, state);
+      return true;
+    }),
     confirmDeletes: (namespace: string, token: string) => enqueue(async () => {
       const state = await store.readNamespace(namespace);
       if (!state) return;

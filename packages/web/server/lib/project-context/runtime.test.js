@@ -213,6 +213,36 @@ afterEach(async () => {
   await fsPromises.rm(projectsDirPath, { recursive: true, force: true });
 });
 
+test('personal import preserves note ids, times, and provenance and refuses stale writes', async () => {
+  const note = { id: 'preserved', body: 'A note', source: 'selection', createdAt: 10, updatedAt: 20, pinned: false, origin: { sessionId: 'original' } };
+  const insert = (current) => current === null;
+  expect(await runtime.importPersonalEntry(PROJECT_ID, 'notes', note.id, note, insert, () => true)).toBe('applied');
+  expect(await runtime.importPersonalEntry(PROJECT_ID, 'notes', note.id, null, insert, () => true)).toBe('changed');
+  expect(await runtime.readPersonalEntries(PROJECT_ID, 'notes')).toEqual([note]);
+});
+
+test('a failed plan manifest import restores the previous markdown and publishes nothing', async () => {
+  const { plan } = await runtime.createPlan(PROJECT_ID, { title: 'Original', body: 'Body' });
+  const original = await runtime.readPersonalPlan(PROJECT_ID, plan.id);
+  const changes = [];
+  const refusing = createProjectContextRuntime({
+    fsPromises: {
+      ...fsPromises,
+      rename: async (from, to) => {
+        if (to.endsWith('context.json')) throw new Error('test manifest write refused');
+        return fsPromises.rename(from, to);
+      },
+    },
+    path, projectsDirPath,
+  });
+  const stop = refusing.subscribe((hint) => changes.push(hint));
+  await expect(refusing.importPersonalPlan(PROJECT_ID, plan.id, { plan: { ...original.plan, pinned: true }, raw: '# New text' },
+    (current) => current?.raw === original.raw, () => true)).rejects.toThrow('test manifest write refused');
+  expect(await runtime.readPersonalPlan(PROJECT_ID, plan.id)).toEqual(original);
+  stop();
+  expect(changes).toEqual([]);
+});
+
 describe('projectId validation', () => {
   test('rejects traversal and empty ids', async () => {
     await expect(runtime.readContext('../escape')).rejects.toThrow('unsupported characters');

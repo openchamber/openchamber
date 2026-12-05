@@ -85,7 +85,7 @@ export const registerScheduledTaskRoutes = (app: Application, dependencies: Sche
     }
 
     try {
-      return res.json(await scheduledTaskService.upsert(projectID, taskInput));
+      return res.json(await scheduledTaskService.upsert(projectID, taskInput, { origin: 'user' }));
     } catch (error) {
       const fields = controlErrorFields(error);
       if (isStatusCode(fields?.statusCode)) return res.status(fields.statusCode).json({ error: fields.message });
@@ -136,7 +136,7 @@ export const registerScheduledTaskRoutes = (app: Application, dependencies: Sche
     }
 
     try {
-      return res.json({ tasks: await scheduledTaskService.remove(projectID, taskID) });
+      return res.json({ tasks: await scheduledTaskService.remove(projectID, taskID, { origin: 'user' }) });
     } catch (error) {
       const fields = controlErrorFields(error);
       if (isStatusCode(fields?.statusCode)) return res.status(fields.statusCode).json({ error: fields.message });

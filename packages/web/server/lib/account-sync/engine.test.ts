@@ -176,6 +176,31 @@ describe('safety', () => {
     expect(await a.read('p2/elsewhere.md')).toBe('only the folder left b');
   });
 
+  it('holds an unsent edit and incoming changes while its store cannot be read', async () => {
+    const a = await makeInstance('a');
+    const b = await makeInstance('b');
+    await a.write('p1/held.md', 'original');
+    await a.write('p2/other.md', 'other');
+    await a.sync();
+    await b.sync();
+    await a.write('p1/held.md', 'an unsent edit on a');
+    await a.engine.syncNamespace(NAMESPACE, 'pull-only');
+    a.adapter.hooks.unreadableScopes = new Set(['p1']);
+    await b.write('p1/held.md', 'b edits the same item, longer');
+    await b.sync();
+    await a.write('p2/other.md', 'other still syncs');
+    await a.sync();
+    expect(server.rows(NAMESPACE).filter((row) => row.deleted)).toHaveLength(0);
+    expect(statusOf(a)?.deferred.map((entry) => entry.key)).toEqual([logicalKey('p1', 'held.md')]);
+    await b.sync();
+    expect(await b.read('p2/other.md')).toBe('other still syncs');
+    expect(await b.read('p1/held.md')).toBe('b edits the same item, longer');
+    a.adapter.hooks.unreadableScopes = new Set();
+    await a.sync();
+    await b.sync();
+    expect(await a.read('p1/held.md')).toBe(await b.read('p1/held.md'));
+  });
+
   it('holds a mass delete until that exact set is confirmed', async () => {
     const a = await makeInstance('a');
     const b = await makeInstance('b');

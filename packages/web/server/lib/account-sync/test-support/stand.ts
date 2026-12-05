@@ -6,14 +6,15 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import type { JsonObject } from '@openchamber/account-core';
+import { z } from 'zod';
 
 import type { SyncPolicy } from '../contracts.js';
 import type { SyncStatusSnapshot } from '../status.js';
 import { startFakeSyncServer, type FakeSyncServer } from './fake-sync-server.js';
 import { newSharedKeyring } from './test-keys.js';
-import { isString } from '../../shared/object-guards.js';
 
 const serverEntry = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../index.js');
+const bundledOpenCode = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../../electron/resources/opencode-server');
 
 export type StandInstance = {
   name: string;
@@ -34,9 +35,11 @@ export type Stand = { server: FakeSyncServer; instances: StandInstance[]; stop()
 const freePort = () => new Promise<number>((resolve, reject) => {
   const probe = createServer();
   probe.listen(0, '127.0.0.1', () => {
-    const address = probe.address();
-    const port = address && !isString(address) ? address.port : 0;
-    probe.close(() => resolve(port));
+    const address = z.object({ port: z.number() }).safeParse(probe.address());
+    probe.close(() => {
+      if (address.success) resolve(address.data.port);
+      else reject(address.error);
+    });
   });
   probe.on('error', reject);
 });
@@ -46,9 +49,10 @@ const cleanEnv = (): NodeJS.ProcessEnv => Object.fromEntries(Object.entries(proc
 
 const settle = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms); });
 
-export const startStand = async ({ instances = 2, extraEnv = {}, startOpenCode = false }: {
+export const startStand = async ({ instances = 2, extraEnv = {}, deviceEnv = {}, startOpenCode = false }: {
   instances?: number;
   extraEnv?: Record<string, string>;
+  deviceEnv?: Record<string, Record<string, string>>;
   startOpenCode?: boolean;
 } = {}): Promise<Stand> => {
   const server = await startFakeSyncServer();
@@ -72,12 +76,14 @@ export const startStand = async ({ instances = 2, extraEnv = {}, startOpenCode =
     let port = 0;
     const start = async () => {
       port = await freePort();
+      const launchEnv = cleanEnv();
+      if (!startOpenCode) launchEnv.OPENCHAMBER_SKIP_OPENCODE_START = 'true';
       child = spawn(process.execPath, [serverEntry, '--port', String(port)], {
         env: {
-          ...cleanEnv(), HOME: home, XDG_CONFIG_HOME: xdgConfig, XDG_DATA_HOME: path.join(base, 'xdg-data'),
+          ...launchEnv, HOME: home, XDG_CONFIG_HOME: xdgConfig, XDG_DATA_HOME: path.join(base, 'xdg-data'),
           XDG_CACHE_HOME: path.join(base, 'xdg-cache'), XDG_STATE_HOME: path.join(base, 'xdg-state'),
           OPENCHAMBER_DATA_DIR: dataDir, OPENCHAMBER_RELAY_HOST: 'off', OPENCHAMBER_ACCOUNT_SYNC_DEV_CONFIG: configFile,
-          OPENCHAMBER_SKIP_OPENCODE_START: startOpenCode ? undefined : 'true', ...extraEnv,
+          OPENCHAMBER_BUNDLED_OPENCODE_SERVER_DIR: bundledOpenCode, ...extraEnv, ...deviceEnv[name],
         },
         stdio: ['ignore', 'pipe', 'pipe'],
         detached: true,
@@ -112,7 +118,7 @@ export const startStand = async ({ instances = 2, extraEnv = {}, startOpenCode =
       async syncNow(namespace) {
         await instance.api('/api/openchamber-account/sync/now', { body: namespace ? { namespace } : {} });
       },
-      syncStatus: () => instance.api('/api/openchamber-account/sync/status'),
+      syncStatus: () => instance.api<{ configured: boolean; policy: SyncPolicy; status: SyncStatusSnapshot | null }>('/api/openchamber-account/sync/status'),
       async restart() {
         const current = child;
         if (current?.pid) process.kill(-current.pid, 'SIGTERM');
@@ -125,25 +131,27 @@ export const startStand = async ({ instances = 2, extraEnv = {}, startOpenCode =
   };
 
   const started: StandInstance[] = [];
-  for (let index = 0; index < instances; index++) started.push(await launch(index));
-  return {
-    server,
-    instances: started,
-    async stop() {
-      for (const child of children) {
-        if (child.pid && child.exitCode === null) {
-          try {
-            process.kill(-child.pid, 'SIGTERM');
-          } catch {
-            continue;
-          }
+  const stop = async () => {
+    for (const child of children) {
+      if (child.pid && child.exitCode === null) {
+        try {
+          process.kill(-child.pid, 'SIGTERM');
+        } catch {
+          continue;
         }
       }
-      await settle(500);
-      await server.close();
-      await fs.rm(root, { recursive: true, force: true });
-    },
+    }
+    await settle(500);
+    await server.close();
+    await fs.rm(root, { recursive: true, force: true });
   };
+  try {
+    for (let index = 0; index < instances; index++) started.push(await launch(index));
+    return { server, instances: started, stop };
+  } catch (error) {
+    await stop();
+    throw error;
+  }
 };
 
 export const check = (condition: boolean, message: string): void => {

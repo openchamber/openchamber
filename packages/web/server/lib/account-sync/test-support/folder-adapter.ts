@@ -13,6 +13,7 @@ export type FolderAdapterHooks = {
   mergeText?: boolean;
   schemaVersion?: number;
   absentScopes?: Set<string>;
+  unreadableScopes?: Set<string>;
 };
 
 const revisionOf = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('base64url');
@@ -60,12 +61,13 @@ export const createFolderAdapter = (root: string, hooks: FolderAdapterHooks = {}
     scopeOf,
     async list(): Promise<Listing> {
       if (hooks.failList) throw new Error('The store could not be read');
-      const scopes = (await fs.readdir(root, { withFileTypes: true })).filter((entry) => entry.isDirectory()).map((entry) => ({ id: entry.name, complete: true }));
+      const scopes = (await fs.readdir(root, { withFileTypes: true })).filter((entry) => entry.isDirectory())
+        .map((entry) => ({ id: entry.name, complete: !hooks.unreadableScopes?.has(entry.name) }));
       const items = [];
       for (const file of await walk(root)) {
         const stat = await fs.stat(path.join(root, file));
         const parts = file.split('/');
-        if (parts.length < 2) continue;
+        if (parts.length < 2 || hooks.unreadableScopes?.has(parts[0] ?? '')) continue;
         items.push({ key: logicalKey(...parts), scope: parts[0] ?? '', fingerprint: `${stat.mtimeMs}:${stat.size}` });
       }
       return { scopes, items };

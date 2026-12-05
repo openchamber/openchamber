@@ -2,6 +2,7 @@ import { isPlainObject, isString } from '../shared/guards.js';
 import fs from 'node:fs/promises';
 import fsSync from 'node:fs';
 import path from 'node:path';
+import { publishFileChange } from '../shared/file-publication.js';
 import os from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { updateRawSettingsFile } from '../settings/settings-update-read.js';
@@ -313,7 +314,7 @@ function publicCredential(credential: AuthCredentialFields, instance: { credenti
 export function createGitHubAuthStore({ filePath, fsImpl = fs, lockWaitMs = 2_000 }: StoreOptions = {}) {
   if (!validText(filePath)) throw new TypeError('GitHub auth file path is required');
   let transactions = Promise.resolve();
-  const writeState = async (state: LocalState) => {
+  const writeState = async (state: LocalState, user = false) => {
     await fsImpl.mkdir(path.dirname(filePath), { recursive: true });
     const temporary = `${filePath}.${randomUUID()}.tmp`;
     try {
@@ -324,6 +325,7 @@ export function createGitHubAuthStore({ filePath, fsImpl = fs, lockWaitMs = 2_00
       await fsImpl.rm(temporary, { force: true }).catch(() => {});
       throw error;
     }
+    publishFileChange(filePath, user);
   };
   const readState = async () => {
     let encoded: string;
@@ -349,10 +351,10 @@ export function createGitHubAuthStore({ filePath, fsImpl = fs, lockWaitMs = 2_00
     return next;
   };
   const read = <Result>(operation: (state: LocalState) => Result) => transaction(async () => operation(await readState()));
-  const mutate = <Result>(operation: (state: LocalState) => { changed: boolean | AuthJson | undefined; value: Result }) => transaction(async () => {
+  const mutate = <Result>(operation: (state: LocalState) => { changed: boolean | AuthJson | undefined; value: Result }, user = false) => transaction(async () => {
     const state = await readState();
     const result = operation(state);
-    if (result.changed) await writeState(state);
+    if (result.changed) await writeState(state, user);
     return result.value;
   });
   const instanceOf = (state: LocalState, host: Host) => state.instances[normalizeInstance(host)] ?? emptyInstance();
@@ -413,7 +415,7 @@ export function createGitHubAuthStore({ filePath, fsImpl = fs, lockWaitMs = 2_00
       instance.cliLogin = null;
       state.instances[hostKey] = instance;
       return { changed: true, value: credential };
-    }),
+    }, true),
     activateForHost: (host: Host, credentialId: string) => mutate((state) => {
       const instance = state.instances[normalizeInstance(host)];
       if (!instance?.credentials.some((credential) => credential.credentialId === credentialId && credential.status === 'valid')) {
@@ -445,7 +447,7 @@ export function createGitHubAuthStore({ filePath, fsImpl = fs, lockWaitMs = 2_00
       chooseActive(instance);
       retainInstance(instances, normalizeInstance(host), instance);
       return { changed: true, value: true };
-    }),
+    }, true),
     setCliDisabledForHost: (host: Host, disabled: boolean) => mutate((state) => {
       const hostKey = normalizeInstance(host);
       const instance = instanceOf(state, hostKey);
@@ -476,6 +478,9 @@ export function createGitHubAuthStore({ filePath, fsImpl = fs, lockWaitMs = 2_00
 
   return Object.freeze({
     ...hostMethods,
+    listOAuthAccounts: () => read((state) => Object.entries(state.instances).flatMap(([instance, { credentials }]) => credentials
+      .filter(({ source, status }) => source === 'oauth' && status === 'valid')
+      .map(({ providerUserId, user }) => ({ provider: 'github', instance, account: providerUserId, label: user.login })))),
     listAccounts: () => hostMethods.listAccountsForHost('github.com'),
     setAccount: (args: SaveCredential) => hostMethods.setAccountForHost('github.com', args),
     markInvalid: (credentialId: GitHubErrorIdentity['accountId'], reason?: string) => hostMethods.markInvalidForHost('github.com', credentialId, reason),

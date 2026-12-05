@@ -182,6 +182,11 @@ export const createAgentMemoryRuntime = (deps: MemoryRuntimeDependencies) => {
       : `mem_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`);
 
   const writeLocks = new Map<string, Promise<void>>();
+  const listeners = new Set<(hint?: { origin: 'user' }) => void>();
+  const subscribe = (listener: (hint?: { origin: 'user' }) => void) => {
+    listeners.add(listener);
+    return () => { listeners.delete(listener); };
+  };
 
   const sanitizeProjectId = (projectId: string | undefined) => {
     const value = asNonEmptyString(projectId);
@@ -256,24 +261,43 @@ export const createAgentMemoryRuntime = (deps: MemoryRuntimeDependencies) => {
     }
   };
 
-  const read = async (target: MemoryTarget) => {
-    const resolved = resolveTarget(target);
+  const readResolved = async (resolved: ResolvedMemoryTarget, strict = false) => {
     const stored = await readJson(resolved.filePath);
 
     if (!stored.missing) {
       if (!stored.value || !Array.isArray(stored.value.entries)) {
         throw new Error('Stored agent memory is malformed');
       }
-      return {
-        version: MEMORY_VERSION,
-        entries: sanitizeEntries(stored.value.entries, Date.now(), resolved.scope),
-      };
+      const entries = sanitizeEntries(stored.value.entries, strict ? 0 : Date.now(), resolved.scope);
+      if (strict && entries.length !== stored.value.entries.length) throw new Error('Stored agent memory has incomplete entries');
+      return { version: MEMORY_VERSION, entries };
     }
     return createEmptyMemory();
   };
+  const read = async (target: MemoryTarget) => readResolved(resolveTarget(target));
+  const readSyncEntries = async (target: MemoryTarget) => readResolved(resolveTarget(target), true);
 
-  const write = async (resolved: ResolvedMemoryTarget, entries: MemoryEntry[]) => {
+  const write = async (resolved: ResolvedMemoryTarget, entries: MemoryEntry[], hint?: { origin: 'user' }) => {
     await writeJsonAtomic(resolved.filePath, { version: MEMORY_VERSION, entries });
+    for (const listener of listeners) listener(hint);
+  };
+
+  const importEntry = (target: MemoryTarget, id: string, value: MemoryEntry | null, matches: (entry: MemoryEntry | null) => boolean, targetStillMatches: () => boolean) => {
+    const resolved = resolveTarget(target);
+    return withWriteLock(resolved.key, async () => {
+      if (!targetStillMatches()) return 'unavailable';
+      const current = await readResolved(resolved, true);
+      const existing = current.entries.find((entry) => entry.id === id) ?? null;
+      if (!matches(existing)) return 'changed';
+      const entries = current.entries.filter((entry) => entry.id !== id);
+      if (value) {
+        const [entry] = sanitizeEntries([value], Date.now(), resolved.scope);
+        if (!entry || entry.id !== id || entries.length >= limitForScope(resolved.scope)) return 'invalid';
+        entries.push(entry);
+      }
+      if (existing || value) await write(resolved, entries);
+      return 'applied';
+    });
   };
 
   const create = async (target: MemoryTarget, value: MemoryWriteInput) => {
@@ -333,7 +357,7 @@ export const createAgentMemoryRuntime = (deps: MemoryRuntimeDependencies) => {
     });
   };
 
-  const update = async (target: MemoryTarget, memoryId: string | undefined, patch: MemoryWriteInput) => {
+  const update = async (target: MemoryTarget, memoryId: string | undefined, patch: MemoryWriteInput, hint?: { origin: 'user' }) => {
     const resolved = resolveTarget(target);
     const id = asNonEmptyString(memoryId);
     if (!id) throw new Error('memoryId is required');
@@ -372,12 +396,12 @@ export const createAgentMemoryRuntime = (deps: MemoryRuntimeDependencies) => {
       delete updated.flagged;
       if (findThreatPattern(`${updated.title}\n${updated.body}`)) updated.flagged = true;
       const entries = current.entries.map((entry) => (entry.id === id ? updated : entry));
-      await write(resolved, entries);
+      await write(resolved, entries, hint);
       return { entry: updated, entries };
     });
   };
 
-  const remove = async (target: MemoryTarget, memoryId: string | undefined) => {
+  const remove = async (target: MemoryTarget, memoryId: string | undefined, hint?: { origin: 'user' }) => {
     const resolved = resolveTarget(target);
     const id = asNonEmptyString(memoryId);
     if (!id) throw new Error('memoryId is required');
@@ -388,7 +412,7 @@ export const createAgentMemoryRuntime = (deps: MemoryRuntimeDependencies) => {
         return { deleted: false, entries: current.entries };
       }
       const entries = current.entries.filter((entry) => entry.id !== id);
-      await write(resolved, entries);
+      await write(resolved, entries, hint);
       return { deleted: true, entries };
     });
   };
@@ -447,7 +471,7 @@ export const createAgentMemoryRuntime = (deps: MemoryRuntimeDependencies) => {
     });
   };
 
-  const undoDream = async (target: MemoryTarget) => {
+  const undoDream = async (target: MemoryTarget, hint?: { origin: 'user' }) => {
     const resolved = resolveTarget(target);
     return withWriteLock(resolved.key, async () => {
       const state = await readDreamState(target);
@@ -466,7 +490,7 @@ export const createAgentMemoryRuntime = (deps: MemoryRuntimeDependencies) => {
         if (!leftByPass.has(before.id) && !currentIds.has(before.id)) entries.push(before);
       }
       const restored = entries.sort((a, b) => b.updatedAt - a.updatedAt).slice(0, limitForScope(resolved.scope));
-      await write(resolved, restored);
+      await write(resolved, restored, hint);
       const record = { ...state.record, undone: true };
       await writeDreamState(resolved, { lastRunAt: state.lastRunAt, record, snapshot: null, after: null });
       return { entries: restored, record };
@@ -499,7 +523,7 @@ export const createAgentMemoryRuntime = (deps: MemoryRuntimeDependencies) => {
     }));
   };
 
-  return { read, readAll, create, update, remove, resolveTarget, readDreamState, recordDream, undoDream, adoptProjectMemory };
+  return { read, readAll, create, update, remove, importEntry, readSyncEntries, subscribe, resolveTarget, readDreamState, recordDream, undoDream, adoptProjectMemory };
 };
 
 export type AgentMemoryRuntime = ReturnType<typeof createAgentMemoryRuntime>;

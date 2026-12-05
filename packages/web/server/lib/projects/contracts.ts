@@ -132,6 +132,8 @@ export type ScheduledTask = {
   baseBranch?: string;
   cleanupWorktree?: boolean;
   targetSessionId?: string;
+  runsOn?: string;
+  syncEnabled?: boolean;
 };
 
 export interface ScheduledTaskStateResult {
@@ -173,8 +175,10 @@ export interface ScheduledTaskInput {
   loopFile?: unknown;
 }
 
+export type ScheduledTaskWriteOptions = { origin?: 'user'; localRunState?: boolean };
+
 export interface ScheduledTaskStore extends ScheduledTaskConfig {
-  upsertScheduledTask: (projectID: string, input: ScheduledTaskInput) => Promise<{ task: ScheduledTask; tasks: ScheduledTask[]; created: boolean }>;
+  upsertScheduledTask: (projectID: string, input: ScheduledTaskInput, options?: ScheduledTaskWriteOptions) => Promise<{ task: ScheduledTask; tasks: ScheduledTask[]; created: boolean }>;
   reconcileLoopTasks: (projectID: string, loops: Awaited<ReturnType<typeof discoverLoops>>) => Promise<ScheduledTask[]>;
   isLoopCheckApproved?: (projectID: string, loopFile: string, check: string) => Promise<boolean>;
   listScheduledWorktreeCleanups: () => Promise<ScheduledWorktreeCleanup[]>;

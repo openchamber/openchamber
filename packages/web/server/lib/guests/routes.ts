@@ -961,7 +961,7 @@ export const registerGuestRoutes = (app: Application, {
       const scope = guestGrantScope(guest);
       const store = await readExtensionStore(persistPath);
       const previousScope = store.capabilityScopes?.[guest.id];
-      await setCapabilityGrants(guest.id, persistPath, granted, granted.length > 0 ? scope : null);
+      await setCapabilityGrants(guest.id, persistPath, granted, granted.length > 0 ? scope : null, guest.packageRoot);
       if (granted.length === 0) {
         await stopGuestService(guest.id);
         await deactivated({ guestId: guest.id, guestName: guest.name });

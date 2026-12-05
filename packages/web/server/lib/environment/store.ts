@@ -46,6 +46,7 @@ const projectPatchSchema = z.object({
 
 type UserPatch = z.infer<typeof userPatchSchema>;
 type ProjectPatch = z.infer<typeof projectPatchSchema>;
+type SyncVariable = { variable?: string | undefined; secret?: string | undefined };
 
 export class EnvironmentStoreError extends Error {}
 
@@ -92,6 +93,7 @@ export const createEnvironmentStore = ({ filePath, savesSecrets = true, storageI
 
   let writeQueue: Promise<EnvironmentDocument | void> = Promise.resolve();
   let cached: EnvironmentDocument | null = null;
+  const changes = new Set<(hint?: { origin: 'user' }) => void>();
 
   const read = () => {
     if (cached) return cached;
@@ -126,10 +128,14 @@ export const createEnvironmentStore = ({ filePath, savesSecrets = true, storageI
     cached = document;
   };
 
-  const mutate = (change: (document: EnvironmentDocument) => EnvironmentDocument) => {
+  const mutate = (change: (document: EnvironmentDocument) => EnvironmentDocument, user = false) => {
     const run = writeQueue.then(() => {
-      const next = change(read());
-      write(next);
+      const current = readFromDisk();
+      const next = change(current);
+      if (next !== current) {
+        write(next);
+        for (const notify of changes) notify(user ? { origin: 'user' } : undefined);
+      }
       return next;
     });
     writeQueue = run.catch(() => undefined);
@@ -181,8 +187,8 @@ export const createEnvironmentStore = ({ filePath, savesSecrets = true, storageI
     return Object.keys(user).length > 0 ? { ...rest, user } : rest;
   };
 
-  const patchProject = (document: EnvironmentDocument, projectId: string, patch: ProjectPatch): EnvironmentDocument => {
-    const current = storedProject(document, projectId) ?? {};
+  const patchProject = (document: EnvironmentDocument, identity: string, patch: ProjectPatch): EnvironmentDocument => {
+    const current = storedEntry(document, identity) ?? {};
     const variables = applyVariablesPatch(current.variables, patch.variables);
     const command = patch.command === undefined ? current.command : (patch.command || undefined);
     const secrets = applyVariablesPatch(current.secrets, patch.secrets);
@@ -191,7 +197,7 @@ export const createEnvironmentStore = ({ filePath, savesSecrets = true, storageI
     if (command) entry.command = command;
     if (Object.keys(secrets).length > 0) entry.secrets = secrets;
     if ((patch.agents ?? current.agents !== false) === false) entry.agents = false;
-    return withEntry(document, storageIdOf(projectId), entry);
+    return withEntry(document, identity, entry);
   };
 
   const withEntry = (document: EnvironmentDocument, key: string, entry: StoredProject): EnvironmentDocument => {
@@ -224,7 +230,7 @@ export const createEnvironmentStore = ({ filePath, savesSecrets = true, storageI
   const updateUser = async (body: z.input<typeof userPatchSchema>) => {
     const patch = parseUserPatch(body);
     assertSavesSecrets(patch);
-    const next = await mutate((document) => patchUser(document, patch));
+    const next = await mutate((document) => patchUser(document, patch), true);
     return describeUserEntry(next.user);
   };
 
@@ -232,7 +238,7 @@ export const createEnvironmentStore = ({ filePath, savesSecrets = true, storageI
     if (!isProjectId(projectId)) throw new EnvironmentPatchError('Invalid project id');
     const patch = parseProjectPatch(body);
     assertSavesSecrets(patch);
-    const next = await mutate((document) => patchProject(document, projectId, patch));
+    const next = await mutate((document) => patchProject(document, storageIdOf(projectId), patch), true);
     return describeEntry(storedProject(next, projectId));
   };
 
@@ -249,10 +255,46 @@ export const createEnvironmentStore = ({ filePath, savesSecrets = true, storageI
       const removal = (names: EnvironmentVariables) => Object.fromEntries(Object.keys(names).map((env) => [env, null]));
       let next = document;
       if (Object.keys(expected.global).length > 0) next = patchUser(next, { secrets: removal(expected.global) });
-      if (projectId && Object.keys(expected.project).length > 0) next = patchProject(next, projectId, { secrets: removal(expected.project) });
+      if (projectId && Object.keys(expected.project).length > 0) next = patchProject(next, storageIdOf(projectId), { secrets: removal(expected.project) });
       return next;
     });
   };
 
-  return { userVariables, userSecrets, projectEntry, projectSecrets, hasProjectEntries, describeUser, describeProject, updateUser, updateProject, removeSecrets, adoptProject };
+  const readSyncEntries = () => {
+    cached = readFromDisk();
+    return { user: cached.user, projects: cached.projects };
+  };
+
+  const importVariable = async <Result>(
+    identity: string | null, name: string,
+    change: (current: SyncVariable | null) => { result: Result; next?: SyncVariable | null },
+  ) => {
+    if (!isVariableName(name) || (identity !== null && !isProjectId(identity))) throw new EnvironmentPatchError('Invalid environment key');
+    let outcome: { result: Result } | undefined;
+    await mutate((document) => {
+      const entry = identity === null ? document.user : storedEntry(document, identity);
+      const variable = ownValue(entry?.variables, name);
+      const secret = ownValue(entry?.secrets, name);
+      const current: SyncVariable = {};
+      if (variable !== undefined) current.variable = variable;
+      if (secret !== undefined) current.secret = secret;
+      const decision = change(Object.keys(current).length ? current : null);
+      outcome = decision;
+      if (decision.next === undefined) return document;
+      const input: UserPatch = { variables: { [name]: decision.next?.variable ?? null } };
+      if (secret !== undefined || decision.next?.secret !== undefined) input.secrets = { [name]: decision.next?.secret ?? null };
+      const patch = parseUserPatch(input);
+      assertSavesSecrets(patch);
+      if (identity === null) return patchUser(document, patch);
+      return patchProject(document, identity, patch);
+    });
+    if (!outcome) throw new EnvironmentStoreError('Environment import did not run');
+    return outcome.result;
+  };
+  const subscribeChanges = (notify: (hint?: { origin: 'user' }) => void) => {
+    changes.add(notify);
+    return () => { changes.delete(notify); };
+  };
+  return { userVariables, userSecrets, projectEntry, projectSecrets, hasProjectEntries, describeUser, describeProject, updateUser,
+    updateProject, removeSecrets, adoptProject, readSyncEntries, importVariable, subscribeChanges };
 };
