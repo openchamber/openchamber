@@ -75,4 +75,17 @@ describe('the message search store that closes when idle', () => {
       vi.useRealTimers();
     }
   });
+
+  it('forwards optimizeFts and close options through the idle-closing wrapper', async () => {
+    const closeCalls = [];
+    let optimizeCalls = 0;
+    const store = await createIdleClosingStore(async () => ({
+      optimizeFts: async () => { optimizeCalls += 1; },
+      close: async (options) => { closeCalls.push(options); },
+    }), { idleMs: 1_000 });
+    await store.optimizeFts();
+    await store.close({ skipMaintenance: true });
+    expect(optimizeCalls).toBe(1);
+    expect(closeCalls).toEqual([{ skipMaintenance: true }]);
+  });
 });

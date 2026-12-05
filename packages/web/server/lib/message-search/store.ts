@@ -441,7 +441,21 @@ export const openMessageSearchStore = (connection: SqliteConnection) => {
       return { hits, totals };
     },
 
-    close: () => connection.close(),
+    optimizeFts: () => {
+      connection.run("INSERT INTO messages_fts(messages_fts) VALUES('optimize')");
+    },
+
+    close: (options?: { skipMaintenance?: boolean }) => {
+      if (!options?.skipMaintenance) {
+        try {
+          connection.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+          connection.exec('PRAGMA optimize');
+        } catch (error) {
+          console.warn('[message-search] maintenance skipped on close:', error instanceof Error ? error.message : error);
+        }
+      }
+      connection.close();
+    },
   };
 };
 
