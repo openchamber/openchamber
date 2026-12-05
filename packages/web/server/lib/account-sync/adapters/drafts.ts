@@ -81,8 +81,16 @@ export const createDraftsAdapter = ({ sessionDraftsStore: store, projectIdentity
     const bytes = await readOptionalFile(file);
     return bytes ? fileItem(bytes) : null;
   };
-  const readItem = async (draft: StoredDraft, scope: string, root: string, attachmentId: string | null) =>
-    attachmentId ? attachmentItem(draft, attachmentId) : draftItem(scope, root, draft);
+  const draftView = async (draft: StoredDraft, scope: string, root: string) => {
+    const stamps = new Map<string, string>();
+    for (const attachment of draft.attachments) {
+      if (attachment.kind === 'data' && !attachment.pending && !isLocalOnly(attachment)) {
+        stamps.set(attachment.id, await store.attachmentStamp(draft.id, attachment.id));
+      }
+    }
+    const item = draftItem(scope, root, draft);
+    return { item, revision: revisionOf(JSON.stringify([revisionOf(item.body), [...stamps]])), stamps };
+  };
 
   const applyOne = async (op: ApplyOp): Promise<ApplyResult> => {
     const key = parseKey(op.key);
@@ -96,8 +104,9 @@ export const createDraftsAdapter = ({ sessionDraftsStore: store, projectIdentity
       const project = mapped.get(scope);
       if (!project) return keep('deferred', 'project unavailable');
       if (current && projectOf(current, mapped)?.[0] !== scope) return keep('deferred', 'draft id already used in another scope');
-      const item = current && await readItem(current, scope, project.directory, attachmentId);
-      if ((item ? revisionOf(item.body) : null) !== op.expectedRevision) {
+      const view = current && !attachmentId ? await draftView(current, scope, project.directory) : null;
+      const body = current && attachmentId ? await attachmentItem(current, attachmentId) : null;
+      if ((body ? revisionOf(body.body) : view?.revision ?? null) !== op.expectedRevision) {
         return { type: 'keep', value: { key: op.key, result: 'changed' } };
       }
       const value = { key: op.key, result: 'applied' as const, revision: op.type === 'put' ? revisionOf(op.item.body) : null };
@@ -110,10 +119,13 @@ export const createDraftsAdapter = ({ sessionDraftsStore: store, projectIdentity
           if (!detached && current?.attachments.some(isLocalOnly)) {
             return keep('deferred', 'draft has local-only attachments');
           }
-          return { type: 'attachment', attachmentId, data: null, value };
+          return {
+            type: 'remove-attachment', attachmentId, value, changed: { key: op.key, result: 'changed' },
+            matches: (bytes) => revisionOf(bytes) === op.expectedRevision,
+          };
         }
         if (detached) return keep('deferred', 'draft attachment not declared');
-        if (!item && !store.isOpen(id)) return keep('deferred', 'lazy');
+        if (!body && !store.isOpen(id)) return keep('deferred', 'lazy');
         if (op.item.contentType !== FILE_CONTENT_TYPE || op.item.body.length > MAX_ITEM_BYTES || Object.keys(op.item.meta).length !== 0) {
           return keep('rejected', 'invalid draft attachment body');
         }
@@ -136,9 +148,10 @@ export const createDraftsAdapter = ({ sessionDraftsStore: store, projectIdentity
           ...manifest, id, projectId: project.id, directory: path.join(project.directory, relativeDirectory),
           attachments: await Promise.all(attachments.map(async ({ key: _key, ...entry }) => {
             const old = current?.attachments.find((existing) => existing.id === entry.id);
-            const detached = current?.detachedAttachments?.some((existing) => existing.id === entry.id);
+            const detached = current?.detachedAttachments?.find((existing) => existing.id === entry.id);
             const ready = detached && await fileStamp(store.attachmentPath(id, entry.id));
-            return { ...entry, pending: ready ? undefined : old?.kind === 'data' ? old.pending : true as const };
+            const stamp = old?.kind === 'data' ? old.stamp : detached?.stamp;
+            return { ...entry, pending: ready ? undefined : old?.kind === 'data' ? old.pending : true as const, stamp };
           })),
         };
         const portable = draftItem(scope, project.directory, draft);
@@ -150,19 +163,20 @@ export const createDraftsAdapter = ({ sessionDraftsStore: store, projectIdentity
         const detachedAttachments = [
           ...current?.detachedAttachments ?? [],
           ...(current?.attachments.flatMap((entry) =>
-            entry.kind === 'data' && !entry.pending && !isLocalOnly(entry) ? [draftDataAttachmentSchema.parse(entry)] : [],
+            entry.kind === 'data' && !entry.pending && !isLocalOnly(entry)
+              ? [{ ...draftDataAttachmentSchema.parse(entry), stamp: entry.stamp ?? view?.stamps.get(entry.id) }]
+              : [],
           ) ?? []),
         ].filter((entry) => !attachments.some((incoming) => incoming.id === entry.id));
-        return {
-          type: 'draft', value,
-          draft: {
-            ...draft,
-            attachments: [...draft.attachments, ...localOnly],
-            detachedAttachments,
-            suppressedAttachmentNotes: localOnly.map((attachment) => attachment.id),
-            mentions,
-          },
+        const imported = {
+          ...draft,
+          attachments: [...draft.attachments, ...localOnly],
+          detachedAttachments,
+          suppressedAttachmentNotes: localOnly.map((attachment) => attachment.id),
+          mentions,
         };
+        const { revision } = await draftView(imported, scope, project.directory);
+        return { type: 'draft', value: { ...value, revision }, draft: imported };
       } catch {
         return keep('rejected', 'invalid draft item');
       }
@@ -182,7 +196,7 @@ export const createDraftsAdapter = ({ sessionDraftsStore: store, projectIdentity
       const mapped = await projects();
       const scopes = new Map([...mapped.keys()].map((id) => [id, { id, complete: true }]));
       const items = [];
-      for (const draft of (await store.readStore()).drafts) {
+      for (const draft of (await store.readForSync()).drafts) {
         const owner = projectOf(draft, mapped);
         if (!owner) {
           const scope = draft.projectId && scopes.get(projectIdentityRuntime.storageIdOf(draft.projectId));
@@ -190,15 +204,16 @@ export const createDraftsAdapter = ({ sessionDraftsStore: store, projectIdentity
           continue;
         }
         const [scope, { directory }] = owner;
-        items.push({ key: logicalKey(scope, draft.id), scope, fingerprint: revisionOf(draftItem(scope, directory, draft).body) });
+        const view = await draftView(draft, scope, directory);
+        items.push({ key: logicalKey(scope, draft.id), scope, fingerprint: view.revision });
         for (const attachment of draft.attachments) {
           if (attachment.kind !== 'data' || attachment.pending) continue;
-          const fingerprint = await fileStamp(store.attachmentPath(draft.id, attachment.id));
+          const fingerprint = view.stamps.get(attachment.id) ?? await store.attachmentStamp(draft.id, attachment.id);
           if (!fingerprint) throw new Error('Stored draft attachment is missing');
           items.push({ key: attachmentKey(scope, draft.id, attachment.id), scope, fingerprint });
         }
         for (const attachment of draft.detachedAttachments ?? []) {
-          const fingerprint = await fileStamp(store.attachmentPath(draft.id, attachment.id));
+          const fingerprint = await store.attachmentStamp(draft.id, attachment.id);
           if (fingerprint) items.push({ key: attachmentKey(scope, draft.id, attachment.id), scope, fingerprint });
         }
       }
@@ -208,7 +223,12 @@ export const createDraftsAdapter = ({ sessionDraftsStore: store, projectIdentity
       const parsed = parseKey(key);
       const project = parsed && (await projects()).get(parsed.scope);
       const draft = parsed && (await store.readStore()).drafts.find((entry) => entry.id === parsed.id);
-      const item = parsed && project && draft && await readItem(draft, parsed.scope, project.directory, parsed.attachmentId);
+      if (!parsed || !project || !draft) throw new Error('Draft item no longer exists');
+      if (!parsed.attachmentId) {
+        const { item, revision } = await draftView(draft, parsed.scope, project.directory);
+        return { item, revision };
+      }
+      const item = await attachmentItem(draft, parsed.attachmentId);
       if (!item) throw new Error('Draft item no longer exists');
       return { item, revision: revisionOf(item.body) };
     },

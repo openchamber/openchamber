@@ -145,6 +145,25 @@ try {
   await b.syncNow('drafts');
   await a.syncNow('drafts');
   check((await drafts(a)).every(({ id }) => id !== 'finish'), 'finishing a draft on B removes it on A');
+
+  await a.api('/api/session-drafts/pending-removal', {
+    method: 'PUT', body: { directory: pa.path, projectId: pa.id, text: 'Attachment pending on B', attachments: [small] },
+  });
+  await a.syncNow('drafts');
+  await b.syncNow('drafts');
+  const pending = (await drafts(b)).find(({ id }) => id === 'pending-removal');
+  if (!pending?.attachments.some((entry) => entry.kind === 'data' && entry.pending)) throw new Error('The removed attachment must still be pending on B');
+  const deletedBefore = stand.server.rows('drafts').filter(({ deleted }) => deleted).length;
+  await b.api('/api/session-drafts/pending-removal', {
+    method: 'PUT', body: { directory: pb.path, projectId: pb.id, text: 'Removed without opening', attachments: [] },
+  });
+  await b.syncNow('drafts');
+  await a.syncNow('drafts');
+  await a.syncNow('drafts');
+  const sourceUpload = await fetch(`${a.url}/api/session-drafts/pending-removal/attachments/small`);
+  const sourceFileExists = await fs.stat(path.join(a.dataDir, 'session-drafts', 'pending-removal', 'small')).then(() => true, () => false);
+  check(sourceUpload.status === 404 && !sourceFileExists && stand.server.rows('drafts').filter(({ deleted }) => deleted).length > deletedBefore,
+    'removing an unopened attachment deletes its bytes and tombstones the account object');
 } finally {
   await stand.stop();
 }

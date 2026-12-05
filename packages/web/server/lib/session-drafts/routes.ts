@@ -6,7 +6,7 @@ import type { Application } from '../shared/http-contracts.js';
 type FolderTargetResolver = (directory: string, projectDirectory: string, target: string) => string;
 
 export interface SessionDraftDependencies {
-  fsPromises: Pick<typeof import('node:fs/promises'), 'readFile' | 'mkdir' | 'writeFile' | 'rename' | 'unlink' | 'readdir' | 'rmdir'>;
+  fsPromises: Pick<typeof import('node:fs/promises'), 'readFile' | 'mkdir' | 'mkdtemp' | 'writeFile' | 'rename' | 'link' | 'unlink' | 'readdir' | 'rmdir' | 'stat'>;
   path: Pick<typeof import('node:path'), 'join' | 'resolve' | 'dirname'>;
   openchamberDataDir: string;
   onChanged?: (updatedAt: number) => void;
@@ -30,7 +30,7 @@ export const draftDataAttachmentSchema = z.object({
   kind: z.literal('data'), id, filename: z.string().max(1024), mimeType: z.string().max(256), size: z.number().int().nonnegative(),
 });
 const storedAttachmentSchema = z.discriminatedUnion('kind', [
-  draftDataAttachmentSchema.extend({ pending: z.literal(true).optional() }),
+  draftDataAttachmentSchema.extend({ pending: z.literal(true).optional(), stamp: z.string().optional() }),
   z.object({ kind: z.literal('path'), id, filename: z.string().max(1024), mimeType: z.string().max(256), size: z.number().int().nonnegative(), path: z.string().min(1).max(4096) }),
 ]);
 
@@ -48,7 +48,7 @@ export const storedDraftSchema = z.object({
   text: z.string().max(MAX_TEXT_LENGTH),
   mentions: z.array(z.string().max(4096)).max(500),
   attachments: z.array(storedAttachmentSchema).max(MAX_ATTACHMENTS),
-  detachedAttachments: z.array(draftDataAttachmentSchema).optional(),
+  detachedAttachments: z.array(draftDataAttachmentSchema.extend({ stamp: z.string().optional() })).optional(),
   attachmentNotes: z.array(draftAttachmentNoteSchema).max(MAX_ATTACHMENTS).optional(),
   suppressedAttachmentNotes: z.array(id).max(MAX_ATTACHMENTS).optional(),
   createdAt: z.number(),
@@ -123,8 +123,11 @@ const isMissingFileError = (error: unknown): error is { code: 'ENOENT' } => (
 type DraftImport<T> = { value: T } & (
   | { type: 'keep' }
   | { type: 'draft'; draft: StoredDraft | null }
-  | { type: 'attachment'; attachmentId: string; data: Uint8Array | null }
+  | { type: 'attachment'; attachmentId: string; data: Uint8Array }
+  | { type: 'remove-attachment'; attachmentId: string; matches: (bytes: Uint8Array) => boolean; changed: T }
 );
+
+const stableStamp = (stamp: string) => stamp.split(':').filter((_part, index) => index !== 2).join(':');
 
 export const createSessionDraftsStore = (dependencies: SessionDraftDependencies) => {
   const {
@@ -149,6 +152,16 @@ export const createSessionDraftsStore = (dependencies: SessionDraftDependencies)
     if (path.dirname(file) !== draftFolder(draftId)) throw new Error('Invalid attachment id');
     return file;
   };
+  const fileStamp = async (file: string) => {
+    try {
+      const { ino, mtimeMs, ctimeMs, size } = await fsPromises.stat(file);
+      return `${ino}:${mtimeMs}:${ctimeMs}:${size}`;
+    } catch (error) {
+      if (isMissingFileError(error)) return '';
+      throw error;
+    }
+  };
+  const attachmentStamp = (draftId: string, attachmentId: string) => fileStamp(attachmentPath(draftId, attachmentId));
   let queue = Promise.resolve();
   const serialize = <T,>(task: () => Promise<T>) => {
     const pending = queue.then(task, task);
@@ -178,6 +191,70 @@ export const createSessionDraftsStore = (dependencies: SessionDraftDependencies)
       throw error;
     }
   };
+
+  const removeCheckedAttachment = async (
+    draftId: string, attachmentId: string, confirm: (staged: string) => Promise<boolean>, beforeDelete?: () => Promise<void>,
+  ) => {
+    const file = attachmentPath(draftId, attachmentId);
+    const recoveryRoot = path.join(openchamberDataDir, 'session-drafts-recovery');
+    await fsPromises.mkdir(recoveryRoot, { recursive: true, mode: 0o700 });
+    const directory = await fsPromises.mkdtemp(path.join(recoveryRoot, `${draftId}-`));
+    const staged = path.join(directory, attachmentId);
+    try {
+      await fsPromises.rename(file, staged);
+    } catch (error) {
+      await fsPromises.rmdir(directory).catch(() => {});
+      if (isMissingFileError(error)) return false;
+      throw error;
+    }
+
+    let remove = false;
+    try {
+      if (!await confirm(staged)) return false;
+      await beforeDelete?.();
+      remove = true;
+      return true;
+    } finally {
+      if (!remove) {
+        const restored = await fsPromises.link(staged, file).then(() => true, (error) => {
+          if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) throw error;
+          return false;
+        });
+        if (restored) await fsPromises.unlink(staged);
+      } else {
+        await fsPromises.unlink(staged);
+      }
+      await fsPromises.rmdir(directory).catch(() => {});
+    }
+  };
+
+  const readForSync = () => serialize(async () => {
+    const store = await readStore();
+    const drafts = [];
+    for (const draft of store.drafts) {
+      const attachments = await Promise.all(draft.attachments.map(async (attachment) => {
+        if (attachment.kind !== 'data' || attachment.pending || attachment.stamp) return attachment;
+        const stamp = await attachmentStamp(draft.id, attachment.id);
+        return stamp ? { ...attachment, stamp } : attachment;
+      }));
+      const detached = draft.detachedAttachments ?? [];
+      const kept = [];
+      for (const attachment of detached) {
+        const stamp = await attachmentStamp(draft.id, attachment.id);
+        if (!stamp) continue;
+        const removed = stamp === attachment.stamp && await removeCheckedAttachment(
+          draft.id, attachment.id, async (file) => stableStamp(await fileStamp(file)) === stableStamp(stamp),
+        );
+        if (!removed) kept.push(attachment);
+      }
+      const unchanged = kept.length === detached.length && attachments.every((attachment, index) => attachment === draft.attachments[index]);
+      drafts.push(unchanged ? draft : { ...draft, attachments, detachedAttachments: kept });
+    }
+    if (drafts.every((draft, index) => draft === store.drafts[index])) return store;
+    const snapshot = { ...store, drafts };
+    await writeStore(snapshot);
+    return snapshot;
+  });
 
   const listeners = new Set<(origin?: 'user') => void>();
   const opening = new Map<string, Promise<void>>();
@@ -227,6 +304,7 @@ export const createSessionDraftsStore = (dependencies: SessionDraftDependencies)
       await fsPromises.unlink(tmp).catch(() => {});
       throw error;
     }
+    return attachmentStamp(draftId, attachmentId);
   };
 
   const importItem = <T>(draftId: string, plan: (current: StoredDraft | null) => Promise<DraftImport<T>>) => serialize(async () => {
@@ -239,25 +317,28 @@ export const createSessionDraftsStore = (dependencies: SessionDraftDependencies)
       if (change.draft && change.draft.id !== draftId) throw new Error('Draft id mismatch');
       await saveDraft(store, draftId, change.draft);
       if (!change.draft) await removeAttachmentFiles(draftId);
-    } else if (current?.detachedAttachments?.some((entry) => entry.id === change.attachmentId) && !change.data) {
+    } else if (change.type === 'remove-attachment') {
       id.parse(change.attachmentId);
-      await fsPromises.unlink(attachmentPath(draftId, change.attachmentId)).catch((error) => { if (!isMissingFileError(error)) throw error; });
-      await saveDraft(store, draftId, {
-        ...current, detachedAttachments: current.detachedAttachments.filter((entry) => entry.id !== change.attachmentId),
-      });
+      if (!current) return change.changed;
+      const detached = current.detachedAttachments?.some((entry) => entry.id === change.attachmentId);
+      const removed = await removeCheckedAttachment(
+        draftId, change.attachmentId, async (file) => change.matches(await fsPromises.readFile(file)),
+        () => saveDraft(store, draftId, {
+          ...current,
+          detachedAttachments: current.detachedAttachments?.filter((entry) => entry.id !== change.attachmentId),
+          attachments: detached ? current.attachments : current.attachments.map((entry) =>
+            entry.kind === 'data' && entry.id === change.attachmentId ? { ...entry, pending: true, stamp: undefined } : entry),
+        }),
+      );
+      if (!removed) return change.changed;
     } else {
       id.parse(change.attachmentId);
       const attachment = current?.attachments.find((entry) => entry.id === change.attachmentId);
       if (!current || attachment?.kind !== 'data') throw new Error('Draft attachment is missing from its draft');
-      const file = attachmentPath(draftId, change.attachmentId);
-      const pending = change.data ? undefined : true;
-      if (change.data) await writeAttachment(draftId, change.attachmentId, change.data);
-      if (attachment.pending !== pending) {
-        await saveDraft(store, draftId, {
-          ...current, attachments: current.attachments.map((entry) => entry === attachment ? { ...attachment, pending } : entry),
-        });
-      }
-      if (!change.data) await fsPromises.unlink(file).catch((error) => { if (!isMissingFileError(error)) throw error; });
+      const stamp = await writeAttachment(draftId, change.attachmentId, change.data);
+      await saveDraft(store, draftId, {
+        ...current, attachments: current.attachments.map((entry) => entry === attachment ? { ...attachment, pending: undefined, stamp } : entry),
+      });
     }
     announce();
     return change.value;
@@ -310,9 +391,9 @@ export const createSessionDraftsStore = (dependencies: SessionDraftDependencies)
           return res.status(413).json({ error: 'The draft\'s attachments are too large' });
         }
 
-        for (const { attachment, data } of prepared) {
-          if (!data) continue;
-          await writeAttachment(draftId.data, attachment.id, data);
+        for (const entry of prepared) {
+          if (!entry.data || entry.attachment.kind !== 'data') continue;
+          entry.attachment = { ...entry.attachment, stamp: await writeAttachment(draftId.data, entry.attachment.id, entry.data) };
         }
         const attachments = prepared.map(({ attachment }) => attachment);
         const detachedAttachments = existing?.detachedAttachments?.filter((entry) => !attachments.some((attachment) => attachment.id === entry.id));
@@ -385,7 +466,7 @@ export const createSessionDraftsStore = (dependencies: SessionDraftDependencies)
   };
 
   return {
-    registerRoutes, readStore, attachmentPath, importItem, openDraft,
+    registerRoutes, readStore, readForSync, attachmentPath, attachmentStamp, importItem, openDraft,
     isOpen: (draftId: string) => opening.has(draftId),
     subscribe(listener: (origin?: 'user') => void) {
       listeners.add(listener);

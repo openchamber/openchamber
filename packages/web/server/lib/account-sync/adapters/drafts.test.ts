@@ -3,7 +3,7 @@ import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { logicalKey } from '@openchamber/account-core';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { createSessionDraftsStore, type StoredDraft } from '../../session-drafts/routes.js';
+import { createSessionDraftsStore, type SessionDraftDependencies, type StoredDraft } from '../../session-drafts/routes.js';
 import { createAdapterPair, projectScope } from '../test-support/adapter-pair.js';
 import { createDraftsAdapter } from './drafts.js';
 
@@ -15,11 +15,11 @@ const draftKey = logicalKey(projectScope, 'draft');
 const smallKey = logicalKey(projectScope, 'draft', 'att', 'small');
 const largeKey = logicalKey(projectScope, 'draft', 'att', 'large');
 
-const setup = async (name: string, present = true) => {
+const setup = async (name: string, present = true, fsPromises: SessionDraftDependencies['fsPromises'] = fs) => {
   const machine = await pair.machine(name, present);
   const { directory, projectId, dataDir, deviceId } = machine;
   const store = createSessionDraftsStore({
-    fsPromises: fs, path, openchamberDataDir: dataDir,
+    fsPromises, path, openchamberDataDir: dataDir,
     onOpen: (): Promise<void> => host.engine.syncNamespace('drafts', 'pull-only'),
   });
   const adapter = createDraftsAdapter({ ...machine, sessionDraftsStore: store });
@@ -52,7 +52,7 @@ it('opens an imported draft with its original attachment on demand and finishes 
   await a.sync();
   await b.sync();
   expect(await b.draft()).toMatchObject({ directory: b.directory, projectId: b.projectId, createdAt: 12, updatedAt: 12 });
-  expect(await b.adapter.read(draftKey)).toEqual(await a.adapter.read(draftKey));
+  expect((await b.adapter.read(draftKey)).item).toEqual((await a.adapter.read(draftKey)).item);
   expect(b.status()?.deferred).toContainEqual({ key: smallKey, reason: 'lazy' });
   await expect(fs.stat(b.store.attachmentPath('draft', 'small'))).rejects.toHaveProperty('code', 'ENOENT');
   expect(pair.server.requests.some((request) => request.startsWith('GET /v1/sync/blobs/'))).toBe(true);
@@ -158,6 +158,51 @@ it('cleans up a portable attachment removed remotely without touching a local-on
   await a.sync();
   expect(await a.draft()).toMatchObject({ text: 'Remove the upload', attachments: [pathFile] });
   await expect(fs.stat(a.store.attachmentPath('draft', 'small'))).rejects.toHaveProperty('code', 'ENOENT');
+});
+
+it.each(['unchanged', 'edit during apply', 'edit after import', 'atomic replacement during cleanup'])('handles a pending upload removal: %s', async (scenario: string) => {
+  let replacingFile: string | null = null;
+  const replaceBeforeRemoval = async (file: string) => {
+    if (replacingFile !== file) return;
+    replacingFile = null;
+    const replacement = `${file}.editor`;
+    await fs.writeFile(replacement, new Uint8Array([3, 4, 5, 6]));
+    await fs.rename(replacement, file);
+  };
+  const a = await setup('a', true, {
+    ...fs,
+    async rename(from, to) {
+      await replaceBeforeRemoval(String(from));
+      await fs.rename(from, to);
+    },
+    async unlink(file) {
+      await replaceBeforeRemoval(String(file));
+      await fs.unlink(file);
+    },
+  });
+  const b = await setup('b');
+  await a.write('Pending upload', [
+    { id: 'small', kind: 'data', filename: 'small.bin', mimeType: 'application/octet-stream', size: 3 },
+    { id: 'local', kind: 'path', filename: 'local.txt', path: '/here/local-file', mimeType: 'text/plain', size: 1 },
+  ]);
+  await a.writeAttachment('small', new Uint8Array([0, 1, 2]));
+  await a.sync();
+  await b.sync();
+  expect(b.status()?.deferred).toContainEqual({ key: smallKey, reason: 'lazy' });
+
+  await b.write('Remove the pending upload', []);
+  await b.sync();
+  const file = a.store.attachmentPath('draft', 'small');
+  const edit = () => fs.writeFile(file, new Uint8Array([3, 4, 5, 6]));
+  if (scenario === 'edit during apply') a.beforeApply(edit);
+  await a.sync();
+  if (scenario === 'edit after import') await edit();
+  if (scenario === 'atomic replacement during cleanup') replacingFile = file;
+  await a.sync();
+  if (scenario !== 'unchanged') expect(await fs.stat(file)).toHaveProperty('size', 4);
+  else await expect(fs.stat(file)).rejects.toHaveProperty('code', 'ENOENT');
+  expect(pair.server.rows('drafts').filter(({ deleted }) => deleted)).toHaveLength(scenario === 'unchanged' ? 1 : 0);
+  expect(await a.draft()).toMatchObject({ text: 'Remove the pending upload', attachments: [{ id: 'local' }] });
 });
 
 it('does not delete an account draft when another checkout becomes the only local project', async () => {

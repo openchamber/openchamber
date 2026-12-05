@@ -339,10 +339,13 @@ remote discard defers if it would remove a draft holding local-only
 attachments; its downloaded files are kept too. Remote text edits can
 land while the local file references and confirmed absolute mentions stay
 on their owner. Local notes missing from the incoming manifest can be
-published again on the next local save. A manifest can hide a removed
-portable attachment before its tombstone arrives. The store keeps the
-bytes until the tombstone matches their revision. If a device discards a
-draft before opening its pending
+published again on the next local save. When a manifest removes a
+portable attachment, the source can clean up its unchanged file and publish
+the tombstone, even if the device that removed it never opened the file.
+The draft revision includes local file stamps to detect edits during the
+import. Cleanup compares the current file with its last saved stamp and
+preserves a file that changed independently of the draft.
+If a device discards a draft before opening its pending
 attachments, only a device that had materialized those bodies can send
 their tombstones with the current engine.
 

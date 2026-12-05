@@ -67,9 +67,18 @@ paths that stayed on another machine and are separate from sendable files.
 The draft list resolves merged folder targets through the folder store and
 keeps the original id in the persisted draft.
 
-A removed attachment may remain detached on disk until its sync tombstone
-arrives. Detached attachments are absent from HTTP responses, and the store
-uses the body revision to protect edits before unlinking the file.
+A manifest removal detaches the attachment from the draft. The next sync
+scan unlinks a detached file whose stamp matches its last saved stamp, so
+the source can publish a tombstone if the other device never opened the
+attachment. Detached attachments are absent from HTTP responses. The
+store initializes stamps for older saved files on their first sync scan.
+A stamp mismatch preserves the file. The store moves a removal candidate
+to a private staging directory before the final check. The rename changes
+the inode's change time, so that check compares its identity, size and
+modification time. If another writer
+replaces the attachment during the move, the store restores the changed
+file without overwriting a newer one. A file that cannot be restored
+remains under `session-drafts-recovery/`.
 
 ## TypeScript conversion boundary
 
