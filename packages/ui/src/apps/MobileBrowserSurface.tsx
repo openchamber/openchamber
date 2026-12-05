@@ -1,7 +1,7 @@
 import React from 'react';
 import { BrowserPane } from '@/components/browser/BrowserPane';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
-import { useDraftSpaceTarget } from '@/lib/spaces/useDraftSpaceTarget';
+import { useDraftRemoteTarget } from '@/lib/locations/useDraftRemoteTarget';
 import { panelContentDirectory } from '@/lib/spaces/space-creation-requests';
 import { SpacePreparing } from '@/components/session/spaces/SpacePreparing';
 import { previewFramesIsolated } from '@/lib/browser/mobileDevTunnel';
@@ -13,7 +13,7 @@ export const MobileBrowserSurface: React.FC<{
 }> = ({ visible, registerBackHandler }) => {
   const { t } = useI18n();
   const ownDirectory = useEffectiveDirectory();
-  const draftSpace = useDraftSpaceTarget();
+  const draftSpace = useDraftRemoteTarget();
   const siteDirectory = panelContentDirectory(draftSpace, ownDirectory);
   const [isolated, setIsolated] = React.useState<boolean | null>(null);
   React.useEffect(() => {

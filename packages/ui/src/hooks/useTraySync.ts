@@ -39,7 +39,7 @@ import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
 import { resolveProjectForSessionDirectory, normalizeProjectPath } from '@/lib/projectResolution';
 import { isSessionDirectoryAdmitted } from '@/sync/session-admission-rule';
 import { CHAT_DRAFT_PROJECT_ID, isChatDirectoryPath } from '@/lib/chatDirectories';
-import { isSpaceDirectory } from '@/lib/spaces/space-route';
+import { spaceIdOfLocation } from '@/lib/locations/location';
 import { getSessionPinList, isSessionPinned } from '@/lib/sessionPins';
 import { useSessionPinnedStore } from '@/stores/useSessionPinnedStore';
 import { sessionHasSidebarRow } from '@/lib/sidebarSessionRows';
@@ -390,7 +390,7 @@ const buildSnapshot = (instanceName: string, includeTray: boolean): TraySnapshot
     }
     return sessionHasSidebarRow(session, {
       isAdmitted,
-      isPlaced: isSpaceDirectory(directory)
+      isPlaced: spaceIdOfLocation(directory) !== null
         || resolveDirectoryProject(directory) !== null,
       isPinned: isSessionPinned(pinnedIds, session.directory, session.id),
       zones: sections,

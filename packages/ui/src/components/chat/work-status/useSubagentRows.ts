@@ -6,9 +6,9 @@ import type { Session } from '@/lib/opencode/model';
 import { getProviderModelDisplayName } from '@/lib/modelDisplay';
 import type { SubagentRun } from '@/lib/opencode/subagent-run';
 import { useSubagentReports } from './useSubagentReports';
+import { upstreamKeyOf } from '@/lib/locations/location';
 import { normalizePath } from '@/lib/pathNormalization';
 import { isWorkflowAgentSession } from '@/lib/sessionWorkflowMetadata';
-import { spaceIdOfDirectory } from '@/lib/spaces/space-route';
 import { useSessionWorkflowRuns } from '@/lib/workflows/store';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { resolveGlobalSessionDirectory } from '@/stores/useGlobalSessionsStore';
@@ -165,7 +165,7 @@ export const useSubagentRows = (sessionId: string | null, directory: string | nu
       if (id && kinds) requestsById.set(id, kinds);
     }
     const panelDirectory = normalizePath(directory);
-    const panelSpaceId = spaceIdOfDirectory(panelDirectory);
+    const panelUpstream = upstreamKeyOf(panelDirectory);
     const rows = children.map((child) => {
       const blocked = (permissions[child.id]?.length ?? 0) > 0 || Boolean(requestsById.get(child.id)?.includes('p'));
       const asked = (forms[child.id]?.length ?? 0) > 0 || Boolean(requestsById.get(child.id)?.includes('f'));
@@ -176,7 +176,7 @@ export const useSubagentRows = (sessionId: string | null, directory: string | nu
       const busy = ownBusy || waitingOnBackground;
       const failed = !busy && observed === 'failed';
       const snapshotCovers = statusReady === true && !statusInvalidated?.[child.id]
-        && panelDirectory !== null && spaceIdOfDirectory(normalizePath(child.directory)) === panelSpaceId;
+        && panelDirectory !== null && upstreamKeyOf(normalizePath(child.directory)) === panelUpstream;
       const done = !failed && !busy && (status === 'idle' || (!status && (snapshotCovers || observed === 'settled')));
       const finished = !blocked && !asked && (done || failed);
       const rank = blocked || asked ? 0 : busy ? 1 : finished ? 3 : 2;

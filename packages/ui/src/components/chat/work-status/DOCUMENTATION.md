@@ -1027,7 +1027,7 @@ Auto-discovery reuses a personal action when its name identifies a dev server or
 (`useProjectActionsRunner`) in `MainLayout` for the project
 `useProjectActionsContext` resolves. A managed
 Chat resolves to none. A draft waiting for a new space has no actions until the
-space runs, then runs them in the space (`useDraftSpaceTarget`). Three views read that runner through
+space runs, then runs them in the space (`useDraftRemoteTarget`). Three views read that runner through
 `projectActionsRunnerContext`:
 
 - the header's button (`HeaderProjectControls`): the shown action's

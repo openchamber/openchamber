@@ -13,7 +13,7 @@ import { useProjectsStore } from '@/stores/useProjectsStore';
 import { resolveProjectForSessionDirectory } from '@/lib/projectResolution';
 import { useSpaceProjectDirectory } from '@/lib/spaces/spaces-store';
 import { useSpaceNameOf } from '@/lib/spaces/space-mark';
-import { useDraftSpaceTarget } from '@/lib/spaces/useDraftSpaceTarget';
+import { useDraftRemoteTarget } from '@/lib/locations/useDraftRemoteTarget';
 import { panelContentDirectory } from '@/lib/spaces/space-creation-requests';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { resolveUsageTone } from '@/lib/quota';
@@ -71,7 +71,7 @@ export const WorkStatusPrimaryGroup: React.FC<Props> = ({ sessionId, directory, 
   const fetchStatus = useGitStore((state) => state.fetchStatus);
   const clearDiffCache = useGitStore((state) => state.clearDiffCache);
 
-  const draftSpace = useDraftSpaceTarget();
+  const draftSpace = useDraftRemoteTarget();
   const repositoryDirectory = sessionId ? directory : panelContentDirectory(draftSpace, directory);
   const { gitDirectory } = useNestedGitDirectory(repositoryDirectory, { enabled: showRepository });
 

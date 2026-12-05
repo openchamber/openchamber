@@ -10,7 +10,7 @@ import { syncDebug } from "./debug"
 import { opencodeClient } from "@/lib/opencode/client"
 import { resolveGlobalSessionDirectory, useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore"
 import { isSpaceDirectoryStopped } from "@/lib/spaces/spaces-store"
-import { isSpaceDirectory } from "@/lib/spaces/space-route"
+import { traitsOf } from "@/lib/locations/traits"
 import { applyGlobalSessionStatusEvents, buildActiveListReconcileEvents, watchGlobalSessionStatusWrites } from "./global-session-status"
 import { getRuntimeKey } from "@/lib/runtime-switch"
 import { getImperativeSessionMessageLoader } from "./session-message-loader"
@@ -98,7 +98,7 @@ export async function reconcileActivityAfterGap(childStores: ChildStoreManager):
     const activeSessionIds = new Set(Object.keys(active))
     const events = buildActiveListReconcileEvents(activeSessionIds, {
       skip: (sessionId) => writes.touched.has(sessionId) || hasPromptInFlight(sessionId),
-      covers: (directory) => !isSpaceDirectory(directory),
+      covers: (directory) => !traitsOf(directory).ownServer,
       resolveDirectory: (sessionId) => {
         const session = useGlobalSessionsStore.getState().entityById.get(sessionId)
         return session ? resolveGlobalSessionDirectory(session) : null

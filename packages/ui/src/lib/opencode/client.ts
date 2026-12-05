@@ -26,7 +26,7 @@ import { runtimeFetch } from "@/lib/runtime-fetch"
 import { captureRuntimeCleanup } from "@/lib/runtime-cleanup"
 import { clearOpenCodeTrustPause, forgetOpenCodeTrustDeclines, isDeliberateOpenCodeRequest, openCodeTrustRefusalDirectory, requestOpenCodeTrust } from "@/lib/opencodeTrust"
 import { isRelayModeActive } from "@/lib/relay/runtime-tunnel"
-import { isSpaceDirectory } from "@/lib/spaces/space-route"
+import { traitsOf } from "@/lib/locations/traits"
 import { isSpaceDirectoryStopped, spaceMarkSchema, spaceProjectDirectoryOf, type SpaceMark } from "@/lib/spaces/spaces-store"
 import { captureRuntimeInstance, getRuntimeKey } from "@/lib/runtime-switch"
 import { getRegisteredRuntimeAPIs } from "@/contexts/runtimeAPIRegistry"
@@ -895,7 +895,7 @@ class OpencodeService {
   async listSessionsPage(options: SessionListOptions = {}): Promise<SessionPage> {
     const directory = options.global ? undefined : this.resolveDirectory(options.directory)
     const client = directory ? this.getScopedSdkClient(directory) : this.client
-    const rootsOnly = options.rootsOnly === true && !isSpaceDirectory(directory)
+    const rootsOnly = options.rootsOnly === true && traitsOf(directory).windowedChildren
     const list = (headers?: Record<string, string>) => call("session.list", () =>
       client.session.list({
         directory: directory ? toOpenCodeDirectory(directory) : undefined,
@@ -1471,7 +1471,7 @@ class OpencodeService {
 
   async getActiveSessionStatuses(directory?: string | null): Promise<Record<string, SessionStatus> | null> {
     try {
-      const client = isSpaceDirectory(directory) && directory ? this.getScopedSdkClient(directory) : this.client
+      const client = traitsOf(directory).ownServer && directory ? this.getScopedSdkClient(directory) : this.client
       const active = activeSessionSnapshotSchema.parse(await call("session.active", () => client.session.active()))
       const statuses: Record<string, SessionStatus> = {}
       for (const sessionID of Object.keys(active)) statuses[sessionID] = { type: "busy" }
@@ -1780,7 +1780,7 @@ class OpencodeService {
     }
 
     const request = (async () => {
-      const providerClient = isSpaceDirectory(effectiveDirectory) ? this.hostClientOfSpace(effectiveDirectory) : this.clientFor(effectiveDirectory)
+      const providerClient = traitsOf(effectiveDirectory).catalog === "host-project" ? this.hostClientOfSpace(effectiveDirectory) : this.clientFor(effectiveDirectory)
       const client = isSpaceDirectoryStopped(effectiveDirectory) ? providerClient : this.clientFor(effectiveDirectory)
       await requireModelCatalogLocations([client, providerClient], isCurrent)
       const [models, fallback, providers] = await Promise.all([

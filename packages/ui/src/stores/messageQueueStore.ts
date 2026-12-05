@@ -13,7 +13,7 @@ import { updateDesktopSettings } from '@/lib/persistence';
 import { captureRuntimeInstance, getRuntimeKey } from '@/lib/runtime-switch';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import type { RuntimeFetchOptions } from '@/lib/runtime-fetch';
-import { spaceIdOfDirectory } from '@/lib/spaces/space-route';
+import { spaceIdOfLocation } from '@/lib/locations/location';
 import { normalizePath } from '@/lib/pathNormalization';
 import { getQueuedMessagePreview } from '@/lib/messages/queuedMessagePreview';
 
@@ -195,7 +195,7 @@ const jsonInit = (method: string, body?: ServerQueueRequestBody): RequestInit =>
     return { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
 };
 
-const queueOwnerOf = (directory: string): string => spaceIdOfDirectory(directory) ?? '';
+const queueOwnerOf = (directory: string): string => spaceIdOfLocation(directory) ?? '';
 const ownerRevisionKey = (runtimeKey: string, owner: string): string => `${runtimeKey}\n${owner}`;
 
 const toOwner = (target: MessageQueueTarget, init: RequestInit): RuntimeFetchOptions => ({ ...init, directory: target.directory });

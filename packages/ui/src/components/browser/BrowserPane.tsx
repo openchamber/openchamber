@@ -36,7 +36,8 @@ import {
   shouldTunnelLoopbackUrl,
   toDisplayUrl,
 } from '@/lib/browser/devTunnel';
-import { spaceIdOfDirectory } from '@/lib/spaces/space-route';
+import { spaceIdOfLocation } from '@/lib/locations/location';
+import { traitsOf } from '@/lib/locations/traits';
 import { isCapacitorApp } from '@/lib/platform';
 import { isPreviewFrameGuard, pushPreviewFrameGuard } from '@/lib/router/backGuard';
 import { useSpaceMarkLabel } from '@/lib/spaces/space-mark';
@@ -94,14 +95,13 @@ const ZOOM_STEP = 0.5;
 const ZOOM_MIN = -3;
 const ZOOM_MAX = 4;
 const BROWSER_PARTITION = 'persist:openchamber-browser';
-const addressMarkOf = (directory: string, address: string, label: string): { icon: 'instance'; label: string } | undefined => (
-  spaceIdOfDirectory(directory) !== null && isLoopbackUrl(address) ? { icon: 'instance', label } : undefined
-);
-
 const AGENT_BROWSER_PARTITION = 'persist:openchamber-browser-agent';
 
+const addressMarkOf = (directory: string, address: string, label: string): { icon: 'instance'; label: string } | undefined => (
+  spaceIdOfLocation(directory) !== null && isLoopbackUrl(address) ? { icon: 'instance', label } : undefined
+);
 const browserPartitionOf = (directory: string, agentProfile = false): string => {
-  const spaceId = spaceIdOfDirectory(directory);
+  const spaceId = spaceIdOfLocation(directory);
   if (spaceId) return `openchamber-space-preview:${spaceId}`;
   return agentProfile ? AGENT_BROWSER_PARTITION : BROWSER_PARTITION;
 };
@@ -216,9 +216,9 @@ const WebviewBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tab
   });
 
   const [tunnelFailedUrl, setTunnelFailedUrl] = React.useState<string | null>(null);
-  const [sessionReady, setSessionReady] = React.useState(spaceIdOfDirectory(directory) === null);
+  const [sessionReady, setSessionReady] = React.useState(spaceIdOfLocation(directory) === null);
   React.useEffect(() => {
-    const spaceId = spaceIdOfDirectory(directory);
+    const spaceId = spaceIdOfLocation(directory);
     if (spaceId === null) { setSessionReady(true); return; }
     let active = true;
     setSessionReady(false);
@@ -918,7 +918,7 @@ const WebviewBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tab
         onReload={handleReload}
         onOpenExternal={() => void openExternalUrl(navigation.url || address)}
         addressMark={addressMarkOf(directory, address, spaceMark ?? t('contextPanel.browser.spaceAddress'))}
-        canOpenExternal={spaceIdOfDirectory(directory) === null}
+        canOpenExternal={traitsOf(directory).preview === 'direct'}
         canGoBack={navigation.canGoBack}
         canGoForward={navigation.canGoForward}
         isLoading={isLoading}
@@ -985,12 +985,12 @@ const WebviewBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tab
         ) : null}
         {tunnelFailedUrl ? (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-background p-6 text-center">
-            {spaceIdOfDirectory(directory) !== null ? (
+            {spaceIdOfLocation(directory) !== null ? (
               <Icon name="instance" className="size-8 text-muted-foreground opacity-70" aria-hidden="true" />
             ) : null}
             <span className="typography-ui-header text-foreground">{t('contextPanel.browser.tunnelFailed')}</span>
             <span className="typography-micro text-muted-foreground">
-              {t(spaceIdOfDirectory(directory) !== null
+              {t(spaceIdOfLocation(directory) !== null
                 ? 'contextPanel.browser.spaceTunnelFailedHint'
                 : 'contextPanel.browser.tunnelFailedHint', { url: tunnelFailedUrl })}
             </span>
@@ -1032,7 +1032,7 @@ const IframeBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tabs
   const [resolvingTunnel, setResolvingTunnel] = React.useState(false);
   const navigationId = React.useRef(0);
   const frameGuard = React.useRef<{ id: string; url: string } | null>(null);
-  const insideSpace = spaceIdOfDirectory(directory) !== null;
+  const insideSpace = spaceIdOfLocation(directory) !== null;
   const spaceMark = useSpaceMarkLabel(directory);
   const [history, setHistory] = React.useState<string[]>(startUrl ? [startUrl] : []);
   const [historyIndex, setHistoryIndex] = React.useState(startUrl ? 0 : -1);

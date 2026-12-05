@@ -3,7 +3,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { createProjectIdFromPath } from './project-id.js';
 import { OPENCODE_TRUST_REQUIRED } from '../opencode-trust/index.js';
-import { isSpaceDirectory } from '../spaces/dispatcher.js';
+import { isSpaceDirectory } from '../upstreams/remote-directory.js';
 import { withSessionLocation } from '../openchamber-sessions/session-location-gate.js';
 import type { Application } from '../shared/http-contracts.js';
 import type { ConfigAssessment } from '../opencode-trust/contracts.js';

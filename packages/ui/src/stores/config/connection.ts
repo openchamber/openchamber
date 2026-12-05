@@ -7,7 +7,7 @@ import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import { fromDirectoryKey, normalizeConfigPath as resolveConfigDirectory, toDirectoryKey } from './directories';
 import { resolveProjectDirectory } from './worktreeProjects';
 import { isChatDraftOpen, getFallbackProjectDirectory } from './projectDefaults';
-import { isSpaceDirectory } from '@/lib/spaces/space-route';
+import { traitsOf } from '@/lib/locations/traits';
 import { resolveProjectForSessionDirectory } from '@/lib/projectResolution';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
@@ -154,7 +154,7 @@ export const createConfigConnection: ConfigSlice<'probeConnection' | 'checkConne
                 const initialDirectory = opencodeClient.getDirectory()
                     ?? useDirectoryStore.getState().currentDirectory
                     ?? fromDirectoryKey(get().activeDirectoryKey);
-                const resolvedProject = isSpaceDirectory(initialDirectory) ? null : resolveProjectForSessionDirectory(
+                const resolvedProject = traitsOf(initialDirectory).foreignDisk ? null : resolveProjectForSessionDirectory(
                     useProjectsStore.getState().projects,
                     useSessionUIStore.getState().availableWorktreesByProject,
                     initialDirectory ?? null,

@@ -37,7 +37,8 @@ import { subscribeSpaceCatalogs } from "./space-catalog-sync"
 import { subscribeSpaceSessionProject } from "./space-session-project"
 import { useConfigStore } from "@/stores/useConfigStore"
 import { areChildSessionsWindowed, learnChildSessionsWindow, useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore"
-import { isSpaceDirectory, spaceIdOfDirectory } from "@/lib/spaces/space-route"
+import { spaceIdOfLocation } from "@/lib/locations/location"
+import { traitsOf } from "@/lib/locations/traits"
 import { isDirectoryOfKnownSpace, isSpaceDirectoryStopped, isSpaceStopped, knownSpaceIds, refreshSpacesJourney, spaceIdsGone, spacesRuntimeGeneration, useSpacesStore } from "@/lib/spaces/spaces-store"
 import { toast } from "@/components/ui"
 import { applyGlobalSessionStatusSnapshot, getDirectoryOwnedSessionIds, useGlobalSessionStatusStore } from "./global-session-status"
@@ -91,7 +92,6 @@ useGlobalBlockingRequestsStore.subscribe((state, previous) => {
   }
 })
 
-
 setHostTurnStartRequester(requestHostTurnStarts)
 
 let bootingRoot = false
@@ -121,7 +121,7 @@ const dispatchOpenCodeUpdateAvailable = (payload: { version: string }) => {
 const followCurrentChatToArchive = (goneIds: ReadonlySet<string>): boolean => {
   const ui = useSessionUIStore.getState()
   const current = normalizePath(ui.currentSessionDirectory)
-  const spaceId = spaceIdOfDirectory(current)
+  const spaceId = spaceIdOfLocation(current)
   if (!ui.currentSessionId || spaceId === null || !goneIds.has(spaceId)) return true
   const archived = normalizePath(useGlobalSessionsStore.getState().entityById.get(ui.currentSessionId)?.directory)
   if (!archived || archived === current) return false
@@ -410,7 +410,7 @@ export function SyncProvider(props: {
               if (!isCurrent()) return
 
               const current = store.getState()
-              const { sessions, rootCount } = mergeBootstrapSessions(rootSessions, areChildSessionsWindowed() && !isSpaceDirectory(dir) ? null : allSessions, current.session, {
+              const { sessions, rootCount } = mergeBootstrapSessions(rootSessions, areChildSessionsWindowed() && traitsOf(dir).windowedChildren ? null : allSessions, current.session, {
                 baselineRevision,
                 eventRevision: current.sessionEventRevision,
                 deletedRevision: current.sessionDeletedRevision,
@@ -478,7 +478,7 @@ export function SyncProvider(props: {
       if (gone.length === 0) return
       const goneIds = new Set(gone)
       for (const directory of Array.from(childStores.children.keys())) {
-        const spaceId = spaceIdOfDirectory(directory)
+        const spaceId = spaceIdOfLocation(directory)
         if (spaceId !== null && goneIds.has(spaceId)) childStores.forgetDirectory(directory)
       }
       if (followCurrentChatToArchive(goneIds)) return
@@ -576,7 +576,7 @@ export function SyncProvider(props: {
           return
         }
         const directories = Array.from(useGlobalSessionsStore.getState().sessionsByDirectory.keys())
-          .filter((directory) => spaceIdOfDirectory(directory) === spaceId)
+          .filter((directory) => spaceIdOfLocation(directory) === spaceId)
         const spaceDirectory = useSpacesStore.getState().spaces.get(spaceId)?.directory
         if (spaceDirectory) directories.push(spaceDirectory)
         if (directories.length === 0) return

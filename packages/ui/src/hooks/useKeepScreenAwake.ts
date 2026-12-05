@@ -1,8 +1,8 @@
 import { registerPlugin } from '@capacitor/core';
 import React from 'react';
 
+import { spaceIdOfLocation } from '@/lib/locations/location';
 import { canKeepScreenAwake, getClientPlatform } from '@/lib/platform';
-import { spaceIdOfDirectory } from '@/lib/spaces/space-route';
 import { useSpaceDirectoryStopped, useSpacesStore } from '@/lib/spaces/spaces-store';
 import { useUIStore } from '@/stores/useUIStore';
 import { hasActiveSubagent, useGlobalSessionStatusStore } from '@/sync/global-session-status';
@@ -25,7 +25,7 @@ export const useKeepScreenAwake = (connected: boolean): void => {
     sessionId !== null && (state.activeSessionIds.has(sessionId) || hasActiveSubagent(sessionId, state.activeSessionIds))
   ));
   const directory = useSessionUIStore((state) => state.currentSessionDirectory);
-  const spaceId = spaceIdOfDirectory(directory);
+  const spaceId = spaceIdOfLocation(directory);
   const spaceDown = useSpacesStore((state) => spaceId !== null && state.spaces.get(spaceId)?.state === 'stale');
   const spaceStopped = useSpaceDirectoryStopped(directory);
   const wanted = mode === 'always' || (mode === 'working' && working && connected && !spaceDown && !spaceStopped);

@@ -1,6 +1,5 @@
 
 import http from 'node:http';
-import path from 'node:path';
 import type { IncomingHttpHeaders, IncomingMessage, OutgoingHttpHeaders } from 'node:http';
 import type { Duplex } from 'node:stream';
 
@@ -15,6 +14,7 @@ import {
   requestedDirectories,
   stripCredentialQuery,
 } from '../upstreams/forwarder.js';
+import { isSpaceDirectory, isUnderDirectory, normalizeRemoteDirectory, spaceIdOfSpaceDirectory } from '../upstreams/remote-directory.js';
 import { SpaceError, spaceErrorProperty } from './errors.js';
 import { isSpaceId } from './labels.js';
 import { SPACE_SERVER_HOST, SPACE_SERVER_PORT, spaceWorkPath } from './layout.js';
@@ -57,7 +57,6 @@ interface KnownSpaces {
 }
 
 const SPACE_ROUTE_PREFIX = '/api/spaces/';
-const SPACES_ROOT = '/spaces';
 const SPACE_SERVER_ADDRESS = `${SPACE_SERVER_HOST}:${SPACE_SERVER_PORT}`;
 
 const LIST_TTL_MS = 2_000;
@@ -116,29 +115,11 @@ export function parseSpaceRoute(pathname: string): SpaceRoute | null {
   return { spaceId: rest.slice(0, slash), path: `/api${rest.slice(slash)}` };
 }
 
-const normalizeDirectory = (value: DirectoryValue) => {
-  if (Array.isArray(value)) return null;
-  if (value.trim() === '') return null;
-  const normalized = path.posix.normalize(value.trim().replace(/\\/g, '/'));
-  return normalized.length > 1 ? normalized.replace(/\/+$/, '') : normalized;
-};
-
-const isUnder = (directory: string, root: string) => directory === root || directory.startsWith(`${root}/`);
-
-export const isSpaceDirectory = (value: DirectoryValue) => {
-  const directory = normalizeDirectory(value);
-  return directory !== null && isUnder(directory, SPACES_ROOT);
-};
-
-const spaceIdOfDirectory = (value: DirectoryValue) => {
-  const directory = normalizeDirectory(value);
-  if (directory === null) throw new TypeError("Cannot read properties of null (reading 'slice')");
-  return directory.slice(SPACES_ROOT.length + 1).split('/')[0] ?? '';
-};
+export { isSpaceDirectory };
 
 export const isDirectoryOfSpace = (value: DirectoryValue, spaceId: string) => {
-  const directory = normalizeDirectory(value);
-  return directory !== null && isUnder(directory, spaceWorkPath(spaceId));
+  const directory = normalizeRemoteDirectory(value);
+  return directory !== null && isUnderDirectory(directory, spaceWorkPath(spaceId));
 };
 
 const matchesRoute = (pathname: string, route: string) => pathname === route || pathname.startsWith(`${route}/`);
@@ -157,7 +138,7 @@ export function spaceRouteOf(req: DirectoryRequest, url: URL): SpaceRoute | null
   if (prefixed) return prefixed;
   if (!url.pathname.toLowerCase().startsWith('/api/')) return null;
   const named = requestedDirectories(req, url).find(isSpaceDirectory);
-  return named === undefined ? null : { spaceId: spaceIdOfDirectory(named), path: url.pathname };
+  return named === undefined ? null : { spaceId: spaceIdOfSpaceDirectory(named), path: url.pathname };
 }
 
 export const isSpaceRequest = (req: RouteRequest) => spaceRouteOf(req, new URL(String(req.originalUrl ?? req.url), 'http://localhost')) !== null;

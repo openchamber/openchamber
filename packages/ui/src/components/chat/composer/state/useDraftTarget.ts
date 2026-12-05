@@ -20,8 +20,9 @@ import { normalizePath } from '../attachments/filePaths';
 import { CHAT_DRAFT_PROJECT_ID } from '@/lib/chatDirectories';
 import { useI18n } from '@/lib/i18n';
 import { getGitStatus } from '@/lib/gitApi';
+import { spaceIdOfLocation } from '@/lib/locations/location';
+import { traitsOf } from '@/lib/locations/traits';
 import { draftSpaceTarget, isSpaceCreationRequest, spaceOfCreationRequest } from '@/lib/spaces/space-creation-requests';
-import { isSpaceDirectory } from '@/lib/spaces/space-route';
 import { spacesOfProject, useSpacesStore } from '@/lib/spaces/spaces-store';
 import { useUIStore } from '@/stores/useUIStore';
 
@@ -299,7 +300,7 @@ export function useDraftTarget(enabled: boolean) {
             !enabled
             || !selectedDraftDirectory
             || selectedDraftProject?.kind === 'chat'
-            || isSpaceDirectory(selectedDraftDirectory)
+            || spaceIdOfLocation(selectedDraftDirectory) !== null
             || newSessionDraft?.pendingWorktreeRequestId
             || newSessionDraft?.bootstrapPendingDirectory
             || selectedDraftDirectoryBootstrapPending
@@ -397,7 +398,7 @@ export function useDraftTarget(enabled: boolean) {
         if (!newSessionDraft?.open || !newSessionDraft?.preserveDirectoryOverride) {
             return;
         }
-        if (!selectedDraftDirectory || !selectedDraftBranchIsKnown || isSpaceDirectory(selectedDraftDirectory)) {
+        if (!selectedDraftDirectory || !selectedDraftBranchIsKnown || traitsOf(selectedDraftDirectory).isolated) {
             return;
         }
         useSessionUIStore.getState().setDraftPreserveDirectoryOverride(false);
@@ -458,7 +459,7 @@ export function useDraftTarget(enabled: boolean) {
             projectId: selectedDraftProject.id,
             directoryOverride: directory,
         }, { force: true });
-        if (isSpaceDirectory(directory)) useSessionUIStore.getState().setDraftPreserveDirectoryOverride(true);
+        if (traitsOf(directory).isolated) useSessionUIStore.getState().setDraftPreserveDirectoryOverride(true);
     }, [selectedDraftDirectory, selectedDraftProject, setNewSessionDraftTarget]);
     return {
         projects,

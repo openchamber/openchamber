@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { IMAGE_JOB_LIFETIME_MS, readImageJobEnd, readImageJobStart, type RunningImageJob } from '@/lib/opencode/background-image';
-import { isSpaceDirectory } from '@/lib/spaces/space-route';
+import { traitsOf } from '@/lib/locations/traits';
 import type { SyncEvent } from '@/lib/opencode/events';
 
 
@@ -87,7 +87,7 @@ export const applyBackgroundImageEvents = (directory: string, payloads: readonly
       if (!started || ended.has(endedKey(sessionID, started.id)) || current().has(started.id)) continue;
       touch(started.id);
       draft ??= new Map(current());
-      draft.set(started.id, { ...started, sessionID, startedAt: transition.end, inSpace: isSpaceDirectory(directory) });
+      draft.set(started.id, { ...started, sessionID, startedAt: transition.end, inSpace: traitsOf(directory).ownServer });
       continue;
     }
     if (payload.type === 'image.job.updated' && payload.properties.job) {
@@ -95,7 +95,7 @@ export const applyBackgroundImageEvents = (directory: string, payloads: readonly
       if (ended.has(endedKey(job.sessionID, job.id)) || current().has(job.id)) continue;
       touch(job.id);
       draft ??= new Map(current());
-      draft.set(job.id, { ...job, inSpace: isSpaceDirectory(directory) });
+      draft.set(job.id, { ...job, inSpace: traitsOf(directory).ownServer });
       continue;
     }
     const end = payload.type === 'image.job.updated'

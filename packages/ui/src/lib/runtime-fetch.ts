@@ -5,7 +5,7 @@ import { buildRuntimeAuthHeaders, getRuntimeExtraHeadersSync } from './runtime-a
 import { isCapacitorApp } from './platform';
 import { observeRuntimeAuthResponse } from './runtime-auth-expiry';
 import { getRuntimeUrlResolver, type RuntimeUrlQuery } from './runtime-url';
-import { spaceDirectoryHeaders } from './spaces/space-route';
+import { remoteDirectoryHeaders } from './locations/location';
 
 export interface RuntimeFetchOptions extends RequestInit {
   query?: RuntimeUrlQuery;
@@ -71,14 +71,14 @@ const hasDirectoryHeader = (headers: HeadersInit | undefined): boolean => {
   return false;
 };
 
-const withSpaceDirectory = (input: string | URL | Request, init: RequestInit, directory: string | null | undefined): RequestInit => {
-  const spaceHeaders = spaceDirectoryHeaders(directory);
-  if (spaceHeaders === null || hasDirectoryHeader(init.headers)) return init;
+const withRemoteDirectory = (input: string | URL | Request, init: RequestInit, directory: string | null | undefined): RequestInit => {
+  const remoteHeaders = remoteDirectoryHeaders(directory);
+  if (remoteHeaders === null || hasDirectoryHeader(init.headers)) return init;
   if (input instanceof Request && input.headers.has('x-opencode-directory')) return init;
   const own: [string, string][] = !init.headers ? []
     : init.headers instanceof Headers ? Array.from(init.headers.entries())
     : Array.isArray(init.headers) ? init.headers : Object.entries(init.headers);
-  return { ...init, headers: [...own, ...Object.entries(spaceHeaders)] };
+  return { ...init, headers: [...own, ...Object.entries(remoteHeaders)] };
 };
 
 const activeRuntimeServiceRoot = (): string | null => {
@@ -283,7 +283,7 @@ export const setRuntimeRequestObserver = (observer: RuntimeRequestObserver | nul
 export const runtimeFetch = async (rawInput: string | URL | Request, init: RuntimeFetchOptions = {}): Promise<Response> => {
   const { query, directory, ...ownInit } = init;
   const input = rawInput;
-  const requestInit = withSpaceDirectory(input, ownInit, directory);
+  const requestInit = withRemoteDirectory(input, ownInit, directory);
 
   const relay = getActiveRelayTunnel();
   const relayPath = relay ? extractRelayPath(input, query) : null;

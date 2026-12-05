@@ -11,7 +11,7 @@ import { normalizePath } from '@/lib/pathNormalization';
 import type { Session } from '@/lib/opencode/model';
 import { refuseSpaceModel } from '@/components/chat/composer/input/refuseSpaceModel';
 import { modelForSpaceOffer, spaceOfferAllows, useSpaceModelOffer } from '@/lib/spaces/space-model-offer';
-import { isSpaceDirectory } from '@/lib/spaces/space-route';
+import { traitsOf } from '@/lib/locations/traits';
 import { useSpaceCatalogDirectory } from '@/lib/spaces/useSpaceCatalogDirectory';
 import { selectProvidersForDirectory, useConfigStore } from '@/stores/useConfigStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
@@ -139,7 +139,7 @@ function RunOverviewContent({ runKey }: { runKey: string }): React.ReactNode {
   const members = React.useMemo<LaneSummaryInput[]>(() => (run?.memberIds ?? []).map((sessionId) => {
     const session = sessionById.get(sessionId);
     const directory = normalizePath(session?.directory);
-    return { sessionId, session, worktreePath: directory && !projectRoots.has(directory) && !isSpaceDirectory(directory) ? directory : null };
+    return { sessionId, session, worktreePath: directory && !projectRoots.has(directory) && !traitsOf(directory).isolated ? directory : null };
   }), [projectRoots, run?.memberIds, sessionById]);
   const runDirectory = members.find((member) => member.session?.directory)?.session?.directory ?? null;
   const spaceTarget = React.useMemo(() => ({ requestId: null, directory: runDirectory }), [runDirectory]);

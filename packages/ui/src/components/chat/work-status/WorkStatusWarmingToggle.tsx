@@ -4,7 +4,7 @@ import { Icon } from '@/components/icon/Icon';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useDurationTickerNow } from '@/hooks/useDurationTicker';
 import { useI18n } from '@/lib/i18n';
-import { isSpaceDirectory } from '@/lib/spaces/space-route';
+import { traitsOf } from '@/lib/locations/traits';
 import { cn } from '@/lib/utils';
 import { useSessionWarmingStore, useSessionWarmUntil } from '@/stores/useSessionWarmingStore';
 import { useSession } from '@/sync/sync-context';
@@ -30,7 +30,7 @@ export const WorkStatusWarmingToggle: React.FC<{ sessionId: string | null; direc
   const session = useSession(sessionId ?? '', directory ?? undefined);
   const [open, setOpen] = React.useState(false);
 
-  if (!enabled || !sessionId || !directory || isSpaceDirectory(directory) || session?.parentID) return null;
+  if (!enabled || !sessionId || !directory || !traitsOf(directory).warming || session?.parentID) return null;
   const warmed = warmUntil !== undefined;
 
   const toggle = () => {

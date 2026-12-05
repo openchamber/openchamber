@@ -1,6 +1,7 @@
 import { linkedWorktreeOf } from '../openchamber-sessions/work-naming.js';
 import { isBridgePluginLoaded } from '../opencode/external-plugin-bridge.js';
 import { createSessionKnowledgeRuntime } from './runtime.js';
+import { remoteDirectoryKind } from '../upstreams/remote-directory.js';
 import type { createOpenCodeClient } from '../openchamber-sessions/opencode-client.js';
 import type { SessionKnowledgeDependencies } from './contracts.js';
 
@@ -22,8 +23,6 @@ type ManagedKnowledgeDependencies = Pick<SessionKnowledgeDependencies,
   listWorktrees: (directory: string) => Promise<{ path: string }[]>;
   openCodeSessionClient: (directory: string) => ReturnType<typeof createOpenCodeClient>;
 };
-
-const SPACE_DIRECTORY = /^\/spaces\/[0-9a-f]{12}(?:\/|$)/;
 
 export const createManagedSessionKnowledgeRuntime = ({
   isManagedOpenCode,
@@ -54,7 +53,7 @@ export const createManagedSessionKnowledgeRuntime = ({
     isMemoryToolAvailable: isAgentMemoryEnabled,
     isSessionLinkingAvailable: toolSettingOn('agentControlToolEnabled'),
     isWorkNamingAvailable: async (directory) => {
-      if (SPACE_DIRECTORY.test(directory)) return true;
+      if (remoteDirectoryKind(directory) === 'space') return true;
       return linkedWorktreeOf(directory, await listWorktrees(directory)) !== null;
     },
     isPageRenderingAvailable: toolSettingOn('agentRenderToolEnabled'),

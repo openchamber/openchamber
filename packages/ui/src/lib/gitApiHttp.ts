@@ -1,4 +1,4 @@
-import { spaceIdOfDirectory } from '@/lib/spaces/space-route';
+import { upstreamKeyOf } from '@/lib/locations/location';
 import { readGitStatus } from './git-status/batch';
 import { z } from 'zod';
 import type {
@@ -849,7 +849,7 @@ const projectOverviewBody = (field: ProjectOverviewField, directories: string[])
   JSON.stringify(field === 'root' ? { directories, fields: [field] } : { directories });
 
 const projectOverviewBatchKey = (field: ProjectOverviewField, directory: string): string =>
-  `${field}\0${spaceIdOfDirectory(directory) ?? ''}`;
+  `${field}\0${upstreamKeyOf(directory)}`;
 
 const pendingProjectOverviews = new Map<string, ProjectOverviewBatch>();
 

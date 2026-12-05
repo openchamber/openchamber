@@ -3,7 +3,7 @@ import { opencodeClient } from '@/lib/opencode/client';
 import { hostSessionStatusSnapshotSchema, type HostSessionStatusSnapshot } from '@/lib/opencode/session-status';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { getAllSyncSessionMap } from './sync-refs';
-import { isSpaceDirectory } from '@/lib/spaces/space-route';
+import { traitsOf } from '@/lib/locations/traits';
 import { resolveGlobalSessionDirectory, useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { applyGlobalSessionStatusEvents, hasBackgroundWork, useGlobalSessionStatusStore, watchGlobalSessionStatusWrites } from './global-session-status';
 import { readHostBlockingRequestsSnapshot } from './global-blocking-requests';
@@ -150,7 +150,7 @@ export const createBootStatusSeed = (now = Date.now, elapsed = () => performance
       const { statusById } = useGlobalSessionStatusStore.getState();
       const eventsByDirectory = new Map<string, SyncEvent[]>();
       for (const [sessionId, directory] of applied) {
-        if (sessionId in active || watched.touched.has(sessionId) || isSpaceDirectory(directory)) continue;
+        if (sessionId in active || watched.touched.has(sessionId) || !traitsOf(directory).hostStatusSeed) continue;
         if (statusById.get(sessionId)?.status.type !== 'busy') continue;
         pushStatus(eventsByDirectory, directory, sessionId, 'idle');
       }

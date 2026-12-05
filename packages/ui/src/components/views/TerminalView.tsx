@@ -5,7 +5,7 @@ import { ACTIVE_PROJECT_ACTION_LIFECYCLES, useTerminalStore } from '@/stores/use
 import { Spinner } from '@/components/ui/spinner';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { readComposerDraftTarget } from '@/hooks/useComposerAddress';
-import { useDraftSpaceTarget } from '@/lib/spaces/useDraftSpaceTarget';
+import { useDraftRemoteTarget } from '@/lib/locations/useDraftRemoteTarget';
 import { panelContentDirectory } from '@/lib/spaces/space-creation-requests';
 import { SpacePreparing } from '@/components/session/spaces/SpacePreparing';
 import { type RuntimeAPIs, type TerminalStreamEvent } from '@/lib/api/types';
@@ -134,7 +134,7 @@ export const TerminalView: React.FC<TerminalViewProps> = ({ visible, directory, 
     const hasActiveContext = currentSessionId !== null || newSessionDraft?.open === true;
 
     const contextDirectory = useEffectiveDirectory() ?? null;
-    const draftSpace = useDraftSpaceTarget();
+    const draftSpace = useDraftRemoteTarget();
     const shellDirectory = panelContentDirectory(draftSpace, contextDirectory);
     const targetDirectory = directory ?? null;
     const terminalDirectory = targetDirectory || shellDirectory;

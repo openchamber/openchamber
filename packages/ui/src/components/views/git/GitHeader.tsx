@@ -44,7 +44,7 @@ import { useToolbarFit } from '@/components/views/useDiffToolbarFit';
 import { useToolbarStep } from '@/hooks/useToolbarStep';
 import { GIT_PANEL_HEADER_FIT, GIT_PANEL_REVIEW_MENU_STEP } from './gitPanelHeaderFit';
 import { SpaceApplyButton } from '@/components/session/spaces/SpaceApplyButton';
-import { isSpaceDirectory } from '@/lib/spaces/space-route';
+import { traitsOf } from '@/lib/locations/traits';
 
 type SyncAction = 'fetch' | 'pull' | 'sync' | 'publish' | null;
 
@@ -549,7 +549,7 @@ const GitHeaderBody: React.FC<GitHeaderProps> = ({
     </Tooltip>
   ) : null;
 
-  const syncButtons = isSpaceDirectory(directory) ? null : (
+  const syncButtons = traitsOf(directory).isolated ? null : (
     <SyncActions
       syncAction={syncAction}
       remotes={remotes}

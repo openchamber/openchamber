@@ -19,7 +19,7 @@ import {
 } from '@/sync/persist-cache';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { isVSCodeWithoutWorkspace } from '@/lib/vscodeBootstrap';
-import { spaceIdOfDirectory } from '@/lib/spaces/space-route';
+import { spaceIdOfLocation } from '@/lib/locations/location';
 import { useSpacesStore, type SpaceMark } from '@/lib/spaces/spaces-store';
 import { ensureChatsRootDirectory, hasConfirmedChatsRoot } from '@/lib/chatDirectories';
 import { countSyncPerformance } from '@/sync/performance-diagnostics';
@@ -902,7 +902,7 @@ export const useGlobalSessionsStore = create<GlobalSessionsState>((set, get) => 
       console.warn('[GlobalSessions] Failed to refresh sessions for some directories:', fetched.errors[0]);
     }
     for (const directory of fetched.directories) {
-      const spaceId = spaceIdOfDirectory(directory);
+      const spaceId = spaceIdOfLocation(directory);
       if (spaceId !== null) useSpacesStore.getState().noteReachable(spaceId);
     }
 

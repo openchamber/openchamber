@@ -1,6 +1,6 @@
 import type { OpenCodeClient } from "@opencode/client"
 import { normalizePath } from "@/lib/pathNormalization"
-import { isSpaceDirectory } from "@/lib/spaces/space-route"
+import { traitsOf } from "@/lib/locations/traits"
 import { isOpencodeNotFound, normalizeOpencodeError, opencodeClient } from "./client"
 import { activeSessionSnapshotSchema } from "./session-status"
 
@@ -48,6 +48,6 @@ const sdkReads = (client: OpenCodeClient): LocationWorkReads => ({
 })
 
 export function isLocationBusyOnServer(directory: string): Promise<boolean | null> {
-  const client = isSpaceDirectory(directory) ? opencodeClient.getScopedSdkClient(directory) : opencodeClient.getSdkClient()
+  const client = traitsOf(directory).ownServer ? opencodeClient.getScopedSdkClient(directory) : opencodeClient.getSdkClient()
   return isLocationBusy(directory, sdkReads(client))
 }

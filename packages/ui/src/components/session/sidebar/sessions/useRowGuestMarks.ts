@@ -7,8 +7,8 @@ import {
 } from '@/lib/guests/marks';
 import { keepGuestItemsInScope, toGuestScopePaths } from '@/lib/guests/folders';
 import { useGuestMarksStore } from '@/lib/guests/marks-store';
+import { traitsOf } from '@/lib/locations/traits';
 import { normalizePath } from '@/lib/pathNormalization';
-import { isSpaceDirectory } from '@/lib/spaces/space-route';
 import { useGitBranchLabel } from '@/stores/useGitStore';
 
 type RowGuestMarkKeys = {
@@ -33,7 +33,7 @@ type SessionRowMarkPlace = {
 };
 
 export const useSessionRowGuestMarks = (place: SessionRowMarkPlace): readonly RowGuestMark[] => {
-  const off = !place.shown || isSpaceDirectory(place.directory);
+  const off = !place.shown || traitsOf(place.directory).ownServer;
   const root = normalizePath(place.projectRoot);
   const directory = place.directory;
   const container = off

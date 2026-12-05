@@ -4,7 +4,8 @@ import { getRuntimeKey } from '@/lib/runtime-switch';
 import { reconcileExternallyDeletedSession } from '@/sync/session-actions';
 import { getIndexedParentId } from '@/sync/session-children-window';
 import { areChildSessionsWindowed } from '@/stores/childSessionsWindow';
-import { spaceIdOfDirectory } from '@/lib/spaces/space-route';
+import { spaceIdOfLocation } from '@/lib/locations/location';
+import { traitsOf } from '@/lib/locations/traits';
 import { useSpacesStore } from '@/lib/spaces/spaces-store';
 import {
   buildAuthoritativeSessionIdentityMap,
@@ -33,10 +34,10 @@ export const useAuthoritativeSessionCleanup = (args: {
 
     const spaces = useSpacesStore.getState().spaces;
     for (const identity of findRemovedAuthoritativeSessions(previous, current)) {
-      const spaceId = spaceIdOfDirectory(identity.directory);
+      const spaceId = spaceIdOfLocation(identity.directory);
       const space = spaceId === null ? null : spaces.get(spaceId);
       if (space && space.state !== 'complete') continue;
-      if (areChildSessionsWindowed() && spaceId === null && getIndexedParentId(identity.sessionId) !== null) continue;
+      if (areChildSessionsWindowed() && traitsOf(identity.directory).windowedChildren && getIndexedParentId(identity.sessionId) !== null) continue;
       reconcileExternallyDeletedSession({ runtimeKey, ...identity });
     }
     baselineRef.current = { runtimeKey, identities: current };

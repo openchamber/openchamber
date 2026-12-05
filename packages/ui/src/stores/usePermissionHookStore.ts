@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 import { getRuntimeKey } from '@/lib/runtime-switch';
-import { isSpaceDirectory } from '@/lib/spaces/space-route';
+import { traitsOf } from '@/lib/locations/traits';
 
 const statusSchema = z.object({
   delivery: z.enum(['file', 'restart', 'none', 'remote']),
@@ -44,7 +44,7 @@ const inFlight = new Map<string, Promise<void>>();
 export const usePermissionHookStore = create<PermissionHookState>()((set, get) => ({
   present: {},
   refresh: async (directory, { force = false } = {}) => {
-    if (isVSCodeRuntime() || isSpaceDirectory(directory)) return;
+    if (isVSCodeRuntime() || traitsOf(directory).foreignDisk) return;
     const key = keyOf(directory);
     const known = get().present[key];
     if (!force && known && Date.now() - known.at < STALE_AFTER_MS) return;
@@ -73,6 +73,6 @@ export const usePermissionHookStore = create<PermissionHookState>()((set, get) =
 }));
 
 export const selectPermissionModesLock = (directory: string | null) => (state: PermissionHookState): PermissionModesLock | null => {
-  if (isVSCodeRuntime() || directory === null || isSpaceDirectory(directory)) return null;
+  if (isVSCodeRuntime() || directory === null || traitsOf(directory).foreignDisk) return null;
   return state.present[keyOf(directory)]?.lock ?? null;
 };
