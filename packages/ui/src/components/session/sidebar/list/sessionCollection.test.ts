@@ -10,6 +10,7 @@ import {
   partitionSidebarSessions,
   projectSidebarActiveSessions,
   projectSidebarCollection,
+  withArchivedChildren,
 } from './sessionCollection';
 
 const session = (id: string, directory: string | null): Session => {
@@ -341,6 +342,24 @@ describe('getDescendantIds', () => {
 
     expect(getDescendantIds(childrenMap, 'root')).toEqual(['a', 'b', 'c']);
     expect(new Set(getDescendantIds(childrenMap, 'root')).size).toBe(3);
+  });
+});
+
+describe('withArchivedChildren', () => {
+  const child = (id: string, parentID: string): Session => ({ ...session(id, '/workspace'), parentID });
+
+  test('lists each archived child once however often the archived list changes', () => {
+    const live = child('live', 'root');
+    const activeChildren = new Map([['root', [live]], ['other', [child('other-live', 'other')]]]);
+    const archived = [child('archived-a', 'root'), child('archived-b', 'root'), child('orphan', 'gone')];
+
+    withArchivedChildren(activeChildren, archived);
+    const children = withArchivedChildren(activeChildren, [...archived]);
+
+    expect(children.get('root')?.map((entry) => entry.id)).toEqual(['live', 'archived-a', 'archived-b']);
+    expect(children.get('gone')?.map((entry) => entry.id)).toEqual(['orphan']);
+    expect(activeChildren.get('root')).toEqual([live]);
+    expect(children.get('other')).toBe(activeChildren.get('other'));
   });
 });
 

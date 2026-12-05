@@ -2089,3 +2089,19 @@ from about 420 to 285 ms; time in tasks over 50 ms fell by 37 percent. What
 still rebuilds the derived indexes at a turn's start and end is the ordering
 store: a session going active and settling again publishes new ranks, and
 group order reads those ranks too.
+
+### Why archived children get a list of their own and walks push one child at a time
+
+The children of a session come from two sources: the active tree, built once
+per structure and kept while the structure key holds, and the archived list,
+which changes on every archive, restore or update of an archived record.
+`withArchivedChildren` (`list/sessionCollection.ts`) copies a parent's active
+list before it adds that parent's archived children, so the active tree stays
+as built and each archived child is listed once however often the archived
+list changes. Rejected: appending to the active lists in place, which listed
+every archived child again on each change; with 500 archived children under
+one parent, 123 changes made a list of 123,001 entries. The walks over
+`childrenMap` (`buildSessionRootIndex`, `collectWorkSessions`) push one child
+per call, because `stack.push(...children)` passes every child as an argument
+and the engine throws `RangeError: Maximum call stack size exceeded` past
+about 120,000 of them in Chromium.

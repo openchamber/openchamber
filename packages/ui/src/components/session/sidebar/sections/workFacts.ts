@@ -86,7 +86,7 @@ const collectWorkSessions = (ref: SidebarWorkRef, context: FactsContext) => {
       if (!session || seen.has(session.id)) continue;
       seen.add(session.id);
       all.push(session);
-      stack.push(...(context.childrenMap.get(session.id) ?? []));
+      for (const child of context.childrenMap.get(session.id) ?? []) stack.push(child);
     }
   }
   return { all, top: all.filter((session) => !session.parentID) };

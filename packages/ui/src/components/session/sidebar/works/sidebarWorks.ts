@@ -117,7 +117,7 @@ export const buildSessionRootIndex = (
       const current = stack.pop();
       if (!current || rootOf.has(current.id)) continue;
       rootOf.set(current.id, root.id);
-      stack.push(...(childrenMap.get(current.id) ?? []));
+      for (const child of childrenMap.get(current.id) ?? []) stack.push(child);
     }
   }
   return rootOf;
