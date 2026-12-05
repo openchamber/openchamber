@@ -35,7 +35,7 @@ export interface ClassifierEndpoint {
   url: string;
   model: string;
   headers: Record<string, string>;
-  format?: 'gemini';
+  format?: 'gemini' | 'decisions';
 }
 const FALLBACK_ORDER: Exclude<ClassifierSource, 'off'>[] = ['typesafe', 'custom', 'openrouter', 'vercel', 'zen-key'];
 
@@ -54,6 +54,7 @@ export const parseCustomEndpointUrl = (input: string | null | undefined) => {
 };
 
 let warnedInvalidPin = false;
+let warnedInvalidPinFormat = false;
 
 export const readPinnedCustomEndpoint = (options?: EnterprisePolicyOptions): CustomEndpoint | null => {
   const pinned = readEnterprisePolicy(options).jev;
@@ -67,7 +68,14 @@ export const readPinnedCustomEndpoint = (options?: EnterprisePolicyOptions): Cus
     return null;
   }
   const model = pinned.model || JEV_MODEL;
-  return pinned.apiKey ? { url, model, key: pinned.apiKey } : { url, model };
+  const endpoint: CustomEndpoint = pinned.apiKey ? { url, model, key: pinned.apiKey } : { url, model };
+  if (pinned.format === 'decisions') {
+    endpoint.format = 'decisions';
+  } else if (pinned.format) {
+    if (!warnedInvalidPinFormat) console.warn('[routing] the pinned Jev format is ignored:', pinned.format);
+    warnedInvalidPinFormat = true;
+  }
+  return endpoint;
 };
 
 const LEGACY_SOURCES: ClassifierSource[] = ['zen-promo', 'zen-key', 'typesafe'];
@@ -110,7 +118,9 @@ export const classifierEndpoint = (...args:
     const { customEndpoint } = keys;
     const headers: Record<string, string> = {};
     if (customEndpoint.key) headers.authorization = `Bearer ${customEndpoint.key}`;
-    return { url: customEndpoint.url, model: customEndpoint.model, headers };
+    return customEndpoint.format
+      ? { url: customEndpoint.url, model: customEndpoint.model, headers, format: customEndpoint.format }
+      : { url: customEndpoint.url, model: customEndpoint.model, headers };
   }
   const { typesafeKey, zenKey, openrouterKey, vercelKey } = keys;
   if (source === 'typesafe') {

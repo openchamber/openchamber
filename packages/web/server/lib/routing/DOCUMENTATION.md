@@ -29,7 +29,8 @@ Auto. There is no env gate — the feature shipped dark behind
 - `store.ts` — `routing.json` (only deviations from the built-ins),
   `routing-auth.json` (the TypeSafe key alone, mode 0600),
   `classification.json` (the classification provider pick) and
-  `classifier-endpoint.json` (the custom endpoint, mode 0600) and
+  `classifier-endpoint.json` (the custom endpoint — URL, model, optional key and
+  optional `format: 'decisions'`, mode 0600) and
   `classifier-gemini-key.json` (the Gemini key saved for Jev, mode 0600) in the
   OpenChamber data dir. An unreadable pick file reads as no pick, an
   unreadable endpoint file as no endpoint. `resolveEffectiveConfig` merges built-ins with stored overrides;
@@ -37,7 +38,10 @@ Auto. There is no env gate — the feature shipped dark behind
   one throws.
 - `jev.ts` — request builders, answer parsing, and the HTTP call with a
   timeout to the endpoint `classifierEndpoint` chose, which for `gemini`
-  first maps the request to Google's shape (`toGeminiDecisionsRequest`). The first timed-out
+  first maps the request to Google's shape (`toGeminiDecisionsRequest`), and for
+  `decisions` maps the request to the OpenAI/Vercel `/v1/decisions` shape
+  (`toOpenAIDecisionsRequest`) and decodes the answers array back into the
+  answers-by-name map. The first timed-out
   request per endpoint keeps running in the background (see the decision
   below).
 - `history.ts` — the last three settled turns through session assist's
@@ -337,6 +341,14 @@ It applies to every source, which keeps `jev.js` free of a per-source switch.
 A hosted source loads nothing, so there it only lets one slow request finish
 after its turn has moved on.
 
+### Why the custom endpoint takes a format field and not a new source id
+
+The classification source list is a provider picker, while the wire dialect
+(System One vs `/v1/decisions`) is a property of the user's endpoint. Adding a
+second custom source id would duplicate URL, model, key and fallback handling,
+and force administrators to choose between two enterprise pins instead of adding
+an optional `format` field to the existing `jev` pin.
+
 ### Why the checks after a turn wait 15 s and not 4
 
 Nobody waits for the turn-end check or a goal's progress check, and their
@@ -418,24 +430,27 @@ Classification providers:
   key reaches the Test result, the `safety-skipped` broadcast or a log.
 - `typesafe`: `api.typesafe.ai/v1/systemone` as `jev-latest` with the key saved
   in `routing-auth.json`. Saving a key also picks it.
-- `custom`: any endpoint that speaks the System One API, with the URL, model
-  and optional key the user saved (`classifier-endpoint.json`, mode 0600, its
-  own file so a token write never rewrites it). The key goes as a bearer when
-  present; `describe` returns `customEndpoint` as URL, model and `keyPresent`,
+- `custom`: any endpoint that speaks the System One API or the `/v1/decisions`
+  API (OpenAI and Vercel AI Gateway), with the URL, model, optional key and
+  optional `format` (`'decisions'`, absent for System One) the user saved
+  (`classifier-endpoint.json`, mode 0600, its own file so a token write never
+  rewrites it). The key goes as a bearer when present; `describe` returns
+  `customEndpoint` as URL, model, `keyPresent`, `pinned` and optional `format`,
   never the key. `setCustomEndpoint` stores the request URL exactly as pasted
   (trimmed, without a `#fragment`) and appends nothing: a company proxy can
-  serve System One on any path, so only the user knows the full address. Before
-  2026-10-05 a `/v1` base or an API root got `/v1/systemone` appended; URLs
-  saved then are already full and read back unchanged, but a pin written in
-  that short form now needs the full address. Only http(s), no credentials in
-  the URL. It does not go through the TTS remote-URL gate: a remote classifier is
-  the user's explicit choice, the same as the hosted sources. Saving picks it;
-  a missing `key` keeps the saved one, null removes it without changing the
-  pick.
+  serve System One or `/v1/decisions` on any path, so only the user knows the
+  full address. Before 2026-10-05 a `/v1` base or an API root got
+  `/v1/systemone` appended; URLs saved then are already full and read back
+  unchanged, but a pin written in that short form now needs the full address.
+  Only http(s), no credentials in the URL. It does not go through the TTS
+  remote-URL gate: a remote classifier is the user's explicit choice, the same
+  as the hosted sources. Saving picks it; a missing `key` keeps the saved one,
+  null removes it without changing the pick.
   An administrator can pin the endpoint (`readPinnedCustomEndpoint`): `jev` in
   the machine policy file, else `OPENCHAMBER_JEV_URL`, `OPENCHAMBER_JEV_MODEL`
-  defaulting to `jev-latest`, optional `OPENCHAMBER_JEV_API_KEY` (source rules
-  in `../enterprise-mode.js`). The pin
+  defaulting to `jev-latest`, optional `OPENCHAMBER_JEV_API_KEY`, and optional
+  `OPENCHAMBER_JEV_FORMAT` (`decisions`; any invalid value counts as unset and
+  falls back to System One; source rules in `../enterprise-mode.ts`). The pin
   replaces the saved endpoint, `customEndpoint.pinned` tells the page to show
   it read-only, and `setCustomEndpoint` / `clearCustomEndpoint` answer 409.
 

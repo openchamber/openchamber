@@ -75,13 +75,14 @@ Ein gespeicherter Schlüssel wird gleich ausgewählt. Er bleibt in einer eigenen
 
 ### Eigener Endpunkt
 
-Jeder Dienst, der die System One API von TypeSafe spricht: ein selbst gehostetes Gateway, ein Firmen-Proxy oder ein Anbieter, der hier nicht aufgeführt ist.
+Jeder Dienst, der die System One API von TypeSafe oder das Decisions-API-Format spricht: ein selbst gehostetes Gateway, ein Firmen-Proxy oder ein Anbieter, der hier nicht aufgeführt ist. Das Decisions-Format entspricht der `/v1/decisions`-API von OpenAI und Vercel AI Gateway, sodass auch Firmen-Gateways funktionieren, die diese weiterleiten.
 
-1. Trag unter **Eigener Endpunkt** die **Endpunkt-URL** und das **Modell** ein (zum Beispiel `jev-latest`).
-2. Füge einen **API-Schlüssel** hinzu, falls der Dienst einen braucht. Er wird als `Bearer`-Token gesendet.
-3. Klicke auf **Speichern**.
+1. Wähle unter **Eigener Endpunkt** das passende **API-Format** für den Dienst: **System One** oder **Decisions**.
+2. Trag die **Endpunkt-URL** und das **Modell** ein (zum Beispiel `jev-latest`).
+3. Füge einen **API-Schlüssel** hinzu, falls der Dienst einen braucht. Er wird als `Bearer`-Token gesendet.
+4. Klicke auf **Speichern**.
 
-Füge die vollständige Adresse ein, unter der der Dienst antwortet, etwa `https://api.typesafe.ai/v1/systemone` oder `https://proxy.company.internal/v1/decision` bei einem Firmen-Proxy. OpenChamber ruft sie genau so auf, wie du sie einfügst, und hängt nichts an den Pfad an. Nur `http` und `https` funktionieren, und der Schlüssel gehört in sein eigenes Feld, nie in die URL.
+Füge die vollständige Adresse ein, unter der der Dienst antwortet, etwa `https://api.typesafe.ai/v1/systemone` für System One, `https://gateway.example.com/v1/decisions` für Decisions oder `https://proxy.company.internal/v1/decision` bei einem Firmen-Proxy. OpenChamber ruft sie genau so auf, wie du sie einfügst, und hängt nichts an den Pfad an. Nur `http` und `https` funktionieren, und der Schlüssel gehört in sein eigenes Feld, nie in die URL.
 
 Speichern wählt den Endpunkt auch gleich aus. Wie der TypeSafe-Schlüssel bleiben der Endpunkt und sein Schlüssel in einer eigenen Datei auf dem OpenChamber-Server, und der Schlüssel wird nie an den Browser gesendet.
 
@@ -91,6 +92,7 @@ Ein Server kann seinen Endpunkt auch aus der Umgebung beziehen. Das ist praktisc
 OPENCHAMBER_JEV_URL=https://jev.example.com/v1/systemone
 OPENCHAMBER_JEV_MODEL=jev-latest        # optional, das ist der Standard
 OPENCHAMBER_JEV_API_KEY=...             # optional
+# OPENCHAMBER_JEV_FORMAT=decisions      # optional, für einen /v1/decisions-Endpunkt einkommentieren
 ```
 
 Auf Laptops, die du verwaltest, trägst du denselben Endpunkt stattdessen unter `jev` in die [Richtliniendatei](/de/security/) des Rechners ein. Sie hat Vorrang vor der Umgebung.

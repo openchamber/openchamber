@@ -98,6 +98,7 @@ const customEndpointSchema = z.object({
   url: z.string().max(2000).refine(isParsedEndpointUrl, { message: 'Invalid endpoint URL' }),
   model: z.string().trim().min(1).max(200),
   key: z.string().min(1).max(4000).optional(),
+  format: z.literal('decisions').optional(),
 }).strict();
 
 const customEndpointFileSchema = z.object({ version: z.literal(FILE_VERSION), endpoint: customEndpointSchema }).strict();

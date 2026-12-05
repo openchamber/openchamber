@@ -194,6 +194,7 @@ environment:
   OPENCHAMBER_JEV_URL: https://llm.acme.com/v1/systemone
   OPENCHAMBER_JEV_MODEL: acme-classifier
   OPENCHAMBER_JEV_API_KEY: ${ACME_JEV_KEY}
+  # OPENCHAMBER_JEV_FORMAT: decisions
   OPENCHAMBER_ALLOWED_EXTENSIONS: https://github.com/acme/
 ```
 
@@ -203,7 +204,7 @@ Para conferir se funcionou, abra Configurações → Provedores: um aviso de mod
 
 - A configuração de proxy de saída fica indisponível. O servidor usa o proxy do seu ambiente de inicialização.
 - Os provedores de modelos vêm só da sua configuração do OpenCode. Conectar um provedor, entrar em um, adicionar uma chave ou criar um provedor personalizado fica desativado no OpenChamber; remover ou trocar contas que já existem continua funcionando. Isso só fecha a entrada pelo app; a trava em si é a política do OpenCode descrita abaixo. Entrar em um servidor MCP da sua configuração do OpenCode continua funcionando, porque isso chega a esse servidor e não a um provedor de modelos.
-- Os [Provedores de classificação (Jev)](/pt-br/classification-providers/) ficam desativados, inclusive um endpoint personalizado que alguém digite nas Configurações. A rede de segurança e o Auto não são oferecidos, e as sessões em andamento não recebem a dica "parece concluído". Para usar o Jev pela sua própria infraestrutura, fixe um endpoint com `jev` no arquivo de política ou com `OPENCHAMBER_JEV_URL` (mais `OPENCHAMBER_JEV_MODEL` e, se ele precisar, `OPENCHAMBER_JEV_API_KEY`). Ele passa a ser o padrão, ainda dá para desativá-lo e nada mais pode ser escolhido.
+- Os [Provedores de classificação (Jev)](/pt-br/classification-providers/) ficam desativados, inclusive um endpoint personalizado que alguém digite nas Configurações. A rede de segurança e o Auto não são oferecidos, e as sessões em andamento não recebem a dica "parece concluído". Para usar o Jev pela sua própria infraestrutura, fixe um endpoint com `jev` no arquivo de política ou com `OPENCHAMBER_JEV_URL` (mais `OPENCHAMBER_JEV_MODEL`, `OPENCHAMBER_JEV_API_KEY` se ele precisar, e `format: "decisions"` / `OPENCHAMBER_JEV_FORMAT=decisions` para um gateway `/v1/decisions`). Ele passa a ser o padrão, ainda dá para desativá-lo e nada mais pode ser escolhido.
 - A leitura em voz alta pela OpenAI fica desativada. Um servidor próprio de fala ou de transcrição precisa rodar na mesma máquina. Vozes locais e modelos locais de ditado continuam funcionando.
 - As notificações push para celulares e navegadores levam só um título genérico como "Agent response is ready", sem o texto da mensagem nem o nome da sessão. As notificações do desktop ficam na sua máquina e mantêm o texto completo.
 - As verificações de atualização continuam rodando, então as correções de segurança ainda chegam até você, mas elas nunca reportam uso, nem mesmo o ID de instalação anônimo.
