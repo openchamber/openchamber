@@ -22,6 +22,22 @@ afterEach(async () => {
 });
 
 describe('source-control auth storage', () => {
+  it('imports static extension credentials by their original ID without switching a local OAuth account', async () => {
+    const { store } = await makeStore();
+    const provider = 'ext-example';
+    const origin = 'https://code.example.com';
+    const section = store.section(provider);
+    const user = { id: 'person', login: 'sample' };
+    const oauth = await section.setAccount(origin, { token: 'fixture-oauth', source: 'oauth', user });
+    const value = { origin, user, scope: 'repository', token: 'fixture-key' };
+    await store.importExtensionToken(provider, 'imported-id', (current) => ({ result: current, next: value }));
+    expect(await store.listExtensionTokens()).toEqual([{ provider, credentialId: 'imported-id', value }]);
+    expect((await section.readInstance(origin)).activeAccountId).toBe(oauth.id);
+    expect(await section.readAccount(origin, oauth.id)).toMatchObject({ source: 'oauth', token: 'fixture-oauth' });
+    await store.importExtensionToken(provider, 'imported-id', () => ({ result: null, next: null }));
+    expect(await section.listAccounts(origin)).toHaveLength(1);
+  });
+
   it('round trips distinct OAuth and PAT credentials for the same provider user', async () => {
     const { store } = await makeStore();
     const origin = 'https://gitlab.example.com';

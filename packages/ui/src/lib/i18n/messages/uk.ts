@@ -54,6 +54,7 @@ import { sidebarSectionsI18n } from './sidebar-sections.i18n';
 import { worktreeArchiveI18n } from './worktree-archive.i18n';
 import { operatorChildrenI18n } from './operator-children.i18n';
 import { leadI18n } from './lead.i18n';
+import { syncedItemsI18n } from './synced-items.i18n';
 import { omniSearchI18n } from './omni-search.i18n';
 import { overviewI18n } from './overview.i18n';
 import { isolatedSpacesI18n } from './isolated-spaces.i18n';
@@ -64,6 +65,7 @@ import { changeReviewI18n } from './change-review.i18n';
 import { projectActionsI18n } from './project-actions.i18n';
 import { gitIdentityEditorI18n } from './git-identity-editor.i18n';
 import { environmentI18n } from './environment.i18n';
+import { projectRepositoryI18n } from './project-repository.i18n';
 import { providersI18n } from './providers.i18n';
 import { mcpGridI18n } from './mcp-grid.i18n';
 import { pluginsGridI18n } from './plugins-grid.i18n';
@@ -278,6 +280,7 @@ export const dict: Record<I18nKey, string> = {
   ...worktreeArchiveI18n.uk,
   ...operatorChildrenI18n.uk,
   ...leadI18n.uk,
+  ...syncedItemsI18n.uk,
   ...omniSearchI18n.uk,
   ...overviewI18n.uk,
   ...isolatedSpacesI18n.uk,
@@ -288,6 +291,7 @@ export const dict: Record<I18nKey, string> = {
   ...projectActionsI18n.uk,
   ...gitIdentityEditorI18n.uk,
   ...environmentI18n.uk,
+  ...projectRepositoryI18n.uk,
   ...providersI18n.uk,
   ...mcpGridI18n.uk,
   ...pluginsGridI18n.uk,

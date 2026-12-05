@@ -53,6 +53,7 @@ import { sidebarSectionsI18n } from './sidebar-sections.i18n';
 import { worktreeArchiveI18n } from './worktree-archive.i18n';
 import { operatorChildrenI18n } from './operator-children.i18n';
 import { leadI18n } from './lead.i18n';
+import { syncedItemsI18n } from './synced-items.i18n';
 import { omniSearchI18n } from './omni-search.i18n';
 import { overviewI18n } from './overview.i18n';
 import { isolatedSpacesI18n } from './isolated-spaces.i18n';
@@ -63,6 +64,7 @@ import { changeReviewI18n } from './change-review.i18n';
 import { projectActionsI18n } from './project-actions.i18n';
 import { gitIdentityEditorI18n } from './git-identity-editor.i18n';
 import { environmentI18n } from './environment.i18n';
+import { projectRepositoryI18n } from './project-repository.i18n';
 import { providersI18n } from './providers.i18n';
 import { mcpGridI18n } from './mcp-grid.i18n';
 import { pluginsGridI18n } from './plugins-grid.i18n';
@@ -4057,6 +4059,7 @@ export const dict = {
   ...worktreeArchiveI18n.he,
   ...operatorChildrenI18n.he,
   ...leadI18n.he,
+  ...syncedItemsI18n.he,
   ...omniSearchI18n.he,
   ...overviewI18n.he,
   ...isolatedSpacesI18n.he,
@@ -4067,6 +4070,7 @@ export const dict = {
   ...projectActionsI18n.he,
   ...gitIdentityEditorI18n.he,
   ...environmentI18n.he,
+  ...projectRepositoryI18n.he,
   ...providersI18n.he,
   ...mcpGridI18n.he,
   ...pluginsGridI18n.he,

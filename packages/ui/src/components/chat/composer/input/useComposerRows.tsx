@@ -22,6 +22,7 @@ import { PullRequestWatchStrip } from '../../PullRequestWatchStrip';
 import { ExtensionWaitStrip } from '../../ExtensionWaitStrip';
 import { ModelControls } from '../../ModelControls';
 import { ComposerContextRows } from '../../composer/ui/ComposerContextRows';
+import { DraftAttachmentNotes } from '../../composer/ui/DraftAttachmentNotes';
 import { RevertedMessagesStrip } from '../../RevertedMessagesStrip';
 import { SessionFolderMissingRow } from '../../SessionFolderMissingRow';
 import { SessionTrustPausedRow } from '../../SessionTrustPausedRow';
@@ -150,6 +151,8 @@ export function useComposerRows({
         ? <ComposerStatusStrip icon="time" text={t('spaces.draft.queued')} />
         : null;
 
+    const draftAttachmentNotesRow = newSessionDraftOpen && !currentSessionId && !isBtwActive ? <DraftAttachmentNotes /> : null;
+
     const autoReviewRow = !isBtwActive && !newSessionDraftOpen ? <AutoReviewStrip /> : null;
 
     const prWatchRow = !isBtwActive && !newSessionDraftOpen ? <PullRequestWatchStrip key={`pr-watch:${currentSessionId ?? ''}`} sessionId={currentSessionId} /> : null;
@@ -187,13 +190,14 @@ export function useComposerRows({
         ? <SessionTrustPausedRow directory={trustPausedDirectory} />
         : null;
 
-    const composerTopRows = folderMissingRow || trustPausedRow || worktreeSetupRow || creatingSessionRow || spaceWaitRow || goalRow || autoReviewRow || prWatchRow || extensionWaitRow || backgroundShellsRow || revertRow || queueRow || doneHintRow || reviewHintRow || suggestionRow ? (
+    const composerTopRows = folderMissingRow || trustPausedRow || worktreeSetupRow || creatingSessionRow || spaceWaitRow || draftAttachmentNotesRow || goalRow || autoReviewRow || prWatchRow || extensionWaitRow || backgroundShellsRow || revertRow || queueRow || doneHintRow || reviewHintRow || suggestionRow ? (
         <>
             {folderMissingRow}
             {trustPausedRow}
             {worktreeSetupRow}
             {creatingSessionRow}
             {spaceWaitRow}
+            {draftAttachmentNotesRow}
             {goalRow}
             {autoReviewRow}
             {prWatchRow}

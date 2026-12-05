@@ -54,8 +54,9 @@ import { withGuestUpdate } from './updates.js';
 import { registerGuestUpdateRoutes } from './update-routes.js';
 import type { GuestUpdateErrorResponse } from './update-routes.js';
 import type { GuestGitAccounts } from './clone.js';
-import { extensionsPersistPath, readExtensionStore, setCapabilityGrants } from './persist.js';
-import { guestGrantScope, sameCredentialTarget } from './grant-scope.js';
+import { extensionsPersistPath, readExtensionStore } from './persist.js';
+import { sameCredentialTarget } from './grant-scope.js';
+import { recordGuestCapabilityGrants } from './capability-approval.js';
 import { dropGuestTokens, forgetGuestAuth, getGuestAuth, guestAuthPersistPath, patchGuestAuth, readGuestAuthStore } from './auth-store.js';
 import {
   disconnectHostGuest,
@@ -949,19 +950,12 @@ export const registerGuestRoutes = (app: Application, {
       if (!parsed.success) {
         return res.status(400).json({ error: 'invalid-request' });
       }
-      const requested = requestedGuestCapabilities(guest);
       const granted = parsed.data.granted;
-      if (guest.enterpriseBlocked?.some((capability) => granted.includes(capability))) {
-        return res.status(403).json({ error: 'enterprise-mode', capabilities: guest.enterpriseBlocked });
+      const recorded = await recordGuestCapabilityGrants(persistPath, guest.id, granted);
+      if (!recorded.ok) {
+        return res.status(recorded.status).json(recorded.body);
       }
-      const matchesRequest = granted.length === requested.length && requested.every((capability) => granted.includes(capability));
-      if (granted.length > 0 && !matchesRequest) {
-        return res.status(400).json({ error: 'invalid-request' });
-      }
-      const scope = guestGrantScope(guest);
-      const store = await readExtensionStore(persistPath);
-      const previousScope = store.capabilityScopes?.[guest.id];
-      await setCapabilityGrants(guest.id, persistPath, granted, granted.length > 0 ? scope : null);
+      const { scope, previousScope } = recorded;
       if (granted.length === 0) {
         await stopGuestService(guest.id);
         await deactivated({ guestId: guest.id, guestName: guest.name });

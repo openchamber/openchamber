@@ -143,6 +143,24 @@ describe('usage history', () => {
       .toEqual(['2026-11-05', '2026-11-05']);
   });
 
+  it('counts two checkouts of one repository as one project, days already stored included', async () => {
+    const dataDir = makeDataDir();
+    const copy = { id: 'prj_copy', canonical: '/elsewhere/app-copy', name: 'App copy', time: { created: 0, updated: 0, active: 0 }, sandboxes: [] };
+    fakeOpenCode({ projects: [...PROJECTS, copy], steps: [step('prj_app', at(3, 10)), step('prj_copy', at(3, 11)), step('prj_copy', at(4, 9))] });
+    const now = { value: at(5, 18) };
+    await makeRuntime(dataDir, now).sync();
+    const repository = 'git_0123456789abcdef0123456789abcdef';
+    const identities = new Map([[APP_KEY, repository], [createProjectIdFromPath('/elsewhere/app-copy'), repository]]);
+
+    const view = makeRuntime(dataDir, now, { storageIdOf: (projectId) => identities.get(projectId) ?? projectId }).read({});
+
+    expect(summary(view)).toEqual([
+      { date: '2026-11-03', project: repository, prompts: 2, tokens: 200 },
+      { date: '2026-11-04', project: repository, prompts: 1, tokens: 100 },
+    ]);
+    expect(view.projects.map((project) => [project.key, project.opencodeProjectIDs])).toEqual([[repository, ['prj_app', 'prj_copy']]]);
+  });
+
   it('keeps usage of deleted sessions and counts new work on the same day', async () => {
     const dataDir = makeDataDir();
     const steps = [step('prj_app', at(3, 10)), step('prj_app', at(4, 9), { session: 'ses_2' })];

@@ -256,3 +256,19 @@ Any app or web page can open an `openchamber://` link, and a link that starts th
 ### Why the iOS title is an InfoPlist.strings key and not the Swift table the share extension uses
 
 SpringBoard builds the menu before the app runs, so only iOS can translate the title, and it does so by looking the plist value up in the phone's `InfoPlist.strings`. A title built at runtime would replace the static item the system already registered and would stay English until the first launch. Each shipped language therefore has a `<lang>.lproj/InfoPlist.strings`, and `SHORTCUT_NEW_SESSION_TITLE`, `SHORTCUT_WAITING_TITLE` and `SHORTCUT_DICTATE_TITLE` in the plist are the keys they answer. The share extension's lines are runtime copy rather than plist values, which is why those stay in Swift (`ShareStrings.swift`). Xcode spells Hebrew `he` where the Android resources use `iw`; both are the same language.
+
+## Account keys (`AccountKey` plugin)
+
+### Ownership
+
+`AccountKey` (iOS `App/AccountKey.swift`, Android `AccountKeyPlugin.java` with `AccountKeyFormats.java`) keeps the phone's two account-storage key pairs and the key state the web layer writes (`packages/ui/src/lib/account/phoneKeys.ts`). The ceremonies and the runtime are `@openchamber/account-core`; the plugin only makes keys, agrees, signs and stores. An alias is `<accountId>.<deviceId>`, so a sign-out that gives the phone a new device id never meets old keys.
+
+### Invariants
+
+- iOS: keys in the Secure Enclave on a device and as Keychain keys on the simulator (it has no enclave), accessible after first unlock, this device only, labelled `openchamber.accountkey`; the state is a Keychain generic password in the service `com.openchamber.app.accountkey.state`. Keychain items outlive an uninstall, so the first launch of a fresh install (no `openchamber.accountkey.installed` marker in `UserDefaults`) deletes them.
+- Android: the signing pair is always a Keystore key. Key agreement inside the Keystore needs API 31, so on API 24 to 30 the ECDH pair is a software key whose private part is sealed by a Keystore AES-GCM key; StrongBox is tried first and used only when its self-test passes. A stored key is used where it was made: a phone updated from API 30 to 31 keeps reading its software key, and only new keys go into the Keystore.
+- Public keys cross the bridge as raw 65-byte points in standard base64, signatures as 64-byte P1363, shared secrets as the raw X coordinate.
+
+### Testing on the simulator
+
+The stock simulator build is unsigned, and the Keychain refuses it with -34018. Build it ad-hoc signed (`CODE_SIGN_IDENTITY=-`, `CODE_SIGNING_ALLOWED=YES`, no team) into its own `-derivedDataPath`: a shared DerivedData lets another worktree's build replace the app. Target the simulator by UDID, never `booted`, when more than one is running. The scanner is stripped from simulator builds; an add-device or join-account QR is "scanned" with `xcrun simctl openurl <udid> '<openchamber://… link>'`, which opens the app the way the system camera does.

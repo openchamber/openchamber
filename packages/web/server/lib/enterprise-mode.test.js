@@ -72,6 +72,8 @@ describe('enterprise policy', () => {
       permissionModes: null,
       permissionDefaultMode: null,
       workflows: { enabled: true, autoApprove: null, webhooksReadOnly: false },
+      accountSync: true,
+      accountSyncSecrets: true,
     });
   });
 
@@ -107,6 +109,22 @@ describe('enterprise policy', () => {
       permissionModes: null,
       permissionDefaultMode: null,
       workflows: { enabled: true, autoApprove: null, webhooksReadOnly: false },
+      accountSync: false,
+      accountSyncSecrets: false,
+    });
+  });
+
+  describe('account sync', () => {
+    it('is on outside enterprise mode and off inside it unless the policy allows it', () => {
+      expect(readEnterprisePolicy(machine({})).accountSync).toBe(true);
+      expect(readEnterprisePolicy(machine({ [LINUX_POLICY]: '{"enterpriseMode": true}' }))).toMatchObject({ accountSync: false, accountSyncSecrets: false });
+      expect(readEnterprisePolicy(machine({ [LINUX_POLICY]: '{"enterpriseMode": true, "accountSync": true}' }))).toMatchObject({ accountSync: true, accountSyncSecrets: false });
+      expect(readEnterprisePolicy(machine({}, { env: { OPENCHAMBER_ENTERPRISE_MODE: '1', OPENCHAMBER_ALLOW_ACCOUNT_SYNC: '1' } }))).toMatchObject({ accountSync: true, accountSyncSecrets: false });
+      expect(readEnterprisePolicy(machine({ [LINUX_POLICY]: '{"enterpriseMode": true, "accountSync": true}' }, { env: { OPENCHAMBER_ALLOW_ACCOUNT_SYNC_SECRETS: '1' } }))).toMatchObject({ accountSync: true, accountSyncSecrets: false });
+    });
+
+    it('is off when the policy file is broken', () => {
+      expect(readEnterprisePolicy(machine({ [LINUX_POLICY]: '{not json' }))).toMatchObject({ accountSync: false, accountSyncSecrets: false });
     });
   });
 

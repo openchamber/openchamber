@@ -130,3 +130,27 @@ describe('a saved draft opened while its attachments load', () => {
     expect(puts().at(-1)).toEqual([]);
   });
 });
+
+describe('a draft synced from another machine', () => {
+  test('keeps the notes about attachments that stayed there, also on a save that fails', async () => {
+    const notes = [
+      { id: 'abig', reason: 'too-large' as const, size: 12_000_000, filename: 'report.pdf' },
+      { id: 'alocal', reason: 'machine-bound' as const, size: 300 },
+    ];
+    let online = true;
+    globalThis.fetch = Object.assign(async () => {
+      if (!online) throw new TypeError('Failed to fetch');
+      return new Response(JSON.stringify({ drafts: [{
+        id: 'd1', directory: '/repo', projectId: 'p1', text: 'Look', mentions: [], attachments: [], attachmentNotes: notes, createdAt: 1, updatedAt: 1,
+      }] }));
+    }, originalFetch);
+    const store = useSessionDraftsStore.getState();
+
+    await store.load();
+    expect(useSessionDraftsStore.getState().drafts).toMatchObject([{ id: 'd1', attachmentNotes: notes }]);
+
+    online = false;
+    await store.save('d1', { ...content('Look again'), attachments: [] }).catch(() => undefined);
+    expect(useSessionDraftsStore.getState().drafts).toMatchObject([{ id: 'd1', text: 'Look again', attachmentNotes: notes }]);
+  });
+});

@@ -68,6 +68,7 @@ export interface StoredPlan {
   file: string;
   title: string;
   createdAt: number;
+  updatedAt?: number;
   pinned: boolean;
   shared?: boolean;
 }
@@ -154,6 +155,7 @@ export interface StoredPlanInput {
   path?: unknown;
   title?: unknown;
   createdAt?: unknown;
+  updatedAt?: unknown;
   pinned?: unknown;
   shared?: unknown;
 }
@@ -193,4 +195,6 @@ export interface ProjectContextDependencies {
   resolveSharedPlansDir?: (projectId: string) => Promise<string | null>;
   resolveNotesTodosFile?: (projectId: string) => Promise<string | null>;
   onChanged?: ((projectId: string) => void) | undefined;
+  storageIdOf?: (projectId: string) => string;
+  isStorageShared?: (projectId: string) => boolean;
 }

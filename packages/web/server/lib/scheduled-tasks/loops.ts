@@ -11,6 +11,7 @@ import { directoryReachability } from '../directory-reachability/index.js';
 import { controlErrorFields } from '../openchamber-control/error.js';
 import { isBoolean, isString } from '../shared/object-guards.js';
 import type { JsonObject } from '../shared/json-values.js';
+import { approvePersonalLoop, personalLoopNeedsApproval, personalLoopWasImported } from './personal-loop-files.js';
 
 export interface LoopDefinition {
   name: string;
@@ -27,6 +28,8 @@ export interface LoopFile {
 export interface DiscoveredLoop extends LoopFile {
   definition: LoopDefinition | null;
   fingerprint?: string;
+  accountImportId?: string;
+  held?: boolean;
 }
 
 const isLoopFrontmatter = (value: unknown): value is {
@@ -132,7 +135,7 @@ export const loopFingerprint = (definition: LoopDefinition) => createHash('sha25
   .digest('hex');
 
 export const isLoopCheckApproved = (loopFile: string, check: string, approvals: JsonObject) => {
-  if (path.dirname(path.resolve(loopFile)) === USER_LOOP_ROOT()) return true;
+  if (path.dirname(path.resolve(loopFile)) === USER_LOOP_ROOT()) return !personalLoopNeedsApproval(loopFile);
   const definition = parseLoopDefinition(loopFile);
   return definition !== null && definition.execution.check === check && approvals[loopFile] === loopFingerprint(definition);
 };
@@ -143,6 +146,7 @@ export const setLoopFileEnabled = (filePath: string, enabled: boolean) => {
   }
   const { frontmatter, body } = parseMdFile(filePath);
   writeMdFile(filePath, { ...(frontmatter ?? {}), enabled: Boolean(enabled) }, body);
+  if (enabled && path.dirname(path.resolve(filePath)) === USER_LOOP_ROOT()) approvePersonalLoop(filePath);
   return true;
 };
 
@@ -185,14 +189,23 @@ export const discoverLoops = (projectPath: string | null | undefined) => {
   for (const { filePath, scope } of discoverLoopFiles(projectPath)) {
     const definition = parseLoopDefinition(filePath);
     if (!definition) {
-      loops.push({ scope, filePath, definition: null });
+      const held = scope === 'user' && personalLoopWasImported(filePath) && personalLoopNeedsApproval(filePath);
+      loops.push({ scope, filePath, definition: null, held });
+      continue;
+    }
+    const accountImported = scope === 'user' && personalLoopWasImported(filePath);
+    if (accountImported && personalLoopNeedsApproval(filePath)) definition.enabled = false;
+    const loop: DiscoveredLoop = { scope, filePath, definition, fingerprint: loopFingerprint(definition) };
+    if (accountImported) {
+      loop.accountImportId = `loop:account:${createHash('sha256').update(path.basename(filePath)).digest('hex')}`;
+      loops.push(loop);
       continue;
     }
     const existing = byName.get(definition.name);
     if (existing && (existing.scope === 'project' || scope === 'user')) {
       continue;
     }
-    byName.set(definition.name, { scope, filePath, definition, fingerprint: loopFingerprint(definition) });
+    byName.set(definition.name, loop);
   }
   for (const entry of byName.values()) {
     loops.push(entry);

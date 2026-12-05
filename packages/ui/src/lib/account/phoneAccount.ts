@@ -165,7 +165,25 @@ const appVersion = async () => {
   }
 };
 
+const announceSignedOut = (entries: StoredAccount[]) => {
+  if (entries.length === 0) return;
+  void import('./phoneKeys')
+    .then(async ({ forgetPhoneAccount }) => {
+      for (const entry of entries) await forgetPhoneAccount(entry.accountId, entry.deviceId);
+    })
+    .catch(() => undefined);
+};
+
+export const readPhoneAccountCredentials = async (): Promise<{ accountId: string; apiUrl: string; token: string; deviceId: string }[]> => {
+  const apiUrl = buildConfig.url;
+  if (!apiUrl) return [];
+  return (await readFile()).accounts
+    .filter((entry) => entry.apiUrl === apiUrl)
+    .map((entry) => ({ accountId: entry.accountId, apiUrl: entry.apiUrl, token: entry.token, deviceId: entry.deviceId }));
+};
+
 export const createPhoneAccountBackend = ({ enterprise, notificationsEnabled }: {
+
   enterprise: { known: () => boolean; confirm: () => Promise<boolean | null> };
   notificationsEnabled: () => boolean;
 }): AccountBackend => {
@@ -303,6 +321,7 @@ export const createPhoneAccountBackend = ({ enterprise, notificationsEnabled }: 
       },
       result: current.accounts.filter((entry) => gone.has(entry.token)).map((entry) => entry.profile.email),
     }));
+    announceSignedOut(file.accounts.filter((entry) => gone.has(entry.token)));
     reachable = !anyUnreachable;
     await emit(signedOutRemotely ?? []);
   };
@@ -497,11 +516,13 @@ export const createPhoneAccountBackend = ({ enterprise, notificationsEnabled }: 
     async signOut(accountId) {
       const apiUrl = buildConfig.url;
       if (!apiUrl || enterprise.known()) throw new AccountActionError({ kind: 'unavailable' });
-      const token = await updateFile<string | null>((file) => {
+      const removed = await updateFile<StoredAccount | null>((file) => {
         const entry = file.accounts.find((item) => item.apiUrl === apiUrl && item.accountId === accountId);
         if (!entry) return { file, result: null };
-        return { file: queueRevocation(removeAccount(file, apiUrl, accountId), apiUrl, entry.token), result: entry.token };
+        return { file: queueRevocation(removeAccount(file, apiUrl, accountId), apiUrl, entry.token), result: entry };
       });
+      if (removed) announceSignedOut([removed]);
+      const token = removed?.token ?? null;
       await emit();
       if (!token) return { revoked: true };
       const allowed = await allowedApiUrl();

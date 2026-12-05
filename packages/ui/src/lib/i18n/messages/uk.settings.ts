@@ -1,5 +1,6 @@
 import { accountMachinesI18n } from './account-machines.i18n';
 import { accountSettingsI18n } from './account-settings.i18n';
+import { accountStorageI18n } from './account-storage.i18n';
 import { desktopServerSettingsI18n } from './desktop-server-settings.i18n';
 import { settingsLayoutI18n } from './settings-layout.i18n';
 import { mobileAppSettingsI18n } from './mobile-app-settings.i18n';
@@ -2823,6 +2824,7 @@ export const settingsDict = {
   ...extensionsSettingsI18n.uk,
   ...accountSettingsI18n.uk,
   ...accountMachinesI18n.uk,
+  ...accountStorageI18n.uk,
   ...settingsLayoutI18n.uk,
   ...desktopServerSettingsI18n.uk,
   ...mobileAppSettingsI18n.uk,

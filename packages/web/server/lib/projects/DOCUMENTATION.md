@@ -10,18 +10,30 @@ the previously active workspace. It does not restart OpenCode. If creation
 succeeds but validation or settings persistence fails, the directory remains;
 the route reports failure rather than removing files it may not own.
 
-Server-owned storage for a project's per-user config file,
-`~/.config/openchamber/projects/<projectId>.json`. The file holds two
-families of keys with different writers, and this module is the only place
-that writes it:
+Server-owned storage for a project's per-user config, in two files with
+different writers and different keys. This module is the only place that
+writes either:
 
-| Keys | Owner | Reached through |
-|---|---|---|
-| `version`, `scheduledTasks`, `scheduledWorktreeCleanups` | `project-config.js` (scheduled-task runtime) | `/api/projects/:projectId/scheduled-tasks/*` and internal cleanup recovery |
-| `setup-worktree`, `setup-worktree-wait`, `teardownWorktree`, `createWorktreeCommand`, `projectActions`, `projectActionsPrimaryId`, `draftStarters`, `notesTodosInRepository`, `projectPath` | `project-setup.js` via `readProjectSetup` / `updateProjectSetup` on the same runtime | `GET/PUT /api/projects/:projectId/config` (`routes.js`) |
+| File | Keys | Owner | Reached through |
+|---|---|---|---|
+| `~/.config/openchamber/projects/<projectId>.json`, one per checkout | `version`, `scheduledTasks`, `scheduledWorktreeCleanups`, `loopApprovals`, `notesTodosInRepository` | `project-config.js` (scheduled-task runtime) | `/api/projects/:projectId/scheduled-tasks/*` and internal cleanup recovery |
+| `~/.config/openchamber/projects/<identity>/setup.json`, one per repository identity | `setup-worktree`, `setup-worktree-wait`, `setupWorktreeMode`, `teardownWorktree`, `createWorktreeCommand`, `projectActions`, `projectActionsPrimaryId`, `draftStarters`, `hiddenSharedActionIds`, `sharedTrust`, `projectPath` | `project-setup.js` via `readProjectSetup` / `updateProjectSetup` on the same runtime | `GET/PUT /api/projects/:projectId/config` (`routes.js`) |
+
+`<identity>` is the stem of the project's identity id
+(`../project-identity`): every checkout of one repository shares one setup
+file, and a folder without a remote uses its own project id. Each file has its
+own write lock (in-process chain plus a `.lock` file beside it); a write that
+needs both takes the setup lock first, and resolves the identity once, before
+taking the lock, so a reconcile that remaps the project mid-write cannot split
+one mutation across two files. Before a project's first setup write
+the setup keys still sit in its checkout file, where older builds kept them:
+reads fall back to them, and the first write moves them into `setup.json` and
+removes them from the checkout file. `adoptPersonalSetup` joins one storage's
+setup into another's when a project's identity changes (lists joined by id,
+the target's value kept for every other key).
 
 Notes, todos, and plans moved out of this file to `packages/web/server/lib/project-context`.
-`notesTodosInRepository` (personal only, absent when off) tells that module to keep notes and todos in `<repo>/.openchamber/notes-todos.json`; `resolveNotesTodosFile` answers the path, and `updateProjectSetup` calls `onNotesTodosStorageChanged` when the value flips.
+`notesTodosInRepository` (personal only, absent when off, kept in the checkout file although `/config` reads and writes it with the setup) tells that module to keep notes and todos in `<repo>/.openchamber/notes-todos.json`; `resolveNotesTodosFile` answers the path, and `updateProjectSetup` calls `onNotesTodosStorageChanged` when the value flips.
 A project's environment variables and environment command are not in this file either: values can be secrets, so they live in `environment.json` (mode 0600, `packages/web/server/lib/environment`).
 
 A second, optional source is the team's shared file, `<repo>/.openchamber/project.json`
@@ -76,8 +88,9 @@ directory, and pinning it by real path would change the paths the panel shows.
 
 The file has two writers: `updateSharedProjectSetup` for the setup keys and
 `updateSharedProjectEntry` for one key it does not own (`magicPrompts`). Both
-take the project's write lock (the in-process chain and the
-`<projectsDir>/<id>.json.lock` file) and replace the file through a temporary
+take the checkout's write lock (the in-process chain and the
+`<projectsDir>/<id>.json.lock` file; `updateSharedProjectSetup` takes the
+setup lock first, because it also records trust) and replace the file through a temporary
 sibling, so a setup save and a prompt save never clobber each other. The lock
 covers only writers sharing one projects dir and project id; a server with
 another data dir, the VS Code extension host and a hand edit are last write wins.
@@ -177,6 +190,15 @@ would lose an intervening append. A malformed registry fails without repair.
 - `routes.js` — directory activation and setup routes. `/api/openchamber/directory` and `/api/projects` are on the JSON-body allowlist in `server-frame/core-routes.js`. Both register before the generic OpenCode proxy. Web, Electron, hosted mobile, and Capacitor use the server route. VS Code handles the directory route locally through `api:openchamber/directory` and keeps its existing manager-owned directory selection.
 
 ## Invariants
+
+`importScheduledTask` updates an authored definition by ID under the
+checkout file lock and uses the project-config atomic writer. It checks the
+current revision and keeps local run state, cleanup choices and session
+targets. Imported tasks start disabled. `runsOn` records the device that
+enabled the definition, and `syncEnabled` preserves that device's intent on
+other devices without changing their local `enabled` flag. Consuming a
+one-time occurrence changes local run state only. The task subscription
+announces authored changes and imports after the write.
 
 - `project-id`, `project-config`, `project-setup`, `worktree-setup`, `session-directory`, `routes`, and `project-directory-runtime` have TypeScript
   implementations and retain their `.js` import specifiers. Setup contracts live

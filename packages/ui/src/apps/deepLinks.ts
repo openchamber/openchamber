@@ -1,4 +1,6 @@
 
+import { parseAccountLink, type AccountLink } from '@openchamber/account-core';
+
 import { isLinkIdentifier } from '@/lib/router/messageFocus';
 
 const DEEP_LINK_SCHEME = 'openchamber';
@@ -15,7 +17,8 @@ export type DeepLinkIntent =
   | { type: 'status' }
   | { type: 'settings'; section?: string; providerId?: string }
   | { type: 'changes'; path?: string; staged?: boolean }
-  | { type: 'view'; target: ViewTarget };
+  | { type: 'view'; target: ViewTarget }
+  | { type: 'account-link'; link: AccountLink };
 
 const trimSlashes = (value: string): string => value.replace(/^\/+|\/+$/g, '');
 
@@ -49,6 +52,11 @@ export function parseDeepLink(raw: string | null | undefined): DeepLinkIntent | 
   const query = url.searchParams;
 
   switch (route) {
+    case 'add-device':
+    case 'join-account': {
+      const link = parseAccountLink(raw);
+      return link ? { type: 'account-link', link } : null;
+    }
     case 'session': {
       const sessionId = rest[0] || query.get('id') || '';
       if (!sessionId) {

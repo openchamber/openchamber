@@ -64,3 +64,12 @@ guards run.
 ### Why storage checks remain after conversion
 
 JSON text supplies JSON values, with object shape and entry validation applied after parsing. Global reads still filter invalid entries; project reads still reject the whole map. Filesystem and shared-project errors are checked where they enter the runtime. Internal prompt ids and text arrive through typed service calls, after transport validation. A present legacy key must have a string value, and an invalid project scope must have an owner; explicit invariant failures retain those assumptions without assertions or fallback values.
+
+### Global override imports
+
+`readSyncOverrides` rejects malformed override maps. `importOverrides` runs a
+conditional mutation under the same queue as UI changes, preserves prompt IDs
+and unrelated file fields, and emits `subscribeChanges` after publication.
+A reset keeps the ordinary empty map on disk and removes it from the sync
+projection. An explicitly imported empty map has a local marker so a
+three-way merge that removed the last fields can be read back unchanged.

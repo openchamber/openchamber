@@ -22,6 +22,7 @@ export interface CredentialSource {
   list: () => Promise<CredentialEntry[]>;
   create?: CreateCredential;
   remove?: (credentialID: string) => Promise<void>;
+  connectionId?: () => string;
   listEnvironmentKeys?: () => Promise<Record<string, string>>;
   launchEnvironment?: () => NodeJS.ProcessEnv | null;
   listProviders?: () => Promise<ProviderInfo[]>;
@@ -76,6 +77,7 @@ export const openCodeCredentialSource = ({
     list: () => client().credential.list(),
     create,
     remove: (credentialID: string) => client().credential.remove({ credentialID }),
+    connectionId: () => buildOpenCodeUrl('', '').replace(/\/+$/, ''),
     launchEnvironment: getLaunchEnvironment,
     listEnvironmentKeys: async () => {
       const environment = getLaunchEnvironment();
@@ -210,6 +212,89 @@ export function readOpenCodeCredentials() {
 
 export function readKeyCredentials() {
   return sharedKeyRead(readKeyCredentialsFrom);
+}
+
+const SSH_PASSPHRASE_INTEGRATION = 'openchamber-git-ssh';
+const keysFor = (entries: CredentialEntry[], integrationID: string) => entries
+  .filter((entry) => entry.integrationID === integrationID && entry.value.type === 'key');
+const successorId = (id: string) => {
+  const match = /^(.*)-sync-(\d+)$/.exec(id);
+  return match ? `${match[1]}-sync-${Number(match[2]) + 1}` : `${id}-sync-1`;
+};
+const storedKeyOf = (entries: CredentialEntry[], integrationID: string) => {
+  const [first, second, third] = keysFor(entries, integrationID);
+  if (first && second && !third && second.id === successorId(first.id)) return { entry: second, stale: first, ambiguous: false };
+  if (first && second && !third && first.id === successorId(second.id)) return { entry: first, stale: second, ambiguous: false };
+  return { entry: second ? null : first ?? null, stale: null, ambiguous: Boolean(second) };
+};
+
+export async function readStoredApiKeys() {
+  const current = source;
+  if (!current) throw new Error('OpenCode is not connected yet');
+  const entries = await current.list();
+  const keys = new Map<string, { key: string }>();
+  const ambiguous: string[] = [];
+  for (const integrationID of new Set(entries.map((entry) => entry.integrationID))) {
+    if (integrationID === SSH_PASSPHRASE_INTEGRATION) continue;
+    const { entry, ambiguous: multiple } = storedKeyOf(entries, integrationID);
+    if (multiple) {
+      ambiguous.push(integrationID);
+      continue;
+    }
+    if (entry?.value.type === 'key') keys.set(integrationID, { key: entry.value.key });
+  }
+  return { keys, ambiguous };
+}
+
+let keyWrites: Promise<void> = Promise.resolve();
+export function importStoredApiKey<Result>(integrationID: string, change: (current: { key: string } | null) => {
+  result: Result; next?: { key: string } | null;
+}) {
+  const current = source;
+  const connectionId = current?.connectionId?.();
+  const write = keyWrites.then(async () => {
+    if (!current?.create || !current.remove || current !== source) throw new Error('OpenCode credentials are unavailable');
+    const checkConnection = () => {
+      if (current !== source || current.connectionId?.() !== connectionId) throw new Error('OpenCode credentials are unavailable');
+    };
+    if (integrationID === SSH_PASSPHRASE_INTEGRATION) throw new Error('Invalid provider integration');
+    checkConnection();
+    const entries = await current.list();
+    const { entry: before, stale, ambiguous } = storedKeyOf(entries, integrationID);
+    if (ambiguous) throw new Error('Integration has multiple stored API keys');
+    if (stale) {
+      checkConnection();
+      await current.remove(stale.id);
+    }
+    const { result, next } = change(before?.value.type === 'key' ? { key: before.value.key } : null);
+    if (next === undefined) return result;
+    checkConnection();
+    if (next && (before?.value.type !== 'key' || before.value.key !== next.key)) {
+      const activeLogin = entries.some((entry) => entry.integrationID === integrationID && entry.active && entry.value.type !== 'key');
+      const id = before ? successorId(before.id) : undefined;
+      await current.create({ id, integrationID, label: before?.label ?? 'API key', value: { type: 'key', key: next.key }, activate: !activeLogin });
+    } else if (next) return result;
+    if (before) {
+      checkConnection();
+      await current.remove(before.id);
+    }
+    return result;
+  });
+  keyWrites = write.then(() => undefined, () => undefined);
+  return write;
+}
+
+export const openCodeCredentials = () => source;
+
+export async function listOpenCodeOAuthAccounts() {
+  const current = source;
+  if (!current) throw new Error('OpenCode is not connected yet');
+  return (await current.list()).flatMap(({ integrationID, value }) => {
+    if (!['openai', 'chatgpt', 'xai', 'opencode'].includes(integrationID) || value.type !== 'oauth') return [];
+    const metadata = value.metadata ?? {};
+    const account = metadataString.safeParse(metadata.accountID).data ?? metadataString.safeParse(metadata.orgID).data ?? integrationID;
+    return [{ provider: integrationID, account, label: account, method: value.methodID, instance: null }];
+  });
 }
 
 export function readLaunchEnvironment() {

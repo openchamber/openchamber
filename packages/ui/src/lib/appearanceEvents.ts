@@ -3,6 +3,7 @@ import { z } from 'zod';
 const settingsChangedSchema = z.object({
   source: z.enum(['settings', 'preferences']),
   changedKeys: z.array(z.string().min(1).max(128)).min(1),
+  client: z.string().max(64).optional(),
 });
 
 export type AppearanceChangedEvent =

@@ -38,6 +38,22 @@ describe('environment store', () => {
     expect(JSON.parse(fs.readFileSync(filePath, 'utf8'))).toEqual({ version: 1 });
   });
 
+  it('imports under a storage identity with the latest variable and keeps local project fields', async () => {
+    const store = createEnvironmentStore({ filePath, storageIdOf: () => 'git_shared' });
+    const hints = [];
+    const stop = store.subscribeChanges((hint) => hints.push(hint));
+    const userWrite = store.updateProject('path_checkout', { command: 'printenv', variables: { VALUE: 'local' }, agents: false });
+    const result = await store.importVariable('git_shared', 'VALUE', (current) => ({
+      result: current?.variable, next: { variable: 'imported', secret: 'fixture' },
+    }));
+    await userWrite;
+    expect(result).toBe('local');
+    expect(store.projectEntry('path_checkout')).toEqual({ command: 'printenv', variables: { VALUE: 'imported' }, agents: false });
+    expect(store.projectSecrets('path_checkout')).toEqual({ VALUE: 'fixture' });
+    expect(hints).toEqual([{ origin: 'user' }, undefined]);
+    stop();
+  });
+
   it('stores a project command and variables and drops an emptied project', async () => {
     const store = createEnvironmentStore({ filePath });
     expect(await store.updateProject('path_abc', { variables: { GOFLAGS: '-mod=mod' }, command: '  direnv export json ' }))

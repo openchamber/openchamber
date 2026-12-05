@@ -1,0 +1,21 @@
+{
+  "keyspace": "acct:user_01JVECTORS0000000000000000",
+  "incarnation": "1HTa0s2MYM9Z9Bgox4BnfA",
+  "keyCommits": [
+    {
+      "generation": 1,
+      "adk": "LbghMJWM5XxnL4g41RcU7ejiC9LF23EsAfUwiiUanuk",
+      "keyCommit": "rDV8sP287ZiJ1bQT3oIFdHtJ0BIiSK24mBnD5luIgeg"
+    },
+    {
+      "generation": 2,
+      "adk": "Y155JgxPyIA0kLu6aIyge7rQBvyroXA8cSG_8G-yOaI",
+      "keyCommit": "PNEdFnicHeltdQsLRdvtayJRp29gXI8l8CW5kSpj7pA"
+    },
+    {
+      "generation": 3,
+      "adk": "kG0joT9fTPuDa8o6W4WW5DBr4vxtqYl4XjXcpg9dOuA",
+      "keyCommit": "A-GHLM3_LJl6AEg564r-HDb6VCNJ63osQck1lWH8uUE"
+    }
+  ]
+}

@@ -10,14 +10,14 @@ import { effectiveGrants, guestGrantScope } from './grant-scope.js';
 import { enterpriseBlockedCapabilities } from './enterprise.js';
 import { readEnterprisePolicy } from '../enterprise-mode.js';
 import { recoverGuestCheckouts, recoverIdleGuestCheckouts } from './checkout-swap.js';
-import { ensureGuestStorageIds, onExtensionStoreWrite, readExtensionStore } from './persist.js';
+import { ensureGuestStorageIds, onExtensionStoreWrite, readExtensionStore, type ExtensionStore } from './persist.js';
 import { buildPublicSocketBindings } from './sockets.js';
 import { isReservedBuiltInId, readBuiltInRegistry } from './builtins.js';
 import { resolveOpenCodePluginFolder } from './opencode-plugin.js';
 import { toPublicLinks } from './links.js';
 import type { GuestCapability } from '@openchamber/sdk';
 import type { GuestPackage, GuestRecord } from './contracts.js';
-import { hasErrorMessage, isString } from './input-guards.js';
+import { hasErrorCode, hasErrorMessage, isString } from './input-guards.js';
 
 const builtInsByStore = new Map<string, Awaited<ReturnType<typeof readBuiltInRegistry>>>();
 
@@ -599,7 +599,7 @@ export const toPublicGuest = (guest: GuestRecord, toolLinkSettings: Record<strin
 };
 
 const CATALOG_CACHE_TTL_MS = 5_000;
-const catalogCache = new Map<string, { expiresAt: number; guests: InstalledGuest[] }>();
+const catalogCache = new Map<string, { expiresAt: number; publication: string | null; guests: InstalledGuest[] }>();
 const catalogVersions = new Map<string, number>();
 
 const catalogVersionOf = (persistPath: string) => catalogVersions.get(persistPath) ?? 0;
@@ -656,25 +656,33 @@ export const onGuestCheckoutRecovered = (persistPath: string, listener: (guestId
 
 export const listInstalledGuests = async ({ persistPath, underCheckoutLock = false }: { persistPath: string; underCheckoutLock?: boolean }) => {
   const cached = persistPath && !underCheckoutLock ? catalogCache.get(persistPath) : undefined;
-  if (cached && cached.expiresAt > Date.now()) {
+  const publication = await fs.stat(persistPath, { bigint: true })
+    .then(({ ino, mtimeNs, ctimeNs, size }) => `${ino}:${mtimeNs}:${ctimeNs}:${size}`)
+    .catch((error: Error) => {
+      if (hasErrorCode(error) && error.code === 'ENOENT') return null;
+      throw error;
+    });
+  if (cached && cached.expiresAt > Date.now() && cached.publication === publication && catalogCache.get(persistPath) === cached) {
     return withEnterprisePolicy(cached.guests);
   }
-  const recovered = persistPath ? await (underCheckoutLock ? recoverGuestCheckouts : recoverIdleGuestCheckouts)(persistPath) : [];
+  let stored = await readExtensionStore(persistPath);
+  const repairPins = Object.values(stored.portableSources ?? {}).some((entry) => entry.pinPending);
+  const recovered = await (underCheckoutLock ? recoverGuestCheckouts : recoverIdleGuestCheckouts)(persistPath, repairPins);
+  if (recovered.length > 0) stored = await readExtensionStore(persistPath);
   if (recovered.length > 0) invalidateGuestCatalog(persistPath);
   for (const id of recovered) recoveryListeners.get(persistPath)?.(id);
   const version = persistPath ? catalogVersionOf(persistPath) : 0;
-  const guests = await listInstalledGuestsUncached({ persistPath });
-  if (persistPath && catalogVersionOf(persistPath) === version) {
-    catalogCache.set(persistPath, { guests, expiresAt: Date.now() + CATALOG_CACHE_TTL_MS });
+  const guests = await listInstalledGuestsUncached(persistPath, stored);
+  if (!repairPins && persistPath && catalogVersionOf(persistPath) === version) {
+    catalogCache.set(persistPath, { guests, publication, expiresAt: Date.now() + CATALOG_CACHE_TTL_MS });
   }
   return withEnterprisePolicy(guests);
 };
 
-const listInstalledGuestsUncached = async ({ persistPath }: { persistPath: string }): Promise<InstalledGuest[]> => {
+const listInstalledGuestsUncached = async (persistPath: string, stored: ExtensionStore): Promise<InstalledGuest[]> => {
   const guests: Array<InstalledGuest & { storageDescriptor?: { id: string; storedPath: string | null; builtIn: boolean } }> = [];
   const seen = new Set();
 
-  const stored = await readExtensionStore(persistPath);
   const builtIns = builtInsByStore.get(persistPath);
   if (builtIns) {
     for (const entry of builtIns.extensions) {
@@ -726,11 +734,12 @@ const listInstalledGuestsUncached = async ({ persistPath }: { persistPath: strin
     const gitOrigin = source === 'git'
       ? stored.gitOrigins[root] ?? stored.gitOrigins[storedPath]
       : undefined;
+    const pendingPin = stored.importedApprovals?.[guest.id] === true && stored.portableSources?.[storedPath]?.pinPending === true;
     guests.push({
       ...withSource(guest, source, root),
       gitOrigin,
       capabilityGrants: effectiveGrants(
-        stored.capabilityGrants?.[guest.id] ?? [],
+        pendingPin ? [] : stored.capabilityGrants?.[guest.id] ?? [],
         stored.capabilityScopes?.[guest.id],
         guestGrantScope(guest),
       ),

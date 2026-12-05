@@ -4,6 +4,7 @@ import path from 'node:path';
 import { OpenChamberControlError } from '../openchamber-control/error.js';
 import { directoryReachability } from '../directory-reachability/index.js';
 import { discoverLoopFiles, loopFingerprint, parseLoopDefinition, setLoopFileEnabled } from './loops.js';
+import { withLoopFileWriteLock } from './personal-loop-files.js';
 import type { resolvePrimaryWorktreeRoot as resolveGitWorktreeRoot } from '../git/service.js';
 import type { ScheduledTask, ScheduledTaskInput, ScheduledTaskStore, SessionProject } from '../projects/contracts.js';
 import type { createProjectConfigRuntime } from '../projects/project-config.js';
@@ -180,18 +181,20 @@ export const createScheduledTaskService = (dependencies: ScheduledTaskServiceDep
       throw new OpenChamberControlError('enabled must be a boolean', 400);
     }
     const { id, task } = await findLoopTask(projectID, taskID);
-    const definition = enabled ? parseLoopDefinition(task.loopFile) : null;
-    if (definition) await assertNamedModelKnown(id, { execution: definition.execution });
-    try {
-      if (!setLoopFileEnabled(task.loopFile, enabled)) {
-        throw new OpenChamberControlError('Loop file must be valid before changing its enabled state', 400);
+    await withLoopFileWriteLock(task.loopFile, async () => {
+      const definition = enabled ? parseLoopDefinition(task.loopFile) : null;
+      if (definition) await assertNamedModelKnown(id, { execution: definition.execution });
+      try {
+        if (!setLoopFileEnabled(task.loopFile, enabled)) {
+          throw new OpenChamberControlError('Loop file must be valid before changing its enabled state', 400);
+        }
+      } catch (error) {
+        if (error instanceof OpenChamberControlError) throw error;
+        const message = error instanceof Error ? error.message : 'Failed to update loop file';
+        throw new OpenChamberControlError(message, 500);
       }
-    } catch (error) {
-      if (error instanceof OpenChamberControlError) throw error;
-      const message = error instanceof Error ? error.message : 'Failed to update loop file';
-      throw new OpenChamberControlError(message, 500);
-    }
-    await projectConfigRuntime.setLoopApproval(id, task.loopFile, definition ? loopFingerprint(definition) : null);
+      await projectConfigRuntime.setLoopApproval(id, task.loopFile, definition ? loopFingerprint(definition) : null);
+    });
     const tasks = await scheduledTasksRuntime.syncProject(id);
     return tasks.find((entry) => entry.id === taskID) || null;
   };
@@ -199,7 +202,7 @@ export const createScheduledTaskService = (dependencies: ScheduledTaskServiceDep
   const removeLoopFile = async (projectID: string | null, taskID: string | null) => {
     const { id, task } = await findLoopTask(projectID, taskID);
     try {
-      fs.unlinkSync(task.loopFile);
+      await withLoopFileWriteLock(task.loopFile, () => fs.promises.unlink(task.loopFile));
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Failed to delete loop file';
       throw new OpenChamberControlError(message, 500);
@@ -207,7 +210,7 @@ export const createScheduledTaskService = (dependencies: ScheduledTaskServiceDep
     return scheduledTasksRuntime.syncProject(id);
   };
 
-  const upsert = async (projectID: string | null, taskInput: ScheduledTaskInput | null | undefined) => {
+  const upsert = async (projectID: string | null, taskInput: ScheduledTaskInput | null | undefined, hint?: { origin: 'user' }) => {
     const { id } = await findProjectByID(projectID);
     if (!isTaskInput(taskInput)) {
       throw new OpenChamberControlError('task payload is required', 400);
@@ -225,7 +228,7 @@ export const createScheduledTaskService = (dependencies: ScheduledTaskServiceDep
     }
     await assertNamedModelKnown(id, taskInput, previous, targetDirectory);
     try {
-      upserted = await projectConfigRuntime.upsertScheduledTask(id, taskInput);
+      upserted = await projectConfigRuntime.upsertScheduledTask(id, taskInput, ...hint ? [hint] : []);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Failed to save scheduled task';
       const invalid = message.toLowerCase().includes('required') || message.toLowerCase().includes('invalid');
@@ -243,7 +246,7 @@ export const createScheduledTaskService = (dependencies: ScheduledTaskServiceDep
     };
   };
 
-  const remove = async (projectID: string | null, taskID: string | null) => {
+  const remove = async (projectID: string | null, taskID: string | null, hint?: { origin: 'user' }) => {
     const { id } = await findProjectByID(projectID);
     const normalizedTaskID = asNonEmptyString(taskID);
     if (!normalizedTaskID) throw new OpenChamberControlError('taskId is required', 400);
@@ -256,7 +259,7 @@ export const createScheduledTaskService = (dependencies: ScheduledTaskServiceDep
         400,
       );
     }
-    const result = await projectConfigRuntime.deleteScheduledTask(id, normalizedTaskID);
+    const result = await projectConfigRuntime.deleteScheduledTask(id, normalizedTaskID, ...hint ? [hint] : []);
     if (!result.deleted) throw new OpenChamberControlError('Task not found', 404);
     await scheduledTasksRuntime.cancelWaitingPrompt?.(id, normalizedTaskID);
     await scheduledTasksRuntime.syncProject(id);

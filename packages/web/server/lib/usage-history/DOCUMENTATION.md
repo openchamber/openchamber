@@ -19,8 +19,13 @@ answer the status). Pricing estimates, grouping and charts are the UI's
   read, by `usageProjectKey` alone; OpenCode's `global` project (folders
   outside a repository) is `global`, and every OpenCode project inside an
   OpenChamber chats folder is `chats`, because each chat folder is its own
-  OpenCode project and none is a project to the user. A different project identity changes
-  only that function, and the stored file needs no migration. Each key lists
+  OpenCode project and none is a project to the user. Any other project is
+  keyed by its project identity (`storageIdOf`, `../project-identity`): the
+  repository identity for a registered checkout with a remote, so two
+  checkouts of one repository are one project in the history, existing days
+  included, and the path-derived project id otherwise. The key is computed on
+  every read, so an identity resolved or changed later regroups old days too,
+  and the stored file needs no migration. Each key lists
   its OpenCode project ids, so the page can match a sidebar folder inside a
   repository to the repository's row through OpenCode's own project lookup.
 - Every row has `unattributed` usage: the stats totals minus the sum of the

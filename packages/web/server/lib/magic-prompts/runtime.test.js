@@ -13,6 +13,27 @@ const createGlobalRuntime = async () => {
 };
 
 describe('global magic prompt runtime', () => {
+  it('imports exact override IDs and emits changes only after writes', async () => {
+    const { tempRoot, filePath, runtime } = await createGlobalRuntime();
+    const origins = [];
+    const stop = runtime.subscribeChanges((user) => origins.push(user));
+    try {
+      await runtime.setOverride('fixture', 'local');
+      await runtime.importOverrides((current) => current);
+      await runtime.importOverrides(() => JSON.parse('{"__proto__":"imported"}'));
+      expect(Object.entries(await runtime.readSyncOverrides())).toEqual([['__proto__', 'imported']]);
+      await runtime.importOverrides(() => ({}));
+      expect(await runtime.readSyncOverrides()).toEqual({});
+      await runtime.resetAllOverrides();
+      expect(await runtime.readSyncOverrides()).toBeNull();
+      expect(JSON.parse(await realFs.readFile(filePath, 'utf8'))).toEqual({ version: 1, overrides: {} });
+      expect(origins).toEqual([true, false, false, true]);
+    } finally {
+      stop();
+      await realFs.rm(tempRoot, { recursive: true, force: true });
+    }
+  });
+
   it('keeps unknown top-level keys, and the previous file when a rename fails', async () => {
     const tempRoot = await realFs.mkdtemp(path.join(os.tmpdir(), 'oc-magic-prompts-'));
     let failRename = false;

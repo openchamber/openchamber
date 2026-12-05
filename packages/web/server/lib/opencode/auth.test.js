@@ -1,7 +1,83 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import http from 'node:http';
 
-import { configureOpenCodeCredentials, getProviderAuth, getStoredLogin, openCodeCredentialSource, projectCredentialEntries, projectEnvironmentKeys, readLaunchEnvironment, readOpenCodeCredentials, renewStoredLogin } from './auth.js';
+import { configureOpenCodeCredentials, getProviderAuth, getStoredLogin, importStoredApiKey, openCodeCredentialSource, projectCredentialEntries, projectEnvironmentKeys, readLaunchEnvironment, readOpenCodeCredentials, readStoredApiKeys, renewStoredLogin } from './auth.js';
+
+it('imports only stored keys and preserves the active OAuth login', async () => {
+  const oauth = entry('openai', true, { type: 'oauth', methodID: 'device', refresh: 'fixture-refresh', access: 'fixture-access', expires: 0 });
+  let rows = [oauth, entry('openai', false, { type: 'key', key: 'fixture-old-key' })];
+  configureOpenCodeCredentials({
+    list: async () => rows,
+    listEnvironmentKeys: async () => ({ anthropic: 'fixture-launch-key' }),
+    create: async (input) => {
+      const created = { ...input, id: 'cred_imported', active: input.activate };
+      rows.push(created);
+      return created;
+    },
+    remove: async (id) => { rows = rows.filter((row) => row.id !== id); },
+  });
+  try {
+    expect(await readStoredApiKeys()).toEqual({ keys: new Map([['openai', { key: 'fixture-old-key' }]]), ambiguous: [] });
+    const result = await importStoredApiKey('openai', (current) => ({ result: current?.key, next: { key: 'fixture-new-key' } }));
+    expect(result).toBe('fixture-old-key');
+    expect(rows).toEqual([oauth, expect.objectContaining({ id: 'cred_imported', active: false, value: { type: 'key', key: 'fixture-new-key' } })]);
+    rows.push(entry('openai', false, { type: 'key', key: 'another-fixture-key' }));
+    expect(await readStoredApiKeys()).toEqual({ keys: new Map(), ambiguous: ['openai'] });
+    await expect(importStoredApiKey('openai', () => ({ result: undefined, next: null }))).rejects.toThrow('multiple stored');
+    expect(rows).toHaveLength(3);
+  } finally {
+    configureOpenCodeCredentials(null);
+  }
+});
+
+it('finishes a key replacement that stopped after creating the new key', async () => {
+  const old = { ...entry('openai', false, { type: 'key', key: 'fixture-old-key' }), id: 'cred_old' };
+  let rows = [old];
+  let crash = true;
+  configureOpenCodeCredentials({
+    list: async () => rows,
+    create: async (input) => {
+      const created = { ...input, active: true };
+      rows.push(created);
+      if (crash) throw new Error('interrupted');
+      return created;
+    },
+    remove: async (id) => { rows = rows.filter((row) => row.id !== id); },
+  });
+  try {
+    const replace = () => importStoredApiKey('openai', (current) => ({
+      result: current?.key, next: current?.key === 'fixture-old-key' ? { key: 'fixture-new-key' } : undefined,
+    }));
+    await expect(replace()).rejects.toThrow('interrupted');
+    expect(rows.map((row) => row.id)).toEqual(['cred_old', 'cred_old-sync-1']);
+    expect(await readStoredApiKeys()).toEqual({ keys: new Map([['openai', { key: 'fixture-new-key' }]]), ambiguous: [] });
+    crash = false;
+    expect(await replace()).toBe('fixture-new-key');
+    expect(rows).toEqual([expect.objectContaining({ id: 'cred_old-sync-1', value: { type: 'key', key: 'fixture-new-key' } })]);
+    await importStoredApiKey('openai', () => ({ result: undefined, next: { key: 'fixture-third-key' } }));
+    expect(rows.map((row) => row.id)).toEqual(['cred_old-sync-2']);
+  } finally {
+    configureOpenCodeCredentials(null);
+  }
+});
+
+it('does not import a provider key after OpenCode switches during the credential read', async () => {
+  let connection = 'first';
+  let writes = 0;
+  configureOpenCodeCredentials({
+    connectionId: () => connection,
+    list: async () => { connection = 'second'; return []; },
+    create: async () => { writes++; },
+    remove: async () => { writes++; },
+  });
+  try {
+    await expect(importStoredApiKey('openai', () => ({ result: undefined, next: { key: 'fixture-key' } })))
+      .rejects.toThrow('OpenCode credentials are unavailable');
+    expect(writes).toBe(0);
+  } finally {
+    configureOpenCodeCredentials(null);
+  }
+});
 
 const entry = (integrationID, active, value, label = 'default') => ({ id: `cred_${integrationID}_${active}`, integrationID, label, active, value });
 

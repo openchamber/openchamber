@@ -80,6 +80,7 @@ export const createOpenChamberAccountRuntime = ({
   serverInstallId,
   broadcast,
   getRelayIdentity = async () => null,
+  onSignedOut,
   now = Date.now,
   store = createAccountStore({ dataDir, now }),
 }: {
@@ -93,6 +94,7 @@ export const createOpenChamberAccountRuntime = ({
   serverInstallId: () => Promise<string | null>;
   broadcast: (event: AccountChangedEvent) => void;
   getRelayIdentity?: () => Promise<RelayIdentity | null>;
+  onSignedOut?: ((accountId: string, deviceId: string) => void) | undefined;
   now?: () => number;
   store?: AccountStore;
 }) => {
@@ -280,6 +282,7 @@ export const createOpenChamberAccountRuntime = ({
       if (result.status === 'revoked') {
         if (dropRevoked(entry)) {
           signedOutRemotely.push(entry.profile.email);
+          onSignedOut?.(entry.accountId, entry.deviceId);
           changed = true;
         }
         continue;
@@ -440,6 +443,14 @@ export const createOpenChamberAccountRuntime = ({
   return {
     status,
 
+    credentials(): { accountId: string; apiUrl: string; token: string; deviceId: string }[] {
+      const api = activeApi();
+      if ('unavailable' in api) return [];
+      return store.read().accounts
+        .filter((entry) => entry.apiUrl === api.apiUrl)
+        .map((entry) => ({ accountId: entry.accountId, apiUrl: entry.apiUrl, token: entry.token, deviceId: entry.deviceId }));
+    },
+
     async startSignIn({ installId }: { installId: string | null }): Promise<SignInState> {
       const api = requireApi();
       const seq = ++startSeq;
@@ -491,6 +502,7 @@ export const createOpenChamberAccountRuntime = ({
       store.update((file) => queueRevocation(removeEntry(file, api.apiUrl, accountId), api.apiUrl, entry.token));
       store.removeAvatar(entry);
       emitAccess({ type: 'gone', accountId });
+      onSignedOut?.(accountId, entry.deviceId);
       announce();
       void machine.beat();
       const timeout = new Promise<null>((resolve) => {

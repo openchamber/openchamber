@@ -22,12 +22,13 @@ import { clientConnections, requestAccountOf } from '../client-auth/client-conne
 import { isDesktopLocalClientRequest } from '../client-auth/desktop-local-token.js';
 import { getBearerTokenFromRequest } from '../ui-auth/ui-auth.js';
 
-export const startServerAccountRuntime = ({ dataDir, appVersion, broadcast, crypto, relayKeyStore }: {
+export const startServerAccountRuntime = ({ dataDir, appVersion, broadcast, crypto, relayKeyStore, onSignedOut }: {
   dataDir: string;
   appVersion: string;
   broadcast: (event: AccountChangedEvent) => void;
   crypto: typeof import('node:crypto');
   relayKeyStore: RelayKeyStore;
+  onSignedOut?: (accountId: string, deviceId: string) => void;
 }) => {
   const runtime = createOpenChamberAccountRuntime({
     dataDir,
@@ -49,6 +50,7 @@ export const startServerAccountRuntime = ({ dataDir, appVersion, broadcast, cryp
         sign: (message: string) => signRelayMessage({ crypto }, signing.privateKey, message),
       };
     },
+    onSignedOut,
   });
   runtime.start();
   return runtime;

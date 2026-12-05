@@ -13,6 +13,21 @@ afterEach(async () => {
 });
 
 describe('managed SSH credential storage', () => {
+  it('rolls back a prepared replacement when its ID collides with another fingerprint', async () => {
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'openchamber-ssh-import-'));
+    directories.push(directory);
+    const store = createManagedSshCredentialStore({ filePath: path.join(directory, 'git-ssh-credentials.json') });
+    const record = { id: 'existing', privateKeyPath: '/secure/key', fingerprint: `SHA256:${'a'.repeat(43)}` };
+    await store.append(record);
+    const fingerprint = `SHA256:${'b'.repeat(43)}`;
+    let rolledBack = false;
+    await expect(store.importCredential(fingerprint, async () => ({
+      result: undefined, next: { ...record, fingerprint }, rollback: async () => { rolledBack = true; },
+    }))).rejects.toMatchObject({ code: 'INVALID_MANAGED_SSH_CREDENTIAL_STORE' });
+    expect(rolledBack).toBe(true);
+    expect((await store.read()).keys).toEqual([record]);
+  });
+
   it('fails reads and replacements while another process owns the snapshot lock', async () => {
     const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'openchamber-ssh-store-lock-'));
     directories.push(directory);

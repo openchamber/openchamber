@@ -844,7 +844,7 @@ export const createScheduledTasksRuntime = (deps: ScheduledTasksDependencies) =>
 
   const consumeOneTimeTask = async (projectID: string, task: ScheduledTask) => {
     try {
-      const consumed = await projectConfigRuntime.upsertScheduledTask(projectID, { ...task, enabled: false });
+      const consumed = await projectConfigRuntime.upsertScheduledTask(projectID, { ...task, enabled: false }, { localRunState: true });
       updateInMemoryTask(projectID, consumed.task);
       return consumed.task || task;
     } catch (consumeError) {

@@ -10,9 +10,14 @@ pass that tidies the store on its own. What a session is told about memory is
 
 The store has two scopes:
 
-- **project** — `<projectsDir>/<stem of projectId>/memory.json`, the bounded
-  folder name `projectConfigFileStemOf` gives the id, shared with the config
-  file and `project-context`.
+- **project** — `<projectsDir>/<stem of the project's identity>/memory.json`,
+  the bounded folder name `projectConfigFileStemOf` gives the identity id
+  (`../project-identity`), shared with `project-context` and the personal
+  setup. Every checkout of one repository reads and locks the same file.
+  `adoptProjectMemory` joins one storage's entries into another's by id, the
+  newer edit winning a clash; a joined list over the scope's limit keeps the
+  newest entries on the next read, and the source file stays in the folder the
+  identity module sets aside.
 - **global** — `<userConfigRoot>/memory.json`, for what belongs to no project.
 
 An entry is a `fact` (something true about the project or the user), a
@@ -22,6 +27,14 @@ what the user writes and pins, memory is what the agent writes for itself, and
 keeping them apart keeps an agent mistake out of the user's notes.
 
 ## Invariants
+
+`importEntry` inserts, replaces, or removes a known ID under the memory
+scope's write lock. It checks the incoming revision inside the lock, keeps
+imported timestamps, and uses the ordinary atomic document writer. It refuses
+an insert into a full scope. `readSyncEntries` signals incomplete entries so
+sync cannot infer deletions from sanitization. The post-write subscription
+carries a user hint for HTTP edits and undo; agent and sync writes carry no
+hint.
 
 - An unreadable feature setting keeps both actions and routes closed, because
   failure to read consent cannot expose a store the user may have disabled.

@@ -6,6 +6,7 @@ import { setSkillEnabled } from './skill-switch.js';
 import { buildSkillListResponse } from './external-skill-switches.js';
 import { asNonEmptyString, isRecord, isString } from '../shared/guards.js';
 import { appendInstalledSources, isInstalledFromSource, readInstalledSources, removeInstalledSources } from '../skills-catalog/installed-sources.js';
+import { serializeSkillWrite } from './skills.js';
 import type { Application, Request } from '../shared/http-contracts.js';
 import type { JsonObject, JsonValue } from '../shared/json-values.js';
 import type { createProjectDirectoryRuntime } from '../projects/project-directory-runtime.js';
@@ -694,7 +695,7 @@ export const registerSkillRoutes = (app: Application, dependencies: SkillRouteOp
       }
 
       const decisions: JsonObject | null | undefined = conflictDecisions == null ? conflictDecisions : Object(conflictDecisions);
-      const result = await installSkillsFromRepository({
+      const result = await serializeSkillWrite(() => installSkillsFromRepository({
         source,
         subpath,
         identity: resolvedIdentity.identity,
@@ -706,7 +707,10 @@ export const registerSkillRoutes = (app: Application, dependencies: SkillRouteOp
         selections: readInstallSelections(selections),
         conflictPolicy,
         conflictDecisions: decisions,
-      });
+        recordInstall: (entry) => appendInstalledSources([{
+          ...entry, sourceId: asNonEmptyString(sourceId) ?? 'direct', sourceRef: source,
+        }]),
+      }));
 
       if (!result.ok) {
         if (result.error?.kind === 'conflicts') {
@@ -729,22 +733,6 @@ export const registerSkillRoutes = (app: Application, dependencies: SkillRouteOp
       const installed = result.installed || [];
       const skipped = result.skipped || [];
       const installedAny = installed.length > 0;
-      const provenanceSourceId = asNonEmptyString(sourceId);
-
-      if (installedAny && provenanceSourceId) {
-        try {
-          appendInstalledSources(installed.map((entry) => ({
-            skillName: entry.skillName,
-            skillDir: entry.skillDir,
-            scope: entry.scope,
-            source: entry.source,
-            sourceId: provenanceSourceId,
-            sourceRef: source,
-          })));
-        } catch (error) {
-          console.error('Failed to record skill install provenance:', error);
-        }
-      }
 
       res.json({
         ok: true,
@@ -900,7 +888,8 @@ export const registerSkillRoutes = (app: Application, dependencies: SkillRouteOp
         return res.status(404).json({ error: 'Skill not found' });
       }
 
-      writeSkillSupportingFile(sources.md.dir, filePath, content || '');
+      const skillDir = sources.md.dir;
+      await serializeSkillWrite(async () => { writeSkillSupportingFile(skillDir, filePath, content || ''); });
 
       res.json({
         success: true,
@@ -934,7 +923,8 @@ export const registerSkillRoutes = (app: Application, dependencies: SkillRouteOp
         return res.status(404).json({ error: 'Skill not found' });
       }
 
-      deleteSkillSupportingFile(sources.md.dir, filePath);
+      const skillDir = sources.md.dir;
+      await serializeSkillWrite(async () => { deleteSkillSupportingFile(skillDir, filePath); });
 
       res.json({
         success: true,
@@ -959,7 +949,7 @@ export const registerSkillRoutes = (app: Application, dependencies: SkillRouteOp
 
       const scope = asNonEmptyString(req.query.scope);
       const source = asNonEmptyString(req.query.source);
-      let location;
+      let location: Parameters<typeof deleteSkill>[2];
       if (scope || source) {
         if (!isScope(scope) || !isSource(source)) {
           return res.status(400).json({ error: 'scope must be user or project and source opencode, claude or agents' });
@@ -967,12 +957,11 @@ export const registerSkillRoutes = (app: Application, dependencies: SkillRouteOp
         location = { scope, source };
       }
 
-      deleteSkill(skillName, directory, location);
-      try {
-        removeInstalledSources(skillName);
-      } catch (error) {
-        console.error('Failed to forget skill install provenance:', error);
-      }
+      await serializeSkillWrite(async () => {
+        deleteSkill(skillName, directory, location, () => {
+          removeInstalledSources(skillName, undefined, location ? (entry) => entry.scope !== scope || entry.source !== source : undefined);
+        });
+      });
       res.json(buildAppliedResponse(
         `Skill ${skillName} deleted successfully.`,
       ));
