@@ -292,6 +292,7 @@ type Wake = (delay: number, wake: () => void) => void;
 export function createValueCache<T>(limit = 40, now: () => number = Date.now, wakeAfter: Wake = afterDelay): ValueCache<T> {
     const store = new KeyedStore<ValueRecord<T>>(limit);
     const inflight = new Map<string, Promise<T>>();
+    const generations = new Map<string, number>();
 
     const isFresh = (key: string) => {
         const existing = store.get(key);
@@ -310,11 +311,17 @@ export function createValueCache<T>(limit = 40, now: () => number = Date.now, wa
     };
 
     const track = (key: string, request: Promise<Settled<T>>, options: { forced?: boolean; paced?: boolean } = {}): Promise<T> => {
+        const generation = (generations.get(key) ?? 0) + 1;
+        generations.set(key, generation);
         const existing = store.get(key);
         if (existing?.state.status !== 'ready') {
             store.set(key, { state: { status: 'loading' }, fetchedAt: 0, forced: false, failures: existing?.failures });
         }
         const promise = request.then((outcome) => {
+            if (generations.get(key) !== generation) {
+                if (!outcome.ok) throw new Error(outcome.message);
+                return outcome.value;
+            }
             inflight.delete(key);
             if (!outcome.ok) {
                 const failures = options.paced ? (store.get(key)?.failures ?? 0) + 1 : undefined;
@@ -330,24 +337,21 @@ export function createValueCache<T>(limit = 40, now: () => number = Date.now, wa
         return promise;
     };
 
-    const ensure: ValueCache<T>['ensure'] = (key, fetch, options) => {
+    const ensure: ValueCache<T>['ensure'] = (key, load, options) => {
         const existing = store.get(key);
         const running = inflight.get(key);
-        if (options?.force) {
-            const after = running ? running.then(() => undefined, () => undefined) : Promise.resolve();
-            return track(key, settle(after.then(fetch)), { forced: true });
-        }
+        if (options?.force) return track(key, settle(load()), { forced: true });
         if (existing?.state.status === 'ready' && isFresh(key)) {
             return Promise.resolve(existing.state.value);
         }
-        return running ?? track(key, settle(fetch()));
+        return running ?? track(key, settle(load()));
     };
 
-    const ensureMany: ValueCache<T>['ensureMany'] = (keys, fetch, batchSize) => {
+    const ensureMany: ValueCache<T>['ensureMany'] = (keys, load, batchSize) => {
         const wanted = [...new Set(keys)].filter((key) => !isFresh(key) && !isPausing(key) && !inflight.has(key));
         for (let start = 0; start < wanted.length; start += batchSize) {
             const batch = wanted.slice(start, start + batchSize);
-            const answer = settle(fetch(batch));
+            const answer = settle(load(batch));
             for (const key of batch) {
                 const one = answer.then((outcome): Settled<T> => {
                     if (!outcome.ok) return outcome;
@@ -373,10 +377,12 @@ export function createValueCache<T>(limit = 40, now: () => number = Date.now, wa
         version: () => store.version,
         forget: (picked) => {
             for (const key of inflight.keys()) if (picked(key)) inflight.delete(key);
+            for (const [key, generation] of generations) if (picked(key)) generations.set(key, generation + 1);
             store.forget(picked);
         },
         clear: () => {
             inflight.clear();
+            for (const [key, generation] of generations) generations.set(key, generation + 1);
             store.clear();
         },
     };

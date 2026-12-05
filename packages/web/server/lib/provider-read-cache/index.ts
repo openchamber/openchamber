@@ -235,7 +235,7 @@ export function createProviderReadCache({
     if (cached) entries.delete(key);
 
     const pending = inFlight.get(key);
-    if (pending) {
+    if (pending && !pending.stale) {
       pending.promise.then((answer) => {
         if (answer) return res.status(answer.status).json(answer.body);
         return next();
