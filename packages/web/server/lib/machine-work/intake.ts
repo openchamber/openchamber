@@ -44,8 +44,15 @@ export const insideRoot = (root: string, relative: string) => {
   return target;
 };
 
+const nearestExisting = async (directory: string): Promise<string> => {
+  const real = await fs.realpath(directory).catch(() => null);
+  if (real) return real;
+  const parent = path.dirname(directory);
+  return parent === directory ? directory : nearestExisting(parent);
+};
+
 const assertRealPathInside = async (root: string, target: string, relative: string) => {
-  const [realRoot, realParent] = await Promise.all([fs.realpath(root), fs.realpath(path.dirname(target))]);
+  const [realRoot, realParent] = await Promise.all([fs.realpath(root), nearestExisting(path.dirname(target))]);
   const inside = path.relative(realRoot, realParent);
   if (inside.startsWith('..') || path.isAbsolute(inside)) throw new IntakeError('invalid_path', `${relative} leads out of the project through a link there`);
 };
@@ -76,6 +83,7 @@ export const writeCarriedFiles = async (root: string, files: z.infer<typeof file
     if (!ignored.success) throw new IntakeError('file_not_ignored', `${file.relative} is not ignored by git there, so it would show up as a change`);
   }
   for (const file of decoded) {
+    await assertRealPathInside(root, file.target, file.relative);
     await fs.mkdir(path.dirname(file.target), { recursive: true });
     await assertRealPathInside(root, file.target, file.relative);
     const existing = await fs.lstat(file.target).catch(() => null);
@@ -153,7 +161,9 @@ export const prepareCheckout = async (input: z.infer<typeof prepareSchema>) => {
     throw new IntakeError('checkout_dirty', `The checkout at ${directory} has changes of its own; commit or stash them there first`);
   }
   for (const file of input.untracked) {
-    if (await fs.lstat(insideRoot(directory, file.path)).catch(() => null)) throw new IntakeError('file_exists', `${file.path} already exists there`);
+    const target = insideRoot(directory, file.path);
+    if (await fs.lstat(target).catch(() => null)) throw new IntakeError('file_exists', `${file.path} already exists there`);
+    await assertRealPathInside(directory, target, file.path);
   }
   if (input.patch) {
     const check = await git(directory, ['apply', '--check', '--binary', '--whitespace=nowarn', '-'], Buffer.from(input.patch, 'base64').toString('utf8'));
@@ -163,6 +173,7 @@ export const prepareCheckout = async (input: z.infer<typeof prepareSchema>) => {
   }
   for (const file of input.untracked) {
     const target = insideRoot(directory, file.path);
+    await assertRealPathInside(directory, target, file.path);
     await fs.mkdir(path.dirname(target), { recursive: true });
     await assertRealPathInside(directory, target, file.path);
     await fs.writeFile(target, Buffer.from(file.content, 'base64'), { mode: file.mode ?? 0o644, flag: 'wx' });

@@ -100,8 +100,9 @@ export function MachineAccountDialog({ machine, autoStart, onClose }: MachineAcc
             </Step>
             <Step
               state={syncState}
-              title={job.synced
+              title={job.synced && job.synced.kinds > 0
                 ? t('machineWork.account.synced')
+                : job.synced ? t('machineWork.account.syncOff')
                 : job.state === 'done' && job.syncOff ? t('machineWork.account.syncOff') : t('machineWork.account.sync')}
             >
               {job.syncing && job.syncing.length > 0 && <p dir="ltr" className="truncate" title={job.syncing.join(', ')}>{job.syncing.join(', ')}</p>}

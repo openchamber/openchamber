@@ -94,6 +94,10 @@ export function createProvisionJobs({ callNode, invitationFor, ownAccountIds, no
         return code;
       },
       confirmMatch: (match) => new Promise<void>((resolve, reject) => {
+        if (controller.signal.aborted) {
+          reject(new ProvisionError('cancelled', 'Cancelled'));
+          return;
+        }
         job.awaitingMatch = true;
         entry.matchSeen = () => {
           job.awaitingMatch = false;

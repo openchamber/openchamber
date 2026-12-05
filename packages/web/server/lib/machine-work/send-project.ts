@@ -75,10 +75,12 @@ export const routeCarriesSecrets = (record: Pick<NodeRecord, 'routes'> | null, r
 };
 
 export const withoutCredentials = (url: string) => {
-  const parsed = /^[a-z][a-z0-9+.-]*:\/\//i.test(url) ? URL.parse(url) : null;
-  if (!parsed || (!parsed.username && !parsed.password)) return url;
+  const parsed = /^https?:\/\//i.test(url) ? URL.parse(url) : null;
+  if (!parsed) return url;
   parsed.username = '';
   parsed.password = '';
+  parsed.search = '';
+  parsed.hash = '';
   return parsed.toString();
 };
 
