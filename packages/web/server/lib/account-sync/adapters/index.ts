@@ -63,6 +63,8 @@ const factories: AccountSyncAdapterFactory[] = [
   createPlansSyncAdapter,
   createTasksSyncAdapter,
   createExtensionsAdapter,
+  createFoldersAdapter,
+  createDraftsAdapter,
 ];
 
 export const createAccountSyncAdapters = (services: AccountSyncServices, device: AccountSyncAdapterDevice): AccountSyncAdapter[] =>

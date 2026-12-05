@@ -178,7 +178,7 @@ try {
   await instance.api('/api/session-drafts/private', { method: 'PUT', body: { directory: entry.path, projectId: entry.id, text: 'Private draft' } });
   await instance.syncNow();
   const status = await instance.syncStatus();
-  check(JSON.stringify(status.status).match(/blocked-by-policy/g)?.length === 2
+  check(status.status?.namespaces.folders?.state === 'blocked-by-policy' && status.status?.namespaces.drafts?.state === 'blocked-by-policy'
     && enterprise.server.rows('drafts').length === 0 && enterprise.server.rows('folders').length === 0,
   'enterprise policy blocks both namespaces at the running server');
 } finally {

@@ -31,7 +31,6 @@ export type AccountSyncServices = {
   watchCredentials: (notify: (hint?: DirtyHint) => void) => () => void;
   projectConfigRuntime: ReturnType<typeof createProjectConfigRuntime>;
   scheduledTasksRuntime: Pick<ReturnType<typeof createScheduledTasksRuntime>, 'syncProject' | 'syncAllProjects'>;
-  deviceId: string;
   sessionFoldersStore: SessionFoldersStore;
   sessionDraftsStore: ReturnType<typeof createSessionDraftsStore>;
 };
