@@ -1,9 +1,11 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { createServer } from 'node:net';
+import { createServer, type AddressInfo } from 'node:net';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+import type { JsonObject, JsonValue } from '@openchamber/account-core';
 
 import { startFakeSyncServer, type FakeSyncServer } from './fake-sync-server.js';
 import { newSharedKeyring } from './test-keys.js';
@@ -17,9 +19,9 @@ export type StandInstance = {
   home: string;
   dataDir: string;
   openCodeConfigDir: string;
-  api<Result = Record<string, unknown>>(route: string, init?: { method?: string; body?: unknown; query?: Record<string, string> }): Promise<Result>;
+  api<Result = JsonObject>(route: string, init?: { method?: string; body?: JsonValue; query?: Record<string, string> }): Promise<Result>;
   syncNow(namespace?: string): Promise<void>;
-  syncStatus(): Promise<Record<string, unknown>>;
+  syncStatus(): Promise<JsonObject>;
   restart(): Promise<void>;
   log(): string;
 };
@@ -29,8 +31,8 @@ export type Stand = { server: FakeSyncServer; instances: StandInstance[]; stop()
 const freePort = () => new Promise<number>((resolve, reject) => {
   const probe = createServer();
   probe.listen(0, '127.0.0.1', () => {
-    const address = probe.address();
-    const port = address && typeof address === 'object' ? address.port : 0;
+    // SAFETY: a TCP listener reports an AddressInfo, never a pipe path, once it is listening.
+    const port = (probe.address() as AddressInfo | null)?.port ?? 0;
     probe.close(() => resolve(port));
   });
   probe.on('error', reject);
@@ -72,7 +74,7 @@ export const startStand = async ({ instances = 2, extraEnv = {}, startOpenCode =
           ...cleanEnv(), HOME: home, XDG_CONFIG_HOME: xdgConfig, XDG_DATA_HOME: path.join(base, 'xdg-data'),
           XDG_CACHE_HOME: path.join(base, 'xdg-cache'), XDG_STATE_HOME: path.join(base, 'xdg-state'),
           OPENCHAMBER_DATA_DIR: dataDir, OPENCHAMBER_RELAY_HOST: 'off', OPENCHAMBER_ACCOUNT_SYNC_DEV_CONFIG: configFile,
-          ...(startOpenCode ? {} : { OPENCHAMBER_SKIP_OPENCODE_START: 'true' }), ...extraEnv,
+          OPENCHAMBER_SKIP_OPENCODE_START: startOpenCode ? 'false' : 'true', ...extraEnv,
         },
         stdio: ['ignore', 'pipe', 'pipe'],
         detached: true,
@@ -101,7 +103,7 @@ export const startStand = async ({ instances = 2, extraEnv = {}, startOpenCode =
           body: init.body === undefined ? undefined : JSON.stringify(init.body),
         });
         const text = await response.text();
-        if (!response.ok) throw new Error(`${init.method ?? 'GET'} ${route} answered ${response.status}: ${text.slice(0, 500)}`);
+        if (!response.ok) throw new Error(`${init.method ?? (init.body === undefined ? 'GET' : 'POST')} ${route} answered ${response.status}: ${text.slice(0, 500)}`);
         return text ? JSON.parse(text) : {};
       },
       async syncNow(namespace) {

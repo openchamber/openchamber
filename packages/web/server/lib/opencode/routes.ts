@@ -1,6 +1,7 @@
 import { readOpenCodeInfo, isSupportedOpenCodeVersion } from './compatibility.js';
 import { createSharedHealthProbe, parseHealthWaitMs, waitForOpenCodeHealth } from './health-wait.js';
 import 'express';
+import { z } from 'zod';
 import { resolveNpmRegistryRequest } from '../npm/npm-registry-config.js';
 import fs from 'fs';
 import path from 'path';
@@ -46,7 +47,7 @@ export interface OpenCodeRouteDependencies<Settings extends { opencodeBinary?: u
   formatSettingsResponse: (settings: Settings) => SettingsResponse;
   readSettingsFromDiskMigrated: (options?: { surface?: SettingsSurface | null }) => Promise<Settings>;
   takeSetAsideSettingsFiles: () => string[];
-  persistSettings: (update: JsonObject, options?: { surface?: SettingsSurface | null }) => Promise<SettingsResponse>;
+  persistSettings: (update: JsonObject, options?: { surface?: SettingsSurface | null; client?: string | null }) => Promise<SettingsResponse>;
   resolveProjectDirectory: ReturnType<typeof createProjectDirectoryRuntime>['resolveProjectDirectory'];
   getProviderSources: typeof getProviderSources;
   removeProviderConfig: typeof removeProviderConfig;
@@ -361,7 +362,8 @@ export const registerOpenCodeRoutes = <Settings extends { opencodeBinary?: unkno
       }
     }
     try {
-      const updated = await persistSettings(req.body ?? {}, { surface });
+      const client = z.string().regex(/^[A-Za-z0-9-]{1,64}$/).safeParse(req.query.client).data ?? null;
+      const updated = await persistSettings(req.body ?? {}, { surface, client });
       res.json(updated);
     } catch (error) {
       console.error('[API:PUT /api/config/settings] Failed to save settings:', error);

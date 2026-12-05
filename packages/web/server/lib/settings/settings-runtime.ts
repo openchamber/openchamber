@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { createProjectIdFromPath, projectConfigFileStemOf } from '../projects/project-id.js';
-import { createSettingsFileState, SettingsWriteConflict } from './settings-file-state.js';
+import { createSettingsFileState, SettingsWriteConflict, type SettingsFileChange } from './settings-file-state.js';
+import { changeOfSave, createProfileSync } from './settings-profile-sync.js';
 import { createSessionProjectRegistrar } from './settings-session-project.js';
 import { createExclusiveSettingsSave } from './settings-exclusive-save.js';
 import { backupHiddenLegacyProfile } from './settings-legacy-profile-backup.js';
@@ -54,9 +55,7 @@ export type SettingsRuntimeDependencies = Pick<Normalization,
   chatRoots?: string[];
 };
 
-export interface SettingsReadOptions {
-  surface?: SettingsSurface | null;
-}
+export interface SettingsReadOptions { surface?: SettingsSurface | null; client?: string | null }
 
 export interface SettingsWriteOptions extends SettingsReadOptions {
   profileUnreadable?: boolean;
@@ -993,15 +992,10 @@ export const createSettingsRuntime = (deps: SettingsRuntimeDependencies) => {
     return { settings: migration9.settings, writable: migrated && !sourceUnreadable && !externalPending };
   };
 
-  const applyRuntimeSettings = createRuntimeSettingsApplier({
-    onManagedPluginSettingsChanged, onMessageSearchEnabledChanged,
-    onPermissionDefaultModeChanged, onLastDirectoryChanged, onOutboundProxyChanged, onProjectsChanged: deps.onProjectsChanged ?? (() => {}),
-  });
+  const applyRuntimeSettings = createRuntimeSettingsApplier({ onManagedPluginSettingsChanged, onMessageSearchEnabledChanged,
+    onPermissionDefaultModeChanged, onLastDirectoryChanged, onOutboundProxyChanged, onProjectsChanged: deps.onProjectsChanged ?? (() => {}) });
 
-  const exclusive = createExclusiveSettingsSave({
-    settingsFileState, sanitizeSettingsUpdate, writeJsonFileAtomic, applyRuntimeSettings,
-    settingsFilePath: SETTINGS_FILE_PATH, preferencesFilePath: PREFERENCES_FILE_PATH,
-  });
+  const exclusive = createExclusiveSettingsSave({ settingsFileState, sanitizeSettingsUpdate, writeJsonFileAtomic, applyRuntimeSettings, settingsFilePath: SETTINGS_FILE_PATH, preferencesFilePath: PREFERENCES_FILE_PATH });
 
   const { readSettingsFromDiskMigrated, enqueue, updateSettingsFromDisk } = createMigratedSettingsReader({
     cleanupTempFiles: () => cleanupOrphanedSettingsTempFiles(path.dirname(SETTINGS_FILE_PATH)),
@@ -1096,17 +1090,22 @@ export const createSettingsRuntime = (deps: SettingsRuntimeDependencies) => {
     return { current, next, changedKeys, refusedKeys };
   };
 
-  const persistResolvedSettings = async (resolveChanges: (current: SettingsDocument) => SettingsDocument, { surface = null }: SettingsReadOptions = {}, pathsIn: SettingsDocument = {}) => {
+  const profileSync = createProfileSync({ enqueue, exclusive, settingsFileState, readPreferenceFields, writeJsonFileAtomic, applyRuntimeSettings, settingsFilePath: SETTINGS_FILE_PATH, preferencesFilePath: PREFERENCES_FILE_PATH });
+  const persistResolvedSettings = async (resolveChanges: (current: SettingsDocument) => SettingsDocument, { surface = null, client = null }: SettingsReadOptions = {}, pathsIn: SettingsDocument = {}) => {
     return enqueue(async () => {
       await refreshCanonicalPaths(await readSettingsFromDisk({ surface }), pathsIn);
       const { current, next, changedKeys, refusedKeys, retried } = await exclusive.exclusiveSave(async (attempt) => ({ ...await applyChanges(resolveChanges, surface), retried: attempt > 1 }));
       await applyRuntimeSettings(retried ? {} : current, next, changedKeys);
       if (refusedKeys.length > 0) throw new Error(`Cannot replace unreadable preferences.json; not saved: ${refusedKeys.join(', ')}`);
+      profileSync.notify(changeOfSave(changedKeys, client));
       return formatSettingsResponse(next);
     });
   };
 
   const persistSettings = (changes: SettingsDocument, options?: SettingsReadOptions) => persistResolvedSettings(() => changes, options, changes);
+  const reconcileExternal = exclusive.createReconcile(enqueue);
+  const notifyExternal = (changes: SettingsFileChange[]) => { for (const change of changes) profileSync.notify({ ...change, origin: 'external' }); return changes; };
+  exclusive.subscribeTakenIn(notifyExternal);
 
   const registerSessionProject = createSessionProjectRegistrar({
     save: (operation) => enqueue(async () => {
@@ -1127,8 +1126,9 @@ export const createSettingsRuntime = (deps: SettingsRuntimeDependencies) => {
     updateSettingsFromDisk,
     registerSessionProject,
     watchSettingsFiles: settingsFileState.watch,
-    reconcileExternalSettings: exclusive.createReconcile(enqueue),
-    subscribeTakenInSettings: exclusive.subscribeTakenIn,
+    reconcileExternalSettings: async (change: SettingsFileChange) => notifyExternal(await reconcileExternal(change)),
+    subscribeTakenInSettings: exclusive.subscribeTakenIn, subscribeSettingsChanges: profileSync.subscribe,
+    readProfile: profileSync.readProfile, importProfile: profileSync.importProfile,
     takeSetAsideSettingsFiles: settingsFileState.takeSetAsideFiles,
   };
 };
