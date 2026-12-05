@@ -1,7 +1,8 @@
 import { getToolMetadata } from '@/lib/toolHelpers';
 import type { ToolInput, ToolPart as ToolPartType, ToolState as ToolStateUnion } from '@/lib/opencode/model';
 import { useI18n } from '@/lib/i18n';
-import { isShellTool, isTodoWriteTool, isOpenChamberTool, openChamberCallSummary, toolDescription, type ToolDescription } from '@/lib/opencode/tools';
+import { isShellTool, isTodoWriteTool, isOpenChamberTool, normalizeToolName, openChamberCallSummary, toolDescription, type ToolDescription } from '@/lib/opencode/tools';
+import { CANCEL_TOOL, cancelToolIds } from '@/lib/opencode/cancelTool';
 import { toolContentShellEnvelope } from '@/lib/opencode/toolContentShells';
 import { opencodeCallSucceeded, opencodeToolVerb } from '../opencodeToolResult';
 import { openChamberVerbKey, parseOpenChamberEnvelope, secretRowView } from '../openChamberToolEnvelope';
@@ -63,6 +64,9 @@ export const getToolDescription = (part: ToolPartType, state: ToolStateUnion, cu
             const workdir = typeof stateWithData.input?.workdir === 'string' ? stateWithData.input.workdir : undefined;
             return formatShellCommandPreview(command, currentDirectory, workdir);
         }
+    }
+    if (normalizeToolName(part.tool) === CANCEL_TOOL) {
+        return cancelToolIds(stateWithData.input).join(', ');
     }
     return describeTool(toolDescription(part.tool, stateWithData.input, stateWithData.metadata), currentDirectory, t, namespace);
 };
