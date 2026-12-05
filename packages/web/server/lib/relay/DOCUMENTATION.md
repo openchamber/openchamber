@@ -33,6 +33,7 @@ directly in this folder are TypeScript.
 - `provenance.js` — the relay proof: a random secret minted per process, never persisted or sent to a client. `hasRelayProvenance` is the only way the server tells a relay-carried request from a direct one where that changes stored state (`../client-auth/`). `consumeRelayProof` runs as the server's first `request` and `upgrade` listener, prepended by `service.js` `registerRoutes`, which `runtime.ts` calls after every other prepended listener (the spaces upgrade handler); a listener prepended later would see the proof: it deletes the header and remembers a matching request, so no proxy (OpenCode, spaces, http-proxy's `Expect` path that skips `proxyReq` hooks) ever sees the proof, and `hasRelayProvenance(req)` reads that memory, not the headers.
 - `downstream-scheduler.js` owns end-client delivery credit and round-robin transmission across response streams. It selects plaintext frames before encryption.
 - `e2ee.js`, `tunnel-codec.js` are host-side mirrors of the shared crypto and framing. See "Two implementations".
+- `client-handshake.ts`, `tunnel-client.ts`, `tunnel-streams.ts` are the server's port of the client tunnel, for a hub that reaches other machines through the relay (`../nodes/routes/relay.ts`). See "Server-side client".
 
 Client side (`packages/ui/src/lib/relay/`):
 - `protocol.ts` — the shared contract: constants, frame types, message shapes. The normative source both implementations follow.
@@ -182,6 +183,16 @@ belong to a different machine.
 ## Two implementations, kept in sync
 
 The E2EE and framing logic exists twice, in `packages/ui/src/lib/relay/` and in this module. Both implementations are TypeScript; the client implementation is the normative reference. They must stay byte-compatible. A client encrypted by one must decrypt on the other. `cross-compat.test.js` imports both implementations directly and exercises a full client-to-host exchange. A wire-format, frame-codec, handshake or batching change must update both sides and keep that test green.
+
+## Server-side client
+
+A hub reaches a machine that has no other route through the same relay a phone uses, as a client. `tunnel-client.ts` (connection, handshake, keepalive, reconnect) and `tunnel-streams.ts` (HTTP and WebSocket streams over a live channel) port `packages/ui/src/lib/relay/tunnel-client.ts`; `client-handshake.ts` ports the initiator of `handshake.ts`. They reuse this folder's `e2ee.js` and `tunnel-codec.js` and keep the client's wire behavior: the same `hello` with `batch` and `flowControl`, odd stream ids, delivery acknowledgements, the timed batcher, gzip negotiated per request, one empty body frame for an empty body, the `relay-retire` frame read as a close. `cross-compat.test.js` handshakes the port with both host implementations, compares its stream ids and acknowledgements with the TS client byte for byte, and runs it through the real host. The differences:
+
+- The client's `platform` and `appVersion` are constructor arguments; the hub passes `OPENCHAMBER_RUNTIME` (default `web`) and its own version, as the host does for its own dials.
+- The wire socket is the global `WebSocket` of Node 22+ and Bun unless one is injected. It does not go through `HTTPS_PROXY`, unlike the host's dials.
+- There are no `online` or visibility events. `4010`, `4002` and `4029` park the tunnel in `error` with `terminal` and `closeCode`, and only `retry()` makes a fresh attempt; the owner decides when (`../nodes/DOCUMENTATION.md`, relay cost rule). Every other drop reconnects on the 1-second backoff doubling to 30 seconds.
+- `close()` retires the tunnel with a normal close (1000) when the socket is open. The hub is the side that leaves, and the relay answers it at once; the relay then retires the host's data socket with its own retire frame.
+- A gzip body is decoded with Node's `zlib` as it arrives, and `fetch` takes a string, bytes, a web stream or an async iterable as its body. Failures are plain errors: the ambiguous-failure tag exists for the UI's message queue, which the hub does not have.
 
 ## Runtime integration (client)
 
@@ -355,6 +366,10 @@ establish occupied byte, queue, acknowledgement and key slots. Checked reads
 express those invariants under `noUncheckedIndexedAccess` without assertions
 or fallback data. The batcher's unchecked empty-frame type byte retains its
 existing bitwise-zero behavior.
+
+### Why the server client is a port and not an import of the UI client
+
+The UI modules are isomorphic, but the server's compiler program may not reach sources outside `packages/web` (`scripts/server-program-boundary.mjs`). The port reuses the host's own crypto and codec, which `cross-compat.test.js` already holds to the UI's bytes, so only the client state machine is written twice, and the same test now drives that copy through the real host.
 
 ### Why separate control and data liveness checks and not socket state alone
 

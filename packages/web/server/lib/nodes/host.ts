@@ -4,10 +4,15 @@ import { createNodeEnrollment, revokeOnNode } from './enroll.js';
 import type { EnrollRequest, HubIdentity } from './enroll.js';
 import { NodeError, failureCode } from './errors.js';
 import type { NodeRecord, NodeRegistry, NodeRoute } from './registry.js';
+import { chooseRoute } from './route-choice.js';
+import { createRelayTunnels } from './routes/relay.js';
+import type { RelayTunnels } from './routes/relay.js';
 import { openRouteConnection, parseJsonAnswer, sendToNode } from './transport.js';
-import type { RouteConnection } from './transport.js';
+import type { RouteConnection, RouteContext } from './transport.js';
 
 const PROBE_TIMEOUT_MS = 5_000;
+const RELAY_PROBE_TIMEOUT_MS = 15_000;
+const RELAY_RECHECK_MS = 5 * 60_000;
 const PROJECTS_TIMEOUT_MS = 15_000;
 const ONLINE_INTERVAL_MS = 10_000;
 const RETRY_BASE_MS = 15_000;
@@ -52,7 +57,7 @@ interface NodeState {
   checkedAt: number | null;
   timer: ReturnType<typeof setTimeout> | null;
   probing: Promise<void> | null;
-  connection: { key: string; value: RouteConnection } | null;
+  connections: Map<string, RouteConnection>;
 }
 
 export interface NodeView {
@@ -74,19 +79,32 @@ export interface NodeView {
   checkedAt: string | null;
 }
 
-const routeLabel = (route: NodeRoute) => (route.kind === 'direct' ? new URL(route.url).host : `${route.destination} → 127.0.0.1:${route.port}`);
+const routeLabel = (route: NodeRoute) => {
+  switch (route.kind) {
+    case 'direct': return new URL(route.url).host;
+    case 'ssh': return `${route.destination} → 127.0.0.1:${route.port}`;
+    case 'relay': return `relay ${new URL(route.relayUrl).host}`;
+  }
+};
 
-export function createNodesHost({ registry, hubIdentity, controlDirectory, installSpec, now = Date.now, logger = console, isBlocked }: {
+const isRelay = (route: NodeRoute) => route.kind === 'relay';
+
+export function createNodesHost({ registry, hubIdentity, controlDirectory, installSpec, relayClient, relay: givenRelay, headstart, now = Date.now, logger = console, isBlocked }: {
   installSpec: () => string;
   registry: NodeRegistry;
   hubIdentity: () => Promise<HubIdentity>;
   controlDirectory: string | null;
+  relayClient: { appVersion: string; platform: string };
+  relay?: RelayTunnels;
+  headstart?: (() => Promise<void>) | undefined;
   now?: () => number;
   logger?: Pick<Console, 'warn'>;
   isBlocked: () => boolean;
 }) {
   const states = new Map<string, NodeState>();
-  const enrollment = createNodeEnrollment({ hubIdentity, controlDirectory, installSpec });
+  const relay = givenRelay ?? createRelayTunnels(relayClient);
+  const context: RouteContext = { controlDirectory, relay };
+  const enrollment = createNodeEnrollment({ hubIdentity, context, installSpec });
   let closed = false;
   let changes: Promise<unknown> = Promise.resolve();
 
@@ -99,7 +117,7 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
   const stateOf = (nodeId: string) => {
     let state = states.get(nodeId);
     if (!state) {
-      state = { reach: 'checking', route: null, routeIndex: null, status: null, projects: null, projectsReadAt: 0, error: null, errorCode: null, failures: 0, checkedAt: null, timer: null, probing: null, connection: null };
+      state = { reach: 'checking', route: null, routeIndex: null, status: null, projects: null, projectsReadAt: 0, error: null, errorCode: null, failures: 0, checkedAt: null, timer: null, probing: null, connections: new Map() };
       states.set(nodeId, state);
     }
     return state;
@@ -107,18 +125,28 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
 
   const connectionFor = (state: NodeState, route: NodeRoute) => {
     const key = JSON.stringify(route);
-    if (state.connection?.key === key) return state.connection.value;
-    state.connection?.value.close();
-    const value = openRouteConnection(route, controlDirectory);
-    state.connection = { key, value };
+    const existing = state.connections.get(key);
+    if (existing) return existing;
+    const value = openRouteConnection(route, context);
+    state.connections.set(key, value);
     return value;
   };
 
-  const forget = (nodeId: string) => {
+  const dropStaleConnections = (state: NodeState, routes: NodeRoute[]) => {
+    const current = new Set(routes.map((route) => JSON.stringify(route)));
+    for (const [key, connection] of state.connections) {
+      if (current.has(key)) continue;
+      connection.close();
+      state.connections.delete(key);
+    }
+  };
+
+  const forget = (nodeId: string, routes: NodeRoute[] = []) => {
     const state = states.get(nodeId);
+    for (const route of routes) if (route.kind === 'relay') relay.retire(route);
     if (!state) return;
     if (state.timer) clearTimeout(state.timer);
-    state.connection?.value.close();
+    for (const connection of state.connections.values()) connection.close();
     states.delete(nodeId);
   };
 
@@ -128,19 +156,20 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
     if (state.timer) clearTimeout(state.timer);
     state.timer = setTimeout(() => {
       state.timer = null;
-      void probe(nodeId);
+      void probe(nodeId, false);
     }, delayMs);
     state.timer.unref?.();
   };
 
   const probeRoute = async (node: NodeRecord, state: NodeState, route: NodeRoute, token: string | null) => {
     const connection = connectionFor(state, route);
-    const health = await sendToNode(connection, { path: '/health', timeoutMs: PROBE_TIMEOUT_MS });
+    const timeoutMs = isRelay(route) ? RELAY_PROBE_TIMEOUT_MS : PROBE_TIMEOUT_MS;
+    const health = await sendToNode(connection, { path: '/health', timeoutMs });
     const parsed = health.status === 200 ? parseJsonAnswer(health, healthSchema) : null;
     if (!parsed) throw new NodeError('node_unreachable', 'No OpenChamber answered on this route');
     if (parsed.serverId !== node.serverId) throw new NodeError('server_mismatch', 'A different OpenChamber answers on this route now');
     if (!token) throw new NodeError('node_refused', 'The hub holds no token for this machine');
-    const answer = await sendToNode(connection, { path: '/api/openchamber/node/status', headers: { authorization: `Bearer ${token}` }, timeoutMs: PROBE_TIMEOUT_MS });
+    const answer = await sendToNode(connection, { path: '/api/openchamber/node/status', headers: { authorization: `Bearer ${token}` }, timeoutMs });
     if (answer.status === 404) return { connection, status: null, reach: 'needs_update' as const };
     if (answer.status === 401 || answer.status === 403) throw new NodeError('node_refused', 'The machine no longer accepts the hub\'s token; add it again');
     const status = answer.status === 200 ? parseJsonAnswer(answer, statusSchema) : null;
@@ -153,7 +182,7 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
     return answer.status === 200 ? parseJsonAnswer(answer, projectsSchema)?.projects ?? null : null;
   };
 
-  const probeOnce = async (nodeId: string) => {
+  const probeOnce = async (nodeId: string, demand: boolean) => {
     const node = (await registry.list()).find((entry) => entry.id === nodeId);
     if (!node || closed) {
       forget(nodeId);
@@ -164,51 +193,60 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
       schedule(nodeId, RETRY_CAP_MS);
       return;
     }
+    dropStaleConnections(state, node.routes);
+    const hasNonRelay = node.routes.some((route) => !isRelay(route));
+    const wasOnRelay = state.route === 'relay';
+    const includeRelay = demand || (state.route !== null && !wasOnRelay);
+    if (!includeRelay && !hasNonRelay) return;
     const token = await registry.tokenOf(nodeId);
-    let lastError: string | null = null;
-    let lastCode: string | null = null;
-    let refused = false;
-    for (const [index, route] of node.routes.entries()) {
-      try {
-        const result = await probeRoute(node, state, route, token);
-        state.reach = result.reach;
-        state.route = route.kind;
-        state.routeIndex = index;
-        state.status = result.status;
-        state.error = null;
-        state.errorCode = null;
-        state.failures = 0;
-        state.checkedAt = now();
-        if (result.status && token && now() - state.projectsReadAt >= PROJECTS_MAX_AGE_MS) {
-          state.projects = (await readProjects(result.connection, token).catch(() => null)) ?? state.projects;
-          state.projectsReadAt = now();
-        }
-        const last = result.status ? { version: result.status.version, platform: result.status.platform, capabilities: result.status.capabilities } : node.last;
-        await registry.update(nodeId, (entry) => ({ ...entry, lastSeenAt: new Date(now()).toISOString(), last }));
-        schedule(nodeId, ONLINE_INTERVAL_MS);
-        return;
-      } catch (error) {
-        const code = failureCode(error);
-        if (code === 'node_refused' || code === 'server_mismatch') refused = true;
-        lastError = error instanceof Error ? error.message : String(error);
-        lastCode = code;
+    const choice = await chooseRoute({
+      routes: node.routes,
+      includeRelay,
+      probe: (route) => probeRoute(node, state, route, token),
+      headstart,
+    });
+    if (closed) return;
+    const { winner } = choice;
+    if (winner) {
+      const { result } = winner;
+      state.reach = result.reach;
+      state.route = winner.route.kind;
+      state.routeIndex = winner.index;
+      state.status = result.status;
+      state.error = null;
+      state.errorCode = null;
+      state.failures = 0;
+      state.checkedAt = now();
+      if (result.status && token && now() - state.projectsReadAt >= PROJECTS_MAX_AGE_MS) {
+        state.projects = (await readProjects(result.connection, token).catch(() => null)) ?? state.projects;
+        state.projectsReadAt = now();
       }
+      const last = result.status ? { version: result.status.version, platform: result.status.platform, capabilities: result.status.capabilities } : node.last;
+      await registry.update(nodeId, (entry) => ({ ...entry, lastSeenAt: new Date(now()).toISOString(), last }));
+      if (!isRelay(winner.route)) schedule(nodeId, ONLINE_INTERVAL_MS);
+      else if (hasNonRelay) schedule(nodeId, RELAY_RECHECK_MS);
+      return;
     }
-    state.reach = refused ? 'refused' : 'unreachable';
+    if (wasOnRelay && !includeRelay) {
+      schedule(nodeId, RELAY_RECHECK_MS);
+      return;
+    }
+    const last = choice.failures.at(-1) ?? null;
+    state.reach = choice.failures.some(({ error }) => ['node_refused', 'server_mismatch'].includes(failureCode(error) ?? '')) ? 'refused' : 'unreachable';
     state.route = null;
     state.routeIndex = null;
     state.status = null;
-    state.error = lastError;
-    state.errorCode = lastCode;
+    state.error = last ? last.error.message : null;
+    state.errorCode = last ? failureCode(last.error) : null;
     state.failures += 1;
     state.checkedAt = now();
-    schedule(nodeId, Math.min(RETRY_CAP_MS, RETRY_BASE_MS * 2 ** (state.failures - 1)));
+    if (hasNonRelay) schedule(nodeId, Math.min(RETRY_CAP_MS, RETRY_BASE_MS * 2 ** (state.failures - 1)));
   };
 
-  const probe = (nodeId: string) => {
+  const probe = (nodeId: string, demand: boolean) => {
     const state = stateOf(nodeId);
     if (!state.probing) {
-      state.probing = probeOnce(nodeId).catch((error) => {
+      state.probing = probeOnce(nodeId, demand).catch((error) => {
         logger.warn?.(`[nodes] probing machine ${nodeId} failed: ${failureCode(error) ?? 'error'}`);
       }).finally(() => { state.probing = null; });
     }
@@ -238,10 +276,22 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
   };
 
   const start = async () => {
-    for (const node of await registry.list()) void probe(node.id);
+    for (const node of await registry.list()) void probe(node.id, false);
   };
 
-  const list = async () => (await registry.list()).map(view);
+  const needsDemandProbe = (node: NodeRecord) => {
+    if (!node.routes.some(isRelay)) return false;
+    const state = states.get(node.id);
+    if (!state) return true;
+    if (state.probing || (state.route !== null && state.route !== 'relay')) return false;
+    return state.checkedAt === null || now() - state.checkedAt >= ONLINE_INTERVAL_MS;
+  };
+
+  const list = async () => {
+    const nodes = await registry.list();
+    if (!isBlocked()) for (const node of nodes) if (needsDemandProbe(node)) void probe(node.id, true);
+    return nodes.map(view);
+  };
 
   const add = (request: EnrollRequest) => oneChangeAtATime(async () => {
     if (isBlocked()) throw new NodeError('refused_by_policy', 'The administrator turned off other machines');
@@ -251,7 +301,7 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
     state.projectsReadAt = 0;
     state.failures = 0;
     await state.probing;
-    await probe(node.id);
+    await probe(node.id, true);
     return { node: view(node), updated };
   });
 
@@ -259,7 +309,9 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
     const node = (await registry.list()).find((entry) => entry.id === nodeId);
     if (!node) return null;
     stateOf(nodeId).projectsReadAt = 0;
-    await probe(nodeId);
+    for (const route of node.routes) if (route.kind === 'relay') relay.wake(route);
+    await stateOf(nodeId).probing;
+    await probe(nodeId, true);
     return view(node);
   };
 
@@ -269,9 +321,9 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
 
   const revokeOn = async (node: NodeRecord, token: string) => {
     for (const route of node.routes) {
-      const connection = openRouteConnection(route, controlDirectory);
+      const connection = openRouteConnection(route, context);
       try {
-        const health = await sendToNode(connection, { path: '/health', timeoutMs: PROBE_TIMEOUT_MS });
+        const health = await sendToNode(connection, { path: '/health', timeoutMs: isRelay(route) ? RELAY_PROBE_TIMEOUT_MS : PROBE_TIMEOUT_MS });
         if (parseJsonAnswer(health, healthSchema)?.serverId !== node.serverId) continue;
         if (await revokeOnNode(node, connection, token)) return true;
       } catch {
@@ -289,7 +341,7 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
     if (!node) return null;
     const token = await registry.tokenOf(nodeId);
     const revoked = token ? await revokeOn(node, token) : false;
-    forget(nodeId);
+    forget(nodeId, node.routes);
     await registry.remove(nodeId);
     return { removed: true, revoked };
   });
@@ -297,6 +349,7 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
   const close = () => {
     closed = true;
     for (const nodeId of [...states.keys()]) forget(nodeId);
+    relay.close();
   };
 
   return { start, list, add, retry, rename, setAuto, remove, close };

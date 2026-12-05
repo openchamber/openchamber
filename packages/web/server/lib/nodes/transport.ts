@@ -13,6 +13,7 @@ import type { z } from 'zod';
 import { openCommandStream } from '../spaces/run-command.js';
 import { NodeError, failureCode, failureMessage } from './errors.js';
 import type { NodeRoute, SshRoute } from './registry.js';
+import type { RelayTunnels } from './routes/relay.js';
 
 const MAX_SOCKETS_PER_NODE = 8;
 const FREE_SOCKET_TIMEOUT_MS = 4_000;
@@ -178,9 +179,18 @@ const sshConnection = (route: SshRoute, controlDirectory: string | null): RouteC
   return { host, request: agentRequest({ agent, host, hostname: '127.0.0.1', port: route.port, secure: false, privateOnly: false }), close: () => agent.destroy() };
 };
 
-export const openRouteConnection = (route: NodeRoute, controlDirectory: string | null): RouteConnection => (
-  route.kind === 'direct' ? directConnection(route.url) : sshConnection(route, controlDirectory)
-);
+export interface RouteContext {
+  controlDirectory: string | null;
+  relay: RelayTunnels;
+}
+
+export const openRouteConnection = (route: NodeRoute, context: RouteContext): RouteConnection => {
+  switch (route.kind) {
+    case 'direct': return directConnection(route.url);
+    case 'ssh': return sshConnection(route, context.controlDirectory);
+    case 'relay': return context.relay.connection(route);
+  }
+};
 
 export const readAnswerText = (body: Readable, limit = MAX_ANSWER_BYTES) => new Promise<string>((resolve, reject) => {
   const chunks: Buffer[] = [];

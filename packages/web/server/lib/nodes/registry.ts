@@ -8,7 +8,10 @@ export const NODE_ID = /^[0-9a-f]{12}$/;
 
 const directRouteSchema = z.object({ kind: z.literal('direct'), url: z.string().url() });
 const sshRouteSchema = z.object({ kind: z.literal('ssh'), destination: z.string().min(1).max(300), port: z.number().int().min(1).max(65_535), command: z.string().min(1).max(300).optional() });
-const routeSchema = z.discriminatedUnion('kind', [directRouteSchema, sshRouteSchema]);
+const relayKeySchema = z.object({ kty: z.literal('EC'), crv: z.literal('P-256'), x: z.string().min(1), y: z.string().min(1) });
+const relayUrlSchema = z.string().url().refine((value) => /^wss?:\/\//i.test(value), 'A relay address starts with ws:// or wss://');
+const relayRouteSchema = z.object({ kind: z.literal('relay'), relayUrl: relayUrlSchema, serverId: z.string().min(1).max(200), hostEncPubJwk: relayKeySchema });
+const routeSchema = z.discriminatedUnion('kind', [directRouteSchema, sshRouteSchema, relayRouteSchema]);
 
 const recordSchema = z.object({
   id: z.string().regex(NODE_ID),
@@ -30,19 +33,32 @@ const credentialsSchema = z.record(z.string(), z.object({ token: z.string().star
 export type NodeRoute = z.infer<typeof routeSchema>;
 export type DirectRoute = z.infer<typeof directRouteSchema>;
 export type SshRoute = z.infer<typeof sshRouteSchema>;
+export type RelayRoute = z.infer<typeof relayRouteSchema>;
+
+export const parseRelayRoute = <Candidate,>(candidate: Candidate): RelayRoute | null => {
+  const parsed = relayRouteSchema.safeParse({ ...candidate, kind: 'relay' });
+  return parsed.success ? parsed.data : null;
+};
 export type NodeRecord = z.infer<typeof recordSchema>;
 
 export interface NodeEnrollment {
   name: string;
   serverId: string;
   source: string;
-  route: NodeRoute;
+  routes: NodeRoute[];
   clientId: string;
   token: string;
   last: NodeRecord['last'];
 }
 
 const sameRoute = (a: NodeRoute, b: NodeRoute) => JSON.stringify(a) === JSON.stringify(b);
+
+const replacedBy = (fresh: NodeRoute[]) => (route: NodeRoute) => fresh.some((entry) => sameRoute(entry, route) || (entry.kind === 'relay' && route.kind === 'relay'));
+
+export const mergeRoutes = (fresh: NodeRoute[], existing: NodeRoute[]) => {
+  const merged = [...fresh, ...existing.filter((route) => !replacedBy(fresh)(route))];
+  return [...merged.filter((route) => route.kind !== 'relay'), ...merged.filter((route) => route.kind === 'relay')];
+};
 
 type StoredFile = { version: 1; nodes: NodeRecord[] } | Record<string, { token: string }>;
 
@@ -119,7 +135,7 @@ export function createNodeRegistry({ directory, now = () => new Date().toISOStri
     const record: NodeRecord = existing
       ? {
         ...existing,
-        routes: [enrollment.route, ...existing.routes.filter((route) => !sameRoute(route, enrollment.route))],
+        routes: mergeRoutes(enrollment.routes, existing.routes),
         clientId: enrollment.clientId,
         source: enrollment.source,
         lastSeenAt: now(),
@@ -130,7 +146,7 @@ export function createNodeRegistry({ directory, now = () => new Date().toISOStri
         name: enrollment.name.slice(0, 80) || 'Machine',
         serverId: enrollment.serverId,
         source: enrollment.source,
-        routes: [enrollment.route],
+        routes: mergeRoutes(enrollment.routes, []),
         clientId: enrollment.clientId,
         auto: true,
         satellite: [],

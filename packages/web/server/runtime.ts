@@ -14,7 +14,7 @@ import os from 'os';
 import crypto from 'crypto';
 import http2 from 'node:http2';
 import { createUiAuth, getBearerTokenFromRequest } from './lib/ui-auth/ui-auth.js';
-import { createTunnelAuth } from './lib/tunnels/tunnel-auth.js';
+import { createTunnelAuth, hubBearerCheck } from './lib/tunnels/tunnel-auth.js';
 import { createManagedTunnelConfigRuntime } from './lib/tunnels/managed-config.js';
 import { createTunnelProviderRegistry } from './lib/tunnels/registry.js';
 import { createCloudflareTunnelProvider } from './lib/tunnels/providers/cloudflare.js';
@@ -798,7 +798,9 @@ const tunnelProviderRegistry = createTunnelProviderRegistry([
   createTailscaleTunnelProvider(),
 ]);
 tunnelProviderRegistry.seal();
-const tunnelAuthController = createTunnelAuth();
+const tunnelAuthController = createTunnelAuth({
+  authenticateHubBearer: hubBearerCheck((token, req) => remoteClientAuthRuntime.authenticateBearerToken(token, req)),
+});
 let runtimeManagedRemoteTunnelToken = '';
 let runtimeManagedRemoteTunnelHostname: string | undefined = '';
 let terminalRuntime: StartupPipelineResult['terminalRuntime'] | null = null;

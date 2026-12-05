@@ -22,6 +22,19 @@ import {
   encodeDeliveryAck,
 } from '../../../../ui/src/lib/relay/tunnel-codec.ts';
 import { TunnelFrameType as TsFrameType } from '../../../../ui/src/lib/relay/protocol.ts';
+import { createHostHandshake as createTsHostHandshake } from '../../../../ui/src/lib/relay/handshake.ts';
+import { createStreamIdAllocator as tsStreamIds } from '../../../../ui/src/lib/relay/tunnel-codec.ts';
+import { createClientHandshake as createServerClientHandshake } from './client-handshake.js';
+import { createStreamIdAllocator as serverStreamIds, encodeDeliveryAck as serverEncodeDeliveryAck } from './tunnel-codec.js';
+import { createRelayTunnelClient } from './tunnel-client.js';
+import { startRelayFixture } from './relay-fixture.test-support.js';
+import { gzipSync } from 'node:zlib';
+
+const exchange = async (clientChannel, hostChannel) => {
+  const up = await hostChannel.decryptor.decrypt(await clientChannel.encryptor.encrypt(new TextEncoder().encode('up')));
+  const down = await clientChannel.decryptor.decrypt(await hostChannel.encryptor.encrypt(new TextEncoder().encode('down')));
+  return [new TextDecoder().decode(up), new TextDecoder().decode(down)];
+};
 
 describe('relay JS-host <-> TS-client cross compatibility', () => {
   it('negotiates flow control independently of batching, with legacy fallback on either side', async () => {
@@ -157,5 +170,93 @@ describe('relay JS-host <-> TS-client cross compatibility', () => {
     expect(host2Action.batch).toBe(false);
     const client2Action = await legacyClient.handleText(host2Action.replyText);
     expect(client2Action.batch).toBe(false);
+  });
+
+  it('the server port of the client handshakes with the JS host and with the TS host, with the same negotiation', async () => {
+    const keys = await generateEcdhKeyPair();
+    const pub = await exportPublicKeyJwk(keys.publicKey);
+    for (const createHost of [createHostHandshake, createTsHostHandshake]) {
+      for (const batch of [false, true]) {
+        for (const flowControl of [false, true]) {
+          const client = await createServerClientHandshake(pub, { batch, flowControl });
+          const host = createHost(keys.privateKey, { batch: true, flowControl: true });
+          const ready = await host.handleText(client.helloText);
+          expect(ready.type).toBe('established');
+          const established = await client.handleText(ready.replyText);
+          expect(established.type).toBe('established');
+          expect([established.batch, established.flowControl]).toEqual([batch, flowControl]);
+          expect([ready.batch, ready.flowControl]).toEqual([batch, flowControl]);
+          expect(await exchange(established.channel, ready.channel)).toEqual(['up', 'down']);
+          expect((await client.handleText(ready.replyText)).type).toBe('ignore');
+          expect((await client.handleText('{"t":"hello"}')).type).toBe('fail');
+        }
+      }
+    }
+  });
+
+  it('the server port numbers streams and acknowledges delivery byte for byte as the TS client does', () => {
+    const server = serverStreamIds();
+    const ts = tsStreamIds();
+    expect([server.next(), server.next(), server.next()]).toEqual([ts.next(), ts.next(), ts.next()]);
+    for (const bytes of [0, 8197, 2 ** 32 + 17]) {
+      expect(Array.from(serverEncodeDeliveryAck(bytes))).toEqual(Array.from(encodeDeliveryAck(bytes)));
+      expect(decodeDeliveryAck(serverEncodeDeliveryAck(bytes))).toBe(bytes);
+    }
+  });
+
+  it('the server port of the tunnel client carries HTTP, gzip, streamed bodies and a WebSocket through the real host', async () => {
+    const { WebSocketServer } = await import('ws');
+    const sockets = new WebSocketServer({ noServer: true });
+    const fixture = await startRelayFixture((req, res) => {
+      if (req.headers.authorization !== 'Bearer fixture-token') {
+        res.writeHead(401).end();
+        return;
+      }
+      if (req.url === '/api/big') {
+        res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ text: 'x'.repeat(4096) }));
+        return;
+      }
+      if (req.url === '/api/gz') {
+        res.writeHead(200, { 'content-type': 'application/octet-stream' }).end(gzipSync('not decoded twice'));
+        return;
+      }
+      const chunks = [];
+      req.on('data', (chunk) => chunks.push(chunk));
+      req.on('end', () => res.writeHead(200, { 'content-type': 'text/plain' }).end(`${req.method} ${req.url} ${Buffer.concat(chunks).toString()}`));
+    }, {
+      onUpgrade: (req, socket, head) => sockets.handleUpgrade(req, socket, head, (ws) => ws.on('message', (data, binary) => ws.send(data, { binary }))),
+    });
+    const client = createRelayTunnelClient({ ...fixture.route, appVersion: '9.9.9', platform: 'test-hub' });
+    try {
+      const headers = { authorization: 'Bearer fixture-token' };
+      const big = await client.fetch('/api/big', { headers });
+      expect((await big.json()).text).toHaveLength(4096);
+      const opaque = await client.fetch('/api/gz', { headers });
+      expect(Buffer.from(await opaque.arrayBuffer()).equals(gzipSync('not decoded twice'))).toBe(true);
+      expect(opaque.headers.get('x-openchamber-tunnel-content-encoding')).toBeNull();
+      expect(big.headers.get('x-openchamber-tunnel-content-encoding')).toBeNull();
+      async function* parts() {
+        yield new TextEncoder().encode('one ');
+        yield new TextEncoder().encode('two');
+      }
+      const posted = await client.fetch('/api/echo?q=1', { method: 'POST', headers, body: parts() });
+      expect(await posted.text()).toBe('POST /api/echo?q=1 one two');
+      expect((await client.fetch('/api/echo')).status).toBe(401);
+      const socket = client.openWebSocket('/api/terminal/ws?oc_url_token=t');
+      const echoed = await new Promise((resolve, reject) => {
+        socket.onopen = () => socket.send('ping');
+        socket.onmessage = (event) => resolve(event.data);
+        socket.onclose = (event) => reject(new Error(`closed ${event.code} ${event.reason}`));
+      });
+      expect(echoed).toBe('ping');
+      socket.close();
+      expect(fixture.clientUrls[0].searchParams.get('appVersion')).toBe('9.9.9');
+      expect(fixture.clientUrls[0].searchParams.get('platform')).toBe('test-hub');
+    } finally {
+      client.close();
+      for (const ws of sockets.clients) ws.terminate();
+      sockets.close();
+      fixture.close();
+    }
   });
 });

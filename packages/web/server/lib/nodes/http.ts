@@ -21,7 +21,6 @@ const STATUS_OF = new Map(Object.entries({
   invalid_destination: 400,
   invalid_command: 400,
   https_required: 400,
-  relay_only_link: 400,
   own_server: 400,
   wrong_password: 401,
   password_required: 401,

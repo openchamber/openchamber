@@ -69,7 +69,8 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
     return { serverId, label: readServerLabel(), version };
   };
   const installSpec = () => process.env.OPENCHAMBER_NODE_INSTALL_SPEC?.trim() || `@openchamber/web@${version}`;
-  const host = createNodesHost({ registry, hubIdentity, controlDirectory: path.join(directory, 'ssh'), installSpec, isBlocked: areRemoteMachinesBlocked });
+  const relayClient = { appVersion: version, platform: process.env.OPENCHAMBER_RUNTIME || 'web' };
+  const host = createNodesHost({ registry, hubIdentity, controlDirectory: path.join(directory, 'ssh'), installSpec, relayClient, isBlocked: areRemoteMachinesBlocked });
 
   const status = createNodeStatusReader({
     readServerId: getServerId,
