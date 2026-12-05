@@ -1,6 +1,6 @@
 import React from 'react';
 import { stopCurrentOperation } from '@/sync/prompt-take-back';
-import { hasReceivedPages, useReceivedPagesStore } from '@/components/chat/sharePages/received/receivedPagesStore';
+import { isSharedPagesSurfaceShown } from '@/components/chat/sharePages/sharedPagesShown';
 import { isVimEditorEventTarget } from '@/lib/editorFocus';
 import { getTerminalFocusOwner, isTerminalEventTarget } from '@/lib/terminalFocus';
 import { isMobileSurfaceRuntime } from '@/lib/runtimeSurface';
@@ -517,7 +517,7 @@ export const useKeyboardShortcuts = () => {
             tabs: panel?.tabs ?? [],
             sourceControlConnected: Object.values(useSourceControlAuthStore.getState().entries).some((entry) => entry.status?.status === 'connected'),
             workflowsShown: isWorkflowsSurfaceShown(effectiveDirectory),
-            receivedPagesShown: hasReceivedPages(useReceivedPagesStore.getState()),
+            receivedPagesShown: isSharedPagesSurfaceShown(),
             subagentsShown: isSubagentsSurfaceShown(childStores),
             extras: enabledGuestSurfaces(useGuestsStore.getState().guests, getRuntimeUrlResolver().authenticatedAsset),
           });

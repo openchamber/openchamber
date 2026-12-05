@@ -283,11 +283,15 @@ memory's tab goes with its tool.
 
 ## Shared pages
 
-The `pages` surface holds pages other people shared with the user by link
-(`components/chat/sharePages/received/`). It is on
-the rail while the server holds any received page (`receivedPagesShown`, the
-list fed by `receivedPagesStore.ts`), or a tab of it is open. Opened with no
-tab, it shows the list tab (no `targetPath`): every received page, newest
+The `pages` surface holds the pages the agents shared that still wait for
+someone's answer (`components/chat/sharePages/WaitingAnswersList.tsx`) and the
+pages other people shared with the user by link
+(`components/chat/sharePages/received/`). It is on the rail while either list
+has anything (`receivedPagesShown`, computed by `sharePages/sharedPagesShown.ts`
+from `waitingAnswersStore.ts` and `receivedPagesStore.ts`), or a tab of it is
+open. Opened with no tab, it shows the list tab (no `targetPath`): the
+waiting pages first under their own caption, each with Open chat and its
+recipients' rows, then every received page, newest
 first, with its title, the link's host (until pages carry a sender's name)
 and where it stands: not opened (sent without its PIN), waiting for your
 answer, answer sent, read only, expired, withdrawn, locked after wrong PINs,
@@ -303,7 +307,7 @@ no folder, so every project lists them all.
 
 On the phone the list is a tab of the workspace drawer (`pages` in
 `lib/mobileWorkspaceTabs.ts`, never stored in the user's order), shown while
-the server holds any page, always right after Status (first when Status is
+either list has anything; Open chat closes the drawer, always right after Status (first when Status is
 hidden) so the strip, which scrolls past five tabs, never hides it; a row opens the page full screen with Back to the
 drawer, as a card's Open does from the chat.
 

@@ -1,4 +1,6 @@
-import { ReceivedPagesList } from './ReceivedPagesList';
+import { openSession } from '@/lib/router/openSessionFromRoute';
+
+import { SharedPagesList } from '../SharedPagesList';
 import { useOpenReceivedPage } from './openReceivedPage';
 import { useReceivedPagesStore } from './receivedPagesStore';
 import { getRuntimeKey } from '@/lib/runtime-switch';
@@ -10,7 +12,7 @@ export function ReceivedPagesTab() {
   const scrollerRef = useListScrollMemory(`received-pages:${getRuntimeKey()}`, { ready: pages !== null });
   return (
     <div ref={scrollerRef} className="h-full min-h-0 overflow-y-auto">
-      <ReceivedPagesList onOpen={(page, title) => openPage(page.receivedId, title)} />
+      <SharedPagesList onOpenReceived={(page, title) => openPage(page.receivedId, title)} onOpenSession={(sessionId) => { void openSession(sessionId); }} />
     </div>
   );
 }

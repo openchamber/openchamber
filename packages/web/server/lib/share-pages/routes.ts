@@ -51,6 +51,7 @@ export const registerReceivedPageRoutes = (app: Application, runtime: ReturnType
 };
 
 export const registerSharePageRoutes = (app: Application, runtime: ReturnType<typeof createSharePagesRuntime>) => {
+  app.get('/api/openchamber/share-pages/waiting', handle('Could not read the pages waiting for answers', () => runtime.listWaiting()));
 
   app.get(BASE, handle('Could not read the shared page', (req) => runtime.getGroup(req.params.sessionId, req.params.callId)));
 
@@ -64,6 +65,14 @@ export const registerSharePageRoutes = (app: Application, runtime: ReturnType<ty
 
   app.post(`${BASE}/recipients/:recipientId/cancel`, handle('Could not withdraw the link', (req) => (
     runtime.cancelRecipient(req.params.sessionId, req.params.callId, req.params.recipientId)
+  )));
+
+  app.post(`${BASE}/recipients/:recipientId/dismiss`, handle('Could not remove it from the list', (req) => (
+    runtime.dismissRecipient(req.params.sessionId, req.params.callId, req.params.recipientId)
+  )));
+
+  app.post(`${BASE}/recipients/:recipientId/resend`, handle('Could not make a new link', (req) => (
+    runtime.resendRecipient(req.params.sessionId, req.params.callId, req.params.recipientId)
   )));
 
   app.get(`${BASE}/preview`, handle('Could not read the shared page', (req) => runtime.preview(req.params.sessionId, req.params.callId)));

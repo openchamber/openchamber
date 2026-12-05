@@ -14,6 +14,7 @@ const recipientSchema = z.object({
   status: z.enum(SHARE_RECIPIENT_STATUSES).catch('preparing'),
   link: optionalText,
   pin: optionalText,
+  expiresAt: optionalTime,
   opens: z.array(z.number().finite()).catch([]),
   answeredAt: optionalTime,
   answerSummary: optionalText,
@@ -85,4 +86,51 @@ export async function fetchSharePagePreview(sessionId: string, callId: string): 
   const response = await runtimeFetch(`${groupPath(sessionId, callId)}/preview`);
   if (!response.ok) throw await shareRequestFailure(response, 'Could not open the shared page');
   return previewSchema.parse(await response.json()).html;
+}
+
+export async function dismissSharePageRecipient(sessionId: string, callId: string, recipientId: string): Promise<SharePageGroup> {
+  const response = await runtimeFetch(`${groupPath(sessionId, callId)}/recipients/${encodeURIComponent(recipientId)}/dismiss`, { method: 'POST' });
+  if (!response.ok) throw await shareRequestFailure(response, 'Could not remove it from the list');
+  return sharePageGroupSchema.parse(await response.json());
+}
+
+export async function resendSharePageRecipient(sessionId: string, callId: string, recipientId: string): Promise<SharePageGroup> {
+  const response = await runtimeFetch(`${groupPath(sessionId, callId)}/recipients/${encodeURIComponent(recipientId)}/resend`, { method: 'POST' });
+  if (!response.ok) throw await shareRequestFailure(response, 'Could not make a new link');
+  return sharePageGroupSchema.parse(await response.json());
+}
+
+const waitingRecipientSchema = z.object({
+  recipientId: z.string().min(1),
+  label: z.string(),
+  delivery: z.string().catch('link'),
+  status: z.enum(SHARE_RECIPIENT_STATUSES).catch('preparing'),
+  link: optionalText,
+  pin: optionalText,
+  sentAt: z.number().finite(),
+  expiresAt: optionalTime,
+  opens: z.array(z.number().finite()).catch([]),
+  error: optionalText,
+});
+
+export type WaitingRecipient = z.infer<typeof waitingRecipientSchema>;
+
+const waitingPageSchema = z.object({
+  sessionId: z.string().min(1),
+  callId: z.string().min(1),
+  title: z.string().catch(''),
+  documentReady: z.boolean().catch(true),
+  recipients: z.array(waitingRecipientSchema),
+});
+
+export type WaitingPage = z.infer<typeof waitingPageSchema>;
+
+export async function fetchWaitingAnswers(): Promise<WaitingPage[]> {
+  const response = await runtimeFetch('/api/openchamber/share-pages/waiting');
+  if (!response.ok) throw await shareRequestFailure(response, 'Could not read the pages waiting for answers');
+  const { pages } = z.object({ pages: z.array(z.unknown()) }).parse(await response.json());
+  return pages.flatMap((entry) => {
+    const page = waitingPageSchema.safeParse(entry);
+    return page.success ? [page.data] : [];
+  });
 }

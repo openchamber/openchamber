@@ -403,6 +403,61 @@ describe('share pages runtime review fixes', () => {
     expect(await second.relayFake.answer(view.recipients[0].link, view.recipients[0].pin, { data: null, summary: '' })).toMatchObject({ html: '<p>stored</p>' });
   });
 
+  it('lists everyone still to answer across sessions, until they answer, are cancelled or dismissed', async () => {
+    const { runtime, relayFake, advance } = await createHarness();
+    await runtime.createGroup({ sessionId: 's1', callId: 'a', title: 'Schema', share: share() });
+    const a = await runtime.uploadDocument('s1', 'a', { html: '<p>A</p>' });
+    advance(60_000);
+    await runtime.createGroup({ sessionId: 's2', callId: 'b', title: 'Budget', share: share({ recipients: ['Olena'] }) });
+    const b = await runtime.uploadDocument('s2', 'b', { html: '<p>B</p>' });
+    await runtime.createGroup({ sessionId: 's2', callId: 'read', title: 'FYI', share: share({ recipients: ['Olena'], expectAnswer: false }) });
+    await runtime.uploadDocument('s2', 'read', { html: '<p>C</p>' });
+
+    const first = await runtime.listWaiting();
+    expect(first.pages.map(({ title, recipients }) => [title, recipients.map(({ label }) => label)])).toEqual([
+      ['Budget', ['Olena']],
+      ['Schema', ['Юля', 'Denis']],
+    ]);
+    expect(first.pages[1].recipients[0]).toMatchObject({ delivery: 'link', status: 'open', link: a.recipients[0].link, pin: a.recipients[0].pin });
+
+    await relayFake.answer(a.recipients[0].link, a.recipients[0].pin, { data: 1, summary: 'yes' });
+    await runtime.poll();
+    await runtime.cancelRecipient('s1', 'a', 'r2');
+    expect((await runtime.listWaiting()).pages.map(({ title }) => title)).toEqual(['Budget']);
+
+    advance(5 * 24 * 60 * 60_000);
+    const shareId = b.recipients[0].link.split('/p/')[1].split('#')[0];
+    relayFake.shares.get(shareId).status = 'expired';
+    await runtime.poll();
+    expect((await runtime.listWaiting()).pages[0].recipients[0]).toMatchObject({ label: 'Olena', status: 'expired' });
+    await expect(runtime.cancelRecipient('s2', 'b', 'r1')).rejects.toMatchObject({ statusCode: 409 });
+    await expect(runtime.dismissRecipient('s1', 'a', 'r1')).rejects.toMatchObject({ statusCode: 409 });
+    const dismissed = await runtime.dismissRecipient('s2', 'b', 'r1');
+    expect(dismissed.recipients[0].status).toBe('expired');
+    expect((await runtime.listWaiting()).pages).toEqual([]);
+  });
+
+  it('resends a new link and PIN with a fresh lifetime, withdrawing the old one unless it was answered', async () => {
+    const { runtime, relayFake, advance } = await createHarness();
+    await runtime.createGroup({ sessionId: 's', callId: 'again', title: 'T', share: share() });
+    const before = await runtime.uploadDocument('s', 'again', { html: '<p>A</p>' });
+    advance(60 * 60_000);
+
+    const after = await runtime.resendRecipient('s', 'again', 'r1');
+    const [old, fresh] = [before.recipients[0], after.recipients[0]];
+    expect(fresh.status).toBe('open');
+    expect(fresh.link).not.toBe(old.link);
+    expect(fresh.expiresAt).toBeGreaterThan(before.expiresAt);
+    expect(after.recipients[1].expiresAt).toBe(before.expiresAt);
+    const oldId = old.link.split('/p/')[1].split('#')[0];
+    expect(relayFake.shares.get(oldId)).toMatchObject({ status: 'cancelled', closed: true });
+    expect(await relayFake.answer(fresh.link, fresh.pin, { data: null, summary: '' })).toMatchObject({ html: '<p>A</p>' });
+
+    await relayFake.answer(after.recipients[1].link, after.recipients[1].pin, { data: 2, summary: 'no' });
+    await expect(runtime.resendRecipient('s', 'again', 'r2')).rejects.toMatchObject({ statusCode: 409 });
+    expect((await runtime.getGroup('s', 'again')).recipients[1].status).toBe('answered');
+  });
+
   it('refuses every card route once sharing is unavailable or its relay no longer allowed', async () => {
     let available = true;
     let allowed = true;
@@ -415,6 +470,7 @@ describe('share pages runtime review fixes', () => {
         () => runtime.getGroup('s', 'ent'),
         () => runtime.preview('s', 'ent'),
         () => runtime.cancelRecipient('s', 'ent', 'r1'),
+        () => runtime.resendRecipient('s', 'ent', 'r1'),
         () => runtime.uploadDocument('s', 'ent', { html: '<p>A</p>' }),
       ]) {
         await expect(call()).rejects.toMatchObject({ statusCode: 403, code: 'enterprise_mode' });

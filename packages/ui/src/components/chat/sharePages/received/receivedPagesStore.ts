@@ -1,4 +1,3 @@
-import React from 'react';
 import { create } from 'zustand';
 
 import { isVSCodeRuntime } from '@/lib/desktop';
@@ -6,7 +5,6 @@ import { subscribeOpenchamberEvents } from '@/lib/openchamberEvents';
 import { fetchReceivedPages, type ReceivedPageItem } from '@/lib/received-pages/api';
 import { getRuntimeKey, subscribeRuntimeEndpointWillChange } from '@/lib/runtime-switch';
 import { isSharingTurnedOff } from '@/lib/share-pages/api';
-import { useEnterpriseMode } from '@/stores/useEnterprisePolicyStore';
 
 type ReceivedPagesState = {
   pages: ReceivedPageItem[] | null;
@@ -61,12 +59,6 @@ export const ensureReceivedPagesFeed = (enterpriseMode: boolean) => {
     stopSwitch();
   };
 };
-
-export function useReceivedPages(): ReceivedPagesState {
-  const enterpriseMode = useEnterpriseMode();
-  React.useEffect(() => { ensureReceivedPagesFeed(enterpriseMode); }, [enterpriseMode]);
-  return useReceivedPagesStore();
-}
 
 export const hasReceivedPages = (state: ReceivedPagesState): boolean => !state.turnedOff && (state.pages?.length ?? 0) > 0;
 

@@ -39,7 +39,9 @@ Routes under UI auth, `/api/openchamber/sessions/:sessionId/share-pages/:callId`
 - `GET` -> `{ title, kind, expectAnswer, summary, expiresAt, documentState:
   preparing|ready, recipients: [{ recipientId, label, status:
   preparing|open|locked|answered|expired|cancelled|failed, link, pin, opens,
-  answeredAt, answerSummary, error }] }`. `link` (`url#base64url(linkKey)`) and
+  expiresAt, answeredAt, answerSummary, error }] }`. A recipient's `expiresAt`
+  is its own link's deadline: the group's, or a later one after a resend.
+  `link` (`url#base64url(linkKey)`) and
   `pin` are null until that recipient's share exists on the relay. Every
   route answers 403 `code: 'enterprise_mode'` while sharing is unavailable or
   the group's relay is no longer allowed.
@@ -54,6 +56,24 @@ Routes under UI auth, `/api/openchamber/sessions/:sessionId/share-pages/:callId`
   `code: 'enterprise_mode'` while sharing is unavailable.
 - `POST .../recipients/:recipientId/cancel`: withdraws that link. 409 when
   that person already answered or the link expired.
+- `POST .../recipients/:recipientId/dismiss`: the author stops waiting on an
+  expired link: it is marked `dismissed` and leaves the waiting list, and the
+  card still says expired. 409 for any other status, so a link another window
+  replaced meanwhile is never withdrawn by it.
+- `POST .../recipients/:recipientId/resend`: a new link and PIN for that
+  person, living two working days from now, sealed from the stored document;
+  answers the group. A live old link is withdrawn first, the way cancel does
+  it, so an answer that got there first wins (409). 409 too after an answer, a
+  cancel, or while the document is still preparing.
+- `GET /api/openchamber/share-pages/waiting` -> `{ pages: [{ sessionId, callId,
+  title, documentReady, recipients: [{ recipientId, label, delivery, status,
+  link, pin, sentAt, expiresAt, opens, error }] }] }`: every recipient of
+  every group that takes an answer, across sessions, still preparing, open,
+  locked or failed, or expired within the last 7 days (as long as the relay
+  keeps an expired share's state) and not dismissed; newest send first. `delivery` says how the page reached the person: `link`
+  (link and PIN) is the only kind until pages go to a person's account, which
+  joins this list with its own kind. 403 `enterprise_mode` while sharing is
+  unavailable; groups on a relay the policy no longer allows are left out.
 - `GET .../preview` -> `{ html }`, the local copy for the author's Open.
 
 Every change to a group is broadcast on the OpenChamber control stream as
@@ -73,7 +93,8 @@ Every change to a group is broadcast on the OpenChamber control stream as
   `openchamber-share-v1 auth` and `openchamber-share-v1 enc` info strings.
   The blob is version byte `0x01`, a 12-byte IV and AES-256-GCM ciphertext
   with its tag. Document and answer AAD keep the two purposes separate.
-- The lifetime is two working days from the call, in this server's local time
+- The lifetime is two working days from the call (from the resend, for a
+  resent link), in this server's local time
   zone with Saturday and Sunday skipped and every weekday hour counted
   (Friday 17:00 ends Tuesday 17:00, a weekend start ends Wednesday 00:00).
   Public holidays count as weekdays; clock changes count actual elapsed hours.
@@ -131,7 +152,9 @@ Every change to a group is broadcast on the OpenChamber control stream as
   acknowledges it: a failed save puts the recipient back as it was, so the
   next poll reads the answer again and no second id can reach the session.
 - A stale poll result cannot create a new delivery after another path settles
-  the recipient, such as cancellation collecting its answer.
+  the recipient, such as cancellation collecting its answer. A poll or close
+  result applies only while the recipient still holds that share id, so one
+  read before a resend never marks the new link.
 - JSON embedded in the answer message escapes `<` so recipient data cannot
   close the `openchamber-share-answer` envelope early.
 - Both stores serialize atomic writes and capture each save's snapshot before
@@ -327,12 +350,19 @@ One shared link for several people would make their answers impossible to
 tell apart. "Ask Yulia and Denis" gives two links, each answer arriving under
 its own label.
 
-### Why a share cannot be extended and an answer cannot be edited
+### Why a resend makes a new link and not a longer old one
 
-The lifetime is short (two working days) and the author can only shorten it.
-A longer default with an extend button was rejected: extending needs a view of
-pending answers that nobody would dig through sessions for, and the author
-knows when the recipient is away. An answer is final because the agent
+The lifetime is short (two working days) and the agent can only shorten it.
+The waiting list (`GET .../share-pages/waiting`) is where the author sees what
+is still out, so that is where a link gets more time: a resend replaces the
+person's link and PIN with new ones that live two working days from now.
+Extending the old link was rejected: the relay deletes an expired page, a
+locked link needs a new PIN anyway, and a link that went to the wrong place
+should stop working. The other recipients keep their links and deadlines.
+
+### Why an answer cannot be edited
+
+An answer is final because the agent
 already acted on the first one. The relay deletes the page and the answer as
 soon as they are collected: the frozen copy lives in the session card, so
 nothing needs to stay on the relay until expiry.
