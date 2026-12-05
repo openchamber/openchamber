@@ -5,11 +5,12 @@ import { Button } from '@/components/ui/button';
 import { BusyDots } from '@/components/ui/busy-dots';
 import { toast } from '@/components/ui';
 import type { AccountSummary } from '@/lib/account/status';
-import { storageApi, StorageRequestError, type AccountKeys } from '@/lib/account/storage';
+import { StorageRequestError, type AccountKeys } from '@/lib/account/storage';
 import { useI18n } from '@/lib/i18n';
 import { accountActions } from '@/stores/useOpenChamberAccountStore';
 import { useAccountStorage, useAccountStorageDraft } from '@/hooks/useAccountStorage';
 
+import { AccountExportSection } from './AccountExportSection';
 import { EnrolmentCodePanel, JoinStorage } from './JoinStorage';
 import { ReadyStorage } from './ReadyStorage';
 import { RecoveryKitPanel } from './RecoveryKitPanel';
@@ -47,7 +48,7 @@ export const AccountStorageSection: React.FC<{ accounts: AccountSummary[] }> = (
   const [kitError, setKitError] = React.useState<string | null>(null);
   const keys = storage.keys?.find((entry) => entry.syncs) ?? null;
   const syncAccount = accounts.find((account) => account.id === keys?.accountId) ?? accounts[0] ?? null;
-  const [kit, setKit] = useAccountStorageDraft(keys);
+  const [kit, setKit] = useAccountStorageDraft(storage.backend, keys);
 
   const run = async <Result,>(task: () => Promise<Result>, onError?: (error: StorageRequestError | null) => void): Promise<Result | null> => {
     setBusy(true);
@@ -63,7 +64,8 @@ export const AccountStorageSection: React.FC<{ accounts: AccountSummary[] }> = (
     }
   };
 
-  if (!keys || !syncAccount) {
+  const backend = storage.backend;
+  if (!keys || !syncAccount || !backend) {
     return (
       <SettingsSection title={t('settings.account.section.sync')} info={t('settings.account.storage.info')}>
         <p className={SETTINGS_HELPER_CLASS}>{storage.loadFailed ? t('settings.account.storage.offline') : <>{t('settings.account.storage.checking')}<BusyDots /></>}</p>
@@ -77,14 +79,14 @@ export const AccountStorageSection: React.FC<{ accounts: AccountSummary[] }> = (
 
   const begin = (kind: 'setup' | 'new-kit') => run(async () => {
     setKitError(null);
-    const answer = kind === 'setup' ? await storageApi.beginSetup(accountId) : await storageApi.beginNewKit(accountId);
+    const answer = kind === 'setup' ? await backend.beginSetup(accountId) : await backend.beginNewKit(accountId);
     setKit(answer.kit);
     await storage.reload();
   });
 
   const confirm = (check: string) => run(async () => {
     setKitError(null);
-    storage.apply((await storageApi.confirmDraft(accountId, check)).accounts);
+    storage.apply((await backend.confirmDraft(accountId, check)).accounts);
     setKit(null);
   }, (error) => setKitError(failureText(t, error)));
 
@@ -99,7 +101,7 @@ export const AccountStorageSection: React.FC<{ accounts: AccountSummary[] }> = (
           error={kitError}
           onConfirm={(check) => void confirm(check)}
           onCancel={() => void run(async () => {
-            storage.apply((await storageApi.discardDraft(accountId)).accounts);
+            storage.apply((await backend.discardDraft(accountId)).accounts);
             setKit(null);
           })}
         />
@@ -122,9 +124,9 @@ export const AccountStorageSection: React.FC<{ accounts: AccountSummary[] }> = (
           <JoinStorage
             keys={keys}
             busy={busy}
-            onStartEnrolment={() => void run(async () => { await storageApi.startEnrolment(accountId); await storage.reload(); })}
+            onStartEnrolment={() => void run(async () => { await backend.startEnrolment(accountId); await storage.reload(); })}
             onRestore={async (text) => {
-              const restored = await run(async () => storage.apply((await storageApi.restore(accountId, text)).accounts));
+              const restored = await run(async () => storage.apply((await backend.restore(accountId, text)).accounts));
               if (restored === null) return false;
               toast.success(t('settings.account.storage.toast.restored'));
               return true;
@@ -137,7 +139,7 @@ export const AccountStorageSection: React.FC<{ accounts: AccountSummary[] }> = (
             code={keys.enrolment.code}
             expiresAt={keys.enrolment.expiresAt}
             busy={busy}
-            onCancel={() => void run(async () => storage.apply((await storageApi.cancelEnrolment(accountId)).accounts))}
+            onCancel={() => void run(async () => storage.apply((await backend.cancelEnrolment(accountId)).accounts))}
           />
         ) : null;
       case 'ready':
@@ -151,19 +153,20 @@ export const AccountStorageSection: React.FC<{ accounts: AccountSummary[] }> = (
               const name = request.deviceName ?? t('settings.account.storage.requests.unnamed');
               let problemMessage: string | null = null;
               await run(async () => {
-                const answer = await storageApi.approve(accountId, request.id, code);
+                const answer = await backend.approve(accountId, request.id, code);
                 if (answer.approved) toast.success(t('settings.account.storage.requests.approved', { device: name }));
                 else problemMessage = answer.attemptsLeft === false ? t('settings.account.storage.requests.lastTry') : t('settings.account.storage.requests.wrongCode');
                 await storage.reload();
               }, (error) => { problemMessage = failureText(t, error); });
               return problemMessage;
             }}
-            onDeny={(request) => void run(async () => storage.apply((await storageApi.deny(accountId, request.id)).accounts))}
-            onToggleKind={(namespace, enabled) => void run(async () => { await storageApi.setKind(namespace, enabled); await storage.reload(); })}
-            onFirstSync={(choice) => void run(async () => { await storageApi.chooseFirstSync(choice); await storage.reload(); })}
-            onConfirmDeletes={(namespace, token) => void run(async () => { await storageApi.confirmDeletes(namespace, token); await storageApi.syncNow(); await storage.reload(); })}
-            onSyncNow={() => void run(async () => { await storageApi.syncNow(); await storage.reload(); })}
+            onDeny={(request) => void run(async () => storage.apply((await backend.deny(accountId, request.id)).accounts))}
+            onToggleKind={(namespace, enabled) => void run(async () => { await backend.setKind(namespace, enabled); await storage.reload(); })}
+            onFirstSync={(choice) => void run(async () => { await backend.chooseFirstSync(choice); await storage.reload(); })}
+            onConfirmDeletes={(namespace, token) => void run(async () => { await backend.confirmDeletes(namespace, token); await backend.syncNow(); await storage.reload(); })}
+            onSyncNow={() => void run(async () => { await backend.syncNow(); await storage.reload(); })}
             onNewKit={() => void begin('new-kit')}
+            withSync={backend.kind === 'server'}
           />
         );
       default:
@@ -171,7 +174,7 @@ export const AccountStorageSection: React.FC<{ accounts: AccountSummary[] }> = (
           <div className="space-y-2">
             <p className="typography-ui-label text-[var(--status-warning)]">{problem}</p>
             {keys.keys === 'incarnation-changed' ? (
-              <Button size="sm" disabled={busy} onClick={() => void run(async () => storage.apply((await storageApi.rejoin(accountId)).accounts))}>
+              <Button size="sm" disabled={busy} onClick={() => void run(async () => storage.apply((await backend.rejoin(accountId)).accounts))}>
                 {t('settings.account.storage.rejoin')}
               </Button>
             ) : null}
@@ -186,13 +189,18 @@ export const AccountStorageSection: React.FC<{ accounts: AccountSummary[] }> = (
   })();
 
   return (
-    <SettingsSection title={t('settings.account.section.sync')} info={t('settings.account.storage.info')} settingsItem="account.sync">
-      <div className="space-y-3">
-        {body}
-        {others.length > 0 ? (
-          <p className={SETTINGS_HELPER_CLASS}>{t('settings.account.storage.otherAccount', { email: syncAccount.email })}</p>
-        ) : null}
-      </div>
-    </SettingsSection>
+    <>
+      <SettingsSection title={t('settings.account.section.sync')} info={t('settings.account.storage.info')} settingsItem="account.sync">
+        <div className="space-y-3">
+          {body}
+          {others.length > 0 ? (
+            <p className={SETTINGS_HELPER_CLASS}>{t('settings.account.storage.otherAccount', { email: syncAccount.email })}</p>
+          ) : null}
+        </div>
+      </SettingsSection>
+      {backend.kind === 'server' && (keys.keys === 'ready' || keys.keys === 'rotating') ? (
+        <AccountExportSection backend={backend} secretsAllowed={storage.sync?.policy.accountSyncSecrets ?? false} />
+      ) : null}
+    </>
   );
 };

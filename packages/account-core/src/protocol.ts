@@ -134,7 +134,7 @@ export const enrolmentRequestSchema = z.object({
 });
 
 export const enrolmentStatusSchema = z.object({
-  status: z.enum(['pending', 'approved', 'denied', 'expired', 'failed']),
+  status: z.enum(['pending', 'approved', 'denied', 'expired', 'failed', 'cancelled']),
   wrap: base64UrlSchema.optional(),
 });
 

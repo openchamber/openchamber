@@ -170,6 +170,7 @@ class BridgeViewController: CAPBridgeViewController {
         bridge?.registerPluginInstance(KeepAwakePlugin())
         bridge?.registerPluginInstance(SharedFilesPlugin())
         bridge?.registerPluginInstance(PushBannersPlugin())
+        bridge?.registerPluginInstance(AccountKeyPlugin())
         restrictBridgeToMainFrame()
     }
 

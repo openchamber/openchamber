@@ -11,6 +11,7 @@ import {
   objectIdKey,
   openObject,
   parseCutover,
+  type CutoverBuilder,
   type CutoverManifest,
   RESERVED_KEYS,
   sealObject,
@@ -19,7 +20,6 @@ import {
   type SyncItem,
 } from '@openchamber/account-core';
 
-import type { CutoverBuilder } from '../account-keys/ceremonies.js';
 import type { SyncTransport } from './contracts.js';
 import { LIMITS } from './push.js';
 

@@ -18,7 +18,7 @@ const d1 = (sql: string) => execFileSync('bunx', ['wrangler', 'd1', 'execute', '
 });
 const provisionedSchema = z.object({ accountId: z.string(), email: z.string(), session: z.string(), devices: z.array(z.object({ id: z.string(), token: z.string(), dataDir: z.string() })) });
 type Provisioned = z.infer<typeof provisionedSchema>;
-const siteCall = (provisioned: Provisioned, method: string, route: string, body?: { confirmEmail: string }) => {
+const siteCall = (provisioned: Provisioned, method: string, route: string, body?: { confirmEmail: string } | { userCode: string; decision: 'approve' }) => {
   const headers = new Headers({ cookie: `__Host-oc_session_stg=${provisioned.session}`, origin: SITE });
   if (body) headers.set('content-type', 'application/json');
   return fetch(`${API}${route}`, { method, headers, body: body ? JSON.stringify(body) : undefined });
@@ -50,13 +50,15 @@ if (command === 'create') {
     }), { mode: 0o600 });
   }
   console.log(JSON.stringify(provisioned));
-} else if (command === 'revoke' || command === 'delete' || command === 'reset') {
+} else if (command === 'revoke' || command === 'delete' || command === 'reset' || command === 'approve') {
   const provisioned = provisionedSchema.parse(JSON.parse(await fs.readFile(rest[0] ?? '', 'utf8')));
   d1(`UPDATE account_sessions SET authenticated_at = ${Math.floor(Date.now() / 1000)} WHERE token_hash = '${hex(provisioned.session)}'`);
   const response = command === 'revoke'
     ? await siteCall(provisioned, 'DELETE', `/v1/devices/${provisioned.devices[Number(rest[1])]?.id}`)
     : command === 'reset'
       ? await siteCall(provisioned, 'POST', '/v1/keys/reset')
+      : command === 'approve'
+        ? await siteCall(provisioned, 'POST', '/v1/auth/device/approve', { userCode: rest[1] ?? '', decision: 'approve' })
       : await siteCall(provisioned, 'DELETE', '/v1/account', { confirmEmail: provisioned.email });
   console.log(command, response.status, await response.text());
 } else {

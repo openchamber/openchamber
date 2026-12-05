@@ -2,10 +2,12 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
-import { toBase64Url } from '@openchamber/account-core';
+import {
+  toBase64Url,
+  KeysUnreadableError,
+} from '@openchamber/account-core';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { KeysUnreadableError } from './contracts.js';
 import { createKeyFile } from './key-file.js';
 
 let dataDir: string;

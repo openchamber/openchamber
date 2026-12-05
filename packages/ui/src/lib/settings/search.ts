@@ -1297,7 +1297,8 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     isAvailable: (ctx) => !ctx.isVSCode && !ctx.enterpriseMode,
   },
   { id: 'account.signin', page: 'account', titleKey: 'settings.account.section.account', keywords: ['sign in', 'sign out', 'login', 'logout', 'profile', 'openchamber.dev'], isAvailable: (ctx) => !ctx.isVSCode && ctx.accountsAvailable },
-  { id: 'account.sync', page: 'account', titleKey: 'settings.account.section.sync', keywords: ['sync', 'encryption', 'recovery kit', 'devices', 'approve device', 'restore'], isAvailable: (ctx) => !ctx.isVSCode && !ctx.isMobile && ctx.accountsAvailable },
+  { id: 'account.sync', page: 'account', titleKey: 'settings.account.section.sync', keywords: ['sync', 'encryption', 'recovery kit', 'devices', 'approve device', 'restore'], isAvailable: (ctx) => !ctx.isVSCode && ctx.accountsAvailable },
+  { id: 'account.export', page: 'account', titleKey: 'settings.account.export.title', keywords: ['export', 'download', 'backup', 'archive', 'takeout'], isAvailable: (ctx) => !ctx.isVSCode && !ctx.isMobile && ctx.accountsAvailable },
   {
     id: 'notifications.delivery',
     page: 'notifications',

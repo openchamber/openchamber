@@ -141,6 +141,27 @@ const appVersion = async () => {
   }
 };
 
+const signOutListeners = new Set<(accountId: string, deviceId: string) => void>();
+
+/** Account storage removes the account's keys from the phone when it leaves, signed out here or on the website. */
+export const onPhoneAccountSignedOut = (listener: (accountId: string, deviceId: string) => void): (() => void) => {
+  signOutListeners.add(listener);
+  return () => signOutListeners.delete(listener);
+};
+
+const announceSignedOut = (entries: StoredAccount[]) => {
+  for (const entry of entries) for (const listener of signOutListeners) listener(entry.accountId, entry.deviceId);
+};
+
+/** The phone's own account tokens for the account API this build talks to, for the phone's key runtime. */
+export const readPhoneAccountCredentials = async (): Promise<{ accountId: string; apiUrl: string; token: string; deviceId: string }[]> => {
+  const apiUrl = buildConfig.url;
+  if (!apiUrl) return [];
+  return (await readFile()).accounts
+    .filter((entry) => entry.apiUrl === apiUrl)
+    .map((entry) => ({ accountId: entry.accountId, apiUrl: entry.apiUrl, token: entry.token, deviceId: entry.deviceId }));
+};
+
 export const createPhoneAccountBackend = ({ enterprise }: {
   enterprise: { known: () => boolean; confirm: () => Promise<boolean | null> };
 }): AccountBackend => {
@@ -254,6 +275,7 @@ export const createPhoneAccountBackend = ({ enterprise }: {
       },
       result: current.accounts.filter((entry) => gone.has(entry.token)).map((entry) => entry.profile.email),
     }));
+    announceSignedOut(file.accounts.filter((entry) => gone.has(entry.token)));
     reachable = !anyUnreachable;
     await emit(signedOutRemotely ?? []);
   };
@@ -429,11 +451,13 @@ export const createPhoneAccountBackend = ({ enterprise }: {
     async signOut(accountId) {
       const apiUrl = buildConfig.url;
       if (!apiUrl || enterprise.known()) throw new AccountActionError({ kind: 'unavailable' });
-      const token = await updateFile<string | null>((file) => {
+      const removed = await updateFile<StoredAccount | null>((file) => {
         const entry = file.accounts.find((item) => item.apiUrl === apiUrl && item.accountId === accountId);
         if (!entry) return { file, result: null };
-        return { file: queueRevocation(removeAccount(file, apiUrl, accountId), apiUrl, entry.token), result: entry.token };
+        return { file: queueRevocation(removeAccount(file, apiUrl, accountId), apiUrl, entry.token), result: entry };
       });
+      if (removed) announceSignedOut([removed]);
+      const token = removed?.token ?? null;
       await emit();
       if (!token) return { revoked: true };
       const allowed = await allowedApiUrl();

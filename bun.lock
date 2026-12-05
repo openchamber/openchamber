@@ -307,6 +307,7 @@
         "@ironcalc/wasm": "0.9.1",
         "@jvmr/pptx-to-html": "1.1.2",
         "@lezer/highlight": "^1.2.3",
+        "@openchamber/account-core": "workspace:*",
         "@openchamber/sdk": "workspace:*",
         "@opencode/client": "2.4.5",
         "@opencode/schema": "2.4.5",

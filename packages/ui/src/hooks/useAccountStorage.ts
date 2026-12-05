@@ -1,10 +1,10 @@
 import React from 'react';
 
-import { storageApi, StorageRequestError, type AccountKeys, type SyncStatus } from '@/lib/account/storage';
-import { subscribeOpenchamberEvents } from '@/lib/openchamberEvents';
+import { accountStorageBackend, StorageRequestError, type AccountKeys, type AccountStorageBackend, type SyncStatus } from '@/lib/account/storage';
 import { subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 
 export type AccountStorageView = {
+  backend: AccountStorageBackend | null;
   keys: AccountKeys[] | null;
   sync: SyncStatus | null;
   loadFailed: boolean;
@@ -13,6 +13,7 @@ export type AccountStorageView = {
 };
 
 export const useAccountStorage = (enabled: boolean): AccountStorageView => {
+  const [backend, setBackend] = React.useState<AccountStorageBackend | null>(null);
   const [keys, setKeys] = React.useState<AccountKeys[] | null>(null);
   const [sync, setSync] = React.useState<SyncStatus | null>(null);
   const [loadFailed, setLoadFailed] = React.useState(false);
@@ -21,8 +22,10 @@ export const useAccountStorage = (enabled: boolean): AccountStorageView => {
   const reload = React.useCallback(async () => {
     const current = ++seq.current;
     try {
-      const [nextKeys, nextSync] = await Promise.all([storageApi.keys(), storageApi.syncStatus()]);
+      const target = await accountStorageBackend();
+      const [nextKeys, nextSync] = await Promise.all([target.keys(), target.syncStatus()]);
       if (current !== seq.current) return;
+      setBackend(target);
       setKeys(nextKeys.accounts);
       setSync(nextSync);
       setLoadFailed(false);
@@ -33,18 +36,21 @@ export const useAccountStorage = (enabled: boolean): AccountStorageView => {
 
   React.useEffect(() => {
     if (!enabled) return undefined;
+    let unsubscribe: (() => void) | null = null;
+    let cancelled = false;
     void reload();
-    void storageApi.refreshKeys().then((answer) => setKeys(answer.accounts)).catch(() => undefined);
-    const unsubscribe = subscribeOpenchamberEvents((event) => {
-      if (event.type === 'account-keys-changed') {
-        seq.current += 1;
-        setKeys(event.accounts);
-        void storageApi.syncStatus().then(setSync).catch(() => undefined);
-      } else if (event.type === 'account-sync-changed') {
-        setSync((previous) => (previous ? { ...previous, configured: true, status: event.status } : previous));
-      } else if (event.type === 'event-stream-ready') {
-        void reload();
-      }
+    void accountStorageBackend().then((target) => {
+      if (cancelled) return;
+      void target.refreshKeys().then((answer) => setKeys(answer.accounts)).catch(() => undefined);
+      unsubscribe = target.subscribe({
+        keys: (accounts) => {
+          seq.current += 1;
+          setKeys(accounts);
+          void target.syncStatus().then(setSync).catch(() => undefined);
+        },
+        sync: (status) => setSync((previous) => (previous ? { ...previous, configured: true, status } : previous)),
+        stale: () => { void reload(); },
+      });
     });
     const unsubscribeRuntime = subscribeRuntimeEndpointChanged(() => {
       setKeys(null);
@@ -52,26 +58,27 @@ export const useAccountStorage = (enabled: boolean): AccountStorageView => {
       void reload();
     });
     return () => {
-      unsubscribe();
+      cancelled = true;
+      unsubscribe?.();
       unsubscribeRuntime();
     };
   }, [enabled, reload]);
 
-  return { keys, sync, loadFailed, reload, apply: setKeys };
+  return { backend, keys, sync, loadFailed, reload, apply: setKeys };
 };
 
-export const useAccountStorageDraft = (keys: AccountKeys | null) => {
+export const useAccountStorageDraft = (backend: AccountStorageBackend | null, keys: AccountKeys | null) => {
   const [kit, setKit] = React.useState<string | null>(null);
   const draft = keys?.draft ?? null;
   const accountId = keys?.accountId ?? null;
   React.useEffect(() => {
-    if (!draft || !accountId) {
+    if (!backend || !draft || !accountId) {
       setKit(null);
       return undefined;
     }
     let cancelled = false;
-    void storageApi.draft(accountId).then((answer) => { if (!cancelled) setKit(answer.kit); }).catch(() => undefined);
+    void backend.draft(accountId).then((answer) => { if (!cancelled) setKit(answer.kit); }).catch(() => undefined);
     return () => { cancelled = true; };
-  }, [draft, accountId]);
+  }, [backend, draft, accountId]);
   return [kit, setKit] as const;
 };

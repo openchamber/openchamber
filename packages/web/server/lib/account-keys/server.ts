@@ -9,7 +9,7 @@ import { fetchWithOutboundProxy } from '../outbound-proxy.js';
 import type { Application } from '../shared/http-contracts.js';
 import { registerAccountKeysRoutes } from './routes.js';
 import { createKeyFile } from './key-file.js';
-import { createAccountKeysRuntime, type AccountCredential, type AccountKeysChangedEvent, type AccountKeysRuntime } from './runtime.js';
+import { createAccountKeysRuntime, type AccountCredential, type AccountKeysChangedEvent, type AccountKeysRuntime } from '@openchamber/account-core';
 
 export const CRASH_AFTER_PUBLISH_ENV = 'OPENCHAMBER_ACCOUNT_KEYS_CRASH_AFTER';
 
@@ -49,6 +49,18 @@ export const startServerAccountKeys = ({ dataDir, appVersion, credentials, broad
     onUnauthorized,
     fetchImpl: fetchWithOutboundProxy,
     userAgent: `OpenChamber/${appVersion}`,
+    timers: {
+      after: (callback, ms) => {
+        const handle = setTimeout(callback, ms);
+        handle.unref();
+        return () => clearTimeout(handle);
+      },
+      every: (callback, ms) => {
+        const handle = setInterval(callback, ms);
+        handle.unref();
+        return () => clearInterval(handle);
+      },
+    },
   };
   if (crashAfter) {
     runtimeOptions.afterPublish = (ceremony) => {

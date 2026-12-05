@@ -102,7 +102,8 @@ export const ReadyStorage: React.FC<{
   onConfirmDeletes: (namespace: string, token: string) => void;
   onSyncNow: () => void;
   onNewKit: () => void;
-}> = ({ keys, sync, busy, onApprove, onDeny, onToggleKind, onFirstSync, onConfirmDeletes, onSyncNow, onNewKit }) => {
+  withSync: boolean;
+}> = ({ keys, sync, busy, onApprove, onDeny, onToggleKind, onFirstSync, onConfirmDeletes, onSyncNow, onNewKit, withSync }) => {
   const { t, locale } = useI18n();
   const status = statusLine(t, locale, sync);
   const namespaces = sync?.status?.namespaces ?? {};
@@ -112,15 +113,15 @@ export const ReadyStorage: React.FC<{
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      {withSync ? <div className="flex flex-wrap items-center justify-between gap-2">
         <p className={cn('flex min-w-0 items-center gap-1.5 typography-ui-label', status.tone === 'error' ? 'text-[var(--status-error)]' : 'text-foreground')}>
           {keys.keys === 'rotating' || status.busy ? <Spinner className="size-3.5" /> : null}
           <span className="truncate" title={status.text}>{keys.keys === 'rotating' ? t('settings.account.storage.rotating') : status.text}</span>
         </p>
         <Button size="sm" variant="ghost" disabled={busy || !sync?.configured} onClick={onSyncNow}>{t('settings.account.storage.syncNow')}</Button>
-      </div>
+      </div> : <p className="typography-ui-label text-foreground">{t('settings.account.storage.phone.role')}</p>}
 
-      {needsChoice ? (
+      {withSync && needsChoice ? (
         <div className="space-y-2 rounded-md bg-[var(--status-info-background)] p-3">
           <p className="typography-ui-label text-foreground">{t('settings.account.storage.firstSync.title')}</p>
           <p className={SETTINGS_HELPER_CLASS}>{t('settings.account.storage.firstSync.description')}</p>
@@ -141,7 +142,7 @@ export const ReadyStorage: React.FC<{
         </SettingsControlGroup>
       ) : null}
 
-      {kinds.length > 0 ? (
+      {withSync && kinds.length > 0 ? (
         <div className="space-y-1.5">
           <div className="flex items-center gap-1.5">
             <SettingsGroupTitle>{t('settings.account.storage.kinds.title')}</SettingsGroupTitle>
@@ -186,10 +187,10 @@ export const ReadyStorage: React.FC<{
         </p>
       </div>
 
-      <div className="flex items-center gap-1.5">
+      {withSync ? <div className="flex items-center gap-1.5">
         <Button size="sm" variant="ghost" disabled={busy || keys.keys !== 'ready'} onClick={onNewKit}>{t('settings.account.storage.newKit')}</Button>
         <SettingsInfoHint>{t('settings.account.storage.newKit.info')}</SettingsInfoHint>
-      </div>
+      </div> : null}
     </div>
   );
 };

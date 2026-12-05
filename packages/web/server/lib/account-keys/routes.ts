@@ -2,7 +2,7 @@ import express from 'express';
 import { z } from 'zod';
 
 import type { Application, Request, Response } from '../shared/http-contracts.js';
-import { KeysActionError, type AccountKeysRuntime } from './runtime.js';
+import { KeysActionError, type AccountKeysRuntime } from '@openchamber/account-core';
 
 const BASE = '/api/openchamber-account';
 const idSchema = z.string().regex(/^[A-Za-z0-9_-]{1,80}$/);

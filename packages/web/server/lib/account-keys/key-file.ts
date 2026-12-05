@@ -11,10 +11,12 @@ import {
   softwareDeviceKeysFromJwk,
   toBase64Url,
   type DeviceKeys,
+  KeysUnreadableError,
+  type AccountKeyState,
+  type AccountKeyStore,
 } from '@openchamber/account-core';
 import { z } from 'zod';
 
-import { KeysUnreadableError, type AccountKeyState, type AccountKeyStore } from './contracts.js';
 
 class DamagedKeyFileError extends KeysUnreadableError {
   constructor(cause: Error) {
@@ -37,7 +39,7 @@ const pendingSchema = z.discriminatedUnion('type', [
     head: pinSchema,
     selfWrap: z.string(),
   }),
-  z.object({ type: z.literal('enrol'), keyspace: z.string(), enrolmentId: z.string(), codeKey: z.string(), code: z.string(), expiresAt: z.number(), cancelled: z.boolean().optional() }),
+  z.object({ type: z.literal('enrol'), keyspace: z.string(), enrolmentId: z.string(), codeKey: z.string(), code: z.string(), expiresAt: z.number() }),
 ]);
 const accountSchema = z.object({
   deviceId: z.string(),

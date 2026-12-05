@@ -15,6 +15,7 @@ import type { AccountSyncAdapter, AccountSyncAdapterDevice } from './adapters/in
 import type { ItemBody, KeyAccess, SyncPolicy, SyncTransport } from './contracts.js';
 import { createKeyringKeyAccess, readDevSyncConfig } from './dev-keys.js';
 import { createSyncEngine, SECRET_NAMESPACES, type SyncEngine } from './engine.js';
+import { exportAccount, exportArchive } from './export.js';
 import { createSyncScheduler } from './scheduler.js';
 import { createSyncStateStore, writeFileDurable } from './state-store.js';
 import type { SyncStatusSnapshot } from './status.js';
@@ -57,6 +58,7 @@ const choiceSchema = z.object({ choice: z.enum(['account', 'local']) });
 const confirmSchema = z.object({ namespace: z.string(), token: z.string() });
 const resolveSchema = z.object({ namespace: z.string(), key: z.string() });
 const nowSchema = z.object({ namespace: z.string().optional() });
+const exportSchema = z.object({ includeSecrets: z.boolean().default(false) });
 const parseJson = express.json({ limit: '1mb' });
 
 const unrefTimer = (callback: () => void, ms: number) => {
@@ -91,7 +93,7 @@ export const createAccountSyncServer = (options: AccountSyncServerOptions) => {
     }
   };
 
-  type Running = { accountId: string | null; incarnation: string; stop: () => void; requestPull: (namespace?: string) => void };
+  type Running = { accountId: string | null; incarnation: string; keys: KeyAccess; transport: SyncTransport; stop: () => void; requestPull: (namespace?: string) => void };
   let running: Running | null = null;
   let stopKeys: (() => void) | null = null;
 
@@ -158,7 +160,7 @@ export const createAccountSyncServer = (options: AccountSyncServerOptions) => {
     nextScheduler.start();
     queueIdleUploads();
     stops.push(() => nextScheduler.stop());
-    running = { accountId, incarnation: keys.incarnation, stop: () => { for (const run of stops) run(); }, requestPull: (namespace) => nextScheduler.requestPull(namespace) };
+    running = { accountId, incarnation: keys.incarnation, keys, transport, stop: () => { for (const run of stops) run(); }, requestPull: (namespace) => nextScheduler.requestPull(namespace) };
     logger.info(`[account-sync] syncing ${adapters.map((adapter) => adapter.namespace).join(', ')}`);
   };
 
@@ -211,6 +213,26 @@ export const createAccountSyncServer = (options: AccountSyncServerOptions) => {
   };
 
   const registerRoutes = (app: Application) => {
+    app.post('/api/openchamber-account/sync/export', parseJson, async (req, res) => {
+      res.set('Cache-Control', 'no-store');
+      const current = running;
+      if (!current) return res.status(409).json({ code: 'sync_off', error: 'This machine does not hold the account key' });
+      const parsed = exportSchema.safeParse(req.body ?? {});
+      if (!parsed.success) return res.status(400).json({ code: 'bad_request', error: 'Expected { includeSecrets: boolean }' });
+      const policy = options.readPolicy();
+      const includeSecrets = parsed.data.includeSecrets && policy.accountSyncSecrets;
+      try {
+        const { files, report } = await exportAccount({ keys: current.keys, transport: current.transport, compression: nodeCompression, includeSecrets });
+        const stamp = new Date(report.exportedAt).toISOString().slice(0, 10);
+        const archive = exportArchive(files, report, `openchamber-export-${stamp}`);
+        res.set('Content-Type', 'application/gzip');
+        res.set('Content-Disposition', `attachment; filename="openchamber-export-${stamp}.tar.gz"`);
+        return res.end(Buffer.from(archive));
+      } catch (error) {
+        logger.warn(`[account-sync] export failed: ${error instanceof Error ? error.message : error}`);
+        return res.status(502).json({ code: 'export_failed', error: 'The account data could not be read to the end; nothing was exported' });
+      }
+    });
     app.get('/api/openchamber-account/sign-ins', async (_req, res) => {
       res.set('Cache-Control', 'no-store');
       if (!options.readPolicy().accountSync) return res.status(403).json({ code: 'enterprise_mode', error: 'Account sync is disabled by policy' });

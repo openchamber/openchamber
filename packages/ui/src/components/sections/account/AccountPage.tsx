@@ -219,12 +219,7 @@ export const AccountPage: React.FC = () => {
         </div>
       </SettingsSection>
 
-      {accounts.length > 0 && isCapacitorApp() ? (
-        <SettingsSection title={t('settings.account.section.sync')}>
-          <p className={SETTINGS_HELPER_CLASS}>{t('settings.account.sync.notYet')}</p>
-        </SettingsSection>
-      ) : null}
-      {accounts.length > 0 && !isCapacitorApp() ? <AccountStorageSection accounts={accounts} /> : null}
+      {accounts.length > 0 ? <AccountStorageSection accounts={accounts} /> : null}
     </SettingsPageLayout>
   );
 };

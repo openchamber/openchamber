@@ -22,13 +22,13 @@ import {
   envelopeDigest,
   headDigest,
   jsonObjectSchema,
+  keysServerStatusSchema,
   syncOverviewSchema,
   type JsonObject,
   type JsonValue,
 } from '@openchamber/account-core';
 import { z } from 'zod';
 
-import { keysServerStatusSchema } from '../keys-api.js';
 
 const args = process.argv.slice(2);
 const option = (name: string) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
@@ -138,6 +138,7 @@ type Device = {
   api(method: string, route: string, body?: Record<string, string>): Promise<{ status: number; json: JsonObject }>;
   keys(): Promise<PageKeys>;
   output(): string;
+  baseUrl(): string;
 };
 
 const running = new Set<ChildProcess>();
@@ -209,6 +210,7 @@ const makeDevice = async (name: Name): Promise<Device> => {
       return answer.accounts.find((entry) => entry.accountId === accountId) ?? { accountId, keys: 'signed-out', generation: 0, enrolmentEnded: null, pendingEnrolments: [] };
     },
     output: () => output,
+    baseUrl: () => `http://localhost:${port}`,
   };
   return device;
 };
@@ -284,6 +286,18 @@ try {
   check(last.attemptsLeft === false, 'the fifth wrong code cancels the request');
   await eventually(async () => (await b.keys()).enrolmentEnded === 'failed', 'B sees its request cancelled');
   check(first.json.code !== undefined, 'B had shown a code');
+  log('== B cancels a request, then joins');
+  check((await b.api('POST', keysRoute('/enrol'))).status === 200, 'B asks to join');
+  await eventually(async () => {
+    await a.api('POST', '/api/openchamber-account/keys/refresh');
+    return (await a.keys()).pendingEnrolments.length === 1;
+  }, 'A sees B\'s request');
+  check((await b.api('DELETE', keysRoute('/enrol'))).status === 200, 'B cancels its request');
+  await eventually(async () => {
+    await a.api('POST', '/api/openchamber-account/keys/refresh');
+    return (await a.keys()).pendingEnrolments.length === 0;
+  }, 'the request is gone on A');
+  check((await b.keys()).keys === 'needs-enrolment', 'B is back to joining');
   await enrol(b, a);
 
   log('== sync works between A and B, and after B restarts');
@@ -407,6 +421,17 @@ try {
   await syncNow(a);
   await eventually(sees(c, 'live/three.txt', 'after rotation'), 'C reads what A wrote after the rotation');
   check(await readSynced(c, 'live/one.txt') === 'first from A', 'C still reads objects from before the rotation, through the cutover');
+
+  log('== export on C');
+  const exported = await fetch(`${c.baseUrl()}/api/openchamber-account/sync/export`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ includeSecrets: false }) });
+  check(exported.status === 200 && /\.tar\.gz/.test(exported.headers.get('content-disposition') ?? ''), 'C exports an archive');
+  const exportDir = path.join(root, 'export');
+  await fs.mkdir(exportDir, { recursive: true });
+  await fs.writeFile(path.join(exportDir, 'export.tar.gz'), new Uint8Array(await exported.arrayBuffer()));
+  check(execFileSync('tar', ['-xzf', 'export.tar.gz'], { cwd: exportDir }).length === 0, 'the archive unpacks');
+  const [exportFolder] = (await fs.readdir(exportDir)).filter((name) => name.startsWith('openchamber-export-'));
+  const exportedText = async (file: string) => fs.readFile(path.join(exportDir, exportFolder ?? '', 'sync-test', file), 'utf8').catch(() => null);
+  check(await exportedText('live/one.txt') === 'first from A' && await exportedText('live/three.txt') === 'after rotation', 'the export holds what was written before and after the rotation, decrypted');
 
   log('== B\'s saved keys after the cutover');
   const forged = await sealPlanted(1);
