@@ -83,14 +83,18 @@ preferences are inputs to these owners.
   context before any asynchronous preparation. A later session switch cannot
   redirect either the send or its bookkeeping.
 - Every failed send restores consumed text and context under its captured owner
-  while preserving newly typed content and new attachments. A failed queue
-  write restores its captured items by the same rule.
+  while preserving newly typed content and new attachments. That includes the
+  queued messages the send took, with their files and context. Their goal arm
+  and pending synthetic parts live outside the draft, so they come back only
+  while the composer still shows that owner. A failed queue write restores its
+  captured items by the same rule.
 - Editing a queued message removes it from the queue and restores its complete
   content from the owner, including attachments and armed goal. Scheduled or
   already-delivering items stay outside manual delivery to prevent duplicates.
 - Send and Edit waiting for a queued row's server ID belong to the composer that started them. Leaving that session or runtime cancels the wait quietly. The phone's collapsed and expanded composer share the same scope. Send captures the pending receipt and model at the click, because the optimistic row may be replaced while Send prepares.
 - A queued goal travels with its captured message. A queued-only send leaves
-  the normal composer's armed goal and remembered effort unchanged.
+  the normal composer's armed goal and remembered effort unchanged. When it
+  fails, the restored message arms its own goal, as Edit does.
 - A question that still holds a turn requires inbox delivery because waiting
   for idle would deadlock the queued reply. Deferral follows successful message
   admission, while shell and local action commands cannot defer that question.
@@ -164,6 +168,10 @@ rebuilding an editor inside the expansion tap before the browser can paint.
 Queue acceptance creates no user row for an anchor to claim. Direct sends arm
 their anchor before the optimistic row can commit, while queued sends explicitly
 return the viewport to the live edge.
+
+### Why a failed send puts taken queued messages in the composer and not back in the queue
+
+The take removes each message from its queue before the prompt goes out. When the response is lost, OpenCode may hold the prompt anyway: a steer waits in its inbox, and the send's confirmation reads only history. Queued again, the message would then reach the agent a second time with nobody asking. In the composer it waits for the user, the same as typed text.
 
 ### Why stable callbacks are event-only and not render helpers
 
