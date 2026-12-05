@@ -4,14 +4,12 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+
 import type { JsonObject } from '@openchamber/account-core';
 import { z } from 'zod';
 
-import type { JsonObject } from '@openchamber/account-core';
-
 import type { SyncPolicy } from '../contracts.js';
 import type { SyncStatusSnapshot } from '../status.js';
-import { isString } from '../../shared/guards.js';
 import { startFakeSyncServer, type FakeSyncServer } from './fake-sync-server.js';
 import { newSharedKeyring } from './test-keys.js';
 
