@@ -142,7 +142,8 @@ export function createSatellites({ storeFile, projectsRoot, knownProjects, regis
 
   const ensureCheckout = async (entry: Entry, signal: AbortSignal) => {
     const prefix = entry.project.prefix ?? '';
-    let directory = entry.directory && await exists(entry.directory) ? entry.directory : null;
+    const saved = entry.directory && await exists(entry.directory) ? entry.directory : null;
+    let directory = saved ? path.join(await git.topLevel(saved).catch(() => null) ?? saved, prefix) : null;
     if (!directory) {
       const known = (await knownProjects().catch(() => [])).filter((project) => project.identity === entry.project.identity);
       const first = known[0];
