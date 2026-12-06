@@ -273,3 +273,7 @@ SpringBoard builds the menu before the app runs, so only iOS can translate the t
 ### Testing on the simulator
 
 The stock simulator build is unsigned, and the Keychain refuses it with -34018. Build it ad-hoc signed (`CODE_SIGN_IDENTITY=-`, `CODE_SIGNING_ALLOWED=YES`, no team) into its own `-derivedDataPath`: a shared DerivedData lets another worktree's build replace the app. Target the simulator by UDID, never `booted`, when more than one is running. The scanner is stripped from simulator builds; an add-device or join-account QR is "scanned" with `xcrun simctl openurl <udid> '<openchamber://… link>'`, which opens the app the way the system camera does.
+
+### Why a Capacitor plugin is never the value a promise resolves to
+
+A Capacitor plugin object is a proxy that answers every property, `then` included, so a promise that resolves to the plugin itself treats it as a thenable, calls its `then` and never settles. Code that loads a plugin lazily destructures it inside the `then` callback or wraps it (`{ plugin }`) before returning it (`packages/ui/src/lib/account/phoneNotifications.ts`).

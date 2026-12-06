@@ -5,7 +5,7 @@ import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
 import { getClientPlatform } from '@/lib/platform';
 import type { ApnsTokenPayload } from '@/lib/api/push';
 import { useUIStore } from '@/stores/useUIStore';
-import { accountActions } from '@/stores/useOpenChamberAccountStore';
+import { accountActions, useOpenChamberAccountStore } from '@/stores/useOpenChamberAccountStore';
 
 import { MOBILE_CONNECTIONS_CHANGED_EVENT } from './mobileConnections';
 import { loadStoredPushToken, nativePushHasTarget, syncPushTokenToSavedConnections } from './mobilePushTokens';
@@ -47,7 +47,8 @@ const isNativePushPlatform = (): boolean => {
 };
 
 export const useNativePushRegistration = (options: { enabled: boolean }): void => {
-  const { enabled } = options;
+  const signedIn = useOpenChamberAccountStore((state) => state.status?.available === true && state.status.accounts.length > 0);
+  const enabled = options.enabled || signedIn;
   const nativeNotificationsEnabled = useUIStore((state) => state.nativeNotificationsEnabled);
   const lastTokenRef = React.useRef<string | null>(null);
   const tokenPayloadRef = React.useRef<ApnsTokenPayload | null>(null);
@@ -84,7 +85,7 @@ export const useNativePushRegistration = (options: { enabled: boolean }): void =
       .then(async ({ PushNotifications }) => {
         if (disposed) return;
 
-        const delivery = await getRegisteredRuntimeAPIs()?.push?.getDeliveryStatus?.();
+        const delivery = await Promise.resolve(getRegisteredRuntimeAPIs()?.push?.getDeliveryStatus?.()).catch(() => null);
         if (disposed || !nativePushHasTarget(delivery)) return;
 
         let permission = await PushNotifications.checkPermissions().catch(() => null);

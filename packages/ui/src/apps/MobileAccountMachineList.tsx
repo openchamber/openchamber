@@ -3,6 +3,7 @@ import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { accountFailureMessage } from '@/components/sections/account/accountFailure';
 import { machineConnectProblemText } from '@/components/sections/account/machineConnectProblem';
+import { AccountPage } from '@/components/sections/account/AccountPage';
 import { PhoneDeviceRequests } from '@/components/sections/account/storage/PhoneDeviceRequests';
 import { DeviceFlowCode } from '@/components/sections/openchamber/DeviceFlowCode';
 import { MobileSheetRow, MobileSheetSection } from '@/components/ui/MobileSheetList';
@@ -13,6 +14,7 @@ import { useWelcomeAccountLinks } from '@/hooks/useWelcomeAccountLinks';
 import type { MachineConnector } from '@/lib/account/machineConnectFlow';
 import { isConnectable, type AccountMachine } from '@/lib/account/machines';
 import type { AccountSummary } from '@/lib/account/status';
+import { MobileFullscreenSurface } from './MobileFullscreenSurface';
 import { useI18n } from '@/lib/i18n';
 import { openExternalUrl } from '@/lib/url';
 import { accountActions, useOpenChamberAccountStore } from '@/stores/useOpenChamberAccountStore';
@@ -36,13 +38,26 @@ const AccountMachineRows: React.FC<{
   connector: MachineConnector;
   disabled: boolean;
   showEmail: boolean;
-}> = ({ account, savedIds, connector, disabled, showEmail }) => {
+  onOpenAccount: (() => void) | null;
+}> = ({ account, savedIds, connector, disabled, showEmail, onOpenAccount }) => {
   const { t } = useI18n();
   const { state, reload } = useAccountMachines(account.id);
   const { connectState, connect } = useAccountMachineConnect(account.id, connector, reload);
   if (state.status !== 'ready') return null;
   const machines = state.machines.filter((machine) => (isConnectable(machine) || machine.routeCheck === 'refused') && !machine.current && !savedIds.has(machine.instanceId ?? '') && !savedIds.has(machine.serverId ?? ''));
-  if (machines.length === 0) return null;
+  if (machines.length === 0) {
+    if (!onOpenAccount || state.machines.some((machine) => !machine.current && (isConnectable(machine) || machine.routeCheck === 'refused'))) return null;
+    return (
+      <MobileSheetSection title={showEmail ? t('settings.account.section.machinesOf', { email: account.email }) : t('mobile.connect.account.title')}>
+        <MobileSheetRow icon="user" onClick={onOpenAccount}>
+          <span className="block py-1.5">
+            <span dir="auto" className="oc-ui-start-align block truncate">{account.email}</span>
+            <span className="block truncate typography-micro font-normal text-muted-foreground">{t('mobile.connect.account.noMachines')}</span>
+          </span>
+        </MobileSheetRow>
+      </MobileSheetSection>
+    );
+  }
   return (
     <MobileSheetSection title={showEmail ? t('settings.account.section.machinesOf', { email: account.email }) : t('mobile.connect.account.title')}>
       {machines.map((machine) => {
@@ -116,13 +131,21 @@ export const MobileAccountMachines: React.FC<{
   disabled: boolean;
   welcome: boolean;
 }> = ({ savedIds, connector, disabled, welcome }) => {
+  const { t } = useI18n();
   useAccountStatusOnMount();
   const sectionRef = React.useRef<HTMLDivElement | null>(null);
   useWelcomeAccountLinks(welcome, sectionRef);
   const status = useOpenChamberAccountStore((state) => state.status);
   const accounts = status?.available ? status.accounts : [];
+  const [accountOpen, setAccountOpen] = React.useState(false);
+  const openAccount = React.useCallback(() => setAccountOpen(true), []);
   return (
     <div ref={sectionRef}>
+      {accountOpen ? (
+        <MobileFullscreenSurface open onClose={() => setAccountOpen(false)} ariaLabel={t('settings.page.account.title')} title={t('settings.page.account.title')}>
+          <AccountPage />
+        </MobileFullscreenSurface>
+      ) : null}
       {status?.available && accounts.length === 0 ? <MobileAccountSignIn /> : null}
       {welcome && accounts.length > 0 ? <div className="px-2 pb-2 empty:hidden"><PhoneDeviceRequests /></div> : null}
       {accounts.map((account) => (
@@ -133,6 +156,7 @@ export const MobileAccountMachines: React.FC<{
           connector={connector}
           disabled={disabled}
           showEmail={accounts.length > 1}
+          onOpenAccount={welcome ? openAccount : null}
         />
       ))}
     </div>

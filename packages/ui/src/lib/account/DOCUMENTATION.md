@@ -29,3 +29,11 @@ Shared documents run to megabytes, which the keychain is not built for. Keeping 
 Phone pages read the signed-in accounts from the keys event itself. Calling
 the keys runtime's `status()` from that listener announces again and recursed
 until the stack overflowed.
+
+### Why the phone asks for notifications at sign-in, once
+
+Requests to add a device and pages from people reach a phone only as notifications, and a phone starts with them off. So the moment a phone signs in to its first account (the account list goes from none to one or more while the app is open), `MobileNotificationsAsk` asks once, with the reason, and its Turn on runs the system permission prompt (`phoneNotifications.ts`). Not now, or a permission the system refused, is remembered on the device (`openchamber.phoneNotificationsAsk.declined` in local storage) and the question is not asked again; the account section of Account then shows a quiet line with Turn on while notifications stay off, or where to allow them when the system blocks them. With an account signed in, the phone registers for notifications even with no server connected (`useNativePushRegistration`), so the account's pushes do not wait for a connection.
+
+### Why the welcome screen shows a signed-in account with no machines
+
+A phone signed in to an account that has no machine to connect to still shows the account under "From your account", with "No machines yet", and the row opens Account in a full-screen surface. Hiding the section left the person no sign that they were signed in and no way to Account without a server.

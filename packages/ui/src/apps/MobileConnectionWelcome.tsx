@@ -1,6 +1,6 @@
 import React from 'react';
 
-import { MobileAccountKeysSheet } from './MobileAccountKeysSheet';
+import { MobileAccountSheets } from './MobileAccountSheets';
 import { MobileConnectionsView, type MobileConnectionNotice } from './MobileConnectionsView';
 
 export type { MobileConnectionNotice };
@@ -11,6 +11,6 @@ export const MobileConnectionWelcome: React.FC<{
 }> = ({ onConnected, notice = null }) => (
   <>
     <MobileConnectionsView mode="welcome" onConnected={onConnected} notice={notice} />
-    <MobileAccountKeysSheet />
+    <MobileAccountSheets />
   </>
 );

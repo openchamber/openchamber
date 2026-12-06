@@ -73,7 +73,7 @@ import { toast } from '@/components/ui';
 
 import { SyncAppEffects } from './AppEffects';
 import { BusyDots } from '@/components/ui/busy-dots';
-import { MobileAccountKeysSheet } from './MobileAccountKeysSheet';
+import { MobileAccountSheets } from './MobileAccountSheets';
 import type { MobileConnectionNotice } from './MobileConnectionWelcome';
 import { MobileDisconnectedHome } from './MobileOfflinePages';
 import { MobileHeader } from './MobileHeader';
@@ -1238,7 +1238,7 @@ function MobileAppContent({ apis }: MobileAppProps) {
               <OpenCodeTrustDialog />
               {isolatedSpacesEnabled ? <><SpaceAccessDialog /><SpaceActionsSheet /><SpaceApplyDialog /><SpaceDeleteDialog /><SpaceSetupOutputDialog /></> : null}
               <MobileToaster />
-              <MobileAccountKeysSheet />
+              <MobileAccountSheets />
               {isInitialized ? <ConfigUpdateOverlay /> : null}
             </div>
           </TooltipProvider>

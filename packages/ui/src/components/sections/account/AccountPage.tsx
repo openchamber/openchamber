@@ -17,6 +17,7 @@ import { useAccountAvatar, useAccountRefreshOnOpen } from '@/hooks/useAccountOnO
 import { machineConnector } from '@/lib/account/machineConnector';
 import { AccountKeysDialog } from './AccountKeysDialog';
 import { AccountMachines } from './AccountMachines';
+import { PhoneNotificationsRow } from './PhoneNotificationsRow';
 import { accountFailureMessage } from './accountFailure';
 
 type T = ReturnType<typeof useI18n>['t'];
@@ -193,6 +194,8 @@ export const AccountPage: React.FC = () => {
               disabled={busy === 'cancel'}
             />
           ) : null}
+
+          {accounts.length > 0 && !waiting && isCapacitorApp() ? <PhoneNotificationsRow /> : null}
 
           {owner && !isCapacitorApp() ? (
             <p className={SETTINGS_HELPER_CLASS}>{t('settings.account.machine.owner', { name: displayName(owner) })}</p>

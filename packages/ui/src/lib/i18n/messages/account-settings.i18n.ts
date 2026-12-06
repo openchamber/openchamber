@@ -1,5 +1,8 @@
 export const accountSettingsI18n = {
   en: {
+    'settings.account.notifications.off': "Notifications are off on this phone, so device requests and pages from people won't reach you.",
+    'settings.account.notifications.blocked': "Notifications are blocked for OpenChamber. Allow them in the phone's Settings › Notifications.",
+    'settings.account.notifications.turnOn': 'Turn on',
     'settings.page.account.title': 'Account',
     'settings.account.section.account': 'OpenChamber account',
     'settings.account.section.sync': 'Sync',
@@ -33,6 +36,9 @@ export const accountSettingsI18n = {
     'settings.account.toast.signedOutRemotely': 'Signed out of {email}: this device was removed from the account.',
   },
   uk: {
+    'settings.account.notifications.off': 'На цьому телефоні сповіщення вимкнено, тож запити пристроїв і сторінки від людей до тебе не дійдуть.',
+    'settings.account.notifications.blocked': 'Сповіщення для OpenChamber заблоковано. Дозволь їх у Параметрах телефона › Сповіщення.',
+    'settings.account.notifications.turnOn': 'Увімкнути',
     'settings.page.account.title': 'Акаунт',
     'settings.account.section.account': 'Акаунт OpenChamber',
     'settings.account.section.sync': 'Синхронізація',
@@ -66,6 +72,9 @@ export const accountSettingsI18n = {
     'settings.account.toast.signedOutRemotely': 'Ви вийшли з {email}: цей пристрій видалено з акаунта.',
   },
   de: {
+    'settings.account.notifications.off': 'Benachrichtigungen sind auf diesem Telefon aus, daher erreichen dich Geräteanfragen und Seiten von anderen nicht.',
+    'settings.account.notifications.blocked': 'Benachrichtigungen für OpenChamber sind blockiert. Erlaube sie in den Einstellungen des Telefons › Mitteilungen.',
+    'settings.account.notifications.turnOn': 'Einschalten',
     'settings.page.account.title': 'Konto',
     'settings.account.section.account': 'OpenChamber-Konto',
     'settings.account.section.sync': 'Synchronisierung',
@@ -99,6 +108,9 @@ export const accountSettingsI18n = {
     'settings.account.toast.signedOutRemotely': 'Von {email} abgemeldet: Dieses Gerät wurde aus dem Konto entfernt.',
   },
   es: {
+    'settings.account.notifications.off': 'Las notificaciones están desactivadas en este teléfono, así que no te llegarán las solicitudes de dispositivos ni las páginas de otras personas.',
+    'settings.account.notifications.blocked': 'Las notificaciones de OpenChamber están bloqueadas. Permítelas en Ajustes del teléfono › Notificaciones.',
+    'settings.account.notifications.turnOn': 'Activar',
     'settings.page.account.title': 'Cuenta',
     'settings.account.section.account': 'Cuenta de OpenChamber',
     'settings.account.section.sync': 'Sincronización',
@@ -132,6 +144,9 @@ export const accountSettingsI18n = {
     'settings.account.toast.signedOutRemotely': 'Sesión cerrada en {email}: este dispositivo se eliminó de la cuenta.',
   },
   fr: {
+    'settings.account.notifications.off': 'Les notifications sont désactivées sur ce téléphone : les demandes d’appareils et les pages envoyées par d’autres ne vous parviendront pas.',
+    'settings.account.notifications.blocked': 'Les notifications d’OpenChamber sont bloquées. Autorisez-les dans Réglages du téléphone › Notifications.',
+    'settings.account.notifications.turnOn': 'Activer',
     'settings.page.account.title': 'Compte',
     'settings.account.section.account': 'Compte OpenChamber',
     'settings.account.section.sync': 'Synchronisation',
@@ -165,6 +180,9 @@ export const accountSettingsI18n = {
     'settings.account.toast.signedOutRemotely': 'Déconnecté de {email} : cet appareil a été retiré du compte.',
   },
   ar: {
+    'settings.account.notifications.off': 'الإشعارات متوقفة على هذا الهاتف، لذا لن تصلك طلبات الأجهزة ولا الصفحات من الآخرين.',
+    'settings.account.notifications.blocked': 'إشعارات OpenChamber محظورة. اسمح بها في إعدادات الهاتف › الإشعارات.',
+    'settings.account.notifications.turnOn': 'تشغيل',
     'settings.page.account.title': 'الحساب',
     'settings.account.section.account': 'حساب OpenChamber',
     'settings.account.section.sync': 'المزامنة',
@@ -198,6 +216,9 @@ export const accountSettingsI18n = {
     'settings.account.toast.signedOutRemotely': 'تم تسجيل الخروج من {email}: أُزيل هذا الجهاز من الحساب.',
   },
   he: {
+    'settings.account.notifications.off': 'ההתראות כבויות בטלפון הזה, כך שבקשות מכשירים ודפים מאנשים לא יגיעו אליך.',
+    'settings.account.notifications.blocked': 'ההתראות של OpenChamber חסומות. אפשר אותן בהגדרות הטלפון › התראות.',
+    'settings.account.notifications.turnOn': 'הפעלה',
     'settings.page.account.title': 'חשבון',
     'settings.account.section.account': 'חשבון OpenChamber',
     'settings.account.section.sync': 'סנכרון',
@@ -231,6 +252,9 @@ export const accountSettingsI18n = {
     'settings.account.toast.signedOutRemotely': 'התנתקתם מ-{email}: המכשיר הזה הוסר מהחשבון.',
   },
   ja: {
+    'settings.account.notifications.off': 'このスマートフォンでは通知がオフのため、デバイスのリクエストやほかの人からのページが届きません。',
+    'settings.account.notifications.blocked': 'OpenChamber の通知はブロックされています。スマートフォンの設定 › 通知 で許可してください。',
+    'settings.account.notifications.turnOn': 'オンにする',
     'settings.page.account.title': 'アカウント',
     'settings.account.section.account': 'OpenChamber アカウント',
     'settings.account.section.sync': '同期',
@@ -264,6 +288,9 @@ export const accountSettingsI18n = {
     'settings.account.toast.signedOutRemotely': '{email} からサインアウトしました: このデバイスはアカウントから削除されました。',
   },
   ko: {
+    'settings.account.notifications.off': '이 휴대폰에서 알림이 꺼져 있어 기기 요청과 다른 사람이 보낸 페이지를 받을 수 없습니다.',
+    'settings.account.notifications.blocked': 'OpenChamber 알림이 차단되어 있습니다. 휴대폰 설정 › 알림에서 허용하세요.',
+    'settings.account.notifications.turnOn': '켜기',
     'settings.page.account.title': '계정',
     'settings.account.section.account': 'OpenChamber 계정',
     'settings.account.section.sync': '동기화',
@@ -297,6 +324,9 @@ export const accountSettingsI18n = {
     'settings.account.toast.signedOutRemotely': '{email}에서 로그아웃했습니다: 이 기기가 계정에서 제거되었습니다.',
   },
   nl: {
+    'settings.account.notifications.off': "Meldingen staan uit op deze telefoon, dus apparaatverzoeken en pagina's van anderen bereiken je niet.",
+    'settings.account.notifications.blocked': 'Meldingen voor OpenChamber zijn geblokkeerd. Sta ze toe in de Instellingen van de telefoon › Meldingen.',
+    'settings.account.notifications.turnOn': 'Inschakelen',
     'settings.page.account.title': 'Account',
     'settings.account.section.account': 'OpenChamber-account',
     'settings.account.section.sync': 'Synchronisatie',
@@ -330,6 +360,9 @@ export const accountSettingsI18n = {
     'settings.account.toast.signedOutRemotely': 'Afgemeld bij {email}: dit apparaat is uit het account verwijderd.',
   },
   pl: {
+    'settings.account.notifications.off': 'Powiadomienia są wyłączone na tym telefonie, więc prośby urządzeń i strony od innych do ciebie nie dotrą.',
+    'settings.account.notifications.blocked': 'Powiadomienia OpenChamber są zablokowane. Zezwól na nie w Ustawieniach telefonu › Powiadomienia.',
+    'settings.account.notifications.turnOn': 'Włącz',
     'settings.page.account.title': 'Konto',
     'settings.account.section.account': 'Konto OpenChamber',
     'settings.account.section.sync': 'Synchronizacja',
@@ -363,6 +396,9 @@ export const accountSettingsI18n = {
     'settings.account.toast.signedOutRemotely': 'Wylogowano z {email}: to urządzenie usunięto z konta.',
   },
   'pt-BR': {
+    'settings.account.notifications.off': 'As notificações estão desativadas neste celular, então pedidos de dispositivos e páginas de outras pessoas não chegarão até você.',
+    'settings.account.notifications.blocked': 'As notificações do OpenChamber estão bloqueadas. Permita-as em Ajustes do celular › Notificações.',
+    'settings.account.notifications.turnOn': 'Ativar',
     'settings.page.account.title': 'Conta',
     'settings.account.section.account': 'Conta OpenChamber',
     'settings.account.section.sync': 'Sincronização',
@@ -396,6 +432,9 @@ export const accountSettingsI18n = {
     'settings.account.toast.signedOutRemotely': 'Você saiu de {email}: este dispositivo foi removido da conta.',
   },
   tr: {
+    'settings.account.notifications.off': 'Bu telefonda bildirimler kapalı; bu yüzden cihaz istekleri ve başkalarından gelen sayfalar sana ulaşmaz.',
+    'settings.account.notifications.blocked': 'OpenChamber bildirimleri engellendi. Telefonun Ayarlar › Bildirimler bölümünden izin ver.',
+    'settings.account.notifications.turnOn': 'Aç',
     'settings.page.account.title': 'Hesap',
     'settings.account.section.account': 'OpenChamber hesabı',
     'settings.account.section.sync': 'Eşitleme',
@@ -429,6 +468,9 @@ export const accountSettingsI18n = {
     'settings.account.toast.signedOutRemotely': '{email} oturumu kapatıldı: bu cihaz hesaptan kaldırıldı.',
   },
   'zh-CN': {
+    'settings.account.notifications.off': '这部手机的通知已关闭，因此设备请求和别人发来的页面不会送达你。',
+    'settings.account.notifications.blocked': 'OpenChamber 的通知已被阻止。请在手机的 设置 › 通知 中允许。',
+    'settings.account.notifications.turnOn': '开启',
     'settings.page.account.title': '账户',
     'settings.account.section.account': 'OpenChamber 账户',
     'settings.account.section.sync': '同步',
@@ -462,6 +504,9 @@ export const accountSettingsI18n = {
     'settings.account.toast.signedOutRemotely': '已退出 {email}：此设备已从账户中移除。',
   },
   'zh-TW': {
+    'settings.account.notifications.off': '這支手機的通知已關閉，因此裝置請求和別人傳來的頁面不會送到你這裡。',
+    'settings.account.notifications.blocked': 'OpenChamber 的通知已被封鎖。請在手機的 設定 › 通知 中允許。',
+    'settings.account.notifications.turnOn': '開啟',
     'settings.page.account.title': '帳號',
     'settings.account.section.account': 'OpenChamber 帳號',
     'settings.account.section.sync': '同步',
