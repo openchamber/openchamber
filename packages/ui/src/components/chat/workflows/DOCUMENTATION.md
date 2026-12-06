@@ -187,6 +187,13 @@ server owns run state and report delivery in `packages/web/server/lib/workflows`
   it, never as a card inside a card.
 - Run and agent states use one icon and label in the chat card and the
   work-status panel, and agent icons match the Subagents rows.
+- An agent whose session waits on a permission or a question shows that
+  state in place of its timer, read from the blocking-requests index that also
+  holds every machine's requests, and its row and live card open its session,
+  where the dock answers it.
+- An agent row shows the model the run asked for, else the model its session
+  answers with (its messages in a directory store already open, then the
+  session record), so an agent a machine ran on its own default names it.
 - The panel exists on web and desktop, and on phones (hosted and native) as a
   Workflows tab of the right drawer, shown when the project has runs or saved
   workflows, with the same content and actions. Opening a run there

@@ -14,6 +14,8 @@ const { useWorkflowRunsStore } = await import('@/lib/workflows/store');
 const { ParityProviders } = await import('../engine/native/testing/ParityProviders');
 const { PendingWorkflowApprovals } = await import('./PendingWorkflowApprovals');
 const { WorkflowLiveColumn } = await import('./WorkflowLiveColumn');
+const { WorkflowAgentsView } = await import('./WorkflowAgentsView');
+const { applyGlobalBlockingRequestEvents, resetGlobalBlockingRequests } = await import('@/sync/global-blocking-requests');
 const { WorkflowsPanel } = await import('./WorkflowsPanel');
 const { WorkStatusWorkflowsSection } = await import('../work-status/WorkStatusWorkflowsSection');
 const { default: MessageList } = await import('../MessageList');
@@ -110,6 +112,57 @@ test('the live board and focused agent read the machine session in its own direc
     } finally {
         loadHistory.mockRestore();
     }
+});
+
+test('a machine agent waiting on a permission says so in the run view and opens its session in one click', async () => {
+    const machineDirectory = '/nodes/a1b2c3d4e5f6/repo';
+    const agentId = 'ses_machine_waiting';
+    const opened: unknown[] = [];
+    useUIStore.setState({ openContextPanelTab: (dir, tab) => { opened.push({ dir, target: tab?.targetDirectory }); } });
+    const run: WorkflowRun = {
+        ...runOf('machine-run'),
+        state: 'running',
+        agents: [{ key: 'agent', label: 'Machine agent', phase: null, state: 'running', sessionId: agentId, directory: machineDirectory, startedAt: 1 }],
+    };
+    try {
+        await act(async () => root.render(
+            <ParityProviders sessionId={sessionId} directory={directory}>
+                <WorkflowAgentsView run={run} directory={directory} />
+            </ParityProviders>,
+        ));
+        expect(host.textContent).not.toContain('needs permission');
+        await act(async () => applyGlobalBlockingRequestEvents(machineDirectory, [{
+            type: 'permission.asked',
+            properties: { id: 'perm', sessionID: agentId, action: 'bash', resources: ['ls'], metadata: {} },
+        }]));
+        expect(host.textContent).toContain('needs permission');
+        const row = host.querySelector<HTMLButtonElement>('button[title="Open its session to answer"]');
+        if (!row) throw new Error('Expected the waiting agent row to open its session');
+        await act(async () => row.click());
+        expect(opened).toEqual([{ dir: directory, target: machineDirectory }]);
+    } finally {
+        resetGlobalBlockingRequests();
+    }
+});
+
+test("an agent placed without a model shows the model its machine's session answers with", async () => {
+    const machineDirectory = '/nodes/a1b2c3d4e5f6/repo';
+    const agentId = 'ses_machine_default_model';
+    const run: WorkflowRun = {
+        ...runOf('machine-run'),
+        state: 'running',
+        agents: [{ key: 'agent', label: 'Machine agent', phase: null, state: 'running', sessionId: agentId, directory: machineDirectory }],
+    };
+    await act(async () => root.render(
+        <ParityProviders sessionId={sessionId} directory={directory}>
+            <WorkflowAgentsView run={run} directory={directory} />
+        </ParityProviders>,
+    ));
+    expect(host.textContent).not.toContain('deepseek-v4.1-flash');
+    const store = getSyncChildStores().ensureChild(machineDirectory, { bootstrap: false });
+    const answer = { ...assistant('machine-answer', []).info, sessionID: agentId, providerID: 'opencode-go', modelID: 'deepseek-v4.1-flash' };
+    await act(async () => store.setState({ message: { [agentId]: [answer] } }));
+    expect(host.textContent).toContain('deepseek-v4.1-flash');
 });
 
 test('opening a workflow agent from its status row passes the agent directory', async () => {

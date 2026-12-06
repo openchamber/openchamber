@@ -4,8 +4,13 @@ import type { IconName } from '@/components/icon/icons';
 import { toast } from '@/components/ui';
 import { useI18n } from '@/lib/i18n';
 import type { I18nKey } from '@/lib/i18n/messages/en';
+import { findAnsweringModelKey, findSessionModelKey } from '@/lib/routing/contextWindowLimits';
 import { sendWorkflowRunAction, type WorkflowRunAction } from '@/lib/workflows/api';
-import type { WorkflowAgentState, WorkflowRunState } from '@/lib/workflows/model';
+import type { WorkflowAgent, WorkflowAgentState, WorkflowRunState } from '@/lib/workflows/model';
+import { normalizePath } from '@/lib/pathNormalization';
+import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
+import { useGlobalBlockingRequestsStore } from '@/sync/global-blocking-requests';
+import { useChildStoreManager } from '@/sync/sync-context';
 
 type StateLook = { icon: IconName; color?: string; labelKey: I18nKey };
 
@@ -29,7 +34,38 @@ const WORKFLOW_AGENT_STATE_LOOK = {
 
 export const workflowRunLook = (state: WorkflowRunState): StateLook => WORKFLOW_RUN_STATE_LOOK[state];
 
-export const workflowAgentLook = (state: WorkflowAgentState): StateLook => WORKFLOW_AGENT_STATE_LOOK[state];
+export type WorkflowAgentWait = 'permission' | 'question' | null;
+
+const WORKFLOW_AGENT_WAIT_LOOK = {
+  permission: { icon: 'alert', color: 'var(--status-warning)', labelKey: 'chat.workStatus.subagent.needsPermission' },
+  question: { icon: 'alert', color: 'var(--status-warning)', labelKey: 'chat.workStatus.subagent.askedQuestion' },
+} satisfies Record<NonNullable<WorkflowAgentWait>, StateLook>;
+
+export const workflowAgentLook = (state: WorkflowAgentState, wait: WorkflowAgentWait = null): StateLook => (
+  wait ? WORKFLOW_AGENT_WAIT_LOOK[wait] : WORKFLOW_AGENT_STATE_LOOK[state]
+);
+
+export const useWorkflowAgentWait = (sessionId: string | undefined): WorkflowAgentWait => useGlobalBlockingRequestsStore((state) => {
+  const pending = sessionId ? state.bySession.get(sessionId) : undefined;
+  if (pending?.permissions.length) return 'permission';
+  return pending?.forms.length ? 'question' : null;
+});
+
+export const useWorkflowAgentModel = (agent: WorkflowAgent, runDirectory: string): string | null => {
+  const sessionId = agent.model ? undefined : agent.sessionId;
+  const directory = normalizePath(agent.directory ?? runDirectory);
+  const childStores = useChildStoreManager();
+  const onRecord = useGlobalSessionsStore((state) => (sessionId ? findSessionModelKey(state.entityById.get(sessionId)) : null));
+  const answering = React.useSyncExternalStore(
+    React.useCallback(
+      (notify: () => void) => (sessionId ? childStores.subscribeAllSelected((state) => state.message[sessionId], notify) : () => undefined),
+      [childStores, sessionId],
+    ),
+    () => (sessionId && directory ? findAnsweringModelKey(childStores.children.get(directory)?.getState().message[sessionId] ?? []) : null),
+    () => null,
+  );
+  return agent.model ?? answering ?? onRecord;
+};
 
 type WorkflowRunActions = {
   pending: string | null;
