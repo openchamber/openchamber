@@ -174,7 +174,8 @@ describe('received pages on any platform', () => {
 
   test('the account relay is tied to the account API and is https only', () => {
     expect(accountRelayOrigin('https://api.openchamber.dev')).toBe('https://relay.openchamber.dev');
-    expect(accountRelayOrigin('https://api-staging.openchamber.dev/')).toBe('https://relay-staging.openchamber.dev');
+    expect(accountRelayOrigin('https://api.example.test/')).toBeNull();
+    expect(accountRelayOrigin('https://api.example.test/', 'https://relay.example.test')).toBe('https://relay.example.test');
     expect(accountRelayOrigin('http://localhost:8787')).toBeNull();
     expect(accountRelayOrigin('https://api.openchamber.dev', 'http://relay.test')).toBeNull();
     expect(accountRelayOrigin('https://api.openchamber.dev', 'https://own.test/x')).toBe('https://own.test');

@@ -45,3 +45,5 @@ Two signed-in accounts syncing the same local stores would copy one account's se
 ## Running it against staging
 
 `test-support/live-staging.ts` provisions a throwaway account in staging D1 (through `wrangler` in the website's `apps/api`), runs real servers as devices and deletes the account at the end. `test-support/provision-staging.ts` makes such an account for a check by hand: it writes each device's credential into a data dir, and revokes, resets or deletes on the site's behalf.
+
+Set `OPENCHAMBER_ACCOUNT_API_URL` and `OPENCHAMBER_ACCOUNT_SITE_URL` before running either script with `--backend <openchamber-website>/apps/api`. The live script also accepts `--api` for the staging API.

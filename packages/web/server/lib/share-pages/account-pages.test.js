@@ -686,23 +686,27 @@ describe('pages to a person in another account', () => {
   });
 
   it('sends account requests only to the account relay tied to the account API', async () => {
+    const apiUrl = 'https://api.example.test';
+    const relayUrl = 'https://relay.example.test';
+    const env = { OPENCHAMBER_ACCOUNT_API_URL: apiUrl };
     expect(resolveAccountRelayUrl('https://api.openchamber.dev', {})).toBe('https://relay.openchamber.dev');
-    expect(resolveAccountRelayUrl('https://api-staging.openchamber.dev', {})).toBe('https://relay-staging.openchamber.dev');
-    expect(resolveAccountRelayUrl('http://localhost:8787', {})).toBeNull();
-    expect(resolveAccountRelayUrl('https://api.openchamber.dev', { OPENCHAMBER_ACCOUNT_RELAY_URL: 'http://relay.test' })).toBeNull();
-    expect(resolveAccountRelayUrl('https://api.openchamber.dev', { OPENCHAMBER_ACCOUNT_RELAY_URL: 'https://own.test/x' })).toBe('https://own.test');
+    expect(resolveAccountRelayUrl(apiUrl, { ...env, OPENCHAMBER_ACCOUNT_RELAY_URL: 'http://relay.example.test' })).toBeNull();
     const seen = [];
     const client = createAccountPagesClient({
       fetchImpl: async (url, init) => {
         seen.push([String(url), init.redirect, init.headers.get('authorization')]);
         return new Response(JSON.stringify({ shares: [] }), { status: 200 });
       },
-      relayFor: (apiUrl) => resolveAccountRelayUrl(apiUrl, {}),
+      relayFor: (url) => resolveAccountRelayUrl(url, env),
       isEnterpriseMode: () => false,
     });
-    await client.inbox({ accountId: 'a', apiUrl: 'https://api-staging.openchamber.dev', token: 'tok', deviceId: 'd' });
-    expect(seen).toEqual([['https://relay-staging.openchamber.dev/a/inbox', 'error', 'Bearer tok']]);
-    await expect(client.inbox({ accountId: 'a', apiUrl: 'https://elsewhere.test', token: 'tok', deviceId: 'd' })).rejects.toMatchObject({ code: 'no_account_relay' });
+    const credential = { accountId: 'a', apiUrl, token: 'tok', deviceId: 'd' };
+    await expect(client.inbox(credential)).rejects.toMatchObject({ code: 'no_account_relay', message: expect.stringContaining('OPENCHAMBER_ACCOUNT_RELAY_URL') });
+    expect(seen).toEqual([]);
+    env.OPENCHAMBER_ACCOUNT_RELAY_URL = `${relayUrl}/x`;
+    await client.inbox(credential);
+    await expect(client.inbox({ ...credential, apiUrl: 'https://elsewhere.test' })).rejects.toMatchObject({ code: 'no_account_relay' });
+    expect(seen).toEqual([[`${relayUrl}/a/inbox`, 'error', 'Bearer tok']]);
   });
 
   it('never fetches an imported or refused share again, after a restart too, and keeps account pages from pushing out link pages', async () => {

@@ -32,6 +32,7 @@ export default defineConfig({
       DO_NOT_TRACK: '',
       OPENCHAMBER_RELAY_URL: '',
       OPENCHAMBER_ACCOUNT_API_URL: 'http://127.0.0.1:9',
+      OPENCHAMBER_ACCOUNT_RELAY_URL: '',
       OPENCHAMBER_JEV_URL: '',
       OPENCHAMBER_JEV_MODEL: '',
       OPENCHAMBER_JEV_API_KEY: '',

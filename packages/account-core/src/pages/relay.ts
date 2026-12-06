@@ -6,18 +6,12 @@ import type { SignedHead } from '../head.ts';
 
 const REQUEST_TIMEOUT_MS = 30_000;
 
-const ACCOUNT_RELAY_FOR_API = new Map([
-  ['https://api.openchamber.dev', 'https://relay.openchamber.dev'],
-  ['https://api-staging.openchamber.dev', 'https://relay-staging.openchamber.dev'],
-]);
-
 export const accountRelayOrigin = (apiUrl: string, override: string | null = null): string | null => {
   if (override?.trim()) {
     const parsed = parseUrl(override.trim());
     return parsed && parsed.protocol === 'https:' && !parsed.username && !parsed.password ? parsed.origin : null;
   }
-  const api = parseUrl(apiUrl);
-  return api ? ACCOUNT_RELAY_FOR_API.get(api.origin) ?? null : null;
+  return parseUrl(apiUrl)?.origin === 'https://api.openchamber.dev' ? 'https://relay.openchamber.dev' : null;
 };
 
 export type PageEndpoint = { base: string; token: string; fetch?: FetchLike; beforeRequest?: () => void };

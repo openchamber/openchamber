@@ -10,6 +10,8 @@ The key runtime provides `KeyAccess`, `@openchamber/account-core` owns byte form
 
 `test-support/` holds the fake sync server, a folder adapter and an in-memory key access. The fake server implements the `/v1/sync` protocol as the plan describes it and is the reference the backend's `KeyspaceDO` has to match.
 
+To run `test-support/stands/staging.ts`, set `OPENCHAMBER_ACCOUNT_API_URL` and `OPENCHAMBER_ACCOUNT_SITE_URL`, and pass `--api-dir <openchamber-website>/apps/api`. `--api` can also supply the staging API.
+
 ## Invariants
 
 - Absence never deletes. A local delete is only an item missing from a scope the adapter lists as `complete`; a failed `list()` stops the round. A remote object missing after a snapshot marks the local item `orphaned` and uploads it again.

@@ -213,6 +213,7 @@ export const createAccountSender = ({ keys, client, contacts, sealed, ownName, i
     if (!isAccountRecipient(recipient)) return;
     try {
       const identity = await requireIdentity(recipient.account);
+      client.relayOf(identity.credential);
       recipient.account.ownAccountId = identity.credential.accountId;
       if (!recipient.account.shareId || recipient.account.posted) {
         const outcome = await resolveByEmail(contacts, client, identity.credential, recipient.email);

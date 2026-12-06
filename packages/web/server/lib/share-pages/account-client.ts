@@ -113,7 +113,7 @@ export const createAccountPagesClient = ({ relayFor, isEnterpriseMode, fetchImpl
   const api = (credential: AccountCredential, path: string) => `${credential.apiUrl.replace(/\/+$/, '')}${path}`;
   const relayOf = (credential: AccountCredential) => {
     const relay = relayFor(credential.apiUrl);
-    if (!relay) throw new OpenChamberControlError('No account relay is known for this account service', 503, { code: 'no_account_relay' });
+    if (!relay) throw new OpenChamberControlError('Account pages require an HTTPS relay. Set OPENCHAMBER_ACCOUNT_RELAY_URL for this account API.', 503, { code: 'no_account_relay' });
     return relay;
   };
   const relay = (credential: AccountCredential, path: string) => `${relayOf(credential)}/a${path}`;

@@ -20,7 +20,7 @@ export type DeepLinkIntent =
   | { type: 'view'; target: ViewTarget }
   | { type: 'pages' }
   | { type: 'account-link'; link: AccountLink }
-  | { type: 'account-api'; apiUrl: string | null };
+  | { type: 'account-api'; apiUrl: string | null; relayUrl: string | null };
 
 const trimSlashes = (value: string): string => value.replace(/^\/+|\/+$/g, '');
 
@@ -55,9 +55,9 @@ export function parseDeepLink(raw: string | null | undefined): DeepLinkIntent | 
 
   switch (route) {
     case 'account-api': {
-      if (query.has('off')) return { type: 'account-api', apiUrl: null };
+      if (query.has('off')) return { type: 'account-api', apiUrl: null, relayUrl: null };
       const apiUrl = query.get('url')?.trim() ?? '';
-      return apiUrl ? { type: 'account-api', apiUrl } : null;
+      return apiUrl ? { type: 'account-api', apiUrl, relayUrl: query.get('relay') } : null;
     }
     case 'add-device':
     case 'join-account': {

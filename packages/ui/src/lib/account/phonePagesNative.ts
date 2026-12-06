@@ -1,11 +1,9 @@
-import { accountRelayOrigin } from '@openchamber/account-core';
-
 import { getRuntimeApiBaseUrl, getRuntimeKey, subscribeRuntimeEndpointWillChange } from '@/lib/runtime-switch';
 import { readConfirmedEnterpriseMode, useEnterprisePolicyStore } from '@/stores/useEnterprisePolicyStore';
 import { useRoutingStore } from '@/stores/useRoutingStore';
 
 import { readPhoneAccountCredentials } from './phoneAccount';
-import { phoneAccountsOn } from './phoneAccountSwitch';
+import { phoneAccountRelayUrl, phoneAccountsOn } from './phoneAccountSwitch';
 import { nativeFetch, phoneKeysRuntime, phoneSecureState, refreshPhoneCredentials, subscribePhoneKeys } from './phoneKeys';
 import { createPhonePages, type PhoneDocumentStore, type PhonePages } from './phonePages';
 
@@ -91,7 +89,7 @@ export const phonePages = (): PhonePages => {
     gate: { approve },
     credentials: readPhoneAccountCredentials,
     identity: (accountId) => phoneKeysRuntime().pageIdentity(accountId),
-    relayOf: (apiUrl) => accountRelayOrigin(apiUrl),
+    relayOf: phoneAccountRelayUrl,
     fetch: nativeFetch,
     secrets: phoneSecureState,
     documents,

@@ -34,6 +34,10 @@ grant redeem route belong to `client-auth`; push sealing and sending belong to
   touches the network. The phone app reads the same function at build time
   (`vite.config.ts`), and a link can set it on the device
   (`packages/ui/src/lib/account/DOCUMENTATION.md`).
+- `OPENCHAMBER_ACCOUNT_RELAY_URL` configures the HTTPS relay for pages for
+  the resolved account API. Only the production API has a default relay.
+  Without a usable relay, account pages are unavailable and other account
+  features still use the API. Phone builds read both addresses together.
 - Enterprise mode wins over everything and is read at use time, before every
   call to the account API, so a check already running stops when the mode
   turns on: status `enterprise_mode`, actions 403 `code: 'enterprise_mode'`,

@@ -51,7 +51,7 @@ describe('phone accounts switched off', () => {
   });
 
   test('once a link turns them on, the backend reads the phone\'s accounts', async () => {
-    expect(setPhoneAccountSwitch('https://api-staging.openchamber.dev')).toBe(true);
+    expect(setPhoneAccountSwitch('https://api.example.openchamber.dev')).toBe(true);
     await backend().load();
     expect(secureReads.length).toBeGreaterThan(0);
   });

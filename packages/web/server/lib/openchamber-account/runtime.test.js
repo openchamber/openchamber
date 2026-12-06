@@ -9,8 +9,8 @@ import { resolveAccountApiUrl } from './endpoint.js';
 import { registerOpenChamberAccountRoutes } from './routes.js';
 import { createOpenChamberAccountRuntime } from './runtime.js';
 
-const STAGING = 'https://api-staging.example.test';
-const PRODUCTION = 'https://api.example.test';
+const STAGING = 'https://api.example.test';
+const PRODUCTION = 'https://api.production.example.test';
 
 const tempDirs = [];
 const makeDataDir = () => {
@@ -149,7 +149,7 @@ describe('openchamber account runtime', () => {
     await vi.advanceTimersByTimeAsync(5_000);
 
     const status = ctx.runtime.status();
-    expect(status).toMatchObject({ available: true, apiHost: 'api-staging.example.test', production: false, signIn: null });
+    expect(status).toMatchObject({ available: true, apiHost: 'api.example.test', production: false, signIn: null });
     expect(status.accounts.map((item) => item.email)).toEqual(['me@example.test']);
     expect(status.accounts[0].siteUrl).toBe('https://site.example.test');
     expect(fs.statSync(ctx.file).mode & 0o777).toBe(0o600);
@@ -457,7 +457,7 @@ describe('the wake route', () => {
 describe('account service address', () => {
   it('has no accounts before launch unless a build names a service', () => {
     expect(resolveAccountApiUrl({})).toBeNull();
-    expect(resolveAccountApiUrl({ OPENCHAMBER_ACCOUNT_API_URL: 'https://api-staging.openchamber.dev/' })).toBe('https://api-staging.openchamber.dev');
+    expect(resolveAccountApiUrl({ OPENCHAMBER_ACCOUNT_API_URL: `${STAGING}/` })).toBe(STAGING);
     expect(resolveAccountApiUrl({ OPENCHAMBER_ACCOUNT_API_URL: 'http://localhost:8787' })).toBe('http://localhost:8787');
   });
 

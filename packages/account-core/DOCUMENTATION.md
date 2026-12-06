@@ -8,6 +8,7 @@ It also owns the key ceremonies and the key runtime both the server and the phon
 
 ## Invariants
 
+- Account pages have one built-in API and relay pair, for production. For other APIs the caller supplies an HTTPS relay origin.
 - A reader fails closed. An unknown format byte, an unknown flag bit, a bad length, trailing bytes, a document with an unknown or missing field, or a document not in canonical form rejects with an `AccountCoreError` carrying a stable `code`. Callers branch on `code`, never on the message.
 - Every JSON document inside a format (object header, head, key grant, keyring, recovery box, cutover manifest, sealed record payload) is canonical: keys in the order of its zod schema, no whitespace, numbers as `JSON.stringify` writes them. The writer serializes through the schema; the reader parses, validates, re-serializes and compares with the bytes it got. This also rejects duplicate keys, which `JSON.parse` would silently collapse.
 - Wherever the keyspace id or the incarnation is part of a KDF salt or an AAD, its UTF-8 text is used (the incarnation is its 22-character base64url text, not the 16 raw bytes).

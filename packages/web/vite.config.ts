@@ -10,7 +10,7 @@ import { SHARE_DOCUMENT_FILE, shareDocumentPlugin } from './vite-share-document'
 import { localeSlicesPlugins } from './vite-locale-slices';
 import { oneByteChunksPlugin } from './vite-one-byte-chunks';
 import { preloadAppGraph } from './vite-preload-app-graph';
-import { PRODUCTION_ACCOUNT_API_URL, resolveAccountApiUrl } from './server/lib/openchamber-account/endpoint';
+import { PRODUCTION_ACCOUNT_API_URL, resolveAccountApiUrl, resolveAccountRelayUrl } from './server/lib/openchamber-account/endpoint';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const packageJson = JSON.parse(readFileSync(path.resolve(__dirname, 'package.json'), 'utf-8'));
@@ -18,6 +18,8 @@ const pwaDevEnabled = process.env.OPENCHAMBER_DISABLE_PWA_DEV !== '1';
 const reactScanToggle = (process.env.VITE_ENABLE_REACT_SCAN ?? '').toLowerCase();
 const enableReactScan = reactScanToggle === '1' || reactScanToggle === 'true' || reactScanToggle === 'on' || reactScanToggle === 'yes';
 const themeDirectory = path.resolve(__dirname, '../ui/src/lib/theme/themes');
+const accountApiUrl = resolveAccountApiUrl(process.env);
+const accountRelayUrl = accountApiUrl && resolveAccountRelayUrl(accountApiUrl, process.env);
 
 const reactBabel = { plugins: ['babel-plugin-react-compiler'] };
 
@@ -121,7 +123,8 @@ export default defineConfig({
     'process.env': {},
     global: 'globalThis',
     __APP_VERSION__: JSON.stringify(packageJson.version),
-    'import.meta.env.OPENCHAMBER_ACCOUNT_API_URL': JSON.stringify(resolveAccountApiUrl(process.env) ?? ''),
+    'import.meta.env.OPENCHAMBER_ACCOUNT_API_URL': JSON.stringify(accountApiUrl ?? ''),
+    'import.meta.env.OPENCHAMBER_ACCOUNT_RELAY_URL': JSON.stringify(accountRelayUrl ?? ''),
     'import.meta.env.OPENCHAMBER_ACCOUNT_PRODUCTION_API_URL': JSON.stringify(PRODUCTION_ACCOUNT_API_URL),
   },
   optimizeDeps: {

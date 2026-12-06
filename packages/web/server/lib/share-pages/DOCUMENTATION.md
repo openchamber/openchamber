@@ -40,8 +40,9 @@ crypto, the signed relay calls, polling, delivery and the card's routes.
   `server.ts`: pages to a person's account (*Pages to a person's account*,
   below).
 - `test-support/live-pages.ts`: the live test of account pages against
-  staging, run by hand (macOS): `bun
-  server/lib/share-pages/test-support/live-pages.ts --backend
+  staging, run by hand (macOS). Set `OPENCHAMBER_ACCOUNT_API_URL`,
+  `OPENCHAMBER_ACCOUNT_RELAY_URL` and `OPENCHAMBER_ACCOUNT_SITE_URL`, then run
+  `bun server/lib/share-pages/test-support/live-pages.ts --backend
   <openchamber-website>/apps/api` from `packages/web`. It provisions three
   accounts through wrangler D1, starts three servers with a managed OpenCode
   each, calls the render tool as the agent does (the bearer token is read from
@@ -265,12 +266,12 @@ kind must match the signed context.
   in enterprise mode before each request. `409 share_exists` on `POST /a` is
   success (the same sealed share is already there); `404` and `410` on
   `GET /a/:id` mean the share is gone.
-- The account relay is the origin tied to the account API
-  (`accountRelayOrigin` in account-core, read by `resolveAccountRelayUrl` in
-  `../openchamber-account/endpoint.ts`: `OPENCHAMBER_ACCOUNT_RELAY_URL`, else `api.openchamber.dev` ->
-  `relay.openchamber.dev` and `api-staging` -> `relay-staging`), https only.
-  It is never the link-share relay setting, so the account token never goes
-  to a relay the user typed in.
+- Set `OPENCHAMBER_ACCOUNT_RELAY_URL` to the HTTPS origin that serves account
+  pages for the API selected by `OPENCHAMBER_ACCOUNT_API_URL`. The only default
+  is `api.openchamber.dev` with `relay.openchamber.dev`. The staging API and
+  other custom APIs need an explicit relay URL. Account pages without a usable
+  relay fail with `no_account_relay`. Link sharing has separate relay settings
+  and never uses the account token.
 - `contacts.ts` keeps `<dataDir>/share-pages/contacts.json` (`0600`) per own
   account: contacts by account id with email bindings, label, directory name,
   root, incarnation, pinned head, `confirmed`. It serves both directions.

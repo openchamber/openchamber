@@ -33,6 +33,18 @@ describe('launch settings an instance keeps across restart and update', () => {
     expect(captureLaunchEnv({ OPENCODE_HOST: 'https://opencode.internal:4096', OPENCODE_PORT: '4096' }, 'linux')).toEqual({ OPENCODE_HOST: 'https://opencode.internal:4096', OPENCODE_PORT: '4096' });
   });
 
+  it('keeps the account API and relay together across restarts', () => {
+    expect(captureLaunchEnv({
+      OPENCHAMBER_ACCOUNT_API_URL: 'https://api.example.test',
+      OPENCHAMBER_ACCOUNT_RELAY_URL: 'https://relay.example.test/path',
+    })).toEqual({
+      OPENCHAMBER_ACCOUNT_API_URL: 'https://api.example.test',
+      OPENCHAMBER_ACCOUNT_RELAY_URL: 'https://relay.example.test',
+    });
+    expect(captureLaunchEnv({ OPENCHAMBER_ACCOUNT_RELAY_URL: 'https://user:secret@relay.example.test' }))
+      .toEqual({ OPENCHAMBER_ACCOUNT_RELAY_URL: 'invalid' });
+  });
+
   it('reads a Windows variable whatever its case, and only exact names elsewhere', () => {
     expect(captureLaunchEnv({ openchamber_node_binary: 'C:\\node22\\node.exe' }, 'win32')).toEqual({ OPENCHAMBER_NODE_BINARY: 'C:\\node22\\node.exe' });
     expect(captureLaunchEnv({ openchamber_node_binary: '/opt/node22/bin/node' }, 'linux')).toEqual({});

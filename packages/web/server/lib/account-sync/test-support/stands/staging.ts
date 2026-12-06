@@ -42,10 +42,17 @@ import { createInstance } from '../instance.js';
 import { check } from '../stand.js';
 
 const args = process.argv.slice(2);
-const API = args[args.indexOf('--api') + 1] ?? 'https://api-staging.openchamber.dev';
-const API_DIR = args[args.indexOf('--api-dir') + 1] ?? '';
-if (!API_DIR) throw new Error('Pass --api-dir <openchamber-website>/apps/api (wrangler runs there to provision the account)');
-const ORIGIN = 'https://staging.openchamber.dev';
+const option = (name: string) => {
+  const value = args.includes(name) ? args[args.indexOf(name) + 1] : undefined;
+  return value?.startsWith('--') ? undefined : value;
+};
+const API = (option('--api') ?? process.env.OPENCHAMBER_ACCOUNT_API_URL)?.trim().replace(/\/+$/, '');
+const API_DIR = option('--api-dir');
+const ORIGIN = process.env.OPENCHAMBER_ACCOUNT_SITE_URL?.trim().replace(/\/+$/, '');
+if (!API || !API_DIR || !ORIGIN) {
+  console.error('Usage: OPENCHAMBER_ACCOUNT_API_URL=<api> OPENCHAMBER_ACCOUNT_SITE_URL=<site> bun staging.ts --api-dir <apps/api> [--api <api>]');
+  process.exit(1);
+}
 const COOKIE = '__Host-oc_session_stg';
 
 const hex = (text: string) => createHash('sha256').update(text).digest('hex');

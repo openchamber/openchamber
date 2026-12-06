@@ -31,12 +31,18 @@ import { z } from 'zod';
 
 
 const args = process.argv.slice(2);
-const option = (name: string) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
-const API = option('--api') ?? 'https://api-staging.openchamber.dev';
-const SITE = 'https://staging.openchamber.dev';
+const option = (name: string) => {
+  const value = args.includes(name) ? args[args.indexOf(name) + 1] : undefined;
+  return value?.startsWith('--') ? undefined : value;
+};
+const API = (option('--api') ?? process.env.OPENCHAMBER_ACCOUNT_API_URL)?.trim().replace(/\/+$/, '');
+const SITE = process.env.OPENCHAMBER_ACCOUNT_SITE_URL?.trim().replace(/\/+$/, '');
 const COOKIE = '__Host-oc_session_stg';
 const backendDir = option('--backend');
-if (!backendDir) throw new Error('Pass --backend <openchamber-website>/apps/api (wrangler runs there)');
+if (!API || !SITE || !backendDir) {
+  console.error('Usage: OPENCHAMBER_ACCOUNT_API_URL=<api> OPENCHAMBER_ACCOUNT_SITE_URL=<site> bun live-staging.ts --backend <apps/api> [--api <api>]');
+  process.exit(1);
+}
 const serverEntry = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../index.js');
 
 const started = Date.now();

@@ -10,13 +10,16 @@ import { type JsonObject } from '@openchamber/account-core';
 import { z } from 'zod';
 
 const args = process.argv.slice(2);
-const option = (name: string) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
-const API = 'https://api-staging.openchamber.dev';
-const RELAY = 'https://relay-staging.openchamber.dev';
-const SITE = 'https://staging.openchamber.dev';
+const API = process.env.OPENCHAMBER_ACCOUNT_API_URL?.trim().replace(/\/+$/, '');
+const RELAY = process.env.OPENCHAMBER_ACCOUNT_RELAY_URL?.trim().replace(/\/+$/, '');
+const SITE = process.env.OPENCHAMBER_ACCOUNT_SITE_URL?.trim().replace(/\/+$/, '');
 const COOKIE = '__Host-oc_session_stg';
-const backendDir = option('--backend');
-if (!backendDir) throw new Error('Pass --backend <openchamber-website>/apps/api (wrangler runs there)');
+const backendOption = args.indexOf('--backend');
+const backendDir = backendOption < 0 ? undefined : args[backendOption + 1];
+if (!API || !RELAY || !SITE || !backendDir || backendDir.startsWith('--')) {
+  console.error('Usage: OPENCHAMBER_ACCOUNT_API_URL=<api> OPENCHAMBER_ACCOUNT_RELAY_URL=<relay> OPENCHAMBER_ACCOUNT_SITE_URL=<site> bun live-pages.ts --backend <apps/api>');
+  process.exit(1);
+}
 const here = path.dirname(fileURLToPath(import.meta.url));
 const webDir = path.resolve(here, '../../../..');
 const serverEntry = path.join(webDir, 'server/index.js');
@@ -157,6 +160,7 @@ const makeServer = async (account: Account) => {
           HOME: home, XDG_CONFIG_HOME: xdgConfig, XDG_DATA_HOME: path.join(base, 'xdg-data'),
           XDG_CACHE_HOME: path.join(base, 'xdg-cache'), XDG_STATE_HOME: path.join(base, 'xdg-state'), TMPDIR: os.tmpdir(),
           OPENCHAMBER_DATA_DIR: dataDir, OPENCHAMBER_RELAY_HOST: 'off', OPENCHAMBER_ACCOUNT_API_URL: API,
+          OPENCHAMBER_ACCOUNT_RELAY_URL: RELAY,
           OPENCHAMBER_BUNDLED_OPENCODE_SERVER_DIR: bundledOpenCode, ...env,
         },
         stdio: ['ignore', 'pipe', 'pipe'],

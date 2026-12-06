@@ -273,7 +273,7 @@ const isAccountSettings = (intent: NavigationIntent): boolean => intent.type ===
 const ACCOUNT_PUSH_REMOVAL_WAIT_MS = 5_000;
 const ACCOUNT_LINK_WAIT_MS = 30_000;
 
-const switchPhoneAccountApi = async (apiUrl: string | null): Promise<void> => {
+const switchPhoneAccountApi = async (apiUrl: string | null, relayUrl: string | null): Promise<void> => {
   const current = phoneAccountApiUrl();
   if (apiUrl === null && current) {
     notePendingAccountPushRemoval(current);
@@ -281,7 +281,7 @@ const switchPhoneAccountApi = async (apiUrl: string | null): Promise<void> => {
     if (removed) notePendingAccountPushRemoval(null);
     await writePushSealDeviceIds([]).catch(() => undefined);
   }
-  if (setPhoneAccountSwitch(apiUrl)) window.location.reload();
+  if (setPhoneAccountSwitch(apiUrl, relayUrl)) window.location.reload();
 };
 
 const isAccountIntent = (intent: NavigationIntent): boolean => intent.type === 'account-link' || isAccountSettings(intent);
@@ -320,7 +320,7 @@ const routeDeepLinkIntent = (intent: NavigationIntent): void => {
 
 const applyDeepLinkIntent = (intent: NavigationIntent): void => {
   if (intent.type === 'account-api') {
-    void switchPhoneAccountApi(intent.apiUrl);
+    if (isCapacitorApp()) void switchPhoneAccountApi(intent.apiUrl, intent.relayUrl);
     return;
   }
   if (isAccountIntent(intent)) {

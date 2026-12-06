@@ -6,11 +6,15 @@ import path from 'node:path';
 import { z } from 'zod';
 
 const args = process.argv.slice(2);
-const backendDir = args[args.indexOf('--backend') + 1];
-if (!args.includes('--backend') || !backendDir) throw new Error('Pass --backend <openchamber-website>/apps/api');
-const [command, ...rest] = args.filter((_, index) => index !== args.indexOf('--backend') && index !== args.indexOf('--backend') + 1);
-const API = 'https://api-staging.openchamber.dev';
-const SITE = 'https://staging.openchamber.dev';
+const backendOption = args.indexOf('--backend');
+const backendDir = backendOption < 0 ? undefined : args[backendOption + 1];
+const [command, ...rest] = args.filter((_, index) => index !== backendOption && index !== backendOption + 1);
+const API = process.env.OPENCHAMBER_ACCOUNT_API_URL?.trim().replace(/\/+$/, '');
+const SITE = process.env.OPENCHAMBER_ACCOUNT_SITE_URL?.trim().replace(/\/+$/, '');
+if (!API || !SITE || !backendDir || backendDir.startsWith('--') || !command) {
+  console.error('Usage: OPENCHAMBER_ACCOUNT_API_URL=<api> OPENCHAMBER_ACCOUNT_SITE_URL=<site> bun provision-staging.ts --backend <apps/api> <command> [args...]');
+  process.exit(1);
+}
 const hex = (text: string) => createHash('sha256').update(text).digest('hex');
 const randomHex = (bytes: number) => randomBytes(bytes).toString('hex');
 const d1 = (sql: string) => execFileSync('bunx', ['wrangler', 'd1', 'execute', 'openchamber-account-staging', '--remote', '--env', 'staging', '--json', '--command', sql], {
