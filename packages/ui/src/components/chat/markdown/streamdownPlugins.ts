@@ -1,7 +1,7 @@
 import { cjk } from '@streamdown/cjk';
 import { createMathPlugin } from '@streamdown/math';
 import { defaultRehypePlugins, defaultRemarkPlugins, type CjkPlugin, type MathPlugin, type StreamdownProps } from 'streamdown';
-import type { Pluggable, Plugin, Processor } from 'unified';
+import type { Plugin, Processor } from 'unified';
 import type { Root, RootContent } from 'mdast';
 import rehypeSanitize from 'rehype-sanitize';
 import { remarkAlerts, MARKDOWN_ALERT_KINDS } from './remarkAlerts';
@@ -10,15 +10,9 @@ import { remarkMathCompatibility } from './remarkMathCompatibility';
 import { rehypeMarkdownPolicy, rehypeRestoreMarkdownLinks } from './rehypeMarkdownPolicy';
 import { rehypeTextDirection } from './rehypeTextDirection';
 import { isInvisibleText } from '@/lib/invisibleText';
+import { remarkPluginsWithoutSingleTilde, strictTildes } from './streamdownGfm';
 
 // external: https://github.com/micromark/micromark#syntax-extensions GFM and CJK registrations merge, so both must disable single tildes.
-const strictTildes = { singleTilde: false } as const;
-const gfmEntry = defaultRemarkPlugins.gfm as [Plugin, Record<string, unknown>];
-const defaultRemarkPluginList: Pluggable[] = [
-  [gfmEntry[0], strictTildes],
-  ...Object.values(defaultRemarkPlugins).filter((plugin) => plugin !== defaultRemarkPlugins.gfm),
-];
-
 // external: https://www.npmjs.com/package/@streamdown/cjk/v/1.0.4 The pinned CJK plugin appends strikethrough last.
 const cjkStrikethrough = cjk.remarkPluginsAfter.at(-1) as Plugin;
 const markdownCjk: CjkPlugin = {
@@ -109,7 +103,7 @@ function remarkVisibleBlocks() {
 
 function createOptions(allowRawHtml: boolean, isVSCode: boolean, singleTilde: boolean): Pick<StreamdownProps, 'remarkPlugins' | 'rehypePlugins'> {
   return {
-    remarkPlugins: [...(singleTilde ? Object.values(defaultRemarkPlugins) : defaultRemarkPluginList), remarkDisclosures, remarkAlerts, remarkVisibleBlocks, remarkSessionLinks],
+    remarkPlugins: [...(singleTilde ? Object.values(defaultRemarkPlugins) : remarkPluginsWithoutSingleTilde), remarkDisclosures, remarkAlerts, remarkVisibleBlocks, remarkSessionLinks],
     rehypePlugins: [
       ...(allowRawHtml ? [defaultRehypePlugins.raw] : []),
       [rehypeMarkdownPolicy, { isVSCode }],
