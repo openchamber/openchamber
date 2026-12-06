@@ -121,6 +121,7 @@ export const OpenChamberToolsSettings: React.FC = () => {
   const setAgentWorkflowToolEnabled = useUIStore((state) => state.setAgentWorkflowToolEnabled);
   const agentWorkflowAutoApprove = useUIStore((state) => state.agentWorkflowAutoApprove);
   const agentWorkflowAutoApproveLeads = useUIStore((state) => state.agentWorkflowAutoApproveLeads);
+  const leadsAutoCompact = useUIStore((state) => state.leadsAutoCompact);
   const workflowAutoApproveMode: WorkflowAutoApproveMode = agentWorkflowAutoApprove ? 'all' : agentWorkflowAutoApproveLeads ? 'leads' : 'ask';
   const workflowPolicy = useEnterprisePolicyStore((state) => state.workflows);
   const managedBy = useManagedByText();
@@ -207,6 +208,11 @@ export const OpenChamberToolsSettings: React.FC = () => {
     const next = { agentWorkflowAutoApprove: mode === 'all', agentWorkflowAutoApproveLeads: mode === 'leads' };
     useUIStore.setState(next);
     void updateDesktopSettings(next);
+  }, []);
+
+  const handleLeadsAutoCompactChange = React.useCallback((enabled: boolean) => {
+    useUIStore.setState({ leadsAutoCompact: enabled });
+    void updateDesktopSettings({ leadsAutoCompact: enabled });
   }, []);
 
   React.useEffect(() => {
@@ -302,6 +308,15 @@ export const OpenChamberToolsSettings: React.FC = () => {
             ) : null}
           </ToolRow>
         ) : null}
+        <ToolRow
+          icon="lead"
+          settingsItem="sessions.lead-auto-compact"
+          checked={leadsAutoCompact}
+          onChange={handleLeadsAutoCompactChange}
+          title={t('settings.openchamber.tools.field.leadCompaction')}
+          summary={t('settings.openchamber.tools.field.leadCompactionSummary')}
+          ariaLabel={t('settings.openchamber.tools.field.leadCompactionAria')}
+        />
         <ToolRow
           icon="calendar-schedule"
           settingsItem="sessions.agent-schedule-tool"
