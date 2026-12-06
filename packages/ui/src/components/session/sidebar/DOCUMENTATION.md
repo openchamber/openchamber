@@ -468,6 +468,9 @@ one session the user may want to open.
   working through `parentID`, as a subagent does; the workers themselves sit
   in the row's subtree. A separate running/finished counter was removed: its
   spinner icon read as a reload button and repeated what the row already shows.
+  What says a row has workers under it is its chevron, drawn at rest on a
+  one-line row and on a detailed one (see "Why a detailed row's chevron shows
+  at rest").
 - **Take over.** Only the session's menu (Take over) or its worktree's menu
   (Take over the agent's sessions, for every worker living in that worktree)
   hands a worker to the user. Opening it or writing in it changes nothing.
@@ -940,13 +943,14 @@ the same Mark all as read.
   the two-line `'timeline-mixed'` row. It opens to what nests under it like
   the one-line row does, which stays one-line zone rows (`'mixed-compact'`)
   under it. It reserves no slot for that: its state sits at the end of the
-  first line, and its chevron takes the place of the second line's first icon
-  (the project's, else the branch's or the space's) while the row is hovered
-  or focused, always on touch layouts (`leadToggle` in
-  `SessionTimelineRowBody`). A row used to stay flat, carrying the requests
+  first line, and a row with something under it draws its chevron in the
+  place of the second line's first icon (the project's, else the space's),
+  with or without the pointer on it (`leadToggle` in
+  `SessionTimelineRowBody`). A row with nothing under it keeps the icon and
+  has no chevron. A row used to stay flat, carrying the requests
   under it as badges; next to a worktree row that opens, that read as a
-  missing chevron, and the maintainer chose the hover swap over a column
-  reserved for it (2026-10-24).
+  missing chevron, and the maintainer chose the chevron in the icon's place
+  over a column reserved for it (2026-10-24).
   A worktree work in a zone is its work row
   naming its project (`mixed`), with its sessions under it; with Detailed
   rows it takes their two lines too (`detailed`): the second names the
@@ -1312,8 +1316,10 @@ chevron, while its saved collapse stays and its delete dialog counts the members
   since they share the work's branch and reference. Every detailed row,
   under a project or in a zone, is laid out the same way: no slot, its text
   10px in at the first level (`sessionDetailedRowPaddingLeft`), the state at
-  the end of the first line, and the chevron over the second line's first
-  icon on hover. Under a project that line names the branch (the project
+  the end of the first line, and the chevron in the place of the second
+  line's first icon: always on a session row that has something under it, on
+  hover or focus on a worktree work and a run, whose marks already say they
+  hold sessions. Under a project that line names the branch (the project
   root's, passed as `secondaryMeta`) but not the project, which its header
   already does; in a zone it opens with the project's icon. A worktree's
   first icon there is the worktree mark tinted by its PR. In a zone, after the
@@ -1321,11 +1327,8 @@ chevron, while its saved collapse stays and its delete dialog counts the members
   name reads as a branch there; a worktree's branch carries the worktree mark,
   which is what tells the work from a session, and a space's name its
   instance mark. Under a project a session's line opens with the branch name
-  itself, with no icon; the hover chevron then sits over the name's start,
-  which fades under it (`oc-lead-mask`), and sits above the name, whose mask
-  makes it a layer that would otherwise take the chevron's clicks. Touch
-  layouts show the chevron always, so there it takes its own place before
-  the name. A draft's line
+  itself, with no icon; the chevron then takes its own place before the
+  name. A draft's line
   opens with a pen and names the branch its session will go to once that
   directory's git status is known. A draft without a project icon, branch or
   attachment mark uses one line.
@@ -1343,6 +1346,26 @@ chevron, while its saved collapse stays and its delete dialog counts the members
   the branch as the name, the two names would squeeze each other, and the
   tooltip still opens with the task's name (maintainer, 2026-11-12). Under its
   project, and with one project, the task's name stays on the line.
+
+### Why a detailed row's chevron shows at rest
+
+A detailed session row with sessions under it draws its chevron whether or
+not the pointer is on it, as the one-line row and the phone's rows do. It
+used to appear on hover or focus only, in the place of the second line's
+first icon. An agent's `ownWork` session sits folded under the agent's row,
+so at rest that row looked like a row with nothing under it: a user could not
+find the session and had the agent make it again without `ownWork` (#7758).
+The row still shows no count of what is under it (maintainer, 2026-12-06).
+Where the second line opens with an icon (in a zone), the chevron takes the
+icon's place, so those lines stay aligned. Under a project the line opens
+with the branch name, so the chevron stands before it and a row with
+sessions under it starts its branch name 16px further in than a row without.
+No row reserves a column for the chevron, so a row with nothing under it
+gives up no room; with several projects the project's name stays printed beside it. On a touch layout the
+chevron keeps its 12px place and takes a larger hit area from a
+pseudo-element (`oc-row-lead-toggle` in `styles/mobile.css`): the 36px
+minimum touch layouts give buttons grew it down out of the row's box, which
+clipped the glyph away and left nothing to tap.
 
 ### Why the project's name truncates before the branch
 
@@ -1669,7 +1692,8 @@ rest it is as quiet as the button was.
   `'mixed-compact'`, session and run rows) take the same geometry at level 0,
   so titles read down one edge from the zones into the projects. Detailed
   rows have no slot: their state is on the right too and
-  their chevron swaps in for the second line's first icon. Session, run and draft titles rest a step below full strength
+  their chevron takes the second line's first icon's place: at rest on a
+  session row, on hover or focus on worktree and run rows. Session, run and draft titles rest a step below full strength
   (`oc-title-rest`). Everything
   else on a row (time, branch, counts, icons, a PR's number) is metadata in the
   muted text colour at full strength, never a fraction of it. Only the mark of
