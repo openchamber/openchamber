@@ -2,8 +2,8 @@ import { z } from 'zod';
 
 export const SELECTION_QUICK_REPLY_ICONS = [
   'thumb-up',
-  'question',
-  'checkbox-circle',
+  'question-mark',
+  'check',
   'lightbulb',
   'book-open',
   'bug',
@@ -24,8 +24,8 @@ export const SELECTION_QUICK_REPLY_PROMPT_MAX = 1000;
 
 export const DEFAULT_SELECTION_QUICK_REPLIES: readonly SelectionQuickReply[] = [
   { icon: 'thumb-up', prompt: 'Sounds good' },
-  { icon: 'question', prompt: 'Explain more' },
-  { icon: 'checkbox-circle', prompt: 'Done' },
+  { icon: 'question-mark', prompt: 'Explain more' },
+  { icon: 'check', prompt: 'Done' },
 ];
 
 const selectionQuickReplySchema = z.object({

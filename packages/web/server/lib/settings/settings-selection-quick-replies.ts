@@ -2,7 +2,7 @@ import { z } from 'zod';
 import type { SanitizedSettings, SettingsDocument } from './settings-helpers.js';
 
 const replySchema = z.object({
-  icon: z.enum(['thumb-up', 'question', 'checkbox-circle', 'lightbulb', 'book-open', 'bug', 'fire', 'search', 'sparkling']),
+  icon: z.enum(['thumb-up', 'question-mark', 'check', 'lightbulb', 'book-open', 'bug', 'fire', 'search', 'sparkling']),
   prompt: z.string().max(1000),
 });
 const repliesSchema = z.array(z.unknown())

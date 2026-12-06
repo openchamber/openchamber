@@ -306,7 +306,7 @@ describe('settings helpers', () => {
     expect(helpers.sanitizeSettingsUpdate({
       selectionQuickReplies: [
         { icon: 'thumb-up', prompt: 'Sounds good' },
-        { icon: 'question', prompt: 'x'.repeat(1200) },
+        { icon: 'question-mark', prompt: 'x'.repeat(1200) },
         { icon: 'unknown', prompt: 'dropped' },
         { icon: 'bug', prompt: 42 },
         { icon: 'fire', prompt: 'a' },
@@ -324,8 +324,10 @@ describe('settings helpers', () => {
       ],
     });
     expect(helpers.sanitizeSettingsUpdate({ selectionQuickReplies: [] })).toEqual({ selectionQuickReplies: [] });
+    expect(helpers.sanitizeSettingsUpdate({ selectionQuickReplies: [{ icon: 'check', prompt: 'Done' }] }))
+      .toEqual({ selectionQuickReplies: [{ icon: 'check', prompt: 'Done' }] });
     expect(helpers.sanitizeSettingsUpdate({ selectionQuickReplies: [{ icon: 'checkbox-circle', prompt: 'Done' }] }))
-      .toEqual({ selectionQuickReplies: [{ icon: 'checkbox-circle', prompt: 'Done' }] });
+      .toEqual({});
     expect(helpers.sanitizeSettingsUpdate({ selectionQuickReplies: 'thumb-up' })).toEqual({});
   });
 
