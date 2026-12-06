@@ -15,12 +15,21 @@ interface BypassEntry {
 
 const BRACKETED = /^\[([^\]]+)\](?::(\d+))?$/;
 
-const canonicalIPv6 = (address: string) => (isIPv6(address) ? new URL(`http://[${address}]`).hostname.slice(1, -1) : address);
+const canonicalIPv6 = (address: string) => {
+  if (!isIPv6(address)) return address;
+  return URL.parse(`http://[${address}]`)?.hostname.slice(1, -1) ?? null;
+};
 
-const parseBypassEntry = (entry: string): BypassEntry => {
+const parseBypassEntry = (entry: string): BypassEntry | null => {
   const bracketed = BRACKETED.exec(entry);
-  if (bracketed) return { host: canonicalIPv6(bracketed[1] ?? ''), port: bracketed[2] ?? null };
-  if (isIPv6(entry)) return { host: canonicalIPv6(entry), port: null };
+  if (bracketed) {
+    const host = canonicalIPv6(bracketed[1] ?? '');
+    return host === null ? null : { host, port: bracketed[2] ?? null };
+  }
+  if (isIPv6(entry)) {
+    const host = canonicalIPv6(entry);
+    return host === null ? null : { host, port: null };
+  }
   const separator = entry.lastIndexOf(':');
   if (separator === -1 || !/^\d+$/.test(entry.slice(separator + 1))) return { host: entry, port: null };
   return { host: entry.slice(0, separator), port: entry.slice(separator + 1) };
@@ -44,6 +53,7 @@ export const relayDialBypassesProxy = (url: string, noProxy: string) => {
     const entry = raw.trim().toLowerCase();
     if (!entry) return false;
     const parsedEntry = parseBypassEntry(entry);
+    if (parsedEntry === null) return false;
     return (parsedEntry.port === null || parsedEntry.port === port) && hostMatches(host, parsedEntry.host);
   });
 };
