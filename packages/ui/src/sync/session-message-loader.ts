@@ -34,8 +34,8 @@ import { startSessionLoadPerformanceEvent } from "./session-load-performance"
 import { dropSessionCaches } from "./session-cache"
 import { SessionCacheRetention } from "./session-cache-retention"
 import { SESSION_CACHE_LIMIT } from "./types"
-import { fitPageToCachedWindow } from "./transcript-cache"
-import { extendWindow, hasInitialTurns, hasUserMessage, INITIAL_USER_TURNS, isUserMessage, MAX_MESSAGE_PAGE_SIZE, trimToColdWindow, type FetchedPage } from "./session-cold-window"
+import { fitPageToCachedWindow, isCachedTranscriptRecord } from "./transcript-cache"
+import { extendWindow, hasInitialTurns, hasUserMessage, INITIAL_USER_TURNS, isUserMessage, MAX_MESSAGE_PAGE_SIZE, refreshWindowGoal, trimToColdWindow, type FetchedPage } from "./session-cold-window"
 
 const INITIAL_MESSAGE_PAGE_SIZE = 100
 const CONSTRAINED_INITIAL_MESSAGE_PAGE_SIZE = 50
@@ -545,19 +545,13 @@ export class SessionMessageLoader {
       const settled = await this.readSettledIDs(normalized, inboxCandidateIDs(held, entry.optimistic))
       let page = await this.fetchPage(normalized, Math.max(1, limit), undefined, "refresh", performance)
       if (!isCurrent()) return
-      let replacesCache = false
-      if (previousCoverage) {
-        const joinsCache = (window: FetchedPage) => window.session.some((message) => joinIDs.has(message.id))
-        const window = await this.extendWindow(normalized, page, {
-          isSatisfied: (candidate) => joinsCache(candidate) || hasInitialTurns(candidate.session),
-          targetTurns: INITIAL_USER_TURNS,
-        }, isCurrent, performance)
-        if (!window) return
-        page = window
-        replacesCache = !page.complete && !joinsCache(page)
-      }
+      const firstCachedID = previousCoverage ? undefined : (store.getState().message[normalized.sessionID] ?? []).find(isCachedTranscriptRecord)?.id
+      const window = await this.extendWindow(normalized, page, refreshWindowGoal(previousCoverage, joinIDs, firstCachedID), isCurrent, performance)
+      if (!window) return
+      page = previousCoverage ? window : fitPageToCachedWindow(store.getState(), normalized.sessionID, window)
+      const replacesCache = Boolean(previousCoverage) && !page.complete && !page.session.some((message) => joinIDs.has(message.id))
       dropShadowsOutsidePage(entry.optimistic, settled, page)
-      const committed = this.commitPage(normalized, entry, store, page, replacesCache ? "replace" : "merge", isCurrent, heldBeforeRead, settled)
+      const committed = this.commitPage(normalized, entry, store, page, !previousCoverage ? "initial" : replacesCache ? "replace" : "merge", isCurrent, heldBeforeRead, settled)
       if (!committed || !isCurrent()) return
       entry.verifiedEpoch = Math.max(entry.verifiedEpoch, epoch)
       const coverage = replacesCache || page.complete || !previousCoverage ? page : previousCoverage
