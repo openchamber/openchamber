@@ -92,6 +92,7 @@ export const parsePreferencesDocument = (raw: string): PreferencesParseResult =>
   }
   const fields: PreferenceFields = {};
   for (const [key, entry] of Object.entries(parsed.fields)) {
+    if (isPlainObject(entry) && !('value' in entry) && !('surfaces' in entry)) continue;
     if (!isPlainObject(entry) || (!('value' in entry) && !isPlainObject(entry.surfaces))) {
       return { ok: false, reason: `field "${key}" is not a { value, updatedAt } entry` };
     }
