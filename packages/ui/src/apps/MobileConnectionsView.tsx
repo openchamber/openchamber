@@ -320,7 +320,7 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
     <section
       {...(mode === 'instances' ? debugLongPress : null)}
       aria-label={leadConnection.label}
-      className="oc-tile relative flex flex-col rounded-xl p-4"
+      className="oc-tile relative flex shrink-0 flex-col rounded-xl p-4"
     >
       {actionsButton(leadConnection, 'absolute top-1.5 inset-e-1.5')}
       {liveConnection ? null : (
