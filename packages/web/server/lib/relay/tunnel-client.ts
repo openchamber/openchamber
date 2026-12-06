@@ -132,10 +132,9 @@ export const openRelayWire = (url: string): TunnelWireSocket => {
     onerror: null,
   };
   ws.on('open', () => wire.onopen?.());
-  ws.on('message', (data, isBinary) => {
-    const bytes = data instanceof ArrayBuffer ? new Uint8Array(data) : new Uint8Array(Buffer.isBuffer(data) ? data : Buffer.concat(Array.isArray(data) ? data : []));
-    if (isBinary) wire.onmessage?.({ data: bytes });
-    else wire.onmessage?.({ data: Buffer.from(bytes).toString('utf8') });
+  ws.on('message', (data: Buffer, isBinary) => {
+    if (isBinary) wire.onmessage?.({ data: new Uint8Array(data) });
+    else wire.onmessage?.({ data: data.toString('utf8') });
   });
   ws.on('close', (code, reason) => wire.onclose?.({ code, reason: reason.toString('utf8') }));
   ws.on('error', () => wire.onerror?.());
