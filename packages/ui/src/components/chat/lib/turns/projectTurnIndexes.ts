@@ -1,4 +1,5 @@
 import type { TurnIndexes, TurnProjectionResult, TurnRecord } from './types';
+import { liveTurnIndex } from './waitingTurns';
 
 export const projectTurnIndexes = (turns: TurnRecord[]): TurnProjectionResult => {
     const turnById = new Map<string, TurnRecord>();
@@ -41,7 +42,7 @@ export const projectTurnIndexes = (turns: TurnRecord[]): TurnProjectionResult =>
         });
     });
 
-    const lastTurn = turns.length > 0 ? turns[turns.length - 1] : null;
+    const lastTurn = turns.length > 0 ? turns[liveTurnIndex(turns)] : null;
     const lastTurnMessageIds = new Set<string>();
     if (lastTurn) {
         lastTurnMessageIds.add(lastTurn.userMessageId);

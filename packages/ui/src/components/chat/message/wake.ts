@@ -50,6 +50,8 @@ const WORKFLOW_TITLES = {
     declined: 'chat.workflow.report.declined',
 } as const satisfies Record<string, I18nKey>;
 
+export const WORKFLOW_REPORT_ICONS = { completed: 'flow-chart', failed: 'error-warning', stopped: 'stop', declined: 'close-circle' } as const satisfies Record<string, IconName>;
+
 const failedIcon = (failed: boolean, icon: IconName): IconName => (failed ? 'error-warning' : icon);
 
 export const readWake = (message: Message, t: Translate): Wake | undefined => {

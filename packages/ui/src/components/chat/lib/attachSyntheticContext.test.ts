@@ -2,9 +2,9 @@ import { describe, expect, test } from 'bun:test';
 import type { AssistantMessage, Message, Part, SyntheticMessage, TextPart, UserMessage } from '@/lib/opencode/model';
 import { CONTEXT_METADATA_KEY, readContextPart } from '@/lib/messages/contextParts';
 
-import { readSessionNoticePart } from '@/lib/opencode/session-notices';
+import { readSessionNoticePart, readSessionReportPart, sessionNoticePlacement } from '@/lib/opencode/session-notices';
 
-import { attachSyntheticContext } from './attachSyntheticContext';
+import { attachSyntheticContext, isReportHeldForStep } from './attachSyntheticContext';
 import type { ChatMessageEntry } from './turns/types';
 
 const SESSION = 'ses_1';
@@ -77,6 +77,16 @@ const subagentReport = (id: string): ChatMessageEntry => entry({
     text: '<subagent sessionID="ses_child" state="completed" description="review">\nLooks good\n</subagent>',
     description: 'review',
     metadata: { source: 'subagent', childID: 'ses_child', agent: 'general', state: 'completed' },
+});
+
+const sessionReport = (id: string): ChatMessageEntry => entry({
+    id,
+    sessionID: SESSION,
+    role: 'synthetic',
+    time: { created: 1 },
+    text: '<openchamber-session sessionID="ses_child" state="completed" title="Fix the toolbar">\nDone\n</openchamber-session>',
+    description: 'Fix the toolbar',
+    metadata: { source: 'openchamber-session', sessionID: 'ses_child', state: 'completed', title: 'Fix the toolbar' },
 });
 
 const step = (id: string, finish?: 'stop' | 'tool-calls'): ChatMessageEntry => {
@@ -283,6 +293,78 @@ describe('attachSyntheticContext', () => {
 
         expect(result.map((message) => message.info.id)).toEqual(['u1', 'a1', 'u2']);
         expect(noticeLabels(result[1])).toEqual(['Loaded AGENTS.md']);
+    });
+
+    test('puts a session report the run picked up mid-work on the step it followed', () => {
+        const working = step('a1', 'tool-calls');
+        const report = sessionReport('r1');
+        const result = attachSyntheticContext([userMessage('u1', 'go'), working, report, step('a2', 'stop')]);
+
+        expect(result.map((message) => message.info.id)).toEqual(['u1', 'a1', 'a2']);
+        const folded = result[1]?.parts.at(-1);
+        expect(folded?.messageID).toBe('a1');
+        expect(folded && readSessionReportPart(folded)).toBe(report.info);
+        expect(folded && sessionNoticePlacement(folded)).toBe('after');
+    });
+
+    test('keeps a session report after an answer as its own entry so it opens a turn', () => {
+        const report = sessionReport('r1');
+        const result = attachSyntheticContext([userMessage('u1', 'go'), step('a1', 'stop'), report, step('a2', 'stop')]);
+
+        expect(result.map((message) => message.info.id)).toEqual(['u1', 'a1', 'r1', 'a2']);
+        expect(result[2]).toBe(report);
+    });
+
+    test('keeps a session report still waiting in the inbox as its own entry', () => {
+        const report = sessionReport('r1');
+        if (report.info.role === 'synthetic') report.info.pending = true;
+        const result = attachSyntheticContext([userMessage('u1', 'go'), step('a1'), report]);
+
+        expect(result.map((message) => message.info.id)).toEqual(['u1', 'a1', 'r1']);
+    });
+
+    test('keeps a step with two reports identical across reprojections and a later prompt', () => {
+        const messages = [userMessage('u1', 'go'), step('a1', 'tool-calls'), sessionReport('r1'), sessionReport('r2')];
+        const first = attachSyntheticContext(messages);
+        const second = attachSyntheticContext([...messages, userMessage('u2', 'next')]);
+
+        expect(first[1]?.parts.filter((part) => readSessionReportPart(part))).toHaveLength(2);
+        expect(second[1]).toBe(first[1]!);
+    });
+
+    test('keeps a report admitted right after a steer with that steer\'s first step', () => {
+        const working = step('a1', 'tool-calls');
+        if (working.info.role === 'assistant') working.info.time = { created: 1, completed: 2 };
+        const steer = userMessage('u2', 'also this');
+        steer.info.time = { created: 3 };
+        const report = sessionReport('r1');
+        report.info.time = { created: 4 };
+        const waiting = attachSyntheticContext([userMessage('u1', 'go'), working, steer, report]);
+        const answered = attachSyntheticContext([userMessage('u1', 'go'), working, steer, report, step('a2', 'stop')]);
+
+        expect(waiting.map((message) => message.info.id)).toEqual(['u1', 'a1', 'u2', 'r1']);
+        expect(isReportHeldForStep(waiting[3]!)).toBe(true);
+        expect(answered.map((message) => message.info.id)).toEqual(['u1', 'a1', 'u2', 'a2']);
+        const held = answered[3]?.parts[0];
+        expect(held && readSessionReportPart(held)).toBe(report.info);
+        expect(held && sessionNoticePlacement(held)).toBe('before');
+    });
+
+    test('lets a report after an interrupted step and an idle marker open its own turn', () => {
+        const interrupted = step('a1', 'tool-calls');
+        if (interrupted.info.role === 'assistant') interrupted.info.error = { type: 'MessageAbortedError', message: 'Step interrupted' };
+        const idle = entry({ id: 'i1', sessionID: SESSION, role: 'idle', time: { created: 2 }, outcome: 'interrupted' });
+        const afterIdle = attachSyntheticContext([userMessage('u1', 'go'), step('a0', 'tool-calls'), idle, sessionReport('r1'), step('a2', 'stop')]);
+        const afterError = attachSyntheticContext([userMessage('u1', 'go'), interrupted, sessionReport('r1'), step('a2', 'stop')]);
+
+        expect(afterIdle.map((message) => message.info.id)).toEqual(['u1', 'a0', 'r1', 'a2']);
+        expect(afterError.map((message) => message.info.id)).toEqual(['u1', 'a1', 'r1', 'a2']);
+    });
+
+    test('keeps a subagent run report as its own entry while the run works', () => {
+        const result = attachSyntheticContext([userMessage('u1', 'go'), step('a1', 'tool-calls'), subagentReport('s1'), step('a2')]);
+
+        expect(result.map((message) => message.info.id)).toEqual(['u1', 'a1', 's1', 'a2']);
     });
 
     test('keeps the step with its notices identical while nothing changed', () => {

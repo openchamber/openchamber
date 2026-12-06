@@ -1,4 +1,4 @@
-
+import { isInvisibleText } from '@/lib/invisibleText';
 const HOLD_MAX_CHARS = 1500;
 const LINE_HOLD_MAX_CHARS = 320;
 
@@ -97,3 +97,7 @@ export const commitStreamedText = (text: string): string => {
     }
     return commitStreamedLines(text);
 };
+
+export const hasShownStreamedText = (text: string): boolean => (
+    text.length > HOLD_MAX_CHARS || !isInvisibleText(commitStreamedText(text))
+);

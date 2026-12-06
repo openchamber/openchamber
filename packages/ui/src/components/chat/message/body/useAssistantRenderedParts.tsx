@@ -7,8 +7,8 @@ import AssistantTextPart from '../parts/AssistantTextPart';
 import ReasoningPart from '../parts/ReasoningPart';
 import { isInvisibleText } from '@/lib/invisibleText';
 import { FadeInOnReveal } from '../FadeInOnReveal';
-import { SessionNoticeBlock } from '../SessionNoticeBlock';
-import { readSessionNoticePart } from '@/lib/opencode/session-notices';
+import { SessionNoticeBlock, SessionReportBlock } from '../SessionNoticeBlock';
+import { readSessionNoticePart, readSessionReportPart } from '@/lib/opencode/session-notices';
 import { StaticToolRow } from '../parts/ProgressiveGroup';
 import { isExpandableTool } from '../parts/toolRenderUtils';
 import { ShownToolCard } from '../parts/ShownToolCard';
@@ -151,6 +151,17 @@ export const useAssistantRenderedParts = ({
                     rendered.push(
                         <FadeInOnReveal key={`notice-${toolPart.id}`}>
                             <SessionNoticeBlock notice={notice} blockId={toolPart.id} />
+                        </FadeInOnReveal>
+                    );
+                    i++;
+                    continue;
+                }
+
+                const report = readSessionReportPart(toolPart);
+                if (report) {
+                    rendered.push(
+                        <FadeInOnReveal key={`report-${toolPart.id}`}>
+                            <SessionReportBlock report={report} blockId={toolPart.id} />
                         </FadeInOnReveal>
                     );
                     i++;

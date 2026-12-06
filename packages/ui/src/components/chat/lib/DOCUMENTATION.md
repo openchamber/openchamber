@@ -30,6 +30,22 @@ remain with the OpenCode integration and sync modules.
   below them. The last skipped notice between an answer ending with `stop` and
   the next assistant message separates their turns; notices between `tool-calls`
   steps leave the run together. The splitter consumes every message in order.
+- A dispatched session's result or a workflow report the run admits while it
+  works (after a step that did not answer, or over a queued prompt) is a row of
+  that step, placed after its parts, and opens no turn. One still waiting in the
+  inbox, or one after an answer, stays its own entry and opens a turn. Subagent
+  run reports and share answers always open one. Terminal evidence ends that
+  eligibility: an `idle` record, or a step with an error (an abort included),
+  `finish: error` or `closedLocally`; a report after it opens a turn. A report
+  admitted right after a steer that the run took at a step boundary (the step
+  before the steer did not end the run) belongs to the steer's turn: it waits in
+  that turn (`isReportHeldForStep`, drawn with its waiting notices) and becomes a
+  row before the steer's first step. `buildTurnWindowModel` and the lead's return
+  count (`lib/leadReturn.ts`) apply the same rule (`createReportFolds` in
+  `runningStep.ts`), so their turns match the projection's.
+- `attachSyntheticContext` assembles every step's parts once, after the whole
+  pass, so a step with several notices or reports hits its entry cache once and
+  keeps its identity across reprojections.
 - Prompt previews use the same folded context as user bubbles, so an
   attachment-only prompt has a label. A lone empty text part supplies no visible
   prompt. Change requests without a provider retain the GitHub pull-request
@@ -62,6 +78,20 @@ While a page or secret card waits, background records stay out of the displayed
 timeline until the wait ends. Showing them as a new turn removes the waiting
 question from the active chat even though the agent reads them only after the
 answer; an unchanged result retains the original array identity.
+
+### Why a report picked up mid-work is a row and not a turn
+
+A lead that hears from five children while it works on one request used to read
+as six small turns: every report folded the work so far and drew the next steps
+under it, and each seam moved the chat. Kept inside the step it followed, the
+work reads as one stream and folds once, at the answer. The report never joins a
+step that answered (`finish: stop`), even one it was created during: such a
+report is admitted after the answer and wakes the next step, which has to open
+a turn of its own, and folding it into the answer would merge that new work
+into the answered turn. The folded row is a tool part only OpenChamber makes
+(`sessionReportPart`), counted as a notice by every reader of
+`isSessionNoticePart`, and it carries the original message so the step draws it
+with the same view as the standalone report line.
 
 ### Why streaming reveals completed blocks and not individual tokens
 

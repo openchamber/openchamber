@@ -48,6 +48,17 @@ describe('lead return', () => {
       .toEqual({ awayMinutes: 100, turns: 1, atLeast: false, questions: 0 });
   });
 
+  test('a session result the run picks up while it works is part of the user\'s turn, and one after the answer is a turn', () => {
+    const result = (minutesAgo: number) => synthetic(minutesAgo, { source: 'openchamber-session', sessionID: 'ses_child', state: 'completed' });
+    const working: Message = {
+      id: 'a250', sessionID: 's', role: 'assistant', agent: 'build', providerID: 'fixture', modelID: 'stub', finish: 'tool-calls',
+      time: { created: NOW - 250 * MINUTE, completed: NOW - 250 * MINUTE + 1 },
+    };
+    expect(readLeadReturn([user(300), working, result(240), reply(230)], 0, NOW)).toBeNull();
+    expect(readLeadReturn([user(300), working, result(240), reply(230), result(100), reply(100)], 0, NOW))
+      .toEqual({ awayMinutes: 300, turns: 1, atLeast: false, questions: 0 });
+  });
+
   test('a window that does not reach the user\'s last message gives lower bounds', () => {
     expect(readLeadReturn([report(90), reply(90), report(45), reply(45)], 1, NOW)).toEqual({ awayMinutes: 90, turns: 2, atLeast: true, questions: 1 });
   });
