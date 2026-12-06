@@ -1664,7 +1664,7 @@ const remoteClientAuthRuntime = createRemoteClientAuthRuntime({
   fsPromises,
   path,
   crypto,
-  storePath: REMOTE_CLIENTS_FILE_PATH, accountAccessHolds: (accountId, deviceId) => openChamberAccountRuntime.lease()?.accountId === accountId && accounts.members.holds(accountId, deviceId),
+  storePath: REMOTE_CLIENTS_FILE_PATH, accountAccessHolds: (accountId, deviceId) => openChamberAccountRuntime.lease()?.accountId === accountId && accounts.members.holds(accountId, deviceId), accountAccessPending: (accountId) => (openChamberAccountRuntime.lease() ?? openChamberAccountRuntime.ownerApi())?.accountId === accountId && accounts.members.pending(accountId),
 });
 const clientPushAccess = createClientPushAccess({
   listClients: remoteClientAuthRuntime.listClients,

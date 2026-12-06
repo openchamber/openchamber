@@ -113,6 +113,7 @@ export const startServerAccounts = ({ dataDir, appVersion, broadcast, forgetSync
     channels,
     broadcast: (event) => {
       broadcast(event);
+      members.noteStates(event.properties.accounts);
       if (keys) void members.observe(keys, event.properties.accounts.map((entry) => entry.accountId));
     },
     forgetSyncState,

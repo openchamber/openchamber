@@ -6,7 +6,7 @@ import type { BearerRequest, ClientInput, CreatedClient, RemoteClient } from '..
 import type { PasskeyAccount, PasskeyOptions } from './ui-passkeys.js';
 import type { AccountLogin } from '../openchamber-account/server.js';
 import { checkAccountClaims, lockedAccountLogin, endedSessionCookies, markBrowserRemoved, sessionClaimsOf, type AccountSessionVerdict, type SessionAccount } from './account-session.js';
-import { rememberRequestAccount, rememberRequestClient, requestAccountOf } from '../client-auth/client-connections.js';
+import { answerPendingAccountAccess, rememberRequestAccount, rememberRequestClient, requestAccountOf } from '../client-auth/client-connections.js';
 import { hasRelayProvenance } from '../relay/provenance.js';
 
 type AuthRequest = Pick<IncomingMessage, 'headers' | 'method' | 'url'> & Partial<Pick<Request, 'query' | 'originalUrl' | 'baseUrl' | 'path' | 'secure'>>;
@@ -374,7 +374,7 @@ export const createUiAuth = ({
       if (clientAuth) {
         return next();
       }
-      return res.status(401).json({ error: 'Client authentication required', locked: true, clientAuthRequired: true });
+      return void (answerPendingAccountAccess(req, res) || res.status(401).json({ error: 'Client authentication required', locked: true, clientAuthRequired: true }));
     };
 
     const requireSessionAuth: RequestHandler = async (req, res, next) => {
@@ -410,7 +410,7 @@ export const createUiAuth = ({
           if (clientAuth) {
             return res.json({ authenticated: true, disabled: true, scope: 'client' });
           }
-          return res.status(401).json({ authenticated: false, locked: true, clientAuthRequired: true });
+          return void (answerPendingAccountAccess(req, res) || res.status(401).json({ authenticated: false, locked: true, clientAuthRequired: true }));
         }
         res.json({ authenticated: true, disabled: true });
       },
@@ -428,7 +428,7 @@ export const createUiAuth = ({
           return res.json(issueUrlAuthTokenForSession(clientSessionToken(clientAuth), scope));
         }
         if (clientAuthRequired(req)) {
-          return res.status(401).json({ error: 'Client authentication required', locked: true, clientAuthRequired: true });
+          return void (answerPendingAccountAccess(req, res) || res.status(401).json({ error: 'Client authentication required', locked: true, clientAuthRequired: true }));
         }
         const sessionToken = await ensureSessionToken(req, res);
         res.setHeader('Cache-Control', 'no-store');
@@ -599,7 +599,7 @@ export const createUiAuth = ({
       return next();
     }
     clearSessionCookie(req, res);
-    return respondUnauthorized(req, res);
+    return void (answerPendingAccountAccess(req, res) || respondUnauthorized(req, res));
   };
 
   const requireSessionAuth = async (req: Request, res: Response, next: NextFunction) => {
@@ -623,7 +623,7 @@ export const createUiAuth = ({
         res.json({ authenticated: true, scope: 'client' });
         return;
       }
-      res.status(401).json({ authenticated: false, locked: true });
+      if (!answerPendingAccountAccess(req, res)) res.status(401).json({ authenticated: false, locked: true });
       return;
     }
     const token = getTokenFromRequest(req);
@@ -637,7 +637,7 @@ export const createUiAuth = ({
       return;
     }
     clearSessionCookie(req, res, true);
-    res.status(401).json({ authenticated: false, locked: true, accountLogin: lockedAccountLogin(accountLoginStatus(), req) });
+    if (!answerPendingAccountAccess(req, res)) res.status(401).json({ authenticated: false, locked: true, accountLogin: lockedAccountLogin(accountLoginStatus(), req) });
   };
 
   const resolveAuthenticatedSessionToken = async (req: AuthRequest, { allowUrlToken = true } = {}) => {
@@ -667,7 +667,7 @@ export const createUiAuth = ({
     const sessionToken = await resolveAuthenticatedSessionToken(req, { allowUrlToken: false });
     if (!sessionToken) {
       clearSessionCookie(req, res);
-      return respondUnauthorized(req, res);
+      return void (answerPendingAccountAccess(req, res) || respondUnauthorized(req, res));
     }
     res.setHeader('Cache-Control', 'no-store');
     return res.json(issueUrlAuthTokenForSession(sessionToken, scope, requestAccountOf(req)));

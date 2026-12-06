@@ -6,6 +6,8 @@ import { z } from 'zod';
 import type { AccountMachine, MachineConnectOutcome, MachineGrant } from '@/lib/account/machines';
 import { accountRelayWake, type RelayWake } from '@/lib/account/relayWake';
 import { useI18n } from '@/lib/i18n';
+import { delay } from '@/lib/timing/delay';
+import { withDeadline } from '@/lib/timing/withDeadline';
 import type { PairingConnectionPayload, PairingEndpointCandidate } from '@/lib/connectionPayload';
 import { isCapacitorApp } from '@/lib/platform';
 import { adoptRelayTunnel, getActiveRelayDescriptor, getActiveRelayTunnel, isRelayModeActive } from '@/lib/relay/runtime-tunnel';
@@ -275,8 +277,31 @@ type RelayProbeResult = {
   tunnel?: HeldRelayTunnel;
 };
 
+const ACCESS_READY_BUDGET_MS = 40_000;
+const ACCESS_READY_FAST_BUDGET_MS = 6_000;
+const ACCESS_READY_RETRY_MS = 2_000;
+const ACCESS_READY_BODY_MS = 2_000;
+
+type SessionAnswer = Pick<Response, 'status' | 'json'>;
+
+const accessStillLoading = async (response: SessionAnswer | null): Promise<boolean> => {
+  if (response?.status !== 503) return false;
+  const body = await withDeadline(ACCESS_READY_BODY_MS, response.json(), 'session answer').catch(() => null);
+  return z.object({ code: z.literal('account_access_loading') }).safeParse(body).success;
+};
+
+const untilAccessReady = async <T extends { response: SessionAnswer | null }>(fast: boolean | undefined, attempt: () => Promise<T>): Promise<T> => {
+  const deadline = Date.now() + (fast ? ACCESS_READY_FAST_BUDGET_MS : ACCESS_READY_BUDGET_MS);
+  for (;;) {
+    const result = await attempt();
+    if (Date.now() + ACCESS_READY_RETRY_MS > deadline || !await accessStillLoading(result.response)) return result;
+    await delay(ACCESS_READY_RETRY_MS);
+  }
+};
+
 const relaySessionOutcome = async (session: Response, token: string | undefined): Promise<RelayProbeOutcome> => {
   if (session.status === 401) return token ? 'auth-failed' : 'needs-login';
+  if (session.status === 503) return 'unreachable';
   if (!session.ok && session.status !== 404) return 'auth-failed';
   const status = await readSessionStatus(session);
   if (status && status.disabled !== true && status.authenticated === false) {
@@ -295,7 +320,7 @@ const probeRelaySession = async (
   const headers = token ? { Authorization: `Bearer ${token}` } : undefined;
   const runtimeTunnel = connectedRuntimeTunnelFor(relay);
   if (runtimeTunnel) {
-    const { response: session, failure } = await fetchThroughRelayOnce(runtimeTunnel, '/auth/session', { headers }, timeoutMs);
+    const { response: session, failure } = await untilAccessReady(timeoutMs <= MOBILE_FAST_PROBE_TIMEOUT_MS, () => fetchThroughRelayOnce(runtimeTunnel, '/auth/session', { headers }, timeoutMs));
     logConnect('relay:session', { shared: true, ok: session?.ok === true, status: session?.status ?? null, hasToken: Boolean(token), error: failure });
     if (session) {
       const outcome = await relaySessionOutcome(session, token);
@@ -309,7 +334,7 @@ const probeRelaySession = async (
     ...(grant ? { grant } : {}),
   });
   try {
-    const { response: session, failure } = await fetchThroughRelayWithRetry(tunnel, '/auth/session', { headers }, timeoutMs);
+    const { response: session, failure } = await untilAccessReady(timeoutMs <= MOBILE_FAST_PROBE_TIMEOUT_MS, () => fetchThroughRelayWithRetry(tunnel, '/auth/session', { headers }, timeoutMs));
     logConnect('relay:session', { shared: false, ok: session?.ok === true, status: session?.status ?? null, hasToken: Boolean(token), error: failure });
     const outcome = session
       ? await relaySessionOutcome(session, token)
@@ -692,7 +717,7 @@ const probeConnectionCandidates = async (
         logConnect('probe:server-id-mismatch', { url });
         continue;
       }
-      const session = await requestWithTimeout(`${url}/auth/session`, { method: 'GET', credentials: token ? 'omit' : 'include', headers, redirect }, requestOptions);
+      const { response: session } = await untilAccessReady(options?.fast, async () => ({ response: await requestWithTimeout(`${url}/auth/session`, { method: 'GET', credentials: token ? 'omit' : 'include', headers, redirect }, requestOptions) }));
       logConnect('probe:direct:session', { url, ok: session?.ok === true, status: session?.status ?? null, source: session?.source ?? null, hasToken: Boolean(token) });
       if (session?.status === 401) return { status: 'needs-login' };
       if (!session || (!session.ok && session.status !== 404)) continue;
@@ -1006,7 +1031,7 @@ export const validateMobileConnectionSession = async (input: {
   const health = await requestWithTimeout(`${url}/health`, { method: 'GET', headers, redirect }, requestOptions);
   if (!health?.ok) return false;
 
-  const session = await requestWithTimeout(`${url}/auth/session`, { method: 'GET', credentials: token ? 'omit' : 'include', headers, redirect }, requestOptions);
+  const { response: session } = await untilAccessReady(options?.fast, async () => ({ response: await requestWithTimeout(`${url}/auth/session`, { method: 'GET', credentials: token ? 'omit' : 'include', headers, redirect }, requestOptions) }));
   if (!session || (!session.ok && session.status !== 404)) return false;
 
   const status = await readSessionStatus(session);
@@ -1096,10 +1121,10 @@ const validateActiveRuntimeSession = async (input: {
   requestHeaders?: MobileRequestHeaders;
 }, options?: { fast?: boolean }): Promise<ActiveSessionCheck> => {
   if (!isRelayModeActive()) return await validateMobileConnectionSession(input, options) ? 'valid' : 'invalid';
-  const session = await raceWithTimeout(
+  const { response: session } = await untilAccessReady(options?.fast, async () => ({ response: await raceWithTimeout(
     options?.fast ? MOBILE_FAST_PROBE_TIMEOUT_MS : RELAY_CONNECT_TIMEOUT_MS,
     runtimeFetch('/auth/session').then((response): Response | null => response).catch(() => null),
-  );
+  ) }));
   if (!session) return isRelayLimitReached(getActiveRelayTunnel()?.getStatus()) ? 'relay-limit' : 'valid';
   if (session.status === 401) return 'invalid';
   if (!session.ok && session.status !== 404) return 'valid';

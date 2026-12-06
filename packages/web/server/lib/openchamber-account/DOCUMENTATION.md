@@ -141,7 +141,15 @@ grant redeem route belong to `client-auth`; push sealing and sending belong to
   verified the chain against that pin (the first refresh after start, which
   needs the account service). A removed device whose client was not revoked yet
   therefore cannot slip in between a restart and that refresh; paired and
-  password clients are unaffected. `settle` also counts a membership revision
+  password clients are unaffected. While that first check is still running (no
+  snapshot yet and the keys state unknown or `checking`,
+  `pending(accountId)`, for the leased account or, after a lapsed lease, the
+  saved owner), an account-grant client is answered 503
+  `{ error: 'not_ready', code: 'account_access_loading', retryable: true }` with
+  `Retry-After: 2` instead of 401 (`answerPendingAccountAccess` in
+  `client-auth/client-connections.ts`), so the phone waits rather than reading
+  a restart as a sign-out; once the check settles or fails the answer is the
+  usual one. `settle` also counts a membership revision
   per account and keeps the live set it was given, so a browser login that read
   the members before a newer head removed the browser is refused instead of
   vouched live (`revision`, `vouch(accountId, deviceId, since)`).

@@ -1,4 +1,4 @@
-import type { IncomingMessage } from 'node:http';
+import type { IncomingHttpHeaders, IncomingMessage } from 'node:http';
 
 type CloseConnection = () => void;
 type ConnectionRequest = Pick<IncomingMessage, 'headers'>;
@@ -88,6 +88,20 @@ export const rememberRequestAccount = (req: ConnectionRequest, account: RequestA
   const remembered: RequestAccount = { accountId: account.accountId, accessEpoch: account.accessEpoch };
   if (account.browserDeviceId) remembered.browserDeviceId = account.browserDeviceId;
   requestAccounts.set(req, remembered);
+};
+
+type PendingRequest = { headers?: IncomingHttpHeaders };
+type PendingResponse = { setHeader: (name: string, value: string) => void; status: (code: number) => { json: (body: Record<string, string | boolean>) => void } };
+
+const pendingAccess = new WeakSet<PendingRequest>();
+
+export const markAccountAccessPending = (req: PendingRequest) => { pendingAccess.add(req); };
+
+export const answerPendingAccountAccess = (req: PendingRequest, res: PendingResponse): boolean => {
+  if (!pendingAccess.has(req)) return false;
+  res.setHeader('Retry-After', '2');
+  res.status(503).json({ error: 'not_ready', code: 'account_access_loading', retryable: true });
+  return true;
 };
 
 export const requestAccountOf = (req: ConnectionRequest): RequestAccount | null => requestAccounts.get(req) ?? null;

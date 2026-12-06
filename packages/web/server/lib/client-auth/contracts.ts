@@ -12,6 +12,7 @@ export interface StoreDependencies {
 
 export interface RemoteClientDependencies extends StoreDependencies {
   accountAccessHolds?: ((accountId: string, proofDeviceId: string | null) => boolean) | undefined;
+  accountAccessPending?: ((accountId: string) => boolean) | undefined;
 }
 
 export interface ClientInput {

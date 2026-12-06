@@ -12,16 +12,17 @@ import { createApiAuthGate } from '../server-frame/api-auth-gate.js';
 import { createTunnelAuth } from '../tunnels/tunnel-auth.js';
 import { createUiAuth } from './ui-auth.js';
 import { createTerminalSocketUpgradeHandler } from '../terminal/socket-upgrade.js';
+import { createLiveMembers } from '../openchamber-account/live-members.js';
 
 const dirs = [];
 afterEach(async () => {
   for (const dir of dirs.splice(0)) await fs.rm(dir, { recursive: true, force: true });
 });
 
-const createStand = async ({ accountAccessHolds } = {}) => {
+const createStand = async ({ accountAccessHolds, accountAccessPending } = {}) => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'openchamber-relay-auth-'));
   dirs.push(dir);
-  const clients = createRemoteClientAuthRuntime({ fsPromises: fs, path, crypto, storePath: path.join(dir, 'remote-clients.json'), accountAccessHolds });
+  const clients = createRemoteClientAuthRuntime({ fsPromises: fs, path, crypto, storePath: path.join(dir, 'remote-clients.json'), accountAccessHolds, accountAccessPending });
   const uiAuth = createUiAuth({ password: '', clientAuthController: clients });
   const app = express();
   app.use((req, _res, next) => {
@@ -32,10 +33,46 @@ const createStand = async ({ accountAccessHolds } = {}) => {
   app.get('/api/config', (_req, res) => res.json({ ok: true }));
   app.get('/api/event', (_req, res) => res.json({ ok: true }));
   app.post('/auth/url-token', (req, res) => uiAuth.handleUrlAuthToken(req, res));
+  app.get('/auth/session', (req, res) => uiAuth.handleSessionStatus(req, res));
   return { app, clients, uiAuth };
 };
 
 describe('relay requests on a server without a UI password', () => {
+  it('tell a phone from the account to retry while the machine is still reading its key chain after a start, not that its session ended', async () => {
+    const members = createLiveMembers();
+    const { app, clients } = await createStand({
+      accountAccessHolds: (accountId, deviceId) => members.holds(accountId, deviceId),
+      accountAccessPending: (accountId) => members.pending(accountId),
+    });
+    const phone = await clients.createClient({ label: 'Phone', authMethod: 'account-grant', accountId: 'acc_1', accountDeviceId: 'dev_1', proofDeviceId: 'dev_1' });
+    const ask = (route) => request(app).get(route).set({ ...relayProofHeaders(), Authorization: `Bearer ${phone.token}` });
+
+    const loading = await ask('/auth/session');
+    expect(loading.status).toBe(503);
+    expect(loading.body).toEqual({ error: 'not_ready', code: 'account_access_loading', retryable: true });
+    expect(loading.headers['retry-after']).toBe('2');
+    expect((await ask('/api/config')).status).toBe(503);
+    expect((await request(app).post('/auth/url-token').set({ ...relayProofHeaders(), Authorization: `Bearer ${phone.token}` })).status).toBe(503);
+    members.noteStates([{ accountId: 'acc_1', keys: 'checking' }]);
+    expect((await ask('/auth/session')).status).toBe(503);
+
+    await members.observe({ members: async () => ({ head: { digest: 'h1' }, devices: [{ id: 'dev_1', revoked: false }] }) }, ['acc_1']);
+    expect((await ask('/auth/session')).status).toBe(200);
+  });
+
+  it('refuse a phone from the account plainly once the first key check failed', async () => {
+    const members = createLiveMembers();
+    const { app, clients } = await createStand({
+      accountAccessHolds: (accountId, deviceId) => members.holds(accountId, deviceId),
+      accountAccessPending: (accountId) => members.pending(accountId),
+    });
+    const phone = await clients.createClient({ label: 'Phone', authMethod: 'account-grant', accountId: 'acc_1', accountDeviceId: 'dev_1', proofDeviceId: 'dev_1' });
+    members.noteStates([{ accountId: 'acc_1', keys: 'rotating' }]);
+    expect((await request(app).get('/auth/session').set({ ...relayProofHeaders(), Authorization: `Bearer ${phone.token}` })).status).toBe(401);
+    members.noteStates([{ accountId: 'acc_1', keys: 'offline' }]);
+    expect((await request(app).get('/auth/session').set({ ...relayProofHeaders(), Authorization: `Bearer ${phone.token}` })).status).toBe(401);
+  });
+
   it('need a live client token while direct requests stay open', async () => {
     const { app, clients } = await createStand();
     const phone = await clients.createClient({ label: 'Phone' });

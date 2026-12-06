@@ -91,6 +91,51 @@ describe('mobile HTTP headers', () => {
     }
   });
 
+  test('a machine still reading its key chain after a restart is waited for quietly, not treated as a signed-out session', async () => {
+    installTestWindow();
+    let sessionAsks = 0;
+    const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const requestUrl = input instanceof Request ? input.url : String(input);
+      if (requestUrl.endsWith('/health')) return Response.json({ status: 'ok' });
+      if (requestUrl.endsWith('/auth/session')) {
+        sessionAsks += 1;
+        if (sessionAsks === 1) return Response.json({ error: 'not_ready', code: 'account_access_loading', retryable: true }, { status: 503 });
+        return Response.json({ authenticated: true, scope: 'client' });
+      }
+      return Response.json({ ok: true });
+    });
+    try {
+      await upsertMobileConnection({ label: 'Studio', candidates: [{ kind: 'direct', url: 'https://studio.example' }], clientToken: 'client-token', instanceId: 'instance-1' });
+      expect(await autoConnectLastInstance({ fast: false })).toEqual({ status: 'connected' });
+      expect(sessionAsks).toBe(2);
+      expect(getRuntimeApiBaseUrl()).toBe('https://studio.example');
+    } finally {
+      switchRuntimeEndpoint({ apiBaseUrl: '', clientToken: null });
+      fetchSpy.mockRestore();
+      restoreGlobals();
+    }
+  });
+
+  test('a launch keeps waiting for a loading machine only briefly and never reads it as a sign-out', async () => {
+    installTestWindow();
+    const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const requestUrl = input instanceof Request ? input.url : String(input);
+      if (requestUrl.endsWith('/health')) return Response.json({ status: 'ok' });
+      if (requestUrl.endsWith('/auth/session')) return Response.json({ error: 'not_ready', code: 'account_access_loading', retryable: true }, { status: 503 });
+      return Response.json({ ok: true });
+    });
+    try {
+      await upsertMobileConnection({ label: 'Studio', candidates: [{ kind: 'direct', url: 'https://studio.example' }], clientToken: 'client-token' });
+      const startedAt = Date.now();
+      expect(await autoConnectLastInstance({ fast: true })).toEqual({ status: 'unreachable', label: 'Studio' });
+      expect(Date.now() - startedAt).toBeLessThan(9_000);
+    } finally {
+      switchRuntimeEndpoint({ apiBaseUrl: '', clientToken: null });
+      fetchSpy.mockRestore();
+      restoreGlobals();
+    }
+  }, 15_000);
+
   test('leaving for the server list while a reconnect is saving its result keeps the phone off that server', async () => {
     installTestWindow();
     const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
