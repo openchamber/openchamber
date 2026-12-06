@@ -21,11 +21,11 @@ const PLUGIN_PACKAGE_JSON = `${JSON.stringify({
 export const AGENT_SHELL_PLUGIN_HELPERS = `const AGENT_SHELL_ENVIRONMENT_ROUTE = ${JSON.stringify(ROUTE)}
 const AGENT_SHELL_HOOK_TIMEOUT_MS = ${HOOK_TIMEOUT_MS}
 
-const askProjectEnvironment = async (target, invocation, base) => {
+const askProjectEnvironment = async (target, invocation, base, shell) => {
   const response = await fetch(target.url, {
     method: "POST",
     headers: { "content-type": "application/json", authorization: "Bearer " + target.token },
-    body: JSON.stringify({ directory: invocation.cwd, base, env: invocation.env }),
+    body: JSON.stringify({ directory: invocation.cwd, base, env: invocation.env, shell }),
     signal: AbortSignal.timeout(AGENT_SHELL_HOOK_TIMEOUT_MS),
   })
   if (!response.ok) return null
@@ -33,12 +33,17 @@ const askProjectEnvironment = async (target, invocation, base) => {
 }
 `;
 
-export const createAgentShellSetupCode = ({ callbackExpr }: { callbackExpr: string }) => `    if (ctx.shell?.hook) await ctx.shell.hook("create.before", async (invocation) => {
+export const createAgentShellSetupCode = ({ callbackExpr, storePowerShell = false }: {
+  callbackExpr: string;
+  storePowerShell?: boolean;
+}) => `    if (ctx.shell?.hook) await ctx.shell.hook("create.before", async (invocation) => {
       if (typeof invocation?.cwd !== "string" || !invocation.env || typeof invocation.env !== "object") return
       try {
         const target = (${callbackExpr})
         if (!target) return
-        const answer = await askProjectEnvironment(target, invocation, ctx.location?.directory)
+        const useStorePowerShell = ${storePowerShell} && process.platform === "win32" && !process.env.SHELL
+        const answer = await askProjectEnvironment(target, invocation, ctx.location?.directory, useStorePowerShell ? invocation.shell : undefined)
+        if (useStorePowerShell && typeof answer?.shell === "string") invocation.shell = answer.shell
         const changes = answer?.env
         if (!changes || typeof changes !== "object") return
         for (const [name, value] of Object.entries(changes)) if (typeof value === "string") invocation.env[name] = value
@@ -56,7 +61,7 @@ const agentShellCallback = () => {
 export default {
   id: ${JSON.stringify(PLUGIN_ID)},
   setup: async (ctx) => {
-${createAgentShellSetupCode({ callbackExpr: 'agentShellCallback()' })}
+${createAgentShellSetupCode({ callbackExpr: 'agentShellCallback()', storePowerShell: true })}
   },
 }
 `;
@@ -77,6 +82,7 @@ export const agentShellRequestSchema = z.object({
   directory: z.string().min(1),
   base: z.string().min(1).optional(),
   env: z.record(z.string(), z.string().optional()),
+  shell: z.string().optional(),
 });
 
 type AgentShellRequest = z.infer<typeof agentShellRequestSchema>;
@@ -101,14 +107,19 @@ export const agentShellChanges = async (runtime: Pick<EnvironmentRuntime, 'forAg
   )));
 };
 
-export const registerAgentShellEnvironmentRoute = (app: Application, express: Pick<ExpressFactory, 'json'>, { authorizeRequest, runtime }: {
+export const registerAgentShellEnvironmentRoute = (app: Application, express: Pick<ExpressFactory, 'json'>, { authorizeRequest, runtime, storePowerShell }: {
   authorizeRequest: (req: Pick<Request, 'socket' | 'headers'>) => boolean;
   runtime: Pick<EnvironmentRuntime, 'forAgentShell'>;
+  storePowerShell: (request: AgentShellRequest) => Promise<string | undefined>;
 }) => {
   app.post(ROUTE, express.json({ limit: '2mb' }), async (req, res) => {
     if (!authorizeRequest(req)) return res.status(401).json({ error: 'Unauthorized' });
     const request = agentShellRequestSchema.safeParse(req.body);
     if (!request.success) return res.status(400).json({ error: 'Invalid shell command' });
-    return res.json({ env: await agentShellChanges(runtime, request.data) });
+    const [env, shell] = await Promise.all([
+      agentShellChanges(runtime, request.data),
+      runsOnThisMachine(request.data.env) ? storePowerShell(request.data) : undefined,
+    ]);
+    return res.json({ env, shell });
   });
 };

@@ -1644,10 +1644,7 @@ const buildManagedOpenCodePath: typeof serverUtilsRuntime.buildManagedOpenCodePa
 
 const savesSecrets = !process.env.OPENCHAMBER_SPACE_IDLE_STOP_FILE;
 const environmentStore = createEnvironmentStore({ filePath: path.join(OPENCHAMBER_USER_CONFIG_ROOT, 'environment.json'), savesSecrets });
-const listConfiguredProjects = async () => {
-  const settings = await readSettingsFromDiskMigrated();
-  return sanitizeProjects(settings?.projects || []) ?? [];
-};
+const listConfiguredProjects = async () => sanitizeProjects((await readSettingsFromDiskMigrated())?.projects || []) ?? [];
 const environmentRuntime = composeEnvironmentRuntime({
   store: environmentStore,
   listProjects: listConfiguredProjects,
@@ -1655,6 +1652,9 @@ const environmentRuntime = composeEnvironmentRuntime({
   commandBaseEnv: () => ({ ...process.env, PATH: buildAugmentedPath() }),
   readOpenCodeServiceEnv: () => readOpenCodeServiceEnv(OPENCODE_CONFIG_DIR),
   isEnterpriseMode: () => isEnterpriseMode(),
+}, {
+  isBundledDesktop: () => process.env.OPENCHAMBER_RUNTIME === 'desktop' && !isExternalOpenCode && !ENV_SKIP_OPENCODE_START && lastOpenCodeLaunchDiagnostics?.wrapperType === 'bundled-server',
+  readConfig: (directory, signal) => openCodeSessionClient(directory).config.get(undefined, { signal }),
 });
 const staticRoutesRuntime = createStaticRoutesRuntime({
   fs,
