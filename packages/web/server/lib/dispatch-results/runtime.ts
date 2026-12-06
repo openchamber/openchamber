@@ -95,7 +95,12 @@ const deletedEventSchema = z.object({
   properties: z.object({ sessionID: z.string().min(1) }),
 });
 
-const dispatchEventSchema = z.union([deletedEventSchema, statusEventSchema]);
+const archivedEventSchema = z.object({
+  type: z.literal('session.archived'),
+  properties: z.object({ sessionID: z.string().min(1) }),
+});
+
+const dispatchEventSchema = z.union([deletedEventSchema, archivedEventSchema, statusEventSchema]);
 const errorCodeSchema = z.object({ code: z.string() });
 
 export type DispatchEntry = z.infer<typeof entrySchema>;
@@ -725,6 +730,12 @@ export function createDispatchResultsRuntime({
       }
       persist(changed).catch(() => undefined);
       arm(deletedSessionId);
+      return;
+    }
+
+    const archived = parsedData(archivedEventSchema.safeParse(payload));
+    if (archived) {
+      arm(archived.properties.sessionID);
       return;
     }
 

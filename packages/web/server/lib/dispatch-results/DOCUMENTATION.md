@@ -94,11 +94,21 @@ coming. A failed write leaves the chain running for the next one. A missing file
 is nothing pending; a file that is not JSON or has no `entries` array is moved
 aside as `dispatch-results.json.corrupt-<timestamp>`; a failed read keeps writes off
 until a load succeeds; one malformed entry is dropped alone. At most 200
-entries, oldest dropped with a warning. Every field after `dispatchedAt` is
+entries: a registration that finds 200 is refused (*Why a full file refuses
+the new entry*). Every field after `dispatchedAt` is
 optional, so a file an older server wrote still loads.
 
 Timers, retry counts and the in-flight guard are memory only: after a restart
 `start()` re-arms every watched session from a fresh tick.
+
+### Why a full file refuses the new entry
+
+Every entry in the file stands for a parent that was told its result will
+arrive, and a parent that was told so ends its turn and waits. Dropping one to
+make room broke that promise in silence: the parent never heard again, and
+only a server log said why (#7802). A refused registration is a promise not
+yet made: the tool answers `not-scheduled` and tells the agent to read the
+answer itself, so no agent waits for a message that cannot come.
 
 ## When the turn is over
 
@@ -208,14 +218,15 @@ idle record it covers (`targetIdleId`); a retry after a crash resends exactly
 those turns under that id, so OpenCode's 409 acknowledges them, and newer
 turns follow under a new id in the same tick. When the link goes (the user
 took the session over) or the session is archived, the follower is dropped
-without sending what came after; a parent that answers 404 drops it too; a
+without sending what came after. An archived session starts no turn, so its
+`session.archived` event ticks it at once, and its entry leaves the file
+without waiting for a restart. A parent that answers 404 drops it too; a
 deleted session still reports that it stopped. A session record that does
 not parse is a failed read and retries, never a lost link. A hand-over
 registers the session whether or not it is running, without a baseline when
 the last idle record could not be read (then the time taken before the hand-over
-began is the baseline). Over 200 entries, one-answer entries, the new one
-included, are evicted before followers; a registration that does not survive
-that is refused and the tool says no result is coming. An entry stored before
+began is the baseline). A registration for a pair that already has a follower
+folds into it and takes no new place, so it is accepted at 200 too. An entry stored before
 `targetIdleId` existed settles its delivery and keeps following from the newest
 idle record. A session the parent only sent a prompt to, one
 the user talks to, keeps the one-answer entry.
@@ -225,7 +236,7 @@ the user talks to, keeps the one-answer entry.
 The same data directory can be opened by two servers during development or a
 service replacement. Writing one server's full in-memory snapshot can move an
 unrelated follower's cursor backward or forget an outgoing message ID that the
-parent already accepted. Registration and eviction also use that snapshot, and
+parent already accepted. Registration also uses that snapshot, and
 a server that finds an existing follower uses its cursor. When concurrent
 registrations are promoted, the oldest pending registration wins unless a
 registration is already following or has an in-flight message. The lock
