@@ -108,6 +108,22 @@ It checks null and omitted arguments, valid navigation, repeated invocation,
 and rejection of malformed navigation. It is separate from `bun run test`
 because it needs VS Code's extension API and window.
 
+The managed restart check also runs in the extension host. On macOS or Linux,
+use a new test profile with `openchamber.apiUrl` empty and
+`openchamber.opencodeBinary` set to `<scratch>/opencode`. Keep your normal `HOME`.
+Set `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME`, `XDG_STATE_HOME` and
+`OPENCHAMBER_DATA_DIR` to directories under `<scratch>`. From `packages/vscode`, run:
+
+```bash
+bun x esbuild src/opencode-restart.integration.ts --bundle --platform=node \
+  --format=cjs --main-fields=module,main --external:vscode --outfile=<scratch>/restart.cjs
+```
+
+Use the VS Code launch arguments above with `OPENCHAMBER_RESTART_TEST_DIR` set
+to `<scratch>` and `--extensionTestsPath` pointing to `restart.cjs`. The fixture
+requires `node` on `PATH`. The test checks that a failed startup reports failure
+and that a retry reports success once the server is ready.
+
 </details>
 
 ## License

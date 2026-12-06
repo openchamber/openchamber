@@ -383,7 +383,9 @@ function spawnManagedOpenCodeServer(
   });
 }
 
-export function createOpenCodeManager(context: vscode.ExtensionContext): OpenCodeManager {
+export function createOpenCodeManager(
+  context: Pick<vscode.ExtensionContext, 'globalStorageUri' | 'extensionMode' | 'extensionPath'>,
+): OpenCodeManager {
   let server: ReturnType<typeof spawnManagedOpenCodeServer> | null = null;
   let serverEnv: NodeJS.ProcessEnv | null = null;
   let startupAbort: AbortController | null = null;
@@ -720,7 +722,7 @@ export function createOpenCodeManager(context: vscode.ExtensionContext): OpenCod
       if (revision !== lifecycleRevision) return false;
       lastStartAttempts = 1;
       await restartInternal(revision);
-      return revision === lifecycleRevision && (!useConfiguredUrl || status === 'connected');
+      return revision === lifecycleRevision && status === 'connected';
     });
   }
 
