@@ -50,7 +50,9 @@ type ForwardOptions<K extends TrackerProviderMethod> = {
   credential: ForwardCredential | null;
   account: { id: string; login: string | null } | null;
   input: TrackerProviderInputs[K];
+  serviceOwned?: boolean;
 };
+type ServiceAccount = { account: NonNullable<ProviderData['auth.status']['account']>; instance: string };
 export type ExtensionTrackerOptions = {
   descriptor: TrackerDescriptor;
   guest: Pick<TrackerGuest, 'id' | 'name' | 'packageRoot' | 'service' | 'capabilityGrants'>;
@@ -122,6 +124,7 @@ export function createExtensionTracker({
   const label = contribution.label;
   const tokenAuth = contribution.auth.token ?? null;
   const oauthAuth = contribution.auth.oauth ?? null;
+  const serviceLogin = contribution.auth.login ?? null;
   const fixedOrigin = contribution.instances.kind === 'fixed' ? contribution.instances.origin : null;
 
   let disposed = false;
@@ -153,7 +156,7 @@ export function createExtensionTracker({
   };
 
   function forward<K extends TrackerProviderMethod>(method: K, options: ForwardOptions<K>): Promise<ProviderData[K]>;
-  async function forward(method: TrackerProviderMethod, { instance, credential, account, input }: ForwardOptions<TrackerProviderMethod>) {
+  async function forward(method: TrackerProviderMethod, { instance, credential, account, input, serviceOwned = false }: ForwardOptions<TrackerProviderMethod>) {
     const current = await eligibleGuest();
     const timeoutMs = trackerProviderTimeoutMs(method);
     const grant = handles.mint({
@@ -162,7 +165,7 @@ export function createExtensionTracker({
       origin: instance,
       credential,
       deadline: now() + timeoutMs,
-      methods: isTrackerProviderWriteMethod(method) ? SOURCE_CONTROL_OUTBOUND_METHODS : READ_ONLY,
+      methods: serviceOwned ? [] : isTrackerProviderWriteMethod(method) ? SOURCE_CONTROL_OUTBOUND_METHODS : READ_ONLY,
     });
     try {
       let proxied;
@@ -207,7 +210,7 @@ export function createExtensionTracker({
       if (!envelope.success) throw malformed('not a tracker answer');
       if (!envelope.data.ok) {
         const { message, status, code } = envelope.data.error;
-        if (status === 401) {
+        if (status === 401 && !serviceOwned) {
           if (!grant.outbound.some((request) => request.status === 401)) throw malformed('a 401 the server did not give');
           throw callError(message, { status, code, kind: 'invalid-token' });
         }
@@ -245,12 +248,35 @@ export function createExtensionTracker({
     return { ...account, revision, credential: renewed };
   };
 
+  const serviceAccount = async (): Promise<ServiceAccount | null> => {
+    if (!serviceLogin) return null;
+    const data = await forward('auth.status', { instance: fixedOrigin, credential: null, account: null, input: {}, serviceOwned: true });
+    if (!data.account) return null;
+    const answered = data.instance === undefined ? null : normalizeTrackerInstance(data.instance);
+    const instance = fixedOrigin ?? answered;
+    if (!instance || (data.instance !== undefined && answered !== instance)) {
+      throw callError(`${label} answered something OpenChamber cannot use: auth.status names no server it can use`, {
+        status: 502, code: 'MALFORMED_PROVIDER_RESPONSE', kind: 'malformed',
+      });
+    }
+    requireLive();
+    const pinned = await accounts.pinServer(id, instance);
+    if (pinned.changed) void Promise.resolve().then(reconcile).catch(() => undefined);
+    return pinned.instance === instance ? { account: data.account, instance } : null;
+  };
+
+  const connectedNow = async () => currentAccount(await accounts.read(id)) !== null || await serviceAccount() !== null;
+
   const forwardAs = async <K extends TrackerProviderMethod>(method: K, input: TrackerProviderInputs[K]) => {
     requireLive();
     const stored = await accounts.read(id);
     const current = currentAccount(stored);
     const account = current ? await freshAccount(stored, current) : null;
-    if (!account || !stored) return null;
+    if (!account || !stored) {
+      const service = await serviceAccount();
+      if (!service) return null;
+      return forward(method, { instance: service.instance, credential: null, account: { id: service.account.id, login: service.account.login }, input, serviceOwned: true });
+    }
     try {
       return await forward(method, {
         instance: stored.instance,
@@ -338,8 +364,14 @@ export function createExtensionTracker({
     const current = currentAccount(stored);
     const connect = connectInfo(stored, origin ?? null);
     const views = (stored?.accounts ?? []).map((account) => toTrackerAccount(account, current !== null && account.id === current.id));
-    if (!current) return views.length > 0 ? { connected: false, accounts: views, connect } : { connected: false, connect };
-    return { connected: true, account: toTrackerAccount(current, true), accounts: views, connect };
+    if (current) return { connected: true, account: toTrackerAccount(current, true), accounts: views, connect };
+    const service = await serviceAccount();
+    if (service) {
+      const name = service.account.name ?? service.account.login ?? null;
+      const view: TrackerAccount = { id: service.account.id, name, user: { name, avatarUrl: service.account.avatarUrl ?? null }, current: true, status: 'valid', method: 'service' };
+      return { connected: true, account: view, accounts: [...views, view], connect: { ...connect, instance: service.instance } };
+    }
+    return views.length > 0 ? { connected: false, accounts: views, connect } : { connected: false, connect };
   };
 
   function withProvider<T extends ProviderItem | null>(item: T): WithProvider<T>;
@@ -460,7 +492,7 @@ export function createExtensionTracker({
     oauth.dropProvider(id);
     accounts.cancelConnect(id);
     if (!target) return { removed: false };
-    const removed = await accounts.removeAccount(id, target.id);
+    const removed = await accounts.removeAccount(id, target.id, { keepServer: serviceLogin !== null });
     void Promise.resolve().then(reconcile).catch(() => undefined);
     return { removed };
   };
@@ -470,8 +502,7 @@ export function createExtensionTracker({
     const kind = String(input?.kind ?? '').trim();
     const sessionId = String(input?.sessionId ?? '').trim();
     if (!isStatusKind(kind) || !sessionId) throw userError('kind and sessionId are required');
-    const stored = await accounts.read(id);
-    if (!currentAccount(stored)) return { connected: false };
+    if (!serviceLogin && !currentAccount(await accounts.read(id))) return { connected: false };
     if (!(await accounts.preferences(id)).sessionComments) return { connected: true, posted: false, skipped: 'disabled' };
     const existing = await accounts.sessionRecord(id, sessionId);
     if (existing?.[kind] === true) return { connected: true, posted: false, skipped: 'already-posted' };
@@ -569,7 +600,7 @@ export function createExtensionTracker({
       set: async (input: TrackerMappingRequest) => {
         requireLive();
         const paths = Object.fromEntries(Object.entries(input?.containerProjectPaths ?? {}).filter((entry): entry is [string, string] => isPrimitiveText(entry[1]) && Boolean(entry[1].trim())));
-        if (!currentAccount(await accounts.read(id))) return { connected: false };
+        if (!(await connectedNow())) return { connected: false };
         await accounts.setMapping(id, { defaultProjectPath: isMappingPath(input?.defaultProjectPath) && input.defaultProjectPath.trim() ? input.defaultProjectPath : null, containerProjectPaths: paths });
         const data = await forwardAs('containers.list', {});
         if (!data) return { connected: false };

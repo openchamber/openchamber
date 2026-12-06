@@ -555,6 +555,105 @@ describe('session comments on an extension tracker', () => {
   });
 });
 
+describe('a service-owned sign-in', () => {
+  const login = { kind: 'service', hint: 'Connect your account in the YouTrack panel' };
+  const signedIn = (server = { instance: INSTANCE }) => () => ({ ok: true, data: { account: { id: 'u-9', login: 'mona', name: 'Mona' }, ...server } });
+  const serviceHarness = async (auth = { login }, instances = contribution.instances) => {
+    const h = await harness({ guest: trackerGuest({ tracker: { ...contribution, instances, auth } }) });
+    h.answers['auth.status'] = signedIn();
+    return h;
+  };
+
+  it('a user tracker learns its server from the service, keeps it, and reads through a handle that reaches nothing', async () => {
+    const h = await serviceHarness();
+    const status = await h.tracker.auth.status();
+    expect(status).toMatchObject({ connected: true, account: { id: 'u-9', name: 'Mona', current: true, method: 'service' }, connect: { instance: INSTANCE } });
+    expect(h.calls[0].request).toMatchObject({ method: 'auth.status', session: { instance: null, account: null }, input: {} });
+    expect((await h.accounts.read('ext-youtrack')).instance).toBe(INSTANCE);
+    expect(h.reconcile).toHaveBeenCalled();
+
+    let refused;
+    h.answers['items.list'] = async (request) => {
+      refused = await h.outbound(request, { method: 'GET', path: '/api/issues' });
+      return { ok: true, data: { items: [summary()], cursor: null, hasMore: false } };
+    };
+    expect(await h.tracker.list({})).toMatchObject({ connected: true, items: [{ identifier: 'PROJ-1' }] });
+    expect(h.calls.at(-1).request.session).toMatchObject({ instance: INSTANCE, account: { id: 'u-9', login: 'mona' } });
+    expect(refused).toMatchObject({ status: 403, body: { error: { code: 'METHOD_NOT_ALLOWED' } } });
+  });
+
+  it('a null status hides the account but keeps the server, the mapping and the session comment switch', async () => {
+    const h = await serviceHarness();
+    await h.tracker.mapping.set({ defaultProjectPath: '/repo', containerProjectPaths: { 'p-2': '/ops' } });
+    await h.tracker.preferences.set({ sessionComments: true });
+    h.answers['auth.status'] = () => ({ ok: true, data: { account: null } });
+    // The kept server is not offered to the card's own sign-in: a typed address may still go elsewhere.
+    expect(await h.tracker.auth.status()).toMatchObject({ connected: false, connect: { instance: null } });
+    expect((await h.accounts.read('ext-youtrack')).instance).toBe(INSTANCE);
+    expect(await h.tracker.list({})).toEqual({ connected: false });
+    h.answers['auth.status'] = signedIn();
+    expect(await h.tracker.mapping.get()).toMatchObject({ connected: true, defaultProjectPath: '/repo', containers: [{ id: 'p-1', projectPath: null }, { id: 'p-2', projectPath: '/ops' }] });
+    expect(await h.tracker.preferences.get()).toEqual({ sessionComments: true });
+    // Another server's containers are not these: moving there forgets the mapping.
+    h.answers['auth.status'] = signedIn({ instance: 'https://other.example.com' });
+    expect(await h.tracker.auth.status()).toMatchObject({ connected: true, connect: { instance: 'https://other.example.com' } });
+    expect(await h.accounts.mapping('ext-youtrack')).toEqual({ defaultProjectPath: null, containerProjectPaths: {} });
+  });
+
+  it('a session that ends asks the service nothing while comments are off or the session never started on an item', async () => {
+    const h = await serviceHarness();
+    await h.tracker.auth.status();
+    const statusCalls = () => h.calls.filter((call) => call.request.method === 'auth.status').length - 1;
+    expect(await h.tracker.sessionStatus.post({ kind: 'completed', sessionId: 'ses_9', sessionOrigin: 'https://app.example.com' })).toMatchObject({ skipped: 'disabled' });
+    await h.tracker.preferences.set({ sessionComments: true });
+    expect(await h.tracker.sessionStatus.post({ kind: 'completed', sessionId: 'ses_9', sessionOrigin: 'https://app.example.com' })).toMatchObject({ skipped: 'not-started' });
+    expect(statusCalls()).toBe(0);
+    h.answers['comments.create'] = () => ({ ok: true, data: { comment: { id: 'c-1' } } });
+    expect(await h.tracker.sessionStatus.post({ kind: 'started', sessionId: 'ses_9', identifier: 'PROJ-1', sessionOrigin: 'https://app.example.com' })).toMatchObject({ posted: true });
+    expect(statusCalls()).toBe(1);
+    h.answers['auth.status'] = () => ({ ok: true, data: { account: null } });
+    expect(await h.tracker.sessionStatus.post({ kind: 'completed', sessionId: 'ses_9', sessionOrigin: 'https://app.example.com' })).toEqual({ connected: false });
+  });
+
+  it('an unanswered status is an error, never a signed-out tracker, and a 401 from the service writes nothing off', async () => {
+    const h = await serviceHarness();
+    h.failProxyWith(Object.assign(new Error('down'), { code: 'SERVICE_FAILED' }));
+    await expect(h.tracker.auth.status()).rejects.toMatchObject({ status: 503 });
+    h.failProxyWith(null);
+    h.answers['items.list'] = () => ({ ok: false, error: { message: 'The API token expired', status: 401 } });
+    await expect(h.tracker.list({})).rejects.toMatchObject({ status: 401, message: 'The API token expired' });
+    h.answers['items.get'] = () => ({ ok: false, error: { message: 'Signed in as someone else', status: 409, code: 'ACCOUNT_CHANGED' } });
+    await expect(h.tracker.get('PROJ-1')).rejects.toMatchObject({ status: 409, code: 'ACCOUNT_CHANGED' });
+    expect(await h.tracker.auth.status()).toMatchObject({ connected: true, account: { method: 'service' } });
+  });
+
+  it('the server the service names follows the rules of a typed one, and a fixed tracker keeps its own', async () => {
+    const h = await serviceHarness();
+    for (const server of [{ instance: 'http://yt.example.com' }, { instance: 'https://yt.example.com/issues' }, {}]) {
+      h.answers['auth.status'] = signedIn(server);
+      await expect(h.tracker.auth.status()).rejects.toMatchObject({ status: 502, code: 'MALFORMED_PROVIDER_RESPONSE' });
+    }
+    const fixed = await serviceHarness({ login }, { kind: 'fixed', origin: INSTANCE });
+    fixed.answers['auth.status'] = signedIn({});
+    expect(await fixed.tracker.auth.status()).toMatchObject({ connected: true, connect: { instance: INSTANCE } });
+    expect(fixed.calls[0].request.session.instance).toBe(INSTANCE);
+    fixed.answers['auth.status'] = signedIn({ instance: 'https://other.example.com' });
+    await expect(fixed.tracker.auth.status()).rejects.toMatchObject({ status: 502 });
+  });
+
+  it('a token account connected on the card is used first, and the service login takes over once it is disconnected', async () => {
+    const h = await serviceHarness({ token: contribution.auth.token, login });
+    await connect(h);
+    const before = h.calls.length;
+    expect(await h.tracker.auth.status()).toMatchObject({ connected: true, account: { id: 'u-1', method: 'token' } });
+    expect(h.calls.slice(before).map((call) => call.request.method)).not.toContain('auth.status');
+    await h.tracker.mapping.set({ defaultProjectPath: '/repo', containerProjectPaths: {} });
+    expect(await h.tracker.auth.disconnect()).toEqual({ removed: true });
+    expect(await h.tracker.auth.status()).toMatchObject({ connected: true, account: { id: 'u-9', method: 'service' }, connect: { instance: INSTANCE } });
+    expect(await h.accounts.mapping('ext-youtrack')).toMatchObject({ defaultProjectPath: '/repo' });
+  });
+});
+
 describe('the browser sign-in of an extension tracker', () => {
   const minted = { access_token: 'at-1', refresh_token: 'rt-1', token_type: 'bearer', expires_in: 3600 };
   const tokenServer = (payload = minted) => vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(payload), { status: 200, headers: { 'content-type': 'application/json' } })));
