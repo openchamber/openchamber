@@ -134,9 +134,12 @@ operation contracts belong to the runtime APIs and source-control modules.
   already there, and the tab is rewritten only when its scope changes, so a
   pending changed-file chip cannot loop through tab updates.
 - A changed-file chip settles once the turn snapshot does: a listed file is
-  revealed and scrolled to; a file missing from the snapshot falls back to the
-  working tree, selecting its nested repository or opening it outside any
-  repository, as the separate Changes view did.
+  revealed and scrolled to. On a miss, a fresh Git status in the file's
+  repository decides whether to reveal a working change or open the file in
+  the editor. A chip with a renamed file's previous path reveals its current
+  row. Staged entries and collapsed untracked folders count as working
+  changes. Failed reads keep the Changes path, and only files inside the
+  project are eligible for the editor fallback.
 - A file the panel is told to open is held at the top of the list until the
   reader moves it. Entries above it still load their diffs and grow, and a diff
   instance mounting shifts the shared scroller as it replaces content, so the
@@ -431,6 +434,12 @@ operation contracts belong to the runtime APIs and source-control modules.
   Git tab and the panel's and zones' active ids follow it.
 
 ## Decisions
+
+### Why a fresh Git status decides a turn chip's fallback
+
+The chip records a past edit. A commit outside the app can remove its working
+diff while the cached Changes list still has a row for it. The click asks the
+file's repository for the current list before choosing the editor.
 
 ### Why qualified remote bases and not bare local names
 
