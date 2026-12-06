@@ -107,3 +107,22 @@ test('settings that never opened register nothing', async () => {
 
   expect(registrations).toHaveLength(0);
 });
+
+test('settings asked for over a covering screen open in its overlay container, and the next opening is back in the page', async () => {
+  // Issue 8217: Add instance on the server unavailable screen opened Settings under that screen.
+  const { useSettingsOverlayContainer } = await import('./settingsOverlayContainer');
+  const overlays = document.body.appendChild(document.createElement('div'));
+  const render = (open: boolean) => act(async () => {
+    root.render(<I18nProvider><SettingsWindow open={open} onOpenChange={() => undefined} /></I18nProvider>);
+  });
+
+  useSettingsOverlayContainer.setState({ container: overlays });
+  await render(true);
+  expect(overlays.querySelectorAll('[role="dialog"]')).toHaveLength(1);
+
+  await render(false);
+  expect(useSettingsOverlayContainer.getState().container === null).toBe(true);
+  await render(true);
+  expect(overlays.querySelectorAll('[role="dialog"]')).toHaveLength(0);
+  expect(document.body.querySelectorAll('[role="dialog"]')).toHaveLength(1);
+});

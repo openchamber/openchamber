@@ -22,14 +22,19 @@ const restartActionFor = (unavailable: ServerUnavailability): RestartAction => {
 
 export const ServerUnavailableScreen: React.FC<{ apis: RuntimeAPIs }> = ({ apis }) => {
   const unavailable = useServerAvailabilityStore((state) => state.unavailable);
-  return unavailable ? <ServerUnavailableNotice unavailable={unavailable} settings={apis.settings} /> : null;
+  const [overlays, setOverlays] = React.useState<HTMLDivElement | null>(null);
+  return (
+    <>
+      {unavailable ? <ServerUnavailableNotice unavailable={unavailable} settings={apis.settings} overlays={overlays} /> : null}
+      <div ref={setOverlays} className="fixed start-0 top-0 z-[9998]" />
+    </>
+  );
 };
 
-const ServerUnavailableNotice: React.FC<{ unavailable: ServerUnavailability; settings: RuntimeAPIs['settings'] }> = ({ unavailable, settings }) => {
+const ServerUnavailableNotice: React.FC<{ unavailable: ServerUnavailability; settings: RuntimeAPIs['settings']; overlays: HTMLElement | null }> = ({ unavailable, settings, overlays }) => {
   const { t } = useI18n();
   const checking = useServerAvailabilityStore((state) => state.checking);
   const [busy, setBusy] = React.useState<'restart' | 'logs' | null>(null);
-  const [screen, setScreen] = React.useState<HTMLDivElement | null>(null);
   const restart = restartActionFor(unavailable);
   const remoteDesktop = isDesktopShell() && !isVSCodeRuntime() && !isDesktopLocalOriginActive();
 
@@ -63,7 +68,7 @@ const ServerUnavailableNotice: React.FC<{ unavailable: ServerUnavailability; set
       : t('connection.unavailable.server.remoteDescription');
 
   return (
-    <div ref={setScreen} className="fixed inset-0 z-[9998]" role="alertdialog" aria-modal="true" aria-labelledby="server-unavailable-title">
+    <div className="fixed inset-0 z-[9998]" role="alertdialog" aria-modal="true" aria-labelledby="server-unavailable-title">
       <AuthShell>
         <div className="flex w-full max-w-xs flex-col items-center gap-6 text-center">
           <div className="space-y-2">
@@ -89,7 +94,7 @@ const ServerUnavailableNotice: React.FC<{ unavailable: ServerUnavailability; set
           </div>
           {remoteDesktop ? (
             <div className="w-full">
-              <OverlayContainerContext.Provider value={screen}>
+              <OverlayContainerContext.Provider value={overlays}>
                 <DesktopHostSwitcherInline />
               </OverlayContainerContext.Provider>
             </div>

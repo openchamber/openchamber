@@ -3,7 +3,6 @@ import { Tooltip as BaseTooltip } from "@base-ui/react/tooltip"
 
 import { cn } from "@/lib/utils"
 import { GlassRedrawGuard } from "./glass-redraw-guard"
-import { OverlayContainerContext } from "./overlay-container"
 
 const MOBILE_LONG_PRESS_DELAY = 600
 const MOBILE_LONG_PRESS_CLOSE_DELAY = 1600
@@ -274,10 +273,9 @@ function TooltipContent({
   surface = "label",
   ...props
 }: ContentProps) {
-  const container = React.useContext(OverlayContainerContext)
   return (
     <TooltipPartBoundary>
-      <BaseTooltip.Portal container={container ?? undefined}>
+      <BaseTooltip.Portal>
         <BaseTooltip.Positioner sideOffset={sideOffset} side={side} align={align} anchor={anchor} className="z-50">
           <BaseTooltip.Popup
             data-slot="tooltip-content"
