@@ -32,6 +32,8 @@ import { createNodeEventSources } from './events.js';
 import type { NodeUiEvent } from './events.js';
 import { createNodesHost } from './host.js';
 import type { NodesHost } from './host.js';
+import type { ExternalEnrollRequest } from './enroll.js';
+import type { RelayRoute } from './registry.js';
 import { registerNodesRoutes } from './http.js';
 import { createNoTransitGuard, skipRemotesForHub } from './no-transit.js';
 import { createNodeSockets } from './sockets.js';
@@ -149,11 +151,14 @@ export interface MachinesHubAccess {
   getServerId: () => Promise<string | null>;
   readServerLabel: () => string;
   readProjectPaths: () => Promise<{ path: string }[]>;
+  addNode: (request: ExternalEnrollRequest) => ReturnType<NodesHost['add']>;
+  listNodes: NodesHost['list'];
 }
 
 export interface MachinesExtension {
   registerRoutes: (app: Application, express: ExpressFactory) => void;
   guard: RequestHandler;
+  beforeRelayDial?: (route: RelayRoute) => Promise<void>;
 }
 
 export function createMachinesRuntime<Settings>({ dataDir, version, readSettings, readSessionStates, openCodeClient, getServerId, authenticateClientToken, readSessionMetadata, updateSessionMetadata, globalEventHub, broadcastUiEvent, isSpaceSessionId = () => false, extend }: {
@@ -179,7 +184,7 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
     return { serverId, label: readServerLabel(), version };
   };
   const installSpec = () => process.env.OPENCHAMBER_NODE_INSTALL_SPEC?.trim() || `@openchamber/web@${version}`;
-  const relayClient = { appVersion: version, platform: process.env.OPENCHAMBER_RUNTIME || 'web' };
+  const relayClient = { appVersion: version, platform: process.env.OPENCHAMBER_RUNTIME || 'web', beforeDial: (route: RelayRoute) => extension?.beforeRelayDial?.(route) ?? Promise.resolve() };
   const host = createNodesHost({ registry, hubIdentity, controlDirectory: path.join(directory, 'ssh'), installSpec, relayClient, isBlocked: areRemoteMachinesBlocked });
 
   const readModels = cached(MODELS_TTL_MS, async () => {
@@ -316,6 +321,8 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
     getServerId,
     readServerLabel,
     readProjectPaths: async () => projectEntries((await readMachineSettings(readSettings)).projects).map((project) => ({ path: project.path })),
+    addNode: (request) => host.add(request),
+    listNodes: () => host.list(),
   }) ?? null;
 
   const routeRemotes = (spaces: RequestHandler): RequestHandler => {

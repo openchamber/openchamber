@@ -26,9 +26,10 @@ interface MachineRowProps {
   machine: Machine;
   onChange: (id: string, change: (previous: Machine | undefined) => Machine | null | undefined) => void;
   onSetUpAccount?: () => void;
+  fromAccount?: boolean;
 }
 
-export function MachineRow({ machine, onChange, onSetUpAccount }: MachineRowProps) {
+export function MachineRow({ machine, onChange, onSetUpAccount, fromAccount = false }: MachineRowProps) {
   const { t } = useI18n();
   const { isMobile } = useDeviceInfo();
   const [dialog, setDialog] = React.useState<'rename' | 'remove' | null>(null);
@@ -95,6 +96,7 @@ export function MachineRow({ machine, onChange, onSetUpAccount }: MachineRowProp
           <span className="min-w-0 space-y-0.5">
             <span className="flex items-center gap-2">
               <span dir="auto" className="truncate typography-ui-label" title={machine.name}>{machine.name}</span>
+              {fromAccount && <span className="shrink-0 rounded bg-[var(--surface-elevated)] px-1.5 typography-micro text-muted-foreground">{t('machineWork.accountMachines.badge')}</span>}
               <span className={cn('shrink-0 rounded px-1.5 typography-micro', reachTone[machine.reach])}>
                 {t(`settings.machines.reach.${machine.reach}`)}
               </span>

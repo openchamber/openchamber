@@ -5,7 +5,7 @@ import type { EnrollRequest, HubIdentity } from './enroll.js';
 import { NodeError, failureCode } from './errors.js';
 import type { NodeRecord, NodeRegistry, NodeRoute } from './registry.js';
 import { chooseRoute } from './route-choice.js';
-import { createRelayTunnels } from './routes/relay.js';
+import { createRelayTunnels, type RelayTunnelsOptions } from './routes/relay.js';
 import type { RelayTunnels } from './routes/relay.js';
 import { openRouteConnection, parseJsonAnswer, sendToNode } from './transport.js';
 import type { SocketTarget } from './upstream-socket.js';
@@ -107,7 +107,7 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
   registry: NodeRegistry;
   hubIdentity: () => Promise<HubIdentity>;
   controlDirectory: string | null;
-  relayClient: { appVersion: string; platform: string };
+  relayClient: Pick<RelayTunnelsOptions, 'appVersion' | 'platform' | 'beforeDial'>;
   relay?: RelayTunnels;
   headstart?: (() => Promise<void>) | undefined;
   now?: () => number;

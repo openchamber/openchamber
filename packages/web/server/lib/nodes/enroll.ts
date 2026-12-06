@@ -48,7 +48,23 @@ export interface HubIdentity {
 export type EnrollRequest =
   | { method: 'pairing'; link: string }
   | { method: 'password'; url: string; password: string | null }
-  | { method: 'ssh'; destination: string; port: number; command: string | null; install: boolean };
+  | { method: 'ssh'; destination: string; port: number; command: string | null; install: boolean }
+  | ExternalEnrollRequest;
+
+export interface ObtainedClient {
+  clientId: string;
+  clientKind: string | null;
+  token: string;
+}
+
+export interface ExternalEnrollRequest {
+  method: 'external';
+  source: string;
+  serverId: string;
+  label: string | null;
+  routes: NodeRoute[];
+  obtain: (connection: RouteConnection, route: NodeRoute, hub: HubIdentity) => Promise<ObtainedClient>;
+}
 
 export const assertSafeToSendSecret = async (url: string) => {
   const parsed = new URL(url);
@@ -293,9 +309,27 @@ export function createNodeEnrollment({ hubIdentity, context, installSpec }: { hu
     return withConnection(route, async (connection) => withRelayFallback(await enrollOver(route, connection, hub, () => redeemPairing(connection, pairing, hub), pairing.relayServerIds, 'ssh'), connection, pairing.relays.map(parseRelayRoute).find((route) => route !== null && context.relay.allows(route)) ?? null));
   };
 
+  const byExternal = async (request: ExternalEnrollRequest, hub: HubIdentity) => {
+    let lastError: Error | null = null;
+    for (const route of request.routes) {
+      if (route.kind === 'relay' && !context.relay.allows(route)) continue;
+      try {
+        return await withConnection(route, async (connection) => withRelayFallback(
+          await enrollOver(route, connection, hub, () => request.obtain(connection, route, hub), [request.serverId], request.source, request.label),
+          connection,
+          request.routes.find((candidate): candidate is RelayRoute => candidate.kind === 'relay') ?? null,
+        ));
+      } catch (error) {
+        lastError = error instanceof Error ? error : new Error(String(error));
+      }
+    }
+    throw lastError ?? new NodeError('node_unreachable', 'No route to this machine answered');
+  };
+
   const enroll = async (request: EnrollRequest) => {
     const hub = await hubIdentity();
     switch (request.method) {
+      case 'external': return byExternal(request, hub);
       case 'password': return byPassword(request.url, request.password, hub);
       case 'pairing': return byPairing(request.link, hub);
       case 'ssh': return bySsh(request.destination, request.port, request.command, request.install, hub);

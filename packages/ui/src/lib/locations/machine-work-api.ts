@@ -93,3 +93,21 @@ export const movedToOf = (metadata: unknown): SessionMovedTo | null => {
   const parsed = z.object({ openchamber: z.object({ movedTo: movedToSchema }).passthrough() }).passthrough().safeParse(metadata);
   return parsed.success ? parsed.data.openchamber.movedTo : null;
 };
+
+const accountMachineSchema = z.object({
+  deviceId: z.string(),
+  instanceId: z.string().nullable(),
+  serverId: z.string().nullable(),
+  name: z.string(),
+  surface: z.string(),
+  online: z.boolean(),
+  nodeId: z.string().nullable(),
+  state: z.enum(['connected', 'connecting', 'offline', 'needs-keys', 'failed', 'not-a-server']),
+  error: z.string().nullable(),
+});
+const accountMachinesAnswer = z.object({ machines: z.array(accountMachineSchema) });
+
+export type AccountMachine = z.infer<typeof accountMachineSchema>;
+
+export const listAccountMachines = async (signal?: AbortSignal) => (await request(`${nodesPath}/account-machines`, accountMachinesAnswer, { signal })).machines;
+export const connectAccountMachine = async (serverId: string) => (await request(`${nodesPath}/account-machines/${encodeURIComponent(serverId)}/connect`, accountMachinesAnswer, { method: 'POST' })).machines;

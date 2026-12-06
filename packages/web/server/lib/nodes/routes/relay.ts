@@ -35,6 +35,7 @@ export interface RelayTunnelsOptions {
   now?: () => number;
   createClient?: (options: RelayTunnelClientOptions) => RelayTunnelClient;
   allowsRelay?: (relayUrl: string) => boolean;
+  beforeDial?: (route: RelayRoute) => Promise<void>;
 }
 
 const sameEndpoint = (a: string, b: string) => {
@@ -90,7 +91,7 @@ const describeFailure = <Failure,>(error: Failure, status: RelayTunnelStatus) =>
   return new NodeError('node_unreachable', `The machine could not be reached through the relay: ${failureMessage(error)}`, { relayCloseCode: status.closeCode ?? null });
 };
 
-export function createRelayTunnels({ appVersion, platform, idleMs = IDLE_RETIRE_MS, terminalHoldMs = TERMINAL_HOLD_MS, now = Date.now, createClient = createRelayTunnelClient, allowsRelay = relayAllowedByPolicy }: RelayTunnelsOptions) {
+export function createRelayTunnels({ appVersion, platform, idleMs = IDLE_RETIRE_MS, terminalHoldMs = TERMINAL_HOLD_MS, now = Date.now, createClient = createRelayTunnelClient, allowsRelay = relayAllowedByPolicy, beforeDial = async () => undefined }: RelayTunnelsOptions) {
   const tunnels = new Map<string, Tunnel>();
   let closed = false;
 
@@ -150,7 +151,12 @@ export function createRelayTunnels({ appVersion, platform, idleMs = IDLE_RETIRE_
     return { client: tunnel.client, release };
   };
 
+  const dialIfNew = async (route: RelayRoute) => {
+    if (!tunnels.has(keyOf(route))) await beforeDial(route).catch(() => undefined);
+  };
+
   const request = (route: RelayRoute) => async ({ method = 'GET', path, headers = {}, body = null, timeoutMs = 0 }: StreamRequest): Promise<StreamAnswer> => {
+    await dialIfNew(route);
     const { client, release } = acquire(route);
     const abort = new AbortController();
     let answer: Readable | null = null;
@@ -186,6 +192,7 @@ export function createRelayTunnels({ appVersion, platform, idleMs = IDLE_RETIRE_
   };
 
   const openSocket = (route: RelayRoute) => async (target: SocketTarget) => {
+    await dialIfNew(route);
     const { client, release } = acquire(route);
     try {
       const token = await urlTokenOf(client, target.headers);

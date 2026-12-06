@@ -45,3 +45,8 @@ When this computer holds the account's keys, it opens an invitation and hands it
 ### Why the CLI's sleep keeps the process alive and the hub job's does not
 
 `openchamber host` has nothing else keeping Node running while it waits for an approval, so its poll timer must hold the process open until the run ends. A hub job runs inside a long-lived server; its timer is unreferenced so a job waiting on a person never delays shutdown.
+
+### Why the account's machines join the hub's registry as one more source
+
+The account and the hub each had a list of machines. A machine of the account is now added to the hub's registry like any other (`account-machines.ts`, source `account`): the hub asks the account service for a connect grant, signs the connect proof with this computer's account key, and redeems it on the machine as a client of kind `hub` (`/api/client-auth/account-grant/redeem` with `hubServerId`), over the routes the account lists (its LAN address and its signed relay route). The registry is keyed by server id, so a machine added by hand or over SSH and also in the account stays one row. It runs every three minutes, fifteen seconds after start, and when the Machines page reads `/api/openchamber/nodes/account-machines`; a machine that failed waits ten minutes unless the person presses Connect. Only an online server of the owner account with a signed relay route or a LAN address is connected, never a phone or a browser. Before the hub opens a new relay tunnel to such a machine it asks the account service to wake it, because an account machine keeps its relay host down while nobody uses it. Signing out leaves the rows; their tokens work again once the account is back, and machines added by hand never depend on it.
+

@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 
 const nodesPath = '/api/openchamber/nodes';
-const routeKind = z.enum(['direct', 'ssh']);
+const routeKind = z.enum(['direct', 'ssh', 'relay']);
 const slots = z.object({
   total: z.number().int().positive(),
   busy: z.number().int().nonnegative(),
