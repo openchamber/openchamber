@@ -167,6 +167,22 @@ test('text search does not match the unassigned marker', async () => {
   expect(visibleRows()).toEqual([]);
 });
 
+test('Reset all ignores a retired binding but includes a hidden customizable binding', async () => {
+  const { overviewFeatureAvailable, shortcutOverrides } = useUIStore.getState();
+  const legacyOverrides = { add_selection_to_chat: 'mod+alt+l' };
+  try {
+    useUIStore.setState({ overviewFeatureAvailable: false, shortcutOverrides: legacyOverrides });
+    await renderPage();
+    expect(document.body.textContent).not.toContain('Reset all');
+
+    await act(async () => useUIStore.setState({ shortcutOverrides: { ...legacyOverrides, open_overview: 'f8' } }));
+    expect(visibleRows()).not.toContain('open_overview');
+    expect(document.body.textContent).toContain('Reset all');
+  } finally {
+    await act(async () => useUIStore.setState({ overviewFeatureAvailable, shortcutOverrides }));
+  }
+});
+
 test('disabling Overview closes its recorder without discarding its saved shortcut', async () => {
   const { overviewFeatureAvailable, shortcutOverrides, setOverviewFeatureAvailable } = useUIStore.getState();
   try {

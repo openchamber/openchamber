@@ -31,7 +31,6 @@ import {
   shortcutRegistry,
   type ShortcutActionId,
 } from '@/lib/shortcuts';
-import { ShortcutRegistry } from '@/lib/shortcuts/registry';
 import { enabledGuestSurfaces } from '@/lib/guests/surfaces';
 import { getRuntimeUrlResolver } from '@/lib/runtime-url';
 import { useGuestsStore } from '@/lib/guests/store';
@@ -47,12 +46,9 @@ import { getCycledPrimaryAgentName } from '@/components/chat/mobileControlsUtils
 import { focusChatInput } from '@/components/chat/composer/editor/dom';
 import { createComposerInputRedirect, type ComposerInputRedirect } from '@/components/chat/composer/editor/inputRedirect';
 import {
-  addSelectionToChat,
   dismissActiveSelectionToolbar,
-  getActiveSelectionToolbarVersion,
   hasActiveSelectionToolbar,
-  invokeActiveSelectionAddToChat,
-} from '@/lib/addSelectionToChat';
+} from '@/lib/selectionToolbarScope';
 import { isIMECompositionEvent } from '@/lib/ime';
 import { useComposerAbortEscape } from './useComposerAbortEscape';
 import { getNextFavoriteModel } from '@/lib/modelRefs';
@@ -100,8 +96,6 @@ export const useKeyboardShortcuts = () => {
   });
   const themeModeRef = React.useRef(themeMode);
   const dispatcherRef = React.useRef<ShortcutDispatcher | null>(null);
-  const selectionToolbarDispatcherRef = React.useRef<ShortcutDispatcher | null>(null);
-  const selectionToolbarVersionRef = React.useRef(-1);
   const heldKeysRef = React.useRef<Set<string>>(new Set());
   const inputRedirectRef = React.useRef<ComposerInputRedirect | null>(null);
   if (!inputRedirectRef.current) inputRedirectRef.current = createComposerInputRedirect();
@@ -117,18 +111,6 @@ export const useKeyboardShortcuts = () => {
     });
   }
   const dispatcher = dispatcherRef.current;
-  if (!selectionToolbarDispatcherRef.current) {
-    const registry = new ShortcutRegistry();
-    registry.register('add_selection_to_chat', invokeActiveSelectionAddToChat);
-    selectionToolbarDispatcherRef.current = new ShortcutDispatcher({
-      registry,
-      getBinding: () => getEffectiveShortcutCombo(
-        'add_selection_to_chat',
-        useUIStore.getState().shortcutOverrides,
-      ),
-    });
-  }
-  const selectionToolbarDispatcher = selectionToolbarDispatcherRef.current;
 
   React.useEffect(() => { themeModeRef.current = themeMode; }, [themeMode]);
 
@@ -245,7 +227,6 @@ export const useKeyboardShortcuts = () => {
       });
     },
     open_settings: handleSettingsShortcut,
-    add_selection_to_chat: () => addSelectionToChat({ focusWhenEmpty: false }),
     toggle_sidebar: () => {
       const state = useUIStore.getState();
       if (state.isMobile) state.setSessionSwitcherOpen(!state.isSessionSwitcherOpen);
@@ -401,32 +382,16 @@ export const useKeyboardShortcuts = () => {
         }
       }
     };
-    const handleSelectionToolbarKeyDownCapture = (event: KeyboardEvent) => {
-      const version = getActiveSelectionToolbarVersion();
-      if (selectionToolbarVersionRef.current !== version) {
-        selectionToolbarVersionRef.current = version;
-        selectionToolbarDispatcher.clear();
-      }
-      if (!hasActiveSelectionToolbar()) return;
+    const handleSelectionToolbarEscapeCapture = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || !hasActiveSelectionToolbar()) return;
       if (isIMECompositionEvent(event)) {
-        selectionToolbarDispatcher.clear();
-        if (event.key === 'Escape') {
-          event.stopImmediatePropagation();
-        }
+        event.stopImmediatePropagation();
         return;
       }
-      if (event.key === 'Escape') {
-        selectionToolbarDispatcher.clear();
-        if (dismissActiveSelectionToolbar()) {
-          event.preventDefault();
-          event.stopImmediatePropagation();
-          resetAbortPriming();
-        }
-        return;
-      }
-      if (selectionToolbarDispatcher.dispatch(event)) {
+      if (dismissActiveSelectionToolbar()) {
         event.preventDefault();
         event.stopImmediatePropagation();
+        resetAbortPriming();
       }
     };
     const handleEscapeKeyDownCapture = (event: KeyboardEvent) => {
@@ -585,10 +550,9 @@ export const useKeyboardShortcuts = () => {
       heldKeysRef.current.clear();
       terminalZoomKeyCodes.clear();
       dispatcher.handleBlur();
-      selectionToolbarDispatcher.handleBlur();
     };
     window.addEventListener('keydown', handleKeyHoldDown, true);
-    window.addEventListener('keydown', handleSelectionToolbarKeyDownCapture, true);
+    window.addEventListener('keydown', handleSelectionToolbarEscapeCapture, true);
     window.addEventListener('keyup', handleKeyUp, true);
     window.addEventListener('keydown', handleTerminalShortcutCapture, true);
     window.addEventListener('keydown', handleEscapeKeyDownCapture, true);
@@ -622,7 +586,7 @@ export const useKeyboardShortcuts = () => {
       window.removeEventListener('focus', handleWindowFocus);
       if (windowFocusFrame !== null) cancelAnimationFrame(windowFocusFrame);
       window.removeEventListener('keydown', handleKeyHoldDown, true);
-      window.removeEventListener('keydown', handleSelectionToolbarKeyDownCapture, true);
+      window.removeEventListener('keydown', handleSelectionToolbarEscapeCapture, true);
       window.removeEventListener('keyup', handleKeyUp, true);
       window.removeEventListener('keydown', handleTerminalShortcutCapture, true);
       window.removeEventListener('keydown', handleEscapeKeyDownCapture, true);
@@ -632,5 +596,5 @@ export const useKeyboardShortcuts = () => {
       window.removeEventListener('keydown', handleAbortEscapeKeyDown);
       window.removeEventListener('blur', handleBlur);
     };
-  }, [childStores, currentSessionId, dispatcher, effectiveDirectory, handleAbortEscapeKeyDown, inputRedirect, resetAbortPriming, selectionToolbarDispatcher, sessionPhase]);
+  }, [childStores, currentSessionId, dispatcher, effectiveDirectory, handleAbortEscapeKeyDown, inputRedirect, resetAbortPriming, sessionPhase]);
 };

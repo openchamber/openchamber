@@ -2168,14 +2168,14 @@ one app-wide composer state is split per column:
   a hidden file.
 - **Pending text and context.** `setPendingInputText` and
   `setPendingSyntheticParts` take a target. Null is the main composer, which is
-  the chat on screen and what every surface acting on it writes to (quotes,
-  plugins, git dialogs, file selections, todo sends); a `/btw` fork, being that
+  the chat on screen and what every surface acting on it writes to (plugins,
+  git dialogs, file selections, todo sends); a `/btw` fork, being that
   same composer, takes those while it is expanded and the parent takes them once
   it is collapsed. A session id addresses the composer showing that session,
-  which is what text quoted inside a pinned chat and a reverted message's prompt
-  use; text addressed to a session no composer shows waits until one does. The
-  main chat's composer also waits until its deferred column shows the live
-  selection (`state/usePendingComposerText.ts`): a new-session draft opened with
+  which a reverted message's prompt uses; text addressed to a session no
+  composer shows waits until one does. The main chat's composer also waits
+  until its deferred column shows the live selection
+  (`state/usePendingComposerText.ts`): a new-session draft opened with
   a prompt, such as "resolve in new session" from a git conflict, leaves the
   prompt while the column still shows the previous session, and taking it then
   would save it into that session's draft. Preset

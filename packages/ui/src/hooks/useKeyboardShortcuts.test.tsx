@@ -8,7 +8,6 @@ import { ThemeSystemProvider } from '@/contexts/ThemeSystemContext';
 import { opencodeClient } from '@/lib/opencode/client';
 import { shortcutRegistry } from '@/lib/shortcuts';
 import { useConfigStore } from '@/stores/useConfigStore';
-import { useInputStore } from '@/sync/input-store';
 import { useSelectionStore } from '@/sync/selection-store';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { SyncProvider } from '@/sync/sync-context';
@@ -271,40 +270,22 @@ function createComposer(parent: HTMLElement) {
   return composer;
 }
 
-test('Ctrl+L adds a selection outside chat and yields to a sequence without one', async () => {
+test('a custom Focus input sequence works from a focused textarea', async () => {
   const previousOverrides = useUIStore.getState().shortcutOverrides;
   await withShortcutsMounted(async () => {
     const textarea = document.createElement('textarea');
-    textarea.value = 'alpha beta gamma';
     document.body.append(textarea);
     const composer = createComposer(document.body);
 
     try {
-      textarea.focus();
-      textarea.setSelectionRange(6, 10);
-      const selectedKey = new KeyboardEvent('keydown', {
-        key: 'l', code: 'KeyL', ctrlKey: true, bubbles: true, cancelable: true,
-      });
-      await act(async () => { textarea.dispatchEvent(selectedKey); await Promise.resolve(); });
-
-      expect(selectedKey.defaultPrevented).toBe(true);
-      expect(useInputStore.getState()).toMatchObject({
-        pendingInputText: '```md\nbeta\n```', pendingInputMode: 'append',
-      });
-      expect(document.activeElement).toBe(composer);
-      expect(textarea.selectionStart).toBe(textarea.selectionEnd);
-
-      useInputStore.getState().setPendingInputText(null);
-      useUIStore.setState({ shortcutOverrides: { ...previousOverrides, focus_input: 'mod+l i' } });
+      useUIStore.setState({ shortcutOverrides: { focus_input: 'mod+l i' } });
       textarea.focus();
       const leader = new KeyboardEvent('keydown', {
         key: 'l', code: 'KeyL', ctrlKey: true, bubbles: true, cancelable: true,
       });
-      await act(async () => { textarea.dispatchEvent(leader); await Promise.resolve(); });
-
+      await act(async () => { textarea.dispatchEvent(leader); });
       expect(leader.defaultPrevented).toBe(true);
       expect(document.activeElement).toBe(textarea);
-      expect(useInputStore.getState().pendingInputText).toBeNull();
 
       const completion = new KeyboardEvent('keydown', { key: 'i', code: 'KeyI', bubbles: true, cancelable: true });
       await act(async () => { textarea.dispatchEvent(completion); });
@@ -312,7 +293,6 @@ test('Ctrl+L adds a selection outside chat and yields to a sequence without one'
       expect(document.activeElement).toBe(composer);
     } finally {
       useUIStore.setState({ shortcutOverrides: previousOverrides });
-      useInputStore.getState().setPendingInputText(null);
     }
   });
 });

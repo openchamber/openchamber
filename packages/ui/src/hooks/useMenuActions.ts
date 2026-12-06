@@ -13,7 +13,6 @@ import { sessionEvents } from '@/lib/sessionEvents';
 import { createWorktreeSession } from '@/lib/worktreeSessionCreator';
 import { showOpenCodeStatus } from '@/lib/openCodeStatus';
 import { useI18n } from '@/lib/i18n';
-import { addSelectionToChat } from '@/lib/addSelectionToChat';
 import { navigateSessionHistory } from '@/lib/sessionNavigationHistory';
 import { canUseElectronDesktopIPC, invokeDesktop } from '@/lib/desktop';
 import { getNativeMenuShortcutCombos } from '@/lib/shortcuts';
@@ -77,7 +76,6 @@ type MenuAction =
   | 'toggle-terminal'
   | 'toggle-context-panel-expanded'
   | 'copy'
-  | 'add-selection-to-chat'
   | 'theme-light'
   | 'theme-dark'
   | 'theme-system'
@@ -259,10 +257,6 @@ export const useMenuActions = (
 
         case 'theme-system':
           setThemeMode('system');
-          break;
-
-        case 'add-selection-to-chat':
-          addSelectionToChat();
           break;
 
         case 'toggle-sidebar':

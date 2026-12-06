@@ -5,13 +5,6 @@ const normalizeLineBreaks = (value: string): string => value.replace(/\r\n?/g, '
 const isElement = (node: Node | null): node is Element => node?.nodeType === 1;
 export const trimSelectionValue = (value: string): string => normalizeLineBreaks(value).trim();
 
-export const formatCodeSelectionMarkdown = (code: string, language = ''): string => {
-  const normalizedCode = normalizeLineBreaks(code).replace(/\n$/, '');
-  const longestBacktickRun = Math.max(0, ...Array.from(normalizedCode.matchAll(/`+/g), (match) => match[0].length));
-  const fence = '`'.repeat(Math.max(3, longestBacktickRun + 1));
-  return `${fence}${language}\n${normalizedCode}\n${fence}`;
-};
-
 export const rangeToMarkdown = (range: Range, plainText: string): string => {
   const markdown = getMarkdownSelectionText(range);
   if (markdown !== null) return markdown;

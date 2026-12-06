@@ -9,6 +9,7 @@ import {
   formatShortcutForDisplay,
   getCustomizableShortcutActions,
   getEffectiveShortcutBinding,
+  getShortcutAction,
   isShortcutAvailable,
   isSingleChordShortcut,
   normalizeCombo,
@@ -35,7 +36,8 @@ const persistShortcutOverrides = (nextOverrides: Record<string, ShortcutCombo>) 
 
 const ResetAllShortcutsButton: React.FC = () => {
   const { t } = useI18n();
-  const hasOverrides = useUIStore((state) => Object.keys(state.shortcutOverrides).length > 0);
+  const hasOverrides = useUIStore((state) => Object.keys(state.shortcutOverrides)
+    .some((id) => getShortcutAction(id)?.customizable));
   const resetAllShortcutOverrides = useUIStore((state) => state.resetAllShortcutOverrides);
   const { confirm, dialog } = useConfirmDialog();
   return (
