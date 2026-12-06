@@ -10,6 +10,8 @@ import {
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useSessionPinnedStore } from '@/stores/useSessionPinnedStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
+import { getChildLinkVersion, getIndexedParentId, isChildPlacementPending, subscribeChildLinks } from '@/sync/session-children-window';
+import { isWindowedChildSession } from '@/lib/windowedChildSession';
 import { resolveGlobalSessionDirectory } from '@/stores/useGlobalSessionsStore';
 import { normalizePath } from '../utils';
 import { isChatDirectoryPath } from '@/lib/chatDirectories';
@@ -395,14 +397,19 @@ export const useSessionProjectCollection = ({
     () => withArchivedChildren(ordering.childrenMap, archivedSessions),
     [archivedSessions, ordering.childrenMap],
   );
+  const childLinkVersion = React.useSyncExternalStore(subscribeChildLinks, getChildLinkVersion, getChildLinkVersion);
   const nestedSessionIds = React.useMemo(() => {
+    const placementPending = isChildPlacementPending();
     const nested = new Set<string>();
     for (const [parentId, children] of childrenMap) {
-      if (!sessionById.has(parentId)) continue;
-      for (const child of children) nested.add(child.id);
+      const parentKnown = sessionById.has(parentId) || getIndexedParentId(parentId) !== null;
+      for (const child of children) {
+        if (parentKnown || (placementPending && isWindowedChildSession(child))) nested.add(child.id);
+      }
     }
     return nested;
-  }, [childrenMap, sessionById]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- childLinkVersion invalidates the window and index lookups
+  }, [childLinkVersion, childrenMap, sessionById]);
   const projectSessionIds = React.useMemo(
     () => new Set(structure.projectSessions.map((session) => session.id)),
     [structure.projectSessions],

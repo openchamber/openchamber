@@ -6,8 +6,16 @@ import { isWindowedChildSession } from '@/lib/windowedChildSession';
 type WindowDecision = { runtimeKey: string; windowed: boolean };
 
 let decision: WindowDecision | null = null;
+const decisionListeners = new Set<() => void>();
+
+export const subscribeChildSessionsWindowDecision = (listener: () => void): (() => void) => {
+  decisionListeners.add(listener);
+  return () => { decisionListeners.delete(listener); };
+};
 
 export const areChildSessionsWindowed = (): boolean => decision !== null && decision.runtimeKey === getRuntimeKey() && decision.windowed;
+
+export const isChildSessionsWindowDecided = (): boolean => decision !== null && decision.runtimeKey === getRuntimeKey();
 
 export const isHeldWindowChild = (session: Session): boolean => areChildSessionsWindowed() && isWindowedChildSession(session);
 
@@ -17,7 +25,10 @@ export const learnChildSessionsWindow = async (): Promise<boolean> => {
   const isCurrent = captureRuntimeInstance();
   const supported = await opencodeClient.supportsSessionWindow();
   if (!isCurrent()) return false;
-  if (decision?.runtimeKey !== runtimeKey) decision = { runtimeKey, windowed: supported };
+  if (decision?.runtimeKey !== runtimeKey) {
+    decision = { runtimeKey, windowed: supported };
+    for (const listener of decisionListeners) listener();
+  }
   return decision.windowed;
 };
 
