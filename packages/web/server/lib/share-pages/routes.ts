@@ -11,6 +11,10 @@ interface PageBody {
   html?: unknown;
   title?: unknown;
   source?: unknown;
+  action?: unknown;
+  accountId?: unknown;
+  root?: unknown;
+  message?: unknown;
 }
 
 interface PageErrorBody {
@@ -44,6 +48,9 @@ export const registerReceivedPageRoutes = (app: Application, runtime: ReturnType
   app.post(`${RECEIVED}/:receivedId/open`, express.json({ limit: '16kb' }), handle('Could not open the shared page', (req) => (
     runtime.open(req.params.receivedId, isPageBody(req.body) ? req.body.pin : undefined)
   )));
+  app.post(`${RECEIVED}/:receivedId/contact`, express.json({ limit: '16kb' }), handle('Could not mark the sender as compared', (req) => (
+    runtime.compareSender(req.params.receivedId, isPageBody(req.body) ? { root: req.body.root } : {})
+  )));
   app.get(`${RECEIVED}/:receivedId/document`, handle('Could not read the shared page', (req) => runtime.document(req.params.receivedId)));
   app.post(`${RECEIVED}/:receivedId/answer`, express.json({ limit: '64kb' }), handle('Could not send the answer', (req) => (
     runtime.answer(req.params.receivedId, req.body)
@@ -73,6 +80,14 @@ export const registerSharePageRoutes = (app: Application, runtime: ReturnType<ty
 
   app.post(`${BASE}/recipients/:recipientId/resend`, handle('Could not make a new link', (req) => (
     runtime.resendRecipient(req.params.sessionId, req.params.callId, req.params.recipientId)
+  )));
+
+  app.post(`${BASE}/recipients/:recipientId/contact`, express.json({ limit: '16kb' }), handle('Could not record the choice', (req) => (
+    runtime.chooseContact(req.params.sessionId, req.params.callId, req.params.recipientId, isPageBody(req.body) ? { action: req.body.action, accountId: req.body.accountId, root: req.body.root } : {})
+  )));
+
+  app.post(`${BASE}/send`, express.json({ limit: '128kb' }), handle('Could not send the message', (req) => (
+    runtime.sendMessage(req.params.sessionId, req.params.callId, { message: isPageBody(req.body) ? req.body.message : undefined })
   )));
 
   app.get(`${BASE}/preview`, handle('Could not read the shared page', (req) => runtime.preview(req.params.sessionId, req.params.callId)));

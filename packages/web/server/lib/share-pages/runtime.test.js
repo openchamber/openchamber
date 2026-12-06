@@ -6,7 +6,8 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ANSWER_AAD, DOCUMENT_AAD, deriveShareKeys, fromBase64Url, openJson, sealJson, toBase64Url } from './crypto.js';
-import { createSharePagesRuntime, parseShareRequest } from './runtime.js';
+import { createSharePagesRuntime } from './runtime.js';
+import { parseShareRequest } from './share-input.js';
 import { createSharePageStore, shareGroupId } from './store.js';
 
 const directories = [];
@@ -107,8 +108,23 @@ const share = (input) => parseShareRequest({ recipients: ['Юля', 'Denis'], ..
 describe('parseShareRequest', () => {
   it('reads the documented shape and JSON text of it', () => {
     expect(parseShareRequest('{"recipients":[" Yulia "],"expectAnswer":false}')).toEqual({
-      recipients: ['Yulia'], summary: null, expectAnswer: false, expiresInHours: undefined,
+      recipients: [{ label: 'Yulia', email: null }], summary: null, expectAnswer: false, expiresInHours: undefined, message: null, plan: null,
     });
+  });
+
+  it('reads emails, a message and a plan', () => {
+    expect(parseShareRequest({ recipients: ['Yulia <Yulia@Example.com>', 'denis@example.com', 'Olha'], message: ' Hi ' })).toMatchObject({
+      recipients: [{ label: 'Yulia', email: 'yulia@example.com' }, { label: 'denis@example.com', email: 'denis@example.com' }, { label: 'Olha', email: null }],
+      message: 'Hi',
+      plan: null,
+    });
+    expect(parseShareRequest({ recipients: ['Y'], plan: { steps: [{ title: 'One' }, { id: 'x', title: 'Two', detail: 'More' }] } }).plan).toEqual([
+      { id: 's1', title: 'One', detail: null }, { id: 'x', title: 'Two', detail: 'More' },
+    ]);
+    expect(() => parseShareRequest({ recipients: ['Y'], plan: { steps: [{ id: 'a', title: 'One' }, { id: 'a', title: 'Two' }] } })).toThrow(/twice/);
+    expect(() => parseShareRequest({ recipients: ['Y'], plan: { steps: [] } })).toThrow(/1 to 60 steps/);
+    expect(() => parseShareRequest({ recipients: ['Y'], message: 'x'.repeat(20_001) })).toThrow(/at most 20000/);
+    expect(() => parseShareRequest({ recipients: ['a@b.co', 'A <a@b.co>'] })).toThrow(/twice/);
   });
 
   it('refuses no one, too many, a name twice, and a bad expiry', () => {

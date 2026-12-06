@@ -5,6 +5,8 @@ export * from './device-keys.ts';
 export * from './enrolment.ts';
 export * from './page.ts';
 export * from './people.ts';
+export * from './pages/inbox.ts';
+export * from './pages/relay.ts';
 export * from './envelope.ts';
 export * from './errors.ts';
 export * from './head.ts';

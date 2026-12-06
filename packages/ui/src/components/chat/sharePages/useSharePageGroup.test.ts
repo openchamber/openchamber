@@ -4,7 +4,7 @@ import { isSharingTurnedOff, SharePageRequestError, type SharePageGroup } from '
 import { failedReadState, type SharePageGroupState } from './useSharePageGroup';
 
 const group: SharePageGroup = {
-  title: 'Pick', kind: 'questionnaire', expectAnswer: true, summary: null, expiresAt: 1, documentState: 'ready', recipients: [],
+  title: 'Pick', kind: 'questionnaire', expectAnswer: true, summary: null, expiresAt: 1, documentState: 'ready', message: null, plan: null, recipients: [],
 };
 const shown: SharePageGroupState = { group, error: null, missing: false, turnedOff: false };
 

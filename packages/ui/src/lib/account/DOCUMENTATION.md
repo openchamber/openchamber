@@ -1,0 +1,31 @@
+# Account on the phone
+
+## Ownership
+
+What the phone does with its own OpenChamber account without a server: keys (`phoneKeys.ts`, the `AccountKey` plugin), sign-in (`phoneAccount.ts`), the storage backend the Account page talks to (`phoneStorage.ts`), and pages people send to the account (`phonePages.ts`, wired to the device in `phonePagesNative.ts`). The crypto and the relay and directory wire shapes are `@openchamber/account-core`; the server's own copy of the receiving logic is `packages/web/server/lib/share-pages/account-inbox.ts`.
+
+## Invariants
+
+- Pages to the account are fetched for each signed-in phone account whose keys are ready, at start, on foreground, on a `page` push and when Pages opens. Every fetch is gated like the phone keys: allowed with no server runtime, or when the connected server says enterprise mode is off; and each request checks the enterprise flag again before it leaves (`beforeRequest`), so in enterprise mode nothing reaches the relay or the directory.
+- A share is fetched once: an opened, refused or gone share is recorded by its id until a week after its deadline. Each import is committed on its own. A definitive failure for one page (the sender's storage is gone, the page is refused) records it as refused and the round goes on; a transient one (429, 5xx, network) ends the round, keeps what was imported and retries on the next round.
+- Approval is bound to the runtime it was read for: a connected server must answer its policy route with a parsed policy saying `enterpriseMode: false` (`readConfirmedEnterpriseMode`; a 404 or a failure is not a yes), for that runtime generation. A runtime switch or an enterprise flag stops every later request and write of that round.
+- Sign-out marks the account as leaving synchronously before anything else (`phonePageGenerations.ts`) and clears the mark only after the credential is removed and the cleanup finished: while it is set no round, answer or compare starts for it, requests of a round that started earlier stop, and no write for that account and device lands after its cleanup.
+- An import is recorded only after its document's IndexedDB transaction completed.
+- Page keys, the context and manifest, the sender candidate, sender pins and the answer live in the `AccountKey` plugin's protected state, one entry per own account and device, like the keys' own state. The document stays as the relay sent it, sealed with the page key, in IndexedDB, and is opened in memory when shown.
+- Sender trust matches the server: nothing is pinned on receipt. A sender with no pin is unconfirmed. "Codes match" (button or scan) re-reads the directory's chain and, inside the serialized update, pins only the root that is both the page's and the directory's current one, and only when the pin is still the one read before the directory fetch (else `safety_code_changed`); a same-root pin only moves forward. Comparing a page from before a key change is refused as "Their keys changed since this page". Later pages verify against the pin and advance it; a different root shows as changed keys with the old code.
+- An answer goes out exactly as reviewed: no trimming or truncation on the phone; a summary or data past the limits is refused.
+- Sign-out (`forgetPhoneAccount`) deletes that account's pages, documents, pins and seen record.
+
+## Decisions
+
+### Why the phone receives its own pages and not through the connected server
+
+The push reaches the phone's account, while the server it is connected to may be signed in to another account or to none, so a page read only through the server would often never show. The server keeps receiving for its own account; the Pages list shows both, the phone's copy first.
+
+### Why the document is kept sealed and not as plain HTML in the keychain
+
+Shared documents run to megabytes, which the keychain is not built for. Keeping the relay's ciphertext in app storage and only its 32-byte key in protected state gives the document the same protection as the key without filling the keychain.
+
+Phone pages read the signed-in accounts from the keys event itself. Calling
+the keys runtime's `status()` from that listener announces again and recursed
+until the stack overflowed.

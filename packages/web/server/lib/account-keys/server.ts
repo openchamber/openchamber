@@ -92,6 +92,7 @@ export const startServerAccounts = ({ dataDir, appVersion, broadcast, forgetSync
   let browsers: BrowserDevices | null = null;
   const members = createLiveMembers();
   const channels = createAccountChannels({ openSocket: openOutboundWebSocket });
+  const signedOutListeners = new Set<(accountId: string) => void>();
   const account = startServerAccountRuntime({
     dataDir,
     appVersion,
@@ -103,6 +104,7 @@ export const startServerAccounts = ({ dataDir, appVersion, broadcast, forgetSync
     },
     onSignedOut: (accountId, deviceId) => {
       browsers?.forget(accountId);
+      for (const listener of signedOutListeners) listener(accountId);
       keys?.forget(accountId, deviceId).catch((error) => console.warn('[account-keys] could not remove the account\'s keys:', error instanceof Error ? error.message : error));
     },
   });
@@ -128,6 +130,10 @@ export const startServerAccounts = ({ dataDir, appVersion, broadcast, forgetSync
     browsers,
     members,
     channels,
+    onSignedOut(listener: (accountId: string) => void) {
+      signedOutListeners.add(listener);
+      return () => signedOutListeners.delete(listener);
+    },
     registerRoutes(app: Application) {
       registerAccountKeysRoutes(app, started);
     },

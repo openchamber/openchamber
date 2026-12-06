@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 
 import type { JsonValue } from '@/lib/opencode/model';
-import { buildShareUiDocument } from '@/share-document/page';
-import { buildShareHtmlDocument } from './shareDocument';
+import { buildShareRendererDocument } from '@/share-document/page';
+import { buildShareHtmlDocument, sharePageContent } from './shareDocument';
 
 /**
  * What the relay's viewer gets: a document that needs nothing from the
@@ -117,7 +117,7 @@ describe('a shared html page shown again with its answer', () => {
 describe('a shared ui page', () => {
     test('carries the program and the renderer inline, and nothing that ends its script early', () => {
         const bundle = 'var a="</script><script>alert(1)</script>",b="<!--";console.log(a,b);';
-        const source = buildShareUiDocument({ ui: 'root = Stack([Text("a </script> b")])', title: 'A <b> & "c"', expectAnswer: true, bundle });
+        const source = buildShareRendererDocument({ page: { ui: 'root = Stack([Text("a </script> b")])', title: 'A <b> & "c"', expectAnswer: true }, bundle });
         expect(EXTERNAL.test(source)).toBe(false);
         expect(source).toContain('<title>A &lt;b&gt; &amp; &quot;c&quot;</title>');
         // One script element for the program and one for the renderer, each closed only by its own end tag.
@@ -130,5 +130,22 @@ describe('a shared ui page', () => {
         const logged: string[] = [];
         new Function('console', renderer)({ log: (...values: string[]) => logged.push(...values) });
         expect(logged).toEqual(['</script><script>alert(1)</script>', '<!--']);
+    });
+});
+
+describe('a message or plan page', () => {
+    const page = { html: '', title: '', share: { recipients: ['yulia@example.com'], message: 'Pizza?' } };
+    const group = { title: 'Lunch', kind: 'message', expectAnswer: true, summary: null, expiresAt: 1, documentState: 'preparing' as const, message: 'Sushi instead?', plan: null, recipients: [] };
+
+    test('a message carries the text the user sent from the card, not the agent\'s draft', () => {
+        expect(sharePageContent(page, group, '')).toEqual({
+            data: { format: 'message', text: 'Sushi instead?', title: 'Lunch', expectAnswer: true },
+            source: { format: 'message', text: 'Sushi instead?', summary: null },
+        });
+    });
+
+    test('a plan carries its steps with their ids', () => {
+        const steps = [{ id: 's1', title: 'Move the index', detail: null }];
+        expect(sharePageContent(page, { ...group, kind: 'plan', message: null, plan: steps }, '').data).toEqual({ format: 'plan', steps, title: 'Lunch', expectAnswer: true });
     });
 });

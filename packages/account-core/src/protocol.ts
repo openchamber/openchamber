@@ -173,5 +173,7 @@ export const channelMessageSchema = z.discriminatedUnion('t', [
   z.object({ t: z.literal('enrolment') }),
   z.object({ t: z.literal('keys') }),
   z.object({ t: z.literal('revoked') }),
+  z.object({ t: z.literal('inbox') }),
+  z.object({ t: z.literal('share-state'), shareId: z.string().min(1).max(64) }),
 ]);
 export type ChannelMessage = z.infer<typeof channelMessageSchema>;

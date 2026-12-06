@@ -52,20 +52,25 @@ class NotificationService: UNNotificationServiceExtension {
     /// generic title in the clear, so the relay, Apple and Google never read them. Opens it
     /// with the key the app keeps in the App Group; on any failure the generic text stays.
     /// A push sealed to an OpenChamber account device carries `v2.` instead (openSealedV2).
-    /// The account itself sends one kind, `enrolment`, sealed under "account" in place of an
-    /// instance id (showEnrolment).
+    /// The account itself sends two kinds sealed under "account" in place of an instance id:
+    /// `enrolment` (showEnrolment) and `page` (showPage).
     private func openSealedText(into content: UNMutableNotificationContent, from request: UNNotificationRequest) {
         let pushInfo = request.content.userInfo
-        let enrolment = pushInfo["kind"] as? String == "enrolment"
-        let v2Scope = enrolment ? "account" : pushInfo["instanceId"] as? String
+        let kind = pushInfo["kind"] as? String
+        let fromAccount = kind == "enrolment" || kind == "page"
+        let v2Scope = fromAccount ? "account" : pushInfo["instanceId"] as? String
         guard let sealed = pushInfo["enc"] as? String,
-              !enrolment || sealed.hasPrefix("v2."),
+              !fromAccount || sealed.hasPrefix("v2."),
               let plaintext = sealed.hasPrefix("v2.") ? Self.openSealedV2(sealed, scope: v2Scope) : Self.openSealedV1(sealed),
               let opened = try? JSONSerialization.jsonObject(with: plaintext) as? [String: Any] else {
             return
         }
-        if enrolment {
+        if kind == "enrolment" {
             showEnrolment(opened, into: content)
+            return
+        }
+        if kind == "page" {
+            showPage(opened, into: content)
             return
         }
         if let title = opened["title"] as? String, !title.isEmpty {
@@ -103,6 +108,19 @@ class NotificationService: UNNotificationServiceExtension {
         content.userInfo = userInfo
     }
 
+    private func showPage(_ opened: [String: Any], into content: UNMutableNotificationContent) {
+        guard opened["kind"] as? String == "page",
+              let fromName = (opened["fromName"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !fromName.isEmpty else {
+            return
+        }
+        content.title = "New page"
+        content.body = "\(fromName) sent you a page"
+        var userInfo = content.userInfo
+        userInfo["url"] = "openchamber://pages"
+        content.userInfo = userInfo
+    }
+
     private static func openSealedV1(_ sealed: String) -> Data? {
         guard sealed.hasPrefix("v1."),
               let combined = Data(base64Encoded: String(sealed.dropFirst(3))),
@@ -118,7 +136,7 @@ class NotificationService: UNNotificationServiceExtension {
     /// || tag (16). The key is HKDF-SHA256 (empty salt, info "openchamber-push-v2") over ECDH with
     /// the app's `pushSealKeyV2`; the additional data is "scope.deviceId", tried for each
     /// account device id the app stored in `pushSealDeviceIdsV2`. The scope is the push's
-    /// instanceId, or "account" for an enrolment push. A point off the curve fails.
+    /// instanceId, or "account" for an account push. A point off the curve fails.
     private static func openSealedV2(_ sealed: String, scope: String?) -> Data? {
         guard let combined = Data(base64Encoded: String(sealed.dropFirst(3))),
               combined.count > 65 + 12 + 16,

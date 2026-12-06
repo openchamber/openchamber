@@ -5,6 +5,7 @@ import type { JsonValue, Metadata, ToolInput, ToolState } from "./model"
 import { opencodeNamespaceTool } from "./opencode-namespace-tools"
 import { normalizeToolName, type ToolName } from "./tool-name"
 import { commandPreview, labelPreview } from "./toolRowPreview"
+import { renderPageShareSchema, renderedShareIsAuthored, shareBesidePage, type RenderedPageShare } from "./renderPageShare"
 import { booleanish, optionalCount, optionalText } from "./toolInputSchemas"
 
 export { normalizeToolName, opencodeNamespaceTool, type ToolName }
@@ -148,24 +149,6 @@ type ParsedInput = z.infer<typeof inputSchema>
 
 const readInput = (input: ToolInput | undefined): ParsedInput => inputSchema.parse(input ?? {})
 
-const renderPageShareObjectSchema = z.object({
-  recipients: z.array(z.string()).catch([]),
-  summary: optionalText,
-  expectAnswer: booleanish,
-})
-
-const renderPageShareSchema = z.union([
-  renderPageShareObjectSchema,
-  z.string().transform((text, context) => {
-    try {
-      return JSON.parse(text)
-    } catch {
-      context.addIssue({ code: "custom", message: "share is not JSON" })
-      return z.NEVER
-    }
-  }).pipe(renderPageShareObjectSchema),
-])
-
 const renderPageFields = z.object({
   html: z.string().optional().catch(undefined),
   ui: z.string().optional().catch(undefined),
@@ -174,8 +157,6 @@ const renderPageFields = z.object({
   answerLater: booleanish,
   share: renderPageShareSchema.optional().catch(undefined),
 })
-
-export type RenderedPageShare = { recipients: string[]; summary?: string; expectAnswer?: boolean }
 
 const renderPageInputSchema = renderPageFields
   .extend({ parameters: renderPageFields.optional().catch(undefined) })
@@ -404,10 +385,10 @@ export function renderedPage(
   const spilled = spilledCallFields(state.input)
   const html = parsed.parameters?.html ?? parsed.html ?? spilled.html ?? ""
   const ui = parsed.parameters?.ui ?? parsed.ui ?? spilled.ui
-  const page = ui?.trim() ? { html: "", ui } : html.trim() ? { html } : null
+  const share = parsed.parameters?.share ?? parsed.share ?? spilled.share ?? shareBesidePage(state.input)
+  const page = ui?.trim() ? { html: "", ui } : html.trim() ? { html } : renderedShareIsAuthored(share) ? { html: "" } : null
   if (!page) return null
   const title = (parsed.parameters?.title ?? parsed.title ?? spilled.title)?.trim() || pageTitleFromHtml(html)
-  const share = parsed.parameters?.share ?? parsed.share ?? spilled.share
   if (share) {
     if (state.status !== "completed") return null
     const result = openChamberResultSchema.parse(state.metadata ?? {}).openchamber

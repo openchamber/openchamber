@@ -38,15 +38,10 @@ import {
   RENDER_PAGE_MAX_HTML_LENGTH,
   RENDER_PAGE_MAX_TITLE_LENGTH,
 } from '../openchamber-control/render-page.js';
-import {
-  SHARE_MAX_LABEL_LENGTH,
-  SHARE_MAX_RECIPIENTS,
-  SHARE_MAX_SUMMARY_LENGTH,
-  SHARE_MIN_HOURS,
-} from '../share-pages/runtime.js';
+import { SHARE_TOOL_PARAMETER } from '../share-pages/share-input.js';
 import { SECRET_CONNECTION_LOST_NOTE, SECRET_REQUEST_CLOSED_IN_CHAT_NOTE } from '../openchamber-control/secret-request.js';
 import { secretRunCommand, secretRunCommandLine } from '../openchamber-control/secret-run.js';
-import { RENDER_PAGE_UI_DESCRIPTION } from './render-tool.js';
+import { RENDER_PAGE_UI_DESCRIPTION, SHARE_FIELDS, shareFoldBlock } from './render-tool.js';
 import {
   ANSWER_FETCH_TIMEOUT,
   ANSWER_METADATA,
@@ -148,7 +143,7 @@ interface ToolEntryOptions {
   parameters: Record<string, ParameterSchema>;
   codeMode: boolean;
   answers?: { waitsWhen: string; closedInChatNote: string; connectionLostNote: string } | null;
-  secretRun?: boolean;
+  secretRun?: boolean; shareFields?: readonly string[] | null;
 }
 
 export interface ResultFields {
@@ -329,31 +324,6 @@ const RENDER_PARAMETER_PROPERTIES = {
   answerLater: { type: 'boolean', description: RENDER_PAGE_LATER_DESCRIPTION },
 };
 
-const RENDER_PAGE_SHARE_DESCRIPTION = [
-  "For an answer from someone other than this chat's user, such as a colleague. The user sends each link and PIN from the card; you never see them. Answers arrive later as messages: don't wait. Not with awaitAnswer or answerLater.",
-  "The reader knows nothing of this chat: say plainly what is decided, why, and what each option means; put background in the same page (Tabs, Details).",
-  "Answer controls as in awaitAnswer. Images: data: or local files only.",
-].join(' ');
-
-const RENDER_SHARE_PARAMETER = {
-  type: 'object',
-  description: RENDER_PAGE_SHARE_DESCRIPTION,
-  properties: {
-    recipients: {
-      type: 'array',
-      minItems: 1,
-      maxItems: SHARE_MAX_RECIPIENTS,
-      items: { type: 'string', maxLength: SHARE_MAX_LABEL_LENGTH },
-      description: 'One name per person, as the user said it',
-    },
-    summary: { type: 'string', maxLength: SHARE_MAX_SUMMARY_LENGTH, description: 'html only: one line on what the page asks' },
-    expectAnswer: { type: 'boolean', description: 'false: read-only page' },
-    expiresInHours: { type: 'number', minimum: SHARE_MIN_HOURS, description: 'Default and maximum two working days; shorter only if the user asks' },
-  },
-  required: ['recipients'],
-  additionalProperties: false,
-};
-
 const USAGE_PARAMETER_PROPERTIES = {
   providerId: { type: 'string', description: 'One provider, such as claude or codex, from an earlier read; omit for every configured provider' },
 };
@@ -526,7 +496,7 @@ const SECRET_RUN_PERMISSION = String.raw`        if (args.action === "secret.run
         }
 `;
 
-const createToolEntry = ({ name, description, definitions, parameters, codeMode, answers = null, secretRun = false }: ToolEntryOptions) => {
+const createToolEntry = ({ name, description, definitions, parameters, codeMode, answers = null, secretRun = false, shareFields = null }: ToolEntryOptions) => {
   const normalizeBooleans = booleanNormalizationBlock(parameters);
   const reviveDependsOn = dependsOnRevivalBlock(parameters);
   const [definition] = definitions;
@@ -540,7 +510,7 @@ const createToolEntry = ({ name, description, definitions, parameters, codeMode,
         type: "object",
         properties: {
           action: ${JSON.stringify(actionSchema.property)},
-          parameters: { type: "object", properties: ${JSON.stringify(parameters)}, additionalProperties: ${name === 'openchamber'}, description: "Inputs for the action; use an empty object when none are needed" },
+          parameters: { type: "object", properties: ${JSON.stringify(parameters)}, additionalProperties: ${name === 'openchamber' || shareFields !== null}, description: "Inputs for the action; use an empty object when none are needed" },
         },
         required: ${JSON.stringify(actionSchema.required)},
         // Models routinely put the inputs next to the action; the schema has to
@@ -565,7 +535,7 @@ const createToolEntry = ({ name, description, definitions, parameters, codeMode,
             if (revived !== null && typeof revived === 'object' && !Array.isArray(revived)) args.link = revived
           } catch {}
         }
-${reviveDependsOn}${actionSchema.normalize}${secretRunNormalize}${name === 'openchamber' ? undeclaredOnlyForLead(Object.keys(parameters)) : ''}${normalizeBooleans}        const actionTitles = ${JSON.stringify(AGENT_TOOL_ACTION_TITLES)}
+${reviveDependsOn}${actionSchema.normalize}${shareFoldBlock(shareFields)}${secretRunNormalize}${name === 'openchamber' ? undeclaredOnlyForLead(Object.keys(parameters)) : ''}${normalizeBooleans}        const actionTitles = ${JSON.stringify(AGENT_TOOL_ACTION_TITLES)}
         const title = Object.hasOwn(actionTitles, args.action) ? actionTitles[args.action] : args.action
         const progress = (extra) => context.progress({
           ${name}: {
@@ -651,8 +621,8 @@ export const buildAgentToolEntries = ({ includeControl, includeSchedule, include
     name: 'openchamber_render',
     description: includeShare ? `${RENDER_TOOL_DESCRIPTION}${RENDER_TOOL_SHARE_SENTENCE}` : RENDER_TOOL_DESCRIPTION,
     definitions: OPENCHAMBER_RENDER_ACTION_DEFINITIONS,
-    parameters: includeShare ? { ...RENDER_PARAMETER_PROPERTIES, share: RENDER_SHARE_PARAMETER } : RENDER_PARAMETER_PROPERTIES,
-    codeMode: false,
+    parameters: includeShare ? { ...RENDER_PARAMETER_PROPERTIES, share: SHARE_TOOL_PARAMETER } : RENDER_PARAMETER_PROPERTIES,
+    codeMode: false, shareFields: includeShare ? SHARE_FIELDS : null,
     answers: { waitsWhen: 'args.awaitAnswer === true', closedInChatNote: RENDER_PAGE_CLOSED_IN_CHAT_NOTE, connectionLostNote: RENDER_PAGE_CONNECTION_LOST_NOTE },
   }) : '',
   secret: includeSecret ? createToolEntry({

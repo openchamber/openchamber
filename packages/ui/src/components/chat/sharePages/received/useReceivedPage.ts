@@ -1,6 +1,7 @@
 import React from 'react';
 
 import { isVSCodeRuntime } from '@/lib/desktop';
+import { isPhonePageId } from '@/lib/received-pages/phoneIds';
 import { subscribeOpenchamberEvents } from '@/lib/openchamberEvents';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { fetchReceivedPage, fetchReceivedPagesConfig, type ReceivedPage } from '@/lib/received-pages/api';
@@ -53,6 +54,7 @@ export function useReceivedPage(receivedId: string | null) {
   React.useEffect(() => {
     if (!receivedId || isVSCodeRuntime()) return;
     void reload();
+    if (isPhonePageId(receivedId)) return subscribePhonePages(() => { void reload(); });
     let connected = false;
     return subscribeOpenchamberEvents((event) => {
       if (event.type === 'event-stream-ready') {
@@ -65,6 +67,18 @@ export function useReceivedPage(receivedId: string | null) {
 
   return { ...state, reload, accept, fail };
 }
+
+const subscribePhonePages = (listener: () => void) => {
+  let stop: (() => void) | null = null;
+  let live = true;
+  void import('@/lib/account/phonePagesNative').then(({ phonePages }) => {
+    if (live) stop = phonePages().subscribe(listener);
+  });
+  return () => {
+    live = false;
+    stop?.();
+  };
+};
 
 let configRequest: { key: string; promise: Promise<readonly string[]> } | null = null;
 

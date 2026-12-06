@@ -34,6 +34,7 @@ interface DeepLinkHandlers {
   openView?: (target: ViewTarget) => void;
   openChanges?: (options?: { path?: string; staged?: boolean }) => void;
   openSettings?: (section?: string) => void;
+  openPages?: () => void;
 }
 
 type ShortcutNewSessionIntent = { type: 'shortcut-new-session'; projectId?: string; text?: string; dictate?: boolean };
@@ -148,6 +149,11 @@ const execute = (intent: NavigationIntent): boolean => {
       return true;
 
 
+    case 'pages':
+      if (!handlers.openPages) return false;
+      handlers.openPages();
+      return true;
+
     case 'view':
       if (!handlers.openView) return false;
       handlers.openView(intent.target);
@@ -219,10 +225,11 @@ export const createDeepLinkQueue = <Intent extends { type: string } & InstanceTa
   };
 
   return {
-    take: (matches: (intent: Intent) => boolean): boolean => {
-      if (!pending || switching || !matches(pending)) return false;
+    take: (matches: (intent: Intent) => boolean): Intent | null => {
+      if (!pending || switching || !matches(pending)) return null;
+      const taken = pending;
       pending = null;
-      return true;
+      return taken;
     },
     apply: (intent: Intent): Promise<void> => {
       pending = intent;
@@ -250,12 +257,17 @@ useProjectsStore.subscribe((state, previous) => {
 });
 
 let openWelcomeAccount: (() => void) | null = null;
+let offlinePages: (() => void) | null = null;
 
 const isAccountSettings = (intent: NavigationIntent): boolean => intent.type === 'settings' && intent.section === 'account';
 
 const applyDeepLinkIntent = (intent: NavigationIntent): void => {
   if (openWelcomeAccount && isAccountSettings(intent)) {
     openWelcomeAccount();
+    return;
+  }
+  if (intent.type === 'pages' && offlinePages) {
+    offlinePages();
     return;
   }
   void queue.apply(intent);
@@ -266,6 +278,14 @@ export const routeAccountLinksToWelcome = (open: () => void): (() => void) => {
   if (queue.take(isAccountSettings)) open();
   return () => {
     if (openWelcomeAccount === open) openWelcomeAccount = null;
+  };
+};
+
+export const openPagesWhileOffline = (open: () => void): (() => void) => {
+  offlinePages = open;
+  if (queue.take((intent) => intent.type === 'pages')) open();
+  return () => {
+    if (offlinePages === open) offlinePages = null;
   };
 };
 

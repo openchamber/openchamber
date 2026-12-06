@@ -11,6 +11,7 @@ import { cn } from '@/lib/utils';
 import { EnrolmentRequest, type EnrolmentRequestActions } from './EnrolmentRequest';
 import { ExtensionRemovals } from './ExtensionRemovals';
 import { InvitePanel } from './InvitePanel';
+import { SafetyCodeSection } from './SafetyCodeSection';
 import { SignInsHereToo } from './SignInsHereToo';
 import { SyncKinds, type SyncKindActions } from './SyncKinds';
 
@@ -97,6 +98,8 @@ export const ReadyStorage: React.FC<{
           ))}
         </p>
       </div>
+
+      {keys.safetyCode ? <SafetyCodeSection code={keys.safetyCode} accountId={keys.accountId} root={keys.safetyRoot ?? null} /> : null}
 
       <InvitePanel invitation={keys.invitation ?? null} busy={busy} onOpen={onOpenInvitation} onClose={onCloseInvitation} />
 

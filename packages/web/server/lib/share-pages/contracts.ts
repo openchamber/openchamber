@@ -7,6 +7,12 @@ export interface ShareStoreOptions {
   now?: () => number;
 }
 
+export interface AccountPageKeys {
+  status(): { accountId: string; keys: string }[];
+  pageIdentity(accountId: string): Promise<import('@openchamber/account-core').PageIdentity | null>;
+  onChannel(listener: (accountId: string, message: { t: string; shareId?: string }) => void): () => void;
+}
+
 export interface ShareRelaySettings {
   privateRelay?: { relayUrl?: string } | null;
 }

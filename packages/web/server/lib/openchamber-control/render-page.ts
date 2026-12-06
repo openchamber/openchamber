@@ -171,7 +171,9 @@ export const isAgentPrompt = (metadata: AgentPromptInput['metadata']) => {
   return [fields(fields(record?.openchamber)?.promptedBy)?.sessionID, fields(record?.schedule)?.id].some((value) => isText(value) && value.trim() !== '');
 };
 
-const SHARED_NOTE = "Shown to the user in the chat with a card per recipient, where the user copies each link and PIN and sends them; you never get them. Each answer arrives later in this session as an <openchamber-share-answer> message. End your turn or go on with other work; don't wait, poll or ask the user to paste the answer.";
+const SHARED_NOTE = "Shown to the user in the chat with a card per recipient. A person named with an email gets it in their OpenChamber account; for anyone else the user copies a link and PIN and sends them; you never get them. Each answer arrives later in this session as an <openchamber-share-answer> message. End your turn or go on with other work; don't wait, poll or ask the user to paste the answer.";
+
+const SHARED_MESSAGE_NOTE = "Shown to the user in the chat as a draft with a card per recipient; nothing is sent until the user sends it from the card, possibly with edited text. Each reply arrives later in this session as an <openchamber-share-answer> message. End your turn or go on with other work; don't wait, poll or ask the user to paste the reply.";
 
 const SHARED_REMOTE_IMAGES_NOTE = "The page names https images: they show here but not on the shared page, which loads only data: and the local images the chat inlines.";
 
@@ -281,6 +283,9 @@ export const createRenderPageAction = ({ isEnabled, pageAnswers, hasUnreadChat, 
     throw new OpenChamberControlError(OPERATOR_CHILD_REFUSAL, 403);
   }
   const shareRequested = input.share !== undefined && input.share !== null;
+  if (!shareRequested && input.recipients !== undefined) {
+    throw new OpenChamberControlError('recipients belongs inside share: { "share": { "recipients": [...] } }. Nothing was shown or sent', 400);
+  }
   const sharing = shareRequested ? sharePages : null;
   if (shareRequested) {
     if (!sharing) throw new OpenChamberControlError('Sharing pages is not available on this server', 503);
@@ -296,6 +301,14 @@ export const createRenderPageAction = ({ isEnabled, pageAnswers, hasUnreadChat, 
   }
   const html = isText(input.html) ? input.html : '';
   const ui = isText(input.ui) ? input.ui : '';
+  const share = sharing ? sharing.parseRequest(input.share) : null;
+  if (sharing && share && (share.message !== null || share.plan !== null)) {
+    if (html.trim() || ui.trim()) throw new OpenChamberControlError('share.message and share.plan replace ui and html: send one of them', 400);
+    const title = (isText(input.title) ? input.title.trim() : '') || (share.plan ? 'Plan' : 'Message');
+    if (title.length > RENDER_PAGE_MAX_TITLE_LENGTH) throw new OpenChamberControlError(`title is ${title.length} characters; the limit is ${RENDER_PAGE_MAX_TITLE_LENGTH}`, 400);
+    const shared = await sharing.createGroup({ sessionId, callId, title, share });
+    return { title, shared: { recipients: shared.recipients, expiresAt: new Date(shared.expiresAt).toISOString() }, note: share.message !== null ? SHARED_MESSAGE_NOTE : SHARED_NOTE };
+  }
   if (html.trim() && ui.trim()) {
     throw new OpenChamberControlError('Send html or ui, not both', 400);
   }
@@ -316,8 +329,7 @@ export const createRenderPageAction = ({ isEnabled, pageAnswers, hasUnreadChat, 
   const withHidden = <Result>(result: Result, note: string) => (hidden
     ? { ...result, note: `${note} ${hidden.note}`, images: hidden.images }
     : { ...result, note });
-  if (sharing) {
-    const share = sharing.parseRequest(input.share);
+  if (sharing && share) {
     const shared = await sharing.createGroup({ sessionId, callId, title, share });
     const note = REMOTE_IMAGE_RE.test(html) ? `${SHARED_NOTE} ${SHARED_REMOTE_IMAGES_NOTE}` : SHARED_NOTE;
     return withHidden({ title, shared: { recipients: shared.recipients, expiresAt: new Date(shared.expiresAt).toISOString() } }, note);

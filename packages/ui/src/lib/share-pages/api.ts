@@ -1,16 +1,35 @@
 import { z } from 'zod';
 
+import type { JsonValue } from '@/lib/opencode/model';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 
 
-const SHARE_RECIPIENT_STATUSES = ['preparing', 'open', 'locked', 'answered', 'expired', 'cancelled', 'failed'] as const;
+const SHARE_RECIPIENT_STATUSES = ['draft', 'preparing', 'confirm', 'no-account', 'open', 'locked', 'answered', 'expired', 'cancelled', 'failed'] as const;
 
 const optionalText = z.string().nullish().catch(null).transform((value) => value || null);
 const optionalTime = z.number().finite().nullish().catch(null).transform((value) => value ?? null);
 
+const confirmSchema = z.object({
+  reason: z.enum(['first-contact', 'keys-changed']),
+  safetyCode: z.string().min(1),
+  previousSafetyCode: optionalText,
+  accountId: optionalText,
+  root: optionalText,
+}).nullish().catch(null).transform((value) => value ?? null);
+
+export type ShareContactConfirm = NonNullable<z.infer<typeof confirmSchema>>;
+
+const accountFields = {
+  delivery: z.enum(['link', 'account']).catch('link'),
+  email: optionalText,
+  contact: z.enum(['confirmed', 'unconfirmed']).nullish().catch(null).transform((value) => value ?? null),
+  confirm: confirmSchema,
+};
+
 const recipientSchema = z.object({
   recipientId: z.string().min(1),
   label: z.string(),
+  ...accountFields,
   status: z.enum(SHARE_RECIPIENT_STATUSES).catch('preparing'),
   link: optionalText,
   pin: optionalText,
@@ -23,6 +42,10 @@ const recipientSchema = z.object({
 
 export type ShareRecipient = z.infer<typeof recipientSchema>;
 
+const planStepSchema = z.object({ id: z.string().min(1), title: z.string(), detail: optionalText });
+
+export type SharePlanStep = z.infer<typeof planStepSchema>;
+
 const sharePageGroupSchema = z.object({
   title: z.string().catch(''),
   kind: z.string().catch(''),
@@ -30,6 +53,8 @@ const sharePageGroupSchema = z.object({
   summary: optionalText,
   expiresAt: optionalTime,
   documentState: z.enum(['preparing', 'ready']).catch('ready'),
+  message: optionalText,
+  plan: z.array(planStepSchema).nullish().catch(null).transform((value) => value ?? null),
   recipients: z.array(recipientSchema),
 });
 
@@ -52,9 +77,19 @@ export const isSharingTurnedOff = (error: Error): boolean => (
   error instanceof SharePageRequestError && error.status === 403 && error.code === 'enterprise_mode'
 );
 
+export const isSafetyCodeChanged = (error: Error): boolean => (
+  error instanceof SharePageRequestError && error.status === 409 && error.code === 'safety_code_changed'
+);
+
 const groupPath = (sessionId: string, callId: string) => (
   `/api/openchamber/sessions/${encodeURIComponent(sessionId)}/share-pages/${encodeURIComponent(callId)}`
 );
+
+const postJson = (body: Record<string, JsonValue>): RequestInit => ({
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify(body),
+});
 
 export async function fetchSharePageGroup(sessionId: string, callId: string): Promise<SharePageGroup> {
   const response = await runtimeFetch(groupPath(sessionId, callId));
@@ -62,14 +97,10 @@ export async function fetchSharePageGroup(sessionId: string, callId: string): Pr
   return sharePageGroupSchema.parse(await response.json());
 }
 
-export type SharePageSource = { format: 'ui' | 'html'; text: string; summary: string | null };
+export type SharePageSource = { format: 'ui' | 'html' | 'message' | 'plan'; text: string; summary: string | null };
 
 export async function postSharePageDocument(sessionId: string, callId: string, document: { html: string; title: string; source: SharePageSource }): Promise<SharePageGroup> {
-  const response = await runtimeFetch(`${groupPath(sessionId, callId)}/document`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(document),
-  });
+  const response = await runtimeFetch(`${groupPath(sessionId, callId)}/document`, postJson(document));
   if (!response.ok) throw await shareRequestFailure(response, 'Could not upload the shared page');
   return sharePageGroupSchema.parse(await response.json());
 }
@@ -100,10 +131,31 @@ export async function resendSharePageRecipient(sessionId: string, callId: string
   return sharePageGroupSchema.parse(await response.json());
 }
 
+export type ShareContactAction = 'send-anyway' | 'compared' | 'use-link';
+
+export async function chooseSharePageContact(
+  sessionId: string,
+  callId: string,
+  recipientId: string,
+  action: ShareContactAction,
+  shown: Pick<ShareContactConfirm, 'accountId' | 'root'> | null,
+): Promise<SharePageGroup> {
+  const body = action === 'use-link' || !shown ? postJson({ action }) : postJson({ action, accountId: shown.accountId, root: shown.root });
+  const response = await runtimeFetch(`${groupPath(sessionId, callId)}/recipients/${encodeURIComponent(recipientId)}/contact`, body);
+  if (!response.ok) throw await shareRequestFailure(response, 'Could not record the choice');
+  return sharePageGroupSchema.parse(await response.json());
+}
+
+export async function sendSharePageMessage(sessionId: string, callId: string, message: string): Promise<SharePageGroup> {
+  const response = await runtimeFetch(`${groupPath(sessionId, callId)}/send`, postJson({ message }));
+  if (!response.ok) throw await shareRequestFailure(response, 'Could not send the message');
+  return sharePageGroupSchema.parse(await response.json());
+}
+
 const waitingRecipientSchema = z.object({
   recipientId: z.string().min(1),
   label: z.string(),
-  delivery: z.string().catch('link'),
+  ...accountFields,
   status: z.enum(SHARE_RECIPIENT_STATUSES).catch('preparing'),
   link: optionalText,
   pin: optionalText,

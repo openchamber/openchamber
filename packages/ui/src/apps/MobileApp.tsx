@@ -74,7 +74,8 @@ import { toast } from '@/components/ui';
 import { SyncAppEffects } from './AppEffects';
 import { BusyDots } from '@/components/ui/busy-dots';
 import { MobileAccountKeysSheet } from './MobileAccountKeysSheet';
-import { MobileConnectionWelcome, type MobileConnectionNotice } from './MobileConnectionWelcome';
+import type { MobileConnectionNotice } from './MobileConnectionWelcome';
+import { MobileDisconnectedHome } from './MobileOfflinePages';
 import { MobileHeader } from './MobileHeader';
 import { MobileInstancesSurface } from './MobileInstancesSurface';
 import { MobileSessionsSheet } from './MobileSessionsSheet';
@@ -1195,12 +1196,7 @@ function MobileAppContent({ apis }: MobileAppProps) {
         </main>
       );
     }
-    return (
-      <MobileConnectionWelcome
-        onConnected={() => setConnectionEpoch((value) => value + 1)}
-        notice={autoConnectNotice}
-      />
-    );
+    return <MobileDisconnectedHome onConnected={() => setConnectionEpoch((value) => value + 1)} notice={autoConnectNotice} />;
   }
 
   if (!isConnected && !isReconnecting) {

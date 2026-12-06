@@ -11,7 +11,9 @@ import { getLocaleDirection, LOCALE_LABEL_KEYS, LOCALES, type Locale } from '@/l
 import { DEFAULT_DARK_THEME_ID, DEFAULT_LIGHT_THEME_ID } from '@/lib/theme/themes';
 import type { JsonValue } from '@/lib/opencode/model';
 import type { Theme } from '@/types/theme';
+import { MessageSharePage, PlanSharePage, type ShareSend } from './AuthoredSharePage';
 import { SHARE_DOCUMENT_MESSAGES } from './messages.generated';
+import type { SharePageData } from './page';
 import { setShareIntlLocale } from './shims/i18n';
 import { darkScheme, darkTheme, lightTheme } from './themes';
 
@@ -31,9 +33,8 @@ function useSchemeTheme(): Theme {
   );
 }
 
-export function SharePage({ source, takesAnswer, initialLocale, subscribeLocale, subscribeAnswer, submit }: {
-  source: string;
-  takesAnswer: boolean;
+export function SharePage({ page, initialLocale, subscribeLocale, subscribeAnswer, submit }: {
+  page: SharePageData;
   initialLocale: Locale;
   subscribeLocale: (listener: (locale: Locale) => void) => void;
   subscribeAnswer: (listener: (answer: JsonValue) => void) => void;
@@ -75,26 +76,22 @@ export function SharePage({ source, takesAnswer, initialLocale, subscribeLocale,
     setDarkThemePreference: noop,
   }), [currentTheme]);
 
-  const [sent, setSent] = React.useState<UiBlockAnswer | null>(null);
-  React.useEffect(() => subscribeAnswer((answer) => {
-    const data = uiBlockAnswerData.safeParse(answer);
-    if (data.success) setSent({ summary: '', data: data.data });
-  }), [subscribeAnswer]);
-  const host = React.useMemo<UiBlockHost>(() => ({
-    kind: 'page',
-    submit: sent || !takesAnswer ? null : async (answer) => {
-      await submit(answer.data, pageAnswerSummary(answer.summary));
-      setSent(answer);
-    },
-    answered: sent?.data ?? null,
-  }), [sent, submit, takesAnswer]);
+  const [sent, setSent] = React.useState<JsonValue | null>(null);
+  React.useEffect(() => subscribeAnswer(setSent), [subscribeAnswer]);
+  const send = React.useCallback(async (data: JsonValue, summary: string) => {
+    await submit(data, summary);
+    setSent(data);
+  }, [submit]);
+  const pageSend: ShareSend = sent !== null || !page.expectAnswer ? null : send;
 
   return (
     <I18nContext.Provider value={i18n}>
       <DirectionProvider direction={direction}>
         <ThemeSystemContext.Provider value={theme}>
           <TooltipProvider>
-            <UiBlock source={source} complete host={host} />
+            {'ui' in page ? <UiSharePage source={page.ui} sent={sent} send={pageSend} />
+              : page.format === 'message' ? <MessageSharePage title={page.title} text={page.text} sent={sent} send={pageSend} />
+                : <PlanSharePage title={page.title} steps={page.steps} sent={sent} send={pageSend} />}
           </TooltipProvider>
         </ThemeSystemContext.Provider>
       </DirectionProvider>
@@ -102,3 +99,12 @@ export function SharePage({ source, takesAnswer, initialLocale, subscribeLocale,
   );
 }
 
+function UiSharePage({ source, sent, send }: { source: string; sent: JsonValue | null; send: ShareSend }) {
+  const answered = React.useMemo(() => uiBlockAnswerData.safeParse(sent).data ?? null, [sent]);
+  const host = React.useMemo<UiBlockHost>(() => ({
+    kind: 'page',
+    submit: send ? async (answer: UiBlockAnswer) => { await send(answer.data, pageAnswerSummary(answer.summary)); } : null,
+    answered,
+  }), [answered, send]);
+  return <UiBlock source={source} complete host={host} />;
+}

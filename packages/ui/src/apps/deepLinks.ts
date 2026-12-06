@@ -18,6 +18,7 @@ export type DeepLinkIntent =
   | { type: 'settings'; section?: string; providerId?: string }
   | { type: 'changes'; path?: string; staged?: boolean }
   | { type: 'view'; target: ViewTarget }
+  | { type: 'pages' }
   | { type: 'account-link'; link: AccountLink };
 
 const trimSlashes = (value: string): string => value.replace(/^\/+|\/+$/g, '');
@@ -107,6 +108,9 @@ export function parseDeepLink(raw: string | null | undefined): DeepLinkIntent | 
 
     case 'status':
       return { type: 'status' };
+
+    case 'pages':
+      return { type: 'pages' };
 
     case 'settings': {
       const section = rest[0] || query.get('section') || undefined;
