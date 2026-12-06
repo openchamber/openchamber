@@ -406,8 +406,10 @@ delivery-id header of a `generic` sender.
   relay encrypts each event to this machine's relay encryption key on arrival
   and keeps it until this server collects it (the relay's `src/hooks/`). The
   server syncs its hooks (each with whether it accepts now), collects and
-  acknowledges once a minute while it has a webhook, at start, and when the
-  relay nudges its live control socket (`hook-event`). Directly:
+  acknowledges once a minute while it has a webhook, at start, when the
+  relay nudges its live control socket (`hook-event`), and, on a signed-in
+  machine that keeps its relay closed while idle, when the account channel
+  says the mailbox holds an event (`{ t: 'hook' }`, `../openchamber-account`). Directly:
   `POST /api/hooks/<id>` on this server, for a tunnel or a public address. That
   route is outside UI and tunnel auth (`isRouteGatedApiRequest`); the id and the
   service's signature are its authentication.
@@ -450,6 +452,36 @@ delivery-id header of a `generic` sender.
   type, counts as the body), else text; headers without any whose name says signature, token, secret,
   authorization, cookie, api key or password. Its args may be up to 3 000 000
   characters as JSON (a script's own call keeps 50 000).
+- **Reply.** `reply(text)` (1 to 60 000 characters, trimmed, checked in the
+  sandbox like `ask()`'s question) posts the text as a comment where the event
+  came from and resolves to `{ url }` (`webhooks/reply.ts`). GitHub: the
+  issue or pull request of the body (`repository.full_name`, `issue.number`
+  or `pull_request.number`, the host from `repository.html_url`, so GitHub
+  Enterprise works), posted with the machine's connected account for that
+  host. Linear: `data.issueId` of a `Comment` event, `data.id` of an `Issue`
+  event, posted with the connection of the body's `organizationId`. It works
+  only in a run a trigger started (`fromTrigger`, which no `workflow.run` can
+  set, so made-up `args.trigger` aims nowhere) whose `args.trigger` is a
+  `github` or `linear` webhook; anything else, an event with no issue, a
+  missing connection, a failed post and forced read-only reject in the script,
+  and the script may catch them. Forced read-only refuses it because the
+  agents of such a run read whatever the event pointed at and a public comment
+  would carry it out; a trigger's own `readOnly: true` still allows replies,
+  since the user chose it. The log names the comment's url, never the text.
+  A posted reply is recorded as a completed step named `reply`, keyed by its
+  text and occurrence, and saved at once: a run resumed from its saved state
+  gets the url from psychoscript's durable call, and a replayed script or a
+  later attempt (through the carried steps) finds the step and returns its url
+  without posting. A refused or failed reply is not recorded, so a later
+  attempt tries again. A reply in flight keeps the run from parking. A process
+  that dies after the service took the comment and before the step is saved
+  posts it again on the next attempt.
+- **Own replies.** A reply is a comment by the machine's own account, so a
+  workflow on comment events would hear its reply and answer it again, without
+  end. A GitHub reply ends with an HTML comment marker GitHub does not show,
+  and the machine remembers each reply's url for an hour (Linear's markdown is
+  not known to hide a marker); a delivery about such a comment is `filtered`
+  and starts nothing (`webhooks/own-replies.ts`).
 - **Read-only agents.** `readOnly: true` stores `readOnly` on the run, and
   every agent it starts, fork or fresh, is created with the session rules
   `* deny`, then `read`, `grep`, `glob` (and the answer tool when asked for a
@@ -995,6 +1027,18 @@ in a later attempt cannot hand its older branch's session to a new fork call.
 A named call whose saved session OpenCode reports as not found runs again
 instead of replaying, because every fork of it would fail on each resume; a
 read that fails any other way keeps the replay.
+
+### Why a reply is kept as a step and not in a list of its own
+
+A posted `reply()` must survive the same replays as a step: within an attempt,
+across a saved state from another build, and into a later attempt. Steps
+already are saved, carried forward and shown in the panel, so a reply is a
+completed step named `reply` with `{ url }` as its result, under a `reply-`
+key no `step()` can produce. A list of its own was weighed and dropped: it
+would need the store schema, carrying and the panel to learn a fifth kind of
+record for what a step already holds. A refusal comes back from the host as
+`{ error }` rather than a thrown error, since a host call that throws fails
+the whole run, and a refused reply should be something the script can catch.
 
 ### Why a schema answer goes through a tool and not the final text
 

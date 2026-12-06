@@ -255,8 +255,13 @@ grant redeem route belong to `client-auth`; push sealing and sending belong to
   five minutes (`RELAY_IDLE_RETIRE_MS`, also counted from the notice when
   nobody connects), and a new notice extends it. The end reconciles the relay,
   which stops the host through `stop()`, the host closing its own sockets.
-  No timer runs while no window is open. Other notice types (storage notices)
-  are ignored here.
+  No timer runs while no window is open.
+- A notice `{ "t": "hook", "instanceId" }` for this machine's instance means
+  the relay's webhook mailbox holds an event for it and no relay host was
+  connected to hear the relay's own nudge (the hosted relay asks the API, which
+  sends it to the machine that claimed the relay id). It runs the webhook
+  collect at once (`onHookEvent`) without opening the relay; the minute poll
+  stays as the fallback. Other notice types (storage notices) are ignored here.
 - `attachServerAccount` and `attachAccountWake` return a `dispose` that drops
   the wake's channel subscription, drops their access and relay-state subscriptions and disposes
   the wake window, after which `open` and `end` never reconcile the relay.

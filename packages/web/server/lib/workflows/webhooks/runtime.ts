@@ -24,7 +24,7 @@ import {
   scriptHeaders,
   verifyDelivery,
 } from './providers.js';
-import type { InboundDelivery } from './providers.js';
+import type { InboundDelivery, JsonRecord } from './providers.js';
 import { HookRelayError } from './relay-client.js';
 import type { HookRelayClient } from './relay-client.js';
 import type { RelayPublicJwk } from '../../relay/key-store.js';
@@ -67,6 +67,7 @@ interface WebhooksOptions {
   isEnabled: () => Promise<boolean>;
   isBlocked: () => boolean;
   forcesReadOnly?: () => boolean;
+  isOwnReply?: (provider: WebhookTrigger['webhook'], json: JsonRecord | null) => boolean;
   relay: HookRelayClient;
   relayBase: () => Promise<string | null>;
   identity: () => Promise<{ hostEncPubJwk: RelayPublicJwk; hostEncPrivateKey: CryptoKey }>;
@@ -105,6 +106,7 @@ export const createWorkflowWebhooks = ({
   isEnabled,
   isBlocked,
   forcesReadOnly = () => false,
+  isOwnReply = () => false,
   relay,
   relayBase,
   identity,
@@ -177,9 +179,11 @@ export const createWorkflowWebhooks = ({
     if (facts.ping) return answer(hook.key, { ...described, outcome: 'ping' });
     const seenKeys = [facts.deliveryId, relayEventId ? `relay:${relayEventId}` : null].filter((key): key is string => key !== null);
     if (seenKeys.some((key) => hook.seen[key] !== undefined)) return answer(hook.key, { ...described, outcome: 'duplicate' }, { duplicate: true });
-    if (!matchesEvents(trigger.events, facts)) {
+    const skipped = !matchesEvents(trigger.events, facts) ? 'Not one of the events meta.triggers lists'
+      : isOwnReply(trigger.webhook, json) ? 'A comment a workflow reply on this machine posted' : null;
+    if (skipped) {
       await markSeen(hook.key, seenKeys);
-      return answer(hook.key, { ...described, outcome: 'filtered', reason: 'Not one of the events meta.triggers lists' });
+      return answer(hook.key, { ...described, outcome: 'filtered', reason: skipped });
     }
 
     const ref = crypto.randomBytes(12).toString('base64url');

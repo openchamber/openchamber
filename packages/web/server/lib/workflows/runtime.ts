@@ -19,6 +19,7 @@ import { readWorkflowProcessStart } from './process-owner.js';
 import { createSavedWorkflows } from './saved.js';
 import { WorkflowScriptError, parseWorkflowScript, plannedPhases } from './script.js';
 import { isWorkflowRunId } from './store.js';
+import { createWorkflowReplies } from './webhooks/reply.js';
 import type { WorkflowRun } from './store.js';
 import type { AnswerSlot, DeliveredTurn, Ending, Execution, ProposeOptions, RunInput, TriggeredStart, WorkflowInput, WorkflowRuntimeOptions, WorkflowSchema, WorkflowScope } from './contracts.js';
 
@@ -65,6 +66,7 @@ export const createWorkflowRuntime = ({
   onQuestionChange = () => {},
   onTriggeredRunEnded = () => {},
   webhooksForcedReadOnly = () => false,
+  postWebhookReply = async () => { throw new Error('This server cannot post replies'); },
   fsPromises,
   path,
   now = Date.now,
@@ -324,6 +326,7 @@ export const createWorkflowRuntime = ({
     agentSessions,
     questions,
     runAgent,
+    reply: createWorkflowReplies({ post: postWebhookReply, forcedReadOnly: webhooksForcedReadOnly, persist, log, now }),
     persist,
     withRollback,
     announce,

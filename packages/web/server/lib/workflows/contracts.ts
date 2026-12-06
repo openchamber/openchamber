@@ -10,6 +10,7 @@ import type { createLimiter } from './limiter.js';
 import type { runWorkflowSandbox } from './sandbox.js';
 import type { WorkflowRunStore, WorkflowRun, WorkflowAgent } from './store.js';
 import type { TriggerDetails } from './triggers/meta.js';
+import type { PostWebhookReply } from './webhooks/reply.js';
 
 export interface AgentModelRef {
   providerID: string;
@@ -222,6 +223,7 @@ export interface WorkflowRuntimeOptions {
   onQuestionChange?: (change: WorkflowQuestionChange) => void;
   onTriggeredRunEnded?: (key: string) => void;
   webhooksForcedReadOnly?: () => boolean;
+  postWebhookReply?: PostWebhookReply;
   fsPromises: Pick<typeof fs, 'readFile' | 'access' | 'mkdir' | 'writeFile' | 'readdir'>;
   path: Pick<typeof pathModule, 'join' | 'relative' | 'dirname'>;
   now?: () => number;

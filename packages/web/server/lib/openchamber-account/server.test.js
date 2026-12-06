@@ -265,9 +265,10 @@ describe('account relay wake', () => {
       sockets.push(socket);
       return socket;
     });
-    const attached = attachAccountWake({ account, relayService, channels: createAccountChannels({ openSocket, logger: { warn: () => {} } }) });
+    const onHookEvent = vi.fn();
+    const attached = attachAccountWake({ account, relayService, channels: createAccountChannels({ openSocket, logger: { warn: () => {} } }), onHookEvent });
     const notice = (value) => sockets.at(-1).emit('message', Buffer.from(JSON.stringify(value)), false);
-    return { ...attached, account, relayService, sockets, notice, listeners, signOut: () => { leased = null; } };
+    return { ...attached, account, relayService, sockets, notice, listeners, onHookEvent, signOut: () => { leased = null; } };
   };
 
   it('opens a wake window and reconciles the relay on a connect notice for this machine', () => {
@@ -280,6 +281,17 @@ describe('account relay wake', () => {
     expect(relayService.reconcile).toHaveBeenCalledTimes(1);
     expect(account.endpointsChanged).toHaveBeenCalledTimes(1);
     wake.end();
+  });
+
+  it('collects webhook events on a hook notice for this machine without opening the relay', () => {
+    const { wake, relayService, notice, onHookEvent, dispose } = setup();
+    notice({ t: 'hook', instanceId: 'inst_other' });
+    expect(onHookEvent).not.toHaveBeenCalled();
+    notice({ t: 'hook', instanceId: 'inst_1' });
+    expect(onHookEvent).toHaveBeenCalledTimes(1);
+    expect(wake.active()).toBe(false);
+    expect(relayService.reconcile).not.toHaveBeenCalled();
+    dispose();
   });
 
   it('stops waking the relay once disposed, even for a notice that arrives late', () => {

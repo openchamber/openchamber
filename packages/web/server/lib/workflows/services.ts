@@ -16,6 +16,8 @@ import { PR_EVENT } from './triggers/meta.js';
 import { createWorkflowTriggers } from './triggers/runtime.js';
 import type { TriggerEvents } from './triggers/runtime.js';
 import { createTriggerStore } from './triggers/store.js';
+import { createOwnReplies } from './webhooks/own-replies.js';
+import { postWebhookReply } from './webhooks/reply-post.js';
 import { createWorkflowWebhooks } from './webhooks/runtime.js';
 import type { createWebhookServerOptions } from './webhooks/server-options.js';
 import { createWebhookStore } from './webhooks/store.js';
@@ -56,10 +58,12 @@ export const createWorkflowServices = ({ dataDir, fsPromises, path, agentSession
     return { model, agent };
   };
 
+  const ownReplies = createOwnReplies();
   const agentSessions = machines ? createWorkflowAgentRouter({ local: localAgentSessions, machines }) : localAgentSessions;
   const runtime = createWorkflowRuntime({
     ...options,
     webhooksForcedReadOnly: webhookOptions.forcesReadOnly,
+    postWebhookReply: ownReplies.wrap(postWebhookReply),
     store: createWorkflowRunStore({ fsPromises, path, dataDir, lighten: lightenWorkflowRun }),
     agentSessions: {
       ...agentSessions,
@@ -116,6 +120,7 @@ export const createWorkflowServices = ({ dataDir, fsPromises, path, agentSession
     saved: runtime.saved,
     fireWebhook: triggers.fireWebhook,
     isEnabled,
+    isOwnReply: ownReplies.isOwnReply,
   });
 
   let markOpenCodeConnected = () => {};

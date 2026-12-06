@@ -16,7 +16,7 @@ import type { BrowserDevices } from './browser-devices.js';
 import type { LiveMembers, MembersChanged } from './live-members.js';
 import type { RelayPairingCandidate, RelayStatus } from '../relay/service.js';
 import { registerOpenChamberAccountRoutes } from './routes.js';
-import { parseConnectNotice, type AccountChannels } from './channel.js';
+import { parseConnectNotice, parseHookNotice, type AccountChannels } from './channel.js';
 import { createRelayWake } from './wake.js';
 import type { Application, Request } from '../shared/http-contracts.js';
 import type { ProofRefusal, VerifyAccountGrant } from '../client-auth/account-grant.js';
@@ -68,10 +68,11 @@ type RelayServiceView = {
 
 type ChannelAccount = Pick<OpenChamberAccountRuntime, 'ownerApi' | 'lease' | 'onAccess' | 'endpointsChanged'>;
 
-export const attachAccountWake = ({ account, relayService, channels }: {
+export const attachAccountWake = ({ account, relayService, channels, onHookEvent = () => {} }: {
   account: ChannelAccount;
   relayService: Pick<RelayServiceView, 'getStatus' | 'reconcile'>;
   channels: Pick<AccountChannels, 'subscribe'>;
+  onHookEvent?: (() => void) | undefined;
 }) => {
   const wake = createRelayWake({ relay: relayService, onWake: () => account.endpointsChanged() });
   let subscribed: { key: string; unsubscribe: () => void } | null = null;
@@ -88,9 +89,10 @@ export const attachAccountWake = ({ account, relayService, channels }: {
       key,
       unsubscribe: channels.subscribe(target, {
         onMessage: (message) => {
-          const notice = parseConnectNotice(message);
           const instanceId = account.lease()?.instanceId;
-          if (!disposed && notice && instanceId && notice.instanceId === instanceId) wake.open();
+          if (disposed || !instanceId) return;
+          if (parseConnectNotice(message)?.instanceId === instanceId) wake.open();
+          else if (parseHookNotice(message)?.instanceId === instanceId) onHookEvent();
         },
       }),
     };
@@ -113,8 +115,9 @@ export const attachAccountWake = ({ account, relayService, channels }: {
 
 const settingsOriginSchema = z.object({ publicOrigin: z.string() });
 
-export const attachServerAccount = ({ app, account, keys, members, channels, clientRevoker, relayService, lanUrls, tunnelUrl, readSettings, localPort }: {
+export const attachServerAccount = ({ app, account, keys, members, channels, clientRevoker, relayService, lanUrls, tunnelUrl, readSettings, localPort, onHookEvent }: {
   app: Application;
+  onHookEvent?: () => void;
   channels: Pick<AccountChannels, 'subscribe'>;
   account: OpenChamberAccountRuntime;
   keys: MachineKeys;
@@ -133,7 +136,7 @@ export const attachServerAccount = ({ app, account, keys, members, channels, cli
   }
   registerOpenChamberAccountRoutes(app, account, keys, mayRequestConnectGrant({ isCurrent: accountIsCurrent(() => account) }));
   void clientRevoker.revokeUnprovenAccountClients().catch((error) => console.warn('[openchamber-account] could not revoke account clients without a device proof:', error instanceof Error ? error.message : error));
-  const accountWake = attachAccountWake({ account, relayService, channels });
+  const accountWake = attachAccountWake({ account, relayService, channels, onHookEvent });
   const stopEndingAccess = account.onAccess(endAccountAccess({ clientRevoker, connections: clientConnections }));
   const stopRelayState = relayService.subscribeState(() => account.endpointsChanged());
   const stopKeys = onKeysChanged(keys, () => account.endpointsChanged());

@@ -31,6 +31,13 @@ export const parseConnectNotice = (message: JsonValue): ConnectNotice | null => 
   return parsed.success ? parsed.data : null;
 };
 
+const hookNoticeSchema = z.object({ t: z.literal('hook'), instanceId: z.string().min(1) });
+
+export const parseHookNotice = (message: JsonValue): z.infer<typeof hookNoticeSchema> | null => {
+  const parsed = hookNoticeSchema.safeParse(message);
+  return parsed.success ? parsed.data : null;
+};
+
 const parseJsonText = (text: string): { ok: true; value: JsonValue } | { ok: false } => {
   try {
     return { ok: true, value: parseJsonFileText(text) };

@@ -23,7 +23,7 @@ export const SIGNATURE_WINDOW_MS = 5 * 60_000;
 const jsonSchema = z.json();
 const jsonRecordSchema = z.record(z.string(), jsonSchema);
 type JsonValue = z.output<typeof jsonSchema>;
-type JsonRecord = z.output<typeof jsonRecordSchema>;
+export type JsonRecord = z.output<typeof jsonRecordSchema>;
 const nonEmptySchema = z.string().min(1);
 const text = (value: JsonValue | undefined) => nonEmptySchema.safeParse(value).data ?? null;
 

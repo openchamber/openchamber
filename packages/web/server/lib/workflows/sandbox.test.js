@@ -9,11 +9,13 @@ const run = (body, {
   runId = 'wf_test0001',
   onAgent = async ({ prompt }) => `answer to ${prompt}`,
   onAsk = async () => ({ choice: null, note: 'yes' }),
+  onReply = async ({ text }) => ({ url: `https://example.test/${text.length}` }),
 } = {}) => {
   const phases = [];
   const logs = [];
   const calls = [];
   const asks = [];
+  const replies = [];
   const recorded = [];
   const reused = [];
   const rejected = [];
@@ -31,6 +33,10 @@ const run = (body, {
       asks.push(call);
       return onAsk(call);
     },
+    onReply: (call) => {
+      replies.push(call);
+      return onReply(call);
+    },
     onStep: (step) => recorded.push(step),
     onStepReused: (key) => reused.push(key),
     onSnapshotRejected: (message) => rejected.push(message),
@@ -38,7 +44,7 @@ const run = (body, {
     onLog: (message) => logs.push(message),
   });
   const value = () => sandbox.result.then((end) => end.value);
-  return { sandbox, value, phases, logs, calls, asks, recorded, reused, rejected };
+  return { sandbox, value, phases, logs, calls, asks, replies, recorded, reused, rejected };
 };
 
 // An ask() that never gets an answer, and a promise that settles once the
@@ -213,6 +219,41 @@ describe('runWorkflowSandbox', () => {
   ])('refuses %s', async (body, message) => {
     const { sandbox } = run(`return ${body}`);
     await expect(sandbox.result).rejects.toThrow(message);
+  });
+
+  it('replies through the host with the trimmed text and resolves to its url', async () => {
+    const { value, replies } = run("phase('Answer'); return reply('  Looks good  ')");
+    await expect(value()).resolves.toEqual({ url: 'https://example.test/10' });
+    expect(replies).toEqual([{ text: 'Looks good', phase: 'Answer', occurrence: 1 }]);
+  });
+
+  it('rejects in the script when the host refuses the reply, so the script can go on', async () => {
+    const { value } = run("try { await reply('hi') } catch (error) { return 'refused: ' + error.message }", {
+      onReply: async () => ({ error: 'reply() works only in a run started by a GitHub or Linear webhook' }),
+    });
+    await expect(value()).resolves.toBe('refused: reply() works only in a run started by a GitHub or Linear webhook');
+  });
+
+  it.each([
+    ["reply('   ')", 'needs a non-empty text'],
+    ["reply('x'.repeat(60001))", 'at most 60000 characters'],
+    ["step('s', () => reply('hi'))", 'cannot run inside step()'],
+  ])('refuses %s', async (body, message) => {
+    const { sandbox, replies } = run(`return ${body}`);
+    await expect(sandbox.result).rejects.toThrow(message);
+    expect(replies).toEqual([]);
+  });
+
+  it('does not reply again when a run resumes from its saved state', async () => {
+    const waiting = unanswered();
+    const first = run("const posted = await reply('Done'); const answer = await ask('More?'); return [posted.url, answer.note]", { onAsk: waiting.onAsk });
+    await waiting.asked;
+    await first.sandbox.suspend();
+    const { state } = await first.sandbox.result;
+    const second = run('throw new Error("the resumed run must not start over")', { snapshot: state, onAsk: async () => ({ choice: null, note: 'no' }) });
+    await expect(second.value()).resolves.toEqual(['https://example.test/4', 'no']);
+    expect(first.replies).toHaveLength(1);
+    expect(second.replies).toEqual([]);
   });
 
   it('suspends where it waits on a question and resumes from the saved state', async () => {
