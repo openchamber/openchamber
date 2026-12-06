@@ -14,28 +14,33 @@ import { repositoryIdentityOfRemotes } from '../projects/repository-identity.js'
 import { runCommand } from '../spaces/run-command.js';
 
 const GIT_TIMEOUT_MS = 60_000;
-let leaseCredential: ((remoteUrl: string, timeoutMs: number) => Promise<RemoteCredential | null>) | null = null;
+let leaseCredential: ((remoteUrl: string, cwd: string, base: NodeJS.ProcessEnv, timeoutMs: number) => Promise<RemoteCredential | null>) | null = null;
 
 export const shareSatelliteCredentials = (lease: typeof leaseCredential) => { leaseCredential = lease; };
 
-async function runSatelliteGit(cwd: string, args: string[], signal: AbortSignal, remoteUrl: string) {
-  await directoryReachability.assertReachable(cwd);
+const noninteractiveGitEnv = async (cwd: string) => {
   const env = await buildGitEnv(cwd);
+  const configured = env.GIT_SSH_COMMAND || (await runGitCommand(cwd, ['config', '--get', 'core.sshCommand'], { env, timeoutMs: 2_000 })).stdout.trim();
+  const ssh = configured || (env.GIT_SSH ? `'${env.GIT_SSH.replace(/'/g, "'\\''")}'` : 'ssh');
+  return Object.assign(env, {
+    GIT_TERMINAL_PROMPT: '0',
+    GIT_ASKPASS: 'false',
+    SSH_ASKPASS: 'false',
+    SSH_ASKPASS_REQUIRE: 'never',
+    GCM_INTERACTIVE: 'never',
+    GIT_SSH_COMMAND: `${ssh} -oBatchMode=yes -oConnectTimeout=15`,
+    GIT_ALLOW_PROTOCOL: 'https:http:ssh',
+  });
+};
+
+async function runSatelliteGit(cwd: string, args: string[], signal: AbortSignal, remoteUrl: string | null) {
+  await directoryReachability.assertReachable(cwd);
+  const env = await noninteractiveGitEnv(cwd);
   if (areRemoteMachinesBlocked()) throw new Error(REMOTE_MACHINES_BLOCKED_ERROR);
-  const credential = await leaseCredential?.(remoteUrl, GIT_TIMEOUT_MS).catch(() => null) ?? null;
+  const credential = remoteUrl ? await leaseCredential?.(remoteUrl, cwd, env, GIT_TIMEOUT_MS).catch(() => null) ?? null : null;
   try {
-    const configured = credential?.sshCommand || env.GIT_SSH_COMMAND || (await runGitCommand(cwd, ['config', '--get', 'core.sshCommand'], { env, timeoutMs: 2_000 })).stdout.trim();
-    const ssh = configured || (env.GIT_SSH ? `'${env.GIT_SSH.replace(/'/g, "'\\''")}'` : 'ssh');
-    Object.assign(env, {
-      GIT_TERMINAL_PROMPT: '0',
-      GIT_ASKPASS: 'false',
-      SSH_ASKPASS: 'false',
-      SSH_ASKPASS_REQUIRE: 'never',
-      GCM_INTERACTIVE: 'never',
-      GIT_SSH_COMMAND: `${ssh} -oBatchMode=yes -oConnectTimeout=15`,
-      GIT_ALLOW_PROTOCOL: 'https:http:ssh',
-    }, credential?.env);
-    return await runCommand(getGitBinary(), gitArgsIn(cwd, [...credential?.args ?? [], ...args]), { cwd: GIT_LAUNCH_DIRECTORY, env, signal, timeoutMs: GIT_TIMEOUT_MS, killTree: true, keepTail: true });
+    const result = await runCommand(getGitBinary(), gitArgsIn(cwd, [...credential?.args ?? [], ...args]), { cwd: GIT_LAUNCH_DIRECTORY, env: credential?.env ?? env, signal, timeoutMs: GIT_TIMEOUT_MS, killTree: true, keepTail: true });
+    return { ...result, stderr: redactGitText(result.stderr, { secrets: credential?.secrets ?? [] }) };
   } finally {
     await credential?.release().catch(() => undefined);
   }
@@ -47,8 +52,11 @@ export const satelliteGit: SatelliteGit = {
     const parent = path.dirname(directory);
     const staging = await fs.mkdtemp(path.join(parent, '.openchamber-clone-'));
     try {
-      const result = await runSatelliteGit(parent, ['clone', '--origin', 'origin', '--', cloneUrl, staging], signal, cloneUrl);
+      const result = await runSatelliteGit(parent, ['clone', '--no-checkout', '--origin', 'origin', '--', cloneUrl, staging], signal, cloneUrl);
       if (result.code !== 0) return { ok: false, message: redactGitText(result.stderr).trim() || 'Git clone failed' };
+      signal.throwIfAborted();
+      const checkout = await runSatelliteGit(staging, ['checkout', '--force'], signal, null);
+      if (checkout.code !== 0) return { ok: false, message: redactGitText(checkout.stderr).trim() || 'Git checkout failed' };
       signal.throwIfAborted();
       await fs.rename(staging, directory);
       return { ok: true };

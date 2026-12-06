@@ -3,12 +3,11 @@ import { isGitString as isString } from './input-guards.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { constants as fsConstants } from 'node:fs';
-import { fileURLToPath } from 'node:url';
 import crypto from 'node:crypto';
 import os from 'node:os';
 import { createGitCredentialBroker, GIT_CREDENTIAL_NONCE_ENV } from './credential-broker.js';
-import { helperShellCommand } from './helper-launch.js';
 import { gitLfsCredentialEndpointAliases, normalizeGitRemoteEndpoint, parseGitCredentialReference } from './credential-resolver.js';
+import { applyManagedSshKey, isUrlRewriteKey, isolateManagedHome, managedBaseConfigArgs, managedConfigKeysArgs, managedEnvironment, managedHttpsConfigArgs } from './managed-transport.js';
 import { createNetworkOperationPlanner, isChangeReviewRemote } from './network-operation-plan.js';
 import { createNetworkOperationRegistry, expectedHydrationStatus, isSafeDisplayEndpoint } from './network-operation-registry.js';
 import { createGitRedactor, redactGitText } from './redaction.js';
@@ -133,22 +132,6 @@ const hookAction = (action: Awaited<ReturnType<CheckoutTrustInput['inspect']>>['
 const DEFAULT_TIMEOUT_MS = 5 * 60 * 1000;
 const CLEANUP_TIMEOUT_MS = 5_000;
 const DEFAULT_OUTPUT_BYTES = 64 * 1024;
-const SSH_WRAPPER_PATH = fileURLToPath(new URL('./ssh-wrapper.js', import.meta.url));
-
-export const managedSshCommand = (privateKeyPath: string) =>
-  `OPENCHAMBER_GIT_SSH_KEY=${shellQuote(privateKeyPath)} ${helperShellCommand(SSH_WRAPPER_PATH)}`;
-const MANAGED_ENV_NAMES = new Set([
-  'GIT_ASKPASS', 'SSH_ASKPASS', 'SSH_ASKPASS_REQUIRE', 'GIT_CONFIG_COUNT',
-  'GIT_CONFIG', 'GIT_CONFIG_PARAMETERS', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM',
-  'GIT_SSH', 'GIT_SSH_COMMAND', 'GIT_SSH_VARIANT',
-  'GIT_PROXY_COMMAND', 'SSH_AUTH_SOCK', 'OPENCHAMBER_GIT_SSH_KEY', 'OPENCHAMBER_GIT_SSH_PASSPHRASE',
-  'OPENCHAMBER_GIT_SSH_EXECUTABLE',
-  'GIT_SSL_CERT', 'GIT_SSL_KEY', 'GIT_SSL_CAINFO', 'GIT_SSL_CAPATH',
-  'GIT_SSL_CIPHER_LIST', 'GIT_SSL_VERSION', 'GIT_SSL_NO_VERIFY',
-  'GIT_SSL_CERT_PASSWORD_PROTECTED', 'CURL_CA_BUNDLE', 'SSL_CERT_FILE',
-  'SSL_CERT_DIR', 'SSLKEYLOGFILE', 'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY',
-  'NO_PROXY', 'http_proxy', 'https_proxy', 'all_proxy', 'no_proxy', 'NETRC',
-]);
 const SHA_PATTERN = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i;
 const INDEX_FILE_MODES = new Set(['100644', '100755', '120000', '160000']);
 const LINE_ENDING_CONFIG_PATTERN = 'core\\.(autocrlf|eol|safecrlf|attributesfile)';
@@ -235,28 +218,10 @@ const sameLstat = (stats: Stats, snapshot: LstatSnapshot) => stats
   && stats.size === snapshot.size
   && stats.mtimeMs === snapshot.mtimeMs
   && stats.ctimeMs === snapshot.ctimeMs;
-const shellQuote = (value: string) => `'${String(value).replace(/'/g, `'\\''`)}'`;
 const contentDigest = (value: BinaryLike) => crypto.createHash('sha256').update(value).digest('base64url');
 const publicTransportForContributor = () => ({
   mode: 'managed', verification: { status: 'verified', method: 'credential' },
 });
-
-export const managedEnvironment = (source: NodeJS.ProcessEnv, platform: NodeJS.Platform) => {
-  const result = { ...source };
-  for (const name of Object.keys(result)) {
-    const normalized = platform === 'win32' ? name.toUpperCase() : name;
-    if (MANAGED_ENV_NAMES.has(normalized)
-      || /^GIT_CONFIG_(?:KEY|VALUE)_/.test(normalized)
-      || /^GIT_TRACE(?:2)?(?:_|$)/.test(normalized)
-      || normalized === 'GIT_CURL_VERBOSE'
-      || normalized === 'GIT_REDIRECT_STDERR'
-      || /^CURL_/.test(normalized)) delete result[name];
-  }
-  result.GIT_TERMINAL_PROMPT = '0';
-  result.GIT_CONFIG_NOSYSTEM = '1';
-  result.GIT_CONFIG_GLOBAL = platform === 'win32' ? 'NUL' : '/dev/null';
-  return result;
-};
 
 const TRUSTED_DIRECTORIES_READ_TIMEOUT_MS = 5_000;
 const gitConfigValue = (value: string) => `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
@@ -314,39 +279,6 @@ export const createTrustedDirectoriesConfig = ({
       return write(content);
     }
   };
-};
-
-const HTTP_CONFIG_RESETS = new Map([
-  ['proxy', ''],
-  ['sslverify', 'true'],
-  ['sslcainfo', ''],
-  ['sslcapath', ''],
-  ['sslcert', ''],
-  ['sslcerttype', ''],
-  ['sslcertpasswordprotected', 'false'],
-  ['sslkey', ''],
-  ['sslkeytype', ''],
-  ['extraheader', ''],
-  ['cookiefile', ''],
-  ['savecookies', 'false'],
-  ['followredirects', 'false'],
-  ['emptyauth', 'false'],
-  ['delegation', 'none'],
-  ['sslautoclientcert', 'false'],
-]);
-const CREDENTIAL_CONFIG_RESETS = new Map([
-  ['helper', ''],
-  ['askpass', ''],
-  ['username', ''],
-  ['interactive', 'false'],
-  ['usehttppath', 'false'],
-]);
-const configResetValue = (key: string) => {
-  const normalized = key.toLowerCase();
-  const suffix = normalized.slice(normalized.lastIndexOf('.') + 1);
-  if (normalized.startsWith('http.')) return HTTP_CONFIG_RESETS.get(suffix);
-  if (normalized.startsWith('credential.')) return CREDENTIAL_CONFIG_RESETS.get(suffix);
-  return undefined;
 };
 
 const terminateProcessTree = (child: GitProcess, options: {
@@ -666,7 +598,7 @@ export function createNetworkOperations({
   const enumerateManagedConfigKeysImpl = enumerateManagedConfigKeys ?? (async (plan: TransportPlan, controls: ExecutionControls, deadline: number, env: NodeJS.ProcessEnv) => {
     const result = await run({
       cwd: plan.directory ?? pathImpl.dirname(occupied(plan.destination)),
-      args: ['config', '--includes', '--name-only', '--get-regexp', plan.transportMode === 'anonymous' ? '^(http|credential|url)\\.' : '^(http|credential)\\.'],
+      args: managedConfigKeysArgs(plan.transportMode === 'anonymous'),
       requireCompleteOutput: true,
       env,
       controls,
@@ -876,60 +808,23 @@ export function createNetworkOperations({
       throw operationError('AUTHENTICATION_REQUIRED', 'Managed Git credential is unavailable', 409);
     }
     const env = await managedGitEnvironment();
-    if (anonymous || occupied(credential).transport === 'https') {
-      for (const name of Object.keys(env)) {
-        if (['HOME', 'USERPROFILE', 'XDG_CONFIG_HOME', 'HOMEDRIVE', 'HOMEPATH'].includes(name.toUpperCase())) delete env[name];
-      }
-      env.HOME = env.USERPROFILE = env.XDG_CONFIG_HOME = platform === 'win32' ? 'NUL' : '/dev/null';
-    }
+    if (anonymous || occupied(credential).transport === 'https') isolateManagedHome(env, platform);
     if (anonymous) {
       env.GIT_ALLOW_PROTOCOL = 'https';
       env.GIT_NO_LAZY_FETCH = '1';
       env.GIT_LFS_SKIP_SMUDGE = '1';
     }
-    const configArgs = [
-      '-c', 'core.askPass=',
-      '-c', 'credential.helper=',
-      '-c', 'http.followRedirects=false',
-      '-c', `core.hooksPath=${platform === 'win32' ? 'NUL' : '/dev/null'}`,
-    ];
+    const configArgs = managedBaseConfigArgs(platform);
     if (anonymous || occupied(credential).transport === 'https') {
       const configuredKeys = await awaitPhase(
         () => enumerateManagedConfigKeysImpl(plan, controls, deadline, env), controls, deadline,
       );
-      if (anonymous && configuredKeys.some((key) => /^url\./i.test(key))) {
+      if (anonymous && configuredKeys.some(isUrlRewriteKey)) {
         throw operationError('RUNTIME_UNSUPPORTED', 'Anonymous transport does not support repository URL rewrites', 501);
       }
       if (isContributorTransport(plan)) await revalidateContributorSource(plan, controls, deadline);
       else if (plan.target.operation !== 'clone') await revalidate(existingTransport(plan), controls, deadline);
-      const endpointHttpConfig = `http.${plan.rawEndpoint}`;
-      configArgs.push(
-        '-c', 'http.proxy=',
-        '-c', 'http.sslVerify=true',
-        '-c', 'http.extraHeader=',
-        '-c', 'http.cookieFile=',
-        '-c', 'http.saveCookies=false',
-        '-c', 'http.emptyAuth=false',
-        '-c', 'http.delegation=none',
-        '-c', 'http.sslAutoClientCert=false',
-        '-c', 'credential.username=',
-        '-c', 'credential.interactive=false',
-        '-c', 'submodule.recurse=false',
-        '-c', 'fetch.recurseSubmodules=false',
-        '-c', `${endpointHttpConfig}.proxy=`,
-        '-c', `${endpointHttpConfig}.sslVerify=true`,
-        '-c', `${endpointHttpConfig}.followRedirects=false`,
-        '-c', `${endpointHttpConfig}.extraHeader=`,
-        '-c', `${endpointHttpConfig}.cookieFile=`,
-        '-c', `${endpointHttpConfig}.saveCookies=false`,
-        '-c', `${endpointHttpConfig}.emptyAuth=false`,
-        '-c', `${endpointHttpConfig}.delegation=none`,
-        '-c', `${endpointHttpConfig}.sslAutoClientCert=false`,
-      );
-      for (const key of configuredKeys) {
-        const reset = configResetValue(key);
-        if (reset !== undefined) configArgs.push('-c', `${key}=${reset}`);
-      }
+      configArgs.push(...managedHttpsConfigArgs(occupied(plan.rawEndpoint), configuredKeys));
       if (anonymous) return { env, configArgs, revoke: async () => true, secrets: [] };
       const httpsCredential = requireHttpsCredential(credential);
       await awaitPhase(startBroker, controls, deadline);
@@ -952,10 +847,7 @@ export function createNetworkOperations({
       throw operationError('AUTHENTICATION_REQUIRED', 'Managed Git credential is unavailable', 409);
     }
     const sshCredential = requireSshCredential(credential);
-    env.OPENCHAMBER_GIT_SSH_KEY = sshCredential.key.privateKeyPath;
-    Object.assign(env, sshCredential.key.askpassEnv);
-    env.GIT_SSH_COMMAND = helperShellCommand(SSH_WRAPPER_PATH);
-    env.GIT_SSH_VARIANT = 'ssh';
+    const secrets = applyManagedSshKey(env, sshCredential.key);
     controls.updateTransportMetadata({ fingerprint: sshCredential.key.fingerprint }, plan.transportRole);
     return {
       env,
@@ -963,8 +855,7 @@ export function createNetworkOperations({
       revoke: async () => {
         try { return sshCredential.key.cleanup ? await sshCredential.key.cleanup() : true; } catch { return false; }
       },
-      secrets: [sshCredential.key.sourcePath, sshCredential.key.privateKeyPath,
-        ...(sshCredential.key.askpassEnv ? [sshCredential.key.askpassEnv.OPENCHAMBER_GIT_SSH_PASSPHRASE] : [])],
+      secrets,
     };
   };
 

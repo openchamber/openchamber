@@ -7,7 +7,7 @@ import request from 'supertest';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { createWorktree, runGitCommand, waitForActiveWorktreeBootstrap } from '../git/service.js';
-import { createSatellites, satelliteSessionDirectory } from '../node-self/satellite.js';
+import { createSatellites, isSignInFailure, satelliteSessionDirectory } from '../node-self/satellite.js';
 import { createSettingsWriteQueue } from '../settings/settings-write-queue.js';
 import { createSshCredentialReference } from '../git/credential-resolver.js';
 import { createRemoteCredentials } from '../git/remote-credential.js';
@@ -164,13 +164,12 @@ it.runIf(process.platform !== 'win32')('keeps a project the machine reaches only
   vi.stubEnv('OPENCHAMBER_DATA_DIR', dataDir);
   vi.stubEnv('GIT_SSH_COMMAND', `'${ssh}'`);
   vi.stubEnv('GIT_SSH_VARIANT', 'ssh');
-  vi.stubEnv('OPENCHAMBER_GIT_SSH_EXECUTABLE', ssh);
   vi.stubEnv('SATELLITE_SOURCE', source);
   let defaultIdentity = null;
   const cleaned = [];
   const resolve = vi.fn(async ({ credentialId, endpoint }) => {
     expect(credentialId).toBe(createSshCredentialReference('key-1'));
-    return { mode: 'managed', transport: 'ssh', allowedEndpoint: endpoint, key: { privateKeyPath: key, cleanup: async () => { cleaned.push(credentialId); return true; } } };
+    return { mode: 'managed', transport: 'ssh', allowedEndpoint: endpoint, key: { privateKeyPath: key, askpassEnv: { OPENCHAMBER_GIT_SSH_EXECUTABLE: ssh }, cleanup: async () => { cleaned.push(credentialId); return true; } } };
   });
   shareSatelliteCredentials(createRemoteCredentials({ accounts: { readAccount: async () => null, credentialResolver: { resolve } }, readDefaultIdentityId: async () => defaultIdentity }));
   const machine = createSatellites({
@@ -193,6 +192,27 @@ it.runIf(process.platform !== 'win32')('keeps a project the machine reaches only
   } finally {
     machine.close();
   }
+});
+
+it.runIf(process.platform !== 'win32')('keeps the managed key passphrase and key path out of the failure a satellite reports', async () => {
+  const folder = await fixture();
+  const key = path.join(folder, 'managed-key');
+  const ssh = path.join(folder, 'ssh');
+  const dataDir = path.join(folder, 'data');
+  await fs.mkdir(dataDir);
+  await fs.writeFile(ssh, '#!/bin/sh\necho "Permission denied (publickey) with $OPENCHAMBER_GIT_SSH_PASSPHRASE for $OPENCHAMBER_GIT_SSH_KEY" >&2\nexit 255\n', { mode: 0o700 });
+  await fs.writeFile(path.join(dataDir, 'git-identities.json'), JSON.stringify({ profiles: [{ id: 'deploy', name: 'Deploy', userName: 'Deploy', userEmail: 'deploy@example.invalid', account: null, transport: 'ssh', sshCredentialId: 'key-1' }] }), { mode: 0o600 });
+  vi.stubEnv('OPENCHAMBER_DATA_DIR', dataDir);
+  const askpassEnv = { OPENCHAMBER_GIT_SSH_PASSPHRASE: 'passphrase-7f3a9', SSH_ASKPASS: ssh, SSH_ASKPASS_REQUIRE: 'force', OPENCHAMBER_GIT_SSH_EXECUTABLE: ssh };
+  shareSatelliteCredentials(createRemoteCredentials({
+    accounts: { readAccount: async () => null, credentialResolver: { resolve: async ({ endpoint }) => ({ mode: 'managed', transport: 'ssh', allowedEndpoint: endpoint, key: { privateKeyPath: key, askpassEnv, cleanup: async () => true } }) } },
+    readDefaultIdentityId: async () => 'deploy',
+  }));
+  const cloned = await satelliteGit.clone('git@example.invalid:fixtures/repo.git', path.join(folder, 'repo'), new AbortController().signal);
+  expect(cloned.ok).toBe(false);
+  expect(isSignInFailure(cloned.message)).toBe(true);
+  expect(cloned.message).not.toContain('passphrase-7f3a9');
+  expect(cloned.message).not.toContain(key);
 });
 
 it('offers ignored files in subdirectories and ranks suggestions before the response cap', async () => {
