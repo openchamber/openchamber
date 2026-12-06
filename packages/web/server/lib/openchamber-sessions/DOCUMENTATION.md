@@ -6,7 +6,7 @@ This module owns server-side session creation, dispatch, forking, archive and me
 
 ## Invariants
 
-- The OpenCode session record is authoritative for metadata and archive state after migration. A pending legacy entry overrides that record in reads and proxy responses until migration succeeds. Archive entries distinguish a timestamp, an explicit unarchive represented by `null`, and an absent entry represented by `undefined`.
+- The OpenCode session record is authoritative for metadata and archive state after migration. A pending legacy metadata entry overrides that record in reads and proxy responses until a metadata write to its session pushes it; a pending legacy archive entry, until migration succeeds. Archive entries distinguish a timestamp, an explicit unarchive represented by `null`, and an absent entry represented by `undefined`.
 - Archive-file mutations, persistence, and rollback form one serialized transaction. Serializing only disk writes lets an older rollback erase a later committed batch from memory and from the next snapshot. Temporary files share the destination directory so rename exposes a complete snapshot atomically.
 - Archive writes remain disabled until the file is known. A missing file permits writes; a failed read preserves memory and permits a later retry. Loading merges into memory so changes made during loading survive. Malformed archive and metadata files are moved aside for recovery.
 - The session index and lead inventory need a complete archive overlay. They use
@@ -27,7 +27,8 @@ This module owns server-side session creation, dispatch, forking, archive and me
 - Metadata read, merge, decision, and write are serialized per session; unrelated sessions proceed independently. A failed authoritative read never becomes empty metadata and never permits a write over unseen fields. A session OpenCode does not know reads as empty metadata but cannot receive a metadata write.
 - Conditional metadata writes, used only for context pins, go through the separate `metadata/compare-and-set` route, compare the expected record inside that queue, and return the current metadata on conflict. An older server cannot silently treat that route as an unconditional write. The queue is process-local and cannot serialize writers in another process.
 - Legacy metadata loading must succeed before writes or migration. An unread file can hold newer state than OpenCode, and loading it after a write can overwrite newer state. Cancelling one reader cancels its wait and SDK read without cancelling the shared file load.
-- Legacy metadata rewrites are serialized so an older snapshot cannot land last. Successfully migrated entries leave memory and the legacy file; an empty file is retained with a `.migrated` suffix for recovery. Failed pushes remain pending, except entries for unknown sessions.
+- Legacy metadata rewrites are serialized so an older snapshot cannot land last. A legacy entry is pushed only by a metadata write to its session, merged with that write; nothing pushes entries on start. Pushed entries leave memory and the legacy file; an empty file is retained with a `.migrated` suffix for recovery. A failed write keeps the entry, and the entry of a session OpenCode no longer has stays in the file.
+- Fields another module still holds for a session (`withStoredFields`: the permission mode saved in settings before 2.9, `../permission-auto-accept/DOCUMENTATION.md`) are part of the record every read returns and every write merges into, so the first write stores them on the session.
 - Failure to rewrite the legacy metadata file does not fail an already successful OpenCode write. The stale disk entry can be pushed again after restart until a later successful rewrite clears it.
 - Metadata broadcasts contain the full merged record so clients that missed a patch can recover. Injected writers own persistence, broadcast, and goal-loop notification; local fallbacks perform persistence and broadcast without duplicating the injected writer's work.
 - Linked-item requests contain operations against the record at write time. Accepting a client-computed `linked_issues` snapshot can erase a concurrent agent link even with serialized writes. Identity validation preserves unrelated metadata, untouched entries, and UI-owned extra fields such as author, avatar, guest payload, and thread.
@@ -58,6 +59,10 @@ This module owns server-side session creation, dispatch, forking, archive and me
 - Archive rollback reads occupied entries and archived-tree traversal reads a nonempty parent queue. Their occupancy checks expose invariant failures without asserting away missing values.
 
 ## Decisions
+
+### Why legacy metadata is pushed with a session's next write and not swept on start
+
+OpenCode stamps `time.updated` on every metadata write. A sweep on start gave every session in `sessions-metadata.json` the start time, so months-old sessions sorted above recent ones and restarted their retention clock. A write a person or a turn causes stamps the session anyway, and reads serve the pending entry meanwhile, so nothing is lost by waiting.
 
 ### Why an extension link carries its owner
 

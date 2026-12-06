@@ -85,6 +85,7 @@ export const createOpenCodeSessionMetadata = ({
 
 interface SessionMetadataStoreOptions extends FileStoreOptions {
   openCode: OpenCodeSessionMetadata;
+  withStoredFields?: (sessionID: string, metadata: SessionMetadata) => Promise<SessionMetadata>;
 }
 
 export type MetadataDecider = (current: SessionMetadata | undefined) => SessionMetadata | null;
@@ -108,6 +109,7 @@ export async function compareAndSetMetadata(
 export const createSessionMetadataStore = ({
   dataDir,
   openCode,
+  withStoredFields = async (_sessionID, metadata) => metadata,
   fsPromises = fsDefault.promises,
   path = pathDefault,
   now = Date.now,
@@ -206,14 +208,19 @@ export const createSessionMetadataStore = ({
     }
   };
 
+  const readCurrent = async (id: string, options: MetadataReadOptions) => {
+    const legacy = unmigrated.get(id);
+    const current = legacy ?? await openCode.read(id, options);
+    return { fromLegacy: legacy !== undefined, current: current && await withStoredFields(id, current) };
+  };
+
   const get = async (sessionID: string | null, { directory = '', signal }: MetadataReadOptions = {}) => {
     signal?.throwIfAborted();
     const id = asNonEmptyString(sessionID);
     if (!id) return {};
     await loadLegacyForReader(signal);
     signal?.throwIfAborted();
-    if (unmigrated.has(id)) return unmigrated.get(id);
-    return (await openCode.read(id, { directory, signal })) ?? {};
+    return (await readCurrent(id, { directory, signal })).current ?? {};
   };
 
   const setSessionMetadata = async (sessionID: string, patch: SessionMetadata, { directory = '' }: MetadataReadOptions = {}) => {
@@ -223,8 +230,7 @@ export const createSessionMetadataStore = ({
     await loadLegacy();
 
     return runForSession(id, async () => {
-      const fromLegacy = unmigrated.has(id);
-      const current = fromLegacy ? unmigrated.get(id) : await openCode.read(id, { directory });
+      const { fromLegacy, current } = await readCurrent(id, { directory });
       if (current === null) throw sessionNotFound(id);
       const merged = mergeMetadataPatch(current, preserveUnchangedLinkOwners(current, patch));
       await openCode.write(id, merged, { directory });
@@ -239,8 +245,7 @@ export const createSessionMetadataStore = ({
     await loadLegacy();
 
     return runForSession(id, async () => {
-      const fromLegacy = unmigrated.has(id);
-      const current = fromLegacy ? unmigrated.get(id) : await openCode.read(id, { directory });
+      const { fromLegacy, current } = await readCurrent(id, { directory });
       if (current === null) throw sessionNotFound(id);
       const patch = decide(current);
       if (!isPlainObject(patch)) return { metadata: current, changed: false };
@@ -249,28 +254,6 @@ export const createSessionMetadataStore = ({
       if (fromLegacy) await forgetLegacy(id);
       return { metadata: merged, changed: true };
     });
-  };
-
-  const migrateLegacy = async () => {
-    await loadLegacy();
-    const pending = [...unmigrated.keys()];
-    if (pending.length === 0) return 0;
-    let changed = false;
-    await Promise.all(pending.map((id) => runForSession(id, async () => {
-      if (!unmigrated.has(id)) return;
-      try {
-        await openCode.write(id, unmigrated.get(id));
-      } catch (error) {
-        if (!isSessionNotFound(error)) {
-          console.warn(`[openchamber-sessions] could not migrate metadata for ${id}:`, (hasMessage(error) ? error.message : undefined) ?? error);
-          return;
-        }
-      }
-      unmigrated.delete(id);
-      changed = true;
-    })));
-    if (changed) await persistLegacy();
-    return unmigrated.size;
   };
 
   const listUnmigrated = async () => {
@@ -282,7 +265,6 @@ export const createSessionMetadataStore = ({
     get,
     setSessionMetadata,
     updateSessionMetadata,
-    migrateLegacy,
     listUnmigrated,
     legacyPath,
   };

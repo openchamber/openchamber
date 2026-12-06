@@ -22,9 +22,18 @@ A session without a mode follows its nearest ancestor that has one; with none in
 - OpenCode copies a parent's metadata into a subagent. On `session.created` of a child, a copied mode equal to the parent's is removed, so the subagent follows the parent's later changes; a child created with a different mode keeps it.
 - A fork keeps the mode OpenCode copied. A fork without one (forked from a subagent that inherited) gets the effective mode of its source on `session.forked`.
 
-### One-time move of the modes stored in settings
+### Modes stored in settings before they lived in metadata
 
-Before the modes lived in metadata, `permissionAutoAccept.sessions` in settings held them (booleans before the modes; `true` became `safety` when the old global safety-net switch was on, `auto` otherwise). On start and on each reconnect until done, every entry is written onto its session when the session has no mode of its own; a session that no longer exists is dropped; one OpenCode could not take stays for the next connect. The list left over is written back, so an emptied list is never read again.
+`permissionAutoAccept.sessions` in settings held the modes before 2.9 (booleans before the modes; `true` becomes `safety` when the old global safety-net switch was on, `auto` otherwise, resolved once and written back as modes). Nothing writes these to their sessions on start. Until a session's entry moves, it counts as that session's mode wherever this server reads the session and the session has no mode of its own: `sessionMetadataStore` reads (`withStoredFields`), the session list and single-session responses the proxy serves (`withStoredSessionMode`, through `../opencode/stored-session-state.ts`), `effectiveMode`, and the modes an older app reads (`legacy-clients.ts`). An entry moves into `metadata.permissions` and leaves settings:
+
+- when its session starts a turn (a user `message.updated` or a `busy`/`retry` status on the event stream), before the agent's first action; a session OpenCode no longer has is dropped then. A turn in a session without a mode of its own moves the entry of the nearest parent that has one, since that is the mode the session follows;
+- with any other metadata write this server makes to the session, because the stored mode is part of the record the write merges into. The entry itself leaves settings at the session's next turn.
+
+A mode OpenCode could not take stays for the session's next turn. The permission hook reads only OpenCode's record, so a turn started while this server is down, or an action evaluated before the move lands, runs without the stored mode (as `ask`, or as the parent's mode for a subagent).
+
+### Why a stored mode moves with its session's next turn and not all at once on start
+
+OpenCode stamps `time.updated` on every metadata write and offers no write that keeps it. Moving every entry on start gave hundreds of months-old sessions the update time: they sorted above recent ones, read "now" in the sidebar, and restarted their retention clock. A turn stamps the session anyway, so a move at that moment changes nothing a person sees. Moving on open was rejected: a session a scheduled task or another client prompts would run without its mode, and opening a session is not activity either.
 
 ### Why the mode lives in session metadata and not in OpenChamber's settings
 
@@ -38,7 +47,7 @@ A subagent is part of its parent's work, so it follows the parent's mode live. A
 
 A desktop or phone app renders the UI it was built with, so it can be older than the server it talks to. Until the modes moved into session metadata, the UI saved a mode with `PUT /api/permission-auto-accept/sessions/:id`, read all of them with `GET /api/permission-auto-accept`, and held back the card of a request in a Safety or Auto session until the server reported it as left for the user. That UI keeps working against this server:
 
-- `PUT` writes the mode through `setSessionMode` and `GET` answers the modes of every session, both in the old shape (`sessions` on/off, `modes`, `revision`). The modes come from the session index, which reads each session's `metadata.permissions.mode`; `GET` waits for an index that is still being built and answers 503 when the session list could not be read, so the app keeps what it has. A `PUT` in that state still writes the mode and answers that one session without a revision, which an app that already holds modes ignores; the modes are announced once the index can be read again (retried every 5 seconds).
+- `PUT` writes the mode through `setSessionMode` and `GET` answers the modes of every session, both in the old shape (`sessions` on/off, `modes`, `revision`). The modes come from the session index, which reads each session's `metadata.permissions.mode`, and for a session without one from the modes still stored in settings; `GET` waits for an index that is still being built and answers 503 when the session list could not be read, so the app keeps what it has. A `PUT` in that state still writes the mode and answers that one session without a revision, which an app that already holds modes ignores; the modes are announced once the index can be read again (retried every 5 seconds).
 - A mode the administrator's policy does not allow is answered and announced as Ask, the way the session runs (*Administrator's limits*); the stored mode stays.
 - Every `permission.asked` is announced as `openchamber:permission-auto-accept.left-for-user`. With the hook, a request that exists always waits for the user.
 - A mode written by anyone (a current app, the default on a new session, a fork) is announced as `openchamber:permission-auto-accept.updated` with all modes, once per change.
@@ -93,4 +102,4 @@ VS Code does not run this server. Its extension host persists an on/off policy a
 
 ## Tests
 
-`runtime.test.js`: the default on new sessions, a creating flow's mode winning, a subagent's copied mode dropped and its own kept, a fork's mode, `setSessionMode`, and the move of stored modes (booleans, sessions gone, retry on reconnect, no write while OpenCode takes none). `hook.test.js` loads the generated plugin against a fake plugin context. `modes.test.js` covers the vocabulary. `legacy-clients.test.js`: the old route and announcements over a real session index.
+`runtime.test.js`: the default on new sessions, a creating flow's mode winning, a subagent's copied mode dropped and its own kept, a fork's mode, `setSessionMode`, and the modes stored in settings (no write on start, the move on a turn, booleans, sessions gone, retry on the next turn, forks and subagents, the record a client reads). `hook.test.js` loads the generated plugin against a fake plugin context. `modes.test.js` covers the vocabulary. `legacy-clients.test.js`: the old route and announcements over a real session index.

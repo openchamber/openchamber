@@ -9,7 +9,7 @@ import { mergeMetadataPatch } from '../openchamber-sessions/session-metadata-sto
 const notFound = (id) => Object.assign(new Error(`session ${id} was not found`), { _tag: 'SessionNotFoundError' });
 
 /** A server with OpenCode's sessions behind it, as an app older than the server reaches it. */
-const createServer = async ({ sessions = {}, listFails = false, allowedModes = null } = {}) => {
+const createServer = async ({ sessions = {}, listFails = false, allowedModes = null, storedModes = {} } = {}) => {
   const list = { fails: listFails };
   const records = new Map(Object.entries(sessions).map(([id, metadata]) => [id, { id, title: id, location: { directory: '/repo' }, metadata }]));
   const sessionIndex = createSessionIndex({
@@ -29,7 +29,7 @@ const createServer = async ({ sessions = {}, listFails = false, allowedModes = n
     globalEventHub: hub,
     buildOpenCodeUrl: () => 'http://opencode.test/',
     getOpenCodeAuthHeaders: () => ({}),
-    readSettingsFromDiskMigrated: async () => ({}),
+    readSettingsFromDiskMigrated: async () => ({ permissionAutoAccept: { sessions: storedModes, revision: 1 } }),
     persistSettings: async () => {},
     readSession: async (id) => ({ parentID: null, metadata: records.get(id)?.metadata }),
     updateMetadata: async (id, decide) => {
@@ -68,6 +68,18 @@ describe('an app older than the server', () => {
     expect(modeOf(records, 'a')).toBe('safety');
     expect(response.body.modes).toEqual({ a: 'safety', b: 'auto' });
     expect(response.body.sessions).toEqual({ a: true, b: true });
+  });
+
+  it('answers a mode still stored in settings for a session without one of its own', async () => {
+    const { app } = await createServer({
+      sessions: { old: {}, newer: { permissions: { mode: 'ask' } }, plain: {} },
+      storedModes: { old: 'auto', newer: 'auto', gone: 'safety' },
+    });
+
+    const response = await request(app).get('/api/permission-auto-accept');
+
+    expect(response.body.modes).toEqual({ old: 'auto', newer: 'ask' });
+    expect(response.body.sessions).toEqual({ old: true, newer: false });
   });
 
   it('switches a session back to Ask and takes the on/off body of an older app', async () => {
