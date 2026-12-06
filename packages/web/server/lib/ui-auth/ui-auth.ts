@@ -319,7 +319,7 @@ export const createUiAuth = ({
 
   const socketCredentialOf = async (req: AuthRequest, sessionValid: (req: AuthRequest) => Promise<boolean>): Promise<{ clientId: string | null } | null> => {
     const urlAuth = await authenticateUrlAuthToken(req);
-    if (urlAuth) return { clientId: urlAuth.client?.id ?? null };
+    if (urlAuth) return { clientId: rememberClient(req, urlAuth).client?.id ?? null };
     if (await sessionValid(req)) return { clientId: null };
     const clientAuth = await authenticateClientRequest(req, { allowUrlToken: false });
     return clientAuth ? { clientId: clientAuth.client?.id ?? clientAuth.clientId ?? null } : null;

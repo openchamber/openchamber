@@ -10,6 +10,7 @@ const STATE_KEY = {
   'needs-keys': 'machineWork.accountMachines.needsKeys',
   failed: 'machineWork.accountMachines.failed',
   removed: 'machineWork.accountMachines.removed',
+  'no-route': 'machineWork.accountMachines.noRoute',
 } as const;
 
 export function AccountMachineRow({ machine, busy, onConnect }: { machine: AccountMachine; busy: boolean; onConnect: () => void }) {
@@ -24,7 +25,7 @@ export function AccountMachineRow({ machine, busy, onConnect }: { machine: Accou
           <span dir="auto" className="truncate typography-ui-label" title={machine.name}>{machine.name}</span>
           <span className="shrink-0 rounded bg-[var(--surface-elevated)] px-1.5 typography-micro text-muted-foreground">{t('machineWork.accountMachines.badge')}</span>
         </span>
-        <span className="block truncate typography-meta text-muted-foreground" title={machine.error ?? undefined}>
+        <span className="block break-words typography-meta text-muted-foreground" title={machine.error ?? undefined}>
           {t(STATE_KEY[machine.state])}
           {machine.error ? <span dir="auto"> · {machine.error}</span> : null}
         </span>

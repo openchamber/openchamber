@@ -102,7 +102,7 @@ const accountMachineSchema = z.object({
   surface: z.string(),
   online: z.boolean(),
   nodeId: z.string().nullable(),
-  state: z.enum(['connected', 'connecting', 'offline', 'needs-keys', 'failed', 'removed', 'not-a-server']),
+  state: z.enum(['connected', 'connecting', 'offline', 'needs-keys', 'failed', 'removed', 'no-route', 'not-a-server']),
   error: z.string().nullable(),
 });
 const accountMachinesAnswer = z.object({ machines: z.array(accountMachineSchema) });

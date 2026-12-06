@@ -48,14 +48,18 @@ interface ClientBinding {
   socket: ClosableSocket | null;
 }
 
-const bindClient = (tunnelAuthController: TunnelAuthController | undefined, clientId: string | null) => {
+const bindClient = (req: IncomingMessage, tunnelAuthController: TunnelAuthController | undefined, clientId: string | null) => {
   const binding: ClientBinding = { revoked: false, socket: null };
-  const release = clientId && tunnelAuthController
-    ? tunnelAuthController.bindHubClient(clientId, () => {
-      binding.revoked = true;
-      binding.socket?.terminate();
-    })
-    : () => undefined;
+  const revoke = () => {
+    binding.revoked = true;
+    binding.socket?.terminate();
+  };
+  const releaseHub = clientId && tunnelAuthController ? tunnelAuthController.bindHubClient(clientId, revoke) : () => undefined;
+  const untrack = trackRequestClientConnection(req, revoke);
+  const release = () => {
+    releaseHub();
+    untrack();
+  };
   return { binding, release };
 };
 
@@ -79,7 +83,7 @@ export const createTerminalAdmission = ({ uiAuthController, tunnelAuthController
   };
   const { lane, clientId, denied } = await chooseLane();
   if (denied) return denied;
-  const { binding, release } = bindClient(tunnelAuthController, clientId);
+  const { binding, release } = bindClient(req, tunnelAuthController, clientId);
   const refuse = (status: number, reason: string) => {
     release();
     return refused(status, reason);
@@ -107,7 +111,6 @@ export const createTerminalAdmission = ({ uiAuthController, tunnelAuthController
       }
       binding.socket = socket;
       socket.once('close', release);
-      socket.once('close', trackRequestClientConnection(req, () => socket.terminate()));
       return true;
     },
   };

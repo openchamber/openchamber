@@ -27,7 +27,7 @@ const redeemAnswerSchema = z.object({
 
 type AccountMachine = NonNullable<Awaited<ReturnType<OpenChamberAccountRuntime['machines']>>>[number];
 
-export type AccountMachineState = 'connected' | 'connecting' | 'offline' | 'needs-keys' | 'failed' | 'removed' | 'not-a-server';
+export type AccountMachineState = 'connected' | 'connecting' | 'offline' | 'needs-keys' | 'failed' | 'removed' | 'no-route' | 'not-a-server';
 
 export interface AccountMachineView {
   deviceId: string;
@@ -111,6 +111,7 @@ export function createAccountMachines({ hub, account, keys, isBlocked, now = Dat
         : connecting.has(machine.serverId) ? 'connecting'
           : seenIds.has(machine.serverId) ? 'removed'
             : !deviceKeysReady ? 'needs-keys'
+              : machine.routes.length === 0 ? 'no-route'
               : failure ? 'failed'
                 : machine.online ? 'connecting' : 'offline';
     return {

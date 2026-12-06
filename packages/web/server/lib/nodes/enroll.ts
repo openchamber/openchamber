@@ -4,7 +4,7 @@ import net from 'node:net';
 
 import { z } from 'zod';
 
-import { NodeError, failureMessage, shortText } from './errors.js';
+import { NodeError, failureCode, failureMessage, shortText } from './errors.js';
 import { parsePairingLink } from './pairing-link.js';
 import { installRemoteOpenChamber, listRemoteOpenChambers, shellQuote, startRemoteOpenChamber } from '../ssh/remote-openchamber.js';
 import type { RemoteOpenChamber, RunRemote } from '../ssh/remote-openchamber.js';
@@ -310,16 +310,16 @@ export function createNodeEnrollment({ hubIdentity, context, installSpec }: { hu
   };
 
   const byExternal = async (request: ExternalEnrollRequest, hub: HubIdentity) => {
+    const listedRelays = request.routes.filter((candidate): candidate is RelayRoute => candidate.kind === 'relay' && candidate.serverId === request.serverId && context.relay.allows(candidate));
     let lastError: Error | null = null;
     for (const route of request.routes) {
       if (route.kind === 'relay' && !context.relay.allows(route)) continue;
       try {
-        return await withConnection(route, async (connection) => withRelayFallback(
-          await enrollOver(route, connection, hub, () => request.obtain(connection, route, hub), [request.serverId], request.source, request.label),
-          connection,
-          request.routes.find((candidate): candidate is RelayRoute => candidate.kind === 'relay') ?? null,
-        ));
+        const enrollment = await withConnection(route, async (connection) => enrollOver(route, connection, hub, () => request.obtain(connection, route, hub), [request.serverId], request.source, request.label));
+        const relays = listedRelays.filter((relay) => !enrollment.routes.some((saved) => saved.kind === 'relay' && saved.relayUrl === relay.relayUrl));
+        return { ...enrollment, routes: [...enrollment.routes, ...relays] };
       } catch (error) {
+        if (failureCode(error) === 'already_added') throw error;
         lastError = error instanceof Error ? error : new Error(String(error));
       }
     }

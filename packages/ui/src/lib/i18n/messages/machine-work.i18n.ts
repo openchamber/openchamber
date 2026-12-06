@@ -1,5 +1,6 @@
 export const machineWorkI18n = {
   en: {
+    'machineWork.accountMachines.noRoute': 'No address of this machine passed the security check. Open OpenChamber on it and update it.',
     'machineWork.accountMachines.removed': 'Removed from this list',
     'settings.machines.route.relay': 'Relay · {address}',
     'machineWork.accountMachines.badge': 'Account',
@@ -71,6 +72,7 @@ export const machineWorkI18n = {
     'machineWork.moved.open': 'Open there',
   },
   ar: {
+    'machineWork.accountMachines.noRoute': 'لم يجتز أي عنوان لهذا الجهاز فحص الأمان. افتح OpenChamber عليه وحدّثه.',
     'machineWork.accountMachines.removed': 'أُزيل من هذه القائمة',
     'settings.machines.route.relay': 'مرحّل · {address}',
     'machineWork.accountMachines.badge': 'الحساب',
@@ -142,6 +144,7 @@ export const machineWorkI18n = {
     'machineWork.moved.open': 'فتح على الجهاز',
   },
   de: {
+    'machineWork.accountMachines.noRoute': 'Keine Adresse dieses Rechners hat die Sicherheitsprüfung bestanden. Öffne OpenChamber dort und aktualisiere es.',
     'machineWork.accountMachines.removed': 'Aus dieser Liste entfernt',
     'settings.machines.route.relay': 'Relay · {address}',
     'machineWork.accountMachines.badge': 'Konto',
@@ -213,6 +216,7 @@ export const machineWorkI18n = {
     'machineWork.moved.open': 'Dort öffnen',
   },
   es: {
+    'machineWork.accountMachines.noRoute': 'Ninguna dirección de este equipo pasó la comprobación de seguridad. Abre OpenChamber en él y actualízalo.',
     'machineWork.accountMachines.removed': 'Quitada de esta lista',
     'settings.machines.route.relay': 'Relé · {address}',
     'machineWork.accountMachines.badge': 'Cuenta',
@@ -284,6 +288,7 @@ export const machineWorkI18n = {
     'machineWork.moved.open': 'Abrir allí',
   },
   fr: {
+    'machineWork.accountMachines.noRoute': 'Aucune adresse de cette machine n’a passé le contrôle de sécurité. Ouvrez OpenChamber dessus et mettez-le à jour.',
     'machineWork.accountMachines.removed': 'Retirée de cette liste',
     'settings.machines.route.relay': 'Relais · {address}',
     'machineWork.accountMachines.badge': 'Compte',
@@ -355,6 +360,7 @@ export const machineWorkI18n = {
     'machineWork.moved.open': 'Ouvrir sur cette machine',
   },
   he: {
+    'machineWork.accountMachines.noRoute': 'אף כתובת של המכונה הזו לא עברה את בדיקת האבטחה. פתח עליה את OpenChamber ועדכן אותו.',
     'machineWork.accountMachines.removed': 'הוסר מהרשימה הזו',
     'settings.machines.route.relay': 'ממסר · {address}',
     'machineWork.accountMachines.badge': 'חשבון',
@@ -426,6 +432,7 @@ export const machineWorkI18n = {
     'machineWork.moved.open': 'פתיחה במחשב היעד',
   },
   ja: {
+    'machineWork.accountMachines.noRoute': 'このマシンのアドレスはどれもセキュリティチェックを通過しませんでした。そのマシンで OpenChamber を開いて更新してください。',
     'machineWork.accountMachines.removed': 'この一覧から削除済み',
     'settings.machines.route.relay': 'リレー · {address}',
     'machineWork.accountMachines.badge': 'アカウント',
@@ -497,6 +504,7 @@ export const machineWorkI18n = {
     'machineWork.moved.open': '移動先で開く',
   },
   ko: {
+    'machineWork.accountMachines.noRoute': '이 머신의 어떤 주소도 보안 검사를 통과하지 못했습니다. 그 머신에서 OpenChamber를 열고 업데이트하세요.',
     'machineWork.accountMachines.removed': '이 목록에서 제거됨',
     'settings.machines.route.relay': '릴레이 · {address}',
     'machineWork.accountMachines.badge': '계정',
@@ -568,6 +576,7 @@ export const machineWorkI18n = {
     'machineWork.moved.open': '대상 머신에서 열기',
   },
   nl: {
+    'machineWork.accountMachines.noRoute': 'Geen enkel adres van deze machine heeft de beveiligingscontrole doorstaan. Open OpenChamber erop en werk het bij.',
     'machineWork.accountMachines.removed': 'Uit deze lijst verwijderd',
     'settings.machines.route.relay': 'Relay · {address}',
     'machineWork.accountMachines.badge': 'Account',
@@ -639,6 +648,7 @@ export const machineWorkI18n = {
     'machineWork.moved.open': 'Daar openen',
   },
   pl: {
+    'machineWork.accountMachines.noRoute': 'Żaden adres tej maszyny nie przeszedł kontroli bezpieczeństwa. Otwórz na niej OpenChamber i zaktualizuj go.',
     'machineWork.accountMachines.removed': 'Usunięto z tej listy',
     'settings.machines.route.relay': 'Przekaźnik · {address}',
     'machineWork.accountMachines.badge': 'Konto',
@@ -710,6 +720,7 @@ export const machineWorkI18n = {
     'machineWork.moved.open': 'Otwórz na tej maszynie',
   },
   'pt-BR': {
+    'machineWork.accountMachines.noRoute': 'Nenhum endereço desta máquina passou na verificação de segurança. Abra o OpenChamber nela e atualize-o.',
     'machineWork.accountMachines.removed': 'Removida desta lista',
     'settings.machines.route.relay': 'Relay · {address}',
     'machineWork.accountMachines.badge': 'Conta',
@@ -781,6 +792,7 @@ export const machineWorkI18n = {
     'machineWork.moved.open': 'Abrir nessa máquina',
   },
   tr: {
+    'machineWork.accountMachines.noRoute': 'Bu makinenin hiçbir adresi güvenlik denetiminden geçmedi. OpenChamber’ı o makinede açıp güncelle.',
     'machineWork.accountMachines.removed': 'Bu listeden kaldırıldı',
     'settings.machines.route.relay': 'Aktarıcı · {address}',
     'machineWork.accountMachines.badge': 'Hesap',
@@ -852,6 +864,7 @@ export const machineWorkI18n = {
     'machineWork.moved.open': 'Hedef makinede aç',
   },
   uk: {
+    'machineWork.accountMachines.noRoute': 'Жодна адреса цієї машини не пройшла перевірку безпеки. Відкрий на ній OpenChamber і онови його.',
     'machineWork.accountMachines.removed': 'Прибрано з цього списку',
     'settings.machines.route.relay': 'Ретранслятор · {address}',
     'machineWork.accountMachines.badge': 'Акаунт',
@@ -923,6 +936,7 @@ export const machineWorkI18n = {
     'machineWork.moved.open': 'Відкрити на тій машині',
   },
   'zh-CN': {
+    'machineWork.accountMachines.noRoute': '这台机器的地址都未通过安全检查。请在那台机器上打开 OpenChamber 并更新。',
     'machineWork.accountMachines.removed': '已从此列表移除',
     'settings.machines.route.relay': '中继 · {address}',
     'machineWork.accountMachines.badge': '账户',
@@ -994,6 +1008,7 @@ export const machineWorkI18n = {
     'machineWork.moved.open': '在目标机器上打开',
   },
   'zh-TW': {
+    'machineWork.accountMachines.noRoute': '這台機器的位址都未通過安全檢查。請在那台機器上開啟 OpenChamber 並更新。',
     'machineWork.accountMachines.removed': '已從此清單移除',
     'settings.machines.route.relay': '中繼 · {address}',
     'machineWork.accountMachines.badge': '帳號',
