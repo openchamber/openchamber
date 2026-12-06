@@ -11,8 +11,10 @@ crypto, the signed relay calls, polling, delivery and the card's routes.
 - `render-page.js` (`../openchamber-control/`) validates the page as for any
   render call, refuses `share` with `awaitAnswer` or `answerLater`, and asks
   `createGroup` for the group. The tool result carries `{ title, shared: {
-  recipients, expiresAt }, note }` and never a link or PIN: those go no further than this
-  store and the card, so they never reach the transcript or the model provider.
+  recipients, expiresAt }, note }`. Each recipient carries its label and
+  status when the tool returns; an account share is `sent` only after the
+  relay accepts it, and a relay link is `link-ready` for the author to forward.
+  The tool omits links, PINs and safety codes; those stay in the card.
 - The chat (packages/ui) builds the shared document, a self-contained HTML page
   with its renderer and bootstrap, and posts it. This module seals and uploads
   it; it does not build documents.
@@ -32,6 +34,7 @@ crypto, the signed relay calls, polling, delivery and the card's routes.
 - `received-link.ts`, `received-store.ts`, `received-runtime.ts`: pages other
   people shared, opened in this app (*Receiving side*, below).
 - `share-input.ts`: the tool's `share` field: parsing and its JSON schema.
+- `tool-result.ts`: the agent's snapshot of each recipient's send state.
 - `answer-message.ts`: the `<openchamber-share-answer>` message per kind.
 - `account-client.ts`, `contacts.ts`, `account-send.ts`, `account-inbox.ts`,
   `server.ts`: pages to a person's account (*Pages to a person's account*,
@@ -98,7 +101,8 @@ Routes under UI auth, `/api/openchamber/sessions/:sessionId/share-pages/:callId`
   }`: every recipient of every group that takes an answer, across sessions,
   still a draft, preparing, waiting for a choice (`confirm`, `no-account`),
   open, locked or failed, or expired within the last 7 days (as long as the
-  relay keeps an expired share's state) and not dismissed; newest send first.
+  relay keeps an expired share's state) and not dismissed; of a group that
+  takes no answer, only recipients waiting for a choice; newest send first.
   `delivery` says how the page reached the person: `link` (link and PIN) or
   `account`. 403 `enterprise_mode` while sharing is
   unavailable; groups on a relay the policy no longer allows are left out.
@@ -114,7 +118,14 @@ Routes under UI auth, `/api/openchamber/sessions/:sessionId/share-pages/:callId`
   anything reached their account. A choice uploads at once when the document
   is ready. 409 `compare_required` for `send-anyway` on changed keys, 409
   `safety_code_changed` when the shown code is not the pending one, or the
-  directory's answer no longer matches it.
+  directory's answer no longer matches it. With `also: [{ callId, recipientId
+  }]` (at most 20, `send-anyway` or `compared` only) the same choice covers
+  those pages of the session too (`contact-bundle.ts`): every page, the route's
+  own first, must hold its recipient in `confirm` for a first contact with
+  exactly that `accountId` and `root`, else nothing is applied (409
+  `safety_code_changed`, or `compare_required` for changed keys); then each is
+  applied in turn through the single choice, which checks it again under its
+  group's lock. Answers `{ pages: [{ callId, page }] }`.
 - `POST .../send` `{ message? }`: sends a message draft; `message` replaces
   the text. The recipients go from `draft` to `preparing` with a new deadline,
   and the chat then posts the document built from the text.
@@ -201,6 +212,8 @@ Every change to a group is broadcast on the OpenChamber control stream as
   read before a resend never marks the new link.
 - JSON embedded in the answer message escapes `<` so recipient data cannot
   close the `openchamber-share-answer` envelope early.
+- A plan answer with no comment on any step tells the agent the plan was
+  approved without changes; with comments it lists them by step.
 - Both stores serialize atomic writes and capture each save's snapshot before
   queuing it. They publish the working object after the write succeeds;
   returned objects remain mutable references and do not prove a later edit is

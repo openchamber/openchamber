@@ -2551,7 +2551,9 @@ describe('render.page with share', () => {
       const { service, sharePages, dataDir } = await createShareService();
       const result = await service.execute('render.page', { html: page, title: 'Schema', share: { recipients: ['Yulia', 'Denis'] } }, '/repo', call);
 
-      expect(result).toMatchObject({ title: 'Schema', shared: { recipients: ['Yulia', 'Denis'] } });
+      expect(result).toMatchObject({ title: 'Schema', shared: { recipients: [
+        { label: 'Yulia', status: 'preparing' }, { label: 'Denis', status: 'preparing' },
+      ] } });
       expect(Date.parse(result.shared.expiresAt)).toBeGreaterThan(Date.now());
       expect(result.note).toContain('https images');
       const group = await sharePages.getGroup('ses_1', 'call_1');
@@ -2589,7 +2591,7 @@ describe('render.page with share', () => {
 
       process.env.OPENCHAMBER_RELAY_URL = 'wss://relay.acme.test/ws';
       const result = await service.execute('render.page', { html: page, title: 'T', share: { recipients: ['Yulia'] } }, '/repo', call);
-      expect(result.shared.recipients).toEqual(['Yulia']);
+      expect(result.shared.recipients).toEqual([{ label: 'Yulia', status: 'preparing' }]);
     } finally {
       restoreEnv();
     }

@@ -101,6 +101,12 @@ import { tooltipsPanelI18n } from './tooltips-panel.i18n';
 import { tooltipsChatI18n } from './tooltips-chat.i18n';
 
 export const dict = {
+  'agents.builtin.build': 'Entwicklung',
+  'agents.builtin.plan': 'Planung',
+  'agents.builtin.general': 'Allgemein',
+  'agents.builtin.explore': 'Erkundung',
+  'settings.appearance.font.system': 'Systemschrift',
+  'settings.appearance.font.systemMono': 'Nichtproportionale Systemschrift',
   'quota.family.zen': 'Zen-Modelle',
   'quota.value.requests': 'Anfragen: {count}',
   'quota.value.spent': '{spent} ausgegeben',
@@ -3739,7 +3745,7 @@ export const dict = {
   'chat.chatInput.toast.imagesSentAsPathsForTextModel': '{model} kann keine Bilder lesen. Die Nachricht gibt ihm für {files} einen Dateipfad.',
   'chat.chatInput.toast.textModelImageSaveFailed': "{files} konnten nicht für den Agenten gespeichert werden. Nachricht nicht gesendet. Versuche es erneut oder wähle ein Modell, das diese Dateien lesen kann.",
   'chat.chatInput.toast.imageCopySaveFailed': '{files} konnte nicht gespeichert werden.',
-  'projectActions.actions.autoDiscoverTooltip': 'Automatisch erkannte Aktionen',
+  'projectActions.actions.autoDiscoverTooltip': 'Entwicklungsserver automatisch finden und starten',
   'onboarding.localSetup.windows.stepInstallWslSuffix': 'WSL installieren',
   'chat.goal.toast.distillFallback': 'Das Ziel überschritt das Limit und konnte nicht verdichtet werden — für die Auswertung wird eine gekürzte Version verwendet',
   'onboarding.localSetup.actions.checkAndContinue': 'Installation abgeschlossen, prüfen und fortfahren',

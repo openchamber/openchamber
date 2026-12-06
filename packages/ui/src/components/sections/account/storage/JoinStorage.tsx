@@ -8,6 +8,8 @@ import { useQrDataUrl } from '@/hooks/useQrDataUrl';
 import type { AccountKeys } from '@/lib/account/storage';
 import { useI18n } from '@/lib/i18n';
 
+import { enrolmentWaitingText } from './storageStatusText';
+
 type T = ReturnType<typeof useI18n>['t'];
 type Enrolment = NonNullable<AccountKeys['enrolment']>;
 
@@ -57,7 +59,7 @@ export const EnrolmentCodePanel: React.FC<{ enrolment: Enrolment; busy: boolean;
       )}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="typography-micro text-muted-foreground">
-          {t('settings.account.storage.code.waiting')}<BusyDots /> {t('settings.account.storage.code.expires', { time })}
+          {enrolmentWaitingText(t, enrolment)}<BusyDots /> {t('settings.account.storage.code.expires', { time })}
         </span>
         <Button size="sm" variant="ghost" disabled={busy} onClick={onCancel}>{t('settings.common.actions.cancel')}</Button>
       </div>

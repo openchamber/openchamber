@@ -14,21 +14,7 @@ import { InvitePanel } from './InvitePanel';
 import { SafetyCodeSection } from './SafetyCodeSection';
 import { SignInsHereToo } from './SignInsHereToo';
 import { SyncKinds, type SyncKindActions } from './SyncKinds';
-
-type T = ReturnType<typeof useI18n>['t'];
-
-type StatusLine = { text: string; tone: 'muted' | 'error'; busy: boolean };
-
-const statusLine = (t: T, locale: string, sync: SyncStatus | null): StatusLine => {
-  const status = sync?.status;
-  if (!status) return { text: t('settings.account.storage.status.notStarted'), tone: 'muted', busy: false };
-  if (status.state === 'syncing') return { text: t('settings.account.storage.status.syncing'), tone: 'muted', busy: true };
-  const failed = Object.values(status.namespaces).find((namespace) => namespace.state === 'error' && namespace.error);
-  if (failed?.error) return { text: t('settings.account.storage.status.error', { message: failed.error.message }), tone: 'error', busy: false };
-  if (status.lastSyncedAt === null) return { text: t('settings.account.storage.status.synced'), tone: 'muted', busy: false };
-  const time = new Date(status.lastSyncedAt).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' });
-  return { text: t('settings.account.storage.status.syncedAt', { time }), tone: 'muted', busy: false };
-};
+import { syncStatusLine } from './storageStatusText';
 
 export const ReadyStorage: React.FC<{
   keys: AccountKeys;
@@ -44,14 +30,14 @@ export const ReadyStorage: React.FC<{
   withSync: boolean;
 }> = ({ keys, sync, busy, requestActions, onOpenInvitation, onCloseInvitation, kindActions, onFirstSync, onSyncNow, onNewKit, withSync }) => {
   const { t, locale } = useI18n();
-  const status = statusLine(t, locale, sync);
   const namespaces = sync?.status?.namespaces ?? {};
   const needsChoice = Object.values(namespaces).some((namespace) => namespace.state === 'needs-choice');
+  const status = syncStatusLine(t, locale, sync, needsChoice);
 
   return (
     <div className="space-y-5">
       {withSync ? <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className={cn('flex min-w-0 items-center gap-1.5 typography-ui-label', status.tone === 'error' ? 'text-[var(--status-error)]' : 'text-foreground')}>
+        <p className={cn('flex min-w-0 items-center gap-1.5 typography-ui-label', status.tone === 'error' ? 'text-[var(--status-error)]' : status.tone === 'warning' ? 'text-[var(--status-warning)]' : 'text-foreground')}>
           {keys.keys === 'rotating' || status.busy ? <Spinner className="size-3.5" /> : null}
           <span className="truncate" title={status.text}>{keys.keys === 'rotating' ? t('settings.account.storage.rotating') : status.text}</span>
         </p>

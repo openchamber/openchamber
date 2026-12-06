@@ -874,7 +874,7 @@ describe('managed agent tool runtime', () => {
     const parameters = shared.openchamber_render.input.properties.parameters.properties;
     expect(Object.keys(parameters).sort()).toEqual(['answerLater', 'awaitAnswer', 'html', 'share', 'title', 'ui']);
     expect(parameters.share.required).toEqual(['recipients']);
-    expect(shared.openchamber_render.description).toContain('share sends the page');
+    expect(shared.openchamber_render.description).toContain("report each recipient's status");
     expect(shared.openchamber_render.description.length).toBeLessThanOrEqual(2048);
 
     await prepareManagedEnv(runtime, { includeControl: false, includeWeb: false, includeMemory: false, includeRender: true, includeShare: false });

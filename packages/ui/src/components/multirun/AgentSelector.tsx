@@ -84,7 +84,7 @@ export const AgentSelector: React.FC<AgentSelectorProps> = ({
         className={cn('max-w-full', className)}
       >
         <SelectValue placeholder={t('multirun.agentSelector.placeholder')}>
-          {selectedAgent ? agentLabel(selectedAgent) : undefined}
+          {selectedAgent ? agentLabel(selectedAgent, t) : undefined}
         </SelectValue>
       </SelectTrigger>
       <SelectContent fitContent portalToBody={portalToBody}>
@@ -96,7 +96,7 @@ export const AgentSelector: React.FC<AgentSelectorProps> = ({
                 value={agent.name}
                 className="w-auto whitespace-nowrap"
               >
-                {agentLabel(agent)}
+                {agentLabel(agent, t)}
               </SelectItem>
             ))}
           </SelectGroup>

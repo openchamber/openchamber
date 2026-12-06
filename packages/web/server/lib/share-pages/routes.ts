@@ -2,8 +2,9 @@ import { accountsEnabled } from '../openchamber-account/endpoint.js';
 import { answerAccountsOff } from '../openchamber-account/off-switch.js';
 import express from 'express';
 
-import { asControlError } from '../openchamber-control/error.js';
+import { asControlError, OpenChamberControlError } from '../openchamber-control/error.js';
 import type { Application, Request, RequestHandler } from '../shared/http-contracts.js';
+import { bundledItemsSchema, chooseContactBundle, MAX_BUNDLED_ITEMS } from './contact-bundle.js';
 import type { createReceivedPagesRuntime } from './received-runtime.js';
 import { SharingOffError, type createSharePagesRuntime } from './runtime.js';
 
@@ -17,6 +18,7 @@ interface PageBody {
   accountId?: unknown;
   root?: unknown;
   message?: unknown;
+  also?: unknown;
 }
 
 interface PageErrorBody {
@@ -90,9 +92,14 @@ export const registerSharePageRoutes = (app: Application, runtime: ReturnType<ty
   )));
 
   if (!accountsEnabled()) answerAccountsOff(app, `${BASE}/recipients/:recipientId/contact`);
-  app.post(`${BASE}/recipients/:recipientId/contact`, express.json({ limit: '16kb' }), handle('Could not record the choice', (req) => (
-    runtime.chooseContact(req.params.sessionId, req.params.callId, req.params.recipientId, isPageBody(req.body) ? { action: req.body.action, accountId: req.body.accountId, root: req.body.root } : {})
-  )));
+  app.post(`${BASE}/recipients/:recipientId/contact`, express.json({ limit: '16kb' }), handle<object>('Could not record the choice', async (req) => {
+    const choice = isPageBody(req.body) ? { action: req.body.action, accountId: req.body.accountId, root: req.body.root } : {};
+    const { sessionId, callId, recipientId } = req.params;
+    if (!isPageBody(req.body) || req.body.also === undefined) return runtime.chooseContact(sessionId, callId, recipientId, choice);
+    const also = bundledItemsSchema.safeParse(req.body.also);
+    if (!also.success || !callId || !recipientId) throw new OpenChamberControlError(`also must be a list of at most ${MAX_BUNDLED_ITEMS} { callId, recipientId }`, 400);
+    return chooseContactBundle(runtime, sessionId, [{ callId, recipientId }, ...also.data], choice);
+  }));
 
   app.post(`${BASE}/send`, express.json({ limit: '128kb' }), handle('Could not send the message', (req) => (
     runtime.sendMessage(req.params.sessionId, req.params.callId, { message: isPageBody(req.body) ? req.body.message : undefined })

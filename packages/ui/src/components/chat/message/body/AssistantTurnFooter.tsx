@@ -7,6 +7,7 @@ import { Icon } from '@/components/icon/Icon';
 import { ProviderLogo } from '@/components/ui/ProviderLogo';
 import type { TurnGroupingContext } from '../../lib/turns/types';
 import { useI18n } from '@/lib/i18n';
+import { builtinAgentLabel } from '@/lib/agentLabel';
 import { AgentModelIcon } from './AgentModelIcon';
 import { MESSAGE_FOOTER_CONTAINER_STYLE } from './messageBodyStyles';
 import { TurnChangedFilePills } from './TurnChangedFilePills';
@@ -49,7 +50,7 @@ export const AssistantTurnFooter = ({
     turnGroupingContext: TurnGroupingContext | undefined;
     footerSheetActions: FooterSheetAction[];
 }) => {
-    const { t } = useI18n();
+    const { t, locale } = useI18n();
     const facts = <>
         {footerModelName ? (
             <Tooltip>
@@ -79,7 +80,7 @@ export const AssistantTurnFooter = ({
         {footerAgentName ? (
             <span data-fact-priority="1" className="message-footer__fact">
                 <span className="opacity-60" aria-hidden>·</span>
-                {footerAgentName}
+                {(locale !== 'en' && builtinAgentLabel(footerAgentName, t)) || footerAgentName}
             </span>
         ) : null}
         {turnDurationText ? (

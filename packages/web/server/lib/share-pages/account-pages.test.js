@@ -27,10 +27,12 @@ import {
 import { createAccountPagesClient } from './account-client.js';
 import { createAccountInbox } from './account-inbox.js';
 import { createAccountSender } from './account-send.js';
+import { chooseContactBundle } from './contact-bundle.js';
 import { createContactStore } from './contacts.js';
 import { createReceivedPagesRuntime } from './received-runtime.js';
 import { createReceivedPageStore, receivedPageId } from './received-store.js';
 import { resolveAccountRelayUrl } from '../openchamber-account/endpoint.js';
+import { createRenderPageAction } from '../openchamber-control/render-page.js';
 import { createSharePagesRuntime } from './runtime.js';
 import { parseShareRequest } from './share-input.js';
 import { createSharePageStore } from './store.js';
@@ -296,6 +298,52 @@ const setup = async ({ recipientDevices = 1 } = {}) => {
 const recipientOf = async (sender, callId) => (await sender.view(callId)).recipients[0];
 
 describe('pages to a person in another account', () => {
+  it('reports each recipient’s current send state in the render tool result', async () => {
+    const { service, sender, yulia } = await setup();
+    const first = await sender.send({ recipients: ['yulia@example.com'] });
+    await sender.choose(first, 'compared');
+    const bee = await newAccount(1, 'Bee');
+    service.publish(bee, 'bee@example.com');
+    const render = createRenderPageAction({ isEnabled: () => true, sharePages: sender.runtime });
+    const input = {
+      html: '<p>Page</p>',
+      share: { recipients: ['Yulia <yulia@example.com>', 'Bee <bee@example.com>', 'Olha <olha@example.com>'] },
+    };
+    const context = { sessionId: 'ses_1', callId: 'mixed' };
+    const preparing = await render(input, context);
+    expect(preparing.shared.recipients).toEqual([
+      { label: 'Yulia', status: 'preparing' },
+      { label: 'Bee', status: 'preparing' },
+      { label: 'Olha', status: 'preparing' },
+    ]);
+    expect(preparing.note).toContain('Bee: being prepared; the card shows when it\'s sent');
+
+    await sender.runtime.uploadDocument(context.sessionId, context.callId, input);
+    const current = await render(input, context);
+    expect(current.shared.recipients).toEqual([
+      { label: 'Yulia', status: 'sent' },
+      { label: 'Bee', status: 'confirm' },
+      { label: 'Olha', status: 'no-account', email: 'olha@example.com' },
+    ]);
+    expect(current.note).toContain('Yulia: sent');
+    expect(current.note).toContain('Bee: awaiting your approval: compare Bee\'s safety code and send from the card');
+    expect(current.note).toContain('Olha: needs a decision: no OpenChamber account for olha@example.com; send a link from the card');
+    expect(current.note).not.toMatch(/delivered/i);
+
+    service.publish({ ...yulia, ...(await buildChain(yulia.accountId, yulia.devices)) }, 'yulia@example.com');
+    const changed = { ...context, callId: 'changed' };
+    await render(input, changed);
+    await sender.runtime.uploadDocument(changed.sessionId, changed.callId, input);
+    expect((await render(input, changed)).note).toContain('Yulia: awaiting your approval: compare Yulia\'s safety code and send from the card');
+
+    const draft = await render(
+      { share: { recipients: ['Bee <bee@example.com>'], message: 'Hello' } },
+      { ...context, callId: 'draft' },
+    );
+    expect(draft.shared.recipients).toEqual([{ label: 'Bee', status: 'draft' }]);
+    expect(draft.note).toContain('Bee: draft: nothing is sent until you press Send in the card');
+  });
+
   it('holds a first contact for a person\'s choice, seals nothing before it, and sends after it', async () => {
     const { service, sender } = await setup();
     const callId = await sender.send({ recipients: ['Yulia <yulia@example.com>'] });
@@ -319,13 +367,42 @@ describe('pages to a person in another account', () => {
     expect(await recipientOf(sender, again)).toMatchObject({ contact: 'confirmed' });
   });
 
+  it('sends every page waiting on one person\'s first contact with one comparison, and none when one of them is not', async () => {
+    const { service, sender } = await setup();
+    const bee = await newAccount(1, 'Bee');
+    service.publish(bee, 'bee@example.com');
+    const first = await sender.send({ recipients: ['Yulia <yulia@example.com>'] });
+    const second = await sender.send({ recipients: ['Yulia <yulia@example.com>'], expectAnswer: false });
+    const toBee = await sender.send({ recipients: ['Bee <bee@example.com>'] });
+    const { confirm } = await recipientOf(sender, first);
+    expect((await recipientOf(sender, second)).confirm).toMatchObject({ accountId: confirm.accountId, root: confirm.root });
+    const choice = { action: 'compared', accountId: confirm.accountId, root: confirm.root };
+    const waitingCalls = async () => (await sender.runtime.listWaiting()).pages.map((page) => page.callId).sort();
+    expect(await waitingCalls()).toEqual([first, second, toBee].sort());
+
+    const mixed = [{ callId: first, recipientId: 'r1' }, { callId: toBee, recipientId: 'r1' }];
+    await expect(chooseContactBundle(sender.runtime, 'ses_1', mixed, choice)).rejects.toMatchObject({ statusCode: 409, code: 'safety_code_changed' });
+    expect(await recipientOf(sender, first)).toMatchObject({ status: 'confirm' });
+    expect(service.client.send).not.toHaveBeenCalled();
+
+    const sent = await chooseContactBundle(sender.runtime, 'ses_1', [{ callId: first, recipientId: 'r1' }, { callId: second, recipientId: 'r1' }], choice);
+    expect(sent.pages.map(({ callId, page }) => [callId, page.recipients[0].status, page.recipients[0].contact])).toEqual([[first, 'open', 'confirmed'], [second, 'open', 'confirmed']]);
+    expect(service.client.send).toHaveBeenCalledTimes(2);
+    expect(await recipientOf(sender, toBee)).toMatchObject({ status: 'confirm' });
+    expect(await waitingCalls()).toEqual([first, toBee].sort());
+  });
+
   it('offers comparing only for a page the relay took', async () => {
     const { service, sender } = await setup();
     service.client.send.mockImplementationOnce(async () => { throw Object.assign(new Error('busy'), { status: 503 }); });
-    const callId = await sender.send({ recipients: ['Yulia <yulia@example.com>'] });
+    const share = { recipients: ['Yulia <yulia@example.com>'] };
+    const callId = await sender.send(share);
     await sender.choose(callId, 'send-anyway');
     expect(await recipientOf(sender, callId)).toMatchObject({ contactCode: null });
-    expect((await recipientOf(sender, callId)).status).not.toBe('open');
+    const render = createRenderPageAction({ isEnabled: () => true, sharePages: sender.runtime });
+    const result = await render({ html: '<p>Page</p>', share }, { sessionId: 'ses_1', callId });
+    expect(result.shared.recipients).toEqual([{ label: 'Yulia', status: 'failed' }]);
+    expect(result.note).toContain('Yulia: failed; see the card');
   });
 
   it('holds changed keys for comparing, refuses a rollback, waits on a person without an account, and turns to a link only when asked', async () => {

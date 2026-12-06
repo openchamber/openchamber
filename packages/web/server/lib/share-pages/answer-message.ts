@@ -41,7 +41,8 @@ const planLines = (group: ShareGroup, data: AnswerData) => {
     const title = titles.get(comment.stepId);
     return `- ${safeJson(comment.stepId)}${title === undefined ? ' (not a step of the plan)' : ` ${safeJson(title)}`}: ${safeJson(comment.text.trim())}`;
   });
-  return ['Comments by step:', ...(lines.length > 0 ? lines : ['(none)'])].join('\n');
+  if (lines.length === 0) return 'Decision: they approved the plan without changes (no comments on any step).';
+  return ['Comments by step:', ...lines].join('\n');
 };
 
 const bodyOf = (group: ShareGroup, summary: string, data: AnswerData) => {

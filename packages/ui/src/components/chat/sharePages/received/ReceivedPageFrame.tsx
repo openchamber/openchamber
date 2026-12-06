@@ -12,7 +12,7 @@ import { planSummaryText } from '@/share-document/authoredAnswers';
 import { SHARE_DOCUMENT_SOURCE, SHARE_VIEWER_SOURCE, type ViewerMessage } from '@/share-document/protocol';
 
 import { AnswerReviewView } from './AnswerReviewView';
-import { reviewAnswer, type AnswerReview } from './answerReview';
+import { reviewAnswer, type AnswerReview, type PageQuestions } from './answerReview';
 import { buildReceivedPageShell, lockDownReceivedDocument, SHARE_HOST_SOURCE } from './receivedPageDocument';
 
 const submitSchema = z.object({
@@ -23,7 +23,7 @@ const submitSchema = z.object({
   verified: z.boolean().catch(false),
 });
 
-type AnswerDraft = { data: JsonValue; summary: string };
+type AnswerDraft = { data: JsonValue; summary: string; form: PageQuestions | null };
 
 export function ReceivedPageFrame({ receivedId, html, title, takesAnswer, answer, reviewBeforeSending = false, source = null, onAnswered }: {
   receivedId: string;
@@ -64,6 +64,8 @@ export function ReceivedPageFrame({ receivedId, html, title, takesAnswer, answer
   const sending = React.useRef(false);
   const reviewRef = React.useRef(reviewBeforeSending);
   reviewRef.current = reviewBeforeSending;
+  const sourceRef = React.useRef(source);
+  sourceRef.current = source;
   const [draft, setDraft] = React.useState<AnswerDraft | null>(null);
   const [posting, setPosting] = React.useState(false);
   const sendFailed = t('chat.sharedPage.panel.sendFailed');
@@ -82,7 +84,9 @@ export function ReceivedPageFrame({ receivedId, html, title, takesAnswer, answer
       }
       sending.current = true;
       if (reviewRef.current) {
-        setDraft({ data: parsed.data.data, summary: parsed.data.summary });
+        const program = sourceRef.current?.format === 'ui' ? sourceRef.current.text : null;
+        const form = program === null ? null : await import('../questions').then(({ sharePageForm }) => sharePageForm(program), () => null);
+        setDraft({ data: parsed.data.data, summary: parsed.data.summary, form });
         return;
       }
       if (!parsed.data.verified && !await confirm({ title: confirmTitle, message: parsed.data.summary, action: confirmSend, decline: confirmCancel })) {
@@ -110,7 +114,7 @@ export function ReceivedPageFrame({ receivedId, html, title, takesAnswer, answer
     sending.current = false;
     reply({ source: SHARE_VIEWER_SOURCE, type: 'submit-result', ok: false, error: editing });
   };
-  const review = draft ? reviewAnswer(source, draft.data, draft.summary, planSummaryText(t)) : null;
+  const review = draft ? reviewAnswer(source, draft.data, draft.summary, planSummaryText(t), draft.form) : null;
   const sendReviewed = (reviewed: AnswerReview) => {
     setPosting(true);
     answerReceivedPage(receivedId, { data: reviewed.data, summary: reviewed.summary })

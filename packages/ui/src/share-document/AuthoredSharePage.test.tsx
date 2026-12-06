@@ -61,14 +61,23 @@ describe('a shared plan', () => {
     await act(async () => root.render(<I18nProvider><PlanSharePage key="p1" title="Plan" steps={steps} sent={null} send={send} /></I18nProvider>));
     const toggles = [...host.querySelectorAll('button')].filter((candidate) => candidate.textContent?.includes('Add a comment'));
     expect(toggles).toHaveLength(3);
+    expect(() => button('Send feedback')).toThrow();
     await act(async () => toggles[2]?.click());
     await type('Not before Friday');
-    await act(async () => button('Send').click());
+    expect(() => button('Plan looks good')).toThrow();
+    await act(async () => button('Send feedback').click());
     expect(sent).toEqual([{ data: { comments: [{ stepId: 'db', text: 'Not before Friday' }] }, summary: 'Comment on step 3: Not before Friday' }]);
   });
 
   test('without comments it still sends, saying so', () => {
     expect(planAnswer(steps, { s1: '  ', s2: '' }, text)).toEqual({ data: { comments: [] }, summary: 'none' });
+  });
+
+  test('sending with no comments is the plan approved as it is', async () => {
+    sent.length = 0;
+    await act(async () => root.render(<I18nProvider><PlanSharePage key="p2" title="Plan" steps={steps} sent={null} send={send} /></I18nProvider>));
+    await act(async () => button('Plan looks good').click());
+    expect(sent).toEqual([{ data: { comments: [] }, summary: 'Plan looks good' }]);
   });
 
   test('a long answer keeps every comment in full and a bounded summary', () => {

@@ -132,7 +132,7 @@ export const SHARE_TOOL_PARAMETER = {
       maxItems: SHARE_MAX_RECIPIENTS,
       items: { type: 'string', maxLength: SHARE_MAX_RECIPIENT_LENGTH },
       description: accountsEnabled()
-        ? 'One per person, as the user said it: a name, an email, or "Name <email>". With an email it goes to that person\'s OpenChamber account instead of a link and PIN'
+        ? 'One per person, as the user said it: a name, an email, or "Name <email>". An email targets that person\'s OpenChamber account and may require the user to approve the send in the card'
         : 'One per person, as the user said it',
     },
     summary: { type: 'string', maxLength: SHARE_MAX_SUMMARY_LENGTH, description: 'html only: one line on what the page asks' },

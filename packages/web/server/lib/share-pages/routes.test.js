@@ -70,6 +70,17 @@ describe('share page routes', () => {
     expect(cancelled.body.recipients[0].status).toBe('cancelled');
   });
 
+  it('take a contact choice for several pages only as a list of pages that all wait on that code', async () => {
+    const { app } = await createApp();
+    const contact = `${BASE}/recipients/r1/contact`;
+    const choice = { action: 'compared', accountId: 'acc_1', root: 'root_1' };
+    expect((await request(app).post(contact).send({ ...choice, also: 'call_2' })).status).toBe(400);
+    expect((await request(app).post(contact).send({ ...choice, also: [{ callId: 'call_1', recipientId: 'r1' }] })).body).toMatchObject({ error: 'A page is listed twice' });
+    const refused = await request(app).post(contact).send({ ...choice, also: [] });
+    expect(refused.status).toBe(409);
+    expect(refused.body.code).toBe('safety_code_changed');
+  });
+
   it('answer 404 for an unknown call and 403 enterprise_mode when sharing is unavailable', async () => {
     const { app, disable, relay } = await createApp();
     await request(app).get('/api/openchamber/sessions/ses_1/share-pages/other').expect(404);

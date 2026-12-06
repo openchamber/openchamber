@@ -1,3 +1,5 @@
+import type { I18nKey } from '@/lib/i18n';
+
 export type UiFontOption = 'inter' | 'fixel' | 'geist-sans' | 'atkinson-hyperlegible' | 'source-sans-3' | 'roboto' | 'noto-sans' | 'dm-sans' | 'manrope' | 'system' | 'custom';
 
 export type MonoFontOption = 'jetbrains-mono' | 'fira-code' | 'geist-mono' | 'commit-mono' | 'source-code-pro' | 'cascadia-code' | 'roboto-mono' | 'iosevka' | 'system-mono' | 'custom';
@@ -30,14 +32,16 @@ export type UiFontWeight = typeof UI_FONT_WEIGHT_OPTIONS[number];
 export const UI_FONT_WEIGHT_VALUES = { regular: 400, balanced: 450, strong: 500 } as const satisfies Record<UiFontWeight, number>;
 export const DEFAULT_UI_FONT_WEIGHT: UiFontWeight = 'regular';
 
-interface FontOptionDefinition<T extends string> {
+type FontOptionDefinition<T extends string> = {
     id: T;
-    label: string;
     description: string;
     stack: string;
     notes?: string;
     source?: FontFaceSource;
-}
+} & ({ label: string; labelKey?: never } | { label?: never; labelKey: I18nKey });
+
+export const fontOptionLabel = (option: FontOptionDefinition<string> | undefined, t: (key: I18nKey) => string) =>
+    option?.labelKey ? t(option.labelKey) : option?.label;
 
 export const UI_FONT_OPTIONS: FontOptionDefinition<UiFontOption>[] = [
     {
@@ -113,7 +117,7 @@ export const UI_FONT_OPTIONS: FontOptionDefinition<UiFontOption>[] = [
     },
     {
         id: 'system',
-        label: 'System',
+        labelKey: 'settings.appearance.font.system',
         description: 'Native operating system interface font.',
         stack: '-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif'
     }
@@ -178,7 +182,7 @@ export const CODE_FONT_OPTIONS: FontOptionDefinition<MonoFontOption>[] = [
     },
     {
         id: 'system-mono',
-        label: 'System Mono',
+        labelKey: 'settings.appearance.font.systemMono',
         description: 'Native operating system monospace font.',
         stack: 'ui-monospace, "SFMono-Regular", "Menlo", "Cascadia Mono", "Segoe UI Mono", monospace'
     }
