@@ -25,19 +25,31 @@ function runBash(script, env) {
 }
 
 // The "Mark issue without a type label" step, with a stand-in for gh that
-// answers `issue view` from LABELS and records every other call.
-function markStep(labels, { viewFails = false } = {}) {
+// answers `issue view` the way its --jq filter would, `label list` with
+// whether needs-triage exists, and records every other call.
+function markStep(labels, { viewFails = false, closed = false, labelExists = true } = {}) {
   const result = runBash(`
     gh() {
       if [[ "$1 $2" == 'issue view' ]]; then
         [ "$VIEW_FAILS" = 1 ] && return 1
-        printf '%s' "$LABELS"
+        [ "$CLOSED" = 1 ] && return 0
+        [ -n "$LABELS" ] && printf '%s\n' "$LABELS"
+        echo open
+        return 0
+      fi
+      if [[ "$1 $2" == 'label list' ]]; then
+        [ "$LABEL_EXISTS" = 1 ] && echo needs-triage
         return 0
       fi
       echo "gh $*"
     }
     ${step('Mark issue without a type label')}
-  `, { LABELS: labels.join('\n'), VIEW_FAILS: viewFails ? '1' : '0' });
+  `, {
+    LABELS: labels.join('\n'),
+    VIEW_FAILS: viewFails ? '1' : '0',
+    CLOSED: closed ? '1' : '0',
+    LABEL_EXISTS: labelExists ? '1' : '0',
+  });
   const calls = result.stdout.split('\n').filter((line) => line.startsWith('gh '));
   return { ...result, calls };
 }
@@ -47,9 +59,22 @@ test('an issue without a type label gets needs-triage', { skip: !workflowToolsAv
     const result = markStep(labels);
     assert.equal(result.status, 1);
     assert.match(result.stdout, /::error::Issue #42 has no type label; marked needs-triage/);
-    assert.ok(result.calls.some((call) => call.startsWith('gh label create needs-triage --repo example/repo')));
-    assert.ok(result.calls.includes('gh issue edit 42 --repo example/repo --add-label needs-triage'));
+    assert.deepEqual(result.calls, ['gh issue edit 42 --repo example/repo --add-label needs-triage']);
   }
+});
+
+test('needs-triage is created the first time it is needed', { skip: !workflowToolsAvailable }, () => {
+  const result = markStep([], { labelExists: false });
+  assert.equal(result.status, 1);
+  assert.equal(result.calls.length, 2);
+  assert.match(result.calls[0], /^gh label create needs-triage --repo example\/repo /);
+  assert.equal(result.calls[1], 'gh issue edit 42 --repo example/repo --add-label needs-triage');
+});
+
+test('a closed issue, such as a duplicate, is left alone', { skip: !workflowToolsAvailable }, () => {
+  const result = markStep([], { closed: true });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(result.calls, []);
 });
 
 test('an issue with a type label is left alone', { skip: !workflowToolsAvailable }, () => {
@@ -111,6 +136,13 @@ test('a comment with a type label is kept after one attempt', { skip: !workflowT
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.attempts, 1);
   assert.equal(result.comment.trim(), withType);
+});
+
+test('a duplicate needs no type label', { skip: !workflowToolsAvailable }, () => {
+  const duplicate = '**For the maintainer:** duplicate of #1\n\n<!-- intake {"labels":[],"duplicate":true} -->';
+  const result = intakeStep([duplicate]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.attempts, 1);
 });
 
 test('a comment without a type label gets a second attempt', { skip: !workflowToolsAvailable }, () => {
