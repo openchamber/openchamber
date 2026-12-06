@@ -2,6 +2,7 @@ import type { GlobalMessageStreamHub } from '../event-stream/global-hub.js';
 import type { JsonValue } from '../shared/json-values.js';
 import type { MetadataDecider, SessionMetadata } from '../openchamber-sessions/session-metadata-store.js';
 import type { PermissionMode } from './modes.js';
+import type { LegacyPermissionClientsOptions } from './legacy-clients.js';
 
 export interface PermissionSettings {
   permissionAutoAccept?: JsonValue;
@@ -25,4 +26,5 @@ export interface PermissionAutoAcceptOptions {
   updateMetadata: (sessionId: string, decide: MetadataDecider, directory: string) => Promise<{ changed: boolean } | void>;
   resolveLegacyEnabledMode?: (() => Promise<PermissionMode>) | undefined;
   readDefaultMode?: (() => Promise<JsonValue | undefined>) | undefined;
+  legacyClients?: Pick<LegacyPermissionClientsOptions, 'sessionIndex' | 'broadcast' | 'announceRetryMs' | 'allowedModes'> | null | undefined;
 }

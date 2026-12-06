@@ -34,6 +34,25 @@ The plugin reads the mode where OpenCode already is, on every evaluation, withou
 
 A subagent is part of its parent's work, so it follows the parent's mode live. A fork is a new line of work from that point, so it keeps the mode it was made in.
 
+## Apps older than the server (`legacy-clients.ts`)
+
+A desktop or phone app renders the UI it was built with, so it can be older than the server it talks to. Until the modes moved into session metadata, the UI saved a mode with `PUT /api/permission-auto-accept/sessions/:id`, read all of them with `GET /api/permission-auto-accept`, and held back the card of a request in a Safety or Auto session until the server reported it as left for the user. That UI keeps working against this server:
+
+- `PUT` writes the mode through `setSessionMode` and `GET` answers the modes of every session, both in the old shape (`sessions` on/off, `modes`, `revision`). The modes come from the session index, which reads each session's `metadata.permissions.mode`; `GET` waits for an index that is still being built and answers 503 when the session list could not be read, so the app keeps what it has. A `PUT` in that state still writes the mode and answers that one session without a revision, which an app that already holds modes ignores; the modes are announced once the index can be read again (retried every 5 seconds).
+- A mode the administrator's policy does not allow is answered and announced as Ask, the way the session runs (*Administrator's limits*); the stored mode stays.
+- Every `permission.asked` is announced as `openchamber:permission-auto-accept.left-for-user`. With the hook, a request that exists always waits for the user.
+- A mode written by anyone (a current app, the default on a new session, a fork) is announced as `openchamber:permission-auto-accept.updated` with all modes, once per change.
+
+Nothing is announced until an app has called one of the two routes: a current UI never does, and an old one reads the modes on every connect. A server inside an isolated space does not register any of this; the host no longer forwards a space's announcements, so an old app there would hide a card for good. VS Code answers the same paths in its webview and never reaches these routes.
+
+### Why the old app also gets the announcements and not only the route
+
+With the route alone the shield changes, and the first risky command in a Safety session hangs: the old UI hides the card and waits for a report that never comes. Without the modes announced, it shows Ask on a session another window or the default mode set to Auto.
+
+### Why the revision is the clock
+
+An old app ignores a snapshot whose revision is lower than the last one it applied, and a window that stayed open across the server update holds the previous server's counter. The time in milliseconds is above any such counter and keeps growing across restarts while the clock does not step back.
+
 ## Permission hook
 
 `hook.ts` is the OpenCode plugin that applies a session's mode inside OpenCode, in its `permission.evaluate` hook, before a request exists. It reads the mode from the session's `metadata.permissions.mode`, else from the nearest ancestor by `parentID` (or, for a session OpenChamber linked to a parent without one, `metadata.openchamber.parentID`), on every evaluation, so a change applies from the next action. Without a mode anywhere in the chain it changes nothing. OpenCode settles `deny` before the hook runs, so a configured deny stays a deny in every mode. The hook acts only on an event whose `effect` is `ask`, OpenCode's own answer from the config and the saved "Always allow" rules; an `allow` returns before the session is read.
@@ -74,4 +93,4 @@ VS Code does not run this server. Its extension host persists an on/off policy a
 
 ## Tests
 
-`runtime.test.js`: the default on new sessions, a creating flow's mode winning, a subagent's copied mode dropped and its own kept, a fork's mode, `setSessionMode`, and the move of stored modes (booleans, sessions gone, retry on reconnect, no write while OpenCode takes none). `hook.test.js` loads the generated plugin against a fake plugin context. `modes.test.js` covers the vocabulary.
+`runtime.test.js`: the default on new sessions, a creating flow's mode winning, a subagent's copied mode dropped and its own kept, a fork's mode, `setSessionMode`, and the move of stored modes (booleans, sessions gone, retry on reconnect, no write while OpenCode takes none). `hook.test.js` loads the generated plugin against a fake plugin context. `modes.test.js` covers the vocabulary. `legacy-clients.test.js`: the old route and announcements over a real session index.
