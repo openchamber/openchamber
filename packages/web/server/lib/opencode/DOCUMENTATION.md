@@ -1806,8 +1806,9 @@ rejected because an overlapping restart could overwrite another call's answer.
 ### Why an unsupported shared service is left alone and not replaced
 
 Before OpenChamber attaches to a shared service, `shared-service.ts` reads the
-service's version from `/api/info` and applies `isSupportedOpenCodeVersion`,
-the same check readiness runs. A service that fails it (another app's preview
+service's version (from `/api/info`, or from the legacy `/global/health` that a
+1.x daemon answers on) and applies `isSupportedOpenCodeVersion`, the same check
+readiness runs. A service that fails it (another app's preview
 build such as `0.0.0-dev-1383`, which registers in the standard `service.json`,
 or a 1.x daemon) throws `UnsupportedSharedServiceError`; the lifecycle logs it
 and starts the managed OpenCode at startup and on every restart, with the
