@@ -273,3 +273,53 @@ test('saves and tests custom endpoint format, mapping System One back to absence
   await act(async () => root.unmount());
   container.remove();
 });
+
+// A server from before the Decisions format sends a saved endpoint without a
+// `format` field; it must open with System One selected, on that dialect.
+test('selects System One for a custom endpoint saved before the Decisions format', async () => {
+  fetchSpy.mockImplementation(async (input, init) => {
+    const request = new Request(input instanceof Request ? input : new URL(input, window.location.href), init);
+    const pathname = new URL(request.url).pathname;
+    if (pathname === '/api/routing' && request.method === 'GET') {
+      return Response.json({
+        available: true,
+        autoReady: false,
+        jevAvailable: true,
+        tokenPresent: false,
+        geminiKeyPresent: false,
+        customEndpoint: { url: 'https://jev.example.com/v1/systemone', model: 'jev-latest', keyPresent: true, pinned: false },
+        jevSource: 'zen-free',
+        config: null,
+        builtins: [],
+        classification: {
+          selected: 'custom',
+          effective: 'custom',
+          sources: sources.map((id) => ({ id, usable: id === 'off' || id === 'custom' })),
+        },
+      });
+    }
+    if (pathname === '/api/session') return Response.json({ data: [], cursor: { previous: null, next: null } });
+    return Response.json({}, { status: 404 });
+  });
+
+  useRoutingStore.getState().resetForRuntime();
+  const loaded = waitForRoutingLoad();
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  await act(async () => {
+    root.render(<I18nProvider><ClassificationProvidersPage titleLeading={null} onOpenProvider={() => {}} /></I18nProvider>);
+  });
+  await act(async () => { await loaded; });
+
+  const buttonByText = (scope: ParentNode, label: string) => Array.from(scope.querySelectorAll('button')).find((button) => button.textContent?.trim() === label) ?? null;
+  const formatGroup = container.querySelector('[role="group"][aria-label="API format"]');
+  expect(formatGroup).not.toBeNull();
+  expect(buttonByText(formatGroup!, 'System One')?.getAttribute('aria-pressed')).toBe('true');
+  expect(buttonByText(formatGroup!, 'Decisions')?.getAttribute('aria-pressed')).toBe('false');
+  const urlInput = formatGroup!.closest('section')!.querySelector<HTMLInputElement>('input[aria-label="Endpoint URL"]');
+  expect(urlInput?.value).toBe('https://jev.example.com/v1/systemone');
+
+  await act(async () => root.unmount());
+  container.remove();
+});
