@@ -47,6 +47,7 @@ const readFile = <T>(file: string, schema: z.ZodType<T>): T | null => {
 export class MoveJournalWriteError extends Error {}
 
 function syncDirectory(directory: string) {
+  if (process.platform === 'win32') return;
   const handle = fs.openSync(directory, 'r');
   try { fs.fsyncSync(handle); } finally { fs.closeSync(handle); }
 }
