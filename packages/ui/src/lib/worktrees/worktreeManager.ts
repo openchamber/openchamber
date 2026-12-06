@@ -596,7 +596,7 @@ export async function createWorktree(project: ProjectRef, args: CreateWorktreeAr
     });
   }
 
-  noteMachineWorktrees(projectDirectory, [metadata.path]);
+  noteMachineWorktrees(projectDirectory, [metadata.path], 'chosen');
   invalidateWorktreeList(projectDirectory);
   invalidateResolvedProjectRootCache();
 

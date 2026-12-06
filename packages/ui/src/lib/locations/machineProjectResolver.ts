@@ -12,34 +12,53 @@ const enclosingRoot = (roots: readonly string[], directory: string): string | nu
   return found;
 };
 
-const NO_WORKTREES: ReadonlyMap<string, string> = new Map();
+type WorktreeClaimant = { directory: string; worktrees?: readonly string[]; chosenWorktrees?: readonly string[] };
 
-export const machineWorktreeCheckouts = (projects: Iterable<{ directory: string; worktrees?: readonly string[] }>): Map<string, string> => {
-  const checkouts = new Map<string, string>();
+export type MachineWorktreeIndex = {
+  rootOf: (directory: string) => string | null;
+  checkoutOf: (directory: string) => string | null;
+};
+
+const only = (values: ReadonlySet<string> | undefined): string | null => (values?.size === 1 ? [...values][0] ?? null : null);
+
+export const createMachineWorktreeIndex = (projects: Iterable<WorktreeClaimant>): MachineWorktreeIndex => {
+  const chosen = new Map<string, Set<string>>();
+  const listed = new Map<string, Set<string>>();
+  const claim = (into: Map<string, Set<string>>, worktree: string, checkout: string) => {
+    const key = normalizePath(worktree);
+    if (!key || key === checkout) return;
+    into.set(key, (into.get(key) ?? new Set<string>()).add(checkout));
+  };
   for (const project of projects) {
     const checkout = normalizePath(project.directory);
     if (!checkout) continue;
-    for (const worktree of project.worktrees ?? []) {
-      const key = normalizePath(worktree);
-      if (key && key !== checkout) checkouts.set(key, checkout);
-    }
+    for (const worktree of project.chosenWorktrees ?? []) claim(chosen, worktree, checkout);
+    for (const worktree of project.worktrees ?? []) claim(listed, worktree, checkout);
   }
-  return checkouts;
+  const roots = [...new Set([...chosen.keys(), ...listed.keys()])];
+  const rootOf = (directory: string) => enclosingRoot(roots, directory);
+  return {
+    rootOf,
+    checkoutOf: (directory) => {
+      const root = rootOf(directory);
+      return root ? only(chosen.get(root)) ?? only(listed.get(root)) : null;
+    },
+  };
 };
+
+const NO_WORKTREES = createMachineWorktreeIndex([]);
 
 export const createMachineProjectResolver = (
   rootsByNode: ReadonlyMap<string, readonly string[]>,
   sessions: Iterable<SessionPlace>,
-  worktreeCheckouts: ReadonlyMap<string, string> = NO_WORKTREES,
+  worktrees: MachineWorktreeIndex = NO_WORKTREES,
 ): ((session: SessionPlace) => string | null) => {
   const rootsOf = (directory: string | null): readonly string[] => {
     const nodeId = nodeIdOfLocation(directory);
     return nodeId ? rootsByNode.get(nodeId) ?? [] : [];
   };
-  const worktreeRoots = [...worktreeCheckouts.keys()];
   const checkoutOfWorktree = (directory: string): string | null => {
-    const worktree = enclosingRoot(worktreeRoots, directory);
-    const checkout = worktree ? worktreeCheckouts.get(worktree) ?? null : null;
+    const checkout = worktrees.checkoutOf(directory);
     return checkout && rootsOf(directory).includes(checkout) ? checkout : null;
   };
   const candidates = new Map<string, Set<string>>();

@@ -28,6 +28,7 @@ import { resolveCreatedWorktreeStartDirectory } from '@/lib/worktrees/worktreeSt
 import { projectPathForCheckoutFolder } from '@/lib/worktrees/worktreePaths';
 import { normalizePath } from '@/lib/pathNormalization';
 import { resolveProjectForDirectory } from '@/lib/projectResolution';
+import { nodeIdOfLocation } from '@/lib/locations/location';
 
 const waitForWorktreeBootstrapIfEnabled = async (project: ProjectRef, directory: string): Promise<void> => {
   if (await getWorktreeSetupWaitEnabled(project)) {
@@ -100,6 +101,14 @@ export const createQuickWorktree = async (
 
 let isCreatingWorktreeSession = false;
 
+const isGitRepository = async (directory: string): Promise<boolean> => {
+  if (await checkIsGitRepository(directory).catch(() => false)) return true;
+  toast.error('Not a Git repository', {
+    description: 'Worktrees can only be created in Git repositories.',
+  });
+  return false;
+};
+
 
 
 const initializeSessionForWorktree = (sessionId: string, startDirectory: string, metadata: {
@@ -164,6 +173,9 @@ const createInstantWorktreeDraft = async (options?: {
     return null;
   }
 
+  const onMachine = nodeIdOfLocation(activeProject.path) !== null;
+  if (!onMachine && !await isGitRepository(activeProject.path)) return null;
+
   isCreatingWorktreeSession = true;
 
   try {
@@ -193,12 +205,8 @@ const createInstantWorktreeDraft = async (options?: {
       });
     }
 
-    const isGitRepo = await checkIsGitRepository(projectRef.path).catch(() => false);
-    if (!isGitRepo) {
+    if (onMachine && !await isGitRepository(projectRef.path)) {
       rollBackCancelledDraftWorktree(pendingRequestId, previousDraft);
-      toast.error('Not a Git repository', {
-        description: 'Worktrees can only be created in Git repositories.',
-      });
       return null;
     }
 

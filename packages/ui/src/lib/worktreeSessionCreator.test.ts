@@ -279,4 +279,17 @@ describe('quick worktree trust', () => {
     expect([draftState.pendingWorktreeRequestId, draftState.directoryOverride]).toEqual([null, '/repo']);
     expect(toastErrors).toEqual(['Not a Git repository']);
   });
+
+  test("a local folder that is no repository leaves the chat and the draft as they were", async () => {
+    isGitRepository = false;
+    const reading = emptyDraft();
+    draftState = reading;
+
+    expect(await createWorktreeDraft()).toBeNull();
+
+    expect(draftsAtGitCheck).toEqual([{ pending: null, directory: null }]);
+    expect(draftState).toBe(reading);
+    expect(rejectedRequests).toEqual([]);
+    expect(toastErrors).toEqual(['Not a Git repository']);
+  });
 });

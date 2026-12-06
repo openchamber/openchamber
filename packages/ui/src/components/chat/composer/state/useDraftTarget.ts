@@ -24,7 +24,7 @@ import { nodeIdOfLocation, spaceIdOfLocation } from '@/lib/locations/location';
 import { traitsOf } from '@/lib/locations/traits';
 import { draftSpaceTarget, isSpaceCreationRequest, spaceOfCreationRequest } from '@/lib/spaces/space-creation-requests';
 import { spacesOfProject, useSpacesStore } from '@/lib/spaces/spaces-store';
-import { useNodesStore, type NodeMark } from '@/lib/locations/nodes-store';
+import { noteMachineWorktrees, useNodesStore, type NodeMark } from '@/lib/locations/nodes-store';
 import { keptMachineProject, machineDraftProjects, machineTargetOptions, unavailableMachineOf } from './machineTargetOptions';
 import { useMachineWorktreeOptions } from './useMachineWorktreeOptions';
 import { isVSCodeRuntime } from '@/lib/desktop';
@@ -482,12 +482,14 @@ export function useDraftTarget(enabled: boolean) {
             return;
         }
         releaseDraftDirectoryPin();
+        const machineWorktree = machineWorktreeOptions.find((option) => option.value === normalizePath(directory));
+        if (machineWorktree) noteMachineWorktrees(machineWorktree.root, [machineWorktree.value], 'chosen');
         setNewSessionDraftTarget({
             projectId: selectedDraftProject.id,
             directoryOverride: directory,
         }, { force: true });
         if (traitsOf(directory).isolated) useSessionUIStore.getState().setDraftPreserveDirectoryOverride(true);
-    }, [selectedDraftDirectory, selectedDraftProject, setNewSessionDraftTarget]);
+    }, [machineWorktreeOptions, selectedDraftDirectory, selectedDraftProject, setNewSessionDraftTarget]);
     return {
         projects,
         selectedDraftProject,

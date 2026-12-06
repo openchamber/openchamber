@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { createMachineWorktreeIndex } from './machineProjectResolver';
 import { createSessionOwnershipIndex } from '@/components/session/sidebar/sessions/sessionOwnership';
 import type { Session } from '@/lib/opencode/model';
 import { applyNodeMarks, machineProjectOfSession, noteMachineWorktrees, parseNodeMarks, useNodesStore } from './nodes-store';
@@ -50,3 +51,25 @@ describe('the project of a machine worktree outside every marked folder', () => 
   });
 });
 
+describe('the checkout a machine worktree belongs to', () => {
+  const frontend = root('/repo/frontend');
+  const backend = root('/repo/backend');
+  const fix = root('/wt/fix');
+
+  test('is unknown while two checkouts of one repository both list it, and the one it was made or picked from once that is known', () => {
+    const listed = [{ directory: frontend, worktrees: [fix] }, { directory: backend, worktrees: [fix] }];
+    expect(createMachineWorktreeIndex(listed).checkoutOf(`${fix}/backend`)).toBeNull();
+    expect(createMachineWorktreeIndex([listed[0], { ...listed[1], chosenWorktrees: [fix] }].reverse()).checkoutOf(`${fix}/backend`)).toBe(backend);
+    expect(createMachineWorktreeIndex([{ directory: backend, worktrees: [fix] }]).rootOf(`${fix}/backend/src`)).toBe(fix);
+  });
+
+  test('groups sessions in the worktree and in its subfolders as one work of that worktree', () => {
+    applyNodeMarks(parseNodeMarks([{ id: ID, name: 'island', state: 'complete', conflicts: 0, reach: 'online', route: 'ssh', slots: null, projects: [{ directory: backend, path: '/repo/backend', name: 'backend', worktrees: [fix] }] }]));
+    const mark = useNodesStore.getState().nodes.get(ID);
+    useNodesStore.getState().resetForRuntimeSwitch();
+    const nodeWorks = (mark?.projects ?? []).map((project) => ({ nodeId: ID, directory: project.directory, projectDirectory: project.directory, worktrees: project.worktrees }));
+    const sessions = [session('top', fix, 'oc-repo'), session('sub', `${fix}/backend`, 'oc-repo')];
+    const index = createSessionOwnershipIndex(sessions, [{ id: 'backend', normalizedPath: backend }], new Map(), false, [], [], [], undefined, nodeWorks, sessions);
+    expect(sessions.map((entry) => index.bySessionId.get(entry.id)?.scopeDirectory)).toEqual([fix, fix]);
+  });
+});

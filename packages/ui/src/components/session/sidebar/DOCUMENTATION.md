@@ -2121,7 +2121,9 @@ Another machine the server forwards to (`lib/locations/nodes-store.ts`, the
   marked project folder of that machine
   (`lib/locations/machineProjectResolver.ts`, shared with Work Status), so
   only a worktree neither listed nor tied by a sibling stays out of the tree,
-  and so does one whose project id two marked folders share.
+  and so does one whose project id two marked folders share. Sessions in a
+  known worktree and in its subfolders form one work keyed by the worktree's
+  root; each session keeps its own folder for requests.
   It never falls back to this computer's own OpenCode project of the same id
   (the same repository has the same id on both), which would list a machine
   session as a session of this computer.

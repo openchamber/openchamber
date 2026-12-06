@@ -2,7 +2,7 @@ import type { Project as OpenCodeProject, Session } from '@/lib/opencode/model';
 import { getNormalizedParentDirectory, normalizePath } from '@/lib/pathNormalization';
 import type { SpaceMark } from '@/lib/spaces/spaces-store';
 import { nodeIdOfLocation } from '@/lib/locations/location';
-import { createMachineProjectResolver, machineRootsByNode, machineWorktreeCheckouts } from '@/lib/locations/machineProjectResolver';
+import { createMachineProjectResolver, createMachineWorktreeIndex, machineRootsByNode } from '@/lib/locations/machineProjectResolver';
 import { listIntegrateCheckouts } from '@/lib/worktrees/integrateCheckouts';
 import type { ReadOnlySessionAssociation } from '@/lib/worktrees/readOnlySessionAssociation';
 
@@ -42,6 +42,7 @@ export type SidebarNodeWork = {
   directory: string;
   projectDirectory: string;
   worktrees?: readonly string[];
+  chosenWorktrees?: readonly string[];
 };
 
 export type SessionOwnershipIndex = {
@@ -237,18 +238,20 @@ export const createSessionOwnershipIndex = (
     return owner;
   };
 
+  const machineWorktrees = createMachineWorktreeIndex(nodeWorks);
   const machineProjectOf = !isVSCode && nodeWorks.length > 0
     ? createMachineProjectResolver(
       machineRootsByNode(nodeWorks.map((work) => work.directory)),
       machineEvidence.map((session) => ({ directory: resolveSessionDirectory(session), projectID: getOpenCodeProjectId(session) })),
-      machineWorktreeCheckouts(nodeWorks),
+      machineWorktrees,
     )
     : null;
   const resolveNodeWorktreeOwner = (session: SessionOwnershipRecord, sessionDirectory: string | null): DirectoryOwner | null => {
     const nodeId = nodeIdOfLocation(sessionDirectory);
     const root = nodeId && machineProjectOf ? machineProjectOf({ directory: sessionDirectory, projectID: getOpenCodeProjectId(session) }) : null;
     const projectOwner = root ? resolveOwner(root) : null;
-    return projectOwner && nodeId && sessionDirectory ? { projectId: projectOwner.projectId, projectRoot: projectOwner.projectRoot, scopeDirectory: sessionDirectory, kind: 'node', nodeId } : null;
+    const scopeDirectory = sessionDirectory ? machineWorktrees.rootOf(sessionDirectory) ?? sessionDirectory : null;
+    return projectOwner && nodeId && scopeDirectory ? { projectId: projectOwner.projectId, projectRoot: projectOwner.projectRoot, scopeDirectory, kind: 'node', nodeId } : null;
   };
 
   const resolveFallbackOwner = (session: SessionOwnershipRecord, sessionDirectory: string | null): DirectoryOwner | null => {
