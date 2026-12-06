@@ -349,6 +349,8 @@ Ist der Code Mode von OpenCode aktiv, ruft der Agent Tools aus einem kurzen Skri
 
 Eine Erweiterung, die nur Tools gestaltet, braucht gar keine Seite: lass `panel.entry` weg, dann hat sie kein Icon in der Leiste, nur eine Karte unter Einstellungen → Erweiterungen. Ohne Seite darf sie `tools` und `providerLogos` und sonst nichts deklarieren. Die andere Ausnahme ist ein Work-Status-Abschnitt, ein Datei-Editor oder eine Vollbildseite mit eigenem `entry`, siehe oben.
 
+Füge der Tool-Regel `"inputCode": { "field": "script", "language": "javascript" }` hinzu, um die Eingabe `script` als JavaScript mit Syntaxhervorhebung anzuzeigen. Verwende den exakten Namen eines Eingabefelds auf oberster Ebene. Fehlt der Wert, besteht er nur aus Leerraum oder ist er kein Text, entfällt der Codeblock. Mit `"hideInputPreview": true` blendest du die Standardvorschau auch ohne Codeblock aus. Das Tool und das Modell erhalten weiterhin dieselben Daten.
+
 ### Eine Karte für einen einzelnen Eintrag
 
 Wenn ein Tool mit einem einzelnen Objekt antwortet, etwa einem Issue, zeichnet `output: "card"` es als Karte statt als rohes JSON. `card` legt fest, welcher Teil der Ausgabe wohin kommt:

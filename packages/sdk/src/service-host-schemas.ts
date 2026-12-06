@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 import { GUEST_TONES } from './manifest.ts';
-import { isHttpsUrl } from './parse.ts';
+import { isHttpsUrl } from './links.ts';
 import { GUEST_STATUS_VIEW_ICON } from './status-view.ts';
 import {
   MENTION_ID_MAX,

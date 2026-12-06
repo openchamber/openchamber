@@ -3,11 +3,12 @@ import { expect, test } from 'bun:test';
 import { createRoot } from 'react-dom/client';
 import { Window } from 'happy-dom';
 import { OpenCode } from '@opencode/client';
-import type { ToolPart as ToolPartData } from '@/lib/opencode/model';
+import type { ToolInput, ToolPart as ToolPartData } from '@/lib/opencode/model';
 import { SyncProvider } from '@/sync/sync-context';
 import { I18nProvider } from '@/lib/i18n';
 import { ThemeSystemContext, type ThemeContextValue } from '@/contexts/theme-system-context';
 import { getDefaultTheme } from '@/lib/theme/themes';
+import { loadHighlights } from '@/components/chat/markdown/highlightsEngine';
 import { useGuestsStore } from '@/lib/guests/store';
 import type { InstalledGuest } from '@/lib/guests/types';
 
@@ -169,7 +170,7 @@ test('a declared tool rule sets the header, icon, and table body of a matching t
 // `tasks.list`.
 const directRuleGuest: InstalledGuest = {
   ...tasksGuest,
-  tools: [{ ...tasksGuest.tools![0], match: 'tasks_list' }],
+  tools: [{ ...tasksGuest.tools![0], match: 'tasks_list', inputCode: { field: 'query', language: 'sql' } }],
 };
 
 const tasksOutput = { total: 2, items: [
@@ -188,7 +189,7 @@ const script = (calls: ScriptCall[], output: string, status: 'completed' | 'runn
     : { status: 'completed', input: { code: 'return await tools.tasks.list({ project: "DEMO" })' }, output, metadata: status === 'failed' ? { toolCalls: calls, error: true } : { toolCalls: calls }, time: { start: 1, end: 2 } },
 });
 
-const listCall: ScriptCall = { tool: 'tasks.list', status: 'completed', input: { project: 'DEMO' } };
+const listCall: ScriptCall = { tool: 'tasks.list', status: 'completed', input: { project: 'DEMO', query: 'SELECT title\nFROM tasks;' } };
 
 test('a Code Mode script that made one call shows as the row of that tool\'s rule', async () => {
   const { container, render, dispose } = mountToolPart();
@@ -208,6 +209,7 @@ test('a Code Mode script that made one call shows as the row of that tool\'s rul
     expect(ruleShows()).toBe(true);
     expect(container.textContent).toContain('2 open');
     expect(container.querySelector('use[href="#oc-checkbox-circle"]')).not.toBeNull();
+    expect(container.querySelector('.tool-input-surface code')?.textContent).toBe('SELECT title\nFROM tasks;');
     expect(tableRows(container)).toEqual([
       ['DEMO-1', 'Write docs', 'Ada'],
       ['DEMO-2', 'Ship it', ''],
@@ -278,13 +280,82 @@ const issuesGuest = (toolLinkSettings?: Record<string, string>): InstalledGuest 
   ...(toolLinkSettings ? { toolLinkSettings } : {}),
 });
 
-const issuePart = (tool: string, output: string): ToolPartData => ({
+const issuePart = (tool: string, output: string, input: ToolInput = {}): ToolPartData => ({
   id: 'prt_issue', sessionID: 'ses_tasks', messageID: 'msg_tasks',
   type: 'tool', tool, callID: 'call_issue',
-  state: { status: 'completed', input: {}, output, metadata: {}, time: { start: 1, end: 2 } },
+  state: { status: 'completed', input, output, metadata: {}, time: { start: 1, end: 2 } },
 });
 
 const issue = { key: 'DEMO-482', type: 'Bug', summary: 'Login fails after token refresh', status: 'In Progress', assignee: { name: 'Olena K.' }, priority: 'High' };
+
+test('a tool rule draws one input as literal code and hides the ordinary preview only when requested', async () => {
+  const { container, render, dispose } = mountToolPart();
+  const guest = issuesGuest();
+  const [cardRule] = guest.tools ?? [];
+  if (!cardRule) throw new Error('Missing card rule');
+  const inputCode = { field: 'script', language: 'javascript' };
+  const script = 'const label = "<b>Demo</b>";\n  return label;';
+  const input = { script, project: 'Preview project' };
+  const output = JSON.stringify(issue);
+  const readCode = () => container.querySelector('.tool-input-surface code');
+  const readPreview = () => container.querySelector('.tool-input-text')?.textContent;
+  const previousGuests = useGuestsStore.getState();
+
+  try {
+    useGuestsStore.setState({ status: 'ready', runtimeKey: 'test', guests: [{
+      ...guest,
+      tools: [
+        { ...cardRule, match: 'issues_run', inputCode, hideInputPreview: true },
+        { ...cardRule, match: 'issues_inspect', inputCode },
+        { ...cardRule, match: 'issues_quiet', hideInputPreview: true },
+        { ...cardRule, match: 'issues_ansi', inputCode: { ...inputCode, language: 'ANSI' }, hideInputPreview: true },
+        cardRule,
+      ],
+    }] });
+
+    await render(issuePart('issues_run', output, input));
+    expect(readCode()?.textContent).toBe(script);
+    expect(readCode()?.querySelector('b')).toBeNull();
+    expect(readPreview()).toBeUndefined();
+    expect(container.querySelector('dd')?.textContent).toBe('Olena K.');
+
+    expect(await loadHighlights()).not.toBeNull();
+    const ansi = '\u001b[32mReady\u001b[0m';
+    await render(issuePart('issues_ansi', output, { ...input, script: ansi }));
+    expect(readCode()?.textContent).toBe(ansi);
+    expect(readPreview()).toBeUndefined();
+
+    await render(issuePart('issues_inspect', output, input));
+    expect(readCode()?.textContent).toBe(script);
+    expect(readPreview()).toContain('Preview project');
+
+    for (const args of [{ project: input.project }, { ...input, script: ['not a string'] }, { ...input, script: ' \n ' }]) {
+      await render(issuePart('issues_inspect', output, args));
+      expect(readCode()).toBeNull();
+      expect(readPreview()).toContain('Preview project');
+    }
+
+    for (const tool of ['issues_quiet', 'issues_run']) {
+      await render(issuePart(tool, output, { project: input.project }));
+      expect(readCode()).toBeNull();
+      expect(readPreview()).toBeUndefined();
+      expect(container.querySelector('dd')?.textContent).toBe('Olena K.');
+    }
+
+    await render(issuePart('issues_get', output, input));
+    expect(readCode()).toBeNull();
+    expect(readPreview()).toContain('Preview project');
+    expect(container.querySelector('dd')?.textContent).toBe('Olena K.');
+
+    await render(issuePart('undeclared_tool', 'Original result', input));
+    expect(readCode()).toBeNull();
+    expect(readPreview()).toContain('Preview project');
+    expect(container.textContent).toContain('Original result');
+  } finally {
+    await dispose();
+    useGuestsStore.setState(previousGuests);
+  }
+});
 
 test('a declared card draws the output as a card, an array as a list, and anything else as before', async () => {
   const { container, render, dispose } = mountToolPart();

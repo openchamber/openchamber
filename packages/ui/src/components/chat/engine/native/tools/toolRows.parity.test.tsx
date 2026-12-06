@@ -42,9 +42,12 @@ const guest: InstalledGuest = {
         icon: 'checkbox-circle',
         title: 'Catalog for {input.project}',
         subtitle: '{output.total} entries',
+        inputCode: { field: 'query', language: 'sql' },
+        hideInputPreview: true,
         output: 'json',
     }],
 };
+const catalogQuery = 'SELECT name\nFROM catalog;';
 
 let sequence = 0;
 const startedAt = 9_000_000_000_000;
@@ -228,7 +231,7 @@ test('native tool rows match React markup and keep tool interactions on their or
             toolPart('todowrite', { todos: [{ content: 'Write tests', status: 'in_progress' }] }),
             toolPart('question', { questions: [{ header: 'Theme', question: 'Which theme?' }] }),
             toolPart('mcp_tasks_list', { description: 'MCP tasks' }, 'completed', {}, 'No tasks'),
-            toolPart('parity_catalog_list', { project: 'Demo' }, 'completed', {}, '{"total":3}'),
+            toolPart('parity_catalog_list', { project: 'Demo', query: catalogQuery }, 'completed', {}, '{"total":3}'),
         ];
         const staticParts = [
             toolPart('read', { path: '/repo/src/a.ts', offset: 4 }),
@@ -263,6 +266,10 @@ test('native tool rows match React markup and keep tool interactions on their or
                                 await attach(view.element);
                                 const label = `${part.tool}/${part.state.status} (${part.id}), mobile=${isMobile}, expanded=${isExpanded}, fileIcons=${showToolFileIcons}`;
                                 expectParity(view.element, label);
+                                if (part.tool === 'parity_catalog_list' && isExpanded) {
+                                    expect(view.element.querySelector('.tool-input-surface code')?.textContent).toBe(catalogQuery);
+                                    expect(view.element.querySelector('.tool-input-text')).toBeNull();
+                                }
                                 if (part.state.status === 'completed' && part.state.metadata?.diff === editDiff && isExpanded) {
                                     const labels = [context.i18n.t('chat.toolPart.openFileAtFirstChange'), context.i18n.t('chat.toolPart.openFileDiff')];
                                     expect(tooltipLabels(view.element).filter((value) => labels.some((label) => label === value))).toEqual(labels);
