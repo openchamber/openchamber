@@ -93,6 +93,7 @@ export function MachinesSection({ windows, onAdd }: { windows?: DesktopWindows; 
   const accountMachines = useAccountMachineSource(hasAccount && remoteMachines);
   const listedServerIds = new Set(machines?.map((machine) => machine.serverId) ?? []);
   const accountServerIds = new Set(accountMachines.machines.flatMap((machine) => (machine.serverId ? [machine.serverId] : [])));
+  const accountTargetVerified = accountFor !== null && machines?.find((machine) => machine.id === accountFor.machine.id)?.reach !== 'refused';
   const pendingAccountMachines = accountMachines.machines.filter((machine) => machine.nodeId === null && !listedServerIds.has(machine.serverId ?? ''));
   const failureText = remoteMachines && error ? machineRequestErrorText(t, error, 'settings.machines.loadFailed') : null;
   const rows = joinMachineRows(remoteMachines ? machines ?? [] : [], windows?.hosts ?? []);
@@ -152,7 +153,7 @@ export function MachinesSection({ windows, onAdd }: { windows?: DesktopWindows; 
           }}
         />
       )}
-      {accountFor && <MachineAccountDialog machine={accountFor.machine} autoStart={accountFor.autoStart} onClose={() => setAccountFor(null)} />}
+      {accountFor && accountTargetVerified && <MachineAccountDialog machine={accountFor.machine} autoStart={accountFor.autoStart} onClose={() => setAccountFor(null)} />}
     </SettingsSection>
   );
 }
