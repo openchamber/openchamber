@@ -55,7 +55,10 @@ Routes under UI auth, `/api/openchamber/sessions/:sessionId/share-pages/:callId`
 - `GET` -> `{ title, kind: page|questionnaire|message|plan, expectAnswer,
   summary, expiresAt, documentState: preparing|ready, message, plan,
   recipients: [{ recipientId, label, delivery: link|account, email, contact:
-  confirmed|unconfirmed|null, confirm: { reason: first-contact|keys-changed,
+  confirmed|unconfirmed|null, contactCode: { accountId, root, safetyCode, status:
+  current|superseded|blocked }|null (read from the sealed context of a share
+  the relay took; superseded once the pin moved to another root, blocked in
+  enterprise mode), confirm: { reason: first-contact|keys-changed,
   accountId, root, safetyCode, previousSafetyCode }|null, status:
   draft|preparing|confirm|no-account|open|locked|answered|expired|cancelled|failed,
   link, pin, opens, expiresAt, answeredAt, answerSummary, error }] }`. A recipient's `expiresAt`
@@ -64,7 +67,11 @@ Routes under UI auth, `/api/openchamber/sessions/:sessionId/share-pages/:callId`
   `pin` are null until that recipient's share exists on the relay, and always
   for `delivery: account`. Every
   route answers 403 `code: 'enterprise_mode'` while sharing is unavailable or
-  the group's relay is no longer allowed.
+  the group's relay is no longer allowed; a group route adds `sent: true` when
+  a relay ever acknowledged a share of the group (the recipient's `reached`
+  marker, set on a link created or an account page posted and kept across a
+  resend or a withdrawal), so the card can tell "sharing is off
+  now" from "never sent".
 - `POST .../document` `{ html, title, source }` (JSON up to 40 MB): seals the
   document `{ v: 1, title, html, source }` per recipient still without a share
   (new, or failed before) and uploads it. `source` is what the page is made
@@ -100,7 +107,9 @@ Routes under UI auth, `/api/openchamber/sessions/:sessionId/share-pages/:callId`
   with the `accountId` and `root` of the safety code they were shown
   (`confirm`, or the contact for a `compared` after the send). `send-anyway`
   (first contact only) pins their keys unconfirmed, `compared` pins them
-  confirmed (or confirms an unconfirmed contact after the send), `use-link`
+  confirmed (or, after the send, confirms the contact only when the shown
+  account and root equal both the page's sealed context and the current
+  pin), `use-link`
   needs no root and turns the recipient into a link recipient before
   anything reached their account. A choice uploads at once when the document
   is ready. 409 `compare_required` for `send-anyway` on changed keys, 409

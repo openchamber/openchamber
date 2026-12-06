@@ -76,6 +76,7 @@ const recipientSchema = z.object({
   sentAt: z.number().optional(),
   expiresAt: z.number().optional(),
   dismissed: z.boolean().optional(),
+  reached: z.boolean().optional(),
   via: z.enum(['link', 'account']).optional(),
   email: z.string().nullable().optional(),
   account: accountRecipientSchema.nullable().optional(),

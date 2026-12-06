@@ -23,6 +23,12 @@ const accountFields = {
   delivery: z.enum(['link', 'account']).catch('link'),
   email: optionalText,
   contact: z.enum(['confirmed', 'unconfirmed']).nullish().catch(null).transform((value) => value ?? null),
+  contactCode: z.object({
+    accountId: z.string().min(1),
+    root: z.string().min(1),
+    safetyCode: z.string().min(1),
+    status: z.enum(['current', 'superseded', 'blocked']),
+  }).nullish().catch(null).transform((value) => value ?? null),
   confirm: confirmSchema,
 };
 
@@ -60,18 +66,19 @@ const sharePageGroupSchema = z.object({
 
 export type SharePageGroup = z.infer<typeof sharePageGroupSchema>;
 
-const errorSchema = z.object({ error: z.string().min(1), code: z.string().min(1).optional() }).catch({ error: '' });
+const errorSchema = z.object({ error: z.string().min(1), code: z.string().min(1).optional(), sent: z.boolean().optional().catch(undefined) }).catch({ error: '' });
 
 export class SharePageRequestError extends Error {
-  constructor(message: string, readonly status: number, readonly code: string | null) {
+  constructor(message: string, readonly status: number, readonly code: string | null, readonly sent = false) {
     super(message);
   }
 }
 
 export const shareRequestFailure = async (response: Response, fallback: string): Promise<SharePageRequestError> => {
   const payload = errorSchema.parse(await response.json().catch(() => null));
-  return new SharePageRequestError(payload.error || `${fallback} (${response.status})`, response.status, payload.code ?? null);
+  return new SharePageRequestError(payload.error || `${fallback} (${response.status})`, response.status, payload.code ?? null, payload.sent === true);
 };
+
 
 export const isSharingTurnedOff = (error: Error): boolean => (
   error instanceof SharePageRequestError && error.status === 403 && error.code === 'enterprise_mode'

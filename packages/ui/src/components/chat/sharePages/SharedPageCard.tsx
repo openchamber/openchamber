@@ -43,7 +43,7 @@ export function SharedPageCard({ part, page, plainPage }: {
     return (
       <>
         {plainPage}
-        <p className="mb-2 text-[0.8125rem] text-muted-foreground">{t('chat.sharePage.turnedOff')}</p>
+        <p className="mb-2 text-[0.8125rem] text-muted-foreground">{state.sentBeforeTurnedOff ? t('chat.sharePage.turnedOffAfterSend') : t('chat.sharePage.turnedOff')}</p>
       </>
     );
   }
@@ -106,7 +106,7 @@ function MessageDraft({ part, group, onGroup, onTurnedOff, children }: {
   part: ToolPart;
   group: SharePageGroup;
   onGroup: (group: SharePageGroup) => void;
-  onTurnedOff: () => void;
+  onTurnedOff: (error?: Error) => void;
   children: React.ReactNode;
 }) {
   const { t } = useI18n();
@@ -117,7 +117,7 @@ function MessageDraft({ part, group, onGroup, onTurnedOff, children }: {
     try {
       onGroup(await sendSharePageMessage(part.sessionID, part.callID, text.trim()));
     } catch (error) {
-      if (error instanceof Error && isSharingTurnedOff(error)) onTurnedOff();
+      if (error instanceof Error && isSharingTurnedOff(error)) onTurnedOff(error);
       else toast.error(t('chat.sharePage.message.sendFailed'), { description: error instanceof Error ? error.message : String(error) });
     } finally {
       setBusy(false);
@@ -237,7 +237,7 @@ function DocumentUpload({ part, page, group, onUploaded, onTurnedOff }: {
   page: SharedPage;
   group: SharePageGroup;
   onUploaded: (group: SharePageGroup) => void;
-  onTurnedOff: () => void;
+  onTurnedOff: (error?: Error) => void;
 }) {
   const { t } = useI18n();
   const [failed, setFailed] = React.useState<string | null>(null);
@@ -254,7 +254,7 @@ function DocumentUpload({ part, page, group, onUploaded, onTurnedOff }: {
                 key={attempt}
                 run={() => uploadDocument(part, page, group, html)}
                 onDone={onUploaded}
-                onFailed={(error) => { if (isSharingTurnedOff(error)) onTurnedOff(); else setFailed(error.message); }}
+                onFailed={(error) => { if (isSharingTurnedOff(error)) onTurnedOff(error); else setFailed(error.message); }}
               />
             )}
           </WithPageHtml>
@@ -293,7 +293,7 @@ function CardRecipientRow({ part, page, group, recipient, onGroup, reload, onTur
   recipient: ShareRecipient;
   onGroup: (group: SharePageGroup) => void;
   reload: () => Promise<void>;
-  onTurnedOff: () => void;
+  onTurnedOff: (error?: Error) => void;
 }) {
   const { t } = useI18n();
   const [retrying, setRetrying] = React.useState(false);
@@ -315,7 +315,7 @@ function CardRecipientRow({ part, page, group, recipient, onGroup, reload, onTur
               onDone={(next) => { setRetrying(false); onGroup(next); }}
               onFailed={(error) => {
                 setRetrying(false);
-                if (isSharingTurnedOff(error)) onTurnedOff();
+                if (isSharingTurnedOff(error)) onTurnedOff(error);
                 else toast.error(t('chat.sharePage.prepareFailed'), { description: error.message });
               }}
             />
@@ -330,7 +330,7 @@ function CardRecipientRow({ part, page, group, recipient, onGroup, reload, onTur
   );
 }
 
-function PreviewButton({ part, title, group, onTurnedOff }: { part: ToolPart; title: string; group: SharePageGroup; onTurnedOff: () => void }) {
+function PreviewButton({ part, title, group, onTurnedOff }: { part: ToolPart; title: string; group: SharePageGroup; onTurnedOff: (error?: Error) => void }) {
   const { t, locale } = useI18n();
   const [html, setHtml] = React.useState<string | null>(null);
   const [loading, setLoading] = React.useState(false);
@@ -339,7 +339,7 @@ function PreviewButton({ part, title, group, onTurnedOff }: { part: ToolPart; ti
     try {
       setHtml(await fetchSharePagePreview(part.sessionID, part.callID));
     } catch (error) {
-      if (error instanceof Error && isSharingTurnedOff(error)) onTurnedOff();
+      if (error instanceof Error && isSharingTurnedOff(error)) onTurnedOff(error);
       else toast.error(t('chat.sharePage.openFailed'), { description: error instanceof Error ? error.message : String(error) });
     } finally {
       setLoading(false);

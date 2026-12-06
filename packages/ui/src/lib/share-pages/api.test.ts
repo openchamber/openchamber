@@ -31,6 +31,8 @@ describe('the card reads an account recipient', () => {
   test('keeps the waiting status, the safety code and what it was shown for', async () => {
     const read = await fetchSharePageGroup('ses_1', 'call_1');
     expect(read.recipients[0]).toMatchObject({ delivery: 'account', status: 'confirm', confirm: { safetyCode: 'ABCD EFGH', accountId: 'acc_y', root: 'root_1' } });
+    reply = { status: 200, body: { ...group, recipients: [{ ...recipient, status: 'open', confirm: null, contactCode: { accountId: 'acc_y', root: 'root_1', safetyCode: 'ABCD', status: 'superseded' } }] } };
+    expect((await fetchSharePageGroup('ses_1', 'call_1')).recipients[0]?.contactCode).toEqual({ accountId: 'acc_y', root: 'root_1', safetyCode: 'ABCD', status: 'superseded' });
     reply = { status: 200, body: { ...group, recipients: [{ ...recipient, status: 'no-account', confirm: null }] } };
     expect((await fetchSharePageGroup('ses_1', 'call_1')).recipients[0]?.status).toBe('no-account');
   });

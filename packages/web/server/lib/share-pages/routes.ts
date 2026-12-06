@@ -3,7 +3,7 @@ import express from 'express';
 import { asControlError } from '../openchamber-control/error.js';
 import type { Application, Request, RequestHandler } from '../shared/http-contracts.js';
 import type { createReceivedPagesRuntime } from './received-runtime.js';
-import type { createSharePagesRuntime } from './runtime.js';
+import { SharingOffError, type createSharePagesRuntime } from './runtime.js';
 
 interface PageBody {
   url?: unknown;
@@ -20,6 +20,7 @@ interface PageBody {
 interface PageErrorBody {
   error: string;
   code?: unknown;
+  sent?: boolean;
 }
 
 const isPageBody = (value: unknown): value is PageBody => value !== null && typeof value === 'object';
@@ -33,6 +34,7 @@ const handle = <Result>(fallback: string, work: (req: Request) => Promise<Result
     const controlError = asControlError(error, fallback);
     const body: PageErrorBody = { error: controlError.message };
     if (controlError.code) body.code = controlError.code;
+    if (error instanceof SharingOffError) body.sent = error.sent;
     return res.status(controlError.statusCode).json(body);
   }
 };
