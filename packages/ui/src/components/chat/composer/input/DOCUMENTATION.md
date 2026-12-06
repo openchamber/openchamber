@@ -117,6 +117,14 @@ preferences are inputs to these owners.
 - Programmatic text restoration does not open typed-token pickers. Completion
   marks its occurrence before the synchronous edit callback resolves another
   trigger, and caret edits place text and selection in one transaction.
+- A picked skill, snippet, emoji or session replaces its typed token, places
+  the caret and resolves the next trigger in that one editor change. Nothing
+  about a pick is left for a later frame, so text typed right after it keeps
+  its place and its own picker. These picks, and agent, file and extension
+  picks, focus the editor before they edit: a click on a row blurs the editor,
+  and a blurred editor takes an edit without moving the browser's caret.
+  Command rows keep the editor focused through the click, so a command pick
+  has no blur to undo.
 - A native first-message request waits for the target project's defaults. Existing
   draft content receives its text without auto-send, and a request for a different
   draft is dropped so a shortcut cannot clear or send user-owned content.
@@ -164,6 +172,25 @@ rebuilding an editor inside the expansion tap before the browser can paint.
 Queue acceptance creates no user row for an anchor to claim. Direct sends arm
 their anchor before the optimistic row can commit, while queued sends explicitly
 return the viewport to the live edge.
+
+### Why a pick edits the editor and not the draft text with a caret fix a frame later
+
+Skill, snippet, emoji and session picks used to write the whole draft through
+`setMessage` and, on the next animation frame, set the caret and resolve the
+trigger again from the text as it was at the pick. Text that arrived before
+that frame was already in the editor: the frame moved the caret back in front
+of it and closed the picker that text had opened, so `@name` typed right after
+a Tab on a skill showed no suggestions. The verify stand hit this in 5 of 30
+plays of `chat.prompt-parts.send-and-preview`. `replaceTypedToken` makes the
+same edit as one `replaceRange`, as agent, file and command picks already did,
+and the editor's change callback resolves the trigger from the live text.
+
+The old frame also hid a second fault that agent, file and extension picks
+had in the open: they edited first and focused after. A clicked row had blurred the
+editor, the browser put its caret at the start of the prompt on focus, and
+text typed before the editor's next update landed there
+(`composer.autocomplete.click-then-type`). Focus now comes before the edit in
+every pick whose row takes the click.
 
 ### Why stable callbacks are event-only and not render helpers
 

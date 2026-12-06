@@ -453,6 +453,23 @@
           ]
         },
         {
+          "id": "click-then-type",
+          "kind": "path",
+          "title": "Text typed right after clicking a skill and then an agent follows each pick",
+          "steps": [
+            {"do": "file.write", "path": ".opencode/agents/prompt-helper.md", "content": ["---", "description: Prompt reviewer", "mode: subagent", "---", "Review the attached notes."]},
+            {"do": "session.create", "as": "s", "title": "Composer click picks"},
+            {"do": "open", "session": "s"},
+            {"do": "click", "on": "composer.editor"},
+            {"do": "type", "text": "Use $openchamber-ext"},
+            {"do": "click", "on": "composer.popupName", "text": "openchamber-extensions", "exact": true},
+            {"do": "type", "text": "with @prompt-hel"},
+            {"do": "click", "on": "composer.agentSuggestion", "text": "@prompt-helper", "exact": true},
+            {"do": "type", "text": "now"},
+            {"do": "editor", "equals": "Use openchamber-extensions with prompt-helper now", "caret": "end"}
+          ]
+        },
+        {
           "id": "emoji",
           "kind": "path",
           "title": ": and a name lists emoji and Enter puts the emoji in place of the name",

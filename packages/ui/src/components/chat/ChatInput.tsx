@@ -155,7 +155,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         referenceDrafts, editorActions, preferences, largePasteScope, fileIntake, mobileShell,
     });
     const completions = useComposerCompletions({
-        editorState, autocompleteState, draftText, i18n, mentionPaths, language, editorActions,
+        editorState, autocompleteState, draftText, i18n, mentionPaths, language,
         referenceDrafts, sessionScope, sendHandlers: sending,
     });
     useComposerFocus({ props, sessionScope, preferences, column, editorState, mobilePanels });
