@@ -50,6 +50,8 @@ export interface TunnelDialEvents {
 export interface TunnelUpstream {
   send: (chunk: Buffer) => Promise<void> | null;
   close: () => void;
+  pause: () => void;
+  resume: () => void;
 }
 
 export type TunnelDial = (events: TunnelDialEvents) => TunnelUpstream;
@@ -60,6 +62,8 @@ export interface TunnelListenerOptions {
   logger?: DevTunnelLogger;
   handshakeTimeoutMs?: number;
   maxPendingBytes?: number;
+  maxQueuedBytes?: number;
+  endGraceMs?: number;
   onConnection?: () => void;
   onConnectionClosed?: () => void;
 }

@@ -120,6 +120,18 @@ describe('preview listeners', () => {
     expect(await get(second)).toBe('dev:/');
   });
 
+  it('gives a listener that is asked for again another full minute', async () => {
+    const { devPort, machinePort } = await startMachine();
+    const { previews, timers } = await startListeners(machinePort);
+    const localPort = await previews.open(NODE, devPort);
+    const [first] = [...timers.armed];
+    expect(await previews.open(NODE, devPort)).toBe(localPort);
+    const [renewed] = [...timers.armed];
+    expect(timers.armed.size).toBe(1);
+    expect(renewed).not.toBe(first);
+    expect(renewed.ms).toBe(PREVIEW_IDLE_MS);
+  });
+
   it('keeps a listener open while a connection is open', async () => {
     const { devPort, machinePort } = await startMachine();
     const { previews, timers } = await startListeners(machinePort);
@@ -138,22 +150,36 @@ describe('preview listeners', () => {
 
 describe('who may ask for a preview listener', () => {
   const local = (overrides = {}) => ({ headers: { host: 'localhost:3000', ...overrides.headers }, socket: { remoteAddress: overrides.remoteAddress ?? '127.0.0.1' } });
-  const localScope = () => true;
+  const checks = { isLocalScope: () => true, isHubCaller: async () => false };
 
-  it('is a browser on the hub\'s own computer, reached directly', () => {
-    expect(isOnHubComputer(local(), localScope)).toBe(true);
-    expect(isOnHubComputer(local({ headers: { host: '127.0.0.1:3000' }, remoteAddress: '::ffff:127.0.0.1' }), localScope)).toBe(true);
+  it('is a browser on the hub\'s own computer, reached directly', async () => {
+    expect(await isOnHubComputer(local(), checks)).toBe(true);
+    expect(await isOnHubComputer(local({ headers: { host: '127.0.0.1:3000' }, remoteAddress: '::ffff:127.0.0.1' }), checks)).toBe(true);
+    expect(await isOnHubComputer(local({ headers: { host: '[::1]:3000' }, remoteAddress: '::1' }), checks)).toBe(true);
   });
 
-  it('is not a peer from the network, a request through a public tunnel, a proxy or the relay', () => {
-    expect(isOnHubComputer(local({ remoteAddress: '192.168.1.20' }), localScope)).toBe(false);
-    expect(isOnHubComputer(local({ headers: { host: 'demo.trycloudflare.com' } }), localScope)).toBe(false);
-    expect(isOnHubComputer(local({ headers: { 'x-forwarded-for': '203.0.113.9' } }), localScope)).toBe(false);
-    expect(isOnHubComputer(local({ headers: { 'cf-connecting-ip': '203.0.113.9' } }), localScope)).toBe(false);
-    expect(isOnHubComputer(local(), () => false)).toBe(false);
+  it('is not a peer from the network, a request through a public tunnel, a proxy or the relay', async () => {
+    expect(await isOnHubComputer(local({ remoteAddress: '192.168.1.20' }), checks)).toBe(false);
+    expect(await isOnHubComputer(local({ headers: { host: 'demo.trycloudflare.com' } }), checks)).toBe(false);
+    expect(await isOnHubComputer(local({ headers: { 'x-forwarded-for': '203.0.113.9' } }), checks)).toBe(false);
+    expect(await isOnHubComputer(local({ headers: { 'x-forwarded-for': '127.0.0.1' } }), checks)).toBe(false);
+    expect(await isOnHubComputer(local({ headers: { 'cf-connecting-ip': '203.0.113.9' } }), checks)).toBe(false);
+    expect(await isOnHubComputer(local(), { ...checks, isLocalScope: () => false })).toBe(false);
     const relayed = local({ headers: relayProofHeaders() });
     consumeRelayProof(relayed);
-    expect(isOnHubComputer(relayed, localScope)).toBe(false);
+    expect(await isOnHubComputer(relayed, checks)).toBe(false);
+  });
+
+  it('is not a name that only starts like a loopback address, nor a same-host proxy that rewrote Host', async () => {
+    expect(await isOnHubComputer(local({ headers: { host: '127.evil.example:3000' } }), checks)).toBe(false);
+    expect(await isOnHubComputer(local({ headers: { host: 'localhost.evil.example' } }), checks)).toBe(false);
+    expect(await isOnHubComputer(local({ headers: { 'x-forwarded-proto': 'https' } }), checks)).toBe(false);
+    expect(await isOnHubComputer(local({ headers: { forwarded: 'for=203.0.113.9' } }), checks)).toBe(false);
+    expect(await isOnHubComputer(local({ headers: { 'x-real-ip': '203.0.113.9' } }), checks)).toBe(false);
+  });
+
+  it('is not a hub, even one that reaches this computer through an SSH forward', async () => {
+    expect(await isOnHubComputer(local({ headers: { authorization: 'Bearer hub' } }), { ...checks, isHubCaller: async (req) => req.headers.authorization === 'Bearer hub' })).toBe(false);
   });
 });
 
@@ -165,7 +191,7 @@ describe('POST /api/openchamber/nodes/preview-listeners', () => {
       getHost: () => ({ isKnown: async (nodeId) => nodeId === NODE, reachOf: () => reach }),
       blockedMessage: 'blocked',
       previews: { open: async (nodeId, port) => { opens.push({ nodeId, port }); return 49_152; }, closeAll: () => undefined },
-      isHubComputer: (req) => isOnHubComputer(req, () => true),
+      isHubComputer: (req) => isOnHubComputer(req, { isLocalScope: () => true, isHubCaller: async (peer) => peer.headers.authorization === 'Bearer hub' }),
     });
     const server = http.createServer(app);
     const port = await listen(server);
@@ -185,6 +211,7 @@ describe('POST /api/openchamber/nodes/preview-listeners', () => {
   it('refuses a browser elsewhere, a folder that is not a machine\'s, an unknown or unreachable machine', async () => {
     const send = await startHub();
     expect((await send({ directory: nodeKeyOf(NODE, '/a'), port: 5173 }, { 'x-forwarded-for': '203.0.113.9' })).json.code).toBe('preview_not_local');
+    expect((await send({ directory: nodeKeyOf(NODE, '/a'), port: 5173 }, { authorization: 'Bearer hub' })).json.code).toBe('preview_not_local');
     expect((await send({ directory: '/Users/me/app', port: 5173 })).json.code).toBe('invalid_request');
     expect((await send({ directory: nodeKeyOf('0f0f0f0f0f0f', '/a'), port: 5173 })).json.code).toBe('node_not_found');
     const unreachable = await startHub({ reach: 'unreachable' });

@@ -76,6 +76,8 @@ const {
   resolveIframeBrowserUrl,
   shouldTunnelLoopbackUrl,
   isPreviewUnreachableFromHere,
+  canOpenFrameExternally,
+  frameExternalUrl,
   opensPreviewOutsideTheApp,
   tunnelsInThisBrowser,
   toDisplayUrl,
@@ -408,6 +410,17 @@ describe('loopback navigations against a remote instance', () => {
     expect(asked).toEqual([[MACHINE, 4320]]);
 
     expect(resolveBrowsableUrl('http://localhost:4321/', MACHINE, answer(403, '{"code":"preview_not_local"}'))).rejects.toBeInstanceOf(DevTunnelUnavailableError);
+  });
+
+  test('Open in browser waits for a machine\'s listener and opens a fresh one, never the bare loopback address', async () => {
+    apiBaseUrl = '';
+    asDesktop(false);
+    const fresh = async () => new Response('{"url":"http://openchamber-preview.localhost:49160"}', { status: 200 });
+    expect(canOpenFrameExternally('http://localhost:4325/', '', MACHINE)).toBe(false);
+    expect(canOpenFrameExternally('http://localhost:4325/', 'http://openchamber-preview.localhost:49155/', MACHINE)).toBe(true);
+    expect(await frameExternalUrl('http://localhost:4325/a', 'http://openchamber-preview.localhost:49155/a', MACHINE, fresh)).toBe('http://openchamber-preview.localhost:49160/a');
+    expect(canOpenFrameExternally('http://localhost:4325/', '', '/Users/me/app')).toBe(true);
+    expect(await frameExternalUrl('http://localhost:4325/a', '', '/Users/me/app', fresh)).toBe('http://localhost:4325/a');
   });
 
   test('a browser elsewhere sees a machine\'s dev servers as out of reach', () => {

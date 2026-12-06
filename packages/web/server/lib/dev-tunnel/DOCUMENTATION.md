@@ -94,7 +94,15 @@ and what made it fragile per framework.
   plain loopback URL. On a remote instance that substitution would change which
   machine answers and show local content under a remote address.
 - Closing either end closes the other. A half-open pipe would leave the page
-  waiting on bytes that will never arrive.
+  waiting on bytes that will never arrive. When the remote end closes normally,
+  the local socket is ended, not destroyed, so bytes still queued for the
+  browser reach it; a browser that never takes them is dropped after 30
+  seconds.
+- The local socket's backpressure reaches the remote end: when a write to the
+  browser is queued, the tunnel reader is paused until the socket drains. A
+  remote end that cannot be paused (a relay socket) is bounded instead: a
+  browser more than 8 MiB behind is dropped, so a stalled tab cannot grow the
+  listener's memory.
 - A dev server inside an isolated space or on another machine is reached the
   same way, with an upstream key (`host`, `space:<id>`, `node:<id>`): the
   client dials `/api/dev-tunnel` with the root of that upstream as its

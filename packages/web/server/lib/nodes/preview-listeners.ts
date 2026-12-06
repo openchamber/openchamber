@@ -1,4 +1,5 @@
 import type { IncomingHttpHeaders } from 'node:http';
+import net from 'node:net';
 
 import { listenTunnel } from '../dev-tunnel/client.js';
 import type { DevTunnelLogger, TunnelDial, TunnelListener } from '../dev-tunnel/contracts.js';
@@ -9,7 +10,7 @@ import type { SocketTarget, UpstreamSocket } from './upstream-socket.js';
 export const PREVIEW_HOSTNAME = 'openchamber-preview.localhost';
 export const PREVIEW_IDLE_MS = 60_000;
 
-const FORWARDING_HEADERS = ['forwarded', 'x-forwarded-host', 'x-real-ip', 'cf-connecting-ip'];
+const FORWARDING_HEADERS = new Set(['forwarded', 'x-real-ip', 'cf-connecting-ip', 'true-client-ip']);
 
 type Timer = ReturnType<typeof setTimeout>;
 
@@ -24,29 +25,38 @@ const isLoopbackAddress = (value: string | null | undefined) => {
   return unmapped === '::1' || unmapped.startsWith('127.');
 };
 
-const isLoopbackHostHeader = (value: string | undefined) => {
-  if (!value) return false;
+const hostnameOf = (value: string) => {
   try {
-    const { hostname } = new URL(`http://${value}`);
-    return hostname === 'localhost' || hostname === '[::1]' || hostname.startsWith('127.');
+    return new URL(`http://${value}`).hostname;
   } catch {
-    return false;
+    return null;
   }
 };
 
-const forwardsAnotherClient = (headers: IncomingHttpHeaders) => {
-  if (FORWARDING_HEADERS.some((name) => headers[name] !== undefined)) return true;
-  const forwardedFor = headers['x-forwarded-for'];
-  const value = Array.isArray(forwardedFor) ? forwardedFor.join(',') : forwardedFor ?? '';
-  return value.split(',').some((entry) => entry.trim() !== '' && !isLoopbackAddress(entry));
+const isLoopbackHostHeader = (value: string | undefined) => {
+  const hostname = value ? hostnameOf(value) : null;
+  if (hostname === null) return false;
+  if (hostname === 'localhost' || hostname === '[::1]') return true;
+  return net.isIPv4(hostname) && hostname.startsWith('127.');
 };
 
-export const isOnHubComputer = (req: PreviewPeer, isLocalScope: (req: PreviewPeer) => boolean) => (
+const isForwarded = (headers: IncomingHttpHeaders) => Object.keys(headers).some((name) => {
+  const header = name.toLowerCase();
+  return FORWARDING_HEADERS.has(header) || header.startsWith('x-forwarded-');
+});
+
+interface HubComputerChecks {
+  isLocalScope: (req: PreviewPeer) => boolean;
+  isHubCaller: (req: PreviewPeer) => Promise<boolean>;
+}
+
+export const isOnHubComputer = async (req: PreviewPeer, { isLocalScope, isHubCaller }: HubComputerChecks) => (
   isLoopbackAddress(req.socket?.remoteAddress)
   && !hasRelayProvenance(req)
   && isLoopbackHostHeader(req.headers.host)
-  && !forwardsAnotherClient(req.headers)
+  && !isForwarded(req.headers)
   && isLocalScope(req)
+  && !await isHubCaller(req)
 );
 
 interface PreviewListenersOptions {
@@ -61,7 +71,7 @@ interface PreviewListenersOptions {
 const asError = <Failure,>(error: Failure) => (error instanceof Error ? error : new Error(String(error)));
 
 export function createPreviewListeners({ openSocket, want, idleMs = PREVIEW_IDLE_MS, setTimer = setTimeout, clearTimer = clearTimeout, logger = console }: PreviewListenersOptions) {
-  const entries = new Map<string, { opened: Promise<number>; close: () => void }>();
+  const entries = new Map<string, { opened: Promise<number>; close: () => void; renew: () => void }>();
 
   const dialMachine = (nodeId: string, port: number): TunnelDial => (events) => {
     let upstream: UpstreamSocket | null = null;
@@ -84,13 +94,18 @@ export function createPreviewListeners({ openSocket, want, idleMs = PREVIEW_IDLE
         closed = true;
         upstream?.close(1000, 'The browser closed the connection');
       },
+      pause: () => upstream?.pause(),
+      resume: () => upstream?.resume(),
     };
   };
 
   const open = (nodeId: string, port: number) => {
     const key = `${nodeId}|${port}`;
     const existing = entries.get(key);
-    if (existing) return existing.opened;
+    if (existing) {
+      existing.renew();
+      return existing.opened;
+    }
 
     let listener: TunnelListener | null = null;
     let idle: Timer | null = null;
@@ -131,7 +146,10 @@ export function createPreviewListeners({ openSocket, want, idleMs = PREVIEW_IDLE
       else arm();
       return bound.localPort;
     });
-    entries.set(key, { opened, close });
+    const renew = () => {
+      if (listener !== null && connections === 0) arm();
+    };
+    entries.set(key, { opened, close, renew });
     opened.catch(() => { if (entries.get(key)?.close === close) entries.delete(key); });
     return opened;
   };

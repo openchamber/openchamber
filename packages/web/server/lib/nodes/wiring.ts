@@ -320,7 +320,10 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
       getHost: () => (areRemoteMachinesBlocked() ? null : host),
       blockedMessage: REMOTE_MACHINES_BLOCKED_ERROR,
       previews,
-      isHubComputer: (req) => isOnHubComputer(req, () => tunnelScope.classifyRequestScope(req) === 'local'),
+      isHubComputer: (req) => isOnHubComputer(req, {
+        isLocalScope: () => tunnelScope.classifyRequestScope(req) === 'local',
+        isHubCaller: async () => urlTokenClientOf(req)?.client?.clientKind === HUB_CLIENT_KIND || await noTransit.identify(req),
+      }),
     });
   };
 

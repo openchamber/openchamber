@@ -56,7 +56,7 @@ export function registerNodesRoutes(app: Application, { express, getHost, blocke
   getHost: () => NodesHost | null;
   blockedMessage: string;
   previews: PreviewListeners;
-  isHubComputer: (req: Request) => boolean;
+  isHubComputer: (req: Request) => Promise<boolean>;
 }) {
   const withHost = (res: Response, work: (host: NodesHost) => Promise<void>) => {
     const host = getHost();
@@ -90,7 +90,7 @@ export function registerNodesRoutes(app: Application, { express, getHost, blocke
   }));
 
   app.post(`${NODES_ROUTE}/preview-listeners`, express.json({ limit: '8kb' }), (req, res) => withHost(res, async (host) => {
-    if (!isHubComputer(req)) {
+    if (!await isHubComputer(req)) {
       res.status(403).json({ error: 'A machine\'s dev server opens in a browser tab only on the computer this OpenChamber runs on', code: 'preview_not_local' });
       return;
     }

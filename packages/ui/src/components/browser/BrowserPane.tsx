@@ -29,18 +29,11 @@ import { registerBrowserController } from '@/lib/browser/controlClient';
 import { suggestFromHistory } from '@/lib/browser/history';
 import { selectBrowserHistory, useBrowserHistoryStore } from '@/stores/useBrowserHistoryStore';
 import {
-  DevTunnelUnavailableError,
-  isRemoteWebLoopbackUrl,
-  opensPreviewOutsideTheApp,
-  resolveBrowsableUrl,
-  resolveIframeBrowserUrl,
-  shouldTunnelLoopbackUrl,
-  toDisplayUrl,
-  tunnelsInThisBrowser,
+  canOpenFrameExternally, DevTunnelUnavailableError, frameExternalUrl, isRemoteWebLoopbackUrl, opensPreviewOutsideTheApp,
+  resolveBrowsableUrl, resolveIframeBrowserUrl, shouldTunnelLoopbackUrl, toDisplayUrl, tunnelsInThisBrowser,
 } from '@/lib/browser/devTunnel';
 import { spaceIdOfLocation } from '@/lib/locations/location';
 import { tunnelFailedHintKey, unreachableTitleKey } from './previewPlaceHints';
-import { isCapacitorApp } from '@/lib/platform';
 import { isPreviewFrameGuard, pushPreviewFrameGuard } from '@/lib/router/backGuard';
 import { useSpaceMarkLabel } from '@/lib/spaces/space-mark';
 import { Icon } from '@/components/icon/Icon';
@@ -1192,9 +1185,9 @@ const IframeBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tabs
         onBack={goBack}
         onForward={() => goTo(historyIndex + 1)}
         onReload={reload}
-        onOpenExternal={() => void openExternalUrl(loadedUrl || address)}
+        onOpenExternal={() => void frameExternalUrl(address, loadedUrl, directory).then((url) => openExternalUrl(url), () => undefined)}
         addressMark={addressMarkOf(directory, address, spaceMark ?? t('contextPanel.browser.spaceAddress'))}
-        canOpenExternal={!unreachableUrl && !tunnelFailedUrl && !(isCapacitorApp() && isRemoteWebLoopbackUrl(address, directory))}
+        canOpenExternal={!unreachableUrl && !tunnelFailedUrl && canOpenFrameExternally(address, loadedUrl, directory)}
         canGoBack={historyIndex > 0 || (showHome && historyIndex === 0)}
         canGoForward={historyIndex < history.length - 1}
         isLoading={false}

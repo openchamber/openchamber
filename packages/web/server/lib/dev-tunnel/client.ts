@@ -15,7 +15,9 @@ import type {
 } from './contracts.js';
 
 const MAX_PENDING_BYTES = 256 * 1024;
+const MAX_QUEUED_BYTES = 8 * 1024 * 1024;
 const HANDSHAKE_TIMEOUT_MS = 15_000;
+const END_GRACE_MS = 30_000;
 
 const UPSTREAM_KEY = /^(?:host|(space|node):([0-9a-f]{12}))$/;
 const UPSTREAM_ROOT = Object.freeze({ space: '/spaces', node: '/nodes' });
@@ -57,6 +59,8 @@ const dialWebSocket = (target: string, headers: OutgoingHttpHeaders): TunnelDial
       return null;
     },
     close: () => { upstream.close(); },
+    pause: () => { upstream.pause(); },
+    resume: () => { upstream.resume(); },
   };
 };
 
@@ -66,6 +70,8 @@ export const listenTunnel = async ({
   logger = console,
   handshakeTimeoutMs = HANDSHAKE_TIMEOUT_MS,
   maxPendingBytes = MAX_PENDING_BYTES,
+  maxQueuedBytes = MAX_QUEUED_BYTES,
+  endGraceMs = END_GRACE_MS,
   onConnection,
   onConnectionClosed,
 }: TunnelListenerOptions): Promise<TunnelListener> => {
@@ -76,10 +82,11 @@ export const listenTunnel = async ({
     sockets.add(socket);
     onConnection?.();
 
-    let state: 'connecting' | 'open' | 'closed' = 'connecting';
+    let state: 'connecting' | 'open' | 'ending' | 'closed' = 'connecting';
     let pendingWrites: Buffer[] = [];
     let pendingBytes = 0;
     let upstream: ReturnType<TunnelDial> | null = null;
+    let endTimer: ReturnType<typeof setTimeout> | null = null;
 
     const handshakeTimer = setTimeout(() => {
       logger.warn?.(`[dev-tunnel] handshake timed out for port ${remotePort}`);
@@ -90,6 +97,7 @@ export const listenTunnel = async ({
       if (state === 'closed') return;
       state = 'closed';
       clearTimeout(handshakeTimer);
+      if (endTimer !== null) clearTimeout(endTimer);
       pendingWrites = [];
       pendingBytes = 0;
       sockets.delete(socket);
@@ -102,7 +110,18 @@ export const listenTunnel = async ({
       const sent = upstream?.send(chunk);
       if (!sent) return;
       socket.pause();
-      sent.then(() => { if (state === 'open') socket.resume(); }, teardown);
+      sent.then(() => { if (state === 'open') socket.resume(); }, () => { if (state === 'open') teardown(); });
+    };
+
+    const endAfterUpstream = () => {
+      if (state !== 'open') {
+        teardown();
+        return;
+      }
+      state = 'ending';
+      socket.end();
+      endTimer = setTimeout(teardown, endGraceMs);
+      endTimer.unref?.();
     };
 
     try {
@@ -118,14 +137,20 @@ export const listenTunnel = async ({
           socket.resume();
         },
         data: (chunk) => {
-          if (socket.destroyed) return;
-          socket.write(chunk);
+          if (state !== 'open' || socket.destroyed) return;
+          if (socket.write(chunk)) return;
+          if (socket.writableLength > maxQueuedBytes) {
+            logger.warn?.(`[dev-tunnel] dropped a connection whose browser fell too far behind on port ${remotePort}`);
+            teardown();
+            return;
+          }
+          upstream?.pause();
         },
         error: (error) => {
           logger.warn?.(`[dev-tunnel] upstream failed for port ${remotePort}: ${hasErrorMessage(error) && error.message || error}`);
           teardown();
         },
-        close: teardown,
+        close: endAfterUpstream,
       });
     } catch (error) {
       logger.warn?.(`[dev-tunnel] failed to dial upstream for port ${remotePort}: ${hasErrorMessage(error) && error.message || error}`);
@@ -149,6 +174,7 @@ export const listenTunnel = async ({
       }
       socket.pause();
     });
+    socket.on('drain', () => { if (state === 'open') upstream?.resume(); });
     socket.on('error', teardown);
     socket.on('close', teardown);
   });

@@ -257,6 +257,15 @@ export const resolveBrowsableUrl = async (url: string, directory?: string | null
   }
 };
 
+export const canOpenFrameExternally = (address: string, loadedUrl: string, directory?: string | null): boolean => (
+  !(isCapacitorApp() && isRemoteWebLoopbackUrl(address, directory))
+  && (!tunnelsInThisBrowser(address, directory) || Boolean(loadedUrl))
+);
+
+export const frameExternalUrl = async (address: string, loadedUrl: string, directory?: string | null, requestListener = requestHubPreviewListener): Promise<string> => (
+  tunnelsInThisBrowser(address, directory) ? resolveBrowsableUrl(address, directory, requestListener) : loadedUrl || address
+);
+
 export const shouldTunnelLoopbackUrl = (url: string, directory?: string | null): boolean => {
   if (!url || !isDesktopRuntime() || !isLoopbackUrl(url)) return false;
   if (traitsOf(directory).preview === 'direct' && !isRemoteRuntime(getRuntimeApiBaseUrl())) return false;

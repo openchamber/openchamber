@@ -3,7 +3,7 @@ import http from 'node:http';
 import net from 'node:net';
 import WebSocket from 'ws';
 
-import { createDevTunnelClient } from './client.js';
+import { createDevTunnelClient, listenTunnel } from './client.js';
 import { createDevTunnelRuntime, isDevTunnelPath } from './runtime.js';
 
 /**
@@ -386,5 +386,76 @@ describe('dev tunnel authentication', () => {
 
     const { localPort } = await client.open({ baseUrl: host.baseUrl, port: devPort });
     await expect(httpGet(localPort, '/')).rejects.toThrow();
+  });
+});
+
+/**
+ * The machine's side of a connection is a fake dial here, so the test decides how fast the
+ * machine sends and when it closes; the browser's side is a real socket that starts reading
+ * only after the tunnel had to hold the machine back or gave up on the browser.
+ */
+describe('the browser side of a tunnel connection', () => {
+  const fakeMachine = ({ total, chunk = 64 * 1024, closeWhenDone = false, pausable = true }) => {
+    const seen = { paused: 0, resumed: 0 };
+    let markPaused;
+    const firstPause = new Promise((resolve) => { markPaused = resolve; });
+    const dial = (events) => {
+      let sent = 0;
+      let paused = false;
+      const pump = () => {
+        while (!paused && sent < total) {
+          events.data(Buffer.alloc(Math.min(chunk, total - sent), 0x61));
+          sent += chunk;
+        }
+        if (sent >= total && closeWhenDone) events.close();
+      };
+      setImmediate(() => {
+        events.open();
+        pump();
+      });
+      return {
+        send: () => null,
+        close: () => undefined,
+        pause: () => {
+          seen.paused += 1;
+          markPaused();
+          if (pausable) paused = true;
+        },
+        resume: () => { paused = false; seen.resumed += 1; setImmediate(pump); },
+      };
+    };
+    return { dial, seen, firstPause };
+  };
+
+  const readAfter = (port, signal) => new Promise((resolve) => {
+    let received = 0;
+    const socket = net.connect({ host: '127.0.0.1', port }, () => {
+      socket.pause();
+      void signal.then(() => socket.resume());
+    });
+    socket.on('data', (data) => { received += data.length; });
+    socket.on('close', () => resolve(received));
+    socket.on('error', () => undefined);
+  });
+
+  test('pauses the machine while the browser is not reading, and lets the last bytes through when the machine closes', async () => {
+    const total = 32 * 1024 * 1024;
+    const machine = fakeMachine({ total, closeWhenDone: true });
+    const listener = await listenTunnel({ remotePort: 4000, dial: machine.dial, logger: { warn: () => {} } });
+    started.push(async () => listener.close());
+
+    expect(await readAfter(listener.localPort, machine.firstPause)).toBe(total);
+    expect(machine.seen.resumed).toBeGreaterThan(0);
+  });
+
+  test('drops a connection whose browser falls too far behind a machine that cannot be paused', async () => {
+    const total = 64 * 1024 * 1024;
+    const machine = fakeMachine({ total, pausable: false });
+    let markDropped;
+    const dropped = new Promise((resolve) => { markDropped = resolve; });
+    const listener = await listenTunnel({ remotePort: 4000, dial: machine.dial, maxQueuedBytes: 1024 * 1024, onConnectionClosed: () => markDropped(), logger: { warn: () => {} } });
+    started.push(async () => listener.close());
+
+    expect(await readAfter(listener.localPort, dropped)).toBeLessThan(total);
   });
 });
