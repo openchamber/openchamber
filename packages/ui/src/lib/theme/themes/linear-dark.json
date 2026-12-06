@@ -1,0 +1,149 @@
+{
+  "metadata": {
+    "id": "linear-dark",
+    "name": "Linear",
+    "variant": "dark",
+    "description": "Near-black issue-tracker look: dark sidebar, a slightly lighter workspace, flat gray cards with hairline edges, indigo accent",
+    "version": "1.0.0",
+    "author": "OpenChamber",
+    "tags": [
+      "dark",
+      "indigo"
+    ]
+  },
+  "colors": {
+    "primary": {
+      "base": "#5e6ad2",
+      "foreground": "#ffffff",
+      "hover": "#525dc0",
+      "active": "#4954ad",
+      "muted": "#5e6ad280"
+    },
+    "surface": {
+      "background": "#111112",
+      "foreground": "#ededef",
+      "muted": "#09090a",
+      "mutedForeground": "#949496",
+      "elevated": "#1a1a1b",
+      "elevatedForeground": "#ededef",
+      "subtle": "#1c1c1d",
+      "edge": "#171719"
+    },
+    "interactive": {
+      "border": "#19191b",
+      "selection": "#c8c8cc28",
+      "borderHover": "#242426",
+      "borderFocus": "#5e6ad2",
+      "focus": "#5e6ad2",
+      "focusRing": "#5e6ad2",
+      "cursor": "#828fff",
+      "hover": "#ffffff0a",
+      "active": "#ffffff12",
+      "selectionForeground": "#f7f8f8"
+    },
+    "status": {
+      "error": "#ff8a95",
+      "errorBackground": "#2f1d20",
+      "errorBorder": "#ff8a9566",
+      "warning": "#dcc245",
+      "warningBackground": "#2a2614",
+      "warningBorder": "#dcc24566",
+      "success": "#4cb782",
+      "successBackground": "#1a2a22",
+      "successBorder": "#4cb78266",
+      "info": "#828fff",
+      "infoBackground": "#282c42",
+      "infoBorder": "#5e6ad299"
+    },
+    "syntax": {
+      "base": {
+        "background": "#161617",
+        "comment": "#6b7079",
+        "keyword": "#8f9bff",
+        "string": "#8fcf9f",
+        "number": "#deb15f",
+        "function": "#6cb6ff",
+        "variable": "#d0d6e0",
+        "type": "#6fc5c9",
+        "operator": "#8c929c"
+      },
+      "tokens": {
+        "punctuation": "#8c929c",
+        "stringEscape": "#6fc5c9",
+        "parameter": "#f0a9b6",
+        "keywordImport": "#8f9bff",
+        "variableProperty": "#b4bcf7",
+        "variableBuiltin": "#8f9bff",
+        "constant": "#e8a33d",
+        "boolean": "#deb15f",
+        "null": "#deb15f",
+        "variableReadonly": "#e8a33d",
+        "className": "#6fc5c9",
+        "tag": "#8f9bff",
+        "tagAttribute": "#deb15f"
+      },
+      "highlights": {
+        "diffAdded": "#4cb782",
+        "diffAddedBackground": "#4cb78222",
+        "diffRemoved": "#ff8a95",
+        "diffRemovedBackground": "#ff8a9526",
+        "diffModified": "#828fff",
+        "diffModifiedBackground": "#828fff1f",
+        "lineNumber": "#5c5d5f",
+        "lineNumberActive": "#adb3bd"
+      }
+    },
+    "pr": {
+      "open": "#4cb782",
+      "blocked": "#e8a33d",
+      "merged": "#9a8cff"
+    },
+    "chat": {
+      "background": "#111112",
+      "userMessageBackground": "#1a1a1b",
+      "divider": "#171719"
+    },
+    "markdown": {
+      "link": "#828fff",
+      "linkHover": "#9ea8ff",
+      "inlineCode": "#b4bcf7",
+      "inlineCodeBackground": "#1c1c1d",
+      "blockquote": "#adb3bd",
+      "blockquoteBorder": "#5e6ad2",
+      "listMarker": "#828fff99",
+      "italic": "#f3faff",
+      "hr": "#171719"
+    },
+    "tools": {
+      "border": "#171719",
+      "icon": "#8c929c",
+      "title": "#f3faff",
+      "description": "#adb3bd",
+      "edit": {
+        "addedBackground": "#4cb78222",
+        "removedBackground": "#ff8a9526",
+        "modifiedBackground": "#828fff1f",
+        "lineNumber": "#5c5d5f"
+      }
+    }
+  },
+  "corners": 0.75,
+  "parts": {
+    "sidebar": {
+      "edge": {
+        "color": "#121214",
+        "width": 1
+      }
+    },
+    "composer": {
+      "background": "#1a1a1b"
+    },
+    "workStatus": {
+      "background": "#161617"
+    },
+    "sessionRow": {
+      "selectedBackground": "#c8c8cc1a",
+      "selectedForeground": "#f7f8f8"
+    }
+  }
+}
