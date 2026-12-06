@@ -99,6 +99,12 @@ export function importAtStartup<T>(load: () => Promise<T>): Promise<T> {
   });
 }
 
+export function startApp(start: () => Promise<void>): void {
+  start().catch((error) => {
+    console.error('[startup] OpenChamber did not load:', error);
+  });
+}
+
 const NotLoaded = () => null;
 
 export const lazyWithChunkRecovery: typeof lazy = (load) => lazy(() => importWithRetries(load).catch((error) => {

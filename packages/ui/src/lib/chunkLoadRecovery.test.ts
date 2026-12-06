@@ -1,9 +1,9 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { Window } from 'happy-dom';
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 
-import { importAtStartup, importWithChunkRecovery, lazyWithChunkRecovery, subscribePartLoadFailed } from './chunkLoadRecovery';
+import { importAtStartup, importWithChunkRecovery, startApp, lazyWithChunkRecovery, subscribePartLoadFailed } from './chunkLoadRecovery';
 
 const missingChunk = () => new Error('Failed to fetch dynamically imported module: http://localhost/assets/FilesView-old.js');
 
@@ -113,5 +113,33 @@ describe('chunk load recovery', () => {
     expect(reloads).toBe(0);
     reload?.click();
     expect(reloads).toBe(1);
+  });
+
+  test('a failed start is logged once and leaves no unhandled rejection', async () => {
+    const root = document.createElement('div');
+    root.id = 'root';
+    document.body.append(root);
+    let reported: () => void = () => {};
+    const loggedOnce = new Promise<void>((resolve) => { reported = resolve; });
+    const logged = spyOn(console, 'error').mockImplementation(() => { reported(); });
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => { unhandled.push(reason); };
+    process.on('unhandledRejection', onUnhandled);
+
+    try {
+      startApp(() => importAtStartup(async () => {
+        throw missingChunk();
+      }));
+      await loggedOnce;
+      await new Promise((resolve) => setImmediate(resolve));
+
+      expect(root.querySelector('p')?.textContent).toBe("OpenChamber didn't load");
+      expect(logged).toHaveBeenCalledTimes(1);
+      expect(String(logged.mock.calls[0]?.[0])).toBe('[startup] OpenChamber did not load:');
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+      logged.mockRestore();
+    }
   });
 });
