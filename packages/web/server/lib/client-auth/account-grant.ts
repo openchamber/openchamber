@@ -2,6 +2,7 @@ import { connectProofSchema, type ConnectProof } from '@openchamber/account-core
 
 import type { ClientInput, CreatedClient } from './contracts.js';
 import { isString } from './inputs.js';
+import { resolveClientDedupeKey } from './hub-clients.js';
 import { normalizePairingClientKind } from './pairing.js';
 
 const GRANT_PREFIX = 'oc_grant_';
@@ -36,6 +37,7 @@ export interface AccountGrantRedemptionInput {
   appVersion?: unknown;
   usesRelay?: unknown;
   dedupeKey?: unknown;
+  hubServerId?: unknown;
   proof?: unknown;
 }
 
@@ -47,6 +49,7 @@ type AccountGrantRedemption =
 interface AccountGrantRedeemerDependencies {
   createClient: (input: ClientInput) => Promise<CreatedClient>;
   verifyAccountGrant?: VerifyAccountGrant | undefined;
+  refusesClientKind?: ((kind: string) => boolean) | undefined;
 }
 
 const isAccountGrant = (value: unknown): value is string => isString(value)
@@ -63,9 +66,13 @@ const firstText = (...values: unknown[]) => {
 
 const notSignedIn: VerifyAccountGrant = async () => ({ status: 'not_signed_in' });
 
-export const createAccountGrantRedeemer = ({ createClient, verifyAccountGrant = notSignedIn }: AccountGrantRedeemerDependencies) =>
+export const createAccountGrantRedeemer = ({ createClient, verifyAccountGrant = notSignedIn, refusesClientKind = () => false }: AccountGrantRedeemerDependencies) =>
   async (input: AccountGrantRedemptionInput): Promise<AccountGrantRedemption> => {
     if (!isAccountGrant(input.grant)) return { status: 'invalid_grant' };
+    const askedKind = firstText(input.clientKind);
+    if (askedKind && refusesClientKind(askedKind)) return { status: 'no_access' };
+    const dedupe = resolveClientDedupeKey({ clientKind: askedKind, dedupeKey: firstText(input.dedupeKey), hubServerId: firstText(input.hubServerId) });
+    if (!dedupe.ok) return { status: 'invalid_grant' };
     const proof = connectProofSchema.safeParse(input.proof);
     const verified = await verifyAccountGrant(input.grant, proof.success ? proof.data : null)
       .catch((): VerifyAccountGrantResult => ({ status: 'unreachable' }));
@@ -77,7 +84,7 @@ export const createAccountGrantRedeemer = ({ createClient, verifyAccountGrant = 
     const created = await createClient({
       fallbackLabel: firstText(input.clientLabel, input.deviceName, device.name) ?? DEFAULT_LABEL,
       clientKind: normalizePairingClientKind(firstText(input.clientKind)) ?? normalizePairingClientKind(device.kind) ?? 'mobile',
-      dedupeKey: firstText(input.dedupeKey) ?? `account:${account.id}:${device.id}`,
+      dedupeKey: dedupe.dedupeKey ?? `account:${account.id}:${device.id}`,
       authMethod: 'account-grant',
       deviceName: firstText(input.deviceName, device.name),
       devicePlatform: firstText(input.devicePlatform, device.platform),

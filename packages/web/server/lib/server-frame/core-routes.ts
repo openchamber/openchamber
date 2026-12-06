@@ -970,6 +970,7 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
     express,
     createClient: (input) => remoteClientAuthRuntime.createClient(input),
     verifyAccountGrant,
+    refusesClientKind,
     rateLimiter: redeemRateLimiter,
     requestIp,
     readBody,

@@ -20,6 +20,7 @@ interface AccountGrantRouteDependencies {
   express: ExpressFactory;
   createClient: (input: ClientInput) => Promise<CreatedClient>;
   verifyAccountGrant?: VerifyAccountGrant | undefined;
+  refusesClientKind?: (kind: string) => boolean;
   rateLimiter: RedeemRateLimiter;
   requestIp: (req: Request) => string;
   readBody: (req: Request) => AccountGrantRedemptionInput | undefined;
@@ -34,6 +35,7 @@ export const registerAccountGrantRoutes = (app: Application, dependencies: Accou
   const redeemAccountGrant = createAccountGrantRedeemer({
     createClient: dependencies.createClient,
     verifyAccountGrant: dependencies.verifyAccountGrant,
+    refusesClientKind: dependencies.refusesClientKind,
   });
   const rateLimitKey = (req: Request) => `${requestIp(req)}:${ACCOUNT_GRANT_RATE_LIMIT_SUBJECT}`;
 
@@ -58,6 +60,7 @@ export const registerAccountGrantRoutes = (app: Application, dependencies: Accou
         appVersion: body?.appVersion,
         usesRelay: body?.usesRelay,
         dedupeKey: body?.dedupeKey,
+        hubServerId: body?.hubServerId,
         proof: body?.proof,
       });
       if (result.status === 'refused') return res.status(403).json({ error: 'device_proof_refused', code: result.code });
