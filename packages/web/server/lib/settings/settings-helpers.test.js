@@ -324,6 +324,8 @@ describe('settings helpers', () => {
       ],
     });
     expect(helpers.sanitizeSettingsUpdate({ selectionQuickReplies: [] })).toEqual({ selectionQuickReplies: [] });
+    expect(helpers.sanitizeSettingsUpdate({ selectionQuickReplies: [{ icon: 'checkbox-circle', prompt: 'Done' }] }))
+      .toEqual({ selectionQuickReplies: [{ icon: 'checkbox-circle', prompt: 'Done' }] });
     expect(helpers.sanitizeSettingsUpdate({ selectionQuickReplies: 'thumb-up' })).toEqual({});
   });
 

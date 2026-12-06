@@ -53,6 +53,7 @@ describe('settings registry', () => {
       expect(parseSettingsDocument({ selectionApprovalText: '  Keep this  ' })?.selectionQuickReplies).toEqual([
         { icon: 'thumb-up', prompt: 'Keep this' },
         { icon: 'question', prompt: 'Explain more' },
+        { icon: 'checkbox-circle', prompt: 'Done' },
       ]);
       expect(parseSettingsDocument({ selectionApprovalText: 'x'.repeat(1500) })?.selectionQuickReplies?.[0].prompt).toHaveLength(1000);
       expect(parseSettingsDocument({ selectionQuickReplies: [{ icon: 'unknown', prompt: 'x' }, { icon: 'bug', prompt: 42 }] })).toEqual({ selectionQuickReplies: [] });
