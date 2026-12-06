@@ -445,11 +445,15 @@ describe("translateWireEvent", () => {
       .toEqual([{ type: "mcp.status.changed", properties: { server: "filesystem" } }])
   })
 
+  test("integration status changes refresh the integration catalog", () => {
+    expect(translateWireEvent({ ...base, type: "integration.updated", data: {} }))
+      .toEqual([{ type: "catalog.updated", properties: { kind: "integration" } }])
+  })
+
   test("events the sync layer does not model translate to nothing", () => {
     const ignored: OpenCodeEvent[] = [
       { ...base, type: "session.inbox.delivery.changed", durable, data: { sessionID: "ses_1", inboxID: "in_1", delivery: "queue" } },
       { ...base, type: "tui.toast.show", data: { message: "x", variant: "info" } },
-      { ...base, type: "integration.updated", data: {} },
       { ...base, type: "worktree.updated", data: { projectID: "proj" } },
     ]
     for (const event of ignored) expect(translateWireEvent(event)).toEqual([])

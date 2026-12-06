@@ -130,6 +130,8 @@ export function catalogRefreshTasks(
         refreshUsageAfterCredentialChange,
         refreshCredentialReaders,
       ];
+    case "integration":
+      return [refreshCredentialReaders];
     case "config":
       return [() => refreshAgents(eventDirectories), () => refreshCommands(eventDirectories), ...catalogRefreshTasks("provider", eventDirectories), refreshSkills, refreshMcp, refreshPlugins, refreshWebSearchIfLoaded];
     case "project":
@@ -166,6 +168,7 @@ export async function refreshStoresForCatalogKinds(
   let providers = false;
   let credentials = false;
   for (const [kind, directories] of reloads) {
+    if (kind === "integration" && reloads.has("config")) continue;
     if (kind === "config" || kind === "agent") {
       agents = true;
       for (const directory of directories) agentDirectories.add(directory);
