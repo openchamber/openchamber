@@ -125,6 +125,20 @@ describe('windowTurns', () => {
         }
     });
 
+    test('opens a wake turn after a finished reply before the first user prompt, matching projectTurnRecords', () => {
+        const messages: ChatMessageEntry[] = [
+            answer('a0', 'stop'),
+            entry({ id: 'sys1', sessionID: 's', role: 'synthetic', time: { created: 3 }, text: 'Timer finished', description: 'Timer (10 min)' }),
+            answer('a1', 'stop'),
+        ];
+
+        const model = buildTurnWindowModel(messages);
+
+        expect(model.turnIds).toEqual(['sys1']);
+        expect(model.turnMessageStartIndexes).toEqual([1]);
+        expect(model.turnIds).toEqual(projectTurnRecords(messages).turns.map((turn) => turn.turnId));
+    });
+
     test('maps assistant messages to their parent user turn', () => {
         const user = message({ id: 'u1', role: 'user' });
         const assistant = message({ id: 'a1', role: 'assistant', parentID: 'u1' });

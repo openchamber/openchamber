@@ -172,7 +172,7 @@ export const buildTurnWindowModel = (messages: ChatMessageEntry[]): TurnWindowMo
         const role = resolveMessageRole(message);
         const messageId = message.info.id;
         const noticeIndex = splitAtNotice(message.info, index);
-        if (noticeIndex >= 0 && currentTurnIndex >= 0) {
+        if (noticeIndex >= 0) {
             openTurn(messages[noticeIndex].info.id, noticeIndex);
         }
 

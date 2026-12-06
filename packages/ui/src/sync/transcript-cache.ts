@@ -75,6 +75,12 @@ const requestResult = <T>(request: IDBRequest<T>): Promise<T> => new Promise((re
   request.onerror = () => reject(request.error ?? new Error("Transcript cache request failed."))
 })
 
+const startsAtPrompt = (messages: readonly { role: string }[], start = 0): boolean => {
+  let index = start
+  while (index < messages.length && messages[index].role === "synthetic") index += 1
+  return index < messages.length && messages[index].role === "user"
+}
+
 const belongsTo = (stored: StoredRecord, runtimeKey: string, sessionID: string): boolean =>
   stored.runtimeKey === runtimeKey && stored.sessionID === sessionID && stored.records.every(({ info, parts }) => (
     info.sessionID === sessionID && parts.every((part) => part.sessionID === sessionID && part.messageID === info.id)
@@ -92,7 +98,7 @@ export const readCachedTranscript = async (runtimeKey: string, sessionID: string
     const raw = await requestResult(database.transaction(STORE, "readonly").objectStore(STORE).get(key))
     if (raw === undefined) return null
     const parsed = storedRecordSchema.safeParse(raw)
-    if (!parsed.success || !belongsTo(parsed.data, runtimeKey, sessionID)) {
+    if (!parsed.success || !belongsTo(parsed.data, runtimeKey, sessionID) || !startsAtPrompt(parsed.data.records.map(({ info }) => info))) {
       deleteKey(database, key)
       return null
     }
@@ -197,7 +203,7 @@ export const fitPageToCachedWindow = <P extends FetchedWindow>(state: HeldSessio
   if (state.session.find((session) => session.id === sessionID)?.revert) return page
   const firstCached = (state.message[sessionID] ?? []).find((message) => cachedObjects.has(message))
   const start = firstCached ? page.session.findIndex((message) => message.id === firstCached.id) : -1
-  if (start <= 0) return page
+  if (start <= 0 || !startsAtPrompt(page.session, start)) return page
   const session = page.session.slice(start)
   const kept = new Set(session.map((message) => message.id))
   const partsByMessageID = new Map([...page.partsByMessageID].filter(([messageID]) => kept.has(messageID)))
