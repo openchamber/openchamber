@@ -91,7 +91,7 @@ export function registerRoutingRoutes(app: Application, runtime: RoutingRuntime)
   app.put<JsonValue | undefined>('/api/routing/classifier/custom', express.json({ limit: '16kb' }), async (req, res) => {
     try {
       const body = hasJsonFields(req.body) ? req.body : undefined;
-      res.json(await runtime.setCustomEndpoint({ url: body?.url, model: body?.model, key: body?.key }));
+      res.json(await runtime.setCustomEndpoint({ url: body?.url, model: body?.model, key: body?.key, format: body?.format }));
     } catch (error) {
       sendError(res, error);
     }
@@ -103,7 +103,7 @@ export function registerRoutingRoutes(app: Application, runtime: RoutingRuntime)
       const fields = hasJsonFields(custom) ? custom : undefined;
       res.json(await runtime.testClassifier(custom === undefined || custom === null
         ? undefined
-        : { url: fields?.url, model: fields?.model, key: fields?.key }));
+        : { url: fields?.url, model: fields?.model, key: fields?.key, format: fields?.format }));
     } catch (error) {
       sendError(res, error);
     }

@@ -75,13 +75,14 @@ OpenCode의 **Google** 프로바이더에 이미 API 키가 있다면 이 칸은
 
 ### 사용자 지정 엔드포인트
 
-TypeSafe의 System One API를 지원하는 서비스라면 무엇이든 쓸 수 있습니다. 직접 호스팅하는 게이트웨이, 회사 프록시, 여기에 없는 제공자 등입니다.
+TypeSafe의 System One API나 Decisions API 형식을 지원하는 서비스라면 무엇이든 쓸 수 있습니다. 직접 호스팅하는 게이트웨이, 회사 프록시, 여기에 없는 제공자 등입니다. Decisions 형식은 OpenAI와 Vercel AI Gateway에서 제공하는 `/v1/decisions` 형식과 같으므로, 이를 중계하는 회사 게이트웨이도 동작합니다.
 
-1. **사용자 지정 엔드포인트**에서 **엔드포인트 URL**과 **모델**(예: `jev-latest`)을 입력합니다.
-2. 서비스에 키가 필요하면 **API 키**를 추가합니다. 키는 `Bearer` 토큰으로 전송됩니다.
-3. **저장**을 누릅니다.
+1. **사용자 지정 엔드포인트**에서 서비스에 맞는 **API 형식**(**System One** 또는 **Decisions**)을 고릅니다.
+2. **엔드포인트 URL**과 **모델**(예: `jev-latest`)을 입력합니다.
+3. 서비스에 키가 필요하면 **API 키**를 추가합니다. 키는 `Bearer` 토큰으로 전송됩니다.
+4. **저장**을 누릅니다.
 
-서비스가 응답하는 전체 주소를 붙여 넣으세요. 예를 들어 `https://api.typesafe.ai/v1/systemone`, 회사 프록시라면 `https://proxy.company.internal/v1/decision` 같은 주소입니다. OpenChamber는 붙여 넣은 그대로 호출하며 경로에 아무것도 덧붙이지 않습니다. `http`와 `https`만 쓸 수 있으며, 키는 URL이 아니라 전용 칸에 넣습니다.
+서비스가 응답하는 전체 주소를 붙여 넣으세요. 예를 들어 System One은 `https://api.typesafe.ai/v1/systemone`, Decisions는 `https://gateway.example.com/v1/decisions`, 회사 프록시라면 `https://proxy.company.internal/v1/decision` 같은 주소입니다. OpenChamber는 붙여 넣은 그대로 호출하며 경로에 아무것도 덧붙이지 않습니다. `http`와 `https`만 쓸 수 있으며, 키는 URL이 아니라 전용 칸에 넣습니다.
 
 저장하면 그 엔드포인트가 바로 선택됩니다. TypeSafe 키와 마찬가지로 엔드포인트와 키는 OpenChamber 서버의 전용 파일에 보관되며, 키는 브라우저로 전송되지 않습니다.
 
@@ -91,6 +92,7 @@ TypeSafe의 System One API를 지원하는 서비스라면 무엇이든 쓸 수 
 OPENCHAMBER_JEV_URL=https://jev.example.com/v1/systemone
 OPENCHAMBER_JEV_MODEL=jev-latest        # 선택 사항, 이것이 기본값입니다
 OPENCHAMBER_JEV_API_KEY=...             # 선택 사항
+# OPENCHAMBER_JEV_FORMAT=decisions      # 선택 사항, /v1/decisions 엔드포인트는 주석을 해제하세요
 ```
 
 관리하는 노트북에서는 대신 같은 엔드포인트를 컴퓨터의 [정책 파일](/ko/security/)에 `jev`로 넣으세요. 정책 파일이 환경 변수보다 우선합니다.

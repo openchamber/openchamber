@@ -2,13 +2,14 @@ import React from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
+  SettingsChipGroup,
   SettingsFieldRow,
   SettingsSection,
   SETTINGS_DESCRIPTION_CLASS,
   SETTINGS_FIELDS_STACK_CLASS,
 } from '@/components/sections/shared/SettingsSection';
 import { useI18n } from '@/lib/i18n';
-import type { CustomEndpointInput } from '@/lib/routing/routingApi';
+import type { CustomEndpointFormat, CustomEndpointInput } from '@/lib/routing/routingApi';
 import { useRoutingStore } from '@/stores/useRoutingStore';
 import { ClassifierTestButton } from './ClassifierTestButton';
 
@@ -23,6 +24,7 @@ export const CustomEndpointFields: React.FC = () => {
 
   const [url, setUrl] = React.useState(saved?.url ?? '');
   const [model, setModel] = React.useState(saved?.model ?? '');
+  const [format, setFormat] = React.useState<CustomEndpointFormat>(saved?.format ?? 'systemone');
   const [key, setKey] = React.useState('');
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
@@ -30,7 +32,8 @@ export const CustomEndpointFields: React.FC = () => {
   React.useEffect(() => {
     setUrl(saved?.url ?? '');
     setModel(saved?.model ?? '');
-  }, [saved?.url, saved?.model]);
+    setFormat(saved?.format ?? 'systemone');
+  }, [saved?.url, saved?.model, saved?.format]);
 
   const run = async (action: () => Promise<void>) => {
     setBusy(true);
@@ -46,17 +49,18 @@ export const CustomEndpointFields: React.FC = () => {
   };
 
   const canSave = url.trim().length > 0 && model.trim().length > 0;
-  const handleSave = () => {
-    if (!canSave) return;
+  const draftEndpoint = (): CustomEndpointInput | null => {
+    if (!canSave) return null;
     const endpoint: CustomEndpointInput = { url: url.trim(), model: model.trim() };
     const typedKey = key.trim();
     if (typedKey) endpoint.key = typedKey;
-    void run(() => setCustomEndpoint(endpoint));
+    if (format === 'decisions') endpoint.format = 'decisions';
+    return endpoint;
   };
-  const draftEndpoint = (): CustomEndpointInput | null => {
-    if (!canSave) return null;
-    const typedKey = key.trim();
-    return typedKey ? { url: url.trim(), model: model.trim(), key: typedKey } : { url: url.trim(), model: model.trim() };
+  const handleSave = () => {
+    const endpoint = draftEndpoint();
+    if (!endpoint) return;
+    void run(() => setCustomEndpoint(endpoint));
   };
   const saveOnEnter = (event: React.KeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'Enter') handleSave();
@@ -81,6 +85,20 @@ export const CustomEndpointFields: React.FC = () => {
       info={t('settings.classification.custom.info')}
     >
       <div className={SETTINGS_FIELDS_STACK_CLASS}>
+        <SettingsFieldRow
+          label={t('settings.classification.custom.format.label')}
+          info={t('settings.classification.custom.format.info')}
+        >
+          <SettingsChipGroup<CustomEndpointFormat>
+            value={format}
+            onChange={setFormat}
+            aria-label={t('settings.classification.custom.format.label')}
+            options={[
+              { value: 'systemone', label: t('settings.classification.custom.format.systemone'), disabled: busy },
+              { value: 'decisions', label: t('settings.classification.custom.format.decisions'), disabled: busy },
+            ]}
+          />
+        </SettingsFieldRow>
         <SettingsFieldRow label={t('settings.classification.custom.url.label')} info={t('settings.classification.custom.url.info')}>
           <div className={ROW_CLASS}>
             <Input
@@ -90,7 +108,7 @@ export const CustomEndpointFields: React.FC = () => {
               value={url}
               onChange={(event) => setUrl(event.target.value)}
               onKeyDown={saveOnEnter}
-              placeholder="https://example.com/v1/systemone"
+              placeholder={format === 'decisions' ? 'https://example.com/v1/decisions' : 'https://example.com/v1/systemone'}
               aria-label={t('settings.classification.custom.url.label')}
               className={INPUT_CLASS}
               disabled={busy}

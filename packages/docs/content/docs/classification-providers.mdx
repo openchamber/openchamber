@@ -75,13 +75,14 @@ Saving a key also selects it. The key stays on the OpenChamber server in its own
 
 ### Custom endpoint
 
-Any service that speaks TypeSafe's System One API: a self-hosted gateway, a company proxy, or a provider that isn't listed here.
+Any service that speaks TypeSafe's System One API or the Decisions API format: a self-hosted gateway, a company proxy, or a provider that isn't listed here. The Decisions format matches the `/v1/decisions` API served by OpenAI and Vercel AI Gateway, so company gateways proxying those work too.
 
-1. Under **Custom endpoint**, fill in the **Endpoint URL** and the **Model** (for example `jev-latest`).
-2. Add an **API key** if the service needs one. It's sent as a `Bearer` token.
-3. Press **Save**.
+1. Under **Custom endpoint**, pick the **API format** for the service: **System One** or **Decisions**.
+2. Fill in the **Endpoint URL** and the **Model** (for example `jev-latest`).
+3. Add an **API key** if the service needs one. It's sent as a `Bearer` token.
+4. Press **Save**.
 
-Paste the full address the service answers on, like `https://api.typesafe.ai/v1/systemone` or a company proxy's `https://proxy.company.internal/v1/decision`. OpenChamber calls it exactly as you paste it and adds nothing to the path. Only `http` and `https` work, and the key goes in its own field, never in the URL.
+Paste the full address the service answers on, like `https://api.typesafe.ai/v1/systemone` for System One, `https://gateway.example.com/v1/decisions` for Decisions, or a company proxy's `https://proxy.company.internal/v1/decision`. OpenChamber calls it exactly as you paste it and adds nothing to the path. Only `http` and `https` work, and the key goes in its own field, never in the URL.
 
 Saving also selects the endpoint. Like the TypeSafe key, the endpoint and its key stay on the OpenChamber server in their own file, and the key is never sent to the browser.
 
@@ -91,6 +92,7 @@ A server can also get its endpoint from the environment, which is handy when you
 OPENCHAMBER_JEV_URL=https://jev.example.com/v1/systemone
 OPENCHAMBER_JEV_MODEL=jev-latest        # optional, this is the default
 OPENCHAMBER_JEV_API_KEY=...             # optional
+# OPENCHAMBER_JEV_FORMAT=decisions      # optional, uncomment for a /v1/decisions endpoint
 ```
 
 On laptops you manage, put the same endpoint under `jev` in the machine [policy file](/security/#a-policy-file-on-the-machine) instead. It wins over the environment.

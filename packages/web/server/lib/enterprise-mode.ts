@@ -29,7 +29,7 @@ export interface EnterprisePolicy {
   organization: string | null;
   policyError: string | null;
   relayUrl: string | null;
-  jev: { url: string; model: string | null; apiKey: string | null } | null;
+  jev: { url: string; model: string | null; apiKey: string | null; format: string | null } | null;
   allowNetworkAccess: boolean;
   allowWebhooks: boolean;
   allowedExtensions: string[];
@@ -70,7 +70,7 @@ const policyFileSchema = z.object({
   allowWebhooks: z.boolean().optional(),
   allowedExtensions: z.array(z.string().trim().min(1)).max(200).optional(),
   allowLocalExtensions: z.boolean().optional(),
-  jev: z.object({ url: optionalText, model: optionalText, apiKey: optionalText }).optional(),
+  jev: z.object({ url: optionalText, model: optionalText, apiKey: optionalText, format: optionalText }).optional(),
   opencodeBinary: optionalText,
   hideBuiltinSkillCatalogs: z.boolean().optional(),
   desktopBackgroundServer: z.boolean().optional(),
@@ -81,7 +81,7 @@ const policyFileSchema = z.object({
     autoApprove: z.enum(WORKFLOW_AUTO_APPROVE_VALUES).optional(),
     webhooksReadOnly: z.boolean().optional(),
   }).optional(),
-}).refine((policy) => !policy.jev || policy.jev.url || (!policy.jev.model && !policy.jev.apiKey), {
+}).refine((policy) => !policy.jev || policy.jev.url || (!policy.jev.model && !policy.jev.apiKey && !policy.jev.format), {
   message: '"jev" needs a "url"',
   path: ['jev'],
 }).refine((policy) => !policy.permissionDefaultMode || policy.permissionDefaultMode === 'ask' || !policy.permissionModes || policy.permissionModes.includes(policy.permissionDefaultMode), {
@@ -117,7 +117,7 @@ const parsePolicyFile = (text: string) => {
     allowWebhooks,
     allowedExtensions,
     allowLocalExtensions,
-    jev: jev?.url ? { url: jev.url, model: jev.model ?? null, apiKey: jev.apiKey ?? null } : undefined,
+    jev: jev?.url ? { url: jev.url, model: jev.model ?? null, apiKey: jev.apiKey ?? null, format: jev.format ?? null } : undefined,
     opencodeBinary: opencodeBinary ?? null,
     hideBuiltinSkillCatalogs: hideBuiltinSkillCatalogs === true,
     desktopBackgroundServer,
@@ -224,7 +224,12 @@ export const readEnterprisePolicy = (options: EnterprisePolicyOptions = {}): Ent
   const envJevUrl = fileGoverns ? null : envString(env, 'OPENCHAMBER_JEV_URL');
   const jev = fromFile?.jev
     ?? (envJevUrl
-      ? { url: envJevUrl, model: envString(env, 'OPENCHAMBER_JEV_MODEL'), apiKey: envString(env, 'OPENCHAMBER_JEV_API_KEY') }
+      ? {
+        url: envJevUrl,
+        model: envString(env, 'OPENCHAMBER_JEV_MODEL'),
+        apiKey: envString(env, 'OPENCHAMBER_JEV_API_KEY'),
+        format: envString(env, 'OPENCHAMBER_JEV_FORMAT'),
+      }
       : null);
   const relayUrl = fromFile?.relayUrl ?? (fileGoverns ? null : envString(env, 'OPENCHAMBER_RELAY_URL'));
   const allowNetworkAccess = fromFile?.allowNetworkAccess
