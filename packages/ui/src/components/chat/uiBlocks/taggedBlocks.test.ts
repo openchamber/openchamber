@@ -41,6 +41,30 @@ describe('fenceUiBlocks', () => {
     expect(fenceUiBlocks('```\n  root = Stack([])\n```')).toBe('```openui-lang\n  root = Stack([])\n```');
   });
 
+  test('a language written on the first line inside a plain fence moves to the fence', () => {
+    expect(fenceUiBlocks('```\nopenui-lang\nroot = Stack([a])\na = Text("x")\n```'))
+      .toBe('```openui-lang\nroot = Stack([a])\na = Text("x")\n```');
+    expect(fenceUiBlocks('```\nopenui-lang\nroot = Stack([')).toBe('```openui-lang\nroot = Stack([');
+    expect(fenceUiBlocks('```\n\nopenui-lang\nroot = Stack([])\n```'))
+      .toBe('```openui-lang\n\nroot = Stack([])\n```');
+  });
+
+  test('a language line over a program with an extension component moves to the fence', () => {
+    expect(fenceUiBlocks('```\nopenui-lang\nroot = Stack([chart])\nchart = DeskChart("{}")\n```'))
+      .toBe('```openui-lang\nroot = Stack([chart])\nchart = DeskChart("{}")\n```');
+  });
+
+  test('a language line over prose or in a labelled fence stays as written', () => {
+    for (const text of [
+      '```\nopenui-lang\nJust prose\n```',
+      '```text\nopenui-lang\nroot = Stack([])\n```',
+      '````md\n```\nopenui-lang\nroot = Stack([])\n```\n````',
+      '> ```\n> openui-lang\n> root = Stack([])\n> ```',
+    ]) {
+      expect(fenceUiBlocks(text)).toBe(text);
+    }
+  });
+
   test('a program spaced any way the parser accepts still counts', () => {
     expect(fenceUiBlocks('```\nroot=Stack([a])\na = Text("x")\n```'))
       .toBe('```openui-lang\nroot=Stack([a])\na = Text("x")\n```');

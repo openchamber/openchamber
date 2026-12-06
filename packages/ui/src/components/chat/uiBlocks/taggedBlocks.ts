@@ -5,6 +5,7 @@ const OPEN_TAG = '<openui-lang>';
 const CLOSE_TAG = '</openui-lang>';
 const OPEN_LINE = /^ {0,3}<openui-lang>/;
 const FENCE_MARKER = /^(`{3,}|~{3,})/;
+const LANGUAGE_LINE = /^\s*openui-lang\s*$/;
 const UI_PROGRAM = /root[ \t]*=[ \t]*Stack[ \t]*\(/;
 const UI_PROGRAM_LINE = new RegExp(`^\\s*${UI_PROGRAM.source}`);
 const BARE_OPENER = /^ {0,3}(?:`{3,}|~{3,})[ \t\r]*$/m;
@@ -30,6 +31,22 @@ function streamingStartsUiProgram(source: string): boolean {
   return false;
 }
 
+// A model sometimes writes the language on the first line inside a plain fence instead of on the fence. The line is not a statement, so remove it and read the program under it.
+function languageLineIn(value: string): number {
+  const lines = value.split('\n');
+  for (const [index, line] of lines.entries()) {
+    if (!line.trim()) continue;
+    return LANGUAGE_LINE.test(line) ? index : -1;
+  }
+  return -1;
+}
+
+function programAfterLanguageLine(value: string): string {
+  const line = languageLineIn(value);
+  if (line < 0) return value;
+  return value.split('\n').slice(line + 1).join('\n');
+}
+
 function lineOf(starts: number[], offset: number): number {
   let line = 0;
   while (line + 1 < starts.length && starts[line + 1] <= offset) line += 1;
@@ -45,6 +62,7 @@ function fenceOpeners(text: string, lines: string[]) {
   }
   const insideCode = new Set<number>();
   const openers = new Map<number, string>();
+  const languageLines = new Set<number>();
   const visit = (node: Nodes, topLevel: boolean) => {
     if (node.type === 'code') {
       const start = node.position?.start.offset;
@@ -57,18 +75,22 @@ function fenceOpeners(text: string, lines: string[]) {
       const marker = FENCE_MARKER.exec(lines[first].slice(column))?.[1];
       if (marker && recovers(node, topLevel, marker, last > first ? lines[last] : null)) {
         openers.set(first, lines[first].slice(0, column) + marker);
+        const languageLine = languageLineIn(node.value);
+        if (languageLine >= 0) languageLines.add(first + 1 + languageLine);
       }
       return;
     }
     if ('children' in node) for (const child of node.children) visit(child, node.type === 'root');
   };
   visit(fromMarkdown(text), false);
-  return { insideCode, openers };
+  return { insideCode, openers, languageLines };
 }
 
 function recovers(node: Code, topLevel: boolean, marker: string, lastLine: string | null): boolean {
   if (node.lang === 'openui' && !node.meta) return true;
   if (node.lang || node.meta || !topLevel) return false;
+  // A language line inside a bare fence is the agent aiming at a block, so the statement under it decides; a full parse would also need every extension's component.
+  if (languageLineIn(node.value) >= 0) return streamingStartsUiProgram(programAfterLanguageLine(node.value));
   const close = lastLine?.trim().replace(/\r$/, '');
   const closed = !!close && close[0] === marker[0] && close.length >= marker.length && /^(`+|~+)$/.test(close);
   return closed ? !!programCheck?.(node.value) : streamingStartsUiProgram(node.value);
@@ -77,7 +99,7 @@ function recovers(node: Code, topLevel: boolean, marker: string, lastLine: strin
 export function fenceUiBlocks(text: string): string {
   if (!text.includes('openui') && !UI_PROGRAM.test(text)) return text;
   const lines = text.split('\n');
-  const { insideCode, openers } = fenceOpeners(text, lines);
+  const { insideCode, openers, languageLines } = fenceOpeners(text, lines);
   const out: string[] = [];
   let inTag = false;
 
@@ -96,6 +118,7 @@ export function fenceUiBlocks(text: string): string {
   };
 
   for (let index = 0; index < lines.length; index += 1) {
+    if (languageLines.has(index)) continue;
     const line = lines[index];
     if (inTag) {
       takeBody(line);
