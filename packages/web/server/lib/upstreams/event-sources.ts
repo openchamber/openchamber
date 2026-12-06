@@ -34,6 +34,7 @@ export interface UpstreamEventSourcesOptions {
   onDisconnect(key: string): void;
   onEvent(key: string, payload: JsonValue): void;
   onStatus(key: string, payload: JsonValue): void;
+  onPending?(key: string, pending: UpstreamPending, readStartedAt: number): void;
   control?: UpstreamControlHooks | null;
   errorCodeOf: <Cause>(error: Cause) => string | null;
   logger?: { warn?: (message: string) => void };
@@ -57,7 +58,11 @@ export const RECONNECT_CAP_MS = 60_000;
 export const reconnectDelayAfter = (failures: number) => Math.min(RECONNECT_CAP_MS, RECONNECT_BASE_MS * 2 ** Math.max(0, failures - 1));
 
 const liveStatusSchema = z.object({ status: z.enum(['busy', 'idle']) });
-const statusSchema = z.object({ sessions: z.record(z.string(), z.unknown()).default({}) }).passthrough();
+const requestSchema = z.record(z.string(), z.json());
+const pendingSchema = z.record(z.string(), z.object({ permissions: z.array(requestSchema).default([]), forms: z.array(requestSchema).default([]) }));
+const statusSchema = z.object({ sessions: z.record(z.string(), z.unknown()).default({}), pending: pendingSchema.optional().catch(undefined) }).passthrough();
+
+export type UpstreamPending = z.infer<typeof pendingSchema>;
 
 export const readCappedText = (body: Readable, cap: number) => new Promise<string>((resolve, reject) => {
   const chunks: Buffer[] = [];
@@ -76,11 +81,12 @@ export const readCappedText = (body: Readable, cap: number) => new Promise<strin
   body.on('error', reject);
 });
 
-export function createUpstreamEventSources({ logTag, describe, request, eventPath, statusPath, onConnect, onDisconnect, onEvent, onStatus, control = null, errorCodeOf, logger = console, stallTimeoutMs, stateStallTimeoutMs }: UpstreamEventSourcesOptions) {
+export function createUpstreamEventSources({ logTag, describe, request, eventPath, statusPath, onConnect, onDisconnect, onEvent, onStatus, onPending, control = null, errorCodeOf, logger = console, stallTimeoutMs, stateStallTimeoutMs }: UpstreamEventSourcesOptions) {
   const sources = new Map<string, Source>();
   const summary = <Cause>(error: Cause) => errorCodeOf(error) ?? (error instanceof Error ? error.message : String(error));
 
   const seedStatus = async (key: string) => {
+    const readStartedAt = Date.now();
     const response = await request(key, { path: statusPath, headers: { accept: 'application/json' }, timeoutMs: STATUS_TIMEOUT_MS });
     if (response.statusCode !== 200) {
       response.body.resume();
@@ -93,6 +99,7 @@ export function createUpstreamEventSources({ logTag, describe, request, eventPat
       if (!live.success) continue;
       onStatus(key, { type: 'session.status', data: { sessionID, status: { type: live.data.status } } });
     }
+    if (parsed.data.pending) onPending?.(key, parsed.data.pending, readStartedAt);
   };
 
   const fetchInside = (key: string, path: string): UpstreamFetch => async (_url, { headers, signal }) => {

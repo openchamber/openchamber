@@ -72,6 +72,39 @@ describe('session runtime', () => {
     expect(['remote-perm', 'remote-form', 'remote-context', 'own'].map(runtime.isRemoteSession)).toEqual([true, true, true, false]);
   });
 
+  it('takes a machine\'s own pending list as its truth on reconnect and keeps what was asked during the read', () => {
+    const runtime = createSessionRuntime({
+      writeSseEvent() {},
+      getNotificationClients: () => new Set(),
+      broadcastEvent: () => {},
+    });
+    runtimes.push(runtime);
+    const machine = 'a1b2c3d4e5f6';
+    runtime.processOpenCodeSsePayload({ type: 'permission.asked', properties: { id: 'answered-there', sessionID: 'ses_m' } }, { spaceId: machine });
+    runtime.processOpenCodeSsePayload({ type: 'permission.asked', properties: { id: 'other-machine', sessionID: 'ses_o' } }, { spaceId: 'ffffffffffff' });
+    runtime.processOpenCodeSsePayload({ type: 'permission.asked', properties: { id: 'hub-own', sessionID: 'ses_h' } });
+    const readStartedAt = Date.now() + 1;
+    vi.useFakeTimers({ now: readStartedAt + 5 });
+    try {
+      runtime.processOpenCodeSsePayload({ type: 'form.created', properties: { form: { id: 'asked-meanwhile', sessionID: 'ses_m' } } }, { spaceId: machine });
+    } finally {
+      vi.useRealTimers();
+    }
+
+    runtime.replaceRemotePendingRequests(machine, {
+      ses_m: { permissions: [], forms: [] },
+      ses_new: { permissions: [{ id: 'asked-while-away', sessionID: 'ses_new', action: 'bash' }], forms: [] },
+    }, readStartedAt);
+
+    expect(runtime.getPendingBlockingRequestsSnapshot()).toEqual({
+      ses_m: { permissions: [], forms: [{ id: 'asked-meanwhile', sessionID: 'ses_m' }], pages: [] },
+      ses_o: { permissions: [{ id: 'other-machine', sessionID: 'ses_o' }], forms: [], pages: [] },
+      ses_h: { permissions: [{ id: 'hub-own', sessionID: 'ses_h' }], forms: [], pages: [] },
+      ses_new: { permissions: [{ id: 'asked-while-away', sessionID: 'ses_new', action: 'bash' }], forms: [], pages: [] },
+    });
+    expect(runtime.isRemoteSession('ses_new')).toBe(true);
+  });
+
   it('keeps each session\'s latest context reading, unknown after a compaction, and drops a deleted session', () => {
     const runtime = createSessionRuntime({
       writeSseEvent() {},

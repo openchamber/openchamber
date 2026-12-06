@@ -308,9 +308,10 @@ export const readHostBlockingRequestsSnapshot = async (
       if (changes.get(sessionId) === null) continue;
       const current = state.bySession.get(sessionId);
       const directory = current?.directory ?? resolveDirectory(sessionId);
-      if (!directory || traitsOf(directory).ownServer) continue;
+      if (!directory) continue;
+      const ownServer = traitsOf(directory).ownServer;
       const entry = pending[sessionId];
-      const known = complete ? entry?.pages ?? EMPTY : [...current?.pages ?? EMPTY, ...entry?.pages ?? EMPTY];
+      const known = ownServer ? current?.pages ?? EMPTY : complete ? entry?.pages ?? EMPTY : [...current?.pages ?? EMPTY, ...entry?.pages ?? EMPTY];
       const pagesById = new Map(known.map(page => [page.id, page]));
       for (const [id, page] of changes.get(sessionId) ?? []) {
         if (page) pagesById.set(id, page);

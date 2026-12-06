@@ -41,7 +41,7 @@ const waiter = () => {
 let close = () => undefined;
 afterEach(() => close());
 
-const start = ({ route = 'ssh' } = {}) => {
+const start = ({ route = 'ssh', pending = undefined } = {}) => {
   const hub = createGlobalMessageStreamHub({
     buildOpenCodeUrl: (path) => `http://127.0.0.1:1${path}`,
     getOpenCodeAuthHeaders: () => ({}),
@@ -58,7 +58,7 @@ const start = ({ route = 'ssh' } = {}) => {
     request: async (_nodeId, request) => {
       if (request.path === NODE_EVENT_PATH) { const stream = sse(); streams.event = stream.body; return stream.answer; }
       if (request.path === NODE_CONTROL_PATH) { const stream = sse(); streams.control = stream.body; return stream.answer; }
-      return { status: 200, headers: { 'content-type': 'application/json' }, body: Readable.from([JSON.stringify({ sessions: { ses_busy: { status: 'busy' } } })]) };
+      return { status: 200, headers: { 'content-type': 'application/json' }, body: Readable.from([JSON.stringify({ sessions: { ses_busy: { status: 'busy' } }, pending })]) };
     },
     setControlConnected: (_nodeId, connected) => control.connected.push(connected),
     acceptStatus: (_nodeId, status) => { statuses.push(status); return true; },
@@ -71,11 +71,12 @@ const start = ({ route = 'ssh' } = {}) => {
   const ui = waiter();
   const local = [];
   const turnEnds = waiter();
+  const seeded = waiter();
   hub.subscribeEvent((event) => injected.push(event), { remotes: true });
   hub.subscribeEvent((event) => local.push(event));
-  const events = createNodeEventSources({ host, sessions, hub, broadcastUiEvent: (event) => ui.push(event), onTurnEnd: (nodeId, turnEnd) => turnEnds.push({ nodeId, ...turnEnd }), logger: { warn: () => undefined }, stallTimeoutMs: 0, stateStallTimeoutMs: 0 });
+  const events = createNodeEventSources({ host, sessions, hub, broadcastUiEvent: (event) => ui.push(event), seedPending: (nodeId, requests, readStartedAt) => seeded.push({ nodeId, requests, readStartedAt }), onTurnEnd: (nodeId, turnEnd) => turnEnds.push({ nodeId, ...turnEnd }), logger: { warn: () => undefined }, stallTimeoutMs: 0, stateStallTimeoutMs: 0 });
   close = () => events.close();
-  return { events, streams, injected, ui, local, statuses, control, turnEnds, sessions };
+  return { events, streams, injected, ui, local, statuses, control, turnEnds, sessions, seeded };
 };
 
 describe('createNodeEventSources', () => {
@@ -93,6 +94,19 @@ describe('createNodeEventSources', () => {
     expect(updated.directory).toBe(KEY);
     expect(updated.payload.data.location.directory).toBe(KEY);
     expect(local).toEqual([]);
+  });
+
+  it('hands the hub what the machine still asks on connect, leaves out a hub session\'s, and has clients read again', async () => {
+    const asked = (id, sessionID) => ({ permissions: [{ id, sessionID, action: 'bash' }], forms: [] });
+    const { events, sessions, seeded, ui } = start({ pending: { ses_m: asked('per_1', 'ses_m'), ses_hub: asked('per_2', 'ses_hub') } });
+    sessions.index.observeHostRecords([{ id: 'ses_hub' }]);
+    const before = Date.now();
+    await events.follow();
+    const seed = await seeded.next(() => true);
+    expect(seed.nodeId).toBe(NODE);
+    expect(seed.requests).toEqual({ ses_m: asked('per_1', 'ses_m') });
+    expect(seed.readStartedAt).toBeGreaterThanOrEqual(before);
+    await ui.next((event) => event.type === 'openchamber:session-statuses-ready');
   });
 
   it('drops an event that names a space or another machine', async () => {
