@@ -128,7 +128,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     });
     const sendActions = useComposerSendActions({
         inlineContext, sendAvailability, sendHandlers: sending, sessionScope, sessionLifecycle,
-        queueState, queueActions: sending, editorState, draftText,
+        queueState, queueActions: sending, editorState, draftText, language,
     });
     const dictation = useComposerDictation({
         draftText, i18n, dictationState, editorState, draftHistory, sendHandlers: sending, sessionScope,

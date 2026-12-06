@@ -19,6 +19,7 @@ type ComposerActionButtonsProps = {
     stopIconSizeClass: string;
     canSend: boolean;
     canAbort: boolean;
+    canQueueFollowUp: boolean;
     hasContent: boolean;
     currentSessionId: string | null;
     newSessionDraftOpen: boolean;
@@ -36,6 +37,7 @@ export const ComposerActionButtons = React.memo(function ComposerActionButtons(p
         stopIconSizeClass,
         canSend,
         canAbort,
+        canQueueFollowUp,
         hasContent,
         currentSessionId,
         newSessionDraftOpen,
@@ -98,7 +100,7 @@ export const ComposerActionButtons = React.memo(function ComposerActionButtons(p
             aria-label={sendText}
         >
             <span className={discClass} data-idle={sendEnabled ? undefined : ''}>
-                <Icon name="arrow-up" className={cn(sendIconSizeClass)} />
+                <Icon name={canQueueFollowUp && queuesFollowUp ? 'time' : 'arrow-up'} className={cn(sendIconSizeClass)} />
             </span>
         </button>
     );
@@ -144,6 +146,7 @@ export const ComposerActionButtons = React.memo(function ComposerActionButtons(p
     && prev.stopIconSizeClass === next.stopIconSizeClass
     && prev.canSend === next.canSend
     && prev.canAbort === next.canAbort
+    && prev.canQueueFollowUp === next.canQueueFollowUp
     && prev.hasContent === next.hasContent
     && prev.currentSessionId === next.currentSessionId
     && prev.newSessionDraftOpen === next.newSessionDraftOpen

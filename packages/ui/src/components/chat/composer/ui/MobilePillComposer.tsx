@@ -23,6 +23,7 @@ export interface MobilePillComposerProps {
     hasContent: boolean;
     isVSCode: boolean;
     canAbort: boolean;
+    canQueueFollowUp: boolean;
     footerIconButtonClass: string;
     iconSizeClass: string;
     sendIconSizeClass: string;
@@ -52,6 +53,7 @@ export function MobilePillComposer(props: MobilePillComposerProps) {
         hasContent,
         isVSCode,
         canAbort,
+        canQueueFollowUp,
         footerIconButtonClass,
         iconSizeClass,
         sendIconSizeClass,
@@ -178,7 +180,7 @@ export function MobilePillComposer(props: MobilePillComposerProps) {
                         aria-label={sendLabel}
                     >
                         <span className="oc-action-disc size-7">
-                            <Icon name="arrow-up" className={cn(sendIconSizeClass)} />
+                            <Icon name={canQueueFollowUp && queuesFollowUp ? 'time' : 'arrow-up'} className={cn(sendIconSizeClass)} />
                         </span>
                     </button>
                 ) : null}
