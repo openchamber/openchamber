@@ -88,7 +88,8 @@ grant redeem route belong to `client-auth`; push sealing and sending belong to
   enterprise mode is off. An offline machine keeps local access through
   passwords and paired clients, never through the account. A grant-minted
   client authenticates only while its `accountId` is the account holding the
-  lease (`accountAccessHolds`, wired in `server/runtime.ts`); `accountPushFor`
+  lease and its proving device is in the pinned chain (`accountAccessHolds`,
+  wired in `server/runtime.ts`); `accountPushFor`
   has no targets and sends nothing without a lease; `accountGrantVerifier`
   checks the owner and the lease before and again after the account service
   answers, so a sign-out while the check is pending refuses the grant.
@@ -109,23 +110,57 @@ grant redeem route belong to `client-auth`; push sealing and sending belong to
   service for a browser device (`browserDevice: { name, platform }` in,
   `browserDevice: { id, token }` out, both only in `api-client.ts`) unless
   this browser already has one here. `browser-devices.ts` keeps those devices in
-  `<data>/account-browser-devices.json` (mode 0600): per account, per browser
+  `<data>/account-browser-devices.json` (mode 0600 from the temporary file on,
+  written with `privateFile`): per account, per browser
   key id, `{ deviceId, token, apiUrl, encPub, signPub }`. Their tokens never
   reach a browser; enrolments and their status go to `/v1/keys` with them.
   Sign-out removes the account's records, and a record whose device the
   members list as revoked is dropped. The same module answers whether a
   browser session's device is still live (`isLive`, three-minute cache,
   `wasLive` for the tunnel's synchronous check).
+- Membership is followed from the pinned chain, not from the service's device
+  list. `live-members.ts` (created in `../account-keys/server.ts`) reads
+  `keys.members(accountId)` after every `openchamber:account-keys.changed`
+  announcement and, when the head digest differs from the last one seen, tells
+  its listeners the live (non-revoked) device ids; a new listener hears the
+  current snapshot at once, so a start-time head counts too. `browser-devices.ts`
+  turns the cached verdict of every browser outside that set to not live
+  (`settle`), and `endRemovedMembers` (wired by `attachServerAccount`) closes
+  those browsers' open streams and revokes every grant client of the account
+  whose `proofDeviceId` is outside it. `holds(accountId, deviceId)` backs the
+  device half of `accountAccessHolds`, so a removed device is refused at
+  authentication even before its revocation is written. When a keys change is
+  announced but the members cannot be read (a rotation pinned a newer head and
+  the new key wrap failed to load, storage locked), the snapshot is dropped and
+  account-grant clients are refused until the members read again: the old list
+  may still hold a device the newer head removed. Nothing is revoked on that
+  path, so the clients come back once the chain reads. Before the
+  first snapshot `holds` refuses every account-grant client: the disk keeps only
+  the pinned head's seq and digest, not its device list, so after a restart the
+  machine knows its members only once the keys runtime has unlocked and
+  verified the chain against that pin (the first refresh after start, which
+  needs the account service). A removed device whose client was not revoked yet
+  therefore cannot slip in between a restart and that refresh; paired and
+  password clients are unaffected. `settle` also counts a membership revision
+  per account and keeps the live set it was given, so a browser login that read
+  the members before a newer head removed the browser is refused instead of
+  vouched live (`revision`, `vouch(accountId, deviceId, since)`).
 - The relay route this machine heartbeats carries `sig`, the owner device's
   signature over `relayRouteMessage` (keyspace, incarnation, instance id, this
   device id, relay server id, relay URL, host encryption key). Without unlocked
   keys or before the API assigned an instance id the route is left out, so
   the first heartbeat that learns the instance id beats once more, and a keys
   transition (`keys.onKeys`) beats again. The machine list
-  (`GET /accounts/:accountId/machines`) keeps a relay route only when its
-  signature verifies with that machine's key in this device's own members
-  (`keepSignedRelayRoutes`); with no keys here every relay route is dropped.
-  Direct routes stay: the machine checks the proof on them anyway.
+  (`GET /accounts/:accountId/machines`) runs `checkRoutes` against this
+  device's own members: a route stays only when its signature verifies with
+  that machine's key. The LAN address is signed the same way (`lanSig`, over
+  `directRouteMessage`: keyspace, incarnation, instance id, device id, URL),
+  because a grant, its device proof and later the client token go to whatever
+  address is dialled; an unsigned LAN address is dropped quietly (an older
+  machine), a signed one that fails is dropped and the machine is marked
+  `routeCheck: 'refused'` so the list can say so instead of hiding it. With no
+  keys here the routes are listed as `unchecked` and none of them is dialled
+  (`dialableRoutes`); the connect flow re-reads the machine once keys exist.
 - When the lease stops holding without the account being removed (enterprise
   mode turns on, seven days pass without an accepted heartbeat, the owner
   changes), the runtime emits `lapsed` for the account that held it. It checks
@@ -258,6 +293,16 @@ own key in the requester's chain signed it. The grant keeps its job as an
 address book and a rate limit. A machine without keys refuses every account
 connection instead of falling back to the service's word, because a fallback
 is exactly what a hostile service would arrange.
+
+### Why removals follow the head digest from the keys announcement
+
+The keys runtime's `onKeys` fires only when storage access appears, disappears
+or changes incarnation, which is what account sync needs; a removal moves the
+head without any of those. Every refresh that could move the head already ends
+in the `account-keys.changed` announcement, so `live-members.ts` compares the
+head digest there and fires only when it moved. A head-change listener inside
+the keys runtime was the other option; it would add a second event for the
+same moment to a module that every other device kind shares.
 
 ### Why a signed-in machine does not hold the relay open
 

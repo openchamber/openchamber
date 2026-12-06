@@ -1,4 +1,4 @@
-import { signRelayRoute, verifyConnectProof, type AccountKeysRuntime, type ConnectProof } from '@openchamber/account-core';
+import { signDirectRoute, signRelayRoute, verifyConnectProof, type AccountKeysRuntime, type ConnectProof } from '@openchamber/account-core';
 import { z } from 'zod';
 
 import { isEnterpriseMode, watchEnterprisePolicy } from '../enterprise-mode.js';
@@ -12,6 +12,7 @@ import { createHostEndpoints } from './host-endpoints.js';
 import { createAccountPush, type AccountPush } from './push.js';
 import { publicJwkSchema, type BrowserDeviceRequest, type PublicJwk, type SignedRelayRoute } from './api-client.js';
 import type { BrowserDevices } from './browser-devices.js';
+import type { LiveMembers, MembersChanged } from './live-members.js';
 import type { RelayPairingCandidate, RelayStatus } from '../relay/service.js';
 import { registerOpenChamberAccountRoutes } from './routes.js';
 import { parseConnectNotice, type AccountChannels } from './channel.js';
@@ -111,11 +112,12 @@ export const attachAccountWake = ({ account, relayService, channels }: {
 
 const settingsOriginSchema = z.object({ publicOrigin: z.string() });
 
-export const attachServerAccount = ({ app, account, keys, channels, clientRevoker, relayService, lanUrls, tunnelUrl, readSettings, localPort }: {
+export const attachServerAccount = ({ app, account, keys, members, channels, clientRevoker, relayService, lanUrls, tunnelUrl, readSettings, localPort }: {
   app: Application;
   channels: Pick<AccountChannels, 'subscribe'>;
   account: OpenChamberAccountRuntime;
   keys: MachineKeys;
+  members: Pick<LiveMembers, 'onChange'>;
   clientRevoker: ClientRevoker;
   relayService: RelayServiceView;
   lanUrls: () => string[];
@@ -129,6 +131,7 @@ export const attachServerAccount = ({ app, account, keys, channels, clientRevoke
   const stopEndingAccess = account.onAccess(endAccountAccess({ clientRevoker, connections: clientConnections }));
   const stopRelayState = relayService.subscribeState(() => account.endpointsChanged());
   const stopKeys = onKeysChanged(keys, () => account.endpointsChanged());
+  const stopMembers = members.onChange(endRemovedMembers({ clientRevoker, connections: clientConnections }));
   account.setHostEndpoints(createHostEndpoints({
     lanUrls,
     tunnelUrl,
@@ -148,6 +151,10 @@ export const attachServerAccount = ({ app, account, keys, channels, clientRevoke
           : null,
       };
     },
+    signLan: async (url) => {
+      const owner = account.ownerApi();
+      return owner ? signedDirectRoute(keys, owner, url) : null;
+    },
   }));
   return {
     wake: accountWake.wake,
@@ -156,6 +163,7 @@ export const attachServerAccount = ({ app, account, keys, channels, clientRevoke
       stopEndingAccess();
       stopRelayState();
       stopKeys();
+      stopMembers();
     },
   };
 };
@@ -184,6 +192,18 @@ export const signedRelayRoute = async (
   return sig ? { relayUrl: route.relayUrl, hostEncPubJwk: route.hostEncPubJwk, sig } : null;
 };
 
+export const signedDirectRoute = async (
+  keys: Pick<MachineKeys, 'members' | 'sign'>,
+  owner: { accountId: string; deviceId: string; instanceId: string | null },
+  url: string,
+): Promise<string | null> => {
+  const members = await keys.members(owner.accountId);
+  if (!members || !owner.instanceId) return null;
+  return signDirectRoute((message) => keys.sign(owner.accountId, message), {
+    keyspace: members.keyspace, incarnation: members.incarnation, instanceId: owner.instanceId, machineDeviceId: owner.deviceId, url,
+  });
+};
+
 export const endAccountAccess = ({ clientRevoker, connections }: {
   clientRevoker: Pick<ClientRevoker, 'revokeAccountClients' | 'revokeAllAccountClients' | 'closeAccountClientStreams'>;
   connections: Pick<typeof clientConnections, 'closeAccount'>;
@@ -199,6 +219,14 @@ export const endAccountAccess = ({ clientRevoker, connections }: {
   if (event.type === 'reconcile') connections.closeAccount(event.reconcile.accountId, event.reconcile.accessEpoch);
   else connections.closeAccount(event.accountId);
   void revoked.catch((error) => console.warn('[openchamber-account] could not revoke account clients:', error instanceof Error ? error.message : error));
+};
+
+export const endRemovedMembers = ({ clientRevoker, connections }: {
+  clientRevoker: Pick<ClientRevoker, 'revokeRemovedMemberClients'>;
+  connections: Pick<typeof clientConnections, 'closeBrowsersExcept'>;
+}): MembersChanged => (accountId, liveDeviceIds) => {
+  connections.closeBrowsersExcept(accountId, liveDeviceIds);
+  void clientRevoker.revokeRemovedMemberClients(accountId, liveDeviceIds).catch((error) => console.warn('[openchamber-account] could not revoke clients of removed devices:', error instanceof Error ? error.message : error));
 };
 
 export const mayRequestConnectGrant = (login: Pick<AccountLogin, 'isCurrent'>) => (req: Request, accountId: string) => {

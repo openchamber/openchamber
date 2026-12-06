@@ -125,6 +125,25 @@ export const verifyRelayRoute = async (input: {
   return verifiesWith(member.signPub, input.sig, message);
 };
 
+export type DirectRouteFields = { keyspace: string; incarnation: string; instanceId: string; machineDeviceId: string; url: string };
+
+export const directRouteMessage = (fields: DirectRouteFields): Promise<Uint8Array> =>
+  sha256(aad(`${LABEL} direct route`, fields.keyspace, fields.incarnation, fields.instanceId, fields.machineDeviceId, fields.url));
+
+export const signDirectRoute = async (sign: MessageSigner, fields: DirectRouteFields): Promise<string | null> => {
+  const sig = await sign(await directRouteMessage(fields));
+  return sig ? toBase64Url(sig) : null;
+};
+
+export const verifyDirectRoute = async (input: {
+  members: MemberSet; sig: string; route: Omit<DirectRouteFields, 'keyspace' | 'incarnation'>;
+}): Promise<boolean> => {
+  const member = liveMember(input.members, input.route.machineDeviceId);
+  if (!member.ok) return false;
+  const message = await directRouteMessage({ ...input.route, keyspace: input.members.keyspace, incarnation: input.members.incarnation });
+  return verifiesWith(member.signPub, input.sig, message);
+};
+
 export type ListedRelayRoute = { relayUrl: string; serverId: string; hostEncPubJwk: RelayRouteJwk; sig: string | null };
 
 const listedRelayRouteHolds = async (members: MemberSet | null, machine: { id: string; instanceId: string | null }, route: ListedRelayRoute): Promise<boolean> => {
@@ -135,14 +154,38 @@ const listedRelayRouteHolds = async (members: MemberSet | null, machine: { id: s
   });
 };
 
-type ListedRoute = { kind: 'direct' } | ({ kind: 'relay' } & ListedRelayRoute);
+type ListedDirectRoute = { url: string; sig?: string | null };
 
-export const keepSignedRelayRoutes = async <R extends ListedRoute, M extends { id: string; instanceId: string | null; routes: R[] }>(
+type ListedRoute = ({ kind: 'direct' } & ListedDirectRoute) | ({ kind: 'relay' } & ListedRelayRoute);
+
+export type RouteCheck = 'none' | 'unchecked' | 'verified' | 'refused';
+
+type RouteVerdict = 'holds' | 'unsigned' | 'refused';
+
+const directRouteVerdict = async (members: MemberSet, machine: { id: string; instanceId: string | null }, route: ListedDirectRoute): Promise<RouteVerdict> => {
+  if (!route.sig) return 'unsigned';
+  if (!machine.instanceId) return 'refused';
+  const holds = await verifyDirectRoute({ members, sig: route.sig, route: { instanceId: machine.instanceId, machineDeviceId: machine.id, url: route.url } });
+  return holds ? 'holds' : 'refused';
+};
+
+const routeVerdict = async (members: MemberSet, machine: { id: string; instanceId: string | null }, route: ListedRoute): Promise<RouteVerdict> => {
+  if (route.kind === 'direct') return directRouteVerdict(members, machine, route);
+  return await listedRelayRouteHolds(members, machine, route) ? 'holds' : 'refused';
+};
+
+export const checkRoutes = async <R extends ListedRoute, M extends { id: string; instanceId: string | null; routes: R[] }>(
   members: MemberSet | null, machines: M[],
-): Promise<M[]> => Promise.all(machines.map(async (machine) => {
-  const holds = await Promise.all(machine.routes.map((route) => route.kind !== 'relay' || listedRelayRouteHolds(members, machine, route)));
-  return { ...machine, routes: machine.routes.filter((_route, index) => holds[index]) };
+): Promise<(M & { routeCheck: RouteCheck })[]> => Promise.all(machines.map(async (machine) => {
+  if (machine.routes.length === 0) return { ...machine, routeCheck: 'none' as const };
+  if (!members) return { ...machine, routeCheck: 'unchecked' as const };
+  const verdicts = await Promise.all(machine.routes.map((route) => routeVerdict(members, machine, route)));
+  const routeCheck: RouteCheck = verdicts.includes('refused') ? 'refused' : verdicts.includes('holds') ? 'verified' : 'none';
+  return { ...machine, routes: machine.routes.filter((_route, index) => verdicts[index] === 'holds'), routeCheck };
 }));
+
+export const dialableRoutes = <R>(machine: { routes: R[]; routeCheck: RouteCheck }): R[] =>
+  (machine.routeCheck === 'unchecked' ? [] : machine.routes);
 
 export type DeviceKeyAccess = Pick<AccountKeysRuntime, 'members' | 'sign' | 'status'>;
 

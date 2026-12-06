@@ -211,6 +211,7 @@ export const createBootstrapRuntime = (dependencies: BootstrapDependencies) => {
         ],
         uiSessionsEnabled: () => uiAuthController.enabled,
         issueUiSession: (req, res, account) => uiAuthController.issueAccountSession(req, res, account),
+        authorizeTunnelAccounts: (isAuthorized) => tunnelAuthController.setAccountAuthorizer(isAuthorized),
         issueTunnelSession: async (req, res, account, isAuthorized) => tunnelAuthController.issueAuthorizedSession({
           req,
           res,

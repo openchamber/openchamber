@@ -4,8 +4,10 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { createRemoteClientAuthRuntime } from './remote-clients.js';
-import { createClientConnections, rememberRequestClient, trackRequestClientConnection } from './client-connections.js';
+import { createClientConnections, rememberRequestAccount, rememberRequestClient, trackRequestClientConnection } from './client-connections.js';
 import { createClientRevoker } from './client-revoker.js';
+import { createLiveMembers } from '../openchamber-account/live-members.js';
+import { endRemovedMembers } from '../openchamber-account/server.js';
 
 const setup = async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'openchamber-client-revoker-test-'));
@@ -92,6 +94,45 @@ describe('client revoker', () => {
       expect(await remoteClients.authenticateBearerToken(unproven.token)).toBeNull();
       for (const { token } of [proven, paired]) expect((await remoteClients.authenticateBearerToken(token))?.ok).toBe(true);
       expect(await revoker.revokeUnprovenAccountClients()).toEqual([]);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('revokes the clients of devices removed from the machine key chain and closes their streams', async () => {
+    const { dir, remoteClients, connections, revoker } = await setup();
+    try {
+      const kept = await remoteClients.createClient({ label: 'Phone', authMethod: 'account-grant', accountId: 'acc_1', accountDeviceId: 'dev_1', proofDeviceId: 'dev_1' });
+      const removed = await remoteClients.createClient({ label: 'Tablet', authMethod: 'account-grant', accountId: 'acc_1', accountDeviceId: 'dev_2', proofDeviceId: 'dev_2' });
+      const otherAccount = await remoteClients.createClient({ label: 'Other', authMethod: 'account-grant', accountId: 'acc_2', accountDeviceId: 'dev_2', proofDeviceId: 'dev_2' });
+      const paired = await remoteClients.createClient({ label: 'Paired' });
+      const removedStream = vi.fn();
+      const browserStream = vi.fn();
+      const keptBrowserStream = vi.fn();
+      const request = {};
+      rememberRequestClient(request, `client:${removed.client.id}`);
+      trackRequestClientConnection(request, removedStream, connections);
+      for (const [browserDeviceId, close] of [['browser_gone', browserStream], ['browser_live', keptBrowserStream]]) {
+        const browserRequest = {};
+        rememberRequestAccount(browserRequest, { accountId: 'acc_1', accessEpoch: 1, browserDeviceId });
+        trackRequestClientConnection(browserRequest, close, connections);
+      }
+      const head = { digest: 'h1', devices: [{ id: 'dev_1', revoked: false }, { id: 'dev_2', revoked: false }, { id: 'browser_gone', revoked: false }, { id: 'browser_live', revoked: false }] };
+      const keys = { members: async () => ({ head: { digest: head.digest }, devices: head.devices }) };
+      const members = createLiveMembers();
+      members.onChange(endRemovedMembers({ clientRevoker: revoker, connections }));
+      await members.observe(keys, ['acc_1']);
+      expect((await remoteClients.authenticateBearerToken(removed.token))?.ok).toBe(true);
+
+      head.digest = 'h2';
+      head.devices = head.devices.map((device) => ({ ...device, revoked: device.id === 'dev_2' || device.id === 'browser_gone' }));
+      await members.observe(keys, ['acc_1']);
+
+      await vi.waitFor(async () => expect(await remoteClients.authenticateBearerToken(removed.token)).toBeNull());
+      expect(removedStream).toHaveBeenCalledTimes(1);
+      expect(browserStream).toHaveBeenCalledTimes(1);
+      expect(keptBrowserStream).not.toHaveBeenCalled();
+      for (const { token } of [kept, otherAccount, paired]) expect((await remoteClients.authenticateBearerToken(token))?.ok).toBe(true);
     } finally {
       await fs.rm(dir, { recursive: true, force: true });
     }

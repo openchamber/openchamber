@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { createRemoteClientAuthRuntime } from '../client-auth/remote-clients.js';
+import { rememberRequestAccount } from '../client-auth/client-connections.js';
 import { createGitRepositoryCredentialRuntime } from '../git/repository-credential-runtime.js';
 import { createTunnelAuth } from '../tunnels/tunnel-auth.js';
 import { registerAuthAndAccessRoutes, registerCommonRequestMiddleware, registerHttpResponseDiagnostics, registerServerStatusRoutes, registerSettingsUtilityRoutes } from './core-routes.js';
@@ -856,6 +857,23 @@ describe('core-routes', () => {
     await request(app).delete('/api/client-auth/pairing/sessions/pair_1').expect(401);
     expect(dependencies.clientPairingRuntime.createPairingSession).not.toHaveBeenCalled();
     expect(dependencies.clientPairingRuntime.cancelPairingSession).not.toHaveBeenCalled();
+  });
+
+  it('adds no device from an account session, because the device would outlive the account access', async () => {
+    const { app, dependencies } = createPairingRouteApp();
+    dependencies.uiAuthController.resolveAuthContext.mockImplementation(async (req) => {
+      rememberRequestAccount(req, { accountId: 'acc_1', accessEpoch: 1, browserDeviceId: 'browser_1' });
+      return { type: 'session', token: 'account-session' };
+    });
+
+    const pairing = await request(app).post('/api/client-auth/pairing/sessions').send({ label: 'Phone' }).expect(403);
+    const client = await request(app).post('/api/client-auth/clients').send({ label: 'Laptop' }).expect(403);
+    await request(app).get('/api/client-auth/pairing/transports').expect(200);
+
+    expect(pairing.body).toEqual({ error: 'A paired device is a local way in; add it after signing in with the password', code: 'account_session' });
+    expect(client.body.code).toBe('account_session');
+    expect(dependencies.clientPairingRuntime.createPairingSession).not.toHaveBeenCalled();
+    expect(dependencies.remoteClientAuthRuntime.createClient).not.toHaveBeenCalled();
   });
 
   it('redeems pairing sessions with no-store response and generic errors', async () => {

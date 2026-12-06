@@ -1664,7 +1664,7 @@ const remoteClientAuthRuntime = createRemoteClientAuthRuntime({
   fsPromises,
   path,
   crypto,
-  storePath: REMOTE_CLIENTS_FILE_PATH, accountAccessHolds: (accountId) => openChamberAccountRuntime.lease()?.accountId === accountId,
+  storePath: REMOTE_CLIENTS_FILE_PATH, accountAccessHolds: (accountId, deviceId) => openChamberAccountRuntime.lease()?.accountId === accountId && accounts.members.holds(accountId, deviceId),
 });
 const clientPushAccess = createClientPushAccess({
   listClients: remoteClientAuthRuntime.listClients,
@@ -2782,7 +2782,7 @@ async function main(options: WebUiServerOptions = {}) {
   relayServiceInstance = relayService;
   relayService.registerRoutes(app, server);
   registerSharePageRoutes(app, sharePagesRuntime);
-  serverAccount = attachServerAccount({ app, account: openChamberAccountRuntime, keys: accounts.keys, channels: accounts.channels, clientRevoker, relayService, lanUrls: () => resolveDirectLanUrls(null), localPort: () => tunnelRuntimeContext.getActivePort() || port,
+  serverAccount = attachServerAccount({ app, account: openChamberAccountRuntime, keys: accounts.keys, members: accounts.members, channels: accounts.channels, clientRevoker, relayService, lanUrls: () => resolveDirectLanUrls(null), localPort: () => tunnelRuntimeContext.getActivePort() || port,
     tunnelUrl: () => tunnelRuntimeContextHolder?.tunnelService?.getPublicUrl?.() ?? null, readSettings: readSettingsFromDiskMigrated }); accounts.registerRoutes(app);
   registerReceivedPageRoutes(app, receivedPagesRuntime);
 

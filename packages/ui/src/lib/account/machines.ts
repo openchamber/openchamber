@@ -4,7 +4,7 @@ import { z } from 'zod';
 const publicJwkSchema = z.object({ kty: z.literal('EC'), crv: z.literal('P-256'), x: z.string(), y: z.string() });
 
 const machineRouteSchema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('direct'), label: z.literal('lan'), url: z.string().url() }),
+  z.object({ kind: z.literal('direct'), label: z.literal('lan'), url: z.string().url(), sig: z.string().nullable().catch(null) }),
   z.object({ kind: z.literal('relay'), relayUrl: z.string().url(), serverId: z.string().min(1), hostEncPubJwk: publicJwkSchema, sig: z.string().nullable().catch(null) }),
 ]);
 
@@ -22,6 +22,7 @@ export const accountMachineSchema = z.object({
   relay: z.enum(['connected', 'claimed', 'none']),
   current: z.boolean(),
   routes: z.array(machineRouteSchema),
+  routeCheck: z.enum(['none', 'unchecked', 'verified', 'refused']).catch('none'),
 });
 
 export type AccountMachine = z.infer<typeof accountMachineSchema>;
@@ -59,6 +60,7 @@ const apiInstanceSchema = z.object({
   relayServerId: z.string().nullable().catch(null),
   endpoints: z.object({
     lanUrl: z.string().url().optional().catch(undefined),
+    lanSig: z.string().optional().catch(undefined),
     tunnelUrl: z.string().url().optional().catch(undefined),
     relay: z.boolean().optional().catch(undefined),
     relayRoute: z.object({ relayUrl: z.string().url(), hostEncPubJwk: publicJwkSchema, sig: z.string().nullable().catch(null) }).optional().catch(undefined),
@@ -95,7 +97,7 @@ export const toAccountMachines = (
     const instance = byDevice.get(device.id) ?? null;
     const lastSeenAt = instance?.lastSeenAt ?? device.lastSeenAt;
     const routes: AccountMachineRoute[] = [];
-    if (instance?.endpoints.lanUrl) routes.push({ kind: 'direct', label: 'lan', url: instance.endpoints.lanUrl });
+    if (instance?.endpoints.lanUrl) routes.push({ kind: 'direct', label: 'lan', url: instance.endpoints.lanUrl, sig: instance.endpoints.lanSig ?? null });
     if (instance?.endpoints.relayRoute && instance.relayServerId) {
       routes.push({ kind: 'relay', relayUrl: instance.endpoints.relayRoute.relayUrl, serverId: instance.relayServerId, hostEncPubJwk: instance.endpoints.relayRoute.hostEncPubJwk, sig: instance.endpoints.relayRoute.sig });
     }
@@ -113,6 +115,7 @@ export const toAccountMachines = (
       relay: instance?.endpoints.relay ? 'connected' : instance?.relayServerId ? 'claimed' : 'none',
       current: device.id === selfDeviceId,
       routes,
+      routeCheck: 'none',
     };
   }).sort((a, b) => Number(b.instanceId !== null) - Number(a.instanceId !== null) || Number(b.online) - Number(a.online) || (b.lastSeenAt ?? 0) - (a.lastSeenAt ?? 0));
 };

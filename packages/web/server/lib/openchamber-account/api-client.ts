@@ -55,7 +55,7 @@ export type HeartbeatAnswer = z.infer<typeof heartbeatAnswerSchema>;
 
 export type HeartbeatBody = {
   name: string;
-  endpoints: { lanUrl?: string; tunnelUrl?: string; relay?: boolean; relayRoute?: SignedRelayRoute; loginCallbacks?: string[] };
+  endpoints: { lanUrl?: string; lanSig?: string; tunnelUrl?: string; relay?: boolean; relayRoute?: SignedRelayRoute; loginCallbacks?: string[] };
   version: string;
   platform: string;
   installId?: string;
@@ -71,6 +71,7 @@ const instanceSchema = z.object({
   relayServerId: z.string().nullable().catch(null),
   endpoints: z.object({
     lanUrl: z.string().optional(),
+    lanSig: z.string().optional().catch(undefined),
     tunnelUrl: z.string().optional(),
     relay: z.boolean().optional(),
     relayRoute: z.object({ relayUrl: z.string(), hostEncPubJwk: publicJwkSchema, sig: z.string().nullable().catch(null) }).optional().catch(undefined),

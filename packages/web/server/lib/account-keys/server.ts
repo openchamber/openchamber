@@ -11,6 +11,7 @@ import type { Application } from '../shared/http-contracts.js';
 import { registerAccountKeysRoutes } from './routes.js';
 import { createKeyFile } from './key-file.js';
 import { createBrowserDevices, type BrowserDevices } from '../openchamber-account/browser-devices.js';
+import { createLiveMembers } from '../openchamber-account/live-members.js';
 import { channelMessageSchema, createAccountKeysRuntime, type AccountCredential, type AccountKeysChangedEvent, type AccountKeysRuntime } from '@openchamber/account-core';
 
 type AccountKeysRuntimeOptions = Parameters<typeof createAccountKeysRuntime>[0];
@@ -89,6 +90,7 @@ export const startServerAccounts = ({ dataDir, appVersion, broadcast, forgetSync
 }) => {
   let keys: AccountKeysRuntime | null = null;
   let browsers: BrowserDevices | null = null;
+  const members = createLiveMembers();
   const channels = createAccountChannels({ openSocket: openOutboundWebSocket });
   const account = startServerAccountRuntime({
     dataDir,
@@ -109,16 +111,21 @@ export const startServerAccounts = ({ dataDir, appVersion, broadcast, forgetSync
     appVersion,
     credentials: () => account.credentials(),
     channels,
-    broadcast,
+    broadcast: (event) => {
+      broadcast(event);
+      if (keys) void members.observe(keys, event.properties.accounts.map((entry) => entry.accountId));
+    },
     forgetSyncState,
     onUnauthorized: () => { void account.refresh(); },
   });
   keys = started;
   browsers = createBrowserDevices({ dataDir, keys: started });
+  members.onChange((accountId, liveDeviceIds) => browsers?.settle(accountId, liveDeviceIds));
   return {
     account,
     keys: started,
     browsers,
+    members,
     channels,
     registerRoutes(app: Application) {
       registerAccountKeysRoutes(app, started);

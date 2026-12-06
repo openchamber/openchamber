@@ -1,4 +1,4 @@
-import { connectReadiness, keepSignedRelayRoutes, type DeviceKeyAccess } from '@openchamber/account-core';
+import { checkRoutes, connectReadiness, type DeviceKeyAccess } from '@openchamber/account-core';
 import { z } from 'zod';
 
 import { KEYCHAIN_ACCESS_WHEN_UNLOCKED, MOBILE_SECURE_STORAGE_PREFIX, nativeSecure } from '@/apps/mobileSecureStorage';
@@ -554,7 +554,7 @@ export const createPhoneAccountBackend = ({ keys, enterprise, notificationsEnabl
       const parsedDevices = apiDevicesSchema.safeParse(devices?.payload);
       if (!parsedInstances.success || !parsedDevices.success) throw new AccountActionError({ kind: 'unreachable' });
       const machines = toAccountMachines(parsedInstances.data.instances, parsedDevices.data.devices, entry.deviceId);
-      return keepSignedRelayRoutes(await (await keys()).members(accountId), machines);
+      return checkRoutes(await (await keys()).members(accountId), machines);
     },
 
     async connectGrant(accountId, target) {

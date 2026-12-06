@@ -60,6 +60,15 @@ export const createClientRevoker = ({
     return revoked.map((client) => client.id);
   };
 
+  const revokeRemovedMemberClients = async (accountId: string, liveDeviceIds: ReadonlySet<string>): Promise<string[]> => {
+    const clients = await remoteClients.listClients();
+    const ids = clients
+      .filter((client) => client.accountId === accountId && !client.revokedAt && !(client.proofDeviceId && liveDeviceIds.has(client.proofDeviceId)))
+      .map((client) => client.id);
+    const revoked = await revoke(ids, 'device removed from the account keys');
+    return revoked.map((client) => client.id);
+  };
+
   const closeAccountClientStreams = async (accountId: string) => {
     const clients = await remoteClients.listClients();
     for (const client of clients) {
@@ -67,7 +76,7 @@ export const createClientRevoker = ({
     }
   };
 
-  return { revoke, revokeAccountClients, revokeAllAccountClients, revokeUnprovenAccountClients, closeAccountClientStreams };
+  return { revoke, revokeAccountClients, revokeAllAccountClients, revokeUnprovenAccountClients, revokeRemovedMemberClients, closeAccountClientStreams };
 };
 
 export type ClientRevoker = ReturnType<typeof createClientRevoker>;

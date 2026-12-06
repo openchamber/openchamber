@@ -787,7 +787,7 @@ export const SessionAuthGate: React.FC<SessionAuthGateProps> = ({
             </form>
           )}
 
-          <AccountSignIn reported={accountLoginStatus} />
+          <AccountSignIn reported={accountLoginStatus} tunnel={isTunnelLocked} />
 
           {showHostSwitcher && (
             <div className="w-full">

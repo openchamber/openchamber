@@ -6,7 +6,7 @@ import path from 'node:path';
 import express from 'express';
 import request from 'supertest';
 import { describe, expect, it, vi } from 'vitest';
-import { buildConnectProof, generateEcdhPair, generateEcdsaPair, keepSignedRelayRoutes, softwareDeviceKeys, toBase64Url } from '@openchamber/account-core';
+import { buildConnectProof, generateEcdhPair, generateEcdsaPair, checkRoutes, softwareDeviceKeys, toBase64Url } from '@openchamber/account-core';
 
 import { createClientConnections, rememberRequestAccount, rememberRequestClient, trackRequestClientConnection } from '../client-auth/client-connections.js';
 import { createClientRevoker } from '../client-auth/client-revoker.js';
@@ -14,7 +14,7 @@ import { createRemoteClientAuthRuntime } from '../client-auth/remote-clients.js'
 import { createDesktopLocalClientToken, trustDesktopLocalClientToken } from '../client-auth/desktop-local-token.js';
 import { registerOpenChamberAccountRoutes } from './routes.js';
 import { createAccountChannels } from './channel.js';
-import { accountGrantVerifier, accountPushFor, attachAccountWake, endAccountAccess, mayRequestConnectGrant, signedRelayRoute } from './server.js';
+import { accountGrantVerifier, accountPushFor, attachAccountWake, endAccountAccess, mayRequestConnectGrant, signedDirectRoute, signedRelayRoute } from './server.js';
 
 const lease = { accountId: 'acc_1', accessEpoch: 3 };
 const login = { isCurrent: (accountId, accessEpoch) => lease !== null && accountId === lease.accountId && accessEpoch >= lease.accessEpoch };
@@ -222,7 +222,19 @@ describe('the relay route this machine offers', () => {
     const signed = await signedRelayRoute(keys.machineKeys, owner, route);
     expect(signed).toMatchObject({ relayUrl: route.relayUrl, hostEncPubJwk: route.hostEncPubJwk, sig: expect.any(String) });
     const listed = [{ id: 'dev_1', instanceId: 'inst_1', routes: [{ kind: 'relay', relayUrl: route.relayUrl, serverId: 'srv_1', hostEncPubJwk: route.hostEncPubJwk, sig: signed.sig }] }];
-    expect((await keepSignedRelayRoutes(keys.membersOf('dev_2'), listed))[0].routes).toHaveLength(1);
+    expect((await checkRoutes(keys.membersOf('dev_2'), listed))[0]).toMatchObject({ routeCheck: 'verified', routes: [expect.objectContaining({ kind: 'relay' })] });
+  });
+
+  it('signs its LAN address too, so a member device dials only the address this machine chose', async () => {
+    const keys = await accountKeys();
+    const lanSig = await signedDirectRoute(keys.machineKeys, owner, 'http://192.168.1.10:2606');
+    expect(lanSig).toEqual(expect.any(String));
+    const direct = { kind: 'direct', label: 'lan', url: 'http://192.168.1.10:2606', sig: lanSig };
+    const [kept] = await checkRoutes(keys.membersOf('dev_2'), [{ id: 'dev_1', instanceId: 'inst_1', routes: [direct] }]);
+    expect(kept).toMatchObject({ routeCheck: 'verified', routes: [direct] });
+    const [moved] = await checkRoutes(keys.membersOf('dev_2'), [{ id: 'dev_1', instanceId: 'inst_1', routes: [{ ...direct, url: 'http://203.0.113.7:2606' }] }]);
+    expect(moved).toMatchObject({ routeCheck: 'refused', routes: [] });
+    expect(await signedDirectRoute(keys.machineKeys, { ...owner, instanceId: null }, direct.url)).toBeNull();
   });
 
   it('is not offered before the machine has account keys or an instance', async () => {

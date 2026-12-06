@@ -8,6 +8,7 @@ import type { createTunnelAuth } from './tunnel-auth.js';
 import type { createManagedTunnelConfigRuntime } from './managed-config.js';
 import type { createSettingsNormalizationRuntime } from '../settings/settings-normalization-runtime.js';
 import type * as tunnelTypes from './types.js';
+import { requestAccountOf } from '../client-auth/client-connections.js';
 
 type ManagedConfigRuntime = ReturnType<typeof createManagedTunnelConfigRuntime>;
 type SettingsNormalizationRuntime = ReturnType<typeof createSettingsNormalizationRuntime>;
@@ -640,7 +641,7 @@ export const createTunnelRoutesRuntime = (dependencies: TunnelRoutesDependencies
           mode,
         });
 
-        const bootstrapToken = tunnelAuthController.issueBootstrapToken({ ttlMs: bootstrapTtlMs });
+        const bootstrapToken = tunnelAuthController.issueBootstrapToken({ ttlMs: bootstrapTtlMs, account: requestAccountOf(_req) });
         const connectUrl = `${publicUrl.replace(/\/$/, '')}/connect?t=${encodeURIComponent(bootstrapToken.token)}`;
         const managedRemoteTunnelConfig = await readManagedRemoteTunnelConfigFromDisk();
         const isCloudflareProvider = activeProvider === TUNNEL_PROVIDER_CLOUDFLARE;

@@ -1,7 +1,7 @@
 import React from 'react';
 
 import { promptAccountKeys } from '@/lib/account/accountKeysPrompt';
-import { runMachineConnect, type MachineConnectProblem, type MachineConnector } from '@/lib/account/machineConnectFlow';
+import { reloadAccountMachine, runMachineConnect, type MachineConnectProblem, type MachineConnector } from '@/lib/account/machineConnectFlow';
 import type { AccountMachine } from '@/lib/account/machines';
 import { openExternalUrl } from '@/lib/url';
 import { accountActions } from '@/stores/useOpenChamberAccountStore';
@@ -23,6 +23,7 @@ export function useAccountMachineConnect(accountId: string, connector: MachineCo
       grant: accountActions.connectGrant,
       connector,
       requestKeys: promptAccountKeys,
+      reload: (id, target) => reloadAccountMachine(accountActions.machines, id, target),
       openApproval: (url) => void openExternalUrl(url),
     }).then((result) => {
       switch (result) {

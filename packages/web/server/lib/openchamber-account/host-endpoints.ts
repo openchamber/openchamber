@@ -11,12 +11,13 @@ const originOf = (value: string | null | undefined) => {
   return parsed.origin;
 };
 
-export const createHostEndpoints = ({ lanUrls, tunnelUrl, publicOrigin, localPort, relay }: {
+export const createHostEndpoints = ({ lanUrls, tunnelUrl, publicOrigin, localPort, relay, signLan }: {
   lanUrls: () => string[];
   tunnelUrl: () => string | null;
   publicOrigin: () => Promise<string | null>;
   localPort: () => number;
   relay: () => Promise<{ connected: boolean; route: SignedRelayRoute | null }>;
+  signLan: (url: string) => Promise<string | null>;
 }) => async (): Promise<HostEndpoints> => {
   const lanOrigins = lanUrls().map(originOf).filter((value) => value !== null);
   const lan = lanOrigins[0] ?? null;
@@ -30,6 +31,8 @@ export const createHostEndpoints = ({ lanUrls, tunnelUrl, publicOrigin, localPor
     loginCallbacks: [...new Set(origins)].slice(0, MAX_CALLBACKS).map((origin) => `${origin}${ACCOUNT_LOGIN_CALLBACK_PATH}`),
   };
   if (lan) endpoints.lanUrl = lan;
+  const lanSig = lan ? await signLan(lan).catch(() => null) : null;
+  if (lanSig) endpoints.lanSig = lanSig;
   if (tunnel) endpoints.tunnelUrl = tunnel;
   if (relayState.route) endpoints.relayRoute = relayState.route;
   return endpoints;

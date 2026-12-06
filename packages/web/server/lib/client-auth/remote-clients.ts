@@ -257,7 +257,7 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
       const client = store.clients.find((entry) => !entry.revokedAt && constantTimeEqual(entry.tokenHash, tokenHash, crypto));
       if (!client) return null;
       if (client.expiresAt && Date.parse(client.expiresAt) <= Date.now()) return null;
-      if (client.accountId && !accountAccessHolds(client.accountId)) return null;
+      if (client.accountId && !accountAccessHolds(client.accountId, client.proofDeviceId)) return null;
       const now = Date.now();
       const lastUsedAt = Date.parse(client.lastUsedAt || '');
       const healUsesRelay = transport === 'relay' && (client.usesRelay !== true || client.localOnly === true);
@@ -278,7 +278,7 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
     if (id === DESKTOP_LOCAL_CLIENT_ID) return true;
     return withStoreMutation(async () => {
       const client = (await readStore()).clients.find((entry) => entry.id === id);
-      return client !== undefined && isActiveClient(client) && (!client.accountId || accountAccessHolds(client.accountId));
+      return client !== undefined && isActiveClient(client) && (!client.accountId || accountAccessHolds(client.accountId, client.proofDeviceId));
     });
   };
 

@@ -265,7 +265,7 @@ export const importDesktopHostFromAccount = async (
   const candidates = accountMachineRedeemCandidates(machine);
   const usesRelay = candidates.some((candidate) => candidate.kind === 'relay');
   const body = { ...await desktopRedeemDevice('OpenChamber Desktop'), grant, proof, usesRelay };
-  const redeemed = await redeemDesktopHostToken(candidates, '/api/client-auth/account-grant/redeem', body, machine.serverId);
+  const redeemed = await redeemDesktopHostToken(candidates.filter((candidate) => candidate.kind === 'relay'), '/api/client-auth/account-grant/redeem', body, machine.serverId);
   if (redeemed.status !== 'ok') {
     if (redeemed.refusal) throw new Error(redeemed.refusal);
     const rejected = redeemed.answeredStatuses.some((status) => status < 500);

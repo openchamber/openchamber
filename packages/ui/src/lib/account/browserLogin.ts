@@ -18,7 +18,7 @@ import { z } from 'zod';
 
 import { runtimeFetch } from '@/lib/runtime-fetch';
 
-import { browserKeyIds, forgetBrowserKeys, loadBrowserKeys } from './browserKeys';
+import { BrowserKeyStorageError, browserKeyIds, forgetBrowserKeys, loadBrowserKeys } from './browserKeys';
 
 const BASE = '/auth/account/browser';
 const ENROLMENT_STORAGE = 'openchamber.accountBrowserEnrolment';
@@ -35,7 +35,7 @@ const answerSchema = z.discriminatedUnion('state', [
   }),
   z.object({ state: z.literal('prove'), accountId, keyspace: z.string(), incarnation: z.string(), instanceId: z.string(), deviceId: z.string(), challenge: z.string() }),
   z.object({ state: z.literal('unavailable'), reason: z.enum(['needs_setup', 'not_ready', 'unknown']) }),
-  z.object({ state: z.literal('ended'), accountId, reason: z.enum(['removed', 'refused', 'expired', 'cancelled']) }),
+  z.object({ state: z.literal('ended'), accountId, reason: z.enum(['removed', 'refused', 'expired', 'cancelled', 'signed_out']) }),
   z.object({ state: z.literal('done'), returnPath: z.string() }),
 ]);
 
@@ -44,7 +44,7 @@ type StepAnswer = z.infer<typeof answerSchema>;
 const pendingSchema = z.object({ enrolmentId: z.string(), code: z.string(), secret: z.string() });
 
 export type BrowserStepProblem =
-  | 'removed' | 'refused' | 'expired' | 'cancelled' | 'lost'
+  | 'removed' | 'refused' | 'expired' | 'cancelled' | 'lost' | 'signed_out' | 'storage'
   | 'needs_setup' | 'not_ready' | 'unknown' | 'denied' | 'enrolment_expired' | 'enrolment_failed';
 
 export type BrowserStepView =
@@ -53,7 +53,7 @@ export type BrowserStepView =
   | { kind: 'problem'; reason: BrowserStepProblem }
   | { kind: 'done'; returnPath: string };
 
-const TERMINAL: ReadonlySet<BrowserStepProblem> = new Set(['removed', 'refused', 'expired', 'cancelled', 'lost']);
+const TERMINAL: ReadonlySet<BrowserStepProblem> = new Set(['removed', 'refused', 'expired', 'cancelled', 'lost', 'signed_out', 'storage']);
 
 export const isTerminalProblem = (view: BrowserStepView | null) => view?.kind === 'problem' && TERMINAL.has(view.reason);
 
@@ -132,7 +132,14 @@ const advance = async (start: StepAnswer): Promise<BrowserStepView> => {
   for (;;) {
     switch (answer.state) {
       case 'keys': {
-        const keys = await loadBrowserKeys(answer.accountId);
+        const keys = await loadBrowserKeys(answer.accountId).catch((error: unknown) => {
+          if (error instanceof BrowserKeyStorageError) return null;
+          throw error;
+        });
+        if (!keys) {
+          await call('DELETE', '');
+          return { kind: 'problem', reason: 'storage' };
+        }
         answer = await call('POST', '/keys', { encPub: keys.encPub, signPub: keys.signPub });
         break;
       }

@@ -1,5 +1,5 @@
 import { promptAccountKeys } from '@/lib/account/accountKeysPrompt';
-import { runMachineConnect } from '@/lib/account/machineConnectFlow';
+import { reloadAccountMachine, runMachineConnect } from '@/lib/account/machineConnectFlow';
 import { openExternalUrl } from '@/lib/url';
 import { accountActions, useOpenChamberAccountStore } from '@/stores/useOpenChamberAccountStore';
 
@@ -18,6 +18,7 @@ const connectThroughAccount = async (instanceId: string): Promise<SavedInstanceS
       grant: accountActions.connectGrant,
       connector: connectAccountMachineWithGrant,
       requestKeys: promptAccountKeys,
+      reload: (id, target) => reloadAccountMachine(accountActions.machines, id, target),
       openApproval: (url) => void openExternalUrl(url),
     });
     return result === 'connected' ? 'switched' : 'unavailable';

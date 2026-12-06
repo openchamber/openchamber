@@ -44,6 +44,7 @@ export const createBrowserDevices = ({ dataDir, keys, now = Date.now, fetchImpl 
   const filePath = path.join(dataDir, BROWSER_DEVICES_FILE);
   const verdicts = new Map<string, { live: boolean; at: number }>();
   const checks = new Map<string, Promise<boolean>>();
+  const settled = new Map<string, { revision: number; live: ReadonlySet<string> }>();
 
   const read = (): BrowserDeviceFile => {
     try {
@@ -56,8 +57,7 @@ export const createBrowserDevices = ({ dataDir, keys, now = Date.now, fetchImpl 
 
   const write = (file: BrowserDeviceFile) => {
     fs.mkdirSync(dataDir, { recursive: true });
-    writeFileAtomic(filePath, `${JSON.stringify(file, null, 2)}\n`);
-    if (process.platform !== 'win32') fs.chmodSync(filePath, 0o600);
+    writeFileAtomic(filePath, `${JSON.stringify(file, null, 2)}\n`, { privateFile: true });
   };
 
   const update = (change: (accounts: BrowserDeviceFile['accounts']) => BrowserDeviceFile['accounts']) => {
@@ -128,10 +128,21 @@ export const createBrowserDevices = ({ dataDir, keys, now = Date.now, fetchImpl 
     membership,
     keysApi: (record: Pick<BrowserDeviceRecord, 'apiUrl' | 'token'>) =>
       createKeysApi({ baseUrl: record.apiUrl, token: async () => record.token, fetchImpl }),
-    vouch(accountId: string, deviceId: string) {
+    revision: (accountId: string) => settled.get(accountId)?.revision ?? 0,
+    vouch(accountId: string, deviceId: string, since: number): boolean {
+      const latest = settled.get(accountId);
+      if (latest && latest.revision !== since && !latest.live.has(deviceId)) return false;
       verdicts.set(verdictKey(accountId, deviceId), { live: true, at: now() });
+      return true;
     },
     isLive,
+    settle(accountId: string, liveDeviceIds: ReadonlySet<string>) {
+      settled.set(accountId, { revision: (settled.get(accountId)?.revision ?? 0) + 1, live: liveDeviceIds });
+      const prefix = verdictKey(accountId, '');
+      for (const [key, verdict] of verdicts) {
+        if (key.startsWith(prefix) && verdict.live && !liveDeviceIds.has(key.slice(prefix.length))) verdicts.set(key, { live: false, at: now() });
+      }
+    },
     wasLive(accountId: string, deviceId: string): boolean {
       const cached = verdicts.get(verdictKey(accountId, deviceId));
       if (!cached || now() - cached.at >= BROWSER_LIVENESS_TTL_MS) void isLive(accountId, deviceId).catch(() => false);

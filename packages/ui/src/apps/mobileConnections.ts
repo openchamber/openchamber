@@ -21,6 +21,7 @@ import { redeemClientToken, type ClientTokenRedeemBody } from './mobileClientTok
 import { KEYCHAIN_ACCESS_WHEN_UNLOCKED, MOBILE_SECURE_STORAGE_PREFIX, deleteSecureHeaders, deleteSecureToken, logStorage, nativeSecure, readSecureToken, withTimeout, writeSecureToken } from './mobileSecureStorage';
 import { fetchThroughRelayOnce, fetchThroughRelayWithRetry } from './mobileRelayFetch';
 import { mobileHeadersForUrl, mobileRequestHeadersSchema, type MobileRequestHeaders } from './mobileRequestHeaders';
+import { isAutoConnectSuppressed, resumeAutoConnect, suppressAutoConnect } from './mobileAutoConnectGate';
 
 const MOBILE_CONNECTIONS_STORAGE_KEY = 'openchamber.mobile.connections.v1';
 export const MOBILE_CONNECTIONS_CHANGED_EVENT = 'openchamber:mobile-connections-changed';
@@ -786,7 +787,7 @@ const switchToTransport = (
   token: string | null,
   options?: { runtimeKey?: string; grant?: string; requestHeaders?: MobileRequestHeaders },
 ): void => {
-  autoConnectSuppressed = false;
+  resumeAutoConnect();
   if (options?.runtimeKey) writeLastTransport(options.runtimeKey, transport.kind);
   if (transport.kind === 'relay') {
     switchToRelayRuntime(transport.relay, token, options?.grant, options?.runtimeKey, transport.tunnel?.client);
@@ -808,13 +809,15 @@ export type AutoConnectOutcome =
   | { status: 'relay-limit'; label: string }
   | { status: 'needs-login'; label: string };
 
-let autoConnectSuppressed = false;
+let connectionSelectionGeneration = 0;
+
+const selectionSuperseded = (generation: number | undefined, allowDuringNotificationSwitch = false): boolean =>
+  (generation !== undefined && generation !== connectionSelectionGeneration) || (!allowDuringNotificationSwitch && notificationSwitchCount > 0);
 
 export const suppressAutoConnectUntilManualConnect = (): void => {
-  autoConnectSuppressed = true;
+  suppressAutoConnect();
+  connectionSelectionGeneration += 1;
 };
-
-let connectionSelectionGeneration = 0;
 let notificationSwitchCount = 0;
 
 const connectSavedConnection = async (
@@ -846,10 +849,7 @@ const connectSavedConnection = async (
   if (result.status === 'needs-login') return { status: 'needs-login', label: candidate.label };
   if (result.status === 'relay-limit') return { status: 'relay-limit', label: candidate.label };
   if (result.status !== 'ok') return { status: 'unreachable', label: candidate.label };
-  const isSuperseded = (options.selectionGeneration !== undefined
-    && options.selectionGeneration !== connectionSelectionGeneration)
-    || (!options.allowDuringNotificationSwitch && notificationSwitchCount > 0);
-  if (isSuperseded || (options.skipIfConnected && getRuntimeApiBaseUrl())) {
+  if (selectionSuperseded(options.selectionGeneration, options.allowDuringNotificationSwitch) || (options.skipIfConnected && getRuntimeApiBaseUrl())) {
     if (result.transport.kind === 'relay') releaseHeldRelayTunnel(result.transport.tunnel);
     logConnect('auto-connect:superseded', {});
     return { status: 'no-candidate' };
@@ -860,13 +860,17 @@ const connectSavedConnection = async (
     if (result.transport.kind === 'relay') releaseHeldRelayTunnel(result.transport.tunnel);
     return { status: 'unreachable', label: candidate.label };
   }
+  if (selectionSuperseded(options.selectionGeneration, options.allowDuringNotificationSwitch)) {
+    if (result.transport.kind === 'relay') releaseHeldRelayTunnel(result.transport.tunnel);
+    return { status: 'no-candidate' };
+  }
   switchToTransport(result.transport, token ?? null, { runtimeKey: secureTokenKeyOf(candidate), requestHeaders });
   return { status: 'connected' };
 };
 
 export const autoConnectLastInstance = async (options?: { fast?: boolean; skipIfConnected?: boolean }): Promise<AutoConnectOutcome> => {
   const selectionGeneration = connectionSelectionGeneration;
-  if (autoConnectSuppressed || notificationSwitchCount > 0) {
+  if (isAutoConnectSuppressed() || notificationSwitchCount > 0) {
     logConnect('auto-connect:suppressed', {});
     return { status: 'no-candidate' };
   }
@@ -904,7 +908,7 @@ export const connectAccountMachineWithGrant = async (machine: AccountMachine, { 
   let chosen: LiveTransport | null = null;
   let adopted = false;
   try {
-    const established = await establishLiveTransport(candidates, undefined, machine.serverId);
+    const established = await establishLiveTransport(candidates.filter((candidate) => candidate.kind === 'relay'), undefined, machine.serverId);
     if (!established || established === 'relay-limit') return 'unreachable';
     chosen = established;
     const usesRelay = candidates.some((candidate) => candidate.kind === 'relay');
@@ -1158,7 +1162,7 @@ export const reprobeActiveConnection = async (options?: { fast?: boolean }): Pro
   const better = await probeConnectionCandidates(higher, token, { fast, requestHeaders, beforeRelay });
   logConnect('reprobe:better', { status: better.status, probed: higher.length });
   if (better.status === 'ok') {
-    if (selectionGeneration !== connectionSelectionGeneration || notificationSwitchCount > 0) {
+    if (selectionSuperseded(selectionGeneration)) {
       if (better.transport.kind === 'relay') releaseHeldRelayTunnel(better.transport.tunnel);
       return 'unchanged';
     }
@@ -1167,6 +1171,10 @@ export const reprobeActiveConnection = async (options?: { fast?: boolean }): Pro
     } catch {
       if (better.transport.kind === 'relay') releaseHeldRelayTunnel(better.transport.tunnel);
       return 'unreachable';
+    }
+    if (selectionSuperseded(selectionGeneration)) {
+      if (better.transport.kind === 'relay') releaseHeldRelayTunnel(better.transport.tunnel);
+      return 'unchanged';
     }
     switchToTransport(better.transport, token ?? null, { runtimeKey: secureTokenKeyOf(active), requestHeaders });
     return 'switched';
@@ -1188,7 +1196,7 @@ export const reprobeActiveConnection = async (options?: { fast?: boolean }): Pro
   const fallback = await probeConnectionCandidates(lower, token, { fast, requestHeaders, beforeRelay });
   logConnect('reprobe:fallback', { status: fallback.status, probed: lower.length });
   if (fallback.status === 'ok') {
-    if (selectionGeneration !== connectionSelectionGeneration || notificationSwitchCount > 0) {
+    if (selectionSuperseded(selectionGeneration)) {
       if (fallback.transport.kind === 'relay') releaseHeldRelayTunnel(fallback.transport.tunnel);
       return 'unchanged';
     }
@@ -1197,6 +1205,10 @@ export const reprobeActiveConnection = async (options?: { fast?: boolean }): Pro
     } catch {
       if (fallback.transport.kind === 'relay') releaseHeldRelayTunnel(fallback.transport.tunnel);
       return 'unreachable';
+    }
+    if (selectionSuperseded(selectionGeneration)) {
+      if (fallback.transport.kind === 'relay') releaseHeldRelayTunnel(fallback.transport.tunnel);
+      return 'unchanged';
     }
     switchToTransport(fallback.transport, token ?? null, { runtimeKey: secureTokenKeyOf(active), requestHeaders });
     return 'switched';

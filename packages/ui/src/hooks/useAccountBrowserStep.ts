@@ -25,12 +25,15 @@ export const useAccountBrowserStep = (browserRemoved: boolean): AccountBrowserSt
   const [requested] = React.useState(stepRequested);
   const [view, setView] = React.useState<BrowserStepView | null>(requested ? { kind: 'working' } : null);
   const busy = React.useRef(false);
+  const generation = React.useRef(0);
 
   const check = React.useCallback(async () => {
     if (busy.current) return;
     busy.current = true;
+    const started = generation.current;
     try {
       const next = await checkBrowserStep();
+      if (started !== generation.current) return;
       if (next.kind === 'done') {
         window.location.assign(next.returnPath);
         return;
@@ -38,9 +41,9 @@ export const useAccountBrowserStep = (browserRemoved: boolean): AccountBrowserSt
       if (isTerminalProblem(next)) dropStepParam();
       setView(next);
     } catch {
-      setView({ kind: 'problem', reason: 'unknown' });
+      if (started === generation.current) setView({ kind: 'problem', reason: 'unknown' });
     } finally {
-      busy.current = false;
+      if (started === generation.current) busy.current = false;
     }
   }, []);
 
@@ -61,6 +64,8 @@ export const useAccountBrowserStep = (browserRemoved: boolean): AccountBrowserSt
   }, [check]);
 
   const cancel = React.useCallback(() => {
+    generation.current += 1;
+    busy.current = false;
     dropStepParam();
     setView({ kind: 'problem', reason: 'cancelled' });
     void cancelBrowserStep().catch(() => undefined);

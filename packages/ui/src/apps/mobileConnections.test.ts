@@ -8,7 +8,8 @@ import { getRuntimeExtraHeadersSync } from '@/lib/runtime-auth';
 import { serveTestHttp } from '@/lib/test-http-server';
 
 import { accountMachineCandidates } from './mobileAccountMachines';
-import { autoConnectLastInstance, createMobilePasswordOperationTracker, findSavedConnectionByInstanceId, isActiveRuntimeConnection, loadMobileConnectionHeaders, loadMobileConnections, migrateLegacyInlineTokenRecords, reprobeActiveConnection, switchToSavedInstance, upsertMobileConnection, validateMobileConnectionSession, type MobileRelayConfig } from './mobileConnections';
+import { resumeAutoConnect } from './mobileAutoConnectGate';
+import { autoConnectLastInstance, createMobilePasswordOperationTracker, findSavedConnectionByInstanceId, isActiveRuntimeConnection, loadMobileConnectionHeaders, loadMobileConnections, migrateLegacyInlineTokenRecords, reprobeActiveConnection, suppressAutoConnectUntilManualConnect, switchToSavedInstance, upsertMobileConnection, validateMobileConnectionSession, type MobileRelayConfig } from './mobileConnections';
 import { forgetPushTokenForConnection, nativePushHasTarget, syncPushTokenToSavedConnections } from './mobilePushTokens';
 import { buildMobileHeaderValues } from './mobileRequestHeaders';
 
@@ -86,6 +87,31 @@ describe('mobile HTTP headers', () => {
     } finally {
       source.close();
       target.close();
+      restoreGlobals();
+    }
+  });
+
+  test('leaving for the server list while a reconnect is saving its result keeps the phone off that server', async () => {
+    installTestWindow();
+    const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const requestUrl = input instanceof Request ? input.url : String(input);
+      if (requestUrl.endsWith('/health')) return Response.json({ status: 'ok' });
+      return Response.json({ authenticated: true });
+    });
+    try {
+      await upsertMobileConnection({ label: 'Studio', candidates: [{ kind: 'direct', url: 'https://studio.example' }], clientToken: 'client-token' });
+      const store = window.localStorage;
+      const setItem = store.setItem;
+      store.setItem = (key: string, value: string) => {
+        setItem(key, value);
+        if (key === STORAGE_KEY) suppressAutoConnectUntilManualConnect();
+      };
+      expect(await autoConnectLastInstance({ fast: false })).toEqual({ status: 'no-candidate' });
+      expect(getRuntimeApiBaseUrl()).toBe('');
+    } finally {
+      resumeAutoConnect();
+      switchRuntimeEndpoint({ apiBaseUrl: '', clientToken: null });
+      fetchSpy.mockRestore();
       restoreGlobals();
     }
   });
@@ -527,11 +553,12 @@ describe('mobile connection storage', () => {
     const candidates = accountMachineCandidates({
       source: 'account', id: 'm', instanceId: 'instance-1', serverId: testRelay.serverId, name: 'Studio Mac',
       surface: 'desktop', platform: null, version: null, online: true, lastSeenAt: null, relay: 'connected', current: false,
+      routeCheck: 'verified',
       routes: [
         { kind: 'relay', relayUrl: testRelay.relayUrl, serverId: testRelay.serverId, hostEncPubJwk: { kty: 'EC', crv: 'P-256', x: 'eHhY', y: 'eVlZ' }, sig: null },
-        { kind: 'direct', label: 'lan', url: 'http://192.168.1.10:2606/' },
-        { kind: 'direct', label: 'lan', url: 'ftp://files.example' },
-        { kind: 'direct', label: 'lan', url: 'https://studio.example/' },
+        { kind: 'direct', label: 'lan', url: 'http://192.168.1.10:2606/', sig: 'sig' },
+        { kind: 'direct', label: 'lan', url: 'ftp://files.example', sig: 'sig' },
+        { kind: 'direct', label: 'lan', url: 'https://studio.example/', sig: 'sig' },
       ],
     });
     expect(candidates).toEqual([

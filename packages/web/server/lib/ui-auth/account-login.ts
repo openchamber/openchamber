@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import { z } from 'zod';
 import type { Application, Request, Response } from '../shared/http-contracts.js';
 import type { AccountLogin } from '../openchamber-account/server.js';
+import type { RequestAccount } from '../client-auth/client-connections.js';
 import { ACCOUNT_LOGIN_CALLBACK_PATH } from '../openchamber-account/host-endpoints.js';
 import { getCurrentRequestOrigin } from './ui-passkeys.js';
 import { ACCOUNT_BROWSER_STEP_PARAM, browserDeviceRequest, createAccountBrowserStep, type BrowserSessionAccount } from './account-browser.js';
@@ -31,6 +32,7 @@ interface AccountLoginRouteDependencies {
   uiSessionsEnabled: () => boolean;
   issueUiSession: (req: Request, res: Response, account: BrowserSessionAccount) => Promise<boolean>;
   issueTunnelSession: (req: Request, res: Response, account: BrowserSessionAccount, isAuthorized: () => boolean) => Promise<boolean>;
+  authorizeTunnelAccounts?: (isAuthorized: (account: RequestAccount) => boolean) => void;
   now?: () => number;
 }
 
@@ -93,15 +95,18 @@ const sameSecret = (left: string, right: string) => {
 };
 
 export const registerAccountLoginRoutes = (app: Application, dependencies: AccountLoginRouteDependencies) => {
-  const { accountLogin, advertisedOrigins, classifyRequestScope, uiSessionsEnabled, issueUiSession, issueTunnelSession, now = Date.now } = dependencies;
+  const { accountLogin, advertisedOrigins, classifyRequestScope, uiSessionsEnabled, issueUiSession, issueTunnelSession, authorizeTunnelAccounts, now = Date.now } = dependencies;
+  const tunnelAccountHolds = (account: RequestAccount) => account.browserDeviceId !== undefined
+    && accountLogin.isCurrent(account.accountId, account.accessEpoch) && accountLogin.browsers.wasLive(account.accountId, account.browserDeviceId);
+  authorizeTunnelAccounts?.(tunnelAccountHolds);
   const transactions = new Map<string, Transaction>();
   const browserStep = createAccountBrowserStep({
     browsers: accountLogin.browsers,
+    isCurrent: (account) => accountLogin.isCurrent(account.accountId, account.accessEpoch),
     isSecureRequest,
     now,
     issueUiSession,
-    issueTunnelSession: (req, res, account) => issueTunnelSession(req, res, account, () => accountLogin.isCurrent(account.accountId, account.accessEpoch)
-      && accountLogin.browsers.wasLive(account.accountId, account.browserDeviceId)),
+    issueTunnelSession: (req, res, account) => issueTunnelSession(req, res, account, () => tunnelAccountHolds(account)),
   });
   browserStep.register(app);
 

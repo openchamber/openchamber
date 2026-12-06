@@ -60,7 +60,7 @@ interface UrlAuthEntry {
   sessionToken: string;
   expiresAt: number;
   scope: UrlAuthScope | null;
-  account: PasskeyAccount | null;
+  account: SessionAccount | null;
   clientId: string | null;
 }
 
@@ -272,7 +272,7 @@ export const createUiAuth = ({
     }
   };
 
-  const issueUrlAuthTokenForSession = (sessionToken: string, scope: UrlAuthScope | null = null, account: PasskeyAccount | null = null) => {
+  const issueUrlAuthTokenForSession = (sessionToken: string, scope: UrlAuthScope | null = null, account: SessionAccount | null = null) => {
     sweepUrlAuthTokens();
     const token = `${URL_AUTH_TOKEN_PREFIX}${crypto.randomBytes(24).toString('base64url')}`;
     const expiresAt = Date.now() + URL_AUTH_TOKEN_TTL_MS;
@@ -292,7 +292,7 @@ export const createUiAuth = ({
     if (!canUseUrlAuthTokenForRequest(req, entry.scope)) return null;
     if (entry.clientId === null && hasRelayProvenance(req)) return null;
     if (entry.clientId !== null && clientAuthController?.isClientUsable && !await clientAuthController.isClientUsable(entry.clientId)) return null;
-    if (entry.account && accountLogin?.isCurrent(entry.account.accountId, entry.account.accessEpoch) !== true) return null;
+    if (entry.account && !(await checkAccountClaims(entry.account, accountLogin)).valid) return null;
     if (entry.account) rememberRequestAccount(req, entry.account);
     return { ok: true, sessionToken: entry.sessionToken || 'url:authenticated' };
   };
