@@ -109,7 +109,9 @@ export function createHostCatalog({ readCatalog, readStoredKey = async () => nul
     const { providers, models } = await parsedCatalog(directory);
     return Promise.all(providers.map(async (provider) => {
       const definition = definitionOf(provider, models);
-      return { id: definition.id, name: definition.name, supported: definition.window !== null, storedKey: await hasStoredKey(definition.integration) };
+      const storedKey = await hasStoredKey(definition.integration);
+      const storedLogin = !storedKey && await hasStoredLogin(definition.integration).catch(() => false);
+      return { id: definition.id, name: definition.name, supported: definition.window !== null, storedKey, storedLogin };
     }));
   };
 

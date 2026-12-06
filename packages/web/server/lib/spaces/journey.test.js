@@ -1368,7 +1368,7 @@ describe('the journey: a provider of the host\'s catalog', () => {
   const GO = { id: 'opencode-go', name: 'OpenCode Go', integration: 'opencode', baseURL: 'https://opencode.ai/inference/go/openai/v1', headers: { 'x-opencode-org-id': 'wrk_1' }, models: GO_MODELS, window: { upstream: 'https://opencode.ai/inference/go/', header: 'authorization' } };
   const hostCatalogOf = (definitions, keys, logins = new Set()) => ({
     read: async (providerId) => definitions[providerId] ?? null,
-    list: async () => Object.values(definitions).map((definition) => ({ id: definition.id, name: definition.name, supported: definition.window !== null, storedKey: keys.has(definition.integration) })),
+    list: async () => Object.values(definitions).map((definition) => ({ id: definition.id, name: definition.name, supported: definition.window !== null, storedKey: keys.has(definition.integration), storedLogin: !keys.has(definition.integration) && logins.has(definition.integration) })),
     readStoredKey: async (integration) => keys.get(integration) ?? null,
     hasStoredLogin: async (integration) => logins.has(integration),
   });
@@ -1431,7 +1431,7 @@ describe('the journey: a provider of the host\'s catalog', () => {
     const consoleKeys = new Map([['opencode', 'sk-go']]);
     const viaConsole = await ready({ hostCatalog: hostCatalogOf({ anthropic: { ...GO, id: 'anthropic', name: 'Anthropic' } }, consoleKeys) });
     const anthropicStored = { kind: 'model', provider: 'anthropic', upstream: 'https://api.anthropic.com/v1', secret: { kind: 'stored' } };
-    expect((await viaConsole.journey.readHostCatalogProviders(PROJECT)).providers).toEqual([{ id: 'anthropic', name: 'Anthropic', supported: true, storedKey: false }]);
+    expect((await viaConsole.journey.readHostCatalogProviders(PROJECT)).providers).toEqual([{ id: 'anthropic', name: 'Anthropic', supported: true, storedKey: false, storedLogin: false }]);
     await expect(viaConsole.journey.grantAccess(viaConsole.id, anthropicStored)).rejects.toMatchObject({ code: 'stored_key_missing' });
     consoleKeys.set('anthropic', 'sk-ant');
     expect((await viaConsole.journey.grantAccess(viaConsole.id, anthropicStored)).grant).toMatchObject({ source: { kind: 'stored', integration: 'anthropic' } });
@@ -1450,8 +1450,8 @@ describe('the journey: a provider of the host\'s catalog', () => {
   it('lists the catalog for the dialogs, a provider known by name as served whatever the catalog says of its address', async () => {
     const { journey } = await ready({ hostCatalog: hostCatalogOf({ 'opencode-go': GO, anthropic: { ...GO, id: 'anthropic', name: 'Anthropic', integration: 'anthropic', window: null } }, new Map([['opencode', 'sk-go']])) });
     expect(await journey.readHostCatalogProviders(PROJECT)).toEqual({ providers: [
-      { id: 'opencode-go', name: 'OpenCode Go', supported: true, storedKey: true },
-      { id: 'anthropic', name: 'Anthropic', supported: true, storedKey: false },
+      { id: 'opencode-go', name: 'OpenCode Go', supported: true, storedKey: true, storedLogin: false },
+      { id: 'anthropic', name: 'Anthropic', supported: true, storedKey: false, storedLogin: false },
     ] });
   });
 });
