@@ -23,7 +23,7 @@ function FormRows({ rows, note }: { rows: ReviewRow[]; note: string | null }) {
     <dl className="flex flex-col gap-1.5">
       {rows.map((row, index) => (
         <div key={`${row.label ?? ''}\n${index}`} className="flex min-w-0 flex-col gap-0.5">
-          {row.label ? <dt dir="auto" className="text-muted-foreground oc-ui-start-align">{row.label}</dt> : null}
+          {row.label !== '' ? <dt dir="auto" className="text-muted-foreground oc-ui-start-align">{row.label ?? t('chat.sharedPage.draft.action')}</dt> : null}
           {row.value ? <dd dir="auto" className="whitespace-pre-wrap break-words text-foreground oc-ui-start-align">{row.value}</dd> : null}
           {row.note ? <dd dir="auto" className="whitespace-pre-wrap break-words text-foreground oc-ui-start-align">{noteLabel}: {row.note}</dd> : null}
         </div>

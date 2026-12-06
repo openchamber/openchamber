@@ -56,6 +56,18 @@ describe('an account answer shown before it is signed', () => {
     expect(review).toMatchObject({ kind: 'form', rows: [{ label: null, value: 'Approve' }, { label: 'Why', value: 'ok' }] });
   });
 
+  test('a form with a single explicit button shows the action and the comment without changing the signed data', () => {
+    const program = 'root = Stack([q, a])\nq = Input("comment", "Comment")\na = Button("Approve", "primary", "approved")';
+    const data = { button: 'Approve', value: 'approved', values: { comment: 'Ready to ship' } };
+    const review = reviewAnswer(ui(program), data, 'Comment: Ready to ship', text, sharePageForm(program));
+    expect(review).toMatchObject({
+      kind: 'form',
+      rows: [{ label: null, value: 'Approve · approved', note: null }, { label: 'Comment', value: 'Ready to ship', note: null }],
+      data,
+      summary: 'Comment: Ready to ship',
+    });
+  });
+
   test('the technical details hold exactly what is signed, nested values as JSON', () => {
     const data = { button: 'Approve', flag: 'true', on: true, values: { pick: ['a', 'b'] }, count: 2 };
     const review = reviewAnswer(ui('root = Card([])'), data, ' Approve ', text);
