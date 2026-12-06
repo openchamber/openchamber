@@ -468,6 +468,39 @@ describe('useConfigStore provider persistence', () => {
     });
   }
 
+  for (const picked of [true, false]) {
+    test(`[issue-7951] a moved session takes its ${picked ? 'picked' : 'default'} model and agent into a folder that resolves others`, async () => {
+      liveAgents = [testAgent('build'), testAgent('plan')];
+      getProvidersForConfigImpl = async () => ({
+        providers: [providerInfo('shared')],
+        models: [model('shared', 'A'), model('shared', 'B')],
+        default: { providerID: 'shared', id: 'A' },
+      });
+      projectsState.projects[1] = { ...projectsState.projects[1], defaultModel: 'shared/A', defaultAgent: 'plan' };
+      if (!picked) projectsState.projects[0] = { ...projectsState.projects[0], defaultModel: 'shared/B', defaultAgent: 'build' };
+      await useConfigStore.getState().activateDirectory(OTHER_DIRECTORY);
+      expect(useConfigStore.getState()).toMatchObject({ currentModelId: 'A', currentAgentName: 'plan' });
+
+      await useConfigStore.getState().activateDirectory(DIRECTORY);
+      if (picked) {
+        useConfigStore.getState().setModel('B');
+        useConfigStore.getState().setAgent('build', { keepModel: true });
+      }
+      const session = { currentModelId: 'B', currentAgentName: 'build' };
+      expect(useConfigStore.getState()).toMatchObject({ ...session, selectionSource: picked ? 'manual' : 'auto' });
+
+      await useConfigStore.getState().activateDirectory(OTHER_DIRECTORY, { keepSelection: true });
+      await useConfigStore.getState().loadProviders({ directory: OTHER_DIRECTORY, source: 'test:move', fresh: true });
+      await useConfigStore.getState().loadAgents({ directory: OTHER_DIRECTORY, source: 'test:move', fresh: true });
+
+      expect(useConfigStore.getState().activeDirectoryKey).toBe(OTHER_DIRECTORY);
+      expect(useConfigStore.getState()).toMatchObject({ currentProviderId: 'shared', ...session });
+      // A later plain activation of the same folder, as the directory store triggers, keeps them.
+      await useConfigStore.getState().activateDirectory(OTHER_DIRECTORY);
+      expect(useConfigStore.getState()).toMatchObject(session);
+    });
+  }
+
   for (const cached of [false, true]) for (const starting of [false, true]) {
     test(`thinking picked with the automatic model survives switching to a ${cached ? 'cached' : 'new'} ${starting ? 'starting' : 'ready'} worktree`, async () => {
       const worktree = '/workspace/effort-worktree';
