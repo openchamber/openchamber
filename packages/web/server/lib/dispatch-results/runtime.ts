@@ -11,7 +11,7 @@ import { createStatusDelivery, statusEntryFields } from './status-delivery.js';
 import { buildDispatchResultMessage, createMessageId, DISPATCH_RESULT_SOURCE } from './message.js';
 import type { DispatchOutcome, DispatchResultMessage } from './message.js';
 import type { SessionReport } from './report.js';
-import { ownerKeyOf, ownerKeyOfSession, remoteEntryOwnerSchema, takenOverNotice, writeToOutbox } from './remote-owner.js';
+import { createTakeoverReporter, ownerKeyOf, ownerKeyOfSession, remoteEntryOwnerSchema, takeoverMessage, writeToOutbox } from './remote-owner.js';
 import type { DispatchOutbox, RemoteEntryOwner } from './remote-owner.js';
 
 export { buildDispatchResultMessage, createMessageId, escapeAttribute } from './message.js';
@@ -554,7 +554,7 @@ export function createDispatchResultsRuntime({
       if (!entry.messageId && takenOver) {
         entry.closing = true;
         entry.messageId = createMessageId(now());
-        entry.outgoing = buildDispatchResultMessage({ sessionId: entry.sessionId, title, outcome: DELETED_OUTCOME, body: combinedOutcome([], entry, takenOverNotice(machineLabel())).body });
+        entry.outgoing = takeoverMessage(entry, title, machineLabel());
       } else if (!entry.messageId) await mint(entry, title, [], '');
       if (entry.outgoing) await sendFollowed(entry, title, []);
     }
@@ -772,6 +772,13 @@ export function createDispatchResultsRuntime({
 
   return {
     load,
+    prepareTakeover: createTakeoverReporter({
+      outbox, machineLabel, now,
+      hasFollower: async (sessionId, ownerKey) => {
+        await load();
+        return pendingFor(sessionId).some((entry) => entry.follow && ownerKeyOf(entry) === ownerKey);
+      },
+    }),
     register,
     unregister,
     processPayload,

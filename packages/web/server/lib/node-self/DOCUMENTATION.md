@@ -54,7 +54,7 @@ machine or space key. Its internal OpenCode calls use the machine's own path.
 
 ### Why satellite worktree creation pins the commit
 
-The satellite has already fetched the default branch through the bounded, noninteractive transport. Passing the resolved commit as a server-only worktree input skips the ordinary source refresh and keeps the checkout on the verified revision if the tracking ref moves. The tracking ref still describes the branch for upstream and parent metadata.
+The satellite fetches the default branch into a private ref, then resolves and removes it. Concurrent fetches can replace `FETCH_HEAD` without changing the pinned commit. Passing that commit as a server-only worktree input skips the ordinary source refresh and keeps the checkout on the verified revision if the tracking ref moves. The tracking ref still describes the branch for upstream and parent metadata.
 
 ### Why Linux also anchors project file writes to directory handles
 

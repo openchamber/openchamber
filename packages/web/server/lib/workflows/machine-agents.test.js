@@ -393,6 +393,30 @@ describe('workflow agent results from a machine', () => {
 });
 
 describe('placement in a workflow run', () => {
+  it('clears the saved machine before starting locally after Auto loses the slot', async () => {
+    const machine = fakeMachine({ busyStarts: 1 });
+    const candidates = await machine.port.candidates();
+    machine.port.candidates = async () => [...candidates, null];
+    const dataDir = await newDataDirectory();
+    const local = fakeLocal();
+    const start = local.start;
+    let savedPlacement;
+    let runId;
+    local.start = async (input) => {
+      savedPlacement = (await readRunFile(dataDir, runId)).agents[0].node;
+      return start(input);
+    };
+    const { runtime, reported, store } = await setupRun(machine, dataDir, { local });
+    const script = "export const meta = { name: 'auto-flow', description: 'A test', phases: ['Work'] }\nreturn await agent('work', { target: { kind: 'auto' } });";
+    ({ runId } = await runtime.executeAction('workflow.run', { script }, { sessionId: 'ses_parent', directory: dataDir }));
+    await runtime.approve({ runId });
+    await reported;
+    expect(await store.get(runId)).toMatchObject({ state: 'completed', result: 'local answer' });
+    expect(machine.calls.map(({ action }) => action)).toEqual(['workflow-agent.start']);
+    expect(savedPlacement).toBeUndefined();
+    await runtime.shutdown();
+  });
+
   it.each(['body error', 'incomplete receipt', 'truncated 503'])('replays start and follow-up after a %s', async (failure) => {
     const requests = [];
     const port = {

@@ -1628,7 +1628,10 @@ describe('openchamber session routes', () => {
     expect(sessionPromptMock).toHaveBeenCalledWith({ sessionID: 'ses_123', text: 'Run this' });
   });
 
-  it('keeps the created delegation address and frees the slot and follower when the prompt is rejected', async () => {
+  it.each([
+    ['frees the slot and follower when OpenCode rejects the prompt', false],
+    ['keeps the slot and follower when only the goal intro fails', true],
+  ])('%s', async (_description, promptDispatched) => {
     const service = createOpenChamberSessionService({
       archiveStore: createMemoryArchiveStore(),
       sessionMetadataStore: createMemorySessionMetadataStore(),
@@ -1647,14 +1650,19 @@ describe('openchamber session routes', () => {
       register: async () => ({ id: 'dispatch-test' }),
       unregister,
     });
-    sessionPromptMock.mockRejectedValue(Object.assign(new Error('Invalid prompt'), { _tag: 'InvalidRequestError' }));
-    const payload = { directory: '/repo/app', prompt: 'Run this', model: 'openai/gpt-5.5' };
+    if (promptDispatched) sessionSyntheticMock.mockImplementation(async ({ metadata }) => {
+      if (!metadata) throw new Error('Goal intro unavailable');
+      return { id: 'msg_synthetic' };
+    });
+    else sessionPromptMock.mockRejectedValue(Object.assign(new Error('Invalid prompt'), { _tag: 'InvalidRequestError' }));
+    const payload = { directory: '/repo/app', prompt: 'Run this', model: 'openai/gpt-5.5', goal: promptDispatched };
     const answer = await children.run('session.create', {
       ...payload, requireSlot: true, remoteOwner: { sessionId: 'ses_parent' },
     }, { hub: 'paired-hub', hubLabel: 'Laptop' }, (options) => service.create(payload, options));
-    expect(answer).toMatchObject({ sessionId: 'ses_123', directory: '/repo/app', promptDispatched: false, promptError: expect.any(String) });
-    expect(released).toHaveBeenCalledTimes(1);
-    expect(unregister).toHaveBeenCalledTimes(1);
+    expect(answer).toMatchObject({ sessionId: 'ses_123', directory: '/repo/app', promptDispatched });
+    if (!promptDispatched) expect(answer.promptError).toEqual(expect.any(String));
+    expect(released).toHaveBeenCalledTimes(promptDispatched ? 0 : 1);
+    expect(unregister).toHaveBeenCalledTimes(promptDispatched ? 0 : 1);
   });
 
   it('rejects a successful HTML response instead of reporting the prompt as dispatched', async () => {

@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createDispatchOutboxStore } from '../node-self/outbox.js';
 import { translateWireEvent } from '../event-stream/translate-v2.js';
+import { createSessionMetadataStore } from '../openchamber-sessions/session-metadata-store.js';
 import { createDispatchResultsRuntime } from './runtime.js';
 
 const HUB = 'hub-server-id-0123456789';
@@ -94,6 +95,28 @@ const dyingOutbox = (store, { afterWrite }) => ({
 });
 
 describe('a session another machine runs', () => {
+  it('writes a final takeover result when the hub did not ask to follow the child', async () => {
+    const dataDir = await makeDataDir();
+    const outbox = createDispatchOutboxStore({ dataDir });
+    const openCode = createOpenCode();
+    const runtime = startRuntime({ dataDir, openCode, outbox });
+    const metadata = createSessionMetadataStore({
+      dataDir,
+      openCode: {
+        read: async () => openCode.state.session.metadata,
+        write: async (_id, next) => { openCode.state.session.metadata = next; },
+      },
+      prepareTakeover: (...args) => runtime.prepareTakeover?.(...args),
+    });
+    expect(runtime.pending()).toEqual([]);
+    await metadata.setSessionMetadata('ses_child', { openchamber: { kind: null, remoteOwner: null, report: null, workState: 'open' } });
+
+    expect(await outbox.list(HUB)).toMatchObject([{
+      sessionId: 'ses_child', recipient: { kind: 'session', sessionId: 'ses_hubparent' },
+      final: true, wake: false, metadata: { state: 'cancelled' }, text: expect.stringContaining('Taken over on Box'),
+    }]);
+  });
+
   it('delivers a standalone remote result once and neither watches nor owns later turns', async () => {
     const dataDir = await makeDataDir();
     const outbox = createDispatchOutboxStore({ dataDir });

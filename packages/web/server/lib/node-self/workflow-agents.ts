@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import express from 'express';
 import { z } from 'zod';
 
+import { capAnswerText } from '../dispatch-results/result-text.js';
 import { NO_TRANSIT } from '../nodes/no-transit.js';
 import { isSpaceKey, isUnderNodesRoot } from '../nodes/paths.js';
 import { OpenChamberControlError } from '../openchamber-control/error.js';
@@ -93,7 +94,7 @@ export function createNodeWorkflowAgents({ dataDir, sessions, holdAnswer, outbox
       hub: turn.hub,
       recipient: { kind: 'workflow-agent', runId: turn.runId, agentKey: turn.agentKey },
       sessionId,
-      text: outcome.text,
+      text: capAnswerText(outcome.text, sessionId),
       description: turn.title,
       metadata,
       wake: false,

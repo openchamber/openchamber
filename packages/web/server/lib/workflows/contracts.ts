@@ -72,7 +72,7 @@ export interface WorkflowAgentSessions {
     signal: AbortSignal;
     onSession: (id: string) => void | Promise<void>;
     onPrompt?: (afterIdleId: string | null) => void | Promise<void>;
-    onPlaced?: (placement: AgentPlacement) => Promise<void>;
+    onPlaced?: (placement: AgentPlacement | undefined) => Promise<void>;
     placement?: AgentPlacement | undefined;
     acquireTarget?: (nodeId: string | null) => Promise<() => void>;
     createId?: string | undefined;
