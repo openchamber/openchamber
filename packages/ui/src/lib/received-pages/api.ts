@@ -19,10 +19,6 @@ const optionalText = z.string().nullish().catch(null).transform((value) => value
 const senderSchema = z.object({
   label: z.string(),
   contact: z.enum(['confirmed', 'unconfirmed', 'keys-changed']).catch('unconfirmed'),
-  safetyCode: z.string(),
-  previousSafetyCode: optionalText,
-  accountId: optionalText,
-  root: optionalText,
 }).nullish().catch(null).transform((value) => value ?? null);
 
 export type ReceivedPageSender = NonNullable<z.infer<typeof senderSchema>>;
@@ -156,9 +152,4 @@ export async function fetchReceivedPageDocument(receivedId: string): Promise<str
 export async function answerReceivedPage(receivedId: string, answer: { data: JsonValue; summary: string }): Promise<ReceivedPage> {
   if (isPhonePageId(receivedId)) return (await phonePages()).answer(receivedId, answer);
   return readPage(await runtimeFetch(pagePath(receivedId, '/answer'), json(answer)), 'Could not send the answer');
-}
-
-export async function compareReceivedPageSender(receivedId: string, shown: Pick<ReceivedPageSender, 'accountId' | 'root'>): Promise<ReceivedPage> {
-  if (isPhonePageId(receivedId)) return (await phonePages()).compare(receivedId, shown);
-  return readPage(await runtimeFetch(pagePath(receivedId, '/contact'), json({ action: 'compared', accountId: shown.accountId, root: shown.root })), 'Could not mark the sender as compared');
 }

@@ -13,7 +13,6 @@ import {
   pageContextDigest,
   pageManifestMessage,
   randomBytes,
-  safetyCode,
   sealPageDocument,
   signHead,
   softwareDeviceKeys,
@@ -91,14 +90,14 @@ const setup = async () => {
   const people = new Map<string, SignedHead[]>([[sender.accountId, sender.heads]]);
   const calls: string[] = [];
   const failures = new Map<string, number>();
-  const hooks: { onShare: (shareId: string) => void; onHeads: () => Promise<void> } = { onShare: () => undefined, onHeads: async () => undefined };
+  const hooks = { onShare: (_shareId: string) => {}, pageDelivery: true };
   const fetchImpl: typeof fetch = Object.assign(async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(String(input));
     calls.push(`${init?.method ?? 'GET'} ${url.origin}${url.pathname}`);
     const failure = failures.get(url.pathname);
     if (failure) return json({ error: 'refused' }, failure);
     if (url.origin === API) {
-      await hooks.onHeads();
+      if (url.pathname === '/v1/account') return json({ account: { pageDelivery: hooks.pageDelivery } });
       const heads = people.get(url.pathname.split('/')[3] ?? '');
       return heads ? json({ incarnation: 'x', heads: heads.map((head) => ({ bytes: toBase64Url(head.bytes), signature: toBase64Url(head.signature) })) }) : json({ error: 'not_found' }, 404);
     }
@@ -151,20 +150,20 @@ beforeEach(async () => {
 });
 
 describe('pages to the phone\'s own account', () => {
-  test('opens a new page once, keeps its document sealed, and pins nobody on receipt', async () => {
+  test('opens a new page once, keeps its document sealed, and remembers the sender on receipt', async () => {
     const { pages, send, sender, calls, secrets, documents } = world;
     const sent = await send(sender);
     await pages.sync();
     await pages.sync();
     expect(calls.filter((call) => call === `GET ${RELAY}/a/${sent.shareId}`)).toHaveLength(1);
     const [item] = await pages.list();
-    expect(item).toMatchObject({ shareId: sent.shareId, title: 'Lunch', via: 'account', opened: true, sender: { label: 'Bohdan', contact: 'unconfirmed', safetyCode: await safetyCode(sender.root), accountId: sender.accountId, root: sender.root } });
+    expect(item).toMatchObject({ shareId: sent.shareId, title: 'Lunch', via: 'account', opened: true, sender: { label: 'Bohdan', contact: 'unconfirmed' } });
     const page = await pages.get(item?.receivedId ?? '');
     expect(page.source).toEqual({ format: 'message', text: 'Pizza?', summary: null });
     expect(await pages.html(item?.receivedId ?? '')).toBe('<p>Pizza?</p>');
     expect(new TextDecoder().decode([...documents.values()][0])).not.toContain('Pizza');
     const [stored] = [...secrets.values()];
-    expect(JSON.parse(stored ?? '{}').pins).toEqual({});
+    expect(JSON.parse(stored ?? '{}').pins[sender.accountId].root).toBe(sender.root);
   });
 
   test('answers through the relay with a reply the sender can open, once', async () => {
@@ -182,34 +181,32 @@ describe('pages to the phone\'s own account', () => {
     expect(again instanceof SharePageRequestError && again.status === 409).toBe(true);
   });
 
-  test('pins the sender only on compare, trusts later pages by that pin, and warns when their keys change', async () => {
+  test('warns when the sender resets their keys and keeps the original pin', async () => {
     const { pages, send, sender, people, secrets } = world;
     await send(sender);
     await pages.sync();
-    const [first] = await pages.list();
-    const id = first?.receivedId ?? '';
-    const wrong = await pages.compare(id, { accountId: sender.accountId, root: 'other' }).catch((error: Error) => error);
-    expect(wrong instanceof SharePageRequestError && wrong.code === 'safety_code_changed').toBe(true);
-    expect(JSON.parse([...secrets.values()][0] ?? '{}').pins).toEqual({});
-    expect((await pages.compare(id, { accountId: sender.accountId, root: sender.root })).sender?.contact).toBe('confirmed');
-
-    await send(sender);
-    await pages.sync();
-    expect((await pages.list()).map((page) => page.sender?.contact)).toEqual(['confirmed', 'confirmed']);
-
     const reset = await newAccount(sender.accountId);
     people.set(sender.accountId, reset.heads);
-    await send(reset);
+    const sent = await send(reset);
     await pages.sync();
-    const changed = (await pages.list()).find((page) => page.sender?.root === reset.root);
-    expect(changed?.sender).toMatchObject({ contact: 'keys-changed', previousSafetyCode: await safetyCode(sender.root), safetyCode: await safetyCode(reset.root) });
+    const changed = (await pages.list()).find((page) => page.shareId === sent.shareId);
+    expect(changed?.sender).toMatchObject({ contact: 'keys-changed' });
+    expect(JSON.parse([...secrets.values()][0] ?? '{}').pins[sender.accountId].root).toBe(sender.root);
+  });
+
+  test('does not open the relay inbox when the account cannot deliver pages', async () => {
+    const { pages, send, sender, calls, hooks } = world;
+    await send(sender);
+    hooks.pageDelivery = false;
+    await pages.sync();
+    expect(calls).toEqual([`GET ${API}/v1/account`]);
+    expect(await pages.list()).toEqual([]);
   });
 
   test('sign-out removes that account\'s pages, pins and seen record', async () => {
     const { pages, send, sender, recipient, secrets, documents } = world;
     await send(sender);
     await pages.sync();
-    await pages.compare((await pages.list())[0]?.receivedId ?? '', { accountId: sender.accountId, root: sender.root });
     await pages.forget(recipient.accountId, recipient.device.id);
     expect(secrets.size).toBe(0);
     expect(documents.size).toBe(0);
@@ -232,10 +229,10 @@ describe('pages to the phone\'s own account', () => {
     const { pages, send, sender, people, calls } = world;
     const gone = await newAccount();
     await send(gone);
-    await send(sender);
+    const available = await send(sender);
     people.delete(gone.accountId);
     await pages.sync();
-    expect((await pages.list()).map((page) => page.sender?.accountId)).toEqual([sender.accountId]);
+    expect((await pages.list()).map((page) => page.shareId)).toEqual([available.shareId]);
     const before = calls.length;
     await pages.sync();
     expect(calls.slice(before).filter((call) => call.includes(gone.accountId))).toEqual([]);
@@ -255,18 +252,6 @@ describe('pages to the phone\'s own account', () => {
     failures.clear();
     await pages.sync();
     expect((await pages.list()).map((page) => page.shareId).sort()).toEqual([first.shareId, second.shareId].sort());
-  });
-
-  test('comparing a page from before their keys changed does not move the pin', async () => {
-    const { pages, send, sender, people, secrets } = world;
-    await send(sender);
-    await pages.sync();
-    const [old] = await pages.list();
-    const reset = await newAccount(sender.accountId);
-    people.set(sender.accountId, reset.heads);
-    const refusal = await pages.compare(old?.receivedId ?? '', { accountId: sender.accountId, root: sender.root }).catch((error: Error) => error);
-    expect(refusal instanceof SharePageRequestError && refusal.code === 'keys_changed_since_page').toBe(true);
-    expect(JSON.parse([...secrets.values()][0] ?? '{}').pins).toEqual({});
   });
 
   test('a sync caught by sign-out writes nothing back', async () => {
@@ -292,7 +277,7 @@ describe('pages to the phone\'s own account', () => {
     expect(calls.slice(before).filter((call) => call.endsWith(`/a/${broken.shareId}`))).toEqual([]);
   });
 
-  test('an account that is signing out takes no new round, answer or compare until sign-out ends', async () => {
+  test('an account that is signing out takes no new round or answer until sign-out ends', async () => {
     const { pages, send, sender, recipient, calls } = world;
     await send(sender);
     await pages.sync();
@@ -308,28 +293,4 @@ describe('pages to the phone\'s own account', () => {
     expect(await pages.list()).toHaveLength(1);
   });
 
-  test('a comparison that started before another moved the pin is refused, never restoring the older root', async () => {
-    const { pages, send, sender, people, secrets } = world;
-    await send(sender);
-    await pages.sync();
-    const older = (await pages.list())[0]?.receivedId ?? '';
-    const reset = await newAccount(sender.accountId);
-    people.set(sender.accountId, reset.heads);
-    await send(reset);
-    await pages.sync();
-    const newer = (await pages.list()).find((page) => page.sender?.root === reset.root)?.receivedId ?? '';
-    people.set(sender.accountId, sender.heads);
-    let raced = false;
-    world.hooks.onHeads = async () => {
-      if (raced) return;
-      raced = true;
-      people.set(sender.accountId, reset.heads);
-      await pages.compare(newer, { accountId: sender.accountId, root: reset.root });
-      people.set(sender.accountId, sender.heads);
-    };
-    const refusal = await pages.compare(older, { accountId: sender.accountId, root: sender.root }).catch((error: Error) => error);
-    expect(refusal instanceof SharePageRequestError && refusal.code === 'safety_code_changed').toBe(true);
-    expect(JSON.parse([...secrets.values()][0] ?? '{}').pins[sender.accountId].root).toBe(reset.root);
-  });
 });
-

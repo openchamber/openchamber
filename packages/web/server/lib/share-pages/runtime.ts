@@ -1,4 +1,3 @@
-import { accountsEnabled } from '../openchamber-account/endpoint.js';
 import { createMessageId } from '../dispatch-results/runtime.js';
 import { OpenChamberControlError, controlErrorFields } from '../openchamber-control/error.js';
 import type { Request } from '../shared/http-contracts.js';
@@ -7,7 +6,7 @@ import type { JsonValue } from './contracts.js';
 import type { createSharePageStore, ShareGroup } from './store.js';
 import type { createShareRelayClient, ShareState } from './relay-client.js';
 import type { AccountShareState } from './account-client.js';
-import { accountEnterpriseRefusal } from './account-client.js';
+import { accountDeliveryRefusal } from './account-client.js';
 import { accountShareIdOf, accountViewOf, emptyAccountFields, isAccountRecipient, isMaybePosted, type AccountSender } from './account-send.js';
 import { buildShareAnswerText, readAnswer } from './answer-message.js';
 import { parseShareRequest, SHARE_MAX_MESSAGE_LENGTH, type ShareRequest } from './share-input.js';
@@ -56,7 +55,6 @@ const groupWasSent = (group: ShareGroup) => group.recipients.some((recipient) =>
 
 const LIVE_STATUSES = new Set(['open', 'locked']);
 const WAITING_STATUSES = new Set(['draft', 'preparing', 'confirm', 'no-account', 'open', 'locked', 'failed']);
-const CONTACT_ACTIONS = new Set(['send-anyway', 'compared', 'use-link']);
 const EXPIRED_LISTED_MS = 7 * 24 * 60 * 60_000;
 
 type ShareRecipient = ShareGroup['recipients'][number];
@@ -66,8 +64,6 @@ const sentAtOf = (group: ShareGroup, recipient: ShareRecipient) => recipient.sen
 
 export interface ContactChoiceInput {
   action?: unknown;
-  accountId?: unknown;
-  root?: unknown;
 }
 
 export interface MessageDraftInput {
@@ -169,15 +165,7 @@ export const createSharePagesRuntime = ({
     pin: recipient.shareId ? recipient.pin : null,
   });
 
-  const contactCodes = async (recipients: ShareRecipient[]) => {
-    const codes = new Map<string, Awaited<ReturnType<AccountSender['contactCodeOf']>>>();
-    for (const recipient of recipients) codes.set(recipient.recipientId, accounts ? await accounts.contactCodeOf(recipient) : null);
-    return codes;
-  };
-
-  const viewOf = async (group: ShareGroup) => viewWith(group, await contactCodes(group.recipients));
-
-  const viewWith = (group: ShareGroup, codes: Awaited<ReturnType<typeof contactCodes>>) => ({
+  const viewOf = (group: ShareGroup) => ({
     title: group.title,
     kind: group.kind,
     expectAnswer: group.expectAnswer,
@@ -189,7 +177,7 @@ export const createSharePagesRuntime = ({
     recipients: group.recipients.map((recipient) => ({
       recipientId: recipient.recipientId,
       label: recipient.label,
-      ...accountViewOf(recipient, codes.get(recipient.recipientId) ?? null),
+      ...accountViewOf(recipient),
       status: recipient.status,
       ...linkOf(recipient),
       expiresAt: deadlineOf(group, recipient),
@@ -213,7 +201,6 @@ export const createSharePagesRuntime = ({
     for (const group of (await store.list()).filter((entry) => isRelayBaseAllowed(entry.relayBase))) {
       const waiting = group.recipients.filter((recipient) => isWaiting(group, recipient));
       if (waiting.length === 0) continue;
-      const codes = await contactCodes(waiting);
       pages.push({
         sessionId: group.sessionId,
         callId: group.callId,
@@ -222,7 +209,7 @@ export const createSharePagesRuntime = ({
         recipients: waiting.map((recipient) => ({
           recipientId: recipient.recipientId,
           label: recipient.label,
-          ...accountViewOf(recipient, codes.get(recipient.recipientId) ?? null),
+          ...accountViewOf(recipient),
           status: recipient.status,
           ...linkOf(recipient),
           sentAt: sentAtOf(group, recipient),
@@ -257,9 +244,11 @@ export const createSharePagesRuntime = ({
     const id = shareGroupId(crypto, sessionId, callId);
     const existing = await store.get(id);
     if (existing) return shareToolSnapshot(existing);
-    if (share.recipients.some(({ email }) => email)) {
-      if (!accounts || !accountsEnabled()) throw new OpenChamberControlError('Sending pages to people\'s accounts is not available on this server; name them without an email', 503);
-      if (!accounts.available()) throw accountEnterpriseRefusal();
+    const emails = share.recipients.flatMap(({ email }) => email ? [email] : []);
+    let accountDelivery: Awaited<ReturnType<AccountSender['resolveRecipients']>> | null = null;
+    if (emails.length) {
+      if (!accounts) throw accountDeliveryRefusal();
+      accountDelivery = await accounts.resolveRecipients(emails);
     }
     const createdAt = now();
     const group: ShareGroup = {
@@ -295,7 +284,15 @@ export const createSharePagesRuntime = ({
     };
     share.recipients.forEach(({ email }, index) => {
       const recipient = group.recipients[index];
-      if (email && recipient) Object.assign(recipient, { via: 'account', email, account: emptyAccountFields() });
+      if (email && recipient && accountDelivery) Object.assign(recipient, {
+        via: 'account',
+        email,
+        account: {
+          ...emptyAccountFields(),
+          ownAccountId: accountDelivery.ownAccountId,
+          contactAccountId: accountDelivery.accountIds.get(email) ?? null,
+        },
+      });
     });
     try {
       await persist(group);
@@ -728,33 +725,20 @@ export const createSharePagesRuntime = ({
     if (known) await poll();
   };
 
-  const chooseContact = async (sessionId: string | undefined, callId: string | undefined, recipientId: string | undefined, { action, accountId, root }: ContactChoiceInput = {}) => {
-    if (!isString(action) || !CONTACT_ACTIONS.has(action)) throw new OpenChamberControlError('action must be send-anyway, compared or use-link', 400);
+  const chooseContact = async (sessionId: string | undefined, callId: string | undefined, recipientId: string | undefined, { action }: ContactChoiceInput = {}) => {
+    if (action !== 'use-link') throw new OpenChamberControlError('action must be use-link', 400);
     const { group, recipient } = await findRecipient(sessionId, callId, recipientId);
     return withLock(group.id, async () => {
       if (!isAccountRecipient(recipient)) throw new OpenChamberControlError('This person gets a link, not a page in their account', 409);
-      if (action === 'use-link') {
-        if (!['draft', 'preparing', 'confirm', 'no-account', 'failed'].includes(recipient.status)) {
-          throw new OpenChamberControlError('The page is already in their account; withdraw it first', 409);
-        }
-        await withdraw(group, recipient);
-        await accounts?.discard(group, recipient);
-        Object.assign(recipient, {
-          via: 'link', account: null, status: recipient.status === 'draft' ? 'draft' : 'preparing', error: null,
-          shareId: null, url: null, relayClosed: false, opens: [], answeredAt: null, answer: null, delivery: null,
-        });
-      } else {
-        if (!accounts) throw new OpenChamberControlError('This server cannot send pages to people\'s accounts', 503);
-        if (!isString(accountId) || !isString(root)) throw new OpenChamberControlError('accountId and root of the safety code the person saw are required', 400);
-        const ready = await accounts.choose(recipient, { action: action === 'compared' ? 'compared' : 'send-anyway', accountId, root }).catch(async (error) => {
-          await persist(group);
-          throw error;
-        });
-        if (!ready) {
-          await persist(group);
-          return viewOf(group);
-        }
+      if (!['draft', 'preparing', 'confirm', 'no-account', 'failed'].includes(recipient.status)) {
+        throw new OpenChamberControlError('The page is already in their account; withdraw it first', 409);
       }
+      await withdraw(group, recipient);
+      await accounts?.discard(group, recipient);
+      Object.assign(recipient, {
+        via: 'link', account: null, status: recipient.status === 'draft' ? 'draft' : 'preparing', error: null,
+        shareId: null, url: null, relayClosed: false, opens: [], answeredAt: null, answer: null, delivery: null,
+      });
       await persist(group);
       return recipient.status === 'preparing' && group.documentState === 'ready' ? uploadPending(group, {}, ['preparing']) : viewOf(group);
     });

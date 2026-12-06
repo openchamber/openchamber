@@ -55,7 +55,7 @@ describe('share page routes', () => {
     const before = await request(app).get(BASE).expect(200);
     expect(before.body).toMatchObject({ title: 'Schema', kind: 'questionnaire', expectAnswer: true, summary: 'Pick a schema', documentState: 'preparing' });
     expect(before.body.recipients[0]).toEqual({
-      recipientId: 'r1', label: 'Yulia', delivery: 'link', email: null, contact: null, contactCode: null, confirm: null, status: 'preparing', link: null, pin: null, opens: [], answeredAt: null, answerSummary: null, error: null,
+      recipientId: 'r1', label: 'Yulia', delivery: 'link', email: null, status: 'preparing', link: null, pin: null, opens: [], answeredAt: null, answerSummary: null, error: null,
       expiresAt: expect.any(Number),
     });
 
@@ -70,15 +70,11 @@ describe('share page routes', () => {
     expect(cancelled.body.recipients[0].status).toBe('cancelled');
   });
 
-  it('take a contact choice for several pages only as a list of pages that all wait on that code', async () => {
+  it('rejects comparison on the link fallback route', async () => {
     const { app } = await createApp();
     const contact = `${BASE}/recipients/r1/contact`;
-    const choice = { action: 'compared', accountId: 'acc_1', root: 'root_1' };
-    expect((await request(app).post(contact).send({ ...choice, also: 'call_2' })).status).toBe(400);
-    expect((await request(app).post(contact).send({ ...choice, also: [{ callId: 'call_1', recipientId: 'r1' }] })).body).toMatchObject({ error: 'A page is listed twice' });
-    const refused = await request(app).post(contact).send({ ...choice, also: [] });
-    expect(refused.status).toBe(409);
-    expect(refused.body.code).toBe('safety_code_changed');
+    await request(app).post(contact).send({ action: 'compared' }).expect(400);
+    await request(app).post(contact).send({ action: 'use-link' }).expect(409);
   });
 
   it('answer 404 for an unknown call and 403 enterprise_mode when sharing is unavailable', async () => {

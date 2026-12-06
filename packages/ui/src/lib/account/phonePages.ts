@@ -4,6 +4,7 @@ import {
   PageMalformedError,
   answerReceivedPage,
   fetchAccountHeads,
+  fetchAccountPageDelivery,
   fetchPageInbox,
   fetchPageShare,
   fromBase64Url,
@@ -11,7 +12,6 @@ import {
   openReceivedPage,
   pageContextDigest,
   PageRefusedError,
-  safetyCode,
   toBase64Url,
   verifyContact,
   type AccountCredential,
@@ -77,7 +77,6 @@ const pageSchema = z.object({
   senderLabel: z.string(),
   sender: contactPinSchema,
   contact: z.enum(['confirmed', 'unconfirmed', 'keys-changed']),
-  previousRoot: z.string().nullable(),
   pageKey: z.string(),
   context: z.string(),
   manifest: z.string(),
@@ -139,15 +138,14 @@ const isDefinitive = (error: unknown) => error instanceof PageRefusedError
   || error instanceof z.ZodError
   || (error instanceof PageEndpointError && error.status === 404);
 
-type SenderCheck = { contact: VerifiedContact; state: PhonePage['contact']; previousRoot: string | null };
+type SenderCheck = { contact: VerifiedContact; state: PhonePage['contact'] };
 
 const senderOf = async (accountId: string, heads: Parameters<typeof verifyContact>[1], pin: ContactPin | null): Promise<SenderCheck> => {
-  if (!pin) return { contact: await verifyContact(accountId, heads, null), state: 'unconfirmed', previousRoot: null };
   try {
-    return { contact: await verifyContact(accountId, heads, pin), state: 'confirmed', previousRoot: null };
+    return { contact: await verifyContact(accountId, heads, pin), state: 'unconfirmed' };
   } catch (error) {
     if (!(error instanceof ContactError) || error.problem !== 'root-changed') throw error;
-    return { contact: await verifyContact(accountId, heads, null), state: 'keys-changed', previousRoot: pin.root };
+    return { contact: await verifyContact(accountId, heads, null), state: 'keys-changed' };
   }
 };
 
@@ -241,7 +239,6 @@ export const createPhonePages = ({ gate, credentials, identity, relayOf, fetch, 
       senderLabel: result.context.from.name.trim() || entry.fromAccountId,
       sender: pinOf(sender.contact),
       contact: sender.state,
-      previousRoot: sender.previousRoot,
       pageKey: toBase64Url(result.pageKey),
       context: toBase64Url(result.contextBytes),
       manifest: toBase64Url(result.manifest),
@@ -253,7 +250,7 @@ export const createPhonePages = ({ gate, credentials, identity, relayOf, fetch, 
   const syncAccount = async (credential: AccountCredential, startedAt: (accountId: string) => number) => {
     const live = await session(credential, startedAt);
     const own = live ? await identity(credential.accountId) : null;
-    if (!live || !own) return;
+    if (!live || !own || !await fetchAccountPageDelivery(live.api)) return;
     const entries = await fetchPageInbox(live.relay);
     await commit(credential, live.alive, async (index) => {
       for (const entry of entries) {
@@ -291,7 +288,7 @@ export const createPhonePages = ({ gate, credentials, identity, relayOf, fetch, 
             throw new StaleRequestError();
           }
           const pin = index.pins[page.sender.accountId];
-          if (page.contact === 'confirmed' && pin && pin.root === page.sender.root && page.sender.head.seq > pin.head.seq) index.pins[page.sender.accountId] = page.sender;
+          if (page.contact !== 'keys-changed' && (!pin || page.sender.head.seq > pin.head.seq)) index.pins[page.sender.accountId] = page.sender;
           index.pages[entry.shareId] = page;
           markSeen(index, entry.shareId, page.expiresAt, 'imported');
           opened.set(phonePageId(credential.accountId, entry.shareId), document);
@@ -328,10 +325,6 @@ export const createPhonePages = ({ gate, credentials, identity, relayOf, fetch, 
     sender: {
       label: page.senderLabel,
       contact: page.contact,
-      safetyCode: await safetyCode(page.sender.root),
-      previousSafetyCode: page.previousRoot ? await safetyCode(page.previousRoot) : null,
-      accountId: page.sender.accountId,
-      root: page.sender.root,
     },
   });
 
@@ -416,41 +409,6 @@ export const createPhonePages = ({ gate, credentials, identity, relayOf, fetch, 
     return result;
   };
 
-  const compare = async (id: string, shown: { accountId: string | null; root: string | null }) => {
-    const startedAt = phoneAccountGenerations();
-    const { credential, page: current } = await find(id);
-    const live = await session(credential, startedAt);
-    if (!live) throw notReady();
-    const accountId = current.sender.accountId;
-    const pinBefore = JSON.stringify((await readIndex(credential)).pins[accountId] ?? null);
-    const heads = await fetchAccountHeads(live.api, accountId);
-    const directory = await verifyContact(accountId, heads, null);
-    await commit(credential, live.alive, async (index) => {
-      const page = index.pages[current.shareId];
-      if (!page) throw notFound();
-      if (shown.root !== page.sender.root || (shown.accountId !== null && shown.accountId !== page.sender.accountId)) {
-        throw refused('Their safety code changed meanwhile; compare the new one', 'safety_code_changed');
-      }
-      if (page.sender.root !== directory.root) throw refused('Their keys changed since this page', 'keys_changed_since_page');
-      const pin = index.pins[accountId] ?? null;
-      if (JSON.stringify(pin) !== pinBefore) throw refused('Their safety code changed meanwhile; compare the new one', 'safety_code_changed');
-      let next = pinOf(directory);
-      if (pin && pin.root === directory.root) {
-        const advanced = await verifyContact(accountId, heads, pin).catch((error: unknown) => {
-          if (error instanceof ContactError) throw refused('Their keys changed since this page', 'keys_changed_since_page');
-          throw error;
-        });
-        next = advanced.head.seq >= pin.head.seq ? pinOf(advanced) : pin;
-      }
-      index.pins[accountId] = next;
-      for (const other of Object.values(index.pages)) {
-        if (other.sender.accountId === accountId && other.sender.root === next.root) Object.assign(other, { contact: 'confirmed', previousRoot: null });
-      }
-    });
-    announce();
-    return get(id);
-  };
-
   const forget = async (accountId: string, deviceId: string) => {
     const own = { accountId, deviceId };
     forgotten.add(indexAlias(own));
@@ -470,7 +428,7 @@ export const createPhonePages = ({ gate, credentials, identity, relayOf, fetch, 
     return () => { listeners.delete(listener); };
   };
 
-  return { sync, list, get, html, answer, compare, forget, subscribe };
+  return { sync, list, get, html, answer, forget, subscribe };
 };
 
 export type PhonePages = ReturnType<typeof createPhonePages>;

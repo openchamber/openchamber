@@ -9,27 +9,9 @@ const SHARE_RECIPIENT_STATUSES = ['draft', 'preparing', 'confirm', 'no-account',
 const optionalText = z.string().nullish().catch(null).transform((value) => value || null);
 const optionalTime = z.number().finite().nullish().catch(null).transform((value) => value ?? null);
 
-const confirmSchema = z.object({
-  reason: z.enum(['first-contact', 'keys-changed']),
-  safetyCode: z.string().min(1),
-  previousSafetyCode: optionalText,
-  accountId: optionalText,
-  root: optionalText,
-}).nullish().catch(null).transform((value) => value ?? null);
-
-export type ShareContactConfirm = NonNullable<z.infer<typeof confirmSchema>>;
-
 const accountFields = {
   delivery: z.enum(['link', 'account']).catch('link'),
   email: optionalText,
-  contact: z.enum(['confirmed', 'unconfirmed']).nullish().catch(null).transform((value) => value ?? null),
-  contactCode: z.object({
-    accountId: z.string().min(1),
-    root: z.string().min(1),
-    safetyCode: z.string().min(1),
-    status: z.enum(['current', 'superseded', 'blocked']),
-  }).nullish().catch(null).transform((value) => value ?? null),
-  confirm: confirmSchema,
 };
 
 const recipientSchema = z.object({
@@ -84,10 +66,6 @@ export const isSharingTurnedOff = (error: Error): boolean => (
   error instanceof SharePageRequestError && error.status === 403 && error.code === 'enterprise_mode'
 );
 
-export const isSafetyCodeChanged = (error: Error): boolean => (
-  error instanceof SharePageRequestError && error.status === 409 && error.code === 'safety_code_changed'
-);
-
 const groupPath = (sessionId: string, callId: string) => (
   `/api/openchamber/sessions/${encodeURIComponent(sessionId)}/share-pages/${encodeURIComponent(callId)}`
 );
@@ -138,36 +116,10 @@ export async function resendSharePageRecipient(sessionId: string, callId: string
   return sharePageGroupSchema.parse(await response.json());
 }
 
-export type ShareContactAction = 'send-anyway' | 'compared' | 'use-link';
-
-export async function chooseSharePageContact(
-  sessionId: string,
-  callId: string,
-  recipientId: string,
-  action: ShareContactAction,
-  shown: Pick<ShareContactConfirm, 'accountId' | 'root'> | null,
-): Promise<SharePageGroup> {
-  const body = action === 'use-link' || !shown ? postJson({ action }) : postJson({ action, accountId: shown.accountId, root: shown.root });
-  const response = await runtimeFetch(`${groupPath(sessionId, callId)}/recipients/${encodeURIComponent(recipientId)}/contact`, body);
-  if (!response.ok) throw await shareRequestFailure(response, 'Could not record the choice');
+export async function convertSharePageRecipientToLink(sessionId: string, callId: string, recipientId: string): Promise<SharePageGroup> {
+  const response = await runtimeFetch(`${groupPath(sessionId, callId)}/recipients/${encodeURIComponent(recipientId)}/contact`, postJson({ action: 'use-link' }));
+  if (!response.ok) throw await shareRequestFailure(response, 'Could not switch to a link');
   return sharePageGroupSchema.parse(await response.json());
-}
-
-const bundledChoiceSchema = z.object({ pages: z.array(z.object({ callId: z.string().min(1), page: sharePageGroupSchema })) });
-
-type BundledSharePage = { callId: string; recipientId: string };
-
-export async function chooseSharePageContactBundle(
-  sessionId: string,
-  pages: readonly [BundledSharePage, ...BundledSharePage[]],
-  action: Exclude<ShareContactAction, 'use-link'>,
-  shown: Pick<ShareContactConfirm, 'accountId' | 'root'>,
-): Promise<z.infer<typeof bundledChoiceSchema>['pages']> {
-  const [first, ...also] = pages;
-  const body = postJson({ action, accountId: shown.accountId, root: shown.root, also: also.map(({ callId, recipientId }) => ({ callId, recipientId })) });
-  const response = await runtimeFetch(`${groupPath(sessionId, first.callId)}/recipients/${encodeURIComponent(first.recipientId)}/contact`, body);
-  if (!response.ok) throw await shareRequestFailure(response, 'Could not record the choice');
-  return bundledChoiceSchema.parse(await response.json()).pages;
 }
 
 export async function sendSharePageMessage(sessionId: string, callId: string, message: string): Promise<SharePageGroup> {

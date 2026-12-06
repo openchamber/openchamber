@@ -5,7 +5,6 @@ import {
   openReceivedPage,
   PageMalformedError,
   PageRefusedError,
-  safetyCode,
   signPageReply,
   toBase64Url,
   type JsonValue as CoreJsonValue,
@@ -139,17 +138,16 @@ export const createAccountInbox = ({
         deviceId: identity.deviceId,
         fromAccountId: sender.accountId,
         senderLabel: opened.context.from.name.trim() || sender.accountId,
-        senderRoot: sender.root,
-        senderHead: sender.head,
-        contact: outcome.outcome === 'keys-changed' ? 'keys-changed' : outcome.outcome === 'ready' && outcome.stored.confirmed ? 'confirmed' : 'unconfirmed',
-        safetyCode: await safetyCode(sender.root),
-        previousSafetyCode: outcome.outcome === 'keys-changed' ? outcome.previousSafetyCode : null,
+        contact: outcome.outcome === 'keys-changed' ? 'keys-changed' : 'unconfirmed',
         pageKey: toBase64Url(opened.pageKey),
         context: toBase64Url(opened.contextBytes),
         manifest: toBase64Url(opened.manifest),
       },
     };
     await store.saveDocument(record.id, document.html);
+    if (outcome.outcome === 'first-contact') {
+      await contacts.pin(own, sender, { email: null, label: opened.context.from.name, name: null });
+    }
     await persist(record);
     await markSeen(identity, entry.shareId, opened.context.deadline, 'imported');
   };
@@ -157,7 +155,7 @@ export const createAccountInbox = ({
   const syncAccount = async (accountId: string) => {
     if (isEnterpriseMode() || !keys) return;
     const identity = await keys.pageIdentity(accountId);
-    if (!identity) return;
+    if (!identity || !await client.deliveryAvailable(identity.credential)) return;
     const base = client.relayOf(identity.credential);
     const entries = await client.inbox(identity.credential);
     const known = (await seen.read()).shares;
@@ -252,29 +250,7 @@ export const createAccountInbox = ({
     return client.answer(identity.credential, record.shareId, signed);
   };
 
-  const compare = async (record: AccountRecord, root: string) => {
-    if (root !== record.account.senderRoot) throw new OpenChamberControlError('That is not the safety code this page shows', 409, { code: 'safety_code_changed' });
-    const identity = await identityOf(record);
-    const own = identity.credential.accountId;
-    const outcome = await resolveByAccount(contacts, client, identity.credential, record.account.fromAccountId);
-    if (outcome.outcome === 'refused' || outcome.outcome === 'no-account' || outcome.contact.root !== root) {
-      throw new OpenChamberControlError('Their keys changed again; the page shows the code to compare', 409, { code: 'safety_code_changed' });
-    }
-    if (outcome.outcome === 'ready') await contacts.markConfirmed(own, outcome.contact.accountId, root);
-    else {
-      await contacts.pin(own, outcome.contact, {
-        email: null, emailOwner: null, label: record.account.senderLabel, name: record.account.senderLabel, confirmed: true,
-        replaces: outcome.outcome === 'keys-changed' ? outcome.stored.root : null,
-      });
-    }
-    for (const other of await store.list()) {
-      if (!isAccountPage(other) || other.account.ownAccountId !== own || other.account.fromAccountId !== record.account.fromAccountId || other.account.senderRoot !== root) continue;
-      Object.assign(other.account, { contact: 'confirmed', previousSafetyCode: null });
-      await persist(other);
-    }
-  };
-
-  return { attach, stop, sync, serving, serves, forgetAccount, answer, compare };
+  return { attach, stop, sync, serving, serves, forgetAccount, answer };
 };
 
 export type AccountInbox = ReturnType<typeof createAccountInbox>;

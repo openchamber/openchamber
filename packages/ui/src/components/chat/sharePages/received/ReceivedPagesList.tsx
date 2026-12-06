@@ -8,7 +8,7 @@ import type { ReceivedPageItem } from '@/lib/received-pages/api';
 
 import { useSharedPagesFeeds } from '@/hooks/useSharedPagesFeeds';
 
-import { NotComparedBadge, OpenChamberBadge } from '../accountBadges';
+import { OpenChamberBadge } from '../accountBadges';
 import { reloadReceivedPages, useReceivedPagesStore } from './receivedPagesStore';
 import { receivedStatusLook } from './status';
 
@@ -66,7 +66,6 @@ export function ReceivedPageRow({ page, onOpen }: { page: ReceivedPageItem; onOp
             <>
               <span dir="auto" className="min-w-0 shrink truncate">{page.sender.label}</span>
               <OpenChamberBadge />
-              {page.sender.contact === 'unconfirmed' ? <NotComparedBadge /> : null}
             </>
           ) : <span dir="ltr" className="min-w-0 shrink truncate">{page.host}</span>}
         </span>

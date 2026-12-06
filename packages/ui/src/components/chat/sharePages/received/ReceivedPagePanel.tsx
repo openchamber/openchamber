@@ -82,7 +82,7 @@ export function ReceivedPagePanel({ receivedId, onAddedToChat, canAddToChat = tr
   };
   return (
     <div className="@container flex h-full min-h-0 flex-col">
-      {page.via === 'account' && page.sender ? <ReceivedPageSender receivedId={receivedId} sender={page.sender} onPage={accept} reload={reload} /> : null}
+      {page.via === 'account' && page.sender ? <ReceivedPageSender sender={page.sender} /> : null}
       <div className="flex min-w-0 shrink-0 items-center gap-1.5 px-3 py-1.5 text-[0.8125rem]">
         <span className="flex min-w-0 flex-1 items-center gap-1.5" style={look.color ? { color: look.color } : undefined}>
           <Icon name={look.icon} className="size-3.5 shrink-0" />

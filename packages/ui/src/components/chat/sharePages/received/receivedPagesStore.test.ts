@@ -48,7 +48,7 @@ describe('the received pages feed', () => {
   test('counts only account pages that are waiting for this person, and removes them on answer or withdrawal', async () => {
     const plan: ReceivedPageItem = {
       ...page, receivedId: 'ra_plan', title: 'Migration plan', kind: 'plan', via: 'account',
-      sender: { label: 'Alex', contact: 'confirmed', safetyCode: '', previousSafetyCode: null, accountId: null, root: null },
+      sender: { label: 'Alex', contact: 'confirmed' },
     };
     const question = { ...plan, receivedId: 'ra_question', title: 'Which branch?', kind: 'questionnaire' };
     const readOnly = { ...plan, receivedId: 'ra_read', wantsAnswer: false };

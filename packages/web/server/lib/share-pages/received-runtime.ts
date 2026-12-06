@@ -41,10 +41,6 @@ export interface ReceivedPagesOptions {
   logger?: Pick<Console, 'warn'>;
 }
 
-export interface SenderComparisonInput {
-  root?: unknown;
-}
-
 interface ReceivedAnswerInput {
   summary?: unknown;
   data?: unknown;
@@ -101,7 +97,7 @@ export const createReceivedPagesRuntime = ({
     via: record.via ?? 'link',
     shareId: isAccountPage(record) ? record.shareId : null,
     sender: isAccountPage(record)
-      ? { label: record.account.senderLabel, accountId: record.account.fromAccountId, root: record.account.senderRoot, contact: record.account.contact, safetyCode: record.account.safetyCode, previousSafetyCode: record.account.previousSafetyCode }
+      ? { label: record.account.senderLabel, contact: record.account.contact }
       : null,
   });
 
@@ -325,13 +321,5 @@ export const createReceivedPagesRuntime = ({
     return viewOf(record);
   };
 
-  const compareSender = async (id: string | undefined, { root }: SenderComparisonInput = {}) => {
-    if (!isString(root)) throw new OpenChamberControlError('root of the safety code the person compared is required', 400);
-    const record = await findRecord(id);
-    if (!isAccountPage(record) || !inbox) throw new OpenChamberControlError('This page came by link; there is no sender to compare', 409);
-    await inbox.compare(record, root);
-    return viewOf((await store.get(record.id)) ?? record);
-  };
-
-  return { config, register, refreshStatus, get, list, document, open, answer, compareSender };
+  return { config, register, refreshStatus, get, list, document, open, answer };
 };

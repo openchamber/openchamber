@@ -6,7 +6,7 @@ import { newAccountPages } from './useAccountPageNotices';
 
 const item = (receivedId: string, via: 'link' | 'account'): ReceivedPageItem => ({
   receivedId, shareId: null, host: 'relay', status: 'open', kind: 'page', wantsAnswer: true, expiresAt: null, attemptsLeft: null, opened: true,
-  title: 'Plan', via, sender: via === 'account' ? { label: 'Yulia', contact: 'unconfirmed', safetyCode: 'ABCD', previousSafetyCode: null, accountId: null, root: null } : null,
+  title: 'Plan', via, sender: via === 'account' ? { label: 'Yulia', contact: 'unconfirmed' } : null,
   createdAt: 1, answer: null,
 });
 

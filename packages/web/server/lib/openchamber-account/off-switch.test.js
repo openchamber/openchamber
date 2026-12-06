@@ -85,10 +85,10 @@ describe('with accounts off (no OPENCHAMBER_ACCOUNT_API_URL and not launched)', 
     expect(nodeAccount.status).toBe(404);
   });
 
-  it('turns an email recipient into a link recipient and never tells the agent about accounts', async () => {
+  it('keeps email recipients recognizable as account requests so they can be refused, while the tool describes links', async () => {
     const { parseShareRequest, SHARE_TOOL_PARAMETER } = await import('../share-pages/share-input.js');
     const parsed = parseShareRequest({ recipients: ['Ann <ann@example.com>'], ui: 'root = Stack([])' });
-    expect(parsed.recipients).toEqual([{ label: 'Ann <ann@example.com>', email: null }]);
+    expect(parsed.recipients).toEqual([{ label: 'Ann', email: 'ann@example.com' }]);
     expect(JSON.stringify(SHARE_TOOL_PARAMETER)).not.toMatch(/OpenChamber account/);
   });
 });

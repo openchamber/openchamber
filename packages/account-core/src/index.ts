@@ -29,7 +29,7 @@ export type { ContactPin, VerifiedContact, ContactProblem } from './people.ts';
 export { PageRefusedError, openReceivedPage, receivePage, signPageReply, answerReceivedPage } from './pages/inbox.ts';
 export {
   accountRelayOrigin, PageEndpointError, PageMalformedError, fetchAccountHeads,
-  fetchPageInbox, fetchPageShare, postPageAnswer,
+  fetchAccountPageDelivery, fetchPageInbox, fetchPageShare, postPageAnswer,
 } from './pages/relay.ts';
 export type { PageEndpoint, PageGone, PageInboxEntry, PageShare } from './pages/relay.ts';
 export { objectHeaderSchema, readEnvelopeInfo, sealObject, openObject, envelopeDigest } from './envelope.ts';
