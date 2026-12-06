@@ -15,6 +15,7 @@ A page an agent shares with other people (`openchamber_render` with `share`) lea
 - The page runs in an opaque origin. It addresses its parent with targetOrigin `*` and accepts a message only from `window.parent`.
 - A page that takes no answer (`expectAnswer: false`) draws like one the agent only shows: no note and no Send, and the reader cannot submit.
 - Block Markdown goes through the chat's parser with the app-only features off: raw HTML stays text and links open nowhere because the page cannot navigate.
+- Shared blocks reuse the chat's GFM configuration for tildes so paths stay literal and `~~text~~` still strikes.
 - `shims/i18n.ts` exports every name the bundled components import from `@/lib/i18n`; a name missing there fails the bundle.
 - Every config that builds the app for web, desktop and mobile emits the script: the web build (`packages/web/vite-share-document.ts`), which the desktop app serves and the Capacitor app copies. The dev server builds it on the first request and after a source change.
 

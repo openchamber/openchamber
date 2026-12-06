@@ -1,20 +1,22 @@
-import { afterAll, describe, expect, mock, test } from 'bun:test';
+import { afterAll, describe, expect, test } from 'bun:test';
 import { Window } from 'happy-dom';
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
-
-// A block reads the directory itself, so a block's text needs the sync
-// runtime; these tests are about the block's structure, not where it lives.
-mock.module('@/hooks/useEffectiveDirectory', () => ({ useEffectiveDirectory: () => '/repo' }));
-mock.module('../MarkdownRenderer', () => ({ MarkdownContent: () => null }));
+import { OpenCode } from '@opencode/client';
 
 const realFetch = globalThis.fetch;
-globalThis.fetch = async () => new Response('[]', { status: 200, headers: { 'content-type': 'application/json' } });
+globalThis.fetch = async (request) => {
+  const url = new URL(request instanceof Request ? request.url : String(request), 'http://localhost/');
+  if (url.pathname === '/api/location') {
+    return Response.json({ directory: '/repo', project: { directory: '/repo' } });
+  }
+  return Response.json([]);
+};
 const browser = new Window({ url: 'http://localhost/' });
 browser.document.write('<!doctype html><html><head></head><body></body></html>');
 Object.assign(globalThis, { window: browser, document: browser.document, navigator: browser.navigator,
   localStorage: browser.localStorage, sessionStorage: browser.sessionStorage, HTMLElement: browser.HTMLElement,
-  Element: browser.Element, Node: browser.Node, Text: browser.Text, SVGElement: browser.SVGElement,
+  Element: browser.Element, Node: browser.Node, Text: browser.Text, SVGElement: browser.SVGElement, Event: browser.Event,
   customElements: browser.customElements, MutationObserver: browser.MutationObserver, DOMParser: browser.DOMParser, CustomEvent: browser.CustomEvent,
   ResizeObserver: browser.ResizeObserver, IntersectionObserver: browser.IntersectionObserver,
   requestAnimationFrame: browser.requestAnimationFrame, cancelAnimationFrame: browser.cancelAnimationFrame });
@@ -25,13 +27,35 @@ const { onTabStep } = await import('../lib/scroll/timelineScrollIntent');
 const { I18nProvider } = await import('@/lib/i18n');
 const { ThemeSystemContext } = await import('@/contexts/theme-system-context');
 const { getDefaultTheme } = await import('@/lib/theme/themes');
+const { loadMarkdownRendererModule } = await import('../markdownRendererLoader');
+const { renderMarkdownForExport } = await import('../markdown/renderMarkdownForExport');
+const { SyncRuntimeContext } = await import('@/sync/sync-runtime-context');
+const { ChildStoreManager } = await import('@/sync/child-store');
+const { SessionMessageLoader } = await import('@/sync/session-message-loader');
+const { getRuntimeKey } = await import('@/lib/runtime-switch');
+const { opencodeClient } = await import('@/lib/opencode/client');
 type Answer = Parameters<NonNullable<Extract<React.ComponentProps<typeof UiBlock>['host'], { kind: 'page' }>['submit']>>[0];
 type ReplyAnswer = Parameters<NonNullable<Extract<React.ComponentProps<typeof UiBlock>['host'], { kind: 'reply' }>['submit']>>[0];
 
 const host = document.createElement('div');
 document.body.append(host);
 const root = createRoot(host);
-afterAll(async () => { await act(() => root.unmount()); browser.happyDOM.abort(); globalThis.fetch = realFetch; });
+const childStores = new ChildStoreManager();
+const runtimeKey = getRuntimeKey();
+const runtime = {
+  childStores,
+  runtimeKey,
+  sdk: OpenCode.make({ baseUrl: browser.location.origin, fetch: globalThis.fetch }),
+  messageLoader: new SessionMessageLoader(childStores, { sdk: opencodeClient, runtimeKey }),
+  currentDirectory: { get: () => '/repo', subscribe: () => () => undefined },
+};
+afterAll(async () => {
+  await act(() => root.unmount());
+  runtime.messageLoader.dispose();
+  childStores.disposeAll();
+  browser.happyDOM.abort();
+  globalThis.fetch = realFetch;
+});
 
 // SAFETY: UiBlock reads only `currentTheme` from the theme system.
 const themeSystem = { currentTheme: getDefaultTheme(false) } as React.ContextType<typeof ThemeSystemContext>;
@@ -42,7 +66,9 @@ const render = (source: string, blockHost: React.ComponentProps<typeof UiBlock>[
   return act(() => root.render(
     <I18nProvider>
       <ThemeSystemContext.Provider value={themeSystem}>
-        <UiBlock key={key} source={source} complete host={blockHost} />
+        <SyncRuntimeContext.Provider value={runtime}>
+          <UiBlock key={key} source={source} complete host={blockHost} />
+        </SyncRuntimeContext.Provider>
       </ThemeSystemContext.Provider>
     </I18nProvider>,
   ));
@@ -59,6 +85,34 @@ const press = async (label: string) => {
   if (!button) throw new Error(`Expected a ${label} button, got ${buttons().join(', ')}`);
   await act(async () => button.click());
 };
+
+test('keeps paths literal and double tildes as strikethrough in chat blocks and image exports', async () => {
+  const source = [
+    'root = Stack([table, text, note, card, values, steps, details])',
+    'table = Table(["Path"], [["~/Documents/Projects/~ Archive/Example"], ["~/a/~ b"], ["~~Table strike~~"]])',
+    'text = Text("~/text/~ folder · ~~Text strike~~")',
+    'note = Callout("~/callout/~ folder · ~~Callout strike~~")',
+    'card = Card("~/card/~ folder · ~~Card strike~~", [Badge("Example")])',
+    'values = KeyValue([{label: "Path", value: "~/value/~ folder"}])',
+    'steps = Steps([{title: "Check path", markdown: "~/steps/~ folder · ~~Steps strike~~"}])',
+    'details = Details("~/details/~ folder · ~~Details strike~~", [Badge("Example")])',
+  ].join('\n');
+
+  await loadMarkdownRendererModule();
+  await draw(source);
+  const exported = renderMarkdownForExport(`\`\`\`openui-lang\n${source}\n\`\`\``, { purpose: 'image' });
+  await act(async () => { await exported; });
+  const image = await exported;
+  for (const block of [host, image]) {
+    expect(Array.from(block.querySelectorAll('td'), (node) => node.textContent))
+      .toEqual(['~/Documents/Projects/~ Archive/Example', '~/a/~ b', 'Table strike']);
+    for (const path of ['text', 'callout', 'card', 'value', 'steps', 'details']) {
+      expect(block.textContent).toContain(`~/${path}/~ folder`);
+    }
+    expect(Array.from(block.querySelectorAll('del'), (node) => node.textContent))
+      .toEqual(['Table strike', 'Text strike', 'Callout strike', 'Card strike', 'Steps strike', 'Details strike']);
+  }
+});
 
 test('a waiting form without buttons gets one that sends its fields', async () => {
   const answers: Answer[] = [];
@@ -77,13 +131,6 @@ test('a form with its own button gets no second one', async () => {
 });
 
 describe('a form in a reply without buttons', () => {
-  const drawReply = (source: string, submit: (answer: ReplyAnswer, text: string) => Promise<void>) => act(() => root.render(
-    <I18nProvider>
-      <ThemeSystemContext.Provider value={themeSystem}>
-        <UiBlock key={source} source={source} complete host={{ kind: 'reply', submit, answered: null }} />
-      </ThemeSystemContext.Provider>
-    </I18nProvider>,
-  ));
   const buttonNamed = (name: string) => [...host.querySelectorAll('button')].find((button) => button.textContent === name);
   const form = 'root = Stack([deploy])\ndeploy = Choice("deploy", ["Yes", "No"], "What should Deploy do?")';
 
@@ -147,7 +194,9 @@ test('a quote hint is drawn in the interface language with a literal escape, and
     <I18nProvider>
       <Ukrainian>
         <ThemeSystemContext.Provider value={themeSystem}>
-          <UiBlock key={key} source={source} complete host={blockHost} onNotDrawn={(errors) => { reported.push(errors); }} />
+          <SyncRuntimeContext.Provider value={runtime}>
+            <UiBlock key={key} source={source} complete host={blockHost} onNotDrawn={(errors) => { reported.push(errors); }} />
+          </SyncRuntimeContext.Provider>
         </ThemeSystemContext.Provider>
       </Ukrainian>
     </I18nProvider>,
