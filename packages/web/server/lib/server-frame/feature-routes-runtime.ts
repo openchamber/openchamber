@@ -53,6 +53,8 @@ import { registerProviderLogoRoutes } from '../appearance/provider-logo-routes.j
 import { registerScheduledTaskRoutes } from '../scheduled-tasks/routes.js';
 import { fillScheduledWorktreeBridge } from '../scheduled-tasks/worktree-bridge.js';
 import { shareWorktreeCreation } from '../node-self/satellite.js';
+import { shareSatelliteCredentials } from '../nodes/satellites-git.js';
+import { createRemoteCredentials } from '../git/remote-credential.js';
 import { createTrackedItemsService } from '../tracked-items/service.js';
 import { createProviderReadCache } from '../provider-read-cache/index.js';
 import { createTrackedItemReaders } from '../tracked-items/readers.js';
@@ -727,6 +729,13 @@ export const createFeatureRoutesRuntime = (dependencies: FeatureRuntimeDependenc
       fsImpl: fsPromises,
       snapshotRoot: path.join(openchamberDataDir, 'git-ssh-operation-keys'),
     });
+    shareSatelliteCredentials(createRemoteCredentials({
+      accounts: { readAccount: resolveSourceControlAccount, credentialResolver: gitCredentialResolver },
+      readDefaultIdentityId: async () => {
+        const { defaultGitIdentityId } = await readSettingsFromDisk();
+        return isString(defaultGitIdentityId) && defaultGitIdentityId ? defaultGitIdentityId : null;
+      },
+    }));
     registerSkillRoutes(app, {
       fs,
       path,

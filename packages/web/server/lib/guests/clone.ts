@@ -1,13 +1,10 @@
-import { randomUUID } from 'node:crypto';
 import dns from 'node:dns/promises';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnGit, type GitProcess, type StartGit } from '../git-process/index.js';
-import { createGitCredentialBroker } from '../git/credential-broker.js';
-import { createHttpsCredentialReference, normalizeGitRemoteEndpoint } from '../git/credential-resolver.js';
 import { managedEnvironment } from '../git/network-operations.js';
-import type { createGitCredentialResolver } from '../git/credential-resolver.js';
+import { leaseAccountHttpsCredential, type ManagedGitAccounts } from '../git/remote-credential.js';
 import type { GitIdentityAccount } from '../git/identity-storage.js';
 import { isString } from './input-guards.js';
 
@@ -24,10 +21,7 @@ type GitOptions = {
   spawnImpl?: StartGit;
 };
 type GitResult = { ok: true; stdout: string } | { ok: false; stderr?: string };
-export type GuestGitAccounts = {
-  readAccount: (account: GitIdentityAccount) => Promise<{ credentialId: string; credentialRevision: number; providerUserId: string } | null>;
-  credentialResolver: Pick<ReturnType<typeof createGitCredentialResolver>, 'resolve'>;
-};
+export type GuestGitAccounts = ManagedGitAccounts;
 type NetworkOptions = {
   gitIdentityId?: string | undefined;
   gitAccounts?: GuestGitAccounts | undefined;
@@ -249,49 +243,8 @@ const quoteSshPath = (value: string) => {
 };
 
 const accountHttpsNetwork = async (source: string, networkArgs: string[], account: GitIdentityAccount, accounts: GuestGitAccounts, timeoutMs: number): Promise<GuestGitNetwork | null> => {
-  const stored = await accounts.readAccount(account);
-  if (!stored || stored.credentialId !== account.accountId) return null;
-  const operationId = randomUUID();
-  const credential = await accounts.credentialResolver.resolve({
-    mode: 'managed',
-    credentialId: createHttpsCredentialReference({
-      provider: account.provider,
-      instance: account.instance,
-      credentialId: stored.credentialId,
-      credentialRevision: stored.credentialRevision,
-      providerUserId: stored.providerUserId,
-    }),
-    endpoint: normalizeGitRemoteEndpoint(source),
-    operationId,
-    deadline: Date.now() + timeoutMs,
-  });
-  if (!('transport' in credential) || credential.transport !== 'https') return null;
-  const broker = createGitCredentialBroker({ capacity: 1, ttlMs: timeoutMs });
-  await broker.start();
-  let lease;
-  try {
-    lease = broker.issue({ operationId, credential });
-  } catch (error) {
-    await broker.close();
-    throw error;
-  }
-  return {
-    args: [
-      '-c', 'http.proxy=',
-      '-c', 'http.sslVerify=true',
-      '-c', 'http.extraHeader=',
-      '-c', 'http.cookieFile=',
-      '-c', 'credential.interactive=false',
-      ...lease.gitConfigArgs,
-      ...networkArgs,
-    ],
-    env: lease.env,
-    baseEnv: managedEnvironment(process.env, process.platform),
-    release: async () => {
-      lease.revoke();
-      await broker.close().catch(() => {});
-    },
-  };
+  const lease = await leaseAccountHttpsCredential(source, account, accounts, timeoutMs);
+  return lease && { args: [...lease.args, ...networkArgs], env: lease.env, baseEnv: managedEnvironment(process.env, process.platform), release: lease.release };
 };
 
 export const prepareGuestGitNetwork = async (source: string, { gitIdentityId, gitAccounts, timeoutMs = CLONE_TIMEOUT_MS }: NetworkOptions = {}): Promise<GuestGitNetwork | null> => {

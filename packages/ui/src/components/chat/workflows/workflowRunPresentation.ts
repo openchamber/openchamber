@@ -4,8 +4,15 @@ import type { IconName } from '@/components/icon/icons';
 import { toast } from '@/components/ui';
 import { useI18n } from '@/lib/i18n';
 import type { I18nKey } from '@/lib/i18n/messages/en';
+import type { Message } from '@/lib/opencode/model';
+import { findSessionModelKey } from '@/lib/routing/contextWindowLimits';
 import { sendWorkflowRunAction, type WorkflowRunAction } from '@/lib/workflows/api';
-import type { WorkflowAgentState, WorkflowRunState } from '@/lib/workflows/model';
+import type { WorkflowAgent, WorkflowAgentState, WorkflowRunState } from '@/lib/workflows/model';
+import { normalizePath } from '@/lib/pathNormalization';
+import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
+import { subscribeDirectorySessionMessages, type ChildStoreManager } from '@/sync/child-store';
+import { useGlobalBlockingRequestsStore } from '@/sync/global-blocking-requests';
+import { useChildStoreManager } from '@/sync/sync-context';
 
 type StateLook = { icon: IconName; color?: string; labelKey: I18nKey };
 
@@ -29,7 +36,80 @@ const WORKFLOW_AGENT_STATE_LOOK = {
 
 export const workflowRunLook = (state: WorkflowRunState): StateLook => WORKFLOW_RUN_STATE_LOOK[state];
 
-export const workflowAgentLook = (state: WorkflowAgentState): StateLook => WORKFLOW_AGENT_STATE_LOOK[state];
+export type WorkflowAgentWait = 'permission' | 'question' | null;
+
+const WORKFLOW_AGENT_WAIT_LOOK = {
+  permission: { icon: 'alert', color: 'var(--status-warning)', labelKey: 'chat.workStatus.subagent.needsPermission' },
+  question: { icon: 'alert', color: 'var(--status-warning)', labelKey: 'chat.workStatus.subagent.askedQuestion' },
+} satisfies Record<NonNullable<WorkflowAgentWait>, StateLook>;
+
+export const workflowAgentLook = (state: WorkflowAgentState, wait: WorkflowAgentWait = null): StateLook => (
+  wait ? WORKFLOW_AGENT_WAIT_LOOK[wait] : WORKFLOW_AGENT_STATE_LOOK[state]
+);
+
+export const useWorkflowAgentWait = (sessionId: string | undefined): WorkflowAgentWait => useGlobalBlockingRequestsStore((state) => {
+  const pending = sessionId ? state.bySession.get(sessionId) : undefined;
+  if (pending?.permissions.length) return 'permission';
+  return pending?.forms.length ? 'question' : null;
+});
+
+const replyModels = new WeakMap<readonly Message[], string | null>();
+
+const latestReplyModel = (messages: readonly Message[] | undefined): string | null => {
+  if (!messages) return null;
+  const cached = replyModels.get(messages);
+  if (cached !== undefined) return cached;
+
+  let model: string | null = null;
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index];
+    if (message?.role !== 'assistant') continue;
+    const { providerID, modelID } = message;
+    if (!providerID || !modelID) continue;
+    model = `${providerID}/${modelID}`;
+    break;
+  }
+  replyModels.set(messages, model);
+  return model;
+};
+
+const subscribeAgentMessages = (childStores: ChildStoreManager, directory: string, sessionId: string, notify: () => void): (() => void) => {
+  let store = childStores.children.get(directory);
+  const subscribe = () => store && subscribeDirectorySessionMessages(store, sessionId, (change) => {
+    if (change.messagesChanged) notify();
+  });
+  let stopMessages = subscribe();
+  let active = true;
+  const stopRegistry = childStores.subscribeRegistry(() => {
+    const next = childStores.children.get(directory);
+    if (store === next) return;
+    stopMessages?.();
+    store = next;
+    stopMessages = subscribe();
+    queueMicrotask(() => { if (active) notify(); });
+  });
+  return () => {
+    active = false;
+    stopRegistry();
+    stopMessages?.();
+  };
+};
+
+export const useWorkflowAgentModel = (agent: WorkflowAgent, runDirectory: string): string | null => {
+  const sessionId = agent.model ? undefined : agent.sessionId;
+  const directory = normalizePath(agent.directory ?? runDirectory);
+  const childStores = useChildStoreManager();
+  const onRecord = useGlobalSessionsStore((state) => (sessionId ? findSessionModelKey(state.entityById.get(sessionId)) : null));
+  const answering = React.useSyncExternalStore(
+    React.useCallback(
+      (notify: () => void) => (sessionId && directory ? subscribeAgentMessages(childStores, directory, sessionId, notify) : () => undefined),
+      [childStores, directory, sessionId],
+    ),
+    () => (sessionId && directory ? latestReplyModel(childStores.children.get(directory)?.getState().message[sessionId]) : null),
+    () => null,
+  );
+  return agent.model ?? answering ?? onRecord;
+};
 
 type WorkflowRunActions = {
   pending: string | null;

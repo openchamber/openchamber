@@ -187,6 +187,13 @@ server owns run state and report delivery in `packages/web/server/lib/workflows`
   it, never as a card inside a card.
 - Run and agent states use one icon and label in the chat card and the
   work-status panel, and agent icons match the Subagents rows.
+- An agent whose session waits on a permission or a question shows that
+  state in place of its timer, read from the blocking-requests index that also
+  holds every machine's requests, and its row and live card open its session,
+  where the dock answers it. Opening an agent's session closes the mobile
+  drawer. A local agent's session belongs to the run's directory.
+- An agent row shows the model the run asked for, else the latest assistant
+  message that names a model, then the session record.
 - The panel exists on web and desktop, and on phones (hosted and native) as a
   Workflows tab of the right drawer, shown when the project has runs or saved
   workflows, with the same content and actions. Opening a run there
@@ -197,6 +204,14 @@ server owns run state and report delivery in `packages/web/server/lib/workflows`
   notice and reads no run.
 
 ## Decisions
+
+### Why agent models watch one session and ignore context measurements
+
+The latest reply can name a fallback model before it reports usage. Watching
+only the agent's session in its own directory avoids updates from other stores;
+the result is cached for the lifetime of its message array. When that store
+appears or is removed, the subscription changes immediately and React is
+notified in a microtask, since another component may create a store during render.
 
 ### Why pending approvals also read the session's runs
 
