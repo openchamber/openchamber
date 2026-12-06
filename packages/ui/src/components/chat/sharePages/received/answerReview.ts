@@ -3,7 +3,7 @@ import { MAX_ANSWER_DATA_LENGTH, MAX_ANSWER_SUMMARY_LENGTH } from '@/lib/receive
 import type { ReceivedPage } from '@/lib/received-pages/api';
 import { messageAnswer, messageAnswerSchema, planAnswer, planAnswerSchema, type PlanSummaryText } from '@/share-document/authoredAnswers';
 
-import { pageAnswerNamesButton, uiBlockAnswerData } from '../../uiBlocks/answer';
+import { uiBlockAnswerData } from '../../uiBlocks/answer';
 import type { BlockField } from '../../uiBlocks/catalog';
 
 export type ReviewField = { key: string; value: string; type: 'string' | 'scalar' | 'json' };
@@ -50,7 +50,7 @@ function formRows(data: JsonValue, form: PageQuestions): { rows: ReviewRow[]; no
   if (!answer.success) return null;
   const { button, value, values, notes, note } = answer.data;
   const rows: ReviewRow[] = [];
-  if (button && pageAnswerNamesButton(form.buttonCount, form.fields.length)) {
+  if (button && form.buttonCount > 0) {
     rows.push({ label: null, value: value ? `${button} · ${value}` : button, note: null });
   }
   for (const field of form.fields) {
