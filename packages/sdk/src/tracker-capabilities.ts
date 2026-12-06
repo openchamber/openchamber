@@ -10,6 +10,7 @@ export type TrackerCapabilities = {
   filters: { people: boolean; priority: boolean };
   projectMapping: boolean;
   sessionComments: boolean;
+  comments: boolean;
 };
 
 export const trackerCapabilitiesSchema = z.object({
@@ -22,4 +23,5 @@ export const trackerCapabilitiesSchema = z.object({
   filters: z.object({ people: z.boolean().default(false), priority: z.boolean().default(false) }).strict().default({ people: false, priority: false }),
   projectMapping: z.boolean().default(false),
   sessionComments: z.boolean().default(false),
+  comments: z.boolean().default(false),
 }).strict() satisfies z.ZodType<TrackerCapabilities>;

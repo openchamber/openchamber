@@ -245,12 +245,15 @@ export function createExtensionTracker({
     return { ...account, revision, credential: renewed };
   };
 
-  const forwardAs = async <K extends TrackerProviderMethod>(method: K, input: TrackerProviderInputs[K]) => {
+  const forwardAs = async <K extends TrackerProviderMethod>(method: K, input: TrackerProviderInputs[K], expectedAccount: string | null = null) => {
     requireLive();
     const stored = await accounts.read(id);
     const current = currentAccount(stored);
     const account = current ? await freshAccount(stored, current) : null;
     if (!account || !stored) return null;
+    if (expectedAccount !== null && account.id !== expectedAccount) {
+      throw routeError(409, 'ACCOUNT_MISMATCH', 'The tracker account changed while this write was in flight. Write again.');
+    }
     try {
       return await forward(method, {
         instance: stored.instance,
@@ -544,6 +547,16 @@ export function createExtensionTracker({
       const data = await forwardAs('items.updateState', { id: itemId, stateId });
       return connected(data && { item: withProvider(data.item) });
     },
+    comments: Object.freeze({
+      create: async ({ identifier, body, account: expectedAccount = null }: { identifier: string; body: string; account?: string | null }) => {
+        const trimmedIdentifier = isPrimitiveText(identifier) ? identifier.trim().toUpperCase() : '';
+        const commentBody = isPrimitiveText(body) ? body : '';
+        if (!trimmedIdentifier || !commentBody.trim()) throw userError('identifier and body are required');
+        if (!identifierPattern.test(trimmedIdentifier)) throw userError(`identifier is not a ${label} identifier`);
+        const data = await forwardAs('comments.create', { identifier: trimmedIdentifier, body: commentBody }, expectedAccount);
+        return connected(data && { comment: data.comment });
+      },
+    }),
     liveSummaries: async (identifiers: string[]) => {
       const items: ProviderData['items.liveSummaries']['items'] = [];
       for (let index = 0; index < identifiers.length; index += TRACKER_PROVIDER_LIVE_SUMMARIES_MAX) {

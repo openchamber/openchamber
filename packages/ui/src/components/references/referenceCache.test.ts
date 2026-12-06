@@ -325,6 +325,39 @@ test('a failed batch fails each of its keys', async () => {
     expect(cache.read('b')).toEqual({ status: 'error', error: 'rate limited' });
 });
 
+test('a forced value read starts over without waiting for the read it replaces', async () => {
+    const cache = createValueCache<string>();
+    const before = deferred<string>();
+    const after = deferred<string>();
+    let calls = 0;
+    const fetch = () => {
+        calls += 1;
+        return calls === 1 ? before.promise : after.promise;
+    };
+
+    const stale = cache.ensure('v', fetch);
+    const fresh = cache.ensure('v', fetch, { force: true });
+    expect(calls).toBe(2);
+
+    after.resolve('with the new comment');
+    expect(await fresh).toBe('with the new comment');
+    expect(cache.read('v')).toEqual({ status: 'ready', value: 'with the new comment' });
+
+    before.resolve('without it');
+    expect(await stale).toBe('without it');
+    expect(cache.read('v')).toEqual({ status: 'ready', value: 'with the new comment' });
+});
+
+test('a forgotten key drops the answer already on its way', async () => {
+    const cache = createValueCache<string>();
+    const request = deferred<string>();
+    const pending = cache.ensure('v', () => request.promise);
+    cache.forget((key) => key === 'v');
+    request.resolve('late');
+    await pending;
+    expect(cache.read('v')).toBeNull();
+});
+
 test('a folder a list across repositories left out stays left out after the next page', async () => {
     const cache = createListCache<string>(same);
     const first: ListPage<string> = { kind: 'page', items: ['a'], cursor: 'next', hasMore: true, skipped: [{ directory: '/w/b', reason: 'error' }] };

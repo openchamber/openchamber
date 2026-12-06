@@ -60,7 +60,7 @@ import { useSessionUIStore } from '@/sync/session-ui-store';
 
 import { SourceBoardActions, SourceBoardPullLinks, SourceBoardReviewDraft, SourceBoardStateMenuItems, type SourceBoardProject } from './SourceBoardActions';
 import { SourceBoardTrackerStatus } from './SourceBoardTrackerStatus';
-import { SourceBoardReply } from './SourceBoardReply';
+import { SourceBoardReply, SourceBoardTrackerReply } from './SourceBoardReply';
 import { SourceBoardAcrossNote } from './SourceBoardAcrossNote';
 import { SourceBoardChecksDialog } from './SourceBoardChecksDialog';
 import { SourceBoardAssignees, SourceBoardLabels, SourceBoardReviewerPicker } from './SourceBoardMetaEditors';
@@ -695,7 +695,7 @@ const SourceBoardBody: React.FC<{
                     ) : null}
                 </span>
             ) : undefined}
-            reply={previewItem?.source === 'repository' && context ? (
+            reply={previewItem?.source === 'tracker' ? <SourceBoardTrackerReply key={referencePickerItemKey(previewItem)} item={browser.shownTrackerItem ?? previewItem.item} descriptor={browser.trackerDescriptor} onRefresh={browser.refreshTrackerDetail} /> : previewItem?.source === 'repository' && context ? (
                 <SourceBoardReply
                     key={referencePickerItemKey(previewItem)}
                     reference={previewItem.reference}
