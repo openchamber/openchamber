@@ -1356,9 +1356,12 @@ first icon. An agent's `ownWork` session sits folded under the agent's row,
 so at rest that row looked like a row with nothing under it: a user could not
 find the session and had the agent make it again without `ownWork` (#7758).
 The row still shows no count of what is under it (maintainer, 2026-12-06).
-The chevron takes the icon's place and no column of its own, so second lines
-stay aligned and a row with nothing under it gives up no room; with several
-projects the project's name stays printed beside it. On a touch layout the
+Where the second line opens with an icon (in a zone), the chevron takes the
+icon's place, so those lines stay aligned. Under a project the line opens
+with the branch name, so the chevron stands before it and a row with
+sessions under it starts its branch name 16px further in than a row without.
+No row reserves a column for the chevron, so a row with nothing under it
+gives up no room; with several projects the project's name stays printed beside it. On a touch layout the
 chevron keeps its 12px place and takes a larger hit area from a
 pseudo-element (`oc-row-lead-toggle` in `styles/mobile.css`): the 36px
 minimum touch layouts give buttons grew it down out of the row's box, which
