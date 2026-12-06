@@ -490,7 +490,9 @@ Widths remain keyed by path while rows leave view so horizontal scroll cannot
 snap back. Width writes wait a frame outside ResizeObserver; row changes prune
 old paths and remeasure from the pane width, restoring clamped scroll before
 paint. Virtualization waits for its scroller, new rows use measured heights,
-and selected files reveal once after ancestors load and the tree is visible.
+and selected files reveal once after ancestors load and the tree is visible: a
+row already on screen keeps its position (a partly clipped one is nudged into
+view), while a row off screen lands centred.
 
 ### Why independent cached listings and not resetting the tree
 
