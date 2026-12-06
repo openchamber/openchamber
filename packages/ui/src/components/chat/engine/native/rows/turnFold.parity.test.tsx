@@ -156,10 +156,9 @@ function CaptureContext() {
     return <IslandHost hub={hub} />;
 }
 
-type DrawOptions = { expansion?: boolean; onToggle?: (id: string) => void };
+type DrawOptions = { onToggle?: (id: string) => void };
 async function drawRows(rows: RenderRow[], options: DrawOptions = {}) {
     const env: TimelineRowContextValue = {
-        turnExpansion: new Map(options.expansion === undefined ? [] : [['prompt', options.expansion]]),
         onToggleTurnActivity: options.onToggle ?? noop, shouldAnimateUserMessage: () => false, onUserAnimationConsumed: noop,
         streamingTailKey: null, liveTail: createLiveTailStore(), sessionIsWorking: false,
         activeStreamingMessageId: null, activeStreamingPhase: null,
@@ -274,14 +273,14 @@ for (const callCount of [1, 4]) test(`a script keeps its summary with ${callCoun
 test('an opened header lists the steps and an explicitly closed one hides them', async () => {
     const entry = entryOf([step(0), step(1)]);
     const header = () => native.querySelector('[data-live-turn-activity] button');
-    await drawRows(rowsOf(entry, true), { expansion: true });
+    await drawRows(rowsOf(entry, true));
     expect(header()?.getAttribute('aria-expanded')).toBe('true');
     expect(native.textContent).toContain('Checking step 0.');
-    await drawRows(rowsOf(entry, false), { expansion: false });
+    await drawRows(rowsOf(entry, false));
     expect(header()?.getAttribute('aria-expanded')).toBe('false');
     expect(native.textContent).not.toContain('Checking step 0.');
     const next = entryOf([step(0), step(1), step(2)]);
-    await drawRows(rowsOf(next, false), { expansion: false });
+    await drawRows(rowsOf(next, false));
     expect(header()?.getAttribute('aria-expanded')).toBe('false');
     expect(native.textContent).not.toContain('Checking step 2.');
 });
@@ -359,7 +358,7 @@ test('the header reads Working while the turn runs, a summary once it settles, a
     expect(native.textContent).not.toContain('Checking step 0.');
     header()?.click();
     expect(toggles).toEqual(['prompt']);
-    await drawRows(rowsOf(entry, true), { expansion: true });
+    await drawRows(rowsOf(entry, true));
     expect(native.textContent).toContain('Checking step 0.');
 });
 
@@ -375,7 +374,7 @@ test('an interrupted turn without a final answer folds its prose and keeps a wai
     expect(native.textContent).not.toContain('Checking step 0.');
     expect(native.querySelectorAll('iframe[title="Pick a layout"]')).toHaveLength(1);
     expect(native.querySelector('[data-html-render-status="waiting"]')).not.toBeNull();
-    await drawRows(rowsOf(retired, true), { expansion: true });
+    await drawRows(rowsOf(retired, true));
     expect(native.textContent).toContain('Checking step 0.');
     expect(native.querySelectorAll('iframe')).toHaveLength(1);
 });
@@ -388,7 +387,7 @@ test('accepted pages from earlier and final messages stay in order and only rend
         assistant('answer', [page('answer'), text('answer', 'Public answer')], 'stop'),
     ]);
     for (const expanded of [false, true]) {
-        await drawRows(rowsOf(entry, expanded), { expansion: expanded });
+        await drawRows(rowsOf(entry, expanded));
         const frames = [...native.querySelectorAll('iframe')];
         expect(frames.map((frame) => frame.title)).toEqual(['Page early', 'Page answer']);
         expect(frames.every((frame) => frame.getAttribute('sandbox') === 'allow-scripts allow-forms')).toBe(true);
@@ -411,7 +410,7 @@ test('the header counts final-message calls and the folded answer leaves final r
     const deep = buildTimelineRows([entry], {
         expandedTurns: new Map([['prompt', true], [deepExpansionKey('prompt'), true]]), showReasoningTraces: true,
     }, []).filter((row) => row.kind !== 'turn-head');
-    await drawRows(deep, { expansion: true });
+    await drawRows(deep);
     expect(native.textContent).toContain('Reasoning before the answer');
     expect(native.textContent).toContain('Public answer');
 });
@@ -438,7 +437,7 @@ test('both pending workflow cards stay visible without duplication when Activity
         expect(cards()).toHaveLength(2);
         expect(cards()[0]).toContain('Workflow first');
         expect(cards()[1]).toContain('Workflow second');
-        await drawRows(rowsOf(entry, true), { expansion: true });
+        await drawRows(rowsOf(entry, true));
         expect(cards()).toHaveLength(2);
     } finally {
         await act(async () => useWorkflowRunsStore.setState(oldRuns));
@@ -459,11 +458,11 @@ test('the Activity summary keeps its file counts through settlement and reopenin
     expect(native.textContent).not.toContain('Editing the source.');
     expect(native.textContent).toContain('All checks passed.');
     for (const expanded of [false, true]) {
-        await drawRows(rowsOf(settled, expanded), { expansion: expanded });
+        await drawRows(rowsOf(settled, expanded));
         expect(header()?.textContent).toContain('Changed 1 file');
         expect(header()?.textContent).toContain('+2 −1');
         expect(native.textContent?.includes('Editing the source.')).toBe(expanded);
     }
-    await drawRows(rowsOf(entryOf([progress, { ...final, parts: [...final.parts] }]), true), { expansion: true });
+    await drawRows(rowsOf(entryOf([progress, { ...final, parts: [...final.parts] }]), true));
     expect(header()?.getAttribute('aria-expanded')).toBe('true');
 });

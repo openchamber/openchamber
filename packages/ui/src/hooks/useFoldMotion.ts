@@ -40,7 +40,10 @@ const settledFold = (previous: readonly RenderRow[], next: readonly RenderRow[])
     if (!before || before.kind !== 'turn-fold' || !before.live) return undefined;
     const kept = new Set(next.map((row) => row.key));
     const { turnId } = fold.entry.turn;
-    const inside = new Set(previous.flatMap((row) => (row.kind !== 'ungrouped' && row.entry.turn.turnId === turnId && !kept.has(row.key) ? [row.key] : [])));
+    const work = previous.filter((row) => row.kind !== 'ungrouped' && row.kind !== 'turn-head' && row.kind !== 'turn-fold' && row.entry.turn.turnId === turnId);
+    const inside = new Set(work.flatMap((row) => (kept.has(row.key) ? [] : [row.key])));
+    const lastLeaving = work.reduce((last, row, index) => (inside.has(row.key) ? index : last), -1);
+    if (work.slice(0, lastLeaving).some((row) => !inside.has(row.key))) return undefined;
     return inside.size > 0 ? { key: fold.key, inside } : undefined;
 };
 
@@ -114,7 +117,8 @@ export const useFoldMotion = (
     const toggleWithMotion = React.useCallback<ToggleTurnActivity>((key, options) => {
         const container = listRef.current?.getScrollableNode();
         const lineKey = options?.deep ? undefined : foldLineKey(key);
-        startRef.current = container && lineKey ? captureFoldMotion(container, lineKey, expansionRef.current.get(key) === true ? rowsInFold(rowsRef.current, lineKey) : NO_ROWS) : null;
+        const closing = options?.open === undefined ? expansionRef.current.get(key) === true : !options.open;
+        startRef.current = container && lineKey ? captureFoldMotion(container, lineKey, closing ? rowsInFold(rowsRef.current, lineKey) : NO_ROWS) : null;
         toggle(key, options);
     }, [listRef, toggle]);
 

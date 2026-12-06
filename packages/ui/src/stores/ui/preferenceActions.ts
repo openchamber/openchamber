@@ -69,6 +69,7 @@ export const createPreferenceActions: UIStoreSlice<
   | 'setEnterToSendConfigured'
   | 'setMobileReturnKeySends'
   | 'setChatWidth'
+  | 'setActivityDisplay'
   | 'setCodeBlockLineWrap'
   | 'setTableCellWrap'
   | 'setSelectionApprovalText'
@@ -365,6 +366,10 @@ export const createPreferenceActions: UIStoreSlice<
 
   setChatWidth: (value) => {
     set({ chatWidth: value });
+  },
+
+  setActivityDisplay: (value) => {
+    set({ activityDisplay: value });
   },
 
   setCodeBlockLineWrap: (value) => {

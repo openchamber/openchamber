@@ -16,6 +16,7 @@ export const useTimelineRowIndexes = (rows: RenderRow[], allEntries: RenderEntry
         const lineIndexes = new Map<string, number>();
         const all = new Map<string, string>();
         const foldIndexes = new Map<string, number>();
+        const openFolds = new Set<string>();
         rows.forEach((row, index) => {
             rowIndexes.set(row.key, index);
             if (row.kind === 'turn-message' && row.slice?.from) rowIndexes.set(`step:${row.messageId}:${row.slice.from.partId}:${row.slice.from.offset}`, index);
@@ -52,6 +53,7 @@ export const useTimelineRowIndexes = (rows: RenderRow[], allEntries: RenderEntry
                 messageIndexes.set(row.entry.turn.userMessage.info.id, index);
             } else if (row.kind === 'turn-fold') {
                 foldIndexes.set(turnId, index);
+                if (row.open) openFolds.add(turnId);
             } else if (row.kind === 'turn-message' && !row.slice?.from) {
                 messageIndexes.set(row.messageId, index);
             }
@@ -76,7 +78,7 @@ export const useTimelineRowIndexes = (rows: RenderRow[], allEntries: RenderEntry
                 if (!ownRow && fallback !== undefined) messageIndexes.set(messageId, fallback);
                 all.set(messageId, turnId);
                 const hiddenTail = !ownRow && foldIndexes.has(turnId);
-                if (assistantIndex < assistantMessages.length - 1 || hiddenTail) addFoldKey(messageId, turnId);
+                if (!openFolds.has(turnId) && (assistantIndex < assistantMessages.length - 1 || hiddenTail)) addFoldKey(messageId, turnId);
             });
         }
         return {
@@ -84,6 +86,7 @@ export const useTimelineRowIndexes = (rows: RenderRow[], allEntries: RenderEntry
             turnIndexMap: turnIndexes,
             rowIndexByKey: rowIndexes,
             foldKeysByMessageId: foldKeys,
+            openFoldTurnIds: openFolds,
             turnByAssistantMessageId: all,
         };
     }, [allEntries, rows]);

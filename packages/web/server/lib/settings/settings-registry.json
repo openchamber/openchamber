@@ -501,6 +501,9 @@
     "selectionApprovalText": {
       "scope": "profile"
     },
+    "activityDisplay": {
+      "scope": "profile"
+    },
     "keepEarlierReplies": {
       "scope": "profile"
     },

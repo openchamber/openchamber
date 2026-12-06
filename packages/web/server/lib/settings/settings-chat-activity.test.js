@@ -14,4 +14,10 @@ describe('chat activity settings', () => {
     expect(sanitize({ chatRenderMode: 'sorted', activityRenderMode: 'text' })).toEqual({ activityRenderMode: 'grouped' });
     expect(sanitize({ activityRenderMode: 'summary' })).toEqual({ activityRenderMode: 'summary' });
   });
+
+  test('keeps a known activity display and drops anything else', () => {
+    expect(sanitize({ activityDisplay: 'notes' })).toEqual({ activityDisplay: 'notes' });
+    expect(sanitize({ activityDisplay: 'expanded' })).toEqual({ activityDisplay: 'expanded' });
+    expect(sanitize({ activityDisplay: 'summary' })).toEqual({});
+  });
 });

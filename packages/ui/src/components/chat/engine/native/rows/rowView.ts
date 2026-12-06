@@ -92,7 +92,7 @@ export class RowView {
         }
         this.ensureShell(row.depth, row.kind !== 'turn-head');
         if (this.wrapper) {
-            syncClass(this.wrapper, row.gapBelow ? 'relative w-full pb-2' : 'relative w-full');
+            syncClass(this.wrapper, row.gapBelow ? 'relative w-full pb-2' : row.kind === 'turn-message' && row.beforeAnswer ? 'relative w-full pb-4' : 'relative w-full');
             syncAttribute(this.wrapper, 'data-turn-row', entry.turn.turnId);
             syncAttribute(this.wrapper, 'data-row-key', row.key);
         }
@@ -137,8 +137,8 @@ export class RowView {
         if (row.kind === 'turn-fold') {
             const { turn } = entry;
             const input = {
-                turn, expanded: this.env.turnExpansion.get(turn.turnId) === true, hiddenItems: row.hiddenItems, live: row.live === true,
-                onToggle: (event: MouseEvent) => this.env.onToggleTurnActivity(turn.turnId, event.altKey ? { deep: true } : undefined),
+                turn, expanded: row.open, hiddenItems: row.hiddenItems, live: row.live === true,
+                onToggle: (event: MouseEvent) => this.env.onToggleTurnActivity(turn.turnId, event.altKey ? { deep: true } : { open: !row.open }),
             };
             if (this.content?.kind === 'fold') this.content.view.update(input, this.context);
             else this.setContent({ kind: 'fold', view: new TurnFoldView(input, this.context) });

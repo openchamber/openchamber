@@ -12,6 +12,7 @@ import type { MobileWorkspaceTab } from '@/lib/mobileWorkspaceTabs';
 import type { ContextZone, ContextZonePlacement, MovedZoneViews } from '@/lib/workspace/zones';
 import type { WorkStatusPanelSectionId } from '@/components/chat/work-status/sections';
 import type { CommentLocationRequest } from '@/lib/commentLocation';
+import type { ActivityDisplay } from '@/lib/activityDisplay';
 import type { StateCreator } from 'zustand';
 
 export type PendingDiffScope = 'working' | 'staged' | 'turn' | 'branch' | 'commit' | 'pr';
@@ -335,6 +336,7 @@ export interface UIStore {
   showToolFileIcons: boolean;
   showTurnChangedFiles: boolean;
   keepEarlierReplies: boolean;
+  activityDisplay: ActivityDisplay;
   timeFormatPreference: TimeFormatPreference;
   weekStartPreference: WeekStartPreference;
   desktopWindowControlsPosition: DesktopWindowControlsPosition;
@@ -607,6 +609,7 @@ export interface UIStore {
   setMobileReturnKeySends: (value: boolean) => void;
   setEnterToSendConfigured: (value: boolean) => void;
   setChatWidth: (value: ChatWidth) => void;
+  setActivityDisplay: (value: ActivityDisplay) => void;
   setCodeBlockLineWrap: (value: boolean) => void;
   setTableCellWrap: (value: boolean) => void;
   setCopyMessagesAsPlainText: (value: boolean) => void;

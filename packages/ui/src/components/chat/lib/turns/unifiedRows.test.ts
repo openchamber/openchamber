@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import type { Part } from '@/lib/opencode/model';
+import type { ActivityDisplay } from '@/lib/activityDisplay';
 import { projectTurnRecords } from './projectTurnRecords';
 import { buildTimelineRows } from './timelineRows';
 import type { ChatMessageEntry } from './types';
@@ -21,7 +22,7 @@ const answer: ChatMessageEntry = {
     parts: [text('answer', 'Done.')],
 };
 
-const rowsOf = (steps: number, options: { isLastTurn?: boolean; expansion?: boolean; answered?: boolean } = {}) => {
+const rowsOf = (steps: number, options: { isLastTurn?: boolean; expansion?: boolean; answered?: boolean; display?: ActivityDisplay } = {}) => {
     const user: ChatMessageEntry = {
         info: { ...base, id: 'u', role: 'user', time: { created: 1 } },
         parts: [{ type: 'text', id: 'u-text', text: 'Go', sessionID: 's', messageID: 'u' }],
@@ -32,6 +33,7 @@ const rowsOf = (steps: number, options: { isLastTurn?: boolean; expansion?: bool
         working: options.answered === false,
         showReasoningTraces: true,
         expandedTurns: new Map(options.expansion === undefined ? [] : [['u', options.expansion]]),
+        activityDisplay: options.display,
     }, []);
     return rows.map((row) => (row.kind === 'turn-message' ? row.messageId : row.kind));
 };
@@ -81,4 +83,82 @@ test('the header of the last turn is live while the agent works with no final an
     };
     expect(foldOf(false)).toMatchObject({ kind: 'turn-fold', live: true });
     expect(foldOf(true)).toMatchObject({ kind: 'turn-fold', live: false });
+});
+
+test('Show notes keeps every note of an answered turn under its header and folds only the calls', () => {
+    expect(rowsOf(5, { display: 'notes' })).toEqual(['turn-head', 'turn-fold', 'm0', 'm1', 'm2', 'm3', 'm4', 'answer']);
+});
+
+test('Show notes keeps the notes the six-item window of a running turn would drop', () => {
+    expect(rowsOf(8, { answered: false })).toEqual(['turn-head', 'turn-fold', 'm5', 'm5', 'm6', 'm6', 'm7', 'turn-group', 'm7']);
+    expect(rowsOf(8, { answered: false, display: 'notes' })).toEqual([
+        'turn-head', 'turn-fold', 'm0', 'm1', 'm2', 'm2', 'm3', 'm3', 'm4', 'm4', 'm5', 'm5', 'm6', 'm6', 'm7', 'turn-group', 'm7',
+    ]);
+});
+
+test('Expanded opens every turn and group until the reader closes it', () => {
+    expect(rowsOf(3, { display: 'expanded' })).toEqual(['turn-head', 'turn-fold', 'm0', 'm0', 'm1', 'm1', 'm2', 'm2', 'answer']);
+    expect(rowsOf(3, { display: 'expanded', expansion: false })).toEqual(['turn-head', 'turn-fold', 'answer']);
+    const call = (id: string): ChatMessageEntry => ({ ...step(id), parts: step(id).parts.filter((part) => part.type === 'tool') });
+    const user: ChatMessageEntry = {
+        info: { ...base, id: 'u', role: 'user', time: { created: 1 } },
+        parts: [{ type: 'text', id: 'u-text', text: 'Go', sessionID: 's', messageID: 'u' }],
+    };
+    const [turn] = projectTurnRecords([user, call('a'), call('b'), answer], { showTurnChangedFiles: false }).turns;
+    const kinds = (expandedTurns: Map<string, boolean>) => buildTimelineRows([{ kind: 'turn', key: 'turn:u', turn, isLastTurn: false }], {
+        working: false, showReasoningTraces: true, expandedTurns, activityDisplay: 'expanded',
+    }, []).map((row) => (row.kind === 'turn-message' ? row.messageId : row.kind));
+    expect(kinds(new Map())).toEqual(['turn-head', 'turn-fold', 'turn-group', 'a', 'b', 'answer']);
+    expect(kinds(new Map([['group:a-call', false]]))).toEqual(['turn-head', 'turn-fold', 'turn-group', 'answer']);
+});
+
+test('the fold row says whether the turn is open, so a click on it knows which way to go', () => {
+    const foldOf = (display: ActivityDisplay, expansion?: boolean) => {
+        const user: ChatMessageEntry = {
+            info: { ...base, id: 'u', role: 'user', time: { created: 1 } },
+            parts: [{ type: 'text', id: 'u-text', text: 'Go', sessionID: 's', messageID: 'u' }],
+        };
+        const [turn] = projectTurnRecords([user, step('m0'), step('m1'), answer], { showTurnChangedFiles: false }).turns;
+        return buildTimelineRows([{ kind: 'turn', key: 'turn:u', turn, isLastTurn: true }], {
+            working: false, showReasoningTraces: true, activityDisplay: display,
+            expandedTurns: new Map(expansion === undefined ? [] : [['u', expansion]]),
+        }, []).find((row) => row.kind === 'turn-fold');
+    };
+    expect(foldOf('compact')).toMatchObject({ open: false });
+    expect(foldOf('compact', true)).toMatchObject({ open: true });
+    expect(foldOf('expanded')).toMatchObject({ open: true });
+    expect(foldOf('expanded', false)).toMatchObject({ open: false });
+});
+
+test('Show notes keeps a held turn on the call rows the reader is in', () => {
+    const user: ChatMessageEntry = {
+        info: { ...base, id: 'u', role: 'user', time: { created: 1 } },
+        parts: [{ type: 'text', id: 'u-text', text: 'Go', sessionID: 's', messageID: 'u' }],
+    };
+    const build = (steps: number, previous: ReturnType<typeof buildTimelineRows>) => {
+        const [turn] = projectTurnRecords([user, ...Array.from({ length: steps }, (_, index) => step(`m${index}`))], { showTurnChangedFiles: false }).turns;
+        return buildTimelineRows([{ kind: 'turn', key: 'turn:u', turn, isLastTurn: true }], {
+            working: true, showReasoningTraces: true, expandedTurns: new Map(), activityDisplay: 'notes', isTurnHeld: () => true,
+        }, previous);
+    };
+    const first = build(8, []);
+    const calls = (rows: ReturnType<typeof buildTimelineRows>) => rows.flatMap((row) => (row.kind === 'turn-message' && row.key.includes('-call') ? [row.messageId] : []));
+    expect(calls(first)).toEqual(['m2', 'm3', 'm4', 'm5', 'm6', 'm7']);
+    expect(calls(build(9, first))).toEqual(['m2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8']);
+});
+
+test('Show notes sets the answer apart from the note right above it', () => {
+    const marked = (display: ActivityDisplay) => {
+        const user: ChatMessageEntry = {
+            info: { ...base, id: 'u', role: 'user', time: { created: 1 } },
+            parts: [{ type: 'text', id: 'u-text', text: 'Go', sessionID: 's', messageID: 'u' }],
+        };
+        const [turn] = projectTurnRecords([user, step('m0'), step('m1'), step('m2'), answer], { showTurnChangedFiles: false }).turns;
+        return buildTimelineRows([{ kind: 'turn', key: 'turn:u', turn, isLastTurn: true }], {
+            working: false, showReasoningTraces: true, expandedTurns: new Map(), activityDisplay: display,
+        }, []).flatMap((row) => (row.kind === 'turn-message' && row.beforeAnswer ? [row.messageId] : []));
+    };
+    expect(marked('notes')).toEqual(['m2']);
+    expect(marked('compact')).toEqual([]);
+    expect(marked('expanded')).toEqual([]);
 });

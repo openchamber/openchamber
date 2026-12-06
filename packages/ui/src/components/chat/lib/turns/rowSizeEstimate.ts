@@ -26,6 +26,7 @@ const DETAILED_TOOL_EXTRA_PX = 14;
 const DETAILED_TOOLS = new Set(['patch', 'edit', 'write', 'subagent', 'task']);
 const TURN_END_PX = 76;
 const TURN_END_WITHOUT_ANSWER_PX = 8;
+const ANSWER_START_PX = 16;
 const SHOWN_PAGE_PX = 320;
 const NESTED_INDENT_PX = 20;
 const UNGROUPED_PX = 120;
@@ -145,7 +146,7 @@ export const estimateTimelineRowSize = (row: TimelineRow, columnMetrics: RowSize
         case 'turn-head': height = promptHeight(row.entry.turn.userMessage, metrics); break;
         case 'turn-message': {
             const message = messageRowHeight(row, metrics);
-            return message === undefined ? undefined : Math.round(message);
+            return message === undefined ? undefined : Math.round(message + (row.beforeAnswer ? ANSWER_START_PX : 0));
         }
     }
     return Math.round(height + (row.gapBelow ? TURN_END_PX : 0));

@@ -79,6 +79,23 @@ height estimates.
   the header drops the deep state.
   A turn with one item has no header: the header would replace one line with
   another and add a click.
+- The Steps setting (`activityDisplay`) changes only what the rules above hide
+  by default. Compact is those rules. Show notes pins every top-level row that
+  holds assistant text (`noteRows` in `timelineRows.ts`), so neither the
+  six-item window nor the fold after the answer hides what the agent wrote
+  between steps; calls, and the reasoning absorbed into their groups, fold as
+  in Compact. A note right above the final answer carries `beforeAnswer`,
+  which leaves a gap under it, so the answer does not read as one more note. A pinned note does not release a held turn's window (see the
+  held turn below). When
+  the answer lands under Show notes, kept notes sit between the calls that
+  leave, so the settled fold skips its motion: it moves every row below the
+  header by the height of one block under it. Expanded opens every turn and
+  group the reader has not toggled: a missing entry reads as open. The fold
+  row carries `open`, and its header click asks for the opposite
+  (`{ open: !row.open }`), so the first click on a turn open by default closes
+  it; a group's motion takes its direction from the same flag. An open fold
+  hides nothing, so revealing a message never opens it again
+  (`useTimelineRowIndexes`).
 - A turn folds to its header when its final answer lands, with the fold's
   close motion (`settledFold` in `hooks/useFoldMotion.ts`): the maintainer's
   decision is one line above the answer, and a motion that shows the work
@@ -130,8 +147,10 @@ height estimates.
   turn is held while a selection is anchored in one of its rows or a row of it
   holds an editor (`isTurnHeld` in `timeline/useSupersededTurns.ts`: a
   `textarea` or a `contenteditable`, such as the inline comment box). For a
-  held turn `buildTimelineRows` keeps the first work row it showed before and
-  every item after it, so the six-item window does not drop a row from its
+  held turn `buildTimelineRows` keeps the first unpinned work row it showed
+  before and every item after it (a pinned row such as a page or a kept note
+  says nothing about where the window started, and the rows hidden above the
+  window stay hidden), so the six-item window does not drop a row from its
   start, and a turn whose answer lands keeps those rows above the answer. Once
   nothing holds the turn, the next row build returns it to the rule above.
 - Answer chunk offsets are valid only when parsed Markdown blocks reconstruct
@@ -179,9 +198,22 @@ The single view takes Grouped's lines (the maintainer's preference for how work
 reads) and Collapsed's bound on height (at most six items and the live rows of
 the last group), so a turn of 150 calls stays under a screen and the transcript
 needs no scroll while it runs. The settings that chose a mode and switched the
-live preview are gone. A stored `activityRenderMode` is read only as a legacy
-key: `text`, the Expanded mode, becomes `keepEarlierReplies`
-(`parseKeepEarlierReplies` in `lib/settings/parsers.ts`).
+live preview were removed with the modes; the Steps setting (below) brings
+opt-in Show notes and Expanded back on top of the single view. A stored
+`activityRenderMode` is read only as a legacy key: `text`, the Expanded mode,
+becomes `keepEarlierReplies` (`parseKeepEarlierReplies` in
+`lib/settings/parsers.ts`).
+
+### Why a Steps setting and not only the single view
+
+Compact hides the text the agent writes to the user between steps once the
+answer lands, and that text often holds findings and decisions the answer
+builds on. Compact stays the default, and Show notes and Expanded are opt-ins
+for a reader who would rather pay the height. Show notes pins text and not
+reasoning: reasoning is absorbed into the groups, and pinning it would split
+them at every thought of a model that reasons between calls. The setting is a
+new key, `activityDisplay`: `activityRenderMode` still derives
+`keepEarlierReplies`, so reusing it would turn that setting on by accident.
 
 ### Why groups split by phase and not only by text
 

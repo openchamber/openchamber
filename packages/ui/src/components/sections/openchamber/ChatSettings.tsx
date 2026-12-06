@@ -35,6 +35,7 @@ import { selectSafetyNetAvailable, useRoutingStore } from '@/stores/useRoutingSt
 import { DEFAULT_SELECTION_APPROVAL_TEXT, useUIStore, type ChatWidth, type DocumentAttachBehavior, type LargeTextPasteBehavior } from '@/stores/useUIStore';
 
 import { MessageSearchSettings } from './MessageSearchSettings';
+import { ActivityDisplayField } from './ActivityDisplayField';
 import { SessionGoalCheckerField, SessionGoalMaxTurnsField } from './SessionGoalCheckerField';
 import { chatSettingsTabAnchors, useChatSettingsTabStore, type ChatSettingsTab } from './chatSettingsTabs';
 
@@ -165,6 +166,7 @@ const MessagesTab: React.FC = () => {
   return (
     <>
       <SettingsSection title={t('settings.layout.chat.section.activity')} contentClassName="space-y-3">
+        <ActivityDisplayField />
         <div className={SETTINGS_OPTION_STACK_CLASS} data-settings-item="chat.reasoning">
           <SettingsCheckboxRow
             checked={showReasoningTraces}

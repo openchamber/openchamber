@@ -2,6 +2,13 @@ import type { SettingsSearchItem } from './search';
 
 export const CHAT_ACTIVITY_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
   {
+    id: 'chat.activity-display',
+    page: 'chat',
+    titleKey: 'settings.openchamber.visual.field.activityDisplay',
+    descriptionKey: 'settings.openchamber.visual.field.activityDisplayInfo',
+    keywords: ['activity', 'steps', 'notes', 'collapsed', 'expanded', 'compact', 'fold', 'tools', 'commands'],
+  },
+  {
     id: 'chat.tool-file-icons',
     page: 'chat',
     titleKey: 'settings.openchamber.visual.field.showToolFileIcons',

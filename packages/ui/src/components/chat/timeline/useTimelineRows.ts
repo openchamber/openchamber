@@ -11,6 +11,7 @@ import { buildTimelineRows } from '../lib/turns/timelineRows';
 import { streamPerfCount, streamPerfMeasure } from '@/stores/utils/streamDebug';
 import { EMPTY_STATIC_ENTRY_MESSAGES, EMPTY_UNGROUPED_MESSAGE_IDS } from './emptyCollections';
 import type { RenderEntry, RenderRow } from './types';
+import type { ActivityDisplay } from '@/lib/activityDisplay';
 
 export const useTimelineRows = (
     sessionKey: string,
@@ -22,9 +23,10 @@ export const useTimelineRows = (
         sessionIsWorking: boolean;
         directory?: string;
         turnExpansion: Map<string, boolean>;
+        activityDisplay: ActivityDisplay;
     },
 ) => {
-    const { showTurnChangedFiles, showReasoningTraces, stickyUserHeader, sessionIsWorking, directory, turnExpansion } = options;
+    const { showTurnChangedFiles, showReasoningTraces, stickyUserHeader, sessionIsWorking, directory, turnExpansion, activityDisplay } = options;
     const { projection, staticTurns, streamingTurn } = useTurnRecords(displayMessages, {
         sessionKey,
         showTurnChangedFiles,
@@ -107,10 +109,11 @@ export const useTimelineRows = (
             superseded,
             expandedTurns: turnExpansion,
             showReasoningTraces,
+            activityDisplay,
         }, previousRowsRef.current);
         previousRowsRef.current = next;
         return next;
-    }), [allEntries, sessionIsWorking, showReasoningTraces, superseded, turnExpansion]);
+    }), [activityDisplay, allEntries, sessionIsWorking, showReasoningTraces, superseded, turnExpansion]);
 
     const stickyRowIndices = React.useMemo(() => {
         if (!stickyUserHeader) return undefined;

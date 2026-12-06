@@ -27,7 +27,7 @@ export const useMessageListHandle = (
         expandTurnActivity: (turnId: string) => boolean;
     },
 ) => {
-    const { messageIndexMap, turnIndexMap, rowIndexByKey, foldKeysByMessageId, turnByAssistantMessageId } = indexes;
+    const { messageIndexMap, turnIndexMap, rowIndexByKey, foldKeysByMessageId, openFoldTurnIds, turnByAssistantMessageId } = indexes;
 
     const resolveScrollContainer = React.useCallback((): HTMLElement | null => {
         return listRef.current?.getScrollableNode() ?? null;
@@ -41,11 +41,11 @@ export const useMessageListHandle = (
     const revealFoldedMessage = React.useCallback((messageId: string): boolean => {
         const keys = [...(foldKeysByMessageId.get(messageId) ?? [])];
         const turnId = isReasoningRevealTarget(messageId) ? turnByAssistantMessageId.get(messageId) : undefined;
-        if (turnId && !keys.includes(turnId)) keys.push(turnId);
+        if (turnId && !keys.includes(turnId) && !openFoldTurnIds.has(turnId)) keys.push(turnId);
         let revealed = false;
         for (const key of keys) revealed = expandTurnActivity(key) || revealed;
         return revealed;
-    }, [foldKeysByMessageId, expandTurnActivity, turnByAssistantMessageId]);
+    }, [foldKeysByMessageId, expandTurnActivity, openFoldTurnIds, turnByAssistantMessageId]);
 
     const findMessageElement = React.useCallback((messageId: string): HTMLElement | null => {
         const container = resolveScrollContainer();

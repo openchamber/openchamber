@@ -1,5 +1,6 @@
 import { desktopServerSettingsI18n } from './desktop-server-settings.i18n';
 import { settingsLayoutI18n } from './settings-layout.i18n';
+import { activityDisplayI18n } from './activity-display.i18n';
 import { mobileAppSettingsI18n } from './mobile-app-settings.i18n';
 import { extensionsSettingsI18n } from './extensions.settings.i18n';
 import { guestIntegrationsI18n } from './guest-integrations.i18n';
@@ -2820,6 +2821,7 @@ export const settingsDict = {
   ...customProviderPricesI18n.fr,
   ...extensionsSettingsI18n.fr,
   ...settingsLayoutI18n.fr,
+  ...activityDisplayI18n.fr,
   ...desktopServerSettingsI18n.fr,
   ...mobileAppSettingsI18n.fr,
   'settings.page.integrations.title': 'Intégrations',

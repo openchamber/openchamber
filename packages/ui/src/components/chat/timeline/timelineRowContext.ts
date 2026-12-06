@@ -6,7 +6,6 @@ import type { ToggleTurnActivity } from './types';
 
 export type TimelineRowContextValue = {
     scrollToBottom?: () => void;
-    turnExpansion: Map<string, boolean>;
     onToggleTurnActivity: ToggleTurnActivity;
     shouldAnimateUserMessage: (message: ChatMessageEntry) => boolean;
     onUserAnimationConsumed: (messageId: string) => void;

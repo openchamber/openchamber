@@ -79,6 +79,7 @@ const MessageList = React.forwardRef<MessageListHandle, MessageListProps>(({
     const showReasoningTraces = useUIStore((state) => state.showReasoningTraces);
     const collapsibleThinkingBlocks = useUIStore((state) => state.collapsibleThinkingBlocks);
     const stickyUserHeader = useUIStore((state) => state.stickyUserHeader);
+    const activityDisplay = useUIStore((state) => state.activityDisplay);
     const reviewTransferDirection = useGlobalSessionsStore((state) => {
         return state.reviewTransferBySessionId.get(sessionKey) ?? null;
     });
@@ -100,6 +101,7 @@ const MessageList = React.forwardRef<MessageListHandle, MessageListProps>(({
         sessionIsWorking,
         directory,
         turnExpansion,
+        activityDisplay,
     });
     const footerWithApprovals = useApprovalFooter(sessionKey, directory, baseDisplayMessages, trailingStreamingEntry, listFooter);
 
@@ -120,7 +122,6 @@ const MessageList = React.forwardRef<MessageListHandle, MessageListProps>(({
 
     const rowContext = React.useMemo(() => ({
         scrollToBottom: stableScrollToBottom,
-        turnExpansion,
         onToggleTurnActivity: toggleWithMotion,
         shouldAnimateUserMessage,
         onUserAnimationConsumed,
@@ -141,7 +142,6 @@ const MessageList = React.forwardRef<MessageListHandle, MessageListProps>(({
         stableScrollToBottom,
         toggleWithMotion,
         trailingStreamingEntry?.key,
-        turnExpansion,
     ]);
 
     const [hub] = React.useState(() => new IslandHub());
