@@ -288,6 +288,25 @@ whole image there. A dismissed save dialog or share sheet resolves as
 report a failed image. The VS Code bridge waits on its file dialogs without a
 timeout, since the user can take longer than a request normally may.
 
+### Why the destination is one setting and not two menu items
+
+`imageExportTarget` (`file` / `clipboard` / `both`, profile scope) decides
+where the PNG goes, and the action's labels follow it: "Save as image", "Copy
+as image", "Save and copy image". A second menu item beside the first would
+put the same choice in front of the user on every message, and where a saved
+image goes is a habit rather than a per-message decision. The copy runs first,
+while the click is still the user's gesture, and the file second: a browser can
+drop a `clipboard.write` that arrives after a long await, and drawing the export
+already takes hundreds of milliseconds. A `both` run that loses the copy still
+saves the file and says so (`imageSavedCopyFailed`).
+
+Where a runtime cannot put an image on the clipboard, the destination stays
+`file` whatever the setting says, the action keeps its old label, and the
+setting itself is not offered (`canCopyImageToClipboard`): the Capacitor app has
+no image clipboard plugin, and a page outside a secure context has no
+`clipboard.write`. The stored value is left untouched, so a device that can copy
+picks it up again.
+
 ### Why image exports keep prose at the visible column width
 
 The export clone keeps the live message column width, including whole-turn
