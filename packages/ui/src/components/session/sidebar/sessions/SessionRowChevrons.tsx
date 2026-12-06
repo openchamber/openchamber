@@ -39,7 +39,7 @@ export function SessionTreeChevron({ expanded, onToggle }: SessionRowChevronProp
   );
 }
 
-export function SessionLeadToggle({ expanded, alwaysShowActions, onToggle }: SessionRowChevronProps & { alwaysShowActions: boolean }): React.ReactNode {
+export function SessionLeadToggle({ expanded, onToggle }: SessionRowChevronProps): React.ReactNode {
   const { t } = useI18n();
   return (
     <span
@@ -57,10 +57,7 @@ export function SessionLeadToggle({ expanded, alwaysShowActions, onToggle }: Ses
           onToggle();
         }
       }}
-      className={cn(
-        'absolute inset-0 inline-flex items-center justify-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-none',
-        !alwaysShowActions && 'opacity-0 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100',
-      )}
+      className="oc-row-lead-toggle absolute inset-0 inline-flex items-center justify-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:text-foreground focus-visible:outline-none"
       aria-label={expanded
         ? t('sessions.sidebar.session.subsessions.collapse')
         : t('sessions.sidebar.session.subsessions.expand')}

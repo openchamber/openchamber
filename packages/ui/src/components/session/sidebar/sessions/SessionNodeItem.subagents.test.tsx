@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { Window } from 'happy-dom';
+import { compile } from 'tailwindcss';
 import { I18nProvider } from '@/lib/i18n';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
@@ -126,6 +127,39 @@ afterEach(async () => {
 
 // The expander is the chevron span; the row's actions menu trigger carries aria-expanded too.
 const expander = () => host.querySelector('[role="button"][aria-expanded]');
+
+// A session an agent runs for its own work (`session.create` with `ownWork`) nests under the agent's row.
+const agentWithWorkerNode = (): SessionNode => {
+  const node = subagentParentNode();
+  const worker = node.children[0];
+  return { ...node, children: [{ ...worker, session: { ...worker.session, metadata: { openchamber: { kind: 'operator-child', parentID: 'ses_parent' } } } }] };
+};
+
+// What the eye gets with the pointer elsewhere: happy-dom matches no :hover, so only resting styles apply.
+const restingOpacity = async (element: Element | null): Promise<number> => {
+  const utilities = await compile('@tailwind utilities;');
+  const stylesheet = document.createElement('style');
+  const classes = Array.from(host.querySelectorAll('[class]')).flatMap((node) => (node.getAttribute('class') ?? '').split(/\s+/));
+  stylesheet.textContent = utilities.build(classes);
+  document.head.append(stylesheet);
+  let opacity = 1;
+  for (let node = element; node; node = node.parentElement) {
+    const value = window.getComputedStyle(node).opacity || '1';
+    opacity *= parseFloat(value) / (value.endsWith('%') ? 100 : 1);
+  }
+  stylesheet.remove();
+  return opacity;
+};
+
+test('a detailed row with sessions under it shows its expander without hover, and a row with none has no expander', async () => {
+  for (const alwaysShowActions of [false, true]) {
+    await render({ ...rowProps(), node: agentWithWorkerNode(), detailed: true, alwaysShowActions });
+    expect(expander()).not.toBeNull();
+    expect(await restingOpacity(expander())).toBe(1);
+  }
+  await render({ ...rowProps(), node: { ...subagentParentNode(), children: [] }, detailed: true });
+  expect(expander()).toBeNull();
+});
 
 test('a parent of spawned sessions keeps its expander while those sessions are listed', async () => {
   useSessionDisplayStore.setState({ showSubagentSessions: true });

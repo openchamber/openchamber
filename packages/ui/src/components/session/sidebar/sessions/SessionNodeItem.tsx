@@ -281,9 +281,8 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
     ? <SessionTreeChevron expanded={isExpanded} onToggle={toggleSubsessions} />
     : null;
   const leadToggle = isTwoLineRow && hasChildren
-    ? <SessionLeadToggle expanded={isExpanded} alwaysShowActions={alwaysShowActions} onToggle={toggleSubsessions} />
+    ? <SessionLeadToggle expanded={isExpanded} onToggle={toggleSubsessions} />
     : null;
-  const leadIconClassName = alwaysShowActions ? 'opacity-0' : 'group-hover:opacity-0 group-has-[:focus-visible]:opacity-0';
   const leadAvatar = getLeadAvatar(session);
   const treeSlot = isTwoLineRow
     ? null
@@ -324,8 +323,7 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
     <SessionTimelineRowBody
       compact={!isTwoLineRow}
       leadToggle={leadToggle}
-      leadIconClassName={leadToggle ? leadIconClassName : undefined}
-      leadMaskClassName={leadToggle && !alwaysShowActions ? 'group-hover:oc-lead-mask group-has-[:focus-visible]:oc-lead-mask' : undefined}
+      leadIconClassName={leadToggle ? 'opacity-0' : undefined}
       project={timelineProject}
       projectLabel={tooltipProjectLabel}
       title={sessionTitle}

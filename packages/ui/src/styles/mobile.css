@@ -82,6 +82,20 @@
     height: 36px;
   }
 
+  /* A detailed sidebar row's chevron stands in a 12px place on the row's
+     second line. It keeps that size, because the 36px minimum grew it down
+     out of the row, which clipped the glyph away; the hit area reaches past
+     it instead. */
+  :root.mobile-pointer:not(.desktop-runtime) .oc-row-lead-toggle {
+    min-height: 0;
+    min-width: 0;
+  }
+  :root.mobile-pointer:not(.desktop-runtime) .oc-row-lead-toggle::after {
+    content: '';
+    position: absolute;
+    inset: -12px;
+  }
+
   /* List rows ask for a full finger's height; the minimum above must not cut it. */
   :root.mobile-pointer:not(.desktop-runtime) button.min-h-11,
   :root.mobile-pointer:not(.desktop-runtime) [role="button"].min-h-11 {
