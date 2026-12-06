@@ -175,9 +175,10 @@ describe('dev tunnel end to end', () => {
     expect(second.reused).toBe(true);
   });
 
-  test('a space tunnel names the space\'s root on the host, and is a tunnel of its own', async () => {
-    // The host forwards a tunnel that names `/spaces/<id>` into the space; what matters
-    // here is that the client asks for exactly that, under its own key.
+  test('a space\'s and a machine\'s tunnels name their root on the host, each a tunnel of its own', async () => {
+    // The host forwards a tunnel that names `/spaces/<id>` into the space and one that names
+    // `/nodes/<id>` to the machine; what matters here is that the client asks for exactly that,
+    // under its own key, apart from the host's tunnel on the same port.
     const paths = [];
     const server = http.createServer((_req, res) => res.end('host'));
     const sockets = trackSockets(server);
@@ -192,21 +193,30 @@ describe('dev tunnel end to end', () => {
 
     const client = createDevTunnelClient({ logger: { warn: () => {} } });
     started.push(() => client.closeAll());
-    const space = await client.open({ baseUrl, port: 4321, spaceId: '84369ed6edda' });
+    const space = await client.open({ baseUrl, port: 4321, upstream: 'space:84369ed6edda' });
+    const machine = await client.open({ baseUrl, port: 4321, upstream: 'node:a1b2c3d4e5f6' });
     const host = await client.open({ baseUrl, port: 4321 });
-    expect(space.localPort).not.toBe(host.localPort);
+    expect(new Set([space.localPort, machine.localPort, host.localPort]).size).toBe(3);
     expect(client.list()).toEqual([
-      { localPort: space.localPort, remotePort: 4321, baseUrl, spaceId: '84369ed6edda' },
-      { localPort: host.localPort, remotePort: 4321, baseUrl, spaceId: null },
+      { localPort: space.localPort, remotePort: 4321, baseUrl, upstream: 'space:84369ed6edda' },
+      { localPort: machine.localPort, remotePort: 4321, baseUrl, upstream: 'node:a1b2c3d4e5f6' },
+      { localPort: host.localPort, remotePort: 4321, baseUrl, upstream: 'host' },
     ]);
 
     await expect(httpGet(space.localPort, '/')).rejects.toThrow();
+    await expect(httpGet(machine.localPort, '/')).rejects.toThrow();
     await expect(httpGet(host.localPort, '/')).rejects.toThrow();
-    expect(paths).toEqual([`/api/dev-tunnel?port=4321&directory=${encodeURIComponent('/spaces/84369ed6edda')}`, '/api/dev-tunnel?port=4321']);
+    expect(paths).toEqual([
+      `/api/dev-tunnel?port=4321&directory=${encodeURIComponent('/spaces/84369ed6edda')}`,
+      `/api/dev-tunnel?port=4321&directory=${encodeURIComponent('/nodes/a1b2c3d4e5f6')}`,
+      '/api/dev-tunnel?port=4321',
+    ]);
 
-    expect(client.close({ baseUrl, port: 4321, spaceId: '84369ed6edda' })).toBe(true);
-    expect(client.list()).toEqual([{ localPort: host.localPort, remotePort: 4321, baseUrl, spaceId: null }]);
-    await expect(client.open({ baseUrl, port: 4321, spaceId: '../etc' })).rejects.toThrow(/space id/);
+    expect(client.close({ baseUrl, port: 4321, upstream: 'space:84369ed6edda' })).toBe(true);
+    expect(client.close({ baseUrl, port: 4321, upstream: 'node:a1b2c3d4e5f6' })).toBe(true);
+    expect(client.list()).toEqual([{ localPort: host.localPort, remotePort: 4321, baseUrl, upstream: 'host' }]);
+    await expect(client.open({ baseUrl, port: 4321, upstream: 'space:../etc' })).rejects.toThrow(/upstream key/);
+    await expect(client.open({ baseUrl, port: 4321, upstream: '84369ed6edda' })).rejects.toThrow(/upstream key/);
   });
 
   test('refuses a port discovery does not report, so it is not a loopback proxy', async () => {
@@ -345,6 +355,27 @@ describe('dev tunnel authentication', () => {
       headers: { Authorization: 'Bearer good', Origin: 'http://evil.example' },
     });
     await expect(httpGet(localPort, '/')).rejects.toThrow();
+  });
+
+  test('as a machine, dials for a hub only the ports its own discovery offers', async () => {
+    // A hub joins its user's tunnel to this socket with its bearer, no Origin, and the
+    // machine path it translated the directory key to; the folder widens nothing.
+    const offered = await startDevServer((_req, res) => res.end('offered'));
+    const other = await startDevServer((_req, res) => res.end('not offered'));
+    const host = await startHost({ allowedPorts: [offered], auth: clientAuth });
+    const open = (port) => new Promise((resolve) => {
+      const socket = new WebSocket(`ws://127.0.0.1:${host.port}/api/dev-tunnel?port=${port}&directory=${encodeURIComponent('/home/me/app')}`, { headers: { authorization: 'Bearer good' } });
+      socket.on('unexpected-response', (_req, response) => resolve({ status: response.statusCode }));
+      socket.on('open', () => socket.send('GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n'));
+      socket.on('message', (data) => {
+        resolve({ body: Buffer.from(data).toString() });
+        socket.close();
+      });
+      socket.on('error', () => undefined);
+    });
+
+    expect((await open(offered)).body).toContain('offered');
+    expect(await open(other)).toEqual({ status: 403 });
   });
 
   test('refuses every port when discovery itself is unavailable', async () => {

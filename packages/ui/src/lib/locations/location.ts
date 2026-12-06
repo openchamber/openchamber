@@ -11,6 +11,9 @@ export type WorkLocation =
 export type UpstreamKey = 'host' | `space:${string}` | `node:${string}`;
 
 const NODE_DIRECTORY = /^\/nodes\/([0-9a-f]{12})(\/.*)?$/;
+const UPSTREAM_KEY = /^(?:host|(?:space|node):[0-9a-f]{12})$/;
+
+export const isUpstreamKey = (value: string): value is UpstreamKey => UPSTREAM_KEY.test(value);
 const DRIVE_PATH = /^\/[A-Za-z]:(?:\/|$)/;
 
 const machinePathOfRest = (rest: string | undefined): string => {

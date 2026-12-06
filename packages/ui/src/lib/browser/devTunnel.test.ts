@@ -4,8 +4,8 @@ let apiBaseUrl = 'https://remote.example.test';
 let sshForwarded = false;
 
 type TunnelResult = { localPort: number; reused: boolean } | Error;
-type DesktopTunnelArgs = { baseUrl?: string; port?: number; spaceId?: string | null; relay?: boolean; targetKey?: string };
-type RelayEvent = { connectionId: string; remotePort: number; spaceId: string | null; message: { type: string; data?: ArrayBuffer } };
+type DesktopTunnelArgs = { baseUrl?: string; port?: number; upstream?: string; relay?: boolean; targetKey?: string };
+type RelayEvent = { connectionId: string; remotePort: number; upstream: string; message: { type: string; data?: ArrayBuffer } };
 type RelaySocketFixture = {
   binaryType: string;
   onopen: (() => void) | null;
@@ -55,6 +55,7 @@ mock.module('@/lib/relay/runtime-tunnel', () => ({
 }));
 mock.module('@/lib/relay/runtime-socket', () => ({ openRuntimeWebSocket: (url: string) => { openedRelayUrl = url; return relaySocket; } }));
 mock.module('@/lib/runtime-auth', () => ({
+  buildRuntimeAuthHeaders: async () => ({}),
   getRuntimeBearerTokenSync: () => 'token',
   getRuntimeExtraHeadersSync: () => ({}),
   refreshRuntimeUrlAuthToken: (baseUrl: string) => refreshUrlAuth(baseUrl),
@@ -74,9 +75,13 @@ const {
   resolveBrowsableUrl,
   resolveIframeBrowserUrl,
   shouldTunnelLoopbackUrl,
-  isSpaceUnreachableFromHere,
+  isPreviewUnreachableFromHere,
+  opensPreviewOutsideTheApp,
+  tunnelsInThisBrowser,
   toDisplayUrl,
 } = await import('./devTunnel');
+
+const MACHINE = '/nodes/a1b2c3d4e5f6/home/me/app';
 
 const asDesktop = (value: boolean) => {
   Object.defineProperty(globalThis, 'window', {
@@ -195,7 +200,7 @@ describe('loopback navigations against a remote instance', () => {
     expect(desktopArgs?.targetKey).toBe('host:exe');
     expect(desktopArgs?.port).toBe(4322);
 
-    relayHandler?.({ connectionId: 'connection-1', remotePort: 4322, spaceId: null, message: { type: 'connect' } });
+    relayHandler?.({ connectionId: 'connection-1', remotePort: 4322, upstream: 'host', message: { type: 'connect' } });
     await Promise.resolve();
     await Promise.resolve();
     relaySocket.onopen?.();
@@ -210,8 +215,8 @@ describe('loopback navigations against a remote instance', () => {
     let finishAuth = () => {};
     refreshUrlAuth = () => new Promise<string>((resolve) => { finishAuth = () => resolve('url-token'); });
 
-    relayHandler?.({ connectionId: 'connection-cancelled', remotePort: 4322, spaceId: null, message: { type: 'connect' } });
-    relayHandler?.({ connectionId: 'connection-cancelled', remotePort: 4322, spaceId: null, message: { type: 'close' } });
+    relayHandler?.({ connectionId: 'connection-cancelled', remotePort: 4322, upstream: 'host', message: { type: 'connect' } });
+    relayHandler?.({ connectionId: 'connection-cancelled', remotePort: 4322, upstream: 'host', message: { type: 'close' } });
     finishAuth();
     await Promise.resolve();
     await Promise.resolve();
@@ -227,7 +232,7 @@ describe('loopback navigations against a remote instance', () => {
 
     const tunneled = await resolveBrowsableUrl('http://localhost:4321/shop', space);
     expect(tunneled).toBe('http://openchamber-preview.localhost:52418/shop');
-    expect(desktopArgs?.spaceId).toBe('84369ed6edda');
+    expect(desktopArgs?.upstream).toBe('space:84369ed6edda');
     expect(desktopArgs?.port).toBe(4321);
     expect(shouldTunnelLoopbackUrl(tunneled, space)).toBe(false);
     expect(toDisplayUrl(tunneled)).toBe('http://localhost:4321/shop');
@@ -238,10 +243,41 @@ describe('loopback navigations against a remote instance', () => {
   test('a space\'s relay tunnel dials the space prefix', async () => {
     relayActive = true;
     apiBaseUrl = 'openchamber-ui://app';
-    relayHandler?.({ connectionId: 'connection-space', remotePort: 4321, spaceId: '84369ed6edda', message: { type: 'connect' } });
+    relayHandler?.({ connectionId: 'connection-space', remotePort: 4321, upstream: 'space:84369ed6edda', message: { type: 'connect' } });
     await Promise.resolve();
     await Promise.resolve();
     expect(openedRelayUrl).toContain(`/api/dev-tunnel?port=4321&directory=${encodeURIComponent('/spaces/84369ed6edda')}&oc_url_token=test`);
+  });
+
+  test('a machine\'s relay tunnel dials the machine\'s root, and an unknown upstream is closed at once', async () => {
+    relayActive = true;
+    apiBaseUrl = 'openchamber-ui://app';
+    relayHandler?.({ connectionId: 'connection-machine', remotePort: 4321, upstream: 'node:a1b2c3d4e5f6', message: { type: 'connect' } });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(openedRelayUrl).toContain(`/api/dev-tunnel?port=4321&directory=${encodeURIComponent('/nodes/a1b2c3d4e5f6')}&oc_url_token=test`);
+    relayHandler?.({ connectionId: 'connection-odd', remotePort: 4321, upstream: 'node:../x', message: { type: 'connect' } });
+    expect(relayPosts.some((entry) => entry.connectionId === 'connection-odd' && entry.message.type === 'close')).toBe(true);
+  });
+
+  test('a machine\'s loopback is tunnelled through the hub under the machine\'s key, apart from the hub\'s own port', async () => {
+    apiBaseUrl = 'http://127.0.0.1:3901';
+    expect(shouldTunnelLoopbackUrl('http://localhost:4330/', MACHINE)).toBe(true);
+    const tunneled = await resolveBrowsableUrl('http://localhost:4330/shop', MACHINE);
+    expect(tunneled).toBe('http://openchamber-preview.localhost:52418/shop');
+    expect(desktopArgs).toMatchObject({ baseUrl: 'http://127.0.0.1:3901', port: 4330, upstream: 'node:a1b2c3d4e5f6' });
+    expect(toDisplayUrl(tunneled)).toBe('http://localhost:4330/shop');
+    expect(await resolveBrowsableUrl('http://localhost:4330/shop', '/Users/me/app')).toBe('http://localhost:4330/shop');
+  });
+
+  test('a machine\'s page opens in the system browser only from the hub\'s own computer', () => {
+    apiBaseUrl = 'http://127.0.0.1:3901';
+    expect(opensPreviewOutsideTheApp(MACHINE)).toBe(true);
+    expect(opensPreviewOutsideTheApp('/Users/me/app')).toBe(true);
+    expect(opensPreviewOutsideTheApp('/spaces/84369ed6edda/bait')).toBe(false);
+    apiBaseUrl = 'https://remote.example.test';
+    expect(opensPreviewOutsideTheApp(MACHINE)).toBe(false);
+    expect(opensPreviewOutsideTheApp('/Users/me/app')).toBe(true);
   });
 
   test('a local instance resolves its own loopback correctly', async () => {
@@ -303,7 +339,16 @@ describe('loopback navigations against a remote instance', () => {
     const resolved = await resolveBrowsableUrl('http://localhost:4310/', space);
     expect(resolved).toBe('http://127.0.0.1:49218/');
     expect(mobileTunnelPath).toBe('/api/dev-tunnel?port=4310&directory=%2Fspaces%2F84369ed6edda');
-    expect(isSpaceUnreachableFromHere(space)).toBe(false);
+    expect(isPreviewUnreachableFromHere(space)).toBe(false);
+  });
+
+  test('the phone reaches a machine\'s dev server through the hub, under the machine\'s key', async () => {
+    asMobile();
+    apiBaseUrl = 'openchamber-ui://app';
+    expect(await resolveBrowsableUrl('http://localhost:4311/', MACHINE)).toBe('http://127.0.0.1:49218/');
+    expect(mobileTunnelPath).toBe('/api/dev-tunnel?port=4311&directory=%2Fnodes%2Fa1b2c3d4e5f6');
+    expect(isPreviewUnreachableFromHere(MACHINE)).toBe(false);
+    expect(opensPreviewOutsideTheApp(MACHINE)).toBe(false);
   });
 
   test('a failed native listener never falls back to the phone dev server', async () => {
@@ -337,12 +382,44 @@ describe('loopback navigations against a remote instance', () => {
     const space = '/spaces/84369ed6edda/bait';
     expect(isRemoteWebLoopbackUrl('http://localhost:4321/', space)).toBe(true);
     expect(resolveIframeBrowserUrl('http://localhost:4321/', space)).toBe('');
-    expect(isSpaceUnreachableFromHere(space)).toBe(true);
-    expect(isSpaceUnreachableFromHere('/Users/me/bait')).toBe(false);
+    expect(isPreviewUnreachableFromHere(space)).toBe(true);
+    expect(isPreviewUnreachableFromHere('/Users/me/bait')).toBe(false);
     // A public page in a space's tab is still just a page.
     expect(resolveIframeBrowserUrl('https://openchamber.dev/', space)).toBe('https://openchamber.dev/');
     asDesktop(true);
-    expect(isSpaceUnreachableFromHere(space)).toBe(false);
+    expect(isPreviewUnreachableFromHere(space)).toBe(false);
+  });
+
+  test('a browser on the hub\'s own computer opens a machine\'s page through a listener the hub binds', async () => {
+    apiBaseUrl = '';
+    asDesktop(false);
+    const asked: Array<[string, number]> = [];
+    const answer = (status: number, body: string) => async (directory: string, port: number) => {
+      asked.push([directory, port]);
+      return new Response(body, { status });
+    };
+    expect(tunnelsInThisBrowser('http://localhost:4320/', MACHINE)).toBe(true);
+    expect(isPreviewUnreachableFromHere(MACHINE)).toBe(false);
+    expect(opensPreviewOutsideTheApp(MACHINE)).toBe(true);
+
+    const resolved = await resolveBrowsableUrl('http://localhost:4320/shop?a=1', MACHINE, answer(200, '{"url":"http://openchamber-preview.localhost:49152"}'));
+    expect(resolved).toBe('http://openchamber-preview.localhost:49152/shop?a=1');
+    expect(toDisplayUrl(resolved)).toBe('http://localhost:4320/shop?a=1');
+    expect(asked).toEqual([[MACHINE, 4320]]);
+
+    expect(resolveBrowsableUrl('http://localhost:4321/', MACHINE, answer(403, '{"code":"preview_not_local"}'))).rejects.toBeInstanceOf(DevTunnelUnavailableError);
+  });
+
+  test('a browser elsewhere sees a machine\'s dev servers as out of reach', () => {
+    apiBaseUrl = '';
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: { location: { href: 'https://openchamber.example.test/', origin: 'https://openchamber.example.test' } },
+    });
+    expect(tunnelsInThisBrowser('http://localhost:4320/', MACHINE)).toBe(false);
+    expect(isPreviewUnreachableFromHere(MACHINE)).toBe(true);
+    expect(opensPreviewOutsideTheApp(MACHINE)).toBe(false);
+    expect(resolveIframeBrowserUrl('http://localhost:4320/', MACHINE)).toBe('');
   });
 
   test('public pages are unaffected in a hosted web runtime', () => {

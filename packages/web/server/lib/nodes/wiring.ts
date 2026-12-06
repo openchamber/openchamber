@@ -28,11 +28,13 @@ import { createUpgradeAuthorizer } from '../upstreams/sockets.js';
 import type { HubCandidate } from '../upstreams/own-origin.js';
 import type { MergedSessionList } from '../upstreams/session-index.js';
 import { createNodeDispatcher } from './dispatcher.js';
+import { NodeError } from './errors.js';
 import { createNodeEventSources } from './events.js';
 import type { NodeUiEvent } from './events.js';
 import { createNodesHost } from './host.js';
 import { registerNodesRoutes } from './http.js';
 import { createNoTransitGuard, skipRemotesForHub } from './no-transit.js';
+import { createPreviewListeners, isOnHubComputer } from './preview-listeners.js';
 import { composeSocketAdmission, createNodeSockets } from './sockets.js';
 import { createTerminalAdmission } from '../terminal/socket-upgrade.js';
 import type { TerminalAdmissionOptions } from '../terminal/socket-upgrade.js';
@@ -306,14 +308,26 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
     return (req, res, next) => noTransit.middleware(req, res, () => remotes(req, res, () => viaRecorder(req, res, next)));
   };
 
-  const registerRoutes = (app: Application, express: ExpressFactory) => {
+  const previews = createPreviewListeners({
+    openSocket: (nodeId, target) => (areRemoteMachinesBlocked() ? Promise.reject(new NodeError('enterprise_mode', REMOTE_MACHINES_BLOCKED_ERROR)) : host.openSocket(nodeId, target)),
+    want: host.want,
+  });
+
+  const registerRoutes = (app: Application, express: ExpressFactory, tunnelScope: { classifyRequestScope: (req: Request) => string }) => {
     registerNodeSelfRoutes(app, { readStatus: status.read, readProjects: projects, isActiveClientToken: async (token, req) => Boolean(await authenticateClientToken(token, req)) });
-    registerNodesRoutes(app, { express, getHost: () => (areRemoteMachinesBlocked() ? null : host), blockedMessage: REMOTE_MACHINES_BLOCKED_ERROR });
+    registerNodesRoutes(app, {
+      express,
+      getHost: () => (areRemoteMachinesBlocked() ? null : host),
+      blockedMessage: REMOTE_MACHINES_BLOCKED_ERROR,
+      previews,
+      isHubComputer: (req) => isOnHubComputer(req, () => tunnelScope.classifyRequestScope(req) === 'local'),
+    });
   };
 
   let closeSockets: () => void = () => undefined;
   const close = () => {
     setHubIdentifier(null);
+    previews.closeAll();
     closeSockets();
     events.close();
     publisher.close();

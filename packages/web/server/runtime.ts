@@ -2718,7 +2718,7 @@ async function main(options: WebUiServerOptions = {}) {
     persist: (enabled) => persistSettings({ isolatedSpacesEnabled: enabled }),
     persistMachine: (machine) => persistSettings({ isolatedSpacesSshHost: machine }),
   });
-  machines.registerRoutes(app, express);
+  machines.registerRoutes(app, express, tunnelAuthController);
   registerSpaceRoutes(app, {
     getJourney: () => spacesHost?.journey ?? null,
     getPlaces: () => spacesHost?.places() ?? [],

@@ -31,13 +31,15 @@ import { selectBrowserHistory, useBrowserHistoryStore } from '@/stores/useBrowse
 import {
   DevTunnelUnavailableError,
   isRemoteWebLoopbackUrl,
+  opensPreviewOutsideTheApp,
   resolveBrowsableUrl,
   resolveIframeBrowserUrl,
   shouldTunnelLoopbackUrl,
   toDisplayUrl,
+  tunnelsInThisBrowser,
 } from '@/lib/browser/devTunnel';
 import { spaceIdOfLocation } from '@/lib/locations/location';
-import { traitsOf } from '@/lib/locations/traits';
+import { tunnelFailedHintKey, unreachableTitleKey } from './previewPlaceHints';
 import { isCapacitorApp } from '@/lib/platform';
 import { isPreviewFrameGuard, pushPreviewFrameGuard } from '@/lib/router/backGuard';
 import { useSpaceMarkLabel } from '@/lib/spaces/space-mark';
@@ -918,7 +920,7 @@ const WebviewBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tab
         onReload={handleReload}
         onOpenExternal={() => void openExternalUrl(navigation.url || address)}
         addressMark={addressMarkOf(directory, address, spaceMark ?? t('contextPanel.browser.spaceAddress'))}
-        canOpenExternal={traitsOf(directory).preview === 'direct'}
+        canOpenExternal={opensPreviewOutsideTheApp(directory)}
         canGoBack={navigation.canGoBack}
         canGoForward={navigation.canGoForward}
         isLoading={isLoading}
@@ -990,9 +992,7 @@ const WebviewBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tab
             ) : null}
             <span className="typography-ui-header text-foreground">{t('contextPanel.browser.tunnelFailed')}</span>
             <span className="typography-micro text-muted-foreground">
-              {t(spaceIdOfLocation(directory) !== null
-                ? 'contextPanel.browser.spaceTunnelFailedHint'
-                : 'contextPanel.browser.tunnelFailedHint', { url: tunnelFailedUrl })}
+              {t(tunnelFailedHintKey(directory), { url: tunnelFailedUrl })}
             </span>
           </div>
         ) : null}
@@ -1026,7 +1026,7 @@ const IframeBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tabs
   const [address, setAddress] = React.useState(startUrl);
   const [loadedUrl, setLoadedUrl] = React.useState(resolveIframeBrowserUrl(startUrl, directory));
   const [unreachableUrl, setUnreachableUrl] = React.useState(
-    !isCapacitorApp() && isRemoteWebLoopbackUrl(startUrl, directory) ? startUrl : '',
+    isRemoteWebLoopbackUrl(startUrl, directory) && !tunnelsInThisBrowser(startUrl, directory) ? startUrl : '',
   );
   const [tunnelFailedUrl, setTunnelFailedUrl] = React.useState('');
   const [resolvingTunnel, setResolvingTunnel] = React.useState(false);
@@ -1060,7 +1060,7 @@ const IframeBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tabs
     setUnreachableUrl('');
     setTunnelFailedUrl('');
     setResolvingTunnel(false);
-    if (!isCapacitorApp() || !isRemoteWebLoopbackUrl(url, directory)) {
+    if (!tunnelsInThisBrowser(url, directory)) {
       const resolved = resolveIframeBrowserUrl(url, directory);
       setLoadedUrl(resolved);
       setUnreachableUrl(resolved ? '' : url);
@@ -1079,7 +1079,7 @@ const IframeBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tabs
   }, [directory]);
 
   React.useEffect(() => {
-    if (startUrl && isCapacitorApp() && isRemoteWebLoopbackUrl(startUrl, directory)) {
+    if (startUrl && tunnelsInThisBrowser(startUrl, directory)) {
       loadAddress(startUrl);
     }
     return () => { navigationId.current += 1; };
@@ -1166,7 +1166,7 @@ const IframeBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tabs
 
   const reload = React.useCallback(() => {
     const current = history[historyIndex];
-    if (current && isCapacitorApp() && isRemoteWebLoopbackUrl(current, directory)) loadAddress(current);
+    if (current && tunnelsInThisBrowser(current, directory)) loadAddress(current);
     else bumpReload();
   }, [directory, history, historyIndex, loadAddress]);
 
@@ -1204,7 +1204,7 @@ const IframeBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tabs
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-background p-6 text-center">
             <span className="typography-ui-header text-foreground">{t('contextPanel.browser.tunnelFailed')}</span>
             <span className="typography-micro text-muted-foreground">
-              {t(insideSpace ? 'contextPanel.browser.spaceTunnelFailedHint' : 'contextPanel.browser.tunnelFailedHint', { url: tunnelFailedUrl })}
+              {t(tunnelFailedHintKey(directory), { url: tunnelFailedUrl })}
             </span>
           </div>
         ) : resolvingTunnel ? (
@@ -1217,7 +1217,7 @@ const IframeBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tabs
               <Icon name="instance" className="size-8 text-muted-foreground opacity-70" aria-hidden="true" />
             ) : null}
             <span className="typography-ui-header text-foreground">
-              {t(insideSpace ? 'contextPanel.browser.spaceLoopback.title' : 'contextPanel.browser.remoteLoopback.title', { url: browserUrlLabel(unreachableUrl) })}
+              {t(unreachableTitleKey(directory), { url: browserUrlLabel(unreachableUrl) })}
             </span>
             <span className="typography-micro text-muted-foreground">
               {t('contextPanel.browser.remoteLoopback.hint')}

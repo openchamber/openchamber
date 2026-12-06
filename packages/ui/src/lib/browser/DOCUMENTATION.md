@@ -262,9 +262,13 @@ The tunnel's random local port would otherwise appear in the address bar and be 
 
 The shell's listeners belong to the previous endpoint. Their ports stay valid as keys but no longer reach the host the user has left.
 
-### Why `isRemoteWebLoopbackUrl` treats every isolated space as remote
+### Why `isRemoteWebLoopbackUrl` treats every isolated space and machine as remote
 
-A space's loopback is inside its container, on a local instance as on a remote one. Only the desktop or native-mobile tunnel reaches it. A hosted browser tab's `localhost` is its own machine.
+A space's loopback is inside its container and a machine's is on that machine, on a local instance as on a remote one. Only a tunnel reaches it. A hosted browser tab's `localhost` is its own machine.
+
+### Why a browser tab opens a machine's page only on the hub's own computer
+
+The desktop and the phone tunnel a machine's dev server under the upstream key `node:<id>`, through the hub, as they do a space's under `space:<id>` and a remote instance's under `host`; the key keeps each upstream's tunnel apart on the same port. A browser tab can bind no listener, so it asks the hub to bind one (`POST /api/openchamber/nodes/preview-listeners`) and frames the address it gets back, which works only where the hub's loopback is the browser's: when this window's server is on this computer (`tunnelsInThisBrowser`). Anywhere else the rows are greyed with "Opens in the desktop or phone app" (`isPreviewUnreachableFromHere`). "Open in browser" follows the same rule (`opensPreviewOutsideTheApp`): a machine's tab opens outside the app only from the hub's own computer, a space's never.
 
 ### Why only the Electron renderer can drive a page
 

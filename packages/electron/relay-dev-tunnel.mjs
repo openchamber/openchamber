@@ -2,7 +2,20 @@ import net from 'node:net';
 import { randomUUID } from 'node:crypto';
 
 const SPACE_ID = /^[0-9a-f]{12}$/;
+const UPSTREAM_KEY = /^(?:host|(?:space|node):[0-9a-f]{12})$/;
 const CONNECTION_READY_TIMEOUT_MS = 15_000;
+
+const spaceIdOfUpstream = (upstream) => (upstream.startsWith('space:') ? upstream.slice('space:'.length) : null);
+
+export const tunnelTargetOf = ({ upstream = null, spaceId = null } = {}) => {
+  if (upstream !== null) {
+    if (!UPSTREAM_KEY.test(String(upstream))) throw new Error('A valid upstream key is required');
+    return { upstream, spaceId: spaceIdOfUpstream(upstream) };
+  }
+  if (spaceId === null) return { upstream: 'host', spaceId: null };
+  if (!SPACE_ID.test(String(spaceId))) throw new Error('A valid space id is required');
+  return { upstream: `space:${spaceId}`, spaceId };
+};
 
 const listen = (server) => new Promise((resolve, reject) => {
   server.once('error', reject);
@@ -32,19 +45,19 @@ export const createRelayDevTunnelBridge = ({ createMessageChannel, logger = cons
     tunnels.delete(key);
     for (const connection of tunnel.connections.values()) connection.close();
     try { tunnel.server.close(); } catch { /* already closing */ }
-    onClosed?.({ spaceId: tunnel.spaceId, localPort: tunnel.localPort });
+    onClosed?.({ spaceId: spaceIdOfUpstream(tunnel.upstream), localPort: tunnel.localPort });
     return true;
   };
 
   return {
-    async open({ targetKey, remotePort, spaceId = null, webContents }) {
+    async open({ targetKey, remotePort, upstream = 'host', webContents }) {
       const port = Number.parseInt(String(remotePort), 10);
       if (!Number.isInteger(port) || port <= 0 || port > 65535) throw new Error('A valid remote port is required');
       if (!targetKey) throw new Error('A relay target key is required');
-      if (spaceId !== null && !SPACE_ID.test(String(spaceId))) throw new Error('A valid space id is required');
+      if (!UPSTREAM_KEY.test(String(upstream))) throw new Error('A valid upstream key is required');
       if (!webContents || webContents.isDestroyed?.()) throw new Error('The desktop window is unavailable');
 
-      const key = `${webContents.id}|${targetKey}|${spaceId ?? ''}|${port}`;
+      const key = `${webContents.id}|${targetKey}|${upstream}|${port}`;
       const existing = tunnels.get(key);
       if (existing) return { localPort: existing.localPort, reused: true };
 
@@ -93,7 +106,7 @@ export const createRelayDevTunnelBridge = ({ createMessageChannel, logger = cons
         socket.on('close', close);
 
         try {
-          webContents.postMessage('openchamber:relay-dev-tunnel-connect', { connectionId, remotePort: port, spaceId }, [port2]);
+          webContents.postMessage('openchamber:relay-dev-tunnel-connect', { connectionId, remotePort: port, upstream }, [port2]);
         } catch (error) {
           logger.warn?.(`[dev-tunnel] failed to hand relay connection to renderer: ${error?.message || error}`);
           close();
@@ -102,7 +115,7 @@ export const createRelayDevTunnelBridge = ({ createMessageChannel, logger = cons
 
       const localPort = await listen(server);
       server.on('error', (error) => logger.warn?.(`[dev-tunnel] relay listener failed: ${error?.message || error}`));
-      tunnels.set(key, { server, connections, localPort, spaceId });
+      tunnels.set(key, { server, connections, localPort, upstream });
       webContents.once?.('destroyed', () => closeTunnel(key));
       return { localPort, reused: false };
     },

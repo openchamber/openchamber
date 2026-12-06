@@ -89,6 +89,7 @@ const REWRITTEN_ANSWERS: readonly { pattern: RegExp; paths: readonly AnswerPath[
   { pattern: /^\/api\/message-queue(?:\/|$)/, paths: [['session', 'directory'], ['sessions', '*', 'directory']] },
   { pattern: /^\/api\/git\/status\/batch$/, paths: [['directory']], lines: true },
   { pattern: /^\/api\/git\/(?:projects|project-worktrees)$/, paths: [['projects', '*', 'directory'], ['projects', '*', 'root'], ['projects', '*', 'worktrees', '*', 'path']] },
+  { pattern: /^\/api\/dev-servers$/, paths: [['servers', '*', 'directory']] },
 ]);
 
 const adaptsAnswer = (method: string, pathname: string) => ADAPTED_ROUTES.some((route) => route.method === method && route.pattern.test(pathname));
