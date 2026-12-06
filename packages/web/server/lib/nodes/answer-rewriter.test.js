@@ -104,4 +104,21 @@ describe('createAnswerRewriter', () => {
     expect(JSON.parse(lines.at(-1))).toEqual({ ...JSON.parse(valid), directory: '/nodes/n/ok' });
     expect(warned).toBe(1);
   });
+
+  it('answers a line with an invalid escape or a raw control character in any string with its directory\'s error line', async () => {
+    const broken = [
+      '{"directory": "/a", "x": "bad \\q escape"}',
+      '{"directory": "/b", "x": "\\u12G4"}',
+      `{"directory": "/c", "x": "tab\there"}`,
+      '{"directory": "/d", "x": "unterminated \\u12"}',
+    ];
+    const valid = JSON.stringify({ directory: '/ok', x: 'quote " slash / back \\ \u00e9 \n' });
+    for (const size of [1, 5, 1000]) {
+      const { lines, warned } = await runLines(`${broken.join('\n')}\n${valid}\n`, size);
+      const errors = lines.map((line) => { try { return JSON.parse(line); } catch { return null; } }).filter((entry) => entry?.code === 'node_answer_unreadable');
+      expect(errors.map((entry) => entry.directory)).toEqual(['/nodes/n/a', '/nodes/n/b', '/nodes/n/c', '/nodes/n/d']);
+      expect(JSON.parse(lines.at(-1))).toEqual({ ...JSON.parse(valid), directory: '/nodes/n/ok' });
+      expect(warned).toBe(1);
+    }
+  });
 });

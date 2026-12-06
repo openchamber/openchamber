@@ -36,7 +36,7 @@ import { createNoTransitGuard, skipRemotesForHub } from './no-transit.js';
 import { composeSocketAdmission, createNodeSockets } from './sockets.js';
 import { createTerminalAdmission } from '../terminal/socket-upgrade.js';
 import type { TerminalAdmissionOptions } from '../terminal/socket-upgrade.js';
-import { TURN_END_EVENT, admissionPatch, admittedSessionOf, createTurnPushGate, createViaRecorder, deliverOnRemote, deliverOnce, viaOf } from './push-rule.js';
+import { TURN_END_EVENT, admissionPatch, admittedSessionOf, createTurnPushGate, createViaRecorder, deliverOnRemote, deliverOnce, pushNow, viaOf } from './push-rule.js';
 import type { TurnKind, ViaPatch } from './push-rule.js';
 import { createNodeRegistry } from './registry.js';
 import { createNodeSessions, nodeIdOfUpstreamKey } from './sessions.js';
@@ -121,7 +121,7 @@ let active: ActiveMachines | null = null;
 
 export const mergeMachineSessions = <Payload,>(payload: Payload) => (active ? active.mergeSessionList(payload) : Promise.resolve(payload));
 export const openMachineFetch = (remoteKey: string) => active?.remoteFetch(remoteKey) ?? null;
-export const gateMachinePush = async <Stamp,>(sessionId: string, remoteKey: string | null, stamp: Stamp, kind: TurnKind, replyId: string | null) => (active ? active.gatePush(sessionId, remoteKey, stamp, kind, replyId) : async () => undefined);
+export const gateMachinePush = async <Stamp,>(sessionId: string, remoteKey: string | null, stamp: Stamp, kind: TurnKind, replyId: string | null) => (active ? active.gatePush(sessionId, remoteKey, stamp, kind, replyId) : pushNow);
 
 export interface MachineTurnEnd {
   nodeId: string;
@@ -130,6 +130,7 @@ export interface MachineTurnEnd {
   turnId: string;
   kind: TurnKind;
   replyId: string | null;
+  announcedAt: number | null;
 }
 
 const turnEndListeners = new Set<(turnEnd: MachineTurnEnd) => void>();
@@ -221,7 +222,7 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
     broadcastUiEvent: (event) => broadcastUiEvent(event, { remote: true }),
     onTurnEnd: async (nodeId, turnEnd) => {
       if (turnEnd.hub !== await getServerId()) return;
-      for (const listener of turnEndListeners) listener({ nodeId, sessionId: turnEnd.sessionId, messageId: turnEnd.messageId, turnId: turnEnd.turnId, kind: turnEnd.kind, replyId: turnEnd.replyId });
+      for (const listener of turnEndListeners) listener({ nodeId, sessionId: turnEnd.sessionId, messageId: turnEnd.messageId, turnId: turnEnd.turnId, kind: turnEnd.kind, replyId: turnEnd.replyId, announcedAt: turnEnd.announcedAt });
     },
   });
 
@@ -272,7 +273,7 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
     markLocal: async (sessionId, messageId, turnId) => { await updateSessionMetadata(sessionId, deliverOnce(messageId, 'machine', turnId)); },
     markNode,
     whenAdmitted: ownTurns.whenAdmitted,
-    announce: (turnEnd) => broadcastUiEvent({ type: TURN_END_EVENT, properties: { sessionID: turnEnd.sessionId, messageID: turnEnd.messageId, turnID: turnEnd.turnId, kind: turnEnd.kind, hub: turnEnd.hub, replyID: turnEnd.replyId } }, { remote: false }),
+    announce: (turnEnd) => broadcastUiEvent({ type: TURN_END_EVENT, properties: { sessionID: turnEnd.sessionId, messageID: turnEnd.messageId, turnID: turnEnd.turnId, kind: turnEnd.kind, hub: turnEnd.hub, replyID: turnEnd.replyId, announcedAt: turnEnd.announcedAt } }, { remote: false }),
     wait: sleep,
   });
 

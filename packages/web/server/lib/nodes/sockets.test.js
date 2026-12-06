@@ -57,7 +57,7 @@ const startHub = async (openSocket) => {
     reachOf: () => 'online',
     want: () => undefined,
     openSocket: (nodeId, target) => openSocket({ ...target, headers: { authorization: `Bearer ${HUB_TOKEN}` } }),
-    authorize: async () => ({ bind: () => true }),
+    authorize: async () => ({ bind: () => true, release: () => undefined }),
     logger: { warn: () => undefined },
   });
   const server = http.createServer((_req, res) => res.writeHead(404).end());
@@ -213,17 +213,17 @@ describe('sockets to a machine behind the hub\'s real UI auth', () => {
   const sameHostOrigin = async (req) => !req.headers.origin || new URL(req.headers.origin).host === req.headers.host;
   const CLIENT_TOKEN = `oc_client_${'c'.repeat(40)}`;
 
-  const startProtectedHub = async ({ tunnelAuthController } = {}) => {
+  const startProtectedHub = async ({ tunnelAuthController, clients = null, hold = null } = {}) => {
     const { createUiAuth } = await import('../ui-auth/ui-auth.js');
     const auth = createUiAuth({
       password: PASSWORD,
       readSettingsFromDiskMigrated: async () => ({}),
-      clientAuthController: { authenticateBearerToken: async (token) => (token === CLIENT_TOKEN ? { ok: true, clientId: 'phone', sessionToken: 'phone' } : null) },
+      clientAuthController: clients ?? { authenticateBearerToken: async (token) => (token === CLIENT_TOKEN ? { ok: true, clientId: 'phone', sessionToken: 'phone' } : null) },
     });
     cleanups.push(() => auth.dispose());
     const seen = { upgrades: [], closes: [] };
     const machine = http.createServer((_req, res) => res.writeHead(404).end());
-    machine.on('upgrade', echoSockets(seen));
+    machine.on('upgrade', echoSockets(seen, { hold }));
     const machinePort = await listen(machine);
     cleanups.push(() => new Promise((resolve) => { machine.closeAllConnections?.(); machine.close(() => resolve()); }));
     const connection = openRouteConnection({ kind: 'direct', url: `http://127.0.0.1:${machinePort}` }, { controlDirectory: null, relay: null });
@@ -254,7 +254,7 @@ describe('sockets to a machine behind the hub\'s real UI auth', () => {
     });
     const hubPort = await listen(hub);
     cleanups.push(() => new Promise((resolve) => { sockets.close(); hub.closeAllConnections?.(); hub.close(() => resolve()); }));
-    return { hubPort, seen, hostTerminal };
+    return { hubPort, seen, hostTerminal, sockets };
   };
 
   const tunnelSessions = (originOf) => {
@@ -304,6 +304,54 @@ describe('sockets to a machine behind the hub\'s real UI auth', () => {
     expect(seen.upgrades.every((upgrade) => !upgrade.url.includes('oc_url_token'))).toBe(true);
     expect(hostTerminal).toEqual([]);
   });
+  const pairedClients = () => {
+    const revoked = new Set();
+    const listeners = new Set();
+    const subscribeRevoked = (listener) => { listeners.add(listener); return () => listeners.delete(listener); };
+    return {
+      authenticateBearerToken: async (token) => (token === CLIENT_TOKEN && !revoked.has('phone') ? { ok: true, clientId: 'phone', sessionToken: 'phone', client: { id: 'phone', clientKind: 'mobile' } } : null),
+      subscribeRevoked,
+      revoke: (id) => { revoked.add(id); for (const listener of [...listeners]) listener(id); },
+    };
+  };
+
+  const withRevocation = async ({ hold = null } = {}) => {
+    const { createTunnelAuth } = await import('../tunnels/tunnel-auth.js');
+    const clients = pairedClients();
+    const tunnelAuthController = createTunnelAuth({ subscribeClientRevoked: clients.subscribeRevoked });
+    const hub = await startProtectedHub({ tunnelAuthController, clients, hold });
+    const mint = async () => (await (await fetch(`http://127.0.0.1:${hub.hubPort}/auth/url-token`, { method: 'POST', headers: { authorization: `Bearer ${CLIENT_TOKEN}`, 'content-type': 'application/json' }, body: '{}' })).json()).token;
+    return { ...hub, clients, mint };
+  };
+
+  it('closes a paired client\'s machine terminals, by bearer and by URL token, when that client is revoked, and voids its unused URL tokens', async () => {
+    const { hubPort, seen, clients, mint } = await withRevocation();
+    const byBearer = await open(hubPort, terminalPath(), { authorization: `Bearer ${CLIENT_TOKEN}` });
+    const byUrlToken = await open(hubPort, terminalPath(`&oc_url_token=${await mint()}`), {});
+    const unused = await mint();
+    const closed = Promise.all([byBearer.ws, byUrlToken.ws].map((ws) => new Promise((resolve) => ws.once('close', resolve))));
+    clients.revoke('phone');
+    await closed;
+    while (seen.closes.length < 2) await new Promise((resolve) => { setImmediate(resolve); });
+    expect(seen.closes).toHaveLength(2);
+    await expect(open(hubPort, terminalPath(`&oc_url_token=${unused}`), {})).rejects.toMatchObject({ status: 401 });
+  });
+
+  it('does not join a terminal whose client is revoked while the hub dials the machine', async () => {
+    let release;
+    const hold = new Promise((resolve) => { release = resolve; });
+    const { hubPort, seen, clients } = await withRevocation({ hold });
+    const ws = new WebSocket(`ws://127.0.0.1:${hubPort}${terminalPath()}`, ['openchamber-terminal'], { headers: { origin: `http://127.0.0.1:${hubPort}`, authorization: `Bearer ${CLIENT_TOKEN}` } });
+    ws.on('error', () => undefined);
+    const ended = new Promise((resolve) => { ws.once('close', () => resolve('closed')); ws.once('unexpected-response', () => resolve('refused')); });
+    while (seen.upgrades.length === 0) await new Promise((resolve) => { setImmediate(resolve); });
+    clients.revoke('phone');
+    release();
+    expect(await ended).not.toBeUndefined();
+    while (seen.closes.length === 0) await new Promise((resolve) => { setImmediate(resolve); });
+    expect(seen.closes).toEqual([1008]);
+  });
+
   it('opens a machine terminal for a browser signed in through a public tunnel, and closes it when that tunnel session ends', async () => {
     let port = 0;
     const tunnel = tunnelSessions(() => `http://127.0.0.1:${port}`);
@@ -380,6 +428,21 @@ const manualTimers = () => {
 };
 const tick = () => new Promise((resolve) => { setImmediate(resolve); });
 
+describe('terminating a relay socket', () => {
+  it('ends the machine\'s socket through the tunnel, not only on the hub', async () => {
+    const seen = { upgrades: [], closes: [] };
+    const fixture = await startRelayFixture((req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ token: 'oc_url_t' }));
+    }, { onUpgrade: echoSockets(seen) });
+    const tunnels = createRelayTunnels({ appVersion: '9.9.9', platform: 'test-hub' });
+    cleanups.push(() => fixture.close(), () => tunnels.close());
+    const upstream = await tunnels.connection(fixture.route).openSocket({ pathWithQuery: '/api/terminal/ws', protocols: [], sendOrigin: true, headers: { authorization: `Bearer ${HUB_TOKEN}` } });
+    upstream.terminate();
+    while (seen.closes.length === 0) await new Promise((resolve) => { setImmediate(resolve); });
+    expect(seen.closes).toHaveLength(1);
+  });
+});
+
 describe('joinSockets', () => {
   it('sends the next message only after the previous one drained, pausing the side it reads from', async () => {
     const client = fakeClient();
@@ -434,7 +497,7 @@ describe('joinSockets', () => {
 
 describe('a relay socket', () => {
   const relaySocket = () => {
-    const socket = { readyState: 1, protocol: '', bufferedAmount: 0, sent: [], onopen: null, onmessage: null, onclose: null, onerror: null, send(data) { this.sent.push(data); }, close() {} };
+    const socket = { readyState: 1, protocol: '', bufferedAmount: 0, sent: [], aborted: [], onopen: null, onmessage: null, onclose: null, onerror: null, send(data) { this.sent.push(data); }, close() {}, abort(reason) { this.aborted.push(reason); } };
     return socket;
   };
 
@@ -456,6 +519,43 @@ describe('a relay socket', () => {
     socket.bufferedAmount = 0;
     await sending;
     expect(sent).toBe(true);
+  });
+
+  it('delivers the machine\'s last output before its close, also when both came before the join', async () => {
+    const socket = relaySocket();
+    const opening = openRelayUpstream(() => socket, { highWater: 100, stallMs: 60_000 });
+    socket.onopen();
+    socket.onmessage({ data: 'last line' });
+    socket.onmessage({ data: 'exit 0' });
+    socket.onclose({ code: 1000, reason: 'done' });
+    const upstream = await opening;
+    const events = [];
+    const releases = [];
+    const client = Object.assign(fakeClient(), {
+      send(data, _options, callback) { events.push(`send ${data}`); releases.push(callback); },
+      close(code) { events.push(`close ${code}`); },
+    });
+    joinSockets(client, upstream);
+    await tick();
+    expect(events).toEqual(['send last line']);
+    releases.shift()();
+    await tick();
+    releases.shift()();
+    await tick();
+    expect(events).toEqual(['send last line', 'send exit 0', 'close 1000']);
+  });
+
+  it('drops a stuck stream for good on terminate, and stops waiting for a drain once the socket closed', async () => {
+    const socket = relaySocket();
+    const opening = openRelayUpstream(() => socket, { highWater: 100, stallMs: 60_000 });
+    socket.onopen();
+    const upstream = await opening;
+    socket.bufferedAmount = 500;
+    const sending = upstream.send({ data: 'x', binary: false });
+    socket.readyState = 3;
+    await expect(sending).rejects.toThrow('closed');
+    upstream.terminate();
+    expect(socket.aborted).toHaveLength(1);
   });
 
   it('fails a send the tunnel never drains', async () => {

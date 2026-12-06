@@ -12,7 +12,7 @@ const hasErrorFields = (value: unknown): value is { message?: unknown; code?: un
 type TunnelAuthController = Pick<ReturnType<typeof createTunnelAuth>, 'classifyRequestScope' | 'getActiveTunnelOrigin' | 'getTunnelSessionFromRequest' | 'bindTunnelSession' | 'hubClientOf' | 'bindHubClient'>;
 
 export interface TerminalAdmissionOptions {
-  uiAuthController?: Pick<ReturnType<typeof createUiAuth>, 'enabled' | 'ensureSessionToken'> | null | undefined;
+  uiAuthController?: Pick<ReturnType<typeof createUiAuth>, 'enabled' | 'socketCredentialOf'> | null | undefined;
   tunnelAuthController?: TunnelAuthController | undefined;
   isRequestOriginAllowed: RequestOriginChecker;
 }
@@ -29,7 +29,7 @@ export interface ClosableSocket {
 }
 
 export type TerminalAdmission =
-  | { ok: true; bind: (socket: ClosableSocket) => boolean }
+  | { ok: true; bind: (socket: ClosableSocket) => boolean; release: () => void }
   | { ok: false; status: number; reason: string };
 
 const refused = (status: number, reason: string): TerminalAdmission => ({ ok: false, status, reason });
@@ -38,43 +38,74 @@ type Lane = 'credential' | 'local' | 'tunnel';
 
 interface LaneChoice {
   lane: Lane;
-  hubClientId: string | null;
+  clientId: string | null;
   denied: TerminalAdmission | null;
 }
+
+interface ClientBinding {
+  revoked: boolean;
+  socket: ClosableSocket | null;
+}
+
+const bindClient = (tunnelAuthController: TunnelAuthController | undefined, clientId: string | null) => {
+  const binding: ClientBinding = { revoked: false, socket: null };
+  const release = clientId && tunnelAuthController
+    ? tunnelAuthController.bindHubClient(clientId, () => {
+      binding.revoked = true;
+      binding.socket?.terminate();
+    })
+    : () => undefined;
+  return { binding, release };
+};
 
 export const createTerminalAdmission = ({ uiAuthController, tunnelAuthController, isRequestOriginAllowed }: TerminalAdmissionOptions) => async (req: IncomingMessage): Promise<TerminalAdmission> => {
   const tunnelScope = () => Boolean(tunnelAuthController && tunnelAuthController.classifyRequestScope(req) !== 'local');
   if (isOpaqueOriginRequest(req)) return refused(403, 'Invalid origin');
-  const originDenied = async () => (await isRequestOriginAllowed(req) ? null : refused(403, 'Invalid origin'));
   const tunnelLane = async (): Promise<LaneChoice> => {
-    const hubClientId = await (tunnelAuthController?.hubClientOf(req) ?? Promise.resolve(null));
-    return { lane: hubClientId ? 'credential' : 'tunnel', hubClientId, denied: await originDenied() };
+    const clientId = await (tunnelAuthController?.hubClientOf(req) ?? Promise.resolve(null));
+    return { lane: clientId ? 'credential' : 'tunnel', clientId, denied: null };
   };
   const chooseLane = async (): Promise<LaneChoice> => {
     if (!uiAuthController?.enabled) {
       if (tunnelScope()) return tunnelLane();
       const allowed = await isPasswordlessSocketOriginAllowed(req, isRequestOriginAllowed);
-      return { lane: 'local', hubClientId: null, denied: allowed ? null : refused(403, 'Invalid origin') };
+      return { lane: 'local', clientId: null, denied: allowed ? null : refused(403, 'Invalid origin') };
     }
-    if (await uiAuthController.ensureSessionToken(req, null)) return { lane: 'credential', hubClientId: null, denied: await originDenied() };
+    const credential = await uiAuthController.socketCredentialOf(req);
+    if (credential) return { lane: 'credential', clientId: credential.clientId, denied: null };
     if (tunnelScope()) return tunnelLane();
-    return { lane: 'credential', hubClientId: null, denied: refused(401, 'UI authentication required') };
+    return { lane: 'credential', clientId: null, denied: refused(401, 'UI authentication required') };
   };
-  const { lane, hubClientId, denied } = await chooseLane();
+  const { lane, clientId, denied } = await chooseLane();
   if (denied) return denied;
+  const { binding, release } = bindClient(tunnelAuthController, clientId);
+  const refuse = (status: number, reason: string) => {
+    release();
+    return refused(status, reason);
+  };
+  if (lane !== 'local' && !await isRequestOriginAllowed(req)) return refuse(403, 'Invalid origin');
   const needsTunnelSession = lane === 'tunnel';
-  if (lane !== 'credential' && needsTunnelSession !== tunnelScope()) return refused(401, 'Authentication changed');
-  if (needsTunnelSession && req.headers.origin !== tunnelAuthController?.getActiveTunnelOrigin()) return refused(403, 'Invalid origin');
-  if (needsTunnelSession && !tunnelAuthController?.getTunnelSessionFromRequest(req)) return refused(401, 'Tunnel authentication required');
+  if (lane !== 'credential' && needsTunnelSession !== tunnelScope()) return refuse(401, 'Authentication changed');
+  if (needsTunnelSession && req.headers.origin !== tunnelAuthController?.getActiveTunnelOrigin()) return refuse(403, 'Invalid origin');
+  if (needsTunnelSession && !tunnelAuthController?.getTunnelSessionFromRequest(req)) return refuse(401, 'Tunnel authentication required');
   return {
     ok: true,
+    release,
     bind: (socket) => {
-      if (needsTunnelSession && tunnelAuthController) {
-        const release = tunnelAuthController.bindTunnelSession(req, () => socket.terminate());
-        if (!release) return false;
-        socket.once('close', release);
+      if (binding.revoked) {
+        release();
+        return false;
       }
-      if (hubClientId && tunnelAuthController) socket.once('close', tunnelAuthController.bindHubClient(hubClientId, () => socket.terminate()));
+      if (needsTunnelSession && tunnelAuthController) {
+        const releaseSession = tunnelAuthController.bindTunnelSession(req, () => socket.terminate());
+        if (!releaseSession) {
+          release();
+          return false;
+        }
+        socket.once('close', releaseSession);
+      }
+      binding.socket = socket;
+      socket.once('close', release);
       return true;
     },
   };
@@ -99,9 +130,13 @@ export const createTerminalSocketUpgradeHandler = ({
         rejectWebSocketUpgrade(socket, admission.status, admission.reason);
         return;
       }
+      socket.once('close', admission.release);
       const acceptingServer = getWebSocketServer();
       if (!acceptingServer) { rejectWebSocketUpgrade(socket, 500, 'Terminal WebSocket unavailable'); return; }
-      if (socket.destroyed) return;
+      if (socket.destroyed) {
+        admission.release();
+        return;
+      }
       try {
         acceptingServer.handleUpgrade(req, socket, head, (ws) => {
           if (!admission.bind(ws)) { ws.terminate(); return; }

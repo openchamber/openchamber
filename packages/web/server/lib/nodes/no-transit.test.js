@@ -121,20 +121,32 @@ describe('no transit', () => {
         return answer.token;
       };
       const guard = createNoTransitGuard({
-        hubOfToken: async () => null,
+        hubOfToken: async (token) => (clients[token]?.client.clientKind === 'hub' ? { hubServerId: clients[token].hubServerId } : null),
         hubOfUrlToken: (req) => {
           const issued = auth.urlAuthClientOf(req);
           return issued?.client?.clientKind === 'hub' ? { hubServerId: issued.hubServerId ?? null } : null;
         },
       });
-      const upgrade = (token) => new Promise((resolve) => {
+      const upgrade = (token, bearer = null) => new Promise((resolve) => {
         const written = [];
         const socket = Object.assign(new EventEmitter(), { write: (text) => { written.push(text); }, destroy: () => resolve('refused') });
-        const req = { method: 'GET', url: `/api/terminal/ws?directory=/nodes/a1b2c3d4e5f6/x&oc_url_token=${token}`, headers: { upgrade: 'websocket', connection: 'Upgrade' } };
+        const headers = { upgrade: 'websocket', connection: 'Upgrade' };
+        if (bearer) headers.authorization = `Bearer ${bearer}`;
+        const req = { method: 'GET', url: `/api/terminal/ws?directory=/nodes/a1b2c3d4e5f6/x&oc_url_token=${token}`, headers };
         guard.guardUpgrade(() => resolve('passed'))(req, socket, Buffer.alloc(0));
+      });
+      const request = (token, bearer = null) => new Promise((resolve) => {
+        const url = `/api/fs/raw?directory=/nodes/a1b2c3d4e5f6/x&path=a&oc_url_token=${token}`;
+        const req = { method: 'GET', url, originalUrl: url, query: { oc_url_token: token }, headers: bearer ? { authorization: `Bearer ${bearer}` } : {} };
+        guard.middleware(req, { status() { return this; }, json: () => resolve('refused') }, () => resolve('passed'));
       });
       expect(await upgrade(await mint(HUB_TOKEN))).toBe('refused');
       expect(await upgrade(await mint(PHONE_TOKEN))).toBe('passed');
+      expect(await upgrade(await mint(HUB_TOKEN), PHONE_TOKEN)).toBe('refused');
+      expect(await upgrade(await mint(PHONE_TOKEN), HUB_TOKEN)).toBe('refused');
+      expect(await request(await mint(HUB_TOKEN))).toBe('refused');
+      expect(await request(await mint(HUB_TOKEN), PHONE_TOKEN)).toBe('refused');
+      expect(await request(await mint(PHONE_TOKEN))).toBe('passed');
       auth.dispose?.();
     }
   });

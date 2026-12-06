@@ -1,8 +1,11 @@
 import { z } from 'zod';
 
-import type { JsonValue } from './contracts.js';
+export interface TurnPush {
+  confirm(): Promise<boolean>;
+  settled(): Promise<void>;
+}
 
-type AfterPush = () => Promise<void>;
+const pushNow: TurnPush = { confirm: async () => true, settled: async () => undefined };
 export type TurnKind = 'ready' | 'error';
 
 export interface RemoteTurnEnd {
@@ -12,10 +15,11 @@ export interface RemoteTurnEnd {
   turnId: string;
   kind: TurnKind;
   replyId: string | null;
+  announcedAt: number | null;
 }
 
 export interface TurnPushDependencies {
-  gateTurnPush?: (<Stamp>(sessionId: string, remoteKey: string | null, turnStamp: Stamp, kind: TurnKind, replyId: string | null) => Promise<AfterPush | null>) | null;
+  gateTurnPush?: (<Stamp>(sessionId: string, remoteKey: string | null, turnStamp: Stamp, kind: TurnKind, replyId: string | null) => Promise<TurnPush | null>) | null;
   subscribeRemoteTurnEnds?: ((listener: (turnEnd: RemoteTurnEnd) => void) => () => void) | null;
 }
 
@@ -43,12 +47,12 @@ export function createTurnDecisions(
     const { payload, spaceId } = remoteTurnTrigger(turnEnd, now());
     pushRemote(payload, spaceId);
   });
-  const decisions = new Map<string, Promise<AfterPush | null>>();
+  const decisions = new Map<string, Promise<TurnPush | null>>();
   const keyOf = <Payload,>(payload: Payload, sessionId: string, endedAt: number | undefined) => `${sessionId}\u0000${endedAt ?? ''}\u0000${isPushOnly(payload) ? 'requested' : 'observed'}`;
   const decide = <Payload,>(payload: Payload, sessionId: string, remoteKey: string | null, replyId: string | undefined) => {
     const parsed = turnSchema.safeParse(payload);
     const kind: TurnKind = parsed.data?.type === 'session.error' ? 'error' : 'ready';
-    return gate ? gate(sessionId, remoteKey, parsed.data?.properties.turnMessage, kind, replyId ?? null) : Promise.resolve(async () => undefined);
+    return gate ? gate(sessionId, remoteKey, parsed.data?.properties.turnMessage, kind, replyId ?? null) : Promise.resolve(pushNow);
   };
   return {
     start<Payload>(payload: Payload, sessionId: string, remoteKey: string | null, endedAt: number, takeRemembered: () => string | undefined) {
@@ -63,25 +67,31 @@ export function createTurnDecisions(
       const key = keyOf(payload, sessionId, turnSchema.safeParse(payload).data?.properties.turnEndedAt);
       const decision = decisions.get(key) ?? decide(payload, sessionId, remoteKey, undefined);
       decisions.delete(key);
-      const afterPush = await decision;
-      if (afterPush && await send()) await afterPush();
+      const turnPush = await decision;
+      if (!turnPush || !await turnPush.confirm()) return;
+      if (await send()) await turnPush.settled();
     },
   };
+}
+
+export interface HubTurnStamp {
+  messageID: string;
+  turnID: string;
+  receivedAt: number;
+  announcedAt?: number;
 }
 
 export interface RemoteTurnProperties {
   sessionID: string;
   pushOnly: true;
   replyID?: string;
-  turnMessage: JsonValue;
+  turnMessage: { hubTurn: HubTurnStamp };
 }
 
 export function remoteTurnTrigger(turnEnd: RemoteTurnEnd, receivedAt: number) {
-  const properties: RemoteTurnProperties = {
-    sessionID: turnEnd.sessionId,
-    pushOnly: true,
-    turnMessage: { hubTurn: { messageID: turnEnd.messageId, turnID: turnEnd.turnId, receivedAt } },
-  };
+  const hubTurn: HubTurnStamp = { messageID: turnEnd.messageId, turnID: turnEnd.turnId, receivedAt };
+  if (turnEnd.announcedAt !== null) hubTurn.announcedAt = turnEnd.announcedAt;
+  const properties: RemoteTurnProperties = { sessionID: turnEnd.sessionId, pushOnly: true, turnMessage: { hubTurn } };
   if (turnEnd.replyId !== null) properties.replyID = turnEnd.replyId;
   return { payload: { type: turnEnd.kind === 'ready' ? 'session.idle' : 'session.error', properties }, spaceId: `node:${turnEnd.nodeId}` };
 }

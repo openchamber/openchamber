@@ -2105,7 +2105,11 @@ Another machine the server forwards to (`lib/locations/nodes-store.ts`, the
 - A machine project whose repository matches a registered project of this
   computer (`hubProjectDirectory` names one) is a work under that project, as a
   space is: one group per machine project, labelled with the machine's name,
-  with its sessions under it. Sessions of that machine in other folders of the
+  with its sessions under it. That group is a place, not a task: each of its
+  root sessions is a work of its own (`buildSidebarWorkIndex`), as a session in
+  the project root is, so In work lists the session under its own title with
+  the machine mark and the group stays under the project with the rest of its
+  sessions. Sessions of that machine in other folders of the
   same OpenCode project (its worktrees) become works of their own, labelled
   with the folder name and the machine's name beside it. The ownership index
   learns that OpenCode project id from sessions inside a marked project folder

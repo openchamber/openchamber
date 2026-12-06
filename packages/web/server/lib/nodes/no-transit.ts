@@ -61,12 +61,16 @@ export function createNoTransitGuard({ hubOfToken, hubOfUrlToken = () => null, m
   };
 
   const middleware: RequestHandler = (req, res, next) => {
+    const url = new URL(req.originalUrl ?? req.url, 'http://localhost');
+    const refused = namesAnotherUpstream(req, url);
+    if (refused && hubOfUrlToken(req)) {
+      res.status(NO_TRANSIT.status).json({ error: NO_TRANSIT.message, code: NO_TRANSIT.code });
+      return;
+    }
     if (bearerOf(req) === null) {
       next();
       return;
     }
-    const url = new URL(req.originalUrl ?? req.url, 'http://localhost');
-    const refused = namesAnotherUpstream(req, url);
     if (!refused && !OWN_STATE_ROUTES.has(url.pathname) && !SESSION_ID_ROUTE.test(url.pathname) && !marksHub(req.method ?? 'GET', url.pathname)) {
       next();
       return;
@@ -90,10 +94,13 @@ export function createNoTransitGuard({ hubOfToken, hubOfUrlToken = () => null, m
       inner(req, socket, head);
       return;
     }
+    if (hubOfUrlToken(req)) {
+      refuseSocket(socket);
+      return;
+    }
     const token = bearerOf(req);
     if (token === null) {
-      if (hubOfUrlToken(req)) refuseSocket(socket);
-      else inner(req, socket, head);
+      inner(req, socket, head);
       return;
     }
     if (knownHubs.has(fingerprint(token))) {

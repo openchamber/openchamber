@@ -226,7 +226,7 @@ const upgradeGate = (auth, token, ws = null) => new Promise((resolve) => {
     headers: { host: 'tunnel.example.com', origin: 'https://tunnel.example.com', authorization: `Bearer ${token}` },
     socket: { remoteAddress: '203.0.113.10' },
   };
-  handler(req, { destroyed: false, destroy: () => undefined }, Buffer.alloc(0));
+  handler(req, { destroyed: false, destroy: () => undefined, once: () => undefined }, Buffer.alloc(0));
 });
 
 describe('a hub on a public tunnel host', () => {

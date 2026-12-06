@@ -59,5 +59,9 @@ export function createUrlAuthTokens(now: () => number = Date.now) {
     return authentication;
   };
 
-  return { issue, find, authenticationOf, clear: () => entries.clear() };
+  const revokeClient = (clientId: string) => {
+    for (const [token, entry] of entries) if (entry.issuedTo?.client?.id === clientId) entries.delete(token);
+  };
+
+  return { issue, find, authenticationOf, revokeClient, clear: () => entries.clear() };
 }

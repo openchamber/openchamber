@@ -26,6 +26,7 @@ export interface UiAuthOptions {
   clientAuthController?: {
     authenticateBearerToken?: (token: string, req: BearerRequest) => Promise<ClientAuthentication | null>;
     createClient?: (input: ClientInput) => Promise<CreatedClient>;
+    subscribeRevoked?: (listener: (clientId: string) => void) => () => void;
   } | null;
   requireClientAuth?: boolean;
 }
@@ -498,6 +499,7 @@ export const createUiAuth = ({
 }: UiAuthOptions = {}) => {
   const normalizedPassword = normalizePassword(password);
   const urlAuthTokens = createUrlAuthTokens();
+  const stopRevocations = clientAuthController?.subscribeRevoked?.(urlAuthTokens.revokeClient) ?? (() => undefined);
   const issueUrlAuthTokenForSession = urlAuthTokens.issue;
 
   const authenticateUrlAuthToken = (req: AuthRequest) => {
@@ -537,6 +539,14 @@ export const createUiAuth = ({
     const raw = clientAuth?.client?.id || clientAuth?.clientId || clientAuth?.id || clientAuth?.sessionToken;
     if (raw === undefined || raw.length === 0) return null;
     return raw.startsWith('client:') ? raw.slice('client:'.length) : raw;
+  };
+
+  const socketCredentialOf = async (req: AuthRequest, sessionValid: (req: AuthRequest) => Promise<boolean>): Promise<{ clientId: string | null } | null> => {
+    const urlAuth = authenticateUrlAuthToken(req);
+    if (urlAuth) return { clientId: urlAuth.client?.id ?? null };
+    if (await sessionValid(req)) return { clientId: null };
+    const clientAuth = await authenticateClientRequest(req, { allowUrlToken: false });
+    return clientAuth ? { clientId: clientAuth.client?.id ?? clientAuth.clientId ?? null } : null;
   };
 
   const clientAuthContext = (clientAuth: ClientAuthentication): AuthContext => ({
@@ -677,8 +687,9 @@ export const createUiAuth = ({
         if (clientAuth) return clientSessionToken(clientAuth);
         return ensureSessionToken(req, res);
       },
+      socketCredentialOf: async (req: AuthRequest) => (await socketCredentialOf(req, async () => false)) ?? { clientId: null },
       dispose: () => {
-
+        stopRevocations();
       },
     };
   }
@@ -1077,6 +1088,7 @@ export const createUiAuth = ({
   };
 
   const dispose = () => {
+    stopRevocations();
     loginRateLimiter.clear();
     if (rateLimitCleanupTimer) {
       clearInterval(rateLimitCleanupTimer);
@@ -1108,6 +1120,7 @@ export const createUiAuth = ({
       if (urlAuth) return clientSessionToken(urlAuth);
       return resolveAuthenticatedSessionToken(req);
     },
+    socketCredentialOf: (req: AuthRequest) => socketCredentialOf(req, async (request) => isSessionValid(getTokenFromRequest(request))),
     dispose,
   };
 };

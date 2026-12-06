@@ -121,9 +121,12 @@ const relayMessage = (data: string | ArrayBuffer): SocketMessage => (
 
 const sleep = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms).unref?.(); });
 
+const RELAY_OPEN = 1;
+
 const drained = async (socket: RelayTunnelSocket, highWater: number, stallMs: number) => {
   const deadline = Date.now() + stallMs;
   while (socket.bufferedAmount > highWater) {
+    if (socket.readyState !== RELAY_OPEN) throw new Error('The relay socket is closed');
     if (Date.now() >= deadline) throw new Error('The relay tunnel stopped taking data');
     await sleep(DRAIN_POLL_MS);
   }
@@ -151,7 +154,7 @@ export const openRelayUpstream = (open: () => RelayTunnelSocket, { highWater = R
         await drained(socket, highWater, stallMs);
       },
       close: (code, reason) => socket.close(sendableCloseCode(code), reason),
-      terminate: () => socket.close(1011, 'The hub dropped the socket'),
+      terminate: () => socket.abort('The hub dropped the socket'),
       onMessage: inbox.onMessage,
       onClose: inbox.onClose,
       pause: () => undefined,
@@ -194,8 +197,9 @@ export const joinSockets = (client: ClientSocket, upstream: UpstreamSocket, { ma
   const direction = (pause: () => void, resume: () => void, deliver: (message: SocketMessage) => Promise<void>, side: string) => {
     let chain = Promise.resolve();
     let queued = 0;
-    return (message: SocketMessage) => {
-      if (closed) return;
+    let stopped = false;
+    const push = (message: SocketMessage) => {
+      if (closed || stopped) return;
       const size = sizeOf(message);
       queued += size;
       if (queued > maxQueuedBytes) {
@@ -215,22 +219,24 @@ export const joinSockets = (client: ClientSocket, upstream: UpstreamSocket, { ma
         if (queued === 0) resume();
       }).catch(() => teardown(1011, `The ${side} stopped taking messages`));
     };
+    return { push, stop: () => { stopped = true; }, drained: () => chain };
   };
 
   const toUpstream = direction(() => client.pause(), () => client.resume(), (message) => upstream.send(message), 'machine');
   const toClient = direction(() => upstream.pause(), () => upstream.resume(), (message) => new Promise<void>((done, fail) => {
     client.send(message.data, { binary: message.binary }, (error) => (error ? fail(error) : done()));
   }), 'client');
-  client.on('message', (data, binary) => toUpstream(asMessage(data, binary)));
-  upstream.onMessage(toClient);
-  client.once('close', (code, reason) => {
+  const closeAfter = (pending: ReturnType<typeof direction>, opposite: ReturnType<typeof direction>, closeOther: () => void) => {
     if (closed) return;
-    closed = true;
-    upstream.close(code, reason.toString('utf8'));
-  });
-  upstream.onClose((code, reason) => {
-    if (closed) return;
-    closed = true;
-    client.close(sendableCloseCode(code), reason);
-  });
+    opposite.stop();
+    void pending.drained().then(() => {
+      if (closed) return;
+      closed = true;
+      closeOther();
+    });
+  };
+  client.on('message', (data, binary) => toUpstream.push(asMessage(data, binary)));
+  upstream.onMessage(toClient.push);
+  client.once('close', (code, reason) => closeAfter(toUpstream, toClient, () => upstream.close(code, reason.toString('utf8'))));
+  upstream.onClose((code, reason) => closeAfter(toClient, toUpstream, () => client.close(sendableCloseCode(code), reason)));
 };

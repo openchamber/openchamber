@@ -99,7 +99,7 @@ describe('the machine decides each turn\'s push', () => {
   it('a hub-carried prompt: tells the hub, and stays quiet once the hub acknowledged that turn', async () => {
     const { gate, announced, local } = machineGate({ local: store(carried(['msg_1'])), acknowledge: true });
     expect(await gate('ses_1', null, stampFor('msg_1'), 'ready')).toBeNull();
-    expect(announced).toEqual([{ sessionId: 'ses_1', messageId: 'msg_1', turnId: 'turn_1', kind: 'ready', hub: HUB, replyId: 'msg_reply' }]);
+    expect(announced).toEqual([{ sessionId: 'ses_1', messageId: 'msg_1', turnId: 'turn_1', kind: 'ready', hub: HUB, replyId: 'msg_reply', announcedAt: expect.any(Number) }]);
     expect(isAcknowledged(viaOf(local.read(), 'msg_1'), 'turn_1')).toBe(true);
   });
 
@@ -147,13 +147,15 @@ describe('the machine decides each turn\'s push', () => {
     const after = await gate('ses_1', null, stampFor('msg_1'), 'ready');
     expect(waits).toContain(MACHINE_PUSH_WAIT_MS);
     expect(after).not.toBeNull();
-    await after();
+    expect(await after.confirm()).toBe(true);
+    await after.settled();
     expect(viaOf(local.read(), 'msg_1')).toMatchObject({ notified: 'machine', turn: 'turn_1' });
   });
 });
 
 describe('the hub pushes a machine\'s turn only when the machine asks it to', () => {
   const hubGate = ({ mark = carried(['msg_1']), clock = 1_000 } = {}) => {
+    const time = { now: clock };
     const marked = [];
     const machine = store(mark);
     const gate = createTurnPushGate({
@@ -165,19 +167,20 @@ describe('the hub pushes a machine\'s turn only when the machine asks it to', ()
       whenAdmitted: async () => undefined,
       announce: () => undefined,
       wait: async () => undefined,
-      now: () => clock,
+      now: () => time.now,
       logger: { warn: () => undefined },
     });
-    return { gate: (stamp) => gate('ses_1', `node:${NODE}`, stamp, 'ready', null), marked, machine };
+    return { gate: (stamp) => gate('ses_1', `node:${NODE}`, stamp, 'ready', null), marked, machine, time };
   };
-  const asked = (turnID = 'turn_1', receivedAt = 1_000) => ({ hubTurn: { messageID: 'msg_1', turnID, receivedAt } });
+  const asked = (turnID = 'turn_1', receivedAt = 1_000, announcedAt = undefined) => ({ hubTurn: { messageID: 'msg_1', turnID, receivedAt, announcedAt } });
 
   it('never from the machine\'s raw turn end, and on its request it pushes and acknowledges that turn', async () => {
     const { gate, marked } = hubGate();
     expect(await gate(undefined)).toBeNull();
     expect(await gate(stampFor('msg_1'))).toBeNull();
     const after = await gate(asked());
-    await after();
+    expect(await after.confirm()).toBe(true);
+    await after.settled();
     expect(marked).toEqual([{ nodeId: NODE, sessionId: 'ses_1', messageId: 'msg_1', turnId: 'turn_1' }]);
   });
 
@@ -189,6 +192,23 @@ describe('the hub pushes a machine\'s turn only when the machine asks it to', ()
     expect(await settled.gate(asked('turn_2'))).not.toBeNull();
     expect(await hubGate({ clock: 1_000 + HUB_PUSH_DEADLINE_MS + 1 }).gate(asked())).toBeNull();
     expect(await hubGate({ mark: {} }).gate(asked())).toBeNull();
+  });
+
+  it('checks again right before sending: a slow lookup that ran past the deadline or into the machine\'s own push sends nothing', async () => {
+    const late = hubGate();
+    const lateTurn = await late.gate(asked());
+    late.time.now = 1_000 + HUB_PUSH_DEADLINE_MS + 1;
+    expect(await lateTurn.confirm()).toBe(false);
+
+    const overtaken = hubGate();
+    const overtakenTurn = await overtaken.gate(asked());
+    overtaken.machine.write(deliveryPatch('msg_1', 'machine', 'turn_1'));
+    expect(await overtakenTurn.confirm()).toBe(false);
+  });
+
+  it('counts the deadline from the machine\'s announcement when that is earlier than the hub received it', async () => {
+    expect(await hubGate({ clock: 1_000 + HUB_PUSH_DEADLINE_MS }).gate(asked('turn_1', 1_000 + HUB_PUSH_DEADLINE_MS, 999))).toBeNull();
+    expect(HUB_PUSH_DEADLINE_MS).toBeLessThan(MACHINE_PUSH_WAIT_MS);
   });
 });
 

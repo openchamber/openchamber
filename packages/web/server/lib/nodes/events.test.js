@@ -123,11 +123,11 @@ describe('createNodeEventSources', () => {
     await events.follow();
     await ui.next((event) => event.type === 'openchamber:node-queue-stream');
     sessions.index.observeHostRecords([{ id: 'ses_hub' }]);
-    const turnEnd = (sessionID) => ({ type: 'openchamber:node.turn-end', properties: { sessionID, messageID: 'msg_1', turnID: 'turn_1', kind: 'error', hub: 'hub-server-id', replyID: 'msg_reply' } });
+    const turnEnd = (sessionID) => ({ type: 'openchamber:node.turn-end', properties: { sessionID, messageID: 'msg_1', turnID: 'turn_1', kind: 'error', hub: 'hub-server-id', replyID: 'msg_reply', announcedAt: 1_000 } });
     send(streams.control, turnEnd('ses_hub'));
     send(streams.control, turnEnd('ses_machine'));
     const taken = await turnEnds.next(() => true);
-    expect(taken).toEqual({ nodeId: NODE, sessionId: 'ses_machine', messageId: 'msg_1', turnId: 'turn_1', kind: 'error', hub: 'hub-server-id', replyId: 'msg_reply' });
+    expect(taken).toEqual({ nodeId: NODE, sessionId: 'ses_machine', messageId: 'msg_1', turnId: 'turn_1', kind: 'error', hub: 'hub-server-id', replyId: 'msg_reply', announcedAt: 1_000 });
   });
 
   it('opens no streams for a relay-only machine nobody wants', async () => {

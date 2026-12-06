@@ -10,7 +10,19 @@ type Expect = 'value' | 'valueOrEnd' | 'key' | 'keyOrEnd' | 'colon' | 'commaOrEn
 export type AnswerPath = readonly string[];
 
 const ANY_INDEX = '*';
-const SPECIAL = /["\\]/g;
+const QUOTE = 0x22;
+const BACKSLASH = 0x5c;
+const FIRST_PRINTABLE = 0x20;
+
+const nextSpecial = (text: string, from: number) => {
+  for (let index = from; index < text.length; index += 1) {
+    const code = text.charCodeAt(index);
+    if (code === QUOTE || code === BACKSLASH || code < FIRST_PRINTABLE) return index;
+  }
+  return text.length;
+};
+const ESCAPES = new Set(['"', '\\', '/', 'b', 'f', 'n', 'r', 't', 'u']);
+const HEX_DIGIT = /^[0-9A-Fa-f]$/;
 export const MAX_CAPTURED_LENGTH = 64 * 1024;
 export const UNREADABLE_LINE_CODE = 'node_answer_unreadable';
 
@@ -40,6 +52,7 @@ const createFieldRewriter = (paths: readonly AnswerPath[], rewrite: (value: stri
   let scalar = '';
   let inString = false;
   let escaped = false;
+  let unicodeLeft = 0;
   let stringRole: 'key' | 'captured' | 'passed' = 'passed';
   let raw = '';
   let failed = false;
@@ -81,11 +94,20 @@ const createFieldRewriter = (paths: readonly AnswerPath[], rewrite: (value: stri
 
   const inStringStep = (char: string) => {
     const kept = stringRole !== 'passed';
-    if (escaped) {
-      escaped = false;
+    if (unicodeLeft > 0) {
+      unicodeLeft -= 1;
+      if (!HEX_DIGIT.test(char)) failed = true;
       if (kept) raw += char;
       return stringRole === 'captured' ? '' : char;
     }
+    if (escaped) {
+      escaped = false;
+      if (!ESCAPES.has(char)) failed = true;
+      if (char === 'u') unicodeLeft = 4;
+      if (kept) raw += char;
+      return stringRole === 'captured' ? '' : char;
+    }
+    if (char.charCodeAt(0) < FIRST_PRINTABLE) failed = true;
     if (char === '\\') {
       escaped = true;
       if (kept) raw += char;
@@ -170,9 +192,8 @@ const createFieldRewriter = (paths: readonly AnswerPath[], rewrite: (value: stri
     let out = '';
     let at = 0;
     while (at < text.length) {
-      if (inString && stringRole === 'passed' && !escaped) {
-        SPECIAL.lastIndex = at;
-        const next = SPECIAL.exec(text)?.index ?? text.length;
+      if (inString && stringRole === 'passed' && !escaped && unicodeLeft === 0) {
+        const next = nextSpecial(text, at);
         out += text.slice(at, next);
         at = next;
         if (at >= text.length) break;
@@ -194,6 +215,7 @@ const createFieldRewriter = (paths: readonly AnswerPath[], rewrite: (value: stri
     scalar = '';
     inString = false;
     escaped = false;
+    unicodeLeft = 0;
     stringRole = 'passed';
     raw = '';
     failed = false;

@@ -31,7 +31,7 @@ export const isWebSocketHandshake = (req: IncomingMessage) => (req.method ?? 'GE
 const protocolsOf = (req: IncomingMessage) => String(req.headers['sec-websocket-protocol'] ?? '')
   .split(',').map((protocol) => protocol.trim()).filter((protocol) => protocol.length > 0);
 
-export type SocketAdmission = { failure: UpstreamFailure } | { bind: (client: ClosableSocket) => boolean };
+export type SocketAdmission = { failure: UpstreamFailure } | { bind: (client: ClosableSocket) => boolean; release: () => void };
 
 export const composeSocketAdmission = (
   admitTerminal: (req: IncomingMessage) => Promise<TerminalAdmission>,
@@ -39,10 +39,10 @@ export const composeSocketAdmission = (
 ) => async (req: IncomingMessage, innerPath: string): Promise<SocketAdmission> => {
   if (innerPath === TERMINAL_SOCKET_PATH) {
     const admission = await admitTerminal(req);
-    return admission.ok ? { bind: admission.bind } : { failure: { status: admission.status, code: admission.status === 401 ? 'unauthorized' : 'forbidden', message: admission.reason } };
+    return admission.ok ? { bind: admission.bind, release: admission.release } : { failure: { status: admission.status, code: admission.status === 401 ? 'unauthorized' : 'forbidden', message: admission.reason } };
   }
   const denied = await authorizeOther(req, innerPath);
-  return denied ? { failure: denied } : { bind: () => true };
+  return denied ? { failure: denied } : { bind: () => true, release: () => undefined };
 };
 
 export interface NodeSocketsOptions {
@@ -74,6 +74,8 @@ export function createNodeSockets({ isBlocked, blockedMessage, isKnown, reachOf,
     req.url = requestedUrl;
     const admission = await authorize(req, innerPath);
     if ('failure' in admission) return refuse(socket, admission.failure);
+    socket.once('close', admission.release);
+    if (socket.destroyed) admission.release();
     if (!NODE_ID.test(nodeId) || !await isKnown(nodeId)) return refuse(socket, { status: 404, code: 'node_not_found', message: 'There is no such machine.' });
     want(nodeId);
     const reach = reachOf(nodeId);

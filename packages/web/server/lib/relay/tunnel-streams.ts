@@ -52,6 +52,7 @@ export interface RelayTunnelSocket {
   onclose: ((event: { code: number; reason: string }) => void) | null;
   send(data: string | ArrayBuffer | ArrayBufferView): void;
   close(code?: number, reason?: string): void;
+  abort(reason?: string): void;
 }
 
 export type TunnelBody = string | Uint8Array | ArrayBuffer | ReadableStream<Uint8Array> | AsyncIterable<Uint8Array>;
@@ -414,6 +415,11 @@ export const createTunnelSocketOpener = (waitForChannel: WaitForChannel) => (pat
         channelRef.send(encodeTunnelFrame(TunnelFrameType.WsClose, streamId, encodeJsonPayload({ code, reason })));
       }
       settleClose(code, reason);
+    },
+    abort(reason = 'aborted') {
+      if (readyState === WS_CLOSED) return;
+      if (channelRef && !channelRef.dead && streamId !== 0) channelRef.send(encodeTunnelFrame(TunnelFrameType.StreamAbort, streamId, encodeJsonPayload({ reason })));
+      settleClose(1006, reason);
     },
   };
 
