@@ -42,7 +42,8 @@ import {
   toGuestSessionSnapshot,
 } from '@/lib/guests/host-bridge';
 import { useGuestBadgeStore } from '@/lib/guests/badge-store';
-import { guestMay, isGuestActive } from '@/lib/guests/capabilities';
+import { guestMay, isGuestActive, NOT_GRANTED_MESSAGE } from '@/lib/guests/capabilities';
+import { createGuestFrameSubscriptions } from '@/lib/guests/frame-subscriptions';
 import { guestFileOperation } from '@/lib/guests/files';
 import { guestWorkspaceEffects } from '@/lib/guests/workspace-effects';
 import { useHostDevice } from '@/lib/guests/useHostDevice';
@@ -80,6 +81,7 @@ import { guestSessionLinkEffects, promptGuestSession, startGuestSession } from '
 import { useGuestsStore } from '@/lib/guests/store';
 import { openGuestSessionFromFrame } from '@/lib/guests/workspace';
 import { observeGuestShells, readGuestShellOutput } from '@/lib/guests/shells';
+import { guestKnowledgeEffects } from '@/lib/guests/knowledge-effects';
 import { canCaptureGuestMicrophone, markGuestListening, startGuestMicrophone, type GuestMicrophoneCapture } from '@/lib/guests/microphone';
 import { guestStorageOperation } from '@/lib/guests/storage';
 import { getGuestPopoverController, guestPopoverOwnerBlocked, positionGuestPopover, type GuestPopoverActivation, type GuestPopoverPosition } from '@/lib/guests/popovers';
@@ -131,8 +133,6 @@ const OPAQUE_FRAME_TARGET_ORIGIN = '*';
 const HOST_RADIUS_FALLBACK = '0.5625rem';
 
 const popoverOpensAsSheet = (): boolean => isMobileSurfaceRuntime();
-
-const NOT_GRANTED_MESSAGE = 'The user has not allowed this capability for the extension.';
 
 const withOwnProviderId = (message: GuestMessage, guestId: string): GuestMessage => {
   if (message.type === 'attach' || message.type === 'start-session' || message.type === 'session-link') {
@@ -500,7 +500,8 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
   }, [guest, guestEnabled, onDismiss]);
 
   React.useEffect(() => {
-    const subscriptions = new Map<string, () => void>();
+    const subscriptions = createGuestFrameSubscriptions();
+    const { subscribeTo, unsubscribeFrom, clearSubscriptions } = subscriptions;
     const childPopover = popoverHostRef.current;
     let disposed = false;
     const runtimeKey = getRuntimeKey();
@@ -537,7 +538,6 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
       post: (payload) => postToGuest({ channel: OPENCHAMBER_SDK_CHANNEL, v: OPENCHAMBER_SDK_API_VERSION, type: 'status-control-event', payload }),
     });
     statusControlsRef.current = statusControls;
-    const clearSubscriptions = () => { for (const unsubscribe of subscriptions.values()) unsubscribe(); subscriptions.clear(); };
     let microphoneTicket = 0;
     let microphoneOpening = false;
     let microphoneCapture: GuestMicrophoneCapture | null = null;
@@ -630,6 +630,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
 
       const requestOwner = message.type === 'generate' && !headless ? generateOwner() : null;
       const requestDocument = frameDocumentRef.current;
+      const isCurrentDocument = () => frameDocumentRef.current === requestDocument;
 
       void answerGuestMessage(message, {
         ...guestWorkspaceEffects({
@@ -643,15 +644,12 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
         }),
         shellsSubscribe: ({ subscriptionId, scope }) => {
           requireShells();
-          subscriptions.get(subscriptionId)?.();
-          subscriptions.delete(subscriptionId);
-          if (subscriptions.size >= 32) throw new HostRequestError('HOST_REJECTED', 'At most 32 subscriptions per frame.');
-          subscriptions.set(subscriptionId, observeGuestShells(scope, (snapshot) => {
+          subscribeTo(subscriptionId, () => observeGuestShells(scope, (snapshot) => {
             if (ownsFrame() && guestMay(guestRef.current, 'shells')) postToGuest({ channel: OPENCHAMBER_SDK_CHANNEL, v: OPENCHAMBER_SDK_API_VERSION,
               type: 'shells', payload: { subscriptionId, snapshot } });
           }));
         },
-        shellsUnsubscribe: (id) => { subscriptions.get(id)?.(); subscriptions.delete(id); },
+        shellsUnsubscribe: unsubscribeFrom,
         shellOutput: async ({ shellId, cursor, tailBytes }) => {
           requireShells();
           return readGuestShellOutput(shellId, cursor, tailBytes);
@@ -669,6 +667,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
           });
           return { stopped: true as const };
         },
+        ...guestKnowledgeEffects({ currentGuest, ownsFrame, isCurrentDocument, postToGuest, subscribeTo, unsubscribeFrom, directoryRef, effectiveDirectoryRef }),
         microphoneOpen: async (sampleRate) => {
           if (!guestMay(currentGuest(), 'microphone')) throw new HostRequestError('NOT_GRANTED', NOT_GRANTED_MESSAGE);
           if (headless) throw new HostRequestError('UNSUPPORTED', 'A hidden frame cannot open the microphone.');
@@ -973,7 +972,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
         },
       }).then((reply) => {
         if (!reply) return;
-        const deliverable = ownsFrame() && frame === iframeRef.current && frameDocumentRef.current === requestDocument;
+        const deliverable = ownsFrame() && frame === iframeRef.current && isCurrentDocument();
         if (message.type === 'generate' && requestOwner && !deliverable) {
           const late = lateGenerateResult(message.payload, reply);
           if (late) guestGenerateResults.keep(requestOwner, late);

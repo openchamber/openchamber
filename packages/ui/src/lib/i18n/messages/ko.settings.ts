@@ -2,6 +2,7 @@ import { desktopServerSettingsI18n } from './desktop-server-settings.i18n';
 import { settingsLayoutI18n } from './settings-layout.i18n';
 import { mobileAppSettingsI18n } from './mobile-app-settings.i18n';
 import { extensionsSettingsI18n } from './extensions.settings.i18n';
+import { projectKnowledgeSettingsI18n } from './project-knowledge-settings.i18n';
 import { guestIntegrationsI18n } from './guest-integrations.i18n';
 import { customProviderPricesI18n } from './custom-provider-prices.i18n';
 import { firstPartyIntegrationsI18n } from './first-party-integrations.i18n';
@@ -1262,9 +1263,6 @@ export const settingsDict = {
   'settings.openchamber.tools.field.agentTerminalToolSummary': '에이전트가 이 폴더의 터미널을 나열하고 출력된 내용을 읽을 수 있습니다. 터미널에는 입력된 모든 내용이 비밀 정보까지 남으므로 켤 때까지 꺼져 있습니다.',
   'settings.openchamber.tools.field.agentActionsTool': "프로젝트 작업",
   'settings.openchamber.tools.field.agentActionsToolSummary': "에이전트가 개발 서버 같은 이 프로젝트의 작업을 실행하고, 출력을 읽고, 직접 시작한 실행을 중지할 수 있게 합니다. 에이전트의 실행은 작업 메뉴에 에이전트가 시작함으로 표시됩니다.",
-  'settings.openchamber.tools.field.agentKnowledgeTool': "프로젝트 지식 도구",
-  'settings.openchamber.tools.field.agentKnowledgeToolAria': "프로젝트 지식 도구",
-  'settings.openchamber.tools.field.agentKnowledgeToolSummary': "에이전트가 프로젝트의 메모, 할 일, 계획을 읽고 업데이트합니다.",
   'settings.openchamber.opencodeCli.tooltipPrefix': '선택적 절대 경로:',
   'settings.openchamber.opencodeCli.tooltipSuffix': 'binary.',
   'settings.openchamber.opencodeCli.field.binaryPath': 'OpenCode binary 경로',
@@ -2819,6 +2817,7 @@ export const settingsDict = {
   ...guestIntegrationsI18n.ko,
   ...customProviderPricesI18n.ko,
   ...extensionsSettingsI18n.ko,
+  ...projectKnowledgeSettingsI18n.ko,
   ...settingsLayoutI18n.ko,
   ...desktopServerSettingsI18n.ko,
   ...mobileAppSettingsI18n.ko,

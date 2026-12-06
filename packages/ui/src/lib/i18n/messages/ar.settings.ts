@@ -2,6 +2,7 @@ import { desktopServerSettingsI18n } from './desktop-server-settings.i18n';
 import { settingsLayoutI18n } from './settings-layout.i18n';
 import { mobileAppSettingsI18n } from './mobile-app-settings.i18n';
 import { extensionsSettingsI18n } from './extensions.settings.i18n';
+import { projectKnowledgeSettingsI18n } from './project-knowledge-settings.i18n';
 import { guestIntegrationsI18n } from './guest-integrations.i18n';
 import { customProviderPricesI18n } from './custom-provider-prices.i18n';
 import { firstPartyIntegrationsI18n } from './first-party-integrations.i18n';
@@ -1294,9 +1295,6 @@ export const settingsDict = {
   'settings.openchamber.tools.field.agentTerminalToolSummary': 'يتيح للوكيل سرد طرفيات هذا المجلد وقراءة ما طبعته. تحتفظ الطرفية بكل ما كُتب فيها، بما في ذلك الأسرار، لذا تبقى مطفأة حتى تشغّلها.',
   'settings.openchamber.tools.field.agentActionsTool': "إجراءات المشروع",
   'settings.openchamber.tools.field.agentActionsToolSummary': "يتيح للوكيل تشغيل إجراءات هذا المشروع، مثل خادم التطوير، وقراءة مخرجاتها وإيقاف التشغيلات التي بدأها. تظهر تشغيلاته في قائمة الإجراءات بعلامة أن الوكيل بدأها.",
-  'settings.openchamber.tools.field.agentKnowledgeTool': "أداة معرفة المشروع",
-  'settings.openchamber.tools.field.agentKnowledgeToolAria': "أداة معرفة المشروع",
-  'settings.openchamber.tools.field.agentKnowledgeToolSummary': "السماح للوكلاء بقراءة ملاحظات المشروع ومهامه وخططه وتحديثها.",
   'settings.openchamber.opencodeCli.tooltipPrefix': 'مسار مطلق اختياري إلى',
   'settings.openchamber.opencodeCli.tooltipSuffix': 'الملف التنفيذي.',
   'settings.openchamber.opencodeCli.field.binaryPath': 'مسار الملف التنفيذي لـ OpenCode',
@@ -2864,6 +2862,7 @@ export const settingsDict = {
   ...guestIntegrationsI18n.ar,
   ...customProviderPricesI18n.ar,
   ...extensionsSettingsI18n.ar,
+  ...projectKnowledgeSettingsI18n.ar,
   ...settingsLayoutI18n.ar,
   ...desktopServerSettingsI18n.ar,
   ...mobileAppSettingsI18n.ar,

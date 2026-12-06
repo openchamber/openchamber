@@ -11,6 +11,11 @@ import {
   type GuestShellOutputRequest,
   type GuestShellOutputResult,
   type GuestShellStopResult,
+  type GuestKnowledgeListRequest,
+  type GuestKnowledgePlanContent,
+  type GuestKnowledgePlanRequest,
+  type GuestKnowledgeSnapshot,
+  type GuestKnowledgeSubscription,
   GUEST_SESSION_AGENT_MAX,
   GUEST_SESSION_MODEL_MAX,
   OPENCHAMBER_SDK_API_VERSION,
@@ -60,6 +65,11 @@ type HostBridgeEffects = {
   shellsUnsubscribe: (subscriptionId: string) => void;
   shellOutput: (request: GuestShellOutputRequest) => Promise<GuestShellOutputResult>;
   shellStop: (request: { shellId: string }) => Promise<GuestShellStopResult>;
+  knowledgeList: (request: GuestKnowledgeListRequest) => Promise<GuestKnowledgeSnapshot>;
+  knowledgeSubscribe: (subscription: GuestKnowledgeSubscription) => void;
+  knowledgeUnsubscribe: (subscriptionId: string) => void;
+  knowledgeReadPlan: (request: GuestKnowledgePlanRequest) => Promise<GuestKnowledgePlanContent>;
+  knowledgeOpenPlan: (request: GuestKnowledgePlanRequest) => Promise<void>;
   microphoneOpen: (sampleRate: number) => Promise<void>;
   microphoneClose: () => void;
   storage: (request: GuestStorageRequest) => Promise<GuestStorageResult>;
@@ -282,6 +292,11 @@ export const answerGuestMessage = async (
     case 'shells-unsubscribe': effects.shellsUnsubscribe(message.payload.subscriptionId); return okResult(message.id);
     case 'shell-output': return okResult(message.id, await effects.shellOutput(message.payload));
     case 'shell-stop': return okResult(message.id, await effects.shellStop(message.payload));
+    case 'knowledge-list': return okResult(message.id, await effects.knowledgeList(message.payload));
+    case 'knowledge-subscribe': effects.knowledgeSubscribe(message.payload); return okResult(message.id);
+    case 'knowledge-unsubscribe': effects.knowledgeUnsubscribe(message.payload.subscriptionId); return okResult(message.id);
+    case 'knowledge-read-plan': return okResult(message.id, await effects.knowledgeReadPlan(message.payload));
+    case 'knowledge-open-plan': await effects.knowledgeOpenPlan(message.payload); return okResult(message.id);
     case 'microphone-open': await effects.microphoneOpen(message.payload.sampleRate); return okResult(message.id, { opened: true });
     case 'microphone-close': effects.microphoneClose(); return okResult(message.id);
     case 'storage': return okResult(message.id, await effects.storage(message.payload));
