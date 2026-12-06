@@ -16,6 +16,7 @@ import { hydrateConfigCatalogFromCache } from './catalogHydration';
 import { _agentsLoadErrors } from './projectErrors';
 import { isOpenCodeTrustPending } from '@/lib/opencodeTrust';
 import { isLocationNotFoundError } from '@/lib/opencode/location-errors';
+import { getWorktreeBootstrapState } from '@/lib/worktrees/worktreeBootstrap';
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const CONNECTION_PROBE_TIMEOUT_MS = 800;
@@ -206,6 +207,8 @@ export const createConfigConnection: ConfigSlice<'probeConnection' | 'checkConne
                         markStartupTrace('initializeApp:projectConfigInvalid', { configDirectoryKey, name: configError.name });
                     } else if (awaitsTrust) {
                         markStartupTrace('initializeApp:projectAwaitsTrust', { configDirectoryKey });
+                    } else if (getWorktreeBootstrapState(configDirectory)?.status === 'failed') {
+                        markStartupTrace('initializeApp:worktreeSetupFailed', { configDirectoryKey });
                     } else if (isLocationNotFoundError(agentsError)
                         || await opencodeClient.getDirectoryAvailability(configDirectory) === 'missing') {
                         if (!isConfigRuntimeContextCurrent(runtimeContext)) return;

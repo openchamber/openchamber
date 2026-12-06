@@ -335,6 +335,36 @@ export const startWorktreeBootstrapWatcher = (
   watchers.set(key, watcher);
 };
 
+export const adoptFailedWorktreeBootstrap = async (directory: string, isCurrent: () => boolean): Promise<boolean> => {
+  const key = getKey(directory);
+  if (!key) {
+    return false;
+  }
+  const known = state.get(key);
+  if (known) {
+    return known.status === 'failed';
+  }
+
+  const result = await getGitWorktreeBootstrapStatus(directory).catch(() => null);
+  if (!isCurrent()) {
+    return false;
+  }
+  const current = state.get(key);
+  if (current) {
+    return current.status === 'failed';
+  }
+  if (result?.status !== 'failed') {
+    return false;
+  }
+
+  state.set(key, result);
+  notifyBootstrapListeners();
+  toast.error(t('worktree.bootstrap.toast.failed'), {
+    description: bootstrapFailureDescription(result),
+  });
+  return true;
+};
+
 const waitForWorktreePhase = async (
   directory: string,
   target: WorktreeBootstrapTarget,

@@ -3,7 +3,8 @@ import { captureConfigRuntimeContext, isConfigRuntimeContextCurrent } from './ru
 import { fromDirectoryKey, normalizeConfigPath as resolveConfigDirectory, toDirectoryKey } from './directories';
 import { getProjectDefaultsForConfigDirectory } from './projectDefaults';
 import { markStartupTrace, measureStartupTrace } from '@/lib/startupTrace';
-import { opencodeClient } from '@/lib/opencode/client';
+import { opencodeClient, OpencodeApiError } from '@/lib/opencode/client';
+import { adoptFailedWorktreeBootstrap } from '@/lib/worktrees/worktreeBootstrap';
 import {
     catalogLifecycle,
     markCatalogLoaded,
@@ -346,6 +347,8 @@ export const createAgentCatalog: ConfigSlice<'loadAgents'> = (set, get) => ({
                     error: error instanceof Error ? error.message : String(error),
                 });
                 if (readProjectConfigError(error) || (error instanceof Error && isLocationNotFoundError(error))) break;
+                if (error instanceof OpencodeApiError && error.status === 503
+                    && await adoptFailedWorktreeBootstrap(configDirectory, isCurrentAgentLoad)) break;
                 const waitMs = 200 * (attempt + 1);
                 await new Promise((resolve) => setTimeout(resolve, waitMs));
                 if (!isCurrentAgentLoad()) return false;
