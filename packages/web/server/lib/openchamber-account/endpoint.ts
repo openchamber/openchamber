@@ -1,3 +1,5 @@
+import { accountRelayOrigin } from '@openchamber/account-core';
+
 export const ACCOUNTS_LAUNCHED = false;
 
 export const PRODUCTION_ACCOUNT_API_URL = 'https://api.openchamber.dev';
@@ -17,3 +19,7 @@ export const resolveAccountApiUrl = (env: Record<string, string | undefined>): s
   }
   return ACCOUNTS_LAUNCHED ? PRODUCTION_ACCOUNT_API_URL : null;
 };
+
+export const ACCOUNT_RELAY_URL_ENV = 'OPENCHAMBER_ACCOUNT_RELAY_URL';
+
+export const resolveAccountRelayUrl = (apiUrl: string, env: Record<string, string | undefined>): string | null => accountRelayOrigin(apiUrl, env[ACCOUNT_RELAY_URL_ENV] ?? null);

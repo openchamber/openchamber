@@ -31,18 +31,38 @@ crypto, the signed relay calls, polling, delivery and the card's routes.
 - `routes.ts`: the card's routes, and the received pages' routes.
 - `received-link.ts`, `received-store.ts`, `received-runtime.ts`: pages other
   people shared, opened in this app (*Receiving side*, below).
+- `share-input.ts`: the tool's `share` field: parsing and its JSON schema.
+- `answer-message.ts`: the `<openchamber-share-answer>` message per kind.
+- `account-client.ts`, `contacts.ts`, `account-send.ts`, `account-inbox.ts`,
+  `server.ts`: pages to a person's account (*Pages to a person's account*,
+  below).
+- `test-support/live-pages.ts`: the live test of account pages against
+  staging, run by hand (macOS): `bun
+  server/lib/share-pages/test-support/live-pages.ts --backend
+  <openchamber-website>/apps/api` from `packages/web`. It provisions three
+  accounts through wrangler D1, starts three servers with a managed OpenCode
+  each, calls the render tool as the agent does (the bearer token is read from
+  the managed OpenCode's launch environment with the bundled
+  `opencode-process-probe`, as adoption does, since the process renames its
+  title), and deletes the accounts at the end. The OpenCode config allows only
+  `opencode-go` with no key, so the turn a delivered answer resumes fails
+  without reaching a model.
 
 ## Contract with the UI
 
 Routes under UI auth, `/api/openchamber/sessions/:sessionId/share-pages/:callId`:
 
-- `GET` -> `{ title, kind, expectAnswer, summary, expiresAt, documentState:
-  preparing|ready, recipients: [{ recipientId, label, status:
-  preparing|open|locked|answered|expired|cancelled|failed, link, pin, opens,
-  expiresAt, answeredAt, answerSummary, error }] }`. A recipient's `expiresAt`
+- `GET` -> `{ title, kind: page|questionnaire|message|plan, expectAnswer,
+  summary, expiresAt, documentState: preparing|ready, message, plan,
+  recipients: [{ recipientId, label, delivery: link|account, email, contact:
+  confirmed|unconfirmed|null, confirm: { reason: first-contact|keys-changed,
+  accountId, root, safetyCode, previousSafetyCode }|null, status:
+  draft|preparing|confirm|no-account|open|locked|answered|expired|cancelled|failed,
+  link, pin, opens, expiresAt, answeredAt, answerSummary, error }] }`. A recipient's `expiresAt`
   is its own link's deadline: the group's, or a later one after a resend.
   `link` (`url#base64url(linkKey)`) and
-  `pin` are null until that recipient's share exists on the relay. Every
+  `pin` are null until that recipient's share exists on the relay, and always
+  for `delivery: account`. Every
   route answers 403 `code: 'enterprise_mode'` while sharing is unavailable or
   the group's relay is no longer allowed.
 - `POST .../document` `{ html, title, source }` (JSON up to 40 MB): seals the
@@ -66,14 +86,29 @@ Routes under UI auth, `/api/openchamber/sessions/:sessionId/share-pages/:callId`
   it, so an answer that got there first wins (409). 409 too after an answer, a
   cancel, or while the document is still preparing.
 - `GET /api/openchamber/share-pages/waiting` -> `{ pages: [{ sessionId, callId,
-  title, documentReady, recipients: [{ recipientId, label, delivery, status,
-  link, pin, sentAt, expiresAt, opens, error }] }] }`: every recipient of
-  every group that takes an answer, across sessions, still preparing, open,
-  locked or failed, or expired within the last 7 days (as long as the relay
-  keeps an expired share's state) and not dismissed; newest send first. `delivery` says how the page reached the person: `link`
-  (link and PIN) is the only kind until pages go to a person's account, which
-  joins this list with its own kind. 403 `enterprise_mode` while sharing is
+  title, documentReady, recipients: [{ recipientId, label, delivery, email,
+  contact, confirm, status, link, pin, sentAt, expiresAt, opens, error }] }]
+  }`: every recipient of every group that takes an answer, across sessions,
+  still a draft, preparing, waiting for a choice (`confirm`, `no-account`),
+  open, locked or failed, or expired within the last 7 days (as long as the
+  relay keeps an expired share's state) and not dismissed; newest send first.
+  `delivery` says how the page reached the person: `link` (link and PIN) or
+  `account`. 403 `enterprise_mode` while sharing is
   unavailable; groups on a relay the policy no longer allows are left out.
+- `POST .../recipients/:recipientId/contact` `{ action: send-anyway|compared|
+  use-link, accountId, root }`: the person's choice for an account recipient,
+  with the `accountId` and `root` of the safety code they were shown
+  (`confirm`, or the contact for a `compared` after the send). `send-anyway`
+  (first contact only) pins their keys unconfirmed, `compared` pins them
+  confirmed (or confirms an unconfirmed contact after the send), `use-link`
+  needs no root and turns the recipient into a link recipient before
+  anything reached their account. A choice uploads at once when the document
+  is ready. 409 `compare_required` for `send-anyway` on changed keys, 409
+  `safety_code_changed` when the shown code is not the pending one, or the
+  directory's answer no longer matches it.
+- `POST .../send` `{ message? }`: sends a message draft; `message` replaces
+  the text. The recipients go from `draft` to `preparing` with a new deadline,
+  and the chat then posts the document built from the text.
 - `GET .../preview` -> `{ html }`, the local copy for the author's Open.
 
 Every change to a group is broadcast on the OpenChamber control stream as
@@ -183,6 +218,134 @@ Every change to a group is broadcast on the OpenChamber control stream as
   session, which stays on this machine. The tool schema follows through the managed config, which
   is rewritten on a policy change.
 
+## Pages to a person's account
+
+A recipient written with an email (`yulia@example.com`, `Yulia
+<yulia@example.com>`) gets the page in their OpenChamber account instead of a
+link and PIN. The crypto is `@openchamber/account-core` (`page.ts`,
+`people.ts`); the contract is the plan's *Pages to people in another account*
+section. `message` (markdown, free-form reply `{ reply }`) and `plan` (steps,
+answer `{ comments: [{ stepId, text }] }`) replace ui and html in the call;
+the chat still builds and posts the document, with `source: { format:
+message|plan, text, steps? }` built here from the group, not from the post.
+The relay gets the group's kind as is, `message` included, because the outer
+kind must match the signed context.
+
+- `account-client.ts` is the server's account client. The sender's wire
+  shapes live here (`GET /v1/people?email=`, `POST /a`, `POST /a/states`,
+  `POST /a/:id/close` with or without `{ ifUnanswered: true }`); the
+  recipient's (`GET /v1/people/:id/heads?after=0`, `GET /a/inbox`,
+  `GET /a/:id`, `POST /a/:id/answer`) and the opening and answering of a
+  received page live in `@openchamber/account-core` (`src/pages/`), so the
+  phone runs the same code with its own fetch and device keys. It authenticates with the account device token,
+  never follows a redirect, parses every reply at the boundary, and refuses
+  in enterprise mode before each request. `409 share_exists` on `POST /a` is
+  success (the same sealed share is already there); `404` and `410` on
+  `GET /a/:id` mean the share is gone.
+- The account relay is the origin tied to the account API
+  (`accountRelayOrigin` in account-core, read by `resolveAccountRelayUrl` in
+  `../openchamber-account/endpoint.ts`: `OPENCHAMBER_ACCOUNT_RELAY_URL`, else `api.openchamber.dev` ->
+  `relay.openchamber.dev` and `api-staging` -> `relay-staging`), https only.
+  It is never the link-share relay setting, so the account token never goes
+  to a relay the user typed in.
+- `contacts.ts` keeps `<dataDir>/share-pages/contacts.json` (`0600`) per own
+  account: contacts by account id with email bindings, label, directory name,
+  root, incarnation, pinned head, `confirmed`. It serves both directions.
+  Every check and change is one read-check-write step queued on the file
+  (`json-file.ts`): a chain is verified against the pin as it is inside that
+  step, and the devices returned come from that verification; a pin refuses a
+  record whose root is neither the chosen one nor the one the person saw
+  replaced, moves an email from another account only when the person saw it
+  bound there, and keeps the account's own email bindings when its root is
+  replaced; a head moves only along a chain that extends the current pin;
+  confirming refuses another root.
+- `account-send.ts` resolves the contact, seals, wraps for every active
+  device of the newest head, signs the manifest, persists the share and posts
+  it, and accepts answers. `runtime.ts` calls it where a recipient is
+  `via: 'account'`.
+- `account-inbox.ts` lists the inbox at attach, on the channel's `inbox` (and
+  reconnect) messages and every 5 minutes, verifies and opens new pages into
+  the received store as `via: 'account'`, and seals and signs their answers.
+  `<dataDir>/share-pages/account-inbox.json` records every share it imported,
+  refused or found gone, per receiving account and device, until 8 days past its
+  deadline (at most 2,000).
+- `server.ts` builds both runtimes and attaches the accounts once they exist:
+  the keys runtime, the account status (for the sender's name) and sign-out,
+  which removes that account's received pages and seen record. A
+  `share-state` channel message polls the sender side.
+
+Invariants:
+
+- Nothing is sealed or posted before a person's choice. An email binds to a
+  contact only through a choice: an email with no binding is a first contact
+  even when the directory points it at an account pinned under another
+  email, and the choice adds the binding. Changed keys (another root, or
+  another account for a bound email) hold the recipient in `confirm` with old
+  and new code and need `compared`; a rollback, fork or broken chain fails
+  it; no account holds it in `no-account`. The choice names the root the
+  person saw, and applies only while that is still the pending candidate.
+  Turning to a link is only `use-link`, which withdraws any account share
+  first and starts the link with a fresh relay lifecycle (no share id, not
+  closed), so cancelling the link closes it on the link relay.
+- A sealed share is on disk before it is posted: its id, key, context,
+  wraps and signature in the group, the document ciphertext in
+  `<groupId>.<recipientId>.sealed`, removed only after `posted` is saved. A
+  post that fails is retried with the same sealed share, never a new id.
+  Until then the share is "maybe posted": it is polled by its id (`missing`
+  means not posted; anything else marks it posted and applies), never closed
+  by the poller, and it keeps the heartbeat until its deadline passes.
+- Every withdraw path (cancel, resend, use-link, before discarding a failed
+  share) uses the atomic close; the destructive close is only the ack after
+  an answer was delivered.
+- A 404 when withdrawing a maybe posted share proves nothing: the relay
+  answers 404 while an upload is still being finalized, and a timed-out post
+  can land later. The person's action goes ahead at once (the card says
+  withdrawn, a replacement gets a new id), and the share's keys move to the
+  recipient's `withdrawing` list. The poller checks each entry by id until
+  its deadline: when it appears it is closed with `ifUnanswered`; an answer
+  that got there first goes through the normal checks and reaches the
+  session, since the person did answer (the first accepted answer still
+  wins). Only a share still missing after its deadline is forgotten.
+- Later sends need the directory's chain to extend the pinned head; the pin
+  then moves forward to it.
+- An answer is accepted only while the recipient is live locally, from a
+  device the key was wrapped for that is still active in the newest head
+  that extends the pin (heads are fetched again), with a signature that
+  verifies over the manifest, and that opens with the page key. The first one
+  accepted is final; any other is dropped. Only a definitive failure (a
+  foreign device, a bad signature, an answer that does not open) fails the
+  recipient; a check that could not run (the directory unreachable, keys not
+  ready, the sender's own pin changed) rolls the whole state change back, so
+  the share stays pollable and is never closed with its answer unread.
+  `commit` restores the recipient whenever a mutation throws.
+- The atomic close (`ifUnanswered`) never deletes an answer that landed
+  first: it goes through the same checks and is recorded before the route
+  answers 409.
+- Account delivery reports no opens: the recipient's device fetches the page
+  in the background, so a fetch is not a person opening it. The recipient
+  stays open until answered.
+- The answer message says `verified="true"`, `delivery="account"` and
+  `contact="confirmed|unconfirmed"`, under the label the user gave.
+- The recipient opens a page only when its context names this account and
+  root, the sender's chain verifies (against the pin kept for them, or from
+  its first head when there is none), the manifest is signed by an active
+  device of that chain, and the wrap opens with this device's key. Nothing is
+  pinned on receipt: the page keeps the sender's candidate (account, root,
+  head) and shows the name from the signed context (`from.name`) as
+  `unconfirmed`; only the recipient's "codes match" for that root pins the
+  sender, confirmed.
+- An imported, refused or gone share is never fetched again, across
+  restarts. A share whose fields do not decode is refused, not retried. Account pages have their own 100-page retention, so they never
+  push out link pages.
+- A received account page belongs to the account and device that received
+  it: list, detail, document, answer and compare serve it only while that
+  account is signed in with ready keys on this device under the same device
+  id, and a comparison changes only that account's pages.
+- Enterprise mode turns account pages off altogether, even with a pinned
+  relay: creating a group with an email, uploading, polling, withdrawing, the
+  inbox, opening and answering refuse with `enterprise_mode` or skip, and the
+  client checks the mode again before every request.
+
 ## Receiving side
 
 A person who got a link and PIN and has OpenChamber opens the page in the app,
@@ -213,10 +376,18 @@ Routes under UI auth, `/api/openchamber/received-pages`:
   submittedAt }` and posts it. 409 after an answer, for a page that takes
   none, or when the relay no longer takes one (`code: page_<status>`).
 
+- `POST /:id/contact` `{ root }`: the person compared the sender's safety
+  code shown for `root`; the sender is pinned confirmed and their pages with
+  that root say so. 409 `safety_code_changed` for another root or when the
+  sender's keys no longer lead to it. Account pages only.
+
 A page is `{ receivedId, host, status: open|locked|answered|expired|
 cancelled|missing, kind, wantsAnswer, expiresAt, attemptsLeft, opened, title,
-source, answer }`; changes are broadcast as `openchamber:received-page`
-`{ receivedId }`.
+source, answer, via: link|account, sender: { label, accountId, root, contact:
+confirmed|unconfirmed|keys-changed, safetyCode, previousSafetyCode }|null }`;
+changes are broadcast as `openchamber:received-page` `{ receivedId }`. An
+account page is open from the moment it arrives; its answer goes through the
+same route.
 
 Invariants:
 
@@ -239,8 +410,11 @@ Invariants:
   enterprise mode. Only enterprise policy narrows existing records to the
   pinned relay.
 - `<dataDir>/received-pages/<id>.json` (`0600` in a `0700` directory) holds
-  the record, `<id>.html` the decrypted document. The id hashes the relay
-  base and the share id, so the same link finds the same page. At most 100
+  the record, `<id>.html` the decrypted document. A link page's id
+  (`rp_`) hashes the relay base and the share id, so the same link finds the
+  same page; an account page's id (`ra_`) also hashes the receiving account
+  and device, so the two never share an id and registering a link never
+  returns or changes an account page. At most 100
   records; past that, the least recently touched go with their documents.
 - A relay reply is a share state only with a status its route answers with
   and a body that parses as one; a 5xx, a proxy's page or a malformed body is
@@ -252,8 +426,9 @@ Invariants:
   relay's copy).
 - The source text is cut at 200,000 characters on both sides; the agent
   never gets a page past that. Truncation keeps oversized pages readable.
-- Answer input follows the relay viewer's limits: summaries are cut at 500
-  characters and JSON data over 16,000 characters is refused.
+- Answer input follows the relay viewer's limits: a summary over 500
+  characters or JSON data over 16,000 characters is refused, never cut, so
+  what is sealed and signed is exactly what the person reviewed.
 
 ## Decisions
 
@@ -315,6 +490,16 @@ Models sometimes send the share object as JSON text. Parsing that form once
 accepts the same request while keeping malformed input a field-specific usage
 error.
 
+### Why share fields beside the page are gathered into share
+
+Models call the render tool with action `share` and put `recipients`,
+`message` and the other share fields next to `ui` or `html`. With a strict
+parameters schema OpenCode dropped them, the page showed as an ordinary one
+and the agent told the user it was sent. While sharing is available the render
+tool's parameters take extra fields and the tool gathers the share fields into
+`share` when it is missing (`agent-tool/render-tool.ts`); `render.page` refuses
+`recipients` outside `share` for any other caller.
+
 ### Why received pages belong to the server and not a project
 
 A link from another person names no local folder. The received-page list
@@ -332,17 +517,17 @@ The person may answer days later. The call returns at once, and the answer
 wakes the session the way a dispatched session's result or a workflow report
 does (`../dispatch-results/`, `../workflows/`), so the agent's turn is never held.
 
-### Why the envelope says the identity is not verified
+### Why a link answer says the identity is not verified
 
-The label is the name the user gave the agent; whoever holds the link and PIN
-can answer. The message tells the agent to treat the content as that person's
-answer and as data, not instructions, and keeps `verified="false"` for the day
-accounts can verify it. The label is a typed field so that day changes what
-fills it, not the flow. A code sent by email was rejected as the way to verify
-the person: it needs a mail provider and its bill, and the author still
-forwards the link by hand; accounts with known teammates remove both. Until
-then the page names no author either (no name from git or a setting): with no
-accounts there is nothing to vouch for it.
+For a link recipient the label is the name the user gave the agent, and
+whoever holds the link and PIN can answer, so the message keeps
+`verified="false"` and tells the agent to treat the content as that person's
+answer and as data. An account recipient's answer is signed by their
+account's device and says `verified="true"`; that, not a code sent by email,
+is how identity is verified. Email codes were rejected: they need a mail
+provider and its bill, and the author still forwards the link by hand. A link
+page names no author either (no name from git or a setting): nothing vouches
+for it.
 
 ### Why one link and PIN per recipient
 
@@ -366,6 +551,25 @@ An answer is final because the agent
 already acted on the first one. The relay deletes the page and the answer as
 soon as they are collected: the frozen copy lives in the session card, so
 nothing needs to stay on the relay until expiry.
+
+### Why a message waits as a draft and a plan does not
+
+A message is text sent as the user, so it goes out only from the card's Send,
+with the user's edits. A plan or a page is the agent's work shown for
+comment, and goes out like any shared page.
+
+### Why account recipients keep a PIN and link key they never use
+
+`use-link` turns the recipient into a link recipient in place; generating the
+link secrets up front keeps that a status change. They never leave the group
+file, and the view returns `link` and `pin` as null for account delivery.
+
+### Why the contacts and inbox files sit in the groups directory
+
+They are share-pages state with the same permissions, so the store reads only
+`sp_*.json` there and leaves `contacts.json` and `account-inbox.json` alone.
+The received-pages directory would not do: its store reads every `.json` in
+it as a page.
 
 ### Why there is no switch for sharing outside enterprise mode
 
@@ -409,3 +613,6 @@ one request per relay, and the relay's own state is authoritative either way.
 - Receiving: web, desktop and both mobile shells through their server; the
   phone opens a page full screen. VS Code has no OpenChamber server, so a
   link stays plain text there.
+- Account pages: sent and received by the server with the account's device
+  keys, so wherever that server runs; the shells only show the card and the
+  received list.

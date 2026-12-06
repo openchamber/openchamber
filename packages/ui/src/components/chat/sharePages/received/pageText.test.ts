@@ -37,6 +37,7 @@ describe('findShareLink', () => {
 
 const page = (overrides: Partial<ReceivedPage> = {}): ReceivedPage => ({
   receivedId: 'rp_1',
+  shareId: null,
   host: 'share.openchamber.dev',
   status: 'open',
   kind: 'questionnaire',
@@ -47,6 +48,8 @@ const page = (overrides: Partial<ReceivedPage> = {}): ReceivedPage => ({
   title: 'Pick "a" schema',
   source: { format: 'ui', text: 'root = Card([])', summary: null },
   answer: null,
+  via: 'link',
+  sender: null,
   ...overrides,
 });
 

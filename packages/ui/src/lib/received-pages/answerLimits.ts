@@ -1,0 +1,2 @@
+export const MAX_ANSWER_SUMMARY_LENGTH = 500;
+export const MAX_ANSWER_DATA_LENGTH = 16_000;

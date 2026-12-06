@@ -4,6 +4,7 @@ import {
   ContactError,
   encodeHead,
   encodePageContext,
+  firstHeadDigest,
   generateEcdhPair,
   generateEcdsaPair,
   headDigest,
@@ -24,7 +25,9 @@ import {
   softwareDeviceKeys,
   toBase64Url,
   unwrapPageKey,
+  verifyChainFrom,
   verifyContact,
+  verifyFirstHead,
   verifyPageAnswer,
   verifyPageManifest,
   wrapPageKey,
@@ -81,9 +84,10 @@ describe('pages to another account', () => {
 
     const context: PageContext = {
       v: 1, shareId: newPageShareId(), kind: 'message', wantsAnswer: true, deadline: 1_900_000_000_000,
-      from: { accountId: sender.accountId, root: await headDigest(sender.heads[0]?.bytes ?? new Uint8Array()), deviceId: senderDevice.id },
+      from: { accountId: sender.accountId, root: await headDigest(sender.heads[0]?.bytes ?? new Uint8Array()), deviceId: senderDevice.id, name: 'Bohdan' },
       to: { accountId: recipient.accountId, root: contact.root, headDigest: contact.head.digest },
     };
+    expect(() => encodePageContext({ ...context, from: { ...context.from, name: 'x'.repeat(81) } })).toThrow();
     const ctx = await pageContextDigest(encodePageContext(context));
     const pageKey = newPageKey();
     const document = await sealPageDocument(pageKey, ctx, { v: 1, title: 'Question', html: '<p>Hi</p>' });
@@ -141,5 +145,18 @@ describe('pages to another account', () => {
     expect(await problem(recipient.accountId, resetHeads.slice(0, 1))).toBe('root-changed');
     expect(await problem(recipient.accountId, recipient.heads.slice(0, 1))).toBe('rollback');
     expect(await problem(recipient.accountId, recipient.heads)).toBeNull();
+  });
+
+  test('an own root is the first head of the chain that leads to the unlocked head, never another self-signed genesis', async () => {
+    const account = await newAccount(2);
+    const [genesis, second] = account.heads;
+    if (!genesis || !second) throw new Error('no heads');
+    const pinned = await verifyChainFrom(await verifyFirstHead(genesis), account.heads);
+    const contextWith = (heads: SignedHead[]) => ({ heads: async () => heads });
+    expect(await firstHeadDigest(contextWith(account.heads), pinned)).toBe(await headDigest(genesis.bytes));
+    const intruder = await newDevice();
+    const forged = encodeHead({ ...headOf(account, [{ id: deviceId(), keys: intruder }], 1, null, intruder), keyCommit: account.head.keyCommit });
+    const forgedHeads = [{ bytes: forged, signature: await signHead(forged, intruder) }, second];
+    await expect(firstHeadDigest(contextWith(forgedHeads), pinned)).rejects.toThrow();
   });
 });

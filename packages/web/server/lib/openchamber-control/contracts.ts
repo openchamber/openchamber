@@ -123,6 +123,7 @@ export interface ControlInput {
   awaitAnswer?: unknown;
   answerLater?: unknown;
   share?: unknown;
+  recipients?: unknown;
   reason?: unknown;
   placeholder?: unknown;
   program?: unknown;

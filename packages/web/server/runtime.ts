@@ -153,19 +153,7 @@ import { createWorkflowServices } from './lib/workflows/services.js';
 import { isWorkflowTriggerOwner } from './lib/workflows/triggers/runtime.js';
 import { createWebhookServerOptions } from './lib/workflows/webhooks/server-options.js';
 import { createWaitingPageAnnouncer } from './lib/opencode/waiting-page-announcer.js';
-import { createSharePagesRuntime } from './lib/share-pages/runtime.js';
-import { createSharePageStore } from './lib/share-pages/store.js';
-import {
-  createRelayShareSigner,
-  createShareRelayClient,
-  createShareViewerClient,
-  isRelayBaseAllowed,
-  isSharingAvailable,
-  resolveShareRelayBase,
-} from './lib/share-pages/relay-client.js';
-import { allowedReceiveBases } from './lib/share-pages/received-link.js';
-import { createReceivedPagesRuntime } from './lib/share-pages/received-runtime.js';
-import { createReceivedPageStore } from './lib/share-pages/received-store.js';
+import { startSharePages } from './lib/share-pages/server.js';
 import { registerReceivedPageRoutes, registerSharePageRoutes } from './lib/share-pages/routes.js';
 import { createRoutingRuntime } from './lib/routing/runtime.js';
 import { createJevClient } from './lib/routing/jev.js';
@@ -1382,29 +1370,13 @@ const workflowRuntime = createWorkflowServices({
   extensionWaits: extensionWaitsRuntime, prWatch: prWatchRuntime, openCodeHub: globalMessageStreamHub,
   webhooks: createWebhookServerOptions({ crypto, relayKeyStore, readSettings: readSettingsFromDiskMigrated }),
 });
-const sharePagesRuntime = createSharePagesRuntime({
-  crypto,
-  store: createSharePageStore({ fsPromises, path, dataDir: OPENCHAMBER_DATA_DIR }),
-  relay: createShareRelayClient({ getSigner: createRelayShareSigner({ crypto, relayKeyStore }) }),
+const sharePageServices = startSharePages({
+  crypto, fsPromises, path, dataDir: OPENCHAMBER_DATA_DIR, relayKeyStore, readSettings: readSettingsFromDiskMigrated,
   postSynthetic: workflowAgentSessions.postSynthetic,
   onAnswerDelivered: (answer) => notificationTriggerRuntime.notifyShareAnswer(answer),
   broadcast: (event) => broadcastOpenChamberUiEvent(event),
-  isAvailable: isSharingAvailable,
-  isRelayBaseAllowed,
-  resolveRelayBase: async () => resolveShareRelayBase(await readSettingsFromDiskMigrated().catch(() => null)),
 });
-void sharePagesRuntime.start().catch((error) => {
-  console.warn('[share-pages] failed to start:', error?.message ?? error);
-});
-const receivedPagesRuntime = createReceivedPagesRuntime({
-  crypto,
-  store: createReceivedPageStore({ fsPromises, path, dataDir: OPENCHAMBER_DATA_DIR }),
-  relay: createShareViewerClient(),
-  isAvailable: isSharingAvailable,
-  isEnterpriseMode: () => isEnterpriseMode(),
-  allowedBases: async () => allowedReceiveBases(await readSettingsFromDiskMigrated().catch(() => null)),
-  broadcast: (event) => broadcastOpenChamberUiEvent(event),
-});
+const { sharePages: sharePagesRuntime, receivedPages: receivedPagesRuntime } = sharePageServices;
 globalMessageStreamHub.subscribeStatus((status) => {
   if (status?.type !== 'connect') return;
   void workflowRuntime.deliverPending();
@@ -1442,6 +1414,7 @@ void sessionTodosRuntime.start().catch((error) => {
 const usageHistoryRuntime = createUsageHistoryRuntime({ dataDir: OPENCHAMBER_DATA_DIR, buildOpenCodeUrl, getOpenCodeAuthHeaders, globalEventHub: globalMessageStreamHub, chatRoots: [path.join(OPENCHAMBER_USER_CONFIG_ROOT, 'chats'), OPENCHAMBER_CHATS_DIR], storageIdOf });
 usageHistoryRuntime.start();
 const accounts = startServerAccounts({ dataDir: OPENCHAMBER_DATA_DIR, appVersion: OPENCHAMBER_VERSION, broadcast: broadcastOpenChamberUiEvent, forgetSyncState: (keyspace) => accountSync.forgetKeyspace(keyspace), crypto, relayKeyStore }); const openChamberAccountRuntime = accounts.account;
+sharePageServices.attachAccounts(accounts);
 
 const chatDirectoryCleanupRuntime = createChatDirectoryCleanupRuntime({
   roots: [OPENCHAMBER_CHATS_DIR, path.join(OPENCHAMBER_DEFAULT_CONFIG_ROOT, 'chats')],

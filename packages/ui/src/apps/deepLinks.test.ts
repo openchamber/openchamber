@@ -53,3 +53,9 @@ describe('Tracker item deep-links from pull request notifications', () => {
     expect(parseDeepLink('openchamber://tracker-item?dir=%2Fwork%2Fapp')).toBeNull();
   });
 });
+
+describe('Pages deep-link from a page push', () => {
+  test('opens the pages tab', () => {
+    expect(parseDeepLink('openchamber://pages')).toEqual({ type: 'pages' });
+  });
+});

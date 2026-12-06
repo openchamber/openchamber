@@ -42,6 +42,7 @@ public class SealedPushMessagingService extends MessagingService {
     static final String NOTIFICATION_ID_EXTRA = "openchamber.nid";
     // An account enrolment push (kind "enrolment") asks to add another device; a tap opens this.
     private static final String ACCOUNT_SETTINGS_URL = "openchamber://settings/account";
+    private static final String PAGES_URL = "openchamber://pages";
 
     @Override
     public void onMessageReceived(@NonNull RemoteMessage remoteMessage) {
@@ -60,10 +61,23 @@ public class SealedPushMessagingService extends MessagingService {
         String url = null;
         Map<String, String> shown = data;
         boolean enrolment = "enrolment".equals(data.get("kind"));
+        boolean page = "page".equals(data.get("kind"));
+        boolean fromAccount = enrolment || page;
         String opened = sealed.startsWith("v2.")
-            ? PushSealKeyV2.open(this, sealed, enrolment ? "account" : data.get("instanceId"))
-            : enrolment ? null : PushSealKey.open(this, sealed);
-        if (opened != null && enrolment) {
+            ? PushSealKeyV2.open(this, sealed, fromAccount ? "account" : data.get("instanceId"))
+            : fromAccount ? null : PushSealKey.open(this, sealed);
+        if (opened != null && page) {
+            try {
+                JSONObject content = new JSONObject(opened);
+                String fromName = content.optString("fromName", "").trim();
+                if ("page".equals(content.optString("kind", "")) && !fromName.isEmpty()) {
+                    title = getString(R.string.page_push_title);
+                    body = getString(R.string.page_push_body, fromName);
+                    url = PAGES_URL;
+                }
+            } catch (Exception ignored) {
+            }
+        } else if (opened != null && enrolment) {
             try {
                 JSONObject content = new JSONObject(opened);
                 String deviceName = content.optString("deviceName", "").trim();

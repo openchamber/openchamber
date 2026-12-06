@@ -10,12 +10,14 @@ import { useReceivedPageTabTitle } from './openReceivedPage';
 import { addReceivedPageToChat } from './addReceivedPageToChat';
 import { PinPrompt } from './PinPrompt';
 import { ReceivedPageFrame } from './ReceivedPageFrame';
+import { ReceivedPageSender } from './ReceivedPageSender';
 import { receivedStatusLook, takesAnswerNow } from './status';
 import { useReceivedPage } from './useReceivedPage';
 
-export function ReceivedPagePanel({ receivedId, onAddedToChat }: {
+export function ReceivedPagePanel({ receivedId, onAddedToChat, canAddToChat = true }: {
   receivedId: string;
   onAddedToChat?: () => void;
+  canAddToChat?: boolean;
 }) {
   const { t } = useI18n();
   const state = useReceivedPage(receivedId);
@@ -74,24 +76,27 @@ export function ReceivedPagePanel({ receivedId, onAddedToChat }: {
   const title = page.title || t('chat.sharedPage.untitled');
   return (
     <div className="flex h-full min-h-0 flex-col">
+      {page.via === 'account' && page.sender ? <ReceivedPageSender receivedId={receivedId} sender={page.sender} onPage={accept} reload={reload} /> : null}
       <div className="flex min-w-0 shrink-0 items-center gap-1.5 px-3 py-1.5 text-[0.8125rem]" style={look.color ? { color: look.color } : undefined}>
         <Icon name={look.icon} className="size-3.5 shrink-0" />
         <span className="min-w-0 truncate" dir="auto">
           {page.answer ? t('chat.sharedPage.panel.answered', { summary: page.answer.summary }) : t(look.key)}
         </span>
-        <Button
-          type="button"
-          size="xs"
-          variant="ghost"
-          className="ms-auto shrink-0 text-muted-foreground pointer-coarse:h-9"
-          onClick={() => {
-            addReceivedPageToChat(page);
-            onAddedToChat?.();
-          }}
-        >
-          <Icon name="attachment-2" className="size-3.5" />
-          {t('chat.sharedPage.panel.addToChat')}
-        </Button>
+        {canAddToChat ? (
+          <Button
+            type="button"
+            size="xs"
+            variant="ghost"
+            className="ms-auto shrink-0 text-muted-foreground pointer-coarse:h-9"
+            onClick={() => {
+              addReceivedPageToChat(page);
+              onAddedToChat?.();
+            }}
+          >
+            <Icon name="attachment-2" className="size-3.5" />
+            {t('chat.sharedPage.panel.addToChat')}
+          </Button>
+        ) : null}
       </div>
       <div className="min-h-0 flex-1">
         {document?.id === receivedId ? (
@@ -101,6 +106,8 @@ export function ReceivedPagePanel({ receivedId, onAddedToChat }: {
             title={title}
             takesAnswer={takesAnswerNow(page)}
             answer={page.answer?.data ?? null}
+            reviewBeforeSending={page.via === 'account'}
+            source={page.source}
             onAnswered={accept}
           />
         ) : message(documentError ?? <>{t('chat.sharedPage.panel.loading')}<BusyDots /></>)}

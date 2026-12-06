@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { fromBase64Url, toBase64Url } from '../bytes.ts';
+import { fetchText } from '../fetch-timeout.ts';
 import type { SignedHead } from '../head.ts';
 import { parseJsonText, type JsonValue } from '../json.ts';
 import { keysStatusSchema, type HeadWire } from '../protocol.ts';
@@ -97,19 +98,19 @@ export const createKeysApi = (options: KeysApiOptions) => {
     const headers = new Headers({ accept: 'application/json', authorization: `Bearer ${await options.token()}` });
     if (options.userAgent) headers.set('user-agent', options.userAgent);
     if (body !== undefined) headers.set('content-type', 'application/json');
-    let response: Response;
+    let reply: { response: Response; text: string };
     try {
-      response = await fetchImpl(new URL(route, options.baseUrl), {
+      reply = await fetchText(fetchImpl, new URL(route, options.baseUrl), {
         method,
         headers,
         body: body === undefined ? undefined : JSON.stringify(body),
         redirect: 'error',
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-      });
+      }, REQUEST_TIMEOUT_MS);
     } catch (error) {
       throw new KeysApiError('offline', 0, error instanceof Error ? error.message : String(error));
     }
-    const parsed = readJson(await response.text().catch(() => ''));
+    const { response } = reply;
+    const parsed = readJson(reply.text);
     if (!response.ok) {
       const errorBody = errorBodySchema.safeParse(parsed);
       const named = errorBody.success ? errorBody.data.error : undefined;

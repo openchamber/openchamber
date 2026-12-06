@@ -1,13 +1,13 @@
 import type { DeviceKeys } from '../device-keys.ts';
+import { safetyCode } from '../people.ts';
 import { AccountCoreError } from '../errors.ts';
-import { parseHead, verifyFirstHead } from '../head.ts';
 import { accountKeyspace } from '../ids.ts';
 import { namespaceDataKey, objectIdKey } from '../kdf.ts';
 import type { ChannelMessage } from '../protocol.ts';
 import { randomBytes, toBase64Url } from '../bytes.ts';
 import { enrolmentMatchChoices, ENROLMENT_SECRET_BYTES, generateEnrolmentCode } from '../enrolment.ts';
 import { accountLinkText } from './links.ts';
-import { approveByMatch, confirmMatchHere, enrolmentMatchFor, pinRequest, type PinnedRequest, approveEnrolment, cancelEnrolment, CeremonyError, ceremonyErrorOf, checkEnrolment, kitCheckMatches, prepareNewKit, prepareSetup, restoreFromKit, rotate, settlePublished, startEnrolment, unlock, type CeremonyContext, type CutoverBuilder, type NewKitMaterial, type Unlocked } from './ceremonies.ts';
+import { firstHeadDigest, approveByMatch, confirmMatchHere, enrolmentMatchFor, pinRequest, type PinnedRequest, approveEnrolment, cancelEnrolment, CeremonyError, ceremonyErrorOf, checkEnrolment, kitCheckMatches, prepareNewKit, prepareSetup, restoreFromKit, rotate, settlePublished, startEnrolment, unlock, type CeremonyContext, type CutoverBuilder, type NewKitMaterial, type Unlocked } from './ceremonies.ts';
 import { KeysUnreadableError, type AccountKeyStore, type StorageKeyAccess } from './contracts.ts';
 import { createKeysApi, KeysApiError, type AccountDevice, type KeysApiOptions, type KeysServerStatus, type PendingEnrolmentWire } from './keys-api.ts';
 
@@ -34,6 +34,7 @@ export type PublicAccountKeys = {
   devices: { id: string; name: string | null; kind: string; current: boolean }[];
   generation: number;
   waitingRevocations: number;
+  safetyCode: string | null; safetyRoot: string | null;
   error: string | null;
 };
 
@@ -112,7 +113,7 @@ export const createAccountKeysRuntime = (options: {
   const now = options.now ?? Date.now;
   const { after: setTimer, every } = options.timers;
   const entries = new Map<string, Entry>();
-  const roots = new Map<string, { incarnation: string; root: string }>();
+  const roots = new Map<string, { incarnation: string; root: string; code: string }>();
   const channels = new Map<string, () => void>();
   const channelListeners = new Set<ChannelListener>();
   const keysListeners = new Set<KeysListener>();
@@ -155,10 +156,13 @@ export const createAccountKeysRuntime = (options: {
       })),
       generation: entry.unlocked?.keyring.generation ?? server?.generation ?? 0,
       waitingRevocations: server?.revocations.length ?? 0,
+      ...ownSafety(entry),
       error: entry.error,
     };
   };
 
+  const ownSafety = (entry: Entry, own = roots.get(entry.credential.accountId)) =>
+    own && own.incarnation === entry.unlocked?.incarnation ? { safetyCode: own.code, safetyRoot: own.root } : { safetyCode: null, safetyRoot: null };
   const snapshot = () => [...entries.values()].map(toPublic);
 
   const announce = () => {
@@ -195,8 +199,24 @@ export const createAccountKeysRuntime = (options: {
     };
   };
 
+  const identityOf = async (accountId: string): Promise<PageIdentity | null> => {
+    const entry = entries.get(accountId);
+    const unlocked = entry?.unlocked;
+    if (!entry || !unlocked || (entry.keys !== 'ready' && entry.keys !== 'rotating')) return null;
+    const keys = await entry.ctx.store.deviceKeys(false);
+    let root = roots.get(accountId)?.incarnation === unlocked.incarnation ? roots.get(accountId)?.root ?? null : null;
+    if (!root) {
+      root = await firstHeadDigest(entry.ctx.api, unlocked.head).catch(() => null);
+      if (!root) return null;
+      roots.set(accountId, { incarnation: unlocked.incarnation, root, code: await safetyCode(root) });
+      announce();
+    }
+    return keys ? { credential: entry.credential, deviceId: entry.credential.deviceId, incarnation: unlocked.incarnation, root, keys } : null;
+  };
+
   const notifyKeys = (entry: Entry, before: StorageKeyAccess | null | undefined) => {
     const access = keyAccess(entry);
+    if (access) void identityOf(entry.credential.accountId).catch(() => null);
     const was = before ?? null;
     if ((was === null) === (access === null) && (!access || access.incarnation === was?.incarnation)) return;
     for (const listener of keysListeners) listener(entry.credential.accountId, access);
@@ -445,7 +465,7 @@ export const createAccountKeysRuntime = (options: {
     for (const listener of keysListeners) listener(accountId, null);
   };
 
-  const reconcile = () => {
+  const reconcile = (quiet = false) => {
     if (stopped) return;
     const credentials = options.credentials();
     const wanted = new Map(credentials.map((credential) => [credential.accountId, credential]));
@@ -470,7 +490,7 @@ export const createAccountKeysRuntime = (options: {
         for (const listener of keysListeners) listener(entry.credential.accountId, keyAccess(entry));
       }
     }
-    announce();
+    if (!quiet) announce();
   };
 
   const entryOf = (accountId: string): Entry => {
@@ -529,7 +549,7 @@ export const createAccountKeysRuntime = (options: {
       announce();
     },
     status: () => {
-      reconcile();
+      reconcile(true);
       return snapshot();
     },
     refresh,
@@ -564,26 +584,8 @@ export const createAccountKeysRuntime = (options: {
       const keys = await entry.ctx.store.deviceKeys(false);
       return keys ? keys.sign(message) : null;
     },
-    async pageIdentity(accountId: string): Promise<PageIdentity | null> {
-      const entry = entries.get(accountId);
-      const unlocked = entry?.unlocked;
-      if (!entry || !unlocked || (entry.keys !== 'ready' && entry.keys !== 'rotating')) return null;
-      const keys = await entry.ctx.store.deviceKeys(false);
-      if (!keys) return null;
-      const cached = roots.get(accountId);
-      let root = cached?.incarnation === unlocked.incarnation ? cached.root : null;
-      if (!root) {
-        const first = (await entry.ctx.api.heads(0)).find((signed) => parseHead(signed.bytes).seq === 1);
-        if (!first) return null;
-        const verified = await verifyFirstHead(first);
-        if (verified.head.incarnation !== unlocked.incarnation) return null;
-        root = verified.digest;
-        roots.set(accountId, { incarnation: unlocked.incarnation, root });
-      }
-      return { credential: entry.credential, deviceId: entry.credential.deviceId, incarnation: unlocked.incarnation, root, keys };
-    },
+    pageIdentity: (accountId: string) => identityOf(accountId),
     syncCredential: () => options.credentials()[0] ?? null,
-
 
     beginSetup: (accountId: string) => {
       const entry = entryOf(accountId);

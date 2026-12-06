@@ -143,8 +143,8 @@ const assertMember = (head: Head, deviceId: string) => {
   if (entry && entry.revokedSeq !== null) fail('revoked', 'This device was removed from the account');
 };
 
-const firstHeadDigest = async (ctx: CeremonyContext, pin: VerifiedHead): Promise<string> => {
-  const heads = await ctx.api.heads(0);
+export const firstHeadDigest = async (api: Pick<CeremonyContext['api'], 'heads'>, pin: VerifiedHead): Promise<string> => {
+  const heads = await api.heads(0);
   const first = heads.find((signed) => parseHead(signed.bytes).seq === 1) ?? fail('fork-detected', 'The first head is missing');
   const verifiedFirst = await verifyFirstHead(first);
   const reached = await verifyChainFrom(verifiedFirst, heads.filter((signed) => parseHead(signed.bytes).seq <= pin.head.seq));
@@ -632,7 +632,7 @@ export const rotate = async (ctx: CeremonyContext, unlocked: Unlocked, plan: Rot
     wrap: await sealGrant(device.encPub, ctx.keyspace, incarnation, generation, adk, signed.digest, 'device-key'),
   })));
   const recoveryWrap = await sealGrant(recovery.encPub, ctx.keyspace, incarnation, generation, adk, signed.digest, 'recovery-key');
-  const newRecovery = plan.newKit ? await sealBox(plan.newKit, ctx.keyspace, incarnation, await firstHeadDigest(ctx, prev), seq) : null;
+  const newRecovery = plan.newKit ? await sealBox(plan.newKit, ctx.keyspace, incarnation, await firstHeadDigest(ctx.api, prev), seq) : null;
   const namespaces = await buildCutovers({ keyspace: ctx.keyspace, incarnation, deviceId: ctx.deviceId, keyring });
   const selfWrap = await sealSelfWrap(keys, ctx.keyspace, incarnation, generation, adk, signed.digest);
   const body: RotateBody = { prevHead: prev.digest, head: headToWire(signed), keyring: toBase64Url(keyringBytes), wraps, recoveryWrap, namespaces };

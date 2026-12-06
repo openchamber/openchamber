@@ -38,6 +38,7 @@ import { consoleBudgetsI18n } from './console-budgets.i18n';
 import { imageToolI18n } from './image-tool.i18n';
 import { sharePagesI18n } from './share-pages.i18n';
 import { receivedPagesI18n } from './received-pages.i18n';
+import { accountPagesI18n } from './account-pages.i18n';
 import { memoryDreamingI18n } from './memory-dreaming.i18n';
 import { usageToolI18n } from './usage-tool.i18n';
 import { externalOpenCodePluginI18n } from './external-opencode-plugin.i18n';
@@ -4045,6 +4046,7 @@ export const dict: Record<I18nKey, string> = {
   ...imageToolI18n.ar,
   ...sharePagesI18n.ar,
   ...receivedPagesI18n.ar,
+  ...accountPagesI18n.ar,
   ...memoryDreamingI18n.ar,
   ...usageToolI18n.ar,
   ...externalOpenCodePluginI18n.ar,

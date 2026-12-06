@@ -14,7 +14,7 @@ export const PAGE_SHARE_ID_BYTES = 16;
 export const pageKindSchema = z.enum(['page', 'questionnaire', 'message', 'plan']);
 export type PageKind = z.infer<typeof pageKindSchema>;
 
-const partySchema = z.object({ accountId: z.string().min(1).max(64), root: base64UrlBytesSchema(32), deviceId: z.string().min(1).max(64) });
+const senderSchema = z.object({ accountId: z.string().min(1).max(64), root: base64UrlBytesSchema(32), deviceId: z.string().min(1).max(64), name: z.string().max(80) });
 const recipientSchema = z.object({ accountId: z.string().min(1).max(64), root: base64UrlBytesSchema(32), headDigest: base64UrlBytesSchema(32) });
 
 export const pageContextSchema = z.object({
@@ -23,7 +23,7 @@ export const pageContextSchema = z.object({
   kind: pageKindSchema,
   wantsAnswer: z.boolean(),
   deadline: z.number().int().min(0),
-  from: partySchema,
+  from: senderSchema,
   to: recipientSchema,
 });
 export type PageContext = z.infer<typeof pageContextSchema>;

@@ -10,7 +10,7 @@ const listeners = new Set<(event: FeedEvent) => void>();
 const reads: Array<() => Promise<ReceivedPageItem[]>> = [];
 const page: ReceivedPageItem = {
   receivedId: 'rp_1', host: 'share.openchamber.dev', title: 'Pick', status: 'open', kind: 'questionnaire', opened: true, wantsAnswer: true,
-  expiresAt: null, attemptsLeft: null, createdAt: 1, answer: null,
+  expiresAt: null, attemptsLeft: null, createdAt: 1, answer: null, via: 'link', sender: null, shareId: null,
 };
 
 mock.module('@/lib/received-pages/api', () => ({ fetchReceivedPages: () => (reads.shift() ?? (async () => []))() }));

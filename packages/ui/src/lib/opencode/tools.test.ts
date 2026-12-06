@@ -339,6 +339,9 @@ describe("renderedPage", () => {
     // The server reads a share sent as JSON text, so the chat draws its card too.
     const asText = { action: "render.page", parameters: { html: "<p>a</p>", title: "Pick", share: JSON.stringify({ recipients: ["Yulia"] }) } }
     expect(renderedPage("openchamber_render", completed(asText, accepted))?.share).toEqual({ recipients: ["Yulia"] })
+    // A model wrote action "share" with recipients beside ui; the agent tool gathers them into share, so the card is drawn.
+    const beside = { action: "share", parameters: { recipients: ["bee@example.com"], expectAnswer: true, ui: "root = Text(\"Day?\")" } }
+    expect(renderedPage("openchamber_render", completed(beside, accepted))?.share).toEqual({ recipients: ["bee@example.com"], expectAnswer: true })
   })
 
   test("shows a page that waits while its call runs, and its answer once it completes", () => {

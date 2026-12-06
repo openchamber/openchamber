@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 
 import { isVSCodeRuntime } from '@/lib/desktop';
+import { isCapacitorApp } from '@/lib/platform';
 import { subscribeOpenchamberEvents } from '@/lib/openchamberEvents';
 import { fetchReceivedPages, type ReceivedPageItem } from '@/lib/received-pages/api';
 import { getRuntimeKey, subscribeRuntimeEndpointWillChange } from '@/lib/runtime-switch';
@@ -54,9 +55,17 @@ export const ensureReceivedPagesFeed = (enterpriseMode: boolean) => {
     stopFeed = null;
     feedKey = null;
   });
+  let stopPhone = () => {};
+  if (isCapacitorApp()) {
+    void import('@/lib/account/phonePagesNative').then(({ phonePages }) => {
+      if (feedKey !== key) return;
+      stopPhone = phonePages().subscribe(() => { void reload(); });
+    });
+  }
   stopFeed = () => {
     stopEvents();
     stopSwitch();
+    stopPhone();
   };
 };
 

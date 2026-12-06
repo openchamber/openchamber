@@ -34,6 +34,7 @@ interface DeepLinkHandlers {
   openView?: (target: ViewTarget) => void;
   openChanges?: (options?: { path?: string; staged?: boolean }) => void;
   openSettings?: (section?: string) => void;
+  openPages?: () => void;
 }
 
 type ShortcutNewSessionIntent = { type: 'shortcut-new-session'; projectId?: string; text?: string; dictate?: boolean };
@@ -148,6 +149,11 @@ const execute = (intent: NavigationIntent): boolean => {
       return true;
 
 
+    case 'pages':
+      if (!handlers.openPages) return false;
+      handlers.openPages();
+      return true;
+
     case 'view':
       if (!handlers.openView) return false;
       handlers.openView(intent.target);
@@ -219,6 +225,12 @@ export const createDeepLinkQueue = <Intent extends { type: string } & InstanceTa
   };
 
   return {
+    take: (matches: (intent: Intent) => boolean): Intent | null => {
+      if (!pending || !matches(pending)) return null;
+      const taken = pending;
+      pending = null;
+      return taken;
+    },
     apply: (intent: Intent): Promise<void> => {
       pending = intent;
       return flush();
@@ -244,8 +256,22 @@ useProjectsStore.subscribe((state, previous) => {
   queueMicrotask(() => void shareQueue.flush());
 });
 
+let offlinePages: (() => void) | null = null;
+
 const applyDeepLinkIntent = (intent: NavigationIntent): void => {
+  if (intent.type === 'pages' && offlinePages) {
+    offlinePages();
+    return;
+  }
   void queue.apply(intent);
+};
+
+export const openPagesWhileOffline = (open: () => void): (() => void) => {
+  offlinePages = open;
+  if (queue.take((intent) => intent.type === 'pages')) open();
+  return () => {
+    if (offlinePages === open) offlinePages = null;
+  };
 };
 
 export const openDeepLinkUrl = (raw: string): void => applyDeepLinkUrl(raw);

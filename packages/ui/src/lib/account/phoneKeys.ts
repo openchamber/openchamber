@@ -31,6 +31,12 @@ type AccountKeyPlugin = {
 
 const AccountKey = registerPlugin<AccountKeyPlugin>('AccountKey');
 
+export const phoneSecureState = {
+  read: async (alias: string) => (await AccountKey.readState({ alias })).data,
+  write: (alias: string, data: string) => AccountKey.writeState({ alias, data }),
+  remove: (alias: string) => AccountKey.deleteState({ alias }),
+};
+
 const toBase64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
 const fromBase64 = (text: string) => Uint8Array.from(atob(text), (char) => char.charCodeAt(0));
 
@@ -167,6 +173,7 @@ export const refreshPhoneCredentials = async (allowed: boolean) => {
 
 export const forgetPhoneAccount = async (accountId: string, deviceId: string) => {
   credentials = credentials.filter((entry) => entry.accountId !== accountId || entry.deviceId !== deviceId);
+  await import('./phonePagesNative').then(({ forgetPhonePages }) => forgetPhonePages(accountId, deviceId)).catch(() => undefined);
   if (runtime) {
     await runtime.forget(accountId, deviceId).catch(() => undefined);
     runtime.accountsChanged();

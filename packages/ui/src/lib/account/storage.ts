@@ -32,6 +32,8 @@ export const accountKeysSchema = z.object({
   generation: z.number(),
   waitingRevocations: z.number(),
   error: z.string().nullable(),
+  safetyCode: z.string().min(1).optional().catch(undefined),
+  safetyRoot: z.string().min(1).optional().catch(undefined),
 });
 export type AccountKeys = z.infer<typeof accountKeysSchema>;
 

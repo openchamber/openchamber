@@ -159,6 +159,7 @@ describe('received page routes', () => {
     expect(opened.pinRejected).toBeUndefined();
     expect((await request(app).get(`${BASE}/${id}/document`).expect(200)).body).toEqual({ html: '<p>Pick</p>' });
 
+    await request(app).post(`${BASE}/${id}/answer`).send({ data: 1, summary: '   ' }).expect(400);
     const answered = (await request(app).post(`${BASE}/${id}/answer`).send({ data: { schema: 'b' }, summary: ' Schema B ' }).expect(200)).body;
     expect(answered).toMatchObject({ status: 'answered', answer: { summary: 'Schema B', data: { schema: 'b' } } });
     // The author's side opens the answer with its own key.
