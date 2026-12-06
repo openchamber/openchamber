@@ -3,7 +3,7 @@ import type { RuntimeAPIs } from '@openchamber/ui/lib/api/types';
 import '@openchamber/ui/index.css';
 import '@openchamber/ui/styles/fonts';
 import '@openchamber/ui/styles/katex-css';
-import { importWithChunkRecovery } from '@openchamber/ui/lib/chunkLoadRecovery';
+import { importAtStartup, startApp } from '@openchamber/ui/lib/chunkLoadRecovery';
 
 declare global {
   interface Window {
@@ -14,7 +14,7 @@ declare global {
 window.__OPENCHAMBER_RUNTIME_APIS__ = createConfiguredWebAPIs();
 
 
-void importWithChunkRecovery(() => import('@openchamber/ui/apps/renderElectronMiniChatApp'))
+startApp(() => importAtStartup(() => import('@openchamber/ui/apps/renderElectronMiniChatApp'))
   .then(({ renderElectronMiniChatApp }) => {
     renderElectronMiniChatApp(window.__OPENCHAMBER_RUNTIME_APIS__ ?? createConfiguredWebAPIs());
-  });
+  }));

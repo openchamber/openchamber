@@ -12,6 +12,7 @@ import { SnippetQuickCreateDialog } from '@/components/snippets/SnippetQuickCrea
 import { GlobalQuestionDialogs } from '@/components/layout/GlobalQuestionDialogs';
 import { OpenCodeTrustDialog } from '@/components/projects/OpenCodeTrustDialog';
 import { usePushVisibilityBeacon } from '@/hooks/usePushVisibilityBeacon';
+import { usePartLoadFailedNotice } from '@/hooks/usePartLoadFailedNotice';
 import { useWindowTitle } from '@/hooks/useWindowTitle';
 import { useRoutingSync } from '@/hooks/useRoutingSync';
 import { useRootScrollLock } from '@/hooks/useRootScrollLock';
@@ -322,6 +323,7 @@ export function ElectronMiniChatApp({ apis }: ElectronMiniChatAppProps) {
   useRoutingSync();
   useRootScrollLock();
   useRecentSessions();
+  usePartLoadFailedNotice();
 
   return (
     <ErrorBoundary>

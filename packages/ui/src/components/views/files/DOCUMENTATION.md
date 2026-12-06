@@ -509,8 +509,8 @@ the whole `FilesView` import and the app-wide boundary replaced the window
 with "Something went wrong". Now such a failure shows "Preview unavailable" in
 that file's pane, and the tree, the text editor and other previews keep
 working. The artifacts use plain `React.lazy` here, not `lazyWithChunkRecovery`:
-that helper reloads the window, which drops the user's place and cannot bring
-back a quarantined file. `React.lazy` keeps a failed import, so these previews
+that helper renders a missing view as nothing, and this pane has its own
+"Preview unavailable" message for it. `React.lazy` keeps a failed import, so these previews
 stay unavailable until the window reloads; on the web that includes a tab left
 open across a server update, which needs the reload anyway. Swapping in a
 fresh `React.lazy` when the import fails made React retry at once and spin in

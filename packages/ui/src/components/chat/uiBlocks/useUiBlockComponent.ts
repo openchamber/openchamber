@@ -14,7 +14,7 @@ export function onDemand<Props extends object>(load: () => Promise<React.Compone
     const requested = useOnDemandComponent(!loaded && !failed, loadOnce, () => setFailed(true));
     return loaded ?? requested;
   }
-  return Object.assign(useLoadedComponent, { load: () => importWithChunkRecovery(loadOnce, { reloadOnFailure: false }) });
+  return Object.assign(useLoadedComponent, { load: () => importWithChunkRecovery(loadOnce) });
 }
 
 export const useUiBlockComponent = onDemand(() => import('./UiBlock').then((module) => module.UiBlock));

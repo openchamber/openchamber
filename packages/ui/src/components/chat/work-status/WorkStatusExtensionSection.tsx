@@ -15,8 +15,7 @@ import { StatusHeaderControls } from './StatusHeaderControls';
 import { GuestStatusViewBody } from './WorkStatusGuestView';
 import { useReportWorkStatusPresence } from './presenceContext';
 import { extensionSectionId } from './sections';
-
-const PluginPane = React.lazy(() => import('@/components/layout/PluginPane').then((module) => ({ default: module.PluginPane })));
+import { LazyPluginPaneWithOwnFallback } from '@/components/layout/LazyPluginPane';
 
 const rememberedHeights = new Map<string, number>();
 
@@ -79,7 +78,7 @@ export const WorkStatusExtensionSection: React.FC<{
         <div data-guest-status-body={guest.id} className="mx-1 overflow-hidden rounded-md" style={{ height }}>
           <ErrorBoundary fallback={<div className="px-1 text-xs text-muted-foreground">{t('contextPanel.plugin.loadFailed')}</div>}>
             <React.Suspense fallback={null}>
-              <PluginPane
+              <LazyPluginPaneWithOwnFallback
                 mode={pluginModeFromId(guest.id)}
                 surface="status"
                 item={null}
