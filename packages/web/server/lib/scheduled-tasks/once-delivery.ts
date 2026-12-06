@@ -92,7 +92,10 @@ export const createOnceDelivery = ({ store, dueMsOf, maxAttempts = MAX_ATTEMPTS,
       if (!task || pendingFor(task) !== due) return;
       if (task.state.lastScheduledFor !== due) run(projectID, taskID, due);
       else if (admitting.has(`${projectID}:${taskID}`)) armRetry(projectID, taskID, due, Date.now() + leaseMs);
-      else void retryOrFail(projectID, task, due, 'The last attempt did not finish', true);
+      else retryOrFail(projectID, task, due, 'The last attempt did not finish', true).catch((error) => {
+        warn('[ScheduledTasks] one-time task retry state write failed', { projectID, taskID, error: error instanceof Error ? error.message : String(error) });
+        armRetry(projectID, taskID, due, Date.now() + leaseMs);
+      });
     });
   };
 

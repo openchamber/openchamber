@@ -565,6 +565,28 @@ describe('existing session scheduling', () => {
       }
     });
 
+    it('looks again later when the write that ends a cut-short attempt fails', async () => {
+      const { scheduler, createScheduler, projectConfigRuntime, messageQueueRuntime, stored, warn } = await startOnce({
+        answer: (call, url) => (call === 1 ? notFound() : call === 2 ? new Promise(() => {}) : found(url)),
+      });
+      await vi.advanceTimersByTimeAsync(75_000);
+      scheduler.stop();
+      const restarted = createScheduler();
+      try {
+        await restarted.start();
+        const write = projectConfigRuntime.updateScheduledTaskStateIf;
+        projectConfigRuntime.updateScheduledTaskStateIf = async () => { throw new Error('lock timeout'); };
+        await vi.advanceTimersByTimeAsync(125_000);
+        expect(warn).toHaveBeenCalledWith('[ScheduledTasks] one-time task retry state write failed', { projectID: 'project-1', taskID: task.id, error: 'lock timeout' });
+        projectConfigRuntime.updateScheduledTaskStateIf = write;
+        await vi.advanceTimersByTimeAsync(140_000);
+        expect(messageQueueRuntime.enqueue).toHaveBeenCalledOnce();
+        expect(stored().state.sendRetry).toBeUndefined();
+      } finally {
+        restarted.stop();
+      }
+    });
+
     it('leaves an attempt in flight alone when the task list is read', async () => {
       const { scheduler, messageQueueRuntime, stored, lookups } = await startOnce({
         answer: (call, url) => (call === 1 ? notFound() : call === 2 ? new Promise(() => {}) : found(url)),
