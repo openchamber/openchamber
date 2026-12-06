@@ -294,7 +294,7 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
     if (id === DESKTOP_LOCAL_CLIENT_ID) return true;
     return withStoreMutation(async () => {
       const client = (await readStore()).clients.find((entry) => entry.id === id);
-      return client !== undefined && isActiveClient(client) && (!client.accountId || accountAccessHolds(client.accountId));
+      return client !== undefined && isActiveClient(client) && !(client.clientKind && refusesClientKind(client.clientKind)) && (!client.accountId || accountAccessHolds(client.accountId));
     });
   };
 

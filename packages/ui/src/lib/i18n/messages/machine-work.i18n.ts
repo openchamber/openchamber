@@ -1,5 +1,6 @@
 export const machineWorkI18n = {
   en: {
+    'machineWork.accountMachines.removed': 'Removed from this list',
     'settings.machines.route.relay': 'Relay · {address}',
     'machineWork.accountMachines.badge': 'Account',
     'machineWork.accountMachines.connecting': 'Connecting through your account',
@@ -70,6 +71,7 @@ export const machineWorkI18n = {
     'machineWork.moved.open': 'Open there',
   },
   ar: {
+    'machineWork.accountMachines.removed': 'أُزيل من هذه القائمة',
     'settings.machines.route.relay': 'مرحّل · {address}',
     'machineWork.accountMachines.badge': 'الحساب',
     'machineWork.accountMachines.connecting': 'جارٍ الاتصال عبر حسابك',
@@ -140,6 +142,7 @@ export const machineWorkI18n = {
     'machineWork.moved.open': 'فتح على الجهاز',
   },
   de: {
+    'machineWork.accountMachines.removed': 'Aus dieser Liste entfernt',
     'settings.machines.route.relay': 'Relay · {address}',
     'machineWork.accountMachines.badge': 'Konto',
     'machineWork.accountMachines.connecting': 'Verbindung über dein Konto',
@@ -210,6 +213,7 @@ export const machineWorkI18n = {
     'machineWork.moved.open': 'Dort öffnen',
   },
   es: {
+    'machineWork.accountMachines.removed': 'Quitada de esta lista',
     'settings.machines.route.relay': 'Relé · {address}',
     'machineWork.accountMachines.badge': 'Cuenta',
     'machineWork.accountMachines.connecting': 'Conectando a través de tu cuenta',
@@ -280,6 +284,7 @@ export const machineWorkI18n = {
     'machineWork.moved.open': 'Abrir allí',
   },
   fr: {
+    'machineWork.accountMachines.removed': 'Retirée de cette liste',
     'settings.machines.route.relay': 'Relais · {address}',
     'machineWork.accountMachines.badge': 'Compte',
     'machineWork.accountMachines.connecting': 'Connexion via votre compte',
@@ -350,6 +355,7 @@ export const machineWorkI18n = {
     'machineWork.moved.open': 'Ouvrir sur cette machine',
   },
   he: {
+    'machineWork.accountMachines.removed': 'הוסר מהרשימה הזו',
     'settings.machines.route.relay': 'ממסר · {address}',
     'machineWork.accountMachines.badge': 'חשבון',
     'machineWork.accountMachines.connecting': 'מתחבר דרך החשבון שלך',
@@ -420,6 +426,7 @@ export const machineWorkI18n = {
     'machineWork.moved.open': 'פתיחה במחשב היעד',
   },
   ja: {
+    'machineWork.accountMachines.removed': 'この一覧から削除済み',
     'settings.machines.route.relay': 'リレー · {address}',
     'machineWork.accountMachines.badge': 'アカウント',
     'machineWork.accountMachines.connecting': 'アカウント経由で接続中',
@@ -490,6 +497,7 @@ export const machineWorkI18n = {
     'machineWork.moved.open': '移動先で開く',
   },
   ko: {
+    'machineWork.accountMachines.removed': '이 목록에서 제거됨',
     'settings.machines.route.relay': '릴레이 · {address}',
     'machineWork.accountMachines.badge': '계정',
     'machineWork.accountMachines.connecting': '계정을 통해 연결하는 중',
@@ -560,6 +568,7 @@ export const machineWorkI18n = {
     'machineWork.moved.open': '대상 머신에서 열기',
   },
   nl: {
+    'machineWork.accountMachines.removed': 'Uit deze lijst verwijderd',
     'settings.machines.route.relay': 'Relay · {address}',
     'machineWork.accountMachines.badge': 'Account',
     'machineWork.accountMachines.connecting': 'Verbinden via je account',
@@ -630,6 +639,7 @@ export const machineWorkI18n = {
     'machineWork.moved.open': 'Daar openen',
   },
   pl: {
+    'machineWork.accountMachines.removed': 'Usunięto z tej listy',
     'settings.machines.route.relay': 'Przekaźnik · {address}',
     'machineWork.accountMachines.badge': 'Konto',
     'machineWork.accountMachines.connecting': 'Łączenie przez Twoje konto',
@@ -700,6 +710,7 @@ export const machineWorkI18n = {
     'machineWork.moved.open': 'Otwórz na tej maszynie',
   },
   'pt-BR': {
+    'machineWork.accountMachines.removed': 'Removida desta lista',
     'settings.machines.route.relay': 'Relay · {address}',
     'machineWork.accountMachines.badge': 'Conta',
     'machineWork.accountMachines.connecting': 'Conectando pela sua conta',
@@ -770,6 +781,7 @@ export const machineWorkI18n = {
     'machineWork.moved.open': 'Abrir nessa máquina',
   },
   tr: {
+    'machineWork.accountMachines.removed': 'Bu listeden kaldırıldı',
     'settings.machines.route.relay': 'Aktarıcı · {address}',
     'machineWork.accountMachines.badge': 'Hesap',
     'machineWork.accountMachines.connecting': 'Hesabın üzerinden bağlanılıyor',
@@ -840,6 +852,7 @@ export const machineWorkI18n = {
     'machineWork.moved.open': 'Hedef makinede aç',
   },
   uk: {
+    'machineWork.accountMachines.removed': 'Прибрано з цього списку',
     'settings.machines.route.relay': 'Ретранслятор · {address}',
     'machineWork.accountMachines.badge': 'Акаунт',
     'machineWork.accountMachines.connecting': 'Підключаю через твій акаунт',
@@ -910,6 +923,7 @@ export const machineWorkI18n = {
     'machineWork.moved.open': 'Відкрити на тій машині',
   },
   'zh-CN': {
+    'machineWork.accountMachines.removed': '已从此列表移除',
     'settings.machines.route.relay': '中继 · {address}',
     'machineWork.accountMachines.badge': '账户',
     'machineWork.accountMachines.connecting': '正在通过你的账户连接',
@@ -980,6 +994,7 @@ export const machineWorkI18n = {
     'machineWork.moved.open': '在目标机器上打开',
   },
   'zh-TW': {
+    'machineWork.accountMachines.removed': '已從此清單移除',
     'settings.machines.route.relay': '中繼 · {address}',
     'machineWork.accountMachines.badge': '帳號',
     'machineWork.accountMachines.connecting': '正在透過你的帳號連線',

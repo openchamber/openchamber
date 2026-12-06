@@ -152,7 +152,6 @@ export interface MachinesHubAccess {
   readServerLabel: () => string;
   readProjectPaths: () => Promise<{ path: string }[]>;
   addNode: (request: ExternalEnrollRequest) => ReturnType<NodesHost['add']>;
-  listNodes: NodesHost['list'];
 }
 
 export interface MachinesExtension {
@@ -322,7 +321,6 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
     readServerLabel,
     readProjectPaths: async () => projectEntries((await readMachineSettings(readSettings)).projects).map((project) => ({ path: project.path })),
     addNode: (request) => host.add(request),
-    listNodes: () => host.list(),
   }) ?? null;
 
   const routeRemotes = (spaces: RequestHandler): RequestHandler => {

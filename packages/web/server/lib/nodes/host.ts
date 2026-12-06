@@ -96,7 +96,7 @@ const routeLabel = (route: NodeRoute) => {
   switch (route.kind) {
     case 'direct': return new URL(route.url).host;
     case 'ssh': return `${route.destination} → 127.0.0.1:${route.port}`;
-    case 'relay': return `relay ${new URL(route.relayUrl).host}`;
+    case 'relay': return new URL(route.relayUrl).host;
   }
 };
 

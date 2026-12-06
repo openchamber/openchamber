@@ -47,8 +47,8 @@ export function createNodeSockets({ isBlocked, blockedMessage, isKnown, reachOf,
 
   const refuse = (socket: Duplex, failure: UpstreamFailure) => refuseUpgrade(socket, failure.status, failure.code, failure.message);
 
-  const connect = async (req: IncomingMessage, socket: Duplex, head: Buffer, nodeId: string, innerPath: string, url: URL) => {
-    const denied = await authorize(req, innerPath);
+  const connect = async (req: IncomingMessage, socket: Duplex, head: Buffer, nodeId: string, innerPath: string, url: URL, requestedUrl: string) => {
+    const denied = await authorize(Object.create(req, { url: { value: requestedUrl } }), innerPath);
     if (denied) return refuse(socket, denied);
     if (!NODE_ID.test(nodeId) || !await isKnown(nodeId)) return refuse(socket, { status: 404, code: 'node_not_found', message: 'There is no such machine.' });
     want(nodeId);
@@ -69,7 +69,8 @@ export function createNodeSockets({ isBlocked, blockedMessage, isKnown, reachOf,
   };
 
   const upgradeHandler = (req: IncomingMessage, socket: Duplex, head: Buffer) => {
-    const url = new URL(req.url ?? '/', 'http://localhost');
+    const requestedUrl = req.url ?? '/';
+    const url = new URL(requestedUrl, 'http://localhost');
     const directories = requestedDirectories(req, url);
     const named = directories.filter(isUnderNodesRoot);
     if (named.length === 0) return false;
@@ -95,7 +96,7 @@ export function createNodeSockets({ isBlocked, blockedMessage, isKnown, reachOf,
       refuse(socket, { status: 404, code: 'node_socket_unknown', message: 'No socket of a machine answers at this path.' });
       return true;
     }
-    connect(req, socket, head, nodeId, innerPath, url).catch((error) => {
+    connect(req, socket, head, nodeId, innerPath, url, requestedUrl).catch((error) => {
       const failure = failureCode(error) === 'node_socket_refused'
         ? { status: 502, code: 'node_socket_refused', message: 'The machine refused the socket.' }
         : describeNodeFailure(error);

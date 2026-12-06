@@ -9,12 +9,13 @@ const STATE_KEY = {
   offline: 'machineWork.accountMachines.offline',
   'needs-keys': 'machineWork.accountMachines.needsKeys',
   failed: 'machineWork.accountMachines.failed',
+  removed: 'machineWork.accountMachines.removed',
 } as const;
 
 export function AccountMachineRow({ machine, busy, onConnect }: { machine: AccountMachine; busy: boolean; onConnect: () => void }) {
   const { t } = useI18n();
   if (machine.state === 'connected' || machine.state === 'not-a-server') return null;
-  const canConnect = (machine.state === 'failed' || machine.state === 'offline') && machine.serverId !== null;
+  const canConnect = (machine.state === 'failed' || machine.state === 'offline' || machine.state === 'removed') && machine.serverId !== null;
   return (
     <div className="flex min-h-11 items-center gap-2 py-1.5">
       <Icon name="computer" className="size-4 shrink-0 text-muted-foreground" />

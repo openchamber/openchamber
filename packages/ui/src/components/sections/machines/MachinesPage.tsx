@@ -49,6 +49,7 @@ function MachinesSettings() {
   const hasAccount = useOpenChamberAccountStore((state) => state.status?.available === true && state.status.accounts.length > 0);
   const { machines, error, applyChange } = useMachineList();
   const accountMachines = useAccountMachineSource(hasAccount);
+  const listedServerIds = new Set(machines?.map((machine) => machine.serverId) ?? []);
   const accountServerIds = new Set(accountMachines.machines.flatMap((machine) => (machine.serverId ? [machine.serverId] : [])));
   const failureText = error ? machineRequestErrorText(t, error, 'settings.machines.loadFailed') : null;
 
@@ -76,7 +77,7 @@ function MachinesSettings() {
             onSetUpAccount={hasAccount ? () => setAccountFor({ machine, autoStart: false }) : undefined}
           />
         ))}
-        {accountMachines.machines.filter((machine) => machine.nodeId === null).map((machine) => (
+        {accountMachines.machines.filter((machine) => machine.nodeId === null && !listedServerIds.has(machine.serverId ?? '')).map((machine) => (
           <AccountMachineRow
             key={machine.deviceId}
             machine={machine}
