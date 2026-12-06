@@ -101,7 +101,6 @@ const movedSchema = z.object({
 });
 
 export type CarryCandidate = z.infer<typeof carryCandidatesSchema>['files'][number];
-export type MachineCheckout = z.infer<typeof checkoutSchema>;
 export type SessionMovePlan = z.infer<typeof movePlanSchema>;
 
 const query = (directory: string) => `directory=${encodeURIComponent(directory)}`;
@@ -127,7 +126,7 @@ const movedToSchema = z.object({
   sourceSessionId: z.string().optional(),
 });
 const movedToMetadataSchema = z.object({ openchamber: z.object({ movedTo: movedToSchema }) });
-export type SessionMovedTo = z.infer<typeof movedToSchema>;
+type SessionMovedTo = z.infer<typeof movedToSchema>;
 
 export const movedToOf = (metadata: Metadata | undefined, sessionId: string | null): SessionMovedTo | null => {
   const movedTo = parseMetadata(movedToMetadataSchema, metadata).data?.openchamber.movedTo;

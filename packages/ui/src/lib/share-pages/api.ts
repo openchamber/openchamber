@@ -141,7 +141,6 @@ const waitingRecipientSchema = z.object({
   error: optionalText,
 });
 
-export type WaitingRecipient = z.infer<typeof waitingRecipientSchema>;
 
 const waitingPageSchema = z.object({
   sessionId: z.string().min(1),
