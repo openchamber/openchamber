@@ -1,6 +1,7 @@
 /** One list of machines: what a row offers for this window, and the add dialog's guidance per method. */
 export const machinesUnifiedI18n = {
   en: {
+    "settings.machines.removalPending": "Removing {name} didn't finish: it wasn't reachable, so its access stays valid there. Remove it again to retry.",
     "settings.machines.connectForSessions": "Connect it over SSH to see its sessions here.",
     "settings.machines.error.hub_held_by_another_device": "Another device of yours already connected this computer to that machine. Add it from that device, or remove the old connection on that machine.",
     "mobile.instances.hub.pairing": "This phone can't reach it by address. Scan or paste a pairing link made on that machine.",
@@ -17,6 +18,7 @@ export const machinesUnifiedI18n = {
     "settings.machines.add.desktop.ssh": "Connects over SSH and starts OpenChamber there if needed. Its sessions then show here, and you can switch a window to it.",
   },
   ar: {
+    "settings.machines.removalPending": "لم تكتمل إزالة {name}: تعذّر الوصول إليه، لذا يبقى وصوله صالحًا هناك. أزله مرة أخرى لإعادة المحاولة.",
     "settings.machines.connectForSessions": "اتصل به عبر SSH لترى جلساته هنا.",
     "settings.machines.error.hub_held_by_another_device": "جهاز آخر لديك ربط هذا الكمبيوتر بذلك الجهاز بالفعل. أضفه من ذلك الجهاز، أو أزل الاتصال القديم على ذلك الجهاز.",
     "mobile.instances.hub.pairing": "لا يستطيع هذا الهاتف الوصول إليه عبر العنوان. امسح أو الصق رابط اقتران أُنشئ على ذلك الجهاز.",
@@ -33,6 +35,7 @@ export const machinesUnifiedI18n = {
     "settings.machines.add.desktop.ssh": "يتصل عبر SSH ويشغّل OpenChamber هناك عند الحاجة. ستظهر جلساته هنا بعد ذلك، ويمكنك تبديل نافذة إليه.",
   },
   de: {
+    "settings.machines.removalPending": "Das Entfernen von {name} ist nicht abgeschlossen: Die Maschine war nicht erreichbar, daher bleibt der Zugang dort gültig. Entferne sie erneut, um es noch einmal zu versuchen.",
     "settings.machines.connectForSessions": "Verbinde sie per SSH, um ihre Sitzungen hier zu sehen.",
     "settings.machines.error.hub_held_by_another_device": "Ein anderes Gerät von dir hat diesen Computer schon mit dieser Maschine verbunden. Füge sie von dort hinzu oder entferne die alte Verbindung auf der Maschine.",
     "mobile.instances.hub.pairing": "Dieses Telefon erreicht sie nicht über die Adresse. Scanne oder füge einen Kopplungslink ein, der auf dieser Maschine erstellt wurde.",
@@ -49,6 +52,7 @@ export const machinesUnifiedI18n = {
     "settings.machines.add.desktop.ssh": "Verbindet sich per SSH und startet dort bei Bedarf OpenChamber. Danach erscheinen seine Sitzungen hier, und du kannst ein Fenster darauf umschalten.",
   },
   es: {
+    "settings.machines.removalPending": "No se terminó de quitar {name}: no estaba accesible, así que su acceso sigue siendo válido allí. Quítala otra vez para reintentarlo.",
     "settings.machines.connectForSessions": "Conéctala por SSH para ver sus sesiones aquí.",
     "settings.machines.error.hub_held_by_another_device": "Otro de tus dispositivos ya conectó este equipo a esa máquina. Añádela desde ese dispositivo o quita la conexión antigua en esa máquina.",
     "mobile.instances.hub.pairing": "Este teléfono no puede llegar a ella por su dirección. Escanea o pega un enlace de vinculación creado en esa máquina.",
@@ -65,6 +69,7 @@ export const machinesUnifiedI18n = {
     "settings.machines.add.desktop.ssh": "Se conecta por SSH e inicia OpenChamber allí si hace falta. Después sus sesiones aparecen aquí y puedes cambiar una ventana a ella.",
   },
   fr: {
+    "settings.machines.removalPending": "La suppression de {name} n’est pas terminée : la machine était injoignable, son accès reste donc valide là-bas. Retirez-la à nouveau pour réessayer.",
     "settings.machines.connectForSessions": "Connectez-la en SSH pour voir ses sessions ici.",
     "settings.machines.error.hub_held_by_another_device": "Un autre de vos appareils a déjà connecté cet ordinateur à cette machine. Ajoutez-la depuis cet appareil ou retirez l’ancienne connexion sur la machine.",
     "mobile.instances.hub.pairing": "Ce téléphone ne peut pas la joindre par son adresse. Scannez ou collez un lien d’association créé sur cette machine.",
@@ -81,6 +86,7 @@ export const machinesUnifiedI18n = {
     "settings.machines.add.desktop.ssh": "Se connecte en SSH et y démarre OpenChamber si besoin. Ses sessions s’affichent ensuite ici, et vous pouvez y basculer une fenêtre.",
   },
   he: {
+    "settings.machines.removalPending": "ההסרה של {name} לא הושלמה: הוא לא היה זמין, ולכן הגישה שלו נשארת בתוקף שם. יש להסיר אותו שוב כדי לנסות שוב.",
     "settings.machines.connectForSessions": "יש להתחבר אליו ב-SSH כדי לראות כאן את הסשנים שלו.",
     "settings.machines.error.hub_held_by_another_device": "מכשיר אחר שלך כבר חיבר את המחשב הזה למחשב ההוא. יש להוסיף אותו מאותו מכשיר, או להסיר את החיבור הישן במחשב ההוא.",
     "mobile.instances.hub.pairing": "הטלפון הזה לא מגיע אליו לפי כתובת. יש לסרוק או להדביק קישור צימוד שנוצר במחשב ההוא.",
@@ -97,6 +103,7 @@ export const machinesUnifiedI18n = {
     "settings.machines.add.desktop.ssh": "מתחבר ב-SSH ומפעיל שם את OpenChamber לפי הצורך. אחר כך הסשנים שלו יופיעו כאן, ואפשר להעביר אליו חלון.",
   },
   ja: {
+    "settings.machines.removalPending": "{name} の削除が完了していません。接続できなかったため、そちらのアクセスは有効なままです。もう一度削除して再試行してください。",
     "settings.machines.connectForSessions": "SSH で接続すると、そのセッションがここに表示されます。",
     "settings.machines.error.hub_held_by_another_device": "別のデバイスがすでにこのコンピューターをそのマシンに接続しています。そのデバイスから追加するか、マシン側で古い接続を削除してください。",
     "mobile.instances.hub.pairing": "このスマートフォンはアドレスで接続できません。そのマシンで作成したペアリングリンクをスキャンまたは貼り付けてください。",
@@ -113,6 +120,7 @@ export const machinesUnifiedI18n = {
     "settings.machines.add.desktop.ssh": "SSH で接続し、必要なら OpenChamber を起動します。その後、セッションがここに表示され、ウィンドウを切り替えられます。",
   },
   ko: {
+    "settings.machines.removalPending": "{name} 제거가 끝나지 않았습니다. 연결할 수 없어 그쪽의 접근 권한이 유효하게 남아 있습니다. 다시 제거해 재시도하세요.",
     "settings.machines.connectForSessions": "SSH로 연결하면 세션이 여기에 표시됩니다.",
     "settings.machines.error.hub_held_by_another_device": "다른 기기가 이미 이 컴퓨터를 그 머신에 연결했습니다. 그 기기에서 추가하거나 머신에서 이전 연결을 제거하세요.",
     "mobile.instances.hub.pairing": "이 휴대폰은 주소로 연결할 수 없습니다. 그 머신에서 만든 페어링 링크를 스캔하거나 붙여 넣으세요.",
@@ -129,6 +137,7 @@ export const machinesUnifiedI18n = {
     "settings.machines.add.desktop.ssh": "SSH로 연결하고 필요하면 그곳에서 OpenChamber를 시작합니다. 그러면 세션이 여기에 표시되고 창을 전환할 수 있습니다.",
   },
   nl: {
+    "settings.machines.removalPending": "Het verwijderen van {name} is niet afgerond: de machine was onbereikbaar, dus de toegang blijft daar geldig. Verwijder haar opnieuw om het nog eens te proberen.",
     "settings.machines.connectForSessions": "Verbind via SSH om de sessies hier te zien.",
     "settings.machines.error.hub_held_by_another_device": "Een ander apparaat van je heeft deze computer al met die machine verbonden. Voeg haar vanaf dat apparaat toe of verwijder de oude verbinding op de machine.",
     "mobile.instances.hub.pairing": "Deze telefoon kan haar niet via het adres bereiken. Scan of plak een koppellink die op die machine is gemaakt.",
@@ -145,6 +154,7 @@ export const machinesUnifiedI18n = {
     "settings.machines.add.desktop.ssh": "Maakt verbinding via SSH en start daar zo nodig OpenChamber. Daarna verschijnen de sessies hier en kun je een venster ernaar overschakelen.",
   },
   pl: {
+    "settings.machines.removalPending": "Usuwanie {name} nie zakończyło się: maszyna była nieosiągalna, więc dostęp pozostaje tam ważny. Usuń ją ponownie, aby spróbować jeszcze raz.",
     "settings.machines.connectForSessions": "Połącz się przez SSH, aby zobaczyć tu jej sesje.",
     "settings.machines.error.hub_held_by_another_device": "Inne Twoje urządzenie już połączyło ten komputer z tą maszyną. Dodaj ją z tamtego urządzenia albo usuń stare połączenie na maszynie.",
     "mobile.instances.hub.pairing": "Ten telefon nie dociera do niej po adresie. Zeskanuj lub wklej link do parowania utworzony na tej maszynie.",
@@ -161,6 +171,7 @@ export const machinesUnifiedI18n = {
     "settings.machines.add.desktop.ssh": "Łączy się przez SSH i w razie potrzeby uruchamia tam OpenChamber. Potem jej sesje pojawią się tutaj i możesz przełączyć na nią okno.",
   },
   "pt-BR": {
+    "settings.machines.removalPending": "A remoção de {name} não terminou: ela estava inacessível, então o acesso continua válido lá. Remova de novo para tentar outra vez.",
     "settings.machines.connectForSessions": "Conecte-a por SSH para ver as sessões dela aqui.",
     "settings.machines.error.hub_held_by_another_device": "Outro dispositivo seu já conectou este computador a essa máquina. Adicione-a por esse dispositivo ou remova a conexão antiga na máquina.",
     "mobile.instances.hub.pairing": "Este celular não alcança a máquina pelo endereço. Escaneie ou cole um link de pareamento criado nela.",
@@ -177,6 +188,7 @@ export const machinesUnifiedI18n = {
     "settings.machines.add.desktop.ssh": "Conecta por SSH e inicia o OpenChamber lá se precisar. Depois as sessões dela aparecem aqui e você pode trocar uma janela para ela.",
   },
   tr: {
+    "settings.machines.removalPending": "{name} kaldırma işlemi tamamlanmadı: ulaşılamadığı için oradaki erişimi geçerli kalıyor. Yeniden denemek için tekrar kaldırın.",
     "settings.machines.connectForSessions": "Oturumlarını burada görmek için SSH ile bağlanın.",
     "settings.machines.error.hub_held_by_another_device": "Başka bir cihazınız bu bilgisayarı o makineye zaten bağladı. Onu o cihazdan ekleyin veya makinedeki eski bağlantıyı kaldırın.",
     "mobile.instances.hub.pairing": "Bu telefon ona adresle ulaşamıyor. O makinede oluşturulan bir eşleştirme bağlantısını tarayın veya yapıştırın.",
@@ -193,6 +205,7 @@ export const machinesUnifiedI18n = {
     "settings.machines.add.desktop.ssh": "SSH ile bağlanır ve gerekirse orada OpenChamber'ı başlatır. Ardından oturumları burada görünür ve bir pencereyi ona geçirebilirsiniz.",
   },
   uk: {
+    "settings.machines.removalPending": "Видалення {name} не завершилося: машина була недоступна, тож доступ на ній досі діє. Видаліть її ще раз, щоб повторити.",
     "settings.machines.connectForSessions": "Підключіть її через SSH, щоб бачити тут її сесії.",
     "settings.machines.error.hub_held_by_another_device": "Інший ваш пристрій уже підключив цей комп’ютер до тієї машини. Додайте її з того пристрою або приберіть старе підключення на самій машині.",
     "mobile.instances.hub.pairing": "Цей телефон не дістається до неї за адресою. Відскануйте або вставте посилання для з’єднання, створене на тій машині.",
@@ -209,6 +222,7 @@ export const machinesUnifiedI18n = {
     "settings.machines.add.desktop.ssh": "Підключається через SSH і за потреби запускає там OpenChamber. Після цього її сесії з’являться тут, і на неї можна буде перемкнути вікно.",
   },
   "zh-CN": {
+    "settings.machines.removalPending": "{name} 的移除未完成：由于无法访问，它那边的访问权限仍然有效。再次移除即可重试。",
     "settings.machines.connectForSessions": "通过 SSH 连接后即可在此看到它的会话。",
     "settings.machines.error.hub_held_by_another_device": "你的另一台设备已将这台电脑连接到该机器。请从那台设备添加，或在该机器上移除旧连接。",
     "mobile.instances.hub.pairing": "这部手机无法通过地址访问它。请扫描或粘贴在该机器上生成的配对链接。",
@@ -225,6 +239,7 @@ export const machinesUnifiedI18n = {
     "settings.machines.add.desktop.ssh": "通过 SSH 连接，并在需要时在那里启动 OpenChamber。之后它的会话会显示在这里，你也可以将窗口切换到它。",
   },
   "zh-TW": {
+    "settings.machines.removalPending": "{name} 的移除未完成：由於無法連線，它那邊的存取權限仍然有效。再次移除即可重試。",
     "settings.machines.connectForSessions": "透過 SSH 連線後即可在此看到它的工作階段。",
     "settings.machines.error.hub_held_by_another_device": "你的另一台裝置已將這台電腦連線到該機器。請從那台裝置新增，或在該機器上移除舊連線。",
     "mobile.instances.hub.pairing": "這支手機無法透過位址連線到它。請掃描或貼上在該機器上產生的配對連結。",

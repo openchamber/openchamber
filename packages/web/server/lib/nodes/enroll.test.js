@@ -125,4 +125,12 @@ describe('enrollment', () => {
     await expect(enrollment(fakeRelay(false)).link({ name: 'Old', serverId: 'srv-old', windows: [{ window: { hostId: 'host-2', url: target.url }, secrets: { clientToken: 'oc_client_device' } }] }))
       .rejects.toMatchObject({ code: 'needs_update' });
   });
+
+  it('joins a saved window to the machine the hub already holds for that server, without asking for another hub login', async () => {
+    const target = await startTarget('srv-held');
+    const result = await enrollment(fakeRelay(false)).link({ name: 'Studio', serverId: '', windows: [{ window: { hostId: 'ssh-1', url: target.url }, secrets: { clientToken: 'oc_client_device' } }] }, (serverId) => serverId === 'srv-held');
+    expect(result).toEqual({ joins: 'srv-held' });
+    expect(target.seen.map((entry) => entry.path)).toEqual(['/health']);
+  });
 });
+

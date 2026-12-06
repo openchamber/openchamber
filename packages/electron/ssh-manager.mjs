@@ -423,6 +423,7 @@ export class ElectronSshManager {
     this.store = options.store || createDesktopMachines({ settingsFilePath: options.settingsFilePath, sanitizeSshInstance: (instance) => this.sanitizeInstance(instance) }).sshStore;
     this.appVersion = options.appVersion;
     this.emit = options.emit;
+    this.onForwardReady = options.onForwardReady || (() => {});
     this.platform = options.platform || process.platform;
     this.spawnProcess = options.spawn || spawn;
     this.logs = new Map();
@@ -664,8 +665,10 @@ export class ElectronSshManager {
       requiresUserAction,
       updatedAtMs: nowMillis(),
     };
+    const wasReady = this.statuses.get(id)?.phase === 'ready';
     this.statuses.set(id, status);
     this.emit(SSH_STATUS_EVENT, status);
+    if (phase === 'ready' && !wasReady) this.onForwardReady(id);
   }
 
   clearRetryAttempt(id) {

@@ -97,3 +97,13 @@ test('the hub reuses only a ready SSH forward and never starts the SSH connectio
   expect(manager.readyForwardPort('ssh-1')).toBe(41234);
 });
 
+test('asks the hub to link a machine once its SSH forward is ready, not when its address is saved', () => {
+  const ready = [];
+  const manager = new ElectronSshManager({ settingsFilePath: path.join(os.tmpdir(), 'unused-settings.json'), appVersion: '0.0.0-test', emit: () => undefined, store: { readInstances: () => [] }, onForwardReady: (id) => ready.push(id) });
+  manager.setStatus('ssh-1', 'server_starting');
+  expect(ready).toEqual([]);
+  manager.setStatus('ssh-1', 'ready', null, 'http://127.0.0.1:41234', 41234);
+  manager.setStatus('ssh-1', 'ready', null, 'http://127.0.0.1:41234', 41234);
+  expect(ready).toEqual(['ssh-1']);
+});
+

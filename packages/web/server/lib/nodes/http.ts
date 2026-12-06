@@ -178,7 +178,7 @@ export function registerNodesRoutes(app: Application, { express, getHost, blocke
 
   app.delete(`${NODES_ROUTE}/:id`, (req, res) => withHost(res, async (host) => {
     const nodeId = nodeIdOf(req.params.id);
-    const result = nodeId ? await host.remove(nodeId) : null;
+    const result = nodeId ? await host.remove(nodeId, { pendingOnly: req.query.pending === '1' }) : null;
     if (!result) {
       res.status(404).json({ error: 'There is no such machine', code: 'node_not_found' });
       return;

@@ -97,6 +97,7 @@ const setWindow = (state: RegistryState, node: NodeRecord, window: MachineWindow
   const previous = node.windows?.find((entry) => entry.hostId === window.hostId);
   const before = previous ? windowRoutes(previous, secretsOf(state, node.id, window.hostId)) : [];
   node.windows = previous ? (node.windows ?? []).map((entry) => (entry.hostId === window.hostId ? window : entry)) : [...(node.windows ?? []), window];
+  delete node.removal;
   setSecrets(state, node.id, window.hostId, change);
   reconcileRoutes(node, before, windowRoutes(window, secretsOf(state, node.id, window.hostId)));
 };
@@ -104,17 +105,31 @@ const setWindow = (state: RegistryState, node: NodeRecord, window: MachineWindow
 const dropWindow = (state: RegistryState, node: NodeRecord, hostId: string, removed: string[]) => {
   const window = node.windows?.find((entry) => entry.hostId === hostId);
   if (!window) return;
-  reconcileRoutes(node, windowRoutes(window, secretsOf(state, node.id, hostId)), []);
+  const last = node.windows?.length === 1;
+  if (!last || !isHubLinked(node)) reconcileRoutes(node, windowRoutes(window, secretsOf(state, node.id, hostId)), []);
   node.windows = (node.windows ?? []).filter((entry) => entry.hostId !== hostId);
   setSecrets(state, node.id, hostId, () => ({}));
   if (node.windows.length > 0) return;
   delete node.windows;
   if (isHubLinked(node)) {
+    node.removal = 'pending';
     removed.push(node.id);
     return;
   }
   state.nodes = state.nodes.filter((entry) => entry.id !== node.id);
   delete state.credentials[node.id];
+};
+
+export const absorbWindows = (state: RegistryState, fromId: string, intoId: string) => {
+  const from = state.nodes.find((node) => node.id === fromId);
+  const into = state.nodes.find((node) => node.id === intoId);
+  if (!from || !into || from === into) return;
+  for (const window of from.windows ?? []) {
+    const secrets = secretsOf(state, from.id, window.hostId);
+    setWindow(state, into, window, () => ({ ...secrets }));
+  }
+  state.nodes = state.nodes.filter((node) => node.id !== from.id);
+  delete state.credentials[from.id];
 };
 
 const windowRecordFor = (state: RegistryState, hostId: string, serverId: string, name: string, now: string) => {
