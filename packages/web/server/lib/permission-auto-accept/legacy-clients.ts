@@ -26,6 +26,7 @@ export type LegacyPermissionEvent =
 export interface LegacyPermissionClientsOptions {
   setSessionMode: (sessionId: string, mode: JsonValue | undefined, directory?: string) => Promise<PermissionMode>;
   sessionIndex: Pick<SessionIndex, 'whenSettled' | 'entries' | 'touch'>;
+  storedModes: () => Promise<ReadonlyMap<string, PermissionMode>>;
   globalEventHub: Pick<GlobalMessageStreamHub, 'subscribeEvent'>;
   broadcast: (event: LegacyPermissionEvent) => void;
   announceRetryMs?: number;
@@ -48,7 +49,7 @@ const bodySchema = z.object({
   directory: z.string().optional().catch(undefined),
 }).catch({});
 
-export function createLegacyPermissionClients({ setSessionMode, sessionIndex, globalEventHub, broadcast, announceRetryMs = 5_000, allowedModes = () => readEnterprisePolicy().permissionModes }: LegacyPermissionClientsOptions) {
+export function createLegacyPermissionClients({ setSessionMode, sessionIndex, storedModes, globalEventHub, broadcast, announceRetryMs = 5_000, allowedModes = () => readEnterprisePolicy().permissionModes }: LegacyPermissionClientsOptions) {
   let seen = false;
   let revision = 0;
   let announced = '';
@@ -69,8 +70,10 @@ export function createLegacyPermissionClients({ setSessionMode, sessionIndex, gl
     if (!(await sessionIndex.whenSettled())) return null;
     const modes: Modes = {};
     const allowed = allowedModes();
+    const stored = await storedModes();
     for (const entry of sessionIndex.entries()) {
-      if (entry.permissionMode) modes[entry.id] = allowedPermissionMode(entry.permissionMode, allowed);
+      const mode = entry.permissionMode ?? stored.get(entry.id);
+      if (mode) modes[entry.id] = allowedPermissionMode(mode, allowed);
     }
     return modes;
   };

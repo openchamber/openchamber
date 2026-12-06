@@ -17,7 +17,7 @@ export interface StoredPermissionPolicy {
 }
 
 export interface PermissionAutoAcceptOptions {
-  globalEventHub: Pick<GlobalMessageStreamHub, 'subscribeEvent' | 'subscribeStatus'>;
+  globalEventHub: Pick<GlobalMessageStreamHub, 'subscribeEvent'>;
   readSettingsFromDiskMigrated: () => Promise<PermissionSettings | null | undefined>;
   persistSettings: (changes: { permissionAutoAccept: StoredPermissionPolicy }) => Promise<object | void>;
   buildOpenCodeUrl: (path: string, query: string) => string;

@@ -27,7 +27,8 @@ import type { OpenCodeTrust, OpenCodeTrustAnswer } from '../opencode-trust/index
 import type { createHiddenSessionRegistry } from './hidden-sessions.js';
 import type { createMcpOAuthSignIn } from './mcp-oauth.js';
 import type { createGlobalMessageStreamHub } from '../event-stream/global-hub.js';
-import type { SessionMetadata } from '../openchamber-sessions/session-metadata-store.js';
+import { readStoredSessionState, withoutRetiredMetadataKeys, withStoredSessionState } from './stored-session-state.js';
+import type { StoredSessionState } from './stored-session-state.js';
 import type { UnreadBaselineOverlay } from '../openchamber-sessions/unread-baseline.js';
 import type { mergeSessionLists } from '../spaces/space-sessions.js';
 import type { Socket } from 'node:net';
@@ -51,7 +52,7 @@ export interface OpenCodeProxyDependencies {
   waitForWorktreeRemovalToSettle?: typeof waitForWorktreeRemoval;
   WORKTREE_REMOVAL_HOLD_MS?: number;
   getArchivedSessions?: (() => Promise<Record<string, number | null>>) | null;
-  getStoredSessionMetadata?: (() => Promise<Record<string, SessionMetadata>>) | null;
+  getStoredSessionState?: (() => Promise<StoredSessionState | null>) | null;
   getUnreadBaseline?: (() => Promise<number | null>) | null;
   mergeSpaceSessionList?: (<Payload>(payload: Payload) => Promise<ReturnType<typeof mergeSessionLists<Payload>>>) | null;
   spaceEventHub?: Pick<ReturnType<typeof createGlobalMessageStreamHub>, 'subscribeEvent'> | null;
@@ -333,18 +334,6 @@ const SESSION_LIST_ALLOWED_FIELDS = [
   'fork',
 ] as const;
 
-const RETIRED_SESSION_METADATA_KEYS = ['knowledge_context_delivered'];
-
-const withoutRetiredMetadataKeys = <Metadata>(metadata: Metadata) => {
-  const openchamber = hasMetadataFields(metadata) ? metadata.openchamber : undefined;
-  if (!isObject(openchamber) || !RETIRED_SESSION_METADATA_KEYS.some((key) => key in openchamber)) return metadata;
-  const kept = { ...openchamber };
-  for (const key of RETIRED_SESSION_METADATA_KEYS) delete kept[key];
-  return { ...metadata, openchamber: kept };
-};
-
-const hasMetadataFields = (value: unknown): value is { openchamber?: unknown } => value != null;
-
 export const sanitizeSessionListItem = <Session>(session: Session) => {
   if (!isObject(session) || Array.isArray(session)) {
     return session;
@@ -406,7 +395,7 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
     waitForWorktreeRemovalToSettle = waitForWorktreeRemoval,
     WORKTREE_REMOVAL_HOLD_MS = 60 * 1000,
     getArchivedSessions = null,
-    getStoredSessionMetadata = null,
+    getStoredSessionState = null,
     getUnreadBaseline = null,
     mergeSpaceSessionList = null,
     spaceEventHub = null,
@@ -427,17 +416,6 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
     }
   };
 
-  const readStoredSessionMetadata = async () => {
-    if (!getStoredSessionMetadata) return null;
-    try {
-      const stored = await getStoredSessionMetadata();
-      return isObject(stored) && Object.keys(stored).length > 0 ? stored : null;
-    } catch (error) {
-      console.warn('[proxy] session metadata unavailable:', optionalErrorFields(error)?.message ?? error);
-      return null;
-    }
-  };
-
   const readUnreadBaseline = async () => {
     if (!getUnreadBaseline) return null;
     try {
@@ -449,18 +427,11 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
     }
   };
 
-  const withStoredMetadata = <Session>(session: Session, stored: Record<string, SessionMetadata>) => {
-    if (!isObject(session) || !isString(session.id)) return session;
-    const ours = stored[session.id];
-    if (!isObject(ours) || Array.isArray(ours)) return session;
-    return { ...session, metadata: withoutRetiredMetadataKeys(ours) };
-  };
-
   type OwnedState = Awaited<ReturnType<typeof readOwnedState>>;
   const overlaySession = <Session>(session: Session, { archived, stored, unreadSince }: OwnedState) => {
     let result: Session | UnreadBaselineOverlay = session;
     if (archived) result = applyOwnedArchiveState(result, archived);
-    if (stored) result = withStoredMetadata(result, stored);
+    if (stored) result = withStoredSessionState(result, stored);
     if (unreadSince !== null) result = withUnreadBaseline(result, unreadSince);
     return result;
   };
@@ -468,7 +439,7 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
   const readOwnedState = async () => {
     const [archived, stored, unreadSince] = await Promise.all([
       readArchivedSessions(),
-      readStoredSessionMetadata(),
+      readStoredSessionState(getStoredSessionState),
       readUnreadBaseline(),
     ]);
     return { archived, stored, unreadSince };
@@ -1066,7 +1037,7 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
   app.get('/api/session/:sessionID', async function forwardSessionGetRequest(req, res, next) {
     if (
       !getArchivedSessions
-      && !getStoredSessionMetadata
+      && !getStoredSessionState
       && !getUnreadBaseline
     ) return next();
     try {

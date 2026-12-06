@@ -8,7 +8,7 @@ import { isString } from '../shared/object-guards.js';
 
 interface ServerUtilsDependencies extends Pick<OpenCodeProxyDependencies,
   'getRuntime' | 'getOpenCodeAuthHeaders' | 'buildOpenCodeUrl' | 'ensureOpenCodeApiPrefix'
-  | 'getArchivedSessions' | 'getUnreadBaseline' | 'hiddenSessions' | 'getStoredSessionMetadata'
+  | 'getArchivedSessions' | 'getUnreadBaseline' | 'hiddenSessions' | 'getStoredSessionState'
   | 'openCodeTrust' | 'mcpOAuthSignIn' | 'registerAccountActivation' | 'chatsRoot' | 'getSessionDirectoryCanonicalizer'> {
   fs: NonNullable<OpenCodeProxyDependencies['fs']> & Pick<typeof import('node:fs'), 'existsSync'>;
   os: Pick<typeof import('node:os'), 'homedir'>;
@@ -65,7 +65,7 @@ export const createServerUtilsRuntime = (dependencies: ServerUtilsDependencies) 
     getMergeSpaceSessionList = null,
     getSpaceEventHub = null,
     hiddenSessions = null,
-    getStoredSessionMetadata = null,
+    getStoredSessionState = null,
     openCodeTrust = null,
     mcpOAuthSignIn = null,
     registerAccountActivation = null,
@@ -242,7 +242,7 @@ export const createServerUtilsRuntime = (dependencies: ServerUtilsDependencies) 
       getUiNotificationClients,
       getArchivedSessions,
       getUnreadBaseline,
-      getStoredSessionMetadata,
+      getStoredSessionState,
       mergeSpaceSessionList: isCallback(getMergeSpaceSessionList) ? getMergeSpaceSessionList() : null,
       spaceEventHub: isCallback(getSpaceEventHub) ? getSpaceEventHub() : null,
       hiddenSessions,

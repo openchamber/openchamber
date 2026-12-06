@@ -1030,9 +1030,12 @@ describe('OpenCode proxy SSE forwarding', () => {
       buildOpenCodeUrl: (requestPath) => `${externalBaseUrl}${requestPath}`,
       ensureOpenCodeApiPrefix: () => {},
       getArchivedSessions: async () => ({ ses_1: 4242 }),
-      getStoredSessionMetadata: async () => ({
-        ses_1: { fromOpenCode: true, openchamber: { goal: { status: 'active' } }, shared: 'ours' },
-        ses_2: {},
+      getStoredSessionState: async () => ({
+        metadata: {
+          ses_1: { fromOpenCode: true, openchamber: { goal: { status: 'active' } }, shared: 'ours' },
+          ses_2: {},
+        },
+        modes: new Map(),
       }),
     });
     proxyServer = await listen(app);
@@ -1062,6 +1065,52 @@ describe('OpenCode proxy SSE forwarding', () => {
     expect(detail.metadata).not.toHaveProperty('removed');
     const cleared = await (await fetch(`http://127.0.0.1:${proxyPort}/api/session/ses_2`)).json();
     expect(cleared.metadata).toEqual({});
+  });
+
+  it('shows the permission mode saved before modes lived on sessions, unless the session has its own', async () => {
+    const sessions = [
+      { id: 'ses_old', time: { created: 1, updated: 2 }, metadata: { kept: true } },
+      { id: 'ses_own', time: { created: 1, updated: 3 }, metadata: { permissions: { mode: 'ask' } } },
+      { id: 'ses_plain', time: { created: 1, updated: 4 } },
+    ];
+    const upstream = express();
+    upstream.get('/api/session', (_req, res) => res.json({ data: sessions, cursor: {} }));
+    upstream.get('/api/session/ses_old', (_req, res) => res.json(sessions[0]));
+    upstreamServer = await listen(upstream);
+    const upstreamPort = upstreamServer.address().port;
+    const externalBaseUrl = `http://127.0.0.1:${upstreamPort}`;
+
+    const app = express();
+    registerOpenCodeProxy(app, {
+      fs: {},
+      os: {},
+      path,
+      OPEN_CODE_READY_GRACE_MS: 0,
+      getRuntime: () => ({
+        openCodePort: upstreamPort,
+        openCodeBaseUrl: externalBaseUrl,
+        isOpenCodeReady: true,
+        openCodeNotReadySince: 0,
+        isRestartingOpenCode: false,
+      }),
+      getOpenCodeAuthHeaders: () => ({}),
+      buildOpenCodeUrl: (requestPath) => `${externalBaseUrl}${requestPath}`,
+      ensureOpenCodeApiPrefix: () => {},
+      getStoredSessionState: async () => ({ metadata: {}, modes: new Map([['ses_old', 'auto'], ['ses_own', 'auto']]) }),
+    });
+    proxyServer = await listen(app);
+    const proxyPort = proxyServer.address().port;
+
+    const list = await (await fetch(`http://127.0.0.1:${proxyPort}/api/session`)).json();
+    expect(list.data.map((session) => session.metadata)).toEqual([
+      { kept: true, permissions: { mode: 'auto' } },
+      { permissions: { mode: 'ask' } },
+      undefined,
+    ]);
+    expect(list.data.map((session) => session.time.updated)).toEqual([2, 3, 4]);
+
+    const detail = await (await fetch(`http://127.0.0.1:${proxyPort}/api/session/ses_old`)).json();
+    expect(detail.metadata).toEqual({ kept: true, permissions: { mode: 'auto' } });
   });
 
   it('serves turns that ended before the unread baseline as seen', async () => {
