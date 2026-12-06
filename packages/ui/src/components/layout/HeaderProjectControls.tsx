@@ -38,9 +38,7 @@ const HeaderProjectActionComponent: React.FC<{ buttonClassName: string }> = ({ b
 
   const label = shownRun
     ? t('projectActions.actions.stopNamedAria', { name: shown.name })
-    : shown.id === AUTO_DISCOVER_ACTION_ID
-      ? t('projectActions.actions.autoDiscoverTooltip')
-      : t('projectActions.actions.runNamedAria', { name: shown.name });
+    : shown.id === AUTO_DISCOVER_ACTION_ID ? shown.name : t('projectActions.actions.runNamedAria', { name: shown.name });
 
   return (
     <>

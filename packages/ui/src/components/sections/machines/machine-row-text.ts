@@ -1,5 +1,7 @@
+import { isDesktopLocalOriginActive, isDesktopShell } from '@/lib/desktop';
 import type { I18nKey } from '@/lib/i18n';
 import type { Machine } from '@/lib/locations/nodes-api';
+import { isCapacitorApp } from '@/lib/platform';
 
 type Translate = (key: I18nKey, params?: Record<string, string | number>) => string;
 type Route = Machine['routes'][number];
@@ -13,7 +15,10 @@ const privateIpv4 = (host: string) => {
   return a === 127 || a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) ? match : null;
 };
 
-const isLoopback = (host: string) => host === 'localhost' || host === '[::1]' || host.startsWith('127.');
+const isLoopback = (host: string) => host === 'localhost' || host === 'localhost.' || host === '[::1]'
+  || (host.startsWith('127.') && IPV4.test(host));
+
+const isLinkLocal = (host: string) => (host.startsWith('169.254.') && IPV4.test(host)) || /^\[fe[89ab][0-9a-f]:/.test(host);
 
 const hostOf = (url: string) => {
   try {
@@ -31,11 +36,11 @@ export const isPrivateAddress = (url: string) => {
 export const browserCanOpen = (url: string, browserHost: string) => {
   const host = hostOf(url);
   if (host === null) return false;
-  if (!isPrivateAddress(url)) return true;
-  if (isLoopback(host)) return false;
-  const target = privateIpv4(host);
-  const browser = privateIpv4(browserHost);
-  return target !== null && browser !== null && target[1] === browser[1] && target[2] === browser[2] && target[3] === browser[3];
+  if (isLoopback(host)) {
+    if (isDesktopShell()) return isDesktopLocalOriginActive();
+    return !isCapacitorApp() && isLoopback(browserHost);
+  }
+  return !isLinkLocal(host);
 };
 
 const routeWord = (route: Route): I18nKey => {

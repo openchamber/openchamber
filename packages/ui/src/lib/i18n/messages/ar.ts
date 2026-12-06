@@ -3097,7 +3097,7 @@ export const dict: Record<I18nKey, string> = {
   'projectActions.actions.addActionAria': 'إضافة إجراء',
   'projectActions.actions.addAction': 'إضافة إجراء',
   'projectActions.actions.addNewAction': 'إضافة إجراء جديد',
-  'projectActions.actions.autoDiscover': 'اكتشاف تلقائي',
+  'projectActions.actions.autoDiscover': "اكتشاف خادم التطوير تلقائيًا",
   'projectActions.menu.sharedBadge': 'المستودع',
   'projects.sharedTrust.title': 'هل تريد تشغيل الأوامر المخزنة في هذا المستودع؟',
   'projects.sharedTrust.description': 'يحدد {path} في هذا المستودع أوامر تعمل على هذا الجهاز. ثق بها مرة واحدة، ولن يسألك OpenChamber مجددًا إلا عند تغييرها.',

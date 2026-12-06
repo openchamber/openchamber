@@ -3096,7 +3096,7 @@ export const dict = {
   'projectActions.actions.addActionAria': 'הוסף פעולה',
   'projectActions.actions.addAction': 'הוסף פעולה',
   'projectActions.actions.addNewAction': 'הוסף פעולה חדשה',
-  'projectActions.actions.autoDiscover': 'איתור אוטומטי',
+  'projectActions.actions.autoDiscover': "איתור אוטומטי של שרת הפיתוח",
   'projectActions.menu.sharedBadge': 'מאגר',
   'projects.sharedTrust.title': 'להריץ את הפקודות השמורות במאגר זה?',
   'projects.sharedTrust.description': '{path} במאגר זה מגדיר פקודות שרצות במחשב זה. אחרי אישור אחד, OpenChamber ישאל שוב רק כשהן ישתנו.',

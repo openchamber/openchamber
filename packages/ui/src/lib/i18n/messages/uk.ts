@@ -3181,7 +3181,7 @@ export const dict: Record<I18nKey, string> = {
   "projectActions.actions.addActionAria": "Додати дію",
   "projectActions.actions.addAction": "Додати дію",
   "projectActions.actions.addNewAction": "Додати нову дію",
-  "projectActions.actions.autoDiscover": "Автопошук сервера розробки",
+  "projectActions.actions.autoDiscover": "Автоматично знайти сервер розробки",
   "projectActions.menu.sharedBadge": "репо",
   "projects.sharedTrust.title": "Виконати команди, збережені в цьому репозиторії?",
   "projects.sharedTrust.description": "{path} у цьому репозиторії містить команди, які виконуються на цьому комп'ютері. Довірте їх один раз, і OpenChamber запитає знову лише коли вони зміняться.",

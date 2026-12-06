@@ -103,8 +103,13 @@ export const isRemoteWebLoopbackUrl = (url: string, directory?: string | null): 
   return isRemoteRuntime(getRuntimeApiBaseUrl() || globalThis.window.location.href);
 };
 
+let hubRefusingThisBrowser: string | null = null;
+
+export const hubThatRefusedPreview = (): string | null => hubRefusingThisBrowser;
+
 const isHubOnThisComputer = (): boolean => (
-  Boolean(globalThis.window) && !isCapacitorApp() && !isRemoteRuntime(getRuntimeApiBaseUrl() || globalThis.window.location.href)
+  Boolean(globalThis.window) && !isCapacitorApp() && hubRefusingThisBrowser === null
+  && !isRemoteRuntime(getRuntimeApiBaseUrl() || globalThis.window.location.href)
 );
 
 const opensMachinePreviewInThisBrowser = (directory: string | null | undefined): boolean => (
@@ -164,13 +169,17 @@ const rememberOriginalOrigin = (url: string, localPort: number): void => {
 
 export class DevTunnelUnavailableError extends Error {
   readonly onlyOnHub: string | null;
+  readonly retryable: boolean;
 
-  constructor(message: string, onlyOnHub: string | null = null) {
+  constructor(message: string, { onlyOnHub = null, retryable = true }: { onlyOnHub?: string | null; retryable?: boolean } = {}) {
     super(message);
     this.name = 'DevTunnelUnavailableError';
     this.onlyOnHub = onlyOnHub;
+    this.retryable = retryable && onlyOnHub === null;
   }
 }
+
+const FINAL_LISTENER_REFUSALS = new Set([400, 403, 404]);
 
 const previewListenerSchema = z.object({ url: z.string().url() });
 const previewRefusalSchema = z.object({ code: z.literal('preview_not_local'), hub: z.string().min(1) });
@@ -187,10 +196,13 @@ const openHubPreviewListener = async (url: string, directory: string, port: numb
   const response = await request(directory, port).catch(() => null);
   const body: unknown = response ? await response.json().catch(() => null) : null;
   const refusal = response?.status === 403 ? previewRefusalSchema.safeParse(body) : null;
-  if (refusal?.success) throw new DevTunnelUnavailableError(url, refusal.data.hub);
+  if (refusal?.success) {
+    hubRefusingThisBrowser = refusal.data.hub;
+    throw new DevTunnelUnavailableError(url, { onlyOnHub: refusal.data.hub });
+  }
   const answer = response?.ok ? previewListenerSchema.safeParse(body) : null;
   const localPort = answer?.success ? loopbackPort(answer.data.url) : 0;
-  if (!localPort) throw new DevTunnelUnavailableError(url);
+  if (!localPort) throw new DevTunnelUnavailableError(url, { retryable: !response || !FINAL_LISTENER_REFUSALS.has(response.status) });
   rememberOriginalOrigin(url, localPort);
   return rewriteToLocalPort(url, localPort);
 };
@@ -294,6 +306,7 @@ export const toDisplayUrl = (url: string): string => {
 };
 
 const resetDevTunnelCache = (): void => {
+  hubRefusingThisBrowser = null;
   localPortByTarget.clear();
   pendingMobilePorts.clear();
   mobileTunnelGeneration += 1;

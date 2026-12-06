@@ -218,6 +218,33 @@ describe('workflow agents run for a hub', () => {
     realSessions.stop();
   });
 
+  it("tells a hub's workflow agent its own folder here before its prompt, and that the hub's paths are not on this computer", async () => {
+    const order = [];
+    const realSessions = createWorkflowAgentSessions({
+      buildOpenCodeUrl: (route) => `http://localhost:4096${route}`,
+      getOpenCodeAuthHeaders: () => ({}),
+      globalEventHub: { subscribeEvent: () => () => {} },
+      fetchImpl: async (url, init) => {
+        if (String(url).endsWith('/synthetic')) order.push(['note', JSON.parse(init.body).text]);
+        return Response.json({});
+      },
+      createClient: () => ({
+        session: {
+          create: async ({ id }) => ({ id: id ?? 'ses_1' }),
+          prompt: async () => { order.push(['prompt']); },
+        },
+        message: { list: async () => ({ data: [{ id: 'idle_after', type: 'idle' }] }) },
+      }),
+    });
+    const { agents } = await setup({ realSessions });
+    await agents.execute(startRequest, HUB);
+    expect(order.map(([kind]) => kind)).toEqual(['note', 'prompt']);
+    expect(order[0][1]).toContain('Your project folder here is /home/u/project');
+    expect(order[0][1]).toContain('a path on laptop');
+    agents.close();
+    realSessions.stop();
+  });
+
   it('reuses the original cursor and prompt ID for an uncertain follow-up', async () => {
     const attempted = [];
     const prompts = new Set();
