@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test';
 import { getOpenCodeTrustSnapshot, settleOpenCodeTrust, forgetOpenCodeTrustDeclines, requestOpenCodeTrust, subscribeOpenCodeTrust } from '@/lib/opencodeTrust';
+import { ensureChatsRootDirectory } from '@/lib/chatDirectories';
 import { configureRuntimeUrlResolver, getRuntimeUrlResolver, setRuntimeUrlResolver } from '@/lib/runtime-url';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
@@ -147,6 +148,22 @@ afterEach(async () => {
 });
 
 describe('session admission', () => {
+  test('opening a managed Chat under a registered parent does not switch the active project', async () => {
+    await ensureChatsRootDirectory();
+    useProjectsStore.setState({ projects: [{ id: 'kept', path: '/kept' }, { id: 'parent', path: '/managed' }] });
+    const chat = session('ses_managed', '/managed/chats/today/session-1');
+    useGlobalSessionsStore.getState().upsertSession(chat);
+
+    await useSessionUIStore.getState().setCurrentSession(chat.id, chat.directory, { transition: 'submitted-draft' });
+
+    expect(useSessionUIStore.getState().currentSessionId).toBe(chat.id);
+    expect(useProjectsStore.getState().activeProjectId).toBe('kept');
+
+    const projectChat = session('ses_project', '/managed/project-session');
+    useGlobalSessionsStore.getState().upsertSession(projectChat);
+    await useSessionUIStore.getState().setCurrentSession(projectChat.id, projectChat.directory);
+    expect(useProjectsStore.getState().activeProjectId).toBe('parent');
+  });
   test('a child stays under its associated parent without admitting the child folder', () => {
     const root = session('nested-root', '/trees/parent');
     const child = { ...session('worker', '/elsewhere'), parentID: root.id };
