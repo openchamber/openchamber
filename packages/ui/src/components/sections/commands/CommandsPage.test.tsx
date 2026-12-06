@@ -70,6 +70,21 @@ afterAll(async () => {
   browser.close();
 });
 
+const setInput = Object.getOwnPropertyDescriptor(browser.HTMLInputElement.prototype, 'value')?.set;
+const setText = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
+const type = async (field: HTMLInputElement | HTMLTextAreaElement | null, value: string) => {
+  if (!field) throw new Error('Missing command field');
+  await act(async () => {
+    (field instanceof HTMLTextAreaElement ? setText : setInput)?.call(field, value);
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+};
+const nameField = () => container.querySelector<HTMLInputElement>('[data-settings-item="commands.name"] input');
+const templateField = () => container.querySelector<HTMLTextAreaElement>('textarea[rows="12"]');
+const clickCreate = () => act(async () => {
+  [...container.querySelectorAll('button')].find((button) => button.textContent === 'Create')?.click();
+});
+
 test('a command refresh during save preserves the newer draft for the queued save', async () => {
   const writes: Array<{ template: string; publish: () => void; finish: (success?: boolean) => void }> = [];
   const command = { name: 'example', template: 'initial' };
@@ -153,4 +168,54 @@ test('a command list that loads while a new command is written keeps what was ty
 
   await act(async () => { useCommandsStore.setState({ commandDraft: { name: 'new-command', scope: 'user', template: 'copied' } }); });
   expect(template()?.value).toBe('copied');
+});
+
+test('an edit right after Create saves to the created command, also when the command list catches up late', async () => {
+  const writes: Array<{ name: string; description?: string }> = [];
+  await act(async () => {
+    useCommandsStore.setState({
+      selectedCommandName: 'new-command',
+      commandDraft: { name: 'new-command', scope: 'user' },
+      createCommand: async () => true,
+      updateCommand: async (name, config) => {
+        writes.push({ name, description: config.description });
+        return true;
+      },
+    });
+    root.render(<I18nProvider><CommandsPage /></I18nProvider>);
+  });
+  const description = () => container.querySelector<HTMLTextAreaElement>('textarea[rows="2"]');
+  await type(nameField(), 'net-helper');
+  await type(description(), 'Review local changes');
+  await type(templateField(), 'Review $ARGUMENTS');
+  await clickCreate();
+
+  await type(description(), 'Review staged changes');
+  const created = [{ name: 'net-helper', description: 'Review local changes', template: 'Review $ARGUMENTS', subagent: false }];
+  await act(async () => { useCommandsStore.setState({ commands: created, commandsByDirectory: { __default__: created } }); });
+  expect(description()?.value).toBe('Review staged changes');
+  await act(async () => { description()?.dispatchEvent(new FocusEvent('focusout', { bubbles: true })); });
+  expect(writes).toEqual([{ name: 'net-helper', description: 'Review staged changes' }]);
+});
+
+test('a draft started while Create runs is still open when Create ends', async () => {
+  let finishCreate = (_success: boolean) => {};
+  await act(async () => {
+    useCommandsStore.setState({
+      selectedCommandName: 'new-command',
+      commandDraft: { name: 'new-command', scope: 'user' },
+      createCommand: () => new Promise<boolean>((resolve) => { finishCreate = resolve; }),
+    });
+    root.render(<I18nProvider><CommandsPage /></I18nProvider>);
+  });
+  await type(nameField(), 'net-helper');
+  await type(templateField(), 'Review $ARGUMENTS');
+  await clickCreate();
+  // The created command is not listed yet, so + names the next draft new-command again.
+  await act(async () => {
+    useCommandsStore.setState({ commandDraft: { name: 'new-command', scope: 'user' }, selectedCommandName: 'new-command' });
+  });
+  await act(async () => { finishCreate(true); });
+  expect(nameField()?.value).toBe('new-command');
+  expect(templateField()?.value).toBe('');
 });

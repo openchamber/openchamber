@@ -44,6 +44,7 @@ import {
 import { Icon } from '@/components/icon/Icon';
 import { AgentConfigLoadFailed } from './AgentConfigLoadFailed';
 import { AgentPermissionsEditor } from './AgentPermissionsEditor';
+import { finishAgentCreate } from './finishAgentCreate';
 import { SettingsLegacyFormatNote } from '@/components/sections/shared/SettingsLegacyFormatNote';
 
 type AgentVariantProvider = {
@@ -391,7 +392,7 @@ export const AgentsPage: React.FC = () => {
     try {
       const result = await createAgent(buildConfig(agentName), settingsDirectory);
       if (result.ok) {
-        setAgentDraft(null);
+        finishAgentCreate(agentDraft, selectedAgentName, agentName);
         toast.success(t('settings.agents.page.toast.created'));
       } else {
         toast.error(t('settings.agents.page.toast.createFailed'));
