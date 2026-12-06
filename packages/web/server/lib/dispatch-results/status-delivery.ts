@@ -2,6 +2,8 @@ import { z } from 'zod';
 import { REPORT_TOOL } from '../openchamber-control/actions.js';
 import { OPERATOR_CHILD_NOTE_SOURCE, OPERATOR_CHILD_STATUS_NOTE } from '../openchamber-sessions/create-session.js';
 import { combinedOutcome, outcomeBody } from './result-text.js';
+import { endedLine, endedText, historyNotices, inboxNotices, isLive, watchedItemSchema } from './bound-wait.js';
+import type { ShellState } from './bound-wait.js';
 import type { OwnWork } from './own-work.js';
 import type { SessionReport } from './report.js';
 import type { DispatchEntry, DispatchOutcome, DispatchPermissionRule, DispatchResultMessage, FollowedTurn } from './runtime.js';
@@ -27,11 +29,12 @@ export const statusEntryFields = {
     asked: z.literal(true).optional(),
     escalated: z.literal(true).optional(),
     blocked: z.literal(true).optional(),
+    on: z.array(watchedItemSchema).optional(),
   }).optional(),
   statusNote: z.union([z.string().regex(/^msg_[A-Za-z0-9]{8,64}$/), z.literal(true)]).optional(),
   checkIn: z.object({
     messageId: z.string().regex(/^msg_[A-Za-z0-9]{8,64}$/),
-    reason: z.enum(['overdue', 'nothing-runs', 'no-status']),
+    reason: z.enum(['overdue', 'nothing-runs', 'no-status', 'ended']),
     text: z.string(),
     waitAt: time.optional(),
   }).optional(),
@@ -59,6 +62,7 @@ interface WatchedChild {
   active: ReadonlySet<string>;
   report: SessionReport | null;
   newestIdleId: string | null;
+  records: unknown[];
 }
 
 type ReportPlacement = { turn: number } | 'pending' | 'passed' | 'by-time';
@@ -69,6 +73,8 @@ interface StatusDeliveryOptions {
   waitGraceMs: number;
   settleRecheckMs: number;
   nothingRunsSince: Map<string, number>;
+  readInbox: (sessionId: string) => Promise<unknown[] | null>;
+  readShell: (shellId: string, directory: string) => Promise<ShellState | null>;
   persist: (ids: string[]) => Promise<void>;
   readOwnWork: (sessionId: string, active: ReadonlySet<string>) => Promise<OwnWork | null>;
   createMessageId: (now: number) => string;
@@ -77,6 +83,8 @@ interface StatusDeliveryOptions {
   readChild: (sessionId: string) => Promise<ChildPermissions | null>;
   writePermissions: (sessionId: string, permissions: DispatchPermissionRule[]) => Promise<void>;
 }
+
+const recordIdSchema = z.object({ id: z.string() });
 
 const hasStatus = (value: unknown): value is { status: unknown } =>
   value !== null && (typeof value === 'object' || typeof value === 'function') && 'status' in value;
@@ -119,7 +127,10 @@ const checkInText = (reason: 'overdue' | 'nothing-runs', wait: Waiting, now: num
   ? `You reported waiting for: ${wait.waitingFor}, expected about ${wait.minutes} minutes; ${minutesSince(wait.at, now)} minutes have passed. If that is still how it should be, report waiting again with a new estimate and nothing changes. If the work finished or is no longer needed, stop what you no longer need and report the result.`
   : `You reported waiting for: ${wait.waitingFor}, but nothing you started is running now that would wake you. Check what happened to it and report where things stand.`);
 
-export const createStatusDelivery = ({ now, waitCheckMs, waitGraceMs, settleRecheckMs, nothingRunsSince, persist, readOwnWork, createMessageId, buildMessage, postToChild, readChild, writePermissions }: StatusDeliveryOptions) => {
+export const createStatusDelivery = ({ now, waitCheckMs, waitGraceMs, settleRecheckMs, nothingRunsSince, readInbox, readShell, persist, readOwnWork, createMessageId, buildMessage, postToChild, readChild, writePermissions }: StatusDeliveryOptions) => {
+  const endedSince = new Map<string, Map<string, number>>();
+  const shellsChecked = new Set<string>();
+
   const sendCheckIn = async (entry: DispatchEntry) => {
     const checkIn = entry.checkIn;
     if (!checkIn) return;
@@ -220,6 +231,8 @@ export const createStatusDelivery = ({ now, waitCheckMs, waitGraceMs, settleRech
       summary: report.summary,
       checkIns: entry.waiting?.escalated ? 0 : entry.waiting?.checkIns ?? 0,
     };
+    if (report.waitingOn) wait.on = report.waitingOn;
+    endedSince.delete(entry.id);
     const asks = (await readOwnWork(entry.sessionId, child.active))?.waitsOnAnswer === true;
     entry.waiting = asks ? { ...wait, blocked: true } : wait;
     if (!asks) entry.silent = true;
@@ -245,6 +258,42 @@ export const createStatusDelivery = ({ now, waitCheckMs, waitGraceMs, settleRech
     return { hold: waitCheckMs, newTurn: true };
   };
 
+  const tellEnded = async (entry: DispatchEntry, child: WatchedChild, wait: Waiting, work: OwnWork) => {
+    const on = wait.on ?? [];
+    const shells = new Map<string, ShellState>();
+    if (!shellsChecked.has(entry.id)) {
+      let unknown = false;
+      for (const item of on) {
+        if (item.ended || item.kind !== 'shell' || !item.directory || !isLive(item, work.items)) continue;
+        const state = await readShell(item.id, item.directory);
+        if (state === null) unknown = true;
+        else if (state === 'gone' || state.status !== 'running') shells.set(item.id, state);
+      }
+      if (!unknown && shells.size === 0) shellsChecked.add(entry.id);
+    }
+    const since = endedSince.get(entry.id) ?? new Map<string, number>();
+    endedSince.set(entry.id, since);
+    const ended = on.filter((item) => !item.ended && (shells.has(item.id) || !isLive(item, work.items)));
+    for (const id of since.keys()) if (!ended.some((item) => item.id === id)) since.delete(id);
+    for (const item of ended) if (!since.has(item.id)) since.set(item.id, now());
+    const due = ended.filter((item) => (since.get(item.id) ?? now()) + waitGraceMs <= now());
+    if (due.length === 0) {
+      const lefts = ended.map((item) => (since.get(item.id) ?? now()) + waitGraceMs - now());
+      return lefts.length > 0 ? { hold: Math.min(waitCheckMs, ...lefts), newTurn: false } : null;
+    }
+    const inbox = await readInbox(entry.sessionId);
+    if (inbox === null) return null;
+    const cursor = child.records.findIndex((record) => recordIdSchema.safeParse(record).data?.id === entry.afterIdleId);
+    const evidence = { notices: [...inboxNotices(inbox), ...historyNotices(cursor === -1 ? child.records : child.records.slice(0, cursor))], jobs: work.jobs, shells };
+    for (const item of due) since.delete(item.id);
+    const text = endedText(wait.waitingFor, due.map((item) => endedLine(item, evidence)), on.filter((item) => !item.ended && !due.includes(item)));
+    entry.checkIn = { messageId: createMessageId(now()), reason: 'ended', text };
+    entry.waiting = { ...wait, on: on.map((item) => (due.includes(item) ? { ...item, ended: true as const } : item)) };
+    await persist([entry.id]);
+    await sendCheckIn(entry);
+    return { hold: waitCheckMs, newTurn: false };
+  };
+
   const watchWait = async (entry: DispatchEntry, child: WatchedChild, current: Waiting, reportIsNew: boolean) => {
     if (reportIsNew) return { hold: settleRecheckMs, newTurn: false };
     const work = await readOwnWork(entry.sessionId, child.active);
@@ -260,10 +309,14 @@ export const createStatusDelivery = ({ now, waitCheckMs, waitGraceMs, settleRech
       entry.waiting = wait;
       await persist([entry.id]);
     }
+    if (wait.on && work) {
+      const told = await tellEnded(entry, child, wait, work);
+      if (told) return told;
+    }
     const overdueAt = wait.at + overdueAfterMs(wait.minutes);
     let reason: 'overdue' | 'nothing-runs' | null = now() >= overdueAt ? 'overdue' : null;
     if (!reason) {
-      if (wait.asked || work === null || work.running.length > 0) {
+      if (wait.asked || wait.on || work === null || work.running.length > 0) {
         nothingRunsSince.delete(entry.id);
         return { hold: Math.min(waitCheckMs, overdueAt - now()), newTurn: false };
       }
@@ -319,5 +372,5 @@ export const createStatusDelivery = ({ now, waitCheckMs, waitGraceMs, settleRech
     return 'legacy';
   };
 
-  return { decide, sendSavedCheckIn, upgradeChild };
+  return { decide, sendSavedCheckIn, upgradeChild, forgetShellChecks: () => shellsChecked.clear() };
 };

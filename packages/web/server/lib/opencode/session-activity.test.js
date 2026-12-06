@@ -191,19 +191,19 @@ describe('running background jobs', () => {
 
   it('keeps the running jobs of the tree with their owners', async () => {
     const probe = probeAnswering(() => Response.json({ data: [
-      { kind: 'shell', sessionID: 'child', status: 'running', command: 'bun test', time: { started: 7 } },
-      { kind: 'subagent', sessionID: 'root', status: 'completed', time: { started: 1, completed: 2 } },
+      { id: 'sh_1', kind: 'shell', sessionID: 'child', status: 'running', command: 'bun test', time: { started: 7 } },
+      { id: 'job_2', kind: 'subagent', sessionID: 'root', status: 'completed', time: { started: 1, completed: 2 } },
     ] }));
     expect(await probe.fetchRunningBackgroundJobs('root')).toEqual([
-      { kind: 'shell', sessionID: 'child', command: 'bun test', startedAt: 7 },
+      { id: 'sh_1', kind: 'shell', sessionID: 'child', command: 'bun test', startedAt: 7 },
     ]);
   });
 
   it('drops an image job past OpenCode\'s 30-minute image timeout, which nothing generates any more', async () => {
     const now = Date.now();
     const probe = probeAnswering(() => Response.json({ data: [
-      { kind: 'image', sessionID: 'root', status: 'running', time: { started: now - 40 * 60 * 1000 } },
-      { kind: 'image', sessionID: 'root', status: 'running', time: { started: now - 60 * 1000 } },
+      { id: 'img_1', kind: 'image', sessionID: 'root', status: 'running', time: { started: now - 40 * 60 * 1000 } },
+      { id: 'img_2', kind: 'image', sessionID: 'root', status: 'running', time: { started: now - 60 * 1000 } },
     ] }));
     expect((await probe.fetchRunningBackgroundJobs('root')).map((job) => job.startedAt)).toEqual([now - 60 * 1000]);
   });

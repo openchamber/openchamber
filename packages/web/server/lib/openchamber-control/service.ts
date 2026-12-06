@@ -476,7 +476,7 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
     isHiddenSession,
     workMembership,
     assertSessionExists,
-    sessionService, updateSessionMetadata,
+    sessionService, updateSessionMetadata, boundWaits: dispatchResults,
   });
 
   const setWorkState = async (input: ControlInput, contextSessionId: string | undefined, state: 'open' | 'done') => {

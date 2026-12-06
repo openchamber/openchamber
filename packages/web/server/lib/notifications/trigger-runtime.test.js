@@ -224,7 +224,7 @@ describe('ready notification while background subagents run', () => {
 
   it('stays silent while the job list shows a subagent, and ignores a running command', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const job = (kind, sessionID) => ({ kind, sessionID, status: 'running', time: { started: 1 } });
+    const job = (kind, sessionID) => ({ id: `job_${kind}_${sessionID}`, kind, sessionID, status: 'running', time: { started: 1 } });
     let jobs = [job('subagent', 'ses_1'), job('shell', 'ses_child')];
     stubOpenCode({ active: () => ({}), children: [], jobs: () => jobs });
     const { runtime, emitDesktopNotification } = makeRuntime();

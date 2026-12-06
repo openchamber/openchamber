@@ -9,6 +9,7 @@ import type { ControlClient } from './opencode-client.js';
 import type { ControlInput, PublicSessionStatus } from './contracts.js';
 import type { ListedSession, ListedSessionRecord } from './listed-session.js';
 import type { SessionReportDependencies } from './session-report.js';
+import type { WatchedItem } from '../dispatch-results/bound-wait.js';
 import type { createWorkMembership } from '../session-work/membership.js';
 import type { createOpenChamberSessionService } from '../openchamber-sessions/routes.js';
 
@@ -37,6 +38,7 @@ interface SessionListingDependencies {
   assertSessionExists: (client: ControlClient, sessionID: string) => Promise<ListedSessionRecord>;
   sessionService: Pick<ReturnType<typeof createOpenChamberSessionService>, 'archive'>;
   updateSessionMetadata: SessionReportDependencies['updateSessionMetadata'];
+  boundWaits: { readWork: NonNullable<SessionReportDependencies['readWork']>; boundWait: (sessionId: string) => WatchedItem[] | null } | null;
 }
 
 export const createSessionListing = ({
@@ -52,11 +54,13 @@ export const createSessionListing = ({
   assertSessionExists,
   sessionService,
   updateSessionMetadata,
+  boundWaits,
 }: SessionListingDependencies) => {
   const FILTERED_PAGE_SIZE = 200;
   const { report } = createSessionReport({
     updateSessionMetadata,
     readSession: async (sessionID) => assertSessionExists(await getClient(), sessionID),
+    readWork: boundWaits?.readWork,
     readLastIdleId: async (sessionID) => {
       const page = await (await getClient()).message.list({ sessionID, limit: 100, order: 'desc' });
       return (Array.isArray(page?.data) ? page.data : []).find((record) => record?.type === 'idle')?.id ?? null;
@@ -121,7 +125,7 @@ export const createSessionListing = ({
         const session = listedSession(record, workEnabled ? { membership: workMembership, pinnedInWork } : null);
         if (inWork && !session.inWork) continue;
         const childReport = mine ? sessionReportMetadataSchema.safeParse(record.metadata).data ?? null : null;
-        collected.push(childReport ? { ...session, report: reportForSessionList(childReport) } : session);
+        collected.push(childReport ? { ...session, report: reportForSessionList(childReport, id ? boundWaits?.boundWait(id) ?? null : null) } : session);
         if (full()) break;
       }
       if (full()) break;

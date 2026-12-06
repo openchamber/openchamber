@@ -10,6 +10,8 @@ import { OpenChamberControlError } from './error.js';
 import { REPORT_TOOL } from './actions.js';
 import type { ControlInput, StoredSessionMetadata } from './contracts.js';
 import type { SessionReport } from '../dispatch-results/report.js';
+import { bindWait, describeItem } from '../dispatch-results/bound-wait.js';
+import type { BoundItem, RunningWorkItem } from '../dispatch-results/bound-wait.js';
 
 export type ReportPatch = {
   openchamber: { report: { [Field in keyof Required<SessionReport>]: SessionReport[Field] | null } };
@@ -19,6 +21,7 @@ export interface SessionReportDependencies {
   updateSessionMetadata: ((sessionId: string, update: (metadata: StoredSessionMetadata | undefined) => ReportPatch | null, options: { directory: string }) => Promise<{ changed: boolean }>) | null;
   readSession: (sessionId: string) => Promise<{ parentID?: unknown; metadata?: unknown; location?: { directory?: unknown } | null | undefined }>;
   readLastIdleId: (sessionId: string) => Promise<string | null | undefined>;
+  readWork?: ((sessionId: string, directory: string) => Promise<RunningWorkItem[] | null>) | null | undefined;
   now?: () => number;
 }
 
@@ -26,10 +29,16 @@ const text = z.string().trim().min(1);
 
 const blank = z.union([z.null(), z.string().trim().pipe(z.literal(''))]).transform(() => undefined);
 
+const ids = z.union([
+  z.array(z.string().trim().min(1)),
+  z.string().transform((value) => value.split(/[\s,]+/).filter(Boolean)),
+]);
+
 const inputSchema = z.object({
   state: z.string().trim().pipe(z.enum(REPORT_STATES)),
   summary: text,
   waitingFor: blank.or(text).optional(),
+  waitingOn: z.null().transform(() => undefined).or(ids).optional(),
   minutes: blank.or(z.union([z.number(), z.string().trim().regex(/^\d+$/).transform(Number)]).pipe(z.number().int().min(1).max(REPORT_MAX_MINUTES))).optional(),
   question: blank.or(text).optional(),
 });
@@ -39,6 +48,7 @@ const FIELD_RULES = {
   state: `state is required: one of ${REPORT_STATES.join(', ')}`,
   summary: 'summary is required: the result or where things stand, in plain words',
   waitingFor: 'waitingFor is what will wake this session',
+  waitingOn: 'waitingOn is a list of the ids of what will wake this session',
   minutes: `minutes is how long the wait should take, a whole number from 1 to ${REPORT_MAX_MINUTES}`,
   question: 'question is the decision you need, in plain text',
 };
@@ -64,17 +74,27 @@ const parseReport = (input: ControlInput) => {
   return parsed.data;
 };
 
-export const createSessionReport = ({ updateSessionMetadata, readSession, readLastIdleId, now = Date.now }: SessionReportDependencies) => {
+export const createSessionReport = ({ updateSessionMetadata, readSession, readLastIdleId, readWork, now = Date.now }: SessionReportDependencies) => {
+  const bind = async (sessionId: string, directory: string, requested: string[] | undefined): Promise<BoundItem[] | null> => {
+    if (!readWork) return null;
+    const running = await readWork(sessionId, directory);
+    if (!running) return null;
+    const bound = bindWait(requested, running);
+    if ('error' in bound) throw new OpenChamberControlError(`${bound.error} ${AGAIN}`, 400);
+    return bound.items;
+  };
+
   const refuse = () => new OpenChamberControlError(`${REPORT_TOOL} is only for a session another agent runs; end your turn with your answer`, 403);
 
   const report = async (input: ControlInput, contextSessionId: string | null | undefined) => {
     if (!contextSessionId) throw refuse();
-    const { state, summary, waitingFor, minutes, question } = parseReport(input);
+    const { state, summary, waitingFor, waitingOn, minutes, question } = parseReport(input);
     if (!updateSessionMetadata) throw new OpenChamberControlError('Reporting a status is not available on this server', 503);
     const session = await readSession(contextSessionId);
     if (asNonEmptyString(session.parentID) || !isOperatorChildSession(session)) throw refuse();
     const directory = asNonEmptyString(session.location?.directory) ?? '';
     const waiting = state === 'waiting';
+    const bound = waiting ? await bind(contextSessionId, directory, waitingOn) : null;
     const afterIdleId = await readLastIdleId(contextSessionId).catch(() => undefined);
     const { changed } = await updateSessionMetadata(contextSessionId, (metadata) => (isOperatorChildSession({ metadata }) ? {
       openchamber: {
@@ -82,6 +102,7 @@ export const createSessionReport = ({ updateSessionMetadata, readSession, readLa
           state,
           summary,
           waitingFor: waiting ? waitingFor ?? null : null,
+          waitingOn: bound,
           minutes: waiting ? minutes ?? null : null,
           question: state === 'needs-decision' ? question ?? null : null,
           at: now(),
@@ -90,6 +111,7 @@ export const createSessionReport = ({ updateSessionMetadata, readSession, readLa
       },
     } : null), { directory });
     if (!changed) throw refuse();
+    if (bound) return { accepted: true, state, waitingOn: bound.map(describeItem), note: 'Accepted. You are woken when one of these ends or is gone. End your turn now.' };
     return { accepted: true, state, note: 'Accepted. End your turn now.' };
   };
 

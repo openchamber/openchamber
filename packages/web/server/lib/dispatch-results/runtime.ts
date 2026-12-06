@@ -6,6 +6,7 @@ import { createSessionActivityProbe } from '../opencode/session-activity.js';
 import { createDispatchResultStore } from './store.js';
 import { combinedOutcome, DELETED_OUTCOME, joinBodies, NOTHING_LEFT_NOTICE, NEXT_TURN_NOTICE, outcomeBody, stillRunningNotice, WAIT_LIMIT_MS } from './result-text.js';
 import { createOwnWork } from './own-work.js';
+import { createBoundWaitReads } from './bound-wait-reads.js';
 import { REPORT_STATES, sessionReportMetadataSchema } from './report.js';
 import { createStatusDelivery, statusEntryFields } from './status-delivery.js';
 import type { SessionReport } from './report.js';
@@ -389,9 +390,14 @@ export function createDispatchResultsRuntime({
   const ownWork = createOwnWork({
     jobs: activityProbe,
     sources: ownWorkSources,
-    dispatched: (sessionId, active) => Array.from(entries.values())
-      .filter((entry) => entry.follow && entry.parentSessionId === sessionId && (active.has(entry.sessionId) || entry.held || entry.watching || entry.waiting))
-      .map((entry) => entry.sessionId),
+    dispatched: (sessionId, active) => [...new Set(Array.from(entries.values())
+      .filter((entry) => entry.parentSessionId === sessionId && (!entry.follow || active.has(entry.sessionId) || entry.held || entry.watching || entry.waiting))
+      .map((entry) => entry.sessionId))],
+  });
+
+  const { readShell, readWork, boundWait } = createBoundWaitReads({
+    fetchImpl, buildOpenCodeUrl, getOpenCodeAuthHeaders, timeoutMs: FETCH_TIMEOUT_MS, activityProbe,
+    readOwnWork: (sessionId, active) => ownWork.read(sessionId, active), entries: () => entries.values(),
   });
 
   const holdOrNotice = async (entry: DispatchEntry, hasNewTurn: boolean, active: ReadonlySet<string>): Promise<{ hold: number } | { notice: string; watch?: true }> => {
@@ -436,7 +442,8 @@ export function createDispatchResultsRuntime({
   };
 
   const statusDelivery = createStatusDelivery({
-    now, waitCheckMs, waitGraceMs, settleRecheckMs, nothingRunsSince, persist, createMessageId,
+    now, waitCheckMs, waitGraceMs, settleRecheckMs, nothingRunsSince, persist, createMessageId, readShell,
+    readInbox: (sessionId) => openCodeRequest(`/api/session/${encodeURIComponent(sessionId)}/inbox`, z.array(z.unknown())).catch(() => null),
     readOwnWork: (sessionId, active) => ownWork.read(sessionId, active),
     buildMessage: buildDispatchResultMessage,
     postToChild: async (sessionId, body) => { await openCodeRequest(`/api/session/${encodeURIComponent(sessionId)}/synthetic`, z.unknown(), { method: 'POST', body }); },
@@ -688,6 +695,7 @@ export function createDispatchResultsRuntime({
   }
 
   const reconcileAll = () => {
+    statusDelivery.forgetShellChecks();
     upgradeChildren();
     for (const sessionId of new Set(Array.from(entries.values(), (entry) => entry.sessionId))) {
       if (!timers.has(sessionId)) arm(sessionId);
@@ -781,6 +789,8 @@ export function createDispatchResultsRuntime({
     processPayload,
     start,
     stop,
+    readWork,
+    boundWait,
     pending: () => Array.from(entries.values()).sort((left, right) => left.dispatchedAt - right.dispatchedAt),
     flush,
   };

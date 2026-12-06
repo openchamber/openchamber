@@ -57,6 +57,10 @@ const createOpenCode = () => {
     unreported: new Set(),
     reportClock: 1_000_000,
     failPatch: new Set(),
+    // Pending inbox items per session, and shells by id for the shell route: an info, 'gone' (OpenCode no longer
+    // knows it) or null (the route fails).
+    inbox: {},
+    shells: {},
   };
   const withReport = (id, stored) => {
     const namespace = stored.metadata?.openchamber;
@@ -74,6 +78,14 @@ const createOpenCode = () => {
       return state.jobs === null ? json({ error: 'down' }, 503) : json({ data: state.jobs });
     }
     if (pathname === '/api/session/active') return json({ data: state.active });
+    const inbox = pathname.match(/^\/api\/session\/([^/]+)\/inbox$/);
+    if (inbox) return json({ data: state.inbox[decodeURIComponent(inbox[1])] ?? [] });
+    const shell = pathname.match(/^\/api\/shell\/([^/]+)$/);
+    if (shell) {
+      const info = state.shells[decodeURIComponent(shell[1])];
+      if (info === 'gone') return json({ _tag: 'ShellNotFoundError', message: 'Shell command not found' }, 404);
+      return info ? json({ location: { directory: '/repo' }, data: info }) : json({ error: 'down' }, 503);
+    }
     const synthetic = pathname.match(/^\/api\/session\/([^/]+)\/synthetic$/);
     if (synthetic && init.method === 'POST') {
       const status = state.syntheticStatus.shift();
@@ -503,7 +515,7 @@ describe('dispatch results runtime', () => {
   });
 
   describe('a child whose own background work still runs', () => {
-    const job = { kind: 'shell', sessionID: 'ses_child', status: 'running', command: 'bun run verify', time: { started: 1 } };
+    const job = { id: 'sh_verify', kind: 'shell', sessionID: 'ses_child', status: 'running', command: 'bun run verify', time: { started: 1 } };
     const start = async (overrides = {}) => {
       let clock = 1_000;
       const openCode = createOpenCode();
@@ -547,7 +559,7 @@ describe('dispatch results runtime', () => {
     });
 
     it('delivers at once when the child, its subagent or its workflow waits on an answer', async () => {
-      const subagent = { ...job, kind: 'subagent', childSessionID: 'ses_sub' };
+      const subagent = { ...job, id: 'job_sub', kind: 'subagent', childSessionID: 'ses_sub' };
       for (const [jobs, state] of [[[job], { asking: 'ses_child' }], [[subagent], { asking: 'ses_sub' }], [[job], { runs: [{ name: 'audit', state: 'awaiting-approval' }] }]]) {
         const { openCode, sent } = await start({ ownWorkSources: sourcesOf(state) });
         openCode.state.jobs = jobs;
@@ -818,7 +830,7 @@ describe('dispatch results runtime', () => {
   });
 
   describe('a child that states its status', () => {
-    const job = { kind: 'shell', sessionID: 'ses_child', status: 'running', command: 'bun run dev', time: { started: 1 } };
+    const job = { id: 'sh_dev', kind: 'shell', sessionID: 'ses_child', status: 'running', command: 'bun run dev', time: { started: 1 } };
     const waitingOnVerify = { state: 'waiting', summary: 'Verify is running', waitingFor: 'bun run verify', minutes: 20 };
     const start = async ({ jobs = [job], ...overrides } = {}) => {
       let clock = 1_000;
@@ -909,6 +921,83 @@ describe('dispatch results runtime', () => {
       await reaches('ses_child', 1);
       expect(sentTo('ses_child')[0]).toMatchObject({ resume: true, metadata: { reason: 'nothing-runs' } });
       expect(sentTo('ses_child')[0].text).toContain('You reported waiting for: bun run verify, but nothing you started is running now');
+    });
+
+    describe('a wait bound to what it waits on', () => {
+      const build = { kind: 'shell', id: 'sh_build', label: 'bun run build', file: '/data/shell/sh_build.out', directory: '/repo' };
+      const buildJob = { id: 'sh_build', kind: 'shell', sessionID: 'ses_child', status: 'running', command: 'bun run build', time: { started: 1 } };
+      const bound = (...waitingOn) => ({ state: 'waiting', summary: 'Build running', waitingFor: 'the build', minutes: 20, waitingOn });
+      const startBound = async (report, overrides = {}) => {
+        const run = await start({ jobs: [buildJob], waitGraceMs: 30, ...overrides });
+        run.openCode.state.shells.sh_build = { id: 'sh_build', status: 'running', file: build.file };
+        run.end(report, 'Started the build');
+        await run.reaches('ses_parent', 1);
+        await settle();
+        return run;
+      };
+
+      it('wakes the child once when its work ended without waking it, with the notice OpenCode left in its inbox', async () => {
+        const { openCode, sentTo, reaches, pass } = await startBound(bound(build));
+        openCode.state.jobs = [];
+        openCode.state.inbox.ses_child = [{ id: 'msg_notice', type: 'synthetic', payload: { text: 'BUILD-OK', metadata: { source: 'shell', jobID: 'sh_build', state: 'completed' } } }];
+        await settle();
+        expect(sentTo('ses_child')).toEqual([]);
+        pass(30);
+        await reaches('ses_child', 1);
+        expect(sentTo('ses_child')[0]).toMatchObject({ resume: true, metadata: { source: 'openchamber-check-in', reason: 'ended' } });
+        expect(sentTo('ses_child')[0].text).toBe([
+          'You reported waiting for: the build. Since then:',
+          "- shell sh_build (bun run build) ended (completed); OpenCode's notice with its result arrives with this message.",
+          'Take what you need from it and report where things stand.',
+        ].join('\n'));
+        pass(60_000);
+        await settle();
+        expect(sentTo('ses_child')).toHaveLength(1);
+        expect(sentTo('ses_parent')).toHaveLength(1);
+      });
+
+      it('tells the child a shell is gone when OpenCode still lists it running but no longer knows it, as after a restart', async () => {
+        const { openCode, sentTo, reaches, pass, listeners } = await startBound(bound(build));
+        openCode.state.shells.sh_build = 'gone';
+        for (const listener of listeners.status) listener({ type: 'connect' });
+        await settle();
+        pass(30);
+        await reaches('ses_child', 1);
+        expect(sentTo('ses_child')[0].text).toContain('- shell sh_build (bun run build) is gone: OpenCode no longer knows it and recorded no result. Its output file, if it survived: /data/shell/sh_build.out');
+      });
+
+      it('keeps waiting, and tells the child nothing, while what the wait is bound to cannot be read', async () => {
+        const { openCode, sentTo, pass, listeners } = await startBound(bound(build));
+        openCode.state.jobs = null;
+        openCode.state.shells.sh_build = null;
+        for (const listener of listeners.status) listener({ type: 'connect' });
+        for (let step = 0; step < 5; step += 1) {
+          pass(60_000);
+          await settle();
+        }
+        expect(sentTo('ses_child')).toEqual([]);
+        openCode.state.jobs = [buildJob];
+        openCode.state.shells.sh_build = { id: 'sh_build', status: 'running', file: build.file };
+        pass(60_000);
+        await settle();
+        expect(sentTo('ses_child')).toEqual([]);
+      });
+
+      it('wakes the child when a subagent it waits on stopped without reporting, and not while the subagent works', async () => {
+        const subagent = { kind: 'subagent', id: 'ses_sub', label: 'review' };
+        const subagentJob = { id: 'job_sub', kind: 'subagent', sessionID: 'ses_child', status: 'running', childSessionID: 'ses_sub', title: 'review', time: { started: 1 } };
+        const { openCode, sentTo, reaches, pass } = await startBound(bound(subagent), { jobs: [subagentJob] });
+        openCode.state.active = { ses_sub: { type: 'busy' } };
+        pass(60_000);
+        await settle();
+        expect(sentTo('ses_child')).toEqual([]);
+        // Stopped mid-task: OpenCode still lists its job as running, but the subagent is idle and nothing of it runs.
+        openCode.state.active = {};
+        await settle();
+        pass(30);
+        await reaches('ses_child', 1);
+        expect(sentTo('ses_child')[0].text).toContain('- subagent ses_sub (review) stopped without reporting: it is idle and nothing of it runs. Read its last reply with session.messages for ses_sub');
+      });
     });
 
     it('wakes the parent instead of a third check-in on one wait, then goes on following', async () => {

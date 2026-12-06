@@ -36,7 +36,10 @@ terminal has no session to deliver into.
   (*Children made before the report tool*).
 - `result-text.ts`, `own-work.ts`, `store.ts` — message bodies, what a session
   still runs, and the locked file store.
-- `runtime.test.js` — delivery, waiting on running sessions, not waiting on
+- `bound-wait.ts` — what a waiting report is bound to: binding the ids a child
+  names to what it runs, and what became of an item that ended (*Bound
+  waits*).
+- `runtime.test.js` — delivery, bound waits, waiting on running sessions, not waiting on
   their children,
   archived and deleted parents, a deleted dispatched session, idempotent
   retries, one result for several sends into one run, unknown versus idle,
@@ -237,7 +240,7 @@ that same ID.
 
 A session the parent runs ends every turn by calling `openchamber_report`
 (`../openchamber-control/session-report.ts`), which writes
-`metadata.openchamber.report = { state, summary, waitingFor?, minutes?, question?, at, afterIdleId? }`
+`metadata.openchamber.report = { state, summary, waitingFor?, waitingOn?, minutes?, question?, at, afterIdleId? }`
 on that session; `afterIdleId` is the session's newest idle record at the
 call. The tick reads it with the session record. When there was no preceding
 idle record, the schema reads the stored empty string as `null`, since writing
@@ -286,9 +289,13 @@ The follower then delivers by `state`:
 
 While a child is `waiting` (`waiting` on the entry: when the wait began, the
 last report or check-in, the estimate, what it waits for, the summary, how many
-check-ins it got), the server watches the wait and talks to the child:
+check-ins it got, and `on`, the work it is bound to), the server watches the
+wait and talks to the child:
 
-- once nothing the child runs is left to wake it (`own-work.ts`, after the same
+- once an item of `on` ended or is gone without waking the child (*Bound
+  waits*), it sends the child a check-in that says what became of it;
+- for a wait stored without `on` (one an older server bound to nothing), once
+  nothing the child runs is left to wake it (`own-work.ts`, after the same
   30 seconds a wake gets to start a turn), it sends the child a check-in;
 - once the wait is older than `max(minutes * 1.5, minutes + 10)` minutes, it
   sends the child a check-in;
@@ -301,7 +308,7 @@ check-ins it got), the server watches the wait and talks to the child:
 
 A check-in is a synthetic message into the child (`delivery: 'steer'`,
 `resume: true`, metadata `{ source: 'openchamber-check-in', reason, parentSessionID }`,
-`reason` one of `overdue`, `nothing-runs`, `no-status`). Its id and text are
+`reason` one of `overdue`, `nothing-runs`, `no-status`, `ended`). Its id and text are
 persisted on the entry (`checkIn`) before it is sent, and a 409 counts as
 delivered, so a restart resends the same message once. A check-in counts
 toward the two once OpenCode admitted it (delivered, or 409 on its saved id),
@@ -318,6 +325,63 @@ check-ins across the waiting reports that answer them. In place of a third
 check-in the parent is woken (`resume: true`) with the note and how long the
 child has been waiting on what; the watch then stops until the child reports
 again. Any other report, or a failed turn, ends the wait and its count.
+
+## Bound waits
+
+A `waiting` report names what will wake the child in `waitingOn`: ids of a
+background shell (`sh_…`), another background job, a subagent (its session id,
+or its job id), a session the child sent a prompt to or runs (`ses_…`), a wait
+(`wait.start`, a pull request) or a workflow run. Left out, the wait is bound
+to everything the child runs at that moment. The report tool reads what the
+child runs (`own-work.ts`) and refuses, with how to bind it, a wait on nothing
+that runs and an id that does not run. When that cannot be read (an OpenCode
+before 2.2.6 has no job list) the wait is accepted unbound and watched as an
+unbound one. A bound shell
+carries its output file and its directory. The items are copied into the
+entry's `waiting.on`.
+
+On each poll of the wait every item that has not ended is checked against what
+OpenCode and the server list: a shell or job whose job OpenCode lists as
+running, a subagent whose session is busy or owns a running job, a pending
+session result, a listed wait, a workflow run that has not ended. Once per
+connection to OpenCode (start and every hub reconnect) a bound shell is also
+asked of OpenCode's shell route itself. An item that ended is reported to the
+child once, after the same 30 seconds a wake gets to start a turn, counted
+per item (`ended` on
+the item, persisted), in a check-in that says per item what became of it:
+
+- OpenCode's notice about it is in the child's inbox (an idle child, a notice
+  admitted without a wake): it arrives with the check-in;
+- the notice is in its history after the wait's turn: the result is there;
+- OpenCode lists the job as finished but has not delivered it: so it says;
+- nothing is left: a shell is gone (with its output file), a subagent stopped
+  without reporting, a session, wait or workflow run no longer runs.
+
+When OpenCode woke the child itself, the child's new turn replaces the wait
+with its next report before the 30 seconds are up, so nothing is sent. A read
+that fails (the job list, the shell route, the inbox) leaves the item unknown
+and the wait is polled again; it never counts as ended, and the other items
+and the overdue check go on. The check-in does not
+count toward the two check-ins before the parent hears. Items persist with the
+entry, so a restart, or a crash of the app, checks them again from the start.
+
+### Why the wait is bound to items and not to "anything still runs"
+
+The server used to check only whether the child ran anything at all. A job
+that had nothing to do with the wait kept it quiet, and after a restart
+OpenCode went on listing a shell whose process died with it as running, so a
+wait on a finished or lost build never woke its session. Bound to ids, each
+item has its own place that says whether it runs, and the child learns about
+the one it waited for.
+
+### Why a bound shell is asked of the shell route once per connection
+
+OpenCode's job list is authoritative while the OpenCode that started the shell
+runs; a shell that dies with OpenCode stays listed as running until something
+recovers its session, which needs a wake nobody sends. The shell route is
+directory-scoped and starts the session's location, so it is asked once per
+connection, the only time the job list can be stale this way, not on every
+poll.
 
 ### Why the child states its status and the server does not guess it from jobs
 
@@ -393,7 +457,7 @@ and what keeps the turns a reminded child has not reported on.
 When the turns after the cursor all completed and the session still has work of
 its own that will wake it (`own-work.ts`: OpenCode's running background jobs of
 the session and its subagents, a wait, a running workflow run, its own running,
-held or waiting `ownWork` children), the follower sends nothing yet. The decision reads
+held or waiting `ownWork` children, sessions whose answer to it is still owed), the follower sends nothing yet. The decision reads
 state only, never the answer's text. The held turns go out, all of them, with
 the next turn that ends with nothing running, or earlier:
 

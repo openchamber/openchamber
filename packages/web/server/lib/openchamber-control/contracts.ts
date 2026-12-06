@@ -73,6 +73,7 @@ export interface ControlInput {
   state?: unknown;
   summary?: unknown;
   waitingFor?: unknown;
+  waitingOn?: unknown;
   minutes?: unknown;
   question?: unknown;
   leads?: unknown;

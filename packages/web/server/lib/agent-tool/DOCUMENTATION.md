@@ -202,8 +202,9 @@ the user can want independently:
   and the sessions that see it are the ones that need it.
 - `openchamber_report` — `report.send`, how a session another agent runs
   states where it stands as its turn ends: `state` (`done`, `waiting`,
-  `needs-decision`, `failed`) with `summary`, plus `waitingFor` and `minutes`
-  for a wait and `question` for a decision
+  `needs-decision`, `failed`) with `summary`, plus `waitingFor`, `minutes`
+  and `waitingOn` (the ids the wait is bound to) for a wait and `question` for
+  a decision
   (`../openchamber-control/session-report.ts`). Registered with the control
   tool, because `ownWork` exists only there, and gated like the workflow
   answer tool: the managed config denies it in every session and only a
