@@ -13,6 +13,7 @@ import {
   type CollisionDetection,
   type DragEndEvent,
   type DragStartEvent,
+  type Modifier,
 } from '@dnd-kit/core';
 import {
   SortableContext,
@@ -23,6 +24,16 @@ import {
 import { CSS } from '@dnd-kit/utilities';
 
 import { Icon } from '@/components/icon/Icon';
+
+const restrictToVerticalRail: Modifier = ({ transform, draggingNodeRect, containerNodeRect }) => {
+  let y = transform.y;
+  if (draggingNodeRect && containerNodeRect) {
+    const minY = containerNodeRect.top - draggingNodeRect.top;
+    const maxY = containerNodeRect.bottom - draggingNodeRect.bottom;
+    y = Math.min(Math.max(y, minY), maxY);
+  }
+  return { ...transform, x: 0, y };
+};
 import type { IconName } from '@/components/icon/icons';
 import { GuestIcon } from '@/components/layout/GuestRailIcon';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -373,6 +384,8 @@ export const ContextPanelRail: React.FC = () => {
     zoneGestureRef.current = startZoneDragGesture({
       mode: surface.mode,
       label: surface.label ?? t(changeRequestCopy(surface.labelKey, changeRequestTerm)),
+      icon: surface.icon,
+      iconSrc: surface.iconSrc,
       from: zoneOfMode(useUIStore.getState().contextSurfaceZones, surface.mode),
     }, (point) => point.x < railLeft - 16);
   }, [changeRequestTerm, surfaces, t]);
@@ -458,10 +471,11 @@ export const ContextPanelRail: React.FC = () => {
         size={RAIL_SCROLL_FADE_PX}
         className="scrollbar-none flex min-h-0 w-full flex-1 flex-col items-center gap-2 overflow-y-auto overflow-x-hidden pt-2"
       >
-      <DndContext sensors={sensors} collisionDetection={collisionDetection} onDragStart={handleDragStart} onDragCancel={handleDragCancel} onDragEnd={handleDragEnd}>
+      <DndContext sensors={sensors} collisionDetection={collisionDetection} modifiers={[restrictToVerticalRail]} onDragStart={handleDragStart} onDragCancel={handleDragCancel} onDragEnd={handleDragEnd}>
         {groups.map((group, groupIndex) => (
           <React.Fragment key={contextSurfaceGroup(group[0])}>
           {groupIndex > 0 ? <div aria-hidden="true" className="h-1.5 shrink-0" /> : null}
+          <div className="flex flex-col items-center gap-2">
           <SortableContext items={groupIds[groupIndex]} strategy={verticalListSortingStrategy}>
           {group.map((surface) => {
             orderNumber += 1;
@@ -510,6 +524,7 @@ export const ContextPanelRail: React.FC = () => {
             );
           })}
           </SortableContext>
+          </div>
           </React.Fragment>
         ))}
       </DndContext>
