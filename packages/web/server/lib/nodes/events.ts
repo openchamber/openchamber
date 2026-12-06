@@ -6,6 +6,7 @@ import type { createGlobalMessageStreamHub } from '../event-stream/global-hub.js
 import { UPSTREAM_STALL_TIMEOUT_CONCURRENT_MS } from '../event-stream/upstream-reader.js';
 import { autoReviewUpdateSchema, queueUpdateSchema } from '../spaces/space-events.js';
 import { createUpstreamEventSources } from '../upstreams/event-sources.js';
+import type { UpstreamPending } from '../upstreams/event-sources.js';
 import { failureCode } from './errors.js';
 import type { NodeReach } from './host.js';
 import { adaptEventPayload, eventDirectoryOf, nodeKeyOf } from './paths.js';
@@ -50,12 +51,13 @@ export interface NodeUiEvent {
   properties: { [key: string]: JsonValue };
 }
 
-export function createNodeEventSources({ host, sessions, hub, broadcastUiEvent, project = (_nodeId, payload) => payload, onOutbox = () => undefined, onTurnEnd = () => undefined, logger = console, now = Date.now, stallTimeoutMs, stateStallTimeoutMs = UPSTREAM_STALL_TIMEOUT_CONCURRENT_MS, setTimer = setInterval, clearTimer = clearInterval }: {
+export function createNodeEventSources({ host, sessions, hub, broadcastUiEvent, project = (_nodeId, payload) => payload, seedPending = () => undefined, onOutbox = () => undefined, onTurnEnd = () => undefined, logger = console, now = Date.now, stallTimeoutMs, stateStallTimeoutMs = UPSTREAM_STALL_TIMEOUT_CONCURRENT_MS, setTimer = setInterval, clearTimer = clearInterval }: {
   host: NodeEventsHost;
   sessions: Pick<NodeSessions, 'index' | 'forget'>;
   hub: Pick<ReturnType<typeof createGlobalMessageStreamHub>, 'injectEvent' | 'subscribeEvent'>;
   broadcastUiEvent: (event: NodeUiEvent) => void;
   project?: (nodeId: string, payload: JsonValue) => JsonValue;
+  seedPending?: (nodeId: string, pending: UpstreamPending, readStartedAt: number) => void;
   onOutbox?: (nodeId: string) => void;
   onTurnEnd?: (nodeId: string, turnEnd: TurnEnd) => void | Promise<void>;
   logger?: { warn?: (message: string) => void };
@@ -142,6 +144,10 @@ export function createNodeEventSources({ host, sessions, hub, broadcastUiEvent, 
     },
     onStatus(nodeId, payload) {
       if (index.acceptEvent(keyOf(nodeId), payload)) inject(nodeId, payload, '');
+    },
+    onPending(nodeId, pending, readStartedAt) {
+      seedPending(nodeId, Object.fromEntries(Object.entries(pending).filter(([sessionId]) => index.sessionDropCode(keyOf(nodeId), sessionId) === null)), readStartedAt);
+      broadcastUiEvent({ type: 'openchamber:session-statuses-ready', properties: {} });
     },
     control: {
       path: NODE_CONTROL_PATH,

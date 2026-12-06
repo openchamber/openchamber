@@ -1,6 +1,6 @@
 import type { SatelliteProject } from '@/lib/locations/nodes-api';
 
-export const SATELLITE_READY_MAX_AGE_MS = 60 * 60_000;
+const SATELLITE_READY_MAX_AGE_MS = 60 * 60_000;
 
 export type SatelliteSummary = 'ready' | 'needs_sign_in' | 'failed' | 'stale' | 'cloning' | 'files_refused' | 'sending_files' | 'removing';
 

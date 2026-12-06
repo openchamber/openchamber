@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { REMOTE_MACHINES_BLOCKED_ERROR } from '../enterprise-mode.js';
 import { RESOLVED_WORKTREE_START_COMMIT } from '../git/service-contracts.js';
 import { OpenChamberControlError } from '../openchamber-control/error.js';
+import { relativeProjectPath } from './project-files.js';
 import { parseSatelliteUrl } from './satellite-url.js';
 
 export const SATELLITE_FETCH_INTERVAL_MS = 10 * 60_000;
@@ -40,6 +41,7 @@ export const isSignInFailure = (message: string) => AUTH_FAILURE.test(message);
 export const satelliteProjectSchema = z.object({
   identity: z.string().trim().min(3).max(500),
   cloneUrl: z.string().trim().min(3).max(2_000),
+  prefix: z.string().max(1_000).refine((value) => value === '' || relativeProjectPath(value) === value).optional(),
 });
 export type SatelliteProject = z.infer<typeof satelliteProjectSchema>;
 
@@ -139,21 +141,24 @@ export function createSatellites({ storeFile, projectsRoot, knownProjects, regis
   };
 
   const ensureCheckout = async (entry: Entry, signal: AbortSignal) => {
-    let directory = entry.directory && await exists(entry.directory) ? entry.directory : null;
+    const prefix = entry.project.prefix ?? '';
+    const saved = entry.directory && await exists(entry.directory) ? entry.directory : null;
+    let directory = saved ? path.join(await git.topLevel(saved).catch(() => null) ?? saved, prefix) : null;
     if (!directory) {
-      const known = (await knownProjects().catch(() => [])).find((project) => project.identity === entry.project.identity);
-      directory = known?.path ?? null;
-      entry.registered = Boolean(known);
+      const known = (await knownProjects().catch(() => [])).filter((project) => project.identity === entry.project.identity);
+      const first = known[0];
+      directory = first && prefix ? path.join(await git.topLevel(first.path).catch(() => null) ?? first.path, prefix) : first?.path ?? null;
+      entry.registered = known.some((project) => path.resolve(project.path) === path.resolve(directory ?? ''));
     }
     if (!directory) {
       const folder = await freeFolder(entry.project.identity);
-      directory = folder.directory;
+      directory = path.join(folder.directory, prefix);
       if (!folder.adopt) {
         entry.state = 'cloning';
         entry.error = null;
         onChange();
-        await fs.promises.mkdir(path.dirname(directory), { recursive: true });
-        const cloned = await git.clone(entry.project.cloneUrl, directory, signal);
+        await fs.promises.mkdir(path.dirname(folder.directory), { recursive: true });
+        const cloned = await git.clone(entry.project.cloneUrl, folder.directory, signal);
         signal.throwIfAborted();
         if (!cloned.ok) {
           fail(entry, cloned.message);
@@ -162,6 +167,10 @@ export function createSatellites({ storeFile, projectsRoot, knownProjects, regis
       }
     }
     signal.throwIfAborted();
+    if (prefix && !await exists(directory)) {
+      fail(entry, `The repository has no folder ${prefix}`);
+      return false;
+    }
     if (entry.directory !== directory) {
       entry.directory = directory;
       const checkout = directory;

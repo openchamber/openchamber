@@ -146,6 +146,23 @@ describe('global blocking requests index', () => {
     expect(bySession().get('s2')?.permissions.map((p) => p.id)).toEqual(['p2', 'p9']);
   });
 
+  test('a machine session takes the requests the hub still holds for it, and keeps the pages its machine owns', async () => {
+    const machine = '/nodes/a1b2c3d4e5f6/home/me/repo';
+    applyWaitingPageEvent({ type: 'openchamber.page-waiting', properties: { sessionID: 'm2', directory: machine, page: { id: 'call_1', title: 'Pick' } } }, () => machine);
+    await readHostBlockingRequestsSnapshot(async () => ({
+      sessions: {},
+      pending: {
+        m1: { permissions: [permission('p1', 'm1')], forms: [form('q1', 'm1')], pages: [] },
+        m2: { permissions: [], forms: [], pages: [] },
+      },
+      complete: true,
+      serverTime: 0,
+    }), () => machine);
+
+    expect(bySession().get('m1')).toEqual({ directory: machine, permissions: [permission('p1', 'm1')], forms: [form('q1', 'm1')], pages: [] });
+    expect(bySession().get('m2')?.pages.map((page) => page.id)).toEqual(['call_1']);
+  });
+
   test('a partial entry still takes the missing form and permission from the host, minus one settled during the read', async () => {
     applyGlobalBlockingRequestEvents('/far', [formCreated(form('q1', 's1'))]);
     await readHostBlockingRequestsSnapshot(async () => {

@@ -192,7 +192,7 @@ export function createSatelliteBindings(sources: SatelliteSources) {
     let status = reported;
     if (force && bindings.length > 0 || bindings.some((binding) => binding.removing || status && !status.some((item) => item.identity === binding.identity))) {
       try {
-        const projects = bindings.filter((binding) => !binding.removing).map(({ identity, cloneUrl }) => ({ identity, cloneUrl }));
+        const projects = bindings.filter((binding) => !binding.removing).map(({ identity, cloneUrl, sourcePrefix }) => ({ identity, cloneUrl, prefix: sourcePrefix }));
         const answer = answerSchema.safeParse(await sources.callJson(nodeId, { method: 'PUT', path: '/api/openchamber/node/satellite/projects', body: { projects }, timeoutMs: CALL_TIMEOUT_MS }));
         if (answer.success) {
           status = answer.data.satellite;

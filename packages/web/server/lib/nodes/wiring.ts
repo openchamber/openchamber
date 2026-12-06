@@ -32,6 +32,7 @@ import type { SessionClient } from '../openchamber-sessions/opencode-client-cont
 import { createSpaceFetch } from '../spaces/space-fetch.js';
 import type { Application, ExpressFactory, Request, RequestHandler } from '../shared/http-contracts.js';
 import { readCappedText } from '../upstreams/event-sources.js';
+import type { UpstreamPending } from '../upstreams/event-sources.js';
 import { setHubIdentifier } from '../upstreams/own-origin.js';
 import { createUpgradeAuthorizer } from '../upstreams/sockets.js';
 import type { HubCandidate } from '../upstreams/own-origin.js';
@@ -223,7 +224,7 @@ export interface MachinesExtension {
   hiddenSources?: readonly string[];
 }
 
-export function createMachinesRuntime<Settings>({ dataDir, version, readSettings, readSessionStates, openCodeClient, getServerId, authenticateClientToken, readSessionMetadata, updateSessionMetadata, globalEventHub, broadcastUiEvent, isSpaceSessionId = () => false, buildOpenCodeUrl, getOpenCodeAuthHeaders, isSessionArchived = () => false, writeSlotSetting = async () => { throw new Error('This server cannot change its agent slots'); }, updateSettings = async () => { throw new Error('This server cannot register projects'); }, extend }: {
+export function createMachinesRuntime<Settings>({ dataDir, version, readSettings, readSessionStates, openCodeClient, getServerId, authenticateClientToken, readSessionMetadata, updateSessionMetadata, globalEventHub, broadcastUiEvent, seedPendingRequests = () => undefined, isSpaceSessionId = () => false, buildOpenCodeUrl, getOpenCodeAuthHeaders, isSessionArchived = () => false, writeSlotSetting = async () => { throw new Error('This server cannot change its agent slots'); }, updateSettings = async () => { throw new Error('This server cannot register projects'); }, extend }: {
   updateSettings?: UpdateSettingsFromDisk;
   isSpaceSessionId?: (sessionId: string) => boolean;
   extend?: (hub: MachinesHubAccess) => MachinesExtension;
@@ -242,6 +243,7 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
   updateSessionMetadata: (sessionId: string, decide: (current: Metadata) => ViaPatch | null) => Promise<{ changed: boolean }>;
   globalEventHub: GlobalEventHub;
   broadcastUiEvent: (event: NodeUiEvent, options: { remote: boolean }) => void;
+  seedPendingRequests?: (nodeId: string, pending: UpstreamPending, readStartedAt: number) => void;
 }) {
   const directory = path.join(dataDir, 'nodes');
   let hiddenSources: ReadonlySet<string> = new Set();
@@ -333,6 +335,7 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
     sessions,
     hub: globalEventHub,
     project: (nodeId, payload) => projectDelegatedEvent(payload, parentOn(nodeId)),
+    seedPending: seedPendingRequests,
     onOutbox: (nodeId) => { void outboxReader.drain(nodeId); },
     broadcastUiEvent: (event) => broadcastUiEvent(event, { remote: true }),
     onTurnEnd: async (nodeId, turnEnd) => {

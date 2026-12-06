@@ -89,6 +89,18 @@ describe('satellite projects on a machine', () => {
     expect(entry).toMatchObject({ state: 'ready', directory: '/work/app' });
   });
 
+  it('binding a subfolder of a project it already cloned uses that subfolder of the same clone', async () => {
+    const { root, git, registerProject, present, satellites } = await setup();
+    await satellites.apply(HUB, [{ identity: IDENTITY, cloneUrl: CLONE_URL }]);
+    await settle(satellites);
+    present.add(path.join(root, 'app', 'web'));
+    await satellites.apply(HUB, []);
+    await satellites.apply(HUB, [{ identity: IDENTITY, cloneUrl: CLONE_URL, prefix: 'web' }]);
+    await vi.waitFor(() => expect(satellites.status()[0]).toMatchObject({ state: 'ready', directory: path.join(root, 'app', 'web').replace(/\\/g, '/') }));
+    expect(git.clone).toHaveBeenCalledTimes(1);
+    expect(registerProject).toHaveBeenLastCalledWith(path.join(root, 'app', 'web'), 'app');
+  });
+
   it('retries a failed project registration without cloning again or fetching before registration', async () => {
     const { git, registerProject, timers, satellites } = await setup();
     registerProject.mockRejectedValueOnce(new Error('Settings are busy'));

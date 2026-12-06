@@ -41,7 +41,7 @@ export interface DeliveredTurn {
   usage: TurnUsage | null;
 }
 
-interface TurnAddress {
+export interface TurnAddress {
   runId?: string | undefined;
   agentKey?: string | undefined;
   schema?: WorkflowSchema | undefined;
