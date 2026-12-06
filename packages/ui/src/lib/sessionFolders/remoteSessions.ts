@@ -27,12 +27,12 @@ export const remoteMembersOf = (
   local: { has: (id: string) => boolean },
 ): readonly RemoteSessionRef[] => (refs ? memberIds.flatMap((id) => (local.has(id) ? [] : refs.get(id) ?? [])) : NO_REFS);
 
-export const remotePinnedOf = (byScope: RemoteSessionsByScope | undefined, isKnown: (id: string) => boolean): readonly RemoteSessionRef[] => {
+export const remotePinnedOf = (byScope: RemoteSessionsByScope | undefined, isKnown: (ref: RemoteSessionRef) => boolean): readonly RemoteSessionRef[] => {
   if (!byScope || byScope.size === 0) return NO_REFS;
   const pinned = new Map<string, RemoteSessionRef>();
   for (const refs of byScope.values()) {
     for (const ref of refs.values()) {
-      if (ref.pin && ref.pin.list === null && !pinned.has(ref.id) && !isKnown(ref.id)) pinned.set(ref.id, ref);
+      if (ref.pin && ref.pin.list === null && !pinned.has(ref.id) && !isKnown(ref)) pinned.set(ref.id, ref);
     }
   }
   return [...pinned.values()].sort((left, right) => (right.pin?.at ?? 0) - (left.pin?.at ?? 0));

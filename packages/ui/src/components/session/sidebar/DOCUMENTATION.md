@@ -1231,7 +1231,9 @@ folder store keeps that report per scope (`remoteSessions`,
 `lib/sessionFolders/remoteSessions.ts`), and the row model draws a
 `remote-session` row for it. The folder draws unclaimed members without a
 local row and counts their membership even when another section claims them.
-Pinned draws plain pins the server does not list. The row shows the title,
+Pinned draws plain pins the server does not list. For a cached pin whose
+machine is offline, a report from that same machine replaces its usual row
+in place, so the cached session does not open. The row shows the title,
 computer icon and machine name. A cached title from the matched machine wins
 over the reported one. The `nodes` mark matched by `serverId` decides whether
 the row is enabled. A click on an online row looks up the session directly on
