@@ -1,4 +1,5 @@
 import React from 'react';
+import { noteMachineWorktrees } from '@/lib/locations/nodes-store';
 import { listProjectWorktrees } from '@/lib/worktrees/worktreeManager';
 import { machineWorktreeOptionsOf, type MachineTargetOption, type MachineWorktreeOption } from './machineTargetOptions';
 
@@ -17,7 +18,10 @@ export const useMachineWorktreeOptions = (
     if (!enabled || !projectId || roots.length === 0) return;
     let cancelled = false;
     void Promise.all(roots.map((root) => listProjectWorktrees({ id: projectId, path: root }, { force: true })
-      .then((worktrees) => machineWorktreeOptionsOf(root, worktrees))
+      .then((worktrees) => {
+        noteMachineWorktrees(root, worktrees.map((worktree) => worktree.path));
+        return machineWorktreeOptionsOf(root, worktrees);
+      })
       .catch(() => null)))
       .then((lists) => {
         if (cancelled) return;

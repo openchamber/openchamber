@@ -862,10 +862,12 @@ describe('buildSessionSidebarRowModel', () => {
       ])]);
       input.expandedParents = new Set(['project:active:m1']);
 
-      const owners = buildSessionSidebarRowModel(input).rows.flatMap((row) => (
+      const model = buildSessionSidebarRowModel(input);
+      const owners = model.rows.flatMap((row) => (
         row.kind === 'session' ? [`${row.node.session.id}:${row.ownsWork}`] : []
       ));
       expect(owners).toEqual(['m1:true', 'm1-child:false', 'm2:true', 't1:false']);
+      expect(model.selectionWorks.map((entry) => entry.group.id)).toEqual([`node:${checkout}-fix`]);
     });
 
     test('a worktree stands where its archived sessions hold it', () => {

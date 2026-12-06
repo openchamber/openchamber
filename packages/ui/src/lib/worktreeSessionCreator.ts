@@ -164,34 +164,19 @@ const createInstantWorktreeDraft = async (options?: {
     return null;
   }
 
-  const projectDirectory = activeProject.path;
-
-  let isGitRepo = false;
-  try {
-    isGitRepo = await checkIsGitRepository(projectDirectory);
-  } catch {
-    // Ignore errors, treat as not a git repo
-  }
-
-  if (!isGitRepo) {
-    toast.error('Not a Git repository', {
-      description: 'Worktrees can only be created in Git repositories.',
-    });
-    return null;
-  }
-
   isCreatingWorktreeSession = true;
 
   try {
-    const projectRef: ProjectRef = { id: activeProject.id, path: projectDirectory };
+    const projectRef: ProjectRef = { id: activeProject.id, path: activeProject.path };
     const previousDraft = useSessionUIStore.getState().newSessionDraft;
     const pendingRequestId = createPendingDraftWorktreeRequest();
+    const startDirectory = options?.project ? projectRef.path : previousDraft.directoryOverride ?? projectRef.path;
 
     const sessionStore = useSessionUIStore.getState();
     if (previousDraft.open) {
       sessionStore.overrideNewSessionDraftTarget({
         projectId: projectRef.id,
-        directoryOverride: previousDraft.directoryOverride ?? projectRef.path,
+        directoryOverride: startDirectory,
         pendingWorktreeRequestId: pendingRequestId,
         preserveDirectoryOverride: true,
         title: options?.title,
@@ -206,6 +191,15 @@ const createInstantWorktreeDraft = async (options?: {
         title: options?.title,
         initialPrompt: options?.initialPrompt,
       });
+    }
+
+    const isGitRepo = await checkIsGitRepository(projectRef.path).catch(() => false);
+    if (!isGitRepo) {
+      rollBackCancelledDraftWorktree(pendingRequestId, previousDraft);
+      toast.error('Not a Git repository', {
+        description: 'Worktrees can only be created in Git repositories.',
+      });
+      return null;
     }
 
     const preferredName = generateBranchName();

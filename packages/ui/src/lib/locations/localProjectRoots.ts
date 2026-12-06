@@ -15,7 +15,7 @@ export const localProjectRootOf = (target: string): string | null => {
   for (const project of readLocalProjects()) {
     const root = normalizePath(project.path);
     if (!root) continue;
-    const holds = normalized === root || normalized.startsWith(root === '/' ? '/' : `${root}/`);
+    const holds = normalized === root || normalized.startsWith(root.endsWith('/') ? root : `${root}/`);
     if (holds && (best === null || root.length > best.length)) best = root;
   }
   return best;

@@ -2,7 +2,7 @@ import type { Project as OpenCodeProject, Session } from '@/lib/opencode/model';
 import { getNormalizedParentDirectory, normalizePath } from '@/lib/pathNormalization';
 import type { SpaceMark } from '@/lib/spaces/spaces-store';
 import { nodeIdOfLocation } from '@/lib/locations/location';
-import { createMachineProjectResolver, machineRootsByNode } from '@/lib/locations/machineProjectResolver';
+import { createMachineProjectResolver, machineRootsByNode, machineWorktreeCheckouts } from '@/lib/locations/machineProjectResolver';
 import { listIntegrateCheckouts } from '@/lib/worktrees/integrateCheckouts';
 import type { ReadOnlySessionAssociation } from '@/lib/worktrees/readOnlySessionAssociation';
 
@@ -41,6 +41,7 @@ export type SidebarNodeWork = {
   nodeId: string;
   directory: string;
   projectDirectory: string;
+  worktrees?: readonly string[];
 };
 
 export type SessionOwnershipIndex = {
@@ -240,6 +241,7 @@ export const createSessionOwnershipIndex = (
     ? createMachineProjectResolver(
       machineRootsByNode(nodeWorks.map((work) => work.directory)),
       machineEvidence.map((session) => ({ directory: resolveSessionDirectory(session), projectID: getOpenCodeProjectId(session) })),
+      machineWorktreeCheckouts(nodeWorks),
     )
     : null;
   const resolveNodeWorktreeOwner = (session: SessionOwnershipRecord, sessionDirectory: string | null): DirectoryOwner | null => {

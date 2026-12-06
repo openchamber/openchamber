@@ -4,7 +4,7 @@ import { Icon } from '@/components/icon/Icon';
 import { MobileSheetRow, MobileSheetSection } from '@/components/ui/MobileSheetList';
 import { SelectGroup, SelectItem, SelectLabel, SelectSeparator } from '@/components/ui/select';
 import { useI18n } from '@/lib/i18n';
-import { rankByQuery } from '@/lib/search/fuzzySearch';
+import { matchesRankQuery, rankByQuery } from '@/lib/search/fuzzySearch';
 import type { MachineTargetOption, MachineWorktreeOption } from '../state/machineTargetOptions';
 
 export type CreateMachineWorktree = (root: string, kind: 'quick' | 'custom') => void;
@@ -96,11 +96,15 @@ export function MachineTargetSection({ machines, worktrees, query, onCreate, onC
     if (machines.length === 0) return null;
     return (
         <MobileSheetSection title={t('chat.chatInput.machines.section')}>
-            {rankByQuery(machines, query, (option) => [option.label]).map((option) => (
+            {machines.flatMap((option) => {
+                const own = worktreesOf(worktrees, option.value);
+                const named = matchesRankQuery([option.label], query);
+                const shown = named ? own : rankByQuery(own, query, (worktree) => [worktree.label]);
+                return named || shown.length > 0 ? [{ option, shown }] : [];
+            }).map(({ option, shown }) => (
                 <React.Fragment key={option.value}>
                     {renderRow(option.value, option.unavailable ? t('chat.chatInput.machines.unavailableShort', { machine: option.label }) : option.label, undefined, 'computer')}
-                    {rankByQuery(worktreesOf(worktrees, option.value), query, (worktree) => [worktree.label])
-                        .map((worktree) => renderRow(worktree.value, worktree.label, undefined, 'git-branch'))}
+                    {shown.map((worktree) => renderRow(worktree.value, worktree.label, undefined, 'git-branch'))}
                     {onCreate && !option.unavailable ? <>
                         <MobileSheetRow icon="flashlight" onClick={() => { onClose(); onCreate(option.value, 'quick'); }}>
                             {t('chat.chatInput.machines.worktreeQuickOn', { machine: option.label })}

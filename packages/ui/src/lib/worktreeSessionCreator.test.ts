@@ -34,6 +34,8 @@ let activeProject: { id: string; path: string } | null = { id: project.id, path:
 let resolvedCommands: string[] | null = null;
 const createdPayloads: CreateWorktreeArgs[] = [];
 const createdIn: string[] = [];
+const draftsAtGitCheck: Array<{ pending: string | null; directory: string | null }> = [];
+let isGitRepository = true;
 const rejectedRequests: Array<{ id: string; message: string }> = [];
 const resolvedRequests: Array<{ id: string; directory: string }> = [];
 const directories: string[] = [];
@@ -71,7 +73,10 @@ mock.module('@/components/ui', () => ({
 }));
 
 mock.module('@/lib/gitApi', () => ({
-  checkIsGitRepository: async () => true,
+  checkIsGitRepository: async () => {
+    draftsAtGitCheck.push({ pending: draftState.pendingWorktreeRequestId ?? null, directory: draftState.directoryOverride });
+    return isGitRepository;
+  },
   resolveGitPrimaryRoot: async () => project.path,
   resolveGitRepositoryPrefix: async () => '',
   validateWorktreeDirectory: async () => ({ valid: true, insideWorktreeRoot: true }),
@@ -181,6 +186,8 @@ describe('quick worktree trust', () => {
     resolvedCommands = null;
     createdPayloads.length = 0;
     createdIn.length = 0;
+    draftsAtGitCheck.length = 0;
+    isGitRepository = true;
     rejectedRequests.length = 0;
     resolvedRequests.length = 0;
     directories.length = 0;
@@ -250,5 +257,26 @@ describe('quick worktree trust', () => {
     expect(createdIn).toEqual([`${project.id}:${machineRoot}`]);
     expect(draftState.selectedProjectId).toBe(project.id);
     expect(draftState.directoryOverride).toBe('/repo/.oc/worktrees/generated-branch');
+  });
+
+  test("a machine's quick worktree holds the draft on the machine before it asks the machine anything", async () => {
+    resolvedCommands = [];
+    const machineRoot = '/nodes/f0f00f5875a1/home/me/app';
+    draftState = { ...emptyDraft(), open: true, selectedProjectId: project.id, directoryOverride: '/repo' };
+
+    await createWorktreeDraft({ project: { id: project.id, path: machineRoot } });
+
+    expect(draftsAtGitCheck).toEqual([{ pending: 'request-1', directory: machineRoot }]);
+  });
+
+  test('a folder that is no repository gives the draft back as it was', async () => {
+    isGitRepository = false;
+    draftState = { ...emptyDraft(), open: true, selectedProjectId: project.id, directoryOverride: '/repo' };
+
+    expect(await createWorktreeDraft({ project: { id: project.id, path: '/nodes/f0f00f5875a1/home/me/notes' } })).toBeNull();
+
+    expect(createdPayloads).toHaveLength(0);
+    expect([draftState.pendingWorktreeRequestId, draftState.directoryOverride]).toEqual([null, '/repo']);
+    expect(toastErrors).toEqual(['Not a Git repository']);
   });
 });
