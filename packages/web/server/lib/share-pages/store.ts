@@ -25,14 +25,7 @@ const accountRecipientSchema = z.object({
   posted: z.boolean(),
   attempted: z.boolean(),
   sealedOnDisk: z.boolean(),
-  contactState: z.enum(['confirmed', 'unconfirmed']).nullable(),
-  confirm: z.object({
-    reason: z.enum(['first-contact', 'keys-changed']),
-    accountId: z.string(),
-    root: z.string(),
-    safetyCode: z.string(),
-    previousSafetyCode: z.string().nullable(),
-  }).nullable(),
+  confirm: z.object({ reason: z.enum(['first-contact', 'keys-changed']) }).nullish(),
 });
 
 const withdrawingSchema = z.object({
@@ -43,7 +36,6 @@ const withdrawingSchema = z.object({
   context: z.string().min(1),
   manifest: z.string().min(1),
   wrappedDeviceIds: z.array(z.string()),
-  contactState: z.enum(['confirmed', 'unconfirmed']).nullable(),
   deadline: z.number(),
 });
 
@@ -68,7 +60,7 @@ const recipientSchema = z.object({
   answeredAt: z.number().nullable(),
   answer: z.object({
     summary: z.string(), data: z.unknown(), submittedAt: z.number().nullable(),
-    via: z.enum(['link', 'account']).optional(), contact: z.enum(['confirmed', 'unconfirmed']).nullable().optional(),
+    via: z.enum(['link', 'account']).optional(),
   }).nullable(),
   delivery: z.object({ messageId: z.string(), delivered: z.boolean() }).nullable(),
   relayClosed: z.boolean(),
@@ -81,6 +73,11 @@ const recipientSchema = z.object({
   email: z.string().nullable().optional(),
   account: accountRecipientSchema.nullable().optional(),
   withdrawing: z.array(withdrawingSchema).optional(),
+}).transform((recipient) => {
+  if (recipient.status === 'confirm' && recipient.account?.confirm?.reason === 'first-contact') {
+    return { ...recipient, status: 'no-account' as const };
+  }
+  return recipient;
 });
 
 const groupSchema = z.object({

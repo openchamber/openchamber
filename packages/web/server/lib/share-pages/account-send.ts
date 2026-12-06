@@ -7,8 +7,8 @@ import {
   openPageAnswer,
   pageContextDigest,
   pageManifestMessage,
+  PageEndpointError,
   parsePageContext,
-  safetyCode,
   sealPageDocument,
   toBase64Url,
   verifyPageAnswer,
@@ -20,8 +20,8 @@ import {
 
 import { createMessageId } from '../dispatch-results/runtime.js';
 import { OpenChamberControlError, controlErrorFields } from '../openchamber-control/error.js';
-import { accountEnterpriseRefusal, type AccountPagesClient, type AccountShareState } from './account-client.js';
-import { resolveByAccount, resolveByEmail, type ContactOutcome, type ContactStore } from './contacts.js';
+import { accountDeliveryRefusal, accountEnterpriseRefusal, AccountPagesError, recipientDeliveryRefusal, type AccountPagesClient, type AccountShareState } from './account-client.js';
+import { resolveByAccount, resolveRecipient, type ContactOutcome, type ContactStore } from './contacts.js';
 import type { AccountPageKeys } from './contracts.js';
 import type { createSharePageStore, ShareGroup } from './store.js';
 
@@ -29,15 +29,12 @@ type ShareRecipient = ShareGroup['recipients'][number];
 type AccountFields = NonNullable<ShareRecipient['account']>;
 type AccountRecipient = ShareRecipient & { account: AccountFields; email: string };
 type Commit = (mutate: () => Promise<void>) => Promise<void>;
-export type ContactChoice = { action: 'send-anyway' | 'compared'; accountId: string; root: string };
 type Withdrawing = NonNullable<ShareRecipient['withdrawing']>[number];
 type ShareKeys = Omit<Withdrawing, 'deadline'>;
 type Verdict = { answer: NonNullable<ShareRecipient['answer']> } | { refused: string };
 
 const MAX_ANSWER_SUMMARY_LENGTH = 500;
 const MAX_SENDER_NAME_LENGTH = 80;
-const NO_IDENTITY_ERROR = 'Sign in to an OpenChamber account with its keys set up on this device to send to people\'s accounts.';
-const safetyCodeChanged = () => new OpenChamberControlError('Their safety code changed meanwhile; compare the new one', 409, { code: 'safety_code_changed' });
 
 export const emptyAccountFields = (): AccountFields => ({
   ownAccountId: null,
@@ -52,8 +49,6 @@ export const emptyAccountFields = (): AccountFields => ({
   posted: false,
   attempted: false,
   sealedOnDisk: false,
-  contactState: null,
-  confirm: null,
 });
 
 export const isAccountRecipient = (recipient: ShareRecipient): recipient is AccountRecipient => (
@@ -66,27 +61,11 @@ export const accountShareIdOf = (recipient: ShareRecipient) => (
 
 export const isMaybePosted = (recipient: ShareRecipient) => isAccountRecipient(recipient) && recipient.account.attempted && !recipient.account.posted;
 
-export type ContactCodeView = { accountId: string; root: string; safetyCode: string; status: 'current' | 'superseded' | 'blocked' };
-
-export const sealedContactOf = (recipient: ShareRecipient) => {
-  if (!isAccountRecipient(recipient) || !recipient.account.posted || !recipient.account.context) return null;
-  try {
-    const { to } = parsePageContext(fromBase64Url(recipient.account.context));
-    return { accountId: to.accountId, root: to.root };
-  } catch {
-    return null;
-  }
-};
-
-export const accountViewOf = (recipient: ShareRecipient, contactCode: ContactCodeView | null = null) => {
+export const accountViewOf = (recipient: ShareRecipient) => {
   const account = isAccountRecipient(recipient) ? recipient.account : null;
-  const confirm = account?.confirm ?? null;
   return {
     delivery: account ? 'account' as const : 'link' as const,
     email: recipient.email ?? null,
-    contact: account?.contactState ?? null,
-    contactCode,
-    confirm: confirm ? { reason: confirm.reason, accountId: confirm.accountId, root: confirm.root, safetyCode: confirm.safetyCode, previousSafetyCode: confirm.previousSafetyCode } : null,
   };
 };
 
@@ -109,32 +88,36 @@ export const createAccountSender = ({ keys, client, contacts, sealed, ownName, i
     return accountId ? source.pageIdentity(accountId) : null;
   };
 
-  const requireIdentity = async (account: AccountFields) => {
+  const requireIdentity = async (account: Pick<AccountFields, 'ownAccountId'>) => {
     if (isEnterpriseMode()) throw accountEnterpriseRefusal();
     const identity = await identityFor(account.ownAccountId);
-    if (!identity) throw new OpenChamberControlError(NO_IDENTITY_ERROR, 409, { code: 'account_not_ready' });
+    if (!identity) throw accountDeliveryRefusal();
     return identity;
   };
 
-  const holdFor = (recipient: AccountRecipient, outcome: Exclude<ContactOutcome, { outcome: 'ready' }>) => {
-    recipient.account.confirm = null;
+  const resolveRecipients = async (emails: string[]) => {
+    const identity = await requireIdentity({ ownAccountId: null });
+    if (!await client.deliveryAvailable(identity.credential)) throw accountDeliveryRefusal();
+    const accountIds = new Map<string, string>();
+    for (const email of emails) {
+      const found = await client.lookup(identity.credential, email);
+      if (!found) throw recipientDeliveryRefusal();
+      accountIds.set(email, found.accountId);
+    }
+    return { ownAccountId: identity.credential.accountId, accountIds };
+  };
+
+  const holdFor = (recipient: AccountRecipient, outcome: Exclude<ContactOutcome, { outcome: 'ready' | 'first-contact' }>) => {
     if (outcome.outcome === 'no-account') {
       Object.assign(recipient, { status: 'no-account', error: null });
     } else if (outcome.outcome === 'refused') {
       Object.assign(recipient, { status: 'failed', error: `Their keys could not be trusted (${outcome.problem}): ${outcome.message}` });
     } else {
       Object.assign(recipient, { status: 'confirm', error: null });
-      recipient.account.confirm = {
-        reason: outcome.outcome,
-        accountId: outcome.contact.accountId,
-        root: outcome.contact.root,
-        safetyCode: outcome.safetyCode,
-        previousSafetyCode: outcome.outcome === 'keys-changed' ? outcome.previousSafetyCode : null,
-      };
     }
   };
 
-  const seal = async (group: ShareGroup, recipient: AccountRecipient, identity: PageIdentity, outcome: Extract<ContactOutcome, { outcome: 'ready' }>, document: CoreJsonValue) => {
+  const seal = async (group: ShareGroup, recipient: AccountRecipient, identity: PageIdentity, outcome: Extract<ContactOutcome, { outcome: 'ready' | 'first-contact' }>, document: CoreJsonValue) => {
     const { contact } = outcome;
     if (contact.devices.length === 0) {
       Object.assign(recipient, { status: 'failed', error: 'Their account has no device to receive it' });
@@ -172,8 +155,6 @@ export const createAccountSender = ({ keys, client, contacts, sealed, ownName, i
       posted: false,
       attempted: true,
       sealedOnDisk: true,
-      contactState: outcome.stored.confirmed ? 'confirmed' : 'unconfirmed',
-      confirm: null,
     });
     return true;
   };
@@ -211,12 +192,17 @@ export const createAccountSender = ({ keys, client, contacts, sealed, ownName, i
 
   const upload = async (group: ShareGroup, recipient: ShareRecipient, document: CoreJsonValue, save: () => Promise<void>) => {
     if (!isAccountRecipient(recipient)) return;
+    const previouslyAttempted = recipient.account.attempted;
     try {
       const identity = await requireIdentity(recipient.account);
       recipient.account.ownAccountId = identity.credential.accountId;
+      if (!await client.deliveryAvailable(identity.credential)) {
+        holdFor(recipient, { outcome: 'no-account' });
+        return;
+      }
       if (!recipient.account.shareId || recipient.account.posted) {
-        const outcome = await resolveByEmail(contacts, client, identity.credential, recipient.email);
-        if (outcome.outcome !== 'ready') {
+        const outcome = await resolveRecipient(contacts, client, identity.credential, recipient.email, recipient.label, recipient.account.contactAccountId);
+        if (outcome.outcome !== 'ready' && outcome.outcome !== 'first-contact') {
           holdFor(recipient, outcome);
           return;
         }
@@ -225,53 +211,14 @@ export const createAccountSender = ({ keys, client, contacts, sealed, ownName, i
       }
       await publish(group, recipient, identity);
     } catch (error) {
+      if ((error instanceof AccountPagesError || error instanceof PageEndpointError) && (error.status === 403 || error.status === 404)) {
+        if (!previouslyAttempted && error.code === 'delivery_not_allowed') resetShare(recipient);
+        holdFor(recipient, { outcome: 'no-account' });
+        return;
+      }
       logger.warn(`[share-pages] account upload for ${group.id}/${recipient.recipientId} failed:`, controlErrorFields(error)?.message ?? error);
       Object.assign(recipient, { status: 'failed', error: `Could not send: ${controlErrorFields(error)?.message ?? 'unknown error'}` });
     }
-  };
-
-  const choose = async (recipient: ShareRecipient, { action, accountId, root }: ContactChoice) => {
-    if (!isAccountRecipient(recipient)) throw new OpenChamberControlError('This person gets a link, not a page in their account', 409);
-    const identity = await requireIdentity(recipient.account);
-    const own = identity.credential.accountId;
-    if (recipient.status !== 'confirm') {
-      const sealedFor = sealedContactOf(recipient);
-      const pinned = sealedFor ? await contacts.get(own, sealedFor.accountId) : null;
-      if (action !== 'compared' || !sealedFor || !pinned) throw new OpenChamberControlError('Nothing waits for that choice', 409);
-      if (sealedFor.accountId !== accountId || sealedFor.root !== root || pinned.accountId !== accountId || pinned.root !== root) throw safetyCodeChanged();
-      await contacts.markConfirmed(own, pinned.accountId, pinned.root);
-      recipient.account.contactState = 'confirmed';
-      return false;
-    }
-    const shown = recipient.account.confirm;
-    if (!shown || shown.accountId !== accountId || shown.root !== root) throw safetyCodeChanged();
-    if (shown.reason === 'keys-changed' && action === 'send-anyway') {
-      throw new OpenChamberControlError('Their keys changed: compare the new safety code with them first', 409, { code: 'compare_required' });
-    }
-    const outcome = await resolveByEmail(contacts, client, identity.credential, recipient.email);
-    if (outcome.outcome === 'no-account' || outcome.outcome === 'refused') {
-      holdFor(recipient, outcome);
-      return false;
-    }
-    if (outcome.contact.accountId !== accountId || outcome.contact.root !== root) {
-      if (outcome.outcome !== 'ready') holdFor(recipient, outcome);
-      throw safetyCodeChanged();
-    }
-    if (outcome.outcome === 'ready') {
-      if (action === 'compared') await contacts.markConfirmed(own, accountId, root);
-    } else {
-      await contacts.pin(own, outcome.contact, {
-        email: recipient.email,
-        label: recipient.label,
-        name: outcome.name,
-        confirmed: action === 'compared',
-        emailOwner: outcome.outcome === 'keys-changed' ? outcome.stored.accountId : null,
-        replaces: outcome.outcome === 'keys-changed' ? outcome.stored.root : null,
-      });
-    }
-    recipient.account.ownAccountId = own;
-    Object.assign(recipient, { status: 'preparing', error: null });
-    return true;
   };
 
   const verifyAnswer = async (keys: ShareKeys, state: AccountShareState & { answer: NonNullable<AccountShareState['answer']> }): Promise<Verdict> => {
@@ -295,7 +242,7 @@ export const createAccountSender = ({ keys, client, contacts, sealed, ownName, i
     Object.assign(recipient, {
       status: 'answered',
       answeredAt: answeredAt ?? now(),
-      answer: { ...answer, via: 'account', contact: keys.contactState },
+      answer: { ...answer, via: 'account' },
       delivery: { messageId: createMessageId(now()), delivered: false },
       error: null,
     });
@@ -303,7 +250,7 @@ export const createAccountSender = ({ keys, client, contacts, sealed, ownName, i
 
   const keysOf = (account: AccountFields): ShareKeys | null => (
     account.ownAccountId && account.contactAccountId && account.shareId && account.pageKey && account.context && account.manifest
-      ? { ownAccountId: account.ownAccountId, contactAccountId: account.contactAccountId, shareId: account.shareId, pageKey: account.pageKey, context: account.context, manifest: account.manifest, wrappedDeviceIds: account.wrappedDeviceIds, contactState: account.contactState }
+      ? { ownAccountId: account.ownAccountId, contactAccountId: account.contactAccountId, shareId: account.shareId, pageKey: account.pageKey, context: account.context, manifest: account.manifest, wrappedDeviceIds: account.wrappedDeviceIds }
       : null
   );
 
@@ -455,7 +402,7 @@ export const createAccountSender = ({ keys, client, contacts, sealed, ownName, i
 
   const resetShare = (recipient: ShareRecipient) => {
     if (!isAccountRecipient(recipient)) return;
-    Object.assign(recipient.account, { shareId: null, pageKey: null, context: null, manifest: null, wrappedDeviceIds: [], wraps: {}, signature: null, posted: false, attempted: false, confirm: null });
+    Object.assign(recipient.account, { shareId: null, pageKey: null, context: null, manifest: null, wrappedDeviceIds: [], wraps: {}, signature: null, posted: false, attempted: false });
   };
 
   const discard = async (group: ShareGroup, recipient: ShareRecipient) => {
@@ -465,19 +412,7 @@ export const createAccountSender = ({ keys, client, contacts, sealed, ownName, i
     recipient.account.sealedOnDisk = false;
   };
 
-  const codes = new Map<string, string>();
-  const contactCodeOf = async (recipient: ShareRecipient): Promise<ContactCodeView | null> => {
-    const sealedFor = sealedContactOf(recipient);
-    if (!sealedFor || !isAccountRecipient(recipient)) return null;
-    const code = codes.get(sealedFor.root) ?? await safetyCode(sealedFor.root);
-    codes.set(sealedFor.root, code);
-    if (isEnterpriseMode()) return { ...sealedFor, safetyCode: code, status: 'blocked' };
-    const own = recipient.account.ownAccountId;
-    const pinned = own ? await contacts.get(own, sealedFor.accountId).catch(() => null) : null;
-    return { ...sealedFor, safetyCode: code, status: pinned?.root === sealedFor.root ? 'current' : 'superseded' };
-  };
-
-  return { available: () => !isEnterpriseMode(), contactCodeOf, upload, choose, merge, states, close, keepClosed, withdraw, discard, settleSealed, sweepWithdrawing };
+  return { resolveRecipients, upload, merge, states, close, keepClosed, withdraw, discard, settleSealed, sweepWithdrawing };
 };
 
 export type AccountSender = ReturnType<typeof createAccountSender>;

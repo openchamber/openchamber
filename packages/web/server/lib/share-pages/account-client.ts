@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { fetchAccountHeads, fetchPageInbox, fetchPageShare, postPageAnswer, type AccountCredential, type PageEndpoint, type SignedHead } from '@openchamber/account-core';
+import { fetchAccountHeads, fetchAccountPageDelivery, fetchPageInbox, fetchPageShare, postPageAnswer, type AccountCredential, type PageEndpoint, type SignedHead } from '@openchamber/account-core';
 
 import { OpenChamberControlError } from '../openchamber-control/error.js';
 
@@ -9,6 +9,13 @@ const MAX_STATE_BATCH = 50;
 
 const ACCOUNT_ENTERPRISE_ERROR = 'Sending pages to people\'s accounts is off in enterprise mode.';
 export const accountEnterpriseRefusal = () => new OpenChamberControlError(ACCOUNT_ENTERPRISE_ERROR, 403, { code: 'enterprise_mode' });
+export const accountDeliveryRefusal = () => new OpenChamberControlError(
+  "Pages go to people by link with a PIN for now; sending to an account isn't available yet",
+  403,
+  { code: 'account_delivery_unavailable' },
+);
+export const RECIPIENT_DELIVERY_REFUSAL = "Pages can't go to this person's account; share a link with a PIN instead";
+export const recipientDeliveryRefusal = () => new OpenChamberControlError(RECIPIENT_DELIVERY_REFUSAL, 403, { code: 'delivery_not_allowed' });
 
 const b64 = z.string().regex(/^[A-Za-z0-9_-]*$/);
 const bytes = (text: string) => new Uint8Array(Buffer.from(text, 'base64url'));
@@ -19,6 +26,7 @@ const lookupSchema = z.object({
   accountId: z.string().min(1).max(64),
   name: z.string().nullish(),
   keyspace: z.object({ incarnation: z.string(), heads: headsSchema }),
+  deliveryAllowed: z.boolean().catch(false),
 });
 const sentSchema = z.object({ shareId: z.string().min(1), expiresAt: z.number() });
 const statusSchema = z.enum(['open', 'answered', 'expired', 'cancelled', 'missing']);
@@ -124,13 +132,15 @@ export const createAccountPagesClient = ({ relayFor, isEnterpriseMode, fetchImpl
     try {
       reply = await request(lookupSchema, credential, api(credential, `/v1/people?email=${encodeURIComponent(email)}`));
     } catch (error) {
-      if (error instanceof Error && refusalOf(error, 404)) return null;
+      if (error instanceof AccountPagesError && (error.status === 403 || error.status === 404)) return null;
       throw error;
     }
+    if (!reply.deliveryAllowed) return null;
     return { accountId: reply.accountId, name: reply.name ?? null, incarnation: reply.keyspace.incarnation, heads: signedHeads(reply.keyspace.heads) };
   };
 
   const heads = async (credential: AccountCredential, accountId: string) => ({ heads: await fetchAccountHeads(endpoint(credential, credential.apiUrl), accountId) });
+  const deliveryAvailable = (credential: AccountCredential) => fetchAccountPageDelivery(endpoint(credential, credential.apiUrl));
 
   const send = async (credential: AccountCredential, upload: AccountShareUpload) => {
     try {
@@ -191,7 +201,7 @@ export const createAccountPagesClient = ({ relayFor, isEnterpriseMode, fetchImpl
     }
   };
 
-  return { relayOf, lookup, heads, send, inbox, share, answer, states, close, closeIfUnanswered };
+  return { relayOf, lookup, heads, deliveryAvailable, send, inbox, share, answer, states, close, closeIfUnanswered };
 };
 
 export type AccountPagesClient = ReturnType<typeof createAccountPagesClient>;

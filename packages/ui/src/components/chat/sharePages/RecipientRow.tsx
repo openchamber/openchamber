@@ -18,16 +18,13 @@ import {
   type ShareRecipient,
 } from '@/lib/share-pages/api';
 
-import { NotComparedBadge, OpenChamberBadge } from './accountBadges';
-import { ContactBundleChoice, WaitingOnBundle } from './ContactBundle';
-import type { ContactBundleRole } from './contactBundleRole';
+import { OpenChamberBadge } from './accountBadges';
 import { ContactChoice } from './ContactChoice';
-import { ContactCompare } from './ContactCompare';
 import { formatMoment, formatTimeLeft, useMinuteClock } from './recipientTime';
 
 type Translate = ReturnType<typeof useI18n>['t'];
 
-export type RowRecipient = Pick<ShareRecipient, 'recipientId' | 'label' | 'delivery' | 'email' | 'contact' | 'contactCode' | 'confirm' | 'status' | 'link' | 'pin' | 'opens' | 'error' | 'expiresAt'>
+export type RowRecipient = Pick<ShareRecipient, 'recipientId' | 'label' | 'delivery' | 'email' | 'status' | 'link' | 'pin' | 'opens' | 'error' | 'expiresAt'>
   & Partial<Pick<ShareRecipient, 'answeredAt' | 'answerSummary'>>;
 
 type StatusLook = { icon: IconName | null; text: string; color?: string };
@@ -69,13 +66,12 @@ function recipientLook(recipient: RowRecipient, now: number, t: Translate): Stat
 const RESENDABLE = new Set<RowRecipient['status']>(['open', 'locked', 'expired', 'failed']);
 const CANCELLABLE = new Set<RowRecipient['status']>(['open', 'locked', 'failed', 'confirm', 'no-account']);
 
-export function RecipientRow({ sessionId, callId, recipient, documentReady, dismissable = false, bundle = null, onGroup, reload, onTurnedOff, children }: {
+export function RecipientRow({ sessionId, callId, recipient, documentReady, dismissable = false, onGroup, reload, onTurnedOff, children }: {
   sessionId: string;
   callId: string;
   recipient: RowRecipient;
   documentReady: boolean;
   dismissable?: boolean;
-  bundle?: ContactBundleRole;
   onGroup: (group: SharePageGroup) => void;
   reload: () => void | Promise<void>;
   onTurnedOff: (error?: Error) => void;
@@ -159,7 +155,6 @@ export function RecipientRow({ sessionId, callId, recipient, documentReady, dism
           <span className="min-w-0 truncate font-medium text-foreground" dir="auto" title={recipient.email ?? undefined}>{recipient.label}</span>
           {account && recipient.email && recipient.email !== recipient.label ? <span className="min-w-0 truncate text-muted-foreground" dir="ltr">{recipient.email}</span> : null}
           {account ? <OpenChamberBadge /> : null}
-          {account && recipient.contact === 'unconfirmed' && recipient.status !== 'confirm' ? <NotComparedBadge /> : null}
         </span>
         <span className="flex min-w-0 flex-1 items-center gap-1 text-muted-foreground" style={look.color ? { color: look.color } : undefined}>
           {recipient.status === 'preparing' || busy ? <Spinner className="size-3 shrink-0" aria-hidden /> : look.icon ? <Icon name={look.icon} className="size-3.5 shrink-0" /> : null}
@@ -198,17 +193,6 @@ export function RecipientRow({ sessionId, callId, recipient, documentReady, dism
           </DropdownMenu>
         ) : null}
       </div>
-      {account && recipient.contact === 'unconfirmed' && recipient.contactCode && recipient.status !== 'confirm' && recipient.status !== 'no-account' ? (
-        <ContactCompare
-          sessionId={sessionId}
-          callId={callId}
-          recipientId={recipient.recipientId}
-          label={recipient.label}
-          code={recipient.contactCode}
-          onGroup={onGroup}
-          reload={reload}
-        />
-      ) : null}
       {recipient.status === 'answered' && recipient.answerSummary ? (
         <p dir="auto" className="mt-0.5 line-clamp-4 whitespace-pre-line text-[0.8125rem] text-foreground oc-ui-start-align">{recipient.answerSummary}</p>
       ) : null}
@@ -221,12 +205,9 @@ export function RecipientRow({ sessionId, callId, recipient, documentReady, dism
           <CopyButton icon="key" label={t('chat.sharePage.copyPin')} value={recipient.pin} />
         </div>
       ) : null}
-      {bundle?.role === 'leader' && recipient.confirm ? (
-        <ContactBundleChoice sessionId={sessionId} callId={callId} label={recipient.label} confirm={recipient.confirm} pages={bundle.pages} onGroup={onGroup} reload={reload} onTurnedOff={onTurnedOff} />
-      ) : bundle?.role === 'follower' ? <WaitingOnBundle leader={bundle.leader} />
-        : recipient.status === 'confirm' || recipient.status === 'no-account' ? (
-          <ContactChoice sessionId={sessionId} callId={callId} recipient={recipient} onGroup={onGroup} reload={reload} onTurnedOff={onTurnedOff} />
-        ) : null}
+      {recipient.status === 'confirm' || recipient.status === 'no-account' ? (
+        <ContactChoice sessionId={sessionId} callId={callId} recipient={recipient} onGroup={onGroup} onTurnedOff={onTurnedOff} />
+      ) : null}
       {children}
       {dialog}
     </li>

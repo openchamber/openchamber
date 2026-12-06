@@ -24,10 +24,9 @@ import {
   toBase64Url,
 } from '@openchamber/account-core';
 
-import { createAccountPagesClient } from './account-client.js';
+import { AccountPagesError, createAccountPagesClient } from './account-client.js';
 import { createAccountInbox } from './account-inbox.js';
 import { createAccountSender } from './account-send.js';
-import { chooseContactBundle } from './contact-bundle.js';
 import { createContactStore } from './contacts.js';
 import { createReceivedPagesRuntime } from './received-runtime.js';
 import { createReceivedPageStore, receivedPageId } from './received-store.js';
@@ -118,6 +117,7 @@ const createService = () => {
   const stateOf = (share) => ({ shareId: share.shareId, status: share.status, opens: share.opens ?? [], answeredAt: share.answeredAt, answer: share.answer });
   const client = {
     relayOf: () => BASE,
+    deliveryAvailable: vi.fn(async () => true),
     lookup: vi.fn(async (_credential, email) => {
       take('lookup');
       const account = people.get(email);
@@ -238,11 +238,8 @@ const createSender = async ({ service, account, enterprise = { on: false } }) =>
     return callId;
   };
   const view = (callId) => runtime.getGroup('ses_1', callId);
-  const choose = async (callId, action, override = {}) => {
-    const { confirm } = (await view(callId)).recipients[0];
-    return runtime.chooseContact('ses_1', callId, 'r1', { action, accountId: confirm?.accountId, root: confirm?.root, ...override });
-  };
-  return { runtime, postSynthetic, send, view, choose, clock, contacts, dataDir, own: account.accountId, linkRelay };
+  const useLink = (callId) => runtime.chooseContact('ses_1', callId, 'r1', { action: 'use-link' });
+  return { runtime, postSynthetic, send, view, useLink, clock, contacts, dataDir, own: account.accountId, linkRelay };
 };
 
 const keysForMany = (accounts, ready) => ({
@@ -298,150 +295,74 @@ const setup = async ({ recipientDevices = 1 } = {}) => {
 const recipientOf = async (sender, callId) => (await sender.view(callId)).recipients[0];
 
 describe('pages to a person in another account', () => {
-  it('reports each recipient’s current send state in the render tool result', async () => {
+  it('refuses emails when account delivery is unavailable and leaves PIN links available', async () => {
+    const { service, sender } = await setup();
+    service.client.deliveryAvailable.mockResolvedValue(false);
+    const render = createRenderPageAction({ isEnabled: () => true, sharePages: sender.runtime });
+    const context = { sessionId: 'ses_1', callId: 'refused' };
+    await expect(render({ html: '<p>Page</p>', share: { recipients: ['Yulia <yulia@example.com>'] } }, context)).rejects.toMatchObject({
+      statusCode: 403, code: 'account_delivery_unavailable', message: "Pages go to people by link with a PIN for now; sending to an account isn't available yet",
+    });
+    expect(service.client.lookup).not.toHaveBeenCalled();
+    expect(service.client.send).not.toHaveBeenCalled();
+    const link = await sender.send({ recipients: ['Yulia'] });
+    expect(await recipientOf(sender, link)).toMatchObject({ status: 'open', delivery: 'link', pin: expect.stringMatching(/^\d{6}$/) });
+  });
+
+  it('delivers a first account page without approval and reports delivery after the relay accepts it', async () => {
     const { service, sender, yulia } = await setup();
-    const first = await sender.send({ recipients: ['yulia@example.com'] });
-    await sender.choose(first, 'compared');
-    const bee = await newAccount(1, 'Bee');
-    service.publish(bee, 'bee@example.com');
     const render = createRenderPageAction({ isEnabled: () => true, sharePages: sender.runtime });
-    const input = {
-      html: '<p>Page</p>',
-      share: { recipients: ['Yulia <yulia@example.com>', 'Bee <bee@example.com>', 'Olha <olha@example.com>'] },
-    };
-    const context = { sessionId: 'ses_1', callId: 'mixed' };
-    const preparing = await render(input, context);
-    expect(preparing.shared.recipients).toEqual([
-      { label: 'Yulia', status: 'preparing' },
-      { label: 'Bee', status: 'preparing' },
-      { label: 'Olha', status: 'preparing' },
-    ]);
-    expect(preparing.note).toContain('Bee: being prepared; the card shows when it\'s sent');
-
+    const input = { html: '<p>Page</p>', share: { recipients: ['Yulia <yulia@example.com>'] } };
+    const context = { sessionId: 'ses_1', callId: 'account' };
+    expect((await render(input, context)).shared.recipients).toEqual([{ label: 'Yulia', status: 'preparing' }]);
+    service.publish(await newAccount(1, 'Someone else'), 'yulia@example.com');
     await sender.runtime.uploadDocument(context.sessionId, context.callId, input);
-    const current = await render(input, context);
-    expect(current.shared.recipients).toEqual([
-      { label: 'Yulia', status: 'sent' },
-      { label: 'Bee', status: 'confirm' },
-      { label: 'Olha', status: 'no-account', email: 'olha@example.com' },
-    ]);
-    expect(current.note).toContain('Yulia: sent');
-    expect(current.note).toContain('Bee: awaiting your approval: compare Bee\'s safety code and send from the card');
-    expect(current.note).toContain('Olha: needs a decision: no OpenChamber account for olha@example.com; send a link from the card');
-    expect(current.note).not.toMatch(/delivered/i);
-
-    service.publish({ ...yulia, ...(await buildChain(yulia.accountId, yulia.devices)) }, 'yulia@example.com');
-    const changed = { ...context, callId: 'changed' };
-    await render(input, changed);
-    await sender.runtime.uploadDocument(changed.sessionId, changed.callId, input);
-    expect((await render(input, changed)).note).toContain('Yulia: awaiting your approval: compare Yulia\'s safety code and send from the card');
-
-    const draft = await render(
-      { share: { recipients: ['Bee <bee@example.com>'], message: 'Hello' } },
-      { ...context, callId: 'draft' },
-    );
-    expect(draft.shared.recipients).toEqual([{ label: 'Bee', status: 'draft' }]);
-    expect(draft.note).toContain('Bee: draft: nothing is sent until you press Send in the card');
-  });
-
-  it('holds a first contact for a person\'s choice, seals nothing before it, and sends after it', async () => {
-    const { service, sender } = await setup();
-    const callId = await sender.send({ recipients: ['Yulia <yulia@example.com>'] });
-    const held = await recipientOf(sender, callId);
-    expect(held).toMatchObject({ delivery: 'account', email: 'yulia@example.com', status: 'confirm', link: null, pin: null, confirm: { reason: 'first-contact', previousSafetyCode: null } });
-    expect(held.confirm.safetyCode).toMatch(/^([0-9A-Z]{4}-){6}[0-9A-Z]{2}$/);
-    expect(service.client.send).not.toHaveBeenCalled();
-
-    const sent = await sender.choose(callId, 'send-anyway');
-    expect(sent.recipients[0]).toMatchObject({ status: 'open', contact: 'unconfirmed', confirm: null });
+    expect(await recipientOf(sender, context.callId)).toMatchObject({ status: 'open', delivery: 'account', pin: null, link: null });
+    expect(await sender.contacts.get(sender.own, yulia.accountId)).toMatchObject({ root: yulia.root });
     expect(service.client.send).toHaveBeenCalledTimes(1);
-
-    const again = await sender.send({ recipients: ['yulia@example.com'] });
-    expect(await recipientOf(sender, again)).toMatchObject({ status: 'open', contact: 'unconfirmed' });
-    expect(service.client.send).toHaveBeenCalledTimes(2);
-
-    const code = (await recipientOf(sender, again)).contactCode;
-    expect(code).toEqual({ accountId: held.confirm.accountId, root: held.confirm.root, safetyCode: held.confirm.safetyCode, status: 'current' });
-    await expect(sender.choose(again, 'compared', { accountId: code.accountId, root: 'other' })).rejects.toMatchObject({ statusCode: 409, code: 'safety_code_changed' });
-    await sender.choose(again, 'compared', { accountId: code.accountId, root: code.root });
-    expect(await recipientOf(sender, again)).toMatchObject({ contact: 'confirmed' });
+    expect([...service.shares.values()][0].recipientAccountId).toBe(yulia.accountId);
+    expect(service.client.lookup).toHaveBeenCalledTimes(1);
+    const sent = await render(input, context);
+    expect(sent.shared.recipients).toEqual([{ label: 'Yulia', status: 'sent' }]);
+    expect(sent.note).toContain('Yulia: delivered to their OpenChamber account');
   });
 
-  it('sends every page waiting on one person\'s first contact with one comparison, and none when one of them is not', async () => {
+  it('rejects an ineligible recipient before creating a card and offers a link if the relay refuses the upload', async () => {
     const { service, sender } = await setup();
-    const bee = await newAccount(1, 'Bee');
-    service.publish(bee, 'bee@example.com');
-    const first = await sender.send({ recipients: ['Yulia <yulia@example.com>'] });
-    const second = await sender.send({ recipients: ['Yulia <yulia@example.com>'], expectAnswer: false });
-    const toBee = await sender.send({ recipients: ['Bee <bee@example.com>'] });
-    const { confirm } = await recipientOf(sender, first);
-    expect((await recipientOf(sender, second)).confirm).toMatchObject({ accountId: confirm.accountId, root: confirm.root });
-    const choice = { action: 'compared', accountId: confirm.accountId, root: confirm.root };
-    const waitingCalls = async () => (await sender.runtime.listWaiting()).pages.map((page) => page.callId).sort();
-    expect(await waitingCalls()).toEqual([first, second, toBee].sort());
-
-    const mixed = [{ callId: first, recipientId: 'r1' }, { callId: toBee, recipientId: 'r1' }];
-    await expect(chooseContactBundle(sender.runtime, 'ses_1', mixed, choice)).rejects.toMatchObject({ statusCode: 409, code: 'safety_code_changed' });
-    expect(await recipientOf(sender, first)).toMatchObject({ status: 'confirm' });
-    expect(service.client.send).not.toHaveBeenCalled();
-
-    const sent = await chooseContactBundle(sender.runtime, 'ses_1', [{ callId: first, recipientId: 'r1' }, { callId: second, recipientId: 'r1' }], choice);
-    expect(sent.pages.map(({ callId, page }) => [callId, page.recipients[0].status, page.recipients[0].contact])).toEqual([[first, 'open', 'confirmed'], [second, 'open', 'confirmed']]);
-    expect(service.client.send).toHaveBeenCalledTimes(2);
-    expect(await recipientOf(sender, toBee)).toMatchObject({ status: 'confirm' });
-    expect(await waitingCalls()).toEqual([first, toBee].sort());
-  });
-
-  it('offers comparing only for a page the relay took', async () => {
-    const { service, sender } = await setup();
-    service.client.send.mockImplementationOnce(async () => { throw Object.assign(new Error('busy'), { status: 503 }); });
-    const share = { recipients: ['Yulia <yulia@example.com>'] };
-    const callId = await sender.send(share);
-    await sender.choose(callId, 'send-anyway');
-    expect(await recipientOf(sender, callId)).toMatchObject({ contactCode: null });
     const render = createRenderPageAction({ isEnabled: () => true, sharePages: sender.runtime });
-    const result = await render({ html: '<p>Page</p>', share }, { sessionId: 'ses_1', callId });
-    expect(result.shared.recipients).toEqual([{ label: 'Yulia', status: 'failed' }]);
-    expect(result.note).toContain('Yulia: failed; see the card');
+    const input = { html: '<p>Page</p>', share: { recipients: ['Yulia <yulia@example.com>'] } };
+    const context = { sessionId: 'ses_1', callId: 'refused' };
+    const message = "Pages can't go to this person's account; share a link with a PIN instead";
+    service.client.lookup.mockResolvedValueOnce(null);
+    await expect(render(input, context)).rejects.toMatchObject({ statusCode: 403, code: 'delivery_not_allowed', message });
+    await expect(sender.view(context.callId)).rejects.toMatchObject({ statusCode: 404 });
+    await render(input, context);
+    service.client.send.mockRejectedValueOnce(new AccountPagesError('refused', 403, { error: 'delivery_not_allowed' }));
+    await sender.runtime.uploadDocument(context.sessionId, context.callId, input);
+    expect(await recipientOf(sender, context.callId)).toMatchObject({ status: 'no-account', pin: null, link: null });
+    expect(service.shares.size).toBe(0);
+    const result = await render(input, context);
+    expect(result.note).toContain(message);
+    expect(result.note).not.toMatch(/delivered/i);
+    expect((await sender.useLink(context.callId)).recipients[0]).toMatchObject({ status: 'open', delivery: 'link' });
   });
 
-  it('holds changed keys for comparing, refuses a rollback, waits on a person without an account, and turns to a link only when asked', async () => {
+  it('offers a PIN link when the pinned account keys change and refuses a rolled-back chain', async () => {
     const { service, sender, yulia } = await setup({ recipientDevices: 2 });
-    const first = await sender.send({ recipients: ['yulia@example.com'] });
-    await sender.choose(first, 'compared');
-    expect(await recipientOf(sender, first)).toMatchObject({ status: 'open', contact: 'confirmed' });
-
-    const reset = { ...yulia, ...(await buildChain(yulia.accountId, yulia.devices)) };
-    service.publish(reset, 'yulia@example.com');
-    const changed = await sender.send({ recipients: ['yulia@example.com'] });
-    const held = await recipientOf(sender, changed);
-    expect(held).toMatchObject({ status: 'confirm', confirm: { reason: 'keys-changed' } });
-    expect(held.confirm.previousSafetyCode).not.toBe(held.confirm.safetyCode);
-    await expect(sender.choose(changed, 'send-anyway')).rejects.toMatchObject({ statusCode: 409, code: 'compare_required' });
-    const sends = service.client.send.mock.calls.length;
-    await sender.choose(changed, 'compared');
-    expect(await recipientOf(sender, changed)).toMatchObject({ status: 'open', contact: 'confirmed', contactCode: { status: 'current' } });
-    expect(service.client.send).toHaveBeenCalledTimes(sends + 1);
-    const older = await recipientOf(sender, first);
-    expect(older.contactCode).toMatchObject({ root: expect.not.stringMatching(held.confirm.root), status: 'superseded' });
-    await expect(sender.choose(first, 'compared', { accountId: older.contactCode.accountId, root: older.contactCode.root })).rejects.toMatchObject({ statusCode: 409, code: 'safety_code_changed' });
-    await expect(sender.choose(first, 'compared', { accountId: older.contactCode.accountId, root: held.confirm.root })).rejects.toMatchObject({ statusCode: 409, code: 'safety_code_changed' });
-
-    service.publish({ ...reset, heads: reset.heads.slice(0, 1) }, 'yulia@example.com');
+    await sender.send({ recipients: ['yulia@example.com'] });
+    service.publish({ ...yulia, heads: yulia.heads.slice(0, 1) }, 'yulia@example.com');
     const rolledBack = await sender.send({ recipients: ['yulia@example.com'] });
     expect(await recipientOf(sender, rolledBack)).toMatchObject({ status: 'failed', error: expect.stringContaining('rollback') });
-    expect(service.client.send).toHaveBeenCalledTimes(sends + 1);
-
-    const nobody = await sender.send({ recipients: ['Olha <olha@example.com>'] });
-    expect(await recipientOf(sender, nobody)).toMatchObject({ status: 'no-account', delivery: 'account' });
-    const linked = await sender.choose(nobody, 'use-link');
-    expect(linked.recipients[0]).toMatchObject({ delivery: 'link', status: 'open', link: expect.stringContaining('/p/') });
+    service.publish({ ...yulia, ...(await buildChain(yulia.accountId, yulia.devices)) }, 'yulia@example.com');
+    const changed = await sender.send({ recipients: ['yulia@example.com'] });
+    expect(await recipientOf(sender, changed)).toMatchObject({ status: 'confirm' });
+    expect(service.client.send).toHaveBeenCalledTimes(1);
+    expect((await sender.useLink(changed)).recipients[0]).toMatchObject({ status: 'open', delivery: 'link' });
   });
 
   it('delivers a verified answer once, and drops a forged one, one from a device the page did not go to, and a second one', async () => {
     const { service, sender, yulia } = await setup({ recipientDevices: 2 });
     const callId = await sender.send({ recipients: ['Yulia <yulia@example.com>'] });
-    await sender.choose(callId, 'send-anyway');
     const [shareId] = service.shares.keys();
 
     const recipient = await createRecipient({ service, account: yulia });
@@ -472,7 +393,7 @@ describe('pages to a person in another account', () => {
     expect(await recipientOf(sender, third)).toMatchObject({ status: 'answered', answerSummary: 'Fine' });
     expect(sender.postSynthetic).toHaveBeenCalledTimes(1);
     const text = sender.postSynthetic.mock.calls[0][1].text;
-    expect(text).toContain('verified="true" contact="unconfirmed" delivery="account"');
+    expect(text).toContain('verified="true" delivery="account"');
     expect(text).toContain('"choice":"b"');
 
     const thirdShare = [...service.shares.values()].find((entry) => entry.closed && entry.shareId !== shareId && entry.shareId !== secondShare);
@@ -491,7 +412,6 @@ describe('pages to a person in another account', () => {
     const denis = await newAccount(1, 'Denis');
     service.publish(denis, 'denis@example.com');
     const callId = await sender.send({ recipients: ['yulia@example.com'] });
-    await sender.choose(callId, 'send-anyway');
     const share = [...service.shares.values()][0];
 
     share.visibleTo.push(denis.accountId);
@@ -529,7 +449,6 @@ describe('pages to a person in another account', () => {
     const enterprise = { on: false };
     const sender = await createSender({ service, account: senderAccount, enterprise });
     const callId = await sender.send({ recipients: ['yulia@example.com'] });
-    await sender.choose(callId, 'send-anyway');
     const recipient = await createRecipient({ service, account: yulia, enterprise });
     const [page] = await recipient.sync();
 
@@ -550,12 +469,11 @@ describe('pages to a person in another account', () => {
     const callId = await sender.send({ recipients: ['yulia@example.com'], message: 'Can you look at **this**?' }, null);
     expect(await sender.view(callId)).toMatchObject({ kind: 'message', message: 'Can you look at **this**?', recipients: [{ status: 'draft' }] });
     await expect(sender.runtime.uploadDocument('ses_1', callId, { html: '<p>x</p>' })).rejects.toMatchObject({ statusCode: 409 });
-    expect(service.calls).toEqual([]);
+    expect(service.client.send).not.toHaveBeenCalled();
 
     await sender.runtime.sendMessage('ses_1', callId, { message: 'Can you look at this today?' });
     await sender.runtime.uploadDocument('ses_1', callId, { html: '<p>Can you look at this today?</p>', source: { format: 'html', text: 'ignored' } });
-    expect(await recipientOf(sender, callId)).toMatchObject({ status: 'confirm' });
-    await sender.choose(callId, 'send-anyway');
+    expect(await recipientOf(sender, callId)).toMatchObject({ status: 'open' });
 
     const recipient = await createRecipient({ service, account: yulia });
     const [page] = await recipient.sync();
@@ -565,79 +483,29 @@ describe('pages to a person in another account', () => {
     expect(sender.postSynthetic.mock.calls[0][1].text).toContain('Reply: "Sure, after lunch"');
   });
 
-  it('treats an email with no binding as a first contact, even when the directory points it at an account pinned under another email', async () => {
+  it('binds another eligible email to an account already pinned under a different email', async () => {
     const { service, sender, yulia } = await setup();
-    const first = await sender.send({ recipients: ['yulia@example.com'] });
-    await sender.choose(first, 'compared');
+    await sender.send({ recipients: ['yulia@example.com'] });
     service.publish(yulia, 'other@example.com');
     const callId = await sender.send({ recipients: ['other@example.com'] });
-    expect(await recipientOf(sender, callId)).toMatchObject({ status: 'confirm', confirm: { reason: 'first-contact', accountId: yulia.accountId, root: yulia.root } });
-    await sender.choose(callId, 'send-anyway');
+    expect(await recipientOf(sender, callId)).toMatchObject({ status: 'open' });
     expect((await sender.contacts.get(sender.own, yulia.accountId)).emails).toEqual(['yulia@example.com', 'other@example.com']);
   });
 
-  it('refuses a choice made on a safety code other than the pending one', async () => {
-    const { service, sender, yulia } = await setup();
-    const callId = await sender.send({ recipients: ['yulia@example.com'] });
-    await expect(sender.choose(callId, 'send-anyway', { root: 'A'.repeat(43) })).rejects.toMatchObject({ statusCode: 409, code: 'safety_code_changed' });
-    const replaced = { ...yulia, ...(await buildChain(yulia.accountId, yulia.devices)) };
-    service.publish(replaced, 'yulia@example.com');
-    await expect(sender.choose(callId, 'send-anyway')).rejects.toMatchObject({ statusCode: 409, code: 'safety_code_changed' });
-    expect(await recipientOf(sender, callId)).toMatchObject({ status: 'confirm', confirm: { root: replaced.root } });
-    expect(service.client.send).not.toHaveBeenCalled();
-    expect(await sender.contacts.get(sender.own, yulia.accountId)).toBeNull();
-  });
-
-  it('pins a sender only when the recipient says the codes match, for the root they saw', async () => {
-    const { service, sender, senderAccount, yulia } = await setup();
-    const first = await sender.send({ recipients: ['yulia@example.com'] });
-    await sender.choose(first, 'send-anyway');
-    const recipient = await createRecipient({ service, account: yulia });
-    const [page] = await recipient.sync();
-    expect(page.sender).toMatchObject({ label: 'Bohdan T', contact: 'unconfirmed', accountId: senderAccount.accountId, root: senderAccount.root });
-    expect(await recipient.contacts.get(yulia.accountId, senderAccount.accountId)).toBeNull();
+  it('refuses a head that does not extend the stored pin', async () => {
+    const { service, sender, yulia } = await setup({ recipientDevices: 2 });
+    service.publish({ ...yulia, heads: yulia.heads.slice(0, 1) }, 'yulia@example.com');
     await sender.send({ recipients: ['yulia@example.com'] });
-    expect((await recipient.sync()).map((entry) => entry.sender.contact)).toEqual(['unconfirmed', 'unconfirmed']);
-    await expect(recipient.received.compareSender(page.receivedId, { root: 'A'.repeat(43) })).rejects.toMatchObject({ code: 'safety_code_changed' });
-    await recipient.received.compareSender(page.receivedId, { root: senderAccount.root });
-    expect(await recipient.contacts.get(yulia.accountId, senderAccount.accountId)).toMatchObject({ root: senderAccount.root, confirmed: true });
-    expect((await recipient.received.list()).pages.map((entry) => entry.sender.contact)).toEqual(['confirmed', 'confirmed']);
-  });
-
-  it('serializes contact writes and refuses a stale root or a head that does not extend the pin', async () => {
-    const dataDir = await tempDir();
-    const contacts = createContactStore({ fsPromises: fs, path, dataDir });
-    const [one, two] = await Promise.all([newAccount(2, 'One'), newAccount(1, 'Two')]);
-    const verified = (account, heads = account.heads) => ({ accountId: account.accountId, root: account.root, incarnation: account.incarnation, head: { seq: heads.length, digest: '' }, devices: [], newest: null });
-    const firstHead = { ...verified(one, one.heads.slice(0, 1)), head: { seq: 1, digest: await headDigest(one.heads[0].bytes) } };
-    await Promise.all([
-      contacts.pin('own', firstHead, { email: 'one@x.io', emailOwner: null, label: 'One', name: null, confirmed: false, replaces: null }),
-      contacts.pin('own', { ...verified(two), head: { seq: 1, digest: await headDigest(two.heads[0].bytes) } }, { email: 'two@x.io', emailOwner: null, label: 'Two', name: null, confirmed: false, replaces: null }),
-    ]);
-    expect(await contacts.byEmail('own', 'one@x.io')).toMatchObject({ accountId: one.accountId });
-    expect(await contacts.byEmail('own', 'two@x.io')).toMatchObject({ accountId: two.accountId });
-    await expect(contacts.markConfirmed('own', one.accountId, two.root)).rejects.toMatchObject({ code: 'safety_code_changed' });
-    await expect(contacts.pin('own', { ...firstHead, root: two.root }, { email: null, emailOwner: null, label: 'x', name: null, confirmed: true, replaces: null })).rejects.toMatchObject({ code: 'safety_code_changed' });
-    await expect(contacts.pin('own', { ...firstHead, accountId: 'acc_third', root: two.root }, { email: 'two@x.io', emailOwner: null, label: 'x', name: null, confirmed: false, replaces: null })).rejects.toMatchObject({ code: 'safety_code_changed' });
-    const fork = await buildChain(one.accountId, one.devices);
-    expect(await contacts.resolve('own', { accountId: one.accountId, heads: [one.heads[0], fork.heads[1]], email: null, name: null })).toMatchObject({ outcome: 'refused' });
-    expect((await contacts.get('own', one.accountId)).head.seq).toBe(1);
-    const [ready, replaced] = await Promise.all([
-      contacts.resolve('own', { accountId: one.accountId, heads: one.heads, email: 'one@x.io', name: null }),
-      contacts.pin('own', { ...verified(one), root: fork.root, head: { seq: 1, digest: await headDigest(fork.heads[0].bytes) } }, { email: null, emailOwner: null, label: 'One', name: null, confirmed: true, replaces: one.root }),
-    ]);
-    expect(replaced).toBeUndefined();
-    expect(ready).toMatchObject({ outcome: 'ready', contact: { head: { seq: 2 } } });
-    expect(ready.contact.devices.map((device) => device.id)).toEqual(one.devices.map((device) => device.id));
-    expect(await contacts.resolve('own', { accountId: one.accountId, heads: one.heads, email: 'one@x.io', name: null })).toMatchObject({ outcome: 'keys-changed' });
-    expect(await contacts.get('own', one.accountId)).toMatchObject({ root: fork.root, emails: ['one@x.io'] });
+    const fork = await buildChain(yulia.accountId, yulia.devices);
+    service.publish({ ...yulia, heads: [yulia.heads[0], fork.heads[1]] }, 'yulia@example.com');
+    expect(await recipientOf(sender, await sender.send({ recipients: ['yulia@example.com'] }))).toMatchObject({ status: 'failed' });
+    expect(service.client.send).toHaveBeenCalledTimes(1);
   });
 
   it('keeps the sealed share across a failed post and posts the same one again', async () => {
     const { service, sender } = await setup();
-    const callId = await sender.send({ recipients: ['yulia@example.com'] });
     service.failNext.push({ name: 'send', status: 503, error: 'unavailable' });
-    await sender.choose(callId, 'send-anyway');
+    const callId = await sender.send({ recipients: ['yulia@example.com'] });
     expect(await recipientOf(sender, callId)).toMatchObject({ status: 'failed' });
     const [shareId] = service.shares.keys();
     const sealedFiles = (await fs.readdir(path.join(sender.dataDir, 'share-pages'))).filter((name) => name.endsWith('.sealed'));
@@ -651,7 +519,6 @@ describe('pages to a person in another account', () => {
   it('records an answer the atomic close refused to delete before saying they answered', async () => {
     const { service, sender, yulia } = await setup();
     const callId = await sender.send({ recipients: ['yulia@example.com'] });
-    await sender.choose(callId, 'send-anyway');
     const recipient = await createRecipient({ service, account: yulia });
     const [page] = await recipient.sync();
     await recipient.received.answer(page.receivedId, { summary: 'Done', data: { choice: 'a' } });
@@ -665,6 +532,7 @@ describe('pages to a person in another account', () => {
     const seen = [];
     const fetchImpl = async (url) => {
       seen.push(String(url));
+      if (String(url).endsWith('/v1/account')) return Response.json({ account: { pageDelivery: true } });
       if (String(url).endsWith('/a/inbox')) {
         return new Response(JSON.stringify({ shares: ['s1aaaaaaaaaaaaaaaaaaaa', 's2aaaaaaaaaaaaaaaaaaaa'].map((shareId) => ({ shareId, fromAccountId: 'acc_x', kind: 'page', wantsAnswer: true, expiresAt: 9e12, createdAt: 1, status: 'open' })) }), { status: 200 });
       }
@@ -680,9 +548,9 @@ describe('pages to a person in another account', () => {
     });
     inbox.attach({ ...keysFor(yulia), status: () => [] });
     await inbox.sync(yulia.accountId);
-    expect(seen).toEqual([`${BASE}/a/inbox`, `${BASE}/a/s1aaaaaaaaaaaaaaaaaaaa`]);
+    expect(seen).toEqual([`https://api.test/v1/account`, `${BASE}/a/inbox`, `${BASE}/a/s1aaaaaaaaaaaaaaaaaaaa`]);
     await expect(client.heads({ accountId: 'a', apiUrl: 'https://api.test', token: 't', deviceId: 'd' }, 'acc_x')).rejects.toMatchObject({ code: 'enterprise_mode' });
-    expect(seen).toHaveLength(2);
+    expect(seen).toHaveLength(3);
   });
 
   it('sends account requests only to the account relay tied to the account API', async () => {
@@ -705,12 +573,37 @@ describe('pages to a person in another account', () => {
     await expect(client.inbox({ accountId: 'a', apiUrl: 'https://elsewhere.test', token: 'tok', deviceId: 'd' })).rejects.toMatchObject({ code: 'no_account_relay' });
   });
 
+  it('reads the signed-in account capability and requires explicit directory permission for a recipient', async () => {
+    const credential = { accountId: 'a', apiUrl: 'https://api.test', token: 'tok', deviceId: 'd' };
+    let account = {};
+    let directory = {};
+    let lookupStatus = 200;
+    const client = createAccountPagesClient({
+      fetchImpl: async (url) => {
+        if (String(url) === 'https://api.test/v1/account') return Response.json({ account });
+        expect(String(url)).toBe('https://api.test/v1/people?email=yulia%40example.com');
+        return Response.json({ accountId: 'acc_yulia', keyspace: { incarnation: 'inc', heads: [] }, ...directory }, { status: lookupStatus });
+      },
+      relayFor: () => BASE,
+      isEnterpriseMode: () => false,
+    });
+    await expect(client.deliveryAvailable(credential)).resolves.toBe(false);
+    account = { pageDelivery: true };
+    await expect(client.deliveryAvailable(credential)).resolves.toBe(true);
+    await expect(client.lookup(credential, 'yulia@example.com')).resolves.toBeNull();
+    directory = { deliveryAllowed: false };
+    await expect(client.lookup(credential, 'yulia@example.com')).resolves.toBeNull();
+    directory = { deliveryAllowed: true };
+    await expect(client.lookup(credential, 'yulia@example.com')).resolves.toMatchObject({ accountId: 'acc_yulia' });
+    lookupStatus = 403;
+    await expect(client.lookup(credential, 'yulia@example.com')).resolves.toBeNull();
+  });
+
   it('never fetches an imported or refused share again, after a restart too, and keeps account pages from pushing out link pages', async () => {
     const { service, sender, yulia } = await setup();
     const denis = await newAccount(1, 'Denis');
     service.publish(denis, 'denis@example.com');
     const callId = await sender.send({ recipients: ['yulia@example.com'] });
-    await sender.choose(callId, 'send-anyway');
     const share = [...service.shares.values()][0];
     share.visibleTo.push(denis.accountId);
     const intruder = await createRecipient({ service, account: denis });
@@ -739,9 +632,8 @@ describe('pages to a person in another account', () => {
   it('treats a share whose post failed as maybe posted: polls it, keeps the sealed copy until posted is saved, and withdraws it atomically', async () => {
     const { service, sender, yulia } = await setup();
     const sealedFiles = async () => (await fs.readdir(path.join(sender.dataDir, 'share-pages'))).filter((name) => name.endsWith('.sealed'));
-    const first = await sender.send({ recipients: ['yulia@example.com'] });
     service.failNext.push({ name: 'send', status: 504, error: 'timeout' });
-    await sender.choose(first, 'send-anyway');
+    const first = await sender.send({ recipients: ['yulia@example.com'] });
     expect(await recipientOf(sender, first)).toMatchObject({ status: 'failed' });
     expect(await sealedFiles()).toHaveLength(1);
     await sender.runtime.poll();
@@ -763,7 +655,6 @@ describe('pages to a person in another account', () => {
   it('uses the atomic close for resend and use-link, never the destructive one', async () => {
     const { service, sender } = await setup();
     const callId = await sender.send({ recipients: ['yulia@example.com'] });
-    await sender.choose(callId, 'send-anyway');
     await sender.runtime.resendRecipient('ses_1', callId, 'r1');
     expect(service.client.closeIfUnanswered).toHaveBeenCalledTimes(1);
     service.failNext.push({ name: 'send', status: 504, error: 'timeout' });
@@ -779,29 +670,22 @@ describe('pages to a person in another account', () => {
   it('does not report the background fetch as opened', async () => {
     const { service, sender } = await setup();
     const callId = await sender.send({ recipients: ['yulia@example.com'] });
-    await sender.choose(callId, 'send-anyway');
     [...service.shares.values()][0].opens = [{ deviceId: 'dev_x', at: 5 }];
     await sender.runtime.poll();
     expect(await recipientOf(sender, callId)).toMatchObject({ status: 'open', opens: [] });
   });
 
-  it('serves account pages only to their signed-in account and device, scopes a comparison to it, and forgets them at sign-out', async () => {
-    const { service, sender, senderAccount, yulia } = await setup();
+  it('serves account pages only to their signed-in account and device and forgets them at sign-out', async () => {
+    const { service, sender, yulia } = await setup();
     const olha = await newAccount(1, 'Olha');
     service.publish(olha, 'olha@example.com');
-    const toYulia = await sender.send({ recipients: ['yulia@example.com'] });
-    await sender.choose(toYulia, 'send-anyway');
-    const toOlha = await sender.send({ recipients: ['olha@example.com'] });
-    await sender.choose(toOlha, 'send-anyway');
+    await sender.send({ recipients: ['yulia@example.com'] });
+    await sender.send({ recipients: ['olha@example.com'] });
     const ready = new Set([yulia.accountId, olha.accountId]);
     const both = await createRecipient({ service, account: yulia, keys: keysForMany([yulia, olha], ready) });
     await both.inbox.sync(olha.accountId);
     const pages = await both.sync();
     expect(pages).toHaveLength(2);
-    await both.received.compareSender(pages[0].receivedId, { root: senderAccount.root });
-    const contacts = (await both.received.list()).pages.map((entry) => entry.sender.contact).sort();
-    expect(contacts).toEqual(['confirmed', 'unconfirmed']);
-
     ready.delete(olha.accountId);
     expect((await both.received.list()).pages).toHaveLength(1);
     await both.inbox.forgetAccount(olha.accountId);
@@ -813,9 +697,8 @@ describe('pages to a person in another account', () => {
 
   it('keeps a maybe posted share pollable when checking its answer fails for a moment, and never closes it unchecked', async () => {
     const { service, sender, yulia } = await setup();
-    const callId = await sender.send({ recipients: ['yulia@example.com'] });
     service.failNext.push({ name: 'send', status: 504, error: 'timeout' });
-    await sender.choose(callId, 'send-anyway');
+    const callId = await sender.send({ recipients: ['yulia@example.com'] });
     const recipient = await createRecipient({ service, account: yulia });
     const [page] = await recipient.sync();
     await recipient.received.answer(page.receivedId, { summary: 'Yes', data: { choice: 'a' } });
@@ -834,7 +717,6 @@ describe('pages to a person in another account', () => {
   it('keeps account pages out of the link namespace: a pasted link never returns or changes one', async () => {
     const { service, sender, yulia } = await setup();
     const callId = await sender.send({ recipients: ['yulia@example.com'] });
-    await sender.choose(callId, 'send-anyway');
     const recipient = await createRecipient({ service, account: yulia });
     const [page] = await recipient.sync();
     expect(page.receivedId).toMatch(/^ra_/);
@@ -847,9 +729,8 @@ describe('pages to a person in another account', () => {
 
   it('closes the fallback link when it is cancelled after a maybe posted account share', async () => {
     const { service, sender } = await setup();
-    const callId = await sender.send({ recipients: ['yulia@example.com'] });
     service.failNext.push({ name: 'send', status: 504, error: 'timeout' });
-    await sender.choose(callId, 'send-anyway');
+    const callId = await sender.send({ recipients: ['yulia@example.com'] });
     const linked = await sender.runtime.chooseContact('ses_1', callId, 'r1', { action: 'use-link' });
     expect(linked.recipients[0]).toMatchObject({ delivery: 'link', status: 'open' });
     await sender.runtime.cancelRecipient('ses_1', callId, 'r1');
@@ -858,9 +739,8 @@ describe('pages to a person in another account', () => {
 
   it('keeps a withdrawn maybe posted share until its deadline, closes it when the late upload lands, and delivers an answer that came first', async () => {
     const { service, sender, yulia } = await setup();
-    const late = await sender.send({ recipients: ['yulia@example.com'] });
     service.failNext.push({ name: 'send', status: 504, error: 'timeout', defer: true });
-    await sender.choose(late, 'send-anyway');
+    const late = await sender.send({ recipients: ['yulia@example.com'] });
     await sender.runtime.cancelRecipient('ses_1', late, 'r1');
     expect(await recipientOf(sender, late)).toMatchObject({ status: 'cancelled' });
     service.land();
@@ -903,7 +783,6 @@ describe('pages to a person in another account', () => {
   it('refuses a page whose fields do not decode, once, instead of fetching it again', async () => {
     const { service, sender, yulia } = await setup();
     const callId = await sender.send({ recipients: ['yulia@example.com'] });
-    await sender.choose(callId, 'send-anyway');
     service.client.share.mockImplementationOnce(async () => {
       throw new AccountCoreError('unsupported-format', 'Invalid base64url length');
     });
@@ -915,9 +794,8 @@ describe('pages to a person in another account', () => {
 
   it('describes an answer from a withdrawn account share by that share, even after the person switched to a link', async () => {
     const { service, sender, yulia } = await setup();
-    const callId = await sender.send({ recipients: ['yulia@example.com'] });
     service.failNext.push({ name: 'send', status: 504, error: 'timeout', defer: true });
-    await sender.choose(callId, 'send-anyway');
+    const callId = await sender.send({ recipients: ['yulia@example.com'] });
     const linked = await sender.runtime.chooseContact('ses_1', callId, 'r1', { action: 'use-link' });
     expect(linked.recipients[0]).toMatchObject({ delivery: 'link', status: 'open' });
     service.land();
@@ -927,7 +805,7 @@ describe('pages to a person in another account', () => {
     await sender.runtime.poll();
     expect(await recipientOf(sender, callId)).toMatchObject({ delivery: 'link', status: 'answered', answerSummary: 'From my account' });
     const text = sender.postSynthetic.mock.calls.at(-1)[1].text;
-    expect(text).toContain('verified="true" contact="unconfirmed" delivery="account"');
+    expect(text).toContain('verified="true" delivery="account"');
     expect(text).not.toContain('verified="false"');
   });
 });

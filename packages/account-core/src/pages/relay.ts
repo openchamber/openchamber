@@ -117,6 +117,17 @@ const call = async <Schema extends z.ZodType>(endpoint: PageEndpoint, schema: Sc
   return result.data;
 };
 
+const accountDeliverySchema = z.object({ account: z.object({ pageDelivery: z.boolean().catch(false) }) });
+
+export const fetchAccountPageDelivery = async (api: PageEndpoint): Promise<boolean> => {
+  try {
+    return (await call(api, accountDeliverySchema, '/v1/account')).account.pageDelivery;
+  } catch (error) {
+    if (error instanceof PageEndpointError && (error.status === 403 || error.status === 404)) return false;
+    throw error;
+  }
+};
+
 export const fetchAccountHeads = async (api: PageEndpoint, accountId: string): Promise<SignedHead[]> => {
   const reply = await call(api, z.object({ incarnation: z.string(), heads: z.array(z.object({ bytes: b64, signature: b64 })) }), `/v1/people/${encodeURIComponent(accountId)}/heads?after=0`);
   return decoded(() => reply.heads.map((head) => ({ bytes: fromBase64Url(head.bytes), signature: fromBase64Url(head.signature) })));

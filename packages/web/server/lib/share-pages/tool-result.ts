@@ -26,12 +26,12 @@ export const shareToolSnapshot = ({ expiresAt, recipients }: ShareGroup) => ({
 
 const recipientStatusText = (recipient: RecipientToolStatus) => {
   switch (recipient.status) {
-    case 'confirm': return `awaiting your approval: compare ${recipient.label}'s safety code and send from the card`;
-    case 'no-account': return `needs a decision: no OpenChamber account for ${recipient.email}; send a link from the card`;
+    case 'confirm': return 'not sent; use the link and PIN option in the card';
+    case 'no-account': return RECIPIENT_DELIVERY_REFUSAL;
     case 'draft': return 'draft: nothing is sent until you press Send in the card';
     case 'preparing': return "being prepared; the card shows when it's sent or if it needs you to act";
     case 'link-ready': return 'link ready: copy the link and PIN from the card and send them yourself';
-    case 'sent': return 'sent';
+    case 'sent': return 'delivered to their OpenChamber account';
     case 'failed': return 'failed; see the card';
     case 'expired': return 'expired; see the card';
     case 'cancelled': return 'withdrawn';
@@ -47,3 +47,4 @@ export const renderShareResult = (title: string, { recipients, expiresAt }: Retu
     "Each answer arrives later in this session as an <openchamber-share-answer> message. End your turn or go on with other work; don't wait, poll or ask the user to paste the answer.",
   ].join('\n'),
 });
+import { RECIPIENT_DELIVERY_REFUSAL } from './account-client.js';

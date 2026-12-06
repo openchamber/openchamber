@@ -14,7 +14,7 @@ crypto, the signed relay calls, polling, delivery and the card's routes.
   recipients, expiresAt }, note }`. Each recipient carries its label and
   status when the tool returns; an account share is `sent` only after the
   relay accepts it, and a relay link is `link-ready` for the author to forward.
-  The tool omits links, PINs and safety codes; those stay in the card.
+  The tool omits links and PINs; those stay in the card.
 - The chat (packages/ui) builds the shared document, a self-contained HTML page
   with its renderer and bootstrap, and posts it. This module seals and uploads
   it; it does not build documents.
@@ -42,14 +42,10 @@ crypto, the signed relay calls, polling, delivery and the card's routes.
 - `test-support/live-pages.ts`: the live test of account pages against
   staging, run by hand (macOS): `bun
   server/lib/share-pages/test-support/live-pages.ts --backend
-  <openchamber-website>/apps/api` from `packages/web`. It provisions three
-  accounts through wrangler D1, starts three servers with a managed OpenCode
-  each, calls the render tool as the agent does (the bearer token is read from
-  the managed OpenCode's launch environment with the bundled
-  `opencode-process-probe`, as adoption does, since the process renames its
-  title), and deletes the accounts at the end. The OpenCode config allows only
-  `opencode-go` with no key, so the turn a delivered answer resumes fails
-  without reaching a model.
+  <openchamber-website>/apps/api` from `packages/web`. It provisions two
+  throwaway accounts through wrangler D1 and checks the account delivery
+  refusal and the working PIN link through separate servers. It deletes the
+  accounts after the check.
 
 ## Contract with the UI
 
@@ -57,12 +53,7 @@ Routes under UI auth, `/api/openchamber/sessions/:sessionId/share-pages/:callId`
 
 - `GET` -> `{ title, kind: page|questionnaire|message|plan, expectAnswer,
   summary, expiresAt, documentState: preparing|ready, message, plan,
-  recipients: [{ recipientId, label, delivery: link|account, email, contact:
-  confirmed|unconfirmed|null, contactCode: { accountId, root, safetyCode, status:
-  current|superseded|blocked }|null (read from the sealed context of a share
-  the relay took; superseded once the pin moved to another root, blocked in
-  enterprise mode), confirm: { reason: first-contact|keys-changed,
-  accountId, root, safetyCode, previousSafetyCode }|null, status:
+  recipients: [{ recipientId, label, delivery: link|account, email, status:
   draft|preparing|confirm|no-account|open|locked|answered|expired|cancelled|failed,
   link, pin, opens, expiresAt, answeredAt, answerSummary, error }] }`. A recipient's `expiresAt`
   is its own link's deadline: the group's, or a later one after a resend.
@@ -97,7 +88,7 @@ Routes under UI auth, `/api/openchamber/sessions/:sessionId/share-pages/:callId`
   cancel, or while the document is still preparing.
 - `GET /api/openchamber/share-pages/waiting` -> `{ pages: [{ sessionId, callId,
   title, documentReady, recipients: [{ recipientId, label, delivery, email,
-  contact, confirm, status, link, pin, sentAt, expiresAt, opens, error }] }]
+  status, link, pin, sentAt, expiresAt, opens, error }] }]
   }`: every recipient of every group that takes an answer, across sessions,
   still a draft, preparing, waiting for a choice (`confirm`, `no-account`),
   open, locked or failed, or expired within the last 7 days (as long as the
@@ -106,26 +97,9 @@ Routes under UI auth, `/api/openchamber/sessions/:sessionId/share-pages/:callId`
   `delivery` says how the page reached the person: `link` (link and PIN) or
   `account`. 403 `enterprise_mode` while sharing is
   unavailable; groups on a relay the policy no longer allows are left out.
-- `POST .../recipients/:recipientId/contact` `{ action: send-anyway|compared|
-  use-link, accountId, root }`: the person's choice for an account recipient,
-  with the `accountId` and `root` of the safety code they were shown
-  (`confirm`, or the contact for a `compared` after the send). `send-anyway`
-  (first contact only) pins their keys unconfirmed, `compared` pins them
-  confirmed (or, after the send, confirms the contact only when the shown
-  account and root equal both the page's sealed context and the current
-  pin), `use-link`
-  needs no root and turns the recipient into a link recipient before
-  anything reached their account. A choice uploads at once when the document
-  is ready. 409 `compare_required` for `send-anyway` on changed keys, 409
-  `safety_code_changed` when the shown code is not the pending one, or the
-  directory's answer no longer matches it. With `also: [{ callId, recipientId
-  }]` (at most 20, `send-anyway` or `compared` only) the same choice covers
-  those pages of the session too (`contact-bundle.ts`): every page, the route's
-  own first, must hold its recipient in `confirm` for a first contact with
-  exactly that `accountId` and `root`, else nothing is applied (409
-  `safety_code_changed`, or `compare_required` for changed keys); then each is
-  applied in turn through the single choice, which checks it again under its
-  group's lock. Answers `{ pages: [{ callId, page }] }`.
+- `POST .../recipients/:recipientId/contact` `{ action: use-link }` changes
+  an unsent account recipient to a PIN link. It withdraws any attempted
+  account delivery first and uploads once the document is ready.
 - `POST .../send` `{ message? }`: sends a message draft; `message` replaces
   the text. The recipients go from `draft` to `preparing` with a new deadline,
   and the chat then posts the document built from the text.
@@ -242,16 +216,35 @@ Every change to a group is broadcast on the OpenChamber control stream as
 
 ## Pages to a person's account
 
-A recipient written with an email (`yulia@example.com`, `Yulia
-<yulia@example.com>`) gets the page in their OpenChamber account instead of a
-link and PIN. The crypto is `@openchamber/account-core` (`page.ts`,
-`people.ts`); the contract is the plan's *Pages to people in another account*
-section. `message` (markdown, free-form reply `{ reply }`) and `plan` (steps,
-answer `{ comments: [{ stepId, text }] }`) replace ui and html in the call;
-the chat still builds and posts the document, with `source: { format:
-message|plan, text, steps? }` built here from the group, not from the post.
+The default delivery method is a link with a PIN. With account delivery
+available, an explicitly addressed email (`yulia@example.com` or `Yulia
+<yulia@example.com>`) can reach an OpenChamber account. The crypto lives in
+`@openchamber/account-core`. `message` (markdown, free-form reply `{ reply }`)
+and `plan` (steps, answer `{ comments: [{ stepId, text }] }`) replace `ui`
+and `html`. The chat builds and posts the document, with `source: { format:
+message|plan, text, steps? }` built from the group.
 The relay gets the group's kind as is, `message` included, because the outer
 kind must match the signed context.
+
+### Where delivery policy is enforced
+
+`GET /v1/account` supplies `account.pageDelivery` for the sending account.
+With that capability, `GET /v1/people?email=…` supplies `deliveryAllowed` for
+that recipient. Both must allow the request before an email recipient is
+shown on a new card. Missing capability and 403/404 refusals fail closed.
+The sending device rechecks the account's capability and fetches fresh
+keys for the selected account id when preparing delivery. A later address
+lookup cannot silently change the recipient. The relay's internal
+`/check-send` request to the account API enforces the final rule
+before storing anything: recipients must be on the same team, with
+cross-team delivery possible only when org policy allows it. Until teams
+exist, the staging allow-list is the team and production refuses all account
+delivery. The check also requires an active recipient account with storage
+and a live enrolled device and enforces the rates (200/day, 50/day to one
+recipient). No picker makes the policy decision. `403 delivery_not_allowed`
+means that the sender must share a PIN link.
+
+### Implementation
 
 - `account-client.ts` is the server's account client. The sender's wire
   shapes live here (`GET /v1/people?email=`, `POST /a`, `POST /a/states`,
@@ -271,16 +264,9 @@ kind must match the signed context.
   It is never the link-share relay setting, so the account token never goes
   to a relay the user typed in.
 - `contacts.ts` keeps `<dataDir>/share-pages/contacts.json` (`0600`) per own
-  account: contacts by account id with email bindings, label, directory name,
-  root, incarnation, pinned head, `confirmed`. It serves both directions.
-  Every check and change is one read-check-write step queued on the file
-  (`json-file.ts`): a chain is verified against the pin as it is inside that
-  step, and the devices returned come from that verification; a pin refuses a
-  record whose root is neither the chosen one nor the one the person saw
-  replaced, moves an email from another account only when the person saw it
-  bound there, and keeps the account's own email bindings when its root is
-  replaced; a head moves only along a chain that extends the current pin;
-  confirming refuses another root.
+  account, with account ids, email bindings, roots and pinned heads. The
+  store checks and updates a send's pin in one queued operation. The pin
+  records cryptographic continuity and never grants delivery permission.
 - `account-send.ts` resolves the contact, seals, wraps for every active
   device of the newest head, signs the manifest, persists the share and posts
   it, and accepts answers. `runtime.ts` calls it where a recipient is
@@ -298,17 +284,11 @@ kind must match the signed context.
 
 Invariants:
 
-- Nothing is sealed or posted before a person's choice. An email binds to a
-  contact only through a choice: an email with no binding is a first contact
-  even when the directory points it at an account pinned under another
-  email, and the choice adds the binding. Changed keys (another root, or
-  another account for a bound email) hold the recipient in `confirm` with old
-  and new code and need `compared`; a rollback, fork or broken chain fails
-  it; no account holds it in `no-account`. The choice names the root the
-  person saw, and applies only while that is still the pending candidate.
-  Turning to a link is only `use-link`, which withdraws any account share
-  first and starts the link with a fresh relay lifecycle (no share id, not
-  closed), so cancelling the link closes it on the link relay.
+- A permitted first send pins the directory keys silently and uploads.
+  An existing pin must extend along its signed chain. Changed keys offer
+  the link with a PIN, and a rollback, fork or broken chain fails the send.
+  A previously pending first-contact check can switch to a PIN link; it
+  never sends on upgrade alone.
 - A sealed share is on disk before it is posted: its id, key, context,
   wraps and signature in the group, the document ciphertext in
   `<groupId>.<recipientId>.sealed`, removed only after `posted` is saved. A
@@ -346,23 +326,20 @@ Invariants:
 - Account delivery reports no opens: the recipient's device fetches the page
   in the background, so a fetch is not a person opening it. The recipient
   stays open until answered.
-- The answer message says `verified="true"`, `delivery="account"` and
-  `contact="confirmed|unconfirmed"`, under the label the user gave.
+- The answer message says `verified="true"` and `delivery="account"` under the
+  label the user gave, based on the verified signature of a recipient device.
 - The recipient opens a page only when its context names this account and
-  root, the sender's chain verifies (against the pin kept for them, or from
-  its first head when there is none), the manifest is signed by an active
-  device of that chain, and the wrap opens with this device's key. Nothing is
-  pinned on receipt: the page keeps the sender's candidate (account, root,
-  head) and shows the name from the signed context (`from.name`) as
-  `unconfirmed`; only the recipient's "codes match" for that root pins the
-  sender, confirmed.
+  root, the sender's chain verifies, the manifest is signed by an active
+  device of that chain, and the wrap opens with this device's key. After
+  the first successful open the sender's root is kept silently. Pages signed
+  under a changed root show a warning and leave the existing pin intact.
 - An imported, refused or gone share is never fetched again, across
   restarts. A share whose fields do not decode is refused, not retried. Account pages have their own 100-page retention, so they never
   push out link pages.
 - A received account page belongs to the account and device that received
-  it: list, detail, document, answer and compare serve it only while that
-  account is signed in with ready keys on this device under the same device
-  id, and a comparison changes only that account's pages.
+  it: list, detail, document and answer serve it only while that account is
+  signed in with ready keys on this device under the same device id. Inbox
+  updates use the account service's delivery capability.
 - Enterprise mode turns account pages off altogether, even with a pinned
   relay: creating a group with an email, uploading, polling, withdrawing, the
   inbox, opening and answering refuse with `enterprise_mode` or skip, and the
@@ -398,15 +375,9 @@ Routes under UI auth, `/api/openchamber/received-pages`:
   submittedAt }` and posts it. 409 after an answer, for a page that takes
   none, or when the relay no longer takes one (`code: page_<status>`).
 
-- `POST /:id/contact` `{ root }`: the person compared the sender's safety
-  code shown for `root`; the sender is pinned confirmed and their pages with
-  that root say so. 409 `safety_code_changed` for another root or when the
-  sender's keys no longer lead to it. Account pages only.
-
 A page is `{ receivedId, host, status: open|locked|answered|expired|
 cancelled|missing, kind, wantsAnswer, expiresAt, attemptsLeft, opened, title,
-source, answer, via: link|account, sender: { label, accountId, root, contact:
-confirmed|unconfirmed|keys-changed, safetyCode, previousSafetyCode }|null }`;
+source, answer, via: link|account, sender: { label, contact }|null }`;
 changes are broadcast as `openchamber:received-page` `{ receivedId }`. An
 account page is open from the moment it arrives; its answer goes through the
 same route.
@@ -595,8 +566,9 @@ it as a page.
 
 ### Why there is no switch for sharing outside enterprise mode
 
-Nothing reaches a person until the user copies a link and sends it, and the
-relay stores only ciphertext, so asking the agent to share is the opt-in. A
+For a PIN link, the user copies and sends it. Account delivery requires
+server permission and an explicit email recipient. Both relay paths store
+only ciphertext. A
 Settings switch before the first share would be a step that protects nothing.
 Enterprise mode is the exception, where the policy decides
 (`../enterprise-mode.js`).
@@ -635,6 +607,6 @@ one request per relay, and the relay's own state is authoritative either way.
 - Receiving: web, desktop and both mobile shells through their server; the
   phone opens a page full screen. VS Code has no OpenChamber server, so a
   link stays plain text there.
-- Account pages: sent and received by the server with the account's device
-  keys, so wherever that server runs; the shells only show the card and the
-  received list.
+- Account pages: the server sends or receives with the account's device keys
+  when delivery is available. Capacitor also receives for its own signed-in
+  accounts and opens pages it already has when offline.

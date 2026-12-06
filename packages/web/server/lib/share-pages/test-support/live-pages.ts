@@ -63,7 +63,7 @@ const parse = (text: string): Json => {
 };
 
 const t = Math.floor(Date.now() / 1000);
-const FIRST = { a: 'Alice', b: 'Bee', c: 'Carl' } as const;
+const FIRST = { a: 'Alice', b: 'Bee' } as const;
 type Name = keyof typeof FIRST;
 const newAccount = (name: Name) => ({
   name,
@@ -73,7 +73,7 @@ const newAccount = (name: Name) => ({
   deviceId: `dev_pglv${randomHex(11)}`,
   token: `oc_app_${randomHex(32)}`,
 });
-const accounts = { a: newAccount('a'), b: newAccount('b'), c: newAccount('c') };
+const accounts = { a: newAccount('a'), b: newAccount('b') };
 type Account = (typeof accounts)[Name];
 
 const siteCall = (account: Account, method: string, route: string, body?: JsonObject) => {
@@ -140,6 +140,9 @@ const makeServer = async (account: Account) => {
     pendingRevocations: [],
   }), { mode: 0o600 });
   await fs.writeFile(path.join(dataDir, 'account-sync', 'kinds.json'), JSON.stringify(Object.fromEntries(OFF_KINDS.map((kind) => [kind, false]))));
+  await fs.writeFile(path.join(dataDir, 'settings.json'), JSON.stringify({
+    privateRelay: { enabled: false, relayUrl: `${RELAY.replace('https:', 'wss:')}/ws` },
+  }));
   let child: ChildProcess | null = null;
   let output = '';
   let port = 0;
@@ -256,8 +259,8 @@ const textsOf = (value: Json, found: string[] = []): string[] => {
   return found;
 };
 
-const all = { a: await makeServer(accounts.a), b: await makeServer(accounts.b), c: await makeServer(accounts.c) };
-const { a, b, c } = all;
+const all = { a: await makeServer(accounts.a), b: await makeServer(accounts.b) };
+const { a, b } = all;
 let provisioned = false;
 
 try {
@@ -270,11 +273,8 @@ try {
   provisioned = true;
   log('provisioned', Object.values(accounts).map((account) => `${account.name}=${account.accountId}`).join(' '));
 
-  log('== three servers, each with its own storage');
-  await Promise.all([a.start(), b.start(), c.start()]);
-  log('servers up');
-  const [, bKeys] = await Promise.all([setUpStorage(a), setUpStorage(b), setUpStorage(c)]);
-  const aKeys = await keysOf(a);
+  await Promise.all([a.start(), b.start()]);
+  await Promise.all([setUpStorage(a), setUpStorage(b)]);
 
   const sessionRes = await a.api('POST', `/api/session?directory=${encodeURIComponent(a.project)}`, {});
   const sessionId = String(sessionRes.json.data?.id ?? sessionRes.json.id ?? '');
@@ -287,132 +287,35 @@ try {
   const bee = `Bee <${accounts.b.email}>`;
   const render = (callId: string, input: JsonObject) => a.agentTool(sessionId, callId, { action: 'render.page', ...input });
   const postDocument = (callId: string, html: string, title: string) => a.api('POST', groupRoute(sessionId, callId, '/document'), { html, title, source: { format: 'html', text: html, summary: null } });
-  const receivedOnB = async (title: string) => ((await b.api('GET', '/api/openchamber/received-pages')).json.pages ?? []).find((page: Json) => page.title === title) ?? null;
-  const groupFile = async (callId: string) => {
-    for (const file of await fs.readdir(path.join(a.dataDir, 'share-pages'))) {
-      if (!/^sp_.*\.json$/.test(file)) continue;
-      const group = JSON.parse(await fs.readFile(path.join(a.dataDir, 'share-pages', file), 'utf8'));
-      if (group.callId === callId) return group;
-    }
-    return null;
-  };
+  const title = 'Pick a colour';
+  const html = '<p>Blue or green?</p>';
+  const refusedCall = newCallId();
+  const refused = await render(refusedCall, { title, html, share: { recipients: [bee] } });
+  check(refused.ok === false && String(refused.error?.message).includes('link with a PIN'), 'a throwaway account cannot send to another account');
+  check((await a.api('GET', groupRoute(sessionId, refusedCall))).status === 404, 'no card exists for the refused share');
+  const accountInbox = await relayCall(accounts.b.token, '/a/inbox');
+  check((accountInbox.status === 200 && accountInbox.json.shares?.length === 0) || accountInbox.status === 403, 'nothing reached the account inbox');
 
-  log('== flow 1: a questionnaire to a first contact');
-  const call1 = newCallId();
-  const html1 = '<!doctype html><html><head><title>Pick a colour</title></head><body><h1>Pick a colour</h1><p>Blue or green?</p></body></html>';
-  const rendered1 = await render(call1, { title: 'Pick a colour', html: html1, share: { recipients: [bee], summary: 'Pick a colour' } });
-  check(rendered1.ok === true && JSON.stringify(rendered1.data?.shared?.recipients) === JSON.stringify([{ label: 'Bee', status: 'preparing' }]), `the render call starts preparing a share for Bee (${JSON.stringify(rendered1).slice(0, 300)})`);
-  const posted1 = await postDocument(call1, html1, 'Pick a colour');
-  check(posted1.status === 200, `A posts the document (${posted1.status} ${JSON.stringify(posted1.json).slice(0, 200)})`);
-  const held = await eventually(async () => {
-    const recipient = (await a.api('GET', groupRoute(sessionId, call1))).json.recipients?.[0];
-    return recipient?.status === 'confirm' ? recipient : null;
-  }, 'the first contact holds in confirm');
-  check(held.delivery === 'account' && held.confirm?.reason === 'first-contact', 'the hold is a first contact on account delivery');
-  check(held.confirm.safetyCode === bKeys.safetyCode && held.confirm.root === bKeys.safetyRoot, `the shown safety code is B's own (${held.confirm.safetyCode})`);
-  check(held.confirm.accountId === accounts.b.accountId, 'the hold names B\'s account');
-  check((await groupFile(call1))?.recipients[0].account.shareId === null, 'nothing was sealed before the choice');
-  const chosen = await a.api('POST', groupRoute(sessionId, call1, '/recipients/r1/contact'), { action: 'send-anyway', accountId: held.confirm.accountId, root: held.confirm.root });
-  check(chosen.status === 200 && chosen.json.recipients?.[0]?.status === 'open', `send-anyway uploads at once (${chosen.status} ${chosen.json.recipients?.[0]?.status} ${chosen.json.recipients?.[0]?.error ?? chosen.json.error ?? ''})`);
-  check(chosen.json.recipients[0].contact === 'unconfirmed' && chosen.json.recipients[0].link === null && chosen.json.recipients[0].pin === null, 'the recipient is unconfirmed, with no link or PIN');
-  const page1 = await eventually(() => receivedOnB('Pick a colour'), 'B receives the page in its account', 120_000);
-  check(page1.via === 'account' && page1.status === 'open', 'B\'s page came through the account and is open');
-  check(page1.sender?.label === 'Alice' && page1.sender.contact === 'unconfirmed', `the sender shows as Alice, unconfirmed (${JSON.stringify(page1.sender)})`);
-  check(page1.sender.safetyCode === aKeys.safetyCode && page1.sender.root === aKeys.safetyRoot && page1.sender.accountId === accounts.a.accountId, 'B shows A\'s own safety code');
-  const doc1 = await b.api('GET', `/api/openchamber/received-pages/${page1.receivedId}/document`);
-  check(doc1.status === 200 && String(doc1.json.html).includes('Blue or green?'), 'B decrypts the document');
-  const shareId1 = String((await groupFile(call1))?.recipients[0].account.shareId);
-  await c.api('POST', '/api/openchamber-account/keys/refresh');
-  await settle(3000);
-  check(((await c.api('GET', '/api/openchamber/received-pages')).json.pages ?? []).length === 0, 'C\'s server lists no page');
-  const outsider = await relayCall(accounts.c.token, `/a/${encodeURIComponent(shareId1)}`);
-  check(outsider.status === 404, `C's device token gets 404 for the share on the relay (${outsider.status})`);
-  const cInbox = await relayCall(accounts.c.token, '/a/inbox');
-  check(cInbox.status === 200 && (cInbox.json.shares ?? []).length === 0, 'C\'s relay inbox is empty');
-  const answered1 = await b.api('POST', `/api/openchamber/received-pages/${page1.receivedId}/answer`, { summary: 'Blue', data: { colour: 'blue-7731' } });
-  check(answered1.status === 200 && answered1.json.status === 'answered', `B answers (${answered1.status} ${JSON.stringify(answered1.json).slice(0, 200)})`);
-  const message1 = await answerArrives(['verified="true"', 'contact="unconfirmed"', 'delivery="account"', 'blue-7731'], 'A\'s session gets the answer, verified, unconfirmed, by account');
-  check(message1.includes('from="Bee"'), 'the answer is under the label the user gave');
-  await eventually(async () => (await a.api('GET', groupRoute(sessionId, call1))).json.recipients?.[0]?.status === 'answered', 'A\'s card says answered');
+  const linkCall = newCallId();
+  const linkShare = { recipients: ['Bee'], summary: title };
+  check((await render(linkCall, { title, html, share: linkShare })).ok === true, 'the agent can share by PIN link');
+  const posted = await postDocument(linkCall, html, title);
+  const { link, pin, status } = posted.json.recipients?.[0] ?? {};
+  check(posted.status === 200 && status === 'open' && Boolean(link && pin), 'the card has a link and PIN');
+  const registered = await b.api('POST', '/api/openchamber/received-pages', { url: link });
+  check(registered.status === 200 && registered.json.opened === false, 'the recipient registers the link without opening it');
+  const received = `/api/openchamber/received-pages/${registered.json.receivedId}`;
+  const opened = await b.api('POST', `${received}/open`, { pin });
+  check(opened.status === 200 && opened.json.opened === true, 'the PIN opens the page');
+  check((await b.api('GET', `${received}/document`)).json.html === html, 'the recipient decrypts the document');
+  const answered = await b.api('POST', `${received}/answer`, { summary: 'Blue', data: { colour: 'blue-7731' } });
+  check(answered.status === 200 && answered.json.status === 'answered', 'the recipient answers');
+  await answerArrives(['verified="false"', 'blue-7731'], 'the answer reaches the original session');
 
-  log('== flow 2: a message draft, edited, then sent');
-  const call2 = newCallId();
-  const bInboxBefore = (await relayCall(accounts.b.token, '/a/inbox')).json.shares?.length ?? -1;
-  const rendered2 = await render(call2, { title: 'A quick question', share: { recipients: [bee], message: 'Original draft text' } });
-  check(rendered2.ok === true, `the message call is accepted (${JSON.stringify(rendered2).slice(0, 200)})`);
-  const draft = (await a.api('GET', groupRoute(sessionId, call2))).json;
-  check(draft.kind === 'message' && draft.recipients?.[0]?.status === 'draft', 'the recipient waits as a draft');
-  check((await groupFile(call2))?.recipients[0].account.shareId === null, 'the draft is not sealed');
-  await settle(2000);
-  check(((await relayCall(accounts.b.token, '/a/inbox')).json.shares?.length ?? -1) === bInboxBefore, 'nothing reached B\'s relay inbox');
-  const early = await postDocument(call2, '<p>Original draft text</p>', 'A quick question');
-  check(early.status === 409, 'a document for a draft is refused');
-  const edited = 'Edited text 5520: can you review the API change?';
-  const sent2 = await a.api('POST', groupRoute(sessionId, call2, '/send'), { message: edited });
-  check(sent2.status === 200 && sent2.json.recipients?.[0]?.status === 'preparing' && sent2.json.message === edited, 'Send with edited text moves to preparing');
-  const posted2 = await postDocument(call2, `<p>${edited}</p>`, 'A quick question');
-  check(posted2.status === 200 && posted2.json.recipients?.[0]?.status === 'open', `the known contact gets it with no hold (${posted2.json.recipients?.[0]?.status} ${posted2.json.recipients?.[0]?.error ?? posted2.json.error ?? ''})`);
-  const page2 = await eventually(() => receivedOnB('A quick question'), 'B receives the message', 120_000);
-  const detail2 = (await b.api('GET', `/api/openchamber/received-pages/${page2.receivedId}`)).json;
-  check(detail2.kind === 'message' && detail2.source?.format === 'message' && detail2.source.text === edited, `B gets the edited text (${JSON.stringify(detail2.source).slice(0, 200)})`);
-  const answered2 = await b.api('POST', `/api/openchamber/received-pages/${page2.receivedId}/answer`, { summary: 'Reply', data: { reply: 'Looks good 9184' } });
-  check(answered2.status === 200, `B replies (${answered2.status})`);
-  await answerArrives(['verified="true"', 'delivery="account"', 'Reply: "Looks good 9184"'], 'A\'s session gets the reply, verified');
-
-  log('== flow 3: a plan to comment on');
-  const call3 = newCallId();
-  const steps = [{ title: 'Add the table' }, { title: 'Backfill rows' }, { title: 'Drop the old column' }];
-  const rendered3 = await render(call3, { title: 'Migration plan', share: { recipients: [bee], plan: { steps } } });
-  check(rendered3.ok === true, 'the plan call is accepted');
-  const group3 = (await a.api('GET', groupRoute(sessionId, call3))).json;
-  check(group3.kind === 'plan' && group3.plan?.map((step: Json) => step.id).join(',') === 's1,s2,s3', 'the plan has steps s1, s2, s3');
-  const posted3 = await postDocument(call3, '<ol><li>Add the table</li><li>Backfill rows</li><li>Drop the old column</li></ol>', 'Migration plan');
-  check(posted3.status === 200 && posted3.json.recipients?.[0]?.status === 'open', 'the plan goes out');
-  const page3 = await eventually(() => receivedOnB('Migration plan'), 'B receives the plan', 120_000);
-  const detail3 = (await b.api('GET', `/api/openchamber/received-pages/${page3.receivedId}`)).json;
-  check(detail3.kind === 'plan' && detail3.source?.format === 'plan' && (detail3.source.steps ?? []).length === 3, 'B gets the plan with its three steps');
-  const answered3 = await b.api('POST', `/api/openchamber/received-pages/${page3.receivedId}/answer`, {
-    summary: 'Two comments', data: { comments: [{ stepId: 's1', text: 'Index it 4410' }, { stepId: 's3', text: 'Wait a release 4411' }] },
-  });
-  check(answered3.status === 200, 'B comments on two steps');
-  const message3 = await answerArrives(['verified="true"', 'Comments by step:', 'Index it 4410'], 'A\'s session gets the comments, verified');
-  check(message3.includes('- "s1" "Add the table": "Index it 4410"') && message3.includes('- "s3" "Drop the old column": "Wait a release 4411"') && !message3.includes('"s2"'), 'the comments come by step id and title');
-
-  log('== flow 4: comparing safety codes');
-  const compared = await b.api('POST', `/api/openchamber/received-pages/${page3.receivedId}/contact`, { root: page3.sender.root });
-  check(compared.status === 200 && compared.json.sender?.contact === 'confirmed', `B marks A's codes as matching (${compared.status} ${JSON.stringify(compared.json.sender ?? compared.json).slice(0, 200)})`);
-  const wrongRoot = await b.api('POST', `/api/openchamber/received-pages/${page3.receivedId}/contact`, { root: 'AAAA' });
-  check(wrongRoot.status === 409, 'another root is refused');
-  const call4 = newCallId();
-  const html4 = '<!doctype html><html><head><title>Ship it?</title></head><body><h1>Ship it?</h1></body></html>';
-  check((await render(call4, { title: 'Ship it?', html: html4, share: { recipients: [bee] } })).ok === true, 'A shares a fourth page');
-  const posted4 = await postDocument(call4, html4, 'Ship it?');
-  check(posted4.status === 200 && posted4.json.recipients?.[0]?.status === 'open' && posted4.json.recipients[0].contact === 'unconfirmed', 'it goes out, still unconfirmed on A\'s side');
-  const page4 = await eventually(() => receivedOnB('Ship it?'), 'B receives the fourth page', 120_000);
-  check(page4.sender?.contact === 'confirmed', 'B shows the sender confirmed on the next page');
-  const aCompared = await a.api('POST', groupRoute(sessionId, call4, '/recipients/r1/contact'), { action: 'compared', accountId: accounts.b.accountId, root: bKeys.safetyRoot });
-  check(aCompared.status === 200 && aCompared.json.recipients?.[0]?.contact === 'confirmed', `A marks B's codes as compared after the send (${aCompared.status} ${JSON.stringify(aCompared.json).slice(0, 200)})`);
-  const answered4 = await b.api('POST', `/api/openchamber/received-pages/${page4.receivedId}/answer`, { summary: 'Ship', data: { ship: 'yes-6620' } });
-  check(answered4.status === 200, 'B answers the fourth page');
-  await answerArrives(['verified="true"', 'contact="confirmed"', 'yes-6620'], 'A\'s session gets it as a confirmed contact');
-
-  log('== flow 5: enterprise mode on A');
   await a.stop();
   await a.start({ OPENCHAMBER_ENTERPRISE_MODE: '1' });
-  const enterpriseInboxBefore = JSON.stringify(((await relayCall(accounts.b.token, '/a/inbox')).json.shares ?? []).map((share: Json) => share.shareId).sort());
-  const bPagesBefore = ((await b.api('GET', '/api/openchamber/received-pages')).json.pages ?? []).length;
-  const call5 = newCallId();
-  const refused = await render(call5, { title: 'Blocked', html: '<p>Blocked</p>', share: { recipients: [bee] } });
-  check(refused.ok === false && /enterprise mode/.test(String(refused.error?.message)), `the render call with an email recipient is refused (${refused.error?.message})`);
   const waiting = await a.api('GET', '/api/openchamber/share-pages/waiting');
-  check(waiting.status === 403 && waiting.json.code === 'enterprise_mode', 'the share routes answer enterprise_mode');
-  const oldCard = await a.api('GET', groupRoute(sessionId, call4));
-  check(oldCard.status === 403 && oldCard.json.code === 'enterprise_mode', 'an earlier card answers enterprise_mode');
-  check((await a.api('POST', groupRoute(sessionId, call5, '/document'), { html: '<p>x</p>' })).status === 403, 'no document can be posted');
-  check(await groupFile(call5) === null, 'no group was made');
-  await settle(5000);
-  check(JSON.stringify(((await relayCall(accounts.b.token, '/a/inbox')).json.shares ?? []).map((share: Json) => share.shareId).sort()) === enterpriseInboxBefore, 'B\'s relay inbox is unchanged');
-  check(((await b.api('GET', '/api/openchamber/received-pages')).json.pages ?? []).length === bPagesBefore, 'B\'s received list is unchanged');
+  check(waiting.status === 403 && waiting.json.code === 'enterprise_mode', 'enterprise mode without a pinned relay refuses sharing');
   log('ALL CHECKS PASSED');
 } catch (error) {
   for (const server of Object.values(all)) {
