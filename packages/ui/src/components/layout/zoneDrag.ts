@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import type { IconName } from '@/components/icon/icons';
 import type { ContextPanelMode } from '@/lib/surfaces/modes';
 import { computeCenterDropTargets, computeZoneDropFrames, computeZoneDropTargets, hitTestZoneDropTargets, type ZoneDropTargets, type ZonePoint, type ZoneRect } from '@/lib/workspace/zoneDropTargets';
 import { shownContextModes, type ContextZone } from '@/lib/workspace/zones';
@@ -8,6 +9,8 @@ import { isRightToLeft } from '@/lib/i18n';
 type ActiveZoneDrag = {
   mode: ContextPanelMode;
   label: string;
+  icon?: IconName;
+  iconSrc?: string;
   from: ContextZone;
   targets: ZoneDropTargets;
   frames: ZoneDropTargets;

@@ -13,6 +13,7 @@ import {
   type CollisionDetection,
   type DragEndEvent,
   type DragStartEvent,
+  type Modifier,
 } from '@dnd-kit/core';
 import {
   SortableContext,
@@ -25,6 +26,26 @@ import {
 import { CSS } from '@dnd-kit/utilities';
 
 import { Icon } from '@/components/icon/Icon';
+
+const restrictToVerticalRail: Modifier = ({ transform, draggingNodeRect, containerNodeRect }) => {
+  let y = transform.y;
+  if (draggingNodeRect && containerNodeRect) {
+    const minY = containerNodeRect.top - draggingNodeRect.top;
+    const maxY = containerNodeRect.bottom - draggingNodeRect.bottom;
+    y = Math.min(Math.max(y, minY), maxY);
+  }
+  return { ...transform, x: 0, y };
+};
+
+const restrictToHorizontalRail: Modifier = ({ transform, draggingNodeRect, containerNodeRect }) => {
+  let x = transform.x;
+  if (draggingNodeRect && containerNodeRect) {
+    const minX = containerNodeRect.left - draggingNodeRect.left;
+    const maxX = containerNodeRect.right - draggingNodeRect.right;
+    x = Math.min(Math.max(x, minX), maxX);
+  }
+  return { ...transform, x, y: 0 };
+};
 import type { IconName } from '@/components/icon/icons';
 import { GuestIcon } from '@/components/layout/GuestRailIcon';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -380,6 +401,8 @@ export const ContextPanelRail: React.FC = () => {
     zoneGestureRef.current = startZoneDragGesture({
       mode: surface.mode,
       label: surface.label ?? t(changeRequestCopy(surface.labelKey, changeRequestTerm)),
+      icon: surface.icon,
+      iconSrc: surface.iconSrc,
       from: zoneOfMode(useUIStore.getState().contextSurfaceZones, surface.mode),
     }, (point) => (horizontal
       ? point.y < rail.top - RAIL_DRAG_OUT_PX || point.y > rail.bottom + RAIL_DRAG_OUT_PX
@@ -481,10 +504,11 @@ export const ContextPanelRail: React.FC = () => {
             : 'min-h-0 w-full flex-col overflow-y-auto overflow-x-hidden pt-2',
         )}
       >
-      <DndContext sensors={sensors} collisionDetection={collisionDetection} onDragStart={handleDragStart} onDragCancel={handleDragCancel} onDragEnd={handleDragEnd}>
+      <DndContext sensors={sensors} collisionDetection={collisionDetection} modifiers={[horizontal ? restrictToHorizontalRail : restrictToVerticalRail]} onDragStart={handleDragStart} onDragCancel={handleDragCancel} onDragEnd={handleDragEnd}>
         {groups.map((group, groupIndex) => (
           <React.Fragment key={contextSurfaceGroup(group[0])}>
           {groupIndex > 0 ? <div aria-hidden="true" className={cn('shrink-0', horizontal ? 'w-1.5' : 'h-1.5')} /> : null}
+          <div className={cn('flex items-center gap-2', horizontal ? 'flex-row' : 'flex-col')}>
           <SortableContext items={groupIds[groupIndex]} strategy={sortingStrategy}>
           {group.map((surface) => {
             orderNumber += 1;
@@ -534,6 +558,7 @@ export const ContextPanelRail: React.FC = () => {
             );
           })}
           </SortableContext>
+          </div>
           </React.Fragment>
         ))}
       </DndContext>
