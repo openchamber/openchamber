@@ -72,9 +72,10 @@ export const addressThroughWindow = (address: string, upstream: string, windowUr
 export interface HostCatalogOptions {
   readCatalog: (directory: string | null) => Promise<{ providers: unknown[]; models: unknown[] }>;
   readStoredKey?: (integration: string) => Promise<string | null>;
+  hasStoredLogin?: (integration: string) => Promise<boolean>;
 }
 
-export function createHostCatalog({ readCatalog, readStoredKey = async () => null }: HostCatalogOptions) {
+export function createHostCatalog({ readCatalog, readStoredKey = async () => null, hasStoredLogin = async () => false }: HostCatalogOptions) {
   const definitionOf = (provider: z.infer<typeof providerSchema>, models: z.infer<typeof modelSchema>[]) => {
     const definition = {
       id: provider.id,
@@ -112,5 +113,5 @@ export function createHostCatalog({ readCatalog, readStoredKey = async () => nul
     }));
   };
 
-  return { read, list, readStoredKey };
+  return { read, list, readStoredKey, hasStoredLogin };
 }

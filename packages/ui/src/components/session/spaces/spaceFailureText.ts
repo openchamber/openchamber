@@ -15,6 +15,8 @@ const KNOWN: ReadonlyMap<string, I18nKey> = new Map<string, I18nKey>([
   ['isolated_spaces_off', 'spaces.failure.featureOff'],
   ['secret_source_missing', 'spaces.failure.envNotSet'],
   ['stored_key_missing', 'spaces.failure.storedKeyMissing'],
+  ['stored_key_is_login', 'spaces.failure.storedKeyIsLogin'],
+  ['provider_not_offered', 'spaces.failure.providerNotOffered'],
   ['host_catalog_unreadable', 'spaces.failure.hostCatalogUnreadable'],
   ['login_not_found', 'spaces.failure.loginNotFound'],
   ['login_expired', 'spaces.failure.loginExpired'],

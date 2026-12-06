@@ -195,7 +195,7 @@ export function createSpaceJourney<HostSecret, ArchivedChats>({
   readHostLogin = async () => null,
   loginWindowOf = loginGrantOf,
   hostProviders = { read: async () => null, list: async () => [] },
-  hostCatalog = { read: async () => null, list: async () => [], readStoredKey: async () => null },
+  hostCatalog = { read: async () => null, list: async () => [], readStoredKey: async () => null, hasStoredLogin: async () => false },
   readIdleStop = async () => ({ ...DEFAULT_IDLE_STOP }),
   saveIdleStop = async () => {},
   readPermissionDefault = async () => permissionDefaultOf(null),
