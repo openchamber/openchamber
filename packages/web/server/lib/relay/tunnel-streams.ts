@@ -45,12 +45,14 @@ export const abortError = () => new DOMException('The operation was aborted.', '
 export interface RelayTunnelSocket {
   readonly readyState: number;
   readonly protocol: string;
+  readonly bufferedAmount: number;
   onopen: (() => void) | null;
   onmessage: ((event: { data: string | ArrayBuffer }) => void) | null;
   onerror: (() => void) | null;
   onclose: ((event: { code: number; reason: string }) => void) | null;
   send(data: string | ArrayBuffer | ArrayBufferView): void;
   close(code?: number, reason?: string): void;
+  abort(reason?: string): void;
 }
 
 export type TunnelBody = string | Uint8Array | ArrayBuffer | ReadableStream<Uint8Array> | AsyncIterable<Uint8Array>;
@@ -72,6 +74,7 @@ export type ActiveChannel = {
   assembler: ReturnType<typeof createFragmentAssembler>;
   nextStreamId(): number;
   send(frame: Uint8Array<ArrayBuffer>): void;
+  pendingBytes?: () => number;
   dead: boolean;
 };
 
@@ -390,6 +393,9 @@ export const createTunnelSocketOpener = (waitForChannel: WaitForChannel) => (pat
     get protocol() {
       return protocol;
     },
+    get bufferedAmount() {
+      return channelRef?.pendingBytes?.() ?? 0;
+    },
     onopen: null,
     onmessage: null,
     onerror: null,
@@ -409,6 +415,11 @@ export const createTunnelSocketOpener = (waitForChannel: WaitForChannel) => (pat
         channelRef.send(encodeTunnelFrame(TunnelFrameType.WsClose, streamId, encodeJsonPayload({ code, reason })));
       }
       settleClose(code, reason);
+    },
+    abort(reason = 'aborted') {
+      if (readyState === WS_CLOSED) return;
+      if (channelRef && !channelRef.dead && streamId !== 0) channelRef.send(encodeTunnelFrame(TunnelFrameType.StreamAbort, streamId, encodeJsonPayload({ reason })));
+      settleClose(1006, reason);
     },
   };
 

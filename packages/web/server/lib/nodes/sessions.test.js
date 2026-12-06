@@ -197,4 +197,22 @@ describe('createNodeSessions', () => {
     expect(await sessions.confirmHolder('s1')).toBe(A);
     expect(asked).toBe(3);
   });
+
+  it('does not remember an inconclusive answer of a lookup started before the hub\'s OpenCode connected', async () => {
+    const { host } = standIn({ lists: { [A]: [record('s1', '/a')] } });
+    let asked = 0;
+    let fail;
+    const hubHolds = () => {
+      asked += 1;
+      return asked === 1 ? new Promise((_resolve, reject) => { fail = reject; }) : Promise.resolve(false);
+    };
+    const sessions = createNodeSessions({ host, hubHolds, hubProbeMs: 0, readHubProjects: async () => [], logger: { warn: () => undefined } });
+    await sessions.mergeSessionList({ data: [] });
+    expect(await sessions.confirmHolder('s1')).toBe(A);
+    sessions.forgetInconclusiveOwners();
+    fail(new Error('no port yet'));
+    await new Promise((resolve) => { setImmediate(resolve); });
+    expect(await sessions.confirmHolder('s1')).toBe(A);
+    expect(asked).toBe(2);
+  });
 });

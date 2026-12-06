@@ -35,8 +35,9 @@ export const skipRemotesForHub = (remotes: RequestHandler): RequestHandler => (r
   else remotes(req, res, next);
 };
 
-export function createNoTransitGuard({ hubOfToken, marksHub = () => false }: {
+export function createNoTransitGuard({ hubOfToken, hubOfUrlToken = () => null, marksHub = () => false }: {
   hubOfToken: (token: string, req: HubCandidate) => Promise<{ hubServerId: string | null } | null>;
+  hubOfUrlToken?: (req: IncomingMessage) => { hubServerId: string | null } | null;
   marksHub?: (method: string, pathname: string) => boolean;
 }) {
   const knownHubs = new Map<string, true>();
@@ -60,12 +61,16 @@ export function createNoTransitGuard({ hubOfToken, marksHub = () => false }: {
   };
 
   const middleware: RequestHandler = (req, res, next) => {
+    const url = new URL(req.originalUrl ?? req.url, 'http://localhost');
+    const refused = namesAnotherUpstream(req, url);
+    if (refused && hubOfUrlToken(req)) {
+      res.status(NO_TRANSIT.status).json({ error: NO_TRANSIT.message, code: NO_TRANSIT.code });
+      return;
+    }
     if (bearerOf(req) === null) {
       next();
       return;
     }
-    const url = new URL(req.originalUrl ?? req.url, 'http://localhost');
-    const refused = namesAnotherUpstream(req, url);
     if (!refused && !OWN_STATE_ROUTES.has(url.pathname) && !SESSION_ID_ROUTE.test(url.pathname) && !marksHub(req.method ?? 'GET', url.pathname)) {
       next();
       return;
@@ -85,8 +90,16 @@ export function createNoTransitGuard({ hubOfToken, marksHub = () => false }: {
   };
 
   const guardUpgrade = (inner: UpgradeListener): UpgradeListener => (req, socket, head) => {
+    if (!namesAnotherUpstream(req, new URL(req.url ?? '/', 'http://localhost'))) {
+      inner(req, socket, head);
+      return;
+    }
+    if (hubOfUrlToken(req)) {
+      refuseSocket(socket);
+      return;
+    }
     const token = bearerOf(req);
-    if (token === null || !namesAnotherUpstream(req, new URL(req.url ?? '/', 'http://localhost'))) {
+    if (token === null) {
       inner(req, socket, head);
       return;
     }

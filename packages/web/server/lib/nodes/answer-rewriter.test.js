@@ -88,4 +88,37 @@ describe('createAnswerRewriter', () => {
       expect(lines).toHaveLength(2);
     }
   });
+
+  it('answers a line whose brackets balance but whose grammar is broken with an error for its directory', async () => {
+    const broken = [
+      '{"directory": "/x", "status": }',
+      '{"directory": "/y" "status": 1}',
+      '{"directory": "/z", "n": 01}',
+      '{"directory": "/w"} trailing',
+      '{"directory": "/v", "list": [1,]}',
+    ];
+    const valid = JSON.stringify({ directory: '/ok', n: -1.5e3, t: true, f: false, z: null, list: [1, 'two', { a: [] }] });
+    const { lines, warned } = await runLines(`${broken.join('\n')}\n${valid}\n`, 4);
+    const errors = lines.map((line) => { try { return JSON.parse(line); } catch { return null; } }).filter((entry) => entry?.code === 'node_answer_unreadable');
+    expect(errors.map((entry) => entry.directory)).toEqual(['/nodes/n/x', '/nodes/n/y', '/nodes/n/z', '/nodes/n/w', '/nodes/n/v']);
+    expect(JSON.parse(lines.at(-1))).toEqual({ ...JSON.parse(valid), directory: '/nodes/n/ok' });
+    expect(warned).toBe(1);
+  });
+
+  it('answers a line with an invalid escape or a raw control character in any string with its directory\'s error line', async () => {
+    const broken = [
+      '{"directory": "/a", "x": "bad \\q escape"}',
+      '{"directory": "/b", "x": "\\u12G4"}',
+      `{"directory": "/c", "x": "tab\there"}`,
+      '{"directory": "/d", "x": "unterminated \\u12"}',
+    ];
+    const valid = JSON.stringify({ directory: '/ok', x: 'quote " slash / back \\ \u00e9 \n' });
+    for (const size of [1, 5, 1000]) {
+      const { lines, warned } = await runLines(`${broken.join('\n')}\n${valid}\n`, size);
+      const errors = lines.map((line) => { try { return JSON.parse(line); } catch { return null; } }).filter((entry) => entry?.code === 'node_answer_unreadable');
+      expect(errors.map((entry) => entry.directory)).toEqual(['/nodes/n/a', '/nodes/n/b', '/nodes/n/c', '/nodes/n/d']);
+      expect(JSON.parse(lines.at(-1))).toEqual({ ...JSON.parse(valid), directory: '/nodes/n/ok' });
+      expect(warned).toBe(1);
+    }
+  });
 });

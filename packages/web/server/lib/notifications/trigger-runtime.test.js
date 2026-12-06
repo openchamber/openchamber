@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { createTurnPushGate } from '../nodes/push-rule.js';
+import { HUB_PUSH_DEADLINE_MS, createTurnPushGate } from '../nodes/push-rule.js';
 import { createNotificationTriggerRuntime } from './runtime.js';
 import { createNotificationTemplateRuntime } from './template-runtime.js';
 import { translateWireEvent } from '../event-stream/translate-v2.js';
@@ -281,67 +281,109 @@ describe('ready notification while background subagents run', () => {
   });
 });
 
-describe('a machine\'s turn on the hub', () => {
+describe('a machine\'s turn', () => {
   const NODE = 'a1b2c3d4e5f6';
+  const HUB = 'hub-server-id';
   const settle = async () => { for (let index = 0; index < 20; index += 1) await new Promise((resolve) => { setImmediate(resolve); }); };
+  const markFor = (messageId, hub = HUB) => ({ hub, messageId, notified: null, turn: null });
 
-  it('pushes only when the machine names this hub, ready and error alike, and tells the machine that turn was pushed', async () => {
+  const harness = ({ settings = {}, marks = { msg_1: markFor('msg_1'), msg_2: markFor('msg_2') }, lookupTakes = 0 } = {}) => {
+    const clock = { skew: 0 };
+    const sendPushToAllUiSessions = vi.fn(async () => true);
+    const emitDesktopNotification = vi.fn(() => true);
+    const marked = [];
+    const announced = [];
+    let listener = null;
+    const gate = createTurnPushGate({
+      ownServerId: async () => HUB,
+      readLocalVia: async (_sessionId, messageId) => marks[messageId] ?? null,
+      markLocal: async () => undefined,
+      readNodeVia: async (_nodeId, _sessionId, messageId) => marks[messageId] ?? null,
+      markNode: async (nodeId, sessionId, messageId, turnId) => { marked.push({ nodeId, sessionId, messageId, turnId }); },
+      whenAdmitted: async () => undefined,
+      announce: (turnEnd) => announced.push(turnEnd),
+      wait: async () => undefined,
+      now: () => Date.now() + clock.skew,
+      logger: { warn: () => undefined },
+    });
+    const runtime = createNotificationTriggerRuntime({
+      readSettingsFromDisk: async () => ({ nativeNotificationsEnabled: true, notificationMode: 'always', notifyOnCompletion: true, ...settings }),
+      prepareNotificationLastMessage: async ({ message }) => message,
+      buildTemplateVariables: async () => { clock.skew += lookupTakes; return { session_name: 'Remote work' }; },
+      extractLastMessageText: () => 'done',
+      fetchLastAssistantMessageText: async () => 'done',
+      resolveNotificationTemplate: (template) => template,
+      shouldApplyResolvedTemplateMessage: () => false,
+      emitDesktopNotification,
+      broadcastUiNotification: vi.fn(),
+      sendPushToAllUiSessions,
+      sendApnsToAllUiSessions: vi.fn(async () => false),
+      isAnyInteractiveClientVisible: () => false,
+      buildOpenCodeUrl: (path) => `http://opencode.test${path}`,
+      getOpenCodeAuthHeaders: () => ({}),
+      openRemoteFetch: () => async () => Response.json({ data: {} }),
+      gateTurnPush: gate,
+      subscribeRemoteTurnEnds: (next) => { listener = next; return () => undefined; },
+    });
+    return { runtime, sendPushToAllUiSessions, emitDesktopNotification, marked, announced, turnEnd: (turnEnd) => listener(turnEnd) };
+  };
+
+  const withFetch = async (run) => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({ data: {} })));
     try {
-      const sendPushToAllUiSessions = vi.fn(async () => true);
-      const emitDesktopNotification = vi.fn(() => true);
-      const marked = [];
-      let listener = null;
-      const gate = createTurnPushGate({
-        readLocalVia: async () => null,
-        markLocal: async () => undefined,
-        markNode: async (nodeId, sessionId, messageId, turnId) => { marked.push({ nodeId, sessionId, messageId, turnId }); },
-        whenAdmitted: async () => undefined,
-        announce: () => undefined,
-        wait: async () => undefined,
-        logger: { warn: () => undefined },
-      });
-      const runtime = createNotificationTriggerRuntime({
-        readSettingsFromDisk: async () => ({ nativeNotificationsEnabled: true, notificationMode: 'always', notifyOnCompletion: true }),
-        prepareNotificationLastMessage: async ({ message }) => message,
-        buildTemplateVariables: async () => ({ session_name: 'Remote work' }),
-        extractLastMessageText: () => 'done',
-        fetchLastAssistantMessageText: async () => 'done',
-        resolveNotificationTemplate: (template) => template,
-        shouldApplyResolvedTemplateMessage: () => false,
-        emitDesktopNotification,
-        broadcastUiNotification: vi.fn(),
-        sendPushToAllUiSessions,
-        sendApnsToAllUiSessions: vi.fn(async () => false),
-        isAnyInteractiveClientVisible: () => false,
-        buildOpenCodeUrl: (path) => `http://opencode.test${path}`,
-        getOpenCodeAuthHeaders: () => ({}),
-        openRemoteFetch: () => async () => Response.json({ data: {} }),
-        gateTurnPush: gate,
-        subscribeRemoteTurnEnds: (next) => { listener = next; return () => undefined; },
-      });
-
-      await runtime.maybeSendPushForTrigger(turnEnded('ses_m'), { spaceId: `node:${NODE}` });
-      expect(emitDesktopNotification).toHaveBeenCalledTimes(1);
-      expect(sendPushToAllUiSessions).not.toHaveBeenCalled();
-
-      listener({ nodeId: NODE, sessionId: 'ses_m', messageId: 'msg_1', turnId: 'turn_1', kind: 'ready' });
-      await settle();
-      expect(sendPushToAllUiSessions).toHaveBeenCalledTimes(1);
-      expect(sendPushToAllUiSessions.mock.calls[0][0].data).toMatchObject({ sessionId: 'ses_m', type: 'ready' });
-      expect(emitDesktopNotification).toHaveBeenCalledTimes(1);
-      expect(marked).toEqual([{ nodeId: NODE, sessionId: 'ses_m', messageId: 'msg_1', turnId: 'turn_1' }]);
-
-      listener({ nodeId: NODE, sessionId: 'ses_m', messageId: 'msg_2', turnId: 'turn_2', kind: 'error' });
-      await settle();
-      expect(sendPushToAllUiSessions).toHaveBeenCalledTimes(2);
-      expect(sendPushToAllUiSessions.mock.calls[1][0].data).toMatchObject({ sessionId: 'ses_m', type: 'error' });
-      expect(marked.map((entry) => entry.turnId)).toEqual(['turn_1', 'turn_2']);
+      await run();
     } finally {
       vi.unstubAllGlobals();
     }
-  });
+  };
+
+  it('on the hub: pushes only when the machine asks, ready and error alike, at the reply the machine named, and acknowledges that turn', () => withFetch(async () => {
+    const hub = harness();
+    await hub.runtime.maybeSendPushForTrigger(turnEnded('ses_m'), { spaceId: `node:${NODE}` });
+    expect(hub.emitDesktopNotification).toHaveBeenCalledTimes(1);
+    expect(hub.sendPushToAllUiSessions).not.toHaveBeenCalled();
+
+    hub.turnEnd({ nodeId: NODE, sessionId: 'ses_m', messageId: 'msg_1', turnId: 'turn_1', kind: 'ready', replyId: 'msg_reply_1', announcedAt: null });
+    await settle();
+    expect(hub.sendPushToAllUiSessions).toHaveBeenCalledTimes(1);
+    expect(hub.sendPushToAllUiSessions.mock.calls[0][0].data).toMatchObject({ sessionId: 'ses_m', type: 'ready', messageId: 'msg_reply_1' });
+    expect(hub.emitDesktopNotification).toHaveBeenCalledTimes(1);
+    expect(hub.marked).toEqual([{ nodeId: NODE, sessionId: 'ses_m', messageId: 'msg_1', turnId: 'turn_1' }]);
+
+    hub.turnEnd({ nodeId: NODE, sessionId: 'ses_m', messageId: 'msg_2', turnId: 'turn_2', kind: 'error', replyId: null, announcedAt: null });
+    await settle();
+    expect(hub.sendPushToAllUiSessions).toHaveBeenCalledTimes(2);
+    expect(hub.sendPushToAllUiSessions.mock.calls[1][0].data).toMatchObject({ sessionId: 'ses_m', type: 'error' });
+  }));
+
+  it('on the hub: the raw turn end arriving alongside the machine\'s request cancels neither the notice nor the push', () => withFetch(async () => {
+    const hub = harness();
+    hub.turnEnd({ nodeId: NODE, sessionId: 'ses_m', messageId: 'msg_1', turnId: 'turn_1', kind: 'ready', replyId: 'msg_reply_1', announcedAt: null });
+    await hub.runtime.maybeSendPushForTrigger(turnEnded('ses_m'), { spaceId: `node:${NODE}` });
+    await settle();
+    expect(hub.emitDesktopNotification).toHaveBeenCalledTimes(1);
+    expect(hub.sendPushToAllUiSessions).toHaveBeenCalledTimes(1);
+    expect(hub.sendPushToAllUiSessions.mock.calls[0][0].data.messageId).toBe('msg_reply_1');
+  }));
+
+  it('on the hub: a text lookup that runs past the deadline sends nothing, so the machine\'s own push is the only one', () => withFetch(async () => {
+    const hub = harness({ lookupTakes: HUB_PUSH_DEADLINE_MS + 1 });
+    hub.turnEnd({ nodeId: NODE, sessionId: 'ses_m', messageId: 'msg_1', turnId: 'turn_1', kind: 'ready', replyId: 'msg_reply_1', announcedAt: Date.now() });
+    await settle();
+    expect(hub.sendPushToAllUiSessions).not.toHaveBeenCalled();
+    expect(hub.marked).toEqual([]);
+  }));
+
+  it('on the machine: tells the hub about its turn even when its own notifications are off', () => withFetch(async () => {
+    const machine = harness({ settings: { notifyOnCompletion: false, notifyOnError: false } });
+    const stamped = (type) => ({ type, properties: { sessionID: 'ses_own', turnMessage: { messageID: 'msg_1', turnID: `turn_${type}` } } });
+    await machine.runtime.maybeSendPushForTrigger(stamped('session.idle'));
+    await machine.runtime.maybeSendPushForTrigger(stamped('session.error'));
+    await settle();
+    expect(machine.announced.map((turnEnd) => [turnEnd.kind, turnEnd.turnId])).toEqual([['ready', 'turn_session.idle'], ['error', 'turn_session.error']]);
+    expect(machine.sendPushToAllUiSessions).not.toHaveBeenCalled();
+  }));
 });
 
 describe('push content in enterprise mode', () => {

@@ -10,7 +10,7 @@ import { buildQuestionDeepLinkUrl, buildSessionDeepLinkUrl, createTargetMetadata
 import type { JsonValue, NotificationPayload, StoredSessionMetadata } from './contracts.js';
 import { createPushTags, isPluginTag, keepNewest, OPEN_PUSH_TAGS_LIMIT, type PushClaim, type PushTagsStore } from './push-tags.js';
 import { createPluginPush } from './plugin-push.js';
-import { gatedPush, isPushOnly, remoteTurnTrigger, type TurnPushDependencies } from './turn-push.js';
+import { createTurnDecisions, isPushOnly, pushesHere, type TurnPushDependencies } from './turn-push.js';
 import { createPushFanout, type NotificationKind, type PushOptions, type TriggerPushPayload } from './push-fanout.js';
 import type { createNotificationTemplateRuntime, NotificationTemplateEvent, NotificationTemplateInfo } from './template-runtime.js';
 import type { createNotificationEmitterRuntime } from './emitter-runtime.js';
@@ -55,7 +55,6 @@ export interface NotificationTriggerEvent extends NotificationTemplateEvent {
     turnStartedAt?: JsonField;
     turnEnded?: JsonField;
     turnEndedAt?: number;
-    turnMessage?: JsonField;
     form?: { id?: JsonField; title?: JsonField; fields?: JsonField } | null;
     page?: { id?: JsonField; title?: JsonField } | null;
     formID?: JsonField;
@@ -217,6 +216,7 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
     claimTag: claimPushTag, release: releaseClaim, clearTag: clearPushTag, clearPendingBadge: clearPendingPushBadge, isCurrent: isClaimCurrent,
   } = pushTags;
   const sessionClearedAt = new Map<string, number>();
+  const turnDecisions = createTurnDecisions(gateTurnPush, subscribeRemoteTurnEnds, (payload, spaceId) => { void maybeSendPushForTrigger(payload, { spaceId }); });
 
   let shareAnswerBatch: ShareAnswerBatch | null = null;
 
@@ -591,7 +591,7 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
         ? message
         : isString(error) ? error : '';
       const info: TriggerInfo = {
-        id: turnReplies.take(sessionId),
+        id: turnDecisions.start(payload, sessionId, spaceId, turnEndedAt, () => turnReplies.take(sessionId)),
         sessionID: sessionId,
         role: 'assistant',
         finish: payload.type === 'session.error' ? 'error' : 'stop',
@@ -649,12 +649,12 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
         if (!isPushOnly(payload) && now - lastAt < PUSH_READY_COOLDOWN_MS) {
           return;
         }
-        lastReadyNotificationAt.set(sessionId, now);
+        if (!isPushOnly(payload)) lastReadyNotificationAt.set(sessionId, now);
 
         const readyTag = `ready-${sessionId}`;
-        const claim = await claimPushTag(readyTag, { sessionId, spaceId });
+        const claim = pushesHere(spaceId, payload) ? await claimPushTag(readyTag, { sessionId, spaceId }) : undefined;
         if ((sessionClearedAt.get(sessionId) ?? 0) >= (payload.properties?.turnEndedAt ?? now)) {
-          releaseClaim(readyTag, claim);
+          if (claim) releaseClaim(readyTag, claim);
           return;
         }
 
@@ -702,7 +702,7 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
         }
 
         const replyTarget = await resolveReplyTarget(info, () => readTargetMetadata(sessionId, notificationDirectory, spaceId));
-        if (!isClaimCurrent(readyTag, claim)) return;
+        if (claim && !isClaimCurrent(readyTag, claim)) return;
 
         if (settings.nativeNotificationsEnabled && !isPushOnly(payload)) {
           const notificationPayload = {
@@ -718,7 +718,7 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
           showInOpenClients(notificationPayload);
         }
 
-        await gatedPush(gateTurnPush, { sessionId, remoteKey: spaceId, stamp: payload.properties?.turnMessage, kind: 'ready' }, () => fanoutPush(
+        await turnDecisions.push(payload, sessionId, spaceId, () => fanoutPush(
           {
             title,
             body,
@@ -749,16 +749,16 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
         const now = Date.now();
         const lastAt = lastErrorNotificationAt.get(sessionId) ?? 0;
         if (!isPushOnly(payload) && now - lastAt < PUSH_READY_COOLDOWN_MS) return;
-        lastErrorNotificationAt.set(sessionId, now);
+        if (!isPushOnly(payload)) lastErrorNotificationAt.set(sessionId, now);
 
         if (settings.notificationMode !== 'always' && getIsWindowFocused?.()) {
           return;
         }
 
         const errorTag = `error-${sessionId}`;
-        const claim = await claimPushTag(errorTag, { sessionId, spaceId });
+        const claim = pushesHere(spaceId, payload) ? await claimPushTag(errorTag, { sessionId, spaceId }) : undefined;
         if ((sessionClearedAt.get(sessionId) ?? 0) >= (payload.properties?.turnEndedAt ?? now)) {
-          releaseClaim(errorTag, claim);
+          if (claim) releaseClaim(errorTag, claim);
           return;
         }
 
@@ -795,7 +795,7 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
         }
 
         const replyTarget = await resolveReplyTarget(info, () => readTargetMetadata(sessionId, notificationDirectory, spaceId));
-        if (!isClaimCurrent(errorTag, claim)) return;
+        if (claim && !isClaimCurrent(errorTag, claim)) return;
 
         if (settings.nativeNotificationsEnabled && !isPushOnly(payload)) {
           const notificationPayload = {
@@ -811,7 +811,7 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
           showInOpenClients(notificationPayload);
         }
 
-        await gatedPush(gateTurnPush, { sessionId, remoteKey: spaceId, stamp: payload.properties?.turnMessage, kind: 'error' }, () => fanoutPush(
+        await turnDecisions.push(payload, sessionId, spaceId, () => fanoutPush(
           {
             title,
             body,
@@ -1204,7 +1204,6 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
     batch.timer.unref?.();
   };
 
-  subscribeRemoteTurnEnds?.((turnEnd) => { const { payload, spaceId } = remoteTurnTrigger(turnEnd); void maybeSendPushForTrigger(payload, { spaceId }); });
 
   return {
     notifyShareAnswer,

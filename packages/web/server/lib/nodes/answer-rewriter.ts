@@ -3,12 +3,26 @@ import { Transform } from 'node:stream';
 
 import { isString } from '../event-stream/guards.js';
 
-type Frame = { kind: 'object'; key: string | null; awaitingKey: boolean } | { kind: 'array' };
+type Frame = { kind: 'object'; key: string | null } | { kind: 'array' };
+
+type Expect = 'value' | 'valueOrEnd' | 'key' | 'keyOrEnd' | 'colon' | 'commaOrEnd' | 'done';
 
 export type AnswerPath = readonly string[];
 
 const ANY_INDEX = '*';
-const SPECIAL = /["\\]/g;
+const QUOTE = 0x22;
+const BACKSLASH = 0x5c;
+const FIRST_PRINTABLE = 0x20;
+
+const nextSpecial = (text: string, from: number) => {
+  for (let index = from; index < text.length; index += 1) {
+    const code = text.charCodeAt(index);
+    if (code === QUOTE || code === BACKSLASH || code < FIRST_PRINTABLE) return index;
+  }
+  return text.length;
+};
+const ESCAPES = new Set(['"', '\\', '/', 'b', 'f', 'n', 'r', 't', 'u']);
+const HEX_DIGIT = /^[0-9A-Fa-f]$/;
 export const MAX_CAPTURED_LENGTH = 64 * 1024;
 export const UNREADABLE_LINE_CODE = 'node_answer_unreadable';
 
@@ -27,10 +41,18 @@ const decodeString = (raw: string): string | null => {
   }
 };
 
+const SCALAR = /^(?:-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null)$/;
+const WHITESPACE = new Set([' ', '\t', '\r', '\n']);
+const VALUE_POSITIONS = new Set<Expect>(['value', 'valueOrEnd']);
+const KEY_POSITIONS = new Set<Expect>(['key', 'keyOrEnd']);
+
 const createFieldRewriter = (paths: readonly AnswerPath[], rewrite: (value: string) => string, maxCaptured: number) => {
   let frames: Frame[] = [];
+  let expect: Expect = 'value';
+  let scalar = '';
   let inString = false;
   let escaped = false;
+  let unicodeLeft = 0;
   let stringRole: 'key' | 'captured' | 'passed' = 'passed';
   let raw = '';
   let failed = false;
@@ -38,13 +60,26 @@ const createFieldRewriter = (paths: readonly AnswerPath[], rewrite: (value: stri
 
   const top = () => frames[frames.length - 1];
 
+  const valueDone = () => {
+    expect = frames.length === 0 ? 'done' : 'commaOrEnd';
+  };
+
+  const finishScalar = () => {
+    if (scalar === '') return;
+    if (!SCALAR.test(scalar)) failed = true;
+    scalar = '';
+    valueDone();
+  };
+
   const closeString = () => {
     inString = false;
     const frame = top();
-    if (stringRole === 'key' && frame?.kind === 'object') {
-      frame.key = decodeString(raw);
+    if (stringRole === 'key') {
+      if (frame?.kind === 'object') frame.key = decodeString(raw);
+      expect = 'colon';
       return '"';
     }
+    valueDone();
     if (stringRole === 'captured') {
       const value = decodeString(raw);
       if (value === null) {
@@ -59,11 +94,20 @@ const createFieldRewriter = (paths: readonly AnswerPath[], rewrite: (value: stri
 
   const inStringStep = (char: string) => {
     const kept = stringRole !== 'passed';
-    if (escaped) {
-      escaped = false;
+    if (unicodeLeft > 0) {
+      unicodeLeft -= 1;
+      if (!HEX_DIGIT.test(char)) failed = true;
       if (kept) raw += char;
       return stringRole === 'captured' ? '' : char;
     }
+    if (escaped) {
+      escaped = false;
+      if (!ESCAPES.has(char)) failed = true;
+      if (char === 'u') unicodeLeft = 4;
+      if (kept) raw += char;
+      return stringRole === 'captured' ? '' : char;
+    }
+    if (char.charCodeAt(0) < FIRST_PRINTABLE) failed = true;
     if (char === '\\') {
       escaped = true;
       if (kept) raw += char;
@@ -79,40 +123,67 @@ const createFieldRewriter = (paths: readonly AnswerPath[], rewrite: (value: stri
     return stringRole === 'captured' ? '' : char;
   };
 
+  const open = (frame: Frame, next: Expect) => {
+    if (!VALUE_POSITIONS.has(expect)) failed = true;
+    frames.push(frame);
+    expect = next;
+  };
+
+  const close = (kind: Frame['kind'], empty: Expect) => {
+    finishScalar();
+    if (top()?.kind !== kind || (expect !== empty && expect !== 'commaOrEnd')) failed = true;
+    frames.pop();
+    valueDone();
+  };
+
   const step = (char: string): string => {
     if (inString) return inStringStep(char);
-    const frame = top();
+    if (WHITESPACE.has(char)) {
+      finishScalar();
+      return char;
+    }
     switch (char) {
-      case '"': {
+      case '"':
+        finishScalar();
         inString = true;
         raw = '';
-        if (frame?.kind === 'object' && frame.awaitingKey) {
+        if (KEY_POSITIONS.has(expect)) {
           stringRole = 'key';
           return char;
         }
-        stringRole = matches(paths, pathOf(frames)) ? 'captured' : 'passed';
+        if (!VALUE_POSITIONS.has(expect)) failed = true;
+        stringRole = !failed && matches(paths, pathOf(frames)) ? 'captured' : 'passed';
         return stringRole === 'captured' ? '' : char;
-      }
       case '{':
-        frames.push({ kind: 'object', key: null, awaitingKey: true });
+        finishScalar();
+        open({ kind: 'object', key: null }, 'keyOrEnd');
         return char;
       case '[':
-        frames.push({ kind: 'array' });
+        finishScalar();
+        open({ kind: 'array' }, 'valueOrEnd');
         return char;
       case '}':
+        close('object', 'keyOrEnd');
+        return char;
       case ']':
-        if (frames.pop() === undefined) failed = true;
+        close('array', 'valueOrEnd');
         return char;
       case ':':
-        if (frame?.kind === 'object') frame.awaitingKey = false;
+        finishScalar();
+        if (expect !== 'colon') failed = true;
+        expect = 'value';
         return char;
-      case ',':
-        if (frame?.kind === 'object') {
-          frame.awaitingKey = true;
-          frame.key = null;
-        }
+      case ',': {
+        finishScalar();
+        if (expect !== 'commaOrEnd') failed = true;
+        const frame = top();
+        if (frame?.kind === 'object') frame.key = null;
+        expect = frame?.kind === 'object' ? 'key' : 'value';
         return char;
+      }
       default:
+        if (scalar === '' && !VALUE_POSITIONS.has(expect)) failed = true;
+        scalar += char;
         return char;
     }
   };
@@ -121,9 +192,8 @@ const createFieldRewriter = (paths: readonly AnswerPath[], rewrite: (value: stri
     let out = '';
     let at = 0;
     while (at < text.length) {
-      if (inString && stringRole === 'passed' && !escaped) {
-        SPECIAL.lastIndex = at;
-        const next = SPECIAL.exec(text)?.index ?? text.length;
+      if (inString && stringRole === 'passed' && !escaped && unicodeLeft === 0) {
+        const next = nextSpecial(text, at);
         out += text.slice(at, next);
         at = next;
         if (at >= text.length) break;
@@ -138,10 +208,14 @@ const createFieldRewriter = (paths: readonly AnswerPath[], rewrite: (value: stri
 
   const endRecord = () => {
     const tail = pending();
-    const result = { tail, complete: !failed && !inString && frames.length === 0, rewritten };
+    if (!inString) finishScalar();
+    const result = { tail, complete: !failed && !inString && frames.length === 0 && expect === 'done', rewritten };
     frames = [];
+    expect = 'value';
+    scalar = '';
     inString = false;
     escaped = false;
+    unicodeLeft = 0;
     stringRole = 'passed';
     raw = '';
     failed = false;

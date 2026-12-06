@@ -36,8 +36,10 @@ import type { ExternalEnrollRequest } from './enroll.js';
 import type { RelayRoute } from './registry.js';
 import { registerNodesRoutes } from './http.js';
 import { createNoTransitGuard, skipRemotesForHub } from './no-transit.js';
-import { createNodeSockets } from './sockets.js';
-import { TURN_END_EVENT, admissionPatch, admittedSessionOf, createTurnPushGate, createViaRecorder, deliverOnRemote, deliverOnce, viaOf } from './push-rule.js';
+import { composeSocketAdmission, createNodeSockets } from './sockets.js';
+import { createTerminalAdmission } from '../terminal/socket-upgrade.js';
+import type { TerminalAdmissionOptions } from '../terminal/socket-upgrade.js';
+import { TURN_END_EVENT, admissionPatch, admittedSessionOf, createTurnPushGate, createViaRecorder, deliverOnRemote, deliverOnce, pushNow, viaOf } from './push-rule.js';
 import type { TurnKind, ViaPatch } from './push-rule.js';
 import { createNodeRegistry } from './registry.js';
 import { createNodeSessions, nodeIdOfUpstreamKey } from './sessions.js';
@@ -108,7 +110,7 @@ const sleep = (ms: number) => new Promise<void>((resolve) => {
 
 type GlobalEventHub = ReturnType<typeof createGlobalMessageStreamHub>;
 type UpgradeListener = (req: IncomingMessage, socket: Duplex, head: Buffer) => void;
-type UpgradeAuth = Parameters<typeof createUpgradeAuthorizer>[0];
+type UpgradeAuth = Parameters<typeof createUpgradeAuthorizer>[0] & Pick<TerminalAdmissionOptions, 'tunnelAuthController'>;
 type ClientAuthentication = { client?: { clientKind: string | null }; hubServerId?: string | null } | null;
 type Metadata = SessionMetadata | undefined;
 
@@ -122,7 +124,7 @@ let active: ActiveMachines | null = null;
 
 export const mergeMachineSessions = <Payload,>(payload: Payload) => (active ? active.mergeSessionList(payload) : Promise.resolve(payload));
 export const openMachineFetch = (remoteKey: string) => active?.remoteFetch(remoteKey) ?? null;
-export const gateMachinePush = async <Stamp,>(sessionId: string, remoteKey: string | null, stamp: Stamp, kind: TurnKind) => (active ? active.gatePush(sessionId, remoteKey, stamp, kind) : async () => undefined);
+export const gateMachinePush = async <Stamp,>(sessionId: string, remoteKey: string | null, stamp: Stamp, kind: TurnKind, replyId: string | null) => (active ? active.gatePush(sessionId, remoteKey, stamp, kind, replyId) : pushNow);
 
 export interface MachineTurnEnd {
   nodeId: string;
@@ -130,6 +132,8 @@ export interface MachineTurnEnd {
   messageId: string;
   turnId: string;
   kind: TurnKind;
+  replyId: string | null;
+  announcedAt: number | null;
 }
 
 const turnEndListeners = new Set<(turnEnd: MachineTurnEnd) => void>();
@@ -241,7 +245,7 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
     broadcastUiEvent: (event) => broadcastUiEvent(event, { remote: true }),
     onTurnEnd: async (nodeId, turnEnd) => {
       if (turnEnd.hub !== await getServerId()) return;
-      for (const listener of turnEndListeners) listener({ nodeId, sessionId: turnEnd.sessionId, messageId: turnEnd.messageId, turnId: turnEnd.turnId, kind: turnEnd.kind });
+      for (const listener of turnEndListeners) listener({ nodeId, sessionId: turnEnd.sessionId, messageId: turnEnd.messageId, turnId: turnEnd.turnId, kind: turnEnd.kind, replyId: turnEnd.replyId, announcedAt: turnEnd.announcedAt });
     },
   });
 
@@ -286,11 +290,13 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
   });
 
   const gatePush = createTurnPushGate({
+    ownServerId: getServerId,
     readLocalVia: async (sessionId, messageId) => viaOf(await readSessionMetadata(sessionId), messageId),
+    readNodeVia: async (nodeId, sessionId, messageId) => viaOf(await readNodeMetadata(nodeId, sessionId), messageId),
     markLocal: async (sessionId, messageId, turnId) => { await updateSessionMetadata(sessionId, deliverOnce(messageId, 'machine', turnId)); },
     markNode,
     whenAdmitted: ownTurns.whenAdmitted,
-    announce: (turnEnd) => broadcastUiEvent({ type: TURN_END_EVENT, properties: { sessionID: turnEnd.sessionId, messageID: turnEnd.messageId, turnID: turnEnd.turnId, kind: turnEnd.kind, hub: turnEnd.hub } }, { remote: false }),
+    announce: (turnEnd) => broadcastUiEvent({ type: TURN_END_EVENT, properties: { sessionID: turnEnd.sessionId, messageID: turnEnd.messageId, turnID: turnEnd.turnId, kind: turnEnd.kind, hub: turnEnd.hub, replyID: turnEnd.replyId, announcedAt: turnEnd.announcedAt } }, { remote: false }),
     wait: sleep,
   });
 
@@ -300,10 +306,15 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
     writeVia: async (sessionId, via) => { await updateSessionMetadata(sessionId, (current) => admissionPatch(current, via.messageId, via.hub, Date.now())); },
   });
 
+  let urlTokenClientOf: (req: IncomingMessage) => ClientAuthentication | null = () => null;
   const noTransit = createNoTransitGuard({
     hubOfToken: async (token, req) => {
       const authenticated = await authenticateClientToken(token, req);
       return authenticated?.client?.clientKind === HUB_CLIENT_KIND ? { hubServerId: authenticated.hubServerId ?? null } : null;
+    },
+    hubOfUrlToken: (req) => {
+      const issued = urlTokenClientOf(req);
+      return issued?.client?.clientKind === HUB_CLIENT_KIND ? { hubServerId: issued.hubServerId ?? null } : null;
     },
     marksHub: (method, pathname) => admittedSessionOf(method, pathname) !== null,
   });
@@ -364,7 +375,10 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
   return {
     registerRoutes,
     routeRemotes,
-    routeUpgrades: ({ uiAuthController, isRequestOriginAllowed }: UpgradeAuth, listener: UpgradeListener) => {
+    routeUpgrades: ({ uiAuthController, tunnelAuthController, isRequestOriginAllowed }: UpgradeAuth, listener: UpgradeListener) => {
+      urlTokenClientOf = (req) => uiAuthController?.urlAuthClientOf(req) ?? null;
+      const authorizeOther = createUpgradeAuthorizer({ uiAuthController, isRequestOriginAllowed });
+      const admitTerminal = createTerminalAdmission({ uiAuthController, tunnelAuthController, isRequestOriginAllowed });
       const sockets = createNodeSockets({
         isBlocked: areRemoteMachinesBlocked,
         blockedMessage: REMOTE_MACHINES_BLOCKED_ERROR,
@@ -372,7 +386,7 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
         reachOf: host.reachOf,
         want: host.want,
         openSocket: host.openSocket,
-        authorize: createUpgradeAuthorizer({ uiAuthController, isRequestOriginAllowed }),
+        authorize: composeSocketAdmission(admitTerminal, authorizeOther),
       });
       closeSockets = sockets.close;
       return noTransit.guardUpgrade((req, socket, head) => {

@@ -46,6 +46,22 @@ describe('sidebar works', () => {
     expect(index.groupWorks.map((ref) => ref.key)).toEqual(['p:wt', 'p:empty-wt', 'p:space:abc']);
   });
 
+  test("each session in a machine's own checkout is a work of its own, while a machine worktree is one work", () => {
+    const checkout: SessionGroup = {
+      id: 'node:/nodes/f0f00f5875a1/home/me/app', label: 'island', branch: null, description: null, isMain: false, directory: '/nodes/f0f00f5875a1/home/me/app', worktree: null,
+      machine: { nodeId: 'f0f00f5875a1', name: 'island', directory: '/nodes/f0f00f5875a1/home/me/app', worktree: false },
+      sessions: [node('m1', [node('m1-review')]), node('m2')],
+    };
+    const machineWorktree: SessionGroup = {
+      ...checkout, id: 'node:/nodes/f0f00f5875a1/home/me/app-fix', label: 'app-fix', directory: '/nodes/f0f00f5875a1/home/me/app-fix',
+      machine: { nodeId: 'f0f00f5875a1', name: 'island', directory: '/nodes/f0f00f5875a1/home/me/app-fix', worktree: true },
+      sessions: [node('t1'), node('t2')],
+    };
+    const index = buildSidebarWorkIndex([{ ...section, groups: [...section.groups, checkout, machineWorktree] }]);
+    expect(['m1-review', 'm2', 't2'].map((id) => index.bySessionId.get(id)?.key)).toEqual(['session:m1', 'session:m2', `p:${machineWorktree.id}`]);
+    expect(index.groupWorks.map((ref) => ref.key)).toEqual(['p:wt', 'p:empty-wt', `p:${machineWorktree.id}`]);
+  });
+
   test('works come once each, in the order of their first matching session', () => {
     const index = buildSidebarWorkIndex([section]);
     const order = ['w2', 'review', 'w1', 'lonely', 'root'].map((id) => session(id));
