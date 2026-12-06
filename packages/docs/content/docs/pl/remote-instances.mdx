@@ -1,48 +1,54 @@
 ---
-title: Zdalne instancje
-description: Połącz aplikację na komputerze z OpenChamber na innej maszynie przez SSH.
+title: Maszyny
+description: Połącz raz OpenChamber na innych komputerach. Potem możesz korzystać tu z ich sesji, przełączyć na nie okno lub otworzyć je w osobnych oknach.
 ---
 
-# Zdalne instancje
+# Maszyny
 
-Aplikacja na komputerze może połączyć się z OpenChamber działającym na innej maszynie przez SSH — serwer służbowy, maszyna w chmurze, homelab — i przenieść jego UI na Twój ekran, jakby był lokalny. Skonfiguruj to w **Settings → Remote Instances**.
+Maszyna to inny komputer z uruchomionym OpenChamber, na przykład serwer firmowy, serwer w chmurze lub komputer w domu. Połącz ją raz w **Ustawienia → Maszyny**:
 
-> Zdalne instancje to funkcja **tylko na komputerze**. W wersji webowej lub w VS Code połącz się ze zdalnym serwerem za pomocą zmiennych środowiskowych z [OpenCode Server](/pl/opencode-server/).
+- Jej sesje pojawią się w tym oknie obok twoich. Agenci mogą tam uruchamiać sesje.
+- W aplikacji komputerowej **Przełącz to okno na nią** otwiera OpenChamber tej maszyny w bieżącym oknie.
+- W aplikacji komputerowej **Otwórz w osobnym oknie** pozwala korzystać z obu maszyn obok siebie.
+- W przeglądarce **Otwórz w nowej karcie** otwiera adres maszyny, jeśli jest dostępny.
 
-## Dodaj zdalną instancję
+Maszyny zapisane wcześniej w sekcji „Zdalne instancje” są już na liście po aktualizacji. Zachowują adresy, tokeny i ustawienia SSH.
 
-1. Otwórz **Settings → Remote Instances** i dodaj jedną.
-2. Podaj polecenie SSH, którego normalnie używasz, by dotrzeć do maszyny, oraz przydomek.
-3. Wybierz, jak OpenChamber tam działa:
-   - **managed** — OpenChamber instaluje i uruchamia się sam na zdalnej maszynie
-   - **external** — połącz się z tym, który już działa
-4. Połącz.
+## Dodaj maszynę
 
-OpenChamber przeprowadza przez kolejne kroki — sprawdzenie połączenia, skonfigurowanie zdalnej maszyny, uruchomienie serwera i przekazanie portu — i pokazuje, na jakim etapie się znajduje. Gdy osiągnie stan **ready**, zdalne UI ładuje się lokalnie.
+Otwórz **Ustawienia → Maszyny → Dodaj maszynę** i wybierz sposób połączenia:
 
-## Poświadczenia
+- **Link do parowania**: na drugim komputerze otwórz **Ustawienia → Maszyny → Dodaj urządzenie**, utwórz link i wklej go tutaj. Link z opcją **Wszędzie** zawiera też trasę przez [Private Relay](/pl/private-relay/), dzięki czemu maszyna jest dostępna poza domem.
+- **Adres**: podaj adres i token, jeśli interfejs jest chroniony hasłem. Tu możesz podać także dodatkowe nagłówki, na przykład token usługi Cloudflare Access.
+- **SSH** (aplikacja komputerowa): wpisz polecenie SSH, którego zwykle używasz. OpenChamber może zainstalować się i uruchomić na maszynie lub połączyć się z już działającym OpenChamber. Hasła SSH i interfejsu zapisuje tylko za twoją zgodą.
 
-Sam decydujesz, czy zapisać hasła SSH i UI, czy wpisywać je za każdym razem. Jeśli połączenie zostanie zerwane, OpenChamber zgłasza, który krok zawiódł, byś mógł to naprawić — zobacz [Dostęp zdalny](/pl/troubleshooting/remote-access/).
+Aplikacja komputerowa ustawia oba połączenia naraz: połączenie do przełączania okna i połączenie do wyświetlania tu sesji maszyny. W przeglądarce działa tylko połączenie do wyświetlania sesji.
 
-## Linki połączenia
+## Co pokazuje wiersz
 
-Jeśli zdalna maszyna już uruchamia OpenChamber, najprostszym sposobem połączenia aplikacji desktopowej jest link parowania. W UI zdalnego serwera otwórz **Settings → Remote Instances → Połącz z tym serwerem → Dodaj urządzenie**, utwórz link i zaimportuj go na swoim komputerze w **Settings → Remote Instances → Inne serwery OpenChamber → Importuj link**. Pełny opis znajdziesz w [Połącz urządzenie](/pl/connect-devices/).
+Każda maszyna zajmuje jeden wiersz. Widać w nim, czy odpowiada, jak przebiega połączenie i ile ma wolnych miejsc dla agentów. Menu pokazuje dostępne działania: przełącz okno, otwórz maszynę w osobnym oknie, połącz lub rozłącz SSH, otwieraj przy starcie, edytuj połączenie, zmień nazwę lub liczbę miejsc, użyj dla Auto albo usuń. Usunięcie kasuje oba połączenia. Jeśli maszyna odpowiada, cofa też dostęp tego komputera.
 
-Link utworzony z opcją **Wszędzie** zawiera zarówno adres bezpośredni, jak i trasę przez [Private Relay](/pl/private-relay/): aplikacja desktopowa łączy się bezpośrednio, gdy może dotrzeć do serwera (ta sama sieć), a poza domem przełącza się na szyfrowany end-to-end relay. Status obok każdego zapisanego serwera pokazuje, która trasa jest używana.
+Na maszynę ze starszą wersją OpenChamber nadal można przełączyć okno. Wiersz podpowie, że trzeba ją zaktualizować, aby zobaczyć tutaj jej sesje. Po aktualizacji pojawią się automatycznie.
 
-Link możesz też utworzyć z terminala na zdalnej maszynie:
+## Ten komputer
+
+Pod listą, w sekcji **Ten komputer**, ustaw liczbę miejsc dla agentów, wybierz, czy Auto może z nich korzystać, i wskaż folder projektów, które inne maszyny utrzymują tu w gotowości. **Dodaj urządzenie** tworzy linki parowania dla telefonów, innych komputerów i serwerów OpenChamber. Zobacz [Połącz urządzenie](/pl/connect-devices/).
+
+Link możesz też utworzyć w terminalu na drugim komputerze:
 
 ```bash
 openchamber connect-url --port 3000 --server http://your-host:3000 --qr
 ```
 
-`connect-url` najpierw uruchamia serwer, jeśli nic nie działa na tym porcie. Dodaj `--api-only` dla serwera headless, `--lan` aby nasłuchiwać w LAN przy starcie, `--ui-password` aby chronić dostęp z przeglądarki oraz `--name` aby nazwać zapisane połączenie. Dodaj `--relay`, aby link działał także poza siecią lokalną: urządzenie preferuje połączenie bezpośrednie, gdy serwer jest osiągalny, a w przeciwnym razie przełącza się na [Private Relay](/pl/private-relay/) — instancja sama uruchomi relay.
+`connect-url` uruchamia najpierw serwer, jeśli nic nie działa na tym porcie. Użyj `--api-only` dla serwera bez interfejsu, `--lan` dla dostępu z sieci lokalnej po uruchomieniu, `--ui-password` do ochrony dostępu z przeglądarki, `--name` do nazwania zapisanego połączenia i `--relay`, aby link działał także poza siecią lokalną. Link zawiera jednorazowy sekret parowania. Po jego użyciu urządzenie zachowuje własny token, dopóki nie cofniesz go na tym komputerze.
 
-Wygenerowany link zawiera jednorazowy sekret parowania. Po zaimportowaniu urządzenie ma własny token klienta — osobny od hasła UI w przeglądarce — który przetrwa restarty serwera, dopóki nie unieważnisz go na serwerze, który go wydał.
+## Na telefonie
 
-## Powiązane
+Telefon ma własną listę serwerów. Po połączeniu z komputerem, który ma zapisane maszyny, lista pokazuje również te maszyny. Dotknij jednej z nich, aby połączyć z nią telefon.
 
-- [Połącz urządzenie](/pl/connect-devices/) — linki parowania, kody QR i zarządzanie urządzeniami
-- [Private Relay](/pl/private-relay/) — jak działają połączenia „Wszędzie"
-- [OpenCode Server](/pl/opencode-server/) — połącz się ze zdalnym serwerem w wersji webowej lub VS Code
-- [Dostęp zdalny](/pl/troubleshooting/remote-access/) — gdy połączenie nie chce się nawiązać
+## Powiązane strony
+
+- [Połącz urządzenie](/pl/connect-devices/): linki parowania, kody QR i zarządzanie urządzeniami.
+- [Private Relay](/pl/private-relay/): jak działają połączenia **Wszędzie**.
+- [Serwer OpenCode](/pl/opencode-server/): połączenie ze zdalnym serwerem w przeglądarce lub VS Code.
+- [Dostęp zdalny](/pl/troubleshooting/remote-access/): pomoc w razie problemów z połączeniem.

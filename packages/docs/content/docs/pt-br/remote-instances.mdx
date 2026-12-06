@@ -1,48 +1,54 @@
 ---
-title: Instâncias Remotas
-description: Conecte o app de desktop ao OpenChamber em outra máquina via SSH.
+title: Máquinas
+description: Conecte o OpenChamber nos seus outros computadores uma vez. Depois, use as sessões deles aqui, troque uma janela para outra máquina ou abra cada uma em sua própria janela.
 ---
 
-# Instâncias Remotas
+# Máquinas
 
-O app de desktop pode conectar ao OpenChamber rodando em outra máquina via SSH — um servidor de trabalho, uma máquina na nuvem, um homelab — e trazer a UI dela para a sua tela como se fosse local. Configure isso em **Settings → Remote Instances**.
+Uma máquina é outro computador que executa o OpenChamber, como um servidor de trabalho, um servidor na nuvem ou um computador de casa. Conecte a máquina uma vez em **Configurações → Máquinas**:
 
-> As instâncias remotas são um recurso **apenas para desktop**. Na web ou no VS Code, conecte a um servidor remoto com as variáveis de ambiente em [OpenCode Server](/pt-br/opencode-server/) em vez disso.
+- As sessões dela aparecem nesta janela ao lado das suas, e os agentes podem iniciar sessões lá.
+- No app de desktop, **Trocar esta janela para ela** abre o OpenChamber daquela máquina na janela atual.
+- No app de desktop, **Abrir em uma janela própria** mantém as duas máquinas em janelas separadas.
+- Na web, **Abrir em uma nova aba** abre o endereço da máquina, se ela tiver um.
 
-## Adicionar uma instância remota
+As máquinas que você salvou em "Instâncias Remotas" já aparecem na lista depois da atualização. Os endereços, tokens e configurações de SSH são preservados.
 
-1. Abra **Settings → Remote Instances** e adicione uma.
-2. Forneça o comando SSH que você normalmente usaria para alcançar a máquina, mais um apelido.
-3. Escolha como o OpenChamber roda ali:
-   - **managed** — o OpenChamber se instala e inicia na máquina remota
-   - **external** — conecte a um que já está em execução
-4. Conecte.
+## Adicionar uma máquina
 
-O OpenChamber percorre as etapas — verificando a conexão, configurando o remoto, iniciando o servidor e encaminhando a porta — e mostra em que ponto está em cada estágio. Quando chega a **ready**, a UI remota carrega localmente.
+Abra **Configurações → Máquinas → Adicionar máquina** e escolha como se conectar:
 
-## Credenciais
+- **Link de pareamento**: no outro computador, abra **Configurações → Máquinas → Adicionar um dispositivo**, crie um link e cole aqui. Com a opção **Em qualquer lugar**, o link também usa o [Private Relay](/pt-br/private-relay/), para que a máquina continue acessível fora de casa.
+- **Endereço**: informe o endereço e um token se a interface tiver senha. Você também pode adicionar cabeçalhos de requisição, como um token de serviço do Cloudflare Access.
+- **SSH** (desktop): informe o comando SSH que você costuma usar. O OpenChamber pode se instalar e iniciar na máquina ou se conectar a um OpenChamber que já esteja rodando. As senhas de SSH e da interface só são salvas se você quiser.
 
-Você decide se quer salvar as senhas SSH e de UI ou inseri-las a cada vez. Se a conexão cair, o OpenChamber informa qual etapa falhou para você corrigi-la — veja [Acesso remoto](/pt-br/troubleshooting/remote-access/).
+O app de desktop configura as duas conexões de uma vez: a que a janela usa e a que mostra as sessões da máquina aqui. Na web, só a conexão para mostrar as sessões está disponível.
 
-## Links de conexão
+## O que cada linha mostra
 
-Se uma máquina remota já executa OpenChamber, a forma mais fácil de conectar o app de desktop é um link de pareamento. Na UI do servidor remoto, abra **Settings → Remote Instances → Conectar a este servidor → Adicionar um dispositivo**, crie um link e importe-o no seu desktop em **Settings → Remote Instances → Outros servidores OpenChamber → Importar link**. Veja [Conectar um Dispositivo](/pt-br/connect-devices/) para o fluxo completo.
+Cada máquina tem uma linha. Você vê se ela responde, por qual caminho é possível acessá-la e quantas vagas para agentes estão livres. O menu oferece as ações disponíveis neste dispositivo: trocar esta janela para a máquina, abri-la em sua própria janela, conectar ou desconectar o SSH, abrir ao iniciar, editar a conexão, renomear, mudar o número de vagas, usar no modo Auto ou remover. A remoção apaga as duas conexões. Se a máquina responder, o acesso deste computador também será revogado nela.
 
-Um link criado com **Em qualquer lugar** carrega tanto um endereço direto quanto uma rota pelo [Private Relay](/pt-br/private-relay/): o desktop conecta diretamente quando consegue alcançar o servidor (mesma rede) e recorre ao relay criptografado de ponta a ponta quando você está fora. O status ao lado de cada servidor salvo mostra qual rota está em uso.
+Você ainda pode trocar uma janela para uma máquina que executa uma versão do OpenChamber anterior a esse recurso. A linha pede que você atualize a máquina para ver as sessões dela aqui. Depois da atualização, elas aparecem automaticamente.
 
-Você também pode criar um link a partir de um terminal na máquina remota:
+## Este computador
+
+Abaixo da lista, em **Este computador**, configure as vagas para agentes, escolha se o modo Auto pode usá-las e selecione a pasta dos projetos que outras máquinas mantêm prontos aqui. Com **Adicionar um dispositivo**, crie links para celulares, outros computadores e servidores do OpenChamber. Veja [Conectar um dispositivo](/pt-br/connect-devices/).
+
+Você também pode criar um link no terminal do outro computador:
 
 ```bash
 openchamber connect-url --port 3000 --server http://your-host:3000 --qr
 ```
 
-`connect-url` inicia o servidor primeiro se nada estiver rodando nessa porta. Adicione `--api-only` para um servidor headless, `--lan` para escutar na LAN ao iniciar, `--ui-password` para proteger o acesso pelo navegador e `--name` para nomear a conexão salva. Adicione `--relay` para um link que também funciona fora da rede local: o dispositivo prefere a conexão direta quando alcançável e recorre ao [Private Relay](/pt-br/private-relay/) — a instância liga o relay sozinha.
+`connect-url` inicia o servidor se não houver nada rodando nessa porta. Use `--api-only` para um servidor sem interface, `--lan` para permitir acesso pela rede local ao iniciar, `--ui-password` para proteger o acesso pelo navegador, `--name` para dar um nome à conexão salva e `--relay` para que o link funcione também fora da rede local. O link contém um segredo de pareamento de uso único. Depois de usá-lo, o dispositivo mantém seu próprio token até você revogá-lo naquele computador.
 
-O link gerado contém um segredo de pareamento de uso único. Depois de importado, o dispositivo passa a ter o próprio token de cliente — separado da senha de UI do navegador — que sobrevive a reinícios do servidor até você revogá-lo no servidor emissor.
+## No celular
 
-## Relacionado
+O celular tem sua própria lista de servidores. Quando se conecta a um computador que tem máquinas salvas, a lista também mostra essas máquinas. Toque em uma para conectar o celular a ela.
 
-- [Conectar um Dispositivo](/pt-br/connect-devices/) — links de pareamento, códigos QR e gerenciamento de dispositivos
-- [Private Relay](/pt-br/private-relay/) — como funcionam as conexões "Em qualquer lugar"
-- [OpenCode Server](/pt-br/opencode-server/) — conecte a um servidor remoto na web ou no VS Code
-- [Acesso remoto](/pt-br/troubleshooting/remote-access/) — quando uma conexão não se completa
+## Páginas relacionadas
+
+- [Conectar um dispositivo](/pt-br/connect-devices/): links de pareamento, códigos QR e gerenciamento de dispositivos.
+- [Private Relay](/pt-br/private-relay/): como funcionam as conexões **Em qualquer lugar**.
+- [Servidor OpenCode](/pt-br/opencode-server/): conecte-se a um servidor remoto na web ou no VS Code.
+- [Acesso remoto](/pt-br/troubleshooting/remote-access/): ajuda quando a conexão falha.

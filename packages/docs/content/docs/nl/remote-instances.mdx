@@ -1,48 +1,54 @@
 ---
-title: Remote-instanties
-description: Verbind de desktopapp via SSH met OpenChamber op een andere computer.
+title: Machines
+description: Verbind OpenChamber op je andere computers één keer. Daarna kun je hun sessies hier gebruiken, een venster naar een machine overschakelen of haar in een eigen venster openen.
 ---
 
-# Remote-instanties
+# Machines
 
-De desktopapp kan via SSH verbinden met OpenChamber op een andere computer, zoals een werkserver, cloudserver of thuisserver. De interface verschijnt alsof die lokaal draait. Stel dit in bij **Instellingen → Remote-instanties**.
+Een machine is een andere computer waarop OpenChamber draait, bijvoorbeeld een werkserver, cloudserver of computer thuis. Verbind haar één keer via **Instellingen → Machines**:
 
-> Remote-instanties zijn een **desktopfunctie**. Gebruik op het web of in VS Code de omgevingsvariabelen uit [OpenCode-server](/nl/opencode-server/) om met een server op afstand te verbinden.
+- Haar sessies verschijnen in dit venster naast die van jou. Agenten kunnen daar ook sessies starten.
+- In de desktopapp opent **Dit venster ernaar overschakelen** OpenChamber van die machine in het huidige venster.
+- In de desktopapp houdt **In eigen venster openen** de machines naast elkaar beschikbaar.
+- In de webapp opent **In nieuw tabblad openen** het adres van de machine als ze er een heeft.
 
-## Een remote-instantie toevoegen
+Machines die je eerder bij 'Remote-instanties' hebt opgeslagen, staan na de update al in de lijst. Hun adressen, tokens en SSH-instellingen blijven bewaard.
 
-1. Open **Instellingen → Remote-instanties** en voeg een instantie toe.
-2. Geef de SSH-opdracht op die u normaal gebruikt om de computer te bereiken, plus een herkenbare naam.
-3. Kies hoe OpenChamber daar draait:
-   - **beheerd:** OpenChamber installeert en start zichzelf op de andere computer
-   - **extern:** verbinden met een al draaiende instantie
-4. Maak verbinding.
+## Een machine toevoegen
 
-OpenChamber controleert de verbinding, richt de remote-omgeving in, start de server en stuurt de poort door. Het toont bij elke stap de voortgang. Bij **Gereed** laadt de remote-interface lokaal.
+Open **Instellingen → Machines → Machine toevoegen** en kies hoe je verbinding wilt maken:
 
-## Aanmeldgegevens
+- **Koppellink**: open op de andere computer **Instellingen → Machines → Apparaat toevoegen**, maak een link en plak die hier. Met **Overal** bevat de link ook een verbinding via de [privérelay](/nl/private-relay/), zodat de machine buitenshuis bereikbaar blijft.
+- **Adres**: vul het adres in en een token als de interface een wachtwoord heeft. Extra aanvraagheaders, zoals een Cloudflare Access-servicetoken, kun je hier ook opgeven.
+- **SSH** (desktop): voer je gebruikelijke SSH-opdracht in. OpenChamber kan zichzelf daar installeren en starten of verbinding maken met OpenChamber dat al draait. Je kiest zelf of de SSH- en interfacewachtwoorden worden opgeslagen.
 
-U kiest zelf of SSH- en interfacewachtwoorden worden bewaard of elke keer worden gevraagd. Als de verbinding wegvalt, meldt OpenChamber welke stap mislukte. Zie [Toegang op afstand](/nl/troubleshooting/remote-access/).
+De desktopapp stelt beide verbindingen tegelijk in: die voor het venster en die om de sessies van de machine hier te tonen. In de webapp is alleen de verbinding voor sessies beschikbaar.
 
-## Verbindingslinks
+## Wat je in een rij ziet
 
-Draait OpenChamber al op de andere computer, dan is een koppelingslink de eenvoudigste verbinding voor de desktopapp. Open op de server **Instellingen → Remote-instanties → Verbinden met deze server → Apparaat toevoegen**, maak een link en importeer die op uw desktop bij **Instellingen → Remote-instanties → Andere OpenChamber-servers → Link importeren**. Zie [Een apparaat verbinden](/nl/connect-devices/) voor alle stappen.
+Elke machine heeft één rij. Daar zie je of ze antwoordt, langs welke route ze bereikbaar is en hoeveel agentplaatsen vrij zijn. Het menu toont de acties voor dit apparaat: het venster overschakelen, een eigen venster openen, SSH verbinden of verbreken, openen bij starten, de verbinding bewerken, de naam of het aantal plaatsen wijzigen, gebruiken voor Auto of verwijderen. Verwijderen wist beide verbindingen. Als de machine antwoordt, trekt ze ook de toegang van deze computer in.
 
-Een link met **Overal** bevat zowel een direct adres als een route via de [Privérelay](/nl/private-relay/). De desktop verbindt rechtstreeks wanneer de server bereikbaar is, bijvoorbeeld op hetzelfde netwerk, en gebruikt buitenshuis de end-to-endversleutelde relay. Bij elke opgeslagen server staat welke route actief is.
+Je kunt een venster nog steeds overschakelen naar een machine met een OpenChamber-versie van vóór deze functie. In de rij staat dat je de machine moet bijwerken om haar sessies hier te zien. Na de update verschijnen ze vanzelf.
 
-U kunt ook vanuit een terminal op de andere computer een link maken:
+## Deze computer
+
+Onder de lijst stel je bij **Deze computer** het aantal agentplaatsen in, bepaal je of Auto ze mag gebruiken en kies je de map voor projecten die andere machines hier klaarhouden. Met **Apparaat toevoegen** maak je koppellinks voor telefoons, andere computers en OpenChamber-servers. Zie [Een apparaat verbinden](/nl/connect-devices/).
+
+Je kunt ook via de terminal op de andere computer een link maken:
 
 ```bash
 openchamber connect-url --port 3000 --server http://your-host:3000 --qr
 ```
 
-`connect-url` start eerst de server als er niets op die poort draait. Voeg `--api-only` toe voor een server zonder webinterface, `--lan` om bij het starten op het lokale netwerk te luisteren, `--ui-password` om browsertoegang te beschermen en `--name` voor de naam van de opgeslagen verbinding. Met `--relay` werkt de link ook buiten het lokale netwerk. Het apparaat kiest bij voorkeur de directe verbinding en valt terug op de [Privérelay](/nl/private-relay/). De instantie start de relay vanzelf.
+`connect-url` start eerst de server als op die poort niets draait. Gebruik `--api-only` voor een server zonder interface, `--lan` voor toegang vanaf het lokale netwerk bij het starten, `--ui-password` om toegang via de browser te beveiligen, `--name` om de opgeslagen verbinding een naam te geven en `--relay` voor een link die ook buiten het lokale netwerk werkt. De link bevat een eenmalig koppelgeheim. Na gebruik behoudt het apparaat zijn eigen token tot je het op die computer intrekt.
 
-De link bevat een eenmalig koppelingsgeheim. Na het importeren heeft het apparaat een eigen clienttoken, los van het browserwachtwoord. Dat token blijft na serverherstarts geldig totdat u het op de uitgevende server intrekt.
+## Op een telefoon
+
+De telefoon heeft een eigen lijst met servers. Zodra hij verbonden is met een computer die machines heeft, toont de lijst ook die machines. Tik op een machine om de telefoon er ook mee te verbinden.
 
 ## Zie ook
 
-- [Een apparaat verbinden](/nl/connect-devices/) voor links, QR-codes en apparaatbeheer
-- [Privérelay](/nl/private-relay/) voor verbindingen via Overal
-- [OpenCode-server](/nl/opencode-server/) voor verbindingen op web of VS Code
-- [Toegang op afstand](/nl/troubleshooting/remote-access/) als verbinden niet lukt
+- [Een apparaat verbinden](/nl/connect-devices/) voor koppellinks, QR-codes en apparaatbeheer.
+- [Privérelay](/nl/private-relay/) voor verbindingen via **Overal**.
+- [OpenCode-server](/nl/opencode-server/) voor verbindingen met een externe server in de webapp of VS Code.
+- [Toegang op afstand](/nl/troubleshooting/remote-access/) voor hulp als de verbinding niet lukt.
