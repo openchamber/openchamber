@@ -169,6 +169,10 @@ scripts in pnpm 10+. Update commands approve the existing `msgpackr-extract` and
 `node-pty` builds only from 10.4 onward, because earlier releases reject
 `--allow-build`.
 
+### Why a repeated package-manager detection runs no command
+
+The probes run with `spawnSync`, and the server answers no request while one runs. Every update check asks for the package manager: 3 s after each page load, then on a timer (hourly by default), and on each check the user starts. `detectPackageManager()` answers from the first detection, and only `detectPackageManagerDetails()` runs the global-root probes again. With npm each repeat took 0.75 to 0.95 s, long enough for a delete made then to be lost when the page reloaded.
+
 ### Why DO_NOT_TRACK drops the install ID and keeps the update check
 
 `usage-reporting.ts` decides whether an update check carries the anonymous

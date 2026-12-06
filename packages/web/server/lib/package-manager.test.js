@@ -856,6 +856,21 @@ describe('detectPackageManagerDetails', () => {
     expect(detectPackageManagerDetails().reason).toBe('unmanaged-install');
     expect(isUnmanagedInstall()).toBe(true);
   });
+
+  it('answers a repeated detection without running a package manager', async () => {
+    vi.stubEnv('OPENCHAMBER_RUNTIME', '');
+    vi.stubEnv('OPENCHAMBER_PACKAGE_MANAGER', 'npm');
+    spawnSync.mockImplementation(() => ({ status: 0, stdout: '/usr/local/lib/node_modules', stderr: '' }));
+    vi.resetModules();
+    const { detectPackageManager } = await import('./package-manager.js');
+    expect(detectPackageManager()).toBe('npm');
+    expect(spawnSync).toHaveBeenCalled();
+    spawnSync.mockClear();
+
+    // Every update check asks again, and a synchronous spawn stops the server until it exits.
+    expect(detectPackageManager()).toBe('npm');
+    expect(spawnSync).not.toHaveBeenCalled();
+  });
 });
 
 describe('CLI update exports', () => {
