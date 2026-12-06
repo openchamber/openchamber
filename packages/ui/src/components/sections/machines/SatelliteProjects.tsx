@@ -1,5 +1,4 @@
 import React from 'react';
-import { Icon } from '@/components/icon/Icon';
 import { SettingsInfoHint } from '@/components/sections/shared/SettingsInfoHint';
 import { Button } from '@/components/ui/button';
 import { toast } from '@/components/ui';
@@ -84,14 +83,14 @@ export function SatelliteProjects({ machine, onChange }: SatelliteProjectsProps)
             </div>
             <Button
               type="button"
-              size="icon"
+              size="xs"
               variant="ghost"
-              className="size-7 shrink-0"
+              className="shrink-0 !font-normal"
               disabled={removing !== null || state === 'removing'}
               aria-label={t('settings.machines.satellite.unbind', { project: project.identity })}
               onClick={() => void unbind(project.identity)}
             >
-              <Icon name="close" className="size-4" />
+              {t('settings.machines.satellite.stop')}
             </Button>
           </div>
         );

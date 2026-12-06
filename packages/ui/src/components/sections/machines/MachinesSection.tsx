@@ -9,6 +9,7 @@ import { useAutoIncludesLocal } from '@/hooks/useAutoIncludesLocal';
 import { useMachineList } from '@/hooks/useMachineList';
 import { useRefreshStaleWindows } from '@/hooks/useRefreshStaleWindows';
 import type { DesktopHost } from '@/lib/desktopHosts';
+import { MachineRequestError } from '@/lib/locations/nodes-api';
 import { useI18n } from '@/lib/i18n';
 import { useEnterprisePolicyStore } from '@/stores/useEnterprisePolicyStore';
 import { AddMachineDialog } from './AddMachineDialog';
@@ -28,14 +29,14 @@ function AgentSlotsField() {
   const { t } = useI18n();
   const { slots, loadFailed, saving, save } = useAgentSlots();
   return (
-    <SettingsFieldRow label={t('settings.machines.slots.label')} info={t('settings.machines.slots.info')} settingsItem="machines.agent-slots">
+    <SettingsFieldRow label={t('settings.machines.slots.labelPlain')} info={t('settings.machines.slots.info')} settingsItem="machines.agent-slots">
       <NumberInput
         value={slots}
         min={1}
         max={64}
         disabled={slots === undefined || saving}
         deferExternalValueWhileFocused
-        aria-label={t('settings.machines.slots.label')}
+        aria-label={t('settings.machines.slots.labelPlain')}
         className={SETTINGS_NUMBER_INPUT_CLASS}
         onValueChange={(value) => void save(value)}
       />
@@ -52,7 +53,7 @@ function AutoIncludesLocalField() {
       checked={included ?? true}
       disabled={included === undefined || saving}
       onChange={(next) => void save(next)}
-      label={t('settings.machines.autoLocal.label')}
+      label={t('settings.machines.autoLocal.labelPlain')}
       info={t('settings.machines.autoLocal.info')}
       settingsItem="machines.auto-local"
       footer={loadFailed ? <p role="status" className="typography-meta text-destructive">{t('settings.machines.autoLocal.loadFailed')}</p> : undefined}
@@ -78,29 +79,18 @@ export function ThisComputerSection({ children }: { children?: React.ReactNode }
   );
 }
 
-export function MachinesSection({ windows, onAdd }: { windows?: DesktopWindows; onAdd?: () => void }) {
+export function MachinesSection({ windows, onAdd, webAdding, onWebAddingDone }: { windows?: DesktopWindows; onAdd: () => void; webAdding: boolean; onWebAddingDone: () => void }) {
   const { t } = useI18n();
-  const remoteMachines = useEnterprisePolicyStore((state) => state.remoteMachines);
-  const [adding, setAdding] = React.useState(false);
-  const { machines, error, applyChange } = useMachineList(remoteMachines);
-  const failureText = remoteMachines && error ? machineRequestErrorText(t, error, 'settings.machines.loadFailed') : null;
-  const rows = joinMachineRows(remoteMachines ? machines ?? [] : [], windows?.hosts ?? []);
-  const loading = (remoteMachines && machines === null && !error) || windows?.loading === true;
-  useRefreshStaleWindows(remoteMachines ? machines : null, windows?.hosts ?? [], windows?.refresh);
-  if (!windows && !remoteMachines) return null;
+  const { machines, error, applyChange } = useMachineList();
+  const hubOff = error instanceof MachineRequestError && error.code === 'enterprise_mode';
+  const failureText = error && !hubOff ? machineRequestErrorText(t, error, 'settings.machines.loadFailed') : null;
+  const rows = joinMachineRows(hubOff ? [] : machines ?? [], windows?.hosts ?? []);
+  const loading = (machines === null && !error) || windows?.loading === true;
+  useRefreshStaleWindows(hubOff ? null : machines, windows?.hosts ?? [], windows?.refresh);
+  if (!windows && hubOff) return null;
 
   return (
-    <SettingsSection
-      title={t('settings.machines.title')}
-      info={t('settings.machines.description')}
-      settingsItem="machines.list"
-      headerAction={(
-        <Button type="button" size="xs" className="!font-normal" onClick={() => (onAdd ? onAdd() : setAdding(true))} data-settings-item="machines.add">
-          <Icon name="add" className="h-3.5 w-3.5" />
-          {t('settings.machines.add.title')}
-        </Button>
-      )}
-    >
+    <SettingsSection settingsItem="machines.list">
       {failureText && (
         <div role="status" className="typography-meta text-destructive">
           <p dir="auto">{failureText.text}</p>
@@ -110,18 +100,28 @@ export function MachinesSection({ windows, onAdd }: { windows?: DesktopWindows; 
       {loading && rows.length === 0 && <p className="typography-meta text-muted-foreground">{t('settings.machines.loading')}</p>}
       {!loading && rows.length === 0 && <p className="typography-meta text-muted-foreground">{t('settings.machines.empty')}</p>}
       {rows.map((row) => (
-        <MachineRow key={row.key} machine={row.machine} controls={windows ? row.hosts.map(windows.controlsFor) : []} onChange={applyChange} />
+        <MachineRow key={row.key} machine={row.machine} controls={windows ? row.hosts.map(windows.controlsFor) : []} onChange={applyChange} onPairAgain={onAdd} />
       ))}
-      {adding && (
+      {webAdding && (
         <AddMachineDialog
-          onClose={() => setAdding(false)}
+          onClose={onWebAddingDone}
           onAdded={(machine, updated) => {
-            setAdding(false);
+            onWebAddingDone();
             applyChange(machine.id, () => machine);
             if (updated) toast.success(t('settings.machines.renewed', { name: machine.name }));
           }}
         />
       )}
     </SettingsSection>
+  );
+}
+
+export function AddMachineButton({ onAdd }: { onAdd: () => void }) {
+  const { t } = useI18n();
+  return (
+    <Button type="button" size="xs" className="!font-normal" onClick={onAdd} data-settings-item="machines.add">
+      <Icon name="add" className="h-3.5 w-3.5" />
+      {t('settings.machines.add.title')}
+    </Button>
   );
 }

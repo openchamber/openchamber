@@ -71,7 +71,7 @@ export function BindProjectDialog({ machine, onClose, onBound }: BindProjectDial
       <DialogContent className="sm:max-w-lg" showCloseButton={!busy}>
         <DialogHeader>
           <DialogTitle>{t('settings.machines.satellite.bindTitle', { name: machine.name })}</DialogTitle>
-          <DialogDescription>{t('settings.machines.satellite.bindDescription', { name: machine.name })}</DialogDescription>
+          <DialogDescription>{t('settings.machines.satellite.bindDescriptionPlain', { name: machine.name })}</DialogDescription>
         </DialogHeader>
         <form className="space-y-4" onSubmit={submit}>
           {localProjects.length === 0 ? (

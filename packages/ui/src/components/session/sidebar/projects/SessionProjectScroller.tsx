@@ -44,6 +44,7 @@ import { SortableSidebarSection } from './SortableSidebarSection';
 import { sectionDragId, sectionIdOfRow } from './sectionDrag';
 import { sessionDetailedRowPaddingLeft, sessionTreeTextInset } from '../sessions/sessionTreeGeometry';
 import { SessionSidebarActivityHeader, SessionSidebarCaption, SessionSidebarDateHeading } from '../sessionSidebarHeaderPresentation';
+import { ACTIVITY_TITLE_KEY, isBuiltinActivityKey } from '../sessionSidebarActivityLabels';
 import { useSidebarPages } from '../pages/useSidebarPages';
 import { SidebarPageRow } from '../pages/SidebarPageRow';
 import { isPinnedZoneRowKey, resolveSessionSidebarStickyHeader, type SessionSidebarRow, type SessionSidebarRowModel } from '../sessionSidebarRowModel';
@@ -299,11 +300,11 @@ function SessionProjectScrollerComponent({ model, view, actions }: SessionProjec
   }, [model.rowModel.rows]);
   const savedSectionIds = React.useMemo(() => new Set(savedSections.map((entry) => entry.id)), [savedSections]);
   const sectionsSortable = !view.hasSessionSearchQuery && !editingSection && model.state.editingId === null && !model.singleProjectMode;
-  const sortableSection = React.useCallback((row: SessionSidebarRow, header: React.ReactNode): React.ReactNode => {
+  const sortableSection = React.useCallback((row: SessionSidebarRow, name: string, header: React.ReactNode): React.ReactNode => {
     const sectionId = sectionIdOfRow(row);
     if (sectionId === null || !savedSectionIds.has(sectionId)) return header;
-    return <SortableSidebarSection sectionId={sectionId} rowKey={row.key} disabled={!sectionsSortable}>{header}</SortableSidebarSection>;
-  }, [savedSectionIds, sectionsSortable]);
+    return <SortableSidebarSection sectionId={sectionId} rowKey={row.key} disabled={!sectionsSortable} label={t('sessions.sidebar.sections.handle', { name })}>{header}</SortableSidebarSection>;
+  }, [savedSectionIds, sectionsSortable, t]);
 
   const renderStatus = React.useCallback((row: Extract<SessionSidebarRow, { kind: 'status' }>) => {
     const retry = () => retryGroupStatus(row, childStores);
@@ -348,7 +349,7 @@ function SessionProjectScrollerComponent({ model, view, actions }: SessionProjec
       return page ? <SidebarPageRow page={page} /> : null;
     }
     if (row.kind === 'activity-header') {
-      return sortableSection(row, <CrossfadeZoneHeader
+      return sortableSection(row, row.label ?? (isBuiltinActivityKey(row.activityKey) ? t(ACTIVITY_TITLE_KEY[row.activityKey]) : ''), <CrossfadeZoneHeader
         className={cn('sticky top-0 z-20', view.mobileVariant ? 'bg-background' : 'bg-sidebar')}
         data-sidebar-sticky-header="true"
       >
@@ -577,7 +578,7 @@ function SessionProjectScrollerComponent({ model, view, actions }: SessionProjec
     }
     if (row.kind === 'status') return renderStatus(row);
     if (row.kind === 'caption') {
-      return sortableSection(row, <SessionSidebarCaption
+      return sortableSection(row, row.label ?? t('sessions.sidebar.activity.projectsTitle'), <SessionSidebarCaption
         label={row.label}
         preview={row.preview === true}
         collapsed={row.collapsed}

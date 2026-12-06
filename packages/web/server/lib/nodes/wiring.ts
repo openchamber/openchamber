@@ -471,6 +471,7 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
       previews,
       setSlots: async (nodeId, total) => { await delegation.callJson(nodeId, { method: 'PUT', path: '/api/openchamber/node/slots', body: { total }, timeoutMs: METADATA_TIMEOUT_MS }); },
       chooseAuto,
+      localName: readServerLabel,
       isHubComputer: (req) => isOnHubComputer(req, {
         isLocalScope: () => tunnelScope.classifyRequestScope(req) === 'local',
         isHubCaller: async () => urlTokenClientOf(req)?.client?.clientKind === HUB_CLIENT_KIND || await noTransit.identify(req),

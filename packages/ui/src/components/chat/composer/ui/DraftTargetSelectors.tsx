@@ -152,6 +152,9 @@ function DraftTargetSelectorsView(props: DraftTargetProps) {
     const selectedIsSpace = spaceIdOfLocation(selectedDirectory) !== null;
     const selectedIsMachine = nodeIdOfLocation(selectedDirectory) !== null;
     const rootSectionLabel = machineBranchOptions.length > 0 ? t('chat.chatInput.machines.thisComputer') : t('chat.chatInput.projectRoot');
+    const rootBranchLabel = projectRootBranchOption && machineBranchOptions.length > 0
+        ? t('chat.chatInput.machines.currentBranch', { branch: projectRootBranchOption.label })
+        : projectRootBranchOption?.label;
     const [projectQuery, setProjectQuery] = React.useState('');
     const [projectActiveId, setProjectActiveId] = React.useState<string | null>(null);
     const [projectFocusReturn, setProjectFocusReturn] = React.useState(false);
@@ -438,7 +441,7 @@ function DraftTargetSelectorsView(props: DraftTargetProps) {
                             <SelectGroup>
                                 <SelectLabel>{rootSectionLabel}</SelectLabel>
                                 <SelectItem key={projectRootBranchOption.value} value={projectRootBranchOption.value} className="max-w-[24rem] truncate">
-                                    {projectRootBranchOption.label}
+                                    {rootBranchLabel}
                                 </SelectItem>
                             </SelectGroup>
                         ) : null}
@@ -646,7 +649,9 @@ export function MobileDraftTargetSheets(
                         <>
                             {projectRootBranchOption && matches(projectRootBranchOption.label) ? (
                                 <MobileSheetSection title={machineBranchOptions.length > 0 ? t('chat.chatInput.machines.thisComputer') : t('chat.chatInput.projectRoot')}>
-                                    {renderRow(projectRootBranchOption.value, projectRootBranchOption.label)}
+                                    {renderRow(projectRootBranchOption.value, machineBranchOptions.length > 0
+                                        ? t('chat.chatInput.machines.currentBranch', { branch: projectRootBranchOption.label })
+                                        : projectRootBranchOption.label)}
                                 </MobileSheetSection>
                             ) : null}
                             <MobileSheetSection title={t('chat.chatInput.worktrees')}>

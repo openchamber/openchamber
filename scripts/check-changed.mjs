@@ -263,6 +263,7 @@ const main = () => {
   console.log(`Base ${base.slice(0, 9)}; ${files.length} changed source file(s)${fast ? '; --fast: no dead code' : ''}.`);
 
   const failed = [];
+  if (!runStep('i18n key parity', bun, ['scripts/check-i18n-keys.mjs'])) failed.push('i18n key parity');
   if (!ratchetOnly) {
     if (!runStep('type-check', bun, ['run', 'type-check'])) failed.push('type-check');
     if (!runStep('lint', bun, ['run', 'lint'])) failed.push('lint');

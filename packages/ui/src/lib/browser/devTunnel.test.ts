@@ -410,6 +410,10 @@ describe('loopback navigations against a remote instance', () => {
     expect(asked).toEqual([[MACHINE, 4320]]);
 
     expect(resolveBrowsableUrl('http://localhost:4321/', MACHINE, answer(403, '{"code":"preview_not_local"}'))).rejects.toBeInstanceOf(DevTunnelUnavailableError);
+    const refused = await resolveBrowsableUrl('http://localhost:4321/', MACHINE, answer(403, '{"code":"preview_not_local","hub":"studio"}')).catch((error: unknown) => error);
+    expect(refused instanceof DevTunnelUnavailableError ? refused.onlyOnHub : 'not refused').toBe('studio');
+    const offline = await resolveBrowsableUrl('http://localhost:4321/', MACHINE, answer(503, '{"code":"node_unreachable"}')).catch((error: unknown) => error);
+    expect(offline instanceof DevTunnelUnavailableError ? offline.onlyOnHub : 'not refused').toBeNull();
   });
 
   test('Open in browser waits for a machine\'s listener and opens a fresh one, never the bare loopback address', async () => {

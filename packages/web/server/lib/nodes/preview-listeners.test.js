@@ -191,6 +191,7 @@ describe('POST /api/openchamber/nodes/preview-listeners', () => {
       getHost: () => ({ isKnown: async (nodeId) => nodeId === NODE, reachOf: () => reach }),
       blockedMessage: 'blocked',
       previews: { open: async (nodeId, port) => { opens.push({ nodeId, port }); return 49_152; }, closeAll: () => undefined },
+      localName: () => 'studio',
       isHubComputer: (req) => isOnHubComputer(req, { isLocalScope: () => true, isHubCaller: async (peer) => peer.headers.authorization === 'Bearer hub' }),
     });
     const server = http.createServer(app);
@@ -210,7 +211,7 @@ describe('POST /api/openchamber/nodes/preview-listeners', () => {
 
   it('refuses a browser elsewhere, a folder that is not a machine\'s, an unknown or unreachable machine', async () => {
     const send = await startHub();
-    expect((await send({ directory: nodeKeyOf(NODE, '/a'), port: 5173 }, { 'x-forwarded-for': '203.0.113.9' })).json.code).toBe('preview_not_local');
+    expect((await send({ directory: nodeKeyOf(NODE, '/a'), port: 5173 }, { 'x-forwarded-for': '203.0.113.9' })).json).toMatchObject({ code: 'preview_not_local', hub: 'studio' });
     expect((await send({ directory: nodeKeyOf(NODE, '/a'), port: 5173 }, { authorization: 'Bearer hub' })).json.code).toBe('preview_not_local');
     expect((await send({ directory: '/Users/me/app', port: 5173 })).json.code).toBe('invalid_request');
     expect((await send({ directory: nodeKeyOf('0f0f0f0f0f0f', '/a'), port: 5173 })).json.code).toBe('node_not_found');

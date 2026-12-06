@@ -1,3 +1,4 @@
+import type { I18nKey } from '@/lib/i18n';
 import type { StoredCost, StoredPrice } from './stored-provider-entry';
 
 export type ModelPriceField = 'inputPrice' | 'outputPrice' | 'cacheReadPrice' | 'cacheWritePrice';
@@ -60,7 +61,7 @@ function parsePrice(value: string): number | undefined {
   return Number.isFinite(parsed) ? parsed : undefined;
 }
 
-export function modelNumberErrors(model: ModelNumbers, t: (key: string) => string) {
+export function modelNumberErrors(model: ModelNumbers, t: (key: I18nKey) => string) {
   const limitError = (field: ModelLimitField) => (
     model[field].trim() && !parsePositiveInteger(model[field]) ? t('settings.providers.page.custom.error.positiveInteger') : undefined
   );

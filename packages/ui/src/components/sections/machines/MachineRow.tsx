@@ -14,6 +14,7 @@ import { captureRuntimeInstance } from '@/lib/runtime-switch';
 import { openExternalUrl } from '@/lib/url';
 import { cn } from '@/lib/utils';
 import { machineErrorText, machineRequestErrorText } from './machine-error';
+import { browserCanOpen, machineDetails, machineNotice, visibleProjects } from './machine-row-text';
 import { satelliteSummaryOf, satelliteTone } from './satellite-readiness';
 import { SatelliteProjects } from './SatelliteProjects';
 
@@ -42,9 +43,10 @@ interface MachineRowProps {
   machine: Machine | null;
   controls?: MachineWindowControls[];
   onChange: (id: string, change: (previous: Machine | undefined) => Machine | null | undefined) => void;
+  onPairAgain?: () => void;
 }
 
-export function MachineRow({ machine, controls = [], onChange }: MachineRowProps) {
+export function MachineRow({ machine, controls = [], onChange, onPairAgain }: MachineRowProps) {
   const { t } = useI18n();
   const { isMobile } = useDeviceInfo();
   const [dialog, setDialog] = React.useState<'rename' | 'remove' | 'slots' | null>(null);
@@ -56,19 +58,17 @@ export function MachineRow({ machine, controls = [], onChange }: MachineRowProps
   const displayName = machine?.name ?? primary?.label ?? '';
   const direct = machine?.routes.find((route) => route.kind === 'direct');
   const openUrl = primary ? undefined : direct?.url ?? undefined;
+  const canOpenHere = openUrl !== undefined && browserCanOpen(openUrl, globalThis.location?.hostname ?? '');
   const online = hub?.reach === 'online';
-  const routeLabels = hub ? Array.from(new Set(hub.routes.map((route) => route.kind)), (kind) => {
-    const address = hub.routes.filter((route) => route.kind === kind).map((route) => route.label).join(', ');
-    const label = t(`settings.machines.route.${kind}`, { address });
-    return kind === hub.route ? t('settings.machines.route.active', { route: label }) : label;
-  }) : controls.map((entry) => entry.address);
-  const slots = hub && online && hub.slots ? t('settings.machines.slots.free', hub.slots) : null;
-  const details = [...routeLabels, hub?.last?.version, slots].filter(Boolean).join(' · ');
+  const hubDetails = hub ? machineDetails(hub, t) : null;
+  const details = hubDetails?.text ?? controls.map((entry) => entry.address).join(' · ');
+  const notice = machineNotice(machine);
+  const projects = hub ? visibleProjects(hub) : [];
   const needsUpdate = machine !== null && !hub && machine.reach === 'needs_update';
   const reach = hub || !primary?.status ? machine?.reach ?? 'checking' : primary.status.reach;
   const reachText = hub || !primary?.status ? t(`settings.machines.reach.${reach}`) : primary.status.text;
   const sshNotConnected = machine?.errorCode === 'ssh_not_connected';
-  const error = online || sshNotConnected || (machine && !hub && primary) ? null : machineErrorText(t, machine?.errorCode, machine?.error ?? null);
+  const error = online || sshNotConnected || notice !== null || (machine && !hub && primary) ? null : machineErrorText(t, machine?.errorCode, machine?.error ?? null);
   const satelliteSummary = hub ? satelliteSummaryOf(hub.satellite, Date.now()) : null;
   const expandable = hub !== null && (hub.projects !== null || hub.satellite.length > 0 || online);
 
@@ -133,13 +133,15 @@ export function MachineRow({ machine, controls = [], onChange }: MachineRowProps
               {controls.some((entry) => entry.isDefault) && <span className="shrink-0 typography-micro text-muted-foreground">{t('desktopHostSwitcher.header.default')}</span>}
               {satelliteSummary && (
                 <span className={cn('shrink-0 rounded px-1.5 typography-micro', satelliteTone[satelliteSummary])}>
-                  {satelliteSummary === 'removing' || satelliteSummary === 'sending_files' || satelliteSummary === 'files_refused'
-                    ? t(`settings.machines.satellite.state.${satelliteSummary}`)
-                    : t(`settings.machines.satellite.summary.${satelliteSummary}`)}
+                  {satelliteSummary === 'ready'
+                    ? t(hub?.satellite.length === 1 ? 'settings.machines.satellite.readyOne' : 'settings.machines.satellite.readyMany', { count: hub?.satellite.length ?? 0 })
+                    : satelliteSummary === 'removing' || satelliteSummary === 'sending_files' || satelliteSummary === 'files_refused'
+                      ? t(`settings.machines.satellite.state.${satelliteSummary}`)
+                      : t(`settings.machines.satellite.summary.${satelliteSummary}`)}
                 </span>
               )}
             </span>
-            <span className="block truncate typography-meta text-muted-foreground" title={(online ? null : machine?.error) ?? details}>
+            <span className="block truncate typography-meta text-muted-foreground" title={hubDetails?.title || details}>
               {error?.text && <span className="text-[var(--status-error-text)]" dir="auto">{error.text}{details && ' · '}</span>}
               <bdi>{details}</bdi>
             </span>
@@ -195,7 +197,9 @@ export function MachineRow({ machine, controls = [], onChange }: MachineRowProps
                 return () => node;
               })}>{t('settings.machines.retry')}</DropdownMenuItem>
             )}
-            {openUrl && <DropdownMenuItem onClick={() => void openExternalUrl(openUrl)}>{t('settings.machines.openTab')}</DropdownMenuItem>}
+            {openUrl && (canOpenHere
+              ? <DropdownMenuItem onClick={() => void openExternalUrl(openUrl)}>{t('settings.machines.openTab')}</DropdownMenuItem>
+              : <DropdownMenuItem disabled>{t('settings.machines.openTabUnavailable', { name: displayName })}</DropdownMenuItem>)}
             <DropdownMenuSeparator />
             <DropdownMenuItem className="text-destructive focus:text-destructive" onClick={() => setDialog('remove')}>
               {t('settings.machines.remove')}
@@ -203,10 +207,26 @@ export function MachineRow({ machine, controls = [], onChange }: MachineRowProps
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
+      {notice && (
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 ps-6 pb-1.5">
+          <span dir="auto" className="typography-meta text-[var(--status-error-text)]">
+            {t(notice === 'revoked' ? 'settings.machines.revoked' : 'settings.machines.offline', { name: displayName })}
+          </span>
+          {notice === 'revoked' && onPairAgain && (
+            <Button type="button" size="xs" variant="outline" onClick={onPairAgain}>{t('settings.machines.pairAgain')}</Button>
+          )}
+          {notice === 'offline' && machine && (
+            <Button type="button" size="xs" variant="outline" disabled={busy} onClick={() => void run(async () => {
+              const { node } = await retryMachine(machine.id);
+              return () => node;
+            })}>{t('settings.machines.checkAgain')}</Button>
+          )}
+        </div>
+      )}
       {expandable && hub && (
         <CollapsibleContent className="space-y-1.5 pb-2 ps-6">
-          {hub.projects?.length === 0 && <p className="typography-meta text-muted-foreground">{t('settings.machines.projects.empty')}</p>}
-          {hub.projects?.map((project) => (
+          {hub.projects !== null && projects.length === 0 && hub.satellite.length === 0 && <p className="typography-meta text-muted-foreground">{t('settings.machines.projects.empty')}</p>}
+          {projects.map((project) => (
             <div key={project.directory} className="flex items-baseline gap-2">
               <span dir="auto" title={project.name} className="truncate typography-ui-label">{project.name}</span>
               {project.identity && <span dir="auto" title={project.identity} className="truncate typography-meta text-muted-foreground">{project.identity}</span>}
@@ -224,7 +244,7 @@ export function MachineRow({ machine, controls = [], onChange }: MachineRowProps
           </DialogHeader>
           <form className="space-y-4" onSubmit={submit}>
             {dialog === 'slots' && (
-              <NumberInput value={slotCount} min={1} max={64} disabled={busy} aria-label={t('settings.machines.slots.label')} onValueChange={(value) => setSlotCount(Math.round(value))} />
+              <NumberInput value={slotCount} min={1} max={64} disabled={busy} aria-label={t('settings.machines.slots.labelPlain')} onValueChange={(value) => setSlotCount(Math.round(value))} />
             )}
             {dialog === 'rename' && (
               <Input value={name} onChange={(event) => setName(event.target.value)} aria-label={t('settings.machines.name')} maxLength={80} required disabled={busy} />

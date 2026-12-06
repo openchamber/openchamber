@@ -68,7 +68,7 @@ import {
 } from '@/components/ui/select';
 import { Icon } from "@/components/icon/Icon";
 import { SortableTabsStrip, type SortableTabsStripItem } from '@/components/ui/sortable-tabs-strip';
-import { useI18n } from '@/lib/i18n';
+import { useI18n, type I18nKey } from '@/lib/i18n';
 import type { McpServerStatus } from '@/lib/opencode/model';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 
@@ -434,7 +434,7 @@ const shouldShowFullStatusCard = (status: string | undefined): boolean =>
 
 const getStatusDescription = (
   status: string | undefined,
-  t: (key: string, params?: Record<string, unknown>) => string,
+  t: (key: I18nKey) => string,
   error?: string
 ): string => {
   switch (status) {
@@ -462,10 +462,6 @@ const buildMcpRuntimeActionKey = (name: string | null, directory?: string | null
 
 export const McpPage: React.FC = () => {
   const { t } = useI18n();
-  const tUnsafe = React.useCallback(
-    (key: string, params?: Record<string, unknown>) => t(key as never, params as never),
-    [t]
-  );
   const {
     selectedMcpName,
     mcpDraft,
@@ -1073,7 +1069,7 @@ export const McpPage: React.FC = () => {
     && effectiveStatusName !== 'blocked';
   const signInAgainRun = signInAgain?.server === selectedMcpName ? signInAgain.run : 0;
 
-  const runtimeDescription = getStatusDescription(effectiveStatusName, tUnsafe, effectiveStatusError);
+  const runtimeDescription = getStatusDescription(effectiveStatusName, t, effectiveStatusError);
   const getStatusLabel = (status: string) => {
     switch (status) {
       case 'connected':

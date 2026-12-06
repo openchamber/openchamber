@@ -1,6 +1,6 @@
 import React from 'react';
-import { readAgentSlots } from '@/lib/locations/nodes-api';
-import { loadDesktopSettings, updateDesktopSettings } from '@/lib/persistence';
+import { readThisMachine } from '@/lib/locations/nodes-api';
+import { updateDesktopSettings } from '@/lib/persistence';
 
 export function useAgentSlots() {
   const [slots, setSlots] = React.useState<number>();
@@ -12,10 +12,8 @@ export function useAgentSlots() {
     const request = new AbortController();
     const load = async () => {
       try {
-        const settings = await loadDesktopSettings();
-        if (request.signal.aborted) return;
-        const value = settings?.nodeAgentSlots ?? await readAgentSlots(request.signal);
-        if (!request.signal.aborted) setSlots(value);
+        const { slots: status } = await readThisMachine(request.signal);
+        if (!request.signal.aborted) setSlots(status.total);
       } catch {
         if (!request.signal.aborted) setLoadFailed(true);
       }

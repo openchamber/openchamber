@@ -1,5 +1,7 @@
 import { CronExpressionParser } from 'cron-parser';
 
+import type { I18nKey } from '@/lib/i18n';
+
 export type CronValidationResult = {
   valid: boolean;
   error?: string;
@@ -41,7 +43,7 @@ export function getNextRuns(
 
 export const CRON_EXAMPLES: ReadonlyArray<{
   expression: string;
-  labelKey: string;
+  labelKey: I18nKey;
 }> = [
   { expression: '*/5 * * * *', labelKey: 'sessions.scheduledTasks.editor.cronExpression.examples.every5min' },
   { expression: '0 * * * *', labelKey: 'sessions.scheduledTasks.editor.cronExpression.examples.everyHour' },

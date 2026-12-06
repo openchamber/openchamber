@@ -1013,6 +1013,11 @@ const IframeBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tabs
     isRemoteWebLoopbackUrl(startUrl, directory) && !tunnelsInThisBrowser(startUrl, directory) ? startUrl : '',
   );
   const [tunnelFailedUrl, setTunnelFailedUrl] = React.useState('');
+  const [previewOnlyOnHub, setPreviewOnlyOnHub] = React.useState<string | null>(null);
+  const failTunnel = React.useCallback((url: string, error: unknown) => {
+    setTunnelFailedUrl(url);
+    setPreviewOnlyOnHub(error instanceof DevTunnelUnavailableError ? error.onlyOnHub : null);
+  }, []);
   const [resolvingTunnel, setResolvingTunnel] = React.useState(false);
   const navigationId = React.useRef(0);
   const frameGuard = React.useRef<{ id: string; url: string } | null>(null);
@@ -1055,12 +1060,12 @@ const IframeBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tabs
       if (requestId !== navigationId.current) return;
       setLoadedUrl(resolved);
       setResolvingTunnel(false);
-    }).catch(() => {
+    }).catch((error: unknown) => {
       if (requestId !== navigationId.current) return;
-      setTunnelFailedUrl(url);
+      failTunnel(url, error);
       setResolvingTunnel(false);
     });
-  }, [directory]);
+  }, [directory, failTunnel]);
 
   React.useEffect(() => {
     if (startUrl && tunnelsInThisBrowser(startUrl, directory)) {
@@ -1176,7 +1181,7 @@ const IframeBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tabs
         onBack={goBack}
         onForward={() => goTo(historyIndex + 1)}
         onReload={reload}
-        onOpenExternal={() => void frameExternalUrl(address, loadedUrl, directory).then((url) => openExternalUrl(url), () => setTunnelFailedUrl(address))}
+        onOpenExternal={() => void frameExternalUrl(address, loadedUrl, directory).then((url) => openExternalUrl(url), (error: unknown) => failTunnel(address, error))}
         addressMark={addressMarkOf(directory, address, spaceMark ?? t('contextPanel.browser.spaceAddress'))}
         canOpenExternal={!unreachableUrl && !tunnelFailedUrl && canOpenFrameExternally(address, loadedUrl, directory)}
         canGoBack={historyIndex > 0 || (showHome && historyIndex === 0)}
@@ -1185,7 +1190,7 @@ const IframeBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tabs
       />
       <div className="relative min-h-0 flex-1 bg-background">
         {tunnelFailedUrl ? (
-          <BrowserTunnelFailed directory={directory} url={tunnelFailedUrl} onRetry={() => loadAddress(tunnelFailedUrl)} />
+          <BrowserTunnelFailed directory={directory} url={tunnelFailedUrl} onlyOnHub={previewOnlyOnHub} onRetry={() => loadAddress(tunnelFailedUrl)} />
         ) : resolvingTunnel ? (
           <div className="absolute inset-0 flex items-center justify-center bg-background">
             <Spinner className="size-5 text-muted-foreground" aria-label={t('common.loading')} />

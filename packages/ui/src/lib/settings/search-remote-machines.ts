@@ -4,7 +4,7 @@ export const REMOTE_MACHINE_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
   {
     id: 'remote-instances.client-auth',
     page: 'remote-instances',
-    titleKey: 'settings.remoteInstances.clientAuth.title',
+    titleKey: 'settings.machines.devices.title',
     descriptionKey: 'settings.remoteInstances.clientAuth.description',
     keywords: ['pairing link', 'client token', 'connect desktop', 'remote access', 'relay', 'devices', 'connect from anywhere'],
     isAvailable: (ctx) => !ctx.isVSCode,
@@ -28,7 +28,7 @@ export const REMOTE_MACHINE_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
   {
     id: 'machines.agent-slots',
     page: 'remote-instances',
-    titleKey: 'settings.machines.slots.label',
+    titleKey: 'settings.machines.slots.labelPlain',
     descriptionKey: 'settings.machines.slots.info',
     keywords: ['agent slots', 'concurrency', 'capacity', 'simultaneous sessions'],
     isAvailable: (ctx) => !ctx.isVSCode && ctx.remoteMachines !== false,
@@ -36,7 +36,7 @@ export const REMOTE_MACHINE_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
   {
     id: 'machines.auto-local',
     page: 'remote-instances',
-    titleKey: 'settings.machines.autoLocal.label',
+    titleKey: 'settings.machines.autoLocal.labelPlain',
     descriptionKey: 'settings.machines.autoLocal.info',
     keywords: ['auto', 'delegation', 'this computer', 'agent slots'],
     isAvailable: (ctx) => !ctx.isVSCode && ctx.remoteMachines !== false,

@@ -9,7 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Icon } from "@/components/icon/Icon";
 import { requestFileAccess, type DesktopSettings } from '@/lib/desktop';
 import { loadDesktopSettings, updateDesktopSettings } from '@/lib/persistence';
-import { useI18n } from '@/lib/i18n';
+import { useI18n, type I18nKey } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { openExternalUrl } from '@/lib/url';
 import { getRuntimeApiBaseUrl } from '@/lib/runtime-switch';
@@ -60,7 +60,7 @@ const SESSION_TTL_OPTIONS: TtlOption[] = [
 const MANAGED_REMOTE_TUNNEL_DOC_URL = 'https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/get-started/create-remote-tunnel/';
 const MANAGED_LOCAL_TUNNEL_DOC_URL = 'https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/do-more-with-tunnels/local-management/configuration-file/';
 
-const TUNNEL_MODE_OPTIONS: Array<{ value: TunnelMode; labelKey: string; tooltipKey: string }> = [
+const TUNNEL_MODE_OPTIONS: Array<{ value: TunnelMode; labelKey: I18nKey; tooltipKey: I18nKey }> = [
   {
     value: 'quick',
     labelKey: 'settings.openchamber.tunnel.option.mode.quick.label',
@@ -111,7 +111,7 @@ const SESSION_BADGES = {
   'managed-local': { labelKey: 'settings.openchamber.tunnel.badge.local', tone: 'success' },
   serve: { labelKey: 'settings.openchamber.tunnel.badge.serve', tone: 'success' },
   funnel: { labelKey: 'settings.openchamber.tunnel.badge.funnel', tone: 'warning' },
-} as const satisfies Record<TunnelMode, { labelKey: string; tone: keyof typeof BADGE_TONE_CLASSES }>;
+} as const satisfies Record<TunnelMode, { labelKey: I18nKey; tone: keyof typeof BADGE_TONE_CLASSES }>;
 
 const isTunnelMode = (value: string): value is TunnelMode => TUNNEL_MODE_OPTIONS.some((option) => option.value === value);
 
@@ -401,7 +401,6 @@ const createPresetId = (): string => {
 export const TunnelSettings: React.FC = () => {
   const { t } = useI18n();
   const timeFormatPreference = useUIStore((state) => state.timeFormatPreference);
-  const tUnsafe = React.useCallback((key: string) => t(key as Parameters<typeof t>[0]), [t]);
   const [state, setState] = React.useState<TunnelState>('checking');
   const checkingBlink = useWaitingBlink(state === 'checking');
   const [enterpriseLocked, setEnterpriseLocked] = React.useState(false);
@@ -1196,7 +1195,7 @@ export const TunnelSettings: React.FC = () => {
   }
 
   const controlsBusy = isSavingMode || state === 'starting' || state === 'stopping';
-  const modeLabel = tUnsafe(TUNNEL_MODE_OPTIONS.find((option) => option.value === tunnelMode)?.labelKey ?? 'settings.openchamber.tunnel.option.mode.quick.label');
+  const modeLabel = t(TUNNEL_MODE_OPTIONS.find((option) => option.value === tunnelMode)?.labelKey ?? 'settings.openchamber.tunnel.option.mode.quick.label');
 
   return (
     <>
@@ -1266,8 +1265,8 @@ export const TunnelSettings: React.FC = () => {
               }}
               options={tunnelModeOptions.map((option) => ({
                 value: option.value,
-                label: tUnsafe(option.labelKey),
-                tooltip: tUnsafe(option.tooltipKey),
+                label: t(option.labelKey),
+                tooltip: t(option.tooltipKey),
                 disabled: controlsBusy,
               }))}
             />
