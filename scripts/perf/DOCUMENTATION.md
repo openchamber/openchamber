@@ -966,6 +966,17 @@ OPENCHAMBER_TEST_CHROME=/path/to/chrome node --test scripts/perf/html-render-pag
 
 It skips without Chrome and fails on an explicit invalid Chrome path, the same as the JSON tree test.
 
+## Header tab strip drag regression
+
+`session-tabs-drag-scroll.browser.test.mjs` renders the real `SessionTabsStrip` with the UI stylesheet in an isolated Vite fixture that has its own optimizer cache: eight tabs in a 560 px strip. It presses the first tab, drags it to the right edge, keeps the pointer there until the strip stops moving, and checks that the strip never scrolls past its scroll range, that the range ends with the last tab's right edge at the strip's edge, and that the drop leaves it there. Before the fix the dragged tab's own translate widened the scroll range, so the strip kept scrolling for as long as the pointer stayed at the edge and snapped back on release. Like the tests around it, it stays on loopback and stops what it started.
+
+```bash
+node --test scripts/perf/session-tabs-drag-scroll.browser.test.mjs
+OPENCHAMBER_TEST_CHROME=/path/to/chrome node --test scripts/perf/session-tabs-drag-scroll.browser.test.mjs
+```
+
+It skips without Chrome and fails on an explicit invalid Chrome path.
+
 ## profile:heap
 
 Reads the JS heap, DOM nodes and listeners three times, each after two forced
