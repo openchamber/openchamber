@@ -774,6 +774,23 @@ The local (VS Code) message queue is keyed by directory as well, and
 marks to the destination key (`followSessionMove`). The server-owned queue is
 rekeyed by the server and arrives as a broadcast.
 
+### Why the app's directory follows a moved session
+
+When the open session moves to an admitted folder, `setSessionDirectory`
+switches the app's directory to the destination and activates its catalog with
+the composer's model, effort and agent carried over (`keepSelection`). A
+destination not admitted yet is opened through admission instead; one that
+waits for nested-repository trust is followed only while no model list has
+loaded, as before. Leaving the app in the
+source folder whenever its model list had loaded was the earlier rule, chosen
+so the session kept its model: the app then kept reading a folder no session
+used, saved it as the directory to restore, and the next launch started
+OpenCode and its local MCP servers there (#7951). Switching the directory
+without carrying the selection was rejected: a destination last used with
+another model showed that model for the moved session. Checking the stored
+directory at launch was tried in #7958 and dropped, because the app reads from
+the stored folder before any answer arrives.
+
 ### Why admission reacts to moves and not to the session list
 
 The first version scanned the whole global session list and registered every
