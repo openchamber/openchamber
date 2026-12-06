@@ -1,11 +1,9 @@
 import { REPORT_TOOL } from '../openchamber-control/actions.js';
-import { childOwnerOf, OPERATOR_CHILD_KIND } from '../session-lineage.js';
+import { OPERATOR_CHILD_KIND } from '../session-lineage.js';
 import type { RemoteOwner } from '../session-lineage.js';
 import { asNonEmptyString } from '../shared/guards.js';
 import { hasMessage } from './contracts.js';
 import type { OpenCodeClient, SessionCreateInput } from '@opencode/client';
-import type { SessionClient } from './opencode-client-contract.js';
-import type { MetadataDecider } from './session-metadata-store.js';
 
 export const OPERATOR_CHILD_NOTE_SOURCE = 'openchamber-operator-child';
 
@@ -41,38 +39,7 @@ export const withoutOperatorChildRules = (permissions: SessionCreateInput['permi
 
 export const operatorChildMetadata = (parentSessionId: string) => ({ kind: OPERATOR_CHILD_KIND, parentID: parentSessionId });
 
-export const remoteChildMetadata = (remoteOwner: RemoteOwner) => ({ kind: OPERATOR_CHILD_KIND, remoteOwner: { ...remoteOwner } });
-
-export async function detachRemoteSessionOwner(
-  client: SessionClient,
-  sessionID: string,
-  owner: RemoteOwner,
-  update: (decide: MetadataDecider) => Promise<{ changed: boolean }>,
-) {
-  const isSameOwner = (metadata: Parameters<MetadataDecider>[0]) => {
-    const current = childOwnerOf({ metadata });
-    return current?.kind === 'remote' && current.hub === owner.hub && current.sessionId === owner.sessionId;
-  };
-  const session = await client.session.get({ sessionID });
-  if (!isSameOwner(session.metadata)) return;
-  const inbox = await client.session.inbox.list({ sessionID });
-  for (const item of inbox) {
-    if (item.type === 'synthetic' && item.payload.metadata?.source === OPERATOR_CHILD_NOTE_SOURCE
-      && item.payload.metadata?.parentSessionID === owner.sessionId) {
-      await client.session.inbox.cancel({ sessionID, inboxID: item.id });
-    }
-  }
-  await client.session.update({ sessionID, permissions: withoutOperatorChildRules(session.permissions) });
-  const result = await update((current) => isSameOwner(current)
-    ? { openchamber: { kind: null, remoteOwner: null, report: null } }
-    : null).catch(async (error: Error) => {
-    await client.session.update({ sessionID, permissions: session.permissions ?? [] });
-    throw error;
-  });
-  if (!result.changed && isSameOwner((await client.session.get({ sessionID })).metadata)) {
-    throw new Error('The failed launch still has its remote owner');
-  }
-}
+const remoteChildMetadata = (remoteOwner: RemoteOwner) => ({ kind: OPERATOR_CHILD_KIND, remoteOwner: { ...remoteOwner } });
 
 export interface CreateSessionOptions {
   client: OpenCodeClient;

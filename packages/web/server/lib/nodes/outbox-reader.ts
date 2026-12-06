@@ -24,7 +24,7 @@ interface OutboxReaderHost {
 
 export function createOutboxReader({ host, delegations, callJson, deliver, intervalMs = OUTBOX_DRAIN_INTERVAL_MS, logger = console, setTimer = setInterval, clearTimer = clearInterval }: {
   host: OutboxReaderHost;
-  delegations: Pick<Delegations, 'openFor' | 'close' | 'load' | 'markClosing' | 'pendingCloses'>;
+  delegations: Pick<Delegations, 'openFor' | 'close' | 'load'>;
   callJson: (nodeId: string, request: { method: string; path: string; body?: { ids: string[] }; timeoutMs: number }) => Promise<JsonValue | null>;
   deliver: (entry: OutboxEntry, node: NodeRecord) => Promise<Delivery>;
   intervalMs?: number;
@@ -45,12 +45,7 @@ export function createOutboxReader({ host, delegations, callJson, deliver, inter
     const node = (await host.known()).find((entry) => entry.id === nodeId);
     if (!node || closed) return;
     await delegations.load();
-    for (const pending of delegations.pendingCloses(nodeId)) {
-      await ack(nodeId, pending.ids);
-      await delegations.close(nodeId, pending.sessionId, true);
-    }
     let cursor: string | null = null;
-    const seen = new Set<string>();
     do {
       const path = '/api/openchamber/node/outbox' + (cursor === null ? '' : `?after=${encodeURIComponent(cursor)}`);
       const listed = listSchema.safeParse(await callJson(nodeId, { method: 'GET', path, timeoutMs: OUTBOX_TIMEOUT_MS }));
@@ -67,20 +62,15 @@ export function createOutboxReader({ host, delegations, callJson, deliver, inter
             return 'skipped' as const;
           });
           if (delivery === 'skipped') continue;
-          if (final || delivery === 'parent-gone') {
-            await delegations.markClosing(nodeId, sessionId, id);
-            finished.add(sessionId);
-          }
+          if (final || delivery === 'parent-gone') finished.add(sessionId);
           handled.push(id);
         }
       } finally {
         if (handled.length > 0) await ack(nodeId, handled);
-        for (const sessionId of finished) await delegations.close(nodeId, sessionId, true);
+        for (const sessionId of finished) await delegations.close(nodeId, sessionId);
       }
       cursor = listed.data.next ?? null;
-      if (cursor === null || seen.has(cursor)) return;
-      seen.add(cursor);
-    } while (!closed);
+    } while (cursor !== null && !closed);
   };
 
   const drain = (nodeId: string): Promise<void> => {
@@ -102,7 +92,7 @@ export function createOutboxReader({ host, delegations, callJson, deliver, inter
   const sweep = async () => {
     await delegations.load();
     for (const node of await host.known()) {
-      if (delegations.openFor(node.id).length === 0 && delegations.pendingCloses(node.id).length === 0) continue;
+      if (delegations.openFor(node.id).length === 0) continue;
       host.want(node.id);
       if (host.reachOf(node.id) === 'online') void drain(node.id);
     }

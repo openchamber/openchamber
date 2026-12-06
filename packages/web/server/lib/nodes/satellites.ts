@@ -16,8 +16,8 @@ export const satelliteBindingSchema = z.object({
   identity: z.string().min(3).max(500),
   cloneUrl: z.string().min(3).max(2_000),
   files: z.array(z.string().min(1).max(1_000)).max(MAX_PROJECT_FILES),
-  sourceDirectory: z.string().max(4_096).optional(),
-  sourcePrefix: z.string().optional(),
+  sourceDirectory: z.string().max(4_096),
+  sourcePrefix: z.string(),
   removing: z.literal(true).optional(),
 });
 export type SatelliteBinding = z.infer<typeof satelliteBindingSchema>;
@@ -67,19 +67,9 @@ export const satelliteViewsOf = (bindings: readonly SatelliteBinding[], reported
   const status = reported?.find((entry) => entry.identity === binding.identity);
   const delivery = status && delivered(binding, status);
   let state: SatelliteView['state'] = status?.state ?? 'unknown';
-  let error = status?.error ?? null;
-  let refusedFiles = delivery?.refused ?? [];
-  if (parseSatelliteUrl(binding.cloneUrl)?.identity !== binding.identity) {
-    state = 'failed';
-    error = 'Bind the project again with a supported, credential-free Git remote';
-  } else if (binding.files.length > 0 && !binding.sourceDirectory) {
-    state = 'files_refused';
-    refusedFiles = binding.files.map((path) => ({ path, reason: 'Choose the source checkout again' }));
-  } else if (state === 'ready' && binding.files.length > 0 && delivery?.state !== 'delivered') {
-    state = delivery?.state === 'refused' ? 'files_refused' : 'sending_files';
-  }
+  if (state === 'ready' && binding.files.length > 0 && delivery?.state !== 'delivered') state = delivery?.state === 'refused' ? 'files_refused' : 'sending_files';
   if (binding.removing) state = 'removing';
-  return { identity: binding.identity, files: binding.files, state, directory: status?.directory ?? null, fetchedAt: status?.fetchedAt ?? null, error, refusedFiles };
+  return { identity: binding.identity, files: binding.files, state, directory: status?.directory ?? null, fetchedAt: status?.fetchedAt ?? null, error: status?.error ?? null, refusedFiles: delivery?.refused ?? [] };
 });
 
 export interface SatelliteSources {
@@ -101,7 +91,6 @@ export interface SatelliteSources {
 const answerSchema = z.object({ satellite: z.array(satelliteStatusSchema) });
 const writtenSchema = z.object({ written: z.array(z.string()) });
 const bindingKey = (binding: SatelliteBinding) => JSON.stringify(binding);
-const validPrefix = (prefix: string) => prefix === '' || relativeProjectPath(prefix) === prefix;
 
 const pathAtDestination = (relative: string, sourcePrefix: string, destinationPrefix: string) => {
   const fromRoot = sourcePrefix ? `${sourcePrefix}/${relative}` : relative;
@@ -145,32 +134,29 @@ export function createSatelliteBindings(sources: SatelliteSources) {
 
   const sendFiles = async (nodeId: string, binding: SatelliteBinding, status: SatelliteStatusEntry) => {
     const { directory } = status;
-    if (binding.removing || binding.files.length === 0 || !directory || status.state !== 'ready' || sources.isBlocked()) return;
+    if (binding.removing || binding.files.length === 0 || !directory || status.state !== 'ready') return;
     const byProject = delivered.get(nodeId) ?? new Map();
     delivered.set(nodeId, byProject);
     const key = bindingKey(binding);
     const previous = byProject.get(binding.identity);
     const refuse = (refused: RefusedFile[]) => byProject.set(binding.identity, { key, directory, delivery: { state: 'refused', refused } });
     const refuseAll = (reason: string) => refuse(binding.files.map((path) => ({ path, reason })));
-    if (!binding.sourceDirectory) return refuseAll('Choose the source checkout again');
     if (sources.isFilesBlocked()) return refuseAll(sources.filesBlockedMessage);
     const root = await sources.sourceDirectory(binding.sourceDirectory);
     if (!root || cloneUrlOf(await sources.readRemotes(root))?.identity !== binding.identity) return refuseAll('The selected checkout no longer has this repository');
     const sourcePrefix = await sources.readPrefix(root);
-    if (sourcePrefix === null || !validPrefix(sourcePrefix) || binding.sourcePrefix !== undefined && binding.sourcePrefix !== sourcePrefix) {
-      return refuseAll('The selected folder moved inside its repository. Bind the project again');
-    }
-    if (status.prefix === undefined || !validPrefix(status.prefix)) return refuseAll('The machine did not report where its project folder is inside the repository');
+    if (sourcePrefix !== binding.sourcePrefix) return refuseAll('The selected folder moved inside its repository. Bind the project again');
+    if (status.prefix === undefined) return refuseAll('The machine did not report where its project folder is inside the repository');
     const files = [];
     const refused = [];
     let total = 0;
     for (const relative of binding.files) {
       const destination = pathAtDestination(relative, sourcePrefix, status.prefix);
-      if (!destination || destination.length > 1_000) {
+      if (!destination) {
         refused.push({ path: relative, reason: 'The file does not fit inside the project folder registered on the machine' });
         continue;
       }
-      if (relativeProjectPath(relative) !== relative || !await sources.isIgnored(root, relative)) {
+      if (!await sources.isIgnored(root, relative)) {
         refused.push({ path: relative, reason: 'Git no longer ignores this file in the selected checkout' });
         continue;
       }
@@ -183,15 +169,6 @@ export function createSatelliteBindings(sources: SatelliteSources) {
       files.push({ relative, payload: { path: destination, content: file.content.toString('base64'), mode: file.mode & 0o777 } });
     }
     if (refused.length) return refuse(refused);
-    if (cloneUrlOf(await sources.readRemotes(root))?.identity !== binding.identity) return refuseAll('The selected checkout no longer has this repository');
-    if (await sources.readPrefix(root) !== sourcePrefix) return refuseAll('The selected folder moved inside its repository. Bind the project again');
-    for (const file of files) {
-      if (!await sources.isIgnored(root, file.relative)) refused.push({ path: file.relative, reason: 'Git no longer ignores this file in the selected checkout' });
-    }
-    if (refused.length) return refuse(refused);
-    const current = await nodeOf(nodeId);
-    if (!current || !bindingsOf(current).some((entry) => key === bindingKey(entry)) || sources.isBlocked()) return;
-    if (sources.isFilesBlocked()) return refuseAll(sources.filesBlockedMessage);
     const payload = files.map((file) => file.payload);
     const digest = crypto.createHash('sha256').update(JSON.stringify(payload)).digest('hex');
     if (previous?.key === key && previous.directory === directory && previous.digest === digest) return;
@@ -208,17 +185,14 @@ export function createSatelliteBindings(sources: SatelliteSources) {
     }
   };
 
-  const pushable = (binding: SatelliteBinding) => !binding.removing && parseSatelliteUrl(binding.cloneUrl)?.identity === binding.identity;
-
   const reconcileOnce = async (nodeId: string, { force, reported }: { force: boolean; reported: SatelliteStatusEntry[] | null }) => {
     const node = await nodeOf(nodeId);
     if (!node || sources.isBlocked()) return null;
     const bindings = nodeBindings(node);
     let status = reported;
-    if (force && bindings.length > 0 || bindings.some((binding) => binding.removing || pushable(binding) && status && !status.some((item) => item.identity === binding.identity))) {
+    if (force && bindings.length > 0 || bindings.some((binding) => binding.removing || status && !status.some((item) => item.identity === binding.identity))) {
       try {
-        const projects = bindings.filter(pushable).map(({ identity, cloneUrl }) => ({ identity, cloneUrl }));
-        if (sources.isBlocked()) return null;
+        const projects = bindings.filter((binding) => !binding.removing).map(({ identity, cloneUrl }) => ({ identity, cloneUrl }));
         const answer = answerSchema.safeParse(await sources.callJson(nodeId, { method: 'PUT', path: '/api/openchamber/node/satellite/projects', body: { projects }, timeoutMs: CALL_TIMEOUT_MS }));
         if (answer.success) {
           status = answer.data.satellite;
@@ -273,12 +247,12 @@ export function createSatelliteBindings(sources: SatelliteSources) {
     const remote = cloneUrlOf(await sources.readRemotes(sourceDirectory));
     if (!remote) throw new SatelliteError('no_origin', 'This project has no supported, credential-free git origin a machine could clone');
     const sourcePrefix = await sources.readPrefix(sourceDirectory);
-    if (sourcePrefix === null || !validPrefix(sourcePrefix)) throw new SatelliteError('invalid_path', 'Could not locate the project folder inside its repository');
+    if (sourcePrefix === null) throw new SatelliteError('invalid_path', 'Could not locate the project folder inside its repository');
     const { identity } = remote;
     const binding: SatelliteBinding = { ...remote, sourceDirectory, sourcePrefix, files: await checkFiles(sourceDirectory, files) };
     const updated = await sources.update(nodeId, (node) => {
       const satellite = [...bindingsOf(node).filter((entry) => entry.identity !== identity), binding];
-      if (satellite.filter(pushable).length > MAX_SATELLITE_PROJECTS) throw new SatelliteError('too_many_satellites', 'This machine already keeps 50 projects ready');
+      if (satellite.filter((binding) => !binding.removing).length > MAX_SATELLITE_PROJECTS) throw new SatelliteError('too_many_satellites', 'This machine already keeps 50 projects ready');
       return { ...node, satellite };
     });
     if (!updated) throw new SatelliteError('node_not_found', 'There is no such machine', 404);

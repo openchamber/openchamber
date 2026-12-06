@@ -167,7 +167,7 @@ describe('a session another machine runs', () => {
     const runtime = startRuntime({ dataDir, openCode, outbox });
     await runtime.load();
 
-    await vi.waitFor(() => expect(openCode.fetchImpl.mock.calls.filter(([url]) => String(url).endsWith('/api/session/active'))).toHaveLength(4));
+    await vi.waitFor(() => expect(openCode.fetchImpl.mock.calls.some(([url]) => new URL(url).pathname === '/api/session/ses_child/message')).toBe(true));
     await runtime.flush();
     expect(runtime.pending()).toHaveLength(1);
     expect(await outbox.list(HUB)).toEqual([]);
@@ -179,28 +179,6 @@ describe('a session another machine runs', () => {
     expect(entries[0]).toMatchObject({ final: true, metadata: { state: 'cancelled' } });
     expect(entries[0].text).toContain('Taken over on Box');
     expect(entries[0].text).toContain('state="cancelled"');
-  });
-
-  it('reports takeover during the user’s next running turn and retries the same final ID', async () => {
-    const dataDir = await makeDataDir();
-    await seed(dataDir, { afterIdleId: 'msg_i30' });
-    const store = createDispatchOutboxStore({ dataDir });
-    const openCode = createOpenCode();
-    const writes = [];
-    const runtime = startRuntime({ dataDir, openCode, outbox: { write: async (entry) => {
-      writes.push(entry);
-      await store.write(entry);
-      if (writes.length === 1) throw new Error('receipt lost after durable write');
-    } } });
-    await runtime.load();
-    await vi.waitFor(() => expect(openCode.fetchImpl.mock.calls.filter(([url]) => String(url).endsWith('/api/session/active'))).toHaveLength(4));
-    openCode.state.session.metadata = { openchamber: {} };
-    runtime.emit({ type: 'session.metadata.updated', data: { sessionID: 'ses_child', metadata: openCode.state.session.metadata } });
-    openCode.state.active.ses_child = { type: 'busy' };
-    runtime.processPayload({ type: 'session.status', properties: { sessionID: 'ses_child', status: { type: 'busy' } } });
-    await vi.waitFor(() => expect(runtime.pending()).toEqual([]));
-    expect(writes.map(({ id, final }) => ({ id, final }))).toEqual([{ id: writes[0].id, final: true }, { id: writes[0].id, final: true }]);
-    expect(await store.list(HUB)).toMatchObject([{ final: true, metadata: { state: 'cancelled' } }]);
   });
 
   it('stops following an archived one without telling the hub it was taken over', async () => {

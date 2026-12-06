@@ -1,8 +1,8 @@
 import { z } from 'zod';
 
-import { seedCallNames } from '../agent-call.js';
+import { agentDirectory, seedCallNames } from '../agent-call.js';
 import { WORKFLOW_PARKED } from '../agent-session.js';
-import type { Ending, Execution } from '../contracts.js';
+import type { Ending, Execution, WorkflowRuntimeOptions } from '../contracts.js';
 import { createLimiter } from '../limiter.js';
 import { runWorkflowSandbox } from '../sandbox.js';
 import type { WorkflowAgentCall, WorkflowAskCall, WorkflowStepReport } from '../sandbox.js';
@@ -15,7 +15,7 @@ const SHUTDOWN_PARK_MS = 3_000;
 interface ExecutionEngineOptions {
   store: WorkflowRunStore;
   active: Map<string, Execution>;
-  interruptAgents: (run: WorkflowRun, agents: WorkflowAgent[], stopReason?: string) => Promise<void>;
+  agentSessions: WorkflowRuntimeOptions['agentSessions'];
   questions: ReturnType<typeof createWorkflowQuestions>;
   runAgent: (run: WorkflowRun, execution: Execution, call: WorkflowAgentCall) => Promise<WorkflowAgent['result']>;
   persist: (run: WorkflowRun, options?: { immediate?: boolean }) => Promise<void>;
@@ -57,7 +57,7 @@ const stepJournal = (run: WorkflowRun) => Object.fromEntries(
 );
 
 export const createExecutionEngine = (options: ExecutionEngineOptions) => {
-  const { store, active, interruptAgents, questions, runAgent, persist, withRollback, announce, log, settleRun, deliverReport, now, pid } = options;
+  const { store, active, agentSessions, questions, runAgent, persist, withRollback, announce, log, settleRun, deliverReport, now, pid } = options;
 
   const recordStep = (run: WorkflowRun, report: WorkflowStepReport) => {
     const step = { ...report, state: report.error === undefined ? 'completed' as const : 'failed' as const };
@@ -147,13 +147,9 @@ export const createExecutionEngine = (options: ExecutionEngineOptions) => {
         },
         onLog: (message) => log(run, message),
       });
-      if (execution.stopReason) {
-        await execution.stopCheckpoint?.catch(() => undefined);
-        execution.sandbox.terminate();
-      }
+      if (execution.stopReason) execution.sandbox.terminate();
       const end = await execution.sandbox.result.catch((error) => error);
       if (end && end.kind === 'suspended') {
-        await execution.stopCheckpoint?.catch(() => undefined);
         await parked(run, execution, end.state);
         if (execution.stopReason) return void await options.stopParked(run, execution.stopReason);
         if (execution.parkAs === 'waiting') await resumeIfAnswered(run, execution);
@@ -169,15 +165,9 @@ export const createExecutionEngine = (options: ExecutionEngineOptions) => {
     }
 
     try {
-      if (execution.stopReason) {
-        await execution.stopCheckpoint?.catch(() => undefined);
-        ending = { state: 'stopped', error: execution.stopReason, resume: false };
-      }
       if (execution.parkTimer) clearTimeout(execution.parkTimer);
       execution.controller.abort();
-      const running = run.agents.filter((agent) => agent.startPending || agent.state === 'running' || (agent.sessionId && execution.sessions.has(agent.sessionId)));
-      const toInterrupt = [...new Set([...execution.stoppingAgents ?? [], ...running])];
-      await interruptAgents(run, toInterrupt, ending.state === 'stopped' ? ending.error : undefined);
+      await Promise.allSettled([...execution.sessions].map((sessionId) => agentSessions.interrupt(agentDirectory(run, run.agents.find((agent) => agent.sessionId === sessionId)), sessionId)));
       await Promise.allSettled([...execution.inflight]);
       fileCarried(run);
       questions.hideOpen(run);

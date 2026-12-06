@@ -11,8 +11,6 @@ const SUGGESTED = /(?:^|\/)(?:\.env(?:\.[^/]*)?|\.envrc|\.dev\.vars)$/;
 const MAX_LISTED = 500;
 const textSchema = z.string().min(1).max(4_096);
 
-export const suggestsSatelliteFile = (relative: string) => SUGGESTED.test(relative);
-
 export function registerSatelliteBindingRoutes(app: Application, { express, getBindings, blockedMessage, listIgnoredFiles, isProjectDirectory }: {
   express: ExpressFactory;
   getBindings: () => SatelliteBindings | null;
@@ -41,7 +39,7 @@ export function registerSatelliteBindingRoutes(app: Application, { express, getB
       res.status(400).json({ error: 'Name a project folder of this computer', code: 'invalid_request' });
       return;
     }
-    const files = (await listIgnoredFiles(directory)).map((path) => ({ path, suggested: suggestsSatelliteFile(path) }));
+    const files = (await listIgnoredFiles(directory)).map((path) => ({ path, suggested: SUGGESTED.test(path) }));
     files.sort((left, right) => Number(right.suggested) - Number(left.suggested) || left.path.localeCompare(right.path));
     res.json({ files: files.slice(0, MAX_LISTED) });
   }));

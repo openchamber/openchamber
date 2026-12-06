@@ -1628,7 +1628,7 @@ describe('openchamber session routes', () => {
     expect(sessionPromptMock).toHaveBeenCalledWith({ sessionID: 'ses_123', text: 'Run this' });
   });
 
-  it.each(['rejected', 'after admission', 'unknown admission'])('keeps the created delegation address when the prompt fails: %s', async (failure) => {
+  it('keeps the created delegation address and frees the slot and follower when the prompt is rejected', async () => {
     const service = createOpenChamberSessionService({
       archiveStore: createMemoryArchiveStore(),
       sessionMetadataStore: createMemorySessionMetadataStore(),
@@ -1641,33 +1641,20 @@ describe('openchamber session routes', () => {
       createSessionGoal: async () => undefined,
     });
     const released = vi.fn();
-    const detach = vi.fn(async () => undefined);
     const unregister = vi.fn(async () => undefined);
     const children = createRemoteChildren({
       reserveSlot: async () => ({ bind: () => {}, release: released }),
       register: async () => ({ id: 'dispatch-test' }),
       unregister,
-      detach,
     });
-    if (failure === 'after admission') {
-      sessionSyntheticMock.mockImplementation(async (input) => {
-        if (input.metadata?.source !== 'openchamber-operator-child') throw new Error('could not add goal reminder');
-        return { id: 'msg_synthetic' };
-      });
-    } else if (failure === 'rejected') {
-      sessionPromptMock.mockRejectedValue(Object.assign(new Error('Invalid prompt'), { _tag: 'InvalidRequestError' }));
-    } else {
-      sessionPromptMock.mockRejectedValue(new Error('response lost'));
-    }
-    const payload = { directory: '/repo/app', prompt: 'Run this', model: 'openai/gpt-5.5', goal: failure === 'after admission' };
+    sessionPromptMock.mockRejectedValue(Object.assign(new Error('Invalid prompt'), { _tag: 'InvalidRequestError' }));
+    const payload = { directory: '/repo/app', prompt: 'Run this', model: 'openai/gpt-5.5' };
     const answer = await children.run('session.create', {
       ...payload, requireSlot: true, remoteOwner: { sessionId: 'ses_parent' },
     }, { hub: 'paired-hub', hubLabel: 'Laptop' }, (options) => service.create(payload, options));
-    expect(answer).toMatchObject({
-      sessionId: 'ses_123', directory: '/repo/app', promptDispatched: failure === 'after admission', promptError: expect.any(String),
-    });
-    if (failure === 'unknown admission') expect(answer.promptAdmission).toBe('unknown');
-    for (const undo of [released, detach, unregister]) expect(undo).toHaveBeenCalledTimes(failure === 'rejected' ? 1 : 0);
+    expect(answer).toMatchObject({ sessionId: 'ses_123', directory: '/repo/app', promptDispatched: false, promptError: expect.any(String) });
+    expect(released).toHaveBeenCalledTimes(1);
+    expect(unregister).toHaveBeenCalledTimes(1);
   });
 
   it('rejects a successful HTML response instead of reporting the prompt as dispatched', async () => {

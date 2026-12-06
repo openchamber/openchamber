@@ -25,7 +25,6 @@ import { readWorkSettings } from '../session-work/settings.js';
 import { createWorkMembership } from '../session-work/membership.js';
 import { createSessionListing, positiveInteger } from './session-listing.js';
 import { listedSession } from './listed-session.js';
-import { childOwnerOf } from '../session-lineage.js';
 import { isPinnedMetadata, userStatePatch } from '../session-work/state.js';
 import { z } from 'zod';
 import { resolveUploadFiles, UploadRefusedError } from '../browser-control/uploads.js';
@@ -944,7 +943,6 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
     prepareDirectory: (directory) => machineWork?.prepareDirectory(directory) ?? Promise.resolve(),
     register: (entry) => (dispatchResults ? dispatchResults.register(entry) : Promise.reject(new OpenChamberControlError('Returning a session result is not available on this server', 503))),
     unregister: (id) => dispatchResults?.unregister(id) ?? Promise.resolve(),
-    detach: (id, owner) => sessionService.detachRemoteOwner(id, owner),
     readSession: async (sessionID) => assertSessionExists(await getClient(), sessionID),
     archive: (sessionID) => sessionService.archive({ ids: [sessionID] }),
     now,
@@ -1194,13 +1192,11 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
           if (!sessionDirectory) throw new OpenChamberControlError('directory is required', 400);
           if (options.hubCaller) {
             const work = await readSessionWorkSettings();
-            const owner = childOwnerOf(record);
             return {
               sessionId: sessionID,
               directory: sessionDirectory,
               sessionStatus: await sessionStatus(client, sessionID).catch(() => ({ type: 'unknown' })),
               session: listedSession(await withArchiveEntry(record), work.enabled ? { membership: workMembership, pinnedInWork: work.pinnedInWork } : null),
-              ownerSessionId: owner?.kind === 'remote' && owner.hub === options.hubCaller.hub ? owner.sessionId : null,
             };
           }
           return { sessionId: sessionID, directory: sessionDirectory, sessionStatus: await sessionStatus(client, sessionID) } satisfies SessionStatusResult;

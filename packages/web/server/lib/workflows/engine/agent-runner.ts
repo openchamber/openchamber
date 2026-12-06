@@ -39,48 +39,12 @@ interface Work {
 }
 
 export const createAgentRunner = ({ agentSessions, answerSlots, persist, announce, log, now, maxAgentsPerRun }: AgentRunnerOptions) => {
-  const budgetWaiters = new WeakMap<WorkflowRun, Set<() => void>>();
-  const notifyBudget = (run: WorkflowRun) => {
-    for (const wake of budgetWaiters.get(run) ?? []) wake();
-  };
-  const releaseStart = (run: WorkflowRun, record: WorkflowAgent) => {
-    if (!record.startPending) return;
-    delete record.startPending;
-    notifyBudget(run);
-  };
-
-  const reserveStart = async (run: WorkflowRun, record: WorkflowAgent, signal: AbortSignal) => {
-    for (;;) {
-      if (signal.aborted) throw new WorkflowAgentStopped();
-      if (record.startPending) return;
-      const started = run.agentsStarted ?? 0;
-      if (started >= maxAgentsPerRun) throw new Error(`A run starts at most ${maxAgentsPerRun} agents across its attempts`);
-      const pending = run.agents.filter((agent) => agent.startPending).length;
-      if (started + pending < maxAgentsPerRun) {
-        record.startPending = true;
-        return;
-      }
-      await new Promise<void>((resolve) => {
-        const waiters = budgetWaiters.get(run) ?? new Set<() => void>();
-        const wake = () => {
-          waiters.delete(wake);
-          signal.removeEventListener('abort', wake);
-          resolve();
-        };
-        budgetWaiters.set(run, waiters);
-        waiters.add(wake);
-        signal.addEventListener('abort', wake, { once: true });
-      });
-    }
-  };
-
   const readDelivered = (record: WorkflowAgent) => (sessionId: string, afterIdleId: string | null) =>
     record.delivered?.turn === agentTurnKey(sessionId, afterIdleId) ? record.delivered.outcome : undefined;
 
   const rememberPrompt = (run: WorkflowRun, record: WorkflowAgent, attempt: number) => async (afterIdleId: string | null) => {
     record.afterIdleId = afterIdleId;
     if (parseNodeKey(agentDirectory(run, record))) record.turnAttempt = attempt;
-    delete record.pendingFollowUp;
     await persist(run, { immediate: true });
   };
 
@@ -91,13 +55,8 @@ export const createAgentRunner = ({ agentSessions, answerSlots, persist, announc
   };
 
   const followUp = async (run: WorkflowRun, record: WorkflowAgent, slot: AnswerSlot, sessionId: string, correction: { attempt: number; text: string }, signal: AbortSignal) => {
-    const directory = agentDirectory(run, record);
-    if (parseNodeKey(directory) && !record.pendingFollowUp) {
-      record.pendingFollowUp = correction;
-      await persist(run, { immediate: true });
-    }
     return agentSessions.followUp({
-      directory,
+      directory: agentDirectory(run, record),
       runId: run.id,
       agentKey: record.key,
       schema: slot.schema,
@@ -147,38 +106,28 @@ export const createAgentRunner = ({ agentSessions, answerSlots, persist, announc
     const targetNode = parseNodeKey(agentDirectory(run, source ?? record))?.nodeId ?? null;
     const routed = Boolean(targetNode || (options.target && options.target.kind !== 'local'));
     let release;
-    let committed = counted;
-    let countedLocalHere = false;
-    const enterPhase = () => {
-      if (!record.phase) return;
-      run.currentPhase = record.phase;
-      if (!run.phases.includes(record.phase)) run.phases.push(record.phase);
-    };
-    const commitStart = () => {
-      if (committed) return;
+    let countedHere = false;
+    const charge = () => {
+      if (counted || countedHere) return;
       run.agentsStarted = (run.agentsStarted ?? 0) + 1;
-      committed = true;
-      releaseStart(run, record);
-    };
-    const prepareStart = async (nodeId: string | null) => {
-      if (!committed) await reserveStart(run, record, signal);
-      if (nodeId === null) {
-        countedLocalHere = !committed;
-        commitStart();
-        Object.assign(record, { state: 'running', startedAt: now() });
-      }
-      enterPhase();
-      await persist(run);
-      if (signal.aborted) throw new WorkflowAgentStopped();
+      countedHere = true;
     };
     try {
       if (forkFromSessionId && options.target) throw new Error('forkFrom runs on the machine of the agent it forks; drop target');
       if (reattach || !routed) release = await acquire(targetNode);
-      if (reattach) {
-        enterPhase();
-        await persist(run);
-        if (signal.aborted) throw new WorkflowAgentStopped();
+      if (!counted && (run.agentsStarted ?? 0) >= maxAgentsPerRun) {
+        Object.assign(record, { state: 'failed', endedAt: now(), error: `A run starts at most ${maxAgentsPerRun} agents across its attempts` });
+        log(run, `agent() refused: a run starts at most ${maxAgentsPerRun} agents across its attempts. Split the work into several runs.`);
+        return null;
       }
+      if (!routed) charge();
+      if (record.phase) {
+        run.currentPhase = record.phase;
+        if (!run.phases.includes(record.phase)) run.phases.push(record.phase);
+      }
+      if (!reattach && !routed) Object.assign(record, { state: 'running', startedAt: now() });
+      await persist(run);
+      if (signal.aborted) throw new WorkflowAgentStopped();
       const slot: AnswerSlot | null = options.schema ? {
         schema: options.schema,
         submitted: Boolean(record.submitted),
@@ -195,9 +144,7 @@ export const createAgentRunner = ({ agentSessions, answerSlots, persist, announc
         execution.sessions.add(sessionId);
         if (slot) answerSlots.set(sessionId, slot);
         const afterIdleId = record.afterIdleId ?? null;
-        outcome = record.pendingFollowUp && slot
-          ? await followUp(run, record, slot, sessionId, record.pendingFollowUp, signal)
-          : record.delivered?.turn === agentTurnKey(sessionId, afterIdleId)
+        outcome = record.delivered?.turn === agentTurnKey(sessionId, afterIdleId)
           ? record.delivered.outcome
           : await agentSessions.attach({
             directory: agentDirectory(run, record),
@@ -208,13 +155,11 @@ export const createAgentRunner = ({ agentSessions, answerSlots, persist, announc
             sessionId,
             afterIdleId,
             signal,
+            readDelivered: readDelivered(record),
           });
       } else {
         const text = options.schema ? `${prompt}\n${schemaInstruction(options.schema)}` : prompt;
-        if (source?.node && !record.node) {
-          record.node = source.node;
-        }
-        if (!routed) await prepareStart(null);
+        if (source?.node && !record.node) record.node = source.node;
         const start: Parameters<typeof agentSessions.start>[0] = {
           directory: forkFromSessionId ? agentDirectory(run, record) : run.directory,
           placement: forkFromSessionId ? undefined : record.node,
@@ -234,31 +179,20 @@ export const createAgentRunner = ({ agentSessions, answerSlots, persist, announc
           text,
           signal,
           onSession: async (id) => {
-            commitStart();
+            charge();
             Object.assign(record, { sessionId: id, state: 'running', startedAt: record.startedAt ?? now() });
             execution.sessions.add(id);
             await persist(run, { immediate: true });
             if (slot) answerSlots.set(id, slot);
           },
           onPrompt: rememberPrompt(run, record, 1),
-          onPlaced: (placement) => {
-            if (placement) record.node = placement;
-            else delete record.node;
-          },
-          onSlotRefused: async () => {
-            if (committed && !record.sessionId) {
-              run.agentsStarted = Math.max(0, (run.agentsStarted ?? 0) - 1);
-              committed = false;
-            }
-            releaseStart(run, record);
-            record.state = 'queued';
+          onPlaced: async (placement) => {
+            record.node = placement;
             await persist(run);
+            if (signal.aborted) throw new WorkflowAgentStopped();
           },
         };
-        if (routed) {
-          start.acquireTarget = acquire;
-          start.beforeStart = prepareStart;
-        }
+        if (routed) start.acquireTarget = acquire;
         ({ sessionId, outcome } = await agentSessions.start(start));
         if (routed && slot) release = await acquire(parseNodeKey(agentDirectory(run, record))?.nodeId ?? null);
       }
@@ -278,11 +212,7 @@ export const createAgentRunner = ({ agentSessions, answerSlots, persist, announc
     } catch (error) {
       if (execution.parkAs) return null;
       const stopped = error instanceof WorkflowAgentStopped || signal.aborted;
-      if (countedLocalHere && !record.sessionId && !stopped) {
-        run.agentsStarted = (run.agentsStarted ?? 1) - 1;
-        notifyBudget(run);
-      }
-      releaseStart(run, record);
+      if (countedHere && !record.sessionId && !stopped) run.agentsStarted = Number(run.agentsStarted) - 1;
       Object.assign(record, {
         state: stopped ? 'stopped' : 'failed',
         endedAt: now(),
@@ -326,14 +256,13 @@ export const createAgentRunner = ({ agentSessions, answerSlots, persist, announc
       }
       if (current.state === 'failed' || current.state === 'stopped') return null;
       const reattach = current.state === 'running' && Boolean(current.sessionId) && current.afterIdleId !== undefined;
-      const counted = current.state === 'running' && !current.startPending;
+      const counted = current.state === 'running';
       const recoveringMachineReceipt = counted && current.sessionId && parseNodeKey(agentDirectory(run, current));
       if (!reattach && !recoveringMachineReceipt) {
         delete current.sessionId;
         delete current.afterIdleId;
         delete current.submitted;
         delete current.turnAttempt;
-        delete current.pendingFollowUp;
         current.state = 'queued';
       }
       return work(run, execution, current, { prompt, options, forkFromSessionId, counted, reattach });

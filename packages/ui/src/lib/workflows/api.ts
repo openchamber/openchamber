@@ -162,7 +162,7 @@ export async function fetchWorkflowAgentDetail(runId: string, key: string): Prom
 }
 
 export async function deleteWorkflowRun(runId: string): Promise<void> {
-  const response = await runtimeFetch(`/api/openchamber/workflows/${encodeURIComponent(runId)}`, { method: 'DELETE', query: { force: 'true' } });
+  const response = await runtimeFetch(`/api/openchamber/workflows/${encodeURIComponent(runId)}`, { method: 'DELETE' });
   if (!response.ok) throw await failure(response, 'Could not delete the workflow run');
 }
 

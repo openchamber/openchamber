@@ -36,7 +36,7 @@ const PROJECTS_TIMEOUT_MS = 15_000;
 
 const failureSchema = z.object({ error: z.string(), code: z.string().optional() }).passthrough();
 const projectsSchema = z.object({ projects: z.array(z.object({ directory: z.string(), name: z.string(), identity: z.string().nullable(), defaultBranch: z.string().nullable(), worktrees: z.array(z.object({ directory: z.string(), branch: z.string().nullable() })) })) });
-const createdSchema = z.object({ sessionId: z.string().min(1), directory: z.string().min(1), promptDispatched: z.boolean().optional(), promptAdmission: z.literal('unknown').optional(), remoteOwnershipRetained: z.boolean().optional() }).passthrough();
+const createdSchema = z.object({ sessionId: z.string().min(1), directory: z.string().min(1), promptDispatched: z.boolean().optional() }).passthrough();
 
 const text = z.string().optional().catch(undefined);
 const forwardedCreateSchema = z.object({
@@ -180,16 +180,13 @@ export function createDelegation({ host, delegations, readIdentity }: {
     const created = createdSchema.safeParse(await control(node.id, 'session.create', forwarded));
     if (!created.success) throw new OpenChamberControlError(`${node.name} answered the new session in a shape this hub does not read`, 502);
     const target: ResolvedTarget = { kind: 'node', nodeId: node.id, name: node.name, chosenBy };
-    const { remoteOwnershipRetained, ...result } = created.data;
-    const answer = { ...result, directory: nodeKeyOf(node.id, created.data.directory), target };
+    const answer = { ...created.data, directory: nodeKeyOf(node.id, created.data.directory), target };
     if ((!owned && !returnResult) || !parentSessionId) return answer;
-    const uncertainAdmission = created.data.promptAdmission === 'unknown';
-    const refusedPrompt = hasPrompt && created.data.promptDispatched !== true && !uncertainAdmission;
-    const dispatchedAnswer = refusedPrompt && returnResult ? { ...answer, resultDelivery: RESULT_NOT_SCHEDULED } : answer;
-    if (refusedPrompt && !remoteOwnershipRetained) return dispatchedAnswer;
+    const scheduled = returnResult && created.data.promptDispatched === true;
+    if (!owned && !scheduled) return { ...answer, resultDelivery: RESULT_NOT_SCHEDULED };
     const record: Parameters<typeof delegations.add>[0] = { sessionId: created.data.sessionId, nodeId: node.id, parentSessionId, recipient: { kind: 'session', sessionId: parentSessionId } };
     if (!owned) record.owned = false;
-    if (!returnResult || refusedPrompt) record.returnResult = false;
+    if (!scheduled) record.returnResult = false;
     if (forwarded.title) record.title = forwarded.title;
     try {
       await delegations.add(record);
@@ -198,10 +195,9 @@ export function createDelegation({ host, delegations, readIdentity }: {
         partial: true, partialAction: 'session-created', sessionId: created.data.sessionId, directory: answer.directory,
       });
     }
-    if (!returnResult || refusedPrompt) return dispatchedAnswer;
-    const note = uncertainAdmission ? 'Prompt admission is unconfirmed. If it runs, its result will be delivered automatically.'
-      : owned ? RESULT_PENDING_NOTE : 'The result of this turn will be delivered automatically when it ends.';
-    return { ...answer, resultDelivery: { status: 'pending', note } };
+    if (!returnResult) return answer;
+    if (!scheduled) return { ...answer, resultDelivery: RESULT_NOT_SCHEDULED };
+    return { ...answer, resultDelivery: { status: 'pending', note: owned ? RESULT_PENDING_NOTE : 'The result of this turn will be delivered automatically when it ends.' } };
   };
 
   return { control, callJson, resolveNode, projectsOf, callerIdentity, matchingFolders, start };

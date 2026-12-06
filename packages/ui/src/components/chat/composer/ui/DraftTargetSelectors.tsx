@@ -79,7 +79,7 @@ export interface DraftTargetProps {
     branchItems: readonly BranchOption[];
     showBranchSelector: boolean;
     onProjectChange: (projectId: string) => void;
-    onDirectoryChange: (directory: string, autoMachineProject?: string) => void;
+    onDirectoryChange: (directory: string) => void;
     onRefreshTarget?: () => void;
     onCreateSpace?: () => void;
     onCreateCustomWorktree?: () => void;

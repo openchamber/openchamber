@@ -30,7 +30,6 @@ import { markPendingUserSendAnimation } from "@/lib/userSendAnimation"
 import { prepareUserMessageResume } from "./user-message-resume"
 import { normalizePath } from "@/lib/pathNormalization"
 import { descendingId } from "@/lib/opencode/ids"
-import { createFirstDraftSession, draftSessionCreateSelection, trimAgent, type DraftSessionSelection } from "./draft-first-session"
 import { CHAT_DRAFT_PROJECT_ID, captureChatDirectoryCleanup as captureChatCleanup, createChatDirectory, deleteChatDirectory, getChatsRoot, isChatDirectoryPath, resolveChatsRootDirectory, warmChatsRootDirectory } from "@/lib/chatDirectories"
 import { isSpaceArchiveDirectory } from "@/lib/spaces/space-archives"
 import { traitsOf } from "@/lib/locations/traits"
@@ -340,7 +339,6 @@ export type NewSessionDraftState = {
   open: boolean
   selectedProjectId?: string | null
   directoryOverride: string | null
-  autoMachineTarget?: { project: string; directory: string }
   permissionMode?: PermissionMode
   pendingWorktreeRequestId?: string | null
   bootstrapPendingDirectory?: string | null
@@ -395,7 +393,7 @@ export type SessionUIState = {
   openNewSessionDraft: (options?: Partial<NewSessionDraftState> & { automatic?: boolean }) => void
   prepareChatDraftDirectory: () => Promise<string | null>
   closeNewSessionDraft: () => void
-  setNewSessionDraftTarget: (target: { projectId?: string | null; selectedProjectId?: string | null; directoryOverride?: string | null; autoMachineProject?: string }, options?: { force?: boolean }) => void
+  setNewSessionDraftTarget: (target: { projectId?: string | null; selectedProjectId?: string | null; directoryOverride?: string | null }, options?: { force?: boolean }) => void
   setDraftPreserveDirectoryOverride: (value: boolean) => void
   setDraftPermissionMode: (mode: PermissionMode) => void
   setDraftProjectContextPin: (kind: "note" | "plan", id: string, pinned: boolean) => void
@@ -909,6 +907,22 @@ const resolveVariantToRecord = (
     && config.currentAgentName === agentName
   return describesThisSend ? config.currentVariantSelection.override : sentVariant
 }
+
+type DraftSessionSelection = {
+  providerID: string
+  modelID: string
+  agent?: string
+  variant?: string | null
+}
+
+const trimAgent = (agent: string | undefined): string | undefined => (
+  typeof agent === "string" && agent.trim().length > 0 ? agent.trim() : undefined
+)
+
+const draftSessionCreateSelection = (selection: DraftSessionSelection): SessionCreateSelection => ({
+  model: { providerID: selection.providerID, id: selection.modelID, variant: selection.variant },
+  agent: trimAgent(selection.agent),
+})
 
 const resolveDraftTargetDirectory = async (draft: NewSessionDraftState): Promise<string | null> => {
   const store = useSessionUIStore.getState()
@@ -1596,7 +1610,6 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
           preparedChatDirectory: target.projectId === CHAT_DRAFT_PROJECT_ID ? s.newSessionDraft.preparedChatDirectory : null,
           selectedProjectId: target.projectId ?? target.selectedProjectId ?? s.newSessionDraft.selectedProjectId,
           directoryOverride: target.projectId === CHAT_DRAFT_PROJECT_ID ? null : target.directoryOverride ?? s.newSessionDraft.directoryOverride,
-          autoMachineTarget: target.autoMachineProject && nextDirectory ? { project: target.autoMachineProject, directory: nextDirectory } : undefined,
         },
       }
     })
@@ -1840,10 +1853,22 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
         const creation = (async () => {
           try {
             const createDirectory = await resolveDraftCreateDirectory(draft, sessionDirectory)
-            const created = await createFirstDraftSession({
-              draft, selection, sessionId, directory: sessionDirectory, createDirectory,
-              runtimeKey: capturedRuntimeKey, isCurrentRuntime: isCurrentRuntimeInstance,
-            })
+            const created = await createSessionAction(
+              draft.title,
+              createDirectory,
+              draftSessionMetadata(draft),
+              undefined,
+              draftSessionCreateSelection(selection),
+              "preserve",
+              sessionId,
+              capturedRuntimeKey,
+            )
+            if (!created?.id) throw new Error("Failed to create session")
+            if (created.id !== sessionId) {
+              console.error("[session-ui-store] the server created the session under another id", { requested: sessionId, created: created.id })
+              void deleteSessionAction(created.id).catch(() => undefined)
+              throw new Error("Failed to create session")
+            }
             resolveSessionCreated(true)
             setPendingDraftSend(sessionId, { draftId: draft.draftId, sessionCreated: true })
             if (draft.workDraftId) void useSessionDraftsStore.getState().discard(draft.workDraftId, { final: true }).catch(() => undefined)

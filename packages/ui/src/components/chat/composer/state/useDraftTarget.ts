@@ -470,7 +470,7 @@ export function useDraftTarget(enabled: boolean) {
         }, { force: true });
     }, [activeProjectId, projects, selectedDraftProject?.id, setActiveProjectIdOnly, setNewSessionDraftTarget]);
 
-    const handleDraftDirectoryChange = React.useCallback((directory: string, autoMachineProject?: string) => {
+    const handleDraftDirectoryChange = React.useCallback((directory: string) => {
         const draft = useSessionUIStore.getState().newSessionDraft;
         if (draft?.pendingWorktreeRequestId || draft?.bootstrapPendingDirectory) {
             return;
@@ -478,7 +478,7 @@ export function useDraftTarget(enabled: boolean) {
         if (!selectedDraftProject) {
             return;
         }
-        if (!autoMachineProject && draft?.preserveDirectoryOverride && normalizePath(directory) === selectedDraftDirectory && !draft.autoMachineTarget) {
+        if (draft?.preserveDirectoryOverride && normalizePath(directory) === selectedDraftDirectory) {
             return;
         }
         releaseDraftDirectoryPin();
@@ -487,7 +487,6 @@ export function useDraftTarget(enabled: boolean) {
         setNewSessionDraftTarget({
             projectId: selectedDraftProject.id,
             directoryOverride: directory,
-            autoMachineProject,
         }, { force: true });
         if (traitsOf(directory).isolated) useSessionUIStore.getState().setDraftPreserveDirectoryOverride(true);
     }, [machineWorktreeOptions, selectedDraftDirectory, selectedDraftProject, setNewSessionDraftTarget]);

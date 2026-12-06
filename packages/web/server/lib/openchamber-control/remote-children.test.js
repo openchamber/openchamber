@@ -31,11 +31,6 @@ const createMachine = ({ total = 1 } = {}) => {
     reserveSlot: status.reserveSlot,
     register: async (entry) => { order.push('register'); registered.push(entry); return { id: entry.sessionId }; },
     unregister: async (id) => { registered.splice(registered.findIndex((entry) => entry.sessionId === id), 1); },
-    detach: async (id) => {
-      const session = created.find((entry) => entry.id === id);
-      session.metadata.openchamber = {};
-      session.permissions = [];
-    },
     readSession: async (sessionId) => created.find((session) => session.id === sessionId) ?? Promise.reject(new Error('not found')),
     archive: vi.fn(async () => ({ failedIds: [] })),
     now: () => 1_000,
@@ -112,15 +107,14 @@ describe('a session a hub starts on this machine', () => {
     await expect(next).rejects.toMatchObject({ code: 'no_free_slot' });
   });
 
-  it('keeps the session and drops the follower and slot when the prompt is not dispatched', async () => {
+  it('keeps the session with its owner and drops the follower and slot when the prompt is not dispatched', async () => {
     const machine = createMachine();
     const result = await machine.children.run('session.create', delegatedInput, HUB_A, async (options) => ({
       ...await machine.runCreate(options), promptDispatched: false,
     }));
     expect(result).toMatchObject({ sessionId: 'ses_machine1', promptDispatched: false });
     expect(machine.registered).toEqual([]);
-    expect(machine.created[0]).toMatchObject({ metadata: { openchamber: {} }, permissions: [] });
-    expect(machine.created[0].metadata.openchamber).not.toHaveProperty('remoteOwner');
+    expect(machine.created[0].metadata.openchamber.remoteOwner).toEqual({ ...HUB_A, sessionId: 'ses_hubparent' });
     expect((await machine.status.readSlots()).free).toBe(1);
   });
 

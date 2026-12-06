@@ -31,7 +31,6 @@ export interface TurnUsage {
 }
 
 export interface DeliveredTurn {
-  entryId: string;
   nodeId: string;
   requestId?: string | undefined;
   runId: string;
@@ -73,25 +72,20 @@ export interface WorkflowAgentSessions {
     signal: AbortSignal;
     onSession: (id: string) => void | Promise<void>;
     onPrompt?: (afterIdleId: string | null) => void | Promise<void>;
-    onPlaced?: (placement: AgentPlacement | null) => void | Promise<void>;
-    beforeStart?: (nodeId: string | null) => Promise<void>;
-    onSlotRefused?: () => Promise<void>;
+    onPlaced?: (placement: AgentPlacement) => Promise<void>;
     placement?: AgentPlacement | undefined;
     acquireTarget?: (nodeId: string | null) => Promise<() => void>;
     createId?: string | undefined;
     existingForkId?: string | undefined;
-    beforeFork?: () => Promise<void>;
     admission?: PromptAdmission;
   }) => Promise<{ sessionId: string; outcome: WorkflowTurnOutcome }>;
   followUp: (input: TurnAddress & { directory: string; sessionId: string; text: string; signal: AbortSignal; onPrompt?: (afterIdleId: string | null) => void | Promise<void>; admission?: PromptAdmission }) => Promise<WorkflowTurnOutcome>;
   attach: (input: TurnAddress & { directory: string; sessionId: string; afterIdleId: string | null; signal: AbortSignal }) => Promise<WorkflowTurnOutcome>;
-  interrupt: (directory: string, sessionId: string) => Promise<boolean>;
-  cancelAdmission?: (directory: string, requestId: string) => Promise<void>;
-  admissionMachineKnown?: (directory: string) => Promise<boolean>;
+  interrupt: (directory: string, sessionId: string) => Promise<void>;
   readUsage: (input: { directory: string; sessionId: string }) => Promise<TurnUsage | null>;
   createSession: (input: { directory: string; title: string }) => Promise<string>;
   sessionGone: (input: { directory: string; sessionId: string; signal: AbortSignal }) => Promise<boolean>;
-  takeTurn?: (nodeId: string, turn: string, outcome: WorkflowTurnOutcome) => void;
+  takeTurn?: (nodeId: string, turn: string) => void;
 }
 
 export type WorkflowText = Pick<string, 'length' | 'slice'>;
@@ -181,8 +175,6 @@ export interface Execution {
   named: Map<string, NamedCall>;
   askWaiters: Map<string, (answer: WorkflowAnswerValue) => void>;
   stopReason: string | null;
-  stopCheckpoint?: Promise<void>;
-  stoppingAgents?: WorkflowAgent[];
   parkAs: 'waiting' | 'running' | null;
   parkedOn: Set<string>;
   parkTimer: ReturnType<typeof setTimeout> | null;
@@ -236,7 +228,6 @@ export interface WorkflowRuntimeOptions {
   sleep?: (duration: number) => Promise<void>;
   maxConcurrentAgents?: number;
   maxAgentsPerRun?: number;
-  cancellationRetryMs?: number;
   pid?: number;
   isProcessAlive?: (pid: number) => boolean;
   readProcessStart?: (pid: number) => Promise<string | null>;

@@ -43,10 +43,6 @@ const createHubOpenCode = () => {
   const posts = [];
   const conflicts = new Set();
   const fetchImpl = vi.fn(async (url, init) => {
-    if (init?.method !== 'POST') {
-      const prior = stored.get(String(url).split('/').at(-1));
-      return prior ? Response.json({ data: { type: 'synthetic', ...prior } }) : new Response(null, { status: 404 });
-    }
     const body = JSON.parse(init.body);
     posts.push({ url: String(url), body });
     if (String(url).includes('/ses_gone/')) return new Response('{}', { status: 404 });
@@ -61,13 +57,11 @@ const createHubOpenCode = () => {
 /** The machine's outbox behind its two routes, with an ack that can be lost on the way. */
 const createMachine = async () => {
   const store = createDispatchOutboxStore({ dataDir: await makeDirectory() });
-  const state = { dropAcks: false, loseAckResponse: false };
+  const state = { dropAcks: false };
   const callJson = async (_nodeId, request) => {
     if (request.method === 'GET') return store.page(HUB, new URL(request.path, 'http://machine').searchParams.get('after'));
     if (state.dropAcks) throw new Error('the hub died before its ack reached the machine');
-    const acknowledged = await store.ack(HUB, request.body.ids);
-    if (state.loseAckResponse) throw new Error('the hub died after its ack reached the machine');
-    return { acknowledged };
+    return { acknowledged: await store.ack(HUB, request.body.ids) };
   };
   return { store, state, callJson };
 };
@@ -109,63 +103,24 @@ describe('collecting the results a machine holds for this hub', () => {
     await machine.store.write(entry('msg_0000000000000000000002'));
     const openCode = createHubOpenCode();
     const first = await createReader({ machine, openCode });
+    await first.delegations.add({ sessionId: 'ses_child', nodeId: NODE.id, parentSessionId: 'ses_parent', recipient: { kind: 'session', sessionId: 'ses_parent' } });
     machine.state.dropAcks = true;
     await first.reader.drain(NODE.id);
     first.reader.close();
     expect(await machine.store.list(HUB)).toHaveLength(2);
 
     machine.state.dropAcks = false;
-    const second = await createReader({ machine, openCode });
-    await second.reader.drain(NODE.id);
-    await second.reader.drain(NODE.id);
-
-    expect([...openCode.stored.keys()]).toEqual(['msg_0000000000000000000001', 'msg_0000000000000000000002']);
-    expect(openCode.posts.filter((post) => post.body.id === 'msg_0000000000000000000001')).toHaveLength(2);
-    expect(await machine.store.list(HUB)).toEqual([]);
-  });
-
-  it('acknowledges a previously delivered result when the machine was renamed before retry', async () => {
-    const machine = await createMachine();
-    const id = 'msg_0000000000000000000001';
-    await machine.store.write(entry(id));
-    const openCode = createHubOpenCode();
-    const first = await createReader({ machine, openCode });
-    machine.state.dropAcks = true;
-    await first.reader.drain(NODE.id);
-    first.reader.close();
-    machine.state.dropAcks = false;
-
-    const second = await createReader({ machine, openCode, directory: first.directory, node: { ...NODE, name: 'renamed' } });
-    await second.reader.drain(NODE.id);
-    expect([...openCode.stored.keys()]).toEqual([id]);
-    expect(openCode.stored.get(id).metadata.origin.name).toBe(NODE.name);
-    expect(await machine.store.list(HUB)).toEqual([]);
-  });
-
-  it.each(['dropAcks', 'loseAckResponse'])('still demands the relay and finishes a final result after restart when %s', async (interruption) => {
-    const machine = await createMachine();
-    const id = 'msg_0000000000000000000001';
-    await machine.store.write(entry(id, { final: true }));
-    const openCode = createHubOpenCode();
-    const first = await createReader({ machine, openCode });
-    await first.delegations.add({ sessionId: 'ses_child', nodeId: NODE.id, parentSessionId: 'ses_parent', recipient: { kind: 'session', sessionId: 'ses_parent' } });
-    machine.state[interruption] = true;
-    await first.reader.drain(NODE.id);
-    first.reader.close();
-
-    machine.state[interruption] = false;
     const want = vi.fn();
     const second = await createReader({ machine, openCode, directory: first.directory, want });
     await second.reader.sweep();
     expect(want).toHaveBeenCalledWith(NODE.id);
-    await vi.waitFor(async () => {
-      expect(await machine.store.list(HUB)).toEqual([]);
-      expect(second.delegations.find(NODE.id, 'ses_child')).toBeNull();
-    });
-    expect(openCode.posts.map(({ body }) => body.id)).toEqual([id]);
+    await vi.waitFor(async () => expect(await machine.store.list(HUB)).toEqual([]));
+
+    expect([...openCode.stored.keys()]).toEqual(['msg_0000000000000000000001', 'msg_0000000000000000000002']);
+    expect(openCode.posts.filter((post) => post.body.id === 'msg_0000000000000000000001')).toHaveLength(2);
   });
 
-  it.each(['conflict', 'different pending input'])('leaves a %s unacknowledged and still acknowledges each later page before fetching the next', async (collision) => {
+  it('leaves a conflicting result unacknowledged and still acknowledges each later page before fetching the next', async () => {
     const machine = await createMachine();
     const conflicted = 'msg_0000000000000000000001';
     const delivered = 'msg_0000000000000000000002';
@@ -183,8 +138,7 @@ describe('collecting the results a machine holds for this hub', () => {
       return call(node, request);
     };
     const openCode = createHubOpenCode();
-    if (collision === 'conflict') openCode.conflicts.add(conflicted);
-    else openCode.stored.set(conflicted, { id: conflicted, text: 'Someone else used this ID' });
+    openCode.conflicts.add(conflicted);
     const { reader } = await createReader({ machine, openCode });
     await reader.drain(NODE.id);
     expect(requests.map(({ method }) => method)).toEqual(['GET', 'GET', 'POST', 'GET', 'POST']);

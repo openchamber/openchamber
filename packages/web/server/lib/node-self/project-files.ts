@@ -65,11 +65,10 @@ export async function readIgnoredProjectFile(directory: string, relative: string
 
 const readCarried = async (gitDir: string) => {
   const saved = await readProjectFile(gitDir, CARRIED_LIST, MAX_PROJECT_FILE_BYTES, []);
-  if (!saved) return [];
   try {
-    return z.array(z.string()).parse(JSON.parse(saved.content.toString('utf8'))).flatMap((entry) => relativeProjectPath(entry) ?? []);
+    return saved ? z.array(z.string()).parse(JSON.parse(saved.content.toString('utf8'))).flatMap((entry) => relativeProjectPath(entry) ?? []) : [];
   } catch {
-    throw new ProjectFilesError('invalid_carried_files', 'The list of carried files could not be read');
+    return [];
   }
 };
 
@@ -80,10 +79,9 @@ const asProjectError = (error: Error) => {
 
 const writing = new Map<string, Promise<unknown>>();
 
-export async function writeProjectFiles({ directory, files }: ProjectFilesRequest, { isIgnored, git, checkPolicy }: {
+export async function writeProjectFiles({ directory, files }: ProjectFilesRequest, { isIgnored, git }: {
   isIgnored: (root: string, relative: string) => Promise<boolean>;
   git: Git;
-  checkPolicy?: () => void;
 }) {
   const decoded = files.map((file) => {
     const relative = relativeProjectPath(file.path);
@@ -97,24 +95,15 @@ export async function writeProjectFiles({ directory, files }: ProjectFilesReques
   if (!root) throw new ProjectFilesError('directory_not_found', 'There is no such project folder on this machine', 404);
   const { gitDir, excluded, top } = await gitPaths(root, git);
   const prefix = path.relative(top, root).split(path.sep).join('/');
-  const assertIgnored = async (relative: string) => {
-    if (!await isIgnored(root, relative)) throw new ProjectFilesError('path_not_ignored', `${relative} is not ignored by git in this project, so it is not written`);
-    checkPolicy?.();
-  };
   const run = (writing.get(gitDir) ?? Promise.resolve()).catch(() => undefined).then(async () => {
-    for (const { relative } of decoded) await assertIgnored(relative);
-    const carried = new Set(await readCarried(gitDir).catch(asProjectError));
-    const paths = decoded.map((file) => prefix ? `${prefix}/${file.relative}` : file.relative);
-    if (Buffer.byteLength(JSON.stringify([...new Set([...carried, ...paths])])) > MAX_PROJECT_FILE_BYTES) {
-      throw new ProjectFilesError('files_too_large', 'The list of carried files is larger than 1 MB', 413);
+    for (const { relative } of decoded) {
+      if (!await isIgnored(root, relative)) throw new ProjectFilesError('path_not_ignored', `${relative} is not ignored by git in this project, so it is not written`);
     }
-    const saveCarried = () => stageProjectFile(gitDir, CARRIED_LIST, [], Buffer.from(JSON.stringify([...carried].sort())), 0o600, true).catch(asProjectError);
-    await saveCarried();
-    for (const file of decoded) {
-      await stageProjectFile(root, file.relative, excluded, file.content, file.mode, true, () => assertIgnored(file.relative)).catch(asProjectError);
-      carried.add(prefix ? `${prefix}/${file.relative}` : file.relative);
-      await saveCarried();
-    }
+    const carried = new Set([...await readCarried(gitDir).catch(asProjectError), ...decoded.map((file) => prefix ? `${prefix}/${file.relative}` : file.relative)]);
+    const list = Buffer.from(JSON.stringify([...carried].sort()));
+    if (list.length > MAX_PROJECT_FILE_BYTES) throw new ProjectFilesError('files_too_large', 'The list of carried files is larger than 1 MB', 413);
+    await stageProjectFile(gitDir, CARRIED_LIST, [], list, 0o600, true).catch(asProjectError);
+    for (const file of decoded) await stageProjectFile(root, file.relative, excluded, file.content, file.mode, true).catch(asProjectError);
     return { written: decoded.map((file) => file.relative) };
   }).finally(() => { if (writing.get(gitDir) === run) writing.delete(gitDir); });
   writing.set(gitDir, run);
@@ -129,14 +118,11 @@ export async function carryProjectFiles(projectDirectory: string, worktreeDirect
   if (relatives.length === 0) return;
   const destination = await gitPaths(worktreeDirectory, git).catch(() => null);
   if (!destination) return;
-  const ignored = async (directory: string, relative: string) => (await git(directory, ['check-ignore', '-q', '--', relative], { timeoutMs: 2_000 })).success;
   for (const relative of relatives) {
     try {
-      if (!await ignored(source.top, relative) || !await ignored(destination.top, relative)) continue;
+      if (!(await git(destination.top, ['check-ignore', '-q', '--', relative], { timeoutMs: 2_000 })).success) continue;
       const file = await readProjectFile(source.top, relative, MAX_PROJECT_FILE_BYTES, source.excluded);
-      if (file) await stageProjectFile(destination.top, relative, destination.excluded, file.content, file.mode & 0o777, false, async () => {
-        if (!await ignored(destination.top, relative)) throw new ProjectFilesError('path_not_ignored', `${relative} is not ignored by the worktree`);
-      });
+      if (file) await stageProjectFile(destination.top, relative, destination.excluded, file.content, file.mode & 0o777, false);
     } catch (error) {
       logger.warn?.(`[project-files] ${relative} was not copied into the new worktree: ${error instanceof Error ? error.message : String(error)}`);
     }

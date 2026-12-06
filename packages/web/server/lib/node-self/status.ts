@@ -94,14 +94,5 @@ export function createNodeStatusReader(dependencies: NodeStatusDependencies) {
     satellite: dependencies.readSatellite?.() ?? [],
   });
 
-  const claimSlot = async (owner: string, sessionId: string) => {
-    const reservation = await reservations.reserve(readSlots, `${owner}/${sessionId}`);
-    reservation.bind(sessionId);
-  };
-
-  return {
-    read, readSlots, claimSlot,
-    releaseSlot: (owner: string, sessionId: string) => reservations.release(`${owner}/${sessionId}`),
-    reserveSlot: () => reservations.reserve(readSlots),
-  };
+  return { read, readSlots, reserveSlot: () => reservations.reserve(readSlots) };
 }

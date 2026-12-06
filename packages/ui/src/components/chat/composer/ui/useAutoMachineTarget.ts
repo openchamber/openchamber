@@ -8,7 +8,7 @@ import { isAutoModel } from '@/lib/routing/autoModel';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 
-export function useAutoMachineTarget(projectDirectory: string | null, onDirectoryChange: (directory: string, autoMachineProject?: string) => void) {
+export function useAutoMachineTarget(projectDirectory: string | null, onDirectoryChange: (directory: string) => void) {
     const { t } = useI18n();
     const pending = React.useRef<AbortController | null>(null);
     return React.useCallback(() => {
@@ -34,7 +34,7 @@ export function useAutoMachineTarget(projectDirectory: string | null, onDirector
                 toast.error(t('chat.chatInput.machines.autoNone'), reasons ? { description: reasons } : undefined);
                 return;
             }
-            onDirectoryChange(choice.directory, projectDirectory);
+            onDirectoryChange(choice.directory);
             toast.success(choice.target.kind === 'node' ? t('chat.chatInput.machines.autoPicked', { machine: choice.target.name }) : t('chat.chatInput.machines.autoPickedHere'));
         }, () => {
             if (stillSelected()) toast.error(t('chat.chatInput.machines.autoFailed'));

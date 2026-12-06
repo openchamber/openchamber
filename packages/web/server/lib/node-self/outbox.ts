@@ -113,19 +113,12 @@ export function createDispatchOutboxStore({ dataDir, onWrite = () => undefined, 
       const start = after === null ? 0 : stored.findIndex((entry) => entry.hub === hub && entry.id === after) + 1;
       const entries: OutboxEntry[] = [];
       let bytes = 0;
-      let cursor: string | null = null;
       for (const entry of stored.slice(start)) {
         if (entry.hub !== hub || entry.acked) continue;
         const size = Buffer.byteLength(JSON.stringify(entry)) + 1;
-        if (size > PAGE_MAX_BYTES) {
-          logger.warn?.(`[node-self] result ${entry.id} exceeds the outbox page byte limit`);
-          cursor = entry.id;
-          continue;
-        }
-        if (entries.length >= PAGE_MAX_ENTRIES || bytes + size > PAGE_MAX_BYTES) return { entries, next: cursor };
+        if (entries.length >= PAGE_MAX_ENTRIES || bytes + size > PAGE_MAX_BYTES) return { entries, next: entries.at(-1)?.id ?? null };
         entries.push(entry);
         bytes += size;
-        cursor = entry.id;
       }
       return { entries, next: null };
     }),
