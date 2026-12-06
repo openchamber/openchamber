@@ -77,6 +77,10 @@ export function useMobileDeepLinkHandlers({
         openSettingsSurface(section ? 'page-content' : 'nav');
       },
       openPages: () => {
+        closeAllBackLayers();
+        setOpenReceivedPage(null);
+        closeSurface();
+        closeGuestPage();
         setWorkspaceTab('pages');
         setWorkspaceOpen(true);
       },
