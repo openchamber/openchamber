@@ -16,6 +16,7 @@ import { useI18n } from '@/lib/i18n';
 import { traitsOf } from '@/lib/locations/traits';
 import { openMachineWorkDialog } from '@/components/machine-work/machineWorkDialogState';
 import { movedToOf } from '@/lib/locations/machine-work-api';
+import { useIsGitRepo } from '@/stores/useGitStore';
 import { useNodesStore } from '@/lib/locations/nodes-store';
 import { getMultiRunIdentity } from '@/lib/multirun/identity';
 import { useMultiRunMemberIds } from '@/lib/multirun/useMultiRuns';
@@ -125,6 +126,7 @@ export function SessionActionsMenuItems({
   const archiveShortcut = formatShortcutForDisplay(getEffectiveShortcutCombo('archive_current_session', shortcutOverrides), '');
   const isStreaming = useSessionTurnActivity(session.id) !== null;
   const hasMachines = useNodesStore((state) => state.nodes.size > 0);
+  const directoryIsRepo = useIsGitRepo(directory || null);
   const isMovingToWorktree = useIsSessionWorktreeMovePending(session.id);
   const inLiveRun = useMultiRunMemberIds(session.id).length > 0;
   const multiRunKey = React.useMemo(() => (inLiveRun ? getMultiRunIdentity(session)?.key ?? null : null), [inLiveRun, session]);
@@ -431,7 +433,7 @@ export function SessionActionsMenuItems({
     && canShowSessionWorktreeMenu({ isSubtaskSession, archivedBucket: archived, isVSCode, sessionDirectory: directory });
   const canMoveToProject = !isSubtaskSession && !archived && !isVSCode && Boolean(directory) && !traitsOf(directory).isolated;
   const canMoveToMachine = hasMachines && !isSubtaskSession && !archived && !isVSCode && Boolean(directory) && !traitsOf(directory).ownServer
-    && movedToOf(session.metadata) === null;
+    && movedToOf(session.metadata) === null && directoryIsRepo !== false;
 
   const openTargets = [
     !isVSCode ? {

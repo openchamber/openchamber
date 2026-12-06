@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 
 export type MachineWorkDialog =
-  | { kind: 'send-project'; directory: string; label: string }
+  | { kind: 'send-project'; directory: string; label: string; machineId?: string; startSession?: { projectId: string } }
   | { kind: 'move-session'; sessionId: string; title: string };
 
 export const useMachineWorkDialogs = create<{ open: MachineWorkDialog | null }>(() => ({ open: null }));

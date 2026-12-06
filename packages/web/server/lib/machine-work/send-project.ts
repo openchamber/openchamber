@@ -28,7 +28,15 @@ const gitText = async (directory: string, args: string[]) => {
   return result.stdout;
 };
 
+const isWorkTree = async (directory: string) => {
+  const inside = await runGitCommand(directory, ['rev-parse', '--is-inside-work-tree']);
+  return inside.success && inside.stdout.trim() === 'true';
+};
+
+const NOT_GIT = 'This project is not a git repository; a project needs a git remote to be sent to another machine';
+
 export const listCarryCandidates = async (directory: string): Promise<{ files: CarryCandidate[]; truncated: boolean }> => {
+  if (!await isWorkTree(directory)) return { files: [], truncated: false };
   const listed = (await gitText(directory, ['ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z']))
     .split('\0').filter((entry) => entry && !entry.endsWith('/'));
   const files: CarryCandidate[] = [];
@@ -85,6 +93,7 @@ export const withoutCredentials = (url: string) => {
 };
 
 export const originOf = async (directory: string) => {
+  if (!await isWorkTree(directory)) throw new IntakeError('not_a_repository', NOT_GIT, 400);
   const remotes = (await getRemotes(directory)).map((remote) => ({ name: remote.name, fetchUrl: remote.fetchUrl }));
   const identity = repositoryIdentityOfRemotes(remotes);
   const origin = remotes.find((remote) => remote.name === 'origin') ?? (remotes.length === 1 ? remotes[0] : undefined);

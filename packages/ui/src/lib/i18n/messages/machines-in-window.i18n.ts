@@ -1,6 +1,8 @@
 /** Other machines in this window: their works and sections in the sidebar, their status, and the machine choice for a new session. */
 export const machinesInWindowI18n = {
   en: {
+    "chat.chatInput.machines.sendFirst": "not there yet",
+    "chat.chatInput.machines.sendFirstRow": "{machine} (send the project first)",
     "sessions.sidebar.group.machine": "Machine",
     "sessions.sidebar.group.machineNamed": "Machine: {machine}",
     "sessions.sidebar.grouping.machineUnnamed": "Unnamed machine",
@@ -15,6 +17,8 @@ export const machinesInWindowI18n = {
     "chat.chatInput.machines.unavailableShort": "{machine} (not reachable)",
   },
   de: {
+    "chat.chatInput.machines.sendFirst": "noch nicht dort",
+    "chat.chatInput.machines.sendFirstRow": "{machine} (zuerst das Projekt senden)",
     "sessions.sidebar.group.machine": "Maschine",
     "sessions.sidebar.group.machineNamed": "Maschine: {machine}",
     "sessions.sidebar.grouping.machineUnnamed": "Unbenannte Maschine",
@@ -29,6 +33,8 @@ export const machinesInWindowI18n = {
     "chat.chatInput.machines.unavailableShort": "{machine} (nicht erreichbar)",
   },
   fr: {
+    "chat.chatInput.machines.sendFirst": "pas encore là-bas",
+    "chat.chatInput.machines.sendFirstRow": "{machine} (envoyez d’abord le projet)",
     "sessions.sidebar.group.machine": "Machine",
     "sessions.sidebar.group.machineNamed": "Machine : {machine}",
     "sessions.sidebar.grouping.machineUnnamed": "Machine sans nom",
@@ -43,6 +49,8 @@ export const machinesInWindowI18n = {
     "chat.chatInput.machines.unavailableShort": "{machine} (injoignable)",
   },
   nl: {
+    "chat.chatInput.machines.sendFirst": "nog niet daar",
+    "chat.chatInput.machines.sendFirstRow": "{machine} (stuur het project eerst)",
     "sessions.sidebar.group.machine": "Machine",
     "sessions.sidebar.group.machineNamed": "Machine: {machine}",
     "sessions.sidebar.grouping.machineUnnamed": "Naamloze machine",
@@ -57,6 +65,8 @@ export const machinesInWindowI18n = {
     "chat.chatInput.machines.unavailableShort": "{machine} (niet bereikbaar)",
   },
   es: {
+    "chat.chatInput.machines.sendFirst": "aún no está allí",
+    "chat.chatInput.machines.sendFirstRow": "{machine} (envía el proyecto primero)",
     "sessions.sidebar.group.machine": "Máquina",
     "sessions.sidebar.group.machineNamed": "Máquina: {machine}",
     "sessions.sidebar.grouping.machineUnnamed": "Máquina sin nombre",
@@ -71,6 +81,8 @@ export const machinesInWindowI18n = {
     "chat.chatInput.machines.unavailableShort": "{machine} (no disponible)",
   },
   ja: {
+    "chat.chatInput.machines.sendFirst": "まだありません",
+    "chat.chatInput.machines.sendFirstRow": "{machine}（先にプロジェクトを送る）",
     "sessions.sidebar.group.machine": "マシン",
     "sessions.sidebar.group.machineNamed": "マシン: {machine}",
     "sessions.sidebar.grouping.machineUnnamed": "名前のないマシン",
@@ -85,6 +97,8 @@ export const machinesInWindowI18n = {
     "chat.chatInput.machines.unavailableShort": "{machine}（接続できません）",
   },
   'pt-BR': {
+    "chat.chatInput.machines.sendFirst": "ainda não está lá",
+    "chat.chatInput.machines.sendFirstRow": "{machine} (envie o projeto primeiro)",
     "sessions.sidebar.group.machine": "Máquina",
     "sessions.sidebar.group.machineNamed": "Máquina: {machine}",
     "sessions.sidebar.grouping.machineUnnamed": "Máquina sem nome",
@@ -99,6 +113,8 @@ export const machinesInWindowI18n = {
     "chat.chatInput.machines.unavailableShort": "{machine} (inacessível)",
   },
   uk: {
+    "chat.chatInput.machines.sendFirst": "там ще немає",
+    "chat.chatInput.machines.sendFirstRow": "{machine} (спершу надіслати проєкт)",
     "sessions.sidebar.group.machine": "Машина",
     "sessions.sidebar.group.machineNamed": "Машина: {machine}",
     "sessions.sidebar.grouping.machineUnnamed": "Машина без назви",
@@ -113,6 +129,8 @@ export const machinesInWindowI18n = {
     "chat.chatInput.machines.unavailableShort": "{machine} (недоступна)",
   },
   ko: {
+    "chat.chatInput.machines.sendFirst": "아직 없음",
+    "chat.chatInput.machines.sendFirstRow": "{machine} (먼저 프로젝트 보내기)",
     "sessions.sidebar.group.machine": "머신",
     "sessions.sidebar.group.machineNamed": "머신: {machine}",
     "sessions.sidebar.grouping.machineUnnamed": "이름 없는 머신",
@@ -127,6 +145,8 @@ export const machinesInWindowI18n = {
     "chat.chatInput.machines.unavailableShort": "{machine} (연결 불가)",
   },
   pl: {
+    "chat.chatInput.machines.sendFirst": "jeszcze go tam nie ma",
+    "chat.chatInput.machines.sendFirstRow": "{machine} (najpierw wyślij projekt)",
     "sessions.sidebar.group.machine": "Maszyna",
     "sessions.sidebar.group.machineNamed": "Maszyna: {machine}",
     "sessions.sidebar.grouping.machineUnnamed": "Maszyna bez nazwy",
@@ -141,6 +161,8 @@ export const machinesInWindowI18n = {
     "chat.chatInput.machines.unavailableShort": "{machine} (nieosiągalna)",
   },
   'zh-CN': {
+    "chat.chatInput.machines.sendFirst": "那里还没有",
+    "chat.chatInput.machines.sendFirstRow": "{machine}（先发送项目）",
     "sessions.sidebar.group.machine": "机器",
     "sessions.sidebar.group.machineNamed": "机器：{machine}",
     "sessions.sidebar.grouping.machineUnnamed": "未命名的机器",
@@ -155,6 +177,8 @@ export const machinesInWindowI18n = {
     "chat.chatInput.machines.unavailableShort": "{machine}（无法连接）",
   },
   'zh-TW': {
+    "chat.chatInput.machines.sendFirst": "那裡還沒有",
+    "chat.chatInput.machines.sendFirstRow": "{machine}（先傳送專案）",
     "sessions.sidebar.group.machine": "機器",
     "sessions.sidebar.group.machineNamed": "機器：{machine}",
     "sessions.sidebar.grouping.machineUnnamed": "未命名的機器",
@@ -169,6 +193,8 @@ export const machinesInWindowI18n = {
     "chat.chatInput.machines.unavailableShort": "{machine}（無法連線）",
   },
   tr: {
+    "chat.chatInput.machines.sendFirst": "henüz orada değil",
+    "chat.chatInput.machines.sendFirstRow": "{machine} (önce projeyi gönder)",
     "sessions.sidebar.group.machine": "Makine",
     "sessions.sidebar.group.machineNamed": "Makine: {machine}",
     "sessions.sidebar.grouping.machineUnnamed": "Adsız makine",
@@ -183,6 +209,8 @@ export const machinesInWindowI18n = {
     "chat.chatInput.machines.unavailableShort": "{machine} (erişilemiyor)",
   },
   ar: {
+    "chat.chatInput.machines.sendFirst": "ليس هناك بعد",
+    "chat.chatInput.machines.sendFirstRow": "{machine} (أرسل المشروع أولًا)",
     "sessions.sidebar.group.machine": "جهاز",
     "sessions.sidebar.group.machineNamed": "الجهاز: {machine}",
     "sessions.sidebar.grouping.machineUnnamed": "جهاز بلا اسم",
@@ -197,6 +225,8 @@ export const machinesInWindowI18n = {
     "chat.chatInput.machines.unavailableShort": "{machine} (غير متاح)",
   },
   he: {
+    "chat.chatInput.machines.sendFirst": "עדיין לא שם",
+    "chat.chatInput.machines.sendFirstRow": "{machine} (שלח קודם את הפרויקט)",
     "sessions.sidebar.group.machine": "מחשב",
     "sessions.sidebar.group.machineNamed": "מחשב: {machine}",
     "sessions.sidebar.grouping.machineUnnamed": "מחשב ללא שם",

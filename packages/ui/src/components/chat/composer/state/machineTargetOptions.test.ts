@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { parseNodeMarks, type NodeMark } from '@/lib/locations/nodes-store';
 import { createProjectIdFromPath } from '@/lib/projectId';
-import { keptMachineProject, machineDraftProjects, machineTargetOptions, spaceHostProjectOf, unavailableMachineOf } from './machineTargetOptions';
+import { keptMachineProject, machineDraftProjects, machineTargetOptions, sendFirstMachineOf, spaceHostProjectOf, unavailableMachineOf } from './machineTargetOptions';
 
 const ISLAND = 'a1b2c3d4e5f6';
 const ATTIC = '0f0f0f0f0f0f';
@@ -21,6 +21,18 @@ describe('machines offered as the place of a new session', () => {
       { value: `/nodes/${ISLAND}/srv/app`, label: 'island' },
       { value: `/nodes/${ATTIC}/srv/app`, label: 'attic', unavailable: true },
     ]);
+  });
+
+  test('an online machine without the project is offered to send it there first, an offline one is not, and a machine project offers none', () => {
+    const nodes = nodesOf(machine(ISLAND, 'island', 'online'), machine(ATTIC, 'attic', 'online', '/srv/other', '/Users/me/other'), machine('123456abcdef', 'cellar', 'unreachable', '/srv/x', null));
+    const options = machineTargetOptions(nodes, '/Users/me/app', '/Users/me/app', 'Unnamed');
+    expect(options).toEqual([
+      { value: `/nodes/${ISLAND}/srv/app`, label: 'island' },
+      { value: `machine-send:${ATTIC}`, label: 'attic', missing: true },
+    ]);
+    expect(sendFirstMachineOf(options[1]!.value)).toBe(ATTIC);
+    expect(sendFirstMachineOf(options[0]!.value)).toBeNull();
+    expect(machineTargetOptions(nodes, `/nodes/${ISLAND}/srv/app`, null, 'Unnamed').some((option) => option.missing)).toBe(false);
   });
 
   test('a machine project that matches no registered project resolves as the draft project, by the id the sidebar gives it', () => {

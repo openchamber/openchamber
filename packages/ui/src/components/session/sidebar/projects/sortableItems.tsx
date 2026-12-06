@@ -245,7 +245,7 @@ export const SortableProjectItem: React.FC<SortableProjectItemProps> = ({
   }, [projectDirectory, t]);
 
   const hasMachines = useNodesStore((state) => state.nodes.size > 0);
-  const canSendToMachine = hasMachines && isRepo && !hideDirectoryControls && !machine && Boolean(projectDirectory) && !traitsOf(projectDirectory).ownServer;
+  const canSendToMachine = hasMachines && !hideDirectoryControls && !machine && Boolean(projectDirectory) && !traitsOf(projectDirectory).ownServer;
   const renderProjectMenuItems = (Item: React.ElementType) => (
     <>
       {showCreateButtons && !isRepo && !hideDirectoryControls && onNewSession && (

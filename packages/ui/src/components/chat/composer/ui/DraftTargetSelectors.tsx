@@ -57,6 +57,7 @@ interface BranchOption {
     label: string;
     pending?: boolean;
     unavailable?: true;
+    missing?: true;
 }
 
 export interface DraftTargetProps {
@@ -485,6 +486,7 @@ function DraftTargetSelectorsView(props: DraftTargetProps) {
                                             <Icon name="computer" className="size-3.5 shrink-0 text-muted-foreground" />
                                             <span dir="auto" className="truncate">{option.label}</span>
                                             {option.unavailable ? <Icon name="alert" className="size-3.5 shrink-0 text-[var(--status-warning)]" aria-hidden={false} aria-label={t('chat.chatInput.machines.unavailable', { machine: option.label })} role="img" /> : null}
+                                            {option.missing ? <span className="shrink-0 typography-micro text-muted-foreground">{t('chat.chatInput.machines.sendFirst')}</span> : null}
                                         </span>
                                     </SelectItem>
                                 ))}
@@ -688,7 +690,7 @@ export function MobileDraftTargetSheets(
                             {machineBranchOptions.length > 0 ? (
                                 <MobileSheetSection title={t('chat.chatInput.machines.section')}>
                                     {rankByQuery(machineBranchOptions, branchQuery, (option) => [option.label])
-                                        .map((option) => renderRow(option.value, option.unavailable ? t('chat.chatInput.machines.unavailableShort', { machine: option.label }) : option.label, undefined, 'computer'))}
+                                        .map((option) => renderRow(option.value, option.unavailable ? t('chat.chatInput.machines.unavailableShort', { machine: option.label }) : option.missing ? t('chat.chatInput.machines.sendFirstRow', { machine: option.label }) : option.label, undefined, 'computer'))}
                                 </MobileSheetSection>
                             ) : null}
                             {spaceBranchOptions.length > 0 || onCreateSpace ? (

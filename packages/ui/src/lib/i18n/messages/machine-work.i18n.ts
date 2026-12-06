@@ -1,5 +1,7 @@
 export const machineWorkI18n = {
   en: {
+    'machineWork.send.sending': 'Sending to {machine}…',
+    'machineWork.send.thenSession': '{machine} gets its own checkout of the repository and the ignored files you pick, then the new session starts there.',
     'machineWork.accountMachines.noRoute': 'No address of this machine passed the security check. Open OpenChamber on it and update it.',
     'machineWork.accountMachines.removed': 'Removed from this list',
     'settings.machines.route.relay': 'Relay · {address}',
@@ -72,6 +74,8 @@ export const machineWorkI18n = {
     'machineWork.moved.open': 'Open there',
   },
   ar: {
+    'machineWork.send.sending': 'جارٍ الإرسال إلى {machine}…',
+    'machineWork.send.thenSession': 'يحصل {machine} على نسخة عمل مستقلة من المستودع وعلى الملفات المتجاهلة التي تختارها، ثم تبدأ الجلسة الجديدة هناك.',
     'machineWork.accountMachines.noRoute': 'لم يجتز أي عنوان لهذا الجهاز فحص الأمان. افتح OpenChamber عليه وحدّثه.',
     'machineWork.accountMachines.removed': 'أُزيل من هذه القائمة',
     'settings.machines.route.relay': 'مرحّل · {address}',
@@ -144,6 +148,8 @@ export const machineWorkI18n = {
     'machineWork.moved.open': 'فتح على الجهاز',
   },
   de: {
+    'machineWork.send.sending': 'Wird an {machine} gesendet…',
+    'machineWork.send.thenSession': '{machine} erhält einen eigenen Checkout des Repositorys und die ignorierten Dateien, die du auswählst; dann startet die neue Sitzung dort.',
     'machineWork.accountMachines.noRoute': 'Keine Adresse dieses Rechners hat die Sicherheitsprüfung bestanden. Öffne OpenChamber dort und aktualisiere es.',
     'machineWork.accountMachines.removed': 'Aus dieser Liste entfernt',
     'settings.machines.route.relay': 'Relay · {address}',
@@ -216,6 +222,8 @@ export const machineWorkI18n = {
     'machineWork.moved.open': 'Dort öffnen',
   },
   es: {
+    'machineWork.send.sending': 'Enviando a {machine}…',
+    'machineWork.send.thenSession': '{machine} recibe su propia copia de trabajo del repositorio y los archivos ignorados que elijas, y luego la nueva sesión empieza allí.',
     'machineWork.accountMachines.noRoute': 'Ninguna dirección de este equipo pasó la comprobación de seguridad. Abre OpenChamber en él y actualízalo.',
     'machineWork.accountMachines.removed': 'Quitada de esta lista',
     'settings.machines.route.relay': 'Relé · {address}',
@@ -288,6 +296,8 @@ export const machineWorkI18n = {
     'machineWork.moved.open': 'Abrir allí',
   },
   fr: {
+    'machineWork.send.sending': 'Envoi vers {machine}…',
+    'machineWork.send.thenSession': '{machine} reçoit sa propre copie de travail du dépôt et les fichiers ignorés que vous choisissez, puis la nouvelle session y démarre.',
     'machineWork.accountMachines.noRoute': 'Aucune adresse de cette machine n’a passé le contrôle de sécurité. Ouvrez OpenChamber dessus et mettez-le à jour.',
     'machineWork.accountMachines.removed': 'Retirée de cette liste',
     'settings.machines.route.relay': 'Relais · {address}',
@@ -360,6 +370,8 @@ export const machineWorkI18n = {
     'machineWork.moved.open': 'Ouvrir sur cette machine',
   },
   he: {
+    'machineWork.send.sending': 'שולח אל {machine}…',
+    'machineWork.send.thenSession': '{machine} מקבל עותק עבודה משלו של המאגר ואת הקבצים המוחרגים שתבחר, ואז הסשן החדש מתחיל שם.',
     'machineWork.accountMachines.noRoute': 'אף כתובת של המכונה הזו לא עברה את בדיקת האבטחה. פתח עליה את OpenChamber ועדכן אותו.',
     'machineWork.accountMachines.removed': 'הוסר מהרשימה הזו',
     'settings.machines.route.relay': 'ממסר · {address}',
@@ -432,6 +444,8 @@ export const machineWorkI18n = {
     'machineWork.moved.open': 'פתיחה במחשב היעד',
   },
   ja: {
+    'machineWork.send.sending': '{machine} に送信中…',
+    'machineWork.send.thenSession': '{machine} にリポジトリの専用チェックアウトと選んだ無視ファイルが届き、そのあと新しいセッションがそこで始まります。',
     'machineWork.accountMachines.noRoute': 'このマシンのアドレスはどれもセキュリティチェックを通過しませんでした。そのマシンで OpenChamber を開いて更新してください。',
     'machineWork.accountMachines.removed': 'この一覧から削除済み',
     'settings.machines.route.relay': 'リレー · {address}',
@@ -504,6 +518,8 @@ export const machineWorkI18n = {
     'machineWork.moved.open': '移動先で開く',
   },
   ko: {
+    'machineWork.send.sending': '{machine}(으)로 보내는 중…',
+    'machineWork.send.thenSession': '{machine}에 저장소의 자체 체크아웃과 선택한 무시 파일이 전달된 뒤, 새 세션이 그곳에서 시작됩니다.',
     'machineWork.accountMachines.noRoute': '이 머신의 어떤 주소도 보안 검사를 통과하지 못했습니다. 그 머신에서 OpenChamber를 열고 업데이트하세요.',
     'machineWork.accountMachines.removed': '이 목록에서 제거됨',
     'settings.machines.route.relay': '릴레이 · {address}',
@@ -576,6 +592,8 @@ export const machineWorkI18n = {
     'machineWork.moved.open': '대상 머신에서 열기',
   },
   nl: {
+    'machineWork.send.sending': 'Bezig met versturen naar {machine}…',
+    'machineWork.send.thenSession': '{machine} krijgt een eigen checkout van de repository en de genegeerde bestanden die je kiest; daarna start de nieuwe sessie daar.',
     'machineWork.accountMachines.noRoute': 'Geen enkel adres van deze machine heeft de beveiligingscontrole doorstaan. Open OpenChamber erop en werk het bij.',
     'machineWork.accountMachines.removed': 'Uit deze lijst verwijderd',
     'settings.machines.route.relay': 'Relay · {address}',
@@ -648,6 +666,8 @@ export const machineWorkI18n = {
     'machineWork.moved.open': 'Daar openen',
   },
   pl: {
+    'machineWork.send.sending': 'Wysyłanie do {machine}…',
+    'machineWork.send.thenSession': '{machine} dostaje własną kopię roboczą repozytorium i wybrane pliki ignorowane, a potem nowa sesja zaczyna się tam.',
     'machineWork.accountMachines.noRoute': 'Żaden adres tej maszyny nie przeszedł kontroli bezpieczeństwa. Otwórz na niej OpenChamber i zaktualizuj go.',
     'machineWork.accountMachines.removed': 'Usunięto z tej listy',
     'settings.machines.route.relay': 'Przekaźnik · {address}',
@@ -720,6 +740,8 @@ export const machineWorkI18n = {
     'machineWork.moved.open': 'Otwórz na tej maszynie',
   },
   'pt-BR': {
+    'machineWork.send.sending': 'Enviando para {machine}…',
+    'machineWork.send.thenSession': '{machine} recebe sua própria cópia de trabalho do repositório e os arquivos ignorados que você escolher; depois a nova sessão começa lá.',
     'machineWork.accountMachines.noRoute': 'Nenhum endereço desta máquina passou na verificação de segurança. Abra o OpenChamber nela e atualize-o.',
     'machineWork.accountMachines.removed': 'Removida desta lista',
     'settings.machines.route.relay': 'Relay · {address}',
@@ -792,6 +814,8 @@ export const machineWorkI18n = {
     'machineWork.moved.open': 'Abrir nessa máquina',
   },
   tr: {
+    'machineWork.send.sending': '{machine} makinesine gönderiliyor…',
+    'machineWork.send.thenSession': '{machine} deponun kendi çalışma kopyasını ve seçtiğin yok sayılan dosyaları alır, sonra yeni oturum orada başlar.',
     'machineWork.accountMachines.noRoute': 'Bu makinenin hiçbir adresi güvenlik denetiminden geçmedi. OpenChamber’ı o makinede açıp güncelle.',
     'machineWork.accountMachines.removed': 'Bu listeden kaldırıldı',
     'settings.machines.route.relay': 'Aktarıcı · {address}',
@@ -864,6 +888,8 @@ export const machineWorkI18n = {
     'machineWork.moved.open': 'Hedef makinede aç',
   },
   uk: {
+    'machineWork.send.sending': 'Надсилаю на {machine}…',
+    'machineWork.send.thenSession': '{machine} отримає власний checkout репозиторію й вибрані ігноровані файли, а потім нова сесія почнеться там.',
     'machineWork.accountMachines.noRoute': 'Жодна адреса цієї машини не пройшла перевірку безпеки. Відкрий на ній OpenChamber і онови його.',
     'machineWork.accountMachines.removed': 'Прибрано з цього списку',
     'settings.machines.route.relay': 'Ретранслятор · {address}',
@@ -936,6 +962,8 @@ export const machineWorkI18n = {
     'machineWork.moved.open': 'Відкрити на тій машині',
   },
   'zh-CN': {
+    'machineWork.send.sending': '正在发送到 {machine}…',
+    'machineWork.send.thenSession': '{machine} 会获得仓库自己的检出和你选的被忽略文件，然后新会话在那里开始。',
     'machineWork.accountMachines.noRoute': '这台机器的地址都未通过安全检查。请在那台机器上打开 OpenChamber 并更新。',
     'machineWork.accountMachines.removed': '已从此列表移除',
     'settings.machines.route.relay': '中继 · {address}',
@@ -1008,6 +1036,8 @@ export const machineWorkI18n = {
     'machineWork.moved.open': '在目标机器上打开',
   },
   'zh-TW': {
+    'machineWork.send.sending': '正在傳送到 {machine}…',
+    'machineWork.send.thenSession': '{machine} 會取得儲存庫自己的檢出和你選的被忽略檔案，然後新工作階段在那裡開始。',
     'machineWork.accountMachines.noRoute': '這台機器的位址都未通過安全檢查。請在那台機器上開啟 OpenChamber 並更新。',
     'machineWork.accountMachines.removed': '已從此清單移除',
     'settings.machines.route.relay': '中繼 · {address}',

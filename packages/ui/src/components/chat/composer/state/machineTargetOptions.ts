@@ -5,20 +5,33 @@ import { nodeProjectsOn, type NodeMark } from '@/lib/locations/nodes-store';
 import { normalizePath } from '@/lib/pathNormalization';
 import { unmatchedMachineProjects } from '@/components/session/sidebar/list/machineProjects';
 
-export type MachineTargetOption = { value: string; label: string; unavailable?: true };
+export type MachineTargetOption = { value: string; label: string; unavailable?: true; missing?: true };
+
+const SEND_FIRST_PREFIX = 'machine-send:';
+
+export const sendFirstMachineOf = (value: string): string | null => (value.startsWith(SEND_FIRST_PREFIX) ? value.slice(SEND_FIRST_PREFIX.length) : null);
 
 export const machineTargetOptions = (
   nodes: ReadonlyMap<string, NodeMark>,
   projectDirectory: string | null,
   selectedDirectory: string | null,
   unnamed: string,
-): MachineTargetOption[] => nodeProjectsOn(nodes, projectDirectory).flatMap(({ node, project }): MachineTargetOption[] => {
-  const value = normalizePath(project.directory);
-  if (!value) return [];
-  const label = node.name || unnamed;
-  if (node.reach === 'online') return [{ value, label }];
-  return value === selectedDirectory ? [{ value, label, unavailable: true }] : [];
-});
+): MachineTargetOption[] => {
+  const present = nodeProjectsOn(nodes, projectDirectory);
+  const there = present.flatMap(({ node, project }): MachineTargetOption[] => {
+    const value = normalizePath(project.directory);
+    if (!value) return [];
+    const label = node.name || unnamed;
+    if (node.reach === 'online') return [{ value, label }];
+    return value === selectedDirectory ? [{ value, label, unavailable: true }] : [];
+  });
+  if (!projectDirectory || traitsOf(projectDirectory).foreignDisk) return there;
+  const holding = new Set(present.map(({ node }) => node.id));
+  const missing = Array.from(nodes.values()).flatMap((node): MachineTargetOption[] => (
+    node.reach === 'online' && !holding.has(node.id) ? [{ value: `${SEND_FIRST_PREFIX}${node.id}`, label: node.name || unnamed, missing: true }] : []
+  ));
+  return [...there, ...missing];
+};
 
 export const machineDraftProjects = (
   nodes: ReadonlyMap<string, NodeMark>,

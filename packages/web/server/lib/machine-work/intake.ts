@@ -5,6 +5,7 @@ import { z } from 'zod';
 
 import { createWorktree, getWorktreeBootstrapStatus, getWorktrees, runGitCommand, waitForActiveWorktreeBootstrap } from '../git/service.js';
 import { createProjectIdFromPath } from '../projects/project-id.js';
+import { normalizeRepositoryUrl } from '../projects/repository-identity.js';
 import type { SessionProject } from '../projects/contracts.js';
 import type { Application, ExpressFactory, Request, Response } from '../shared/http-contracts.js';
 
@@ -126,12 +127,21 @@ const createdCheckout = async (created: { path: string }) => {
   return created.path;
 };
 
+const fetchFailureText = async (project: string, stderr: string) => {
+  const origin = await git(project, ['remote', 'get-url', 'origin']);
+  const identity = origin.success ? normalizeRepositoryUrl(origin.stdout.trim()) : null;
+  const host = identity?.split('/')[0]?.split(':')[0] ?? 'the remote';
+  const reason = stderr.trim().split('\n').filter(Boolean).pop() ?? '';
+  return `The machine could not fetch from ${host}${reason ? `: ${reason}` : ''}. Sign in to ${host} on that machine, or add its key there.`;
+};
+
 export const prepareCheckout = async (input: z.infer<typeof prepareSchema>) => {
   const project = path.resolve(input.directory);
   if (!await isGitRoot(project)) throw new IntakeError('not_a_repository', `${project} is not a repository root there`, 400);
-  await git(project, ['fetch', '--quiet', 'origin']);
-  if (input.branch) await git(project, ['fetch', '--quiet', 'origin', input.branch]);
+  const fetched = await git(project, ['fetch', '--quiet', 'origin']);
+  if (input.branch && fetched.success) await git(project, ['fetch', '--quiet', 'origin', input.branch]);
   if (!(await git(project, ['cat-file', '-e', `${input.commit}^{commit}`])).success) {
+    if (!fetched.success) throw new IntakeError('fetch_failed', await fetchFailureText(project, fetched.stderr));
     throw new IntakeError('commit_missing', 'That commit is not on the remote yet; push it first');
   }
   const branch = input.branch;

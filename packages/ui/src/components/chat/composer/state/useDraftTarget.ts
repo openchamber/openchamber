@@ -25,7 +25,8 @@ import { traitsOf } from '@/lib/locations/traits';
 import { draftSpaceTarget, isSpaceCreationRequest, spaceOfCreationRequest } from '@/lib/spaces/space-creation-requests';
 import { spacesOfProject, useSpacesStore } from '@/lib/spaces/spaces-store';
 import { useNodesStore, type NodeMark } from '@/lib/locations/nodes-store';
-import { keptMachineProject, machineDraftProjects, machineTargetOptions, unavailableMachineOf } from './machineTargetOptions';
+import { keptMachineProject, machineDraftProjects, machineTargetOptions, sendFirstMachineOf, unavailableMachineOf } from './machineTargetOptions';
+import { openMachineWorkDialog } from '@/components/machine-work/machineWorkDialogState';
 import { isVSCodeRuntime } from '@/lib/desktop';
 
 const NO_MACHINES: ReadonlyMap<string, NodeMark> = new Map();
@@ -461,6 +462,11 @@ export function useDraftTarget(enabled: boolean) {
     }, [activeProjectId, projects, selectedDraftProject?.id, setActiveProjectIdOnly, setNewSessionDraftTarget]);
 
     const handleDraftDirectoryChange = React.useCallback((directory: string) => {
+        const sendFirst = sendFirstMachineOf(directory);
+        if (sendFirst !== null) {
+            if (selectedDraftProject) openMachineWorkDialog({ kind: 'send-project', directory: selectedDraftProject.path, label: draftProjectLabel ?? selectedDraftProject.path, machineId: sendFirst, startSession: { projectId: selectedDraftProject.id } });
+            return;
+        }
         const draft = useSessionUIStore.getState().newSessionDraft;
         if (draft?.pendingWorktreeRequestId || draft?.bootstrapPendingDirectory) {
             return;
@@ -477,7 +483,7 @@ export function useDraftTarget(enabled: boolean) {
             directoryOverride: directory,
         }, { force: true });
         if (traitsOf(directory).isolated) useSessionUIStore.getState().setDraftPreserveDirectoryOverride(true);
-    }, [selectedDraftDirectory, selectedDraftProject, setNewSessionDraftTarget]);
+    }, [draftProjectLabel, selectedDraftDirectory, selectedDraftProject, setNewSessionDraftTarget]);
     return {
         projects,
         selectedDraftProject,

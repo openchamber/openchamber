@@ -8,6 +8,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Radio } from '@/components/ui/radio';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { Spinner } from '@/components/ui/spinner';
+import { useMachines } from '@/hooks/useMachines';
 import { useSendProjectChoices } from '@/hooks/useSendProjectChoices';
 import { useI18n } from '@/lib/i18n';
 import type { NodeMark } from '@/lib/locations/nodes-store';
@@ -25,9 +26,18 @@ const CHOICE_ROW = 'flex min-w-0 items-center gap-2 py-1';
 
 const formatSize = (bytes: number) => (bytes < 1024 ? `${bytes} B` : `${Math.ceil(bytes / 1024)} KB`);
 
-export function SendProjectDialog({ directory, label, onClose }: { directory: string; label: string; onClose: () => void }) {
+export function SendProjectDialog({ directory, label, machineId = null, startSession = null, onClose }: {
+  directory: string;
+  label: string;
+  machineId?: string | null;
+  startSession?: { projectId: string } | null;
+  onClose: () => void;
+}) {
   const { t } = useI18n();
-  const [machine, setMachine] = React.useState<NodeMark | null>(null);
+  const machines = useMachines();
+  const [chosenId, setChosenId] = React.useState<string | null>(machineId);
+  const machine = machines.find((entry) => entry.id === chosenId) ?? null;
+  const setMachine = (next: NodeMark | null) => setChosenId(next?.id ?? null);
   const { loaded, target, setTarget, picked, setPicked, error, setError } = useSendProjectChoices(machine?.id ?? null, directory);
   const [busy, setBusy] = React.useState(false);
   const [sent, setSent] = React.useState<Sent | null>(null);
@@ -44,7 +54,13 @@ export function SendProjectDialog({ directory, label, onClose }: { directory: st
         files: loaded.routeIsSecure ? Array.from(picked) : [],
         target: target === 'clone' ? { kind: 'clone' } : { kind: 'existing', directory: target },
       });
-      if (isCurrentRuntime()) setSent(result);
+      if (!isCurrentRuntime()) return;
+      if (startSession) {
+        useSessionUIStore.getState().setNewSessionDraftTarget({ projectId: startSession.projectId, directoryOverride: result.key }, { force: true });
+        onClose();
+        return;
+      }
+      setSent(result);
     } catch (failure) {
       if (isCurrentRuntime()) setError(failure);
     } finally {
@@ -74,7 +90,7 @@ export function SendProjectDialog({ directory, label, onClose }: { directory: st
       <DialogContent className="sm:max-w-md" showCloseButton={!busy}>
         <DialogHeader>
           <DialogTitle>{machine ? t('machineWork.send.titleTo', { project: label, machine: machine.name }) : t('machineWork.send.title', { project: label })}</DialogTitle>
-          <DialogDescription>{t('machineWork.send.description')}</DialogDescription>
+          <DialogDescription>{startSession && machine ? t('machineWork.send.thenSession', { machine: machine.name }) : t('machineWork.send.description')}</DialogDescription>
         </DialogHeader>
         {sent && machine ? (
           <div className="flex items-start gap-2">
@@ -129,8 +145,8 @@ export function SendProjectDialog({ directory, label, onClose }: { directory: st
             </section>
           </div>
         )}
-        <div role="status" className="min-h-lh typography-meta text-destructive">
-          {failureText && <p dir="auto">{failureText.text}</p>}
+        <div role="status" className={failureText ? 'min-h-lh typography-meta text-destructive' : 'min-h-lh typography-meta text-muted-foreground'}>
+          {failureText ? <p dir="auto">{failureText.text}</p> : busy && machine ? <p dir="auto">{t('machineWork.send.sending', { machine: machine.name })}</p> : null}
         </div>
         <DialogFooter>
           {sent ? (
