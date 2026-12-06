@@ -31,7 +31,7 @@ describe('space boundary types', () => {
   it('keeps the environment secret check for inherited dictionary entries', async () => {
     const environment: NodeJS.ProcessEnv = {};
     const grants = createModelGrants({
-      hostCatalog: { read: async () => null, list: async () => [], readStoredKey: async () => null },
+      hostCatalog: { read: async () => null, list: async () => [], readStoredKey: async () => null, hasStoredLogin: async () => false },
       readHostSecret: (name) => environment[name],
     });
     await expect(grants.modelGrantOf({

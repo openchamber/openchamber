@@ -361,7 +361,11 @@ export function createSpacesHost({
       const entry = await getProviderAuth(providerId);
       return (entry !== null && 'key' in entry ? entry.key : undefined) ?? null;
     }, hostEnvironment }),
-    hostCatalog: createHostCatalog({ readCatalog: readHostCatalog, readStoredKey: async (integration) => storedApiKeySchema.safeParse(await getProviderAuth(integration)).data?.key ?? null }),
+    hostCatalog: createHostCatalog({
+      readCatalog: readHostCatalog,
+      readStoredKey: async (integration) => storedApiKeySchema.safeParse(await getProviderAuth(integration)).data?.key ?? null,
+      hasStoredLogin: async (integration) => (await getStoredLogin(integration)) !== null,
+    }),
     readIdleStop,
     saveIdleStop,
     readPermissionDefault,

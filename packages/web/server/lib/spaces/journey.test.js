@@ -803,8 +803,8 @@ describe('the journey: grants', () => {
       await expect(journey.grantAccess(id, bad), JSON.stringify(bad)).rejects.toMatchObject({ code: 'invalid_grant_request' });
     }
     await expect(journey.grantAccess(id, openai)).rejects.toMatchObject({ code: 'secret_source_missing', message: expect.stringContaining('OPENAI_API_KEY') });
-    // A provider that reads its key another way is refused, never accepted to fail every turn.
-    await expect(journey.grantAccess(id, { ...anthropic, provider: 'azure' })).rejects.toMatchObject({ code: 'provider_not_supported' });
+    // A provider the host's OpenCode does not offer is refused, never accepted to fail every turn.
+    await expect(journey.grantAccess(id, { ...anthropic, provider: 'azure' })).rejects.toMatchObject({ code: 'provider_not_offered' });
     expect(calls).toEqual([]);
     expect(records.read(id).record.grants).toEqual([]);
 
@@ -1366,10 +1366,11 @@ describe('the journey: a provider of the user\'s own', () => {
 describe('the journey: a provider of the host\'s catalog', () => {
   const GO_MODELS = [{ id: 'deepseek-v4.1-flash', baseURL: 'https://opencode.ai/inference/go/openai/v1' }, { id: 'minimax-m3', baseURL: 'https://opencode.ai/inference/go/anthropic/v1' }];
   const GO = { id: 'opencode-go', name: 'OpenCode Go', integration: 'opencode', baseURL: 'https://opencode.ai/inference/go/openai/v1', headers: { 'x-opencode-org-id': 'wrk_1' }, models: GO_MODELS, window: { upstream: 'https://opencode.ai/inference/go/', header: 'authorization' } };
-  const hostCatalogOf = (definitions, keys) => ({
+  const hostCatalogOf = (definitions, keys, logins = new Set()) => ({
     read: async (providerId) => definitions[providerId] ?? null,
     list: async () => Object.values(definitions).map((definition) => ({ id: definition.id, name: definition.name, supported: definition.window !== null, storedKey: keys.has(definition.integration) })),
     readStoredKey: async (integration) => keys.get(integration) ?? null,
+    hasStoredLogin: async (integration) => logins.has(integration),
   });
   const ready = async (options) => {
     const made = journeyWith(options);
@@ -1417,6 +1418,24 @@ describe('the journey: a provider of the host\'s catalog', () => {
     await expect(journey.grantAccess(id, { kind: 'model', provider: 'mixed', secret: { kind: 'typed', value: 'sk' } })).rejects.toMatchObject({ code: 'provider_not_supported' });
     await expect(journey.grantAccess(id, { kind: 'model', provider: 'anthropic', secret: { kind: 'typed', value: 'sk' } })).rejects.toMatchObject({ code: 'invalid_grant_request' });
     expect(records.read(id).record.grants).toEqual([]);
+
+    // A host whose OpenCode does not offer the provider at all, Go without an OpenCode Console connection.
+    const nothing = await ready({ hostCatalog: hostCatalogOf({}, keys) });
+    for (const secret of [{ kind: 'stored' }, { kind: 'typed', value: 'sk' }]) {
+      await expect(nothing.journey.grantAccess(nothing.id, { kind: 'model', provider: 'opencode-go', secret })).rejects.toMatchObject({ code: 'provider_not_offered' });
+    }
+    // A host connected to the Console by a sign-in has Go and no key to give.
+    const signedIn = await ready({ hostCatalog: hostCatalogOf({ 'opencode-go': GO }, keys, new Set(['opencode'])) });
+    await expect(signedIn.journey.grantAccess(signedIn.id, { kind: 'model', provider: 'opencode-go', secret: { kind: 'stored' } })).rejects.toMatchObject({ code: 'stored_key_is_login' });
+    // A provider known by name goes to its own API, so even where the Console serves it its stored key is its own, never the Console's.
+    const consoleKeys = new Map([['opencode', 'sk-go']]);
+    const viaConsole = await ready({ hostCatalog: hostCatalogOf({ anthropic: { ...GO, id: 'anthropic', name: 'Anthropic' } }, consoleKeys) });
+    const anthropicStored = { kind: 'model', provider: 'anthropic', upstream: 'https://api.anthropic.com/v1', secret: { kind: 'stored' } };
+    expect((await viaConsole.journey.readHostCatalogProviders(PROJECT)).providers).toEqual([{ id: 'anthropic', name: 'Anthropic', supported: true, storedKey: false }]);
+    await expect(viaConsole.journey.grantAccess(viaConsole.id, anthropicStored)).rejects.toMatchObject({ code: 'stored_key_missing' });
+    consoleKeys.set('anthropic', 'sk-ant');
+    expect((await viaConsole.journey.grantAccess(viaConsole.id, anthropicStored)).grant).toMatchObject({ source: { kind: 'stored', integration: 'anthropic' } });
+    expect(viaConsole.calls.filter(([name]) => name === 'addGrant')).toEqual([['addGrant', viaConsole.id, expect.objectContaining({ upstream: 'https://api.anthropic.com/v1', secret: 'sk-ant' })]]);
 
     const broken = await ready({ hostCatalog: { ...hostCatalogOf({}, keys), read: async () => { throw new Error('down'); } } });
     // A catalog grant the host cannot read now fails a later grant's configuration out loud, never a silent success.
