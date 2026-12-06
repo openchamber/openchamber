@@ -588,7 +588,7 @@ const requestQuitWithConfirmation = async ({ stopServer = false } = {}) => {
 };
 
 const askLocalMachines = (method, pathname) => {
-  const localUrl = state.sidecarUrl || state.localOrigin;
+  const localUrl = state.sidecarUrl;
   if (!localUrl) return;
   void fetch(new URL(pathname, localUrl), { method, headers: { authorization: `Bearer ${readDesktopLocalClientToken()}`, 'content-type': 'application/json' }, body: method === 'POST' ? '{}' : undefined }).catch(() => undefined);
 };
@@ -2907,7 +2907,6 @@ const resolveInitialUrl = async ({ onPlainLocalBoot = null } = {}) => {
   const hmrApiUrl = `http://127.0.0.1:${hmrApiPort}`;
   const hmrUiUrl = `http://127.0.0.1:${hmrUiPort}`;
   const usePackagedUi = shouldUsePackagedUi();
-  await desktopMachines.importFromSettings(readSettingsRoot()).catch((error) => log.warn('[machines] saved remote instances were not brought over:', error));
   if (onPlainLocalBoot && usePackagedUi && process.env.OPENCHAMBER_SKIP_LOCAL_SERVER !== '1' && isPlainLocalBoot()) {
     onPlainLocalBoot(buildPackagedUiUrl('/index.html'));
   }
@@ -2941,6 +2940,7 @@ const resolveInitialUrl = async ({ onPlainLocalBoot = null } = {}) => {
 
   state.sidecarUrl = localUrl;
   state.localUiUrl = localUiUrl;
+  await desktopMachines.importFromSettings(readSettingsRoot()).catch((error) => log.warn('[machines] saved remote instances were not brought over:', error));
   const localAvailable = Boolean(localUrl);
 
   const localOrigin = localUrl ? new URL(localUrl).origin : null;

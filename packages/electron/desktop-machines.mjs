@@ -27,7 +27,7 @@ export const createDesktopMachines = ({ settingsFilePath, sanitizeSshInstance, o
     }
   };
 
-  const importFromSettings = (root) => {
+  const importFromSettings = async (root) => {
     const hosts = storedHosts(root?.desktopHosts);
     const sshInstances = (Array.isArray(root?.desktopSshInstances) ? root.desktopSshInstances : []).flatMap((instance) => {
       try {
@@ -36,7 +36,9 @@ export const createDesktopMachines = ({ settingsFilePath, sanitizeSshInstance, o
         return [];
       }
     });
-    return hosts.length === 0 && sshInstances.length === 0 ? Promise.resolve() : windows.importDesktopSettings({ hosts, sshInstances });
+    if (hosts.length === 0 && sshInstances.length === 0) return;
+    await windows.importDesktopSettings({ hosts, sshInstances });
+    onWindowsChanged();
   };
 
   const changed = (write) => async (...args) => {

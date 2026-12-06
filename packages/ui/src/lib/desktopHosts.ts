@@ -409,6 +409,8 @@ const parseHost = (value: unknown): DesktopHost | null => {
   const url = readString(value, 'url');
   const apiUrl = readString(value, 'apiUrl') || readString(value, 'api_url');
   const clientToken = readString(value, 'clientToken') || readString(value, 'client_token');
+  const nodeId = readString(value, 'nodeId');
+  const serverId = readString(value, 'serverId');
   const requestHeaders = sanitizeRequestHeaders(value.requestHeaders);
   const relay = parseHostRelay(value.relay);
   if (!id || !label || !url) return null;
@@ -424,6 +426,8 @@ const parseHost = (value: unknown): DesktopHost | null => {
   if (value.sshForwarded === true) host.sshForwarded = true;
   const instanceId = readString(value, 'instanceId')?.trim();
   if (instanceId) host.instanceId = instanceId;
+  if (nodeId) host.nodeId = nodeId;
+  if (serverId) host.serverId = serverId;
   return host;
 };
 

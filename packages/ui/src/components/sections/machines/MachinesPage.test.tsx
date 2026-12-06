@@ -170,7 +170,7 @@ test('shows machine status and enrollment errors, and only requests SSH installa
   }
 });
 
-test('shows a saved window and its hub half as one row, with what this window can do', async () => {
+test('shows a saved window and its hub half as one row and removes both without reopening Settings', async () => {
   const browser = new Window({ url: 'http://localhost/' });
   const linked = {
     id: 'node-linked', linked: true, name: 'Workshop', serverId: 'server-a', source: 'desktop',
@@ -182,17 +182,31 @@ test('shows a saved window and its hub half as one row, with what this window ca
   const build = { ...linked, id: 'node-build', name: 'Build', routes: [{ kind: 'ssh', label: 'SSH', url: null }], reach: 'unreachable', route: null, error: 'Connect this machine over SSH', errorCode: 'ssh_not_connected' };
   let listed = 0;
   let hubOff = false;
+  let machines = [linked, old, build];
+  let storedHosts = [
+    { id: 'host-workshop', label: 'Workshop', url: 'https://workshop.example/', nodeId: 'node-linked' },
+    { id: 'host-old', label: 'Old box', url: 'http://192.168.1.9:3000/', nodeId: 'node-old' },
+  ];
+  Object.assign(browser, {
+    __OPENCHAMBER_DESKTOP__: { invoke: async () => ({ hosts: storedHosts, defaultHostId: 'local' }) },
+  });
   const globals = {
     window: browser, document: browser.document, navigator: browser.navigator, HTMLElement: browser.HTMLElement, Element: browser.Element,
     Node: browser.Node, Event: browser.Event, CustomEvent: browser.CustomEvent, localStorage: browser.localStorage,
     MutationObserver: browser.MutationObserver, ResizeObserver: browser.ResizeObserver, getComputedStyle: browser.getComputedStyle.bind(browser),
     requestAnimationFrame: browser.requestAnimationFrame.bind(browser), cancelAnimationFrame: browser.cancelAnimationFrame.bind(browser),
     IS_REACT_ACT_ENVIRONMENT: true,
-    fetch: async (input: string) => {
-      if (new URL(input, browser.location.href).pathname !== '/api/openchamber/nodes') return Response.json({}, { status: 404 });
+    fetch: async (input: string, init?: RequestInit) => {
+      const pathname = new URL(input, browser.location.href).pathname;
+      if (pathname === '/api/openchamber/nodes/node-linked' && init?.method === 'DELETE') {
+        machines = machines.filter(({ id }) => id !== linked.id);
+        storedHosts = storedHosts.filter(({ nodeId }) => nodeId !== linked.id);
+        return Response.json({ removed: true, revoked: true });
+      }
+      if (pathname !== '/api/openchamber/nodes') return Response.json({}, { status: 404 });
       listed += 1;
       if (hubOff) return Response.json({ error: 'Other machines are turned off', code: 'enterprise_mode' }, { status: 403 });
-      return Response.json({ nodes: [linked, old, build] });
+      return Response.json({ nodes: machines });
     },
   };
   const previous = new Map(Object.keys(globals).map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
@@ -202,20 +216,24 @@ test('shows a saved window and its hub half as one row, with what this window ca
   const { useEnterprisePolicyStore } = await import('@/stores/useEnterprisePolicyStore');
   useEnterprisePolicyStore.setState({ remoteMachines: false });
   const { MachinesSection } = await import('./MachinesSection');
+  const { desktopHostsGet } = await import('@/lib/desktopHosts');
+  const React = await import('react');
   const switched: string[] = [];
-  const hosts: DesktopHost[] = [
-    { id: 'host-workshop', label: 'Workshop', url: 'https://workshop.example/', nodeId: 'node-linked' },
-    { id: 'host-old', label: 'Old box', url: 'http://192.168.1.9:3000/', nodeId: 'node-old' },
-  ];
-  const windows = {
-    hosts,
-    loading: false,
-    refresh: async () => undefined,
-    connectAccountMachine: async () => 'unreachable' as const,
-    controlsFor: (host: DesktopHost) => ({
-      label: host.label, address: host.url, status: { reach: 'online' as const, text: 'Connected' }, isDefault: false,
-      switchTo: () => switched.push(host.id), openWindow: () => undefined, setDefault: () => undefined, edit: () => undefined, remove: async () => undefined,
-    }),
+  const Settings = () => {
+    const [hosts, setHosts] = React.useState<DesktopHost[]>([]);
+    const refresh = React.useCallback(async () => setHosts((await desktopHostsGet()).hosts), []);
+    React.useEffect(() => { void refresh(); }, [refresh]);
+    const windows = {
+      hosts,
+      loading: false,
+      refresh,
+      connectAccountMachine: async () => 'unreachable' as const,
+      controlsFor: (host: DesktopHost) => ({
+        label: host.label, address: host.url, status: { reach: 'online' as const, text: 'Connected' }, isDefault: false,
+        switchTo: () => switched.push(host.id), openWindow: () => undefined, setDefault: () => undefined, edit: () => undefined, remove: refresh,
+      }),
+    };
+    return <MachinesSection windows={windows} onAdd={() => undefined} webAdding={false} onWebAddingDone={() => undefined} />;
   };
   const host = document.createElement('div');
   document.body.append(host);
@@ -228,7 +246,7 @@ test('shows a saved window and its hub half as one row, with what this window ca
     return [...document.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemcheckbox"]')];
   };
   try {
-    await act(async () => root.render(<I18nProvider><MachinesSection windows={windows} onAdd={() => undefined} webAdding={false} onWebAddingDone={() => undefined} /></I18nProvider>));
+    await act(async () => root.render(<I18nProvider><Settings /></I18nProvider>));
     expect(rowTitles()).toEqual(['Workshop', 'Old box', 'Build']);
     expect(host.textContent).toContain('Update Old box to see its sessions here.');
     expect(host.textContent).toContain('Connect it over SSH to see its sessions here.');
@@ -240,12 +258,20 @@ test('shows a saved window and its hub half as one row, with what this window ca
     await act(async () => switchItem.click());
     expect(switched).toEqual(['host-workshop']);
 
+    const removeItem = (await openActions('Workshop')).find((item) => item.textContent === 'Remove');
+    if (!removeItem) throw new Error('Missing remove action');
+    await act(async () => removeItem.click());
+    const confirm = document.querySelector<HTMLButtonElement>('[role="dialog"] button[type="submit"]');
+    if (!confirm) throw new Error('Missing remove confirmation');
+    await act(async () => confirm.click());
+    expect(rowTitles()).toEqual(['Old box', 'Build']);
+
     await act(async () => root.render(<I18nProvider><span /></I18nProvider>));
     hubOff = true;
     const before = listed;
-    await act(async () => root.render(<I18nProvider><MachinesSection windows={windows} onAdd={() => undefined} webAdding={false} onWebAddingDone={() => undefined} /></I18nProvider>));
+    await act(async () => root.render(<I18nProvider><Settings /></I18nProvider>));
     expect(listed).toBe(before + 1);
-    expect(rowTitles()).toEqual(['Workshop', 'Old box']);
+    expect(rowTitles()).toEqual(['Old box']);
     const offItems = (await openActions('Old box')).map((item) => item.textContent);
     expect(offItems).toContain('Switch this window to it');
     expect(offItems.some((text) => text?.startsWith('Use for Auto'))).toBe(false);

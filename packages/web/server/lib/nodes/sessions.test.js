@@ -20,13 +20,13 @@ const B = '0f0f0f0f0f0f';
 const node = (id, name) => ({ id, name, serverId: `srv-${id}`, source: 'ssh', routes: [], clientId: 'c', auto: true, satellite: [], addedAt: '', lastSeenAt: null, last: null });
 const record = (id, directory) => ({ id, title: id, location: { directory, project: { id: 'x', directory } }, secret: 'dropped' });
 
-const standIn = ({ lists, reach = {}, known = [node(A, 'island'), node(B, 'box')], blocked = false, holds = {}, paged = false }) => {
+const standIn = ({ lists, reach = {}, route = 'ssh', known = [node(A, 'island'), node(B, 'box')], blocked = false, holds = {}, paged = false }) => {
   const requests = [];
   const host = {
     known: async () => known,
     liveOf: (nodeId) => ({
       reach: reach[nodeId] ?? 'online',
-      route: 'ssh',
+      route,
       status: { slots: { total: 2, busy: 1, free: 1 } },
       projects: [{ directory: '/home/me/repo', name: 'repo', identity: 'github.com/me/repo', defaultBranch: 'main', worktrees: [{ directory: '/home/me/repo-fix', branch: 'fix' }] }],
     }),
@@ -54,7 +54,7 @@ const standIn = ({ lists, reach = {}, known = [node(A, 'island'), node(B, 'box')
 
 describe('createNodeSessions', () => {
   it('merges each machine\'s own list, keyed, with the nodes mark on the first page', async () => {
-    const { host, requests } = standIn({ lists: { [A]: [record('s1', '/home/me/repo')] } });
+    const { host, requests } = standIn({ lists: { [A]: [record('s1', '/home/me/repo')] }, route: 'forward' });
     let now = 0;
     const sessions = createNodeSessions({ host, hubHolds: async () => false, readHubProjects: async () => [{ directory: '/Users/me/repo', identity: 'github.com/me/repo' }], logger: { warn: () => undefined }, now: () => now });
     const merged = await sessions.mergeSessionList({ data: [{ id: 'h1' }], cursor: null });
