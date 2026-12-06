@@ -421,6 +421,8 @@ describe('loopback navigations against a remote instance', () => {
     expect(await frameExternalUrl('http://localhost:4325/a', 'http://openchamber-preview.localhost:49155/a', MACHINE, fresh)).toBe('http://openchamber-preview.localhost:49160/a');
     expect(canOpenFrameExternally('http://localhost:4325/', '', '/Users/me/app')).toBe(true);
     expect(await frameExternalUrl('http://localhost:4325/a', '', '/Users/me/app', fresh)).toBe('http://localhost:4325/a');
+    const offline = async () => new Response('{"code":"node_unreachable"}', { status: 503 });
+    expect(frameExternalUrl('http://localhost:4325/a', 'http://openchamber-preview.localhost:49155/a', MACHINE, offline)).rejects.toBeInstanceOf(DevTunnelUnavailableError);
   });
 
   test('a browser elsewhere sees a machine\'s dev servers as out of reach', () => {

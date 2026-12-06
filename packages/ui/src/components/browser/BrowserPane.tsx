@@ -33,7 +33,8 @@ import {
   resolveBrowsableUrl, resolveIframeBrowserUrl, shouldTunnelLoopbackUrl, toDisplayUrl, tunnelsInThisBrowser,
 } from '@/lib/browser/devTunnel';
 import { spaceIdOfLocation } from '@/lib/locations/location';
-import { tunnelFailedHintKey, unreachableTitleKey } from './previewPlaceHints';
+import { unreachableTitleKey } from './previewPlaceHints';
+import { BrowserTunnelFailed } from './BrowserTunnelFailed';
 import { isPreviewFrameGuard, pushPreviewFrameGuard } from '@/lib/router/backGuard';
 import { useSpaceMarkLabel } from '@/lib/spaces/space-mark';
 import { Icon } from '@/components/icon/Icon';
@@ -978,17 +979,7 @@ const WebviewBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tab
             <span className="typography-micro text-muted-foreground">{t('contextPanel.browser.waitingForServerHint')}</span>
           </div>
         ) : null}
-        {tunnelFailedUrl ? (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-background p-6 text-center">
-            {spaceIdOfLocation(directory) !== null ? (
-              <Icon name="instance" className="size-8 text-muted-foreground opacity-70" aria-hidden="true" />
-            ) : null}
-            <span className="typography-ui-header text-foreground">{t('contextPanel.browser.tunnelFailed')}</span>
-            <span className="typography-micro text-muted-foreground">
-              {t(tunnelFailedHintKey(directory), { url: tunnelFailedUrl })}
-            </span>
-          </div>
-        ) : null}
+        {tunnelFailedUrl ? <BrowserTunnelFailed directory={directory} url={tunnelFailedUrl} /> : null}
         {failed && !tunnelFailedUrl ? (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-background p-6 text-center">
             <span className="typography-ui-header text-foreground">
@@ -1185,7 +1176,7 @@ const IframeBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tabs
         onBack={goBack}
         onForward={() => goTo(historyIndex + 1)}
         onReload={reload}
-        onOpenExternal={() => void frameExternalUrl(address, loadedUrl, directory).then((url) => openExternalUrl(url), () => undefined)}
+        onOpenExternal={() => void frameExternalUrl(address, loadedUrl, directory).then((url) => openExternalUrl(url), () => setTunnelFailedUrl(address))}
         addressMark={addressMarkOf(directory, address, spaceMark ?? t('contextPanel.browser.spaceAddress'))}
         canOpenExternal={!unreachableUrl && !tunnelFailedUrl && canOpenFrameExternally(address, loadedUrl, directory)}
         canGoBack={historyIndex > 0 || (showHome && historyIndex === 0)}
@@ -1194,12 +1185,7 @@ const IframeBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tabs
       />
       <div className="relative min-h-0 flex-1 bg-background">
         {tunnelFailedUrl ? (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-background p-6 text-center">
-            <span className="typography-ui-header text-foreground">{t('contextPanel.browser.tunnelFailed')}</span>
-            <span className="typography-micro text-muted-foreground">
-              {t(tunnelFailedHintKey(directory), { url: tunnelFailedUrl })}
-            </span>
-          </div>
+          <BrowserTunnelFailed directory={directory} url={tunnelFailedUrl} onRetry={() => loadAddress(tunnelFailedUrl)} />
         ) : resolvingTunnel ? (
           <div className="absolute inset-0 flex items-center justify-center bg-background">
             <Spinner className="size-5 text-muted-foreground" aria-label={t('common.loading')} />

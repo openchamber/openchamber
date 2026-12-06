@@ -1,0 +1,25 @@
+import React from 'react';
+
+import { Icon } from '@/components/icon/Icon';
+import { Button } from '@/components/ui/button';
+import { useI18n } from '@/lib/i18n';
+import { spaceIdOfLocation } from '@/lib/locations/location';
+import { tunnelFailedHintKey } from './previewPlaceHints';
+
+export const BrowserTunnelFailed: React.FC<{ directory: string; url: string; onRetry?: () => void }> = ({ directory, url, onRetry }) => {
+  const { t } = useI18n();
+  return (
+    <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-background p-6 text-center">
+      {spaceIdOfLocation(directory) !== null ? (
+        <Icon name="instance" className="size-8 text-muted-foreground opacity-70" aria-hidden="true" />
+      ) : null}
+      <span className="typography-ui-header text-foreground">{t('contextPanel.browser.tunnelFailed')}</span>
+      <span className="typography-micro text-muted-foreground">{t(tunnelFailedHintKey(directory), { url })}</span>
+      {onRetry ? (
+        <Button type="button" size="sm" variant="outline" className="mt-2" onClick={onRetry}>
+          {t('contextPanel.preview.actions.retry')}
+        </Button>
+      ) : null}
+    </div>
+  );
+};
