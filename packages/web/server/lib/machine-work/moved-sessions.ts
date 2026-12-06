@@ -3,6 +3,8 @@ import path from 'node:path';
 
 import { z } from 'zod';
 
+import { checkoutRollbackSchema } from './intake.js';
+
 const nodeId = z.string().regex(/^[0-9a-f]{12}$/).nullable();
 export const moveSessionId = z.string().regex(/^ses_[A-Za-z0-9]{8,64}$/);
 export const moveOperationId = z.uuid();
@@ -24,6 +26,7 @@ const participantSchema = z.object({
   phase: z.enum(['source', 'deleting', 'preparing', 'checkout-ready', 'importing', 'prepared', 'discarding', 'discarded', 'released', 'deleted']),
   digest: z.string().optional(),
   directory: z.string().optional(),
+  checkoutRollback: checkoutRollbackSchema.optional(),
 });
 export type MoveParticipant = z.infer<typeof participantSchema>;
 const stateSchema = z.object({
@@ -103,6 +106,13 @@ export function createMovedSessions(dataDir: string) {
     },
     get: (sessionId: string): MovedTo | null => getLocal(sessionId) ?? state.hubRedirects[sessionId] ?? null,
     isMoving: (sessionId: string) => locked.has(sessionId),
+    isCheckoutMoving(directory: string, except: string) {
+      const target = path.resolve(directory);
+      return Object.entries(state.participants).some(([operation, entry]) => {
+        const checkout = entry.checkoutRollback?.directory ?? entry.directory;
+        return operation !== except && checkout !== undefined && path.resolve(checkout) === target;
+      });
+    },
     participant: (operation: string): MoveParticipant | undefined => state.participants[operation],
     job: (operation: string): MoveJob | undefined => state.jobs[operation],
     jobs: () => Object.entries(state.jobs),

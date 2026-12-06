@@ -4,7 +4,7 @@ import path from 'node:path';
 
 import { z } from 'zod';
 
-import { createWorktree, getWorktreeBootstrapStatus, getWorktrees, runGitCommand, waitForActiveWorktreeBootstrap } from '../git/service.js';
+import { createWorktree, getWorktreeBootstrapStatus, getWorktrees, removeWorktree, runGitCommand, waitForActiveWorktreeBootstrap } from '../git/service.js';
 import { createProjectIdFromPath } from '../projects/project-id.js';
 import { normalizeRepositoryUrl } from '../projects/repository-identity.js';
 import type { SessionProject } from '../projects/contracts.js';
@@ -53,6 +53,11 @@ const nearestExisting = async (directory: string): Promise<string> => {
   const parent = path.dirname(directory);
   return parent === directory ? directory : nearestExisting(parent);
 };
+
+const statIfPresent = (target: string) => fs.lstat(target).catch((error: NodeJS.ErrnoException) => {
+  if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return null;
+  throw error;
+});
 
 const assertRealPathInside = async (root: string, target: string, relative: string) => {
   const [realRoot, realParent] = await Promise.all([fs.realpath(root), nearestExisting(path.dirname(target))]);
@@ -113,12 +118,13 @@ const isAncestor = async (directory: string, ancestor: string, descendant: strin
   (await git(directory, ['merge-base', '--is-ancestor', ancestor, descendant])).success
 );
 
-const bringTo = async (directory: string, commit: string, branch: string) => {
+const bringTo = async (directory: string, commit: string, branch: string, beforeMerge: (head: string) => void) => {
   const head = await headOf(directory);
   if (head === commit) return;
   if (!await isClean(directory)) throw new IntakeError('checkout_dirty', `${branch} is checked out at ${directory} with changes of its own; commit or stash them there first`);
   if (!head || !await isAncestor(directory, head, commit)) throw new IntakeError('branch_diverged', `${branch} at ${directory} went another way than this commit; it is left as it is`);
-  const merged = await git(directory, ['merge', '--ff-only', commit]);
+  beforeMerge(head);
+  const merged = await git(directory, ['merge', '--ff-only', '--no-overwrite-ignore', commit]);
   if (!merged.success) throw new IntakeError('branch_diverged', merged.stderr.trim() || `${branch} could not move to the commit`);
 };
 
@@ -139,6 +145,86 @@ const fetchFailureText = async (project: string, stderr: string) => {
 
 const checkoutNotDurable = () => new IntakeError('import_failed', 'The destination could not save the working changes durably', 503);
 
+export const checkoutRollbackSchema = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('worktree'), project: z.string(), directory: z.string(), createdBranch: z.string().optional(),
+    rewind: z.object({ branch: z.string(), head: z.string(), appliedHead: z.string() }).optional(),
+  }),
+  z.object({
+    kind: z.literal('checkout'), directory: z.string(), head: z.string(), appliedHead: z.string(),
+    tracked: z.array(z.string()), added: z.array(z.string()), newDirectories: z.array(z.string()),
+  }),
+]);
+export type CheckoutRollback = z.infer<typeof checkoutRollbackSchema>;
+type ExistingCheckoutRollback = Extract<CheckoutRollback, { kind: 'checkout' }>;
+
+export async function restoreMoveCheckout(rollback: CheckoutRollback) {
+  const { directory } = rollback;
+  if (rollback.kind === 'worktree') {
+    const removal: Parameters<typeof removeWorktree>[1] = { directory };
+    if (rollback.createdBranch !== undefined) {
+      removal.deleteLocalBranch = true;
+      removal.createdBranch = rollback.createdBranch;
+    }
+    await removeWorktree(rollback.project, removal);
+    if (rollback.rewind) {
+      const { branch, head, appliedHead } = rollback.rewind;
+      const ref = `refs/heads/${branch}`;
+      const current = await git(rollback.project, ['rev-parse', '--verify', ref]);
+      if (current.stdout.trim() !== head && !(await git(rollback.project, ['update-ref', ref, head, appliedHead])).success) {
+        throw new IntakeError('checkout_dirty', 'The destination branch changed during the move');
+      }
+    }
+    return;
+  }
+  const head = await headOf(directory);
+  if (head !== rollback.appliedHead && head !== rollback.head) throw new IntakeError('checkout_dirty', 'The destination branch changed during the move');
+  if (head === rollback.head && rollback.head !== rollback.appliedHead) return;
+  for (const relative of rollback.added) {
+    const target = insideRoot(directory, relative);
+    await assertRealPathInside(directory, target, relative);
+    const stats = await statIfPresent(target);
+    if (stats && !stats.isDirectory()) await fs.unlink(target);
+  }
+  for (const relative of rollback.newDirectories) {
+    const target = insideRoot(directory, relative);
+    await assertRealPathInside(directory, target, relative);
+    const stats = await statIfPresent(target);
+    if (stats?.isDirectory()) await fs.rmdir(target).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOTEMPTY' && error.code !== 'ENOENT') throw error;
+    });
+  }
+  const paths = [...rollback.tracked, ...rollback.added];
+  if (paths.length && !(await git(directory, ['--literal-pathspecs', 'reset', 'HEAD', '--', ...paths])).success) throw checkoutNotDurable();
+  if (rollback.tracked.length && !(await git(directory, ['--literal-pathspecs', 'restore', '--worktree', '--', ...rollback.tracked])).success) throw checkoutNotDurable();
+  if (head !== rollback.head && !(await git(directory, ['reset', '--keep', rollback.head])).success) throw checkoutNotDurable();
+}
+
+async function planExistingCheckoutRollback(directory: string, commit: string, paths: string[], previous: ExistingCheckoutRollback | undefined): Promise<ExistingCheckoutRollback> {
+  const index = await git(directory, ['ls-files', '-z']);
+  if (!index.success) throw checkoutNotDurable();
+  const inIndex = new Set(index.stdout.split('\0'));
+  const tracked: string[] = [];
+  const added: string[] = [];
+  const newDirectories = new Set<string>();
+  for (const relative of new Set(paths)) {
+    const target = insideRoot(directory, relative);
+    await assertRealPathInside(directory, target, relative);
+    if (inIndex.has(relative)) tracked.push(relative);
+    else {
+      const stats = await statIfPresent(target);
+      if (stats && !stats.isDirectory()) throw new IntakeError('file_exists', `${relative} already exists there`);
+      added.push(relative);
+    }
+    for (let parent = path.dirname(target); parent !== directory; parent = path.dirname(parent)) {
+      if ((await statIfPresent(parent))?.isDirectory()) break;
+      newDirectories.add(path.relative(directory, parent));
+    }
+  }
+  return { kind: 'checkout', directory, head: previous?.head ?? commit, appliedHead: commit, tracked, added,
+    newDirectories: [...newDirectories].sort((a, b) => b.length - a.length) };
+}
+
 async function syncCarriedChanges(directory: string, paths: string[]) {
   const directories = new Set<string>();
   const sync = async (target: string, flags: number) => {
@@ -149,12 +235,11 @@ async function syncCarriedChanges(directory: string, paths: string[]) {
     for (const relative of paths) {
       const target = insideRoot(directory, relative);
       await assertRealPathInside(directory, target, relative);
-      const stats = await fs.lstat(target).catch((error: NodeJS.ErrnoException) => {
-        if (error.code === 'ENOENT') return null;
-        throw error;
-      });
+      const stats = await statIfPresent(target);
       if (stats?.isFile()) await sync(target, constants.O_RDONLY | constants.O_NOFOLLOW);
-      let parent = await nearestExisting(path.dirname(target));
+      let parent = path.dirname(target);
+      while (!(await statIfPresent(parent))?.isDirectory()) parent = path.dirname(parent);
+      parent = await fs.realpath(parent);
       while (!directories.has(parent)) {
         directories.add(parent);
         const next = path.dirname(parent);
@@ -170,7 +255,7 @@ async function syncCarriedChanges(directory: string, paths: string[]) {
   }
 }
 
-export const prepareCheckout = async (input: z.infer<typeof prepareSchema>) => {
+export const prepareCheckout = async (input: z.infer<typeof prepareSchema>, saveRollback?: (rollback: CheckoutRollback | undefined) => void, platform = process.platform) => {
   const patch = input.patch ? Buffer.from(input.patch, 'base64') : null;
   const files = input.untracked.map((file) => ({ ...file, bytes: Buffer.from(file.content, 'base64') }));
   let bytes = patch?.length ?? 0;
@@ -179,7 +264,7 @@ export const prepareCheckout = async (input: z.infer<typeof prepareSchema>) => {
     bytes += file.bytes.length;
   }
   if (bytes > MAX_CARRIED_TOTAL_BYTES) throw new IntakeError('files_too_large', 'The uncommitted changes add up to more than 8 MB', 413);
-  if (process.platform === 'win32' && bytes > 0) {
+  if (platform === 'win32' && (Boolean(patch?.length) || files.length > 0)) {
     throw new IntakeError('import_failed', 'Commit the working changes before moving this session to Windows', 409);
   }
   const project = path.resolve(input.directory);
@@ -191,13 +276,35 @@ export const prepareCheckout = async (input: z.infer<typeof prepareSchema>) => {
     if (failedFetch) throw new IntakeError('fetch_failed', await fetchFailureText(project, failedFetch.stderr));
     throw new IntakeError('commit_missing', 'That commit is not on the remote yet; push it first');
   }
+  let rollback: CheckoutRollback | undefined;
+  const remember = (next: CheckoutRollback) => {
+    if (next.kind === 'worktree') rollback = next;
+    saveRollback?.(next);
+    rollback = next;
+  };
+  try {
+    return await prepareMoveCheckout(input, project, patch, files, remember, () => rollback);
+  } catch (error) {
+    if (rollback) {
+      await restoreMoveCheckout(rollback);
+      saveRollback?.(undefined);
+    }
+    throw error;
+  }
+};
+
+type CarryFile = z.infer<typeof fileSchema> & { bytes: Buffer };
+
+async function prepareMoveCheckout(input: z.infer<typeof prepareSchema>, project: string, patch: Buffer | null, files: CarryFile[],
+  remember: (rollback: CheckoutRollback) => void, getRollback: () => CheckoutRollback | undefined) {
   const branch = input.branch;
   let directory: string | null = null;
   if (branch) {
     const holder = (await getWorktrees(project)).find((entry) => entry.branch === branch || entry.branch === `refs/heads/${branch}`);
     if (holder?.path) {
-      await bringTo(holder.path, input.commit, branch);
       directory = holder.path;
+      await bringTo(directory, input.commit, branch, (head) =>
+        remember({ kind: 'checkout', directory: holder.path, head, appliedHead: input.commit, tracked: [], added: [], newDirectories: [] }));
     } else {
       const local = await git(project, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]);
       if (local.success && !await isAncestor(project, local.stdout.trim(), input.commit)) {
@@ -206,26 +313,34 @@ export const prepareCheckout = async (input: z.infer<typeof prepareSchema>) => {
       const created = local.success
         ? await createWorktree(project, { mode: 'existing', existingBranch: branch, branchName: branch, worktreeName: branch })
         : await createWorktree(project, { mode: 'new', branchName: branch, worktreeName: branch, startRef: input.commit });
+      const createdRollback: CheckoutRollback = { kind: 'worktree', project, directory: created.path };
+      if (!local.success) createdRollback.createdBranch = branch;
+      remember(createdRollback);
       directory = await createdCheckout(created);
-      await bringTo(directory, input.commit, branch);
+      await bringTo(directory, input.commit, branch, (head) =>
+        remember({ kind: 'worktree', project, directory: created.path, rewind: { branch, head, appliedHead: input.commit } }));
     }
   } else {
-    const created = await createWorktree(project, { mode: 'new', branchName: `moved-${input.commit.slice(0, 8)}`, worktreeName: `moved-${input.commit.slice(0, 8)}`, startRef: input.commit });
+    const branchName = `moved-${input.commit.slice(0, 8)}`;
+    const created = await createWorktree(project, { mode: 'new', branchName, worktreeName: branchName, startRef: input.commit });
+    remember({ kind: 'worktree', project, directory: created.path, createdBranch: branchName });
     directory = await createdCheckout(created);
   }
   const carriesWork = Boolean(input.patch) || input.untracked.length > 0;
   const changedPaths = files.map(({ path }) => path);
   if (patch) {
-    const stats = await git(directory, ['apply', '--numstat', '-z', '-'], patch.toString('utf8'));
-    if (!stats.success) throw new IntakeError('patch_failed', 'The uncommitted changes could not be read');
-    for (const line of stats.stdout.split('\0').filter(Boolean)) {
-      const changed = /^\S+\t\S+\t([\s\S]+)$/.exec(line)?.[1];
-      if (!changed || changed.includes('\\')) throw checkoutNotDurable();
-      changedPaths.push(changed);
+    for (const direction of [[], ['-R']]) {
+      const stats = await git(directory, ['apply', '--numstat', '-z', ...direction, '-'], patch.toString('utf8'));
+      if (!stats.success) throw new IntakeError('patch_failed', 'The uncommitted changes could not be read');
+      for (const line of stats.stdout.split('\0').filter(Boolean)) {
+        const changed = /^\S+\t\S+\t([\s\S]+)$/.exec(line)?.[1];
+        if (!changed || changed.includes('\\')) throw checkoutNotDurable();
+        changedPaths.push(changed);
+      }
     }
   }
   if (carriesWork && !await isClean(directory)) {
-    const patch = await git(directory, ['diff', '--binary', '--no-renames', 'HEAD']);
+    const patch = await git(directory, ['diff', '--binary', '-M', 'HEAD']);
     const untracked = await git(directory, ['ls-files', '--others', '--exclude-standard', '-z']);
     const names = untracked.stdout.split('\0').filter(Boolean);
     if (patch.success && untracked.success && Buffer.from(patch.stdout).toString('base64') === (input.patch ?? '')
@@ -250,10 +365,25 @@ export const prepareCheckout = async (input: z.infer<typeof prepareSchema>) => {
     await assertRealPathInside(directory, target, file.path);
   }
   if (patch) {
-    const check = await git(directory, ['apply', '--check', '--binary', '--whitespace=nowarn', '-'], patch.toString('utf8'));
+    const check = await git(directory, ['apply', '--check', '--index', '--binary', '--whitespace=nowarn', '-'], patch.toString('utf8'));
     if (!check.success) throw new IntakeError('patch_failed', `The uncommitted changes do not apply there: ${check.stderr.trim()}`);
-    const applied = await git(directory, ['apply', '--binary', '--whitespace=nowarn', '-'], patch.toString('utf8'));
+  }
+  const rollback = getRollback();
+  const changes = carriesWork
+    ? await planExistingCheckoutRollback(directory, input.commit, changedPaths, rollback?.kind === 'checkout' ? rollback : undefined)
+    : null;
+  if (changes && rollback?.kind !== 'worktree') {
+    remember(changes);
+  }
+  if (patch) {
+    const applied = await git(directory, ['apply', '--index', '--binary', '--whitespace=nowarn', '-'], patch.toString('utf8'));
     if (!applied.success) throw new IntakeError('patch_failed', `The uncommitted changes did not apply there: ${applied.stderr.trim()}`);
+    const updated = [];
+    for (const relative of changes?.tracked ?? []) {
+      const stats = await statIfPresent(insideRoot(directory, relative));
+      if (stats && !stats.isDirectory()) updated.push(relative);
+    }
+    if (updated.length && !(await git(directory, ['--literal-pathspecs', 'reset', 'HEAD', '--', ...updated])).success) throw checkoutNotDurable();
   }
   for (const file of files) {
     const target = insideRoot(directory, file.path);
@@ -268,9 +398,9 @@ export const prepareCheckout = async (input: z.infer<typeof prepareSchema>) => {
       await handle.close();
     }
   }
-  await syncCarriedChanges(directory, changedPaths);
+  await syncCarriedChanges(directory, [...new Set(changedPaths)]);
   return { directory: directory.replace(/\\/g, '/') };
-};
+}
 
 const intakeRoute = <Input,>(schema: z.ZodType<Input>, invalid: string, run: (input: Input) => Promise<object>) => async (req: Request, res: Response) => {
   const parsed = schema.safeParse(req.body);

@@ -11,9 +11,9 @@ import type { RelayIdentity } from '../relay/identity.js';
 import type { RequestHandler } from '../shared/http-contracts.js';
 import type { JsonValue } from '../shared/json-values.js';
 import { requestedDirectories } from '../upstreams/forwarder.js';
-import { IntakeError, prepareCheckout, prepareSchema } from './intake.js';
+import { IntakeError, prepareCheckout, prepareSchema, restoreMoveCheckout } from './intake.js';
 import { checkoutStateSchema, exportAnswerSchema, exportedSchema, readCheckoutState } from './move-session.js';
-import { movedSchema, moveOperationId, moveSessionId, type MovedSessions } from './moved-sessions.js';
+import { movedSchema, moveOperationId, moveSessionId, type MovedSessions, type MoveParticipant } from './moved-sessions.js';
 import { digestMoveData, MOVE_TRANSCRIPT_BYTES, moveDigestSchema, movePurpose, signMoveEnvelope, verifyMoveEnvelope } from './move-security.js';
 import { originOf } from './send-project.js';
 
@@ -53,7 +53,7 @@ export type MovePeerRequest = z.infer<typeof movePeerSchema>;
 export interface MoveSessionAccess {
   openCode: (method: string, route: string, body?: JsonValue) => Promise<{ status: number; body: JsonValue }>;
   assertIdle: (sessionId: string) => Promise<void>;
-  confirmImportDurable: (sessionId: string, operation: string, digest: string) => void;
+  prepareImportDurability: () => Promise<(sessionId: string, operation: string, digest: string) => void>;
   machine: () => Promise<{ serverId: string | null; label: string }>;
   readProjects: () => Promise<{ path: string }[]>;
   getRelayIdentity: () => Promise<RelayIdentity>;
@@ -137,7 +137,7 @@ const checkFilePolicy = () => {
   if (areRemoteMachineFilesBlocked()) throw new IntakeError('enterprise_mode', 'Policy keeps new project files on this computer', 403);
 };
 
-export function createMoveParticipant(journal: MovedSessions, { openCode, assertIdle, confirmImportDurable, machine, readProjects, openMachineFilePayload }: MoveSessionAccess) {
+export function createMoveParticipant(journal: MovedSessions, { openCode, assertIdle, prepareImportDurability, machine, readProjects, openMachineFilePayload }: MoveSessionAccess) {
   const operations = new Map<string, Promise<unknown>>();
 
   const exclusive = <T,>(sessionId: string, run: () => Promise<T>) => {
@@ -217,8 +217,13 @@ export function createMoveParticipant(journal: MovedSessions, { openCode, assert
       const entry = journal.participant(operation);
       if (entry && (entry.owner !== owner || entry.sessionId !== sessionId)) throw conflict();
       const set = (phase: NonNullable<typeof entry>['phase'], digest?: string) => {
-        const record = { sessionId, owner, phase };
-        journal.saveParticipant(operation, digest === undefined ? record : { ...record, digest });
+        const record: MoveParticipant = { sessionId, owner, phase };
+        if (phase !== 'released' && phase !== 'discarded') {
+          record.checkoutRollback = entry?.checkoutRollback;
+          record.directory = entry?.directory;
+        }
+        if (digest !== undefined) record.digest = digest;
+        journal.saveParticipant(operation, record);
       };
       switch (input.action) {
         case 'prepare': {
@@ -233,8 +238,14 @@ export function createMoveParticipant(journal: MovedSessions, { openCode, assert
             throw new IntakeError('not_a_project', 'Choose a registered checkout of this repository', 404);
           }
           if (!entry) set('preparing', digest);
-          const prepared = await prepareCheckout(checkout);
-          journal.saveParticipant(operation, { sessionId, owner, phase: 'checkout-ready', digest, directory: prepared.directory });
+          if (entry?.checkoutRollback) await restoreMoveCheckout(entry.checkoutRollback);
+          const prepared = await prepareCheckout(checkout, (checkoutRollback) => {
+            if (checkoutRollback && journal.isCheckoutMoving(checkoutRollback.directory, operation)) throw conflict();
+            journal.saveParticipant(operation, { sessionId, owner, phase: 'preparing', digest, checkoutRollback });
+          });
+          if (journal.isCheckoutMoving(prepared.directory, operation)) throw conflict();
+          const checkoutRollback = journal.participant(operation)?.checkoutRollback;
+          journal.saveParticipant(operation, { sessionId, owner, phase: 'checkout-ready', digest, directory: prepared.directory, checkoutRollback });
           return prepared;
         }
         case 'capture': {
@@ -265,6 +276,7 @@ export function createMoveParticipant(journal: MovedSessions, { openCode, assert
             throw new IntakeError('invalid_request', 'The import does not name this session move', 400);
           }
           const digest = digestMoveData(payload);
+          const confirmImportDurable = await prepareImportDurability();
           if (entry?.phase === 'prepared') {
             const imported = await receipt(sessionId, operation);
             if (entry.digest !== digest || imported.kind !== 'imported' || imported.digest !== digest) throw conflict();
@@ -308,6 +320,7 @@ export function createMoveParticipant(journal: MovedSessions, { openCode, assert
             set('discarding');
             await remove(sessionId);
           }
+          if (entry?.checkoutRollback) await restoreMoveCheckout(entry.checkoutRollback);
           set('discarded');
           return { ok: true };
         case 'delete-source':

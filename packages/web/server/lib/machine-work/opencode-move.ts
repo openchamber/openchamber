@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { createSessionActivityProbe, type SessionActivityOptions } from '../opencode/session-activity.js';
+import type { ManagedOpenCodeLaunch } from '../opencode/launch-contract.js';
 import type { SessionMetadata } from '../openchamber-sessions/session-metadata-store.js';
 import type { JsonValue } from '../shared/json-values.js';
 import { IntakeError } from './intake.js';
@@ -19,8 +20,8 @@ export function createOpenCodeMoveAccess(options: SessionActivityOptions & {
   hasPendingSharedPage: (id: string) => Promise<boolean>;
   readMetadata: (id: string) => Promise<SessionMetadata | null | undefined>;
   ownsOpenCode: () => boolean;
-  getManagedProcessEnv: () => NodeJS.ProcessEnv | null;
-}): Pick<MoveSessionAccess, 'openCode' | 'assertIdle' | 'confirmImportDurable'> {
+  getManagedLaunch: () => ManagedOpenCodeLaunch | null;
+}): Pick<MoveSessionAccess, 'openCode' | 'assertIdle' | 'prepareImportDurability'> {
   const { buildOpenCodeUrl, getOpenCodeAuthHeaders, queue, hasPendingRequests, hasPendingSharedPage, readMetadata, ownsOpenCode } = options;
   const activity = createSessionActivityProbe(options);
   const openCode = async (method: string, route: string, body?: JsonValue) => {
@@ -41,14 +42,21 @@ export function createOpenCodeMoveAccess(options: SessionActivityOptions & {
   };
   return {
     openCode,
-    confirmImportDurable: (id, operation, digest) => {
-      try {
-        const file = ownsOpenCode() ? managedMoveDatabase(options.getManagedProcessEnv()) : null;
-        if (!file) throw new Error('The managed OpenCode database is unavailable');
-        checkpointMoveImport(file, id, operation, digest);
-      } catch {
-        throw new IntakeError('import_failed', 'The destination could not save the imported session durably', 503);
+    prepareImportDurability: async () => {
+      if (!ownsOpenCode()) throw new IntakeError('move_needs_managed_opencode', 'Session moves need the OpenCode server managed by OpenChamber', 409);
+      const launch = options.getManagedLaunch();
+      const file = launch && await managedMoveDatabase(launch).catch(() => null);
+      if (!file || options.getManagedLaunch() !== launch) {
+        throw new IntakeError('import_failed', 'The destination could not locate its managed OpenCode database. Check its OpenCode installation and database settings before moving again.', 503);
       }
+      return (id, operation, digest) => {
+        try {
+          if (options.getManagedLaunch() !== launch) throw new Error('Managed OpenCode was replaced');
+          checkpointMoveImport(file, id, operation, digest);
+        } catch {
+          throw new IntakeError('import_failed', 'The destination could not save the imported session durably', 503);
+        }
+      };
     },
     assertIdle: async (id) => {
       if (await hasPendingSharedPage(id)) {

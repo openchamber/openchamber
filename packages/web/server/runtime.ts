@@ -2591,7 +2591,7 @@ async function main(options: WebUiServerOptions = {}) {
   const moveSessions = createOpenCodeMoveAccess({
     buildOpenCodeUrl, getOpenCodeAuthHeaders, readMetadata: readStoredSessionMetadata, queue: messageQueueRuntime,
     ownsOpenCode: () => !isExternalOpenCode && !ENV_SKIP_OPENCODE_START,
-    getManagedProcessEnv: openCodeLifecycleRuntime.getManagedOpenCodeProcessEnv,
+    getManagedLaunch: openCodeLifecycleRuntime.getManagedOpenCodeLaunch,
     hasPendingSharedPage: sharePagesRuntime.hasPendingAnswer,
     hasPendingRequests: (id) => autoReviewRuntime.holdsDelivery(id) || sessionRuntime.getPendingBlockingRequestsSnapshot()[id] !== undefined,
   });

@@ -114,7 +114,7 @@ export const recoverManagedOpenCode = async ({
       password: adoption.configuredPassword,
     }, hostname, readWorker);
     if (state.isShuttingDown) throw new Error('OpenCode startup cancelled during shutdown');
-    return verified ? { ...verified, directory: previousDirectory, port: candidate.port } : null;
+    return verified ? { ...verified, directory: previousDirectory, port: candidate.port, launch: target.launch, cwd: state.openCodeWorkingDirectory } : null;
   }, { log: console.log, callbackUrl: adoption?.callbackUrl?.(), requestedPort: env.ENV_CONFIGURED_OPENCODE_PORT });
   if (!adopted && !env.ENV_CONFIGURED_OPENCODE_HOST && !env.ENV_SKIP_OPENCODE_START) {
     if (portOwnedByAnotherListener) {
@@ -130,11 +130,13 @@ export const recoverManagedOpenCode = async ({
     return false;
   }
 
-  const { env: childEnv, password, origin, directory, port } = adopted.value;
+  const { env: childEnv, password, origin, directory, port, launch, cwd } = adopted.value;
   let closing: Promise<void> | null = null;
   let exited = false;
   const verifyAlive = adopted.verifyAlive;
+  const launchContext = { binary: launch.binary, args: launch.args, cwd, env: childEnv };
   state.openCodeProcess = {
+    readLaunch: () => launchContext,
     pid: adopted.pid,
     url: origin,
     get exitCode() { return !exited && adopted.isAlive() ? null : 1; },

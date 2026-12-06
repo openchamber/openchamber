@@ -1,21 +1,27 @@
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
+import { promisify } from 'node:util';
 
 import { z } from 'zod';
 
 import { loadLocalSqlite } from '../opencode/local-sqlite.js';
+import type { ManagedOpenCodeLaunch } from '../opencode/launch-contract.js';
 
 const checkpointResult = z.object({ busy: z.literal(0), log: z.number().int().nonnegative(), checkpointed: z.number().int().nonnegative() });
 const walMode = z.object({ journal_mode: z.literal('wal') });
 
-export function managedMoveDatabase(env: NodeJS.ProcessEnv | null) {
-  if (!env || env.OPENCODE_DB === ':memory:') return null;
-  if (env.OPENCODE_DB && path.isAbsolute(env.OPENCODE_DB)) return env.OPENCODE_DB;
-  const home = (process.platform === 'win32' ? env.USERPROFILE : env.HOME) || os.homedir();
-  const xdg = env.XDG_DATA_HOME || path.join(home, '.local', 'share');
-  if (!path.isAbsolute(xdg)) return null;
-  return path.resolve(xdg, 'opencode', env.OPENCODE_DB ?? 'opencode.db');
+const execute = promisify(execFile);
+
+export async function managedMoveDatabase({ binary, args, cwd, env }: ManagedOpenCodeLaunch) {
+  const { stdout } = await execute(binary, [...args, 'debug', 'paths', 'db'], {
+    cwd, env, encoding: 'utf8', timeout: 15_000, maxBuffer: 16 * 1024, windowsHide: true,
+  });
+  const file = stdout.replace(/\r?\n$/, '');
+  if (!path.isAbsolute(file) || /[\r\n\0]/.test(file) || !(await fs.promises.stat(file)).isFile()) {
+    throw new Error('OpenCode did not report a database file');
+  }
+  return file;
 }
 
 export function checkpointMoveImport(file: string, sessionId: string, operation: string, digest: string) {

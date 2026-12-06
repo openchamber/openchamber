@@ -102,7 +102,7 @@ export const readCheckoutState = async (directory: string): Promise<z.infer<type
   const commit = (await git(top, ['rev-parse', 'HEAD']))?.trim();
   if (!commit) throw new IntakeError('no_commit', 'The checkout has no commit yet', 400);
   const onRemote = ((await git(top, ['branch', '-r', '--contains', commit])) ?? '').trim().length > 0;
-  const patch = await gitOrFail(top, ['diff', '--binary', '--no-renames', 'HEAD'], 'The uncommitted changes');
+  const patch = await gitOrFail(top, ['diff', '--binary', '-M', 'HEAD'], 'The uncommitted changes');
   const untrackedPaths = (await gitOrFail(top, ['ls-files', '--others', '--exclude-standard', '-z'], 'The new files')).split('\0').filter(Boolean);
   let total = Buffer.byteLength(patch);
   const untracked = [];

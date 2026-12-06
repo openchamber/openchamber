@@ -18,7 +18,7 @@ const OPENCODE_ARTIFACT = 'openchamber';
 
 const truthy = (value) => value === '1' || value?.toLowerCase() === 'true';
 
-const databasePath = (data) => {
+export const databasePath = (data = Global.Path.data) => {
   const filename = process.env.OPENCODE_DB ?? 'opencode.db';
   return filename === ':memory:' ? filename : path.resolve(data, filename);
 };

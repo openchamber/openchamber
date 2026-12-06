@@ -2,6 +2,7 @@ export const usage = 'Usage: opencode serve [--stdio] [--hostname <host>] [--por
 
 export const parseArgs = (argv) => {
   if (argv.length === 1 && (argv[0] === '--version' || argv[0] === '-v')) return { command: 'version' };
+  if (argv.length === 3 && argv.join(' ') === 'debug paths db') return { command: 'database-path' };
   if (argv[0] !== 'serve') return { command: 'unsupported' };
   const options = { command: 'serve', mode: 'default', cors: [] };
   for (let index = 1; index < argv.length; index += 1) {
