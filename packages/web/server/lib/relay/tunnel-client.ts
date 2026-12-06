@@ -1,4 +1,8 @@
+import type { Socket } from 'node:net';
+
 import { z } from 'zod';
+
+import { openRelaySocket } from './relay-socket.js';
 
 import { createClientHandshake } from './client-handshake.js';
 import type { ClientHandshake } from './client-handshake.js';
@@ -62,6 +66,7 @@ export interface TunnelWireSocket {
   readonly bufferedAmount?: number;
   send(data: string | Uint8Array<ArrayBuffer>): void;
   close(code?: number, reason?: string): void;
+  terminate?(): void;
   onopen: (() => void) | null;
   onmessage: ((event: { data: string | Uint8Array<ArrayBuffer> }) => void) | null;
   onclose: ((event: { code: number; reason: string }) => void) | null;
@@ -97,6 +102,43 @@ export const openGlobalWebSocket = (url: string): TunnelWireSocket => {
   };
   ws.onclose = (event) => wire.onclose?.({ code: event.code, reason: event.reason });
   ws.onerror = () => wire.onerror?.();
+  return wire;
+};
+
+export const openRelayWire = (url: string): TunnelWireSocket => {
+  const ws = openRelaySocket(url);
+  let transport: Socket | null = null;
+  ws.once('upgrade', (response) => { transport = response.socket; });
+  const wire: TunnelWireSocket = {
+    get readyState() {
+      return ws.readyState;
+    },
+    get bufferedAmount() {
+      return ws.bufferedAmount;
+    },
+    send(data) {
+      ws.send(data);
+    },
+    close(code, reason) {
+      ws.close(code, reason);
+    },
+    terminate() {
+      if (transport && !transport.destroyed) transport.resetAndDestroy();
+      ws.terminate();
+    },
+    onopen: null,
+    onmessage: null,
+    onclose: null,
+    onerror: null,
+  };
+  ws.on('open', () => wire.onopen?.());
+  ws.on('message', (data, isBinary) => {
+    const bytes = data instanceof ArrayBuffer ? new Uint8Array(data) : new Uint8Array(Buffer.isBuffer(data) ? data : Buffer.concat(Array.isArray(data) ? data : []));
+    if (isBinary) wire.onmessage?.({ data: bytes });
+    else wire.onmessage?.({ data: Buffer.from(bytes).toString('utf8') });
+  });
+  ws.on('close', (code, reason) => wire.onclose?.({ code, reason: reason.toString('utf8') }));
+  ws.on('error', () => wire.onerror?.());
   return wire;
 };
 
@@ -142,7 +184,7 @@ export const createRelayTunnelClient = (options: RelayTunnelClientOptions) => {
   const advertiseBatch = options.batch !== false;
   const reconnectBaseDelayMs = options.reconnectBaseDelayMs ?? 1_000;
   const reconnectMaxDelayMs = options.reconnectMaxDelayMs ?? 30_000;
-  const createWire = options.createWireSocket ?? openGlobalWebSocket;
+  const createWire = options.createWireSocket ?? openRelayWire;
 
   let closed = false;
   let terminalError: Error | null = null;
@@ -389,6 +431,7 @@ export const createRelayTunnelClient = (options: RelayTunnelClientOptions) => {
           if (channelObj.dead) return;
           if (leftAt !== null && wireFlushed() >= leftAt) return;
           if (Date.now() >= deadline) {
+            wire.terminate?.();
             failAttemptLocal(new Error('relay could not deliver a stream abort'));
             return;
           }

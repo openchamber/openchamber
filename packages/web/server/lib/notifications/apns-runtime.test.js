@@ -351,6 +351,28 @@ describe('apns runtime relay mode (default)', () => {
       expect(fetchMock.mock.calls[1][1].body).toBe(fetchMock.mock.calls[0][1].body);
     });
 
+    it('does not retry a push past its deadline, and retries one whose deadline leaves room', async () => {
+      const runtime = createApnsRuntime(makeDeps());
+      vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ ok: true })));
+      await runtime.addOrUpdateApnsToken('s1', 'tokenA');
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      vi.useFakeTimers({ toFake: ['setTimeout', 'Date'] });
+
+      const tight = vi.fn().mockRejectedValueOnce(refused()).mockResolvedValueOnce(jsonResponse({ results: [{ token: 'tokenA', ok: true }] }));
+      vi.stubGlobal('fetch', tight);
+      const late = runtime.sendApnsToAllUiSessions({ title: 't', body: 'b' }, { deadlineAt: Date.now() + 3_000 });
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(await late).toBe(false);
+      expect(tight).toHaveBeenCalledTimes(1);
+
+      const roomy = vi.fn().mockRejectedValueOnce(refused()).mockResolvedValueOnce(jsonResponse({ results: [{ token: 'tokenA', ok: true }] }));
+      vi.stubGlobal('fetch', roomy);
+      const inTime = runtime.sendApnsToAllUiSessions({ title: 't', body: 'b' }, { deadlineAt: Date.now() + 20_000 });
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(await inTime).toBe(true);
+      expect(roomy).toHaveBeenCalledTimes(2);
+    });
+
     it('does not send again when the relay may have the request', async () => {
       const runtime = createApnsRuntime(makeDeps());
       vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ ok: true })));

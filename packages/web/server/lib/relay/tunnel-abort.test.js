@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { WebSocketServer } from 'ws';
 
 import { startRelayFixture } from './relay-fixture.test-support.js';
-import { createRelayTunnelClient, openGlobalWebSocket } from './tunnel-client.js';
+import { createRelayTunnelClient, openRelayWire } from './tunnel-client.js';
 
 const cleanups = [];
 afterEach(async () => {
@@ -14,7 +14,7 @@ const tick = () => new Promise((resolve) => { setImmediate(resolve); });
 const holdableWire = () => {
   const control = { holding: false, held: [] };
   control.create = (url) => {
-    const inner = openGlobalWebSocket(url);
+    const inner = openRelayWire(url);
     const wire = {
       get readyState() { return inner.readyState; },
       get bufferedAmount() { return control.held.reduce((total, data) => total + data.length, 0) + (inner.bufferedAmount ?? 0); },
@@ -23,6 +23,7 @@ const holdableWire = () => {
         else inner.send(data);
       },
       close: (code, reason) => inner.close(code, reason),
+      terminate: () => inner.terminate(),
       onopen: null,
       onmessage: null,
       onclose: null,
@@ -41,7 +42,7 @@ const holdableWire = () => {
   return control;
 };
 
-const startEcho = async () => {
+const startEcho = async ({ onClient } = {}) => {
   const sockets = new WebSocketServer({ noServer: true });
   const seen = { messages: 0, closed: false };
   sockets.on('connection', (ws) => {
@@ -50,6 +51,7 @@ const startEcho = async () => {
   });
   const fixture = await startRelayFixture((_req, res) => res.writeHead(404).end(), {
     onUpgrade: (req, socket, head) => sockets.handleUpgrade(req, socket, head, (ws) => sockets.emit('connection', ws, req)),
+    onClient,
   });
   cleanups.push(() => {
     for (const ws of sockets.clients) ws.terminate();
@@ -100,5 +102,30 @@ describe('aborting a relay stream', () => {
     });
     socket.abort('stalled');
     expect((await reset).lastError).toContain('stream abort');
+  });
+
+  it('on that reset, drops the blocked relay connection at once instead of a close queued behind its data, so the relay ends the machine\'s socket without that data as soon as it reads', async () => {
+    const legs = [];
+    const { fixture, seen } = await startEcho({ onClient: (leg) => legs.push(leg) });
+    const wires = [];
+    const client = createRelayTunnelClient({ ...fixture.route, appVersion: '9.9.9', platform: 'test-hub', abortDeliveryMs: 200, createWireSocket: (url) => { const wire = openRelayWire(url); wires.push(wire); return wire; } });
+    cleanups.push(() => client.close());
+    const socket = await openSocket(client);
+    const [leg] = legs;
+    const [wire] = wires;
+    leg.pause();
+    const chunk = 'x'.repeat(256 * 1024);
+    for (let index = 0; index < 64; index += 1) socket.send(chunk);
+    while (wire.bufferedAmount === 0) await tick();
+    const wireClosed = new Promise((resolve) => {
+      const previous = wire.onclose;
+      wire.onclose = (event) => { previous?.(event); resolve(); };
+    });
+    socket.abort('stalled');
+    await wireClosed;
+    expect(seen.closed).toBe(false);
+    leg.resume();
+    while (!seen.closed) await tick();
+    expect(seen.messages).toBeLessThan(64);
   });
 });

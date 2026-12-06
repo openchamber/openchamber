@@ -116,19 +116,22 @@ const describeRelayError = (error: NotificationFailure) => {
   return !included ? `${message} (${code})` : message;
 };
 
-const postToRelay = async (url: string, body: string, label: string) => {
-  const attempt = () =>
-    fetch(url, {
+const postToRelay = async (url: string, body: string, label: string, deadline: PushDeadline = {}) => {
+  const attempt = () => {
+    if (!beforePushDeadline(deadline)) throw new Error('the push deadline passed before the request was sent');
+    return fetch(url, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body,
       signal: AbortSignal.timeout(RELAY_TIMEOUT_MS),
     });
+  };
   try {
     return await attempt();
   } catch (error) {
     const code = relayErrorCode(hasErrorProperties(error) ? error : undefined);
     if (!isString(code) || !RELAY_NOT_SENT_CODES.has(code)) throw error;
+    if (deadline.deadlineAt !== undefined && Date.now() + RELAY_RETRY_DELAY_MS > deadline.deadlineAt) throw error;
     console.warn(`${label} unreachable (${code}), retrying in ${RELAY_RETRY_DELAY_MS / 1000} s`);
     await new Promise((resolve) => setTimeout(resolve, RELAY_RETRY_DELAY_MS));
     return attempt();
@@ -551,7 +554,7 @@ export const createApnsRuntime = (deps: ApnsDependencies) => {
     });
     if (!beforePushDeadline(deadline)) return false;
     try {
-      const res = await postToRelay(relay.url, requestBody, '[APNs relay]');
+      const res = await postToRelay(relay.url, requestBody, '[APNs relay]', deadline);
       if (!res.ok) {
         console.warn(`[APNs relay] send failed status=${res.status}`);
         return false;

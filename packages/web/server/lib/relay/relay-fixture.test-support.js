@@ -8,7 +8,7 @@ import { startRelayHost } from './host-client.js';
 // behind a broker that pairs one client leg with the host's data leg, and the
 // given request handler as the host's own server. It brokers only; it does
 // not authenticate like the production relay.
-export const startRelayFixture = async (handler, { onUpgrade } = {}) => {
+export const startRelayFixture = async (handler, { onUpgrade, onClient } = {}) => {
   const upstream = http.createServer(handler);
   if (onUpgrade) upstream.on('upgrade', onUpgrade);
   await new Promise((resolve) => upstream.listen(0, '127.0.0.1', resolve));
@@ -30,6 +30,7 @@ export const startRelayFixture = async (handler, { onUpgrade } = {}) => {
     if (role === 'client') {
       clientUrls.push(url);
       clientSocket = socket;
+      onClient?.(socket);
       hostData = null;
       control?.send(JSON.stringify({ type: 'connected', connectionId: 'fixture' }));
       socket.on('message', (data, binary) => {
