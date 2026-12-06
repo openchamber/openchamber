@@ -99,6 +99,9 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
 /// production. Exposed to the web layer so the server can deliver each device token to
 /// the APNs endpoint that actually knows it (sandbox vs production).
 let apnsEnvironment: String = {
+    #if targetEnvironment(simulator)
+    return "development"
+    #else
     guard let path = Bundle.main.path(forResource: "embedded", ofType: "mobileprovision"),
           let data = FileManager.default.contents(atPath: path),
           // isoLatin1, not ascii/utf8: the profile is a binary CMS envelope around the XML
@@ -108,6 +111,7 @@ let apnsEnvironment: String = {
     }
     let pattern = "<key>aps-environment</key>\\s*<string>development</string>"
     return profile.range(of: pattern, options: .regularExpression) != nil ? "development" : "production"
+    #endif
 }()
 
 /// The key this phone opens end-to-end sealed push text with (base64, 32 bytes).
