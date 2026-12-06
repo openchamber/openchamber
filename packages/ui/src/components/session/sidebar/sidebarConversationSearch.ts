@@ -66,7 +66,7 @@ export function sidebarSearchMetadata(input: {
   });
 }
 
-function excludeChildSearchResults<T extends { sessionId: string }>(
+export function excludeChildSearchResults<T extends { sessionId: string }>(
   results: readonly T[],
   sessions: readonly Session[],
 ): T[] {
