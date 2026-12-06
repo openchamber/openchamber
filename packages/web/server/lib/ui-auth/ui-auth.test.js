@@ -1,5 +1,8 @@
 import { afterAll, describe, expect, it } from 'bun:test';
+import express from 'express';
+import { once } from 'node:events';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { consumeRelayProof, relayProofHeaders } from '../relay/provenance.js';
@@ -27,6 +30,10 @@ const createResponse = () => {
     },
     json(payload) {
       body = payload;
+      return this;
+    },
+    end(payload) {
+      body = payload === undefined ? body : JSON.parse(payload);
       return this;
     },
     setHeader(name, value) {
@@ -718,6 +725,113 @@ describe('ui auth login rate limit', () => {
       expect(statuses.slice(0, 10).every((status) => status !== 429)).toBe(true);
       expect(statuses.slice(10)).toEqual([429, 429]);
     } finally {
+      auth.dispose();
+    }
+  });
+});
+
+const requestSessionStatus = (base, { method = 'GET', headers = {}, body } = {}) => new Promise((resolve, reject) => {
+  const requestHeaders = { ...headers };
+  if (body !== undefined) requestHeaders['content-length'] = Buffer.byteLength(body);
+  const req = http.request(new URL('/auth/session', base), {
+    method,
+    headers: requestHeaders,
+  }, (res) => {
+    let text = '';
+    res.setEncoding('utf8');
+    res.on('data', (chunk) => { text += chunk; });
+    res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, text }));
+  });
+  req.on('error', reject);
+  if (body !== undefined) req.write(body);
+  req.end();
+});
+
+const startSessionStatusApp = async (auth) => {
+  const app = express();
+  app.use(express.json());
+  app.get('/auth/session', (req, res) => auth.handleSessionStatus(req, res));
+  app.post('/auth/session', (req, res) => auth.handleSessionCreate(req, res));
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const { port } = server.address();
+  return { server, base: `http://127.0.0.1:${port}` };
+};
+
+const stopServer = (server) => new Promise((resolve, reject) => {
+  server.close((error) => (error ? reject(error) : resolve()));
+});
+
+const expectNoValidator = (response) => {
+  expect(response.headers.etag).toBeUndefined();
+  expect(response.headers['cache-control']).toContain('no-store');
+  expect(response.headers['content-type']).toContain('application/json');
+};
+
+describe('ui auth session status is never revalidated into a 304', () => {
+  it('answers conditional requests with 200 and no ETag', async () => {
+    const createUiAuth = await loadCreateUiAuth();
+    const auth = createUiAuth({ password: 'secret' });
+    const { server, base } = await startSessionStatusApp(auth);
+    try {
+      const login = await requestSessionStatus(base, {
+        method: 'POST',
+        headers: { accept: 'application/json', 'content-type': 'application/json' },
+        body: JSON.stringify({ password: 'secret' }),
+      });
+      expect(login.status).toBe(200);
+      const cookie = String(login.headers['set-cookie']?.[0] || '').split(';', 1)[0];
+
+      const status = await requestSessionStatus(base, { headers: { accept: 'application/json', cookie } });
+      expect(status.status).toBe(200);
+      expect(JSON.parse(status.text)).toEqual({ authenticated: true });
+      expectNoValidator(status);
+
+      const wildcard = await requestSessionStatus(base, {
+        headers: { accept: 'application/json', cookie, 'if-none-match': '*' },
+      });
+      expect(wildcard.status).toBe(200);
+      expect(JSON.parse(wildcard.text)).toEqual({ authenticated: true });
+
+      const stale = await requestSessionStatus(base, {
+        headers: {
+          accept: 'application/json',
+          cookie,
+          'if-none-match': 'W/"16-sJz8uwjdDv0wvm7//BYdNw8vMbU"',
+        },
+      });
+      expect(stale.status).toBe(200);
+      expect(JSON.parse(stale.text)).toEqual({ authenticated: true });
+
+      const unauthenticated = await requestSessionStatus(base, {
+        headers: { accept: 'application/json', 'if-none-match': '*' },
+      });
+      expect(unauthenticated.status).toBe(401);
+      expectNoValidator(unauthenticated);
+    } finally {
+      await stopServer(server);
+      auth.dispose();
+    }
+  });
+
+  it('answers passwordless conditional requests with 200 and no ETag', async () => {
+    const createUiAuth = await loadCreateUiAuth();
+    const auth = createUiAuth({ password: '' });
+    const { server, base } = await startSessionStatusApp(auth);
+    try {
+      const status = await requestSessionStatus(base, { headers: { accept: 'application/json' } });
+      expect(status.status).toBe(200);
+      expect(JSON.parse(status.text)).toEqual({ authenticated: true, disabled: true });
+      expectNoValidator(status);
+
+      const conditional = await requestSessionStatus(base, {
+        headers: { accept: 'application/json', 'if-none-match': '*' },
+      });
+      expect(conditional.status).toBe(200);
+      expect(JSON.parse(conditional.text)).toEqual({ authenticated: true, disabled: true });
+      expectNoValidator(conditional);
+    } finally {
+      await stopServer(server);
       auth.dispose();
     }
   });
