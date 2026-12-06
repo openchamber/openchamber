@@ -6,6 +6,7 @@ import {
   getEffectiveShortcutCombo,
 } from '@/lib/shortcuts';
 import { useUIStore } from '@/stores/useUIStore';
+import { accountsAvailableIn, useOpenChamberAccountStore } from '@/stores/useOpenChamberAccountStore';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useSettingsDirectory } from '@/hooks/useSettingsDirectory';
 import { useProjectsStore } from '@/stores/useProjectsStore';
@@ -192,7 +193,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
   const isSettingsDialogOpen = useUIStore((state) => state.isSettingsDialogOpen);
   const setSettingsPage = useUIStore((state) => state.setSettingsPage);
   const openSettingsShortcutOverride = useUIStore((state) => state.shortcutOverrides.open_settings);
-  const settingsSlug = resolveSettingsSlug(settingsPageRaw);
+  const accountPageClosed = useOpenChamberAccountStore((state) => state.status !== null && !accountsAvailableIn(state.status));
+  const requestedSlug = resolveSettingsSlug(settingsPageRaw);
+  const settingsSlug = requestedSlug === 'account' && accountPageClosed ? (isMobile ? 'home' : 'general') : requestedSlug;
 
   const [, refreshNewSettings] = React.useReducer((revision: number) => revision + 1, 0);
   const [mobileStage, setMobileStage] = React.useState<MobileStage>(initialMobileStage);

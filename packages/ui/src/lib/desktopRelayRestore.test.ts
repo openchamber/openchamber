@@ -177,13 +177,20 @@ describe('desktop host candidate refresh', () => {
 describe('reconnecting a relay host saved from an account', () => {
   const originalFetch = globalThis.fetch;
   let wakes: Array<{ url: string; authorization: string | null; body: string; switchesBefore: number }> = [];
+  let statusReads: string[] = [];
 
-  const answerWakes = (answer: () => Promise<Response>) => {
+  const answerWakes = (answer: () => Promise<Response>, status: () => Promise<Response> = async () => Response.json({ available: true, apiHost: 'api.openchamber.dev', production: true, accounts: [], signIn: null, reachable: true, machine: null })) => {
     wakes = [];
+    statusReads = [];
     switches = [];
     scheduledCallbacks.length = 0;
     Object.defineProperty(globalThis, 'fetch', { configurable: true, value: async (input: RequestInfo | URL, init?: RequestInit) => {
-      wakes.push({ url: String(input), authorization: new Headers(init?.headers).get('Authorization'), body: String(init?.body), switchesBefore: switches.length });
+      const url = String(input);
+      if (url.endsWith('/api/openchamber-account/status')) {
+        statusReads.push(url);
+        return status();
+      }
+      wakes.push({ url, authorization: new Headers(init?.headers).get('Authorization'), body: String(init?.body), switchesBefore: switches.length });
       return answer();
     } });
   };
@@ -218,5 +225,26 @@ describe('reconnecting a relay host saved from an account', () => {
     await restore();
     expect(wakes).toEqual([]);
     expect(switches).toHaveLength(1);
+  });
+
+  test('sends no wake when the local server has accounts off, asks it once, and still dials the relay', async () => {
+    windowShim.__OPENCHAMBER_LOCAL_ORIGIN__ = 'http://localhost:4200';
+    storedHosts = [{ id: 'host-1', url: 'relay://srv_123', relay: RELAY, instanceId: 'inst_1' }];
+    const off = async () => Response.json({ error: 'Accounts are not available on this server', code: 'not_launched' }, { status: 404 });
+    try {
+      answerWakes(async () => Response.json({}, { status: 202 }), off);
+      await restore();
+      expect(wakes).toEqual([]);
+      expect(statusReads).toEqual(['http://localhost:4200/api/openchamber-account/status']);
+      expect(switches).toEqual([{ apiBaseUrl: 'app://openchamber', runtimeKey: 'host:host-1' }]);
+
+      answerWakes(async () => Response.json({}, { status: 202 }), off);
+      await restore();
+      expect(wakes).toEqual([]);
+      expect(statusReads).toEqual([]);
+      expect(switches).toHaveLength(1);
+    } finally {
+      windowShim.__OPENCHAMBER_LOCAL_ORIGIN__ = 'http://localhost:4100';
+    }
   });
 });

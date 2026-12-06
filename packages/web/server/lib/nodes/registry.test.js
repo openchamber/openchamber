@@ -37,6 +37,17 @@ describe('machines registry', () => {
     expect(fs.readFileSync(path.join(directory, 'nodes.json'), 'utf8')).not.toContain('oc_client_');
   });
 
+  it('leaves machines of a hidden source out of the list and keeps them on disk', async () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-nodes-'));
+    let hidden = new Set(['account']);
+    const registry = createNodeRegistry({ directory, hiddenSources: () => hidden });
+    await registry.add(enrollment());
+    await registry.add(enrollment({ serverId: 'server-b', source: 'account', clientId: 'client-b' }));
+    expect((await registry.list()).map((node) => node.serverId)).toEqual(['server-a']);
+    hidden = new Set();
+    expect((await registry.list()).map((node) => node.serverId)).toEqual(['server-a', 'server-b']);
+  });
+
   it('forgets the token with the machine', async () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-nodes-'));
     const registry = createNodeRegistry({ directory });

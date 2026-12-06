@@ -21,9 +21,10 @@ export type AccountBrowserStep = {
   cancel: () => void;
 };
 
-export const useAccountBrowserStep = (browserRemoved: boolean): AccountBrowserStep => {
+export const useAccountBrowserStep = (browserRemoved: boolean, offered: boolean): AccountBrowserStep => {
   const [requested] = React.useState(stepRequested);
-  const [view, setView] = React.useState<BrowserStepView | null>(requested ? { kind: 'working' } : null);
+  const active = requested && offered;
+  const [view, setView] = React.useState<BrowserStepView | null>(null);
   const busy = React.useRef(false);
   const generation = React.useRef(0);
 
@@ -48,8 +49,10 @@ export const useAccountBrowserStep = (browserRemoved: boolean): AccountBrowserSt
   }, []);
 
   React.useEffect(() => {
-    if (requested) void check();
-  }, [requested, check]);
+    if (!active) return;
+    setView({ kind: 'working' });
+    void check();
+  }, [active, check]);
 
   React.useEffect(() => {
     if (browserRemoved) void forgetBrowserKeys(null).catch(() => undefined);

@@ -32,9 +32,10 @@ export const AccountSignIn: React.FC<{ reported: { available?: boolean; ended?: 
   const { t } = useI18n();
   const status = parseAccountLoginStatus(reported);
   const error = useAccountLoginError();
-  const step = useAccountBrowserStep(status.browserRemoved);
   const offered = status.available && !isDesktopShell() && !getRuntimeApiBaseUrl();
+  const step = useAccountBrowserStep(status.browserRemoved, offered);
 
+  if (!offered) return null;
   if (step.view && !isTerminalProblem(step.view)) return <AccountBrowserStep step={step} tunnel={tunnel} />;
 
   const problem = step.view?.kind === 'problem' ? t(problemKey(step.view.reason, tunnel)) : null;
@@ -42,16 +43,14 @@ export const AccountSignIn: React.FC<{ reported: { available?: boolean; ended?: 
     ?? (status.browserRemoved ? t('sessionAuth.account.browser.problem.removed') : null)
     ?? (error ? t(isKnownError(error) ? ERROR_KEYS[error] : 'sessionAuth.account.error.failed') : null);
 
-  if (!offered && !message) return null;
-
   const supported = browserKeysSupported();
 
   return (
     <div className="flex w-full flex-col gap-2">
-      {offered && !supported && (
+      {!supported && (
         <p className="typography-meta text-center text-muted-foreground">{t('sessionAuth.account.needsSecureOrigin')}</p>
       )}
-      {offered && supported && (
+      {supported && (
         <Button type="button" variant="outline" className="w-full" onClick={startAccountSignIn}>
           <Icon name="user" className="h-4 w-4" />
           <span>{t('sessionAuth.account.signIn')}</span>

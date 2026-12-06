@@ -162,6 +162,7 @@ export interface MachinesExtension {
   registerRoutes: (app: Application, express: ExpressFactory) => void;
   guard: RequestHandler;
   beforeRelayDial?: (route: RelayRoute) => Promise<void>;
+  hiddenSources?: readonly string[];
 }
 
 export function createMachinesRuntime<Settings>({ dataDir, version, readSettings, readSessionStates, openCodeClient, getServerId, authenticateClientToken, readSessionMetadata, updateSessionMetadata, globalEventHub, broadcastUiEvent, isSpaceSessionId = () => false, extend }: {
@@ -180,7 +181,8 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
   broadcastUiEvent: (event: NodeUiEvent, options: { remote: boolean }) => void;
 }) {
   const directory = path.join(dataDir, 'nodes');
-  const registry = createNodeRegistry({ directory });
+  let hiddenSources: ReadonlySet<string> = new Set();
+  const registry = createNodeRegistry({ directory, hiddenSources: () => hiddenSources });
   const hubIdentity = async () => {
     const serverId = await getServerId();
     if (!serverId) throw new Error('This server has no identity yet; try again in a moment');
@@ -333,6 +335,7 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
     readProjectPaths: async () => projectEntries((await readMachineSettings(readSettings)).projects).map((project) => ({ path: project.path })),
     addNode: (request) => host.add(request),
   }) ?? null;
+  hiddenSources = new Set(extension?.hiddenSources ?? []);
 
   const routeRemotes = (spaces: RequestHandler): RequestHandler => {
     const remotes = skipRemotesForHub((req, res, local) => spaces(req, res, () => {

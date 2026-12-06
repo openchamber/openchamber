@@ -222,9 +222,9 @@ export const createPhoneAccountBackend = ({ keys, enterprise, notificationsEnabl
   });
 
   const statusOf = (file: PhoneFile): AccountStatus => {
-    if (enterprise.known()) return { available: false, reason: 'enterprise_mode' };
     const apiUrl = buildConfig.url;
     if (!apiUrl) return { available: false, reason: 'not_launched' };
+    if (enterprise.known()) return { available: false, reason: 'enterprise_mode' };
     return {
       available: true,
       apiHost: new URL(apiUrl).host,
@@ -283,6 +283,7 @@ export const createPhoneAccountBackend = ({ keys, enterprise, notificationsEnabl
   };
 
   const readAccounts = async (): Promise<PhoneFile> => {
+    if (!buildConfig.url) return EMPTY;
     await forgetEarlierInstall();
     return readFile();
   };
@@ -617,6 +618,7 @@ export const createPhoneAccountBackend = ({ keys, enterprise, notificationsEnabl
     },
 
     subscribe(onChange) {
+      if (!buildConfig.url) return () => undefined;
       listeners.add(onChange);
       if (listeners.size === 1) {
         document.addEventListener('visibilitychange', onVisible);

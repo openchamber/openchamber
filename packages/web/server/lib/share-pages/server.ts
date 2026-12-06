@@ -53,7 +53,7 @@ export const startSharePages = ({ crypto, fsPromises, path, dataDir, relayKeySto
     crypto,
     store,
     relay: createShareRelayClient({ getSigner: createRelayShareSigner({ crypto, relayKeyStore }) }),
-    accounts: createAccountSender({ keys: () => keys, client, contacts, sealed: store, ownName, isEnterpriseMode: () => isEnterpriseMode(), now: Date.now, logger: console }),
+    accounts: !accountsEnabled() ? null : createAccountSender({ keys: () => keys, client, contacts, sealed: store, ownName, isEnterpriseMode: () => isEnterpriseMode(), now: Date.now, logger: console }),
     postSynthetic,
     onAnswerDelivered,
     broadcast,

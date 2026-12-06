@@ -4,7 +4,7 @@ import { useI18n } from '@/lib/i18n';
 import type { ScheduledTask } from '@/lib/scheduledTasksApi';
 import { otherRunnerOf, type AccountDevices } from './scheduledTaskDevice';
 
-type RunnerProps = { task: ScheduledTask; devices: AccountDevices };
+type RunnerProps = { task: ScheduledTask; devices: AccountDevices | null };
 
 export function ScheduledTaskRunnerLine({ task, devices }: RunnerProps) {
   const { t } = useI18n();

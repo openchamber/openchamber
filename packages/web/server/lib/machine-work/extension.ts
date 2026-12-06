@@ -44,6 +44,7 @@ export const machineWorkExtension = ({ accountKeys, validateDirectory, exportSes
   return {
     guard: work.guardMovedSessions,
     beforeRelayDial: async (route) => { await accountMachines?.wake(route.serverId); },
+    hiddenSources: accountMachines ? [] : ['account'],
     registerRoutes: (app, express) => {
       if (!accountMachines) {
         answerAccountsOff(app, `${NODES_ROUTE}/account-machines`);

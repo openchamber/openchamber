@@ -1,3 +1,4 @@
+import { accountsEnabled } from '../server/lib/openchamber-account/endpoint.js';
 import fs from 'fs';
 import path from 'path';
 import { spawnSync } from 'child_process';
@@ -308,7 +309,7 @@ async function main() {
       showStartupHelp();
     } else if (command === 'connect-url') {
       showConnectUrlHelp();
-    } else if (command === 'host') {
+    } else if (command === 'host' && accountsEnabled()) {
       showHostHelp();
     } else if (command === 'schedule') {
       await commands.schedule(options, 'help');

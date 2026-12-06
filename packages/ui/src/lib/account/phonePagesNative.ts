@@ -5,6 +5,7 @@ import { readConfirmedEnterpriseMode, useEnterprisePolicyStore } from '@/stores/
 import { useRoutingStore } from '@/stores/useRoutingStore';
 
 import { readPhoneAccountCredentials } from './phoneAccount';
+import { phoneAccountsOn } from './phoneAccountSwitch';
 import { nativeFetch, phoneKeysRuntime, phoneSecureState, refreshPhoneCredentials, subscribePhoneKeys } from './phoneKeys';
 import { createPhonePages, type PhoneDocumentStore, type PhonePages } from './phonePages';
 
@@ -101,6 +102,8 @@ export const phonePages = (): PhonePages => {
   return created;
 };
 
-export const syncPhonePages = () => syncWithKeys(phonePages());
+export const syncPhonePages = async () => {
+  if (phoneAccountsOn()) await syncWithKeys(phonePages());
+};
 
 export const forgetPhonePages = (accountId: string, deviceId: string) => phonePages().forget(accountId, deviceId);

@@ -1643,7 +1643,7 @@ const remoteClientAuthRuntime = createRemoteClientAuthRuntime({
   refusesClientKind: refusesHubClients,
 });
 const clientPushAccess = createClientPushAccess({
-  listClients: remoteClientAuthRuntime.listClients,
+  listClients: remoteClientAuthRuntime.listClients, isClientUsable: remoteClientAuthRuntime.isClientUsable,
   authenticateBearerClient: async (req) => {
     const token = getBearerTokenFromRequest(req);
     return token ? (await remoteClientAuthRuntime.authenticateBearerToken(token, req))?.client ?? null : null;

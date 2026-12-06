@@ -1,6 +1,7 @@
 import React from 'react';
 import { accountStorageBackend, type AccountKeys } from '@/lib/account/storage';
 import type { ScheduledTask } from '@/lib/scheduledTasksApi';
+import { useOpenChamberAccountStore } from '@/stores/useOpenChamberAccountStore';
 
 export type AccountDevices = { names: ReadonlyMap<string, string | null>; current: ReadonlySet<string> };
 
@@ -16,14 +17,15 @@ export const accountDevicesOf = (accounts: readonly AccountKeys[]): AccountDevic
 
 export type OtherRunner = { id: string; name: string | null };
 
-export const otherRunnerOf = (task: ScheduledTask, devices: AccountDevices): OtherRunner | null => {
+export const otherRunnerOf = (task: ScheduledTask, devices: AccountDevices | null): OtherRunner | null => {
   const runsOn = task.runsOn;
-  if (!runsOn || task.loopFile || task.enabled || task.syncEnabled !== true || devices.current.has(runsOn)) return null;
+  if (!devices || !runsOn || task.loopFile || task.enabled || task.syncEnabled !== true || devices.current.has(runsOn)) return null;
   return { id: runsOn, name: devices.names.get(runsOn)?.trim() || null };
 };
 
-export const useAccountDevices = (tasks: readonly ScheduledTask[]): AccountDevices => {
-  const wanted = tasks.some((task) => Boolean(task.runsOn));
+export const useAccountDevices = (tasks: readonly ScheduledTask[]): AccountDevices | null => {
+  const accounts = useOpenChamberAccountStore((state) => state.status?.available === true);
+  const wanted = accounts && tasks.some((task) => Boolean(task.runsOn));
   const [devices, setDevices] = React.useState<AccountDevices>(NO_DEVICES);
   React.useEffect(() => {
     if (!wanted) return undefined;
@@ -34,5 +36,5 @@ export const useAccountDevices = (tasks: readonly ScheduledTask[]): AccountDevic
       .catch(() => undefined);
     return () => { cancelled = true; };
   }, [wanted]);
-  return devices;
+  return accounts ? devices : null;
 };

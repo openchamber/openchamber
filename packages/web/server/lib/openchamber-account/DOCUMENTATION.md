@@ -288,6 +288,10 @@ grant redeem route belong to `client-auth`; push sealing and sending belong to
 - account sync registers no routes and starts no engine (the separate `OPENCHAMBER_ACCOUNT_SYNC_DEV_CONFIG` still works);
 - the page inbox is not attached, a share recipient written as an email is an ordinary link recipient, and the agent's share tool texts do not mention accounts;
 - the machines hub creates no account machines source and answers its account routes, and a machine's account provisioning routes, 404.
+- machines the account added earlier (`source: 'account'` in the hub's registry) stay on disk but are left out of the hub's list, probes and routing (`hiddenSources` of the machines extension), so they return when accounts are turned on again;
+- the page sender for accounts is not created, so saved account recipients start no background work, and the account-only contact routes of shared and received pages answer 404 like the rest;
+- push notifications go only to clients the server would still authenticate (`isClientUsable` in `client-push-access.ts`), so a phone whose account access lapsed gets none through an old account grant;
+- `openchamber host` is not in the CLI's help and answers like an unknown command.
 
 `off-switch.test.js` holds this: no timer, no request and no broadcast from the account runtimes, and every account path answers 404. The web test suite runs with `OPENCHAMBER_ACCOUNT_API_URL=http://127.0.0.1:9` so the other tests exercise the account code without reaching a network.
 

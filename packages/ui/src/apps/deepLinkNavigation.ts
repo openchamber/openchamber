@@ -1,10 +1,12 @@
-import { setPhoneAccountSwitch } from '@/lib/account/phoneAccountSwitch';
+import { phoneAccountApiUrl, setPhoneAccountSwitch } from '@/lib/account/phoneAccountSwitch';
 import { useAccountLinkStore } from '@/lib/account/accountLinkStore';
 import React from 'react';
 import { z } from 'zod';
 import { Capacitor } from '@capacitor/core';
 
 import { isCapacitorApp } from '@/lib/platform';
+import { withDeadline } from '@/lib/timing/withDeadline';
+import { accountActions, accountsAvailableIn, useOpenChamberAccountStore } from '@/stores/useOpenChamberAccountStore';
 import { subscribeToNativeShortcutRequests } from '@/lib/nativeShortcutRequests';
 import {
   reportSkippedSharedFiles,
@@ -26,6 +28,7 @@ import { openTriggeredRunFromLink } from '@/lib/workflows/triggered';
 
 import { parseDeepLink, type DeepLinkIntent, type SessionsFilter, type ViewTarget } from './deepLinks';
 import type { SavedInstanceSwitchOutcome } from './mobileConnections';
+import { writePushSealDeviceIds } from './mobilePushSealKey';
 import { switchToNotifiedInstance } from './notificationInstanceSwitch';
 
 
@@ -265,11 +268,31 @@ let offlinePages: (() => void) | null = null;
 
 const isAccountSettings = (intent: NavigationIntent): boolean => intent.type === 'settings' && intent.section === 'account';
 
-const applyDeepLinkIntent = (intent: NavigationIntent): void => {
-  if (intent.type === 'account-api') {
-    if (setPhoneAccountSwitch(intent.apiUrl)) window.location.reload();
+const ACCOUNT_PUSH_REMOVAL_WAIT_MS = 5_000;
+
+const switchPhoneAccountApi = async (apiUrl: string | null): Promise<void> => {
+  if (apiUrl === null) {
+    await withDeadline(ACCOUNT_PUSH_REMOVAL_WAIT_MS, accountActions.unregisterPush(), 'account push removal').catch(() => undefined);
+    await writePushSealDeviceIds([]).catch(() => undefined);
+  }
+  if (setPhoneAccountSwitch(apiUrl)) window.location.reload();
+};
+
+const isAccountIntent = (intent: NavigationIntent): boolean => intent.type === 'account-link' || isAccountSettings(intent);
+
+const whenAccountsAvailable = (open: () => void): void => {
+  if (isCapacitorApp() && !phoneAccountApiUrl()) return;
+  const known = useOpenChamberAccountStore.getState().status;
+  if (known) {
+    if (accountsAvailableIn(known)) open();
     return;
   }
+  void accountActions.load().then(() => {
+    if (accountsAvailableIn(useOpenChamberAccountStore.getState().status)) open();
+  });
+};
+
+const routeDeepLinkIntent = (intent: NavigationIntent): void => {
   if (openWelcomeAccount && isAccountSettings(intent)) {
     openWelcomeAccount();
     return;
@@ -279,6 +302,18 @@ const applyDeepLinkIntent = (intent: NavigationIntent): void => {
     return;
   }
   void queue.apply(intent);
+};
+
+const applyDeepLinkIntent = (intent: NavigationIntent): void => {
+  if (intent.type === 'account-api') {
+    void switchPhoneAccountApi(intent.apiUrl);
+    return;
+  }
+  if (isAccountIntent(intent)) {
+    whenAccountsAvailable(() => routeDeepLinkIntent(intent));
+    return;
+  }
+  routeDeepLinkIntent(intent);
 };
 
 export const routeAccountLinksToWelcome = (open: () => void): (() => void) => {

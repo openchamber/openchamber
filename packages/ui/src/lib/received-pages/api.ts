@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import type { JsonValue } from '@/lib/opencode/model';
+import { phoneAccountsOn } from '@/lib/account/phoneAccountSwitch';
 import { isCapacitorApp } from '@/lib/platform';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 import { getRuntimeApiBaseUrl } from '@/lib/runtime-switch';
@@ -106,7 +107,7 @@ export const mergeReceivedPages = (server: PromiseSettledResult<ReceivedPageItem
 export async function fetchReceivedPages(): Promise<ReceivedPageItem[]> {
   const [server, phone] = await Promise.allSettled([
     hasServer() ? fetchServerReceivedPages() : Promise.resolve([]),
-    isCapacitorApp() ? phonePages().then((pages) => pages.list()) : Promise.resolve([]),
+    phoneAccountsOn() ? phonePages().then((pages) => pages.list()) : Promise.resolve([]),
   ]);
   return mergeReceivedPages(server, phone.status === 'fulfilled' ? phone.value : []);
 }

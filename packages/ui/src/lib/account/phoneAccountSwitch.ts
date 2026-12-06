@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { isCapacitorApp } from '@/lib/platform';
+
 const SWITCH_KEY = 'openchamber.accountApiUrl';
 const OFF = 'off';
 const ACCOUNT_HOST_SUFFIX = '.openchamber.dev';
@@ -27,6 +29,8 @@ export const phoneAccountApiUrl = (): string | null => {
   const switched = value ? accountApiOriginOf(value) : null;
   return switched ?? (builtUrl.success ? builtUrl.data : null);
 };
+
+export const phoneAccountsOn = (): boolean => isCapacitorApp() && phoneAccountApiUrl() !== null;
 
 export const setPhoneAccountSwitch = (apiUrl: string | null): boolean => {
   const origin = apiUrl === null ? OFF : accountApiOriginOf(apiUrl);

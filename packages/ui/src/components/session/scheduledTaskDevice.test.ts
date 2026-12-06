@@ -33,4 +33,9 @@ describe('which machine runs a synced scheduled task', () => {
     expect(otherRunnerOf(task({ runsOn: 'dev_home', syncEnabled: false }), devices)).toBeNull();
     expect(otherRunnerOf(task({}), devices)).toBeNull();
   });
+
+  test('says nothing about another machine when accounts are not available', () => {
+    expect(otherRunnerOf(task({ runsOn: 'dev_home', syncEnabled: true }), null)).toBeNull();
+    expect(otherRunnerOf(task({ runsOn: 'dev_gone', syncEnabled: true }), null)).toBeNull();
+  });
 });

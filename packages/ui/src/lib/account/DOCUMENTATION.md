@@ -40,5 +40,16 @@ A phone signed in to an account that has no machine to connect to still shows th
 
 ### Why the phone's account API comes from a link and not only from the build
 
-A phone build has no environment, so `phoneAccountApiUrl()` (`phoneAccountSwitch.ts`) takes the account API from local storage first and from the build (`import.meta.env.OPENCHAMBER_ACCOUNT_API_URL`) second. The link `openchamber://account-api?url=<https URL>` stores an `https` origin on `openchamber.dev` or one of its subdomains and reloads the app; `openchamber://account-api?off` stores `off`, which wins over the build. Any other host is refused, so a link cannot point the phone's sign-in at a foreign service. With no address, the phone backend reports accounts not available, the account keys runtime is not started, and nothing account-related shows; enterprise policy still turns accounts off whatever the switch says.
+A phone build has no environment, so `phoneAccountApiUrl()` (`phoneAccountSwitch.ts`) takes the account API from local storage first and from the build (`import.meta.env.OPENCHAMBER_ACCOUNT_API_URL`) second. The link `openchamber://account-api?url=<https URL>` stores an `https` origin on `openchamber.dev` or one of its subdomains and reloads the app; `openchamber://account-api?off` stores `off`, which wins over the build. Any other host is refused, so a link cannot point the phone's sign-in at a foreign service. Enterprise policy still turns accounts off whatever the switch says.
+
+With no address (`phoneAccountsOn()` false), nothing account-related runs on the phone:
+
+- The phone backend answers `not_launched` before it reads the keychain, runs no first-install cleanup or revocation queue, and its `subscribe` installs no foreground listener and no revalidation timer.
+- The native account inbox (`phonePagesNative.ts`) and the keys runtime are not created: the received-pages feed, the page list and `syncPhonePages` skip the phone side, so only the connected server's link pages show; a disconnected phone does not open the account-only Pages surface for `openchamber://pages`.
+- `useNativePushRegistration` skips the account push branch and keeps paired-server push.
+- Account links (`settings/account`, enrolment links) open nothing; on web and desktop the same links open only when the account status says accounts are available (or enterprise mode, which shows its notice).
+
+On web and desktop, once a runtime answered `not_launched`, event-stream reconnects do not ask its account status again; selecting another runtime does. Scheduled tasks read the account's devices and show another runner or Run here only while accounts are available.
+
+`openchamber://account-api?off` removes the account push registration (waited for at most 5 s) and clears the native seal device ids before it stores `off` and reloads, so the native notification handlers have nothing left to open an account push with.
 

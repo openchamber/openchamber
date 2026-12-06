@@ -3,6 +3,7 @@ import { expect, test } from 'bun:test';
 import type { DeepLinkIntent } from './deepLinks';
 import { useInputStore } from '@/sync/input-store';
 import { useSessionUIStore } from '@/sync/session-ui-store';
+import { useOpenChamberAccountStore } from '@/stores/useOpenChamberAccountStore';
 
 import { createDeepLinkQueue, notificationTapIntent, openDeepLinkUrl, openShortcutSession, routeAccountLinksToWelcome, type InstanceTarget, type NotificationTapData } from './deepLinkNavigation';
 import type { SavedInstanceSwitchOutcome } from './mobileConnections';
@@ -19,7 +20,18 @@ test('an account enrolment notification tap opens the account settings', () => {
   expect(notificationTapIntent({ url: 'openchamber://settings/account' })).toEqual({ type: 'settings', section: 'account' });
 });
 
+test('with accounts off, an account link or a stale account notification opens nothing', () => {
+  useOpenChamberAccountStore.setState({ status: { available: false, reason: 'not_launched' }, loadFailed: false });
+  let opened = 0;
+  const stop = routeAccountLinksToWelcome(() => { opened += 1; });
+  openDeepLinkUrl('openchamber://settings/account');
+  stop();
+  routeAccountLinksToWelcome(() => { opened += 1; })();
+  expect(opened).toBe(0);
+});
+
 test('without a connected server, an account notification tap lands on the welcome screen\'s account section', () => {
+  useOpenChamberAccountStore.setState({ status: { available: true, apiHost: 'api.openchamber.dev', production: true, accounts: [], signIn: null, reachable: true, machine: null }, loadFailed: false });
   let opened = 0;
   const open = () => { opened += 1; };
 

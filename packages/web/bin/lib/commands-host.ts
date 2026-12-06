@@ -57,7 +57,7 @@ const LOGIN_NAMES = new Map([
 export function createHostCommand({ serveCommand, startupStatus = getStartupStatus, enableStartup = enableStartupService }: HostDependencies) {
   return async function hostCommand(options: HostOptions = {}) {
     if (!resolveAccountApiUrl(process.env)) {
-      throw new TunnelCliError('This build has no account service. Set OPENCHAMBER_ACCOUNT_API_URL to use `openchamber host`.', EXIT_CODE.USAGE_ERROR);
+      throw new TunnelCliError("Unknown command 'host'.", EXIT_CODE.USAGE_ERROR);
     }
     const invite = inviteCodeOf(options.invite);
     const firstSync = options.firstSync ?? 'account';

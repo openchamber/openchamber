@@ -1,3 +1,5 @@
+import { accountsEnabled } from '../openchamber-account/endpoint.js';
+import { answerAccountsOff } from '../openchamber-account/off-switch.js';
 import express from 'express';
 
 import { asControlError } from '../openchamber-control/error.js';
@@ -50,6 +52,10 @@ export const registerReceivedPageRoutes = (app: Application, runtime: ReturnType
   app.post(`${RECEIVED}/:receivedId/open`, express.json({ limit: '16kb' }), handle('Could not open the shared page', (req) => (
     runtime.open(req.params.receivedId, isPageBody(req.body) ? req.body.pin : undefined)
   )));
+  if (!accountsEnabled()) {
+    answerAccountsOff(app, `${RECEIVED}/:receivedId/contact`);
+    answerAccountsOff(app, `${BASE}/recipients/:recipientId/contact`);
+  }
   app.post(`${RECEIVED}/:receivedId/contact`, express.json({ limit: '16kb' }), handle('Could not mark the sender as compared', (req) => (
     runtime.compareSender(req.params.receivedId, isPageBody(req.body) ? { root: req.body.root } : {})
   )));

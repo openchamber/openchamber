@@ -2,6 +2,7 @@ import React from 'react';
 import { registerPlugin } from '@capacitor/core';
 
 import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
+import { phoneAccountApiUrl } from '@/lib/account/phoneAccountSwitch';
 import { getClientPlatform } from '@/lib/platform';
 import type { ApnsTokenPayload } from '@/lib/api/push';
 import { useUIStore } from '@/stores/useUIStore';
@@ -58,12 +59,13 @@ export const useNativePushRegistration = (options: { enabled: boolean }): void =
   const syncToken = React.useCallback((tokenPayload: ApnsTokenPayload, action: 'register' | 'unregister'): Promise<void> => {
     const run = async () => {
       const payload = { ...tokenPayload };
-      if (action === 'register' && (payload.platform === 'ios' || payload.platform === 'android')) {
+      const accounts = phoneAccountApiUrl() !== null;
+      if (accounts && action === 'register' && (payload.platform === 'ios' || payload.platform === 'android')) {
         await accountActions.registerPush({ token: payload.token, platform: payload.platform, apnsEnv: payload.environment });
         const accountDeviceIds = await accountActions.deviceIds();
         if (accountDeviceIds.length > 0) payload.accountDeviceIds = accountDeviceIds;
       }
-      if (action === 'unregister') await accountActions.unregisterPush();
+      if (accounts && action === 'unregister') await accountActions.unregisterPush();
       if (action === 'register' && !serverPushRef.current) return;
       const activeCovered = await syncPushTokenToSavedConnections(payload, action).catch(() => false);
       if (activeCovered) return;

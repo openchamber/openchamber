@@ -37,12 +37,27 @@ afterAll(() => {
   }
 });
 
+test('a leftover browser step asks nothing and shows nothing while account sign-in is not offered', async () => {
+  const { createRoot } = await import('react-dom/client');
+  const { useAccountBrowserStep } = await import('./useAccountBrowserStep');
+  const seen: Seen = { step: null };
+  const Probe = () => {
+    seen.step = useAccountBrowserStep(false, false);
+    return null;
+  };
+  const root = createRoot(document.createElement('div'));
+  await act(async () => root.render(<Probe />));
+  expect(seen.step?.view).toBeNull();
+  expect(requests).toEqual([]);
+  await act(async () => root.unmount());
+});
+
 test('a check that answers after Cancel neither signs the browser in nor replaces the canceled state', async () => {
   const { createRoot } = await import('react-dom/client');
   const { useAccountBrowserStep } = await import('./useAccountBrowserStep');
   const seen: Seen = { step: null };
   const Probe = () => {
-    seen.step = useAccountBrowserStep(false);
+    seen.step = useAccountBrowserStep(false, true);
     return null;
   };
   const root = createRoot(document.createElement('div'));

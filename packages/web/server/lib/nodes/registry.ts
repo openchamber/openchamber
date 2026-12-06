@@ -83,9 +83,12 @@ const readJson = async (filePath: string) => {
   }
 };
 
-export function createNodeRegistry({ directory, now = () => new Date().toISOString(), logger = console }: {
+const NO_HIDDEN_SOURCES: ReadonlySet<string> = new Set();
+
+export function createNodeRegistry({ directory, now = () => new Date().toISOString(), logger = console, hiddenSources = () => NO_HIDDEN_SOURCES }: {
   directory: string;
   now?: () => string;
+  hiddenSources?: () => ReadonlySet<string>;
   logger?: Pick<Console, 'warn'>;
 }) {
   const nodesFile = path.join(directory, 'nodes.json');
@@ -129,7 +132,11 @@ export function createNodeRegistry({ directory, now = () => new Date().toISOStri
 
   const writeNodes = (nodes: NodeRecord[]) => writePrivate(nodesFile, { version: 1, nodes });
 
-  const list = () => serialized(readNodes);
+  const list = () => serialized(async () => {
+    const hidden = hiddenSources();
+    const nodes = await readNodes();
+    return hidden.size === 0 ? nodes : nodes.filter((node) => !hidden.has(node.source));
+  });
 
   const tokenOf = async (nodeId: string) => (await serialized(readCredentials))[nodeId]?.token ?? null;
 
