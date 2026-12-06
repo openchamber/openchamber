@@ -4,7 +4,7 @@ import { createHttpsCredentialReference, createSshCredentialReference, normalize
 import type { createGitCredentialResolver } from './credential-resolver.js';
 import { getProfiles, toPublicGitIdentityProfile } from './identity-storage.js';
 import type { GitIdentityAccount, PublicGitIdentityProfile } from './identity-storage.js';
-import { applyManagedSshKey, isUrlRewriteKey, isolateManagedHome, managedBaseConfigArgs, managedConfigKeysArgs, managedEnvironment, managedHttpsConfigArgs } from './managed-transport.js';
+import { applyManagedSshKey, isUrlRewriteKey, isolateManagedHome, managedBaseConfigArgs, managedConfigKeysArgs, managedEnvironment, managedHttpsConfigEnv } from './managed-transport.js';
 import { runGitCommand } from './service.js';
 
 export type ManagedGitAccounts = {
@@ -42,8 +42,8 @@ export const leaseAccountHttpsCredential = async (remoteUrl: string, account: Gi
     throw error;
   }
   return {
-    args: [...managedHttpsConfigArgs(remoteUrl, configuredKeys), ...lease.gitConfigArgs],
-    env: { ...lease.env },
+    args: [...lease.gitConfigArgs],
+    env: { ...lease.env, ...managedHttpsConfigEnv(remoteUrl, configuredKeys) },
     secrets: [credential.password, ...lease.redactionSecrets ?? []],
     release: async () => {
       lease.revoke();

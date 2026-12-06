@@ -39,12 +39,13 @@ async function repositoryWithIdentity(config) {
   return { repository, resolve, lease };
 }
 
-it('verifies TLS for the managed account even when the repository turns it off for that URL', async () => {
-  const { repository, lease } = await repositoryWithIdentity([[`http.${REMOTE}.sslVerify`, 'false'], ['http.sslVerify', 'false']]);
-  const credential = await lease(REMOTE, repository, process.env, 10_000);
+it.each([REMOTE, 'https://github.com/fixtures/re=po.git'])('verifies TLS for the managed account even when the repository turns it off for %s', async (remote) => {
+  const { repository, lease } = await repositoryWithIdentity([[`http.${remote}.sslVerify`, 'false'], ['http.sslVerify', 'false']]);
+  const credential = await lease(remote, repository, process.env, 10_000);
   try {
     expect(credential?.secrets).toContain('token-secret');
-    const effective = await runGitCommand(repository, [...credential.args, 'config', '--type=bool', '--get-urlmatch', 'http.sslVerify', REMOTE], { env: credential.env });
+    const effective = await runGitCommand(repository, [...credential.args, 'config', '--type=bool', '--get-urlmatch', 'http.sslVerify', remote], { env: credential.env });
+    expect(effective.stderr).toBe('');
     expect(effective.stdout.trim()).toBe('true');
   } finally {
     await credential?.release();

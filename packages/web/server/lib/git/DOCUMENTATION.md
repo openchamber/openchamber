@@ -1177,9 +1177,14 @@ working directory configures, URL-scoped ones included, so a repository's
 connection. A managed key runs SSH through `ssh-wrapper.js` with a snapshot of
 the key; an account gets a one-use broker lease. Both are resolved through the
 same credential resolver as planned operations and released after the run.
-A working directory that configures a `url.*` rewrite gets no managed
-credential at all, since the rewrite could send it to another host; the run
-falls back to the person's own Git setup. The lease returns its secrets (the
+These resets travel as `GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_n`/`GIT_CONFIG_VALUE_n`
+rather than `-c key=value`, because Git splits `-c` at the first `=` and a URL
+with `=` in its path would abort the run; planned operations keep their `-c`
+form (`managedHttpsConfigArgs`). A working directory that configures a `url.*`
+rewrite gets no managed credential at all, since the rewrite could send it to
+another host; the run falls back to the person's own Git setup. A satellite
+also refuses the lease when the person's Git (global or system config) rewrites
+the address, and transfers to the remote's configured URL rather than its name. The lease returns its secrets (the
 token, key paths, a stored passphrase, the broker nonce and URL), and the
 caller redacts the run's output with them before it reaches status or logs.
 

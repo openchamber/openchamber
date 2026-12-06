@@ -215,6 +215,54 @@ it.runIf(process.platform !== 'win32')('keeps the managed key passphrase and key
   expect(cloned.message).not.toContain(key);
 });
 
+it.runIf(process.platform !== 'win32')('gives no managed key to a clone address the machine’s Git rewrites elsewhere', async () => {
+  const folder = await fixture();
+  const source = path.join(folder, 'source');
+  const ssh = path.join(folder, 'ssh');
+  const log = path.join(folder, 'log');
+  const dataDir = path.join(folder, 'data');
+  const globalConfig = path.join(folder, 'gitconfig');
+  await fs.mkdir(source);
+  await fs.mkdir(dataDir);
+  await git(source, 'init', '-b', 'main');
+  await git(source, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '--allow-empty', '-m', 'Init');
+  await fs.writeFile(ssh, '#!/bin/sh\nprintf "%s\\n" "$@" >> "$SATELLITE_LOG"\nexec git upload-pack "$SATELLITE_SOURCE"\n', { mode: 0o700 });
+  await fs.writeFile(globalConfig, '[url "git@rewritten.invalid:"]\n\tinsteadOf = git@example.invalid:\n');
+  await fs.writeFile(path.join(dataDir, 'git-identities.json'), JSON.stringify({ profiles: [{ id: 'deploy', name: 'Deploy', userName: 'Deploy', userEmail: 'deploy@example.invalid', account: null, transport: 'ssh', sshCredentialId: 'key-1' }] }), { mode: 0o600 });
+  vi.stubEnv('OPENCHAMBER_DATA_DIR', dataDir);
+  vi.stubEnv('GIT_CONFIG_GLOBAL', globalConfig);
+  vi.stubEnv('GIT_SSH_COMMAND', `'${ssh}'`);
+  vi.stubEnv('GIT_SSH_VARIANT', 'ssh');
+  vi.stubEnv('SATELLITE_LOG', log);
+  vi.stubEnv('SATELLITE_SOURCE', source);
+  const resolve = vi.fn();
+  shareSatelliteCredentials(createRemoteCredentials({ accounts: { readAccount: async () => null, credentialResolver: { resolve } }, readDefaultIdentityId: async () => 'deploy' }));
+
+  await expect(satelliteGit.clone('git@example.invalid:fixtures/repo.git', path.join(folder, 'repo'), new AbortController().signal)).resolves.toEqual({ ok: true });
+  expect(resolve).not.toHaveBeenCalled();
+  expect(await fs.readFile(log, 'utf8')).toContain('git@rewritten.invalid');
+});
+
+it.runIf(process.platform !== 'win32')('clones a remote without commits, and fails on one whose default branch is missing', async () => {
+  const folder = await fixture();
+  const source = path.join(folder, 'source.git');
+  const ssh = path.join(folder, 'ssh');
+  await git(folder, 'init', '--bare', '-b', 'main', source);
+  await fs.writeFile(ssh, '#!/bin/sh\nexec git upload-pack "$SATELLITE_SOURCE"\n', { mode: 0o700 });
+  vi.stubEnv('GIT_SSH_COMMAND', `'${ssh}'`);
+  vi.stubEnv('GIT_SSH_VARIANT', 'ssh');
+  vi.stubEnv('SATELLITE_SOURCE', source);
+  const signal = new AbortController().signal;
+
+  await expect(satelliteGit.clone('git@example.invalid:fixtures/repo.git', path.join(folder, 'empty'), signal)).resolves.toEqual({ ok: true });
+
+  const work = path.join(folder, 'work');
+  await git(folder, 'init', '-b', 'other', work);
+  await git(work, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '--allow-empty', '-m', 'Init');
+  await git(work, 'push', source, 'other');
+  await expect(satelliteGit.clone('git@example.invalid:fixtures/repo.git', path.join(folder, 'dangling'), signal)).resolves.toMatchObject({ ok: false });
+});
+
 it('offers ignored files in subdirectories and ranks suggestions before the response cap', async () => {
   const directory = await fixture();
   await git(directory, 'init', '-b', 'main');

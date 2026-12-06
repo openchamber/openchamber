@@ -91,36 +91,49 @@ export const managedBaseConfigArgs = (platform: NodeJS.Platform) => [
   '-c', `core.hooksPath=${nullDevice(platform)}`,
 ];
 
-export const managedHttpsConfigArgs = (rawEndpoint: string, configuredKeys: readonly string[]) => {
+const managedHttpsConfig = (rawEndpoint: string, configuredKeys: readonly string[]) => {
   const endpointHttpConfig = `http.${rawEndpoint}`;
-  const args = [
-    '-c', 'http.proxy=',
-    '-c', 'http.sslVerify=true',
-    '-c', 'http.extraHeader=',
-    '-c', 'http.cookieFile=',
-    '-c', 'http.saveCookies=false',
-    '-c', 'http.emptyAuth=false',
-    '-c', 'http.delegation=none',
-    '-c', 'http.sslAutoClientCert=false',
-    '-c', 'credential.username=',
-    '-c', 'credential.interactive=false',
-    '-c', 'submodule.recurse=false',
-    '-c', 'fetch.recurseSubmodules=false',
-    '-c', `${endpointHttpConfig}.proxy=`,
-    '-c', `${endpointHttpConfig}.sslVerify=true`,
-    '-c', `${endpointHttpConfig}.followRedirects=false`,
-    '-c', `${endpointHttpConfig}.extraHeader=`,
-    '-c', `${endpointHttpConfig}.cookieFile=`,
-    '-c', `${endpointHttpConfig}.saveCookies=false`,
-    '-c', `${endpointHttpConfig}.emptyAuth=false`,
-    '-c', `${endpointHttpConfig}.delegation=none`,
-    '-c', `${endpointHttpConfig}.sslAutoClientCert=false`,
+  const entries: [string, string][] = [
+    ['http.proxy', ''],
+    ['http.sslVerify', 'true'],
+    ['http.extraHeader', ''],
+    ['http.cookieFile', ''],
+    ['http.saveCookies', 'false'],
+    ['http.emptyAuth', 'false'],
+    ['http.delegation', 'none'],
+    ['http.sslAutoClientCert', 'false'],
+    ['credential.username', ''],
+    ['credential.interactive', 'false'],
+    ['submodule.recurse', 'false'],
+    ['fetch.recurseSubmodules', 'false'],
+    [`${endpointHttpConfig}.proxy`, ''],
+    [`${endpointHttpConfig}.sslVerify`, 'true'],
+    [`${endpointHttpConfig}.followRedirects`, 'false'],
+    [`${endpointHttpConfig}.extraHeader`, ''],
+    [`${endpointHttpConfig}.cookieFile`, ''],
+    [`${endpointHttpConfig}.saveCookies`, 'false'],
+    [`${endpointHttpConfig}.emptyAuth`, 'false'],
+    [`${endpointHttpConfig}.delegation`, 'none'],
+    [`${endpointHttpConfig}.sslAutoClientCert`, 'false'],
   ];
   for (const key of configuredKeys) {
     const reset = configResetValue(key);
-    if (reset !== undefined) args.push('-c', `${key}=${reset}`);
+    if (reset !== undefined) entries.push([key, reset]);
   }
-  return args;
+  return entries;
+};
+
+export const managedHttpsConfigArgs = (rawEndpoint: string, configuredKeys: readonly string[]) => managedHttpsConfig(rawEndpoint, configuredKeys)
+  .flatMap(([key, value]) => ['-c', `${key}=${value}`]);
+
+export const managedHttpsConfigEnv = (rawEndpoint: string, configuredKeys: readonly string[]) => {
+  const entries = managedHttpsConfig(rawEndpoint, configuredKeys);
+  const env: NodeJS.ProcessEnv = { GIT_CONFIG_COUNT: String(entries.length) };
+  entries.forEach(([key, value], index) => {
+    env[`GIT_CONFIG_KEY_${index}`] = key;
+    env[`GIT_CONFIG_VALUE_${index}`] = value;
+  });
+  return env;
 };
 
 export const applyManagedSshKey = (env: NodeJS.ProcessEnv, key: SshKeySnapshot) => {
