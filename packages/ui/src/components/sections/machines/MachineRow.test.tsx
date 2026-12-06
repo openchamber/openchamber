@@ -91,7 +91,7 @@ test('shows one row per project, the offline and revoked states with their actio
     expect(button('Set up with your account')).toBeUndefined();
 
     await render(machine({ linked: false, reach: 'unreachable', errorCode: 'account_access_revoked', error: 'Account access was revoked on this computer' }));
-    expect(host.textContent).toContain("Workshop revoked this computer's access. Turn it back on there, or connect again with a link.");
+    expect(host.textContent).toContain("Workshop revoked this computer's access. To connect again, create a new link on Workshop.");
     expect(host.textContent).toContain('Connected');
   } finally {
     await act(async () => root.unmount());

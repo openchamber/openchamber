@@ -170,12 +170,13 @@ export function registerNodesRoutes(app: Application, { express, getHost, blocke
 
   app.post(`${NODES_ROUTE}/:id/retry`, (req, res) => withHost(res, async (host) => {
     const nodeId = nodeIdOf(req.params.id);
-    const node = nodeId ? await host.retry(nodeId) ?? await host.link(nodeId) : null;
+    const probed = nodeId ? await host.retry(nodeId) : null;
+    const node = nodeId && (!probed || probed.reach === 'refused') ? await host.link(nodeId) ?? probed : probed;
     if (!node) {
       res.status(404).json({ error: 'There is no such machine', code: 'node_not_found' });
       return;
     }
-    const renewed = node.source === 'account' && node.reach === 'refused' && (node.errorCode === 'node_refused' || node.errorCode === 'account_access_revoked')
+    const renewed = node.source === 'account' && node.reach === 'refused' && node.errorCode === 'node_refused'
       ? await renewAccountNode?.(node.id, node.serverId)
       : null;
     res.json({ node: renewed ?? node });

@@ -406,7 +406,10 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
   const link = (nodeId: string | null = null) => oneChangeAtATime(async () => {
     if (isBlocked()) throw new NodeError('refused_by_policy', 'The administrator turned off other machines');
     const pending = (await registry.machines()).filter((node) => (nodeId === null || node.id === nodeId) && needsLink(node));
-    for (const node of pending) await linkOne(node);
+    for (const node of pending) {
+      const linked = await linkOne(node);
+      if (nodeId && linked?.id === node.id && isHubLinked(node)) await probe(node.id, true);
+    }
     for (const node of await registry.list()) if (states.get(node.id)?.errorCode === 'ssh_not_connected') void probe(node.id, true);
     const hostId = pending[0]?.windows?.[0]?.hostId;
     const found = nodeId === null ? undefined : (await registry.machines()).find((node) => node.id === nodeId || (hostId !== undefined && node.windows?.some((window) => window.hostId === hostId)));

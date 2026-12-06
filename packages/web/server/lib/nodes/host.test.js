@@ -4,9 +4,12 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 
+import express from 'express';
+import request from 'supertest';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { createNodesHost } from './host.js';
+import { registerNodesRoutes } from './http.js';
 import { createNodeRegistry } from './registry.js';
 import { createDesktopWindows } from './windows.js';
 
@@ -21,10 +24,13 @@ const startMachine = (serverId) => new Promise((resolve) => {
   const server = http.createServer((req, res) => {
     req.resume();
     if (req.url !== '/health') authorizations.push(req.headers.authorization ?? null);
-    if (machine.exchangeRefused && req.url === '/api/client-auth/clients/hub-exchange') {
-      return res.writeHead(403).end(JSON.stringify({ code: 'account_access_revoked' }));
+    if (req.url === '/api/client-auth/clients/hub-exchange') {
+      if (machine.exchangeRefused) return res.writeHead(403).end(JSON.stringify({ code: 'account_access_revoked' }));
+      if (machine.exchangeToken) return res.writeHead(201).end(JSON.stringify({ client: { id: 'renewed-hub', clientKind: 'hub' }, token: machine.exchangeToken }));
     }
-    if (machine.refuses && req.url !== '/health') return res.writeHead(401).end('{}');
+    if (machine.refuses && req.url !== '/health' && (!machine.exchangeToken || req.headers.authorization !== `Bearer ${machine.exchangeToken}`)) {
+      return res.writeHead(401).end('{}');
+    }
     const body = req.url === '/health' ? { serverId }
       : req.url === '/api/openchamber/node/status' ? { v: 1, serverId, name: 'studio', version: '9.9.9', platform: 'linux', capabilities: [], slots: { total: 1, busy: 0, free: 1 } }
         : req.url === '/api/openchamber/node/projects' ? { projects: [] } : { ok: true };
@@ -38,23 +44,33 @@ const startMachine = (serverId) => new Promise((resolve) => {
 
 const fakeRelay = { allows: () => false, connection: () => { throw new Error('no relay'); }, wake: () => undefined, retire: () => undefined, close: () => undefined };
 
-it('shows the account link refusal on a saved window with or without a previously linked hub', async () => {
+it('reports the account link refusal when retrying a saved window with or without a previously linked hub', async () => {
   const studio = await startMachine('srv-studio');
   studio.exchangeRefused = true;
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-link-refusal-'));
   const registry = createNodeRegistry({ directory });
   const windows = createDesktopWindows({ directory });
   const host = createNodesHost({ registry, hubIdentity: async () => ({ serverId: 'hub', label: 'hub', version: '1' }), controlDirectory: null, installSpec: () => '', relayClient: { appVersion: '1', platform: 'test' }, relay: fakeRelay, isBlocked: () => false });
+  const app = express();
+  const renewAccountNode = vi.fn(async () => null);
+  registerNodesRoutes(app, { express, getHost: () => host, renewAccountNode });
+  const retry = async (id) => (await request(app).post(`/api/openchamber/nodes/${id}/retry`).expect(200)).body.node;
   try {
     await windows.writeHosts([{ id: 'studio', label: 'Studio', url: studio.url, clientToken: 'oc_client_window' }]);
     const [pending] = await registry.machines();
-    expect(await host.link(pending.id)).toMatchObject({ linked: false, errorCode: 'account_access_revoked' });
+    expect(await retry(pending.id)).toMatchObject({ linked: false, errorCode: 'account_access_revoked' });
 
-    const { node } = await registry.add({ name: 'studio', serverId: 'srv-studio', source: 'desktop', routes: [{ kind: 'direct', url: studio.url }], clientId: 'hub', token: 'oc_client_hub', last: null }, { recordId: pending.id });
+    const { node } = await registry.add({ name: 'studio', serverId: 'srv-studio', source: 'account', routes: [{ kind: 'direct', url: studio.url }], clientId: 'hub', token: 'oc_client_hub', last: null }, { recordId: pending.id });
     studio.refuses = true;
-    expect(await host.retry(node.id)).toMatchObject({ reach: 'refused' });
-    expect(await host.link(node.id)).toMatchObject({ linked: true, reach: 'refused', errorCode: 'account_access_revoked' });
+    expect(await retry(node.id)).toMatchObject({ linked: true, reach: 'refused', errorCode: 'account_access_revoked' });
+    expect(studio.authorizations.filter((authorization) => authorization === 'Bearer oc_client_window')).toHaveLength(2);
     expect(await host.list()).toMatchObject([{ id: node.id, errorCode: 'account_access_revoked' }]);
+    expect(renewAccountNode).not.toHaveBeenCalled();
+
+    studio.exchangeRefused = false;
+    studio.exchangeToken = 'oc_client_renewed';
+    expect(await retry(node.id)).toMatchObject({ id: node.id, linked: true, reach: 'online', errorCode: null });
+    expect(await registry.tokenOf(node.id)).toBe(studio.exchangeToken);
   } finally {
     host.close();
     fs.rmSync(directory, { recursive: true, force: true });

@@ -58,7 +58,7 @@ The hub links every window that has no hub half: at start, and whenever the desk
 
 An SSH window reaches the machine through the route `{ kind: 'forward', hostId }`: the hub asks the desktop shell (`desktopSshForward`, a start option in the same process or a `sshForward.open` request over the server service's control channel) for the local port of that SSH instance's forward. The shell answers only the port of a forward that is already up; the hub never starts an SSH connection (install, remote server start, askpass). SSH connects only for the window's start-up default or when the person connects it. Until then the route fails with `ssh_not_connected`, and the machine's row says to connect it to see its sessions. When a forward becomes ready the shell asks the hub to link again, which also re-probes machines waiting on it.
 
-When the target refuses a window's hub exchange with `account_access_revoked`, the hub keeps the refusal on the Machines row. For a previously linked machine it explains why linking failed while the old hub token is still refused; the window keeps its own connection status.
+Retry links again when the machine refuses its hub token and still has a saved window. If the target refuses the window's hub exchange with `account_access_revoked`, Retry returns that refusal for the Machines row. The window keeps its own connection status.
 
 ## Probing
 

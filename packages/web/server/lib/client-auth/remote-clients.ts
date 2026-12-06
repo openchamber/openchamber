@@ -317,9 +317,14 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
         return { revoked: true, client: localDesktop };
       }
       if (!client) return { revoked: false };
-      if (denyAccountAccess && client.accountId && client.proofDeviceId && !client.denyAccountAccess) {
-        client.denyAccountAccess = true;
-        client.denyAccountAccessScope = accountAccessScopeOf(client);
+      if (denyAccountAccess && !client.denyAccountAccess) {
+        const access = accountAccessIdentityOf(client, store.clients);
+        if (access.accountId && access.proofDeviceId) {
+          client.accountId = access.accountId;
+          client.proofDeviceId = access.proofDeviceId;
+          client.denyAccountAccess = true;
+          client.denyAccountAccessScope = accountAccessScopeOf(access);
+        }
       }
       const sameAccess = store.clients.filter((entry) => entry.id === client.id || (client.denyAccountAccess
         && deniesAccountAccess(client, accountAccessIdentityOf(entry, store.clients))));

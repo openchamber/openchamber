@@ -152,6 +152,32 @@ describe('letting the account\'s other machines use this computer', () => {
     }
   });
 
+  it('keeps a revoked account hub exchange blocked when the window renews its own token', async () => {
+    const computer = await makeComputer({ isServer: true });
+    const exchange = (app, token) => request(app).post('/api/client-auth/clients/hub-exchange')
+      .set('authorization', `Bearer ${token}`).send({ hubServerId: HUB });
+    const { body: window } = await computer.redeem('desktop').expect(200);
+    const { body: hub } = await exchange(computer.app, window.clientToken).expect(201);
+    expect(await computer.signedIn(hub.token)).toBe(true);
+
+    await computer.revoker.revoke([hub.client.id], 'client access revoked', true);
+    expect(await computer.signedIn(hub.token)).toBe(false);
+    expect(await computer.signedIn(window.clientToken)).toBe(true);
+    const refused = await exchange(computer.app, window.clientToken).expect(403);
+    expect(refused.body.code).toBe('account_access_revoked');
+
+    const { body: renewed } = await computer.redeem('desktop').expect(200);
+    await computer.clients.purgeRevokedClients();
+    const restarted = await makeComputer({ isServer: true, dataDir: computer.dir });
+    expect(await restarted.signedIn(window.clientToken)).toBe(false);
+    expect(await restarted.signedIn(renewed.clientToken)).toBe(true);
+    const stillRefused = await exchange(restarted.app, renewed.clientToken).expect(403);
+    expect(stillRefused.body.code).toBe('account_access_revoked');
+    expect((await restarted.redeem('hub').expect(403)).body.code).toBe('account_access_revoked');
+    const paired = await restarted.clients.createClient({ clientKind: 'hub', authMethod: 'pairing', dedupeKey: `hub:${HUB}` });
+    expect(await restarted.signedIn(paired.token)).toBe(true);
+  });
+
   it('turning it off revokes the account hubs already in, and only a person here can change it', async () => {
     const computer = await makeComputer({ isServer: true });
     const hub = (await computer.redeem('hub')).body.clientToken;
