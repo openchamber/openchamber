@@ -29,11 +29,11 @@ grant redeem route belong to `client-auth`; push sealing and sending belong to
 - The UI never receives a token or a device code. Routes and the event carry
   the public status only; the device code stays in memory on the server.
 - `endpoint.ts` decides whether accounts exist: `OPENCHAMBER_ACCOUNT_API_URL`
-  names an API (our team's builds point it at staging), else
-  `ACCOUNTS_LAUNCHED` decides, and it is `false` until the public launch. With
-  no API the status is `not_launched`, every action answers 404, and no timer
+  names an API, else `ACCOUNTS_LAUNCHED` decides, and it is `false`. With no
+  API the status is `not_launched`, every action answers 404, and no timer
   touches the network. The phone app reads the same function at build time
-  (`vite.config.ts`, `__OPENCHAMBER_ACCOUNT_API__`).
+  (`vite.config.ts`), and a link can set it on the device
+  (`packages/ui/src/lib/account/DOCUMENTATION.md`).
 - Enterprise mode wins over everything and is read at use time, before every
   call to the account API, so a check already running stops when the mode
   turns on: status `enterprise_mode`, actions 403 `code: 'enterprise_mode'`,
@@ -363,14 +363,14 @@ email. The app links to `{site}/account/` and revokes only itself.
 The account links its devices to the update check's install id so per-person
 usage can be counted; an opt-in would leave it mostly empty. Signing in is the
 person's own choice to be known to the service, so the id is sent at sign-in
-(and, from OPE-385, with each heartbeat) whatever the usage-reporting switch
+(and with each heartbeat) whatever the usage-reporting switch
 says. Enterprise mode still sends nothing.
 
 ### Why the server keeps the token and not the window
 
 Every window of a server (desktop, a browser on the LAN, a phone through the
-relay) is the same device to the account, and later account features run on
-the server without a window open. The browser would also have to hold a
+relay) is the same device to the account, and account work runs on the
+server without a window open. The browser would also have to hold a
 bearer token in page storage. The UI asks the server; the server calls the
 API.
 
@@ -386,8 +386,8 @@ it finish.
 The account API tells a device it was revoked only by answering its token with
 401. The server checks every five minutes, ten seconds after start, and when
 the Account page opens. A push through the relay control socket would need the
-API to reach the relay, which phase 1 does not change; the instance heartbeat
-(OPE-385) replaces this check with the same rule.
+API to reach the relay, which it does not; the instance heartbeat applies the
+same rule.
 
 ### Why the UI reads the status again when the event stream reconnects
 
@@ -410,7 +410,7 @@ then sign in, list its machines and ask for connect grants, which is how a new
 phone reaches its machines in one tap. The moment it connects to a server, that
 server's policy rules again: in enterprise mode the account page says accounts
 are off there and no account call leaves the phone while that server is active
-(maintainer decision, OPE-386).
+(maintainer decision).
 
 ### Why a reinstalled phone starts signed out
 
