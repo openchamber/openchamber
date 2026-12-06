@@ -86,10 +86,7 @@ import {
   isInputHistoryLimit,
   isInputHistoryScope,
 } from './input-history-scope.js';
-
-const largeTextPasteBehaviorSchema = z.string().trim().pipe(z.enum(['ask', 'attach', 'inline', 'inline-double-paste']));
-const documentAttachBehaviorSchema = z.string().trim().pipe(z.enum(['ask', 'save', 'convert']));
-const fileEditorKeymapSchema = z.string().trim().pipe(z.enum(['default', 'vim']));
+import { sanitizeEnumSettings, type EnumSettingsFields } from './settings-enums.js';
 
 const AGENT_TOOL_BOOLEAN_KEYS = [
   'agentControlToolEnabled', 'agentScheduleToolEnabled', 'agentMemoryToolEnabled', 'agentMemoryDreamingEnabled',
@@ -176,6 +173,7 @@ export type SanitizedSettings = Partial<Record<BooleanSettingsKey, boolean>>
   & Partial<Record<ClearableStringSettingsKey, string | undefined>>
   & Partial<Record<NumberSettingsKey, number>>
   & Partial<Record<StringArraySettingsKey, string[]>>
+  & EnumSettingsFields
   & {
     themeVariant?: 'light' | 'dark';
     inputHistoryScope?: 'session' | 'global';
@@ -190,9 +188,6 @@ export type SanitizedSettings = Partial<Record<BooleanSettingsKey, boolean>>
     sidebarPinLists?: { id: string; name: string }[];
     draftStarters?: { type: 'command' | 'skill'; name: string }[];
     fileTreeSide?: 'left' | 'right';
-    largeTextPasteBehavior?: 'ask' | 'attach' | 'inline' | 'inline-double-paste';
-    documentAttachBehavior?: 'ask' | 'save' | 'convert';
-    fileEditorKeymap?: 'default' | 'vim';
     sessionGoalChecker?: 'classifier' | 'small-model';
     notificationMode?: 'always' | 'hidden-only';
     notificationTemplates?: object;
@@ -720,12 +715,7 @@ export const createSettingsHelpers = (dependencies: SettingsHelpersDependencies)
     if (candidate.terminalOpenOnProjectAction === true || candidate.terminalOpenOnProjectAction === false) {
       result.terminalOpenOnProjectAction = candidate.terminalOpenOnProjectAction;
     }
-    const largeTextPasteBehavior = largeTextPasteBehaviorSchema.safeParse(candidate.largeTextPasteBehavior);
-    if (largeTextPasteBehavior.success) result.largeTextPasteBehavior = largeTextPasteBehavior.data;
-    const documentAttachBehavior = documentAttachBehaviorSchema.safeParse(candidate.documentAttachBehavior);
-    if (documentAttachBehavior.success) result.documentAttachBehavior = documentAttachBehavior.data;
-    const fileEditorKeymap = fileEditorKeymapSchema.safeParse(candidate.fileEditorKeymap);
-    if (fileEditorKeymap.success) result.fileEditorKeymap = fileEditorKeymap.data;
+    Object.assign(result, sanitizeEnumSettings(candidate));
     if (isString(candidate.fileEditorVimMappings)) {
       result.fileEditorVimMappings = candidate.fileEditorVimMappings.slice(0, 10_000);
     }
