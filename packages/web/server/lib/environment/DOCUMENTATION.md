@@ -174,10 +174,12 @@ token, PATH entries it needs) are applied after the user's variables and win.
   repository-location variables (GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE, ...):
   OpenChamber names the repository each command works on.
   `GIT_TERMINAL_PROMPT` stays `0`.
-- **Enterprise mode** (`../enterprise-mode.js`): nothing from this module
-  reaches OpenCode or an agent's shell command, since a variable can carry a
-  provider key. Git, the
-  terminal and exec still get the variables; they stay on this machine.
+- **Enterprise mode** (`../enterprise-mode.js`): no environment variables
+  from this module reach OpenCode or an agent's shell command, since a
+  variable can carry a provider key. Git, the terminal and exec still get
+  the variables; they stay on this machine. The Store fallback still applies:
+  it only selects a local executable and respects a shell set by the
+  administrator in OpenCode's system config.
 
 ## Runtimes
 
