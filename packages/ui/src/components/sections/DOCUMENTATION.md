@@ -453,17 +453,19 @@ unmounting the row then cancelled the attempt: the first Connect did nothing
 visible and only the second one opened the consent page. The Integrations
 catalog keeps its sign-in row the same way.
 
-The redirect paste field stays open if a status check loses its connection.
-The check backs off until it gets a reply: losing a read does not end the
-attempt on the server. A failed or missing attempt still closes the field, as
-does Cancel.
-
 The detail page looks up the integration for a failed server or a configured
 remote server with `oauth !== false`. An absent `oauth` field is included:
 OpenCode can discover OAuth without an explicit config entry. The lookup is
 scoped to the selected server's directory and stops after 9 reads spaced
 750 ms apart, including when a header/token-auth remote server has no OAuth
 integration. Leaving the selection discards the result.
+
+### Why only paste attempts retry a lost status read
+
+Only paste attempts back off and retry a lost status read because the user needs
+to return from the browser with the redirect address while the server is still
+waiting for it. A server reply that says the attempt failed, expired, or is
+missing ends the wait immediately because it settles the attempt, as does Cancel.
 
 ### Why opening an OAuth server can retry the connection
 
