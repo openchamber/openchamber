@@ -5,6 +5,7 @@ import { ButtonTooltip } from '@/components/ui/action-toolbar';
 import { Icon } from '@/components/icon/Icon';
 import { useI18n } from '@/lib/i18n';
 import { abortIntegrate, continueIntegrate, listIntegrateConflicts, type IntegrateConflict } from '@/lib/git/integrateWorktreeCommits';
+import { machinePathOf } from '@/lib/locations/location';
 import { loadMagicPrompts } from '@/lib/magicPrompts';
 import { normalizePath } from '@/lib/pathNormalization';
 import { resolveProjectForDirectory, resolveProjectForSessionDirectory } from '@/lib/projectResolution';
@@ -39,20 +40,22 @@ export const IntegrateConflictCard: React.FC<{
 
   const buildConflictContext = React.useCallback(async (payload: IntegrateConflict) => {
     const prompts = await loadMagicPrompts(payload.state.repoRoot);
+    const repoRoot = machinePathOf(payload.state.repoRoot);
+    const tempWorktreePath = machinePathOf(payload.state.tempWorktreePath);
     const visibleText = prompts.render('git.integrate.cherrypick.resolve.visible', {
       current_commit: payload.state.currentCommit,
       target_branch: payload.state.targetBranch,
     });
     const instructionsText = prompts.render('git.integrate.cherrypick.resolve.instructions', {
-      repo_root: payload.state.repoRoot,
-      temp_worktree_path: payload.state.tempWorktreePath,
+      repo_root: repoRoot,
+      temp_worktree_path: tempWorktreePath,
       source_branch: payload.state.sourceBranch,
       target_branch: payload.state.targetBranch,
       current_commit: payload.state.currentCommit,
     });
     const payloadText = `Cherry-pick conflict context (JSON)\n${JSON.stringify({
-      repoRoot: payload.state.repoRoot,
-      tempWorktreePath: payload.state.tempWorktreePath,
+      repoRoot,
+      tempWorktreePath,
       sourceBranch: payload.state.sourceBranch,
       targetBranch: payload.state.targetBranch,
       currentCommit: payload.state.currentCommit,
