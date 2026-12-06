@@ -1,7 +1,7 @@
 
 import { compact, partIds, type FilePart, type FormRequest, type Message, type Metadata, type ModelSelection, type Part, type PermissionRequest, type Session, type SyntheticMessage, type TextPart, type UserMessage } from "@/lib/opencode/model"
 import { compactHistoryFile, historyFilesForDraft } from "@/lib/opencode/history-image"
-import { descendantRevertCutoff, stageRevertRemovingFolders } from "./revert-stage"
+import { descendantRevertCutoff, revertTurns, stageRevertRemovingFolders, type RevertTurn } from "./revert-stage"
 import { attachmentBasename, withMissingCitations } from "@/lib/attachmentIdentity"
 import { isAutoModel } from "@/lib/routing/autoModel"
 import { Binary } from "./binary"
@@ -560,10 +560,10 @@ async function findSessionMessageById(sessionId: string, messageId: string, dire
   return found?.info ?? null
 }
 
-async function stageAndReadRevert(sessionId: string, messageId: string, since: number, directory: string | null | undefined, assertRuntime: () => void): Promise<{ session: Session; staged: NonNullable<Session["revert"]> }> {
+async function stageAndReadRevert(sessionId: string, messageId: string, turns: RevertTurn[], directory: string | null | undefined, assertRuntime: () => void): Promise<{ session: Session; staged: NonNullable<Session["revert"]> }> {
   const key = revertKey(sessionId)
   unreconciledReverts.add(key)
-  const staged = await stageRevertRemovingFolders(sessionId, messageId, since, directory, assertRuntime)
+  const staged = await stageRevertRemovingFolders(sessionId, messageId, turns, directory, assertRuntime)
   assertRuntime()
   const session = await opencodeClient.getSession(sessionId, directory)
   assertRuntime()
@@ -581,7 +581,7 @@ async function cascadeRevertToDescendants(descendants: DescendantSession[], cuto
       assertRuntime()
       const target = firstUserMessageAtOrAfter(messages, cutoff)
       if (!target) continue
-      const { session: reverted } = await stageAndReadRevert(session.id, target.id, target.time.created, directory, assertRuntime)
+      const { session: reverted } = await stageAndReadRevert(session.id, target.id, revertTurns(messages, target.time.created), directory, assertRuntime)
       mirrorSessionIntoLiveStores(reverted, directory)
     } catch (error) {
       assertRuntime()
@@ -2560,7 +2560,7 @@ async function stageRevertToMessage(sessionId: string, messageId: string): Promi
 
   try {
     await cascadeRevertToDescendants(getDescendantSessions(sessionId), descendantRevertCutoff(latestState, targetMessage), assertRuntime)
-    const { session: revertedSession, staged } = await stageAndReadRevert(sessionId, revertMessageID, targetMessage.time.created, directory, assertRuntime)
+    const { session: revertedSession, staged } = await stageAndReadRevert(sessionId, revertMessageID, revertTurns(messages, targetMessage.time.created), directory, assertRuntime)
     const updated = [...store.getState().session]
     const idx = updated.findIndex((s) => s.id === sessionId)
     if (idx >= 0) {

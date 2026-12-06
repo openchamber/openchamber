@@ -2,6 +2,7 @@ import { GIT_LAUNCH_DIRECTORY, gitArgsIn } from '../git/git-launch.js';
 import type nodeFsPromises from 'node:fs/promises';
 import type nodePath from 'node:path';
 import type { GitProcess, StartGit } from '../git-process/index.js';
+import { readUntrackedFolders } from './reverted-folders.js';
 
 interface FsSearchOptions {
   fsPromises: Pick<typeof nodeFsPromises, 'readdir'>;
@@ -369,6 +370,10 @@ const listGitIgnoredFolders = async (startGit: StartGit, gitBinary: string, dire
   const output = await readGitOutput(startGit, gitBinary, directory, ['ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z'], timeoutMs);
   return new Set(output.split('\0').filter(Boolean).map((entry) => entry.replace(/\/$/, '').normalize('NFC')));
 };
+
+export const listUntrackedFolders = (startGit: StartGit, gitBinary: string, directory: string, timeoutMs: number) => (
+  readUntrackedFolders((args) => readGitOutput(startGit, gitBinary, directory, args, timeoutMs))
+);
 
 export const readIgnoredFoldersWithin = (startGit: StartGit, gitBinary: string, timeoutMs: number) => {
   const readsEnd = Date.now() + timeoutMs;
