@@ -1152,6 +1152,24 @@ OpenChamber offers no managed transfer actions to the agent and does not
 intercept its shell; `gh` and `glab` are its own to run when they are
 installed.
 
+## Managed credential for a remote without a binding
+
+`remote-credential.ts` serves Git runs OpenChamber starts outside planned
+operations on a URL no repository binding names yet: a satellite's clone and
+fetch (`../nodes/satellites-git.ts`) and an extension install with a selected
+identity (`../guests/clone.ts`). `proposeRemoteIdentity` picks the identity the
+clone dialog proposes for that URL (`proposeIdentityForHost` in the shared UI):
+one whose account is on the URL's host, else the default identity
+(`defaultGitIdentityId`), counting only identities whose transport fits the URL
+(an account needs HTTPS, a managed key needs SSH). It does not read an
+instance's separate SSH address, so an account on a self-hosted instance whose
+SSH host differs is matched only as the default identity. A managed key runs
+SSH through `ssh-wrapper.js` with a snapshot of the key, an account gets a
+one-use broker lease; each is resolved through the same credential resolver
+as planned operations, so the endpoint checks are the same, and released after
+the run. No identity, or the System one, leaves the run to the person's own Git
+setup.
+
 ## Internal Helpers
 
 The following functions are internal helpers used by exported functions:

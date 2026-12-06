@@ -9,7 +9,9 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { createWorktree, runGitCommand, waitForActiveWorktreeBootstrap } from '../git/service.js';
 import { createSatellites, satelliteSessionDirectory } from '../node-self/satellite.js';
 import { createSettingsWriteQueue } from '../settings/settings-write-queue.js';
-import { satelliteGit } from './satellites-git.js';
+import { createSshCredentialReference } from '../git/credential-resolver.js';
+import { createRemoteCredentials } from '../git/remote-credential.js';
+import { satelliteGit, shareSatelliteCredentials } from './satellites-git.js';
 import { registerSatelliteBindingRoutes } from './satellites-routes.js';
 import { createSatelliteBindings } from './satellites.js';
 import { listIgnoredFiles, satelliteStartDirectory, upsertSatelliteProject } from './satellites-wiring.js';
@@ -17,6 +19,7 @@ import { listIgnoredFiles, satelliteStartDirectory, upsertSatelliteProject } fro
 const directories = [];
 afterEach(async () => {
   vi.unstubAllEnvs();
+  shareSatelliteCredentials(null);
   await Promise.all(directories.splice(0).map((directory) => fs.rm(directory, { force: true, recursive: true })));
 });
 
@@ -144,6 +147,52 @@ it.runIf(process.platform === 'linux')('cancels a stuck Git clone and its creden
   const state = await fs.readFile(`/proc/${pid}/stat`, 'utf8').catch(() => null);
   expect(state === null || state.includes(') Z ')).toBe(true);
   expect(await fs.readdir(folder)).toEqual(['pid', 'transport']);
+});
+
+it.runIf(process.platform !== 'win32')('keeps a project the machine reaches only with its managed SSH key, and asks for sign-in while no identity carries one', async () => {
+  const folder = await fixture();
+  const source = path.join(folder, 'source');
+  const key = path.join(folder, 'managed-key');
+  const ssh = path.join(folder, 'ssh');
+  const dataDir = path.join(folder, 'data');
+  await fs.mkdir(source);
+  await fs.mkdir(dataDir);
+  await git(source, 'init', '-b', 'main');
+  await git(source, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '--allow-empty', '-m', 'Init');
+  await fs.writeFile(ssh, `#!/bin/sh\ncase " $* " in *" -i ${key} "*) exec git upload-pack "$SATELLITE_SOURCE" ;; esac\necho 'Permission denied (publickey).' >&2\nexit 255\n`, { mode: 0o700 });
+  await fs.writeFile(path.join(dataDir, 'git-identities.json'), JSON.stringify({ profiles: [{ id: 'deploy', name: 'Deploy', userName: 'Deploy', userEmail: 'deploy@example.invalid', account: null, transport: 'ssh', sshCredentialId: 'key-1' }] }), { mode: 0o600 });
+  vi.stubEnv('OPENCHAMBER_DATA_DIR', dataDir);
+  vi.stubEnv('GIT_SSH_COMMAND', `'${ssh}'`);
+  vi.stubEnv('GIT_SSH_VARIANT', 'ssh');
+  vi.stubEnv('OPENCHAMBER_GIT_SSH_EXECUTABLE', ssh);
+  vi.stubEnv('SATELLITE_SOURCE', source);
+  let defaultIdentity = null;
+  const cleaned = [];
+  const resolve = vi.fn(async ({ credentialId, endpoint }) => {
+    expect(credentialId).toBe(createSshCredentialReference('key-1'));
+    return { mode: 'managed', transport: 'ssh', allowedEndpoint: endpoint, key: { privateKeyPath: key, cleanup: async () => { cleaned.push(credentialId); return true; } } };
+  });
+  shareSatelliteCredentials(createRemoteCredentials({ accounts: { readAccount: async () => null, credentialResolver: { resolve } }, readDefaultIdentityId: async () => defaultIdentity }));
+  const machine = createSatellites({
+    storeFile: path.join(folder, 'satellites.json'),
+    projectsRoot: async () => path.join(folder, 'projects'),
+    knownProjects: async () => [],
+    registerProject: async () => undefined,
+    git: satelliteGit,
+  });
+  const projects = [{ identity: 'example.invalid/fixtures/repo', cloneUrl: 'git@example.invalid:fixtures/repo.git' }];
+  try {
+    await machine.apply('hub-server-id-0000000000', projects);
+    await vi.waitFor(() => expect(machine.status()[0]).toMatchObject({ state: 'needs_sign_in' }), { timeout: 10_000 });
+    expect(resolve).not.toHaveBeenCalled();
+
+    defaultIdentity = 'deploy';
+    await machine.apply('hub-server-id-0000000000', projects);
+    await vi.waitFor(() => expect(machine.status()[0]).toMatchObject({ state: 'ready', directory: path.join(folder, 'projects', 'repo') }), { timeout: 10_000 });
+    expect(cleaned).toHaveLength(resolve.mock.calls.length);
+  } finally {
+    machine.close();
+  }
 });
 
 it('offers ignored files in subdirectories and ranks suggestions before the response cap', async () => {
