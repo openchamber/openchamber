@@ -30,7 +30,7 @@ export function SendProjectDialog({ directory, label, machineId = null, startSes
   directory: string;
   label: string;
   machineId?: string | null;
-  startSession?: { projectId: string } | null;
+  startSession?: { projectId: string; draftId: number } | null;
   onClose: () => void;
 }) {
   const { t } = useI18n();
@@ -56,9 +56,12 @@ export function SendProjectDialog({ directory, label, machineId = null, startSes
       });
       if (!isCurrentRuntime()) return;
       if (startSession) {
-        useSessionUIStore.getState().setNewSessionDraftTarget({ projectId: startSession.projectId, directoryOverride: result.key }, { force: true });
-        onClose();
-        return;
+        const draft = useSessionUIStore.getState().newSessionDraft;
+        if (draft?.open && draft.draftId === startSession.draftId && !draft.pendingWorktreeRequestId && !draft.bootstrapPendingDirectory) {
+          useSessionUIStore.getState().setNewSessionDraftTarget({ projectId: startSession.projectId, directoryOverride: result.key }, { force: true });
+          onClose();
+          return;
+        }
       }
       setSent(result);
     } catch (failure) {
@@ -160,7 +163,7 @@ export function SendProjectDialog({ directory, label, machineId = null, startSes
                 {machine ? t('machineWork.back') : t('machineWork.close')}
               </Button>
               {machine && (
-                <Button onClick={() => void send()} disabled={busy || !loaded}>
+                <Button onClick={() => void send()} disabled={busy || !loaded || machine.reach !== 'online'}>
                   <span className="size-4">{busy && <Spinner aria-hidden />}</span>
                   {t('machineWork.send.submit')}
                 </Button>

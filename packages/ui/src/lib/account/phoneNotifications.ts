@@ -8,7 +8,7 @@ import { useUIStore } from '@/stores/useUIStore';
 
 const DECLINED_KEY = 'openchamber.phoneNotificationsAsk.declined';
 
-export type PhoneNotificationsState = 'on' | 'off' | 'blocked';
+export type PhoneNotificationsState = 'on' | 'off' | 'blocked' | 'error';
 
 type Permission = 'granted' | 'denied' | 'prompt' | 'unknown';
 
@@ -32,10 +32,11 @@ export const readPhoneNotifications = async (): Promise<PhoneNotificationsState>
 
 export const turnOnPhoneNotifications = async (): Promise<PhoneNotificationsState> => {
   const plugin = (await pushPlugin().catch(() => null))?.plugin;
-  if (!plugin) return 'blocked';
+  if (!plugin) return 'error';
   let answer = await plugin.checkPermissions().catch(() => null);
-  if (answer?.receive !== 'granted' && answer?.receive !== 'denied') answer = await plugin.requestPermissions().catch(() => null);
-  if (answer?.receive !== 'granted') return 'blocked';
+  if (answer && answer.receive !== 'granted' && answer.receive !== 'denied') answer = await plugin.requestPermissions().catch(() => null);
+  if (!answer) return 'error';
+  if (answer.receive !== 'granted') return 'blocked';
   useUIStore.getState().setNativeNotificationsEnabled(true);
   return 'on';
 };

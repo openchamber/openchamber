@@ -32,6 +32,7 @@ const HUB_LOOKUP_MS = 5_000;
 const UNKNOWN_OWNER_MS = 30_000;
 const FORCED_LIST_GAP_MS = 1_000;
 const NOWHERE_MS = 5_000;
+const FIND_WAIT_MS = 4_000;
 
 const nextCursorSchema = z.string().min(1);
 const MACHINE_PATH = /^(?:\/|[A-Za-z]:\/)/;
@@ -65,12 +66,13 @@ const isRecord = (value: unknown): value is { [key: string]: unknown } => z.obje
 
 const fieldOf = (value: JsonValue | undefined, key: string) => (value !== undefined && isJsonObject(value) ? value[key] : undefined);
 
-export function createNodeSessions({ host, readHubProjects, hubHolds, hubProbeMs = HUB_PROBE_MS, hubLookupMs = HUB_LOOKUP_MS, logger = console, now = Date.now }: {
+export function createNodeSessions({ host, readHubProjects, hubHolds, hubProbeMs = HUB_PROBE_MS, hubLookupMs = HUB_LOOKUP_MS, findWaitMs = FIND_WAIT_MS, logger = console, now = Date.now }: {
   host: NodeSessionsHost;
   readHubProjects: () => Promise<HubProject[]>;
   hubHolds: (sessionId: string, signal: AbortSignal) => Promise<boolean | null>;
   hubProbeMs?: number;
   hubLookupMs?: number;
+  findWaitMs?: number;
   logger?: { warn?: (message: string) => void };
   now?: () => number;
 }) {
@@ -231,20 +233,32 @@ export function createNodeSessions({ host, readHubProjects, hubHolds, hubProbeMs
     return holderOf(sessionId);
   };
 
-  let forcedRead: Promise<void> | null = null;
-  let forcedAt = -Infinity;
-  const readListsNow = () => {
-    if (forcedRead) return forcedRead;
-    if (now() - forcedAt < FORCED_LIST_GAP_MS) return Promise.resolve();
-    forcedAt = now();
-    forcedRead = host.known().then(async (nodes) => {
+  type Scan = { listeners: Set<() => void>; done: Promise<boolean> };
+  let scan: Scan | null = null;
+  let scannedAt = -Infinity;
+  const scanLists = (): Scan | null => {
+    if (scan) return scan;
+    if (now() - scannedAt < FORCED_LIST_GAP_MS) return null;
+    scannedAt = now();
+    const listeners = new Set<() => void>();
+    const done = host.known().then(async (nodes) => {
       for (const node of nodes) readAt.delete(node.id);
-      await Promise.all(nodes.map(refresh));
-    }).catch(() => undefined).finally(() => { forcedRead = null; });
-    return forcedRead;
+      const read = await Promise.all(nodes.map((node) => refresh(node).then(() => {
+        for (const listener of listeners) listener();
+        return readAt.has(node.id);
+      })));
+      return read.every(Boolean);
+    }).catch(() => false).finally(() => { scan = null; });
+    scan = { listeners, done };
+    return scan;
   };
 
   const nowhereUntil = new Map<string, number>();
+  const rememberNowhere = (sessionId: string) => {
+    nowhereUntil.set(sessionId, now() + NOWHERE_MS);
+    if (nowhereUntil.size > NOT_ON_HUB_MEMORY) nowhereUntil.delete(nowhereUntil.keys().next().value ?? '');
+  };
+
   const findHolder = async (sessionId: string) => {
     const known = holderOf(sessionId);
     if (known !== null || index.isHostSessionId(sessionId) || host.isBlocked()) return known;
@@ -258,13 +272,30 @@ export function createNodeSessions({ host, readHubProjects, hubHolds, hubProbeMs
       });
     });
     if (index.isHostSessionId(sessionId) || !notOnHub.has(sessionId)) return null;
-    await readListsNow();
-    const holder = holderOf(sessionId);
-    if (holder === null) {
-      nowhereUntil.set(sessionId, now() + NOWHERE_MS);
-      if (nowhereUntil.size > NOT_ON_HUB_MEMORY) nowhereUntil.delete(nowhereUntil.keys().next().value ?? '');
-    }
-    return holder;
+    const current = scanLists();
+    if (!current) return holderOf(sessionId);
+    return new Promise<string | null>((resolve) => {
+      let settled = false;
+      const finish = (holder: string | null) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(deadline);
+        current.listeners.delete(check);
+        resolve(holder);
+      };
+      const check = () => {
+        const holder = holderOf(sessionId);
+        if (holder !== null) finish(holder);
+      };
+      const deadline = setTimeout(() => finish(holderOf(sessionId)), findWaitMs);
+      deadline.unref?.();
+      current.listeners.add(check);
+      void current.done.then((complete) => {
+        const holder = holderOf(sessionId);
+        if (holder === null && complete) rememberNowhere(sessionId);
+        finish(holder);
+      });
+    });
   };
 
   const forget = (nodeId: string) => {

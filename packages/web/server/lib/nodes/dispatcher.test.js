@@ -157,12 +157,15 @@ describe('routing', () => {
   });
 
   it('finds the machine of a session id the hub has not listed yet before it answers on the hub', async () => {
-    foundLater.set('ses_brand_new', NODE);
-    const answer = await send('/api/session/ses_brand_new/prompt', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: 'hi' }) });
+    foundLater.set('ses_brandNew01', NODE);
+    const answer = await send('/api/session/ses_brandNew01/prompt', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: 'hi' }) });
     expect(answer.status).toBe(200);
-    expect(machine.seen[0].url).toBe('/api/session/ses_brand_new/prompt');
-    const nowhere = await send('/api/session/ses_nowhere/message');
+    expect(machine.seen[0].url).toBe('/api/session/ses_brandNew01/prompt');
+    const nowhere = await send('/api/session/ses_nowhere01/message');
     expect(nowhere.status).toBe(299);
+    foundLater.set('active', NODE);
+    const collection = await send('/api/session/active');
+    expect(collection.status).toBe(299);
   });
 
   it('routes OpenChamber\'s own per-session routes by the same owner', async () => {

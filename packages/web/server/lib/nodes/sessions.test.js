@@ -226,10 +226,21 @@ describe('createNodeSessions', () => {
     expect(sessions.holderOf('fresh')).toBeNull();
     expect(await sessions.findHolder('fresh')).toBe(B);
     expect(await sessions.findHolder('hub-own')).toBeNull();
+    now += 2_000;
     const before = requests.length;
     expect(await sessions.findHolder('nowhere')).toBeNull();
     expect(await sessions.findHolder('nowhere')).toBeNull();
-    expect(requests.length - before).toBeLessThanOrEqual(2);
+    expect(requests.length - before).toBe(2);
+  });
+
+  it('answers as soon as one machine lists the id, without waiting for a slow one', async () => {
+    const lists = { [A]: [], [B]: [] };
+    const { host } = standIn({ lists });
+    const slow = host.request;
+    host.request = async (nodeId, request) => (nodeId === A ? new Promise(() => undefined) : slow(nodeId, request));
+    const sessions = createNodeSessions({ host, hubHolds: async () => false, readHubProjects: async () => [], logger: { warn: () => undefined }, findWaitMs: 60_000 });
+    lists[B] = [record('quick', '/srv/app')];
+    expect(await sessions.findHolder('quick')).toBe(B);
   });
 
   it('asks nothing when the hub has no machines', async () => {

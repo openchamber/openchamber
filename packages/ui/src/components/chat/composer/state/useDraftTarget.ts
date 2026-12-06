@@ -462,13 +462,13 @@ export function useDraftTarget(enabled: boolean) {
     }, [activeProjectId, projects, selectedDraftProject?.id, setActiveProjectIdOnly, setNewSessionDraftTarget]);
 
     const handleDraftDirectoryChange = React.useCallback((directory: string) => {
-        const sendFirst = sendFirstMachineOf(directory);
-        if (sendFirst !== null) {
-            if (selectedDraftProject) openMachineWorkDialog({ kind: 'send-project', directory: selectedDraftProject.path, label: draftProjectLabel ?? selectedDraftProject.path, machineId: sendFirst, startSession: { projectId: selectedDraftProject.id } });
-            return;
-        }
         const draft = useSessionUIStore.getState().newSessionDraft;
         if (draft?.pendingWorktreeRequestId || draft?.bootstrapPendingDirectory) {
+            return;
+        }
+        const sendFirst = sendFirstMachineOf(directory);
+        if (sendFirst !== null) {
+            if (selectedDraftProject && draft) openMachineWorkDialog({ kind: 'send-project', directory: selectedDraftProject.path, label: draftProjectLabel ?? selectedDraftProject.path, machineId: sendFirst, startSession: { projectId: selectedDraftProject.id, draftId: draft.draftId } });
             return;
         }
         if (!selectedDraftProject) {

@@ -66,10 +66,12 @@ export const describeNodeFailure = <Failure,>(error: Failure): UpstreamFailure =
 
 const outsideNode: UpstreamFailure = { status: 400, code: 'directory_outside_node', message: 'A request to a machine may name directories of that machine only.' };
 
+const SESSION_ID = /^ses_[A-Za-z0-9]{8,64}$/;
+
 const unknownSessionIdOf = (req: DirectoryRequest, url: URL, sessions: NodeDispatcherSessions) => {
   if (!url.pathname.toLowerCase().startsWith('/api/') || requestedDirectories(req, url).length > 0) return null;
   const sessionId = SESSION_ID_ROUTE.exec(url.pathname)?.[1];
-  return sessionId && sessions.holderOf(sessionId) === null ? sessionId : null;
+  return sessionId && SESSION_ID.test(sessionId) && sessions.holderOf(sessionId) === null ? sessionId : null;
 };
 
 export const nodeRouteOf = (req: DirectoryRequest, url: URL, sessions: NodeDispatcherSessions): NodeRoute => {

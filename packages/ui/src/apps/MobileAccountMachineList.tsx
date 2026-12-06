@@ -43,20 +43,22 @@ const AccountMachineRows: React.FC<{
   const { t } = useI18n();
   const { state, reload } = useAccountMachines(account.id);
   const { connectState, connect } = useAccountMachineConnect(account.id, connector, reload);
-  if (state.status !== 'ready') return null;
+  if (state.status === 'loading') return null;
+  const accountRow = (hint: string) => (
+    <MobileSheetSection title={showEmail ? t('settings.account.section.machinesOf', { email: account.email }) : t('mobile.connect.account.title')}>
+      <MobileSheetRow icon="user" onClick={onOpenAccount ?? undefined}>
+        <span className="block py-1.5">
+          <span dir="auto" className="oc-ui-start-align block truncate">{account.email}</span>
+          <span className="block whitespace-normal typography-micro font-normal text-muted-foreground">{hint}</span>
+        </span>
+      </MobileSheetRow>
+    </MobileSheetSection>
+  );
+  if (state.status === 'failed') return onOpenAccount ? accountRow(t('settings.account.machines.loadFailed')) : null;
   const machines = state.machines.filter((machine) => (isConnectable(machine) || machine.routeCheck === 'refused') && !machine.current && !savedIds.has(machine.instanceId ?? '') && !savedIds.has(machine.serverId ?? ''));
   if (machines.length === 0) {
     if (!onOpenAccount || state.machines.some((machine) => !machine.current && (isConnectable(machine) || machine.routeCheck === 'refused'))) return null;
-    return (
-      <MobileSheetSection title={showEmail ? t('settings.account.section.machinesOf', { email: account.email }) : t('mobile.connect.account.title')}>
-        <MobileSheetRow icon="user" onClick={onOpenAccount}>
-          <span className="block py-1.5">
-            <span dir="auto" className="oc-ui-start-align block truncate">{account.email}</span>
-            <span className="block truncate typography-micro font-normal text-muted-foreground">{t('mobile.connect.account.noMachines')}</span>
-          </span>
-        </MobileSheetRow>
-      </MobileSheetSection>
-    );
+    return accountRow(t('mobile.connect.account.noMachines'));
   }
   return (
     <MobileSheetSection title={showEmail ? t('settings.account.section.machinesOf', { email: account.email }) : t('mobile.connect.account.title')}>
