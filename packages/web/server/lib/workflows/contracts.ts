@@ -3,25 +3,37 @@ import type pathModule from 'node:path';
 
 import type { DispatchOutcome } from '../dispatch-results/runtime.js';
 import { isPlainObject, isString } from '../shared/guards.js';
+import type { summarizeRun } from './engine/report.js';
 import type { createLimiter } from './limiter.js';
-import type { summarizeRun } from './runtime.js';
 import type { runWorkflowSandbox } from './sandbox.js';
 import type { WorkflowRunStore, WorkflowRun, WorkflowAgent } from './store.js';
+import type { TriggerDetails } from './triggers/meta.js';
+
+export interface AgentModelRef {
+  providerID: string;
+  id: string;
+  variant?: string;
+}
 
 interface WorkflowAgentSessions {
   start: (input: {
     directory: string;
-    parentSessionId: string;
+    parentSessionId: string | null;
+    runId?: string;
+    defaults?: { model: AgentModelRef | null; agent: string | null };
     forkFromSessionId?: string | null;
     title: string;
     agent?: string | undefined;
     model?: string | undefined;
     allowTools?: string[];
+    readOnly?: boolean;
     text: string;
     signal: AbortSignal;
     onSession: (id: string) => void | Promise<void>;
+    onPrompt?: (afterIdleId: string | null) => void | Promise<void>;
   }) => Promise<{ sessionId: string; outcome: DispatchOutcome }>;
-  followUp: (input: { directory: string; sessionId: string; text: string; signal: AbortSignal }) => Promise<DispatchOutcome>;
+  followUp: (input: { directory: string; sessionId: string; text: string; signal: AbortSignal; onPrompt?: (afterIdleId: string | null) => void | Promise<void> }) => Promise<DispatchOutcome>;
+  attach: (input: { directory: string; sessionId: string; afterIdleId: string | null; signal: AbortSignal }) => Promise<DispatchOutcome>;
   interrupt: (directory: string, sessionId: string) => Promise<void>;
   readUsage: (input: { directory: string; sessionId: string }) => Promise<{
     model: string | null;
@@ -58,6 +70,32 @@ export interface WorkflowInput extends RunInput {
   overwrite?: unknown;
 }
 
+export type RunTrigger = NonNullable<WorkflowRun['trigger']>;
+
+export interface ProposeOptions {
+  approved?: boolean;
+  origin?: 'panel';
+  trigger?: RunTrigger;
+  note?: string;
+  argsLimit?: number;
+  readOnly?: boolean;
+  savedName?: string;
+  ownerless?: boolean;
+  argsMode?: 'check' | 'defaults';
+  fromTrigger?: boolean;
+}
+
+export interface TriggeredStart {
+  directory: string;
+  script: string;
+  args: { trigger: TriggerDetails };
+  trigger: RunTrigger;
+  note: string;
+  savedName: string;
+  argsLimit?: number;
+  readOnly?: boolean;
+}
+
 export interface WorkflowScope {
   sessionId?: string | null;
   directory?: string | null | undefined;
@@ -68,6 +106,17 @@ export interface AnswerSlot {
   schema: WorkflowSchema;
   submitted: boolean;
   value: unknown;
+  onSubmit?: () => void;
+}
+
+export interface WorkflowAnswerValue {
+  choice: string | null;
+  note: string;
+}
+
+export interface NamedCall {
+  sessionId: string | null;
+  seeded?: boolean;
 }
 
 export interface Execution {
@@ -75,12 +124,24 @@ export interface Execution {
   limiter: ReturnType<typeof createLimiter>;
   sessions: Set<string>;
   inflight: Set<Promise<WorkflowAgent['result']>>;
-  completed: Map<string, WorkflowAgent>;
-  consumed: Set<string>;
-  occurrences: Map<string, number>;
-  named: Map<string, string | null>;
+  calls: Map<string, Promise<WorkflowAgent['result']>>;
+  named: Map<string, NamedCall>;
+  askWaiters: Map<string, (answer: WorkflowAnswerValue) => void>;
   stopReason: string | null;
+  parkAs: 'waiting' | 'running' | null;
+  parkedOn: Set<string>;
+  parkTimer: ReturnType<typeof setTimeout> | null;
   sandbox: ReturnType<typeof runWorkflowSandbox> | null;
+  finished: Promise<void> | null;
+}
+
+export interface WorkflowQuestionChange {
+  type: 'waiting' | 'settled';
+  sessionId: string | null;
+  callId: string;
+  title?: string;
+  directory?: string;
+  restored?: boolean;
 }
 
 export interface Ending {
@@ -108,9 +169,12 @@ export interface WorkflowRuntimeOptions {
   agentSessions: WorkflowAgentSessions;
   postSynthetic: (sessionId: string, body: SyntheticReport) => Promise<void>;
   broadcast?: (event: { type: 'openchamber:workflow-run'; properties: { run: ReturnType<typeof summarizeRun> } }
-    | { type: 'openchamber:workflow-run-removed'; properties: { runId: string; parentSessionId: string } }) => void;
+    | { type: 'openchamber:workflow-run-removed'; properties: { runId: string; parentSessionId: string | null } }) => void;
   isEnabled?: () => Promise<boolean>;
   startsWithoutApproval?: (sessionId: string) => Promise<boolean>;
+  onQuestionChange?: (change: WorkflowQuestionChange) => void;
+  onTriggeredRunEnded?: (key: string) => void;
+  webhooksForcedReadOnly?: () => boolean;
   fsPromises: Pick<typeof fs, 'readFile' | 'access' | 'mkdir' | 'writeFile' | 'readdir'>;
   path: Pick<typeof pathModule, 'join' | 'relative' | 'dirname'>;
   now?: () => number;

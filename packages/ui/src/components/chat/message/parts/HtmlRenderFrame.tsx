@@ -45,7 +45,10 @@ import {
     type HtmlRenderAnswerState,
     type HtmlRenderKeyChord,
     type HtmlRenderSubmission,
+    withPageNote,
 } from './htmlRender';
+import { pageAnswerSummary } from '../../uiBlocks/answer';
+import { NoteOnlyButton, NoteToggle, ShortTextarea } from '../../uiBlocks/NoteField';
 import { useRenderPageHtml } from './renderPageImages';
 import { saveFile } from './saveFile';
 import { useHtmlRenderTheme } from './useHtmlRenderTheme';
@@ -248,7 +251,7 @@ function HtmlRenderDocument({
     );
 }
 
-function FullscreenPage({ partId, messageId, html, title, initialHeight, answerState, onSubmit, onDecline, decline }: {
+function FullscreenPage({ partId, messageId, html, title, initialHeight, answerState, onSubmit, onDecline, controls }: {
     partId: string;
     messageId: string;
     html: string;
@@ -257,7 +260,7 @@ function FullscreenPage({ partId, messageId, html, title, initialHeight, answerS
     answerState: HtmlRenderAnswerState;
     onSubmit: (submission: HtmlRenderSubmission) => Promise<void>;
     onDecline: () => void;
-    decline: React.ReactNode;
+    controls: React.ReactNode;
 }) {
     const [height, setHeight] = React.useState(initialHeight);
     const handleContentHeight = React.useCallback((contentHeight: number) => setHeight(Math.ceil(contentHeight)), []);
@@ -275,7 +278,7 @@ function FullscreenPage({ partId, messageId, html, title, initialHeight, answerS
                 onDecline={onDecline}
                 onContentHeight={handleContentHeight}
             />
-            {decline ? <div className="mt-2 shrink-0">{decline}</div> : null}
+            {controls ? <div className="shrink-0">{controls}</div> : null}
         </PageSelectionScope>
     );
 }
@@ -371,13 +374,15 @@ function HtmlRenderFrame({ part, html, title, ask }: HtmlRenderFrameProps) {
 
     const [sent, setSent] = React.useState<HtmlRenderSubmission | null>(null);
     const [submitting, setSubmitting] = React.useState(false);
+    const [note, setNote] = React.useState('');
+    const [noteOpen, setNoteOpen] = React.useState(false);
     const [decline, sendDecline] = usePageDecline(part.sessionID, part.callID);
     const answerState = React.useMemo<HtmlRenderAnswerState>(() => {
         if (ask.kind === 'answered') return { waiting: false, answer: ask.data };
         if (sent) return { waiting: false, answer: sent.data };
         return { waiting: ask.kind === 'waiting' && decline === 'idle', answer: null };
     }, [ask, sent, decline]);
-    const handleSubmit = React.useCallback(async (submission: HtmlRenderSubmission) => {
+    const deliverAnswer = React.useCallback(async (submission: HtmlRenderSubmission) => {
         setSubmitting(true);
         try {
             await answerRenderedPage({ sessionId: part.sessionID, callId: part.callID, ...submission });
@@ -390,6 +395,15 @@ function HtmlRenderFrame({ part, html, title, ask }: HtmlRenderFrameProps) {
             setSubmitting(false);
         }
     }, [part.callID, part.sessionID, t]);
+    const handleSubmit = React.useCallback(
+        (submission: HtmlRenderSubmission) => deliverAnswer(withPageNote(submission, note, t('chat.uiBlock.note.label'))),
+        [deliverAnswer, note, t],
+    );
+    const answerWithNoteOnly = React.useCallback(() => {
+        const trimmed = note.trim();
+        if (!trimmed) return;
+        deliverAnswer({ summary: pageAnswerSummary(`${t('chat.uiBlock.note.label')}: ${trimmed}`), data: { note: trimmed } }).catch(() => {});
+    }, [deliverAnswer, note, t]);
     const answeredSummary = ask.kind === 'answered' ? ask.summary : sent?.summary;
     const [scriptErrors, setScriptErrors] = React.useState<string[] | null>(null);
     const [notDrawnReport, setNotDrawnReport] = React.useState<'idle' | 'sending' | 'sent' | 'failed'>('idle');
@@ -409,6 +423,39 @@ function HtmlRenderFrame({ part, html, title, ask }: HtmlRenderFrameProps) {
     const declineButton = waiting && declineInPage === false
         ? <DeclinePageButton onDecline={sendDecline} disabled={submitting || decline === 'sending' || notDrawnReport === 'sending'} />
         : null;
+    const noteShown = waiting && !notDrawn && loadedHtml !== null;
+    const answerControls = noteShown || declineButton ? (
+        <>
+            {noteShown ? (
+                <div className="mt-2 flex flex-col gap-2" data-html-render-note="">
+                    {noteOpen ? (
+                        <ShortTextarea
+                            value={note}
+                            placeholder={t('chat.uiBlock.note.placeholder')}
+                            aria-label={t('chat.uiBlock.note.label')}
+                            disabled={submitting}
+                            onChange={(event) => setNote(event.target.value)}
+                            rows={2}
+                            autoFocus
+                        />
+                    ) : <NoteToggle onOpen={() => setNoteOpen(true)} />}
+                </div>
+            ) : null}
+            {declineButton || (noteShown && noteOpen) ? (
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                    {declineButton}
+                    {noteShown && noteOpen ? (
+                        <NoteOnlyButton
+                            className={declineButton ? undefined : 'px-0'}
+                            note={note}
+                            disabled={submitting || decline !== 'idle' || notDrawnReport === 'sending'}
+                            onAnswer={answerWithNoteOnly}
+                        />
+                    ) : null}
+                </div>
+            ) : null}
+        </>
+    ) : null;
     const blockRef = React.useRef<HTMLDivElement>(null);
     React.useEffect(() => {
         if (blocking) dispatchPageWaiting(blockRef.current);
@@ -418,7 +465,7 @@ function HtmlRenderFrame({ part, html, title, ask }: HtmlRenderFrameProps) {
         <div ref={blockRef} className="group/html-render my-2" data-waiting-page={blocking ? partId : undefined}>
         {isMobile ? null : (
             <div className={cn(
-                'flex h-6 items-center justify-end gap-0.5 opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover/html-render:opacity-100 pointer-coarse:opacity-100',
+                'flex h-6 items-center justify-end gap-0.5 opacity-0 transition-opacity duration-150 has-[:focus-visible]:opacity-100 group-hover/html-render:opacity-100 pointer-coarse:opacity-100',
                 annotation.isAnnotating && 'opacity-100',
             )}>
                 {canAnnotate ? (
@@ -473,7 +520,7 @@ function HtmlRenderFrame({ part, html, title, ask }: HtmlRenderFrameProps) {
                                     answerState={answerState}
                                     onSubmit={handleSubmit}
                                     onDecline={sendDecline}
-                                    decline={declineButton}
+                                    controls={answerControls}
                                 />
                             ) : null}
                         </DialogContent>
@@ -482,7 +529,7 @@ function HtmlRenderFrame({ part, html, title, ask }: HtmlRenderFrameProps) {
             )}
         </PageSelectionScope>
         {notDrawn ? <div className="typography-meta text-[var(--status-error)]" data-html-render-not-drawn="">{t('chat.htmlRender.pageNotDrawn')}</div> : null}
-        {declineButton ? <div className="mt-2">{declineButton}</div> : null}
+        {answerControls}
         <PageAskStatus
             ask={notDrawnSent && ask.kind !== 'not-drawn' ? { kind: 'not-drawn' } : decline === 'declined' && ask.kind === 'waiting' ? { kind: 'declined' } : ask}
             answeredSummary={answeredSummary}

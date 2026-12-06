@@ -2,6 +2,7 @@ export type TimelineRevealGate = {
   hold: () => (() => void) | null;
   extendCap: (ms: number) => void;
   close: () => void;
+  reopen: () => void;
   readonly holds: number;
   readonly capMs: number;
   onEmpty: (() => void) | null;
@@ -30,6 +31,10 @@ export const createTimelineRevealGate = (): TimelineRevealGate => {
     },
     close: () => {
       accepting = false;
+    },
+    reopen: () => {
+      accepting = true;
+      capMs = TIMELINE_REVEAL_CAP_MS;
     },
     get holds() {
       return holds;

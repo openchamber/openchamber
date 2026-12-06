@@ -5,6 +5,7 @@ import { OPERATOR_CHILD_KIND } from '../session-lineage.js';
 import type { LeadBriefStore } from './brief-store.js';
 import type { SessionMetadata } from '../openchamber-sessions/session-metadata-store.js';
 import type { TranslatedEvent } from '../event-stream/translate-v2.js';
+import { openDigest } from './metadata.js';
 import type { LeadDigest } from './metadata.js';
 import type { QuietCompaction } from '../event-stream/quiet-compaction.js';
 
@@ -83,6 +84,8 @@ const sleepThreshold = (window: number | null) => (
   window === null ? SLEEP_COMPACTION_MIN_TOKENS : Math.min(SLEEP_COMPACTION_MIN_TOKENS, window * SLEEP_COMPACTION_WINDOW_SHARE)
 );
 
+const SLEEP_NEWS_LINES = 5;
+
 const formatList = (items: readonly string[]) => items.map((item) => `- ${item}`).join('\n');
 
 export const sleepSummaryText = ({ sessionId, digest, children }: { sessionId: string; digest: LeadDigest | undefined; children: LeadChild[] | null }) => {
@@ -92,11 +95,13 @@ export const sleepSummaryText = ({ sessionId, digest, children }: { sessionId: s
       + ' as the lead rules describe. Read it when something below is not enough to go on.',
   ];
   if (digest) {
-    if (digest.needsYou.length > 0) {
-      sections.push(`Waiting on the user, as the digest last said:\n${formatList(digest.needsYou.map(({ question, recommended }) => (recommended ? `${question} (you recommended: ${recommended})` : question)))}`);
+    if (digest.questions.length > 0) {
+      sections.push(`Question cards waiting on the user, as the digest last had them (lead.digest without arguments returns them in full):\n${formatList(digest.questions.map(({ id, title, recommended }) => `${id}: ${title}${recommended ? ` (you recommended: ${recommended})` : ''}`))}`);
     }
-    if (digest.now.length > 0) sections.push(`Where each strand stood:\n${formatList(digest.now)}`);
-    if (digest.news.length > 0) sections.push(`News you had for the user:\n${formatList(digest.news)}`);
+    if (digest.tracks.length > 0) {
+      sections.push(`Tracks in the digest:\n${formatList(digest.tracks.map(({ id, title, line, sessionId }) => `${id}: ${[title, line].filter(Boolean).join(': ')}${sessionId ? ` (${sessionId})` : ''}`))}`);
+    }
+    if (digest.news.length > 0) sections.push(`The last news you wrote for the user:\n${formatList(digest.news.slice(-SLEEP_NEWS_LINES).map(({ text }) => text))}`);
     if (digest.suggestions.length > 0) sections.push(`Work you offered the user next:\n${formatList(digest.suggestions)}`);
   } else {
     sections.push('The digest was never written.');
@@ -197,7 +202,7 @@ export const createSessionLeadRuntime = ({
       quiet?.unmark(sessionId);
       return;
     }
-    if (hasBrief) pending.set(sessionId, { at: now(), digest: lead.digest });
+    if (hasBrief) pending.set(sessionId, { at: now(), digest: openDigest(lead) });
     try {
       await request(`/api/session/${encodeURIComponent(sessionId)}/compact`, directory, { method: 'POST', body: JSON.stringify({}) });
     } catch (error) {

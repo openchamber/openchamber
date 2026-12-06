@@ -84,6 +84,7 @@ jobs:
           bun run build:web-assets
           bun run prepare:opencode-server
           bun run verify:opencode-server
+          bun run build:notifier
           bun run bundle:main
           bun run rebuild:native
           ./node_modules/.bin/electron-builder --mac --arm64 --publish=never

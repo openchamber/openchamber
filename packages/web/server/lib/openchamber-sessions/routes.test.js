@@ -1103,6 +1103,31 @@ describe('openchamber session routes', () => {
     });
   });
 
+  it('creates a lead already marked, so its lead entries are synced before its first prompt', async () => {
+    sessionGetMock.mockImplementation(async ({ sessionID }) => ({ id: sessionID, location: { directory: '/repo/app' } }));
+    const sync = vi.fn(async () => true);
+    const service = createOpenChamberSessionService({
+      archiveStore: createMemoryArchiveStore(),
+      sessionMetadataStore: createMemorySessionMetadataStore(),
+      readSettingsFromDiskMigrated: async () => ({ projects: [{ id: 'proj_1', path: '/repo/app' }] }),
+      sanitizeProjects: (projects) => projects,
+      validateDirectoryPath: async (directory) => ({ ok: true, directory }),
+      buildOpenCodeUrl: (route) => `http://opencode.test${route}`,
+      getOpenCodeAuthHeaders: () => ({}),
+      waitForOpenCodeReady: vi.fn(async () => undefined),
+      sessionKnowledgeRuntime: { sync },
+    });
+    const result = await service.create({ directory: '/repo/app', prompt: 'Own the relay rewrite', model: 'openai/gpt-5.5', agent: 'build' }, { lead: true });
+
+    expect(sessionCreateMock).toHaveBeenCalledWith(expect.objectContaining({
+      metadata: { openchamber: { lead: { at: expect.any(Number) } } },
+    }));
+    expect(sync).toHaveBeenCalledWith('ses_123', '/repo/app', '');
+    expect(sessionCreateMock.mock.invocationCallOrder[0]).toBeLessThan(sync.mock.invocationCallOrder[0]);
+    expect(sync.mock.invocationCallOrder[0]).toBeLessThan(sessionPromptMock.mock.invocationCallOrder.at(-1));
+    expect(result).toMatchObject({ sessionId: 'ses_123', lead: true, promptDispatched: true });
+  });
+
   it('records on the prompt the session whose agent sent it, with its title', async () => {
     const { app } = createApp();
     sessionGetMock.mockImplementation(async ({ sessionID }) => ({ id: sessionID, title: 'PR triage', location: { directory: '/repo/app' } }));

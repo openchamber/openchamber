@@ -135,7 +135,7 @@ export class TimelineNoticeView {
                 expand: t('chat.sessionNotice.showDetails'), collapse: t('chat.sessionNotice.hideDetails'),
                 action: this.openAction(),
             });
-            this.drawGroup(details, true, info.id);
+            this.drawGroup(details, false, info.id);
         } else if (data?.kind === 'session') {
             this.sessionNotice ??= createSessionNotice(data.part.id);
             this.sessionNotice.update(data.part, data.notice, context);
@@ -229,7 +229,7 @@ export class TimelineNoticeView {
 
     private drawGroup(content: Node | undefined, canCut: boolean, messageId?: string) {
         const { notices, i18n: { t } } = this.context;
-        this.group ??= el('div', 'group/subagent-run');
+        this.group ??= el('div', 'group/subagent-run relative');
         syncAttribute(this.group, 'data-message-id', messageId);
         const nodes = content ? [content] : [];
         if (canCut && notices?.surface !== 'peek') {
@@ -249,7 +249,7 @@ export class TimelineNoticeView {
                 buttons.push(this.fork.button);
             }
             syncClass(this.actions, cn('flex items-center justify-end gap-1.5', (notices?.mobile ?? this.context.device.isMobile) ? 'opacity-100'
-                : 'pointer-events-none opacity-0 transition-opacity duration-150 group-hover/subagent-run:pointer-events-auto group-hover/subagent-run:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100'));
+                : 'absolute end-0 top-0.5 bg-background ps-2 pointer-events-none opacity-0 transition-opacity duration-150 group-hover/subagent-run:pointer-events-auto group-hover/subagent-run:opacity-100 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100'));
             syncChildren(this.actions, buttons);
             nodes.push(this.actions);
         }

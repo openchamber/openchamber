@@ -18,6 +18,7 @@ import { documentToolbarI18n } from './document-toolbar.i18n';
 import { uiBlocksI18n } from './ui-blocks.i18n';
 import { updateDialogCanaryI18n } from './update-dialog-canary.i18n'; import { updateIdleI18n } from './update-idle.i18n';
 import { aboutReleaseNotesI18n } from './about-release-notes.i18n';
+import { themePackageI18n } from './theme-package.i18n';
 import { connectionUnavailableI18n } from './connection-unavailable.i18n';
 import { updateCheckErrorsI18n } from './update-check-errors.i18n';
 import { secretRequestI18n } from './secret-request.i18n';
@@ -29,6 +30,7 @@ import { webSearchI18n } from './websearch.i18n';
 import { sessionWarmingI18n } from './session-warming.i18n';
 import { sessionCostI18n } from './session-cost.i18n';
 import { connectionHeartbeatI18n } from './connection-heartbeat.i18n';
+import { openCodeProxyI18n } from './opencode-proxy.i18n';
 import { compactionSettingsI18n } from './compaction-settings.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { consoleBudgetsI18n } from './console-budgets.i18n';
@@ -38,6 +40,7 @@ import { receivedPagesI18n } from './received-pages.i18n';
 import { memoryDreamingI18n } from './memory-dreaming.i18n';
 import { usageToolI18n } from './usage-tool.i18n';
 import { externalOpenCodePluginI18n } from './external-opencode-plugin.i18n';
+import { enterpriseAgentPolicyI18n } from './enterprise-agent-policy.i18n';
 import { openchamberToolsLayoutI18n } from './openchamber-tools-layout.i18n';
 import { openchamberToolOutputI18n } from './openchamber-tool-output.i18n';
 import { opencodeToolOutputI18n } from './opencode-tool-output.i18n';
@@ -74,6 +77,8 @@ import { autocompleteScopeI18n } from './autocomplete-scope.i18n';
 import { chatExchangeI18n } from './chat-exchange.i18n';
 import { integrateConflictI18n } from './integrate-conflict.i18n';
 import { workflowsI18n } from './workflows.i18n';
+import { workflowsPanelI18n } from './workflows-panel.i18n';
+import { workflowWebhooksI18n } from './workflow-webhooks.i18n';
 import { subagentsI18n } from './subagents.i18n';
 import { sessionReferencesI18n } from './session-references.i18n';
 import { guestStatusViewI18n } from './guest-status-view.i18n';
@@ -226,6 +231,7 @@ export const dict: Record<I18nKey, string> = {
   ...uiBlocksI18n['zh-CN'],
   ...updateDialogCanaryI18n['zh-CN'], ...updateIdleI18n['zh-CN'],
   ...aboutReleaseNotesI18n['zh-CN'],
+  ...themePackageI18n['zh-CN'],
   ...connectionUnavailableI18n['zh-CN'],
   ...updateCheckErrorsI18n['zh-CN'],
   ...secretRequestI18n['zh-CN'],
@@ -237,6 +243,7 @@ export const dict: Record<I18nKey, string> = {
   ...sessionWarmingI18n['zh-CN'],
   ...sessionCostI18n['zh-CN'],
   ...connectionHeartbeatI18n['zh-CN'],
+  ...openCodeProxyI18n['zh-CN'],
   ...compactionSettingsI18n['zh-CN'],
   ...heapSnapshotI18n['zh-CN'],
   ...consoleBudgetsI18n['zh-CN'],
@@ -246,6 +253,7 @@ export const dict: Record<I18nKey, string> = {
   ...memoryDreamingI18n['zh-CN'],
   ...usageToolI18n['zh-CN'],
   ...externalOpenCodePluginI18n['zh-CN'],
+  ...enterpriseAgentPolicyI18n['zh-CN'],
   ...openchamberToolsLayoutI18n['zh-CN'],
   ...openchamberToolOutputI18n['zh-CN'],
   ...opencodeToolOutputI18n['zh-CN'],
@@ -281,6 +289,8 @@ export const dict: Record<I18nKey, string> = {
   ...chatExchangeI18n['zh-CN'],
   ...integrateConflictI18n['zh-CN'],
   ...workflowsI18n['zh-CN'],
+  ...workflowsPanelI18n['zh-CN'],
+  ...workflowWebhooksI18n['zh-CN'],
   ...subagentsI18n['zh-CN'],
   ...sessionReferencesI18n['zh-CN'],
   ...guestStatusViewI18n['zh-CN'],
@@ -2560,6 +2570,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.revert.toast.redo': '已重做',
   'chat.revert.toast.restored': '已恢复全部消息',
   'chat.revert.toast.filesUnchanged': '已撤回对话。文件未更改。',
+  'chat.revert.toast.failed': '无法回退到该消息',
   'chat.toast.opencodeRestartInterrupted.title': '聊天已中断',
   'chat.toast.opencodeRestartInterrupted.description': 'OpenCode 在回复仍在生成时重启了。发送一条消息以继续。',
   'chat.toast.opencodeRestartInterrupted.autoResumeDescription': 'OpenCode 在回复仍在生成时重启了。聊天将自动恢复；如果未恢复，请发送一条消息。',
@@ -3884,6 +3895,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.formDock.linkInfo': '打开链接后再继续。',
   'chat.permissionCard.title': '需要权限',
   'chat.permissionCard.summary.externalDirectory': "访问项目外的文件",
+  'chat.permissionCard.summary.anyFolderOutsideProject': "项目外的任意文件夹",
   'chat.permissionCard.summary.read': "读取文件",
   'chat.permissionCard.summary.edit': "编辑文件",
   'chat.permissionCard.summary.shell': "运行命令",
@@ -3914,6 +3926,10 @@ export const dict: Record<I18nKey, string> = {
   'chat.dispatchedSession.completedUntitled': '会话已完成',
   'chat.dispatchedSession.failedUntitled': '会话失败',
   'chat.dispatchedSession.cancelledUntitled': '会话已停止',
+  'chat.dispatchedSession.waiting': '会话等待中：{title}',
+  'chat.dispatchedSession.waitingUntitled': '会话等待中',
+  'chat.dispatchedSession.needsDecision': '会话需要决定：{title}',
+  'chat.dispatchedSession.needsDecisionUntitled': '会话需要决定',
   'chat.dispatchedSession.showAnswer': '显示回答',
   'chat.dispatchedSession.hideAnswer': '隐藏回答',
   'chat.dispatchedSession.open': '打开会话',
@@ -4071,6 +4087,8 @@ export const dict: Record<I18nKey, string> = {
   'sessions.scheduledTasks.editor.useDefaults.hint': '每次运行在开始时都会使用“设置 → 会话”（或项目自身默认设置）中的默认模型、思考级别和代理。',
   'sessions.scheduledTasks.editor.worktree.label': '在全新 worktree 中运行每次执行',
   'sessions.scheduledTasks.editor.worktree.hint': '每次执行都会创建自己的 worktree 和分支。',
+  'sessions.scheduledTasks.editor.check.label': '仅在以下条件下运行',
+  'sessions.scheduledTasks.editor.check.hint': '每次执行前先在项目文件夹中运行此命令。如果它没有任何输出或以退出码 1 结束，则跳过本次执行；否则将其输出附加到提示词中。',
   'sessions.scheduledTasks.editor.worktree.baseBranch.label': '源分支',
   'sessions.scheduledTasks.editor.worktree.cleanup.label': '运行结束后清理 worktree',
   'sessions.scheduledTasks.editor.worktree.cleanup.hint': '运行结束后会移除 worktree 及其分支。',

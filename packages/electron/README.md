@@ -6,9 +6,9 @@ This package owns the native shell: windows, menus, deep links, native notificat
 
 ## How It Runs
 
-Desktop starts the OpenChamber web server in the same Electron main process. There is no separate sidecar subprocess for the OpenChamber server.
+Packaged builds run the OpenChamber web server as its own long-lived process, started by main from the app's own executable and reached over a per-profile control channel; it keeps working after the app quits unless the user turns that off. The AppImage and development builds run the server in the Electron main process instead. Its contract is in [server-service/DOCUMENTATION.md](server-service/DOCUMENTATION.md).
 
-`main.mjs` imports `@openchamber/web/server/index.js` and calls `startWebUiServer()`. The Electron window then loads the UI from the local server in development, or from packaged `resources/web-dist` assets in packaged builds.
+Either way the server is `startWebUiServer()` from `@openchamber/web/server/index.js`: the service process calls it, or `main.mjs` does when the server stays in main. The Electron window then loads the UI from the local server in development, or from packaged `resources/web-dist` assets in packaged builds.
 
 Electron loads `entry.mjs`, not `main.mjs`. Electron holds `ready` until the
 entry module's import graph has evaluated, and importing the server module
@@ -412,8 +412,8 @@ Making terminals and OpenCode their own responsible process (a private `responsi
 
 `.github/workflows/windows-signed-build.yml` builds and signs the Windows app; the signing policy, organization and project are the `env` block at its top. Two workflows call it: the desktop smoke workflow (`sign_windows` input) and `release-windows.yml`, run from a release tag. Releases still come unsigned from `release.yml` until the SignPath Foundation certificate is issued; then `release.yml` stops building Windows and publishing, and `release-windows.yml` adds the signed files to the draft and publishes it. `scripts/windows-signpath.mjs` drives the build in two passes, each followed by one signing request that holds both architectures, so a build needs two approvals in SignPath:
 
-1. `build-app` builds the app and stages `OpenChamber.exe` and the NSIS uninstaller. The request uses the `windows-app` artifact configuration.
-2. `build-installer` puts the signed `OpenChamber.exe` into the same unpacked app and builds the installer from it (`--prepackaged`), with the signed uninstaller in place. The request uses `windows-installer`.
+1. `build-app` builds the app and stages `OpenChamber.exe`, the NSIS uninstaller and the notification helper `openchamber-notifier.exe` (`resources/notifier/`, built by `build:notifier`). The request uses the `windows-app` artifact configuration, which has to list all three in both the `windows-app-x64` and `windows-app-arm64` folders; a file it leaves out comes back unsigned, and `build-installer` stops on it.
+2. `build-installer` puts the signed `OpenChamber.exe` and notifier into the same unpacked app and builds the installer from it (`--prepackaged`), with the signed uninstaller in place. The request uses `windows-installer`.
 3. `finalize` regenerates the blockmap and `latest.yml`, which electron-builder computed from the unsigned installer.
 
 Only those executables are ours. Electron's DLLs, `elevate.exe`, the bundled OpenCode server's native files, ripgrep and node-pty's binaries come from upstream projects, and SignPath Foundation's terms forbid signing them with our certificate; they ship unsigned inside the signed installer.
@@ -547,6 +547,7 @@ The server (`packages/web/server/lib/fs/ripgrep.js`) looks for ripgrep in this o
 |----------|-----|
 | `OPENCHAMBER_ELECTRON_DEV=1` | Marks the runtime as desktop development mode |
 | `OPENCHAMBER_ELECTRON_USE_BUNDLED_UI=1` | Uses staged web assets instead of the HMR dev server |
+| `OPENCHAMBER_DESKTOP_SERVICE` | `1` runs the local OpenChamber server as its own process (`server-service/`) in any build, `0` keeps it in the main process and stops a running one first; unset, packaged builds except the AppImage use the separate process |
 | `OPENCHAMBER_SKIP_LOCAL_SERVER=1` | Skips the in-process local OpenChamber server and uses the configured default remote instance; Desktop imports this from the user's login-shell environment, and packaged/bundled UI remains available for connection recovery. The host switcher then lists no Local entry and names the window's address as the current instance. Every start that skips the server, or opens `OPENCHAMBER_SERVER_URL`, says so in `main.log`, because a launcher that inherits these variables leaves no other trace |
 | `OPENCHAMBER_HMR_UI_PORT` | Preferred Vite UI port for desktop dev, default `5173` |
 | `OPENCHAMBER_HMR_API_PORT` | Preferred API port for desktop dev, default `3901` |
@@ -627,6 +628,11 @@ The server (`packages/web/server/lib/fs/ripgrep.js`) looks for ripgrep in this o
 - Remote dev-server previews use a direct WebSocket tunnel when the instance has an HTTP address. Relay-only instances keep the encrypted relay transport in the renderer and bridge its raw bytes to the browser panel through a local Electron listener.
 - Auto-update checks, downloads, and restart/apply flow.
 - Browser keys and mouse buttons for a page in the browser panel (`browser-panel-navigation.mjs`): Cmd+R (Ctrl+R off macOS) reloads the page, with Shift past the cache, and a mouse's side buttons go back and forward in that page's history. A focused page takes the keyboard before the app's shortcuts and menu, so main reads these on the page's own `before-input-event` and `before-mouse-event`. The toolbar's Cmd+R is handled in the renderer (`BrowserPane.tsx`). Off macOS the View menu's Reload still reloads the whole window when the focus is outside the page.
+- Camera on macOS: the app is signed with the camera entitlement so commands run
+  in its terminals and session shells can get the macOS camera prompt; without it
+  macOS refuses them with no prompt. Pages in the app's own windows (the default
+  session) are still refused the camera; the microphone stays allowed for
+  dictation.
 - The browser panel's own session (`persist:openchamber-browser`): its storage is
   cleared only through the scoped clear-data command, and camera, microphone,
   location, and device-picker requests from pages shown there are denied. A focused

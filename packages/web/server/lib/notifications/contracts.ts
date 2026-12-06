@@ -20,6 +20,7 @@ export interface NotificationPayload {
   messageId?: string | undefined;
   directory?: string | undefined;
   itemUrl?: string | undefined;
+  workflowRunId?: string | undefined;
   requireHidden?: boolean;
   showWhenFocused?: boolean;
   toastOnly?: boolean;

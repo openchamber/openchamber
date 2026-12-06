@@ -1,7 +1,7 @@
 
 import { z } from 'zod';
 
-import { sessionParentId } from '../session-lineage.js';
+import { sessionWalkParentId } from '../session-lineage.js';
 import { unwrapOpenCodeResponse } from './response-envelope.js';
 import type { JsonValue } from '../shared/json-values.js';
 import { isRecord, isString } from '../shared/object-guards.js';
@@ -100,7 +100,7 @@ export const createSessionActivityProbe = ({ buildOpenCodeUrl, getOpenCodeAuthHe
           const body = await openCodeGet(`/api/session/${encodeURIComponent(current)}`, undefined, signal).catch(() => null);
           const parsed = sessionLineageSchema.safeParse(body);
           parents.set(current, parsed.success && parsed.data.id === current
-            ? { id: sessionParentId(parsed.data), viaWorkflowLink: !parsed.data.parentID && sessionParentId(parsed.data) !== null }
+            ? { id: sessionWalkParentId(parsed.data), viaWorkflowLink: !parsed.data.parentID && sessionWalkParentId(parsed.data) !== null }
             : undefined);
         }
         const parent = parents.get(current);

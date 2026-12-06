@@ -15,9 +15,8 @@ import type { AssistantMessage, Part, ToolPart } from '@/lib/opencode/model';
 import { useUIStore } from '@/stores/useUIStore';
 import { SyncProvider } from '@/sync/sync-context';
 import { ChatColumnSessionContext } from '../../../chatColumnSession';
-import { foldInteractionOf } from '../../../components/liveActivityRegistry';
 import { projectTurnRecords } from '../../../lib/turns/projectTurnRecords';
-import { buildTimelineRows } from '../../../lib/turns/timelineRows';
+import { buildTimelineRows, deepExpansionKey } from '../../../lib/turns/timelineRows';
 import type { ChatMessageEntry } from '../../../lib/turns/types';
 import { loadMarkdownRendererModule } from '../../../markdownRendererLoader';
 import { createLiveTailStore } from '../../../timeline/liveTailStore';
@@ -86,11 +85,10 @@ function assistant(id: string, parts: Part[], finish: AssistantMessage['finish']
     };
 }
 const step = (index: number) => assistant(`step-${index}`, [text(`step-${index}`, `Checking step ${index}.`), read(`step-${index}`, index)]);
-const stepList = (count: number) => Array.from({ length: count }, (_, index) => step(index));
 const prompt: ChatMessageEntry = { info: { id: 'prompt', sessionID: sessionId, role: 'user', time: { created } }, parts: [text('prompt', 'Run the checks.')] };
 const final = assistant('answer', [read('answer'), text('answer', 'All checks passed.')], 'stop');
 const entryOf = (messages: ChatMessageEntry[], hasLaterAssistant = false): TurnEntry => ({
-    kind: 'turn', key: 'turn', isLastTurn: true, hasLaterAssistant, turn: projectTurnRecords([prompt, ...messages]).turns[0],
+    kind: 'turn', key: 'turn', isLastTurn: !hasLaterAssistant, hasLaterAssistant, turn: projectTurnRecords([prompt, ...messages]).turns[0],
 });
 
 let browser: Window;
@@ -130,7 +128,7 @@ beforeEach(() => {
     saved = new Map(Object.keys(globals).map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
     for (const [key, value] of Object.entries(globals)) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
     previousSettings = useUIStore.getState();
-    useUIStore.setState({ showReasoningTraces: true, showLiveActivityPreview: true, showSplitAssistantMessageActions: false, userMessageRenderingMode: 'plain' });
+    useUIStore.setState({ showReasoningTraces: true, showSplitAssistantMessageActions: false, userMessageRenderingMode: 'plain' });
     host = document.createElement('div');
     native = document.createElement('div');
     document.body.append(host, native);
@@ -204,9 +202,9 @@ async function drawRows(rows: RenderRow[], options: DrawOptions = {}) {
     });
 }
 
-function rowsOf(entry: TurnEntry, expanded?: boolean) {
+function rowsOf(entry: TurnEntry, expanded?: boolean, working = false) {
     return buildTimelineRows([entry], {
-        collapsedActivity: true, expandedTurns: new Map(expanded === undefined ? [] : [[entry.turn.turnId, expanded]]), showReasoningTraces: true,
+        working, expandedTurns: new Map(expanded === undefined ? [] : [[entry.turn.turnId, expanded]]), showReasoningTraces: true,
     }, []).filter((row) => row.kind !== 'turn-head');
 }
 
@@ -235,17 +233,6 @@ function compareMarkup(slug: string) {
     expect(normalized(actual).replaceAll('><', '>\n<')).toBe(expected);
 }
 
-async function compare(slug: string, entry: TurnEntry, expansion?: boolean) {
-    await drawRows(rowsOf(entry, expansion), { expansion });
-    compareMarkup(slug);
-}
-
-test('live preview draws exactly the newest seven activity rows', async () => {
-    await compare('live-preview', entryOf(stepList(5)));
-    expect(native.textContent).not.toContain('Checking step 0.');
-    expect(native.querySelectorAll('[data-live-activity-content] [data-message-id]')).toHaveLength(4);
-});
-
 for (const callCount of [1, 4]) test(`a script keeps its summary with ${callCount} nested calls`, async () => {
     const messageId = 'script';
     const id = 'execute-call';
@@ -268,8 +255,8 @@ for (const callCount of [1, 4]) test(`a script keeps its summary with ${callCoun
                 ? { status: 'completed', input, metadata, output: 'Done', time: { start: created, end: completed } }
                 : { status: 'running', input, metadata, time: { start: created } },
         };
-        await drawRows(rowsOf(entryOf([assistant(messageId, [part])])));
-        const rows = native.querySelectorAll('[data-live-activity-content] [role="button"]');
+        await drawRows(rowsOf(entryOf([assistant(messageId, [part])]), undefined, !done));
+        const rows = native.querySelectorAll('[role="button"]');
         expect(rows).toHaveLength(1);
         original ??= rows[0];
         headerClass ??= rows[0].getAttribute('class');
@@ -283,52 +270,25 @@ for (const callCount of [1, 4]) test(`a script keeps its summary with ${callCoun
     }
 });
 
-test('settled final has two aria-controls targets and the collapse removes its children', async () => {
-    await compare('settled-final', entryOf([step(0), final]));
-    const button = native.querySelector('[data-live-turn-activity] button');
-    expect(button?.getAttribute('aria-controls')).toBe('turn-activity-prompt turn-final-activity-prompt');
-    expect(native.querySelector('#turn-activity-prompt')?.childElementCount).toBe(0);
-    expect(native.querySelector('#turn-final-activity-prompt')?.childElementCount).toBe(0);
-});
 
-test('expanded and explicitly closed match the corresponding React rows', async () => {
+test('an opened header lists the steps and an explicitly closed one hides them', async () => {
     const entry = entryOf([step(0), step(1)]);
-    await compare('expanded', entry, true);
-    expect(native.querySelector('[data-live-turn-activity] [data-live-activity-content]')).toBeNull();
-    await compare('explicitly-closed', entry, false);
-    expect(native.querySelector('#turn-activity-prompt')?.childElementCount).toBe(0);
+    const header = () => native.querySelector('[data-live-turn-activity] button');
+    await drawRows(rowsOf(entry, true), { expansion: true });
+    expect(header()?.getAttribute('aria-expanded')).toBe('true');
+    expect(native.textContent).toContain('Checking step 0.');
+    await drawRows(rowsOf(entry, false), { expansion: false });
+    expect(header()?.getAttribute('aria-expanded')).toBe('false');
+    expect(native.textContent).not.toContain('Checking step 0.');
     const next = entryOf([step(0), step(1), step(2)]);
     await drawRows(rowsOf(next, false), { expansion: false });
-    expect(native.querySelector('[data-live-turn-activity] button')?.getAttribute('aria-expanded')).toBe('false');
+    expect(header()?.getAttribute('aria-expanded')).toBe('false');
     expect(native.textContent).not.toContain('Checking step 2.');
 });
 
-test('a hoisted page sits between the steps in the live preview and in the expanded row list', async () => {
-    const entry = entryOf([step(0), assistant('draw', [page('draw')]), step(2)]);
-    await compare('hoisted-page-preview', entry);
-    const markup = native.innerHTML;
-    const title = markup.indexOf('title="Page draw"');
-    expect(title).toBeGreaterThan(markup.indexOf('Checking step 0.'));
-    expect(markup.indexOf('Checking step 2.')).toBeGreaterThan(title);
-    expect(native.querySelectorAll('iframe')).toHaveLength(1);
-    await compare('hoisted-page-expanded', entry, true);
-    expect(native.querySelector('[data-row-key^="pages:"] iframe')).not.toBeNull();
-});
-
-test('retired steps below a page remain visible unless explicitly closed', async () => {
-    const entry = entryOf([step(0), assistant('draw', [page('draw')]), step(2)], true);
-    await compare('retired-steps-preview', entry);
-    expect(native.textContent).not.toContain('Checking step 0.');
-    expect(native.textContent).toContain('Checking step 2.');
-    await compare('retired-steps-closed', entry, false);
-    expect(native.textContent).not.toContain('Checking step 2.');
-    expect(native.querySelectorAll('iframe')).toHaveLength(1);
-});
-
-test('failed turns preview the failed step even with live preview disabled', async () => {
-    useUIStore.setState({ showLiveActivityPreview: false });
-    await compare('failed-turn', entryOf([assistant('stopped', [text('stopped', 'I ran the checks.'), read('stopped')], 'error', { type: 'aborted', message: 'Stopped' })]));
-    expect(native.querySelector('#turn-activity-prompt')?.getAttribute('aria-hidden')).toBe('false');
+test('a failed turn keeps its failed step in view', async () => {
+    await drawRows(rowsOf(entryOf([assistant('stopped', [text('stopped', 'I ran the checks.'), read('stopped')], 'error', { type: 'aborted', message: 'Stopped' })])));
+    expect(native.textContent).toContain('I ran the checks.');
 });
 
 test('ungrouped prompts and timeline notices use the old top-level markup', async () => {
@@ -340,57 +300,8 @@ test('ungrouped prompts and timeline notices use the old top-level markup', asyn
     compareMarkup('ungrouped-prompt-and-notice');
 });
 
-test('the selection menu holds both the current trim and the page split until it closes', async () => {
-    const steps = stepList(5);
-    const first = entryOf([...steps.slice(0, 3), assistant('draw', [page('draw')]), ...steps.slice(3)]);
-    await drawRows(rowsOf(first));
-    const selected = native.querySelector('[data-message-id="step-3"] p')?.firstChild;
-    const visibleFirst = native.querySelector('[data-message-id="step-1"]');
-    if (!selected || !visibleFirst) throw new Error('Expected the visible activity preview');
-    const range = document.createRange();
-    range.setStart(selected, 0);
-    range.setEnd(selected, 8);
-    const selection = document.getSelection();
-    await act(async () => {
-        selection?.addRange(range);
-        document.dispatchEvent(new Event('selectionchange'));
-    });
-    const next = entryOf([...first.turn.assistantMessages, assistant('later', [page('later'), text('later', 'Later page.'), read('later')]), step(6)]);
-    await drawRows(rowsOf(next));
-    expect(native.contains(visibleFirst)).toBe(true);
-    expect(native.querySelector('#turn-activity-prompt [data-message-id="step-3"]')).toBeNull();
-    await act(async () => {
-        selection?.removeAllRanges();
-        document.dispatchEvent(new Event('selectionchange'));
-    });
-    expect(native.contains(visibleFirst)).toBe(false);
-    expect(native.querySelector('#turn-activity-prompt [data-message-id="step-3"]')).not.toBeNull();
-});
-
-test('glides the retained anchor after trim and only toggles the addressed turn', async () => {
-    const toggles: string[] = [];
-    const onToggle = (id: string) => toggles.push(id);
-    const steps = stepList(4);
-    await drawRows(rowsOf(entryOf(steps)), { onToggle });
-    const rows = native.querySelector('#turn-activity-prompt > div');
-    const anchor = rows?.lastElementChild;
-    if (!rows || !anchor) throw new Error('Expected mounted preview rows');
-    const animations: Keyframe[][] = [];
-    Object.defineProperties(rows, {
-        getAnimations: { value: () => [] },
-        animate: { value: (keyframes: Keyframe[]) => { animations.push(keyframes); } },
-    });
-    Object.defineProperty(anchor, 'getBoundingClientRect', {
-        value: () => new DOMRect(0, [...rows.children].indexOf(anchor) * 32, 0, 0),
-    });
-    await drawRows(rowsOf(entryOf([...steps, step(4)])), { onToggle });
-    expect(animations).toEqual([[{ transform: 'translateY(32px)' }, { transform: 'translateY(0)' }]]);
-    native.querySelector<HTMLButtonElement>('[data-live-turn-activity] button')?.click();
-    expect(toggles).toEqual(['prompt']);
-});
-
 const headRows = (entry: TurnEntry) => buildTimelineRows([entry], {
-    collapsedActivity: true, expandedTurns: new Map(), showReasoningTraces: true,
+    expandedTurns: new Map(), showReasoningTraces: true,
 }, []).filter((row) => row.kind === 'turn-head');
 
 test('a session notice waiting before the first step stays in the turn head', async () => {
@@ -436,39 +347,20 @@ test('the sticky setting moves a visible prompt without replacing the turn and s
     expect(native.querySelector('[data-turn-sticky-header], [data-message-id="prompt"]')).toBeNull();
 });
 
-test('with live preview disabled the header changes from Working to a summary and still opens', async () => {
-    useUIStore.setState({ showLiveActivityPreview: false });
-    const thinking: Part = { type: 'reasoning', id: 'thinking', messageID: 'step-0', sessionID: sessionId,
-        text: 'Weighing the options', time: { start: created } };
+test('the header reads Working while the turn runs, a summary once it settles, and opens its own turn', async () => {
     const header = () => native.querySelector<HTMLButtonElement>('[data-live-turn-activity] button');
-    await drawRows(rowsOf(entryOf([assistant('step-0', [thinking])])));
-    expect(header()?.textContent).toContain('Working');
-    expect(native.textContent).not.toContain('Weighing the options');
+    await drawRows(rowsOf(entryOf([step(0), step(1)]), undefined, true));
+    expect(header()?.textContent).toBe('Working…');
 
-    const entry = entryOf([step(0)]);
+    const entry = entryOf([step(0), step(1), final]);
     const toggles: string[] = [];
     await drawRows(rowsOf(entry), { onToggle: (id) => toggles.push(id) });
-    expect(header()?.textContent).toContain('Explored codebase');
+    expect(header()?.textContent).toBe('Worked ·Explored codebase');
     expect(native.textContent).not.toContain('Checking step 0.');
     header()?.click();
     expect(toggles).toEqual(['prompt']);
     await drawRows(rowsOf(entry, true), { expansion: true });
     expect(native.textContent).toContain('Checking step 0.');
-});
-
-test('a settling answer keeps the quoted step mounted until its Activity hold releases', async () => {
-    for (const earlier of [[step(0)], [assistant('draw', [page('draw')]), step(0)]]) {
-        await drawRows(rowsOf(entryOf(earlier)));
-        const quoted = native.querySelector('[data-message-id="step-0"]');
-        const interaction = foldInteractionOf(quoted);
-        if (!quoted || !interaction) throw new Error('Expected a fold interaction for the visible step');
-        await act(async () => interaction.hold());
-        await drawRows(rowsOf(entryOf([...earlier, final])));
-        expect(native.querySelector('[data-message-id="step-0"]') === quoted).toBe(true);
-        expect(native.textContent).toContain('All checks passed.');
-        await act(async () => interaction.release());
-        expect(native.textContent).not.toContain('Checking step 0.');
-    }
 });
 
 test('an interrupted turn without a final answer folds its prose and keeps a waiting page', async () => {
@@ -481,7 +373,6 @@ test('an interrupted turn without a final answer folds its prose and keeps a wai
     const retired = entryOf(messages, true);
     await drawRows(rowsOf(retired));
     expect(native.textContent).not.toContain('Checking step 0.');
-    expect(native.querySelector('[id^="turn-final-activity-"]')).toBeNull();
     expect(native.querySelectorAll('iframe[title="Pick a layout"]')).toHaveLength(1);
     expect(native.querySelector('[data-html-render-status="waiting"]')).not.toBeNull();
     await drawRows(rowsOf(retired, true), { expansion: true });
@@ -501,21 +392,27 @@ test('accepted pages from earlier and final messages stay in order and only rend
         const frames = [...native.querySelectorAll('iframe')];
         expect(frames.map((frame) => frame.title)).toEqual(['Page early', 'Page answer']);
         expect(frames.every((frame) => frame.getAttribute('sandbox') === 'allow-scripts allow-forms')).toBe(true);
-        if (!expanded) expect(native.querySelectorAll('[data-message-id="answer"] iframe')).toHaveLength(2);
     }
 });
 
-test('the fold counts final-message calls and keeps final reasoning out of the collapsed answer', async () => {
+test('the header counts final-message calls and the folded answer leaves final reasoning out', async () => {
     const thinking: Part = { type: 'reasoning', id: 'thinking', messageID: 'answer', sessionID: sessionId,
         text: 'Reasoning before the answer', time: { start: created, end: completed } };
-    const entry = entryOf([assistant('answer', [read('answer'), thinking, text('answer', 'Public answer')], 'stop')]);
+    const edit: ToolPart = { ...read('answer'), tool: 'edit', state: {
+        status: 'completed', input: { filePath: '/project/source.ts' }, output: '',
+        metadata: { diff: '@@ -1,1 +1,2 @@\n-old\n+new\n+added' }, time: { start: created, end: completed },
+    } };
+    const entry = entryOf([step(0), assistant('answer', [edit, thinking, text('answer', 'Public answer')], 'stop')]);
     useUIStore.setState({ collapsibleThinkingBlocks: false });
     await drawRows(rowsOf(entry));
-    expect(native.querySelector('[data-live-turn-activity] button')?.textContent).toContain('Explored codebase');
+    expect(native.querySelector('[data-live-turn-activity] button')?.textContent).toContain('Changed 1 file');
     expect(native.textContent).toContain('Public answer');
     expect(native.textContent).not.toContain('Reasoning before the answer');
-    await drawRows(rowsOf(entry, true), { expansion: true });
-    expect(native.querySelector('#turn-final-activity-prompt')?.textContent).toContain('Reasoning before the answer');
+    const deep = buildTimelineRows([entry], {
+        expandedTurns: new Map([['prompt', true], [deepExpansionKey('prompt'), true]]), showReasoningTraces: true,
+    }, []).filter((row) => row.kind !== 'turn-head');
+    await drawRows(deep, { expansion: true });
+    expect(native.textContent).toContain('Reasoning before the answer');
     expect(native.textContent).toContain('Public answer');
 });
 
@@ -524,7 +421,7 @@ test('both pending workflow cards stay visible without duplication when Activity
     useUIStore.setState({ agentWorkflowFeatureAvailable: true, agentWorkflowToolEnabled: true });
     const runs: WorkflowRun[] = ['first', 'second'].map((id) => ({
         id, parentSessionId: sessionId, directory, name: `Workflow ${id}`, description: 'Review files',
-        state: 'awaiting-approval', attempt: 0, createdAt: 1, currentPhase: null, phases: [], agents: [], logs: [],
+        state: 'awaiting-approval', attempt: 0, createdAt: 1, currentPhase: null, phases: [], agents: [], steps: [], questions: [], logs: [],
     }));
     useWorkflowRunsStore.setState({ bySession: { [sessionId]: { status: 'ready', runs } } });
     const proposal = (id: string): ChatMessageEntry => assistant(id, [{

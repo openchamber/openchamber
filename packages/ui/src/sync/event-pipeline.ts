@@ -50,7 +50,6 @@ export type EventPipelineInput = {
   onSpaceProgress?: (details: SpaceProgress) => void
   onSpaceTaskTitle?: (spaceId: string, taskTitle: SpaceTaskTitle | null) => void
   onSpaceSetup?: (spaceId: string) => void
-  onSpacePermissionStream?: (spaceId: string) => void
   onStreamActivity?: () => void
   transport?: "auto" | "ws" | "sse"
   heartbeatTimeoutMs?: number
@@ -126,7 +125,7 @@ const openchamberWorkflowRunSchema = z.object({
 
 const openchamberWorkflowRunRemovedSchema = z.object({
   type: z.literal("openchamber:workflow-run-removed"),
-  properties: z.object({ runId: z.string().min(1), parentSessionId: z.string().min(1) }),
+  properties: z.object({ runId: z.string().min(1), parentSessionId: z.string().min(1).nullable() }),
 })
 
 const openchamberSpaceStreamSchema = z.object({
@@ -157,31 +156,6 @@ export type SpaceProgress = z.infer<typeof openchamberSpaceProgressSchema>["prop
 const openchamberSpaceSetupSchema = z.object({
   type: z.literal("openchamber:space-setup"),
   properties: z.object({ spaceId: z.string().regex(/^[0-9a-f]{12}$/) }),
-})
-
-const openchamberAutoAcceptSchema = z.object({
-  type: z.literal("openchamber:permission-auto-accept.updated"),
-  properties: z.object({
-    sessions: z.record(z.string(), z.boolean()),
-    modes: z.record(z.string(), z.enum(["ask", "safety", "auto"])).optional(),
-    revision: z.number().optional(),
-    spaceId: z.string().regex(/^[0-9a-f]{12}$/).optional(),
-  }),
-})
-
-const openchamberSpacePermissionStreamSchema = z.object({
-  type: z.literal("openchamber:space-permission-stream"),
-  properties: z.object({ spaceId: z.string().regex(/^[0-9a-f]{12}$/), status: z.literal("connected") }),
-})
-
-const openchamberLeftForUserSchema = z.object({
-  type: z.literal("openchamber:permission-auto-accept.left-for-user"),
-  properties: z.object({
-    permissionId: z.string().min(1),
-    sessionId: z.string().min(1),
-    directory: z.string().nullable(),
-    spaceId: z.string().regex(/^[0-9a-f]{12}$/).optional(),
-  }),
 })
 
 const payloadTypeSchema = z.object({ type: z.string() })
@@ -229,10 +203,6 @@ function translateOpenchamberEvent(type: string, payload: unknown): SyncEvent | 
       const parsed = openchamberNotificationSchema.safeParse(payload)
       return parsed.success ? { type: "openchamber.notification", properties: parsed.data.properties } : null
     }
-    case "openchamber:permission-auto-accept.updated": {
-      const parsed = openchamberAutoAcceptSchema.safeParse(payload)
-      return parsed.success ? { type: "openchamber.permission-auto-accept", properties: parsed.data.properties } : null
-    }
     case "openchamber:page-waiting": {
       const parsed = openchamberPageWaitingSchema.safeParse(payload)
       return parsed.success ? { type: "openchamber.page-waiting", properties: parsed.data.properties } : null
@@ -244,10 +214,6 @@ function translateOpenchamberEvent(type: string, payload: unknown): SyncEvent | 
     case "openchamber:session-assist": {
       const parsed = openchamberSessionAssistSchema.safeParse(payload)
       return parsed.success ? { type: "openchamber.session-assist", properties: parsed.data.properties } : null
-    }
-    case "openchamber:permission-auto-accept.left-for-user": {
-      const parsed = openchamberLeftForUserSchema.safeParse(payload)
-      return parsed.success ? { type: "openchamber.permission-left-for-user", properties: parsed.data.properties } : null
     }
     case "openchamber:workflow-run": {
       const parsed = openchamberWorkflowRunSchema.safeParse(payload)
@@ -279,7 +245,6 @@ type ClassifiedStreamPayload =
   | { kind: "space-progress"; properties: SpaceProgress }
   | { kind: "space-task-title"; properties: z.infer<typeof openchamberSpaceTaskTitleSchema>["properties"] }
   | { kind: "space-setup"; spaceId: string }
-  | { kind: "space-permission-stream"; spaceId: string }
   | { kind: "events"; events: Array<{ directory: string; event: SyncEvent }> }
 
 const NO_EVENTS: ClassifiedStreamPayload = { kind: "events", events: [] }
@@ -306,10 +271,6 @@ export function classifyStreamPayload(payload: unknown, frameDirectory: string |
     case "openchamber:space-setup": {
       const parsed = openchamberSpaceSetupSchema.safeParse(payload)
       return parsed.success ? { kind: "space-setup", spaceId: parsed.data.properties.spaceId } : NO_EVENTS
-    }
-    case "openchamber:space-permission-stream": {
-      const parsed = openchamberSpacePermissionStreamSchema.safeParse(payload)
-      return parsed.success ? { kind: "space-permission-stream", spaceId: parsed.data.properties.spaceId } : NO_EVENTS
     }
   }
   const bridged = translateOpenchamberEvent(type, payload)
@@ -400,7 +361,6 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
     onSpaceProgress,
     onSpaceTaskTitle,
     onSpaceSetup,
-    onSpacePermissionStream,
     onStreamActivity,
     routeDirectory,
     transport = "auto",
@@ -633,10 +593,6 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
     }
     if (classified.kind === "space-setup") {
       onSpaceSetup?.(classified.spaceId)
-      return
-    }
-    if (classified.kind === "space-permission-stream") {
-      onSpacePermissionStream?.(classified.spaceId)
       return
     }
     for (const { directory, event } of classified.events) {

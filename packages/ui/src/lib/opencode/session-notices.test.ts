@@ -32,6 +32,15 @@ describe("readSessionNotice: shown", () => {
       suggestions: [],
       text: "answer text",
     })
+    expect(readSessionNotice(synthetic(undefined, { openchamberLeadAnswer: {
+      answers: [{ id: "relay", question: "Relay", answer: "Keep", note: "until v3" }, { id: "license", question: "License", note: "ask legal" }],
+      suggestions: [],
+    } }, "noted text"))).toEqual({
+      kind: "lead-answer",
+      answers: [{ question: "Relay", answer: "Keep", note: "until v3" }, { question: "License", note: "ask legal" }],
+      suggestions: [],
+      text: "noted text",
+    })
     const reply = { answers: [], suggestions: [{ item: "Speed up CI", accepted: true }] }
     expect(readSessionNotice(synthetic(undefined, { openchamberLeadAnswer: reply }, "reply text"))).toEqual({ kind: "lead-answer", ...reply, text: "reply text" })
     expect(readSessionNotice(synthetic("Handed over: README intro", { source: "openchamber-lead-handover", sessionID: "ses_2", title: "README intro" }))).toEqual({

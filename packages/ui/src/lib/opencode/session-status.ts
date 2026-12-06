@@ -31,6 +31,7 @@ export const hostSessionStatusSnapshotSchema = z.object({
     z.object({ state: z.literal("measured"), tokens: z.number().positive() }),
     z.object({ state: z.literal("compacted") }),
   ])).optional(),
+  complete: z.boolean().optional(),
   serverTime: z.number(),
 })
 

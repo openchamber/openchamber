@@ -195,6 +195,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, isMobile, children, cl
         <div
             ref={sidebarRef}
             data-left-sidebar=""
+            data-theme-part="sidebar"
             className={cn(
                 'relative flex h-full',
                 !peeking && 'overflow-hidden',

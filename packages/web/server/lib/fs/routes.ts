@@ -11,7 +11,7 @@ import { injectPreviewBridge } from './preview-bridge.js';
 import { openWindowsFolder, selectInWindowsExplorer } from './windows-shell-open.js';
 import { createWorkspaceFileNameIndex } from './workspace-file-names.js';
 import { runCommandInDirectory, type CapturedCommandResult, type CommandOptions } from './exec-command.js';
-import { createFsSearchRuntime, createGitCheckIgnoreTimeoutMs, listGitIgnoredNames } from './search.js';
+import { createFsSearchRuntime, createGitCheckIgnoreTimeoutMs, listGitIgnoredNames, readIgnoredFoldersWithin } from './search.js';
 import { createExecJobStore, type CommandResult } from './exec-jobs.js';
 import { EXEC_JOB_MAX_OUTPUT_BYTES } from './exec-output.js';
 import {
@@ -1734,7 +1734,7 @@ export const registerFsRoutes = (app: Application, dependencies: FsRouteDependen
         return res.status(400).json({ error: 'Specified path is not a directory', reason: 'not-directory' });
       }
 
-      const { repositories, complete } = await findGitDirectories({ rootPath: resolved.resolved, fsPromises, path });
+      const { repositories, complete } = await findGitDirectories({ rootPath: resolved.resolved, fsPromises, path, readIgnoredFolders: readIgnoredFoldersWithin(startGit, resolveGitBinaryForSpawn(), gitCheckIgnoreTimeoutMs) });
 
       return res.json({
         path: resolved.resolved,

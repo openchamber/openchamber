@@ -102,6 +102,40 @@ describe('workflow agent sessions', () => {
     expect(request.location).toEqual({ directory: expected });
   });
 
+  it('makes a session for a run in the folder it is asked for, not in the folder OpenCode was started in', async () => {
+    const created = [];
+    const sessions = createWorkflowAgentSessions({
+      buildOpenCodeUrl: (path) => `http://127.0.0.1:4096${path}`,
+      getOpenCodeAuthHeaders: () => ({}),
+      globalEventHub: { subscribeEvent: () => () => {} },
+      createClient: () => ({ session: { create: async (request) => { created.push(request); return { id: 'ses_home' }; } } }),
+    });
+    expect(await sessions.createSession({ directory: '/repo', title: 'nightly' })).toBe('ses_home');
+    expect(created).toEqual([{ title: 'nightly', location: { directory: '/repo' } }]);
+  });
+
+  it('starts an agent of a run without a session as a plain session with the folder defaults, the call model winning', async () => {
+    const created = [];
+    const sessions = createWorkflowAgentSessions({
+      buildOpenCodeUrl: (path) => `http://127.0.0.1:4096${path}`,
+      getOpenCodeAuthHeaders: () => ({}),
+      globalEventHub: { subscribeEvent: () => () => {} },
+      createClient: () => ({ session: { create: async (request) => { created.push(request); return { id: `ses_${created.length}` }; } } }),
+    });
+    const defaults = { model: { providerID: 'zai', id: 'glm' }, agent: 'build' };
+    for (const model of [undefined, 'openai/gpt-6-luna']) {
+      const controller = new AbortController();
+      await expect(sessions.start({
+        directory: '/repo', parentSessionId: null, runId: 'wf_run1', defaults, title: 'agent', model, allowTools: [], text: 'work',
+        signal: controller.signal, onSession: () => controller.abort(),
+      })).rejects.toBeInstanceOf(WorkflowAgentStopped);
+    }
+    expect(created).toEqual([
+      { title: 'agent', metadata: { openchamber: { kind: 'workflow-agent', parentID: 'wf_run1', parentKind: 'run' } }, location: { directory: '/repo' }, agent: 'build', model: { providerID: 'zai', id: 'glm' } },
+      { title: 'agent', metadata: { openchamber: { kind: 'workflow-agent', parentID: 'wf_run1', parentKind: 'run' } }, location: { directory: '/repo' }, agent: 'build', model: { providerID: 'openai', id: 'gpt-6-luna' } },
+    ]);
+  });
+
   it("runs on the parent's model when the call names none", async () => {
     const model = { providerID: 'openai', id: 'gpt-6-luna', variant: 'high' };
     const request = await createSessionRequest({ parent: { id: 'ses_parent', model }, allowTools: [] });

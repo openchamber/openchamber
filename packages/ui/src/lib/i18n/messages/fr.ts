@@ -17,6 +17,7 @@ import { documentToolbarI18n } from './document-toolbar.i18n';
 import { uiBlocksI18n } from './ui-blocks.i18n';
 import { updateDialogCanaryI18n } from './update-dialog-canary.i18n'; import { updateIdleI18n } from './update-idle.i18n';
 import { aboutReleaseNotesI18n } from './about-release-notes.i18n';
+import { themePackageI18n } from './theme-package.i18n';
 import { connectionUnavailableI18n } from './connection-unavailable.i18n';
 import { updateCheckErrorsI18n } from './update-check-errors.i18n';
 import { secretRequestI18n } from './secret-request.i18n';
@@ -28,6 +29,7 @@ import { webSearchI18n } from './websearch.i18n';
 import { sessionWarmingI18n } from './session-warming.i18n';
 import { sessionCostI18n } from './session-cost.i18n';
 import { connectionHeartbeatI18n } from './connection-heartbeat.i18n';
+import { openCodeProxyI18n } from './opencode-proxy.i18n';
 import { compactionSettingsI18n } from './compaction-settings.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { consoleBudgetsI18n } from './console-budgets.i18n';
@@ -37,6 +39,7 @@ import { receivedPagesI18n } from './received-pages.i18n';
 import { memoryDreamingI18n } from './memory-dreaming.i18n';
 import { usageToolI18n } from './usage-tool.i18n';
 import { externalOpenCodePluginI18n } from './external-opencode-plugin.i18n';
+import { enterpriseAgentPolicyI18n } from './enterprise-agent-policy.i18n';
 import { openchamberToolsLayoutI18n } from './openchamber-tools-layout.i18n';
 import { openchamberToolOutputI18n } from './openchamber-tool-output.i18n';
 import { opencodeToolOutputI18n } from './opencode-tool-output.i18n';
@@ -73,6 +76,8 @@ import { autocompleteScopeI18n } from './autocomplete-scope.i18n';
 import { chatExchangeI18n } from './chat-exchange.i18n';
 import { integrateConflictI18n } from './integrate-conflict.i18n';
 import { workflowsI18n } from './workflows.i18n';
+import { workflowsPanelI18n } from './workflows-panel.i18n';
+import { workflowWebhooksI18n } from './workflow-webhooks.i18n';
 import { subagentsI18n } from './subagents.i18n';
 import { sessionReferencesI18n } from './session-references.i18n';
 import { guestStatusViewI18n } from './guest-status-view.i18n';
@@ -225,6 +230,7 @@ export const dict = {
   ...uiBlocksI18n.fr,
   ...updateDialogCanaryI18n.fr, ...updateIdleI18n.fr,
   ...aboutReleaseNotesI18n.fr,
+  ...themePackageI18n.fr,
   ...connectionUnavailableI18n.fr,
   ...updateCheckErrorsI18n.fr,
   ...secretRequestI18n.fr,
@@ -236,6 +242,7 @@ export const dict = {
   ...sessionWarmingI18n.fr,
   ...sessionCostI18n.fr,
   ...connectionHeartbeatI18n.fr,
+  ...openCodeProxyI18n.fr,
   ...compactionSettingsI18n.fr,
   ...heapSnapshotI18n.fr,
   ...consoleBudgetsI18n.fr,
@@ -245,6 +252,7 @@ export const dict = {
   ...memoryDreamingI18n.fr,
   ...usageToolI18n.fr,
   ...externalOpenCodePluginI18n.fr,
+  ...enterpriseAgentPolicyI18n.fr,
   ...openchamberToolsLayoutI18n.fr,
   ...openchamberToolOutputI18n.fr,
   ...opencodeToolOutputI18n.fr,
@@ -280,6 +288,8 @@ export const dict = {
   ...chatExchangeI18n['fr'],
   ...integrateConflictI18n['fr'],
   ...workflowsI18n['fr'],
+  ...workflowsPanelI18n['fr'],
+  ...workflowWebhooksI18n['fr'],
   ...subagentsI18n['fr'],
   ...sessionReferencesI18n['fr'],
   ...guestStatusViewI18n['fr'],
@@ -2317,6 +2327,7 @@ export const dict = {
   'chat.revert.toast.redo': 'Refait',
   'chat.revert.toast.restored': 'Restauré tous les messages',
   "chat.revert.toast.filesUnchanged": "Retour en arrière dans la conversation. Les fichiers n'ont pas été modifiés.",
+  "chat.revert.toast.failed": "Impossible de revenir à ce message",
   'chat.toast.opencodeRestartInterrupted.title': 'Discussion interrompue',
   'chat.toast.opencodeRestartInterrupted.description': 'OpenCode a redémarré alors qu’une réponse était encore en cours. Envoyez un message pour continuer.',
   'chat.toast.opencodeRestartInterrupted.autoResumeDescription': 'OpenCode a redémarré alors qu’une réponse était encore en cours. La discussion reprendra automatiquement ; envoyez un message si elle ne reprend pas.',
@@ -3882,6 +3893,7 @@ export const dict = {
   'chat.formDock.linkInfo': 'Ouvrez le lien, puis continuez.',
   'chat.permissionCard.title': 'Autorisation requise',
   'chat.permissionCard.summary.externalDirectory': "Accéder à des fichiers hors du projet",
+  'chat.permissionCard.summary.anyFolderOutsideProject': "N'importe quel dossier hors du projet",
   'chat.permissionCard.summary.read': "Lire un fichier",
   'chat.permissionCard.summary.edit': "Modifier des fichiers",
   'chat.permissionCard.summary.shell': "Exécuter une commande",
@@ -3912,6 +3924,10 @@ export const dict = {
   'chat.dispatchedSession.completedUntitled': 'Session terminée',
   'chat.dispatchedSession.failedUntitled': 'Échec de la session',
   'chat.dispatchedSession.cancelledUntitled': 'Session arrêtée',
+  'chat.dispatchedSession.waiting': 'Session en attente : {title}',
+  'chat.dispatchedSession.waitingUntitled': 'Session en attente',
+  'chat.dispatchedSession.needsDecision': 'La session attend une décision : {title}',
+  'chat.dispatchedSession.needsDecisionUntitled': 'La session attend une décision',
   'chat.dispatchedSession.showAnswer': 'Afficher la réponse',
   'chat.dispatchedSession.hideAnswer': 'Masquer la réponse',
   'chat.dispatchedSession.open': 'Ouvrir la session',
@@ -4069,6 +4085,8 @@ export const dict = {
   'sessions.scheduledTasks.editor.useDefaults.hint': 'Chaque exécution prend, au démarrage, le modèle, le niveau de réflexion et l’agent par défaut de Réglages → Sessions (ou ceux du projet).',
   'sessions.scheduledTasks.editor.worktree.label': 'Exécuter chaque run dans un worktree neuf',
   'sessions.scheduledTasks.editor.worktree.hint': 'Chaque exécution obtient son propre worktree et sa propre branche.',
+  'sessions.scheduledTasks.editor.check.label': 'Exécuter seulement si',
+  'sessions.scheduledTasks.editor.check.hint': 'Lance cette commande dans le dossier du projet avant chaque exécution. Si elle n\'affiche rien ou se termine avec le code 1, l\'exécution est ignorée. Sinon, sa sortie est ajoutée au prompt.',
   'sessions.scheduledTasks.editor.worktree.baseBranch.label': 'Branche source',
   'sessions.scheduledTasks.editor.worktree.cleanup.label': 'Nettoyer le worktree après le run',
   'sessions.scheduledTasks.editor.worktree.cleanup.hint': 'Le worktree et sa branche sont supprimés à la fin du run.',

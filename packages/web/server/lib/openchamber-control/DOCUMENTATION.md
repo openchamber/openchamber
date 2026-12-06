@@ -70,6 +70,12 @@ constructor retains its existing `Object.assign` behavior.
   reused session keeps its own permission mode, so the flag would be stored and
   never applied. The tool description tells the agent to set it only when the
   user asks, the same as `goal`.
+  Both actions take `check`, the editor's "Run only if" command
+  (`../scheduled-tasks/run-check.ts`): a string stored trimmed on the
+  execution, empty on update removes it, and update leaves it alone when the
+  field is absent. The command runs as the user, outside OpenCode's permission
+  rules; that is no more than a task with `permissionAutoAccept` already runs,
+  so it takes no extra confirmation.
   A `name` over 80 characters or a `prompt` over 20,000 characters after
   trimming is a 400 from either action that names the limit. The CLI exits
   non-zero with that message. The refused request applies none of its fields.
@@ -78,8 +84,26 @@ constructor retains its existing `Object.assign` behavior.
 - `session-listing.js` owns `session.list` and `session.archive`. `mine`
   lists only the sessions the calling session created with `ownWork`
   (`metadata.openchamber.kind === 'operator-child'` with its id as
-  `parentID`), across every project unless scoped, each with its status; a
-  call without a calling session is a `400`. `session.archive` archives only
+  `parentID`), across every project unless scoped, each with its status and,
+  when it stated one, its `report` (`state`, `summary`, `waitingFor`,
+  `minutes`, `question`, `at`; the stored `afterIdleId` is left out), so a lead reads its children's states in one
+  call; a call without a calling session is a `400`. The same module hands
+  `report.send` to `session-report.js`: the `openchamber_report` tool of a
+  session another agent runs. It checks the input (`state` with `summary` of
+  at most 600 characters; `waiting` needs `waitingFor` and whole `minutes`
+  from 1 to 1440; `needs-decision` needs `question`), answers a mismatch with
+  a 400 that says what to fix, and refuses with a 403 a session that is not
+  an operator child, also when the link went between the read and the write,
+  and a session with an OpenCode `parentID`: a subagent of a child copies the
+  child's link and permissions, but reports to that child, not to its parent.
+  An accepted report replaces `metadata.openchamber.report` on the calling
+  session through the metadata store, keeping only the fields of the state
+  reported plus `afterIdleId`, the session's newest idle record at the call
+  (`''` when it has none, since a `null` deletes a key in a metadata patch;
+  absent when the records could not be read), which ties the report to the
+  turn it was made in. The metadata broadcast takes it to every client. Dispatch
+  results deliver by it (`../dispatch-results/DOCUMENTATION.md`, *Delivery by
+  status*); the calling session comes from OpenCode, never from the payload. `session.archive` archives only
   such a session of the caller (`403` for any other), so an agent never
   archives the user's sessions. Its description states what it can do and
   sets no workflow; when to clean up is the lead rules' call
@@ -419,10 +443,9 @@ constructor retains its existing `Object.assign` behavior.
   does not name is idle or does not exist. An unknown id is a 404. A lookup
   that fails is a 503 with its own message, never a 404 or an idle status.
 - A session status is `busy`, `idle`, or `waiting`: a running session with an
-  open permission, form, secret card or page (`readPendingRequests`). A
-  permission the server answers by itself does not count
-  (`isPermissionAutoAnswered`, the rule notifications use; in `safety` mode the
-  read waits for the verdict). Each session answers for itself: a parent whose
+  open permission, form, secret card or page (`readPendingRequests`): every
+  open permission waits for the user, since OpenCode settles Safety and Auto
+  before a request exists. Each session answers for itself: a parent whose
   child waits stays `busy`. The pending list comes from this server's event
   stream, so a request opened before this server connected to OpenCode reads as
   `busy`. `session.list` with `withStatus` uses the same rule.
@@ -451,10 +474,12 @@ constructor retains its existing `Object.assign` behavior.
   The session service creates it with `metadata.openchamber` `{ kind:
   'operator-child', parentID: <caller> }`, session permission rules that
   deny the `question` and `openchamber_secret` tools (OpenCode drops a wholly
-  denied tool from the model's list; nobody is there to answer either), and, before any prompt, a synthetic message with
+  denied tool from the model's list; nobody is there to answer either) and
+  allow `openchamber_report`, which the managed config denies everywhere else, and, before any prompt, a synthetic message with
   `resume: false` (`source: 'openchamber-operator-child'`) telling the agent
-  that the user does not interact with it, to ask in plain text in its answer
-  and that the answer goes to the agent that started it
+  that the user does not interact with it, to ask in plain text in its answer,
+  that the answer goes to the agent that started it, and to end every turn
+  with its status through `openchamber_report`
   (`../openchamber-sessions/create-session.js`). A failed note is logged and
   the session stays: the refusals below still tell the agent. With a prompt
   `returnResult` defaults to true, so the answer comes back; an explicit
@@ -470,9 +495,14 @@ constructor retains its existing `Object.assign` behavior.
   session is the user's from the start: both fork repairs (`fork-inheritance.js`
   here, `sessionForkInheritance.ts` in the UI) drop the link and the rule,
   which OpenCode copies into a fork. The metadata store's
-  `onWritten` tells the lineage cache and the auto-accept cache, which then
-  read the session again.
-- `returnResult` and `wait` must be booleans when present. Both are compared
+  `onWritten` tells the lineage cache, which then reads the session again.
+- `session.create` with `lead: true` starts the session as a lead, created
+  with `metadata.openchamber.lead` in the same create call, and its answer
+  carries `lead: true` (`../session-lead/DOCUMENTATION.md`). `lead` beside
+  `ownWork` is a 400 (a lead is the user's to follow and talk to), and so is
+  `lead: true` on any other action (only the user turns an existing session
+  into a lead). `returnResult` and `goal` combine with it.
+- `returnResult`, `wait`, `ownWork` and `lead` must be booleans when present. Both are compared
   with `=== true`, so a string `"true"` (the tool path forwards raw JSON, and a
   model or harness can stringify a boolean) would read as false: a dispatch
   whose result is never delivered, or a wait that returns at once. A

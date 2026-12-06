@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog';
 import { MultiFileDiffEntry } from '../diffView/MultiFileDiffEntry';
+import { useReadingAnchor } from '@/hooks/useReadingAnchor';
 import { StageActionButton, WorkingChangeRow, type WorkingRowActions } from './WorkingChangeRow';
 import { useIntersectionRows } from '@/hooks/useIntersectionRows';
 import { STAGED_ORIGIN, WORKING_ORIGIN } from './workingCommentOrigins';
@@ -151,10 +152,6 @@ export const UnifiedWorkingChangesBody: React.FC<UnifiedWorkingChangesBodyProps>
     const entries = unreviewedOnly ? group.entries.filter((file) => !isReviewed(entryOf(group, file.path))) : group.entries;
     return { ...group, entries: isWide ? changesTreeFileOrder(entries) : entries };
   }).filter((group) => group.entries.length > 0), [groups, isReviewed, isWide, unreviewedOnly]);
-  const sidebarGroups = React.useMemo(() => visibleGroups.map((group) => ({
-    ...group,
-    onViewDiff: (path: string) => onSelectEntry(entryOf(group, path)),
-  })), [onSelectEntry, visibleGroups]);
   const revertIn = repositories ? repositories.active : undefined;
   const revertGroups = React.useMemo(() => (
     revertIn === undefined ? visibleGroups : visibleGroups.filter((group) => group.repository === revertIn?.directory)
@@ -332,6 +329,14 @@ export const UnifiedWorkingChangesBody: React.FC<UnifiedWorkingChangesBodyProps>
       },
     };
   }, [rowHandlersRef]);
+  const sidebarGroups = React.useMemo(() => visibleGroups.map((group) => ({
+    ...group,
+    onViewDiff: (path: string) => onSelectEntry(entryOf(group, path)),
+    review: {
+      isReviewed: (path: string) => isReviewed(entryOf(group, path)),
+      onToggle: (path: string) => rowActions.toggleReviewed(group.id, path, null),
+    },
+  })), [isReviewed, onSelectEntry, rowActions, visibleGroups]);
 
   const previousFileEntriesRef = React.useRef<ReadonlyMap<string, CachedFileEntry>>(new Map());
   const fileEntries = React.useMemo(() => {
@@ -360,6 +365,7 @@ export const UnifiedWorkingChangesBody: React.FC<UnifiedWorkingChangesBodyProps>
     setNarrowScroller(node);
   }, []);
   const observeRow = useIntersectionRows(narrowScrollerRef, narrowScroller !== null, ROW_OVERSCAN_PX);
+  useReadingAnchor(narrowScroller);
 
   const wideSettled = useSettledFlag(isWide);
   const linesOwed = useLinesOwed(groups);
@@ -451,7 +457,7 @@ export const UnifiedWorkingChangesBody: React.FC<UnifiedWorkingChangesBodyProps>
         isSelected={false}
         isExpanded
         isMounted={wideSettled && !linesOwed.has(group.repository)}
-        hideExpandChevron
+        singleFile
         onSelect={ignore}
         onExpandedChange={ignore}
         registerSectionRef={ignore}

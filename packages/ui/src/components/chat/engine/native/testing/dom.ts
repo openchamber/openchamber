@@ -26,7 +26,7 @@ export function installDom(fetch: Fetch = defaultFetch): TestDom {
         XMLSerializer: browser.XMLSerializer, MutationObserver: browser.MutationObserver, ResizeObserver: browser.ResizeObserver,
         IntersectionObserver: browser.IntersectionObserver, getComputedStyle: browser.getComputedStyle.bind(browser),
         requestAnimationFrame: browser.requestAnimationFrame.bind(browser),
-        cancelAnimationFrame: browser.cancelAnimationFrame.bind(browser), IS_REACT_ACT_ENVIRONMENT: true, fetch,
+        cancelAnimationFrame: browser.cancelAnimationFrame.bind(browser), CSS: browser.CSS, IS_REACT_ACT_ENVIRONMENT: true, fetch,
     };
     const saved = new Map(Object.keys(globals).map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
     for (const [key, value] of Object.entries(globals)) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });

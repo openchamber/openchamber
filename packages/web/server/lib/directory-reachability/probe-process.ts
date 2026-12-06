@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import os from 'node:os';
 import readline from 'node:readline';
+import { PROCESS_TITLES, processTitleArgs, titledExecutable } from '../process-title.js';
 
 const PROBE_THREADS = '256';
 
@@ -41,7 +42,7 @@ export const startProbeProcess: StartProbeProcess = (onExit) => {
   const pending = new Map<number, (code: string | null | undefined) => void>();
   let nextId = 1;
   let stopped = false;
-  const child = spawn(process.execPath, ['-e', PROBE_PROGRAM], {
+  const child = spawn(titledExecutable(PROCESS_TITLES.files), [...processTitleArgs(PROCESS_TITLES.files), '-e', PROBE_PROGRAM], {
     cwd: os.tmpdir(),
     env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', UV_THREADPOOL_SIZE: PROBE_THREADS, NODE_OPTIONS: '' },
     stdio: ['pipe', 'pipe', 'ignore'],

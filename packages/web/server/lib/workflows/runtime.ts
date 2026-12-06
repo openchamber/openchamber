@@ -1,46 +1,36 @@
 import crypto from 'node:crypto';
-import { asNonEmptyString, isString } from '../shared/guards.js';
-import { createMessageId, escapeAttribute } from '../dispatch-results/runtime.js';
+import { asNonEmptyString, isPlainObject, isString } from '../shared/guards.js';
+import { createMessageId } from '../dispatch-results/runtime.js';
 import { WORKFLOW_ANSWER_TOOL } from '../openchamber-control/actions.js';
 import { OpenChamberControlError } from '../openchamber-control/error.js';
-import { callKey, publishCallName, readAgentOptions, resolveForkSource } from './agent-call.js';
-import { WorkflowAgentStopped } from './agent-session.js';
-import { hasErrorCode, hasErrorMessage, hasErrorStatus, isAnswerWrapper, isWorkflowText } from './contracts.js';
-import { findSchemaContradiction, parseJsonAnswer, validateJsonSchema } from './json-schema.js';
-import { createLimiter } from './limiter.js';
+import { hasErrorCode, hasErrorMessage, hasErrorStatus, isAnswerWrapper } from './contracts.js';
+import { createAgentRunner } from './engine/agent-runner.js';
+import { createExecutionEngine, fileCarried } from './engine/execution.js';
+import { createWorkflowQuestions } from './engine/questions.js';
+import { reportText, summarizeRun, truncate } from './engine/report.js';
+import { WorkflowArgsError, applyWorkflowArgs } from './args.js';
+import type { WorkflowArgsSpec } from './args.js';
+import type { JsonValue } from '../shared/json-values.js';
+import { validateJsonSchema, parseJsonAnswer } from './json-schema.js';
 import { readWorkflowProcessStart } from './process-owner.js';
-import { runWorkflowSandbox } from './sandbox.js';
+import { createSavedWorkflows } from './saved.js';
 import { WorkflowScriptError, parseWorkflowScript, plannedPhases } from './script.js';
 import { isWorkflowRunId } from './store.js';
-import type { WorkflowRun, WorkflowAgent } from './store.js';
-import type { WorkflowAgentCall } from './sandbox.js';
-import type { AnswerSlot, Ending, Execution, RunInput, WorkflowInput, WorkflowRuntimeOptions, WorkflowSchema, WorkflowScope, WorkflowText } from './contracts.js';
+import type { WorkflowRun } from './store.js';
+import type { AnswerSlot, Ending, Execution, ProposeOptions, RunInput, TriggeredStart, WorkflowInput, WorkflowRuntimeOptions, WorkflowSchema, WorkflowScope } from './contracts.js';
+
+export { lightenWorkflowRun, summarizeRun } from './engine/report.js';
 export const MAX_CONCURRENT_AGENTS = 8;
 export const MAX_AGENTS_PER_RUN = 200;
-const SCHEMA_ATTEMPTS = 3;
 const MAX_LOGS = 200;
 const MAX_ARGS_LENGTH = 50_000;
-const RESULT_CHAR_LIMIT = 50_000;
-const PREVIEW_CHAR_LIMIT = 400;
-const STORED_PROMPT_LIMIT = 20_000;
 const BROADCAST_THROTTLE_MS = 250;
 const DELIVERY_ATTEMPTS = 4;
 const DELIVERY_BASE_DELAY_MS = 2_000;
-const SAVED_DIRECTORY = ['.openchamber', 'workflows'];
 const WORKFLOW_RESULT_SOURCE = 'openchamber-workflow';
-
-const truncate = <T extends WorkflowText>(text: T, limit: number) => (text.length > limit ? `${text.slice(0, limit)}…` : text);
-const asText = (value: WorkflowAgent['result']) => (isWorkflowText(value) ? value : JSON.stringify(value ?? null, null, 2));
+const EARLIER_ENGINE = 'An earlier version of OpenChamber made this run, so it cannot be resumed: run the workflow again';
 
 const createRunId = () => `wf_${crypto.randomBytes(12).toString('base64url').replace(/[-_]/g, '').slice(0, 16).padEnd(16, '0')}`;
-
-const schemaInstruction = (schema: WorkflowSchema) => [
-  '',
-  `Your answer is a JSON value matching the JSON Schema below. Hand it over with the ${WORKFLOW_ANSWER_TOOL} tool: pass the value itself as answer, as a JSON object, not as text${schema.type === 'object' ? '' : ' (this schema is not an object, so pass { "value": <your value> })'}. It checks the value at once and says what to fix; call it again until it is accepted, then end your turn. If you do not have that tool, end your turn with only the JSON value and no text around it.`,
-  '```json',
-  JSON.stringify(schema, null, 2),
-  '```',
-].join('\n');
 
 const submittedAnswerCandidates = (raw: WorkflowInput['answer'], schema: WorkflowSchema) => {
   const candidates: unknown[] = [];
@@ -51,75 +41,6 @@ const submittedAnswerCandidates = (raw: WorkflowInput['answer'], schema: Workflo
   }
   candidates.push(raw);
   return candidates;
-};
-
-const preview = (value: WorkflowRun['result']): WorkflowRun['result'] => JSON.parse(JSON.stringify(asText(value).slice(0, PREVIEW_CHAR_LIMIT + 1)));
-
-export const lightenWorkflowRun = (run: WorkflowRun): WorkflowRun => ({
-  ...run,
-  script: '',
-  args: undefined,
-  agents: run.agents.map((agent) => ({
-    ...agent,
-    prompt: '',
-    schema: undefined,
-    result: agent.state === 'completed' ? preview(agent.result) : undefined,
-  })),
-  logs: run.logs.slice(-20),
-  result: run.result === undefined ? undefined : preview(run.result),
-});
-
-export const summarizeRun = (run: WorkflowRun) => ({
-  id: run.id,
-  parentSessionId: run.parentSessionId,
-  directory: run.directory,
-  name: run.name,
-  description: run.description,
-  state: run.state,
-  attempt: run.attempt,
-  createdAt: run.createdAt,
-  startedAt: run.startedAt,
-  endedAt: run.endedAt,
-  currentPhase: run.currentPhase,
-  phases: run.phases,
-  agents: run.agents.map((agent) => ({
-    key: agent.key,
-    label: agent.label,
-    phase: agent.phase,
-    state: agent.state,
-    sessionId: agent.sessionId,
-    replayed: agent.replayed,
-    startedAt: agent.startedAt,
-    endedAt: agent.endedAt,
-    model: agent.modelUsed ?? agent.model,
-    usage: agent.usage,
-    error: agent.error,
-    preview: agent.state === 'completed' ? truncate(asText(agent.result), PREVIEW_CHAR_LIMIT) : undefined,
-  })),
-  logs: run.logs.slice(-20),
-  error: run.error,
-  resultPreview: run.result === undefined ? undefined : truncate(asText(run.result), PREVIEW_CHAR_LIMIT),
-});
-
-const reportText = (run: WorkflowRun) => {
-  const attributes = `runId="${run.id}" name="${escapeAttribute(run.name)}" state="${run.state}"`;
-  const counts = run.agents.reduce<Partial<Record<WorkflowAgent['state'], number>>>((total, agent) => ({ ...total, [agent.state]: (total[agent.state] ?? 0) + 1 }), {});
-  const tally = Object.entries(counts).map(([state, count]) => `${count} ${state}`).join(', ') || 'no agents';
-  const lines: (string | WorkflowText)[] = [`Agents: ${tally}.`];
-  if (run.state === 'completed') {
-    const result = asText(run.result);
-    lines.push('', result.length > RESULT_CHAR_LIMIT
-      ? `${result.slice(0, RESULT_CHAR_LIMIT)}\n\n[Cut at ${RESULT_CHAR_LIMIT} characters; read the rest with workflow.result for ${run.id}.]`
-      : result);
-  } else if (run.state === 'failed') {
-    lines.push('', `The workflow failed: ${run.error ?? 'unknown error'}. Completed agents keep their results; workflow.resume runs the script again and reuses them.`);
-  } else if (run.state === 'stopped') {
-    lines.push('', `${run.error ?? 'The user stopped the workflow.'} workflow.resume continues it and reuses completed agents.`);
-  } else if (run.state === 'declined') {
-    lines.push('', 'The user declined to run this workflow. Continue from what they say next.');
-  }
-  lines.push('', `Each agent's full answer: workflow.result with runId ${run.id} and agent set to its key or session id.`);
-  return `<openchamber-workflow ${attributes}>\n${lines.join('\n')}\n</openchamber-workflow>`;
 };
 
 const isPidAlive = (pid: number) => {
@@ -138,6 +59,9 @@ export const createWorkflowRuntime = ({
   broadcast = () => {},
   isEnabled = async () => true,
   startsWithoutApproval = async (_sessionId: string) => false,
+  onQuestionChange = () => {},
+  onTriggeredRunEnded = () => {},
+  webhooksForcedReadOnly = () => false,
   fsPromises,
   path,
   now = Date.now,
@@ -212,7 +136,7 @@ export const createWorkflowRuntime = ({
     return run;
   };
 
-  const savedPath = (directory: string, name: string) => path.join(directory, ...SAVED_DIRECTORY, `${name}.js`);
+  const saved = createSavedWorkflows({ fsPromises, path });
 
   const readScript = async (input: WorkflowInput, directory?: string | null) => {
     const name = asNonEmptyString(input.name);
@@ -220,14 +144,8 @@ export const createWorkflowRuntime = ({
     if (script && name) throw new OpenChamberControlError('Provide script or name, not both', 400);
     if (script) return script;
     if (!name) throw new OpenChamberControlError('script is required, or name of a saved workflow', 400);
-    if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(name)) throw new OpenChamberControlError('name is a saved workflow name such as audit-routes', 400);
     if (!directory) throw new OpenChamberControlError('A saved workflow needs the session directory', 400);
-    try {
-      return await fsPromises.readFile(savedPath(directory, name), 'utf8');
-    } catch (error) {
-      if (hasErrorCode(error) && error.code === 'ENOENT') throw new OpenChamberControlError(`No saved workflow ${name} in ${path.join(...SAVED_DIRECTORY)}`, 404);
-      throw error;
-    }
+    return saved.read(directory, name);
   };
 
   const parse = (script: string) => {
@@ -239,7 +157,7 @@ export const createWorkflowRuntime = ({
     }
   };
 
-  const readArgs = (raw: WorkflowInput['args']): WorkflowRun['args'] => {
+  const readArgs = (raw: WorkflowInput['args'], limit = MAX_ARGS_LENGTH): JsonValue | undefined => {
     if (raw === undefined) return undefined;
     let value = raw;
     if (isString(raw) && /^\s*[[{]/.test(String(raw))) {
@@ -251,15 +169,25 @@ export const createWorkflowRuntime = ({
     }
     const serialized = JSON.stringify(value);
     if (serialized === undefined) throw new OpenChamberControlError('args must be JSON', 400);
-    if (serialized.length > MAX_ARGS_LENGTH) throw new OpenChamberControlError(`args is ${serialized.length} characters as JSON; the limit is ${MAX_ARGS_LENGTH}`, 400);
+    if (serialized.length > limit) throw new OpenChamberControlError(`args is ${serialized.length} characters as JSON; the limit is ${limit}`, 400);
     return JSON.parse(serialized);
+  };
+
+  const fitArgs = (spec: WorkflowArgsSpec | null, args: JsonValue | undefined, mode: 'check' | 'defaults'): JsonValue | undefined => {
+    if (!spec) return args;
+    try {
+      return applyWorkflowArgs(spec, args, mode);
+    } catch (error) {
+      if (error instanceof WorkflowArgsError) throw new OpenChamberControlError(error.message, 400);
+      throw error;
+    }
   };
 
   const uncommittedReports = new WeakSet<NonNullable<WorkflowRun['report']>>();
 
   const deliverReport = async (run: WorkflowRun) => {
     const report = run.report;
-    if (!report || report.delivered || uncommittedReports.has(report)) return;
+    if (!report || report.delivered || uncommittedReports.has(report) || !run.parentSessionId) return;
     const message = {
       id: report.messageId,
       text: reportText(run),
@@ -294,6 +222,11 @@ export const createWorkflowRuntime = ({
     if (error) run.error = error;
     else delete run.error;
     if (result !== undefined) run.result = result;
+    if (!run.parentSessionId) {
+      await persist(run, { immediate: true });
+      if (run.trigger) onTriggeredRunEnded(run.trigger.key);
+      return;
+    }
     const report = { messageId: createMessageId(now()), delivered: false, resume };
     uncommittedReports.add(report);
     run.report = report;
@@ -305,153 +238,6 @@ export const createWorkflowRuntime = ({
     run.logs.push({ at: now(), message: truncate(message, 2_000) });
     if (run.logs.length > MAX_LOGS) run.logs.splice(0, run.logs.length - MAX_LOGS);
     if (notify) announce(run);
-  };
-
-  const runAgent = async (run: WorkflowRun, execution: Execution, { prompt, options: rawOptions, phase }: WorkflowAgentCall): Promise<WorkflowAgent['result']> => {
-    const options = readAgentOptions(rawOptions);
-    const forkFromSessionId = resolveForkSource(execution.named, options);
-    const base = callKey(prompt, forkFromSessionId ? { ...options, forkFromSessionId } : options);
-    const occurrence = (execution.occurrences.get(base) ?? 0) + 1;
-    execution.occurrences.set(base, occurrence);
-    const key = `${base}-${occurrence}`;
-    const label = options.label ?? truncate(prompt.replace(/\s+/g, ' ').trim(), 60);
-
-    let replay = execution.completed.get(key);
-    if (replay && options.id && replay.sessionId
-      && await agentSessions.sessionGone({ directory: run.directory, sessionId: replay.sessionId, signal: execution.controller.signal })
-      && !execution.controller.signal.aborted) {
-      execution.completed.delete(key);
-      replay = undefined;
-    }
-    if (replay) {
-      execution.consumed.add(key);
-      run.agents.push({ ...replay, phase: phase ?? replay.phase, replayed: true });
-      publishCallName(execution.named, options, replay);
-      announce(run);
-      return replay.result;
-    }
-
-    const contradiction = options.schema ? findSchemaContradiction(options.schema) : null;
-    const record: WorkflowAgent = {
-      key,
-      label,
-      phase: phase ?? null,
-      prompt: truncate(prompt, STORED_PROMPT_LIMIT),
-      agent: options.agent,
-      model: options.model,
-      schema: options.schema,
-      state: 'queued',
-    };
-    run.agents.push(record);
-    if (contradiction) {
-      Object.assign(record, { state: 'failed', error: `The schema can never be satisfied: ${contradiction}` });
-      announce(run);
-      return null;
-    }
-    announce(run);
-
-    const { signal } = execution.controller;
-    let release;
-    let counted = false;
-    try {
-      release = await execution.limiter.acquire(signal);
-      const started = run.agentsStarted ?? 0;
-      if (started >= maxAgentsPerRun) {
-        Object.assign(record, { state: 'failed', endedAt: now(), error: `A run starts at most ${maxAgentsPerRun} agents across its attempts` });
-        log(run, `agent() refused: a run starts at most ${maxAgentsPerRun} agents across its attempts. Split the work into several runs.`);
-        return null;
-      }
-      run.agentsStarted = started + 1;
-      counted = true;
-      if (record.phase) {
-        run.currentPhase = record.phase;
-        if (!run.phases.includes(record.phase)) run.phases.push(record.phase);
-      }
-      Object.assign(record, { state: 'running', startedAt: now() });
-      await persist(run);
-      if (signal.aborted) throw new WorkflowAgentStopped();
-      const text = options.schema ? `${prompt}\n${schemaInstruction(options.schema)}` : prompt;
-      const slot: AnswerSlot | null = options.schema ? { schema: options.schema, submitted: false, value: undefined } : null;
-      const { sessionId, outcome } = await agentSessions.start({
-        directory: run.directory,
-        parentSessionId: run.parentSessionId,
-        forkFromSessionId,
-        title: label,
-        agent: options.agent,
-        model: options.model,
-        allowTools: slot ? [WORKFLOW_ANSWER_TOOL] : [],
-        text,
-        signal,
-        onSession: async (id) => {
-          record.sessionId = id;
-          execution.sessions.add(id);
-          await persist(run, { immediate: true });
-          if (slot) answerSlots.set(id, slot);
-        },
-      });
-      let current = outcome;
-      let value: unknown = current.text;
-      for (let attempt = 1; slot; attempt += 1) {
-        if (slot.submitted && !signal.aborted) {
-          current = { state: 'completed', text: current.text, errorMessage: '' };
-          value = slot.value;
-          break;
-        }
-        if (current.state !== 'completed') break;
-        const parsed = parseJsonAnswer(current.text);
-        const mismatch = parsed ? validateJsonSchema(slot.schema, parsed.value) : 'the answer is not JSON';
-        if (parsed && !mismatch) {
-          value = parsed.value;
-          break;
-        }
-        if (attempt >= SCHEMA_ATTEMPTS) {
-          current = { state: 'error', text: current.text, errorMessage: `The answer did not match the schema after ${SCHEMA_ATTEMPTS} attempts: ${mismatch}` };
-          break;
-        }
-        log(run, `${label}: no answer matching the schema (${mismatch}); asking again, try ${attempt + 1} of ${SCHEMA_ATTEMPTS}`);
-        current = await agentSessions.followUp({
-          directory: run.directory,
-          sessionId,
-          text: `No accepted answer yet: ${mismatch}. Hand it over with the ${WORKFLOW_ANSWER_TOOL} tool, or end your turn with only the JSON value.`,
-          signal,
-        });
-      }
-      execution.sessions.delete(sessionId);
-      if (current.state !== 'completed') {
-        Object.assign(record, {
-          state: current.state === 'cancelled' ? 'stopped' : 'failed',
-          endedAt: now(),
-          error: current.errorMessage || (current.state === 'cancelled' ? 'The agent was stopped' : 'The agent failed'),
-        });
-        if (!signal.aborted) log(run, `${label} ${record.state === 'stopped' ? 'stopped' : 'failed'}: ${record.error}`);
-        return null;
-      }
-      Object.assign(record, { state: 'completed', endedAt: now(), result: value });
-      return value;
-    } catch (error) {
-      const stopped = error instanceof WorkflowAgentStopped || signal.aborted;
-      if (counted && !record.sessionId && !stopped) run.agentsStarted = Number(run.agentsStarted) - 1;
-      Object.assign(record, {
-        state: stopped ? 'stopped' : 'failed',
-        endedAt: now(),
-        error: stopped ? 'The run was stopped' : (error instanceof Error ? error.message : String(error)),
-      });
-      if (!stopped) log(run, `${label} failed: ${record.error}`);
-      return null;
-    } finally {
-      release?.();
-      if (record.sessionId) {
-        execution.sessions.delete(record.sessionId);
-        answerSlots.delete(record.sessionId);
-        const read = await agentSessions.readUsage({ directory: run.directory, sessionId: record.sessionId }).catch(() => null);
-        if (read?.model) record.modelUsed = read.model;
-        if (read) record.usage = read.usage;
-      }
-      await persist(run).catch((error) => {
-        console.warn(`[workflows] agent ${record.key} of ${run.id} ended but could not be saved:`, error.message);
-      });
-      publishCallName(execution.named, options, record);
-    }
   };
 
   const answer = (input: WorkflowInput, { sessionId }: { sessionId: string }) => {
@@ -467,101 +253,54 @@ export const createWorkflowRuntime = ({
       throw new OpenChamberControlError(`The answer does not match the schema: ${mismatch}. Fix it and call ${WORKFLOW_ANSWER_TOOL} again.`, 400);
     }
     Object.assign(slot, { submitted: true, value });
+    slot.onSubmit?.();
     return { accepted: true, note: 'Accepted as your answer. End your turn now; nothing else you write is read.' };
   };
 
-  const execute = async (run: WorkflowRun, execution: Execution, body: string) => {
-    const { completed } = execution;
-    let ending: Ending;
-    try {
-      execution.sandbox = runWorkflowSandbox({
-        body,
-        args: run.args,
-        filename: `${run.name}.workflow.js`,
-        onAgent: (call) => {
-          const running = runAgent(run, execution, call);
-          execution.inflight.add(running);
-          const removeInflight = () => execution.inflight.delete(running);
-          void running.then(removeInflight, removeInflight);
-          return running;
-        },
-        onPhase: (title) => {
-          run.currentPhase = title;
-          if (!run.phases.includes(title)) run.phases.push(title);
-          announce(run);
-        },
-        onLog: (message) => log(run, message),
-      });
-      if (execution.stopReason) execution.sandbox.terminate();
-      ending = await execution.sandbox.result.then(
-        (result) => ({ state: 'completed', result, resume: true }),
-        (error) => (error?.stopped
-          ? { state: 'stopped', error: execution.stopReason ?? 'The user stopped the workflow.', resume: false }
-          : { state: 'failed', error: error instanceof Error ? error.message : String(error), resume: true }),
-      );
-    } catch (error) {
-      ending = { state: 'failed', error: error instanceof Error ? error.message : String(error), resume: true };
-    }
+  const questions = createWorkflowQuestions({ persist, announce, log, now, onQuestionChange });
+  const runAgent = createAgentRunner({ agentSessions, answerSlots, persist, announce, log, now, maxAgentsPerRun });
 
+  const stopping = new Set<string>();
+
+  const stopParked = async (run: WorkflowRun, reason: string) => {
+    if (stopping.has(run.id)) return { runId: run.id, state: run.state };
+    stopping.add(run.id);
+    await Promise.allSettled(run.agents.filter((agent) => agent.state === 'running' || agent.state === 'queued').map(async (agent) => {
+      if (agent.sessionId) await agentSessions.interrupt(run.directory, agent.sessionId);
+      Object.assign(agent, { state: 'stopped', endedAt: now(), error: 'The run was stopped' });
+    }));
+    fileCarried(run);
+    questions.hideOpen(run);
+    await store.removeState(run.id);
     try {
-      execution.controller.abort();
-      await Promise.allSettled([...execution.sessions].map((sessionId) => agentSessions.interrupt(run.directory, sessionId)));
-      await Promise.allSettled([...execution.inflight]);
-      for (const [key, agent] of completed) {
-        if (!execution.consumed.has(key)) run.agents.push(agent);
-      }
-      await settleRun(run, ending.state, ending);
-    } catch (error) {
-      console.warn(`[workflows] run ${run.id} ended; completion report withheld:`, (hasErrorMessage(error) ? error.message : undefined) ?? error);
-      log(run, 'Could not save workflow completion; completion report withheld.');
-      announce(run, { immediate: true });
-      return;
+      delete run.wakePending;
+      await withRollback(run, () => settleRun(run, 'stopped', { error: reason, resume: false }));
     } finally {
-      active.delete(run.id);
+      stopping.delete(run.id);
     }
     await deliverReport(run);
+    return { runId: run.id, state: run.state };
   };
 
-  const startInBackground = async (run: WorkflowRun) => {
-    const { body } = parse(run.script);
-    const completed = new Map(run.agents.filter((agent) => agent.state === 'completed').map((agent) => [agent.key, agent]));
-    const execution: Execution = {
-      controller: new AbortController(),
-      limiter: createLimiter(maxConcurrentAgents),
-      sessions: new Set(),
-      inflight: new Set(),
-      completed,
-      consumed: new Set(),
-      occurrences: new Map(),
-      named: new Map(),
-      stopReason: null,
-      sandbox: null,
-    };
-    active.set(run.id, execution);
-    try {
-      await withRollback(run, async () => {
-        Object.assign(run, { state: 'running', attempt: run.attempt + 1, startedAt: now(), agents: [], logs: [...run.logs], currentPhase: null, ownerPid: pid });
-        delete run.endedAt;
-        delete run.error;
-        delete run.result;
-        delete run.report;
-        delete run.ownerStartedAt;
-        log(run, run.attempt === 1
-          ? 'Run started'
-          : `Attempt ${run.attempt} started; ${completed.size} answers from earlier attempts can be reused`, false);
-        const startedAt = await readProcessStart(pid);
-        if (startedAt) run.ownerStartedAt = startedAt;
-        else console.warn(`[workflows] Cannot read process start time for owner PID ${pid}; run ${run.id} uses PID-only recovery`);
-        await persist(run, { immediate: true });
-      });
-    } catch (error) {
-      active.delete(run.id);
-      throw error;
-    }
-    void execute(run, execution, body).catch((error) => {
-      console.warn(`[workflows] run ${run.id} ended with an internal error:`, error?.message ?? error);
-    });
-  };
+  const engine = createExecutionEngine({
+    store,
+    active,
+    agentSessions,
+    questions,
+    runAgent,
+    persist,
+    withRollback,
+    announce,
+    log,
+    settleRun,
+    deliverReport,
+    stopParked,
+    parseBody: (script) => parse(script).body,
+    now,
+    pid,
+    readProcessStart,
+    maxConcurrentAgents,
+  });
 
   const check = async (input: WorkflowInput, { directory }: WorkflowScope = {}) => {
     await assertEnabled();
@@ -574,11 +313,11 @@ export const createWorkflowRuntime = ({
     };
   };
 
-  const propose = async (input: WorkflowInput, { sessionId, directory, scriptDirectory = directory }: WorkflowScope, { approved = false } = {}) => {
+  const propose = async (input: WorkflowInput, { sessionId, directory, scriptDirectory = directory }: WorkflowScope, { approved = false, origin, trigger, note = 'Started without approval: OpenChamber settings let agents start workflow runs', argsLimit, readOnly, savedName = asNonEmptyString(input.name) ?? undefined, ownerless = false, fromTrigger = Boolean(trigger), argsMode = fromTrigger ? 'defaults' : 'check' }: ProposeOptions = {}) => {
     await assertEnabled();
-    if (!sessionId) throw new OpenChamberControlError('workflow.run needs the calling session', 400);
+    if (!sessionId && !trigger && !ownerless) throw new OpenChamberControlError('workflow.run needs the calling session', 400);
     if (!directory) throw new OpenChamberControlError('workflow.run needs the session directory', 400);
-    if ([...active.values()].some((execution) => execution.sessions.has(sessionId))) {
+    if (sessionId && [...active.values()].some((execution) => execution.sessions.has(sessionId))) {
       throw new OpenChamberControlError('An agent of a workflow cannot start another workflow; do your piece of the work and answer', 403);
     }
     const script = await readScript(input, scriptDirectory);
@@ -586,24 +325,32 @@ export const createWorkflowRuntime = ({
     const run: WorkflowRun = {
       version: store.version,
       id: createRunId(),
-      parentSessionId: sessionId,
+      parentSessionId: sessionId ?? null,
       directory,
       name: parsed.meta.name,
       description: parsed.meta.description,
       phases: plannedPhases(parsed),
       script,
-      args: readArgs(input.args),
+      args: fitArgs(parsed.meta.args, readArgs(input.args, argsLimit), argsMode),
       state: 'awaiting-approval',
       attempt: 0,
       agentsStarted: 0,
       createdAt: now(),
       currentPhase: null,
       agents: [],
+      steps: [],
+      questions: [],
       logs: [],
     };
+    if (origin) run.origin = origin;
+    if (trigger) run.trigger = trigger;
+    if (readOnly) run.readOnly = true;
+    if (savedName) run.savedName = savedName;
+    else run.inline = true;
+    if (fromTrigger) run.fromTrigger = true;
     if (approved) {
-      log(run, 'Started without approval: OpenChamber settings let agents start workflow runs', false);
-      await startInBackground(run);
+      log(run, note, false);
+      await engine.admit(run, { attempt: true });
     } else {
       await persist(run, { immediate: true });
     }
@@ -622,7 +369,7 @@ export const createWorkflowRuntime = ({
     await assertEnabled();
     const run = await requireRun(runId);
     if (run.state !== 'awaiting-approval') throw new OpenChamberControlError(`The run is ${run.state}, not waiting for approval`, 409);
-    await startInBackground(run);
+    await engine.admit(run, { attempt: true });
     return { runId: run.id, state: 'running' };
   };
 
@@ -636,12 +383,14 @@ export const createWorkflowRuntime = ({
 
   const stop = async ({ runId }: RunInput, { sessionId }: WorkflowScope = {}) => {
     const run = await requireRun(runId, sessionId);
+    const reason = sessionId ? 'The agent stopped the workflow.' : 'The user stopped the workflow.';
     const execution = active.get(run.id);
     if (!execution) {
       if (run.state === 'awaiting-approval') return decline({ runId: run.id });
+      if (run.state === 'waiting' || (run.state === 'running' && !ownedByLiveServer(run))) return stopParked(run, reason);
       throw new OpenChamberControlError(`The run is ${run.state}, not running`, 409);
     }
-    execution.stopReason ??= sessionId ? 'The agent stopped the workflow.' : 'The user stopped the workflow.';
+    execution.stopReason ??= reason;
     execution.sandbox?.terminate();
     return { runId: run.id, state: 'stopping' };
   };
@@ -649,12 +398,14 @@ export const createWorkflowRuntime = ({
   const resume = async ({ runId }: RunInput, { sessionId }: WorkflowScope = {}) => {
     await assertEnabled();
     const run = await requireRun(runId, sessionId);
-    if (active.has(run.id) || run.state === 'running') throw new OpenChamberControlError('The run is already running', 409);
+    if (active.has(run.id) || run.state === 'running' || run.state === 'waiting') throw new OpenChamberControlError('The run is already running', 409);
     if (run.state !== 'failed' && run.state !== 'stopped') {
       throw new OpenChamberControlError(`The run is ${run.state}; only a failed or stopped run resumes. Propose a new one with workflow.run`, 409);
     }
+    if (run.version === 1) throw new OpenChamberControlError(EARLIER_ENGINE, 409);
     const reused = run.agents.filter((agent) => agent.state === 'completed').length;
-    await startInBackground(run);
+    if (run.trigger?.kind === 'webhook' && webhooksForcedReadOnly()) run.readOnly = true;
+    await engine.admit(run, { attempt: true });
     return { runId: run.id, state: 'running', reused };
   };
 
@@ -662,7 +413,7 @@ export const createWorkflowRuntime = ({
 
   const remove = async ({ runId }: RunInput) => {
     const run = await requireRun(runId);
-    if (run.state === 'running' || run.state === 'awaiting-approval') {
+    if (run.state === 'running' || run.state === 'waiting' || run.state === 'awaiting-approval') {
       throw new OpenChamberControlError('Stop or decline the run before deleting it', 409);
     }
     removedRuns.add(run.id);
@@ -681,9 +432,27 @@ export const createWorkflowRuntime = ({
     return { runId: run.id, removed: true };
   };
 
-  const detail = async ({ runId }: RunInput) => {
+  const readSavedSource = async (run: WorkflowRun, directory: string) => {
+    if (run.inline) return null;
+    const name = run.savedName ?? run.name;
+    try {
+      return { name, current: await saved.read(directory, name) };
+    } catch (error) {
+      if (!(error instanceof OpenChamberControlError) || error.statusCode !== 404) throw error;
+      return run.savedName ? { name, current: null } : null;
+    }
+  };
+
+  const detail = async ({ runId, scriptDirectory }: RunInput & { scriptDirectory?: string | undefined }) => {
     const run = await requireRun(runId);
-    return { runId: run.id, logs: run.logs, script: run.script, args: run.args, result: run.result };
+    const directory = scriptDirectory ?? run.directory;
+    const source = await readSavedSource(run, directory).catch(() => undefined);
+    const savedFile = source && {
+      name: source.name,
+      path: path.relative(directory, saved.pathOf(directory, source.name)),
+      status: source.current === null ? 'missing' : source.current.trim() === run.script.trim() ? 'same' : 'changed',
+    };
+    return { runId: run.id, logs: run.logs, script: run.script, args: run.args, result: run.result, saved: savedFile };
   };
 
   const agentDetail = async ({ runId, key }: RunInput & { key: string }) => {
@@ -723,10 +492,47 @@ export const createWorkflowRuntime = ({
     if (!directory) throw new OpenChamberControlError('directory is required', 400);
     if (!asNonEmptyString(name)) throw new OpenChamberControlError('name is required: a saved workflow', 400);
     const owner = asNonEmptyString(sessionId) ?? await agentSessions.createSession({ directory, title: name });
-    const proposed = await propose({ name, args }, { sessionId: owner, directory, scriptDirectory: scriptDirectory ?? directory });
+    const proposed = await propose({ name, args }, { sessionId: owner, directory, scriptDirectory: scriptDirectory ?? directory }, { origin: 'panel' });
     await approve({ runId: proposed.runId });
     return { runId: proposed.runId, sessionId: owner };
   };
+
+  const startTriggered = async ({ directory, script, args, trigger, note, savedName, argsLimit, readOnly }: TriggeredStart) => {
+    await assertEnabled();
+    const options: ProposeOptions = { approved: true, origin: 'panel', trigger, note, savedName };
+    if (argsLimit) options.argsLimit = argsLimit;
+    if (readOnly) options.readOnly = readOnly;
+    const started = await propose({ script, args }, { sessionId: null, directory }, options);
+    return { runId: started.runId };
+  };
+
+  const rerun = async ({ runId, scriptDirectory, args }: RunInput & { scriptDirectory?: string | undefined; args?: unknown }) => {
+    await assertEnabled();
+    const run = await requireRun(runId);
+    if (run.state === 'running' || run.state === 'waiting' || run.state === 'awaiting-approval') {
+      throw new OpenChamberControlError('The run is still open; stop it before running it again', 409);
+    }
+    const source = await readSavedSource(run, scriptDirectory ?? run.directory);
+    const carriesTrigger = Boolean(run.trigger || run.fromTrigger);
+    const storedTrigger = carriesTrigger && isPlainObject(run.args) ? run.args.trigger : undefined;
+    const nextArgs = args === undefined ? run.args : (storedTrigger !== undefined && isPlainObject(args) ? { ...args, trigger: storedTrigger } : args);
+    const options: ProposeOptions = { approved: true, origin: 'panel', note: `Started again from run ${run.id}`, ownerless: !run.parentSessionId };
+    if (source) options.savedName = source.name;
+    if (run.readOnly || (run.trigger?.kind === 'webhook' && webhooksForcedReadOnly())) options.readOnly = true;
+    if (carriesTrigger) {
+      options.fromTrigger = true;
+      options.argsLimit = Math.max(MAX_ARGS_LENGTH, JSON.stringify(nextArgs ?? null).length);
+    }
+    const started = await propose(
+      { script: source?.current ?? run.script, args: nextArgs },
+      { sessionId: run.parentSessionId, directory: run.directory, scriptDirectory: scriptDirectory ?? run.directory },
+      options,
+    );
+    return { runId: started.runId, sessionId: run.parentSessionId };
+  };
+
+  const openTriggeredRuns = async (key: string) => (await store.list())
+    .filter((run) => run.trigger?.key === key && (run.state === 'running' || run.state === 'waiting' || run.state === 'awaiting-approval')).length;
 
   const save = async (input: WorkflowInput, { directory }: WorkflowScope) => {
     await assertEnabled();
@@ -734,7 +540,7 @@ export const createWorkflowRuntime = ({
     const script = asNonEmptyString(input.script);
     if (!script) throw new OpenChamberControlError('script is required', 400);
     const parsed = parse(script);
-    const target = savedPath(directory, parsed.meta.name);
+    const target = saved.pathOf(directory, parsed.meta.name);
     const exists = await fsPromises.access(target).then(() => true, () => false);
     if (exists && input.overwrite !== true) {
       throw new OpenChamberControlError(`${path.relative(directory, target)} exists; pass overwrite: true to replace it`, 409);
@@ -746,19 +552,9 @@ export const createWorkflowRuntime = ({
 
   const listSaved = async ({ directory }: WorkflowScope) => {
     if (!directory) return { workflows: [] };
-    const folder = path.join(directory, ...SAVED_DIRECTORY);
-    const names = await fsPromises.readdir(folder).catch(() => []);
-    const workflows: ({ name: string; description: string } | { name: string; error: string })[] = [];
-    for (const file of names.filter((name) => name.endsWith('.js')).sort()) {
-      const script = await fsPromises.readFile(path.join(folder, file), 'utf8').catch(() => null);
-      if (script === null) continue;
-      try {
-        const { meta } = parseWorkflowScript(script);
-        workflows.push({ name: meta.name, description: meta.description });
-      } catch (error) {
-        workflows.push({ name: file.slice(0, -3), error: error instanceof Error ? error.message : String(error) });
-      }
-    }
+    const workflows = (await saved.list(directory)).map((file) => ('error' in file
+      ? { name: file.name, error: file.error }
+      : { name: file.name, description: file.parsed.meta.description, phases: plannedPhases(file.parsed), args: file.parsed.meta.args, triggers: file.parsed.meta.triggers, concurrency: file.parsed.meta.concurrency }));
     return { workflows };
   };
 
@@ -777,25 +573,39 @@ export const createWorkflowRuntime = ({
     return delivering;
   };
 
+  const ownedByLiveServer = (run: WorkflowRun) => Boolean(run.ownerPid && run.ownerPid !== pid && isProcessAlive(run.ownerPid));
+
+  const ownerAlive = async (run: WorkflowRun) => {
+    if (!ownedByLiveServer(run) || !run.ownerPid) return false;
+    const startedAt = run.ownerStartedAt ? await readProcessStart(run.ownerPid) : null;
+    if (run.ownerStartedAt && !startedAt) {
+      console.warn(`[workflows] Cannot verify process start time for owner PID ${run.ownerPid} of run ${run.id}; preserving the live owner's run`);
+    }
+    if (run.ownerStartedAt && startedAt && startedAt !== run.ownerStartedAt) return false;
+    console.info(`[workflows] Skipping run ${run.id}: owner PID ${run.ownerPid} is alive${!run.ownerStartedAt || !startedAt ? ' according to a PID-only check' : ' with matching process start time'}`);
+    return true;
+  };
+
+  const interrupted = new Set<string>();
+
   const start = () => {
     restored = (async () => {
       for (const run of await store.list()) {
-        if (run.state !== 'running') continue;
+        if (run.state !== 'running' && run.state !== 'waiting') continue;
         try {
-          if (run.ownerPid && run.ownerPid !== pid && isProcessAlive(run.ownerPid)) {
-            const startedAt = run.ownerStartedAt ? await readProcessStart(run.ownerPid) : null;
-            if (run.ownerStartedAt && !startedAt) {
-              console.warn(`[workflows] Cannot verify process start time for owner PID ${run.ownerPid} of run ${run.id}; preserving the live owner's run`);
+          if (await ownerAlive(run)) continue;
+          if (run.state === 'waiting') {
+            questions.showOpen(run);
+            if (run.wakePending) interrupted.add(run.id);
+          } else if (run.version === 1) {
+            for (const agent of run.agents) {
+              if (agent.state === 'running' || agent.state === 'queued') Object.assign(agent, { state: 'stopped', error: 'OpenChamber restarted' });
             }
-            if (!run.ownerStartedAt || !startedAt || startedAt === run.ownerStartedAt) {
-              console.info(`[workflows] Skipping run ${run.id}: owner PID ${run.ownerPid} is alive${!run.ownerStartedAt || !startedAt ? ' according to a PID-only check' : ' with matching process start time'}`);
-              continue;
-            }
+            await settleRun(run, 'stopped', { error: 'OpenChamber restarted while the workflow ran.', resume: false });
+          } else {
+            questions.showOpen(run);
+            interrupted.add(run.id);
           }
-          for (const agent of run.agents) {
-            if (agent.state === 'running' || agent.state === 'queued') Object.assign(agent, { state: 'stopped', error: 'OpenChamber restarted' });
-          }
-          await settleRun(run, 'stopped', { error: 'OpenChamber restarted while the workflow ran.', resume: false });
         } catch (error) {
           console.warn(`[workflows] could not recover run ${run.id}; completion report withheld:`, (hasErrorMessage(error) ? error.message : undefined) ?? error);
           announce(run, { immediate: true });
@@ -805,11 +615,46 @@ export const createWorkflowRuntime = ({
     return restored;
   };
 
-  const shutdown = () => {
-    for (const execution of active.values()) {
-      execution.stopReason ??= 'OpenChamber shut down while the workflow ran.';
-      execution.sandbox?.terminate();
+  const resumeInterrupted = async () => {
+    await restored;
+    for (const run of await store.list()) {
+      if ((run.state === 'running' || run.state === 'waiting') && !interrupted.has(run.id)) questions.showOpen(run);
     }
+    for (const runId of [...interrupted]) {
+      const run = await store.get(runId);
+      if (!run || active.has(runId) || stopping.has(runId) || (run.state !== 'running' && !(run.state === 'waiting' && run.wakePending))) {
+        interrupted.delete(runId);
+        continue;
+      }
+      try {
+        await engine.admit(run, { attempt: false, note: run.state === 'waiting' ? 'Answer received; the run continues' : 'OpenChamber restarted; the run continues where it was' });
+        interrupted.delete(runId);
+      } catch (error) {
+        console.warn(`[workflows] could not resume run ${runId} after a restart:`, hasErrorMessage(error) ? error.message : error);
+      }
+    }
+  };
+
+  const answerQuestion = async ({ runId, key, choice, note }: RunInput & { key: string; choice?: unknown; note?: unknown }) => {
+    const run = await requireRun(runId);
+    if (run.state !== 'running' && run.state !== 'waiting') throw new OpenChamberControlError(`The run is ${run.state}; its questions are closed`, 409);
+    if (stopping.has(run.id)) throw new OpenChamberControlError('The run is stopping; its questions are closed', 409);
+    const execution = active.get(run.id);
+    const parked = !execution && run.state === 'waiting';
+    const value = await questions.answer(run, key, { choice, note }, parked);
+    const waiter = execution?.askWaiters.get(key);
+    if (execution && waiter) {
+      execution.askWaiters.delete(key);
+      waiter(value);
+    } else if (parked) {
+      try {
+        await engine.admit(run, { attempt: false, note: 'Answer received; the run continues' });
+      } catch (error) {
+        interrupted.add(run.id);
+        throw error;
+      }
+    }
+    return { runId: run.id, state: run.state };
   };
 
   const executeAction = async (action: string, input: WorkflowInput, { sessionId, directory }: WorkflowScope) => {
@@ -832,5 +677,5 @@ export const createWorkflowRuntime = ({
     }
   };
 
-  return { executeAction, approve, decline, stop, resume, remove, list, listByDirectory, listSaved, startSaved, detail, agentDetail, start, deliverPending, hasLiveRun: () => active.size > 0, shutdown };
+  return { executeAction, approve, decline, stop, resume, answer: answerQuestion, remove, list, listByDirectory, listSaved, startSaved, startTriggered, rerun, openTriggeredRuns, saved, detail, agentDetail, start, deliverPending, resumeInterrupted, hasLiveRun: () => active.size > 0, shutdown: engine.shutdown };
 };

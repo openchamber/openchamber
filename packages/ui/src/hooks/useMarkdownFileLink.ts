@@ -28,7 +28,7 @@ export function useOpenTappedMarkdownFile() {
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
-  return React.useCallback(async (raw: string, isActive = () => true) => {
+  return React.useCallback(async (raw: string, isActive: () => boolean = () => true) => {
     const reference = resolveMarkdownFile(raw, directory);
     if (!reference) return;
     const runtimeKey = getRuntimeKey();

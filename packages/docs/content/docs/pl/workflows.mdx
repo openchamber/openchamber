@@ -1,19 +1,27 @@
 ---
 title: Workflowy
-description: Pozwól agentowi rozdzielić duże zadanie między wielu agentów, którzy pracują w tle.
+description: Skrypty, które prowadzą cały proces przez wielu agentów, czekają na Twoje odpowiedzi i mogą uruchamiać się same.
 ---
 
 # Workflowy
 
-Workflow dzieli duże zadanie na wiele małych części i każdej z nich daje osobnego agenta. Agent w Twojej sesji pisze krótki skrypt, który określa, jakich agentów uruchomić i o co zapytać każdego z nich. OpenChamber wykonuje skrypt w tle, więc sesja pozostaje wolna, gdy agenci pracują. Po zakończeniu uruchomienia raport wraca do sesji.
+Workflow to skrypt, który prowadzi cały proces przez wielu agentów. Decyduje, jakich agentów uruchomić, uruchamia ich równolegle albo fazami, przekazuje następnemu to, co zwrócił poprzedni agent, wykonuje kroki zwykłego kodu bez modelu i może się zatrzymać, żeby Cię o coś zapytać: zobacz [Kroki i pytania w skrypcie](#kroki-i-pytania-w-skrypcie). Zapisany workflow to plik w Twoim projekcie, w `.openchamber/workflows/`, i uruchamia się ponownie, kiedy tylko go potrzebujesz. Do jednorazowego zadania agent w Twojej sesji może też napisać workflow na bieżąco. Uruchomienie pracuje w tle, więc sesja pozostaje wolna, a uruchomienie wystartowane z sesji po zakończeniu wysyła do niej raport.
 
-Workflowy pasują do pracy złożonej z wielu podobnych, niezależnych części: przeglądu każdego zmienionego pliku, audytu każdej trasy API, migracji obejmującej wiele plików albo researchu, w którym każde źródło jest sprawdzane osobno. Pojedyncza funkcja albo kilka kroków szybciej idzie w jednej sesji.
+Uruchomienie może czekać na Twoją odpowiedź całymi dniami, także po restarcie OpenChamber, i wznawia się w tym samym miejscu, gdy tylko odpowiesz na komputerze albo na telefonie. Zapisany workflow może też uruchamiać się sam: według harmonogramu, po zdarzeniu, takim jak scalenie pull requesta albo niepowodzenie jego checków, lub z webhooka. Webhook pozwala innej usłudze, na przykład GitHubowi, Sentry albo Linearowi, uruchomić workflow, gdy coś się tam wydarzy, i przekazuje mu dane tego zdarzenia. Zobacz [Zapisany workflow, który uruchamia się sam](#zapisany-workflow-który-uruchamia-się-sam) i [Uruchamianie webhookiem](#uruchamianie-webhookiem).
+
+Workflowy pasują do pracy złożonej z wielu podobnych części, na przykład przeglądu każdego zmienionego pliku, do procesów z kilku kroków, w których w połowie potrzebna jest Twoja decyzja, i do zadań, które się powtarzają. Pojedyncza funkcja albo kilka kroków szybciej idzie w jednej sesji.
 
 ## Włączanie
 
-Narzędzie workflow jest domyślnie wyłączone. Otwórz **Ustawienia → Ogólne → Narzędzia OpenChamber** i włącz **Narzędzie workflow**. Działające sesje dostają je przy następnym kroku; ponowne wyłączenie usuwa narzędzie i instrukcje na jego temat ze wszystkich sesji oraz ukrywa panel Workflowy. Istniejące przebiegi wracają po ponownym włączeniu.
+Narzędzie workflow jest domyślnie wyłączone. Otwórz panel **Workflowy** na prawym pasku i wybierz **Włącz workflowy** albo otwórz **Ustawienia → Ogólne → Narzędzia OpenChamber** i włącz **Narzędzie workflow**. Działające sesje dostają je przy następnym kroku; ponowne wyłączenie usuwa narzędzie i instrukcje na jego temat ze wszystkich sesji, a panel Workflowy proponuje wtedy tylko ponowne włączenie. Istniejące przebiegi wracają po ponownym włączeniu.
 
 Workflowy działają automatycznie z zarządzanym przez OpenChamber serwerem OpenCode, a także z lokalnym zewnętrznym lub współdzielonym serwerem OpenCode po zarejestrowaniu wtyczki OpenChamber w globalnej konfiguracji OpenCode w **Ustawienia → Ogólne → Serwer OpenCode** (zobacz [OpenCode Server](/pl/opencode-server/#włączanie-narzędzi-openchamber-na-zewnętrznym-serwerze-lokalnym)). Nie są dostępne na zdalnym serwerze OpenCode ani w rozszerzeniu VS Code.
+
+## Tworzenie workflow
+
+Wybierz **Nowy** w panelu Workflowy (albo **Nowy workflow** w projekcie, który jeszcze żadnego nie ma). Opisz, co workflow ma robić, wybierz, kiedy się uruchamia (gdy go wystartujesz, według harmonogramu albo po zdarzeniu) oraz który agent i model go piszą, a potem wybierz **Utwórz z agentem**. Otwiera się nowa sesja z Twoimi słowami; agent pisze workflow, sprawdza go, zapisuje w `.openchamber/workflows/` i mówi, co on robi. Potem workflow pojawia się w panelu w sekcji **Zapisane**. Trzy przykłady w pustym panelu wypełniają formularz za Ciebie.
+
+Aby w ten sam sposób zmienić zapisany workflow, otwórz go w panelu i wybierz **Zmień z agentem**.
 
 ## Uruchamianie workflow
 
@@ -26,6 +34,49 @@ Workflowy działają automatycznie z zarządzanym przez OpenChamber serwerem Ope
 Zatrzymane lub nieudane uruchomienie można kontynuować przyciskiem **Wznów**. Agenci, którzy już odpowiedzieli, zachowują swoje odpowiedzi, a ponownie uruchamiają się tylko pozostali.
 
 Agenci działającego workflow nie mogą uruchomić własnego workflow.
+
+## Kroki i pytania w skrypcie
+
+Skrypt pisze agent, a oprócz `agent()` może użyć dwóch wywołań przydatnych w długich uruchomieniach:
+
+- `step(name, fn)` wykonuje kawałek zwykłego kodu raz i zapamiętuje wynik. Gdy uruchomienie toczy się dalej po restarcie albo po **Wznów**, dostaje zapamiętany wynik bez ponownego wykonania kodu. Wszystko, co za każdym razem daje inną wartość, na przykład bieżący czas, trafia do kroku.
+- `ask(question, { choices })` wstrzymuje uruchomienie i zadaje Ci pytanie. Zwraca `{ choice, note }`: `choice` to wybrana odpowiedź albo `null`, jeśli napisałeś tylko notatkę, a `note` to to, co napisałeś. Bez `choices` odpowiadasz własnymi słowami, które wracają jako `note`.
+
+Skrypt, który pyta, zanim cokolwiek zmieni:
+
+```js
+export const meta = {
+  name: 'flaky-tests',
+  description: 'Find flaky tests and fix them after I agree',
+  phases: ['Find', 'Fix'],
+}
+
+phase('Find')
+const checkedAt = await step('checked-at', () => new Date().toISOString())
+const flaky = await agent('Run the test suite three times. List the tests that failed in some runs and passed in others, one per line.')
+
+const answer = await ask(`These tests look flaky:\n${flaky}\nFix them?`, { choices: ['Fix them', 'Leave them'] })
+if (answer.choice !== 'Fix them') return `Left as they are. ${answer.note}`
+
+phase('Fix')
+await agent(`Fix these flaky tests:\n${flaky}\n${answer.note}`)
+return `Fixed the flaky tests found at ${checkedAt}.`
+```
+
+## Odpowiadanie na pytanie
+
+Gdy uruchomienie czeka na Ciebie, pokazuje **Czeka na twoją odpowiedź**. Gdzie odpowiadasz, zależy od tego, jak się zaczęło:
+
+- uruchomienie zaproponowane przez agenta w czacie: na karcie uruchomienia w tym czacie
+- uruchomienie wystartowane z panelu Workflowy albo przez wyzwalacz: przy uruchomieniu w panelu **Workflowy**
+
+Wybierz odpowiedź, w razie potrzeby dopisz notatkę i wybierz **Wyślij odpowiedź**. Pytanie pojawia się też w **Czeka na ciebie** i przychodzi jako powiadomienie push, jeśli masz je włączone (zobacz [Powiadomienia](/pl/notifications/)). Oba otwierają miejsce, w którym odpowiadasz. Na telefonie odpowiadasz w karcie **Workflowy** prawej szuflady.
+
+## Uruchomienia przetrwają restart
+
+Uruchomienie, które czeka tylko na Twoje odpowiedzi, zapisuje, gdzie się zatrzymało, i zwalnia pamięć. Toczy się dalej, gdy odpowiesz, nawet po kilku dniach.
+
+Jeśli OpenChamber uruchomi się ponownie albo zaktualizuje w trakcie pracy uruchomienia, uruchomienie wraca do tego samego miejsca, gdy tylko OpenChamber znów działa. Agenci, którzy już odpowiedzieli, zachowują odpowiedzi, agenci, którzy jeszcze pracowali, są podejmowani na nowo, a zakończone kroki nie wykonują się ponownie.
 
 ## Uruchamianie bez zatwierdzenia
 
@@ -47,17 +98,83 @@ Jednocześnie pracuje najwyżej 8 agentów, a jedno uruchomienie startuje najwy�
 
 ## Panel Workflowy
 
-Panel **Workflowy** na prawym pasku pokazuje uruchomienia projektu: ich agentów, dziennik, wynik i skrypt, razem z modelem i zużyciem tokenów każdego agenta. Stamtąd albo z karty w czacie można otworzyć sesję dowolnego agenta i przeczytać całą jego rozmowę. Ikona pojawia się, gdy projekt ma już jakieś uruchomienie albo zapisany workflow.
+Panel **Workflowy** na prawym pasku pokazuje wszystkie workflowy projektu. Jego lista zaczyna się od uruchomień, które czekają na Ciebie (zatwierdzenie albo pytanie), i uruchomień w trakcie pracy, potem są zapisane workflowy, a potem historia, pogrupowana według workflowu, z pięcioma najnowszymi uruchomieniami każdego i przyciskiem **Pokaż jeszcze** dla reszty. OpenChamber przechowuje 500 najnowszych zakończonych uruchomień każdego workflow i usuwa starsze zakończone uruchomienia tego workflow; uruchomienia, które jeszcze działają, czekają na Ciebie lub których raport nie dotarł jeszcze do sesji, nigdy nie są usuwane. Wyszukiwanie znajduje uruchomienie po nazwie, sesji, agentach, pytaniach, wierszach dziennika albo wyniku. W szerokim panelu lista zostaje po lewej, a przycisk listy ją ukrywa; w wąskim lista jest osobnym ekranem, a strzałka do niej wraca.
+
+Uruchomienie ma trzy widoki:
+
+- **Postęp**: u góry pytania, które czekają na Ciebie, potem fazy i każdy agent z modelem, czasem i tokenami. W trakcie uruchomienia wiersz każdego agenta mówi, co agent właśnie robi, na przykład jaki plik czyta. W szerokim panelu druga kolumna pokazuje kartę dla każdego pracującego agenta, a wybranie agenta pokazuje jego ostatnie kroki, to, co napisał ostatnio, jego odpowiedź i prompt, z przyciskiem **Otwórz sesję** do całej rozmowy. Nieudane uruchomienie otwiera się tutaj, z rozwiniętym agentem, który zawiódł.
+- **Wynik**: to, co uruchomienie zwróciło. Lista podobnych rekordów wyświetla się jako tabela, a wiersz rozwija się i pokazuje dłuższe pola; powtarzające się wartości, na przykład werdykt, pojawiają się jako etykiety, a liczba wystąpień jest nad tabelą, gdy kolumna ma co najmniej dwie różne wartości. Długi tekst jest zwinięty, a markdown jest renderowany. **Kopiuj JSON** w menu **⋯** uruchomienia kopiuje wynik jako JSON. Zakończone uruchomienie otwiera się w tym widoku.
+- **Skrypt**: argumenty, które dostało uruchomienie, dziennik skryptu i sam skrypt z podświetlaniem składni.
+
+**Uruchom ponownie** uruchamia zakończone uruchomienie jeszcze raz, w tej samej sesji (albo bez sesji, jeśli uruchomienie wystartowało samo). Dla zapisanego workflowu uruchamia plik w obecnej postaci, a okno dialogowe mówi, czy plik zmienił się od tamtego uruchomienia; w przeciwnym razie uruchamia własny skrypt uruchomienia. Argumenty uruchomienia są wypełnione i można je najpierw zmienić. **Usuń uruchomienie** w menu **⋯** uruchomienia usuwa zakończone uruchomienie z panelu. Sesje agentów zostają.
 
 Agenci workflow nie pojawiają się na pasku bocznym sesji, bo jedno uruchomienie może ich wystartować setkę. Są dostępni z karty uruchomienia i z panelu Workflowy.
-
-**Usuń uruchomienie** usuwa zakończone uruchomienie z panelu. Sesje agentów zostają.
 
 ## Zapisane workflowy
 
 Poproś agenta o zapisanie workflow, który chcesz uruchamiać ponownie. Trafia on do projektu jako `.openchamber/workflows/<name>.js`, więc można go zacommitować razem z resztą repozytorium.
 
-Zapisany workflow uruchamia się z sekcji **Zapisane workflowy** w selektorze uruchomień panelu. Startuje od razu, w otwartej sesji albo w nowej, a jego raport wraca do tej sesji. Można też poprosić agenta, żeby uruchomił go po nazwie.
+Zapisany workflow uruchamia się przyciskiem uruchamiania w jego wierszu w sekcji **Zapisane** albo po otwarciu go i wybraniu **Uruchom**. Startuje w otwartej sesji albo w nowej, a jego raport wraca do tej sesji. Można też poprosić agenta, żeby uruchomił go po nazwie. Strona zapisanego workflowu pokazuje, co on robi, kiedy uruchamia się sam, wszystkie jego uruchomienia (**Nieudane** zawęża je do nieudanych) i jego plik.
+
+### Pytanie o dane przed każdym uruchomieniem
+
+Zapisany workflow może pytać o to, co zmienia się między uruchomieniami. Poproś agenta, żeby zadeklarował to w `meta.args`:
+
+```js
+export const meta = {
+  name: 'pr-triage-finish',
+  description: 'Finish the pull requests I name',
+  phases: ['Fix', 'Review'],
+  args: {
+    prs: { type: 'array', items: 'number', required: true, description: 'Pull requests to finish' },
+    dryRun: { type: 'boolean', default: false },
+  },
+}
+```
+
+Uruchomienie go z panelu otwiera wtedy formularz z polem dla każdego argumentu: tekst, liczba, przełącznik, lista wartości oddzielonych przecinkami albo wybór, gdy argument ma `enum`. Typ to jeden z `string`, `text` (kilka wierszy), `number`, `integer`, `boolean` i `array`. Serwer sprawdza argumenty każdego uruchomienia, także takiego, które startuje agent, i uzupełnia każdą wartość domyślną, której skrypt nie dostał. Uruchomienie z wyzwalacza dostaje tylko wartości domyślne obok `args.trigger`.
+
+## Zapisany workflow, który uruchamia się sam
+
+Zapisany workflow może uruchamiać się sam według harmonogramu albo gdy coś się wydarzy. Poproś agenta o dodanie wyzwalaczy, a wpisze je do `meta` skryptu:
+
+```js
+export const meta = {
+  name: 'morning-triage',
+  description: 'Sort the issues opened since yesterday',
+  phases: ['Triage'],
+  triggers: [{ cron: '0 9 * * 1-5', timezone: 'Europe/Kyiv' }],
+}
+```
+
+Workflow może mieć do 10 wyzwalaczy tych rodzajów:
+
+- `{ cron, timezone }`: harmonogram w formacie cron, tu o 9:00 w dni robocze. Bez `timezone` obowiązuje strefa czasowa serwera. Termin, który minął, gdy OpenChamber był wyłączony, nie jest nadrabiany.
+- `{ event: 'pr', args: { url } }`: zmiany w pull requeście: checki nie przechodzą albo przechodzą, pojawia się konflikt scalania, ktoś komentuje lub robi review, albo PR zostaje scalony lub zamknięty.
+- zdarzenie, na które umie czekać zainstalowane [rozszerzenie](/pl/extensions/). Agent wie, jakie zdarzenia oferują Twoje rozszerzenia.
+
+### Włączanie wyzwalaczy
+
+Workflow nigdy nie uruchamia się sam, dopóki nie zezwolisz na to na tej maszynie. Workflow, który przyszedł z repozytorium, czeka na Ciebie tak samo.
+
+1. Otwórz panel **Workflowy** i wybierz workflow w sekcji **Zapisane**.
+2. W sekcji **Uruchamia się sam** włącz przełącznik i wybierz **Zezwól**.
+
+Strona pokazuje wtedy każdy wyzwalacz z czasem następnego uruchomienia i to, co się stało, gdy wyzwalacz zadziałał ostatnio: **Uruchomiono**, **Pominięto** albo **Nie uruchomiono**, z powodem. Każda zmiana pliku wyłącza workflow, dopóki nie włączysz go znowu, więc zmieniony skrypt nigdy nie uruchomi się, zanim na to zezwolisz.
+
+### Jak działa uruchomienie z wyzwalacza
+
+- Naraz otwarte jest jedno uruchomienie workflowu z wyzwalacza, chyba że `concurrency` w `meta` pozwala na więcej, do 10. Harmonogram, który zadziała, gdy uruchomienie jest jeszcze otwarte, zostaje pominięty. Zdarzenie natomiast czeka i startuje, gdy uruchomienie się skończy. Czekać może do 5 zdarzeń, szóste wypiera najstarsze, a panel pokazuje czekające zdarzenie jako **Czeka od** z powodem. Wyłączenie przełącznika czyści czekające zdarzenia.
+- Uruchomienie z wyzwalacza nie należy do żadnej sesji. Znajdziesz je w historii panelu pod jego workflowem; jego wiersz mówi, jak wystartowało (według harmonogramu, po zdarzeniu, z webhooka). Jego raport nie trafia do żadnego czatu i po zakończeniu nie przychodzi powiadomienie; wynik i dziennik czytasz w panelu.
+- Jego agenci startują z domyślnym modelem i agentem projektu, chyba że skrypt wskazuje inne. Nie pojawiają się na pasku bocznym sesji, otwierasz ich z uruchomienia.
+- Jego pytania czekają przy uruchomieniu w panelu Workflowy i w **Czeka na ciebie**.
+- Aplikacja desktopowa na macOS, Windows i w linuksowych wersjach `.deb` i `.rpm` zostawia serwer włączony po wyjściu z aplikacji (zobacz [Instalacja](/pl/install/)), więc harmonogramy i zdarzenia uruchamiają workflowy także przy zamkniętym oknie. W innych przypadkach wyzwalacze działają tylko wtedy, gdy działa serwer OpenChamber.
+
+## Uruchamianie webhookiem
+
+Webhook to kolejny wyzwalacz: zapisany workflow może się uruchomić, gdy GitHub, GitLab, Linear, Sentry, Stripe lub dowolna inna usługa wyśle mu zdarzenie. Poproś agenta o dodanie do workflowu wyzwalacza webhook, a potem włącz workflow jego przełącznikiem na jego stronie w panelu, tak jak wyżej. Strona pokaże wtedy adres workflowu. Dla GitHuba i GitLaba OpenChamber tworzy też sekret: wklej adres i sekret w usłudze albo naciśnij **Zarejestruj na GitHubie** dla repozytorium na GitHubie. Linear, Sentry i Stripe tworzą sekret same, gdy dodasz u nich adres; wklej go w panelu, bo do tego czasu każde zdarzenie jest odrzucane. Gdy komputer jest wyłączony, zdarzenia czekają na relayu OpenChamber do 48 godzin i uruchamiają workflow, gdy komputer wróci. Relay przechowuje je zaszyfrowane dla twojej maszyny.
+
+Każdy, kto może tworzyć te zdarzenia w usłudze, pisze tekst czytany przez agentów workflowu. Zostaw `readOnly: true` na wyzwalaczu, chyba że agenci muszą zmieniać pliki: wtedy mogą tylko czytać pliki projektu. **Ostatnie dostawy** w panelu pokazują każdą dostawę i co się z nią stało.
 
 ## Powiązane
 

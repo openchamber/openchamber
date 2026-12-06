@@ -28,6 +28,7 @@ export const COMMANDS_SAFE_FOR_REMOTE = new Set([
   'desktop_set_window_title',
   'desktop_set_window_theme',
   'desktop_set_close_tab_target',
+  'desktop_focus_window',
   'desktop_is_window_fullscreen',
   'desktop_start_window_drag',
   'desktop_minimize_current_window',

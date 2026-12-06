@@ -1,19 +1,27 @@
 ---
 title: Workflows
-description: Let an agent fan a large task out to many agents that run in the background.
+description: Scripts that run a whole process across many agents, wait for your answers, and can start on their own.
 ---
 
 # Workflows
 
-A workflow splits a large task into many small pieces and gives each piece its own agent. The agent in your session writes a short script that says which agents to start and what to ask each one. OpenChamber runs the script in the background, so your session stays free while the agents work. When the run ends, its report comes back into the session.
+A workflow is a script that runs a whole process across many agents. It decides which agents to start, runs them side by side or in phases, passes what one agent returns to the next, runs plain code steps without a model, and can stop to ask you something: see [Steps and questions in a script](#steps-and-questions-in-a-script). A saved workflow is a file in your project, in `.openchamber/workflows/`, and runs again whenever you need it. For a one-off job, the agent in your session can also write one on the spot. A run works in the background, so your session stays free, and a run started from a session reports back to it when it ends.
 
-Workflows fit work with many similar, independent pieces: a review of every changed file, an audit of every API route, a migration across many files, or research where each source is checked on its own. A single feature or a few steps is faster in one session.
+A run can wait for your answer for days, also through a restart of OpenChamber, and continues from the same spot once you answer on the desktop or on your phone. A saved workflow can also start on its own: on a schedule, on an event such as a pull request getting merged or its checks failing, or from a webhook. A webhook lets another service, such as GitHub, Sentry or Linear, start the workflow when something happens there and passes in that event's data. See [Start a saved workflow on its own](#start-a-saved-workflow-on-its-own) and [Start from a webhook](#start-from-a-webhook).
+
+Workflows fit work with many similar pieces, such as a review of every changed file, processes of several steps with a decision of yours in the middle, and jobs that repeat. A single feature or a few steps is faster in one session.
 
 ## Turn it on
 
-The workflow tool is off by default. Open **Settings → General → OpenChamber Tools** and turn on **Workflow tool**. Running sessions get it on their next turn. Turning it off again removes the tool and the instructions about it from every session and hides the Workflows panel; runs you already have come back when you turn it on.
+The workflow tool is off by default. Open the **Workflows** panel in the right rail and select **Turn on workflows**, or open **Settings → General → OpenChamber Tools** and turn on **Workflow tool**. Running sessions get it on their next turn. Turning it off again removes the tool and the instructions about it from every session, and the Workflows panel then only offers to turn it back on; runs you already have come back when you turn it on.
 
 Workflows work automatically with OpenChamber's managed OpenCode server, and also work on a local external or shared OpenCode server after you register the OpenChamber plugin in your global OpenCode config from **Settings → General → OpenCode Server** (see [OpenCode Server](/opencode-server/#enable-openchamber-tools-on-an-external-local-server)). They are not available on a remote OpenCode server or inside the VS Code extension.
+
+## Create a workflow
+
+Select **New** in the Workflows panel (or **New workflow** in a project that has none yet). Describe what the workflow should do, pick when it runs (when you start it, on a schedule or on an event) and which agent and model writes it, then select **Create with an agent**. A new session opens with your words; the agent writes the workflow, checks it, saves it in `.openchamber/workflows/` and tells you what it does. It then shows up under **Saved** in the panel. The three examples in an empty panel fill the form for you.
+
+To change a saved workflow the same way, open it in the panel and select **Change with an agent**.
 
 ## Run a workflow
 
@@ -26,6 +34,49 @@ Workflows work automatically with OpenChamber's managed OpenCode server, and als
 A stopped or failed run can be continued with **Resume**. Agents that already answered keep their answers, and only the rest run again.
 
 Agents of a running workflow cannot start a workflow of their own.
+
+## Steps and questions in a script
+
+The agent writes the script, and besides `agent()` it can use two calls for runs that take a while:
+
+- `step(name, fn)` runs a piece of plain code once and keeps its result. When the run continues after a restart or **Resume**, it gets the kept result back without running the code again. Anything that gives a different value each time, such as the current time, goes into a step.
+- `ask(question, { choices })` pauses the run and asks you. It returns `{ choice, note }`: `choice` is the answer you picked, or `null` if you only wrote a note, and `note` is what you wrote. Without `choices`, you answer in your own words and get them back as `note`.
+
+A script that asks before it changes anything:
+
+```js
+export const meta = {
+  name: 'flaky-tests',
+  description: 'Find flaky tests and fix them after I agree',
+  phases: ['Find', 'Fix'],
+}
+
+phase('Find')
+const checkedAt = await step('checked-at', () => new Date().toISOString())
+const flaky = await agent('Run the test suite three times. List the tests that failed in some runs and passed in others, one per line.')
+
+const answer = await ask(`These tests look flaky:\n${flaky}\nFix them?`, { choices: ['Fix them', 'Leave them'] })
+if (answer.choice !== 'Fix them') return `Left as they are. ${answer.note}`
+
+phase('Fix')
+await agent(`Fix these flaky tests:\n${flaky}\n${answer.note}`)
+return `Fixed the flaky tests found at ${checkedAt}.`
+```
+
+## Answer a question
+
+While a run waits for you, it shows **Needs your answer**. Where you answer depends on how the run started:
+
+- a run the agent proposed in a chat: on the run's card in that chat
+- a run you started from the Workflows panel, or one a trigger started: on the run in the **Workflows** panel
+
+Pick an answer, write a note if you want to add something, and select **Send answer**. The question also shows under **Needs you** and comes as a push notification if you have them on (see [Notifications](/notifications/)). Both open the place where you answer. On a phone, answer in the **Workflows** tab of the right drawer.
+
+## Runs continue after a restart
+
+A run that waits only for your answers saves where it stopped and frees its memory. It continues when you answer, even days later.
+
+If OpenChamber restarts or updates while a run is working, the run continues from the same point once OpenChamber is back. Agents that already answered keep their answers, agents that were still working are picked up again, and finished steps don't run again.
 
 ## Start runs without approval
 
@@ -47,17 +98,83 @@ At most 8 agents work at the same time, and one run starts at most 200 agents ac
 
 ## The Workflows panel
 
-The **Workflows** panel in the right rail shows the runs of the project: its agents, the log, the result and the script, with the model and token use of each agent. Open any agent's session from there or from the chat card to read its full conversation. The icon appears once the project has a run or a saved workflow.
+The **Workflows** panel in the right rail shows every workflow of the project. Its list starts with runs that need you (an approval or a question) and runs at work, then your saved workflows, then the history, grouped by workflow with the newest five runs of each and **Show N more** for the rest. OpenChamber keeps the latest 500 finished runs of each workflow and drops older finished ones of that workflow; runs that are still working, waiting for you, or whose report has not reached its session are never dropped. Search finds a run by its name, its session, its agents, its questions, its log lines or its result. In a wide panel the list stays on the left and the list button hides it; in a narrow one the list is a screen of its own, and the arrow brings you back to it.
+
+A run has three views:
+
+- **Progress**: questions waiting for you at the top, then the phases and each agent with its model, time and tokens. While the run works, each agent's row says what it does right now, such as the file it reads. In a wide panel a second column shows a card per working agent, and selecting an agent shows its recent steps, what it wrote last, its answer and its prompt, with **Open session** for the whole conversation. A failed run opens here with the failed agent open.
+- **Result**: what the run returned. A list of similar records shows as a table, and a row opens to show its longer fields; repeated values such as a verdict show as labels, with counts above the table when the column has at least two different values. Long text is folded and markdown is drawn. **Copy JSON** in the run's **⋯** menu copies the result as JSON. A finished run opens on this view.
+- **Script**: the arguments the run got, the script's log, and the script itself with syntax highlighting.
+
+**Run again** runs a finished run once more, in the same session (or on its own, for a run that started on its own). For a saved workflow it runs the file as it is now, and the dialog says whether the file changed since that run; otherwise it runs the run's own script. The run's arguments are filled in, and you can change them first. **Delete run** in the run's **⋯** menu removes a finished run from the panel. The agents' sessions stay.
 
 Workflow agents do not appear in the session sidebar, since one run can start a hundred of them. They stay reachable from the run's card and the Workflows panel.
-
-**Delete run** removes a finished run from the panel. The agents' sessions stay.
 
 ## Saved workflows
 
 Ask the agent to save a workflow you want to run again. It is stored as `.openchamber/workflows/<name>.js` in the project, so you can commit it with the rest of the repository.
 
-Run a saved workflow from **Saved workflows** in the panel's run picker. It starts right away, in the open session or in a new one, and its report comes back to that session. You can also ask the agent to run it by name.
+Run a saved workflow with the run button on its row under **Saved**, or open it and select **Run**. It starts in the open session or in a new one, and its report comes back to that session. You can also ask the agent to run it by name. A saved workflow's page shows what it does, when it starts on its own, all of its runs (**Failed** narrows them to the failed ones), and its file.
+
+### Ask for input before each run
+
+A saved workflow can ask for what changes from run to run. Ask the agent to declare it in `meta.args`:
+
+```js
+export const meta = {
+  name: 'pr-triage-finish',
+  description: 'Finish the pull requests I name',
+  phases: ['Fix', 'Review'],
+  args: {
+    prs: { type: 'array', items: 'number', required: true, description: 'Pull requests to finish' },
+    dryRun: { type: 'boolean', default: false },
+  },
+}
+```
+
+Running it from the panel then opens a form with a field per argument: text, a number, a switch, a list of values separated by commas, or a choice when the argument has `enum`. A type is one of `string`, `text` (several lines), `number`, `integer`, `boolean` and `array`. The server checks every run's arguments, also one an agent starts, and fills each default the script did not get. A triggered run gets only the defaults beside `args.trigger`.
+
+## Start a saved workflow on its own
+
+A saved workflow can start itself on a schedule or when something happens. Ask the agent to add triggers, and it writes them into the script's `meta`:
+
+```js
+export const meta = {
+  name: 'morning-triage',
+  description: 'Sort the issues opened since yesterday',
+  phases: ['Triage'],
+  triggers: [{ cron: '0 9 * * 1-5', timezone: 'Europe/Kyiv' }],
+}
+```
+
+A workflow can have up to 10 triggers of these kinds:
+
+- `{ cron, timezone }`: a schedule in cron format, here 9:00 on weekdays. Without `timezone`, the server's time zone is used. A time missed while OpenChamber was off is not run later.
+- `{ event: 'pr', args: { url } }`: changes on a pull request: checks fail or pass, a merge conflict appears, someone comments or reviews, or it is merged or closed.
+- an event an installed [extension](/extensions/) can wait for. The agent knows which ones your extensions offer.
+
+### Turn the triggers on
+
+A workflow never starts on its own until you allow it on this machine. A workflow that came with the repository waits for you the same way.
+
+1. Open the **Workflows** panel and select the workflow under **Saved**.
+2. Under **Starts on its own**, turn on the switch and select **Allow**.
+
+The page then lists each trigger with the next scheduled time, and what happened the last time one fired: **Started**, **Skipped** or **Did not start**, with the reason. Any edit to the file turns the workflow off until you turn it on again, so a changed script never runs before you allowed it.
+
+### How a triggered run works
+
+- One triggered run of a workflow is open at a time, unless `concurrency` in `meta` allows more, up to 10. A schedule that fires while a run is still open is skipped. An event waits instead and starts when the run ends. Up to 5 events wait, a sixth drops the oldest, and the panel shows a waiting event as **Waiting** with the reason. Turning the switch off clears the waiting events.
+- A triggered run belongs to no session. Find it in the panel's history under its workflow; its row says how it started (on its schedule, on an event, from a webhook). Its report goes to no chat, and no notification comes when it ends; read its result and log in the panel.
+- Its agents start with the project's default model and agent, unless the script names others. They stay out of the session sidebar, and you open them from the run.
+- Its questions wait on the run in the Workflows panel and under **Needs you**.
+- The desktop app on macOS, Windows and the `.deb` and `.rpm` Linux builds keeps its server running after you quit (see [Install](/install/#when-you-quit)), so schedules and events still start runs with the window closed. Elsewhere, triggers fire only while the OpenChamber server runs.
+
+## Start from a webhook
+
+A webhook is one more trigger: a saved workflow can start when GitHub, GitLab, Linear, Sentry, Stripe or any other service sends it an event. Ask the agent to add a webhook trigger to the workflow, then turn the workflow on with its switch on its page in the panel, the same way as above. The page then shows the workflow's address. For GitHub and GitLab, OpenChamber also makes a secret: paste the address and the secret into the service, or press **Register on GitHub** for a GitHub repository. Linear, Sentry and Stripe make the secret themselves once you add the address there; paste it into the panel, since every event is refused until then. While your computer is off, events wait on the OpenChamber relay for up to 48 hours and start the workflow when it is back. The relay stores them encrypted to your machine.
+
+Anyone who can create those events in the service writes the text the workflow's agents read. Keep `readOnly: true` on the trigger unless the agents must change files: then they can only read files in the project. **Recent deliveries** in the panel shows each delivery and what happened to it.
 
 ## Related
 

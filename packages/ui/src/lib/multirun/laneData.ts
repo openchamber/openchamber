@@ -9,7 +9,7 @@ import { structuredErrorText } from '@/lib/opencode/projection';
 export type LanePrompt = {
   messageId: string;
   text: string;
-  files: Array<{ mime: string; filename?: string; url: string }>;
+  files: Array<Pick<FilePart, 'mime' | 'filename' | 'url' | 'inlineImage'>>;
 };
 
 export type LaneDiffStat = {
@@ -26,7 +26,7 @@ export async function loadLaneFirstPrompt(sessionId: string, directory: string):
   return {
     messageId: first.info.id,
     text: flattenUserTextParts(first.parts),
-    files: first.parts.filter(isFilePart).map((part) => ({ mime: part.mime, filename: part.filename, url: part.url })),
+    files: first.parts.filter(isFilePart).map(({ mime, filename, url, inlineImage }) => ({ mime, filename, url, inlineImage })),
   };
 }
 

@@ -4,6 +4,7 @@ import { shownRowsOf } from '@/lib/measure-shown-row';
 
 import { UiBlock } from '@/components/chat/uiBlocks/UiBlock';
 import { QuoteCommentMenu } from '@/components/comments/QuoteCommentMenu';
+import { useLockedQuoteComment } from '@/components/comments/useLockedQuoteComment';
 import { Icon } from '@/components/icon/Icon';
 import { ButtonTooltip, PRESSED_CLASS } from '@/components/ui/action-toolbar';
 import { Button } from '@/components/ui/button';
@@ -258,15 +259,7 @@ export const TableGrid: React.FC<{
   const [active, setActive] = React.useState<CellPosition | null>(null);
   const [rangeEnd, setRangeEnd] = React.useState<CellPosition | null>(null);
   const [editor, setEditor] = React.useState<Editor | null>(null);
-  const [commentAnchor, setCommentAnchor] = React.useState<{ x: number; y: number } | null>(null);
-  const commenting = React.useRef(false);
-  const openComment = React.useCallback(() => {
-    commenting.current = true;
-  }, []);
-  const closeComment = React.useCallback(() => {
-    commenting.current = false;
-    setCommentAnchor(null);
-  }, []);
+  const { anchor: commentAnchor, setAnchor: setCommentAnchor, locked: lockedComment, commenting, open: openComment, close: closeComment, onDirtyChange: setCommentDirty } = useLockedQuoteComment();
   const [pressing, setPressing] = React.useState(false);
   const viewIndexOf = React.useMemo(() => new Map(viewRows.map((row, index) => [row, index])), [viewRows]);
   const range = React.useMemo(() => {
@@ -316,7 +309,7 @@ export const TableGrid: React.FC<{
     setActive(null);
     setRangeEnd(null);
     setCommentAnchor(null);
-  }, [query, valueFilters]);
+  }, [query, setCommentAnchor, valueFilters]);
 
   const restructure = (change: () => void) => {
     setSort(null);
@@ -469,7 +462,7 @@ export const TableGrid: React.FC<{
     const top = Math.max(frame.top + COMMENT_TOP_INSET, Math.min(...cells.map((cell) => cell.top)));
     const x = Math.min(window.innerWidth - COMMENT_EDGE_INSET, Math.max(COMMENT_EDGE_INSET, (left + right) / 2));
     setCommentAnchor({ x, y: top - 6 });
-  }, []);
+  }, [commenting, setCommentAnchor]);
   const canComment = Boolean(commentTarget);
   const isEditing = editor !== null;
   React.useEffect(() => {
@@ -488,7 +481,7 @@ export const TableGrid: React.FC<{
       window.clearTimeout(timer);
       document.removeEventListener('pointerdown', cancelOutside);
     };
-  }, [rangeName, canComment, pressing, isEditing, placeComment]);
+  }, [rangeName, canComment, pressing, isEditing, placeComment, setCommentAnchor]);
   const commentShown = commentAnchor !== null;
   React.useEffect(() => {
     if (!pressing) return;
@@ -501,12 +494,12 @@ export const TableGrid: React.FC<{
     };
   }, [pressing]);
   React.useEffect(() => {
-    if (!commentShown) commenting.current = false;
+    if (!commentShown && !lockedComment) commenting.current = false;
     const scroller = scrollRef.current;
     if (!commentShown || !scroller) return;
     scroller.addEventListener('scroll', placeComment, { passive: true });
     return () => scroller.removeEventListener('scroll', placeComment);
-  }, [commentShown, placeComment]);
+  }, [commentShown, commenting, lockedComment, placeComment]);
   const headingRow = pinnedRows > 0 ? rows[0] : header;
   const commentQuote = () => {
     if (!range) return '';
@@ -514,6 +507,7 @@ export const TableGrid: React.FC<{
     const heading = range.top === 0 && pinnedRows > 0 ? null : headingRow?.slice(range.left, range.right + 1);
     return `${place}:\n${toTsv(heading && heading.some(Boolean) ? [heading, ...rangeRows] : rangeRows)}`;
   };
+  const activeComment = lockedComment ?? (commentAnchor ? { key: rangeName, quote: commentQuote(), anchor: commentAnchor } : null);
 
   const onEditorKey = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
     event.stopPropagation();
@@ -743,14 +737,15 @@ export const TableGrid: React.FC<{
           <UiBlock source={selectionChart} complete />
         </div>
       ) : null}
-      {commentAnchor && commentTarget ? (
+      {activeComment && commentTarget ? (
         <QuoteCommentMenu
-          key={rangeName}
-          anchor={commentAnchor}
-          quote={commentQuote()}
+          key={activeComment.key}
+          anchor={activeComment.anchor}
+          quote={activeComment.quote}
           fileLabel={commentTarget.fileLabel}
           onOpen={openComment}
           onClose={closeComment}
+          onDirtyChange={(dirty) => setCommentDirty(dirty, () => (commentAnchor ? { key: rangeName, quote: commentQuote(), anchor: commentAnchor } : null))}
         />
       ) : null}
       {columnCount === 0 ? (

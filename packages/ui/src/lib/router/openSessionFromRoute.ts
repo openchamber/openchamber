@@ -4,6 +4,7 @@ import { ensureGlobalSessionsLoaded, resolveGlobalSessionDirectory, useGlobalSes
 import { useBtwStore } from '@/stores/useBtwStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { setSessionOpener } from '@/sync/session-navigation';
+import { revealPanelQuestion } from '@/lib/workflows/panel';
 import { requestMessageFocus } from './messageFocus';
 
 let redirecting = false;
@@ -97,6 +98,11 @@ export async function openSession(sessionId: string, options: SessionOpenOptions
 
 export function openSessionLink(sessionId: string, messageId: string | null): Promise<void> {
   return openSession(sessionId, { messageId });
+}
+
+export async function openSessionForNotice(sessionId: string, options: SessionOpenOptions = {}): Promise<void> {
+  await openSession(sessionId, options);
+  if (!options.messageId) revealPanelQuestion(sessionId, options.directory?.trim() || null);
 }
 
 export function openSessionFromRoute(sessionId: string): Promise<void> {

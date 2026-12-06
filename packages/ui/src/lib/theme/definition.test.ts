@@ -46,6 +46,33 @@ describe('compact theme definitions', () => {
     }
   });
 
+  test('keeps the look and its states through the cached-theme parse', () => {
+    const authored = {
+      ...minimal,
+      corners: 0,
+      background: { image: 'forest.jpg', dim: 0.7, position: 'top-left' },
+      backgroundImageRevision: '12-34',
+      parts: { composer: { border: { color: '#00e5ff', width: 2 } } },
+      states: { activity: { busy: { colors: { primary: { base: '#fcee0a' } }, parts: { composer: { focusBorderColor: '#fcee0a' } } } } },
+    };
+    const [resolved] = themeListSchema.parse([authored]);
+    const [cached] = themeListSchema.parse(JSON.parse(JSON.stringify([resolved])));
+    expect(cached).toEqual(resolved!);
+    expect(cached).toMatchObject({ corners: 0, background: authored.background, backgroundImageRevision: '12-34', parts: authored.parts });
+    expect(cached?.states?.activity?.busy?.colors?.primary.base).toBe('#fcee0a');
+    expect(cached?.states?.activity?.busy?.colors?.primary.hover).not.toBe(resolved?.colors.primary.hover);
+    expect(cached?.states?.activity?.busy?.colors?.surface).toEqual(resolved!.colors.surface);
+  });
+
+  test('drops an invalid look value with the rest of the theme intact, and no longer reads CSS', () => {
+    const theme = requireTheme({ ...minimal, css: 'a { color: red }', corners: 7, background: { image: 'forest.jpg', dim: 'dark' }, parts: { composer: { background: 'red; } * {', shadow: { color: '#000', blur: 12 } } } });
+    expect(theme.colors.surface.background).toBe('#101010');
+    expect('css' in theme).toBe(false);
+    expect(theme.corners).toBeUndefined();
+    expect(theme.background).toEqual({ image: 'forest.jpg' });
+    expect(theme.parts).toEqual({ composer: { shadow: { color: '#000', blur: 12 } } });
+  });
+
   test('rejects malformed roles without dropping valid sibling themes', () => {
     const malformed = { ...minimal, colors: { ...minimal.colors, primary: { base: 42 } } };
     expect(themeSchema.safeParse(malformed).success).toBe(false);

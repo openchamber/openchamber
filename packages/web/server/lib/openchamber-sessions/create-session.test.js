@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createSession, OPERATOR_CHILD_NOTE_SOURCE } from './create-session.js';
+import { createLeadActions } from '../session-lead/actions.js';
 
 const fakeClient = () => {
   const calls = [];
@@ -13,7 +14,7 @@ const fakeClient = () => {
 };
 
 describe('createSession', () => {
-  it("creates an operator's child under its operator, without the question and secret tools, and tells it nobody answers before any prompt", async () => {
+  it("creates an operator's child under its operator, without the question and secret tools and with the report tool, and tells it nobody answers before any prompt", async () => {
     const client = fakeClient();
     const sessionID = await createSession({ client, directory: '/repo/wt', title: 'Parser', operatorParentId: 'ses_operator' });
 
@@ -23,12 +24,13 @@ describe('createSession', () => {
       location: { directory: '/repo/wt' },
       title: 'Parser',
       metadata: { openchamber: { kind: 'operator-child', parentID: 'ses_operator' } },
-      permissions: [{ action: 'question', resource: '*', effect: 'deny' }, { action: 'openchamber_secret', resource: '*', effect: 'deny' }],
+      permissions: [{ action: 'question', resource: '*', effect: 'deny' }, { action: 'openchamber_secret', resource: '*', effect: 'deny' }, { action: 'openchamber_report', resource: '*', effect: 'allow' }],
     });
     const note = client.session.synthetic.mock.calls[0][0];
     expect(note).toMatchObject({ sessionID: 'ses_new', resume: false, metadata: { source: OPERATOR_CHILD_NOTE_SOURCE, parentSessionID: 'ses_operator' } });
     expect(note.text).toContain('The user does not interact with this session');
     expect(note.text).toContain('openui-lang');
+    expect(note.text).toContain('End every turn by calling openchamber_report');
   });
 
   it('creates a session the user owns with no link, rule or note', async () => {
@@ -41,6 +43,27 @@ describe('createSession', () => {
       metadata: { openchamber: { workTitle: { title: 'Mine', by: 'user' } } },
     });
     expect(client.session.synthetic).not.toHaveBeenCalled();
+  });
+
+  it('creates a lead with its mark in the create call, and the lead actions read it as a lead', async () => {
+    const client = fakeClient();
+    await createSession({ client, directory: '/repo', title: 'Relay', lead: true });
+
+    const input = client.session.create.mock.calls[0][0];
+    expect(input).toEqual({
+      location: { directory: '/repo' },
+      title: 'Relay',
+      metadata: { openchamber: { lead: { at: expect.any(Number) } } },
+    });
+    expect(client.session.synthetic).not.toHaveBeenCalled();
+    const actions = createLeadActions({
+      getSession: async (id) => ({ id, metadata: input.metadata, directory: '/repo' }),
+      updateMetadata: vi.fn(),
+      briefs: { pathOf: () => '/data/leads/ses_new.md', read: async () => null, write: vi.fn() },
+      handOver: vi.fn(),
+      createError: (message, status) => Object.assign(new Error(message), { status }),
+    });
+    await expect(actions.execute('lead.digest', {}, 'ses_new')).resolves.toEqual({ sessionId: 'ses_new', empty: true, digest: null });
   });
 
   it('keeps the child when the note cannot be admitted', async () => {

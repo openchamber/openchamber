@@ -1,0 +1,32 @@
+import { attachmentWireName } from "@/lib/attachmentIdentity"
+import { readLeadReturn } from "@/lib/leadReturn"
+import { createContextPart, type ContextPart, type ContextPartMetadata } from "@/lib/messages/contextParts"
+import { getLeadDigest, isLeadSession } from "@/lib/sessionLead"
+import type { AttachedFile } from "@/stores/types/sessionTypes"
+import { getAllSyncSessionMap, getSyncMessages } from "./sync-refs"
+
+function leadReturnContextPart(sessionId: string, directory: string | null | undefined, now: number): ContextPart | null {
+  const session = getAllSyncSessionMap().get(sessionId)
+  if (!isLeadSession(session)) return null
+  const messages = getSyncMessages(sessionId, directory ?? session?.directory ?? undefined)
+  const found = readLeadReturn(messages, getLeadDigest(session)?.questions.length ?? 0, now)
+  return found ? createContextPart({ kind: "lead-return", ...found }) : null
+}
+
+type PromptPart = { text: string; attachments?: AttachedFile[]; synthetic?: boolean; metadata?: ContextPartMetadata }
+
+export function promptParts(parts: readonly PromptPart[] | undefined, sessionId: string | null | undefined, directory: string | null | undefined, now: number) {
+  const leadReturn = sessionId ? leadReturnContextPart(sessionId, directory, now) : null
+  const all: readonly PromptPart[] | undefined = leadReturn ? [{ ...leadReturn, synthetic: true }, ...(parts ?? [])] : parts
+  return all?.map((part) => ({
+    text: part.text,
+    synthetic: part.synthetic,
+    metadata: part.metadata,
+    files: part.attachments?.map((attachment) => ({
+      type: "file" as const,
+      mime: attachment.mimeType,
+      url: attachment.dataUrl,
+      filename: attachmentWireName(attachment),
+    })),
+  }))
+}

@@ -10,7 +10,8 @@ worktree setup commands and `/api/fs/exec`. There are two layers:
 - **project**: typed in Settings → Projects, plus an optional environment
   command (`direnv export json`, `devenv print-dev-env --json`, a script of
   `export` lines) whose output adds variables. Only for Git, the terminal,
-  project actions, setup commands and exec in that project and its worktrees.
+  project actions, setup commands, exec and the shell commands agents run in
+  that project and its worktrees.
 
 ## Modules
 
@@ -74,8 +75,31 @@ worktree setup commands and `/api/fs/exec`. There are two layers:
   file stays best-effort, as it is for managed OpenCode. Enterprise mode reads
   only the inherited value, without consulting either overlay source.
   `applyToDirectory(dir, env)` is the overlay consumers
-  call. `projectIdFor(dir)` answers the same project lookup alone, for the
+  call. `forAgentShell(dir)` answers command output and project variables
+  only, for a project whose `agents` flag is on and never in enterprise mode;
+  an agent's command counts as a user action, so it may run the command. `projectIdFor(dir)` answers the same project lookup alone, for the
   saved secrets.
+- `agent-shell.ts`: the project layer for agents' shell commands. OpenCode's
+  `shell` `create.before` hook (since 2.2.4) runs before every shell command
+  an agent or the user starts in OpenCode and may edit its environment. A
+  managed plugin (`openchamber-agent-shell-env`, listed in the managed config
+  beside the permission hook) and the external bridge plugin register it with
+  the same code: it posts the command's working directory, the location's
+  directory to resolve a relative one against, and the environment OpenCode
+  built to `POST /api/openchamber/agent-shell-environment` (agent tool
+  address and token, same-machine only), and sets the variables the answer
+  names. The server overlays `forAgentShell` with `overlayEnvironment`, so a
+  PATH-like value keeps the inherited entries behind the project's, and
+  answers only the names whose value changes. A command whose environment
+  has no PATH runs on another machine (OpenCode starts those from an empty
+  environment), and gets nothing. `~` resolves to the home folder; another
+  relative directory resolves against the location, since the hook runs
+  before OpenCode resolves it and carries no session, so a session working
+  outside its location with a relative `workdir` can land in the wrong
+  project. After a command run the flag and enterprise mode are read again,
+  so turning agents off during a first run sends nothing. Any failure, a timeout (20 s,
+  above the command's own 15) included, leaves the command's environment as
+  OpenCode built it.
 - `composition.ts`: `composeEnvironmentRuntime` creates the runtime and hands
   it to Git and the Claude usage credential reader, which keep module-level
   references.
@@ -101,9 +125,14 @@ worktree setup commands and `/api/fs/exec`. There are two layers:
 | Terminal, project actions | user, command output, project | `terminal/runtime.js` `environmentRuntime` |
 | Worktree setup commands | same as Git | `git/service.js` `runWorktreeStartCommand` |
 | `/api/fs/exec` | user, command output, project | `fs/routes.js` `environmentRuntime` |
+| Shell commands in OpenCode (the agent's shell tool, the user's `!` commands) | command output, project, over what OpenCode has; only while the project's "Give to agents' shell commands" is on (the default) | `agent-shell.ts` |
 
 One managed OpenCode serves every project, so project variables never reach
-it. An external OpenCode is not started by OpenChamber and gets nothing.
+its process; each shell command gets them through the hook instead. An
+external OpenCode is not started by OpenChamber and gets the user variables
+nowhere; it gets the project layer per command only while the bridge plugin
+is loaded in it. MCP servers, LSP servers and provider calls run in
+OpenCode's own process and get no project variables.
 OpenChamber's own keys for OpenCode (password, managed config, agent tool
 token, PATH entries it needs) are applied after the user's variables and win.
 
@@ -121,8 +150,8 @@ token, PATH entries it needs) are applied after the user's variables and win.
 - **Only user actions run the command.** Work the user started (`refresh`):
   Git routes wrapped in `runAsUserAction` (commit, checkout, branch create,
   merge, rebase, cherry-pick, revert, worktree create, integrate), the
-  terminal and project actions, exec other than cacheable Git reads, and
-  Reload in Settings. Reads the UI repeats on its own (Git status polling) use
+  terminal and project actions, exec other than cacheable Git reads, shell
+  commands in OpenCode, and Reload in Settings. Reads the UI repeats on its own (Git status polling) use
   the kept result and never start a run, so an idle project costs nothing.
   The first user action in a checkout waits for the run; a result older than
   five minutes is used by the next user action while a fresh run happens in
@@ -142,7 +171,8 @@ token, PATH entries it needs) are applied after the user's variables and win.
   OpenChamber names the repository each command works on.
   `GIT_TERMINAL_PROMPT` stays `0`.
 - **Enterprise mode** (`../enterprise-mode.js`): nothing from this module
-  reaches OpenCode, since a variable can carry a provider key. Git, the
+  reaches OpenCode or an agent's shell command, since a variable can carry a
+  provider key. Git, the
   terminal and exec still get the variables; they stay on this machine.
 
 ## Runtimes
@@ -154,6 +184,16 @@ token, PATH entries it needs) are applied after the user's variables and win.
 | VS Code | No OpenChamber server: both Settings sections are hidden and nothing is applied to the processes the extension host starts. |
 
 ## Decisions
+
+### Why agents get project variables per command and not through OpenCode's environment
+
+OpenCode is one process for every project, so its environment cannot hold
+one project's values. The shell hook sees each command's working directory
+and environment, so the same project lookup the terminal uses picks the
+values. A project can turn it off (`agents: false` in `environment.json`,
+stored only when off) because an agent can print a value into the chat, and
+the chat goes to the model's provider. The default is on: people who type
+variables for a project expect agents working in it to see them.
 
 ### Why runtime errors keep property-access semantics
 

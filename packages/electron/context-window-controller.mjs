@@ -19,7 +19,7 @@ export const createContextWindowController = ({
   log,
 }) => {
   const panels = new Map();
-  let restoreTaken = false;
+  const restoreTaken = new WeakSet();
 
   const saveState = (patch) => {
     void mutateSettingsRoot((root) => {
@@ -50,8 +50,8 @@ export const createContextWindowController = ({
     };
     const closeWithOwner = () => {
       if (panel.isDestroyed()) return;
-      panel.__ocContextWindowKeepOnRestart = process.platform !== 'darwin'
-        && !BrowserWindow.getAllWindows().some((window) => window !== owner && isAppWindow(window));
+      panel.__ocContextWindowKeepOnRestart = owner.__ocBackgroundClosing === true || (process.platform !== 'darwin'
+        && !BrowserWindow.getAllWindows().some((window) => window !== owner && isAppWindow(window)));
       panel.close();
     };
     owner.on('hide', hide);
@@ -110,8 +110,8 @@ export const createContextWindowController = ({
   const invoke = (browserWindow, command, args) => {
     const ownerId = isContextWindowOwnerId(args?.ownerId) ? args.ownerId : '';
     if (command === 'desktop_take_context_window_restore') {
-      if (restoreTaken || !browserWindow || !isMainWindow(browserWindow)) return [];
-      restoreTaken = true;
+      if (!browserWindow || !isMainWindow(browserWindow) || restoreTaken.has(browserWindow)) return [];
+      restoreTaken.add(browserWindow);
       return readContextWindowState(readSettingsRoot().desktopContextWindow).owners;
     }
     if (!isContextWindowOwnerId(ownerId)) throw new Error('A main window id is required');

@@ -3,7 +3,7 @@ import React from 'react';
 import { lineKey } from '../lib/turns/timelineRows';
 import type { RenderEntry, RenderRow } from './types';
 
-export const useTimelineRowIndexes = (rows: RenderRow[], allEntries: RenderEntry[], liveTailHidden: (turnId: string) => boolean) => {
+export const useTimelineRowIndexes = (rows: RenderRow[], allEntries: RenderEntry[]) => {
     return React.useMemo(() => {
         const messageIndexes = new Map<string, number>();
         const turnIndexes = new Map<string, number>();
@@ -75,7 +75,7 @@ export const useTimelineRowIndexes = (rows: RenderRow[], allEntries: RenderEntry
                 const ownRow = messageIndexes.has(messageId);
                 if (!ownRow && fallback !== undefined) messageIndexes.set(messageId, fallback);
                 all.set(messageId, turnId);
-                const hiddenTail = !ownRow && foldIndexes.has(turnId) && (entry.hasLaterAssistant === true || liveTailHidden(turnId));
+                const hiddenTail = !ownRow && foldIndexes.has(turnId);
                 if (assistantIndex < assistantMessages.length - 1 || hiddenTail) addFoldKey(messageId, turnId);
             });
         }
@@ -86,5 +86,5 @@ export const useTimelineRowIndexes = (rows: RenderRow[], allEntries: RenderEntry
             foldKeysByMessageId: foldKeys,
             turnByAssistantMessageId: all,
         };
-    }, [allEntries, liveTailHidden, rows]);
+    }, [allEntries, rows]);
 };

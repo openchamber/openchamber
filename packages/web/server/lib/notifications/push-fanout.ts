@@ -43,6 +43,17 @@ export const itemPhoneLink = ({ url, directory }: PushItemTarget) => {
   return `openchamber://tracker-item?${params.toString()}`;
 };
 
+export const workflowRunPhoneLink = (webUrl: string): string | null => {
+  if (!webUrl.startsWith('/?')) return null;
+  const query = new URLSearchParams(webUrl.slice(2));
+  const runId = query.get('workflowRun');
+  const sessionId = query.get('session');
+  if (runId && sessionId) return `openchamber://session/${encodeURIComponent(sessionId)}?${new URLSearchParams({ workflowRun: runId }).toString()}`;
+  const directory = query.get('workflowDir');
+  if (!runId || !directory) return null;
+  return `openchamber://workflow-run/${encodeURIComponent(runId)}?${new URLSearchParams({ dir: directory }).toString()}`;
+};
+
 interface PushFanoutDependencies {
   pushTags: ReturnType<typeof createPushTags>;
   isAnyInteractiveClientVisible?: (() => boolean) | undefined;
@@ -56,7 +67,8 @@ const genericTitleOf = (payload: TriggerPushPayload) => genericNotificationTitle
 
 const sealedContentOf = (payload: FanoutPayload, title: string): PushContent => {
   const sealed: PushContent = { title, body: payload.phoneBody };
-  if (payload.item) sealed.url = itemPhoneLink(payload.item);
+  const url = payload.item ? itemPhoneLink(payload.item) : workflowRunPhoneLink(payload.data.url);
+  if (url) sealed.url = url;
   return sealed;
 };
 

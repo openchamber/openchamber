@@ -22,9 +22,32 @@ Dowolne zadanie możesz uruchomić natychmiast za pomocą **run now**, aby spraw
 
 Zaznacz **Uruchom jako cel**, aby uruchomienie doprowadziło prompt do końca zamiast zatrzymywać się po jednej odpowiedzi — zobacz [Cele sesji](/session-goals/).
 
+## Uruchamianie tylko wtedy, gdy jest co robić
+
+Wpisz polecenie powłoki w **Uruchom tylko, jeśli**, a zadanie wykona je przed każdym uruchomieniem. Zadanie, które ma pracę tylko w niektóre dni, nie tworzy wtedy sesji w spokojne dni.
+
+```bash
+gh issue list --label bug --state open --json number,title --jq '.[] | "#\(.number) \(.title)"'
+```
+
+To polecenie wypisuje jedną linię dla każdego otwartego issue z etykietą `bug`, a nic, gdy takich nie ma. Z nim zadanie uruchamia się tylko wtedy, gdy takie issue istnieją, a prompt dostaje ich listę.
+
+| Wynik polecenia | Co się dzieje |
+|---|---|
+| Kod wyjścia 0 i jakiś wynik | Zadanie się uruchamia. Wynik trafia na koniec promptu. |
+| Brak wyniku albo kod wyjścia 1 | Uruchomienie jest pomijane. Żadna sesja nie startuje, a zadanie pokazuje **Pominięto** z powodem. |
+| Każdy inny kod wyjścia, ponad 60 sekund albo polecenie, które się nie uruchamia | Uruchomienie kończy się błędem, a zadanie go pokazuje. |
+
+`grep` i `jq -e` kończą się kodem 1, gdy nic nie znajdą, więc działają jako warunek bez zmian. Polecenie, które przy sukcesie nic nie wypisuje, potrzebuje `echo`, na przykład `test -f release-notes.md && echo ready`. Polecenie z literówką albo wygasłe logowanie kończy się innym kodem, więc widać je jako nieudane uruchomienie.
+
+- Polecenie działa w folderze projektu. W zadaniu, które wysyła prompt do istniejącej sesji, działa w folderze tej sesji.
+- Widzi to samo środowisko co inne polecenia aplikacji: `PATH` Twojej powłoki logowania, zmienne z **Ustawienia → Ogólne → Zmienne środowiskowe** (zobacz [Zmienne środowiskowe](/pl/environment/)) i [środowisko projektu](/pl/projects/#środowisko-projektu).
+- **Uruchom teraz** też sprawdza polecenie, więc pokazuje, co zrobi następne zaplanowane uruchomienie.
+- Gdy prompt jest poleceniem z ukośnikiem, polecenie decyduje tylko o tym, czy zadanie się uruchomi. Jego wynik nie jest dodawany.
+
 ## Jak wygląda sukces
 
-Po uruchomieniu zadanie pokazuje, kiedy ostatnio się wykonało, czy się powiodło, oraz link do utworzonej sesji. Jeśli uruchomienie się nie powiedzie, błąd również jest tam pokazany.
+Po uruchomieniu zadanie pokazuje, kiedy ostatnio się wykonało, czy się powiodło, oraz link do utworzonej sesji. Jeśli uruchomienie się nie powiedzie, błąd również jest tam pokazany. Uruchomienie pominięte przez **Uruchom tylko, jeśli** ma stan **Pominięto** i powód.
 
 ## Pamiętaj
 

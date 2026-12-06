@@ -5,9 +5,12 @@ import type { Message } from "./model"
 
 type DispatchedSessionState = "completed" | "error" | "cancelled"
 
+type DispatchedSessionStatus = "done" | "waiting" | "needs-decision" | "failed"
+
 export type DispatchedSessionResult = {
   sessionID: string
   state: DispatchedSessionState
+  status?: DispatchedSessionStatus
   title?: string
   output: string
   reportedAt: number
@@ -17,6 +20,7 @@ const metadataSchema = z.object({
   source: z.literal("openchamber-session"),
   sessionID: z.string().min(1),
   state: z.enum(["completed", "error", "cancelled"]),
+  status: z.enum(["done", "waiting", "needs-decision", "failed"]).optional().catch(undefined),
   title: z.string().optional(),
 })
 
@@ -30,6 +34,7 @@ export function readDispatchedSessionResult(message: Message): DispatchedSession
   return {
     sessionID: parsed.data.sessionID,
     state: parsed.data.state,
+    status: parsed.data.status,
     title: parsed.data.title,
     output: envelope ? envelope[1] : message.text,
     reportedAt: message.time.created,

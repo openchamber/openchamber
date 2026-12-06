@@ -4,6 +4,9 @@ import { managedPermissionRules } from '../agent-tool/runtime.js';
 import { isLimitFailoverConfigured } from '../limit-failover/policy.js';
 import { isSharingAvailable } from '../share-pages/relay-client.js';
 import { materializeSessionTitlePlugin } from './session-title-plugin.js';
+import { materializePermissionHookPlugin } from '../permission-auto-accept/hook.js';
+import { policyFilePaths } from '../enterprise-mode.js';
+import { materializeAgentShellPlugin } from '../environment/agent-shell.js';
 export { retireClaudePlugin } from './retired-plugins.js';
 import { collectSkillEntriesFromRoots, createExternalPluginBridgeRuntime, registerExternalPluginBridgeRoutes } from './external-plugin-bridge.js';
 import { EXTENSION_AUTHORING_COMMAND, materializeAuthoringSkill } from '../guests/agent-context.js';
@@ -40,6 +43,7 @@ export interface ManagedConfigDependencies {
   listExtensionSkillDirectories?: () => Promise<string[]>;
   listExtensionPluginDirectories?: () => Promise<string[]>;
   openchamberVersion?: string;
+  materializeAuthoringCommands?: (targetDir: string) => Promise<Record<string, { description: string; template: string }>>;
   readPluginDenials?: () => Array<{ action: string; resource: string; effect: string }>;
   getOpenCodePluginDelivery?: () => OpenCodePluginDelivery;
 }
@@ -47,7 +51,7 @@ export interface ManagedConfigDependencies {
 interface ManagedConfigFile {
   plugins: string[];
   skills: string[];
-  commands: Record<string, Awaited<ReturnType<typeof materializeAuthoringSkill>>['command']>;
+  commands: Record<string, { description: string; template: string }>;
   permissions?: ReturnType<typeof managedPermissionRules>;
   policies?: Parameters<typeof appendManagedPolicies>[1];
 }
@@ -74,10 +78,19 @@ export const createManagedConfigRuntime = ({
   listExtensionSkillDirectories = async () => [],
   listExtensionPluginDirectories = async () => [],
   openchamberVersion,
+  materializeAuthoringCommands = async () => ({}),
   readPluginDenials = () => [],
   getOpenCodePluginDelivery,
 }: ManagedConfigDependencies) => {
+  const spacePermissionDefaultFile = env.OPENCHAMBER_SPACE_PERMISSION_DEFAULT_FILE;
+  const permissionLimitFiles = spacePermissionDefaultFile ? [...policyFilePaths(), spacePermissionDefaultFile] : undefined;
   let managedDir = instanceDir;
+
+  const materializeAuthoring = async (targetDir: string) => {
+    const extension = await materializeAuthoringSkill({ fsPromises, instanceDir: targetDir, openchamberVersion });
+    const commands = { [EXTENSION_AUTHORING_COMMAND]: extension.command, ...await materializeAuthoringCommands(targetDir) };
+    return { skillsRoot: extension.skillsRoot, commands };
+  };
   const externalBridge = dataDir && getOpenCodePluginDelivery && agentToolRuntime?.ensureBridgeCredentials
     ? createExternalPluginBridgeRuntime({
       fsPromises,
@@ -87,10 +100,10 @@ export const createManagedConfigRuntime = ({
       ensureCredentials: () => agentToolRuntime.ensureBridgeCredentials?.() ?? null,
       isExternalLocal: () => getOpenCodePluginDelivery() === 'none',
       collectSkillsAndCommands: async () => {
-        const authoring = await materializeAuthoringSkill({ fsPromises, instanceDir, openchamberVersion });
+        const authoring = await materializeAuthoring(instanceDir);
         const skillRoots = [authoring.skillsRoot, ...await listExtensionSkillDirectories()];
         const skills = await collectSkillEntriesFromRoots(fsPromises, path, skillRoots);
-        const commands = [{ name: EXTENSION_AUTHORING_COMMAND, description: authoring.command.description, template: authoring.command.template }];
+        const commands = Object.entries(authoring.commands).map(([name, command]) => ({ name, description: command.description, template: command.template }));
         return { skills, commands };
       },
     })
@@ -136,21 +149,23 @@ export const createManagedConfigRuntime = ({
     let permissions: ReturnType<typeof managedPermissionRules> = [];
     if (agentToolRuntime && (includeControl || includeSchedule || includeWeb || includeMemory || includeKnowledge || includeNotify || includeRender || includeImage || includeSecret || includeUsage || includeTerminal || includeActions || includeWorkflow)) {
       directories.push(await agentToolRuntime.materializePlugin({ includeControl, includeSchedule, includeWeb, includeMemory, includeKnowledge, includeNotify, includeRender, includeShare, includeImage, includeSecret, includeUsage, includeTerminal, includeActions, includeWorkflow }, targetDir));
-      permissions = managedPermissionRules({ includeWorkflow });
+      permissions = managedPermissionRules({ includeControl, includeWorkflow });
     }
     if (agentToolRuntime && limitFailoverRuntime && isLimitFailoverConfigured(settings)) {
       directories.push(await limitFailoverRuntime.materializePlugin(targetDir));
     }
+    directories.push(await materializePermissionHookPlugin({ fsPromises, path, instanceDir: targetDir, limitFiles: permissionLimitFiles }));
     directories.push(await materializeSessionTitlePlugin({ fsPromises, path, instanceDir: targetDir }));
+    directories.push(await materializeAgentShellPlugin({ fsPromises, path, instanceDir: targetDir }));
     const disabled = [
       ...DISABLED_BUILTIN_PLUGINS,
       ...(includeImage ? [BUILTIN_IMAGE_PLUGIN] : []),
       ...(agentToolRuntime && (includeSchedule || includeControl) ? [BUILTIN_AUTOMATION_PLUGIN] : []),
     ];
-    const authoring = await materializeAuthoringSkill({ fsPromises, instanceDir: targetDir, openchamberVersion });
+    const authoring = await materializeAuthoring(targetDir);
     const skills = [authoring.skillsRoot, ...await listExtensionSkillDirectories()];
     const extensionPlugins = await listExtensionPluginDirectories();
-    return { disabled, directories, extensionPlugins, permissions, policies: readPluginDenials(), skills, commands: { [EXTENSION_AUTHORING_COMMAND]: authoring.command } };
+    return { disabled, directories, extensionPlugins, permissions, policies: readPluginDenials(), skills, commands: authoring.commands };
   };
 
   let writing: Promise<void> | null = null;

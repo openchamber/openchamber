@@ -26,6 +26,8 @@ interface WorkflowRunsState {
 
 const EMPTY_RUNS: WorkflowRun[] = [];
 
+export const runGroupOf = (run: Pick<WorkflowRun, 'parentSessionId'>): string => run.parentSessionId ?? '';
+
 const upsert = (runs: WorkflowRun[], run: WorkflowRun): WorkflowRun[] => {
   const index = runs.findIndex((candidate) => candidate.id === run.id);
   if (index === -1) return [...runs, run].sort((left, right) => left.createdAt - right.createdAt);
@@ -39,6 +41,8 @@ export const createWorkflowRunsStore = (
   fetchDirectoryRuns: (directories: readonly string[]) => Promise<WorkflowRun[]> = async () => [],
 ) => {
   let eventSequence = 0;
+  let generation = 0;
+  const directoryRead = new Map<string, number>();
   const touchedAt = new Map<string, number>();
   let requestSequence = 0;
   const loadSequence = new Map<string, number>();
@@ -50,16 +54,22 @@ export const createWorkflowRunsStore = (
 
     loadDirectory: async (directories) => {
       const key = directories.join('\n');
+      const startedAt = eventSequence;
+      const readGeneration = generation;
+      requestSequence += 1;
+      const request = requestSequence;
+      directoryRead.set(key, request);
       set((state) => ({ byDirectory: { ...state.byDirectory, [key]: 'loading' } }));
       try {
         const fetched = await fetchDirectoryRuns(directories);
+        if (readGeneration !== generation || directoryRead.get(key) !== request) return;
         for (const run of fetched) {
           if (removed.has(run.id)) continue;
-          const held = get().bySession[run.parentSessionId]?.runs.find((candidate) => candidate.id === run.id);
-          if (held && (touchedAt.get(run.id) ?? -1) >= 0) continue;
+          const held = get().bySession[runGroupOf(run)]?.runs.find((candidate) => candidate.id === run.id);
+          if (held && (touchedAt.get(run.id) ?? -1) > startedAt) continue;
           set((state) => {
-            const current = state.bySession[run.parentSessionId];
-            return { bySession: { ...state.bySession, [run.parentSessionId]: { status: current?.status ?? 'idle', runs: upsert(current?.runs ?? EMPTY_RUNS, run) } } };
+            const current = state.bySession[runGroupOf(run)];
+            return { bySession: { ...state.bySession, [runGroupOf(run)]: { status: current?.status ?? 'idle', runs: upsert(current?.runs ?? EMPTY_RUNS, run) } } };
           });
         }
         set((state) => ({ byDirectory: { ...state.byDirectory, [key]: 'ready' } }));
@@ -95,11 +105,11 @@ export const createWorkflowRunsStore = (
       eventSequence += 1;
       touchedAt.set(run.id, eventSequence);
       set((state) => {
-        const current = state.bySession[run.parentSessionId];
+        const current = state.bySession[runGroupOf(run)];
         return {
           bySession: {
             ...state.bySession,
-            [run.parentSessionId]: { status: current?.status ?? 'idle', runs: upsert(current?.runs ?? EMPTY_RUNS, run) },
+            [runGroupOf(run)]: { status: current?.status ?? 'idle', runs: upsert(current?.runs ?? EMPTY_RUNS, run) },
           },
         };
       });
@@ -132,6 +142,8 @@ export const createWorkflowRunsStore = (
     },
 
     reset: () => {
+      generation += 1;
+      directoryRead.clear();
       touchedAt.clear();
       loadSequence.clear();
       removed.clear();

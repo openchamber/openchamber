@@ -55,3 +55,4 @@ Sections:
 
 - `content-visibility: auto` on Git panel rows: same restyled element count.
 - Skipping the sidebar `getBoundingClientRect` in `ContextPanel`'s layout effect: the time it showed was the style recalc the frame needs anyway.
+- A full-window theme picture (`cover`, also `background-attachment: fixed`) on the area that resizes beside a sidebar toggle: headed `profile:toggle` on a production build showed no dropped frames and raster, paint and image paint within noise of a run without the picture. The theme `backdrop` layer exists so the picture holds still, not for frame time (`lib/theme/DOCUMENTATION.md`).

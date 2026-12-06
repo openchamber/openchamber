@@ -167,6 +167,7 @@ export const useLineSelectionGestures = ({
 
   const handleGutterUtilityClick = useCallback((range: SelectedLineRange) => {
     if (!enableComments) return;
+    if (selectionRef.current && commentTextRef.current.trim() && !editingDraftIdRef.current) return;
     const highlighted = contentSelectionRef.current;
     const withinHighlight = highlighted
       && range.start >= highlighted.start
@@ -181,7 +182,7 @@ export const useLineSelectionGestures = ({
     if (!editingDraftIdRef.current) {
       setCommentText('');
     }
-  }, [applySelection, editingDraftIdRef, enableComments, setCommentText]);
+  }, [applySelection, commentTextRef, editingDraftIdRef, enableComments, selectionRef, setCommentText]);
 
   const handleLineClick = useCallback((props: OnDiffLineClickProps) => {
     const { event } = props;

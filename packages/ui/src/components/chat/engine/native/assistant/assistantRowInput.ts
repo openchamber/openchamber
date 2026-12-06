@@ -1,44 +1,19 @@
-import { finalActivityContentId } from '../../../components/useTurnFold';
 import { getShownPages } from '../../../lib/turns/liveActivity';
-import type { ChatMessageEntry, TurnRecord } from '../../../lib/turns/types';
+import type { TurnRecord } from '../../../lib/turns/types';
 import type { TimelineRowContextValue } from '../../../timeline/timelineRowContext';
 import { messageRowInputs, turnMessageState } from '../../../timeline/turnMessageRows';
-import type { RenderEntry, RenderRow, TurnEntry } from '../../../timeline/types';
+import type { RenderEntry, RenderRow } from '../../../timeline/types';
 import type { AssistantMessageInput } from './assistantMessage';
 
-const foldPages = new WeakMap<TurnRecord, { final: ChatMessageEntry | undefined; pages: ReturnType<typeof getShownPages>; ids: ReadonlySet<string> }>();
+const shownPageIds = new WeakMap<TurnRecord, ReadonlySet<string>>();
 
-export function foldActivityOf(turn: TurnRecord, finalMessageId?: string) {
-    const final = finalMessageId ? turn.assistantMessages.find(({ info }) => info.id === finalMessageId) : undefined;
-    let shown = foldPages.get(turn);
-    if (!shown || shown.final !== final) {
-        const pages = getShownPages(turn.assistantMessages, final);
-        shown = { final, pages, ids: new Set(pages.map((part) => part.id)) };
-        foldPages.set(turn, shown);
+export function shownPageIdsOf(turn: TurnRecord): ReadonlySet<string> {
+    let ids = shownPageIds.get(turn);
+    if (!ids) {
+        ids = new Set(getShownPages(turn.assistantMessages).map((part) => part.id));
+        shownPageIds.set(turn, ids);
     }
-    return shown;
-}
-
-export function turnAssistantInputs(entry: TurnEntry, env: TimelineRowContextValue, isLive: boolean) {
-    const phase = isLive ? env.activeStreamingPhase : null;
-    const state = turnMessageState(entry.turn, isLive ? env.activeStreamingMessageId : null);
-    const shownPartStreamPhase = (messageId: string) => {
-        const owner = state.assistantById.get(messageId)?.info;
-        if (owner?.role === 'assistant' && (owner.time.completed ?? 0) > 0) return 'completed';
-        return messageId === state.streamingAssistantMessageId ? phase ?? 'streaming' : 'completed';
-    };
-    const messageInputs = (message: ChatMessageEntry): AssistantMessageInput => ({
-        message,
-        ...messageRowInputs(entry.turn, state, message, {
-            isLastTurn: entry.isLastTurn,
-            nextEntryFirstMessage: entry.nextEntryFirstMessage,
-            sessionIsWorking: isLive && env.sessionIsWorking,
-            activeStreamingPhase: phase,
-        }),
-        reviewTransferDirection: env.reviewTransferDirection,
-        shownPartStreamPhase,
-    });
-    return { state, messageInputs, shownPartStreamPhase };
+    return ids;
 }
 
 export function assistantRowInput(row: RenderRow, entry: RenderEntry, env: TimelineRowContextValue, isLive: boolean): AssistantMessageInput | undefined {
@@ -54,23 +29,18 @@ export function assistantRowInput(row: RenderRow, entry: RenderEntry, env: Timel
         };
     }
     if (row.kind !== 'turn-message') return;
-    const { turn } = entry;
-    const { state, messageInputs } = turnAssistantInputs(entry, env, isLive);
+    const state = turnMessageState(entry.turn, activeId);
     const message = state.assistantById.get(row.messageId);
     if (!message || message.info.role !== 'assistant') return;
-    const result: AssistantMessageInput = { ...messageInputs(message), slice: row.slice };
-    if (row.final || row.underFold) {
-        const shown = foldActivityOf(turn, row.finalMessageId);
-        const { final } = shown;
-        if (row.underFold) result.hoistedPages = shown.ids;
-        if (row.final && final) {
-            result.liveFinalActivity = {
-                messageId: final.info.id,
-                expanded: env.turnExpansion.get(turn.turnId) === true,
-                contentId: finalActivityContentId(turn.turnId),
-                pages: shown.pages,
-            };
-        }
-    }
-    return result;
+    return {
+        message,
+        ...messageRowInputs(entry.turn, state, message, {
+            isLastTurn: entry.isLastTurn,
+            nextEntryFirstMessage: entry.nextEntryFirstMessage,
+            sessionIsWorking: isLive && env.sessionIsWorking,
+            activeStreamingPhase: phase,
+        }),
+        reviewTransferDirection: env.reviewTransferDirection,
+        slice: row.slice,
+    };
 }

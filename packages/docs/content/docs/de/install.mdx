@@ -16,7 +16,27 @@ Wähle die App, die zu deiner Arbeitsweise passt:
 
 Lade die neueste Version von der [Download-Seite](https://openchamber.dev/download/) oder von [GitHub Releases](https://github.com/openchamber/openchamber/releases/latest) herunter und öffne sie. Für Linux gibt es `.deb`, `.rpm` und AppImage.
 
+Unter macOS kannst du es mit Homebrew installieren, unter Windows mit winget:
+
+```bash
+brew install --cask openchamber
+winget install OpenChamber.OpenChamber
+```
+
+Beide bekommen jede Stable-Version innerhalb weniger Stunden. Nach der Installation aktualisiert sich die App genauso wie eine heruntergeladene Version.
+
 Die Desktop-App bringt eine eigene Kopie von [OpenCode](https://opencode.ai) mit (dem KI-Coding-Agenten, auf dem OpenChamber läuft), du musst also nichts weiter installieren.
+
+### Nach dem Beenden
+
+Unter macOS, Windows und in den Linux-Builds `.deb` und `.rpm` läuft der Server als eigener Prozess. Wenn du die App beendest, arbeitet er weiter: Agenten, Zeitpläne, Terminals und Fernzugriff laufen weiter, und die App öffnet sich beim nächsten Mal sofort.
+
+- Damit der Server jedes Mal mit der App stoppt, schalte **Einstellungen → Allgemein → Nach dem Beenden weiterarbeiten** aus. Daneben findest du **Server neu starten**.
+- Um ihn einmalig zu stoppen, wähle **Beenden und Server stoppen** im App-Menü oder im Tray-Menü.
+- Ist zusätzlich **OpenChamber beim Einloggen starten** an, startet beim Anmelden nur der Server, ohne Fenster und ohne Tray-Symbol. macOS zeigt ihn in den Systemeinstellungen bei den Anmeldeobjekten als Hintergrundobjekt.
+- In der Aktivitätsanzeige oder im Task-Manager erscheint er als **OpenChamber Server**, neben **OpenCode** und **OpenChamber Git**.
+
+Das AppImage stoppt den Server, wenn die App beendet wird. Ein Administrator kann den Hintergrundserver für alle abschalten, siehe [Sicherheit](/de/security/).
 
 ## Web + PWA
 

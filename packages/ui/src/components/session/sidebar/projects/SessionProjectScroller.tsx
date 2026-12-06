@@ -1,5 +1,6 @@
 import React from 'react';
 import { ensureLineageLoaded } from '@/sync/session-children-window';
+import { usePendingSessionRemovalStore } from '@/sync/session-optimistic-edits';
 import { CollapsedSessionActivityIndicator } from '../sessions/collapsedActivityIndicator';
 import {
   DndContext,
@@ -159,6 +160,7 @@ function SessionProjectScrollerComponent({ model, view, actions }: SessionProjec
   streamPerfCount('ui.sidebar_projects_list.render');
   const { t } = useI18n();
   const childStores = useChildStoreManager();
+  const removalPending = usePendingSessionRemovalStore((state) => state.ids.size > 0);
   const resumeFolder = useResumeOpenCodeFolder();
   const { files } = useRuntimeAPIs();
   const toggleFolderCollapse = useSessionFoldersStore((state) => state.toggleFolderCollapse);
@@ -704,7 +706,7 @@ function SessionProjectScrollerComponent({ model, view, actions }: SessionProjec
     if (projectFrom >= 0 && projectTo >= 0 && view.projectSortOrder === 'manual') actions.reorderProjects(projectFrom, projectTo);
   };
 
-  return <div className="relative flex min-h-0 flex-1">
+  return <div className="relative flex min-h-0 flex-1" aria-busy={removalPending || undefined}>
     <CrossfadeZoneHeaders
       suspended={blockDrag !== null}
       layoutKey={zoneLayoutKey}

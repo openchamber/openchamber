@@ -14,6 +14,7 @@ This module owns attached-context encoding and read-back, message-derived model 
 - Whole-file comments use zero for both line numbers, quote no selection, and omit the mirrored selection because the model reads the file itself.
 - Guest context data stays opaque for its return trip to the guest and is never rendered. Shared-page model text contains the page as another person's content and excludes the share link, key, and PIN.
 - Session references retain a message ID for linked messages with no text so their chips remain discoverable. A session-message excerpt is display text; the attached message is sent whole.
+- `lead-return` is the one context kind no picker attaches: `sendMessage` adds it in front of a prompt to a lead when at least one turn since the user's previous own message was started by something else and the user's message is more than 30 minutes old (`lib/leadReturn.ts`, `sync/lead-return.ts`). It counts turns by their boundary, not inputs: a run of consecutive machine inputs (a synthetic message whose `metadata.source` is `openchamber-session`, `openchamber-wait`, `openchamber-workflow`, `shell` or `subagent`) is one turn when an assistant reply follows it before the next user message or the end, whatever the statuses in the run, and nothing when no reply follows. A child's silent `waiting` note joins the run of whatever woke the lead next, and a `waiting` notice that woke the lead (an approval or escalation) counts by its reply. A reply sent from the digest counts as the user's own message. Its text tells the lead how long the user was away, how many turns ran without them, that those turns are folded in the chat and unread, and how many digest questions wait. When the loaded messages do not reach the user's previous message, the count and the duration cover what is loaded and the text says "at least". The transcript shows it as one caption line on the user's message, and it never returns to the composer as a draft.
 - Linked context uses text fetched or built when attached, supplied by its picker. Reverting or forking restores draft-backed context; linked items stay with their own pickers and have no inline draft form.
 - Queued-message previews are display summaries. Editable and delivered text retain the full content; model-context limits preserve content from both ends.
 - Reference and session chips share their representation between composer and sent messages. Session chip derivation stays free of I/O so Markdown rendering can use it.
@@ -27,6 +28,10 @@ This module owns attached-context encoding and read-back, message-derived model 
 ### Why stable context wording and not text regenerated from transport metadata
 
 Adding structured metadata preserves the existing model-facing wording so a transport change does not change model behavior. Linked items require their picker's fetched context because their metadata alone cannot recreate it.
+
+### Why a returning user's note rides the prompt and not the lead's instructions
+
+A lead that worked alone for hours answers a returning user as if they had read its last turns, which the chat folds to one line each. Only the client knows at send time how long the user was away and what they could have seen, so the note is attached to that one prompt; a standing line in the lead's instructions would apply to every message, including the ones sent mid-conversation.
 
 ### Why selections say the user wrote to the agent and not "Comment on <file>"
 

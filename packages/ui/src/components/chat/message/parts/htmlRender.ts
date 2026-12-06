@@ -6,6 +6,7 @@ import { SANDBOX_STORAGE_SCRIPT } from '@/lib/browser/sandboxStorage';
 import type { ChatQuoteAnchor } from '@/lib/chatQuoteAnchor';
 import type { JsonValue } from '@/lib/opencode/model';
 import { chartSeriesColors, KIT_SHARED_CSS, kitVariables } from '@/components/chat/lib/visualKit';
+import { MAX_PAGE_SUMMARY_LENGTH, pageAnswerSummary } from '@/components/chat/uiBlocks/answer';
 import { getReadableThemeColors } from '@/lib/theme/readableColors';
 import type { Theme } from '@/types/theme';
 
@@ -387,6 +388,25 @@ export type HtmlRenderKeyChord = z.infer<typeof keyChordSchema>;
 export interface HtmlRenderSubmission {
     summary: string;
     data: JsonValue;
+}
+
+const jsonObject = z.record(z.string(), z.json());
+const MAX_PAGE_ANSWER_DATA_LENGTH = 16_000;
+
+const dataWithNote = (data: JsonValue, note: string): JsonValue => {
+    if (data === null) return { note };
+    const fields = jsonObject.safeParse(data);
+    if (!fields.success || 'note' in fields.data) return data;
+    const merged = { ...fields.data, note };
+    return JSON.stringify(merged).length > MAX_PAGE_ANSWER_DATA_LENGTH ? data : merged;
+};
+
+export function withPageNote(submission: HtmlRenderSubmission, note: string, noteLabel: string): HtmlRenderSubmission {
+    const trimmed = note.trim();
+    if (!trimmed) return submission;
+    const noteLine = `\n${noteLabel}: ${trimmed}`;
+    const head = submission.summary.slice(0, Math.max(0, MAX_PAGE_SUMMARY_LENGTH - noteLine.length));
+    return { summary: pageAnswerSummary(`${head}${noteLine}`), data: dataWithNote(submission.data, trimmed) };
 }
 
 const selectionRectSchema = z.object({

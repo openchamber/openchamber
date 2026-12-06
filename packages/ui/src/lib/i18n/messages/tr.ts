@@ -17,6 +17,7 @@ import { documentToolbarI18n } from './document-toolbar.i18n';
 import { uiBlocksI18n } from './ui-blocks.i18n';
 import { updateDialogCanaryI18n } from './update-dialog-canary.i18n'; import { updateIdleI18n } from './update-idle.i18n';
 import { aboutReleaseNotesI18n } from './about-release-notes.i18n';
+import { themePackageI18n } from './theme-package.i18n';
 import { connectionUnavailableI18n } from './connection-unavailable.i18n';
 import { updateCheckErrorsI18n } from './update-check-errors.i18n';
 import { secretRequestI18n } from './secret-request.i18n';
@@ -28,6 +29,7 @@ import { webSearchI18n } from './websearch.i18n';
 import { sessionWarmingI18n } from './session-warming.i18n';
 import { sessionCostI18n } from './session-cost.i18n';
 import { connectionHeartbeatI18n } from './connection-heartbeat.i18n';
+import { openCodeProxyI18n } from './opencode-proxy.i18n';
 import { compactionSettingsI18n } from './compaction-settings.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { consoleBudgetsI18n } from './console-budgets.i18n';
@@ -37,6 +39,7 @@ import { receivedPagesI18n } from './received-pages.i18n';
 import { memoryDreamingI18n } from './memory-dreaming.i18n';
 import { usageToolI18n } from './usage-tool.i18n';
 import { externalOpenCodePluginI18n } from './external-opencode-plugin.i18n';
+import { enterpriseAgentPolicyI18n } from './enterprise-agent-policy.i18n';
 import { openchamberToolsLayoutI18n } from './openchamber-tools-layout.i18n';
 import { openchamberToolOutputI18n } from './openchamber-tool-output.i18n';
 import { opencodeToolOutputI18n } from './opencode-tool-output.i18n';
@@ -73,6 +76,8 @@ import { autocompleteScopeI18n } from './autocomplete-scope.i18n';
 import { chatExchangeI18n } from './chat-exchange.i18n';
 import { integrateConflictI18n } from './integrate-conflict.i18n';
 import { workflowsI18n } from './workflows.i18n';
+import { workflowsPanelI18n } from './workflows-panel.i18n';
+import { workflowWebhooksI18n } from './workflow-webhooks.i18n';
 import { subagentsI18n } from './subagents.i18n';
 import { sessionReferencesI18n } from './session-references.i18n';
 import { guestStatusViewI18n } from './guest-status-view.i18n';
@@ -164,6 +169,7 @@ export const dict = {
   ...uiBlocksI18n.tr,
   ...updateDialogCanaryI18n.tr, ...updateIdleI18n.tr,
   ...aboutReleaseNotesI18n.tr,
+  ...themePackageI18n.tr,
   ...connectionUnavailableI18n.tr,
   ...updateCheckErrorsI18n.tr,
   ...secretRequestI18n.tr,
@@ -175,6 +181,7 @@ export const dict = {
   ...sessionWarmingI18n.tr,
   ...sessionCostI18n.tr,
   ...connectionHeartbeatI18n.tr,
+  ...openCodeProxyI18n.tr,
   ...compactionSettingsI18n.tr,
   ...heapSnapshotI18n.tr,
   ...consoleBudgetsI18n.tr,
@@ -184,6 +191,7 @@ export const dict = {
   ...memoryDreamingI18n.tr,
   ...usageToolI18n.tr,
   ...externalOpenCodePluginI18n.tr,
+  ...enterpriseAgentPolicyI18n.tr,
   ...openchamberToolsLayoutI18n.tr,
   ...openchamberToolOutputI18n.tr,
   ...opencodeToolOutputI18n.tr,
@@ -219,6 +227,8 @@ export const dict = {
   ...chatExchangeI18n['tr'],
   ...integrateConflictI18n['tr'],
   ...workflowsI18n['tr'],
+  ...workflowsPanelI18n['tr'],
+  ...workflowWebhooksI18n['tr'],
   ...subagentsI18n['tr'],
   ...sessionReferencesI18n['tr'],
   ...guestStatusViewI18n['tr'],
@@ -2451,6 +2461,7 @@ export const dict = {
   'chat.revert.toast.redo': 'Yinelendi',
   'chat.revert.toast.restored': 'Tüm mesajlar geri yüklendi',
   'chat.revert.toast.filesUnchanged': 'Sohbet geri alındı. Dosyalar değiştirilmedi.',
+  'chat.revert.toast.failed': 'Bu mesaja geri alınamadı',
   'chat.toast.opencodeRestartInterrupted.title': 'Sohbet kesildi',
   'chat.toast.opencodeRestartInterrupted.description': 'Yanıt hâlâ çalışırken OpenCode yeniden başlatıldı. Devam etmek için bir mesaj gönder.',
   'chat.toast.opencodeRestartInterrupted.autoResumeDescription': 'Yanıt hâlâ çalışırken OpenCode yeniden başlatıldı. Sohbet otomatik olarak devam edecek; devam etmezse bir mesaj gönder.',
@@ -3881,6 +3892,7 @@ export const dict = {
   'chat.formDock.linkInfo': 'Bağlantıyı açın, sonra devam edin.',
   'chat.permissionCard.title': 'İzin gerekli',
   'chat.permissionCard.summary.externalDirectory': "Proje dışındaki dosyalara erişim",
+  'chat.permissionCard.summary.anyFolderOutsideProject': "Proje dışındaki herhangi bir klasör",
   'chat.permissionCard.summary.read': "Dosya oku",
   'chat.permissionCard.summary.edit': "Dosyaları düzenle",
   'chat.permissionCard.summary.shell': "Komut çalıştır",
@@ -3911,6 +3923,10 @@ export const dict = {
   'chat.dispatchedSession.completedUntitled': 'Oturum tamamlandı',
   'chat.dispatchedSession.failedUntitled': 'Oturum başarısız oldu',
   'chat.dispatchedSession.cancelledUntitled': 'Oturum durduruldu',
+  'chat.dispatchedSession.waiting': 'Oturum bekliyor: {title}',
+  'chat.dispatchedSession.waitingUntitled': 'Oturum bekliyor',
+  'chat.dispatchedSession.needsDecision': 'Oturum bir karar bekliyor: {title}',
+  'chat.dispatchedSession.needsDecisionUntitled': 'Oturum bir karar bekliyor',
   'chat.dispatchedSession.showAnswer': 'Yanıtı göster',
   'chat.dispatchedSession.hideAnswer': 'Yanıtı gizle',
   'chat.dispatchedSession.open': 'Oturumu aç',
@@ -4068,6 +4084,8 @@ export const dict = {
   'sessions.scheduledTasks.editor.useDefaults.hint': 'Her çalıştırma başlarken varsayılan modeli, düşünme düzeyini ve ajanı Ayarlar → Oturumlar\'dan (ya da projenin kendi varsayılanlarından) alır.',
   'sessions.scheduledTasks.editor.worktree.label': 'Her çalıştırmayı yeni bir worktree\'de çalıştır',
   'sessions.scheduledTasks.editor.worktree.hint': 'Her çalıştırma kendi worktree\'sini ve dalını alır.',
+  'sessions.scheduledTasks.editor.check.label': 'Yalnızca şu koşulda çalıştır',
+  'sessions.scheduledTasks.editor.check.hint': 'Her çalıştırmadan önce bu komutu proje klasöründe çalıştırır. Hiçbir şey yazdırmazsa veya 1 koduyla çıkarsa çalıştırma atlanır. Aksi halde çıktısı prompt\'a eklenir.',
   'sessions.scheduledTasks.editor.worktree.baseBranch.label': 'Kaynak dal',
   'sessions.scheduledTasks.editor.worktree.cleanup.label': 'Koşudan sonra worktree\'yi temizle',
   'sessions.scheduledTasks.editor.worktree.cleanup.hint': 'Worktree ve dalı, koşu bitince silinir.',

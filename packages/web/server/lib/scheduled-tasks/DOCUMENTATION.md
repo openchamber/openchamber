@@ -31,8 +31,63 @@ Server-owned scheduled task runtime and routes for OpenChamber-only automation.
   newly due tasks, keeping recovery separate from new runs.
 - Named-model validation accepts either the catalog's display `id` or upstream
   `modelID` within the selected provider, matching session-route selection.
+- A task's `execution.check` runs before anything of the run exists: before the
+  chat folder, the worktree and the session for a new-session task, and before
+  the prompt is queued for an existing-session task. A skipped run leaves
+  `lastStatus: 'skipped'` with the reason in `lastError` and no session.
+
+## The check before a run
+
+`run-check.ts` runs `execution.check` with the shell and environment of the
+app's other user commands (`../fs/routes.ts`): `$SHELL -c` (`cmd.exe /c` on
+Windows), the login shell's `PATH` and the Environment settings of the folder,
+for at most 60 seconds and 64 KB of output. A new-session task runs it in the
+project folder (the Chats root for a chat task), an existing-session task in
+the target session's folder. The exit code decides:
+
+| Outcome | Run |
+|---|---|
+| Exit 0 with output | Goes ahead. The output, cut at 8,000 characters, is appended to the prompt after snippets are expanded, in a fence longer than any backtick run in it |
+| Exit 0 with no output, or exit 1 | Skipped: no session, `lastStatus: 'skipped'`, the reason (with the command's last lines for exit 1) in `lastError`. Run now answers 200 with `skipped` |
+| Any other exit, a timeout, a command that does not start | Failed: `lastStatus: 'error'` (`'failed'` for an existing-session task) with the reason |
+
+A manual run checks too, so Run now shows what the next scheduled run would
+do. The output goes after snippet expansion because a check's output is data:
+an issue title with `#name` in it must reach the model as written. A
+slash-command task uses the check only to decide: OpenCode substitutes command
+arguments before it runs the template's shell interpolation, so output placed
+there could run as a command, and text after `/review` in an existing session
+stops the queue from recognising the command at all.
+
+The check of a project-scope loop runs only while this machine's approval
+matches the file's current fingerprint (`isLoopCheckApproved`, read from disk
+at the run), Run now included: Run now ignores `enabled`, and a pulled file
+must not get a shell command run before anyone approved it. A non-string
+`check` (a YAML `true`, a number from the agent tool) is refused, so a
+malformed condition never turns into an unconditional run. On Windows the line
+goes to `%ComSpec% /d /s /c "<command>"` verbatim, the way Node launches a
+shell, so quoted paths reach `cmd.exe` unescaped. The Environment settings are
+read with `refresh`, like the exec route, so a project's Environment command
+runs on a cold server too.
 
 ## Decisions
+
+### Why exit 1 skips and every other failure is an error
+
+`grep`, `jq -e` and `test` say "nothing found" with exit 1, so a one-liner
+check reads naturally. Treating every non-zero exit as a skip would turn a
+misspelled command, a CLI missing from `PATH` or an expired login (exit 127, 2,
+4) into a task that quietly skips forever; those show up on the task as a
+failed run instead.
+
+### Why a shell command and not a Code Mode script
+
+A Code Mode script runs in OpenCode on behalf of a session, which lends it
+the agent and the tool permissions. A new-session task has no session before
+the check, and the point of the check is not to create one. A shell command
+needs nothing from OpenCode, reaches any CLI the user has (`gh`, `sentry-cli`,
+`curl`), and runs with the same trust as the task's own sessions with
+`permissionAutoAccept`.
 
 ### Why a refresh keeps a run that is about to start
 
@@ -570,6 +625,7 @@ Field mapping (model: `packages/ui/src/lib/scheduledTasksApi.ts`):
 | `model` | split on the first `/` into `execution.providerID` / `execution.modelID` (required) |
 | `agent` | `execution.agent` (optional) |
 | `timezone` | `schedule.timezone` (optional, IANA; defaults to the server zone) |
+| `check` | `execution.check` (optional shell command, max 4,000 characters; see *The check before a run*). It is part of the approval fingerprint, so a pulled change to it needs a new local approval, and removing it from the file removes it from the task |
 | body | `execution.prompt` (required) |
 
 A stored `model` is checked against the model catalog when it is written. The

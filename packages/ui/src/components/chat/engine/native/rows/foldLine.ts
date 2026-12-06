@@ -15,7 +15,7 @@ export class FoldLineView {
     private readonly iconBox: HTMLSpanElement;
     private state: FoldLineState | null = null;
 
-    constructor(private onToggle: () => void) {
+    constructor(private onToggle: (event: MouseEvent) => void) {
         this.element = el('div', 'chat-message-column');
         this.button = el('button', BUTTON_CLASS, { type: 'button' });
         this.button.style.color = 'var(--tools-description)';
@@ -25,7 +25,7 @@ export class FoldLineView {
         this.button.addEventListener('click', this.handleClick);
     }
 
-    setOnToggle(onToggle: () => void): void {
+    setOnToggle(onToggle: (event: MouseEvent) => void): void {
         this.onToggle = onToggle;
     }
 
@@ -54,7 +54,7 @@ export class FoldLineView {
 
     private readonly handleClick = (event: MouseEvent): void => {
         if (!this.state?.open && event.currentTarget instanceof HTMLElement) dispatchRowExpand(event.currentTarget);
-        this.onToggle();
+        this.onToggle(event);
     };
 
     dispose(): void {

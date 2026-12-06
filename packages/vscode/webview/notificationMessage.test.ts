@@ -195,3 +195,22 @@ describe('findNotificationReply', () => {
     expect(await findNotificationReply(find, 'ses_1', 'a1')).toBeNull();
   });
 });
+
+// See issue #7651: the preview showed `**/*.ts` as `*/.ts` and `snake_case_name` as `snakecasename`.
+describe('notification preview text', () => {
+  test('keeps globs and identifiers, drops fenced code and keeps the prose after it', async () => {
+    const { prepareNotificationLastMessage } = await import('./notificationMessage');
+    const code = 'value_x = load_config(user_id)\n'.repeat(200);
+    const reply = `Changed the glob to **/*.ts and renamed snake_case_name in \`config_loader.py\`.\n\n\`\`\`py\n${code}\`\`\`\n\nAll **tests** pass now.`;
+
+    expect(prepareNotificationLastMessage(reply, { maxLastMessageLength: 250 }))
+      .toBe('Changed the glob to **/*.ts and renamed snake_case_name in config_loader.py. All tests pass now.');
+  });
+
+  test('cuts the plain text to the configured length', async () => {
+    const { prepareNotificationLastMessage } = await import('./notificationMessage');
+
+    expect(prepareNotificationLastMessage('**Done** with run_task_x', { maxLastMessageLength: 8 })).toBe('Done wit...');
+    expect(prepareNotificationLastMessage('**Done**', { maxLastMessageLength: 0 })).toBe('Done');
+  });
+});

@@ -1,19 +1,27 @@
 ---
 title: Workflows
-description: Lass einen Agenten eine große Aufgabe auf viele Agenten verteilen, die im Hintergrund laufen.
+description: Skripte, die einen ganzen Ablauf über viele Agenten steuern, auf deine Antworten warten und von selbst starten können.
 ---
 
 # Workflows
 
-Ein Workflow teilt eine große Aufgabe in viele kleine Teile und gibt jedem Teil einen eigenen Agenten. Der Agent in deiner Sitzung schreibt ein kurzes Skript, das festlegt, welche Agenten starten und was jeder gefragt wird. OpenChamber führt das Skript im Hintergrund aus, sodass deine Sitzung frei bleibt, während die Agenten arbeiten. Wenn der Lauf endet, kommt sein Bericht in die Sitzung zurück.
+Ein Workflow ist ein Skript, das einen ganzen Ablauf über viele Agenten steuert. Es legt fest, welche Agenten starten, lässt sie parallel oder in Phasen laufen, gibt weiter, was ein Agent zurückgibt, führt einfache Codeschritte ohne Modell aus und kann anhalten, um dich etwas zu fragen: siehe [Schritte und Fragen im Skript](#schritte-und-fragen-im-skript). Ein gespeicherter Workflow ist eine Datei in deinem Projekt, in `.openchamber/workflows/`, und läuft wieder, wann immer du ihn brauchst. Für eine einmalige Aufgabe kann der Agent in deiner Sitzung auch direkt einen schreiben. Ein Lauf arbeitet im Hintergrund, sodass deine Sitzung frei bleibt, und ein aus einer Sitzung gestarteter Lauf meldet sich am Ende dort zurück.
 
-Workflows passen zu Arbeit mit vielen ähnlichen, voneinander unabhängigen Teilen: ein Review jeder geänderten Datei, ein Audit jeder API-Route, eine Migration über viele Dateien oder eine Recherche, bei der jede Quelle einzeln geprüft wird. Ein einzelnes Feature oder ein paar Schritte gehen in einer Sitzung schneller.
+Ein Lauf kann tagelang auf deine Antwort warten, auch über einen Neustart von OpenChamber hinweg, und macht an derselben Stelle weiter, sobald du am Desktop oder auf dem Handy antwortest. Ein gespeicherter Workflow kann auch von selbst starten: nach Zeitplan, bei einem Ereignis, etwa wenn ein Pull Request gemergt wird oder seine Checks fehlschlagen, oder per Webhook. Über einen Webhook startet ein anderer Dienst wie GitHub, Sentry oder Linear den Workflow, wenn dort etwas passiert, und übergibt die Daten dieses Ereignisses. Siehe [Einen gespeicherten Workflow von selbst starten lassen](#einen-gespeicherten-workflow-von-selbst-starten-lassen) und [Per Webhook starten](#per-webhook-starten).
+
+Workflows passen zu Arbeit mit vielen ähnlichen Teilen, etwa einem Review jeder geänderten Datei, zu Abläufen aus mehreren Schritten mit einer Entscheidung von dir in der Mitte und zu Aufgaben, die sich wiederholen. Ein einzelnes Feature oder ein paar Schritte gehen in einer Sitzung schneller.
 
 ## Einschalten
 
-Das Workflow-Werkzeug ist standardmäßig aus. Öffne **Einstellungen → Allgemein → OpenChamber-Werkzeuge** und schalte **Workflow-Werkzeug** ein. Laufende Sitzungen erhalten es beim nächsten Zug. Schaltest du es wieder aus, verschwinden das Werkzeug und die Anweisungen dazu aus jeder Sitzung, und das Workflows-Panel wird ausgeblendet. Vorhandene Läufe sind wieder da, sobald du es einschaltest.
+Das Workflow-Werkzeug ist standardmäßig aus. Öffne das Panel **Workflows** in der rechten Leiste und wähle **Workflows einschalten**, oder öffne **Einstellungen → Allgemein → OpenChamber-Werkzeuge** und schalte **Workflow-Werkzeug** ein. Laufende Sitzungen erhalten es beim nächsten Zug. Schaltest du es wieder aus, verschwinden das Werkzeug und die Anweisungen dazu aus jeder Sitzung, und das Workflows-Panel bietet dann nur noch an, es wieder einzuschalten. Vorhandene Läufe sind wieder da, sobald du es einschaltest.
 
 Workflows funktionieren automatisch mit dem verwalteten OpenCode-Server von OpenChamber und auch auf einem lokalen externen oder gemeinsamen OpenCode-Server, sobald du das OpenChamber-Plugin unter **Einstellungen → Allgemein → OpenCode-Server** in deiner globalen OpenCode-Konfiguration registrierst (siehe [OpenCode-Server](/de/opencode-server/#openchamber-werkzeuge-auf-einem-externen-lokalen-server-aktivieren)). Auf einem entfernten OpenCode-Server oder in der VS-Code-Erweiterung sind sie nicht verfügbar.
+
+## Einen Workflow erstellen
+
+Wähle **Neu** im Workflows-Panel (oder **Neuer Workflow** in einem Projekt, das noch keinen hat). Beschreibe, was der Workflow tun soll, wähle, wann er läuft (wenn du ihn startest, nach Zeitplan oder bei einem Ereignis) und welcher Agent und welches Modell ihn schreiben, und wähle dann **Mit einem Agenten erstellen**. Eine neue Sitzung öffnet sich mit deinen Worten; der Agent schreibt den Workflow, prüft ihn, speichert ihn in `.openchamber/workflows/` und sagt dir, was er tut. Danach erscheint er im Panel unter **Gespeichert**. Die drei Beispiele in einem leeren Panel füllen das Formular für dich aus.
+
+Um einen gespeicherten Workflow auf dieselbe Weise zu ändern, öffne ihn im Panel und wähle **Mit einem Agenten ändern**.
 
 ## Einen Workflow ausführen
 
@@ -26,6 +34,49 @@ Workflows funktionieren automatisch mit dem verwalteten OpenCode-Server von Open
 Ein gestoppter oder fehlgeschlagener Lauf lässt sich mit **Fortsetzen** weiterführen. Agenten, die bereits geantwortet haben, behalten ihre Antworten, und nur die übrigen laufen erneut.
 
 Agenten eines laufenden Workflows können keinen eigenen Workflow starten.
+
+## Schritte und Fragen im Skript
+
+Das Skript schreibt der Agent, und neben `agent()` kann er zwei Aufrufe für Läufe nutzen, die länger dauern:
+
+- `step(name, fn)` führt ein Stück gewöhnlichen Code einmal aus und behält sein Ergebnis. Wenn der Lauf nach einem Neustart oder mit **Fortsetzen** weitergeht, bekommt er das behaltene Ergebnis zurück, ohne den Code erneut auszuführen. Alles, was jedes Mal einen anderen Wert liefert, etwa die aktuelle Uhrzeit, gehört in einen Schritt.
+- `ask(question, { choices })` hält den Lauf an und fragt dich. Es gibt `{ choice, note }` zurück: `choice` ist die gewählte Antwort oder `null`, wenn du nur eine Notiz geschrieben hast, und `note` ist, was du geschrieben hast. Ohne `choices` antwortest du in eigenen Worten und bekommst sie als `note` zurück.
+
+Ein Skript, das fragt, bevor es etwas ändert:
+
+```js
+export const meta = {
+  name: 'flaky-tests',
+  description: 'Find flaky tests and fix them after I agree',
+  phases: ['Find', 'Fix'],
+}
+
+phase('Find')
+const checkedAt = await step('checked-at', () => new Date().toISOString())
+const flaky = await agent('Run the test suite three times. List the tests that failed in some runs and passed in others, one per line.')
+
+const answer = await ask(`These tests look flaky:\n${flaky}\nFix them?`, { choices: ['Fix them', 'Leave them'] })
+if (answer.choice !== 'Fix them') return `Left as they are. ${answer.note}`
+
+phase('Fix')
+await agent(`Fix these flaky tests:\n${flaky}\n${answer.note}`)
+return `Fixed the flaky tests found at ${checkedAt}.`
+```
+
+## Eine Frage beantworten
+
+Solange ein Lauf auf dich wartet, zeigt er **Braucht deine Antwort**. Wo du antwortest, hängt davon ab, wie der Lauf gestartet wurde:
+
+- ein Lauf, den der Agent in einem Chat vorgeschlagen hat: auf der Karte des Laufs in diesem Chat
+- ein Lauf, den du aus dem Workflows-Panel gestartet hast, oder einer, den ein Auslöser gestartet hat: beim Lauf im Panel **Workflows**
+
+Wähle eine Antwort, schreib bei Bedarf eine Notiz dazu und wähle **Antwort senden**. Die Frage erscheint auch unter **Braucht dich** und kommt als Push-Benachrichtigung, wenn du sie eingeschaltet hast (siehe [Benachrichtigungen](/de/notifications/)). Beide öffnen die Stelle, an der du antwortest. Auf dem Smartphone antwortest du im Tab **Workflows** der rechten Leiste.
+
+## Läufe überstehen einen Neustart
+
+Ein Lauf, der nur auf deine Antworten wartet, speichert, wo er stehen geblieben ist, und gibt seinen Speicher frei. Er geht weiter, sobald du antwortest, auch Tage später.
+
+Startet OpenChamber neu oder aktualisiert sich, während ein Lauf arbeitet, macht der Lauf an derselben Stelle weiter, sobald OpenChamber wieder da ist. Agenten, die schon geantwortet haben, behalten ihre Antworten, Agenten, die noch arbeiteten, werden wieder aufgenommen, und fertige Schritte laufen nicht erneut.
 
 ## Läufe ohne Freigabe starten
 
@@ -47,17 +98,83 @@ Höchstens 8 Agenten arbeiten gleichzeitig, und ein Lauf startet über alle sein
 
 ## Das Workflows-Panel
 
-Das Panel **Workflows** in der rechten Leiste zeigt die Läufe des Projekts: ihre Agenten, das Protokoll, das Ergebnis und das Skript, mit Modell und Token-Verbrauch jedes Agenten. Von dort oder von der Karte im Chat öffnest du die Sitzung jedes Agenten, um sein vollständiges Gespräch zu lesen. Das Symbol erscheint, sobald das Projekt einen Lauf oder einen gespeicherten Workflow hat.
+Das Panel **Workflows** in der rechten Leiste zeigt jeden Workflow des Projekts. Seine Liste beginnt mit Läufen, die dich brauchen (eine Freigabe oder eine Frage), und Läufen, die gerade arbeiten, dann folgen deine gespeicherten Workflows und dann der Verlauf, gruppiert nach Workflow mit den neuesten fünf Läufen jedes Workflows und **weitere anzeigen** für den Rest. OpenChamber behält die neuesten 500 abgeschlossenen Läufe jedes Workflows und löscht ältere abgeschlossene Läufe dieses Workflows; Läufe, die noch arbeiten, auf dich warten oder deren Bericht ihre Sitzung noch nicht erreicht hat, werden nie gelöscht. Die Suche findet einen Lauf über seinen Namen, seine Sitzung, seine Agenten, seine Fragen, seine Protokollzeilen oder sein Ergebnis. In einem breiten Panel bleibt die Liste links, und die Listen-Schaltfläche blendet sie aus; in einem schmalen Panel ist die Liste ein eigener Bildschirm, und der Pfeil bringt dich zu ihr zurück.
+
+Ein Lauf hat drei Ansichten:
+
+- **Fortschritt**: oben die Fragen, die auf dich warten, dann die Phasen und jeder Agent mit Modell, Zeit und Tokens. Während der Lauf arbeitet, sagt die Zeile jedes Agenten, was er gerade tut, etwa welche Datei er liest. In einem breiten Panel zeigt eine zweite Spalte eine Karte pro arbeitendem Agenten, und die Auswahl eines Agenten zeigt seine letzten Schritte, was er zuletzt geschrieben hat, seine Antwort und seinen Prompt, mit **Sitzung öffnen** für das ganze Gespräch. Ein fehlgeschlagener Lauf öffnet sich hier, mit dem fehlgeschlagenen Agenten aufgeklappt.
+- **Ergebnis**: was der Lauf zurückgegeben hat. Eine Liste ähnlicher Einträge erscheint als Tabelle, und eine Zeile klappt auf und zeigt ihre längeren Felder; wiederkehrende Werte wie ein Urteil erscheinen als Labels, mit Anzahl über der Tabelle, wenn die Spalte mindestens zwei verschiedene Werte hat. Langer Text ist eingeklappt, und Markdown wird dargestellt. **JSON kopieren** im **⋯**-Menü des Laufs kopiert das Ergebnis als JSON. Ein beendeter Lauf öffnet sich in dieser Ansicht.
+- **Skript**: die Argumente, die der Lauf bekommen hat, das Protokoll des Skripts und das Skript selbst mit Syntaxhervorhebung.
+
+**Erneut ausführen** führt einen beendeten Lauf noch einmal aus, in derselben Sitzung (oder ohne Sitzung, wenn der Lauf von selbst gestartet ist). Bei einem gespeicherten Workflow läuft die Datei in ihrem aktuellen Stand, und der Dialog sagt, ob sich die Datei seit diesem Lauf geändert hat; sonst läuft das eigene Skript des Laufs. Die Argumente des Laufs sind vorausgefüllt, und du kannst sie vorher ändern. **Lauf löschen** im Menü **⋯** des Laufs entfernt einen beendeten Lauf aus dem Panel. Die Sitzungen der Agenten bleiben erhalten.
 
 Workflow-Agenten erscheinen nicht in der Sitzungs-Seitenleiste, da ein Lauf hundert davon starten kann. Sie bleiben über die Karte des Laufs und das Workflows-Panel erreichbar.
-
-**Lauf löschen** entfernt einen beendeten Lauf aus dem Panel. Die Sitzungen der Agenten bleiben erhalten.
 
 ## Gespeicherte Workflows
 
 Bitte den Agenten, einen Workflow zu speichern, den du erneut ausführen willst. Er wird als `.openchamber/workflows/<name>.js` im Projekt abgelegt, sodass du ihn mit dem Rest des Repositorys committen kannst.
 
-Starte einen gespeicherten Workflow über **Gespeicherte Workflows** in der Laufauswahl des Panels. Er startet sofort, in der geöffneten Sitzung oder in einer neuen, und sein Bericht kommt in diese Sitzung zurück. Du kannst den Agenten auch bitten, ihn über seinen Namen auszuführen.
+Starte einen gespeicherten Workflow mit der Ausführen-Schaltfläche in seiner Zeile unter **Gespeichert**, oder öffne ihn und wähle **Ausführen**. Er startet in der geöffneten Sitzung oder in einer neuen, und sein Bericht kommt in diese Sitzung zurück. Du kannst den Agenten auch bitten, ihn über seinen Namen auszuführen. Die Seite eines gespeicherten Workflows zeigt, was er tut, wann er von selbst startet, alle seine Läufe (**Fehlgeschlagen** beschränkt sie auf die fehlgeschlagenen) und seine Datei.
+
+### Vor jedem Lauf nach Eingaben fragen
+
+Ein gespeicherter Workflow kann nach dem fragen, was sich von Lauf zu Lauf ändert. Bitte den Agenten, es in `meta.args` festzulegen:
+
+```js
+export const meta = {
+  name: 'pr-triage-finish',
+  description: 'Finish the pull requests I name',
+  phases: ['Fix', 'Review'],
+  args: {
+    prs: { type: 'array', items: 'number', required: true, description: 'Pull requests to finish' },
+    dryRun: { type: 'boolean', default: false },
+  },
+}
+```
+
+Startest du ihn aus dem Panel, öffnet sich ein Formular mit einem Feld pro Argument: Text, eine Zahl, ein Schalter, eine Liste von Werten, getrennt durch Kommas, oder eine Auswahl, wenn das Argument `enum` hat. Ein Typ ist einer von `string`, `text` (mehrere Zeilen), `number`, `integer`, `boolean` und `array`. Der Server prüft die Argumente jedes Laufs, auch eines Laufs, den ein Agent startet, und füllt jeden Standardwert ein, den das Skript nicht bekommen hat. Ein ausgelöster Lauf bekommt nur die Standardwerte neben `args.trigger`.
+
+## Einen gespeicherten Workflow von selbst starten lassen
+
+Ein gespeicherter Workflow kann sich nach Zeitplan oder bei einem Ereignis selbst starten. Bitte den Agenten, Auslöser hinzuzufügen, und er schreibt sie in das `meta` des Skripts:
+
+```js
+export const meta = {
+  name: 'morning-triage',
+  description: 'Sort the issues opened since yesterday',
+  phases: ['Triage'],
+  triggers: [{ cron: '0 9 * * 1-5', timezone: 'Europe/Kyiv' }],
+}
+```
+
+Ein Workflow kann bis zu 10 Auslöser dieser Arten haben:
+
+- `{ cron, timezone }`: ein Zeitplan im Cron-Format, hier werktags um 9:00. Ohne `timezone` gilt die Zeitzone des Servers. Ein Zeitpunkt, der verstrichen ist, während OpenChamber aus war, wird nicht nachgeholt.
+- `{ event: 'pr', args: { url } }`: Änderungen an einem Pull Request: Checks schlagen fehl oder laufen durch, ein Merge-Konflikt entsteht, jemand kommentiert oder reviewt, oder er wird gemergt oder geschlossen.
+- ein Ereignis, auf das eine installierte [Erweiterung](/de/extensions/) warten kann. Der Agent weiß, welche deine Erweiterungen anbieten.
+
+### Auslöser einschalten
+
+Ein Workflow startet nie von selbst, bevor du es auf diesem Rechner erlaubst. Ein Workflow, der mit dem Repository kam, wartet genauso auf dich.
+
+1. Öffne das Panel **Workflows** und wähle den Workflow unter **Gespeichert**.
+2. Schalte unter **Startet von selbst** den Schalter ein und wähle **Erlauben**.
+
+Die Seite zeigt dann jeden Auslöser mit dem nächsten geplanten Zeitpunkt und was beim letzten Auslösen passiert ist: **Gestartet**, **Übersprungen** oder **Nicht gestartet**, mit dem Grund. Jede Änderung an der Datei schaltet den Workflow aus, bis du ihn wieder einschaltest, sodass ein geändertes Skript nie läuft, bevor du es erlaubt hast.
+
+### So läuft ein ausgelöster Lauf
+
+- Von einem Workflow ist jeweils ein ausgelöster Lauf offen, sofern `concurrency` in `meta` nicht mehr erlaubt, bis zu 10. Ein Zeitplan, der feuert, während noch ein Lauf offen ist, wird übersprungen. Ein Ereignis wartet stattdessen und startet, wenn der Lauf endet. Bis zu 5 Ereignisse warten, ein sechstes verdrängt das älteste, und das Panel zeigt ein wartendes Ereignis als **Wartet seit** mit dem Grund. Schaltest du den Schalter aus, werden die wartenden Ereignisse verworfen.
+- Ein ausgelöster Lauf gehört zu keiner Session. Du findest ihn im Verlauf des Panels unter seinem Workflow; seine Zeile sagt, wie er gestartet ist (nach Zeitplan, bei einem Ereignis, über einen Webhook). Sein Bericht geht in keinen Chat, und am Ende kommt keine Benachrichtigung; Ergebnis und Protokoll liest du im Panel.
+- Seine Agenten starten mit dem Standardmodell und -agenten des Projekts, sofern das Skript keine anderen nennt. Sie erscheinen nicht in der Sitzungs-Seitenleiste, du öffnest sie über den Lauf.
+- Seine Fragen warten beim Lauf im Workflows-Panel und unter **Braucht dich**.
+- Die Desktop-App unter macOS, Windows und in den Linux-Builds `.deb` und `.rpm` lässt ihren Server nach dem Beenden weiterlaufen (siehe [Installation](/de/install/)), sodass Zeitpläne und Ereignisse auch bei geschlossenem Fenster Läufe starten. Sonst feuern Auslöser nur, solange der OpenChamber-Server läuft.
+
+## Per Webhook starten
+
+Ein Webhook ist ein weiterer Auslöser: Ein gespeicherter Workflow kann starten, wenn GitHub, GitLab, Linear, Sentry, Stripe oder ein anderer Dienst ihm ein Ereignis schickt. Bitte den Agenten, dem Workflow einen Webhook-Auslöser hinzuzufügen, und schalte den Workflow dann mit seinem Schalter auf seiner Seite im Panel ein, wie oben. Die Seite zeigt dann die Adresse des Workflows. Für GitHub und GitLab erzeugt OpenChamber außerdem ein Geheimnis: Füge Adresse und Geheimnis beim Dienst ein oder drücke **Auf GitHub registrieren** für ein GitHub-Repository. Linear, Sentry und Stripe erzeugen das Geheimnis selbst, sobald du dort die Adresse einträgst; füge es im Panel ein, denn bis dahin wird jedes Ereignis abgelehnt. Solange dein Rechner aus ist, warten Ereignisse bis zu 48 Stunden auf dem OpenChamber-Relay und starten den Workflow, wenn er wieder da ist. Das Relay speichert sie verschlüsselt für deinen Rechner.
+
+Wer diese Ereignisse im Dienst erzeugen kann, schreibt den Text, den die Agenten des Workflows lesen. Lass `readOnly: true` am Auslöser, sofern die Agenten keine Dateien ändern müssen: Dann können sie Dateien im Projekt nur lesen. **Letzte Zustellungen** im Panel zeigt jede Zustellung und was mit ihr geschah.
 
 ## Verwandt
 

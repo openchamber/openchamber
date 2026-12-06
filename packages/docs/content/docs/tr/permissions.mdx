@@ -31,24 +31,34 @@ Kutudan çıktığı haliyle çoğu şeye izin verilir. OpenCode yalnızca ajan 
 
 ## Mod değiştirme
 
-- **Tek bir oturum için:** Mesaj alanındaki kalkan düğmesine basın. Her basış bir sonraki moda geçer.
+- **Tek bir oturum için:** Mesaj alanındaki kalkan düğmesine basın. Her basış bir sonraki moda geçer ve değişiklik, bir turun ortasında bile, ajanın bir sonraki eyleminden itibaren geçerli olur.
 - **Yeni oturumlar için:** Varsayılanı **Ayarlar → Session'lar → İzinler** bölümünden seçin. Mevcut oturumlar kendi modlarını korur.
 
-Alt ajanlar, kendilerini başlatan oturumu izler.
+Alt ajanlar, kendilerini başlatan oturumu izler; onlar çalışırken modu değiştirirseniz bu değişikliği de izlerler. Bir fork, geldiği oturumun modunu korur.
 
 ## Güvenlik ağı
 
-Bu modda OpenChamber her istek için [Jev](/tr/classification-providers/)'e sorar: Bu rutin mi, yoksa karar sizin mi olmalı? Okuma, derleme, testleri çalıştırma, proje dosyalarını düzenleme ve sıradan commit'ler geçer. Git geçmişini yeniden yazmak, veri silmek, sistemi değiştirmek, deploy etmek, bir yerde bir şey yayımlamak ya da dosyaları dışarı göndermek, belirsiz olan her şey gibi sizi bekler.
+Bu modda OpenChamber, kurallarınızın "ask" dediği her istek için [Jev](/tr/classification-providers/)'e sorar: Bu rutin mi, yoksa karar sizin mi olmalı? Kurallarınızın izin verdiği eylemler, karttaki "Her zaman izin ver" ile izin verdikleriniz de dahil, kontrol edilmeden çalışır. Jev komutun tamamını, ajanın yazdığı haliyle görür. Okuma, derleme, testleri çalıştırma, proje dosyalarını düzenleme ve sıradan commit'ler geçer. Git geçmişini yeniden yazmak, veri silmek, sistemi değiştirmek, deploy etmek, bir yerde bir şey yayımlamak ya da dosyaları dışarı göndermek, belirsiz olan her şey gibi sizi bekler.
 
 Beklemeye alınan bir istek, olağan izin kartını bir satır fazlasıyla gösterir: **Güvenlik ağı bu eylemi karar vermeniz için beklemeye aldı** ve eylemin türü. Jev dört saniye içinde yanıt vermezse eylem yine sizi bekler. Güvenlik ağı, kontrol başarısız oldu diye hiçbir şeye izin vermez.
+
+Kurallarınızın "ask" dediği bir pull request ya da merge request'i birleştirmek, Jev ne derse desin her zaman sizi bekler.
+
+Varsayılan olarak çoğu eyleme izin verilir, bu yüzden güvenlik ağının kontrol edeceği pek bir şey olmaz. Her kabuk komutunu kontrol etmesi için kabuk komutlarından önce soran bir kural ekleyin.
 
 Güvenlik ağının bir [sınıflandırma sağlayıcısına](/tr/classification-providers/) ihtiyacı vardır. Sağlayıcı yoksa kalkan düğmesi bu modu atlar ve ayarlarda devre dışı görünür.
 
 ## Siz yokken de çalışır
 
-Mod OpenChamber sunucusunda yaşar; sekmeyi kapattığınızda ya da telefonunuzu kilitlediğinizde isteklere yanıt vermeye devam eder ve yeniden başlatmalardan sonra da korunur.
+Mod, OpenCode'da oturumun üzerinde saklanır ve bir istek oluşmadan önce orada uygulanır; bu yüzden sekmeyi kapattığınızda ya da telefonunuzu kilitlediğinizde de çalışmaya devam eder ve yeniden başlatmalardan sonra da korunur. Güvenlik ağının kendisi OpenChamber sunucusunda çalışır: Sunucuya ulaşılamazsa eylem sizi bekler.
+
+## Kendi başlattığınız bir OpenCode
+
+OpenChamber kendi çalıştırdığınız bir OpenCode'a bağlandığında, "Güvenlik ağı" ve "Her şeyi kabul et" için o OpenCode'da OpenChamber eklentisi gerekir: Eklentiyi **Ayarlar → Genel → OpenCode Sunucusu** bölümünden ekleyin. Eklenti yoksa kalkan "Her seferinde sor" modunda kalır ve ipucu metni bunu söyler. OpenCode başka bir bilgisayardaysa kalkan yine "Her seferinde sor" modunda kalır.
 
 > VS Code'da güvenlik ağı yoktur. Eklenti "Her seferinde sor" ve "Her şeyi kabul et" seçeneklerini sunar ve isteklere yalnızca bir OpenChamber paneli açıkken yanıt verir.
+
+> Yalıtılmış bir alanda sınıflandırma sağlayıcısı yoktur: Orada "Güvenlik ağı" modundaki bir oturum, "Her seferinde sor" modundaki gibi sorar.
 
 ## İlgili
 

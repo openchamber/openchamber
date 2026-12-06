@@ -24,10 +24,18 @@ describe('resolveOutboundProxyEnv', () => {
     expect(resolveOutboundProxyEnv({ NO_PROXY: 'internal.example' })).toBeNull();
   });
 
+  it('lets an empty variable fall back to the other spelling and keeps a bypass-all list', () => {
+    expect(resolveOutboundProxyEnv({ HTTPS_PROXY: '', https_proxy: 'http://proxy:7897' })).toEqual({
+      HTTPS_PROXY: 'http://proxy:7897',
+      NO_PROXY: 'localhost,127.0.0.1,::1,[::1]',
+    });
+    expect(resolveOutboundProxyEnv({ HTTP_PROXY: 'http://proxy:3128', NO_PROXY: '*' })).toEqual({ HTTP_PROXY: 'http://proxy:3128', NO_PROXY: '*' });
+  });
+
   it('reads either case and always bypasses loopback', () => {
     expect(resolveOutboundProxyEnv({ https_proxy: 'http://proxy:7897', no_proxy: 'corp.example, 127.0.0.1' })).toEqual({
       HTTPS_PROXY: 'http://proxy:7897',
-      NO_PROXY: 'corp.example,127.0.0.1,localhost,::1',
+      NO_PROXY: 'corp.example,127.0.0.1,localhost,::1,[::1]',
     });
   });
 });
@@ -128,14 +136,16 @@ it('scopes the saved proxy to eligible Node requests and keeps the launch proxy 
     process.env.HTTPS_PROXY = inherited.url;
     applyOutboundProxyFromEnv();
     const probe = (fetchImpl = fetchWithOutboundProxy) =>
-      fetchImpl('https://upstream.invalid/', { signal: AbortSignal.timeout(2000) }).catch(() => {});
+      fetchImpl('https://upstream.invalid/', { signal: AbortSignal.timeout(10_000) }).catch(() => {});
     await probe();
     setOutboundProxyUrl(configured.url);
     await probe();
     // A plain request that starts while a proxied one is still open keeps the launch proxy.
     const release = new Promise((connected) => { held = { connected }; });
     const proxied = probe();
-    const refuseHeld = await release;
+    // The limit on a probe only bounds a hang: on a starved machine a short one fired before
+    // the request reached the proxy, and the wait below then never ended.
+    const refuseHeld = await Promise.race([release, proxied.then(() => assert.fail('the proxied request ended before it reached the settings proxy'))]);
     await probe(fetch);
     refuseHeld();
     await proxied;
@@ -143,12 +153,12 @@ it('scopes the saved proxy to eligible Node requests and keeps the launch proxy 
     await probe();
     delete process.env.OPENCHAMBER_ENTERPRISE_MODE;
     setOutboundProxyUrl(dead.url);
-    await assert.rejects(() => fetchWithOutboundProxy('https://upstream.invalid/', { signal: AbortSignal.timeout(2000) }));
+    await assert.rejects(() => fetchWithOutboundProxy('https://upstream.invalid/', { signal: AbortSignal.timeout(10_000) }));
     setOutboundProxyUrl('');
     await probe();
     assert.deepEqual(seen, ['environment', 'settings', 'settings', 'environment', 'environment', 'environment']);
     process.exit(0);
-  `], { encoding: 'utf8', timeout: 15_000, windowsHide: true });
+  `], { encoding: 'utf8', timeout: 25_000, windowsHide: true });
   expect(result.status, result.error?.message ?? result.stderr).toBe(0);
 });
 
@@ -227,9 +237,9 @@ describe('applyOutboundProxyFromEnv', () => {
     const env = { HTTP_PROXY: 'http://proxy:3128' };
     const setGlobalProxyFromEnv = vi.fn();
     expect(applyOutboundProxyFromEnv({ env, httpModule: { setGlobalProxyFromEnv } })).toBe(true);
-    expect(env.NO_PROXY).toBe('localhost,127.0.0.1,::1');
-    expect(env.no_proxy).toBe('localhost,127.0.0.1,::1');
-    expect(setGlobalProxyFromEnv).toHaveBeenCalledWith({ HTTP_PROXY: 'http://proxy:3128', NO_PROXY: 'localhost,127.0.0.1,::1' });
+    expect(env.NO_PROXY).toBe('localhost,127.0.0.1,::1,[::1]');
+    expect(env.no_proxy).toBe('localhost,127.0.0.1,::1,[::1]');
+    expect(setGlobalProxyFromEnv).toHaveBeenCalledWith({ HTTP_PROXY: 'http://proxy:3128', NO_PROXY: 'localhost,127.0.0.1,::1,[::1]' });
   });
 
   it('sends fetch through the proxy and keeps loopback direct in a real Node process', () => {

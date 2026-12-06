@@ -148,6 +148,12 @@ authors' text, so `<`, `>` and line breaks are dropped from them.
 
 `session.deleted` ends the session's watches.
 
+A watch may belong to a workflow trigger instead of a session
+(`../workflows/DOCUMENTATION.md`, *Triggers*): its `sessionID` is the
+trigger's own id. Before a wake is posted, `routeWake` (given by the server)
+is asked; it takes a trigger's wake and the watch ends as if delivered, and a
+throw is retried like a failed delivery. The routes live in `routes.ts`.
+
 ## Routes and events
 
 | Route | Purpose |

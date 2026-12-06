@@ -1121,6 +1121,18 @@ describe("messages and config", () => {
     expect(full.cursor).toEqual({ previous: "p1", next: "n1" })
   })
 
+  test("a cold short page keeps its continuation only when the responding server confirms the cut", async () => {
+    runtimeKey = "cold-window-host"
+    responses.push(json({ compatibility: { capabilities: ["api.message-part-shells.v1", "api.cold-message-window.v1"] } }))
+    const short = { data: [{ id: "msg_only", type: "user", time: { created: 1 }, text: "hi" }], cursor: { next: "n1" } }
+    responses.push(json({ ...short, openchamberColdWindow: true }), json(short))
+    const options = { limit: 200, partShells: true, coldWindow: true }
+    expect((await opencodeClient.getSessionMessages("ses_1", options)).cursor).toEqual({ next: "n1" })
+    expect((await opencodeClient.getSessionMessages("ses_1", options)).cursor).toEqual({})
+    expect(requests.filter((request) => request.url.pathname.endsWith("/message"))
+      .map((request) => request.headers.get("x-openchamber-part-shells"))).toEqual(["v1,cold-window", "v1,cold-window"])
+  })
+
   test("asks for shelled pages only from a server that lists the capability, and stops when the header is refused", async () => {
     const pageRequests = () => requests.filter((request) => request.url.pathname === "/api/session/ses_1/message")
     const learnCapability = async (capabilities: string[]) => {

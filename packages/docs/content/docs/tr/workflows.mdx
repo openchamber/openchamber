@@ -1,19 +1,27 @@
 ---
 title: İş akışları
-description: Bir agent'ın büyük bir görevi arka planda çalışan birçok agent'a dağıtmasına izin verin.
+description: Bütün bir süreci birçok agent üzerinden yürüten, yanıtlarınızı bekleyen ve kendiliğinden başlayabilen betikler.
 ---
 
 # İş akışları
 
-Bir iş akışı büyük bir görevi birçok küçük parçaya böler ve her parçaya kendi agent'ını verir. Oturumunuzdaki agent, hangi agent'ların başlatılacağını ve her birine ne sorulacağını belirten kısa bir betik yazar. OpenChamber betiği arka planda çalıştırır; agent'lar çalışırken oturumunuz serbest kalır. Çalıştırma bittiğinde raporu oturuma geri gelir.
+İş akışı, bütün bir süreci birçok agent üzerinden yürüten bir betiktir. Hangi agent'ların başlayacağına karar verir, onları paralel ya da aşama aşama çalıştırır, bir agent'ın döndürdüğünü bir sonrakine aktarır, model kullanmadan düz kod adımları çalıştırır ve size bir şey sormak için durabilir: bkz. [Betikte adımlar ve sorular](#betikte-adımlar-ve-sorular). Kaydedilmiş bir iş akışı projenizde, `.openchamber/workflows/` içinde bir dosyadır ve ne zaman gerekirse yeniden çalışır. Tek seferlik bir iş için oturumunuzdaki agent anında bir tane de yazabilir. Çalıştırma arka planda işler, böylece oturumunuz serbest kalır; bir oturumdan başlatılan çalıştırma bittiğinde raporunu o oturuma gönderir.
 
-İş akışları birbirine benzeyen, bağımsız birçok parçadan oluşan işlere uyar: değişen her dosyanın incelenmesi, her API rotasının denetlenmesi, çok sayıda dosyaya yayılan bir geçiş ya da her kaynağın ayrı ayrı kontrol edildiği bir araştırma. Tek bir özellik ya da birkaç adımlık bir iş tek oturumda daha hızlı biter.
+Bir çalıştırma yanıtınızı günlerce, OpenChamber yeniden başlasa bile bekleyebilir ve siz masaüstünden ya da telefondan yanıt verdiğiniz anda kaldığı yerden devam eder. Kaydedilmiş bir iş akışı kendiliğinden de başlayabilir: bir zamanlamayla, bir pull request'in birleştirilmesi ya da kontrollerinin başarısız olması gibi bir olayla veya bir webhook ile. Webhook, GitHub, Sentry ya da Linear gibi başka bir servisin orada bir şey olduğunda iş akışını başlatmasını sağlar ve o olayın verisini iş akışına aktarır. Bkz. [Kaydedilmiş bir iş akışının kendiliğinden başlaması](#kaydedilmiş-bir-iş-akışının-kendiliğinden-başlaması) ve [Webhook ile başlatma](#webhook-ile-başlatma).
+
+İş akışları birbirine benzeyen birçok parçadan oluşan işlere, örneğin değişen her dosyanın incelenmesine, ortasında sizin kararınızı gerektiren çok adımlı süreçlere ve tekrar eden işlere uyar. Tek bir özellik ya da birkaç adımlık bir iş tek oturumda daha hızlı biter.
 
 ## Açma
 
-İş akışı aracı varsayılan olarak kapalıdır. **Ayarlar → Genel → OpenChamber Araçları** bölümünü açın ve **Workflow aracı** ayarını açın. Çalışan oturumlar aracı bir sonraki turda alır; aracı yeniden kapattığınızda araç ve onunla ilgili talimatlar tüm oturumlardan kalkar ve İş akışları paneli gizlenir. Mevcut çalıştırmalar aracı yeniden açtığınızda geri gelir.
+İş akışı aracı varsayılan olarak kapalıdır. Sağ raydaki **İş akışları** panelini açıp **İş akışlarını aç** seçeneğini seçin ya da **Ayarlar → Genel → OpenChamber Araçları** bölümünü açın ve **Workflow aracı** ayarını açın. Çalışan oturumlar aracı bir sonraki turda alır; aracı yeniden kapattığınızda araç ve onunla ilgili talimatlar tüm oturumlardan kalkar ve İş akışları paneli yalnızca aracı yeniden açmayı önerir. Mevcut çalıştırmalar aracı yeniden açtığınızda geri gelir.
 
 İş akışları OpenChamber'ın yönetilen OpenCode sunucusuyla otomatik olarak çalışır ve OpenChamber eklentisini **Ayarlar → Genel → OpenCode Sunucusu** bölümünden genel OpenCode yapılandırmanıza kaydettikten sonra yerel bir harici veya paylaşılan OpenCode sunucusunda da çalışır (bkz. [OpenCode Sunucusu](/tr/opencode-server/#harici-yerel-bir-sunucuda-openchamber-araçlarını-etkinleştirin)). Uzak bir OpenCode sunucusunda ya da VS Code eklentisi içinde kullanılamaz.
+
+## İş akışı oluşturma
+
+İş akışları panelinde **Yeni** seçeneğini seçin (henüz iş akışı olmayan bir projede **Yeni iş akışı**). İş akışının ne yapacağını anlatın, ne zaman çalışacağını (siz başlattığınızda, bir zamanlamayla ya da bir olayla) ve onu hangi agent'ın ve modelin yazacağını seçin, sonra **Bir ajanla oluştur** seçeneğini seçin. Yazdıklarınızla yeni bir oturum açılır; agent iş akışını yazar, kontrol eder, `.openchamber/workflows/` içine kaydeder ve ne yaptığını anlatır. İş akışı ardından panelde **Kayıtlı** altında görünür. Boş bir paneldeki üç örnek formu sizin için doldurur.
+
+Kaydedilmiş bir iş akışını aynı şekilde değiştirmek için onu panelde açın ve **Bir ajanla değiştir** seçeneğini seçin.
 
 ## İş akışı çalıştırma
 
@@ -26,6 +34,49 @@ Bir iş akışı büyük bir görevi birçok küçük parçaya böler ve her par
 Durdurulmuş ya da başarısız bir çalıştırma **Sürdür** ile devam ettirilebilir. Zaten yanıt vermiş agent'lar yanıtlarını korur, yalnızca geri kalanlar yeniden çalışır.
 
 Çalışan bir iş akışının agent'ları kendi iş akışlarını başlatamaz.
+
+## Betikte adımlar ve sorular
+
+Betiği agent yazar ve `agent()` dışında uzun süren çalıştırmalar için iki çağrı kullanabilir:
+
+- `step(name, fn)` sıradan bir kod parçasını bir kez çalıştırır ve sonucunu saklar. Çalıştırma yeniden başlatmadan sonra ya da **Sürdür** ile devam ettiğinde, kodu yeniden çalıştırmadan saklanan sonucu geri alır. Her seferinde farklı bir değer veren her şey, örneğin şu anki saat, bir adımın içine konur.
+- `ask(question, { choices })` çalıştırmayı duraklatır ve size sorar. `{ choice, note }` döndürür: `choice` seçtiğiniz yanıttır ya da yalnızca not yazdıysanız `null` olur, `note` ise yazdığınız metindir. `choices` olmadan kendi sözlerinizle yanıt verirsiniz ve bunlar `note` olarak döner.
+
+Herhangi bir şeyi değiştirmeden önce soran bir betik:
+
+```js
+export const meta = {
+  name: 'flaky-tests',
+  description: 'Find flaky tests and fix them after I agree',
+  phases: ['Find', 'Fix'],
+}
+
+phase('Find')
+const checkedAt = await step('checked-at', () => new Date().toISOString())
+const flaky = await agent('Run the test suite three times. List the tests that failed in some runs and passed in others, one per line.')
+
+const answer = await ask(`These tests look flaky:\n${flaky}\nFix them?`, { choices: ['Fix them', 'Leave them'] })
+if (answer.choice !== 'Fix them') return `Left as they are. ${answer.note}`
+
+phase('Fix')
+await agent(`Fix these flaky tests:\n${flaky}\n${answer.note}`)
+return `Fixed the flaky tests found at ${checkedAt}.`
+```
+
+## Bir soruyu yanıtlama
+
+Bir çalıştırma sizi beklerken **Yanıtını bekliyor** gösterir. Nerede yanıt vereceğiniz çalıştırmanın nasıl başladığına bağlıdır:
+
+- agent'ın bir sohbette önerdiği çalıştırma: o sohbetteki çalıştırma kartında
+- İş akışları panelinden sizin başlattığınız ya da bir tetikleyicinin başlattığı çalıştırma: **İş akışları** panelindeki çalıştırmada
+
+Bir yanıt seçin, isterseniz not ekleyin ve **Yanıtı gönder** seçeneğini seçin. Soru ayrıca **Seni bekliyor** bölümünde görünür ve bildirimler açıksa push bildirimi olarak gelir ([Bildirimler](/tr/notifications/) sayfasına bakın). İkisi de yanıt vereceğiniz yeri açar. Telefonda sağ çekmecedeki **İş akışları** sekmesinden yanıt verin.
+
+## Çalıştırmalar yeniden başlatmadan sonra devam eder
+
+Yalnızca yanıtlarınızı bekleyen bir çalıştırma nerede durduğunu kaydeder ve belleğini boşaltır. Siz yanıt verdiğinizde, günler sonra bile olsa devam eder.
+
+OpenChamber bir çalıştırma sürerken yeniden başlar ya da güncellenirse, çalıştırma OpenChamber geri geldiğinde aynı noktadan devam eder. Zaten yanıt vermiş agent'lar yanıtlarını korur, hâlâ çalışan agent'lar yeniden ele alınır ve biten adımlar tekrar çalışmaz.
 
 ## Çalıştırmaları onay olmadan başlatma
 
@@ -47,17 +98,83 @@ Aynı anda en fazla 8 agent çalışır ve bir çalıştırma tüm denemeleri bo
 
 ## İş akışları paneli
 
-Sağ raydaki **İş akışları** paneli projenin çalıştırmalarını gösterir: agent'ları, günlüğü, sonucu ve betiği, her agent'ın modeli ve token kullanımıyla birlikte. Bir agent'ın tüm konuşmasını okumak için oturumunu buradan ya da sohbet kartından açın. Simge, projede bir çalıştırma ya da kaydedilmiş bir iş akışı olduğunda görünür.
+Sağ raydaki **İş akışları** paneli projenin tüm iş akışlarını gösterir. Liste sizi bekleyen çalıştırmalarla (bir onay ya da bir soru) ve çalışmakta olan çalıştırmalarla başlar, ardından kaydedilmiş iş akışlarınız, sonra da geçmiş gelir. Geçmiş iş akışına göre gruplanır; her birinin en yeni beş çalıştırması görünür, geri kalanı için **Daha fazla göster** vardır. OpenChamber her iş akışının tamamlanmış son 500 çalıştırmasını saklar ve o iş akışının daha eski tamamlanmış çalıştırmalarını siler; hâlâ çalışan, sizi bekleyen veya raporu henüz oturumuna ulaşmamış çalıştırmalar asla silinmez. Arama bir çalıştırmayı adına, oturumuna, agent'larına, sorularına, günlük satırlarına ya da sonucuna göre bulur. Geniş bir panelde liste solda kalır ve liste düğmesi onu gizler; dar bir panelde liste ayrı bir ekrandır ve ok sizi ona geri götürür.
+
+Bir çalıştırmanın üç görünümü vardır:
+
+- **İlerleme**: en üstte sizi bekleyen sorular, sonra aşamalar ve her agent modeli, süresi ve token'larıyla. Çalıştırma sürerken her agent'ın satırı o anda ne yaptığını, örneğin okuduğu dosyayı gösterir. Geniş bir panelde ikinci bir sütun çalışan her agent için bir kart gösterir; bir agent seçildiğinde son adımları, en son yazdığı şey, yanıtı ve istemi görünür, tüm konuşma için de **Oturumu aç** vardır. Başarısız bir çalıştırma burada, başarısız agent açık olarak açılır.
+- **Sonuç**: çalıştırmanın döndürdüğü şey. Benzer kayıtlardan oluşan bir liste tablo olarak görünür ve bir satır açılınca daha uzun alanlarını gösterir; karar gibi tekrarlanan değerler etiket olarak görünür; sütunda en az iki farklı değer varsa sayıları tablonun üstünde gösterilir. Uzun metin katlanır ve markdown işlenerek gösterilir. Çalıştırmanın **⋯** menüsündeki **JSON kopyala** sonucu JSON olarak kopyalar. Biten bir çalıştırma bu görünümde açılır.
+- **Betik**: çalıştırmanın aldığı argümanlar, betiğin günlüğü ve söz dizimi vurgulamalı olarak betiğin kendisi.
+
+**Yeniden çalıştır** biten bir çalıştırmayı aynı oturumda bir kez daha çalıştırır (kendiliğinden başlamış bir çalıştırma için yine kendi başına). Kaydedilmiş bir iş akışı için dosyanın şimdiki halini çalıştırır ve iletişim kutusu dosyanın o çalıştırmadan beri değişip değişmediğini söyler; aksi halde çalıştırmanın kendi betiğini çalıştırır. Çalıştırmanın argümanları doldurulmuştur ve önce bunları değiştirebilirsiniz. Çalıştırmanın **⋯** menüsündeki **Çalıştırmayı sil** biten bir çalıştırmayı panelden kaldırır. Agent'ların oturumları kalır.
 
 Tek bir çalıştırma yüzlerce agent başlatabildiği için iş akışı agent'ları oturum kenar çubuğunda görünmez. Çalıştırmanın kartından ve İş akışları panelinden erişilebilir kalırlar.
-
-**Çalıştırmayı sil** biten bir çalıştırmayı panelden kaldırır. Agent'ların oturumları kalır.
 
 ## Kaydedilmiş iş akışları
 
 Yeniden çalıştırmak istediğiniz bir iş akışını kaydetmesini agent'tan isteyin. İş akışı projede `.openchamber/workflows/<name>.js` olarak saklanır, böylece deponun geri kalanıyla birlikte commit edebilirsiniz.
 
-Kaydedilmiş bir iş akışını panelin çalıştırma seçicisindeki **Kaydedilmiş iş akışları** bölümünden çalıştırın. Hemen, açık oturumda ya da yeni bir oturumda başlar ve raporu o oturuma geri gelir. Agent'tan iş akışını adıyla çalıştırmasını da isteyebilirsiniz.
+Kaydedilmiş bir iş akışını **Kayıtlı** altındaki satırında bulunan çalıştırma düğmesiyle çalıştırın ya da onu açıp **Çalıştır** seçeneğini seçin. Açık oturumda ya da yeni bir oturumda başlar ve raporu o oturuma geri gelir. Agent'tan iş akışını adıyla çalıştırmasını da isteyebilirsiniz. Kaydedilmiş bir iş akışının sayfası ne yaptığını, ne zaman kendiliğinden başladığını, tüm çalıştırmalarını (**Başarısız** yalnızca başarısız olanları gösterir) ve dosyasını gösterir.
+
+### Her çalıştırmadan önce girdi isteme
+
+Kaydedilmiş bir iş akışı, çalıştırmadan çalıştırmaya değişen bilgileri sorabilir. Agent'tan bunları `meta.args` içinde tanımlamasını isteyin:
+
+```js
+export const meta = {
+  name: 'pr-triage-finish',
+  description: 'Finish the pull requests I name',
+  phases: ['Fix', 'Review'],
+  args: {
+    prs: { type: 'array', items: 'number', required: true, description: 'Pull requests to finish' },
+    dryRun: { type: 'boolean', default: false },
+  },
+}
+```
+
+Bundan sonra panelden çalıştırmak her argüman için bir alan içeren bir form açar: metin, sayı, anahtar, virgülle ayrılmış değer listesi ya da argümanda `enum` varsa bir seçim. Tür `string`, `text` (birden çok satır), `number`, `integer`, `boolean` ve `array` türlerinden biridir. Sunucu, bir agent'ın başlattıkları da dahil her çalıştırmanın argümanlarını kontrol eder ve betiğin almadığı her varsayılan değeri doldurur. Tetikleyiciyle başlayan bir çalıştırma `args.trigger` dışında yalnızca varsayılan değerleri alır.
+
+## Kaydedilmiş bir iş akışının kendiliğinden başlaması
+
+Kaydedilmiş bir iş akışı bir zamanlamaya göre ya da bir şey olduğunda kendiliğinden başlayabilir. Agent'tan tetikleyici eklemesini isteyin, o da bunları betiğin `meta` kısmına yazar:
+
+```js
+export const meta = {
+  name: 'morning-triage',
+  description: 'Sort the issues opened since yesterday',
+  phases: ['Triage'],
+  triggers: [{ cron: '0 9 * * 1-5', timezone: 'Europe/Kyiv' }],
+}
+```
+
+Bir iş akışının bu türlerden en fazla 10 tetikleyicisi olabilir:
+
+- `{ cron, timezone }`: cron biçiminde bir zamanlama, burada hafta içi saat 9:00. `timezone` yoksa sunucunun saat dilimi kullanılır. OpenChamber kapalıyken kaçırılan bir zaman sonradan telafi edilmez.
+- `{ event: 'pr', args: { url } }`: bir pull request'teki değişiklikler: check'ler başarısız olur ya da geçer, bir merge çakışması çıkar, biri yorum yapar ya da inceler, ya da PR birleştirilir veya kapatılır.
+- yüklü bir [eklentinin](/tr/extensions/) bekleyebildiği bir olay. Agent, eklentilerinizin hangi olayları sunduğunu bilir.
+
+### Tetikleyicileri açma
+
+Bir iş akışı, siz bu makinede izin verene kadar asla kendiliğinden başlamaz. Depoyla gelen bir iş akışı da sizi aynı şekilde bekler.
+
+1. **İş akışları** panelini açın ve **Kayıtlı** altında iş akışını seçin.
+2. **Kendiliğinden başlar** altında anahtarı açın ve **İzin ver** seçeneğini seçin.
+
+Sayfa bundan sonra her tetikleyiciyi bir sonraki zamanlanmış saatle ve bir tetikleyici son çalıştığında ne olduğunu nedeniyle birlikte gösterir: **başladı**, **atlandı** ya da **başlamadı**. Dosyadaki her değişiklik, siz yeniden açana kadar iş akışını kapatır; böylece değişmiş bir betik siz izin vermeden asla çalışmaz.
+
+### Tetikleyiciyle başlayan çalıştırma nasıl işler
+
+- `meta` içindeki `concurrency` daha fazlasına izin vermedikçe bir iş akışının aynı anda bir tetikleyici çalıştırması açık olur, en fazla 10. Bir çalıştırma hâlâ açıkken çalışan bir zamanlama atlanır. Bir olay ise bekler ve çalıştırma bittiğinde başlar. En fazla 5 olay bekler, altıncısı en eskisini düşürür ve panel bekleyen bir olayı nedeniyle birlikte **bekliyor** olarak gösterir. Anahtarı kapatmak bekleyen olayları temizler.
+- Tetikleyiciyle başlayan bir çalıştırma hiçbir oturuma ait değildir. Onu panelin geçmişinde kendi iş akışının altında bulursunuz; satırı nasıl başladığını söyler (zamanlamasıyla, bir olayla, bir webhook'tan). Raporu hiçbir sohbete gitmez ve bittiğinde bildirim gelmez; sonucunu ve günlüğünü panelde okuyun.
+- Agent'ları, betik başkalarını belirtmedikçe projenin varsayılan modeli ve agent'ıyla başlar. Oturum kenar çubuğunda görünmezler; onları çalıştırmadan açarsınız.
+- Soruları İş akışları panelindeki çalıştırmada ve **Seni bekliyor** bölümünde bekler.
+- macOS, Windows ve Linux'un `.deb` ve `.rpm` sürümlerindeki masaüstü uygulaması, siz çıktıktan sonra da sunucusunu çalışır halde tutar ([Kurulum](/tr/install/) sayfasına bakın), bu yüzden zamanlamalar ve olaylar pencere kapalıyken de çalıştırma başlatır. Diğer durumlarda tetikleyiciler yalnızca OpenChamber sunucusu çalışırken çalışır.
+
+## Webhook ile başlatma
+
+Webhook bir tetikleyici daha: kayıtlı bir iş akışı; GitHub, GitLab, Linear, Sentry, Stripe veya başka bir servis ona bir olay gönderdiğinde başlayabilir. Agent'tan iş akışına bir webhook tetikleyicisi eklemesini isteyin, sonra iş akışını yukarıdaki gibi paneldeki sayfasında bulunan anahtarıyla açın. Sayfa bundan sonra iş akışının adresini gösterir. GitHub ve GitLab için OpenChamber bir gizli anahtar da oluşturur: adresi ve gizli anahtarı servise yapıştırın ya da bir GitHub deposu için **GitHub'a kaydet** düğmesine basın. Linear, Sentry ve Stripe, adresi orada eklediğinizde gizli anahtarı kendileri oluşturur; onu panele yapıştırın, çünkü o zamana kadar her olay reddedilir. Bilgisayarınız kapalıyken olaylar OpenChamber relay'inde 48 saate kadar bekler ve bilgisayar geri geldiğinde iş akışını başlatır. Relay onları makinenize özel şifrelenmiş olarak saklar.
+
+Serviste bu olayları oluşturabilen herkes, iş akışının agent'larının okuduğu metni yazar. Agent'ların dosya değiştirmesi gerekmiyorsa tetikleyicide `readOnly: true` bırakın: o zaman projedeki dosyaları yalnızca okuyabilirler. Paneldeki **Son teslimatlar** her teslimatı ve ona ne olduğunu gösterir.
 
 ## İlgili
 

@@ -5,7 +5,8 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { trackedItemKey } from '../tracked-items/items.js';
-import { changesBetween, createPrWatchRuntime, parsePullRequestUrl, PR_WATCH_SOURCE, registerPrWatchRoutes } from './runtime.js';
+import { changesBetween, createPrWatchRuntime, parsePullRequestUrl, PR_WATCH_SOURCE } from './runtime.js';
+import { registerPrWatchRoutes } from './routes.js';
 
 const SESSION = 'ses_agent';
 const DIRECTORY = '/repo';
@@ -125,7 +126,7 @@ const createTracked = (read = async () => ({ status: 'ok', pulls: [pull()] })) =
   };
 };
 
-const createRuntime = async ({ dataDir, openCode = createOpenCode(), cleanupOnMerge = false, projects = [], readArchiveState = async () => 'active', now, cleanupGraceMs = 0 } = {}) => {
+const createRuntime = async ({ dataDir, openCode = createOpenCode(), cleanupOnMerge = false, projects = [], readArchiveState = async () => 'active', now, cleanupGraceMs = 0, routeWake } = {}) => {
   let eventHandler = () => {};
   const broadcasts = [];
   const signal = createSignal();
@@ -141,6 +142,7 @@ const createRuntime = async ({ dataDir, openCode = createOpenCode(), cleanupOnMe
     quietMs: 0,
     cleanupGraceMs,
     retryDelayMs: () => 5,
+    routeWake,
   });
   runtimes.push(runtime);
   runtime.start({
@@ -242,6 +244,22 @@ describe('createPrWatchRuntime', () => {
     });
     expect(await until(() => runtime.snapshot().watches.length === 0)).toBe(true);
     expect(tracked.interest.size).toBe(0);
+  });
+
+  it('hands a wake that routeWake takes to it instead of the session, and ends the watch', async () => {
+    const { tracked, readers, move } = createTracked();
+    const routed = [];
+    const routeWake = async (sessionID, wake) => {
+      routed.push({ sessionID, wake });
+      return true;
+    };
+    const { runtime, openCode, until } = await createRuntime({ routeWake });
+    runtime.attach({ trackedItems: tracked, readers });
+    await runtime.watch({ sessionID: SESSION, directory: DIRECTORY, url: URL_7 });
+    move(pull({ checks: { state: 'success' } }));
+    expect(await until(() => runtime.snapshot().watches.length === 0)).toBe(true);
+    expect(routed).toEqual([{ sessionID: SESSION, wake: expect.objectContaining({ metadata: expect.objectContaining({ url: URL_7, events: ['checks-passed'] }) }) }]);
+    expect(openCode.state.admitted).toEqual([]);
   });
 
   it('wakes once for a queue removal even when the enqueue was missed and the head stayed green', async () => {

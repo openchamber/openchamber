@@ -6,10 +6,10 @@ This module owns turn headers, activity-fold presentation and motion, prompt nav
 
 ## Invariants
 
-- The prompt header alone names the turn in the DOM and supplies its sticky row. The fold and final answer occupy separate list rows, so the fold's `aria-controls` includes both content IDs when an answer exists.
+- The prompt header alone names the turn in the DOM and supplies its sticky row. The fold's header is a list row of its own (`engine/native/rows/turnFold.ts`), and the work it opens and the final answer are separate rows.
 - Final-answer identity comes from the projected rows. Live parts can finish an answer before the turn record supplies its row, so independently detecting completion here can fold content before an answer row exists.
-- Shown pages remain visible through folding, including turns that end without an answer. Hoisted pages suppress their original tool rows to avoid duplicates; the final answer's text stays in the answer. While work continues, steps after the last page remain below it, even when trimming removes the page's original message from the preview.
-- The collapsed preview uses one latest-row window across the content above and below shown pages. Expanding the fold keeps its header at the reader's click position.
+- Shown pages remain visible through folding, including turns that end without an answer. A page is drawn once, in the row of the message that made it; [turn projection](../lib/turns/DOCUMENTATION.md) decides which rows stay out of the fold.
+- Expanding the fold keeps its header at the reader's click position.
 - The sticky header's fade stays inside the user row's reserved gap so it cannot wash over following assistant content. The page and header background tokens agree; the desktop fade fits the 44 px reply gap and leaves 8 px of solid background below the bubble, while the mobile fade clears the always-visible actions.
 - Mobile sticky-header spacing lets taps reach content underneath the gap. Header data variants restyle the user row so changing the sticky setting rerenders turns without rerendering every message.
 - Pinned navigators leave the main chat's shortcut state unchanged. An open navigator retains browsing history because loading earlier prompts can otherwise trigger trimming while the reader uses the list.
@@ -29,14 +29,6 @@ The activity report appears only after the turn settles, so diff parsing stays o
 ### Why collapse immediately and not animate row heights
 
 The virtualized list preserves the reader's position when rows above change size. Immediate collapse leaves that positioning to the list.
-
-### Why glide transforms and not layout positions
-
-Transform-only motion replays rows moving upward without changing layout or scroll following. The last child supplies a growing, persistent anchor; relative rectangles cancel the shared running transform, and a disconnected anchor cannot establish a reliable movement delta.
-
-### Why hold preview height and not follow every row shrink
-
-Different row heights otherwise make an end-following reader alternate between moving down and being pulled up. The height floor leaves spare space below the latest row, grows before paint, resets after width changes, and releases shrinkage beyond 96 px so a departing large row cannot leave hundreds of empty pixels.
 
 ### Why use a fixed navigator glyph and not scale it with prompt count
 

@@ -1,19 +1,27 @@
 ---
 title: Workflows
-description: Permite que un agente reparta una tarea grande entre muchos agentes que trabajan en segundo plano.
+description: Scripts que llevan un proceso entero a través de muchos agentes, esperan tus respuestas y pueden iniciarse solos.
 ---
 
 # Workflows
 
-Un workflow divide una tarea grande en muchas piezas pequeñas y asigna a cada pieza su propio agente. El agente de tu sesión escribe un script breve que indica qué agentes iniciar y qué pedir a cada uno. OpenChamber ejecuta el script en segundo plano, así que tu sesión queda libre mientras los agentes trabajan. Cuando termina la ejecución, su informe vuelve a la sesión.
+Un workflow es un script que lleva un proceso entero a través de muchos agentes. Decide qué agentes iniciar, los ejecuta en paralelo o por fases, pasa al siguiente lo que devuelve un agente, ejecuta pasos de código simple sin modelo y puede pararse para preguntarte algo: consulta [Pasos y preguntas en un script](#pasos-y-preguntas-en-un-script). Un workflow guardado es un archivo de tu proyecto, en `.openchamber/workflows/`, y se vuelve a ejecutar siempre que lo necesites. Para una tarea puntual, el agente de tu sesión también puede escribir uno en el momento. Una ejecución trabaja en segundo plano, así que tu sesión queda libre, y una ejecución iniciada desde una sesión le devuelve su informe al terminar.
 
-Los workflows encajan con trabajo de muchas piezas parecidas e independientes: revisar cada archivo modificado, auditar cada ruta de una API, migrar muchos archivos o investigar comprobando cada fuente por separado. Una sola funcionalidad o unos pocos pasos se resuelven antes en una única sesión.
+Una ejecución puede esperar tu respuesta durante días, también tras un reinicio de OpenChamber, y sigue en el mismo punto en cuanto respondes desde el escritorio o desde el móvil. Un workflow guardado también puede iniciarse solo: según un horario, ante un evento, como una pull request fusionada o sus comprobaciones fallando, o desde un webhook. Un webhook permite que otro servicio, como GitHub, Sentry o Linear, inicie el workflow cuando algo pasa allí, y le entrega los datos de ese evento. Consulta [Que un workflow guardado se inicie solo](#que-un-workflow-guardado-se-inicie-solo) e [Iniciar desde un webhook](#iniciar-desde-un-webhook).
+
+Los workflows encajan con trabajo de muchas piezas parecidas, como revisar cada archivo modificado, con procesos de varios pasos que necesitan una decisión tuya a mitad, y con tareas que se repiten. Una sola funcionalidad o unos pocos pasos se resuelven antes en una única sesión.
 
 ## Activarlo
 
-La herramienta de workflows está desactivada de forma predeterminada. Abre **Configuración → General → Herramientas de OpenChamber** y activa **Herramienta de workflows**. Las sesiones en curso la reciben en su siguiente turno; al desactivarla de nuevo, la herramienta y sus instrucciones desaparecen de todas las sesiones y el panel Workflows se oculta. Las ejecuciones que ya tienes vuelven al activarla otra vez.
+La herramienta de workflows está desactivada de forma predeterminada. Abre el panel **Workflows** de la barra lateral derecha y selecciona **Activar workflows**, o abre **Configuración → General → Herramientas de OpenChamber** y activa **Herramienta de workflows**. Las sesiones en curso la reciben en su siguiente turno; al desactivarla de nuevo, la herramienta y sus instrucciones desaparecen de todas las sesiones, y el panel Workflows solo ofrece volver a activarla. Las ejecuciones que ya tienes vuelven al activarla otra vez.
 
 Los workflows funcionan automáticamente con el servidor OpenCode gestionado por OpenChamber, y también funcionan en un servidor OpenCode local externo o compartido después de registrar el plugin de OpenChamber en tu configuración global de OpenCode desde **Configuración → General → Servidor de OpenCode** (consulta [OpenCode Server](/es/opencode-server/#activar-las-herramientas-de-openchamber-en-un-servidor-local-externo)). No están disponibles en un servidor OpenCode remoto ni dentro de la extensión de VS Code.
+
+## Crear un workflow
+
+Selecciona **Nuevo** en el panel Workflows (o **Nuevo workflow** en un proyecto que todavía no tiene ninguno). Describe qué debe hacer el workflow, elige cuándo se ejecuta (cuando lo inicias, según un horario o con un evento) y qué agente y modelo lo escriben, y luego selecciona **Crear con un agente**. Se abre una sesión nueva con tus palabras; el agente escribe el workflow, lo comprueba, lo guarda en `.openchamber/workflows/` y te cuenta qué hace. Después aparece en **Guardados** en el panel. Los tres ejemplos de un panel vacío rellenan el formulario por ti.
+
+Para cambiar un workflow guardado de la misma forma, ábrelo en el panel y selecciona **Cambiar con un agente**.
 
 ## Ejecutar un workflow
 
@@ -26,6 +34,49 @@ Los workflows funcionan automáticamente con el servidor OpenCode gestionado por
 Una ejecución detenida o fallida se puede continuar con **Reanudar**. Los agentes que ya respondieron conservan sus respuestas y solo se vuelven a ejecutar los demás.
 
 Los agentes de un workflow en ejecución no pueden iniciar un workflow propio.
+
+## Pasos y preguntas en un script
+
+El script lo escribe el agente, y además de `agent()` puede usar dos llamadas para ejecuciones que tardan:
+
+- `step(name, fn)` ejecuta un trozo de código normal una sola vez y guarda su resultado. Cuando la ejecución continúa después de un reinicio o de **Reanudar**, recibe el resultado guardado sin volver a ejecutar el código. Todo lo que da un valor distinto cada vez, como la hora actual, va dentro de un paso.
+- `ask(question, { choices })` pausa la ejecución y te pregunta. Devuelve `{ choice, note }`: `choice` es la respuesta que elegiste, o `null` si solo escribiste una nota, y `note` es lo que escribiste. Sin `choices`, respondes con tus palabras y vuelven como `note`.
+
+Un script que pregunta antes de cambiar nada:
+
+```js
+export const meta = {
+  name: 'flaky-tests',
+  description: 'Find flaky tests and fix them after I agree',
+  phases: ['Find', 'Fix'],
+}
+
+phase('Find')
+const checkedAt = await step('checked-at', () => new Date().toISOString())
+const flaky = await agent('Run the test suite three times. List the tests that failed in some runs and passed in others, one per line.')
+
+const answer = await ask(`These tests look flaky:\n${flaky}\nFix them?`, { choices: ['Fix them', 'Leave them'] })
+if (answer.choice !== 'Fix them') return `Left as they are. ${answer.note}`
+
+phase('Fix')
+await agent(`Fix these flaky tests:\n${flaky}\n${answer.note}`)
+return `Fixed the flaky tests found at ${checkedAt}.`
+```
+
+## Responder a una pregunta
+
+Mientras una ejecución te espera, muestra **Necesita tu respuesta**. Dónde respondes depende de cómo empezó:
+
+- una ejecución que el agente propuso en un chat: en la tarjeta de la ejecución en ese chat
+- una ejecución que iniciaste desde el panel Workflows, o una que inició un disparador: en la ejecución dentro del panel **Workflows**
+
+Elige una respuesta, añade una nota si quieres y selecciona **Enviar respuesta**. La pregunta también aparece en **Te necesita** y llega como notificación push si las tienes activadas (consulta [Notificaciones](/es/notifications/)). Ambas abren el lugar donde respondes. En el teléfono, responde en la pestaña **Workflows** del panel derecho.
+
+## Las ejecuciones siguen tras un reinicio
+
+Una ejecución que solo espera tus respuestas guarda dónde se quedó y libera su memoria. Continúa cuando respondes, aunque sea días después.
+
+Si OpenChamber se reinicia o se actualiza mientras una ejecución trabaja, la ejecución sigue desde el mismo punto cuando OpenChamber vuelve. Los agentes que ya respondieron conservan sus respuestas, los que seguían trabajando se retoman y los pasos terminados no se repiten.
 
 ## Iniciar ejecuciones sin aprobación
 
@@ -47,17 +98,83 @@ Como máximo trabajan 8 agentes a la vez, y una ejecución inicia como máximo 2
 
 ## El panel Workflows
 
-El panel **Workflows** de la barra lateral derecha muestra las ejecuciones del proyecto: sus agentes, el registro, el resultado y el script, con el modelo y el uso de tokens de cada agente. Desde ahí o desde la tarjeta del chat puedes abrir la sesión de cualquier agente para leer su conversación completa. El icono aparece cuando el proyecto tiene una ejecución o un workflow guardado.
+El panel **Workflows** de la barra lateral derecha muestra todos los workflows del proyecto. Su lista empieza por las ejecuciones que te necesitan (una aprobación o una pregunta) y las que están trabajando, luego tus workflows guardados y luego el historial, agrupado por workflow con las cinco ejecuciones más recientes de cada uno y **Mostrar más** para el resto. OpenChamber conserva las últimas 500 ejecuciones terminadas de cada workflow y elimina las terminadas más antiguas de ese workflow; nunca elimina ejecuciones que siguen trabajando, que esperan tu respuesta o cuyo informe aún no llegó a su sesión. La búsqueda encuentra una ejecución por su nombre, su sesión, sus agentes, sus preguntas, las líneas de su registro o su resultado. En un panel ancho, la lista se queda a la izquierda y el botón de lista la oculta; en uno estrecho, la lista es una pantalla aparte y la flecha te devuelve a ella.
+
+Una ejecución tiene tres vistas:
+
+- **Progreso**: arriba las preguntas que te esperan, luego las fases y cada agente con su modelo, tiempo y tokens. Mientras la ejecución trabaja, la fila de cada agente dice qué hace en ese momento, como el archivo que lee. En un panel ancho, una segunda columna muestra una tarjeta por cada agente que trabaja, y al seleccionar un agente se ven sus pasos recientes, lo último que escribió, su respuesta y su prompt, con **Abrir sesión** para la conversación completa. Una ejecución fallida se abre aquí, con el agente que falló desplegado.
+- **Resultado**: lo que devolvió la ejecución. Una lista de registros parecidos se muestra como tabla, y una fila se despliega para mostrar sus campos más largos; los valores repetidos, como un veredicto, se muestran como etiquetas, con su cantidad encima de la tabla cuando la columna tiene al menos dos valores distintos. El texto largo aparece plegado y el markdown se renderiza. **Copiar JSON**, en el menú **⋯** de la ejecución, copia el resultado como JSON. Una ejecución terminada se abre en esta vista.
+- **Script**: los argumentos que recibió la ejecución, el registro del script y el propio script con resaltado de sintaxis.
+
+**Ejecutar de nuevo** vuelve a ejecutar una ejecución terminada, en la misma sesión (o sin sesión, si la ejecución se inició sola). Para un workflow guardado ejecuta el archivo tal como está ahora, y el diálogo indica si el archivo cambió desde esa ejecución; si no, ejecuta el script propio de la ejecución. Los argumentos de la ejecución vienen rellenados y puedes cambiarlos antes. **Eliminar ejecución** en el menú **⋯** de la ejecución quita del panel una ejecución terminada. Las sesiones de los agentes se conservan.
 
 Los agentes de un workflow no aparecen en la barra lateral de sesiones, ya que una sola ejecución puede iniciar cien. Siguen accesibles desde la tarjeta de la ejecución y desde el panel Workflows.
-
-**Eliminar ejecución** quita del panel una ejecución terminada. Las sesiones de los agentes se conservan.
 
 ## Workflows guardados
 
 Pide al agente que guarde un workflow que quieras volver a ejecutar. Se almacena como `.openchamber/workflows/<name>.js` en el proyecto, así que puedes confirmarlo junto con el resto del repositorio.
 
-Ejecuta un workflow guardado desde **Workflows guardados** en el selector de ejecuciones del panel. Se inicia de inmediato, en la sesión abierta o en una nueva, y su informe vuelve a esa sesión. También puedes pedir al agente que lo ejecute por su nombre.
+Ejecuta un workflow guardado con el botón de ejecutar de su fila en **Guardados**, o ábrelo y selecciona **Ejecutar**. Se inicia en la sesión abierta o en una nueva, y su informe vuelve a esa sesión. También puedes pedir al agente que lo ejecute por su nombre. La página de un workflow guardado muestra qué hace, cuándo se inicia solo, todas sus ejecuciones (**Fallidas** deja solo las que fallaron) y su archivo.
+
+### Pedir datos antes de cada ejecución
+
+Un workflow guardado puede pedir lo que cambia de una ejecución a otra. Pide al agente que lo declare en `meta.args`:
+
+```js
+export const meta = {
+  name: 'pr-triage-finish',
+  description: 'Finish the pull requests I name',
+  phases: ['Fix', 'Review'],
+  args: {
+    prs: { type: 'array', items: 'number', required: true, description: 'Pull requests to finish' },
+    dryRun: { type: 'boolean', default: false },
+  },
+}
+```
+
+Al ejecutarlo desde el panel se abre un formulario con un campo por argumento: texto, un número, un interruptor, una lista de valores separados por comas, o una elección cuando el argumento tiene `enum`. Un tipo es uno de `string`, `text` (varias líneas), `number`, `integer`, `boolean` y `array`. El servidor comprueba los argumentos de cada ejecución, también los de una que inicia un agente, y rellena cada valor por defecto que el script no recibió. Una ejecución por disparador solo recibe los valores por defecto junto a `args.trigger`.
+
+## Que un workflow guardado se inicie solo
+
+Un workflow guardado puede iniciarse solo según un horario o cuando pasa algo. Pide al agente que añada disparadores y los escribirá en el `meta` del script:
+
+```js
+export const meta = {
+  name: 'morning-triage',
+  description: 'Sort the issues opened since yesterday',
+  phases: ['Triage'],
+  triggers: [{ cron: '0 9 * * 1-5', timezone: 'Europe/Kyiv' }],
+}
+```
+
+Un workflow puede tener hasta 10 disparadores de estos tipos:
+
+- `{ cron, timezone }`: un horario en formato cron, aquí a las 9:00 los días laborables. Sin `timezone`, se usa la zona horaria del servidor. Una hora que pasó mientras OpenChamber estaba apagado no se ejecuta después.
+- `{ event: 'pr', args: { url } }`: cambios en un pull request: los checks fallan o pasan, aparece un conflicto de fusión, alguien comenta o revisa, o se fusiona o se cierra.
+- un evento que una [extensión](/es/extensions/) instalada puede esperar. El agente sabe cuáles ofrecen tus extensiones.
+
+### Activar los disparadores
+
+Un workflow nunca se inicia solo hasta que lo permites en este equipo. Un workflow que llegó con el repositorio te espera igual.
+
+1. Abre el panel **Workflows** y selecciona el workflow en **Guardados**.
+2. En **Se inicia solo**, activa el interruptor y selecciona **Permitir**.
+
+La página muestra entonces cada disparador con la próxima hora programada, y qué pasó la última vez que saltó uno: **Iniciado**, **Omitido** o **No se inició**, con el motivo. Cualquier cambio en el archivo desactiva el workflow hasta que lo vuelvas a activar, así que un script modificado nunca se ejecuta antes de que lo permitas.
+
+### Cómo funciona una ejecución por disparador
+
+- De cada workflow hay una ejecución por disparador abierta a la vez, salvo que `concurrency` en `meta` permita más, hasta 10. Un horario que salta mientras una ejecución sigue abierta se omite. Un evento, en cambio, espera y se inicia cuando termina la ejecución. Esperan hasta 5 eventos, un sexto descarta el más antiguo, y el panel muestra un evento en espera como **En espera desde** con el motivo. Al desactivar el interruptor se descartan los eventos en espera.
+- Una ejecución por disparador no pertenece a ninguna sesión. Está en el historial del panel, bajo su workflow; su fila indica cómo se inició (según su programación, por un evento, desde un webhook). Su informe no va a ningún chat y no llega ninguna notificación cuando termina; lee su resultado y su registro en el panel.
+- Sus agentes empiezan con el modelo y el agente por defecto del proyecto, salvo que el script indique otros. No aparecen en la barra lateral de sesiones; ábrelos desde la ejecución.
+- Sus preguntas esperan en la ejecución dentro del panel Workflows y en **Te necesita**.
+- La app de escritorio en macOS, Windows y las versiones `.deb` y `.rpm` de Linux mantiene su servidor en marcha después de salir (consulta [Instalación](/es/install/)), así que los horarios y eventos siguen iniciando ejecuciones con la ventana cerrada. En otros casos, los disparadores solo saltan mientras el servidor de OpenChamber está en marcha.
+
+## Iniciar desde un webhook
+
+Un webhook es un disparador más: un workflow guardado puede iniciarse cuando GitHub, GitLab, Linear, Sentry, Stripe o cualquier otro servicio le envía un evento. Pide al agente que añada un disparador de webhook al workflow y luego actívalo con su interruptor en su página del panel, igual que arriba. La página muestra entonces la dirección del workflow. Para GitHub y GitLab, OpenChamber también crea un secreto: pega la dirección y el secreto en el servicio o pulsa **Registrar en GitHub** para un repositorio de GitHub. Linear, Sentry y Stripe crean el secreto ellos mismos cuando añades allí la dirección; pégalo en el panel, porque hasta entonces se rechaza cada evento. Mientras tu equipo está apagado, los eventos esperan en el relay de OpenChamber hasta 48 horas e inician el workflow cuando vuelve. El relay los guarda cifrados para tu equipo.
+
+Cualquiera que pueda crear esos eventos en el servicio escribe el texto que leen los agentes del workflow. Mantén `readOnly: true` en el disparador salvo que los agentes deban cambiar archivos: así solo pueden leer los archivos del proyecto. **Entregas recientes** en el panel muestra cada entrega y qué pasó con ella.
 
 ## Relacionado
 

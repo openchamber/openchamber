@@ -78,7 +78,7 @@ const sessionStatus = async (ctx, id) => {
 }
 
 const visibleState = async (ctx, target) => ctx.page.evaluate(`(() => {
-  const all = ${DEEP_QUERY}(${JSON.stringify(target.selector)}).length
+  const all = ${ctx.page.query({ ...target, all: true, inView: false })}.length
   const shown = ${ctx.page.query(target)}
   return { all, shown: shown.length, texts: shown.slice(0, 4).map((element) => (element.innerText ?? "").trim().replace(/\\s+/g, " ").slice(0, 80)), disabled: shown.map((element) => element.disabled === true || element.getAttribute("aria-disabled") === "true") }
 })()`)
@@ -451,8 +451,8 @@ const ACTIONS = {
   },
   async gone(step, ctx) {
     const target = resolveTarget(step, ctx)
-    const { ok, state } = await waitForState(ctx, target, (current) => current.shown === 0, timeoutOf(step))
-    if (!ok) fail(`expected ${describe(step)} to disappear; still ${stateLine(state)}`)
+    const { ok, state } = await waitForState(ctx, target, (current) => (step.detached ? current.all : current.shown) === 0, timeoutOf(step))
+    if (!ok) fail(`expected ${describe(step)} to ${step.detached ? "leave the page" : "disappear"}; still ${step.detached ? `${state.all} in the page` : stateLine(state)}`)
   },
   async steady(step, ctx) {
     const target = resolveTarget(step, ctx)

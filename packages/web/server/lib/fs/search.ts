@@ -321,31 +321,27 @@ export const createFsSearchRuntime = ({ fsPromises, path, spawn, resolveGitBinar
   };
 };
 
-export const listGitIgnoredNames = (startGit: StartGit, gitBinary: string, directory: string, names: string[], timeoutMs: number) => (
-  new Promise<string[]>((resolve) => {
-    if (names.length === 0) {
-      resolve([]);
-      return;
-    }
+const readGitOutput = (startGit: StartGit, gitBinary: string, directory: string, args: string[], timeoutMs: number) => (
+  new Promise<string>((resolve) => {
     let child: GitProcess;
     try {
-      child = startGit(gitBinary, gitArgsIn(directory, ['check-ignore', '--', ...names]), {
+      child = startGit(gitBinary, gitArgsIn(directory, args), {
         cwd: GIT_LAUNCH_DIRECTORY,
         windowsHide: true,
         stdio: ['ignore', 'pipe', 'ignore'],
       });
     } catch {
-      resolve([]);
+      resolve('');
       return;
     }
-    let stdout = '';
+    const chunks: Buffer[] = [];
     let settled = false;
     let timeout: ReturnType<typeof setTimeout> | null = null;
     const finish = (output: string) => {
       if (settled) return;
       settled = true;
       if (timeout) clearTimeout(timeout);
-      resolve(output.split('\n').filter(Boolean).map((name) => name.trim()));
+      resolve(output);
     };
     if (timeoutMs > 0) {
       timeout = setTimeout(() => {
@@ -357,8 +353,28 @@ export const listGitIgnoredNames = (startGit: StartGit, gitBinary: string, direc
         finish('');
       }, timeoutMs);
     }
-    child.stdout?.on('data', (data: Buffer) => { stdout += data.toString(); });
-    child.on('close', () => finish(stdout));
+    child.stdout?.on('data', (data: Buffer | string) => { chunks.push(Buffer.from(data)); });
+    child.on('close', (code: number | null) => finish(code === 0 || code === 1 ? Buffer.concat(chunks).toString('utf8') : ''));
     child.on('error', () => finish(''));
   })
 );
+
+export const listGitIgnoredNames = async (startGit: StartGit, gitBinary: string, directory: string, names: string[], timeoutMs: number) => {
+  if (names.length === 0) return [];
+  const output = await readGitOutput(startGit, gitBinary, directory, ['check-ignore', '--', ...names], timeoutMs);
+  return output.split('\n').filter(Boolean).map((name) => name.trim());
+};
+
+const listGitIgnoredFolders = async (startGit: StartGit, gitBinary: string, directory: string, timeoutMs: number) => {
+  const output = await readGitOutput(startGit, gitBinary, directory, ['ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z'], timeoutMs);
+  return new Set(output.split('\0').filter(Boolean).map((entry) => entry.replace(/\/$/, '').normalize('NFC')));
+};
+
+export const readIgnoredFoldersWithin = (startGit: StartGit, gitBinary: string, timeoutMs: number) => {
+  const readsEnd = Date.now() + timeoutMs;
+  return async (directory: string) => {
+    const timeLeft = readsEnd - Date.now();
+    if (timeoutMs > 0 && timeLeft <= 0) return new Set<string>();
+    return listGitIgnoredFolders(startGit, gitBinary, directory, timeoutMs > 0 ? timeLeft : 0);
+  };
+};

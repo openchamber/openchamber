@@ -145,7 +145,7 @@ Every step waits up to 20 s (`"timeout"` in seconds changes it) and fails with w
 | `type` `text`; `press` `key`, `mods`, `times` | Types into the focused element; presses a key (`mods`: `shift`, `alt`, `ctrl`, `meta`, `mod` for Cmd on macOS and Ctrl elsewhere) |
 | `type` `command`, `shell`; `clipboard` `command` | Builds a host-shell-safe Node command from `output`, `repeat`, `read`, `file`, `content`, `append`, `gate`, `hold`, `rawInput` and `fail`. Type inserts it through real keys; `shell: true` enters the composer's `!` mode and waits for its shell editor before inserting. Clipboard puts it on the clipboard for Paste. Read prints a file's bytes; gate waits for a project-relative file; hold stays running until stopped; fail exits with status 1. `rawInput: {output, file}` reads raw terminal input until Ctrl+C, flushes its final output while still raw, restores cooked input and writes a ready file before exit. |
 | `see` `on`, `count`, `disabled`, `inView` | Waits until the element shows (exactly `count` of them; `count: 0` asserts none; `inView` on screen: some innermost element holding `text` intersects the viewport) |
-| `gone` `on` | Waits until no such element shows |
+| `gone` `on`, optional `detached` | Waits until no such element shows; with `detached: true`, until none is left in the page at all, hidden ones included |
 | `steady` `on`, `count`, `ms` | Fails if the count changes during `ms` |
 | `above` `on`, `to` | Waits until the element's top is above that of `to` (an object with its own `on`, `text`, `index`): the order of sidebar sections and rows. Compares rendered elements by layout position, on screen or scrolled off |
 | `editor` `equals`, `contains`, `empty`, `caret` | Waits for the composer's text; `caret: "start"` or `"end"` also waits for the focused, collapsed cursor at that edge |
@@ -241,7 +241,7 @@ Windows browser teardown asks Chrome to close over CDP before falling back to ki
 
 The Windows runner explicitly gives itself, its API, Vite and Chrome High process priority. `start /high bun run verify` alone leaves these children at Normal, where windowless runs became slow enough to exceed control API timeouts. Vite runs through its Node entrypoint on Windows so the priority applies to the actual server. Other platforms retain the existing process launches and priorities.
 
-Windows reset reads the global session list directly, including archived and child sessions. The CLI's 4 s control-request budget was too short for cleanup after a server restart; housekeeping can wait up to 120 s for the same raw list the reset already uses for child sessions. Scenario actions retain the CLI and its existing request budgets. Reset follows continuation cursors through the terminal empty page: OpenCode can return a cursor even on a short page. A failed or malformed page, or a repeated cursor, stops the reset before anything is deleted.
+Reset reads the global session list directly, including archived and child sessions. The CLI's 4 s control-request budget was too short for cleanup after a server restart on Windows and on a starved CI runner; housekeeping waits up to 120 s for the raw list instead. Scenario actions retain the CLI and its existing request budgets. Reset follows continuation cursors through the terminal empty page: OpenCode can return a cursor even on a short page. A failed or malformed page, or a repeated cursor, stops the reset before anything is deleted.
 
 ### Why a wrapper's exit does not finish cleanup
 
@@ -322,6 +322,10 @@ A leftover Git lock or damaged metadata can prevent ordinary cleanup. Rebuilding
 Staging can leave Commit disabled while the index refreshes. A branch header can update before branch creation finishes and closes its form. Creating a stash shows its row before Apply is re-enabled, and Apply restores a stashed file before its refresh finishes and re-enables Pop. The scenarios wait for enabled actions and for the creation form to disappear before the next action, so faster steps in a warmed-up run cannot click a disabled button or close a picker that is still completing creation.
 
 Stage and unstage move rows at once, before the index changes. After Unstage all nothing is staged, so no button changes when the request finishes; the changed-files list is `aria-busy` until then, and the scenario waits for `git.listBusy` to go before it reloads. On a stand whose Git commands each took 2 s, a reload during the request showed both files staged again.
+
+### Why session removals wait for the sidebar to settle
+
+Delete and Archive hide the row at once and remove the session only after the server confirms. On a CI runner where the review cleanup and the delete took seconds, a reload right after the row went showed the session again. The sidebar's session list is `aria-busy` until every pending removal is settled, and scenarios wait for `sidebar.listBusy` to go before they reload.
 
 ### Why a nested repository is a step and not written files
 

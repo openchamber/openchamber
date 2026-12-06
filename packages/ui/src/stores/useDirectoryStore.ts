@@ -469,6 +469,17 @@ export const ensureHomeDirectoryResolved = async (): Promise<void> => {
   await resolveHomeDirectory();
 };
 
+const leaveDirectoryIfMissing = async (): Promise<void> => {
+  const runtimeKey = getRuntimeKey();
+  const directory = useDirectoryStore.getState().currentDirectory;
+  if (!directory || isVSCodeRuntime()) return;
+  const availability = await opencodeClient.getLocationAvailability(directory);
+  if (availability !== 'missing'
+    || getRuntimeKey() !== runtimeKey
+    || useDirectoryStore.getState().currentDirectory !== directory) return;
+  await useDirectoryStore.getState().goToNoProjectDirectory();
+};
+
 if (typeof window !== 'undefined') {
   void resolveHomeDirectory();
 
@@ -476,6 +487,6 @@ if (typeof window !== 'undefined') {
     if (detail.runtimeKey !== detail.previousRuntimeKey) bootHomeFallbacksApply = false;
     cachedHomeDirectory = null;
     homeResolveGeneration += 1;
-    queueMicrotask(() => void resolveHomeDirectory());
+    queueMicrotask(() => void resolveHomeDirectory().then(leaveDirectoryIfMissing));
   });
 }

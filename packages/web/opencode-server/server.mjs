@@ -87,6 +87,11 @@ const serve = Effect.fnUntraced(function* (options) {
       filewatcher: !truthy(process.env.OPENCODE_FILEWATCHER_DISABLE ?? process.env.OPENCODE_DISABLE_FILEWATCHER),
       fff: process.env.OPENCODE_DISABLE_FFF === undefined ? process.platform !== 'win32' : !truthy(process.env.OPENCODE_DISABLE_FFF),
     },
+    experimental: {
+      push: {
+        relays: process.env.OPENCODE_EXPERIMENTAL_PUSH_RELAYS?.split(','),
+      },
+    },
   });
   const url = HttpServer.formatAddress(server.address);
   console.log(options.mode === 'stdio' ? JSON.stringify({ url }) : `server listening on ${url}`);

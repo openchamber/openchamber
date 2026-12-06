@@ -24,6 +24,19 @@ remain in their existing neighbouring modules.
   line counts. Refresh keeps the previous diff visible until replacement, but
   switching between staged and unstaged clears that side's old content even
   while the entry is hidden or collapsed.
+- A refresh that reads back the patch already shown leaves the viewer alone:
+  the entry keeps its diff object (`keepSameDiff`), and hunk positions keep
+  coming from the last patch read for the same file and side while the new
+  read is in flight. Hunk actions still wait for the patch of the current
+  revision. A pathless refresh hint gives every file a new revision, so without
+  this every edit an agent made anywhere rebuilt every open diff.
+- In a stacked list the first file the reader sees keeps its distance from the
+  top while files above it change height or move (`hooks/useReadingAnchor`).
+  A list at its very top stays at the top, as the browser's anchoring does, so
+  a file that sorts in first shows up. A scroll someone else made since the
+  anchor was taken (Find, navigation, a clamp) wins over the anchor. The windowed
+  list keeps the browser's own anchoring instead. A diff that re-renders pulls
+  the list back to its own position only while it is in view.
 - Tree mode expands its selected file for fetching as well as rendering.
   Otherwise its default first file can wait forever for an unrequested patch.
 - A navigation scroll owns the position until the reader moves it. Entries above
@@ -52,9 +65,15 @@ remain in their existing neighbouring modules.
 - File wrappers use `overflow: clip` so they do not create a scroll box that
   captures the sticky horizontal scrollbar. Action masks clear the measured
   control area without reserving width; touch actions stay in normal flow.
-  A file header with a review toggle reserves a slot for it at the inline end,
-  in every scope and layout, so the check is always the header's last control.
-  Hover actions stop before that slot so the check stays in place.
+  A file header's review check is its last control before the stage button, in
+  every scope and layout, and always at the same place. A reviewed file, or any
+  file on a touch-only device, keeps a slot for the check at rest; an
+  unreviewed file reserves nothing and shows the check at the end of the hover
+  actions, where that slot would be.
+- Only a header shown alone (`singleFile`, the wide layout) has a per-file
+  layout toggle. A stacked list takes the layout from the toolbar's setting,
+  which also clears per-file choices, so no row keeps a layout the list cannot
+  change.
 - Stacked expansion limits bound simultaneous Pierre instances and their DOM.
   At 1,000 files and above, `StackedDiffWindow` keeps a light row per file and
   a full entry only for rows near the viewport, focused, pinned by navigation
@@ -100,6 +119,15 @@ button reserves at its end. The slot keeps the status letter in place and
 carries the row button's hidden "Reviewed" text; the toggle draws the check, so
 a reviewed row never shows two. Its tooltip goes through the list's
 `DelegatedTooltip`, since the tree keeps every row mounted.
+
+### Why stacked lists anchor by whole files and not by the browser
+
+`overflow-anchor` is off in the stacked diff scrollers because the browser's
+anchor jumped while Pierre highlighted and virtualized lines asynchronously.
+Anchoring the first visible file's top instead ignores changes inside the files
+the reader is past and below, and still holds the reader's place when a file
+above grows or shrinks. A finer anchor would need lines inside Pierre's shadow
+DOM, which re-render on every highlight pass.
 
 ### Why content and file rendering stay in the view
 

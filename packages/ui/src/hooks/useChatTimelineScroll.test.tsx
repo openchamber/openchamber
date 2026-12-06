@@ -4,12 +4,13 @@ import { createRoot, type Root } from 'react-dom/client';
 import { Window } from 'happy-dom';
 import { useChatTimelineScroll, type TimelineListHandle } from './useChatTimelineScroll';
 import { requestGuestSessionFocus, requestMessageFocus, releaseMessageFocusOutside } from '@/lib/router/messageFocus';
-import { dispatchNavigationRelease, dispatchPageWaiting, dispatchRowExpand, dispatchTabStep } from '@/components/chat/lib/scroll/timelineScrollIntent';
+import { dispatchNavigationRelease, dispatchPageWaiting, dispatchTabStep } from '@/components/chat/lib/scroll/timelineScrollIntent';
 import { isWaitingPageRevealPending, releaseWaitingPageRevealOutside, revealWaitingPage } from '@/sync/request-reveal';
-import { useUIStore } from '@/stores/useUIStore';
 import { KeepAlive } from '@/components/ui/KeepAlive';
 import { readSessionScrollPosition, rememberSessionScrollPosition } from '@/components/chat/lib/scroll/sessionScrollMemory';
 import type { MessageViewportAnchor } from '@/components/chat/lib/scroll/messageViewportAnchor';
+import { holdLayoutAnimation } from '@/lib/layoutAnimation';
+import { announceOwnTurn, createTurnAnchorMemory, dropTailAnchor } from '@/components/chat/lib/scroll/turnAnchor';
 
 let root: Root;
 let node: HTMLDivElement;
@@ -22,6 +23,7 @@ let loads: number;
 let missing: number;
 let checkLinkedMessage: (() => Promise<'exists' | 'missing'>) | undefined;
 let contentLength: number;
+let lastRowBottom: number | null;
 let working: boolean;
 let dom: Window;
 let alignAnchor: (anchor: MessageViewportAnchor) => 'aligned' | 'missing';
@@ -40,8 +42,8 @@ function Harness() {
         const list: TimelineListHandle = {
             getScrollableNode: () => node,
             getState: () => ({
-                data: [], scroll: node.scrollTop, scrollLength: 500, contentLength,
-                positionAtIndex: () => undefined, sizeAtIndex: () => undefined,
+                data: lastRowBottom === null ? [] : [0], scroll: node.scrollTop, scrollLength: 500, contentLength,
+                positionAtIndex: () => (lastRowBottom === null ? undefined : 0), sizeAtIndex: () => lastRowBottom ?? undefined,
                 listen: (_type, callback) => {
                     const notify = () => callback(contentLength);
                     subscribers.add(notify);
@@ -67,7 +69,7 @@ const frame = async () => {
 
 beforeEach(() => {
     dom = new Window({ url: 'https://app.test' });
-    frames = new Map(); subscribers = new Set(); writes = 0; listOffsets = []; loads = 0; missing = 0; checkLinkedMessage = undefined; contentLength = 2000; working = true; alignAnchor = () => 'missing';
+    frames = new Map(); subscribers = new Set(); writes = 0; listOffsets = []; loads = 0; missing = 0; checkLinkedMessage = undefined; contentLength = 2000; lastRowBottom = null; working = true; alignAnchor = () => 'missing';
     let nextFrame = 0;
     const request = (callback: FrameRequestCallback) => { frames.set(++nextFrame, callback); return nextFrame; };
     const cancel = (id: number) => { frames.delete(id); };
@@ -111,11 +113,10 @@ afterEach(async () => {
     await dom.happyDOM.close();
 });
 
-test('cancels a pending follow frame and can schedule again after effect reconnect', async () => {
+test('growth moves nothing, also after the effects reconnect', async () => {
     await render('visible'); await frame();
     node.scrollTop = 100;
     act(() => scroll.onTimelineDataChange());
-    expect(frames.size).toBe(1);
     const stale = [...frames.values()];
     await render('hidden');
     expect(frames.size).toBe(0);
@@ -124,15 +125,48 @@ test('cancels a pending follow frame and can schedule again after effect reconne
     expect(subscribers.size).toBe(1);
     node.scrollTop = 100;
     act(() => { for (const callback of stale) callback(performance.now()); });
-    // The stale frame starts no glide.
-    expect(frames.size).toBe(0);
     act(() => { scroll.onTimelineDataChange(); scroll.onTimelineDataChange(); });
-    expect(frames.size).toBe(1);
-    await frame();
-    // The follow frame started a glide, and its first frame moves toward the end.
-    expect(frames.size).toBe(1);
-    await frame();
-    expect(node.scrollTop).toBeGreaterThan(100);
+    for (let i = 0; i < 5; i++) await frame();
+    expect(node.scrollTop).toBe(100);
+});
+
+test('an Electron column restores its own spacer after a transcript is rebuilt, including after a background wake', () => {
+    Object.defineProperty(window, '__OPENCHAMBER_ELECTRON__', { configurable: true, value: { runtime: 'electron' } });
+    const memory = createTurnAnchorMemory();
+    const content = (attributes: string, extraRows = '') => `<div><div></div><div ${attributes}><div data-transcript-turn="turn"><div></div></div>${extraRows}</div><div></div></div>`;
+    node.innerHTML = content('data-anchor-turn="turn"');
+    memory.capture('key', node);
+
+    node.innerHTML = content('');
+    createTurnAnchorMemory().restore('key', 'session', node);
+    expect(node.querySelector('[data-turn-spacer]')).toBeNull();
+    memory.restore('key', 'session', node);
+    expect(node.querySelector<HTMLElement>('[data-transcript-turn]')?.style.minHeight).toBe('488px');
+
+    node.innerHTML = content('', '<div data-transcript-turn="wake"><div></div></div>');
+    memory.restore('key', 'session', node);
+    expect(node.querySelector('[data-turn-spacer]')?.getAttribute('data-transcript-turn')).toBe('wake');
+
+    node.innerHTML = content('data-anchor-turn="turn" data-anchor-tailed');
+    const tail = node.querySelector('[data-transcript-turn] > div')!;
+    tail.setAttribute('data-anchor-tail', '');
+    tail.innerHTML = '<div data-list-row="tail"></div>';
+    memory.capture('key', node);
+    node.innerHTML = content('');
+    announceOwnTurn('session', 'failed');
+    memory.restore('key', 'session', node);
+    dropTailAnchor(node, 'session');
+    memory.restore('key', 'session', node);
+    expect(node.querySelector('[data-turn-spacer]')).toBeNull();
+
+    node.innerHTML = content('');
+    memory.capture('following', node, true);
+    memory.capture('reading', node);
+    node.innerHTML = content('', '<div data-transcript-turn="queued"><div data-turn-id><div data-user-message-bubble></div></div></div>');
+    memory.restore('reading', 'session', node);
+    expect(node.querySelector('[data-turn-spacer]')).toBeNull();
+    memory.restore('following', 'session', node);
+    expect(node.querySelector('[data-turn-spacer]')?.getAttribute('data-transcript-turn')).toBe('queued');
 });
 
 for (const leaving of ['first reading position', 'changed reading position', 'end'] as const) {
@@ -245,45 +279,6 @@ test('clears return-to-end reassert timers across a hidden interval', async () =
     expect(writes).toBe(before + 1);
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 850)); });
     expect(writes).toBe(before + 4);
-});
-
-test('a return-to-end reassert leaves a follow glide still heading to the end', async () => {
-    await render('visible'); await frame();
-    const reasserts: Array<() => void> = [];
-    const originalSetTimeout = globalThis.setTimeout;
-    const timeout = spyOn(globalThis, 'setTimeout').mockImplementation(Object.assign((...parameters: Parameters<typeof setTimeout>) => {
-        const [callback, delay, ...args] = parameters;
-        if (delay === 150 || delay === 400 || delay === 800) {
-            reasserts.push(() => callback(...args));
-            return originalSetTimeout(() => {}, 60_000);
-        }
-        return originalSetTimeout(callback, delay, ...args);
-    }, originalSetTimeout));
-    act(() => scroll.goToBottom());
-    timeout.mockRestore();
-    expect(reasserts).toHaveLength(3);
-    node.scrollTop = 100;
-    act(() => scroll.onTimelineDataChange());
-    await frame(); await frame();
-    expect(node.scrollTop).toBeGreaterThan(100);
-    const before = writes;
-    act(() => { for (const reassert of reasserts) reassert(); });
-    expect(writes).toBe(before);
-    await frame();
-    expect(node.scrollTop).toBeGreaterThan(100);
-});
-
-test('a message link opened while the follow glides keeps the reader on the message', async () => {
-    await render('visible'); await frame();
-    node.scrollTop = 100;
-    act(() => scroll.onTimelineDataChange());
-    // The follow frame aims the glide, and the glide takes a step.
-    await frame(); await frame();
-    expect(node.scrollTop).toBeGreaterThan(100);
-    alignAnchor = () => { node.scrollTop = 200; return 'aligned'; };
-    act(() => requestMessageFocus('session', 'linked-message'));
-    for (let i = 0; i < 60; i++) await frame();
-    expect(node.scrollTop).toBe(200);
 });
 
 test('a quote reveal leaves the hold of a message link alone, and a search step ends it', async () => {
@@ -403,39 +398,20 @@ test('the toast of a waiting page is not served to another session, and a later 
     expect(isWaitingPageRevealPending('other')).toBe(false);
 });
 
-test('leaves a reader with auto-follow off where they are when a page waits for an answer', async () => {
-    useUIStore.getState().setStreamingAutoFollowEnabled(false);
-    try {
-        await render('visible'); await frame();
-        node.scrollTop = 300;
-        const { block, targets } = waitingPage();
-        act(() => dispatchPageWaiting(block));
-        await frame();
-        expect(targets).toEqual([]);
-    } finally {
-        useUIStore.getState().setStreamingAutoFollowEnabled(true);
-    }
-});
-
-test('a question card named by its dock line comes into view with auto-follow off, past a card above it', async () => {
-    useUIStore.getState().setStreamingAutoFollowEnabled(false);
-    try {
-        await render('visible'); await frame();
-        node.scrollTop = 300;
-        // Two waiting blocks at the end; the dock's line names the lower one.
-        const { targets } = waitingPage(1100);
-        const named = document.createElement('div');
-        named.dataset.waitingPage = 'form-2';
-        node.append(named);
-        Object.defineProperty(named, 'getBoundingClientRect', { value: () => ({ top: 1500 - node.scrollTop, bottom: 1700 - node.scrollTop }) });
-        act(() => revealWaitingPage('session', 'form-2'));
-        await frame();
-        // Whole, ending at the viewport's bottom (1700 - 500); the block above would aim at 1088.
-        expect(targets).toEqual([1200]);
-        expect(isWaitingPageRevealPending('session')).toBe(false);
-    } finally {
-        useUIStore.getState().setStreamingAutoFollowEnabled(true);
-    }
+test('a question card named by its dock line comes into view, past a card above it', async () => {
+    await render('visible'); await frame();
+    node.scrollTop = 300;
+    // Two waiting blocks at the end; the dock's line names the lower one.
+    const { targets } = waitingPage(1100);
+    const named = document.createElement('div');
+    named.dataset.waitingPage = 'form-2';
+    node.append(named);
+    Object.defineProperty(named, 'getBoundingClientRect', { value: () => ({ top: 1500 - node.scrollTop, bottom: 1700 - node.scrollTop }) });
+    act(() => revealWaitingPage('session', 'form-2'));
+    await frame();
+    // Whole, ending at the viewport's bottom (1700 - 500); the block above would aim at 1088.
+    expect(targets).toEqual([1200]);
+    expect(isWaitingPageRevealPending('session')).toBe(false);
 });
 
 test('leaves a reader who scrolled up away from a page waiting for an answer', async () => {
@@ -464,17 +440,12 @@ describe('Next on a waiting form\'s Tabs', () => {
         expect(listOffsets).toEqual([1500]);
     });
 
-    test('moves a reader who scrolled up, or who turned auto-follow off', async () => {
-        useUIStore.getState().setStreamingAutoFollowEnabled(false);
-        try {
-            const { block, targets } = await atEndOfTallTab();
-            act(() => { node.dispatchEvent(new WheelEvent('wheel', { deltaY: -100 })); });
-            act(() => dispatchTabStep(block));
-            await frame();
-            expect(targets).toEqual([1088]);
-        } finally {
-            useUIStore.getState().setStreamingAutoFollowEnabled(true);
-        }
+    test('moves a reader who scrolled up', async () => {
+        const { block, targets } = await atEndOfTallTab();
+        act(() => { node.dispatchEvent(new WheelEvent('wheel', { deltaY: -100 })); });
+        act(() => dispatchTabStep(block));
+        await frame();
+        expect(targets).toEqual([1088]);
     });
 
     test('aims again as the list grows, until the reader scrolls', async () => {
@@ -552,6 +523,24 @@ test('a check waiting for its frame sees the end a later gesture and closing row
     expect(scroll.userOwnsScroll).toBe(false);
 });
 
+// A side column opening re-wraps the transcript at its new width at once; the
+// list reports the taller content before the viewport is written to the end.
+test('content growing as a side column opens leaves a reader on the end pinned', async () => {
+    working = false;
+    await render('visible'); await frame();
+    node.scrollTop = 1500;
+    let release = () => {};
+    act(() => { release = holdLayoutAnimation(); });
+    await act(async () => {
+        contentLength = 3000;
+        lastRowBottom = 3000;
+        scroll.onTimelineDataChange();
+    });
+    expect(scroll.isPinned).toBe(true);
+    release();
+    await frame();
+});
+
 // A turn ending cuts its long answer into rows the list counts at estimated
 // heights until measured; the list reports the end with screens still below.
 test('an end the list reports mid-pass does not bring a released reader down', async () => {
@@ -617,150 +606,6 @@ const steppedClock = () => {
     };
 };
 
-// The stop releases the follow before its glide starts, so a downward wheel
-// during that glide used to stop it with no landing check left: the viewport
-// stayed where the wheel put it, past the start of the reply.
-test('a downward wheel during the stop glide still glides to the start of the reply', async () => {
-    const mutation = stubObservers();
-    const clock = steppedClock();
-    try {
-        const reply = document.createElement('div');
-        reply.dataset.streamingReply = '';
-        node.append(reply);
-        // 1,200 px tall, 300 px into the content: its top sits at 284 once the
-        // stop's 16 px gap is subtracted, and it outgrows the 500 px viewport.
-        Object.defineProperty(reply, 'getBoundingClientRect', {
-            value: () => ({ top: 300 - node.scrollTop, bottom: 1500 - node.scrollTop, height: 1200 }),
-        });
-        await render('visible'); await clock.frame();
-        node.scrollTop = 0;
-        act(() => scroll.onTimelineDataChange());
-        await clock.frame();
-        // The stop released the follow and the glide is heading to 284.
-        expect(scroll.userOwnsScroll).toBe(true);
-
-        // A wheel flick writes every frame. The glide answers two yields and
-        // then stops; growth has to re-arm the stop although the follow is
-        // released.
-        node.scrollTop = 350;
-        await clock.frame();
-        node.scrollTop = 500;
-        await clock.frame();
-        node.scrollTop = 700;
-        await clock.frame();
-        act(() => mutation()?.());
-        for (let i = 0; i < 40 && frames.size > 0; i += 1) await clock.frame();
-        expect(node.scrollTop).toBe(284);
-
-        // The landing ended there: later growth starts no glide.
-        act(() => mutation()?.());
-        expect(frames.size).toBe(0);
-        expect(node.scrollTop).toBe(284);
-    } finally {
-        clock.restore();
-    }
-});
-
-// On iOS the glide is the engine's smooth scroll, and a new command restarts
-// its animation even toward the same offset; growth that leaves the reply's
-// start in place used to issue one per mutation.
-test('on the native glide, growth re-aims the stop only when the reply start moves or the glide ends short', async () => {
-    const mutation = stubObservers();
-    Object.defineProperty(globalThis, 'CSS', { configurable: true, writable: true, value: { escape: dom.CSS.escape.bind(dom.CSS), supports: () => true } });
-    const smooth: number[] = [];
-    Object.defineProperty(node, 'scrollTo', {
-        value: (options: ScrollToOptions) => { if (options.behavior === 'smooth') smooth.push(options.top ?? Number.NaN); },
-    });
-    let replyTop = 300;
-    const reply = document.createElement('div');
-    reply.dataset.streamingReply = '';
-    node.append(reply);
-    Object.defineProperty(reply, 'getBoundingClientRect', {
-        value: () => ({ top: replyTop - node.scrollTop, bottom: replyTop + 1200 - node.scrollTop, height: 1200 }),
-    });
-    await render('visible'); await frame();
-    node.scrollTop = 0;
-    act(() => scroll.onTimelineDataChange());
-    await frame();
-    expect(smooth).toEqual([284]);
-
-    act(() => { mutation()?.(); mutation()?.(); mutation()?.(); });
-    expect(smooth).toEqual([284]);
-
-    replyTop = 400;
-    act(() => mutation()?.());
-    expect(smooth).toEqual([284, 384]);
-
-    // The smooth scroll ended short of the start: the landing tries again.
-    node.scrollTop = 200;
-    act(() => { node.dispatchEvent(new window.Event('scrollend')); });
-    expect(smooth).toEqual([284, 384, 384]);
-});
-
-// Enter or Space on a focused tool row opens it with no pointerdown, so no
-// gesture ends the stop's landing; the landing used to carry the viewport on
-// toward the reply's start, away from the row the reader opened.
-test('a row opened from the keyboard during the stop glide keeps the viewport where it was', async () => {
-    const mutation = stubObservers();
-    const clock = steppedClock();
-    try {
-        const reply = document.createElement('div');
-        reply.dataset.streamingReply = '';
-        node.append(reply);
-        Object.defineProperty(reply, 'getBoundingClientRect', {
-            value: () => ({ top: 300 - node.scrollTop, bottom: 1500 - node.scrollTop, height: 1200 }),
-        });
-        const row = document.createElement('div');
-        node.append(row);
-        await render('visible'); await clock.frame();
-        node.scrollTop = 0;
-        act(() => scroll.onTimelineDataChange());
-        await clock.frame();
-        await clock.frame();
-        const opened = node.scrollTop;
-        expect(opened).toBeGreaterThan(0);
-        expect(opened).toBeLessThan(284);
-
-        act(() => dispatchRowExpand(row));
-        act(() => mutation()?.());
-        for (let i = 0; i < 5; i += 1) await clock.frame();
-        expect(node.scrollTop).toBe(opened);
-    } finally {
-        clock.restore();
-    }
-});
-
-test('a downward wheel during the collapsed work stop still lands on the turn start', async () => {
-    stubObservers();
-    useUIStore.getState().setActivityRenderMode('collapsed');
-    try {
-        const rect = (top: number, height: number) => () => ({ top: top - node.scrollTop, bottom: top + height - node.scrollTop, height });
-        const prompt = document.createElement('div');
-        prompt.dataset.turnId = 'turn-1';
-        Object.defineProperty(prompt, 'getBoundingClientRect', { value: rect(100, 20) });
-        const header = document.createElement('div');
-        header.dataset.turnRow = 'turn-1';
-        Object.defineProperty(header, 'getBoundingClientRect', { value: rect(300, 40) });
-        const answer = document.createElement('div');
-        answer.dataset.turnRow = 'turn-1';
-        Object.defineProperty(answer, 'getBoundingClientRect', { value: rect(340, 1200) });
-        node.append(prompt, header, answer);
-
-        await render('visible'); await frame();
-        node.scrollTop = 0;
-        act(() => scroll.onTimelineDataChange());
-        await frame();
-        expect(scroll.userOwnsScroll).toBe(true);
-
-        node.scrollTop = 350;
-        await frame();
-        await frame();
-        expect(node.scrollTop).toBeLessThan(350);
-    } finally {
-        useUIStore.getState().setActivityRenderMode('summary');
-    }
-});
-
 // A waiting page revealed after the stop has put the reader on the question.
 // The stop's pending landing used to re-aim at the reply's start on the next
 // growth and pull the question back below the fold.
@@ -789,40 +634,6 @@ test('a waiting page revealed after a stop keeps the question in view as the lis
     act(() => mutation()?.());
     await frame();
     expect(node.scrollTop).toBe(1300);
-});
-
-// A resize that moves the reply's start to where the viewport already is ends
-// the landing. The glide it was carrying used to keep heading to the old start.
-test('a resize that puts the reply start at the viewport mid-glide stops the glide there', async () => {
-    const mutation = stubObservers();
-    const clock = steppedClock();
-    try {
-        let replyTop = 300;
-        const reply = document.createElement('div');
-        reply.dataset.streamingReply = '';
-        node.append(reply);
-        Object.defineProperty(reply, 'getBoundingClientRect', {
-            value: () => ({ top: replyTop - node.scrollTop, bottom: replyTop + 1200 - node.scrollTop, height: 1200 }),
-        });
-        await render('visible'); await clock.frame();
-        node.scrollTop = 0;
-        act(() => scroll.onTimelineDataChange());
-        await clock.frame();
-        expect(scroll.userOwnsScroll).toBe(true);
-        await clock.frame();
-        const midGlide = node.scrollTop;
-        expect(midGlide).toBeGreaterThan(0);
-        expect(midGlide).toBeLessThan(284);
-
-        // The reply's start, less the stop's 16 px gap, is now the viewport's
-        // own position; nothing writes scrollTop.
-        replyTop = midGlide + 16;
-        act(() => mutation()?.());
-        for (let i = 0; i < 5; i += 1) await clock.frame();
-        expect(node.scrollTop).toBe(midGlide);
-    } finally {
-        clock.restore();
-    }
 });
 
 // A waiting question already in view while the stop's landing is pending

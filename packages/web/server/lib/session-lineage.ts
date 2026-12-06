@@ -39,6 +39,12 @@ export const sessionParentId = (record: SessionRecord | readonly unknown[] | nul
   return link.success ? link.data.metadata.openchamber.parentID : null;
 };
 
+const runLinkSchema = z.object({ metadata: z.object({ openchamber: z.object({ kind: z.literal('workflow-agent'), parentKind: z.literal('run') }) }) });
+
+export const sessionWalkParentId = (record: SessionRecord | readonly unknown[] | null | undefined) => (
+  runLinkSchema.safeParse(record).success ? null : sessionParentId(record)
+);
+
 export const isOperatorChildSession = (record: SessionRecord | readonly unknown[] | null | undefined) => linkKind(record) === OPERATOR_CHILD_KIND
   && linkedSessionSchema.safeParse(record).data?.metadata.openchamber.kind === OPERATOR_CHILD_KIND;
 

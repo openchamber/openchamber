@@ -428,7 +428,7 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
 
     const handleRevert = React.useCallback(() => {
         if (!sessionId || !message.info.id) return;
-        useSessionUIStore.getState().revertToMessage(sessionId, message.info.id);
+        void useSessionUIStore.getState().revertToMessage(sessionId, message.info.id).catch(() => undefined);
     }, [sessionId, message.info.id]);
 
     const guestActionEntries = useGuestActions();
@@ -525,6 +525,7 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
                                             }}
                                             className={cn('px-5 py-3 shadow-none border', showSteerWait ? 'relative border-transparent' : 'border-primary/5')}
                                             data-user-message-bubble=""
+                                            data-theme-part="user-message"
                                             data-user-message-waiting={showSteerWait ? '' : undefined}
                                         >
                                             {showSteerWait ? <SteerWaitOutline /> : null}

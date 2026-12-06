@@ -121,18 +121,18 @@ describe('new settings badge', () => {
   });
 
   test('several releases of added controls are all new at once', () => {
-    startFromBaseline(baselineWithout('voice.playback', 'chat.activity-default'));
+    startFromBaseline(baselineWithout('voice.playback', 'chat.keep-earlier-replies'));
 
     expect(getNewSettingPages().sort()).toEqual(['chat', 'voice']);
   });
 
   test('opening a page acknowledges only that page', () => {
-    startFromBaseline(baselineWithout('voice.playback', 'chat.activity-default'));
+    startFromBaseline(baselineWithout('voice.playback', 'chat.keep-earlier-replies'));
 
     acknowledgeNewSettingPage('chat');
 
     expect(getNewSettingPages()).toEqual(['voice']);
-    expect(storedBaseline()).toContain('chat.activity-default');
+    expect(storedBaseline()).toContain('chat.keep-earlier-replies');
     expect(storedBaseline()).not.toContain('voice.playback');
 
     resetNewSettingsBadgeCacheForTests();

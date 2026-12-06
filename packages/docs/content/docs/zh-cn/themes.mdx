@@ -1,23 +1,44 @@
 ---
 title: 主题
-description: 使用内置主题和用户自定义主题来自定义 OpenChamber。
+description: 使用内置主题和你自己的主题来自定义 OpenChamber。
 ---
 
 # 主题
 
-OpenChamber 支持内置主题和自定义主题 JSON 文件。
+OpenChamber 自带内置主题，可以导入 VS Code 主题，也能加载你自己制作或从别人那里得到的主题。在**设置 → 外观**中选择主题。VS Code 扩展则跟随 VS Code 自身的主题。
+
+## 安装主题文件
+
+分享的主题是一个 `.octheme` 文件，里面包含主题以及它的图片和字体。安装方法：
+
+- 把文件拖放到**设置 → 外观**中的主题列表上，或
+- 打开**浏览主题**，点击**选择主题文件**并选中它。
+
+在网站上，安装按钮会打开桌面应用，应用会在安装前询问你。安装链接只适用于 `openchamber.dev` 上的主题。
+
+主题安装完成后，OpenChamber 会切换到该主题。如果已经安装了相同 ID 的主题，它会在替换前询问你。
+
+## 分享你的主题
+
+在**设置 → 外观**中，你的主题旁边的下载按钮会把它保存为 `.octheme` 文件，图片和字体也包含在内。把这个文件发给任何人，对方按上面的方法安装即可。
+
+旁边的垃圾桶按钮会删除该主题，连同随文件一起来的图片和字体。
 
 ## 导入 VS Code 主题
 
-打开**设置 → 外观 → 导入 VS Code 主题**即可搜索 Open VSX。结果显示图标、名称和作者。选择扩展包，比较颜色预览，然后导入所需变体。批量导入会保留当前主题。仅发布在 Microsoft Marketplace 的主题可能不在 Open VSX 中。
+打开**设置 → 外观 → 浏览主题**即可搜索 Open VSX。结果显示图标、名称和作者。选择扩展包，比较颜色预览，然后导入所需变体。批量导入会保留当前主题。Open VSX 是独立的目录，仅发布在 Microsoft Marketplace 的主题可能不会出现。
 
-本地导入请使用**选择 JSON 文件**，支持不超过 512 KiB 的 `.json` 或 `.jsonc`。桌面端会从本地 `~/.vscode/extensions` 文件夹开始选择（如果存在）。文件导入会转换界面、语法和 diff 颜色并启用主题。下拉列表中已导入主题旁的垃圾桶可将其从连接的服务器删除。删除已选主题会恢复该模式的默认主题。
+**选择主题文件**也接受不超过 512 KiB 的本地 VS Code `.json` 或 `.jsonc` 文件。桌面端在本地 `~/.vscode/extensions` 文件夹存在时会打开它。OpenChamber 会转换界面、通用语法和 diff 的颜色，然后选中文件中的主题及其浅色或深色模式。删除已选中的主题会恢复该模式的默认主题。
 
-即使从桌面或移动应用导入，主题也会保存在已连接的 OpenChamber 服务器上。再次导入同一文件不会创建副本，也不会覆盖在服务器上编辑过的主题。VS Code 扩展则跟随 VS Code 自身的主题。
+主题保存在所连接的 OpenChamber 服务器上，从桌面端或移动端导入时也是如此。再次导入同一个文件不会产生重复，也不会覆盖在服务器上编辑过的主题。
 
-如果文件使用 `include` 或引用了单独的 token 文件，请在 VS Code 命令面板运行 **Developer: Generate Color Theme From Current Settings**，再导入生成的 JSON。
+如果文件使用了 `include` 或引用了单独的 token 文件，请在 VS Code 命令面板中运行 **Developer: Generate Color Theme From Current Settings**，然后导入生成的 JSON。
 
-## 添加自定义主题
+## 制作你自己的主题
+
+最快的方式是让智能体来做：在聊天中输入 `/new-theme` 并描述你想要的效果，例如 `/new-theme 温暖的深色主题，聊天背景用 ~/Pictures/forest.jpg`。智能体会把主题写入你的主题文件夹。在**设置 → 外观**中选择它，之后的修改会实时生效。
+
+手动编写：
 
 1. 创建主题目录：
 
@@ -25,16 +46,112 @@ OpenChamber 支持内置主题和自定义主题 JSON 文件。
 mkdir -p ~/.config/openchamber/themes
 ```
 
-2. 将你的 JSON 文件添加到该目录（例如 `my-theme.json`）。
-3. 打开 OpenChamber，然后前往 **Settings -> Theme -> Reload themes**。
-4. 从下拉菜单中选择你的主题。它会立即生效。
+2. 将一个[内置主题 JSON](https://github.com/openchamber/openchamber/tree/main/packages/ui/src/lib/theme/themes) 或[入门示例](https://github.com/openchamber/openchamber/blob/main/docs/CUSTOM_THEMES.md#create-your-own-theme)复制到该目录，命名为 `my-theme.json`。为它设置唯一的 `metadata.id` 和你自己的 `metadata.name`，然后编辑颜色。
+3. 打开**设置 → 外观**。OpenChamber 会在几秒内识别新文件。
+4. 从列表中选择你的主题。它会立即生效。
+
+保存后的修改也会以同样方式出现在每个打开的窗口中。要制作浅色/深色一对主题，请创建两个 ID 不同的文件，并将 `metadata.variant` 设为 `light` 或 `dark`。
+
+先从背景、正文文字和强调色开始。让边框和选中行保持低调，并给行内代码一个独立且易读的颜色。在聊天、设置和 diff 中检查你的配色。你的颜色会按写入的值原样使用，导入 VS Code 主题时使用的自动调整不会作用于这些文件。
+
+## 背景、圆角和部件
+
+主题文件能做的不只是颜色。里面的一切都是 OpenChamber 自己在网页、桌面和移动端上应用的值；主题不包含 CSS，也不包含代码。
+
+### 背景图片
+
+把图片（PNG、JPEG 或 WebP，最大 16 MB）放在主题文件旁边，并在 `background` 中写上它的名字：
+
+```json
+{
+  "background": { "image": "forest.jpg", "dim": 0.6 }
+}
+```
+
+面板打开和关闭时，图片在聊天后面保持不动。`dim` 取 0 到 1，用 `dimColor`（未设置时为聊天背景色）压暗图片，让文字保持清晰。`fit` 可取 `cover`、`contain` 或 `tile`，`position` 可取 `center`、`top`、`bottom`、`left`、`right`，或 `top-left` 这样的角。上面还可以叠加由 `grid` 线条或 `dots` 组成的 `pattern`，也可以完全不用图片：
+
+```json
+{
+  "background": { "pattern": { "kind": "grid", "color": "rgb(0 229 255 / 0.04)", "size": 32 } }
+}
+```
+
+### 圆角
+
+`"corners": 0` 让所有角变成直角，`1` 保留 OpenChamber 自己的圆角，`2` 让圆角加倍。
+
+### 部件
+
+`parts` 为应用的各个部件设置选项：
+
+| 部件 | 选项 |
+|---|---|
+| `header` | 聊天上方栏的 `background` |
+| `iconRail` | 窗口边缘面板图标的 `background` |
+| `sidebar` | `background`，以及朝向聊天一侧的 `edge` |
+| `chat` | 聊天列的 `background` |
+| `contextPanel` | 侧边或底部面板的 `background` |
+| `workStatus` | 聊天旁工作状态面板的 `background` |
+| `userMessage` | `background`、`foreground`、`border`、`accentEdge`、`corners`（`round` 或 `square`） |
+| `composer` | `background`、`border`、`shadow`，以及输入时的 `focusBorderColor` 和 `focusShadow` |
+| `sessionRow` | `selectedBackground`、`selectedForeground`、`selectedEdge`，以及处于 `busy`、`waiting` 或 `failed` 的行的外观 |
+
+例如，发光的消息框和带亮色边缘的消息：
+
+```json
+{
+  "parts": {
+    "composer": { "border": { "color": "#00e5ff" }, "shadow": { "color": "rgb(0 229 255 / 0.12)", "blur": 20 } },
+    "userMessage": { "accentEdge": { "color": "#fcee0a", "width": 3 } }
+  }
+}
+```
+
+[完整格式参考](https://github.com/openchamber/openchamber/blob/main/docs/CUSTOM_THEMES.md#background-corners-and-parts)列出了每个选项及其取值。
+
+### 响应应用当前的状态
+
+`states` 在某个状态持续期间改变主题：
+
+| 分组 | 状态 |
+|---|---|
+| `activity` | 当前打开的会话：代理工作时为 `busy`，有权限请求或问题等你处理时为 `waiting`，运行以错误结束后为 `failed`，其他情况为 `idle` |
+| `agent` | 消息框中选中的代理，例如 `build` 或 `plan` |
+| `daypart` | 按本地时间，5:00 起为 `morning`，12:00 起为 `day`，17:00 起为 `evening`，22:00 起为 `night` |
+
+每个状态都可以改变颜色、背景的 `dim` 和 `pattern`，以及部件选项。下面的例子在代理工作时给消息框上色，并在夜间压暗图片：
+
+```json
+{
+  "states": {
+    "activity": { "busy": { "parts": { "composer": { "border": { "color": "#fcee0a", "width": 2 } } } } },
+    "daypart": { "night": { "background": { "dim": 0.85 } } }
+  }
+}
+```
+
+### 字体
+
+主题最多可以带两个字体文件（WOFF2、WOFF、TTF 或 OTF，每个最大 8 MB）。把它们放在主题文件旁边，并在 `fontFiles` 中指定：`ui` 用于界面，`code` 用于代码：
+
+```json
+{
+  "fontFiles": { "ui": "space-grotesk.woff2", "code": "iosevka.woff2" }
+}
+```
+
+它们会成为界面和代码字体，除非你在**设置 → 外观**中选择了字体，此时以你的选择为准。把主题发给别人之前，请确认字体的许可证允许分享。
+
+如果某个选项看起来不起作用，请检查它的名称和取值：OpenChamber 会跳过无法使用的值，并应用主题的其余部分。
 
 ## 主题位置
 
 - macOS/Linux：`~/.config/openchamber/themes/`
 
+此文件夹位于运行你的 OpenChamber 服务器的机器上。如果你连接的是远程服务器，请把文件保存在那里。自定义的 OpenChamber 数据目录会使用它自己的 `themes` 文件夹。
+
 ## 完整 JSON 格式参考
 
-请使用主仓库文档中的完整格式指南：
+请参阅主仓库文档中的完整格式指南：
 
 - [`docs/CUSTOM_THEMES.md`](https://github.com/openchamber/openchamber/blob/main/docs/CUSTOM_THEMES.md)

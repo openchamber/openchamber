@@ -144,8 +144,8 @@ Next concrete step:
    the past-the-last-row snap, the `undefined` at-end fallbacks and the
    duplicated glide end are gone. Kept on purpose, from an `analyze` map and
    a review: the 150/400/800 ms return-to-end reasserts (a row the engine
-   builds in a queued frame can grow the end after the jump while streaming
-   auto-follow is off), `confirmEndArrived`, the restore frame loop, the
+   builds in a queued frame can grow the end after the jump, and nothing
+   follows the end while a turn runs), `confirmEndArrived`, the restore frame loop, the
    animation end correction, the `listen('totalSize')` channel (it offers the
    return pill; moving that to the content observer is its own change).
    The touch at-end bug is fixed on perf/engine-polish (one visual end
@@ -407,7 +407,7 @@ scenario lands.
 | Grouped Read buttons opening their files (U11), webfetch and skill rows | A turn that read two files shows both on one row and each opens its file |
 | Markdown in answers: file reference links, session links, code block copy and line-wrap toggle, the run button of a runnable block in a settled reply, a Mermaid diagram, an image gallery, a streaming code block keeping its lines (phase 2, U6) | An answer with each of these: the file link opens Files, the session link opens the session, Copy copies the code, Wrap toggles every block, Run runs the command, the diagram renders, the image opens the gallery; selecting a line of a code block while it streams keeps the selection |
 | Prompt parts: attachment strip, inline attachment and reference chips, terminal and change-request context, shared page card, skill/agent/session mentions, RTL text (phase 2) | A prompt with each part renders it; chips open their targets |
-| Hoisted page cards in a turn and in the fold's live preview (phase 2) | A turn that rendered a page shows the card between its steps and keeps it while the turn runs |
+| Page cards shown in place in a turn (phase 2) | A turn that rendered a page shows the card between its steps and keeps it while the turn runs |
 | Timeline notices beyond shell and retry: prompt origin with its session link, compaction with live body, subagent run, revert and fork buttons on notices, details disclosure (U7) | A session with a compaction, a prompt sent from another session and a subagent run shows each notice; details open and close; Open session opens the origin |
 | Waiting notice in a turn head before the first step (phase 2 review) | A plugin notice sent before the first step shows under the prompt |
 | Focus kept in a sticky prompt while its answer streams (phase 2 review) | Tabbing to a sticky prompt's action during a stream keeps focus there |

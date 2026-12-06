@@ -21,6 +21,14 @@ generic rendering.
   tool timer and agent/model after them on one truncated line.
 - `getSessionMessage` reads only the requested session. Pins, message references
   and linked-message existence checks must retain this strict behavior.
+- A cold history read can ask an OpenChamber proxy for the transcript window
+  in the first page. A short page is terminal unless the individual response
+  confirms it was cut. A host capability alone cannot confirm that an older
+  server inside an isolated space cut the page.
+- Inline raster images on prompts enter history as a Blob and an identity
+  derived from the part ID. Chat previews lease browser URLs while mounted
+  and revoke them on cleanup. Restoring a prompt to the composer or replaying
+  it to another model encodes only those attachments at the destination.
 - `getToolContentMessage` is reserved for `completeToolContent`, which checks
   that the displayed transcript already holds the message and a shelled result.
   It projects the result into that transcript without changing other readers.

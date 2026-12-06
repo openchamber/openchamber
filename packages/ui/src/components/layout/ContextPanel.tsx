@@ -67,7 +67,7 @@ import { useClosingZoneTab } from './useClosingZoneTab';
 import { ZoneMoveMenuItems } from './ZoneMoveMenuItems';
 import { beginZoneDrag, cancelZoneDrag, finishZoneDrag, startZoneDragGesture, updateZoneDrag } from './zoneDrag';
 import { setZoneBody, setZoneHeaderSlot } from './zoneHosts';
-import { useOpenUntilSettled, useOpenWhenSettled } from './useOpenUntilSettled';
+import { useOpenUntilSettled, useOpenWhenSettled } from '@/hooks/useOpenUntilSettled';
 import { isZoneExposed } from './zoneInteractiveContext';
 import { DockedPanelSurfaceContext } from '@/hooks/usePageColors';
 import { ContextZoneWindowButtons } from './ContextZoneWindowButtons';
@@ -1030,7 +1030,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
   return (
     <aside
       ref={panelRef}
-      data-context-panel="true"
+      data-context-panel="true" data-theme-part="context-panel"
       data-context-zone={zone}
       data-right-slot={zone === 'right' ? '' : undefined}
       data-context-panel-open={isOpen ? 'true' : 'false'}
@@ -1039,7 +1039,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
       tabIndex={-1}
       className={cn(
         // external: https://developer.mozilla.org/en-US/docs/Web/CSS/overflow A hidden axis also makes clip on the other axis compute to hidden.
-        'flex min-h-0 flex-col overflow-clip bg-background',
+        'flex min-h-0 flex-col overflow-clip', variant === 'center' && 'bg-background',
         'isolate',
         variant === 'center' ? 'relative min-h-0 w-full flex-1' : isVertical ? 'relative w-full flex-shrink-0' : 'relative h-full flex-shrink-0',
         variant === 'center' ? null : isVertical ? 'transition-[height]' : 'transition-[width]',
@@ -1070,7 +1070,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
           zone === 'bottom' && (leftZoneShown ? 'ms-0' : 'ms-2'),
           zone === 'bottom' && (rightSlotFilled ? 'me-0' : 'me-1.5'),
           isVertical ? null : 'h-[calc(100%-0.5rem)]',
-          'oc-panel-edge overflow-hidden rounded-[10px] bg-background',
+          'oc-panel-edge overflow-hidden rounded-[calc(10px*var(--oc-corners,1))] bg-background',
           isVertical ? 'transition-[height,opacity]' : 'transition-[width,opacity,margin-inline-start]',
           !isOpen && 'opacity-0',
           contentHidden && 'pointer-events-none select-none'
@@ -1088,7 +1088,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
       <DockedPanelSurfaceContext.Provider value>
       {header}
       <div ref={registerBody} className="relative min-h-0 flex-1 overflow-hidden">
-        {activeTab?.mode === 'subagents' ? (contentShown ? <SubagentsPanel directory={effectiveDirectory || null} /> : null)
+        {(activeTab?.mode === 'subagents' || activeTab?.mode === 'workflows') && !contentShown ? null : activeTab?.mode === 'subagents' ? <SubagentsPanel directory={effectiveDirectory || null} />
           : activeTab && (isRemountedSurface(activeTab.mode) || (activeTab.mode === 'pages' && !activeTab.targetPath)) ? activeNonChatContent : null}
       </div>
       </DockedPanelSurfaceContext.Provider>

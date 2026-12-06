@@ -8,6 +8,13 @@ HTTP and WebSocket consumers. `../ui-auth` owns credentials and session cookies;
 
 ## Invariants
 
+- Without a UI password the server answers only a `Host` that no public DNS
+  zone can hand out: an IP address, a single-label name, a name under
+  `.localhost`, `.local`, `.internal`, `.home.arpa` or `.lan`, or the
+  hostname of `OPENCHAMBER_LAN_URL` (`host-guard.js`). Anything else gets
+  403, for HTTP requests and WebSocket upgrades alike. A request without
+  `Host` passes: browsers always send one. With a password the check is off
+  and sign-in decides.
 - `Origin: null` is refused even without a UI password. Sandboxed untrusted
   previews and extension frames produce it, and no OpenChamber client needs it.
 - Passwordless sockets still validate a supplied browser origin. A browser
@@ -47,6 +54,33 @@ HTTP and WebSocket consumers. `../ui-auth` owns credentials and session cookies;
   still destroys the socket after a failed write and ignores destruction errors.
 
 ## Decisions
+
+### Why a passwordless server checks the Host header and not only the Origin
+
+DNS rebinding re-points a public name the attacker owns at `127.0.0.1` after
+the page loaded. The page is then same-origin with the server: it needs no
+CORS preflight, and its `Origin` equals its `Host`, so the origin checks and
+the passwordless socket check all pass and the terminal socket opens. The
+attacker's name is the one thing the browser cannot hide, so the server
+refuses names a public zone could serve. A list of allowed names was rejected
+because Docker service names, `.local` machines and LAN IPs would each need
+configuring; the reserved-name rule covers them all.
+
+### Why the Host check wraps `server.emit` and not an Express middleware
+
+Seven modules attach their own `upgrade` listeners, and a middleware sees none
+of them. Wrapping `request` and `upgrade` at the server puts every current and
+future listener behind the check. The decision is synchronous: once Node
+emits `upgrade` it has removed its own socket error handler, so a socket held
+across an await would raise an uncaught error if the client reset it.
+
+### Why the stored `publicOrigin` is not a trusted Host
+
+A passwordless server accepts writes to `publicOrigin` from the push
+subscription route, so trusting it would let a request choose the name the
+guard admits. Only `OPENCHAMBER_LAN_URL`, which comes from the environment the
+server was started with, adds a name. A domain behind a reverse proxy needs a
+UI password, as the reverse proxy docs already say.
 
 ### Why origin checks compare the external host and not the upstream protocol
 

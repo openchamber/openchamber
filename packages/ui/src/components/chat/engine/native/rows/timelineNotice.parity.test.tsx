@@ -128,7 +128,7 @@ function firstRow(info: Message, isFirstRow: boolean): RenderRow {
 
 function turnHead(message: ChatMessageEntry, sessionPrompt: boolean): RenderRow {
     const turn = { ...projectTurnRecords([user]).turns[0], turnId: message.info.id, userMessageId: message.info.id, userMessage: message };
-    return { kind: 'turn-head', key: turn.turnId, depth: 0, gapBelow: false, underFold: false, finalMessageId: undefined, sessionPrompt,
+    return { kind: 'turn-head', key: turn.turnId, depth: 0, gapBelow: false, sessionPrompt,
         entry: { kind: 'turn', key: turn.turnId, turn, isLastTurn: true } };
 }
 
@@ -147,7 +147,7 @@ for (const [name, info] of cases) {
     }
 }
 
-test('a session prompt opens details by keyboard and delegates its native actions', async () => {
+test('a session prompt opens details by keyboard and has no Revert or Fork', async () => {
     const row = turnHead(user, true);
     await draw(row);
     expect(harness.hub.getSnapshot()).toHaveLength(0);
@@ -155,31 +155,21 @@ test('a session prompt opens details by keyboard and delegates its native action
     if (!context.notices) throw new Error('Expected a notice environment');
     const calls: string[][] = [];
     view.update(row, env, { ...context, notices: { ...context.notices, open: (id) => calls.push(['open', id]) } });
-    const cut = [...harness.native.querySelectorAll<HTMLButtonElement>('button[data-row-tooltip]')];
-    expect(cut.map((button) => button.dataset.rowTooltip)).toEqual([
-        context.i18n.t('chat.messageBody.actions.revert'), context.i18n.t('chat.messageBody.actions.fork'),
-    ]);
+    expect(harness.native.querySelectorAll('button[data-row-tooltip]')).toHaveLength(0);
     compareMarkup('session-prompt-desktop-collapsed');
-    const { revertToMessage, forkFromMessage } = useSessionUIStore.getState();
-    useSessionUIStore.setState({
-        revertToMessage: async (...args) => { calls.push(['revert', ...args]); return { filesUnchanged: true }; },
-        forkFromMessage: async (...args) => { calls.push(['fork', ...args]); },
-    });
-    try {
-        await harness.commit(() => cut.forEach((button) => button.click()));
-    } finally { useSessionUIStore.setState({ revertToMessage, forkFromMessage }); }
-    expect(harness.hub.getSnapshot()).toHaveLength(0);
     const toggle = harness.native.querySelector<HTMLElement>('[role="button"]');
     await harness.commit(() => {
         toggle?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
     });
     expect(toggle?.getAttribute('aria-expanded')).toBe('true');
     expect(harness.hub.getSnapshot()).toHaveLength(1);
+    const buttons = [...harness.native.querySelectorAll<HTMLButtonElement>('button[data-row-tooltip]')];
+    expect(buttons.map((button) => button.dataset.rowTooltip)).toEqual([context.i18n.t('contextTooltips.chat.dispatchedOpen')]);
     const open = harness.native.querySelector<HTMLButtonElement>('[data-message-action-group] button');
-    expect(open?.dataset.rowTooltip).toBe(context.i18n.t('contextTooltips.chat.dispatchedOpen'));
+    expect(open === buttons[0]).toBe(true);
     compareMarkup('session-prompt-desktop-expanded');
     await harness.commit(() => open?.click());
-    expect(calls).toEqual([['revert', sessionID, 'prompt'], ['fork', sessionID, 'prompt'], ['open', 'child']]);
+    expect(calls).toEqual([['open', 'child']]);
     expect(toggle?.getAttribute('aria-expanded')).toBe('true');
     jest.useFakeTimers();
     try {
@@ -190,6 +180,38 @@ test('a session prompt opens details by keyboard and delegates its native action
         jest.useRealTimers();
     }
     expect(harness.hub.getSnapshot()).toHaveLength(0);
+});
+
+test('a subagent run reverts and forks from its row, with the actions each surface allows', async () => {
+    useUIStore.setState({ isMobile: false });
+    const row = firstRow(subagent, true);
+    await draw(row);
+    const context = harness.context();
+    const { notices } = context;
+    if (!notices) throw new Error('Expected a notice environment');
+    const actions = () => [...harness.native.querySelectorAll<HTMLButtonElement>('.group\\/subagent-run > div:last-child > button[data-row-tooltip]')];
+    expect(actions().map((button) => button.dataset.rowTooltip)).toEqual([
+        context.i18n.t('chat.messageBody.actions.revert'), context.i18n.t('chat.messageBody.actions.fork'),
+    ]);
+    const calls: string[][] = [];
+    const { revertToMessage, forkFromMessage } = useSessionUIStore.getState();
+    useSessionUIStore.setState({
+        revertToMessage: async (...args) => { calls.push(['revert', ...args]); return { filesUnchanged: true }; },
+        forkFromMessage: async (...args) => { calls.push(['fork', ...args]); },
+    });
+    try {
+        await harness.commit(() => actions().forEach((button) => button.click()));
+    } finally { useSessionUIStore.setState({ revertToMessage, forkFromMessage }); }
+    expect(calls).toEqual([['revert', sessionID, 'subagent'], ['fork', sessionID, 'subagent']]);
+    // Pointer devices lay the actions over the end of the line; a phone keeps them as a row below it.
+    expect(actions()[0].parentElement?.classList.contains('absolute')).toBe(true);
+    await harness.commit(() => view.update(row, env, { ...context, notices: { ...notices, mobile: true } }));
+    expect(actions()).toHaveLength(2);
+    expect(actions()[0].parentElement?.classList.contains('absolute')).toBe(false);
+    for (const [surface, tooltips] of [['mini-chat', ['chat.messageBody.actions.revert']], ['peek', []]] as const) {
+        await harness.commit(() => view.update(row, env, { ...context, notices: { ...notices, surface } }));
+        expect(actions().map((button) => button.dataset.rowTooltip)).toEqual(tooltips.map((key) => context.i18n.t(key)));
+    }
 });
 
 for (const { label, status, output, truncated, shown, hidden } of [
@@ -213,7 +235,7 @@ test('an older completed compaction without a recorded model has no attribution'
     expect(harness.native.textContent).not.toContain(' · ');
 });
 
-test('session prompts follow the live title across directories and keep surface-specific actions', async () => {
+test('session prompts follow the live title across directories and have no Revert or Fork on any surface', async () => {
     useUIStore.setState({ isMobile: true });
     const row = turnHead(user, true);
     let manager: ReturnType<typeof useChildStoreManager> | undefined;
@@ -235,12 +257,10 @@ test('session prompts follow the live title across directories and keep surface-
         session: [{ ...child, time: { ...child.time, updated: time.completed + 100 } }],
     }));
     expect(harness.context().notices === notices).toBe(true);
-    for (const [surface, count] of [['mini-chat', 1], ['peek', 0]] as const) {
+    for (const surface of ['mini-chat', 'peek'] as const) {
         await harness.commit(() => view.update(row, env, { ...context, notices: { ...notices, surface } }));
-        const actual = harness.native.querySelector('[data-turn-id]');
-        if (!actual) throw new Error('Expected a native notice');
-        compareMarkup(`session-prompt-mobile-${surface}`, actual);
-        expect(actual.querySelectorAll('button[data-row-tooltip]')).toHaveLength(count);
+        compareMarkup('session-prompt-mobile-live-title');
+        expect(harness.native.querySelectorAll('button[data-row-tooltip]')).toHaveLength(0);
         expect(harness.hub.getSnapshot()).toHaveLength(0);
     }
 });

@@ -31,24 +31,34 @@ Los modos de permiso solo cambian quién responde al «ask». Nunca levantan un 
 
 ## Cambiar de modo
 
-- **Para una sesión:** pulsa el botón del escudo en el campo de mensaje. Cada pulsación pasa al modo siguiente.
+- **Para una sesión:** pulsa el botón del escudo en el campo de mensaje. Cada pulsación pasa al modo siguiente, y el cambio se aplica desde la siguiente acción del agente, también a mitad de un turno.
 - **Para sesiones nuevas:** elige el modo predeterminado en **Configuración → Sesiones → Permisos**. Las sesiones existentes conservan su modo.
 
-Los subagentes siguen a la sesión que los inició.
+Los subagentes siguen a la sesión que los inició, incluido un cambio que hagas mientras trabajan. Un fork conserva el modo de la sesión de la que salió.
 
 ## La red de seguridad
 
-En este modo, OpenChamber le pregunta a [Jev](/es/classification-providers/) por cada petición: ¿es rutina o te toca decidir a ti? Leer, compilar, ejecutar tests, editar archivos del proyecto y hacer commits normales pasan. Reescribir el historial de git, borrar datos, cambiar el sistema, desplegar, publicar algo en otro sitio o enviar archivos fuera esperan tu decisión, igual que todo lo que no está claro.
+En este modo, OpenChamber le pregunta a [Jev](/es/classification-providers/) por cada petición en la que tus reglas dicen «ask»: ¿es rutina o te toca decidir a ti? Las acciones que tus reglas permiten se ejecutan sin revisión, también las que permitiste con «Permitir siempre» en una tarjeta. Jev ve el comando completo tal como lo escribió el agente. Leer, compilar, ejecutar tests, editar archivos del proyecto y hacer commits normales pasan. Reescribir el historial de git, borrar datos, cambiar el sistema, desplegar, publicar algo en otro sitio o enviar archivos fuera esperan tu decisión, igual que todo lo que no está claro.
 
 Una petición retenida muestra la tarjeta de permiso de siempre con una línea extra, **La red de seguridad retuvo esta acción para que decidas**, y el tipo de acción. Si Jev no responde en cuatro segundos, la acción también te espera. La red de seguridad nunca permite algo solo porque la comprobación falló.
+
+Fusionar una pull request o merge request siempre te espera cuando tus reglas dicen «ask» para ella, diga lo que diga Jev.
+
+De fábrica, la mayoría de las acciones están permitidas, así que la red de seguridad tiene poco que revisar. Para que revise cada comando de terminal, añade una regla que pregunte antes de ellos.
 
 La red de seguridad necesita un [proveedor de clasificación](/es/classification-providers/). Sin él, el botón del escudo se salta este modo y en la configuración aparece desactivado.
 
 ## Sigue funcionando mientras no estás
 
-El modo vive en el servidor de OpenChamber, así que sigue respondiendo peticiones aunque cierres la pestaña o bloquees el teléfono, y sobrevive a los reinicios.
+El modo se guarda en la sesión dentro de OpenCode y se aplica allí antes de que se cree una petición, así que sigue funcionando aunque cierres la pestaña o bloquees el teléfono, y sobrevive a los reinicios. La red de seguridad en sí se ejecuta en el servidor de OpenChamber: si no se puede llegar al servidor, la acción te espera.
+
+## Un OpenCode que iniciaste tú
+
+Cuando OpenChamber se conecta a un OpenCode que ejecutas por tu cuenta, «Red de seguridad» y «Aceptar todo» necesitan el plugin de OpenChamber en ese OpenCode: añádelo en **Configuración → General → Servidor de OpenCode**. Sin el plugin, el escudo se queda en «Preguntar siempre» y su descripción emergente lo explica. Con un OpenCode en otro ordenador, el escudo también se queda en «Preguntar siempre».
 
 > VS Code no tiene red de seguridad. La extensión ofrece «Preguntar siempre» y «Aceptar todo», y solo responde peticiones mientras hay un panel de OpenChamber abierto.
+
+> Dentro de un espacio aislado no hay proveedor de clasificación: una sesión en «Red de seguridad» pregunta allí igual que en «Preguntar siempre».
 
 ## Relacionado
 

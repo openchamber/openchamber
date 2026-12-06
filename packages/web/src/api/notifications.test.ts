@@ -147,6 +147,29 @@ describe('web notifications API', () => {
     }
   });
 
+  it('opens the Workflows panel on a run without a session when its question notification is clicked', async () => {
+    installWindowMock({ search: '', focus: vi.fn(), assign: vi.fn() });
+    installFocusedDocument();
+    installEmptyNavigator();
+    const captured: CapturedNotification[] = [];
+    installNotificationMock(() => undefined, captured);
+    const { listenForNotificationNavigation } = await import('@openchamber/ui/lib/router/notificationNavigation');
+    const accept = vi.fn((_url: URL) => true);
+    const cleanup = listenForNotificationNavigation(accept);
+    try {
+      const { createWebNotificationsAPI } = await import('./notifications');
+      await createWebNotificationsAPI().notifyAgentCompletion({ title: 'Input needed', kind: 'question', workflowRunId: 'wf_run1', directory: '/work/app' });
+      const instance = captured[0].instance;
+      instance.onclick?.call(instance, new Event('click'));
+      const target = accept.mock.calls[0]?.[0];
+      if (!target) throw new Error('the click did not navigate');
+      expect(target.searchParams.get('workflowRun')).toBe('wf_run1');
+      expect(target.searchParams.get('workflowDir')).toBe('/work/app');
+    } finally {
+      cleanup();
+    }
+  });
+
   it('deduplicates repeated foreground notifications by tag', async () => {
     installWindowMock();
     const created: Array<{ title: string; options?: NotificationOptions }> = [];

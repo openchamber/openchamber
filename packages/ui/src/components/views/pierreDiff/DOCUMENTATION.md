@@ -36,6 +36,11 @@ comment anchoring, live in [the views documentation](../DOCUMENTATION.md).
   discard their own records afterward. Otherwise text splitting and merging
   schedules another highlight pass. Matching indexes rendered rows once because
   the virtualized window can serve thousands of matches.
+- A re-render holds the container at its old height until the new rows are
+  ready, then moves the scroller back by however far the diff moved, but only
+  for a diff that was in view when the render began. A diff above or below the
+  viewport moved because the list moved, and pulling the scroller back undid
+  the stacked list's reading anchor.
 - Hunk controls mount only for rendered annotation slots. Geometry reads finish
   before offset writes to avoid repeated layout, and positions stay inside the
   code column because its clipping can hide the controls.
@@ -69,3 +74,10 @@ font scale.
 
 The injected diff styles omit `will-change` and `contain: paint` because those
 hints break resizing.
+
+### Why hidden desktop diffs recycle Pierre's views
+
+Stacked diffs keep each row's height while hidden so the shared scroller keeps
+its position. Pierre's recyclable cleanup drops the rendered DOM while
+preserving expanded context. The React viewer keeps the line selection and
+restores it, along with the code scroll offset, when Pierre renders again.

@@ -386,6 +386,12 @@ probe keeps it, including before login. A newer directory, settings snapshot,
 or runtime switch retires the probe; a runtime switch during fallback resolution
 also prevents it from changing the directory or persistence.
 
+A runtime switch runs the same probe on the directory it lands in, once the
+home is resolved: the directory remembered for a server can be gone by then (a
+deleted chat folder, a container recreated behind the same URL), and the
+restore has already written it back to that server's settings. A confirmed
+missing path goes to `goToNoProjectDirectory`, which also clears it there.
+
 Nothing about directories is carried from one host to another (the desktop
 host switcher, a mobile instance switch). Four rules hold that:
 
@@ -653,7 +659,7 @@ Global refresh rules:
 
 With 3,400 sessions a full 45-second poll downloaded 7 pages and about 4.75 MB, even when nothing changed. Live events cover every session the server's OpenCode creates. Reading the newest-updated head after a stream gap discovers creations the gap hid at a cost bounded by recent changes; complete snapshots on startup, return from hidden state, and every 10 minutes retain recovery for missed deletions. Only their committed snapshot can prove absence. The poll's schedule is in `sync/DOCUMENTATION.md` (*Global session list*).
 
-Permission auto-accept policy is authoritative in the active Web server or VS Code extension host. Owner snapshots carry a monotonic revision; the UI rejects lower revisions and any hydration or mutation completion captured before a runtime reset. Persisted UI policy is not live authority. A session in an isolated space has its mode in that space's own server, which answers its requests: `spaceModes` keeps each space's policy apart from the host's `modes`, a mode set for such a session is sent to the space, and `getSessionMode` reads the policy of the space the session's directory lies in. Each space numbers its own revisions. `sync/permission-mode-sync.ts` reads a space's policy when the space first appears in the spaces store, and `onSpacePermissionStream` in sync-context reads it again when the host announces `openchamber:space-permission-stream`; the host forwards a space's changes marked with `spaceId`. The version-2 store retains an old unscoped policy only as a one-runtime legacy migration candidate, then removes it after successful migration.
+A session's permission mode lives in its OpenCode record (`metadata.permissions.mode`); `permissionStore.getSessionMode` reads the session's own mode, else its nearest parent's, from the sync stores and the global sessions cache, and `setSessionMode` writes the session's metadata through `patchSessionMetadata`, showing the chosen mode in `pending` until the write lands and the old one again when it fails. A session of an isolated space is written through the same route into its space. VS Code keeps the extension host's on/off snapshot (`modes`, `hydrate`, `applySnapshot`) with a monotonic revision; the UI rejects lower revisions and any completion captured before a runtime reset. The version-2 store retains an old unscoped VS Code policy only as a one-runtime legacy migration candidate, then removes it after successful migration.
 
 Shared safe storage treats durable failures per key. A quota or access failure creates an ephemeral override or tombstone for that key without disabling reads and writes for unrelated keys; later writes retry the durable backend. Deferred adapters retain failed operations for a later flush, and malformed Zustand JSON is removed and treated as missing so hydration can recover.
 

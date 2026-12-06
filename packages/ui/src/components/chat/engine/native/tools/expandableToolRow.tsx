@@ -29,7 +29,7 @@ import type { IslandHandle } from '../islandHub';
 import type { NativeContext, NativeView } from '../types';
 import {
     busyTitle, DESCRIPTION_COLOR, ERROR_COLOR, fileIcon, ICON_ACTION_CLASS, ICON_COLOR,
-    syncColor, textSpan, TOOL_COLOR, toolDiffCount, toolIcon, toolPath,
+    shellCommandSpan, syncColor, textSpan, TOOL_COLOR, toolDiffCount, toolIcon, toolPath,
 } from './toolDom';
 import { patchFiles } from './patchFiles';
 import { ExpandedToolIsland, GuestHeaderContentCompletion, ToolBoundary, ToolControllerIsland, type ToolController } from './toolRowIslands';
@@ -147,6 +147,7 @@ export function createExpandableToolRow(input: ExpandableToolRowInput, context: 
     syncColor(descriptionOuter, DESCRIPTION_COLOR);
     const descriptionInner = el('div', 'flex items-center gap-1 flex-1 min-w-0');
     const description = textSpan();
+    const shellDescription = shellCommandSpan();
     const pathContainer = el('span', 'min-w-0 inline-flex items-center gap-1 overflow-hidden');
     const pathIcon = fileIcon('h-3.5 w-3.5 flex-shrink-0');
     const pathLabel = toolPath({
@@ -353,6 +354,9 @@ export function createExpandableToolRow(input: ExpandableToolRowInput, context: 
                     syncAttribute(pathContainer, 'title', descriptionPath);
                     syncChildren(pathContainer, [...(showIcon ? [pathIcon.node] : []), pathLabel(descriptionPath, animate)]);
                     descriptions.push(pathContainer);
+                } else if (isShellTool(tool) && !guest?.subtitle) {
+                    shellDescription.sync(detail, cn('min-w-0 truncate', TOOL_ROW_DESCRIPTION_CLASS), TOOL_COLOR, detail, animate);
+                    descriptions.push(shellDescription.node);
                 } else {
                     description.sync(detail, cn('min-w-0 truncate', TOOL_ROW_DESCRIPTION_CLASS), TOOL_COLOR, detail, animate);
                     descriptions.push(description.node);

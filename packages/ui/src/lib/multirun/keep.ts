@@ -1,8 +1,9 @@
 import { opencodeClient } from '@/lib/opencode/client';
 import type { Session } from '@/lib/opencode/model';
 import { normalizePath } from '@/lib/pathNormalization';
-import { snapshotGitWorktree } from '@/lib/gitApi';
+import { canArchiveWorktrees, snapshotGitWorktree } from '@/lib/gitApi';
 import { getRuntimeKey } from '@/lib/runtime-switch';
+import { archiveWorktreeOfArchivedChats } from '@/lib/worktrees/worktreeArchive';
 import { listProjectWorktrees, removeProjectWorktree, type ProjectRef } from '@/lib/worktrees/worktreeManager';
 import { checkoutHoldsDirectory } from '@/lib/worktrees/worktreePaths';
 import { sessionsInWorktree } from '@/lib/worktrees/worktreeUse';
@@ -76,6 +77,7 @@ export async function keepRunMember(
   };
   const result: KeepRunResult = { keptSessionId, archivedIds: [], inUseIds: [], failures: [] };
   const others = run.memberIds.filter((id) => id !== keptSessionId);
+  const archivesWorktrees = canArchiveWorktrees();
 
   for (const sessionId of others) {
     assertCurrent();
@@ -102,7 +104,7 @@ export async function keepRunMember(
     }
 
     const worktree = location?.worktree ?? null;
-    if (worktree) {
+    if (worktree && !archivesWorktrees) {
       try {
         await snapshotGitWorktree(worktree.path, { ref: runSnapshotRef(run, sessionId) });
       } catch {
@@ -129,7 +131,14 @@ export async function keepRunMember(
         result.inUseIds.push(sessionId);
         continue;
       }
-      await removeProjectWorktree(location.project, worktree, { deleteLocalBranch: true });
+      if (archivesWorktrees) {
+        const sessionIds = [sessionId, ...sessionsInWorktree(sessions, worktree.path)
+          .filter((session) => session.id !== sessionId && !session.time?.archived)
+          .map((session) => session.id)];
+        await archiveWorktreeOfArchivedChats({ project: location.project, worktree, sessionIds, title: current.title });
+      } else {
+        await removeProjectWorktree(location.project, worktree, { deleteLocalBranch: true });
+      }
       assertCurrent();
       const directoryStore = useDirectoryStore.getState();
       const currentDirectory = normalizePath(directoryStore.currentDirectory);

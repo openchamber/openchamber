@@ -11,7 +11,7 @@ import { compareVersions } from './version-order.js';
 import { isUsageReportingAllowed } from './usage-reporting.js';
 import { getSpawnSyncBaseOptions, spawnPackageManagerProbe } from './package-manager-probe.js';
 import { resolveNpmRegistryRequest } from './npm/npm-registry-config.js';
-import type { JsonObject, JsonValue } from './shared/json-values.js';
+import { parseJsonFileText, type JsonObject, type JsonValue } from './shared/json-values.js';
 
 type VersionValue = JsonValue | undefined;
 type PackageManager = 'npm' | 'pnpm' | 'yarn' | 'bun';
@@ -717,7 +717,7 @@ function getSettingsFilePath() {
 
 export function readUpdateChannel(currentVersion = getCurrentVersion()) {
   try {
-    const settings: JsonValue = JSON.parse(fs.readFileSync(getSettingsFilePath(), 'utf8'));
+    const settings: JsonValue = parseJsonFileText(fs.readFileSync(getSettingsFilePath(), 'utf8'));
     if (hasJsonFields(settings) && isText(settings.serverUpdateChannel) && UPDATE_CHANNELS.has(settings.serverUpdateChannel)) return settings.serverUpdateChannel;
   } catch {
     void 0;

@@ -18,6 +18,7 @@ import { documentToolbarI18n } from './document-toolbar.i18n';
 import { uiBlocksI18n } from './ui-blocks.i18n';
 import { updateDialogCanaryI18n } from './update-dialog-canary.i18n'; import { updateIdleI18n } from './update-idle.i18n';
 import { aboutReleaseNotesI18n } from './about-release-notes.i18n';
+import { themePackageI18n } from './theme-package.i18n';
 import { connectionUnavailableI18n } from './connection-unavailable.i18n';
 import { updateCheckErrorsI18n } from './update-check-errors.i18n';
 import { secretRequestI18n } from './secret-request.i18n';
@@ -29,6 +30,7 @@ import { webSearchI18n } from './websearch.i18n';
 import { sessionWarmingI18n } from './session-warming.i18n';
 import { sessionCostI18n } from './session-cost.i18n';
 import { connectionHeartbeatI18n } from './connection-heartbeat.i18n';
+import { openCodeProxyI18n } from './opencode-proxy.i18n';
 import { compactionSettingsI18n } from './compaction-settings.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { consoleBudgetsI18n } from './console-budgets.i18n';
@@ -38,6 +40,7 @@ import { receivedPagesI18n } from './received-pages.i18n';
 import { memoryDreamingI18n } from './memory-dreaming.i18n';
 import { usageToolI18n } from './usage-tool.i18n';
 import { externalOpenCodePluginI18n } from './external-opencode-plugin.i18n';
+import { enterpriseAgentPolicyI18n } from './enterprise-agent-policy.i18n';
 import { openchamberToolsLayoutI18n } from './openchamber-tools-layout.i18n';
 import { openchamberToolOutputI18n } from './openchamber-tool-output.i18n';
 import { opencodeToolOutputI18n } from './opencode-tool-output.i18n';
@@ -74,6 +77,8 @@ import { autocompleteScopeI18n } from './autocomplete-scope.i18n';
 import { chatExchangeI18n } from './chat-exchange.i18n';
 import { integrateConflictI18n } from './integrate-conflict.i18n';
 import { workflowsI18n } from './workflows.i18n';
+import { workflowsPanelI18n } from './workflows-panel.i18n';
+import { workflowWebhooksI18n } from './workflow-webhooks.i18n';
 import { subagentsI18n } from './subagents.i18n';
 import { sessionReferencesI18n } from './session-references.i18n';
 import { guestStatusViewI18n } from './guest-status-view.i18n';
@@ -226,6 +231,7 @@ export const dict: Record<I18nKey, string> = {
   ...uiBlocksI18n.ko,
   ...updateDialogCanaryI18n.ko, ...updateIdleI18n.ko,
   ...aboutReleaseNotesI18n.ko,
+  ...themePackageI18n.ko,
   ...connectionUnavailableI18n.ko,
   ...updateCheckErrorsI18n.ko,
   ...secretRequestI18n.ko,
@@ -237,6 +243,7 @@ export const dict: Record<I18nKey, string> = {
   ...sessionWarmingI18n.ko,
   ...sessionCostI18n.ko,
   ...connectionHeartbeatI18n.ko,
+  ...openCodeProxyI18n.ko,
   ...compactionSettingsI18n.ko,
   ...heapSnapshotI18n.ko,
   ...consoleBudgetsI18n.ko,
@@ -246,6 +253,7 @@ export const dict: Record<I18nKey, string> = {
   ...memoryDreamingI18n.ko,
   ...usageToolI18n.ko,
   ...externalOpenCodePluginI18n.ko,
+  ...enterpriseAgentPolicyI18n.ko,
   ...openchamberToolsLayoutI18n.ko,
   ...openchamberToolOutputI18n.ko,
   ...opencodeToolOutputI18n.ko,
@@ -281,6 +289,8 @@ export const dict: Record<I18nKey, string> = {
   ...chatExchangeI18n['ko'],
   ...integrateConflictI18n['ko'],
   ...workflowsI18n['ko'],
+  ...workflowsPanelI18n['ko'],
+  ...workflowWebhooksI18n['ko'],
   ...subagentsI18n['ko'],
   ...sessionReferencesI18n['ko'],
   ...guestStatusViewI18n['ko'],
@@ -2594,6 +2604,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.revert.toast.redo': '다시 실행',
   'chat.revert.toast.restored': '모든 메시지 복원됨',
   'chat.revert.toast.filesUnchanged': '채팅을 되돌렸습니다. 파일은 변경되지 않았습니다.',
+  'chat.revert.toast.failed': '해당 메시지로 되돌리지 못했습니다',
   'chat.toast.opencodeRestartInterrupted.title': '채팅이 중단되었습니다',
   'chat.toast.opencodeRestartInterrupted.description': '응답이 진행 중인 동안 OpenCode가 다시 시작되었습니다. 계속하려면 메시지를 보내세요.',
   'chat.toast.opencodeRestartInterrupted.autoResumeDescription': '응답이 진행 중인 동안 OpenCode가 다시 시작되었습니다. 채팅은 자동으로 이어집니다. 이어지지 않으면 메시지를 보내세요.',
@@ -3883,6 +3894,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.formDock.linkInfo': '링크를 연 다음 계속하세요.',
   'chat.permissionCard.title': '권한 필요',
   'chat.permissionCard.summary.externalDirectory': "프로젝트 외부 파일에 접근",
+  'chat.permissionCard.summary.anyFolderOutsideProject': "프로젝트 외부의 모든 폴더",
   'chat.permissionCard.summary.read': "파일 읽기",
   'chat.permissionCard.summary.edit': "파일 편집",
   'chat.permissionCard.summary.shell': "명령 실행",
@@ -3913,6 +3925,10 @@ export const dict: Record<I18nKey, string> = {
   'chat.dispatchedSession.completedUntitled': '세션 완료',
   'chat.dispatchedSession.failedUntitled': '세션 실패',
   'chat.dispatchedSession.cancelledUntitled': '세션 중지됨',
+  'chat.dispatchedSession.waiting': '세션 대기 중: {title}',
+  'chat.dispatchedSession.waitingUntitled': '세션 대기 중',
+  'chat.dispatchedSession.needsDecision': '세션에 결정이 필요함: {title}',
+  'chat.dispatchedSession.needsDecisionUntitled': '세션에 결정이 필요함',
   'chat.dispatchedSession.showAnswer': '답변 보기',
   'chat.dispatchedSession.hideAnswer': '답변 숨기기',
   'chat.dispatchedSession.open': '세션 열기',
@@ -4070,6 +4086,8 @@ export const dict: Record<I18nKey, string> = {
   'sessions.scheduledTasks.editor.useDefaults.hint': '각 실행은 시작할 때 설정 → 세션(또는 프로젝트 자체 기본값)의 기본 모델, 사고 수준, 에이전트를 사용합니다.',
   'sessions.scheduledTasks.editor.worktree.label': '각 실행을 새 워크트리에서 실행',
   'sessions.scheduledTasks.editor.worktree.hint': '각 실행은 자체 워크트리와 브랜치를 만듭니다.',
+  'sessions.scheduledTasks.editor.check.label': '실행 조건',
+  'sessions.scheduledTasks.editor.check.hint': '실행할 때마다 먼저 프로젝트 폴더에서 이 명령을 실행합니다. 아무것도 출력하지 않거나 종료 코드 1로 끝나면 실행을 건너뜁니다. 그렇지 않으면 출력이 프롬프트에 추가됩니다.',
   'sessions.scheduledTasks.editor.worktree.baseBranch.label': '소스 브랜치',
   'sessions.scheduledTasks.editor.worktree.cleanup.label': '실행 후 워크트리 정리',
   'sessions.scheduledTasks.editor.worktree.cleanup.hint': '실행이 끝나면 워크트리와 브랜치가 제거됩니다.',

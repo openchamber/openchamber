@@ -117,6 +117,42 @@ OpenChamber bringt einige öffentliche Skill-Kataloge mit (Anthropic, OpenAI, Cu
 
 Die Einstellungen bieten dann nur Kataloge an, die Personen selbst hinzufügen, und OpenChamber lädt keinen integrierten, auch nicht auf direkte Anfrage. Eine Umgebungsvariable gibt es dafür nicht, da Nutzer diese selbst setzen können.
 
+### Den Desktop-Server nicht im Hintergrund laufen lassen
+
+Die Desktop-App lässt ihren Server weiterlaufen, wenn man sie beendet, damit Agenten, Zeitpläne und der Fernzugriff weiterarbeiten. Damit der Server mit der App endet, schalte das in der Richtliniendatei ab. Das funktioniert mit und ohne Enterprise-Modus.
+
+```json
+{
+  "desktopBackgroundServer": false
+}
+```
+
+Die Einstellungen zeigen die Option dann als von der Administration deaktiviert, und beim Beenden der App stoppt auch der Server. Eine Umgebungsvariable gibt es dafür nicht, weil Nutzer sie selbst setzen können.
+
+### Begrenzen, was Agenten ohne Nachfrage tun
+
+Der Berechtigungsmodus einer Sitzung entscheidet, welche `ask`-Regeln von OpenCode noch nachfragen: Jedes Mal fragen behält alle, Sicherheitsnetz lässt einige vom Sicherheitsnetz beantworten, und Alles akzeptieren erlaubt alles außer einem `deny`. Workflows können außerdem ohne Freigabe starten. Damit deine `ask`-Regeln von OpenCode gelten, setze Folgendes in der Richtliniendatei. Das funktioniert mit oder ohne Enterprise-Modus.
+
+```json
+{
+  "permissionModes": ["ask", "safety"],
+  "permissionDefaultMode": "ask",
+  "workflows": {
+    "enabled": true,
+    "autoApprove": "never",
+    "webhooksReadOnly": true
+  }
+}
+```
+
+- `permissionModes` listet die Modi, die eine Sitzung verwenden darf: `ask`, `safety`, `auto`. Jedes Mal fragen ist immer erlaubt. Eine Sitzung, die schon auf einen anderen Modus gestellt ist, läuft als Jedes Mal fragen, und die Modusauswahl bietet nur die aufgeführten Modi an.
+- `permissionDefaultMode` ist der Modus, in dem jede neue Sitzung startet, egal was in den Einstellungen steht. Er muss einer der `permissionModes` sein.
+- `workflows.enabled: false` schaltet das Workflow-Werkzeug ab. Mit `true` oder ohne den Eintrag entscheiden die Leute in den Einstellungen.
+- `workflows.autoApprove` legt fest, wann der Workflow eines Agenten ohne Freigabe startet: `never`, `leads` (nur aus einer Lead-Sitzung) oder `always`. Ohne den Eintrag entscheiden die Leute in den Einstellungen.
+- `workflows.webhooksReadOnly: true` führt jeden Workflow, den ein Webhook startet, schreibgeschützt aus, egal was das eigene `readOnly` des Workflows sagt.
+
+OpenChamber wendet diese Werte dort an, wo es die jeweilige Einstellung liest, daher hat eine Änderung an `settings.json` keine Wirkung, ob von einer Person oder einem Agenten. Die Einstellungen zeigen sie als von deiner Organisation verwaltet. Der Berechtigungs-Hook in OpenCode liest `permissionModes` bei jeder Aktion selbst aus der Richtliniendatei. Ist die Datei fehlerhaft, laufen Sitzungen als Jedes Mal fragen, neue Sitzungen starten in Jedes Mal fragen, und Workflows sind aus. Eine Umgebungsvariable gibt es dafür nicht, weil Nutzer diese selbst setzen können.
+
 ### Beispiele
 
 Die Richtliniendatei auf einem Mac ablegen. Führen Sie im Terminal als Administrator aus:
@@ -177,6 +213,7 @@ Zur Kontrolle öffnen Sie Einstellungen → Anbieter: Oben erscheint ein Hinweis
 - Schriften für Oberfläche und Code, die von einem öffentlichen CDN geladen werden, fallen auf die Systemschriften zurück. Deine Auswahl bleibt für die Zeit ohne den Modus erhalten.
 - Das [Private Relay](/de/private-relay/) funktioniert nur über Ihr eigenes Relay. Betreiben Sie ein [selbst gehostetes Relay](https://github.com/openchamber/openchamber-relay) und richten Sie OpenChamber mit `relayUrl` in der Richtliniendatei oder mit `OPENCHAMBER_RELAY_URL=wss://relay.example.com/ws` darauf aus. Auch das gemeinsame Relay kann Ihren Traffic nicht lesen, da es Ende-zu-Ende verschlüsselt ist, aber Ihr eigenes hält die Verbindungsmetadaten und den Weg zu diesem Rechner in Ihrem Netzwerk. Ohne eigenes Relay lassen sich überhaupt keine Geräte koppeln.
 - Seiten, die der Agent per Link und PIN mit anderen Personen teilt, laufen nur über Ihr eigenes Relay, das mit `relayUrl` oder `OPENCHAMBER_RELAY_URL` eingestellte. Das Relay speichert nur die verschlüsselte Seite und Antwort, aber der Link führt dorthin. Ohne eigenes Relay gibt es das Teilen nicht: Der Agent bekommt es nicht angeboten, und der Server lehnt es ab. Seiten, die andere mit Ihnen geteilt haben, öffnet OpenChamber ebenso nur über Ihr eigenes Relay; ohne es bleibt ein eingefügter Link einfacher Text.
+- Workflow-Webhooks sind aus: Kein externer Dienst (GitHub, Linear oder ein anderer) kann einen gespeicherten Workflow starten, weder über das Relay noch direkt an diesen Server. Erlaube sie mit `"allowWebhooks": true` in der Policy-Datei oder mit `OPENCHAMBER_ALLOW_WEBHOOKS=1`, wo die Umgebung den Enterprise-Modus einschaltet. Auch dann warten Ereignisse nur auf deinem eigenen Relay, und ein Dienst erreicht diesen Server direkt nur, wenn Netzwerkzugriff erlaubt ist. Eine fehlerhafte Policy-Datei lässt sie aus.
 - OpenChamber lauscht nur auf dem Rechner, auf dem es läuft. Die Desktop-Einstellung, mit der andere Geräte im lokalen Netzwerk die App öffnen können, ist aus, und der Server startet nicht auf einer Netzwerkadresse, weder über die CLI (`--host`, `--lan`) noch über die Umgebung. Taucht die Richtliniendatei auf, während die App läuft, werden Verbindungen von anderen Rechnern bis zum nächsten Start getrennt. Netzwerkzugriff erlauben Sie mit `"allowNetworkAccess": true` in der Richtliniendatei oder mit `OPENCHAMBER_ALLOW_NETWORK_ACCESS=1`, wo die Umgebung den Enterprise-Modus einschaltet. Denken Sie daran, dass die Verbindung unverschlüsseltes HTTP ist, in einem gemeinsamen Netzwerk kann sie also jeder mitlesen; stellen Sie einen Server, den andere erreichen, hinter [Ihr eigenes HTTPS](/de/reverse-proxy/).
 - [Erweiterungen](/de/extensions/), die Daten vom Rechner nach außen senden können (weil sie eine externe API ansprechen, von externen Adressen laden, einen Hintergrunddienst ausführen, sich an diesen Dienst schicken lassen, was der Agent in Sitzungen sagt, Sitzungen aus OpenCode lesen oder Sitzungen starten, Berechtigungsanfragen des Agenten beantworten, Anweisungen hinzufügen, Skills für Agenten mitliefern oder ein OpenCode-Plugin mitliefern, also Code, der in OpenCode selbst läuft), lassen sich nur aus einem Git-Repository installieren, das in `allowedExtensions` steht. Eine erlaubte Erweiterung, die Benachrichtigungen zustellt, bekommt nur den allgemeinen Titel, ohne Nachrichtentext, Sitzungsnamen oder Projekt, genau wie das Telefon. Eine erlaubte Erweiterung, die als Tracker dient, bekommt Ihre Suchanfragen und die Bezeichner der Elemente, die Sie öffnen, und die Sitzungskommentare, die sie postet, tragen eine feste Beschriftung und einen Link zur Sitzung, nie das, was darin gesagt wurde. Eine erlaubte Erweiterung, die die Nutzung meldet, bekommt die Zugangsdaten, die OpenCode für die in ihrem Manifest aufgezählten Anbieter hält und denen du in ihrem Dialog zugestimmt hast, und nichts aus deinen Sitzungen. Erweiterungen, die nichts davon tun, installieren Sie wie gewohnt. Eine installierte Erweiterung aus einer anderen Quelle bleibt aus, und die Einstellungen sagen, warum. Die Liste enthält Repository-URLs, weil eine Erweiterung ihren Namen selbst wählt; ein Eintrag, der auf `/` endet, wie `https://github.com/acme/`, erlaubt jedes Repository darunter. Auf den Rechnern von Leuten, die Erweiterungen entwickeln, erlaubt `"allowLocalExtensions": true` außerdem die Installation aus einem lokalen Ordner. Ein ZIP bleibt in jedem Fall gesperrt. Dieselbe Richtlinie gilt für `providerAccounts`. Sobald der Nutzer diese Berechtigung erteilt, kann eine zugelassene Erweiterung gespeicherte Konten von Modellanbietern auflisten und das aktive Konto wechseln, ohne Schlüssel oder Tokens zu erhalten.
 - Umgebungsvariablen aus **Einstellungen → Allgemein** und aus `opencode service set env` erreichen OpenCode nicht, weil eine davon einen Anbieterschlüssel enthalten könnte. Git, das Terminal und Projektaktionen bekommen sie weiterhin.

@@ -143,7 +143,7 @@ export const createDesktopThemeFileAPI = (): RuntimeAPIs['themeFiles'] => {
     async pick() {
       const pick = getDesktopBridge()?.pickThemeFile;
       if (!pick) return { status: 'unsupported' };
-      const file = z.object({ name: z.string(), size: z.number().nonnegative(), text: z.string() }).nullable().parse(await pick());
+      const file = z.object({ name: z.string(), size: z.number().nonnegative(), text: z.string().optional(), bytes: z.instanceof(Uint8Array).optional() }).nullable().parse(await pick());
       return { status: 'picked', file };
     },
   };
@@ -555,15 +555,6 @@ const pendingSessionLinksSchema = z.array(z.object({
 
 type PendingDesktopSessionLink = { sessionId: string; messageId: string | null; runtimeKey: string | null; requireKnownSession: boolean };
 
-export const takePendingDesktopExtensionInstalls = async (): Promise<string[]> => {
-  if (!isDesktopShell()) return [];
-  try {
-    const parsed = z.array(z.string()).safeParse(await invokeDesktop('desktop_take_pending_extension_installs'));
-    return parsed.success ? parsed.data : [];
-  } catch {
-    return [];
-  }
-};
 
 export const takePendingDesktopSessionLinks = async (): Promise<PendingDesktopSessionLink[]> => {
   if (!isDesktopShell() || !isDesktopLocalOriginActive()) return [];

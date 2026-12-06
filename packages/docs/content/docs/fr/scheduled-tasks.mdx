@@ -22,9 +22,32 @@ Vous pouvez lancer n’importe quelle tâche immédiatement avec **run now** pou
 
 Cochez **Exécuter comme objectif** pour que l'exécution poursuive son prompt jusqu'au bout au lieu de s'arrêter après une réponse — voir [Objectifs de session](/session-goals/).
 
+## Ne lancer que s'il y a quelque chose à faire
+
+Saisissez une commande shell dans **Exécuter seulement si**, et la tâche l'exécute avant chaque exécution. Une tâche qui n'a du travail que certains jours ne crée alors aucune session les jours calmes.
+
+```bash
+gh issue list --label bug --state open --json number,title --jq '.[] | "#\(.number) \(.title)"'
+```
+
+Cette commande affiche une ligne par issue ouverte portant le label `bug`, et rien quand il n'y en a pas. Avec elle, la tâche ne tourne que tant que de telles issues existent, et son prompt reçoit la liste.
+
+| Résultat de la commande | Ce qui se passe |
+|---|---|
+| Code de sortie 0 avec une sortie | La tâche s'exécute. La sortie est ajoutée à la fin du prompt. |
+| Aucune sortie, ou code de sortie 1 | L'exécution est sautée. Aucune session ne démarre, et la tâche affiche **Ignoré** avec la raison. |
+| Tout autre code de sortie, plus de 60 secondes, ou une commande qui ne démarre pas | L'exécution échoue, et la tâche affiche l'erreur. |
+
+`grep` et `jq -e` sortent avec le code 1 quand ils ne trouvent rien, ils servent donc de condition tels quels. Une commande qui n'affiche rien en cas de succès a besoin d'un `echo`, par exemple `test -f release-notes.md && echo ready`. Une commande mal tapée ou une connexion expirée sort avec un autre code, et apparaît donc comme une exécution en échec.
+
+- La commande s'exécute dans le dossier du projet. Pour une tâche qui envoie son prompt à une session existante, elle s'exécute dans le dossier de cette session.
+- Elle voit le même environnement que les autres commandes de l'app : le `PATH` de votre shell de connexion, les variables de **Paramètres → Général → Variables d'environnement** (voir [Variables d'environnement](/fr/environment/)) et l'[environnement du projet](/fr/projects/#environnement-du-projet).
+- **Exécuter maintenant** vérifie aussi, et montre donc ce que ferait la prochaine exécution planifiée.
+- Quand le prompt est une commande slash, la commande décide seulement si la tâche s'exécute. Sa sortie n'est pas ajoutée.
+
 ## À quoi ressemble une réussite
 
-Après une exécution, la tâche indique quand elle a tourné pour la dernière fois, si elle a réussi et un lien vers la session créée. Si une exécution échoue, l’erreur s’affiche aussi à cet endroit.
+Après une exécution, la tâche indique quand elle a tourné pour la dernière fois, si elle a réussi et un lien vers la session créée. Si une exécution échoue, l’erreur s’affiche aussi à cet endroit. Une exécution que **Exécuter seulement si** a sautée apparaît comme **Ignoré**, avec la raison.
 
 ## À garder en tête
 

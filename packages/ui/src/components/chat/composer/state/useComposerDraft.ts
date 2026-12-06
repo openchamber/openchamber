@@ -246,10 +246,12 @@ export function useComposerDraft(options: ComposerDraftOptions): ComposerDraftCo
         document.addEventListener('visibilitychange', onVisibilityChange);
         document.addEventListener('freeze', flush);
         window.addEventListener('pagehide', flush);
+        window.addEventListener('openchamber:flush-persisted-state', flush);
         return () => {
             document.removeEventListener('visibilitychange', onVisibilityChange);
             document.removeEventListener('freeze', flush);
             window.removeEventListener('pagehide', flush);
+            window.removeEventListener('openchamber:flush-persisted-state', flush);
             flush();
         };
     }, [clearPending, persistNow, text]);

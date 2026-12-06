@@ -38,8 +38,9 @@ the directory to resolve only the active children in its own scope (`packages/ui
   or a failed by-id read makes the index `stale`; a failed walk leaves it `stale`
   too, including the first one, so `whenReady()` answers false instead of waiting.
   Only before the first walk (`empty`) and during a walk does it wait. Each
-  connect of the stream walks the list again. A failed build retries up to
-  three times on the same connection, after 1, 2 and 4 seconds. A disconnect
+  connect of the stream walks the list again. A failed build or a by-id refresh
+  failure while connected schedules another walk with backoff (1, 2, 4, 10, then
+  every 30 seconds) so the index does not stay `stale` indefinitely. A disconnect
   or a restart cancels that retry.
 - Every walk and every by-id read belongs to a generation; a reconnect starts a
   new one, and a walk or read from an older generation never commits. A by-id read has a

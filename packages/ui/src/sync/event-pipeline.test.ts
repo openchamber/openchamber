@@ -192,18 +192,16 @@ describe("createEventPipeline", () => {
     expect(events[0]).toEqual({ type: "session.patched", properties: { sessionID: "ses_1", patch: { metadata: { pinned: true } } } })
   })
 
-  test("passes OpenChamber notification and auto-accept frames through typed", async () => {
+  test("passes OpenChamber notification frames through typed", async () => {
     const { events } = await collect(
       [
         { type: "openchamber:notification", properties: { kind: "agent-complete", sessionId: "ses_1", title: "Done" } },
-        { type: "openchamber:permission-auto-accept.updated", properties: { sessions: { ses_1: true }, modes: { ses_1: "safety" }, revision: 3 } as never },
         { type: "openchamber:notification", properties: { kind: "pull-request", title: "Merged", itemUrl: "https://github.com/acme/app/pull/7", directory: "/work/app" } },
       ],
-      3,
+      2,
     )
     expect(events[0]).toEqual({ type: "openchamber.notification", properties: { kind: "agent-complete", sessionId: "ses_1", title: "Done" } })
-    expect(events[2]).toEqual({ type: "openchamber.notification", properties: { kind: "pull-request", title: "Merged", itemUrl: "https://github.com/acme/app/pull/7", directory: "/work/app" } })
-    expect(events[1]).toEqual({ type: "openchamber.permission-auto-accept", properties: { sessions: { ses_1: true }, modes: { ses_1: "safety" }, revision: 3 } })
+    expect(events[1]).toEqual({ type: "openchamber.notification", properties: { kind: "pull-request", title: "Merged", itemUrl: "https://github.com/acme/app/pull/7", directory: "/work/app" } })
   })
 
   test("passes the server's waiting-page announcements through typed", async () => {
@@ -244,7 +242,8 @@ describe("createEventPipeline", () => {
       ],
       2,
     )
-    expect(events[0]).toEqual({ type: "openchamber.workflow-run", properties: { run } })
+    // A summary from an older server reads with no steps or questions.
+    expect(events[0]).toEqual({ type: "openchamber.workflow-run", properties: { run: { ...run, steps: [], questions: [] } } })
     expect(events[1]).toEqual({ type: "openchamber.workflow-run-removed", properties: { runId: "wf_one", parentSessionId: "ses_1" } })
   })
 
@@ -816,19 +815,6 @@ describe("classifyStreamPayload", () => {
       .toEqual({ kind: "space-setup", spaceId: "0123456789ab" })
     expect(classifyStreamPayload({ type: "openchamber:space-setup", properties: { spaceId: "bad" } }, undefined))
       .toEqual({ kind: "events", events: [] })
-    expect(classifyStreamPayload({ type: "openchamber:space-permission-stream", properties: { spaceId: "0123456789ab", status: "connected" } }, undefined))
-      .toEqual({ kind: "space-permission-stream", spaceId: "0123456789ab" })
-    expect(classifyStreamPayload({ type: "openchamber:space-permission-stream", properties: { spaceId: "bad", status: "connected" } }, undefined))
-      .toEqual({ kind: "events", events: [] })
-    // A space's policy and a request it left for the user keep the space's id for their owner.
-    expect(classifyStreamPayload({
-      type: "openchamber:permission-auto-accept.updated",
-      properties: { sessions: { ses_1: true }, modes: { ses_1: "auto" }, revision: 2, spaceId: "0123456789ab" },
-    }, undefined)).toMatchObject({ kind: "events", events: [{ event: { type: "openchamber.permission-auto-accept", properties: { spaceId: "0123456789ab" } } }] })
-    expect(classifyStreamPayload({
-      type: "openchamber:permission-auto-accept.left-for-user",
-      properties: { permissionId: "per_1", sessionId: "ses_1", directory: null, spaceId: "0123456789ab" },
-    }, undefined)).toMatchObject({ kind: "events", events: [{ event: { type: "openchamber.permission-left-for-user", properties: { spaceId: "0123456789ab" } } }] })
     expect(classifyStreamPayload({ type: "openchamber:session-archived", properties: { sessionID: "ses_1", archivedAt: 5 } }, "/frame"))
       .toMatchObject({ kind: "events", events: [{ directory: "/frame", event: { type: "session.patched" } }] })
     expect(classifyStreamPayload({ nothing: true }, undefined)).toEqual({ kind: "events", events: [] })

@@ -237,7 +237,6 @@ export const AssistantMessageBody = React.memo(({
         messageActionButtons,
         answerSelectionKey,
         effectiveStreamPhase,
-        hasStopFinish,
         turnGroupingContext,
         showReasoningTraces,
         expandedTools,

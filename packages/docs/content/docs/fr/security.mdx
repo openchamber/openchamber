@@ -117,6 +117,42 @@ OpenChamber est livré avec quelques catalogues de skills publics (Anthropic, Op
 
 Les réglages ne proposent alors que les catalogues ajoutés par les utilisateurs, et OpenChamber ne charge aucun catalogue intégré, même sur demande directe. Il n’y a pas de variable d’environnement pour cela, car un utilisateur peut les définir lui-même.
 
+### Empêcher le serveur de bureau de tourner en arrière-plan
+
+L'app de bureau laisse son serveur tourner après la fermeture, pour que les agents, les tâches planifiées et l'accès à distance continuent. Pour arrêter le serveur à chaque fermeture de l'app, désactivez-le dans le fichier de politique. Cela fonctionne avec ou sans le mode entreprise.
+
+```json
+{
+  "desktopBackgroundServer": false
+}
+```
+
+Les réglages affichent alors l'option comme désactivée par l'administrateur, et quitter l'app arrête aussi le serveur. Il n'y a pas de variable d'environnement pour cela, puisqu'un utilisateur peut la définir lui-même.
+
+### Limiter ce que les agents font sans demander
+
+Le mode de permissions d’une session décide quelles règles `ask` d’OpenCode demandent encore : Demander à chaque fois les garde toutes, Filet de sécurité laisse le filet de sécurité répondre à certaines, et Tout accepter autorise tout sauf un `deny`. Les workflows peuvent aussi démarrer sans approbation. Pour que vos règles `ask` d’OpenCode restent en vigueur, définissez ceci dans le fichier de politique. Cela fonctionne avec ou sans le mode entreprise.
+
+```json
+{
+  "permissionModes": ["ask", "safety"],
+  "permissionDefaultMode": "ask",
+  "workflows": {
+    "enabled": true,
+    "autoApprove": "never",
+    "webhooksReadOnly": true
+  }
+}
+```
+
+- `permissionModes` liste les modes qu’une session peut utiliser : `ask`, `safety`, `auto`. Demander à chaque fois est toujours autorisé. Une session déjà réglée sur un autre mode fonctionne en Demander à chaque fois, et le sélecteur de mode ne propose que les modes listés.
+- `permissionDefaultMode` est le mode dans lequel démarre chaque nouvelle session, quoi qu’indiquent les réglages. Il doit faire partie de `permissionModes`.
+- `workflows.enabled: false` désactive l’outil de workflows. Avec `true` ou sans cette clé, chacun décide dans les réglages.
+- `workflows.autoApprove` décide quand le workflow d’un agent démarre sans approbation : `never`, `leads` (seulement depuis une session lead) ou `always`. Sans cette clé, chacun décide dans les réglages.
+- `workflows.webhooksReadOnly: true` exécute en lecture seule chaque workflow lancé par un webhook, quoi qu’indique le `readOnly` du workflow lui-même.
+
+OpenChamber applique ces valeurs là où il lit chaque réglage, donc une modification de `settings.json`, par une personne ou par un agent, n’a aucun effet. Les réglages les affichent comme gérés par votre organisation. Le hook de permissions dans OpenCode lit lui-même `permissionModes` dans le fichier de politique, à chaque action. Si le fichier est invalide, les sessions fonctionnent en Demander à chaque fois, les nouvelles sessions démarrent en Demander à chaque fois et les workflows sont désactivés. Il n’y a pas de variable d’environnement pour cela, puisqu’un utilisateur peut les définir lui-même.
+
 ### Exemples
 
 Pour placer le fichier de politique sur un Mac, exécutez ceci dans le Terminal en tant qu’administrateur :
@@ -177,6 +213,7 @@ Pour vérifier que ça a marché, ouvrez Paramètres → Fournisseurs : un avis 
 - Les polices d’interface et de code chargées depuis un CDN public reviennent aux polices du système. Votre choix est conservé pour le jour où le mode est désactivé.
 - Le [Relais privé](/fr/private-relay/) ne fonctionne que via votre propre relais. Faites tourner un [relais auto-hébergé](https://github.com/openchamber/openchamber-relay) et pointez OpenChamber dessus avec `relayUrl` dans le fichier de politique ou avec `OPENCHAMBER_RELAY_URL=wss://relay.example.com/ws`. Le relais partagé ne peut pas lire votre trafic non plus, puisqu’il est chiffré de bout en bout, mais le vôtre garde les métadonnées de connexion et l’accès à cette machine à l’intérieur de votre réseau. Sans votre propre relais, aucun appareil ne peut être associé.
 - Les pages que l’agent partage avec d’autres personnes par lien et code PIN passent uniquement par votre propre relais, celui défini avec `relayUrl` ou `OPENCHAMBER_RELAY_URL`. Le relais ne garde que la page et la réponse chiffrées, mais le lien y mène. Sans votre propre relais, le partage n’existe pas : l’agent ne se le voit pas proposer et le serveur le refuse. Ouvrir une page qu’une autre personne a partagée fonctionne de la même façon : OpenChamber n’ouvre que les liens de votre propre relais, et sans lui un lien collé reste du texte.
+- Les webhooks de workflow sont désactivés : aucun service extérieur (GitHub, Linear ou autre) ne peut lancer un workflow enregistré, ni via le relais ni directement sur ce serveur. Autorise-les avec `"allowWebhooks": true` dans le fichier de politique, ou `OPENCHAMBER_ALLOW_WEBHOOKS=1` là où l’environnement active le mode entreprise. Même alors, les événements n’attendent que sur ton propre relais, et un service n’atteint ce serveur directement que si l’accès réseau est autorisé. Un fichier de politique invalide les laisse désactivés.
 - OpenChamber n’écoute que sur la machine où il tourne. Le réglage de bureau qui permet aux autres appareils du réseau local d’ouvrir l’application est désactivé, et le serveur refuse de démarrer sur une adresse réseau, que ce soit via la CLI (`--host`, `--lan`) ou via l’environnement. Si le fichier de politique apparaît pendant que l’application tourne, les connexions depuis d’autres machines sont coupées jusqu’au prochain démarrage. Autorisez l’accès réseau avec `"allowNetworkAccess": true` dans le fichier de politique, ou avec `OPENCHAMBER_ALLOW_NETWORK_ACCESS=1` là où l’environnement active le mode entreprise. Gardez en tête que la connexion passe en HTTP simple, donc sur un réseau partagé n’importe qui peut la lire ; placez un serveur que d’autres atteignent derrière [votre propre HTTPS](/fr/reverse-proxy/).
 - Les [extensions](/fr/extensions/) qui peuvent envoyer des données hors de la machine (celles qui parlent à une API externe, chargent depuis des adresses externes, font tourner un service en arrière-plan, font envoyer à ce service ce que l’agent dit dans les sessions, lisent les sessions d’OpenCode ou démarrent des sessions, répondent aux demandes d’autorisation de l’agent, ajoutent des instructions, fournissent des skills aux agents ou embarquent un plugin OpenCode, c’est-à-dire du code qui s’exécute dans OpenCode lui-même) ne s’installent que depuis un dépôt Git listé dans `allowedExtensions`. Une extension autorisée qui transmet des notifications ne reçoit que le titre générique, sans texte de message, nom de session ni projet, comme le téléphone. Une extension autorisée qui sert d’outil de suivi reçoit vos recherches et les identifiants des éléments que vous ouvrez, et les commentaires de session qu’elle publie portent un libellé fixe et un lien vers la session, jamais ce qui s’y est dit. Une extension autorisée qui rapporte la consommation reçoit les identifiants qu’OpenCode conserve pour les fournisseurs listés dans son manifeste, que vous avez approuvés dans son dialogue, et rien de vos sessions. Les extensions qui ne font rien de tout cela s’installent comme d’habitude. Une extension installée depuis n’importe où ailleurs reste désactivée, et les Paramètres expliquent pourquoi. La liste contient des URL de dépôts, puisqu’une extension choisit elle-même son nom ; une entrée qui se termine par `/`, comme `https://github.com/acme/`, autorise tous les dépôts en dessous. Sur les machines des personnes qui développent des extensions, `"allowLocalExtensions": true` autorise aussi l’installation depuis un dossier local. Un ZIP reste bloqué dans tous les cas. La même politique s’applique à `providerAccounts`. Une fois cette autorisation accordée par l’utilisateur, une extension autorisée peut lister les comptes enregistrés des fournisseurs de modèles et changer le compte actif sans recevoir de clés ni de jetons.
 - Les variables d’environnement de **Paramètres → Général** et de `opencode service set env` n’atteignent pas OpenCode, car l’une d’elles pourrait contenir une clé de fournisseur. Git, le terminal et les actions de projet les reçoivent toujours.

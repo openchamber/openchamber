@@ -1,5 +1,6 @@
 import React from 'react';
 import { MobilePinToSheet } from '@/apps/mobileSidebar/MobilePinToSheet';
+import { LeadAppearanceHost } from '@/components/session/LeadAppearance';
 import { NewFolderDialog } from './sidebar/folders/NewFolderDialog';
 import { NewPinListDialog } from './sidebar/sections/NewPinListDialog';
 import { toast } from '@/components/ui';
@@ -699,7 +700,7 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
       }}
     />
   );
-  if (phone) return <div className="flex min-h-0 flex-1 flex-col">{collection}<NewPinListDialog /><MobilePinToSheet /></div>;
+  if (phone) return <div className="flex min-h-0 flex-1 flex-col">{collection}<NewPinListDialog /><MobilePinToSheet /><LeadAppearanceHost /></div>;
 
   return (
     <TooltipProvider delay={400} closeDelay={0} timeout={300}>

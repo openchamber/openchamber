@@ -316,9 +316,9 @@ export const ToolExpandedContent: React.FC<ToolExpandedContentProps> = React.mem
                                 ) : null}
                                 <FormMarkdown content={coerceToText(q.question)} size="meta" className="text-foreground" />
                                 {Array.isArray(q.options) && q.options.length > 0 ? (
-                                    <div className="flex flex-wrap gap-1 mt-0.5">
+                                    <div className="flex flex-col items-start gap-1 mt-0.5">
                                         {q.options.map((opt) => (
-                                            <span key={coerceToText(opt.label)} dir="auto" className="typography-micro px-1.5 py-0.5 rounded oc-tile-inset text-muted-foreground">
+                                            <span key={coerceToText(opt.label)} dir="auto" className="typography-micro max-w-full px-1.5 py-0.5 rounded oc-tile-inset text-muted-foreground [overflow-wrap:anywhere]">
                                                 {coerceToText(opt.label)}
                                             </span>
                                         ))}

@@ -15,6 +15,7 @@ Object.assign(globalThis, {
   Node: dom.Node,
   HTMLElement: dom.HTMLElement,
   MouseEvent: dom.MouseEvent,
+  PointerEvent: dom.PointerEvent,
   getComputedStyle: dom.getComputedStyle.bind(dom),
   requestAnimationFrame: (callback: FrameRequestCallback) => setTimeout(() => callback(0), 0),
   cancelAnimationFrame: (id: number) => clearTimeout(id),
@@ -96,13 +97,13 @@ const pressLineNumber = (editor: InstanceType<typeof EditorView>, line: number, 
 
 const moveTo = (clientX: number, clientY: number) => {
   act(() => {
-    window.dispatchEvent(new MouseEvent('mousemove', { clientX, clientY, buttons: 1 }));
+    window.dispatchEvent(new PointerEvent('pointermove', { clientX, clientY, buttons: 1 }));
   });
 };
 
 const release = () => {
   act(() => {
-    window.dispatchEvent(new MouseEvent('mouseup', { button: 0 }));
+    window.dispatchEvent(new PointerEvent('pointerup', { button: 0 }));
   });
 };
 
@@ -220,7 +221,7 @@ describe('useLineNumberDragSelection', () => {
     const editor = await render();
     pressLineNumber(editor, 2);
     act(() => {
-      window.dispatchEvent(new MouseEvent('mousemove', { clientX: 20, clientY: lineY(editor, 6), buttons: 0 }));
+      window.dispatchEvent(new PointerEvent('pointermove', { clientX: 20, clientY: lineY(editor, 6), buttons: 0 }));
     });
     expect(drag?.isDragging).toBe(false);
     expect(selection).toEqual({ start: 2, end: 2 });

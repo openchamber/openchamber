@@ -25,13 +25,15 @@ type ListenerHandle = { remove: () => void | Promise<void> };
 type BarcodeScannerPlugin = {
   requestPermissions?: () => Promise<{ camera?: string } | undefined>;
   scan?: (options?: { formats?: string[] }) => Promise<{ barcodes?: ScannedBarcode[] } | undefined>;
-  startScan?: (options?: { formats?: string[] }) => Promise<void>;
+  startScan?: (options?: { formats?: string[]; resolution?: number }) => Promise<void>;
   stopScan?: () => Promise<void>;
   addListener?: (
     event: 'barcodesScanned' | 'scanError',
     cb: (info: { barcodes?: ScannedBarcode[]; message?: string }) => void,
   ) => Promise<ListenerHandle> | ListenerHandle;
 };
+
+const ANDROID_SCAN_RESOLUTION_1080P = 2;
 
 const getScannerPlugin = (): BarcodeScannerPlugin | null => {
   if (typeof window === 'undefined') return null;
@@ -106,7 +108,7 @@ const scanWithBundledAndroidScanner = async (
     if (listenerResults.some(({ status }) => status === 'rejected')) {
       finish({ status: 'failed' });
     } else if (!settled) {
-      void plugin.startScan({ formats: ['QR_CODE'] }).catch(() => finish({ status: 'failed' }));
+      void plugin.startScan({ formats: ['QR_CODE'], resolution: ANDROID_SCAN_RESOLUTION_1080P }).catch(() => finish({ status: 'failed' }));
     }
 
     return await result;

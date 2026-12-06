@@ -13,7 +13,6 @@ import {
   type ClassifierSource,
   type CustomEndpointInput,
   type RoutingConfig,
-  type RoutingHeldPermission,
   type RoutingJevSource,
   type RoutingState,
 } from '@/lib/routing/routingApi';
@@ -35,14 +34,11 @@ interface RoutingStoreState extends RoutingState {
   loaded: boolean;
   loadError: string | null;
   decisions: Record<string, RoutingDecision>;
-  held: Record<string, RoutingHeldPermission>;
   load: () => Promise<void>;
   resetForRuntime: () => void;
   applyState: (state: RoutingState) => void;
   applyAvailability: (state: { available: boolean; autoReady: boolean; jevAvailable: boolean; tokenPresent: boolean; jevSource: RoutingJevSource }) => void;
   recordDecision: (decision: RoutingDecision) => void;
-  holdPermission: (held: RoutingHeldPermission) => void;
-  releasePermission: (permissionId: string) => void;
   saveConfig: (config: RoutingConfig) => Promise<void>;
   setToken: (token: string) => Promise<void>;
   clearToken: () => Promise<void>;
@@ -55,22 +51,18 @@ interface RoutingStoreState extends RoutingState {
 
 let loadGeneration = 0;
 
-const heldRecord = (list: RoutingHeldPermission[] | undefined): Record<string, RoutingHeldPermission> =>
-  Object.fromEntries((list ?? []).map((entry) => [entry.permissionId, entry]));
-
 export const useRoutingStore = create<RoutingStoreState>()((set, get) => ({
   ...ROUTING_UNAVAILABLE,
   loaded: false,
   loadError: null,
   decisions: {},
-  held: {},
 
   load: async () => {
     const generation = ++loadGeneration;
     try {
       const state = await fetchRoutingState();
       if (generation !== loadGeneration) return;
-      set({ ...state, held: heldRecord(state.heldPermissions), loaded: true, loadError: null });
+      set({ ...state, loaded: true, loadError: null });
     } catch (error) {
       if (generation !== loadGeneration) return;
       set({ loaded: true, loadError: error instanceof Error ? error.message : String(error) });
@@ -79,11 +71,11 @@ export const useRoutingStore = create<RoutingStoreState>()((set, get) => ({
 
   resetForRuntime: () => {
     loadGeneration += 1;
-    set({ ...ROUTING_UNAVAILABLE, loaded: false, loadError: null, decisions: {}, held: {} });
+    set({ ...ROUTING_UNAVAILABLE, loaded: false, loadError: null, decisions: {} });
   },
 
   applyState: (state) => {
-    set({ ...state, held: state.heldPermissions ? heldRecord(state.heldPermissions) : get().held, loaded: true, loadError: null });
+    set({ ...state, loaded: true, loadError: null });
   },
 
   applyAvailability: ({ available, autoReady, jevAvailable, tokenPresent, jevSource }) => {
@@ -93,19 +85,6 @@ export const useRoutingStore = create<RoutingStoreState>()((set, get) => ({
 
   recordDecision: (decision) => {
     set((state) => ({ decisions: { ...state.decisions, [decision.sessionId]: decision } }));
-  },
-
-  holdPermission: (held) => {
-    set((state) => ({ held: { ...state.held, [held.permissionId]: held } }));
-  },
-
-  releasePermission: (permissionId) => {
-    set((state) => {
-      if (!(permissionId in state.held)) return state;
-      const next = { ...state.held };
-      delete next[permissionId];
-      return { held: next };
-    });
   },
 
   saveConfig: async (config) => {

@@ -227,7 +227,7 @@ const SidebarFilesTreeContent: React.FC<{ visible: boolean; currentDirectory: st
 
   return (
     <section className="flex h-full min-h-0 flex-col overflow-hidden">
-      <div className="flex h-9 shrink-0 items-center gap-1 border-t border-edge-muted px-2">
+      <div className="flex h-9 shrink-0 items-center gap-1 px-2">
         <FileTreeSearchField
           canSearchContents={canSearchContents}
           contentSearchActive={contentSearchActive}

@@ -117,6 +117,42 @@ OpenChamber ships with a few public skills catalogs (Anthropic, OpenAI, Cursor, 
 
 Settings then offers only the catalogs people add themselves, and OpenChamber won't load a built-in one even if asked directly. There's no environment variable for this, since a user can set those themselves.
 
+### Keep the desktop server from running in the background
+
+The desktop app keeps its server running after people quit it, so agents, schedules and remote access go on. To stop the server whenever the app quits, turn this off in the policy file. This works with or without enterprise mode.
+
+```json
+{
+  "desktopBackgroundServer": false
+}
+```
+
+Settings then shows the option as turned off by the administrator, and quitting the app stops the server. There's no environment variable for this, since a user can set those themselves.
+
+### Limit what agents do without asking
+
+The permission mode of a session decides which OpenCode `ask` rules still ask: Ask keeps all of them, Safety lets the safety net answer some, and Accept everything allows everything except a `deny`. Workflows can also start without approval. To keep your OpenCode `ask` rules in force, set these in the policy file. This works with or without enterprise mode.
+
+```json
+{
+  "permissionModes": ["ask", "safety"],
+  "permissionDefaultMode": "ask",
+  "workflows": {
+    "enabled": true,
+    "autoApprove": "never",
+    "webhooksReadOnly": true
+  }
+}
+```
+
+- `permissionModes` lists the modes a session may use: `ask`, `safety`, `auto`. Ask is always allowed. A session already set to another mode runs as Ask, and the mode picker offers only the listed modes.
+- `permissionDefaultMode` is the mode every new session starts in, whatever Settings says. It has to be one of `permissionModes`.
+- `workflows.enabled: false` turns the workflow tool off. With `true` or without it, people decide in Settings.
+- `workflows.autoApprove` decides when an agent's workflow starts without approval: `never`, `leads` (only from a lead session) or `always`. Without it, people decide in Settings.
+- `workflows.webhooksReadOnly: true` runs every workflow a webhook starts read-only, whatever the workflow's own `readOnly` says.
+
+OpenChamber applies these where it reads each setting, so a change to `settings.json`, by a person or by an agent, has no effect. Settings shows them as managed by your organization. The permission hook inside OpenCode reads `permissionModes` from the policy file itself, on every action. If the file is broken, sessions run as Ask, new sessions start in Ask, and workflows are off. There's no environment variable for these, since a user can set those themselves.
+
 ### Examples
 
 Put the policy file on a Mac. Run in Terminal as an administrator:
@@ -177,6 +213,7 @@ To check it worked, open Settings → Providers: an Enterprise mode notice with 
 - Interface and code fonts that load from a public CDN fall back to your system fonts. Your choice is kept for when the mode is off.
 - The [Private Relay](/private-relay/) works only through your own relay. Run a [self-hosted relay](https://github.com/openchamber/openchamber-relay) and point OpenChamber at it with `relayUrl` in the policy file or `OPENCHAMBER_RELAY_URL=wss://relay.example.com/ws`. The shared relay can't read your traffic either, since it's end-to-end encrypted, but your own keeps the connection metadata and the way into this machine inside your network. Without your own relay, devices can't be paired at all.
 - Pages the agent shares with other people by link and PIN go only through your own relay, the one set with `relayUrl` or `OPENCHAMBER_RELAY_URL`. The relay keeps only the encrypted page and answer, but the link leads there. Without your own relay, sharing doesn't exist: the agent isn't offered it and the server refuses it. Opening a page someone else shared works the same way: OpenChamber opens only links on your own relay, and without it a pasted link stays plain text.
+- Workflow webhooks are off: no outside service (GitHub, Linear or any other) can start a saved workflow, through the relay or straight to this server. Allow them with `"allowWebhooks": true` in the policy file, or `OPENCHAMBER_ALLOW_WEBHOOKS=1` where the environment turns enterprise mode on. Even then events wait only on your own relay, and a service reaches this server directly only when network access is allowed. A broken policy file keeps them off.
 - OpenChamber listens only on the machine it runs on. The desktop setting that lets other devices on the local network open the app is turned off, and the server refuses to start on a network address, whether through the CLI (`--host`, `--lan`) or the environment. If the policy file appears while the app is running, connections from other machines are dropped until the next start. Allow network access with `"allowNetworkAccess": true` in the policy file, or `OPENCHAMBER_ALLOW_NETWORK_ACCESS=1` where the environment turns enterprise mode on. Keep in mind that the connection is plain HTTP, so on a shared network anyone can read it; put a server that others reach behind [your own HTTPS](/reverse-proxy/).
 - [Extensions](/extensions/) that can send data off the machine (ones that talk to an outside API, load from outside addresses, run a background service, have what the agent says in sessions sent to that service, read sessions from OpenCode, or start sessions, answer the agent's permission requests, add instructions or ship skills for agents, or ship an OpenCode plugin, which is code running inside OpenCode itself) install only from a Git repository listed in `allowedExtensions`. An allowed extension that delivers notifications gets the generic title only, with no message text, session name or project, the same as the phone. An allowed extension that acts as a tracker gets your searches and the identifiers of the items you open, and the session comments it posts carry a fixed label and a link to the session, never what was said in it. An allowed extension that reports usage receives the credentials OpenCode holds for the providers its manifest lists, which you approved in its dialog, and nothing from your sessions. Extensions that do none of this install as usual. An installed extension from anywhere else stays off, and Settings says why. The list holds repository URLs, since an extension picks its own name; an entry ending in `/`, like `https://github.com/acme/`, allows every repository under it. On the machines of people who build extensions, `"allowLocalExtensions": true` also allows installing from a local folder. A ZIP stays closed either way. The same policy applies to `providerAccounts`. Once the user approves that permission, an allowed extension can list saved model-provider accounts and switch the active account without receiving keys or tokens.
 - Environment variables from **Settings → General** and from `opencode service set env` don't reach OpenCode, since one of them could carry a provider key. Git, the terminal and project actions still get them.

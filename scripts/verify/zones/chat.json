@@ -47,10 +47,10 @@
           "kind": "path",
           "title": "Tool rows and the answer of an agent turn render",
           "steps": [
-            {"do": "settings", "values": {"activityRenderMode": "summary"}},
             {"do": "session.create", "as": "s", "title": "Chat agent turn"},
             {"do": "session.send", "session": "s", "prompt": "Так, виправ у retry.ts."},
             {"do": "open", "session": "s"},
+            {"do": "click", "on": "chat.fold", "mods": ["alt"]},
             {"do": "see", "on": "chat.tool", "text": "Read File", "exact": true},
             {"do": "see", "on": "chat.tool", "text": "Search Files", "exact": true},
             {"do": "see", "on": "chat.tool", "text": "Edit File", "count": 2, "exact": true},
@@ -65,10 +65,10 @@
           "kind": "path",
           "title": "Clicking an Edit File row shows the edit as a diff",
           "steps": [
-            {"do": "settings", "values": {"activityRenderMode": "summary"}},
             {"do": "session.create", "as": "s", "title": "Chat tool expand"},
             {"do": "session.send", "session": "s", "prompt": "Так, виправ у retry.ts."},
             {"do": "open", "session": "s"},
+            {"do": "click", "on": "chat.fold", "mods": ["alt"]},
             {"do": "click", "on": "chat.toolRow", "text": "+3"},
             {"do": "see", "on": "chat.toolDiffLine", "text": "isAbortError"},
             {"do": "screenshot", "name": "expanded"},
@@ -124,10 +124,10 @@
     {
       "id": "live",
       "name": "A streaming answer",
-      "sources": ["packages/ui/src/components/chat/ChatContainer.tsx", "packages/ui/src/components/chat/column/ChatViewport.tsx", "packages/ui/src/components/chat/MessageList.tsx", "packages/ui/src/components/chat/ChatMessage.tsx", "packages/ui/src/components/chat/message/MessageBody.tsx", "packages/ui/src/components/chat/timeline/", "packages/ui/src/components/chat/lib/turns/streamingTailEntry.ts", "packages/ui/src/components/chat/message/parts/AssistantTextPart.tsx", "packages/ui/src/components/chat/components/ScrollToBottomButton.tsx", "packages/ui/src/components/chat/column/ComposerSlot.tsx", "packages/ui/src/hooks/useChatTimelineScroll.ts", "packages/ui/src/components/chat/lib/scroll/followScroll.ts", "packages/ui/src/components/chat/lib/scroll/followGlide.ts"],
-      "what": "While the agent answers, the text grows in place and the composer shows Stop. A reply taller than the screen stops the follow at its start and offers Scroll to bottom. While the view follows it, the transcript fades out above the composer.",
+      "sources": ["packages/ui/src/components/chat/ChatContainer.tsx", "packages/ui/src/components/chat/column/ChatViewport.tsx", "packages/ui/src/components/chat/MessageList.tsx", "packages/ui/src/components/chat/ChatMessage.tsx", "packages/ui/src/components/chat/message/MessageBody.tsx", "packages/ui/src/components/chat/timeline/", "packages/ui/src/components/chat/lib/turns/streamingTailEntry.ts", "packages/ui/src/components/chat/message/parts/AssistantTextPart.tsx", "packages/ui/src/components/chat/components/ScrollToBottomButton.tsx", "packages/ui/src/components/chat/column/ComposerSlot.tsx", "packages/ui/src/hooks/useChatTimelineScroll.ts", "packages/ui/src/components/chat/lib/scroll/followScroll.ts", "packages/ui/src/components/chat/lib/scroll/turnAnchor.ts"],
+      "what": "While the agent answers, the text grows in place and the composer shows Stop. A reply taller than the screen stops the follow at its start and offers Scroll to bottom. While the view follows it, the transcript fades out above the composer. A prompt steered into a running reply takes the top of the screen at once and stays there while the reply it interrupts keeps growing above it.",
       "reach": "Send a prompt to a model that streams for a few seconds, watch the open session.",
-      "proof": "Stop shows during the stream; after it the reply's start is on screen, Scroll to bottom is offered and brings the reply's last sentence into view. The fade is on while the reply streams and the view follows, off as soon as the reader scrolls away, and off once the reply ends.",
+      "proof": "Stop shows during the stream; after it the reply's start is on screen, Scroll to bottom is offered and brings the reply's last sentence into view. The fade is on while the reply streams and the view follows, off as soon as the reader scrolls away, and off once the reply ends. A steered prompt is on screen when it is sent, when the reply above it has finished, and after its own answer.",
       "scenarios": [
         {
           "id": "stream",
@@ -147,6 +147,44 @@
             {"do": "click", "on": "chat.scrollToBottom"},
             {"do": "see", "on": "chat.message", "text": "Fixture stream", "inView": true},
             {"do": "gone", "on": "chat.scrollToBottom"}
+          ]
+        },
+        {
+          "id": "queue-takes-top",
+          "kind": "path",
+          "title": "A queued prompt takes the top when the long reply before it ends",
+          "steps": [
+            {"do": "session.create", "as": "s", "title": "Chat queue anchor"},
+            {"do": "open", "session": "s"},
+            {"do": "session.send", "session": "s", "prompt": "Stream something", "model": "perf/stream-300cps", "wait": false},
+            {"do": "see", "on": "composer.stop"},
+            {"do": "click", "on": "composer.editor"},
+            {"do": "type", "text": "queued behind the stream"},
+            {"do": "press", "key": "Enter"},
+            {"do": "see", "on": "composer.queue", "text": "queued behind the stream"},
+            {"do": "gone", "on": "composer.queue", "timeout": 120},
+            {"do": "see", "on": "chat.userBubble", "text": "queued behind the stream", "inView": true},
+            {"do": "session.idle", "session": "s", "timeout": 60},
+            {"do": "see", "on": "chat.userBubble", "text": "queued behind the stream", "inView": true}
+          ]
+        },
+        {
+          "id": "steer-holds",
+          "kind": "path",
+          "title": "A prompt steered into a streaming reply takes the top and stays in view while the reply grows above it",
+          "steps": [
+            {"do": "session.create", "as": "s", "title": "Chat steer"},
+            {"do": "open", "session": "s"},
+            {"do": "session.send", "session": "s", "prompt": "Stream something", "model": "perf/stream-300cps", "wait": false},
+            {"do": "see", "on": "composer.stop"},
+            {"do": "click", "on": "composer.editor"},
+            {"do": "type", "text": "steer into the stream"},
+            {"do": "press", "key": "Enter"},
+            {"do": "see", "on": "composer.queue", "text": "steer into the stream"},
+            {"do": "click", "on": "composer.queueButton", "text": "send"},
+            {"do": "see", "on": "chat.userBubble", "text": "steer into the stream", "inView": true},
+            {"do": "session.idle", "session": "s", "timeout": 120},
+            {"do": "see", "on": "chat.userBubble", "text": "steer into the stream", "inView": true}
           ]
         },
         {
@@ -171,7 +209,7 @@
     {
       "id": "scroll",
       "name": "Scrolling a long chat",
-      "sources": ["packages/ui/src/components/chat/ChatContainer.tsx", "packages/ui/src/components/chat/column/ChatViewport.tsx", "packages/ui/src/components/chat/MessageList.tsx", "packages/ui/src/components/chat/ChatMessage.tsx", "packages/ui/src/components/chat/message/MessageBody.tsx", "packages/ui/src/components/chat/timeline/", "packages/ui/src/components/chat/column/useColumnTimelineScroll.ts", "packages/ui/src/components/chat/column/useColumnHistory.ts", "packages/ui/src/components/chat/column/ComposerSlot.tsx", "packages/ui/src/components/chat/components/ScrollToBottomButton.tsx", "packages/ui/src/hooks/useChatTimelineScroll.ts", "packages/ui/src/components/chat/lib/scroll/followScroll.ts", "packages/ui/src/components/chat/lib/scroll/followGlide.ts", "packages/ui/src/components/chat/lib/scroll/sessionScrollMemory.ts", "packages/ui/src/components/chat/lib/scroll/timelineScrollAnchoring.ts", "packages/ui/src/components/chat/lib/scroll/timelineScrollIntent.ts", "packages/ui/src/components/chat/engine/transcriptList.ts"],
+      "sources": ["packages/ui/src/components/chat/ChatContainer.tsx", "packages/ui/src/components/chat/column/ChatViewport.tsx", "packages/ui/src/components/chat/MessageList.tsx", "packages/ui/src/components/chat/ChatMessage.tsx", "packages/ui/src/components/chat/message/MessageBody.tsx", "packages/ui/src/components/chat/timeline/", "packages/ui/src/components/chat/column/useColumnTimelineScroll.ts", "packages/ui/src/components/chat/column/useColumnHistory.ts", "packages/ui/src/components/chat/column/ComposerSlot.tsx", "packages/ui/src/components/chat/components/ScrollToBottomButton.tsx", "packages/ui/src/hooks/useChatTimelineScroll.ts", "packages/ui/src/components/chat/lib/scroll/followScroll.ts", "packages/ui/src/components/chat/lib/scroll/turnAnchor.ts", "packages/ui/src/components/chat/lib/scroll/sessionScrollMemory.ts", "packages/ui/src/components/chat/lib/scroll/timelineScrollAnchoring.ts", "packages/ui/src/components/chat/lib/scroll/timelineScrollIntent.ts", "packages/ui/src/components/chat/engine/transcriptList.ts"],
       "what": "A long session opens at its end; scrolled up, an arrow brings the reader back to the end. Scrolled to the start, the older history that was not loaded on opening (past the first 100 messages) loads.",
       "reach": "Open a session with several turns, scroll up.",
       "proof": "The last answer is on screen after opening, Scroll to bottom appears after scrolling up and brings the end back. In a session longer than the first page, scrolling to the start brings its first prompt.",
@@ -342,6 +380,7 @@
             {"do": "session.create", "as": "s", "title": "Tools shell output"},
             {"do": "session.send", "session": "s", "prompt": "Print the verify banner in the shell."},
             {"do": "open", "session": "s"},
+            {"do": "click", "on": "chat.fold", "mods": ["alt"]},
             {"do": "see", "on": "chat.toolRow", "text": "Shell"},
             {"do": "see", "on": "chat.message", "text": "verify-banner-42", "count": 0, "timeout": 1},
             {"do": "click", "on": "chat.toolRow", "text": "Shell"},
@@ -360,6 +399,7 @@
             {"do": "session.create", "as": "s", "title": "Tools keyboard"},
             {"do": "session.send", "session": "s", "prompt": "Print the verify banner in the shell."},
             {"do": "open", "session": "s"},
+            {"do": "click", "on": "chat.fold", "mods": ["alt"]},
             {"do": "click", "on": "chat.toolRow", "text": "Shell"},
             {"do": "see", "on": "chat.message", "text": "verify-banner-42"},
             {"do": "press", "key": "Enter"},
@@ -376,6 +416,7 @@
             {"do": "session.create", "as": "s", "title": "Tools write"},
             {"do": "session.send", "session": "s", "prompt": "Write the verify notes file."},
             {"do": "open", "session": "s"},
+            {"do": "click", "on": "chat.fold", "mods": ["alt"]},
             {"do": "see", "on": "chat.toolRow", "text": "+5"},
             {"do": "see", "on": "chat.toolDiffLine", "text": "second-note-line", "count": 0, "timeout": 1},
             {"do": "click", "on": "chat.toolRow", "text": "Write File"},
@@ -390,6 +431,7 @@
             {"do": "session.create", "as": "s", "title": "Tools tasks"},
             {"do": "session.send", "session": "s", "prompt": "Plan the verify work as a task list."},
             {"do": "open", "session": "s"},
+            {"do": "click", "on": "chat.fold", "mods": ["alt"]},
             {"do": "see", "on": "chat.toolRow", "text": "1/3 · Patch the verify retry"},
             {"do": "see", "on": "chat.message", "text": "Rerun the verify suite", "count": 0, "timeout": 1},
             {"do": "click", "on": "chat.toolRow", "text": "Tasks"},
@@ -406,6 +448,7 @@
             {"do": "session.send", "session": "s", "prompt": "Edit the verify marker that is not in retry.ts."},
             {"do": "open", "session": "s"},
             {"do": "see", "on": "chat.message", "text": "Could not find oldString", "count": 0, "timeout": 1},
+            {"do": "click", "on": "chat.fold", "mods": ["alt"]},
             {"do": "click", "on": "chat.toolRow", "text": "Edit File"},
             {"do": "see", "on": "chat.message", "text": "Error:"},
             {"do": "see", "on": "chat.message", "text": "Could not find oldString in src/api/retry.ts"}
@@ -419,6 +462,7 @@
             {"do": "session.create", "as": "s", "title": "Tools json"},
             {"do": "session.send", "session": "s", "prompt": "Return the verify owners as JSON."},
             {"do": "open", "session": "s"},
+            {"do": "click", "on": "chat.fold", "mods": ["alt"]},
             {"do": "click", "on": "chat.toolRow", "text": "Script"},
             {"do": "click", "on": "chat.toolJsonView", "view": "navigable"},
             {"do": "see", "on": "chat.message", "text": "owner-ALPHA · { revision: 3 }"},
@@ -443,6 +487,7 @@
             {"do": "session.create", "as": "s", "title": "Tools opencode call"},
             {"do": "session.send", "session": "s", "prompt": "List the verify worktrees."},
             {"do": "open", "session": "s"},
+            {"do": "click", "on": "chat.fold", "mods": ["alt"]},
             {"do": "see", "on": "chat.toolRow", "text": "OpenCode"},
             {"do": "see", "on": "chat.toolRow", "text": "Listed worktrees"},
             {"do": "click", "on": "chat.toolRow", "text": "Listed worktrees"},
@@ -464,6 +509,7 @@
             {"do": "session.create", "as": "s", "title": "Tools openchamber call"},
             {"do": "session.send", "session": "s", "prompt": "Save the verify note to the project knowledge."},
             {"do": "open", "session": "s"},
+            {"do": "click", "on": "chat.fold", "mods": ["alt"]},
             {"do": "see", "on": "chat.toolRow", "text": "Knowledge"},
             {"do": "see", "on": "chat.toolRow", "text": "knowledge.save"},
             {"do": "click", "on": "chat.toolRow", "text": "Knowledge"},
@@ -480,11 +526,11 @@
           "kind": "path",
           "title": "Opening a Search Files row shows what it searched for and what it found",
           "steps": [
-            {"do": "settings", "values": {"activityRenderMode": "summary"}},
             {"do": "session.create", "as": "s", "title": "Tools search"},
             {"do": "session.send", "session": "s", "prompt": "Так, виправ у retry.ts."},
             {"do": "open", "session": "s"},
             {"do": "see", "on": "chat.message", "text": "Found 7 matches", "count": 0, "timeout": 1},
+            {"do": "click", "on": "chat.fold", "mods": ["alt"]},
             {"do": "click", "on": "chat.toolRow", "text": "Search Files"},
             {"do": "see", "on": "chat.message", "text": "Pattern: withRetry"},
             {"do": "see", "on": "chat.message", "text": "Found 7 matches"}
@@ -498,6 +544,7 @@
             {"do": "session.create", "as": "s", "title": "Tools script calls"},
             {"do": "session.send", "session": "s", "prompt": "List the verify worktrees twice in one script."},
             {"do": "open", "session": "s"},
+            {"do": "click", "on": "chat.fold", "mods": ["alt"]},
             {"do": "see", "on": "chat.toolRow", "text": "Listed worktrees ×2"},
             {"do": "click", "on": "chat.toolRow", "text": "Listed worktrees ×2"},
             {"do": "see", "on": "chat.message", "text": "const second = await tools.opencode.worktree_list()"},
@@ -513,6 +560,7 @@
             {"do": "session.create", "as": "s", "title": "Tools script truncated"},
             {"do": "session.send", "session": "s", "prompt": "Print the long verify report from a script."},
             {"do": "open", "session": "s"},
+            {"do": "click", "on": "chat.fold", "mods": ["alt"]},
             {"do": "click", "on": "chat.toolRow", "text": "Script"},
             {"do": "see", "on": "chat.message", "text": "Output was truncated — "},
             {"do": "see", "on": "chat.message", "text": "/tool-output/", "pathText": true}
@@ -526,6 +574,7 @@
             {"do": "session.create", "as": "s", "title": "Tools openchamber failure"},
             {"do": "session.send", "session": "s", "prompt": "Delete the verify note that does not exist."},
             {"do": "open", "session": "s"},
+            {"do": "click", "on": "chat.fold", "mods": ["alt"]},
             {"do": "see", "on": "chat.toolRow", "text": "knowledge.delete"},
             {"do": "click", "on": "chat.toolRow", "text": "knowledge.delete"},
             {"do": "see", "on": "chat.message", "text": "Note not found: verify-missing-note"},
@@ -550,6 +599,7 @@
             {"do": "session.create", "as": "s", "title": "Tools open file"},
             {"do": "session.send", "session": "s", "prompt": "Write the verify notes file."},
             {"do": "open", "session": "s"},
+            {"do": "click", "on": "chat.fold", "mods": ["alt"]},
             {"do": "click", "on": "chat.toolOpenFile"},
             {"do": "see", "on": "files.tab", "text": "verify-notes.md"},
             {"do": "see", "on": "files.preview", "text": "second-note-line"}
@@ -560,10 +610,10 @@
           "kind": "path",
           "title": "Open file diff on an opened Edit File row shows the file in Changes",
           "steps": [
-            {"do": "settings", "values": {"activityRenderMode": "summary"}},
             {"do": "session.create", "as": "s", "title": "Tools open diff"},
             {"do": "session.send", "session": "s", "prompt": "Так, виправ у retry.ts."},
             {"do": "open", "session": "s"},
+            {"do": "click", "on": "chat.fold", "mods": ["alt"]},
             {"do": "click", "on": "chat.toolRow", "text": "+3"},
             {"do": "see", "on": "chat.toolDiffLine", "text": "isAbortError"},
             {"do": "see", "on": "diff.file", "text": "retry.ts", "count": 0, "timeout": 1},
@@ -577,10 +627,10 @@
           "kind": "path",
           "title": "Open file at first change on an opened Edit File row opens the file in Files scrolled to that line",
           "steps": [
-            {"do": "settings", "values": {"activityRenderMode": "summary"}},
             {"do": "session.create", "as": "s", "title": "Tools open at change"},
             {"do": "session.send", "session": "s", "prompt": "Так, виправ у retry.ts."},
             {"do": "open", "session": "s"},
+            {"do": "click", "on": "chat.fold", "mods": ["alt"]},
             {"do": "click", "on": "chat.toolRow", "text": "+3"},
             {"do": "see", "on": "chat.toolDiffLine", "text": "isAbortError"},
             {"do": "hover", "on": "chat.toolRow", "text": "+3"},
@@ -595,10 +645,10 @@
           "kind": "path",
           "title": "The side-by-side switch on an opened Edit File row shows the edit in two columns and back in one",
           "steps": [
-            {"do": "settings", "values": {"activityRenderMode": "summary"}},
             {"do": "session.create", "as": "s", "title": "Tools diff layout"},
             {"do": "session.send", "session": "s", "prompt": "Так, виправ у retry.ts."},
             {"do": "open", "session": "s"},
+            {"do": "click", "on": "chat.fold", "mods": ["alt"]},
             {"do": "click", "on": "chat.toolRow", "text": "+3"},
             {"do": "see", "on": "diff.unified"},
             {"do": "hover", "on": "chat.toolRow", "text": "+3"},
@@ -619,6 +669,7 @@
             {"do": "session.create", "as": "s", "title": "Tools patch"},
             {"do": "session.send", "session": "s", "prompt": "Add the two verify patch notes.", "model": "perf/gpt-5-scripted"},
             {"do": "open", "session": "s"},
+            {"do": "click", "on": "chat.fold", "mods": ["alt"]},
             {"do": "see", "on": "chat.toolRow", "text": "patch-one.md"},
             {"do": "see", "on": "chat.toolRow", "text": "patch-two.md"},
             {"do": "see", "on": "chat.toolOpenDiff", "count": 0, "timeout": 1},
@@ -702,6 +753,7 @@
           "kind": "path",
           "title": "A subagent row opens to the subagent's answer, and its arrow opens the subagent's session",
           "steps": [
+            {"do": "settings", "values": {"keepEarlierReplies": false}},
             {"do": "session.create", "as": "s", "title": "Tools subagent"},
             {"do": "session.send", "session": "s", "prompt": "Ask a subagent about the TypeScript bump."},
             {"do": "open", "session": "s"},
@@ -1527,29 +1579,24 @@
     },
     {
       "id": "activity",
-      "name": "Collapsed activity",
-      "sources": ["packages/ui/src/components/chat/ChatContainer.tsx", "packages/ui/src/components/chat/column/ChatViewport.tsx", "packages/ui/src/components/chat/MessageList.tsx", "packages/ui/src/components/chat/ChatMessage.tsx", "packages/ui/src/components/chat/message/MessageBody.tsx", "packages/ui/src/components/chat/timeline/", "packages/ui/src/components/chat/engine/native/rows/turnFold.ts", "packages/ui/src/components/chat/components/LiveActivityCollapse.tsx", "packages/ui/src/components/chat/components/useTurnFold.ts", "packages/ui/src/components/chat/lib/turns/timelineRows.ts", "packages/ui/src/components/sections/openchamber/ChatSettings.tsx"],
-      "what": "In Collapsed activity mode a finished turn hides its steps under one line naming what it did, which opens and closes them; an opened turn stays open when the reader comes back to the session, and a search hit inside a closed turn opens it. Grouped shows the agent's text in order, with the calls between behind one line per phase.",
-      "reach": "Settings > Chat > Activity: Collapsed or Grouped, then open a session where the agent read, searched, edited and ran a command; Cmd/Ctrl+F searches the open chat.",
-      "proof": "The tool rows are hidden until Activity is clicked and hidden again on the second click; after visiting four other sessions Activity is still open; searching a step's text opens Activity and shows the step. In Grouped the agent's earlier lines show in order, during a running turn too, and a group's calls show once its line is opened.",
+      "name": "The fold of a turn's work",
+      "sources": ["packages/ui/src/components/chat/ChatContainer.tsx", "packages/ui/src/components/chat/column/ChatViewport.tsx", "packages/ui/src/components/chat/MessageList.tsx", "packages/ui/src/components/chat/ChatMessage.tsx", "packages/ui/src/components/chat/message/MessageBody.tsx", "packages/ui/src/components/chat/timeline/", "packages/ui/src/components/chat/engine/native/rows/turnFold.ts", "packages/ui/src/components/chat/lib/turns/timelineRows.ts", "packages/ui/src/components/sections/openchamber/ChatSettings.tsx"],
+      "what": "A finished turn hides its steps under one header line naming what it did (Worked · summary). A click on it opens the turn's text and group lines, an Alt-click opens every tool row too, and a plain click closes it all. An opened turn stays open when the reader comes back to the session, and a search hit inside a closed turn opens it. While a turn runs, its latest steps stay in view and the earlier ones are counted in the header.",
+      "reach": "Open a session where the agent read, searched, edited and ran a command; Cmd/Ctrl+F searches the open chat.",
+      "proof": "The tool rows are hidden until the header is Alt-clicked and hidden again on a plain click; the agent's earlier lines show once the header is opened; after visiting four other sessions the fold is still open; searching a step's text opens the fold and shows the step. During a running turn the newest steps show and the header counts the folded ones.",
       "scenarios": [
         {
           "id": "toggle",
           "kind": "path",
-          "title": "Activity opens and closes a finished turn's tool rows",
+          "title": "The header opens and closes a finished turn's tool rows",
           "steps": [
-            {"do": "open"},
-            {"do": "click", "on": "sidebar.settings"},
-            {"do": "click", "on": "dialog.button", "text": "Chat", "exact": true},
-            {"do": "click", "on": "settings.chip", "item": "chat.activity-default", "text": "Collapsed"},
-            {"do": "see", "on": "settings.chipOn", "item": "chat.activity-default", "text": "Collapsed"},
             {"do": "session.create", "as": "s", "title": "Chat activity toggle"},
             {"do": "session.send", "session": "s", "prompt": "Так, виправ у retry.ts."},
             {"do": "open", "session": "s"},
             {"do": "see", "on": "chat.answer", "text": "Змінені файли"},
             {"do": "see", "on": "chat.fold"},
             {"do": "see", "on": "chat.tool", "text": "Read File", "exact": true, "count": 0, "timeout": 1},
-            {"do": "click", "on": "chat.fold"},
+            {"do": "click", "on": "chat.fold", "mods": ["alt"]},
             {"do": "see", "on": "chat.tool", "text": "Read File", "exact": true},
             {"do": "see", "on": "chat.tool", "text": "Shell", "exact": true},
             {"do": "click", "on": "chat.fold"},
@@ -1559,48 +1606,35 @@
         {
           "id": "with-text",
           "kind": "path",
-          "title": "Grouped keeps what the agent wrote between its steps in view",
+          "title": "Opening a finished turn shows what the agent wrote between its steps",
           "steps": [
-            {"do": "open"},
-            {"do": "click", "on": "sidebar.settings"},
-            {"do": "click", "on": "dialog.button", "text": "Chat", "exact": true},
-            {"do": "click", "on": "settings.chip", "item": "chat.activity-default", "text": "Grouped"},
-            {"do": "see", "on": "settings.chipOn", "item": "chat.activity-default", "text": "Grouped"},
             {"do": "session.create", "as": "s", "title": "Chat activity with text"},
             {"do": "session.send", "session": "s", "prompt": "Так, виправ у retry.ts."},
             {"do": "open", "session": "s"},
             {"do": "see", "on": "chat.answer", "text": "Змінені файли"},
-            {"do": "see", "on": "chat.paragraph", "text": "Перечитаю хелпер", "inView": true},
-            {"do": "see", "on": "chat.message", "text": "Перечитаю хелпер"}
+            {"do": "see", "on": "chat.paragraph", "text": "Перечитаю хелпер", "count": 0, "timeout": 1},
+            {"do": "click", "on": "chat.fold"},
+            {"do": "see", "on": "chat.paragraph", "text": "Перечитаю хелпер", "inView": true}
           ]
         },
         {
           "id": "with-text-live",
           "kind": "path",
-          "title": "Grouped keeps the agent's earlier text in view while it is still working",
+          "title": "A running turn shows its latest steps and counts the earlier ones in the header",
           "steps": [
-            {"do": "open"},
-            {"do": "click", "on": "sidebar.settings"},
-            {"do": "click", "on": "dialog.button", "text": "Chat", "exact": true},
-            {"do": "click", "on": "settings.chip", "item": "chat.activity-default", "text": "Grouped"},
-            {"do": "see", "on": "settings.chipOn", "item": "chat.activity-default", "text": "Grouped"},
             {"do": "session.create", "as": "s", "title": "Chat activity with text live"},
             {"do": "open", "session": "s"},
             {"do": "session.send", "session": "s", "prompt": "List the files", "model": "perf/agent-20tools-wait3000ms-300cps", "wait": false},
             {"do": "see", "on": "chat.paragraph", "text": "Step 9 of 20", "timeout": 90},
-            {"do": "see", "on": "chat.paragraph", "text": "Step 1 of 20", "inView": true}
+            {"do": "see", "on": "chat.fold", "text": "folded"},
+            {"do": "see", "on": "chat.paragraph", "text": "Step 1 of 20", "exact": true, "count": 0, "timeout": 1}
           ]
         },
         {
           "id": "remount",
           "kind": "path",
-          "title": "An opened Activity is still open after the chat showed four other sessions",
+          "title": "An opened fold is still open after the chat showed four other sessions",
           "steps": [
-            {"do": "open"},
-            {"do": "click", "on": "sidebar.settings"},
-            {"do": "click", "on": "dialog.button", "text": "Chat", "exact": true},
-            {"do": "click", "on": "settings.chip", "item": "chat.activity-default", "text": "Collapsed"},
-            {"do": "see", "on": "settings.chipOn", "item": "chat.activity-default", "text": "Collapsed"},
             {"do": "session.create", "as": "s", "title": "Chat activity remount"},
             {"do": "session.send", "session": "s", "prompt": "Так, виправ у retry.ts."},
             {"do": "session.create", "as": "o1", "title": "Chat other 1"},
@@ -1613,7 +1647,7 @@
             {"do": "session.send", "session": "o4", "prompt": "Bump TypeScript to 5.7 and fix whatever breaks."},
             {"do": "open", "session": "s"},
             {"do": "see", "on": "chat.answer", "text": "Змінені файли"},
-            {"do": "click", "on": "chat.fold"},
+            {"do": "click", "on": "chat.fold", "mods": ["alt"]},
             {"do": "see", "on": "chat.tool", "text": "Read File", "exact": true},
             {"do": "click", "on": "sidebar.row", "session": "o1"},
             {"do": "see", "on": "chat.userBubble", "text": "Чому білд у CI падає"},
@@ -1632,13 +1666,8 @@
         {
           "id": "search-reveal",
           "kind": "path",
-          "title": "A search hit in a closed Activity opens it and shows the step",
+          "title": "A search hit in a closed fold opens it and shows the step",
           "steps": [
-            {"do": "open"},
-            {"do": "click", "on": "sidebar.settings"},
-            {"do": "click", "on": "dialog.button", "text": "Chat", "exact": true},
-            {"do": "click", "on": "settings.chip", "item": "chat.activity-default", "text": "Collapsed"},
-            {"do": "see", "on": "settings.chipOn", "item": "chat.activity-default", "text": "Collapsed"},
             {"do": "session.create", "as": "s", "title": "Chat activity search"},
             {"do": "session.send", "session": "s", "prompt": "Так, виправ у retry.ts."},
             {"do": "open", "session": "s"},
@@ -1883,11 +1912,11 @@
           "kind": "path",
           "title": "Text between steps in Grouped mode has the selection menu, after the turn and while it runs",
           "steps": [
-            {"do": "settings", "values": {"activityRenderMode": "grouped"}},
             {"do": "session.create", "as": "s", "title": "Chat selection kept text"},
             {"do": "session.send", "session": "s", "prompt": "Так, виправ у retry.ts."},
             {"do": "open", "session": "s"},
             {"do": "see", "on": "chat.answer", "text": "Змінені файли"},
+            {"do": "click", "on": "chat.fold", "mods": ["alt"]},
             {"do": "click", "on": "chat.paragraph", "text": "Перечитаю хелпер", "clicks": 2},
             {"do": "see", "on": "chat.selectionMenu", "text": "Comment", "count": 1},
             {"do": "session.create", "as": "live", "title": "Chat selection kept text live"},
@@ -1930,12 +1959,13 @@
           "kind": "path",
           "title": "Thinking shows as folded blocks with reasoning traces on and disappears with them off",
           "steps": [
-            {"do": "settings", "values": {"showReasoningTraces": true, "activityRenderMode": "summary"}},
+            {"do": "settings", "values": {"showReasoningTraces": true}},
             {"do": "session.create", "as": "s", "title": "Chat reasoning"},
             {"do": "session.send", "session": "s", "prompt": "Так, виправ у retry.ts."},
             {"do": "open", "session": "s"},
             {"do": "see", "on": "chat.answer", "text": "Змінені файли"},
             {"do": "wheel", "on": "chat.scroller", "dy": -3000, "times": 2},
+            {"do": "click", "on": "chat.fold", "mods": ["alt"]},
             {"do": "see", "on": "chat.reasoning", "text": "Сигнал треба прокинути в sleep"},
             {"do": "see", "on": "chat.reasoning", "count": 2},
             {"do": "settings", "values": {"showReasoningTraces": false}},
@@ -1956,6 +1986,7 @@
             {"do": "session.send", "session": "s", "prompt": "Так, виправ у retry.ts."},
             {"do": "open", "session": "s"},
             {"do": "see", "on": "chat.answer", "text": "Змінені файли"},
+            {"do": "click", "on": "chat.fold", "mods": ["alt"]},
             {"do": "see", "on": "chat.message", "text": "Сигнал треба прокинути в sleep"},
             {"do": "see", "on": "chat.reasoning", "count": 0, "timeout": 1}
           ]
@@ -1981,6 +2012,7 @@
             {"do": "open", "session": "s"},
             {"do": "see", "on": "chat.answer", "text": "Змінені файли"},
             {"do": "clipboard", "set": "clipboard before the copy"},
+            {"do": "click", "on": "chat.fold", "mods": ["alt"]},
             {"do": "hover", "on": "chat.message", "text": "Перечитаю хелпер"},
             {"do": "click", "on": "chat.stepCopy", "index": 0},
             {"do": "clipboard", "equals": "Перечитаю хелпер і гляну, хто його викликає, перш ніж правити."}
@@ -2334,6 +2366,7 @@
             {"do": "session.send", "session": "s", "prompt": "Return the verification attachments."},
             {"do": "open", "session": "s"},
             {"do": "see", "on": "chat.answer", "text": "The verification attachments are ready.", "timeout": 90},
+            {"do": "click", "on": "chat.fold", "mods": ["alt"]},
             {"do": "click", "on": "chat.anyToolRow", "text": "echo verify-attachments"},
             {"do": "see", "on": "chat.attachmentTile", "text": "attachment-report.pdf"},
             {"do": "see", "on": "chat.attachmentTile", "text": "attachment-note.txt"},
@@ -2386,6 +2419,7 @@
             {"do": "session.send", "session": "s", "prompt": "Return the verification attachments."},
             {"do": "open", "session": "s"},
             {"do": "see", "on": "chat.answer", "text": "The verification attachments are ready.", "timeout": 90},
+            {"do": "click", "on": "chat.fold", "mods": ["alt"]},
             {"do": "click", "on": "chat.anyToolRow", "text": "echo verify-attachments"},
             {"do": "click", "on": "chat.attachmentTile", "text": "attachment-note.txt", "dismissToasts": true},
             {"do": "see", "on": "dialog", "text": "Preview of the verification note."},
@@ -2519,7 +2553,6 @@
           "kind": "path",
           "title": "Session notices show in an answer, reveal Markdown details, and link a pull request",
           "steps": [
-            {"do": "settings", "values": {"activityRenderMode": "collapsed"}},
             {"do": "file.write", "path": "session-notice-trigger.txt", "content": "Sample release notes"},
             {"do": "file.write", "path": "release-folder/README.md", "content": "Sample destination folder"},
             {"do": "file.write", "path": ".opencode/plugins/verify-session-notices/index.js", "content": [
@@ -2571,7 +2604,7 @@
     {
       "id": "page-cards",
       "name": "Rendered pages between steps",
-      "sources": ["packages/ui/src/components/chat/ChatContainer.tsx", "packages/ui/src/components/chat/column/ChatViewport.tsx", "packages/ui/src/components/chat/MessageList.tsx", "packages/ui/src/components/chat/ChatMessage.tsx", "packages/ui/src/components/chat/message/MessageBody.tsx", "packages/ui/src/components/chat/timeline/", "packages/ui/src/components/chat/lib/turns/timelineRows.ts", "packages/ui/src/components/chat/engine/native/rows/turnFold.ts", "packages/ui/src/components/chat/engine/native/rows/turnPages.tsx", "packages/ui/src/components/chat/engine/native/rows/rowView.ts", "packages/ui/src/components/chat/engine/native/assistant/assistantParts.tsx", "packages/ui/src/components/chat/message/parts/HtmlRenderFrame.tsx"],
+      "sources": ["packages/ui/src/components/chat/ChatContainer.tsx", "packages/ui/src/components/chat/column/ChatViewport.tsx", "packages/ui/src/components/chat/MessageList.tsx", "packages/ui/src/components/chat/ChatMessage.tsx", "packages/ui/src/components/chat/message/MessageBody.tsx", "packages/ui/src/components/chat/timeline/", "packages/ui/src/components/chat/lib/turns/timelineRows.ts", "packages/ui/src/components/chat/engine/native/rows/turnFold.ts", "packages/ui/src/components/chat/engine/native/rows/rowView.ts", "packages/ui/src/components/chat/engine/native/assistant/assistantParts.tsx", "packages/ui/src/components/chat/message/parts/HtmlRenderFrame.tsx"],
       "what": "A page the assistant shows appears between the steps of its turn and stays visible after the answer.",
       "reach": "Use Collapsed activity with the live preview on, and ask the assistant to show a page while it works.",
       "proof": "Exactly one page card appears between the two steps in the live preview. After the turn settles it remains above the final answer with Activity closed or open.",
@@ -2581,7 +2614,7 @@
           "kind": "path",
           "title": "A rendered page sits between live steps and stays above the final answer",
           "steps": [
-            {"do": "settings", "values": {"chatRenderMode": "live", "activityRenderMode": "collapsed", "showLiveActivityPreview": true}},
+            {"do": "settings", "values": {"chatRenderMode": "live"}},
             {"do": "session.create", "as": "s", "title": "Release checklist page"},
             {"do": "open", "session": "s"},
             {"do": "session.send", "session": "s", "prompt": "Show the release checklist between verification steps.", "wait": false},
@@ -2599,7 +2632,7 @@
             {"do": "click", "on": "chat.fold", "dismissToasts": true},
             {"do": "see", "on": "chat.foldOpen"},
             {"do": "above", "on": "chat.paragraph", "text": "Reading the release notes first.", "to": {"on": "chat.renderedPage", "title": "Release checklist"}},
-            {"do": "above", "on": "chat.paragraph", "text": "Checking the release gate next.", "to": {"on": "chat.renderedPage", "title": "Release checklist"}},
+            {"do": "above", "on": "chat.renderedPage", "title": "Release checklist", "to": {"on": "chat.paragraph", "text": "Checking the release gate next."}},
             {"do": "above", "on": "chat.renderedPage", "title": "Release checklist", "to": {"on": "chat.paragraph", "text": "The release checks are complete."}},
               {"do": "see", "on": "chat.renderedPage", "title": "Release checklist", "count": 1}
           ]
@@ -2745,11 +2778,12 @@
           "kind": "path",
           "title": "Clicking Thinking shows the reasoning and folds it again",
           "steps": [
-            {"do": "settings", "values": {"showReasoningTraces": true, "collapsibleThinkingBlocks": true, "activityRenderMode": "summary"}},
+            {"do": "settings", "values": {"showReasoningTraces": true, "collapsibleThinkingBlocks": true}},
             {"do": "session.create", "as": "s", "title": "Reasoning disclosure"},
             {"do": "session.send", "session": "s", "prompt": "Так, виправ у retry.ts."},
             {"do": "open", "session": "s"},
             {"do": "see", "on": "chat.answer", "text": "Змінені файли"},
+            {"do": "click", "on": "chat.fold", "mods": ["alt"]},
             {"do": "see", "on": "chat.reasoning", "text": "Сигнал треба прокинути в sleep"},
             {"do": "gone", "on": "chat.reasoningBody", "text": "Сигнал треба прокинути в sleep"},
             {"do": "click", "on": "chat.reasoning", "text": "Сигнал треба прокинути в sleep", "dismissToasts": true},
@@ -2764,7 +2798,7 @@
           "kind": "path",
           "title": "A Thinking block opened during the stream keeps new reasoning in view",
           "steps": [
-            {"do": "settings", "values": {"showReasoningTraces": true, "collapsibleThinkingBlocks": true, "expandReasoningWhileStreaming": false, "activityRenderMode": "summary"}},
+            {"do": "settings", "values": {"showReasoningTraces": true, "collapsibleThinkingBlocks": true, "expandReasoningWhileStreaming": false}},
             {"do": "session.create", "as": "s", "title": "Live reasoning"},
             {"do": "open", "session": "s"},
             {"do": "session.send", "session": "s", "prompt": "Check the migration batches one by one.", "model": "perf/stream-100cps", "wait": false},
@@ -2791,7 +2825,7 @@
           "kind": "path",
           "title": "Hovering the answer Copy button, changed-files +1 and Write File arrow shows their labels",
           "steps": [
-            {"do": "settings", "values": {"activityRenderMode": "summary", "showTurnChangedFiles": true}},
+            {"do": "settings", "values": {"showTurnChangedFiles": true}},
             {"do": "session.create", "as": "s", "title": "Chat control tooltips"},
             {"do": "session.send", "session": "s", "prompt": "Add a locale file for each language we ship."},
             {"do": "open", "session": "s"},
@@ -2801,6 +2835,7 @@
             {"do": "see", "on": "tooltip", "text": "Copy answer", "exact": true, "inView": true},
             {"do": "hover", "on": "chat.changedFilesToggle", "expanded": "false", "text": "+1", "exact": true},
             {"do": "see", "on": "tooltip", "text": "Other changed files (1)", "exact": true, "inView": true},
+            {"do": "click", "on": "chat.fold", "mods": ["alt"]},
             {"do": "hover", "on": "chat.fileToolQuickOpen", "name": "de.json"},
             {"do": "see", "on": "tooltip", "text": "Open file", "exact": true, "inView": true}
           ]
@@ -2810,7 +2845,6 @@
           "kind": "path",
           "title": "Hovering a file tile in an expanded tool result shows its name",
           "steps": [
-            {"do": "settings", "values": {"activityRenderMode": "summary"}},
             {"do": "file.write", "path": ".opencode/plugins/verify-tooltip-attachment/index.js", "content": [
               "export default { id: 'verify-tooltip-attachment', async setup(ctx) {",
               "  await ctx.tool.hook('execute.after', (event) => {",
@@ -2831,6 +2865,7 @@
             {"do": "session.create", "as": "s", "title": "Tool attachment tooltip"},
             {"do": "session.send", "session": "s", "prompt": "Write the verify notes file."},
             {"do": "open", "session": "s"},
+            {"do": "click", "on": "chat.fold", "mods": ["alt"]},
             {"do": "click", "on": "chat.fileToolRow", "name": "verify-notes.md", "dismissToasts": true},
             {"do": "see", "on": "chat.toolAttachmentTile", "name": "tooltip-note.txt"},
             {"do": "hover", "on": "chat.answer", "text": "The notes file is written"},
@@ -2853,12 +2888,12 @@
           "kind": "path",
           "title": "Both Read File buttons open their own file in Files",
           "steps": [
-            {"do": "settings", "values": {"activityRenderMode": "summary"}},
             {"do": "file.write", "path": "arrival.md", "content": "# Arrival starts at dawn\n"},
             {"do": "file.write", "path": "departure.md", "content": "# Departure leaves at dusk\n"},
             {"do": "session.create", "as": "s", "title": "Read two files"},
             {"do": "session.send", "session": "s", "prompt": "Read the two verification notes."},
             {"do": "open", "session": "s"},
+            {"do": "click", "on": "chat.fold", "mods": ["alt"]},
             {"do": "see", "on": "chat.readFileButton", "name": "arrival.md", "text": "arrival.md", "exact": true, "count": 1},
             {"do": "see", "on": "chat.readFileButton", "name": "departure.md", "text": "departure.md", "exact": true, "count": 1},
             {"do": "click", "on": "chat.readFileButton", "name": "arrival.md", "dismissToasts": true},

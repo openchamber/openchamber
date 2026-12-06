@@ -30,6 +30,7 @@ import {
   type PreferenceFields,
   VSCODE_SETTINGS_SURFACE,
 } from './settings-files';
+import { parseJsonFileText } from '../../web/server/lib/shared/json-values.js';
 
 const SETTINGS_KEY = 'openchamber.settings';
 const OPENCHAMBER_SHARED_SETTINGS_PATH = path.join(os.homedir(), '.config', 'openchamber', 'settings.json');
@@ -241,8 +242,7 @@ type SettingsTextReader = (filePath: string) => string;
 const readSettingsJsonFromDisk = (readText: SettingsTextReader): Record<string, unknown> | null => {
   let parsed: unknown;
   try {
-    // SAFETY: JSON.parse returns untyped data; the check below keeps only a plain object.
-    parsed = JSON.parse(readText(OPENCHAMBER_SHARED_SETTINGS_PATH)) as unknown;
+    parsed = parseJsonFileText(readText(OPENCHAMBER_SHARED_SETTINGS_PATH));
   } catch (error) {
     // SAFETY: fs errors carry a `code` string; anything else is a read failure.
     if ((error as NodeJS.ErrnoException | null)?.code === 'ENOENT') return null;

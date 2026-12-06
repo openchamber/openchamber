@@ -9,6 +9,7 @@ import { withSourceControlFileLock } from '../source-control/file-lock.js';
 import { createSourceControlAuthStore } from '../source-control/auth-storage.js';
 import { hasSourceControlErrorCode, isSourceControlFiniteNumber, isSourceControlInteger } from '../source-control/input-guards.js';
 import type { AuthCredentialFields, AuthJson, AuthUser, GitHubAccountInput, GitHubCredential, GitHubCredentialInvalidation } from '../source-control/auth-storage.js';
+import { stripByteOrderMark } from '../shared/json-values.js';
 
 const OPENCHAMBER_DATA_DIR = process.env.OPENCHAMBER_DATA_DIR
   ? path.resolve(process.env.OPENCHAMBER_DATA_DIR)
@@ -486,7 +487,7 @@ const instanceAuthStore = () => createSourceControlAuthStore({ filePath: sourceC
 
 function readSettingsFile(): Settings {
   try {
-    if (fsSync.existsSync(SETTINGS_FILE)) return JSON.parse(fsSync.readFileSync(SETTINGS_FILE, 'utf8')) || {};
+    if (fsSync.existsSync(SETTINGS_FILE)) return JSON.parse(stripByteOrderMark(fsSync.readFileSync(SETTINGS_FILE, 'utf8'))) || {};
   } catch {
     return {};
   }

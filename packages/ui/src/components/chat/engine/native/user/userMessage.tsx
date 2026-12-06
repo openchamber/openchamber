@@ -90,7 +90,7 @@ export function createNativeUserMessage(initial: UserMessageInput, initialContex
     const column = el('div', 'chat-message-column relative');
     const shell = el('div');
     const width = el('div');
-    const bubble = el('div', undefined, { 'data-user-message-bubble': '' });
+    const bubble = el('div', undefined, { 'data-user-message-bubble': '', 'data-theme-part': 'user-message' });
     bubble.style.backgroundColor = 'var(--chat-user-message-bg)';
     bubble.style.borderRadius = 'var(--radius-xl)';
     bubble.style.borderBottomRightRadius = 'var(--radius-sm)';
@@ -281,7 +281,7 @@ export function createNativeUserMessage(initial: UserMessageInput, initialContex
         const checked = key && next.user?.selecting ? next.user.selectedKeys.has(key) : undefined;
         syncSelection(key, checked, input.showSelectionCheckbox ?? true, sessionID);
         setWaiting(pending);
-        body.update({ parts: visible, agentMention: input.agentMention ?? mention, origin: input.promptOrigin ?? origin }, next);
+        body.update({ messageId: id, sliceName, parts: visible, agentMention: input.agentMention ?? mention, origin: input.promptOrigin ?? origin }, next);
 
         actions ??= createUserActions(shell);
         actions.update({ message, text, createdAt: creation, pending, selectionKey: key,

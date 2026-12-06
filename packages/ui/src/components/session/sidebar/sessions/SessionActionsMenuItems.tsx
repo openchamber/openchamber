@@ -18,7 +18,7 @@ import { useMultiRunMemberIds } from '@/lib/multirun/useMultiRuns';
 import type { Session } from '@/lib/opencode/model';
 import { getSessionPinList } from '@/lib/sessionPins';
 import { isOperatorChildSession } from '@/lib/sessionOperatorChild';
-import { isLeadSession } from '@/lib/sessionLead';
+import { getLeadAvatar } from '@/lib/sessionLead';
 import { setSessionLead } from '@/sync/session-lead';
 import { takeOverSession } from '@/sync/session-take-over';
 import { formatShortcutForDisplay, getEffectiveShortcutCombo } from '@/lib/shortcuts';
@@ -53,7 +53,7 @@ import { normalizePath } from '../utils';
 import { getWorkFolderScope } from './sessionFolderIdentity';
 import { canShowSessionWorktreeMenu, getSessionWorktreeMenuDisabled } from './sessionNodeItemUtils';
 import { collectSessionMoveDescendants } from './sessionSubtreeActions';
-import { HandToLeadMenu } from './HandToLeadMenu';
+import { HandToLeadMenu, LeadAppearanceMenuItem } from './HandToLeadMenu';
 import { TrackBlockedByPinItem } from './TrackBlockedByPinItem';
 
 type SessionMenuWork = {
@@ -142,7 +142,8 @@ export function SessionActionsMenuItems({
     void takeOverSession(session.id, directory).catch(() => toast.error(t('sessions.sidebar.session.takeOver.failed')));
   };
 
-  const isLead = isLeadSession(session);
+  const leadAvatar = getLeadAvatar(session);
+  const isLead = leadAvatar !== null;
   const canLead = !isVSCode && !archived && !isSubtaskSession && !isOperatorChildSession(session);
   const toggleLead = () => {
     void setSessionLead(session.id, directory, !isLead).catch(() => toast.error(t('sessions.sidebar.session.lead.failed')));
@@ -522,6 +523,7 @@ export function SessionActionsMenuItems({
           </Item>
         </SessionMenuItemHint>
       ) : null}
+      {canLead && leadAvatar ? <LeadAppearanceMenuItem session={session} avatar={leadAvatar} Item={Item} /> : null}
       {open && canLead && !isLead ? <HandToLeadMenu session={session} projectId={projectId} slots={slots} /> : null}
       <PinToMenu
         slots={slots}

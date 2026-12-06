@@ -1,0 +1,109 @@
+import { z } from 'zod';
+import { isDesktopShell } from '@/lib/desktop';
+import { getRuntimeBearerTokenSync, getRuntimeExtraHeadersSync } from '@/lib/runtime-auth';
+import { getRuntimeApiBaseUrl, getRuntimeKey, switchRuntimeEndpoint } from '@/lib/runtime-switch';
+import { desktopHostsGet, desktopHostsSet, getDesktopHostApiUrl, normalizeHostUrl } from '@/lib/desktopHosts';
+import { runtimeIdentityMatches, type RuntimeIdentity } from './sessionAuthGateState';
+
+const CLIENT_TOKEN_RENEWED_EVENT = 'openchamber:client-token-renewed';
+
+const renewedClientTokenSchema = z.object({
+  apiBaseUrl: z.string(),
+  clientToken: z.string().trim().min(1),
+});
+
+const serverOrigin = (url: string): string | null => {
+  const normalized = normalizeHostUrl(url);
+  return normalized ? new URL(normalized).origin : null;
+};
+
+const sameServer = (left: string, right: string): boolean => {
+  const origin = serverOrigin(left);
+  return origin !== null && origin === serverOrigin(right);
+};
+
+export const captureRuntimeIdentity = (): RuntimeIdentity => ({
+  apiBaseUrl: getRuntimeApiBaseUrl(),
+  runtimeKey: getRuntimeKey(),
+});
+
+export const isRuntimeIdentityActive = (identity: RuntimeIdentity): boolean => {
+  return runtimeIdentityMatches(identity, captureRuntimeIdentity());
+};
+
+const persistDesktopClientToken = async (runtime: RuntimeIdentity, clientToken: string): Promise<boolean> => {
+  if (!isDesktopShell() || !clientToken || !isRuntimeIdentityActive(runtime)) return false;
+  const cfg = await desktopHostsGet().catch(() => null);
+  if (!cfg || !isRuntimeIdentityActive(runtime)) return false;
+  if (cfg.localOrigin && sameServer(cfg.localOrigin, runtime.apiBaseUrl)) {
+    await desktopHostsSet({
+      hosts: cfg.hosts,
+      defaultHostId: cfg.defaultHostId,
+      initialHostChoiceCompleted: cfg.initialHostChoiceCompleted,
+      localClientToken: clientToken,
+      renewedClientTokenServer: runtime.apiBaseUrl,
+    }).catch(() => undefined);
+    return isRuntimeIdentityActive(runtime);
+  }
+  let changed = false;
+  const hosts = cfg.hosts.map((host) => {
+    if (!sameServer(getDesktopHostApiUrl(host), runtime.apiBaseUrl)) {
+      return host;
+    }
+    if (host.clientToken === clientToken) {
+      return host;
+    }
+    changed = true;
+    return { ...host, clientToken };
+  });
+  if (!changed) return true;
+  if (!isRuntimeIdentityActive(runtime)) return false;
+  await desktopHostsSet({
+    hosts,
+    defaultHostId: cfg.defaultHostId,
+    initialHostChoiceCompleted: cfg.initialHostChoiceCompleted,
+    renewedClientTokenServer: runtime.apiBaseUrl,
+  }).catch(() => undefined);
+  return isRuntimeIdentityActive(runtime);
+};
+
+export const applyDesktopClientToken = async (
+  clientToken: string,
+  runtime: RuntimeIdentity,
+  requestHeaders: Record<string, string>,
+): Promise<boolean> => {
+  if (!clientToken || !isRuntimeIdentityActive(runtime)) return false;
+  if (!await persistDesktopClientToken(runtime, clientToken)) return false;
+  if (!isRuntimeIdentityActive(runtime)) return false;
+  switchRuntimeEndpoint({
+    apiBaseUrl: runtime.apiBaseUrl,
+    clientToken,
+    requestHeaders: Object.keys(requestHeaders).length > 0 ? requestHeaders : null,
+    runtimeKey: runtime.runtimeKey,
+  });
+  return true;
+};
+
+const adoptRenewedClientToken = (event: Event): void => {
+  if (!(event instanceof CustomEvent)) return;
+  const parsed = renewedClientTokenSchema.safeParse(event.detail);
+  if (!parsed.success) return;
+  const apiBaseUrl = getRuntimeApiBaseUrl();
+  if (!sameServer(apiBaseUrl, parsed.data.apiBaseUrl)) return;
+  if (parsed.data.clientToken === getRuntimeBearerTokenSync()) return;
+  const requestHeaders = getRuntimeExtraHeadersSync();
+  switchRuntimeEndpoint({
+    apiBaseUrl,
+    clientToken: parsed.data.clientToken,
+    requestHeaders: Object.keys(requestHeaders).length > 0 ? requestHeaders : null,
+    runtimeKey: getRuntimeKey(),
+  });
+};
+
+let adoptionInstalled = false;
+
+export const installRenewedClientTokenAdoption = (): void => {
+  if (adoptionInstalled) return;
+  adoptionInstalled = true;
+  window.addEventListener(CLIENT_TOKEN_RENEWED_EVENT, adoptRenewedClientToken);
+};

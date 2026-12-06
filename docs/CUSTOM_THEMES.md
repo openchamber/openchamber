@@ -39,7 +39,7 @@ folder. When connected to a remote server, put the file on that server.
 
 OpenChamber picks up the file within a couple of seconds. Select your theme in
 the dark theme dropdown under **Settings → Appearance**. Saved edits apply the
-same way in every open window; **Reload themes** reads the folder at once.
+same way in every open window.
 
 For a light companion, create another file with a different ID, such as
 `my-theme-light`, and set `metadata.variant` to `light`. Both files can share
@@ -106,7 +106,7 @@ Add an override only when the default relationship does not fit your palette.
 | Group | Optional fields |
 |---|---|
 | `primary` | `foreground`, `hover`, `active`, `muted` |
-| `surface` | `elevatedForeground`, `overlay`, `subtle` |
+| `surface` | `elevatedForeground`, `overlay`, `subtle`, `edge` |
 | `interactive` | `selection`, `selectionForeground`, `hover`, `active`, `borderHover`, `borderFocus`, `focus`, `focusRing`, `cursor` |
 | `status` | Each status accepts `Foreground`, `Background` and `Border` suffixes |
 | `pr` | `open`, `draft`, `blocked`, `merged`, `closed` |
@@ -121,6 +121,128 @@ Add an override only when the default relationship does not fit your palette.
 Built-in JSON files in `packages/ui/src/lib/theme/themes/` show the supported overrides. The full syntax mapping is in `packages/ui/src/lib/theme/syntax.ts`.
 
 Optional `config.fonts` accepts `sans`, `mono` and `heading`. Optional `config.transitions` accepts `fast`, `normal` and `slow` CSS transition values.
+
+## Background, corners and parts
+
+Beyond colors, a theme describes its look as values that OpenChamber applies itself. There is no CSS in a theme and no way to target the app's markup: the options below are the whole list, and they keep working as the app's interface changes. They apply on web, desktop and mobile. The VS Code extension follows VS Code's theme and ignores them.
+
+A value OpenChamber cannot use (a misspelled option, a number out of range, something that is not a color) is skipped with a warning in the browser console, and the rest of the theme still applies. Colors in `colors` work as before: an invalid one skips the whole theme.
+
+### Background
+
+`background` describes what lies behind the chat, the header and the panels beside it. Its layers stay still while the sidebar and panels open and close.
+
+```json
+{
+  "background": {
+    "image": "forest.jpg",
+    "fit": "cover",
+    "position": "center",
+    "dim": 0.6,
+    "dimColor": "#0b0f0d",
+    "pattern": { "kind": "grid", "color": "rgb(0 229 255 / 0.04)", "size": 32 }
+  }
+}
+```
+
+| Field | Value |
+|---|---|
+| `image` | A PNG, JPEG or WebP file of at most 16 MB next to the theme file; a file name without folders |
+| `fit` | `cover` (default) fills the window, `contain` shows the whole picture, `tile` repeats it at its own size |
+| `position` | `center` (default), `top`, `bottom`, `left`, `right`, `top-left`, `top-right`, `bottom-left` or `bottom-right` |
+| `dim` | 0 to 1: how strongly `dimColor` covers the picture. Keeps text readable over a bright picture |
+| `dimColor` | The color of that layer; `surface.background` when left out |
+| `pattern` | `kind` `grid` (lines) or `dots`, a `color`, and `size` in pixels between them, 8 to 128 (default 32). Drawn over the picture |
+
+Replacing the image file updates open windows. While a background is drawn, the chat drops its top and bottom edge fades, which are painted in the flat background color.
+
+### Corners
+
+`corners` scales every corner in the app: `0` is square, `1` the app's own corners, `2` twice as round.
+
+### The hairline edge
+
+Panels, cards, the composer and menus have a hairline edge. `colors.surface.edge` colors it everywhere at once.
+
+### Parts
+
+`parts` sets options on individual parts of the app. Every option is optional; a part without options keeps its look. An edge is `{ "color": "...", "width": 1 }`, with a width from 0 to 4 pixels (default 1). A shadow is `{ "color": "...", "x": 0, "y": 0, "blur": 0, "spread": 0 }` in pixels: `x` and `y` from -32 to 32, `blur` from 0 to 64, `spread` from -16 to 16.
+
+| Part | Options |
+|---|---|
+| `header` | `background`: the bar above the chat. Without it, the bar shows the background |
+| `iconRail` | `background`: the column of panel icons at the window's edge |
+| `sidebar` | `background`; `edge` on the side facing the chat |
+| `chat` | `background`: the chat column behind the messages and the composer |
+| `contextPanel` | `background`: a side or bottom panel |
+| `workStatus` | `background`: the work status panel beside the chat (context, usage, tasks, checks) |
+| `userMessage` | `background`, `foreground` (its text), `border`, `accentEdge` (a stronger edge where the text starts), `corners`: `round` or `square` |
+| `composer` | `background`, `border`, `shadow`; `focusBorderColor` and `focusShadow` while you type in it |
+| `sessionRow` | `selectedBackground`, `selectedForeground`, `selectedEdge` (an edge where the open session's row starts); `busy`, `waiting` and `failed`, each with `background` and `foreground`, for rows whose session is in that state |
+
+```json
+{
+  "parts": {
+    "composer": {
+      "border": { "color": "rgb(0 229 255 / 0.4)" },
+      "shadow": { "color": "rgb(0 229 255 / 0.12)", "blur": 20 },
+      "focusBorderColor": "#fcee0a"
+    },
+    "userMessage": { "accentEdge": { "color": "#fcee0a", "width": 3 }, "corners": "square" }
+  }
+}
+```
+
+The composer, panels, cards and menus already draw a hairline edge in `colors.surface.edge`; a `border` on the composer adds a second line beside it, which reads as one thick line. Recolor the edge instead, and give the composer a `border` only for a deliberately heavy frame.
+
+Keep what floats over the scrolling chat opaque, such as the composer and the work status panel: messages scrolling behind a translucent panel show through it. Message bubbles sit over the background only, so they can be translucent.
+
+### Change with what the app is doing
+
+`states` changes the theme while something holds. Each state takes `colors` (any color role except `syntax`, merged over the theme's own; states fill in the derived colors the same way), `background` (`dim`, `dimColor`, `pattern`) and `parts`, all optional.
+
+| Group | States |
+|---|---|
+| `activity` | The open session: `busy` while the agent works, `waiting` while a permission or a question waits on you, `failed` after a run that ended in an error, `idle` otherwise |
+| `agent` | The agent selected in the composer, by name, such as `build` or `plan` |
+| `daypart` | `morning` from 5:00, `day` from 12:00, `evening` from 17:00, `night` from 22:00, local time |
+
+```json
+{
+  "states": {
+    "activity": {
+      "busy": { "parts": { "composer": { "border": { "color": "#fcee0a", "width": 2 } } } },
+      "failed": { "colors": { "primary": { "base": "#ff2a6d" } } }
+    },
+    "agent": { "plan": { "parts": { "header": { "background": "#003a40" } } } },
+    "daypart": { "night": { "background": { "dim": 0.85 } } }
+  }
+}
+```
+
+When states from different groups hold at once and set the same value, `activity` wins over `agent`, and `agent` over `daypart`. A state's `background` keeps the theme's picture and changes only the fields it names.
+
+### Fonts
+
+A theme can bring up to two font files: put WOFF2, WOFF, TTF or OTF files of at most 8 MB next to the theme file and name them in `fontFiles`, `ui` for the interface and `code` for code. They become the interface and code fonts, unless you picked a font in **Settings → Appearance**, which wins:
+
+```json
+{
+  "fontFiles": { "ui": "space-grotesk.woff2", "code": "iosevka.woff2" }
+}
+```
+
+### Share a theme as one file
+
+A `.octheme` file is a zip archive with one theme JSON at its top level and the picture and font files that JSON names next to it. Other files in the archive are ignored. In **Settings → Appearance**, the download button beside a custom theme saves its `.octheme` file. To install one, drop it on the theme list or choose it with **Browse themes → Choose theme file**; OpenChamber switches to the theme. Installing a theme whose ID is already installed asks before replacing it.
+
+The installed files take names owned by the theme: `<id>.json` and `<id>-background|ui|code-<hash>.<ext>`, where the hash comes from the file's contents. Deleting the theme in Settings deletes those files too, unless another theme names one of them. A file is at most 48 MB, the picture at most 16 MB and each font at most 8 MB.
+
+A web page can offer an install button for the desktop app: `openchamber://themes/install?url=<encoded https URL of the .octheme file>`. OpenChamber asks before installing, and downloads theme files by link only from `openchamber.dev` and its subdomains.
+
+### Make a theme with an agent
+
+Type `/new-theme` and what you want in a chat, for example `/new-theme a dark forest theme with my photo ~/Pictures/forest.jpg as the background`. The agent writes the file into the themes folder; select the theme in **Settings → Appearance**, and its later edits apply live.
 
 ## Tune the theme in the app
 

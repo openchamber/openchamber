@@ -10,5 +10,3 @@ export const toPermissionMode = (value: PermissionMode | boolean | null | undefi
   if (value === false) return 'ask';
   return null;
 };
-
-export const isAutoAnsweringMode = (mode: PermissionMode | null | undefined) => mode === 'safety' || mode === 'auto';

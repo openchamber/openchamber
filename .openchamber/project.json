@@ -27,6 +27,15 @@
       "icon": "server"
     },
     {
+      "id": "oc-electron-install",
+      "name": "Rebuild desktop app",
+      "command": "bun run oc-dev install-electron-app",
+      "icon": "desktop",
+      "platforms": [
+        "macos"
+      ]
+    },
+    {
       "id": "oc-electron-build",
       "name": "Build Electron app",
       "command": "bun run oc-dev build-electron-app",

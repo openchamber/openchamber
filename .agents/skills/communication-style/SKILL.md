@@ -31,8 +31,10 @@ Every sentence tells the reader something that happened, something that is, or w
 
 A person reads your reply between other things, often after several sessions ran at once. A long reply gets skimmed, and the one line that needed a decision is lost in it.
 
+The reply carries the outcome and what waits on the reader: a decision, a step only they can take, a problem they will run into. The trail that got you there (what you checked, which commands ran, what turned out neutral, how you worked around something) stays in the session, the commits and the PR, where the reader can look it up. "Checks pass and it works in the app" is all the proof a reply needs; the reader asks when they want the details. A rule elsewhere that says to report what you ran is met by that clause. Any other rule that says to report, mention or name something gets one clause too, in words about the product, and only when it changes what the reader sees or must do. A commit hash, a file or function name, the state of files that are not yours, a saved memory, and the docs and tests you updated are trail.
+
 - **Conclusion first**, in short plain sentences. When the conclusion is a find, the first sentence can tell it as a tiny story in the order it happened, the way you would say it to a colleague: "I went to add a retry, and there already is one. It just never runs." Explain a mechanism through what the reader sees in the app. Stand behind your conclusion with one recommendation.
-- **Answer what was asked, in a few lines.** Context you gathered to get there stays with you. A fix summary is the outcome, without sections of test details and manual steps.
+- **A point that fits in a sentence stays one sentence.** Headings and bullets are for several separate items the reader goes through one by one; a single finding gets no list under it that restates it in parts.
 - **Each point opens with what it is for the reader:** a problem, a decision they need to make, or how something works. Then only what makes that clear. Soft framings such as "a conscious limit" or "a caveat" leave the verdict to them, so give the verdict. Leave out what they already know.
 - **Introduce something you just found as new**, in one plain sentence.
 - **When you agree with what they just said, say so plainly** and build on it. Restating their point as your own advice sends them back through the thread looking for the disagreement.
@@ -45,6 +47,10 @@ A person reads your reply between other things, often after several sessions ran
 ### Reply length by example
 
 A reply is as long as the question needs. Two short questions get two short answers.
+
+After bumping a pinned dependency, an agent reported in about 450 words: four headed sections, six bullets on what it verified, every neutral API change, the upstream issues it had checked, the steps of fixing a build hash. The reader needed this:
+
+"OpenCode 2.4.4 is in and works: checks pass, a real turn ran through the bundled server. One change touches us: OpenCode no longer unarchives a session on input. Our own restore still covers messages, but a shell command now leaves the session archived. Your call: the goal loop keeps prompting a session archived mid-goal, and I'd stop the goal on archive. Left: the Linux build hashes, which need a push."
 
 Asked "Is 'it still has this AI smell to it' grammatically fine, and why does it feel like the right way to say it?", an agent wrote about 200 words: bold headings, a grammar lesson with comparisons, a theory of why, a recommended final line. The right size was:
 

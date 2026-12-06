@@ -16,7 +16,27 @@ Choisissez l’application qui correspond à votre façon de travailler :
 
 Téléchargez la dernière version depuis la [page de téléchargement](https://openchamber.dev/download/) ou depuis [GitHub Releases](https://github.com/openchamber/openchamber/releases/latest), puis ouvrez-la. Linux dispose de paquets `.deb`, `.rpm` et AppImage.
 
+Sur macOS, vous pouvez l'installer avec Homebrew, et sur Windows avec winget :
+
+```bash
+brew install --cask openchamber
+winget install OpenChamber.OpenChamber
+```
+
+Les deux reçoivent chaque version Stable en quelques heures. Une fois installée, l'app se met à jour comme une version téléchargée.
+
 L’application desktop embarque sa propre copie d’[OpenCode](https://opencode.ai) (l’agent IA de code sur lequel tourne OpenChamber), il n’y a donc rien d’autre à installer.
+
+### Quand vous quittez
+
+Sur macOS, Windows et les versions Linux `.deb` et `.rpm`, le serveur tourne dans son propre processus. Quand vous quittez l'app, il continue de travailler : les agents, les tâches planifiées, les terminaux et l'accès à distance se poursuivent, et l'app s'ouvre aussitôt la fois suivante.
+
+- Pour que le serveur s'arrête à chaque fois que vous quittez l'app, désactivez **Paramètres → Général → Continuer après la fermeture**. **Redémarrer le serveur** se trouve juste à côté.
+- Pour l'arrêter une seule fois, choisissez **Quitter et arrêter le serveur** dans le menu de l'app ou celui de la barre d'état.
+- Si **Démarrez OpenChamber lorsque vous vous connectez** est aussi activé, seul le serveur démarre à la connexion, sans fenêtre ni icône dans la barre d'état. macOS l'affiche comme élément en arrière-plan dans les éléments d'ouverture des Réglages Système.
+- Dans le Moniteur d'activité ou le Gestionnaire des tâches, il apparaît sous le nom **OpenChamber Server**, à côté d'**OpenCode** et d'**OpenChamber Git**.
+
+L'AppImage arrête le serveur quand l'app se ferme. Un administrateur peut désactiver le serveur en arrière-plan pour tout le monde, voir [Sécurité](/fr/security/).
 
 ## Web + PWA
 

@@ -4,7 +4,6 @@ export interface MessageViewportAnchor {
     readonly messageId: string;
     readonly offsetTop: number;
     readonly slice?: string;
-    readonly kept?: { readonly row: string; readonly partId: string };
 }
 
 export type ViewportAnchorAlignment = 'missing' | 'moved' | 'aligned';
@@ -80,22 +79,10 @@ const messageAnchor = (chosen: Candidate, containerTop: number): MessageViewport
     return slice ? { messageId, offsetTop, slice } : { messageId, offsetTop };
 };
 
-const keptAnchor = (chosen: Candidate, containerTop: number): MessageViewportAnchor | null => {
-    const messageId = chosen.node.dataset.messageId;
-    const partId = chosen.node.dataset.messageHoisted;
-    const row = chosen.node.closest<HTMLElement>('[data-row-key]')?.dataset.rowKey;
-    if (!messageId || !partId || !row) return null;
-    return { messageId, offsetTop: chosen.top - containerTop, kept: { row, partId } };
-};
-
 export const captureMessageViewportAnchor = (container: HTMLElement): MessageViewportAnchor | null => {
     const { top: containerTop, bottom: containerBottom } = container.getBoundingClientRect();
-    const message = pickTopmost(container.querySelectorAll<HTMLElement>('[data-message-id]:not([data-message-hoisted])'), container, containerTop);
+    const message = pickTopmost(container.querySelectorAll<HTMLElement>('[data-message-id]'), container, containerTop);
     if (message.best && message.best.top < containerBottom) return messageAnchor(message.best, containerTop);
-
-    const kept = pickTopmost(container.querySelectorAll<HTMLElement>('[data-row-key] [data-message-id][data-message-hoisted]'), container, containerTop);
-    const visibleKept = kept.best && kept.best.top < containerBottom ? kept.best : null;
-    if (visibleKept) return keptAnchor(visibleKept, containerTop);
 
     const chosen = message.best ?? message.fallback;
     return chosen ? messageAnchor(chosen, containerTop) : null;

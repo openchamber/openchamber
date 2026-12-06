@@ -16,7 +16,12 @@ session guidance, and the runtime refuses every action that proposes, runs or
 saves one. Under it, `agentWorkflowAutoApprove` (off by default) lets
 `workflow.run` start a run at once, and `agentWorkflowAutoApproveLeads` does
 the same only for a run a lead proposes (`../session-lead/`); Settings shows
-the pair as one choice: no, for leads, always. The app hides the Workflows panel, its rail entry and work-status
+the pair as one choice: no, for leads, always. The administrator's policy file
+can decide both: `workflows.enabled: false` turns the tool off and
+`workflows.autoApprove` (`never`, `leads`, `always`) sets the pair, applied by
+`withAgentPolicy` (`../enterprise-mode.ts`) in every reader, the settings
+clients get included, so an edited `settings.json` changes nothing; a broken
+policy turns the tool off. The app hides the Workflows panel, its rail entry and work-status
 section, reads no runs, and a past run's card says workflows are off
 (`packages/ui/src/lib/workflows/availability.ts`).
 
@@ -30,8 +35,19 @@ card and the Workflows panel open them.
 - `script.ts`: parses a script into `meta` (`name`, `description`, `phases`)
   and the body, and checks that the body compiles. Errors are written for the
   agent that wrote the script.
-- `sandbox.ts`: runs a body in a worker thread, inside a vm context that sees
-  only `agent()`, `parallel()`, `pipeline()`, `phase()`, `log()` and `args`.
+- `sandbox.ts`: runs a body on the psychoscript interpreter inside a worker
+  thread. The script sees only `agent()`, `ask()`, `step()`, `parallel()`,
+  `pipeline()`, `phase()`, `log()` and `args`; the workflow API is a prelude
+  written in the script's own language, and the host functions behind it are
+  psychoscript host functions. It can stop a waiting program and hand back its
+  saved state, and start one from such a state.
+- `engine/`: the parts of a run's lifecycle `runtime.ts` composes.
+  `execution.ts` admits a run (a new attempt, or the same attempt continued
+  after a park or a restart), wires the sandbox, parks and finishes it.
+  `agent-runner.ts` is one `agent()` call: the key, the records of this
+  attempt and of earlier ones, a fresh agent or one attached to again.
+  `questions.ts` is one `ask()` call, the answer check, and the question's
+  page in Needs you. `report.ts` is the summary, the light run and the report.
 - `agent-session.ts`: one workflow agent is one session, either fresh or a
   native fork of another agent's session when the call names `forkFrom`.
   It is linked to the proposing session by metadata, prompted once and awaited
@@ -42,7 +58,32 @@ card and the Workflows panel open them.
   schema answer also gets an allow for `openchamber_workflow_answer`. Also
   posts the report as a synthetic message.
 - `json-schema.ts`: the small part of JSON Schema `agent({ schema })` checks.
-- `store.ts`: run files under `<data-dir>/workflow-runs/`, one per run. A
+- `args.ts`: `meta.args`, the arguments a saved workflow asks for before each
+  run, and the check every run's args goes through (*Declared args* below).
+- `saved.ts`: saved workflows, `.openchamber/workflows/<name>.js` in a folder:
+  reading one by name, listing a folder's, and the approval fingerprint
+  (`savedFingerprint`, a hash of the whole file).
+- `triggers/`: saved workflows that start themselves (*Triggers* below).
+  `meta.ts` reads `meta.triggers` and `meta.concurrency`, `store.ts` keeps
+  this machine's approvals and last fires, `runtime.ts` arms and fires them.
+- `webhooks/`: saved workflows started by an outside service's HTTP request
+  (*Webhooks* below). `providers.ts` checks each service's signature and reads
+  its delivery id and event name, `envelope.ts` opens an event the relay sealed
+  to this machine, `relay-client.ts` is the signed mailbox calls (each signed
+  timestamp is newer than the last, because the relay refuses a sync not newer
+  than the last it took, so a captured one cannot be replayed; a clock set back
+  by more than a second is followed, since a timestamp far ahead fails the
+  signature), `store.ts`
+  keeps this machine's webhooks, `runtime.ts` takes deliveries and collects
+  the mailbox.
+- `services.ts`: builds the run runtime, the triggers and the webhooks for the
+  server and wires the triggers' event waits to `../extension-waits` and
+  `../pr-watch`; the routes and the shutdown take the object it returns. Queued
+  trigger events and the webhook mailbox start only once the OpenCode event hub
+  first connects (`onOpenCodeConnected`): a run started before that fails its
+  first agent with "OpenCode port is not available".
+- `store.ts`: run files under `<data-dir>/workflow-runs/`, one per run, and
+  beside a parked run its saved interpreter state, `<id>.state`. A
   settled run (finished, report delivered) stays in memory only as
   `lightenWorkflowRun(run)`: no script, prompts or full answers, enough for
   `summarizeRun` to give the same summary. `get` reads the whole run from its
@@ -55,14 +96,24 @@ card and the Workflows panel open them.
   the Workflows panel: `GET /api/openchamber/workflows?sessionId=` or
   `?directory=` (run summaries of a session or of every session in a
   directory; `directory` repeats for a project's folder and its worktrees), `GET /api/openchamber/workflows/saved?directory=` (the project's
-  saved workflows), `POST /api/openchamber/workflows/start` (the user runs a
+  saved workflows, each with its triggers, `approval` and `lastFire`),
+  `POST /api/openchamber/workflows/saved/triggers` (`{ directory, name,
+  enabled }`: the Workflows panel's switch, the only way to approve a
+  workflow's triggers), `POST /api/openchamber/workflows/start` (the user runs a
   saved workflow: in the given session, or a new one made for it, started at
   once since the click is the approval, reported back and waking that session
   like a run its agent proposed; `scriptDirectory` names the project folder a
-  saved workflow is read from when the session is in a worktree), `GET /api/openchamber/workflows/:runId` (the last 200 log lines, the
-  script, args and result), `GET /api/openchamber/workflows/:runId/agents/:key`
+  saved workflow is read from when the session is in a worktree; `args`
+  must fit the workflow's `meta.args`), `GET /api/openchamber/workflows/:runId` (the last 200 log lines, the
+  script, args and result, and with `?scriptDirectory=` whether the saved file
+  the run came from is the `same`, `changed` or `missing`),
+  `POST /api/openchamber/workflows/:runId/rerun` (`{ scriptDirectory?, args? }`:
+  run a finished run again, *Run again* below; registered before the action
+  route), `GET /api/openchamber/workflows/:runId/agents/:key`
   (one agent's prompt and full answer),
-  `POST /api/openchamber/workflows/:runId/{approve,decline,stop,resume}` and
+  `POST /api/openchamber/workflows/:runId/{approve,decline,stop,resume}`,
+  `POST /api/openchamber/workflows/:runId/answer` (`{ key, choice, note }`,
+  the user's answer to a question; registered before the action route) and
   `DELETE /api/openchamber/workflows/:runId`. Delete takes only a finished
   run (a running or waiting one is stopped or declined first), removes its
   file and an undelivered report with it, and broadcasts
@@ -72,8 +123,9 @@ card and the Workflows panel open them.
   from its session once its call settles and kept on the run, so the panel
   shows them after the sessions are gone; a failed read leaves them out.
 
-The tool declaration (description, parameters, the scripting guide on
-`script`) lives with the other managed tools in `../agent-tool/runtime.js`;
+The tool declaration (description, parameters) lives with the other managed
+tools in `../agent-tool/runtime.js`, the scripting guide on `script` in
+`../agent-tool/workflow-guide.ts`;
 the action list in `../openchamber-control/actions.js`; when to offer a
 workflow in `../session-knowledge/runtime.js` (`WORKFLOW_GUIDANCE`).
 
@@ -92,16 +144,28 @@ workflow in `../session-knowledge/runtime.js` (`WORKFLOW_GUIDANCE`).
 3. Running: the sandbox calls `agent()`, each call waits for a slot
    (`MAX_CONCURRENT_AGENTS`), creates its child session and waits for its turn.
    Every change is broadcast as `openchamber:workflow-run` (throttled per run)
-   with the run's summary. The file is saved at each state change and when an
-   agent starts, gets its session and ends, so a restart loses at most the log
-   lines and phase moves since, and an agent that was working shows as stopped
-   with its session, counted against the limit.
+   with the run's summary. The file is saved at each state change, when an
+   agent starts, gets its session, sends its prompt and ends, when a step ends
+   and when a question is asked or answered.
+3a. `ask()` puts the question on the run and in the proposing session's
+   pending pages (Needs you, the badge, a push). Once the run waits on
+   questions alone for a second, it parks: the program saves its state to
+   `<id>.state`, the worker ends, the run is `waiting` and leaves `active`.
+   The answer route writes the answer to the run file first, then wakes the
+   run from the saved state, which the wake takes and deletes.
+3b. A shutdown parks every active run the same way but leaves it `running`:
+   its agents keep working in OpenCode. The next server continues each
+   `running` run whose owner is gone once the OpenCode event hub connects
+   (`resumeInterrupted`): from the saved state, or by replaying the script
+   when there is none, and an agent still at work is attached to again by its
+   session and the idle record before its prompt (`afterIdleId`).
 4. The script returns (`completed`), throws (`failed`), or is stopped
    (`stopped`). Agents still running are interrupted and counted as stopped.
 5. The report, a synthetic message `<openchamber-workflow …>` with metadata
    `{ source: 'openchamber-workflow', runId, name, state }`, goes into the
    proposing session. A completed or failed run wakes it (`resume: true`); a
-   declined or stopped one does not, because the user is the one who acted.
+   declined or stopped one does not, because the user is the one who acted,
+   and neither does a triggered run (*Triggers*).
 
 `workflow.status` and `workflow.result` read a run's progress and any agent's
 full answer by key or session id; the agent can only reach runs its own
@@ -109,12 +173,240 @@ session proposed. `workflow.save` writes a script to
 `.openchamber/workflows/<name>.js` in the session's directory, and
 `workflow.run` with `name` runs it.
 
+## Declared args
+
+A saved workflow that needs input on each run declares it in `meta.args`: a
+map of argument names (letters, digits, underscores, at most 20) to
+`{ type, description?, required?, default?, enum?, items? }`, `type` one of
+`string`, `text`, `number`, `integer`, `boolean`, `array` (`items` `string`,
+`number` or `integer`). `parseWorkflowScript` refuses a declaration it cannot
+draw as a form field, an `enum` or `items` on a type that has none, and a
+default that does not fit its own type, so `workflow.check` and
+`workflow.save` catch them. The saved list reports `args` and `phases`, and
+the Workflows panel draws the form from them.
+
+Every run of a script with `meta.args` goes through `applyWorkflowArgs`
+before it is stored: a key the declaration does not name, a missing required
+argument and a wrong type are refused with the argument's name, and each
+missing argument gets its default, so the script reads the args the run
+records. A run that carries a trigger (and a triggered run started again)
+only gets the defaults beside `args.trigger`, since no person filled the
+form.
+
+## Run again
+
+`rerun` starts a finished run (not running, waiting or awaiting approval)
+again at once; the click is the approval, as with a saved workflow. The script
+is the saved file as it is now when the run came from one (`savedName`, set
+when a run is started by name or by a trigger; a run from an older server
+counts as saved when a file of its name exists), else the run's own script, and
+the same when the file is gone. Its args are the run's own unless the request
+brings new ones, checked against the current declaration. The new run keeps
+the old run's owner: the session it reported to, or no session for a run that
+started on its own, in which case it is an ownerless run (`ownerless`), not a
+triggered one, so it neither counts against `meta.concurrency` nor drains the
+trigger's queue. It keeps `readOnly` from a webhook run, or takes it when the
+policy forces read-only webhooks and the run came from one, and the args limit
+of the run it copies.
+
+## Triggers
+
+A saved workflow can start itself. `meta.triggers` lists up to 10 of
+`{ cron, timezone? }` (five fields; `timezone` an IANA zone, the server's when
+absent) and `{ event, args? }`, `event` being `pr` (`args: { url }`) or an
+extension wait source as `wait.list` names it (`<extension>/<wait>`, `args` as
+its params say). `meta.concurrency` (1 to 10, default 1) caps the open runs
+its triggers started.
+
+- **Approval.** Nothing fires until the user turns the workflow's switch on in
+  the Workflows panel on this machine. That stores the file's fingerprint in
+  `<data-dir>/workflow-triggers.json` (owner-readable only), the model of
+  project-scope loop files (`../scheduled-tasks`, *Local approval*). Every
+  fire reads the file again and runs only that exact text when its
+  fingerprint still matches; a changed file shows `approval: 'outdated'`,
+  its triggers disarm, and the fire is recorded as skipped. Turning it on sends
+  the fingerprint the panel listed; a file that changed since is refused (409),
+  so the click never approves text the user did not see. The approval file is
+  read from disk on every fire, again right before the run starts, and every
+  write changes only its own fields there, so a switch turned off (also from
+  another server on the same data folder) stops a fire still in flight and a
+  fire's record never writes an old approval back. Neither the agent
+  tool nor `workflow.save` can approve: an agent saves a workflow and tells the
+  user to turn it on.
+- **Arming.** A cron trigger is a timer to `computeNextRunAt`
+  (`../scheduled-tasks/next-run.ts`); a time missed while the server was down
+  is not caught up. An event trigger keeps one wait in `../extension-waits` or
+  `../pr-watch` under a session id of its own, `wftrigger_<hash>`
+  (`isWorkflowTriggerOwner`), hashed from the workflow, the trigger's index and
+  the approved fingerprint, so a wait of an earlier version that outlives its
+  stop wakes no trigger and is dropped. Those runtimes hand a wake for such an id to
+  `routeWake` instead of posting it to a session; the trigger fires and starts
+  the wait again a second later, since one wake ends a wait. A wait that cannot
+  be started (an extension paused, a pull request already merged) shows its
+  error on the trigger and is tried again every 5 minutes. A wake that ends
+  without firing is a failed fire with the reason. The server arms approved
+  triggers at start and when the panel lists the folder, and only receives
+  wakes once that first arming is done. A file that cannot be read while
+  arming is tried again every 5 minutes.
+- **A fire.** One occurrence starts at most one run, also with two servers on
+  one data folder: each fire first creates a claim file with `wx` in
+  `<data-dir>/workflow-trigger-claims/`, kept for a day so a server that was
+  paused cannot claim an old occurrence again. Fires of one workflow run one at a
+  time. A fire is skipped while workflows are off in settings or while
+  `meta.concurrency` runs of its triggers are open; a skip is not queued.
+- **Over the limit.** A cron fire is skipped with the reason. An event fire
+  waits in the workflow's queue on disk (`queue` in the trigger file, so it
+  survives a restart) and starts when a triggered run of that workflow ends
+  (`onTriggeredRunEnded`) or the server starts. At most 5 wait; a sixth drops
+  the oldest, with the reason on the last fire. Turning the switch off empties
+  the queue, in turn with fires. Each waiting event carries the fingerprint
+  that admitted it, so after the file changed and was allowed again it is
+  dropped with a reason instead of running under the new text. Taking one
+  claims it by its own id first and removes it by that id after, so two
+  servers never start it twice and a crash in between does not lose it.
+  A manual resume of a stopped triggered run is the user's act and does not
+  count against `meta.concurrency`. A crash between the claim and the run's
+  first save drops that one event: the claim is in, the run is not.
+- **The run.** It starts at once (the switch is the approval) with
+  `args: { trigger }`: `kind: 'cron'` with `cron`, `timezone`,
+  `scheduledFor`, or `kind: 'event'` with `source`, `args` and the wake's
+  metadata (`summary`, `outcome`, a pull request's `url` and `events`). The
+  run carries `trigger: { key, index, kind }`, `origin: 'panel'` and
+  `parentSessionId: null`: it belongs to no session, creates none, has no
+  report message (its result and log are read in the Workflows panel) and
+  sends no notification when it ends. Its agents start as plain sessions in
+  the workflow's folder, linked to the run itself: `kind: 'workflow-agent'`,
+  `parentID: <run id>`, `parentKind: 'run'`. `sessionParentId` then reads
+  them as sub-sessions, while `sessionWalkParentId` (used where code walks up
+  to a parent session: activity of children, permission auto-accept) stops
+  there, so In work, assists and notifications treat them as
+  they treat any workflow agent (a subtask's "ready" push follows
+  `notifyOnSubtasks` the same way); the app leaves them out of the sidebar and
+  opens them from the run in the Workflows panel: the project's default model,
+  variant and agent from OpenChamber settings (`resolveSessionDefaults`, the
+  same choice a new session in that folder gets; an Auto default leaves the
+  model to OpenCode, since Auto routing needs a session OpenChamber sends
+  through), OpenCode's permission rules
+  for the folder, and `agent()`'s own `model` or `agent` when given. Its
+  `ask()` reaches no session's pending pages. The question goes to the push
+  pipeline as a page of the pseudo session `workflow-run:<run id>`
+  (`services.ts`; the notifications runtime treats that prefix like a
+  location-scoped form, with no session behind it), so each run has its own
+  debounce and tag and it is pushed like a panel-started run's question, and its link is `/?workflowRun=<id>&workflowDir=<folder>`
+  (`buildQuestionDeepLinkUrl`), which opens the Workflows panel on the run; on
+  a phone, the Workflows tab of the right drawer. A notification the open app shows itself carries `workflowRunId` with
+  the folder: a browser tab's click follows the same link. The desktop app's
+  notifications (in-app, macOS helper, detached service) carry
+  `openchamber://workflow-run/<id>?dir=&host=`; the main process holds that
+  target until the main window takes it (`notification-workflow-run.mjs`),
+  so a missing or reloading window still opens it, and a run of another host
+  opens in that host's window. A native phone push carries the same link
+  sealed and opens the Workflows tab of the right drawer. The run's questions also travel on its `openchamber:workflow-run` events, and the app lists them in Needs you
+  (*Overview*) as a row of the run that opens the Workflows panel on it. A
+  phone shows no such row; its push and the drawer's Workflows tab reach the
+  question.
+
+## Webhooks
+
+A saved workflow with `{ webhook, events?, readOnly?, deliveryHeader? }` in
+`meta.triggers` (at most one) is started by an HTTP request from an outside
+service. `webhook` is `github`, `gitlab`, `linear`, `sentry`, `stripe`,
+`standard` (Standard Webhooks) or `generic`; `events` lists event names or
+`event.action` as the service names them; `deliveryHeader` names the
+delivery-id header of a `generic` sender.
+
+- **Address and secret.** Turning the workflow on in the Workflows panel gives
+  it, once, a 128-bit address id and, for GitHub and GitLab, a secret
+  OpenChamber makes. Linear, Sentry, Stripe and Standard Webhooks make their own
+  secret, which the user pastes into the panel; until then every delivery is
+  refused. Both live in `<data-dir>/workflow-webhooks.json` (owner-readable
+  only), never in the workflow file, the run's args or its log. The address
+  stays when the file changes or the switch goes off, so nothing is pasted
+  again. "New address and secret" replaces both at once and points a webhook
+  this machine registered on GitHub at them.
+- **Two ways in.** The relay mailbox: `<relay>/h/<serverId>/<id>`, where the
+  relay encrypts each event to this machine's relay encryption key on arrival
+  and keeps it until this server collects it (the relay's `src/hooks/`). The
+  server syncs its hooks (each with whether it accepts now), collects and
+  acknowledges once a minute while it has a webhook, at start, and when the
+  relay nudges its live control socket (`hook-event`). Directly:
+  `POST /api/hooks/<id>` on this server, for a tunnel or a public address. That
+  route is outside UI and tunnel auth (`isRouteGatedApiRequest`); the id and the
+  service's signature are its authentication.
+- **A delivery** is checked in this order: enterprise policy (403
+  `enterprise_mode`), the address (404), 1 MB (413), 60 a minute per webhook
+  (429), the approved file (503 when off or changed, nothing queued), the
+  signature and, where the service signs a timestamp, 5 minutes of skew
+  against when the event arrived (the relay's receipt time for a mailbox event,
+  so a machine that slept still takes it) (401),
+  GitHub's `ping` (200, no run), the delivery id seen in the last 7 days (200,
+  dropped), `events` (202, no run). Then the body goes to a file of its own
+  (`workflow-webhook-events/`) and the trigger fires: a run (202 once its first
+  save is on disk), the queue (202 once the queued event is on disk), or 429
+  when 20 webhook events already wait. A delivery id, and for a mailbox event
+  the relay's event id, is recorded only after the run or the queue took it,
+  so a refused one can be delivered again and an event the relay offers again
+  after a lost acknowledgement runs once. The fire carries the approval the
+  signature was checked under and is refused (503) when another approval took
+  its place meanwhile. A queued webhook event is dropped, not started, when
+  enterprise policy stops allowing webhooks before its slot frees.
+  Deliveries of one webhook are taken one at a time.
+- **Over the relay** the answer the service saw was the relay's 202; the
+  outcome is in the panel's log. An event the queue cannot take, or one that
+  failed, stays on the relay for the next collect; a collect asks for at most
+  as many events as the queue has room for. Events older than 48 hours are
+  dropped by the relay, which also never hands one out past that age, and
+  their count appears in the log. A relay that answers
+  404 to the sync has no mailbox (an older self-hosted relay): the panel then
+  shows no relay address and says events can only come straight to this
+  server. The panel shows a relay address only once a sync with that relay
+  listed that webhook. Replacing the address runs under the webhook's delivery
+  lock, so a delivery checked under the old secret cannot start after it, and
+  waits for the relay to take the new address before pointing a registered
+  GitHub webhook at it. A queued event whose run cannot be saved stays queued
+  for the next try, and failing to record a delivery as seen does not fail the
+  delivery.
+- **The run** gets `args.trigger = { kind: 'webhook', provider, event, action,
+  deliveryId, receivedAt, via, headers, body }`: the body parsed as JSON when it
+  is (a form delivery's `payload` field, as GitHub sends with its form content
+  type, counts as the body), else text; headers without any whose name says signature, token, secret,
+  authorization, cookie, api key or password. Its args may be up to 3 000 000
+  characters as JSON (a script's own call keeps 50 000).
+- **Read-only agents.** `readOnly: true` stores `readOnly` on the run, and
+  every agent it starts, fork or fresh, is created with the session rules
+  `* deny`, then `read`, `grep`, `glob` (and the answer tool when asked for a
+  schema) allowed. Session rules come after the agent's own and the last match
+  wins, so neither the agent's config nor OpenCode's lets it edit, run a shell,
+  fetch or call an MCP tool; OpenCode does not even offer the denied tools.
+  After the allows come the agent's own rules for any action pattern that
+  matches `read`, `grep` or `glob`, in their order and narrowed to those
+  three, with `ask` turned into `deny` since nobody answers a question in a
+  triggered run: the default agents' `*.env` question stays closed and their
+  `*.env.example` exception stays open (`readOnlyAgentRules`). A session
+  created without an agent takes the rules of the agent OpenCode lists first,
+  its default (`default_agent`, else `build`). Reading them failing fails the
+  agent before its prompt.
+- **Forced read-only.** With `workflows.webhooksReadOnly: true` in the policy
+  file (or a broken policy), every webhook start is read-only whatever the
+  trigger says, checked when the run starts and when a webhook run resumes or
+  runs again, and the panel shows the webhook as read-only. A copy of a copy
+  keeps only what the copy stored.
+- **Register on GitHub** creates (or updates) a repository webhook through the
+  connected GitHub account's token (`repo` covers repository webhooks) for the
+  folder's `origin`, with the relay address, the secret, `content_type: json`
+  and the event names of `events` (`*` without them).
+- **Enterprise mode.** Off unless the policy file sets `allowWebhooks: true`
+  (`OPENCHAMBER_ALLOW_WEBHOOKS=1` where the environment turns the mode on); a
+  broken policy allows nothing. The refusal is in `accept` (both ways in) and
+  in the relay base (no mailbox calls), and the mailbox further needs the
+  pinned relay.
+
 ## Invariants
 
 - No run starts for the first time without the user's approval: their click
-  through the route, or `agentWorkflowAutoApprove` (or, for a lead's run,
+  through the route, the workflow's trigger switch for a triggered run, or `agentWorkflowAutoApprove` (or, for a lead's run,
   `agentWorkflowAutoApproveLeads`), which the server reads from the settings
-  file and the proposing session's metadata on every `workflow.run`. The agent tool has no approve
+  file under the administrator's policy and the proposing session's metadata on every `workflow.run`. The agent tool has no approve
   action and no input that skips approval, so no client can start a run
   without one of the two. `workflow.resume` restarts a
   `failed` or `stopped` run without asking again: it is the plan the user
@@ -207,9 +499,12 @@ session proposed. `workflow.save` writes a script to
   ID in memory. Restart reconciles that ID through OpenCode's 409 response; it
   neither rolls back the posted report nor reruns its agents. Recovery failure of
   one stale run withholds that report without blocking other runs.
-- A run that was `running` when the server stopped is marked `stopped` with
-  "OpenChamber restarted…" on the next start; its report goes out once the
-  OpenCode event hub connects (`deliverPending`). The run records the server
+- A run that was `running` when the server stopped continues on the next
+  start once the OpenCode event hub connects, without a new attempt, and
+  starts no agent its records show as completed or still at work. A version 1
+  run (made by the vm engine) is marked `stopped` with "OpenChamber
+  restarted…" instead, its report goes out once the hub connects
+  (`deliverPending`), and `resume` refuses it: run the workflow again. The run records the server
   process that runs it (`ownerPid`, optional `ownerStartedAt`); a start in
   another process leaves the run alone while its PID is alive and its process
   start identity matches. A reused PID with a different identity is recovered
@@ -219,16 +514,50 @@ session proposed. `workflow.save` writes a script to
   and its terminal checkpoint settles, including failure. A stop before the worker
   exists is honoured once it does. The report goes out after the run left `active`, so a
   slow delivery never holds a finished run as running.
-- Only a `failed` or `stopped` run resumes. Completed answers an attempt did
-  not ask for again stay on the run for the next attempt.
+- Only a `failed` or `stopped` run resumes. Completed answers, steps and
+  answered questions an attempt did not ask for again stay on the run for the
+  next attempt. While an attempt runs they wait in `carried`, on the run
+  file, so an attempt the server continues after a restart still reuses them.
+- A `waiting` run holds no worker and is not in `active`, so `hasLiveRun()`
+  is false and a desktop update is not held; its questions do not hold one
+  either (`desktop-update-idle.ts` skips pages whose id starts with
+  `workflow:`). Stopping it settles it at once and interrupts nothing that is
+  not running.
+- An answer is saved before it wakes the run, with `wakePending` on a parked
+  run until an admission commits, so a crash or a failed wake in between
+  continues the run on the next start. An answer that arrives while the run is
+  parking, or an agent the program started in that window, wakes it again as
+  soon as it has parked. A stop of a parked run closes its questions before
+  its first await, so an answer cannot wake what is being stopped.
+- A park aborts the agents' polling with the reason `workflow-parked`, which
+  never interrupts their turns; their records stay as they are. A schema answer
+  an agent handed over is saved on its record (`submitted`), so an agent
+  attached to again after a restart keeps it.
+- A new attempt runs on the current engine and is written as version 2, a
+  version 1 proposal approved after an update included.
+- Open questions are shown again whenever the OpenCode event hub connects,
+  because a restart of OpenCode alone empties the pending pages.
+- A question shown again after a restart goes back into Needs you without a
+  new push.
+- `step(fn)` runs plain synchronous code: `agent()`, `ask()`, `step()` and
+  `phase()` throw inside it, and a value that is a promise fails the step.
+  Its result is JSON. A completed step of this or an earlier attempt returns
+  its stored result without running `fn`; a failed step runs again.
+- `Math.random()`, `Date.now()`, `crypto.randomUUID()` and
+  `crypto.getRandomValues()` throw outside a step. psychoscript has no way to
+  guard `new Date()`; a script that builds a prompt from it asks for a new
+  agent on replay instead of reusing the old answer.
 - A prompt is never sent once the run stopped; one in flight when it stopped
   interrupts the turn it started.
 - The tool is never behind Code Mode: the chat draws the run's card from the
   tool's own call, which an `execute` script would hide.
 - The run files are owner-readable only; a file that does not parse is moved
-  aside and the rest load. At most 100 runs are kept; finished ones are pruned
-  by oldest end, never an open one, the one just saved, or one whose report
-  has not gone out.
+  aside and the rest load. Each workflow keeps at most 500 finished runs: a
+  saved workflow's runs count by `savedName`, and each unsaved script's runs
+  by its own name. When a save pushes a workflow past that, its oldest finished
+  runs are dropped, by end time; another workflow's runs, a running, waiting or
+  awaiting run, the one just saved, and one whose report has not gone out are
+  never dropped.
 - An agent waits for its session's idle event and falls back to a poll when an
   event is missed, such as across a reconnect of the event hub. An unknown
   status is never taken as the turn being over.
@@ -250,8 +579,10 @@ session proposed. `workflow.save` writes a script to
   both a 409 and a 404 mark the report delivered.
 - An agent's session id is saved and announced immediately, before the agent
   works: the chat leaves workflow agents out of its subagent rows by that id,
-  and a restart needs it to report the agent as stopped. A stop that arrives
-  during that save creates no session.
+  and a restart needs it to attach to the agent. The idle record before each
+  prompt (`afterIdleId`) is saved before the prompt goes out; an agent without
+  it after a restart runs again in a new session. A stop that arrives during
+  that save creates no session.
 - A stop of the run ends every agent at once, so only an agent's own end leaves
   a log line.
 - A worker that cannot start fails the run; the run never stays running.
@@ -263,7 +594,9 @@ session proposed. `workflow.save` writes a script to
 - A light run keeps one character past the preview limit, so `truncate` adds
   its ellipsis exactly when the full text would have.
 - Older run files can lack `agentsStarted` and the owner fields; the schema
-  accepts them and a missing agent count reads as 0.
+  accepts them and a missing agent count reads as 0. A version 1 file loads
+  with empty `steps` and `questions` and keeps version 1 when saved again;
+  new runs are version 2. A file is never upgraded in place.
 - Pruning runs after a committed save, so a retention failure is logged and
   never turns that save into a failed one.
 - A settled run read through `get()` is held whole until the next save makes it
@@ -280,6 +613,84 @@ session proposed. `workflow.save` writes a script to
   stringified, so a string that looks like an object or array is parsed.
 
 ## Decisions
+
+### Why args are declared in meta and checked on the server
+
+The panel needs to know what to ask before a run, and an agent calling
+`workflow.run` by name needs the same check, so the declaration lives in the
+script and the server applies it to every run. The form only shapes input; a
+client that skips it still gets refused with the argument's name. JSON Schema
+was the alternative: it describes more than a form can draw, and the
+declaration needs only flat fields.
+
+### Why retention is per workflow
+
+A single cap over all runs let a busy workflow (a webhook on every pull
+request) push a rarely run one out of history entirely. Counting per workflow
+keeps every workflow's recent history, and 500 finished runs of one workflow
+is far past what the panel's history shows at once. Light runs cost about 50 KB
+of the server's heap each.
+
+### Why Run again reads the current file
+
+A saved workflow is edited in place, and a run of the old text is rarely what
+the user wants after a fix. The run keeps its own script for its Script view,
+and the panel says before the click whether the file changed since.
+
+### Why the mailbox and not a tunnel by default
+
+A laptop behind NAT has no address an outside service can reach, and a
+tunnel needs to be on, publishes the whole app behind a password, and a quick
+tunnel's address changes on every start, which breaks the webhook. The mailbox
+needs nothing turned on and holds events while the lid is shut. TLS ends at the
+relay, so the relay process and Cloudflare see a body in transit; the relay
+encrypts it to this machine's key before it is stored and never logs it.
+Avoiding even that would need TLS passed through to an online machine, which
+loses the mailbox. The direct route stays for tunnels and public servers.
+
+### Why the host checks the signature and not the relay
+
+The relay would need every service's secret, and a stolen relay store would
+then forge deliveries. The relay only enforces size, rate and the address; the
+host checks the signature after it opens the event.
+
+### Why a stale approval answers 503 instead of queueing
+
+The approval covers one text of the file. Queueing an event under a text the
+user has not seen would run it the moment they approve, possibly days later, on
+a body they never looked at.
+
+### Why read-only is permission rules and not a prompt
+
+A prompt is text the event's sender can argue with. Session rules are enforced
+by OpenCode on every tool call, and fully denied tools are not offered at all.
+
+### What triggers do not cover yet
+
+- One wake ends a wait, so an event trigger starts a new one after each fire.
+  A pull request change in the second before that, or one the new watch reads
+  as its baseline, starts no run; a merge right after a fired check makes the
+  new watch fail as "already merged".
+- Two servers on one data folder share the approvals and the claim per
+  occurrence, but each keeps its own event waits and counts open runs from its
+  own memory: an event can start a run on each, and `meta.concurrency` is
+  counted per server.
+
+### Why a trigger arms its own timer and not a scheduled task
+
+A trigger reuses the scheduled tasks' schedule format and `computeNextRunAt`,
+and arms a timer per trigger here. Making each cron trigger a scheduled task
+would put workflows into the Scheduled tasks dialog, into project config and
+through a dispatch path built around a prompt in a session, and would still
+need the event triggers here. The one thing that runtime adds, one run per
+occurrence across two servers, is the claim file.
+
+### Why a cron fire over the limit is skipped and an event fire waits
+
+The next schedule tick comes anyway, and a backlog of ticks would run back to
+back after a slow run. An event (a merged pull request, a failed check) does
+not come again, so it waits. The queue keeps the 5 newest: an event that
+waited longest is the most likely to describe a state that has moved on.
 
 ### Why stored values retain their schema-inferred types
 
@@ -394,18 +805,44 @@ from Code Mode (`codemode: false`). Running here, the tool call answers at
 once, the run survives the agent's turn, and the report arrives the way a
 dispatched session's result does.
 
-### Why a worker with a vm context, evaluated from a string
+### Why psychoscript, in a worker evaluated from a string
 
-The worker can be terminated whatever the script does, including a loop that
-never yields, and its heap is capped. The vm context keeps the server's
-modules, `process`, timers and network out of the script's reach. This is not
-a boundary against the agent, which has a shell; it keeps a script from
-reaching or stalling the server. The worker source is a string (`eval: true`)
-so it runs the same from the source tree under Bun, from `node_modules` under
-Node, and from inside the desktop app's asar archive, where a worker file path
-would not load. `parallel()` and `pipeline()` are written inside that context,
-in the script's own realm, so the promises and arrays they return belong to the
-script.
+psychoscript can stop a program where it waits, save it to bytes and continue
+it later in another process, which a vm context cannot; that is what lets a
+run wait days for an answer and survive a restart. It also gives the script
+no ambient access at all: only the host functions passed in. It slices its
+own work, so even in-process a loop would not freeze the server, but the
+worker stays: it caps the heap and can be terminated whatever the script
+does. The worker source is a string (`eval: true`) and imports psychoscript by
+the absolute URL the server resolves, so it runs the same from the source
+tree under Bun, from `node_modules` under Node, and from inside the desktop
+app's asar archive, where a worker file path would not load (checked in
+Electron 45's main process with the package inside an asar). `parallel()`,
+`pipeline()` and `step()` are written in the script's own language, so the
+promises and arrays they return belong to the script.
+
+No psychoscript `timeoutMs` is set: it counts wall-clock time, waits on host
+calls included, so a run of long agents would time out while it does nothing.
+A runaway loop is stopped as before, by the user's stop.
+
+### Why a run parks only while it waits on the user
+
+Parking on every wait would end and restart the worker each time an agent
+finishes. While agents work the run needs its worker anyway, and the user
+is not part of the wait. A run that waits on questions alone has nothing to
+do until a person answers, possibly days later, so it gives its memory and
+its place in `active` back. A shutdown is the other park, so a restart picks
+up where the run was.
+
+### Why the saved state is a cache and the run file the source of truth
+
+The saved state belongs to one psychoscript build and one set of host
+functions: after an update it fails with `SnapshotError`. Every agent answer,
+step result and answer to a question is on the run file, so the sandbox then
+replays the script from the top and gets each of them back by its key, and a
+crash that left no state replays the same way. The state is deleted when a
+run resumes from it, so a crash after that replays rather than continuing
+from an older point.
 
 ### Why agents are linked by metadata and not OpenCode's `parentID`
 
@@ -435,16 +872,23 @@ counts as a top-level session and its prompts as user prompts. An agent
 lives at the proposing session's directory: there is no isolated copy per
 agent yet, and a script that edits files gives each agent files of its own.
 
-### Why replay keys on the prompt and not on the call's position
+### Why replay keys on what the call asked and not on its position
 
-`resume` runs the script again from the top. Each `agent()` call is keyed by a
-hash of its prompt and options plus how many times the same pair was asked
-before, and a call whose key completed last time returns its saved answer
-without a session. Calls in `parallel()` start in an order that can change
-between attempts; keying by position would rerun finished agents or, worse,
-hand an answer to the wrong call. `Math.random()`, `Date.now()` and `new
-Date()` throw in the sandbox so a prompt cannot differ between attempts by
-accident.
+`resume`, a restart without saved state and a saved state from another build
+all run the script again from the top. Each `agent()` call is keyed by a hash
+of its prompt and options as the script wrote them plus how many identical
+calls came before it; `ask()` by its question and choices, `step()` by its
+name, counted the same way. The script counts the occurrences itself, in the
+prelude, so the count is part of the saved state and a resumed program and a
+replayed one give a call the same key. psychoscript's own call key
+(`<runId>:<callId>`) was weighed and dropped: call ids follow program order,
+and in a `pipeline()` that order follows which agent finished first, so a
+replay or a new attempt would give a finished agent's answer to another call
+and fail runs that did nothing wrong. Content keys are what the replay
+already used. Their limit is the same as before: identical calls in parallel
+branches (the same question in every pipeline item) are matched in the order
+they are made, so a replay that reaches them in another order can swap their
+answers. Such calls name what they are about, the item in the question.
 
 A fork call's key includes the source session id, so a source that ran again
 in a later attempt cannot hand its older branch's session to a new fork call.
@@ -545,10 +989,38 @@ server's realm and leaves only literal values in it. Its end is found by
 counting braces outside strings, template literals and comments, and the value
 is evaluated separately, so only its extent has to be found.
 
+### Why a question waits as a page and not as an OpenCode question
+
+The run's question belongs to no turn: the proposing session may be idle or
+busy with other work. OpenCode's questions live inside a turn, while the pages
+an agent shows already reach Needs you, the session's badge, the tray, a push
+and extensions through one server pipeline (`announceWaitingPage` in
+`../../runtime.js`). A question joins that pipeline under the id
+`workflow:<runId>:<key>`, or `workflow:panel:<runId>:<key>` for a run the user
+started from the Workflows panel (`origin: 'panel'`): such a run has no card
+in the chat, so the client opens the panel on it, and its push links to
+`/?session=<id>&workflowRun=<runId>` (`buildQuestionDeepLinkUrl`). Surfaces that hold a session's turn for a waiting
+page (the composer sending at once, held synthetic messages) skip that prefix,
+and so does the desktop update check, because nothing is lost when the server
+restarts under a parked run.
+
+### Why a version 1 run is not resumed
+
+Version 1 runs were made by the vm engine, which ran any JavaScript a vm
+context accepts; psychoscript refuses some of it (private fields, `Proxy`,
+`new` on plain functions). A resume that fails halfway on such a script is
+worse than a clear refusal, and a finished version 1 run still loads and
+shows unchanged.
+
 ## Runtime parity
 
 Web and desktop with a managed OpenCode: available when the build flag is set
 (the agent tool exists only there). VS Code and an external OpenCode: the
 agent tool is not injected, so no run is ever proposed. Mobile clients see the
-card, approve and stop runs, and get the report through the server they are
-connected to; the work-status panel is not shown on phones.
+card, approve, answer and stop runs, and get the report through the server
+they are connected to; on a phone the Workflows panel is a tab of the right
+drawer.
+Webhooks live in the server: the desktop app's background server keeps
+collecting the mailbox and starting runs after its window closes, and no
+client needs to be connected. VS Code has no OpenChamber server, so no
+webhook. On a phone the drawer's Workflows tab shows the same webhook row.

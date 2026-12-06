@@ -1,3 +1,26 @@
+## [2.9.0] - 2026-12-04
+
+### Improvements
+
+- **Chat: the text you read stays still while a reply streams.** A sent prompt moves to the top and the reply fills in below it. Activity has one view that folds to a single line when the answer lands, and the Activity mode setting is gone.
+- Chat: long chats scroll smoother and open faster.
+- Chat: each question in an agent's form takes its own note.
+- Diff: tool diffs highlight the part of a line that changed.
+- Chat: a shell row drops the repeated `cd` into the project, shortens paths inside it and tints the command lightly.
+- Usage: fold each provider in Work Status, and the choice is remembered (thanks to @mv2sa).
+
+### Fixes
+
+- Skills: a supporting file path with `..` could write outside the skill's folder (thanks to @DeryFerd).
+- Chat: a reply looked finished while the provider call was retried (thanks to @DeryFerd).
+- Chat: a send after picking files could go out as another session's draft when you switched sessions (thanks to @yulia-ivashko).
+- Chat: Send now could move a reply to the wrong turn after a reconnect, and actions on a just-queued message could fail (thanks to @IbrahimKhan12).
+- Chat: the context meter used the routing alias's limit for models like GitHub Copilot Auto (thanks to @Yshuro).
+- Chat: UI blocks failed to draw over an unused name, a missing `)` or a component name inside a string, and right-to-left questions laid out left to right (thanks to @konradzamojski, @itzrnvr and @D0ktay).
+- Chat: a permission card for any folder showed a bare `*` with no command, and long options in a waiting question were cut off (thanks to @yulia-ivashko).
+- Chat: folded reasoning summaries mangled identifiers and globs, and empty user bubbles showed (thanks to @gaojunran and @weixiongshang).
+- Settings: a settings file saved with a byte order mark was read as unreadable.
+
 ## [2.8.2] - 2026-11-30
 
 ### New

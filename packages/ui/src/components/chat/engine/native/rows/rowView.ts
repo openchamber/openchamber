@@ -5,13 +5,12 @@ import { turnMessageState } from '../../../timeline/turnMessageRows';
 import { el, syncAttribute, syncClass } from '../dom';
 import type { NativeContext, NativeView } from '../types';
 import { createNativeAssistantMessage, type AssistantMessageInput } from '../assistant/assistantMessage';
-import { assistantRowInput, foldActivityOf, turnAssistantInputs } from '../assistant/assistantRowInput';
+import { assistantRowInput } from '../assistant/assistantRowInput';
 import { createNativeUserMessage, type NativeUserMessage } from '../user/userMessage';
 import { EarlierLinesView, GroupLineView, TurnLineView } from './lines';
 import { TimelineNoticeView, isNoticeEntry } from './timelineNotice';
 import { TurnFoldView } from './turnFold';
 import { TurnItemView } from './turnItem';
-import { TurnPagesView } from './turnPages';
 
 const INDENT_PX = 20;
 const LINE_OFFSET_PX = 8;
@@ -46,7 +45,6 @@ type Content =
     | { kind: 'assistant'; view: NativeView<AssistantMessageInput> }
     | { kind: 'user'; view: NativeUserMessage }
     | { kind: 'fold'; view: TurnFoldView }
-    | { kind: 'pages'; view: TurnPagesView }
     | { kind: 'notice'; view: TimelineNoticeView };
 
 export class RowView {
@@ -113,7 +111,7 @@ export class RowView {
             return;
         }
         if (row.kind === 'turn-group') {
-            const input = { turn: entry.turn, parts: row.parts, open: row.open, onToggle: toggleRow };
+            const input = { turn: entry.turn, parts: row.parts, open: row.open, onToggle: () => this.env.onToggleTurnActivity(row.key, { open: !row.open }) };
             if (this.content?.kind === 'group') this.content.view.update(input, this.context);
             else this.setContent({ kind: 'group', view: new GroupLineView(input, this.context) });
             return;
@@ -136,30 +134,15 @@ export class RowView {
             else this.setContent({ kind: 'head', view: new TurnItemView(input, this.context) });
             return;
         }
-        const { messageInputs, shownPartStreamPhase } = turnAssistantInputs(entry, this.env, live);
         if (row.kind === 'turn-fold') {
             const { turn } = entry;
-            const expansion = this.env.turnExpansion.get(turn.turnId);
             const input = {
-                turn, expanded: expansion === true, closed: expansion === false,
-                hasLaterAssistant: entry.hasLaterAssistant === true, finalMessageId: row.finalMessageId,
-                onToggle: () => this.env.onToggleTurnActivity(turn.turnId), messageInputs, shownPartStreamPhase,
+                turn, expanded: this.env.turnExpansion.get(turn.turnId) === true, hiddenItems: row.hiddenItems, live: row.live === true,
+                onToggle: (event: MouseEvent) => this.env.onToggleTurnActivity(turn.turnId, event.altKey ? { deep: true } : undefined),
             };
             if (this.content?.kind === 'fold') this.content.view.update(input, this.context);
             else this.setContent({ kind: 'fold', view: new TurnFoldView(input, this.context) });
             return;
-        }
-        const { pages } = foldActivityOf(entry.turn);
-        if (pages.length === 0) {
-            this.clearContent();
-            return;
-        }
-        const input = { pages, shownPartStreamPhase };
-        if (this.content?.kind === 'pages') this.content.view.update(input, this.context);
-        else {
-            const view = new TurnPagesView();
-            view.update(input, this.context);
-            this.setContent({ kind: 'pages', view });
         }
     }
 

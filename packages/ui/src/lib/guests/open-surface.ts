@@ -16,7 +16,7 @@ import { shownContextModes } from '@/lib/workspace/zones';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { normalizeContextPanelDirectoryKey, useUIStore } from '@/stores/useUIStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
-import { selectWorkflowsShown } from '@/lib/workflows/availability';
+import { selectWorkflowsSurfaceAvailable } from '@/lib/workflows/availability';
 
 import { isGuestActive } from './capabilities.ts';
 import { isGuestInFolders, toGuestScopePaths } from './folders.ts';
@@ -69,7 +69,7 @@ const openGuestSurfaceOnPhone = (mode: ContextPanelMode): GuestOpenSurfaceResult
 };
 
 const openGuestSurfaceOnDesktop = (mode: ContextPanelMode, directory: string | null): GuestOpenSurfaceResult => {
-  if (mode === 'workflows' && !selectWorkflowsShown(useUIStore.getState())) {
+  if (mode === 'workflows' && !selectWorkflowsSurfaceAvailable(useUIStore.getState())) {
     return { ok: false, code: 'UNSUPPORTED', message: 'That surface cannot open here.' };
   }
   const key = directory ? normalizeContextPanelDirectoryKey(directory) : '';

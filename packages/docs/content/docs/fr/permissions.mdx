@@ -31,24 +31,34 @@ Les modes de permission changent seulement qui répond au « ask ». Ils ne lèv
 
 ## Changer de mode
 
-- **Pour une session :** cliquez sur le bouton en forme de bouclier dans le champ de saisie. Chaque clic passe au mode suivant.
+- **Pour une session :** cliquez sur le bouton en forme de bouclier dans le champ de saisie. Chaque clic passe au mode suivant, et le changement s’applique dès la prochaine action de l’agent, même au milieu d’un tour.
 - **Pour les nouvelles sessions :** choisissez le mode par défaut dans **Paramètres → Sessions → Permissions**. Les sessions existantes gardent leur mode.
 
-Les sous-agents suivent la session qui les a lancés.
+Les sous-agents suivent la session qui les a lancés, y compris un changement fait pendant qu’ils travaillent. Un fork garde le mode de la session dont il vient.
 
 ## Le filet de sécurité
 
-Dans ce mode, OpenChamber interroge [Jev](/fr/classification-providers/) sur chaque demande : est-ce courant, ou est-ce à vous de décider ? Lire, compiler, lancer les tests, modifier les fichiers du projet et faire des commits ordinaires passent. Réécrire l’historique git, supprimer des données, modifier le système, déployer, publier quelque part ou envoyer des fichiers à l’extérieur attendent votre décision, comme tout ce qui n’est pas clair.
+Dans ce mode, OpenChamber interroge [Jev](/fr/classification-providers/) sur chaque demande pour laquelle vos règles disent « ask » : est-ce courant, ou est-ce à vous de décider ? Les actions que vos règles autorisent s’exécutent sans vérification, y compris celles que vous avez autorisées avec « Toujours autoriser » sur une carte. Jev voit la commande entière, telle que l’agent l’a écrite. Lire, compiler, lancer les tests, modifier les fichiers du projet et faire des commits ordinaires passent. Réécrire l’historique git, supprimer des données, modifier le système, déployer, publier quelque part ou envoyer des fichiers à l’extérieur attendent votre décision, comme tout ce qui n’est pas clair.
 
 Une demande retenue affiche la carte de permission habituelle avec une ligne en plus, **Le filet de sécurité a retenu cette action pour que vous décidiez**, et le type d’action. Si Jev ne répond pas en quatre secondes, l’action vous attend aussi. Le filet de sécurité n’autorise jamais rien parce que la vérification a échoué.
+
+Fusionner une pull request ou une merge request vous attend toujours quand vos règles disent « ask » pour elle, quoi qu’en dise Jev.
+
+Par défaut, la plupart des actions sont autorisées, donc le filet de sécurité a peu à vérifier. Pour qu’il examine chaque commande shell, ajoutez une règle qui demande avant elles.
 
 Le filet de sécurité a besoin d’un [fournisseur de classification](/fr/classification-providers/). Sans lui, le bouton bouclier saute ce mode et il est désactivé dans les paramètres.
 
 ## Continue pendant votre absence
 
-Le mode vit dans le serveur OpenChamber : il continue donc de répondre aux demandes après que vous avez fermé l’onglet ou verrouillé votre téléphone, et il survit aux redémarrages.
+Le mode est enregistré sur la session dans OpenCode et appliqué là-bas, avant qu’une demande ne soit créée : il continue donc de fonctionner après que vous avez fermé l’onglet ou verrouillé votre téléphone, et il survit aux redémarrages. Le filet de sécurité lui-même tourne dans le serveur OpenChamber : si le serveur est injoignable, l’action vous attend.
+
+## Un OpenCode que vous avez lancé vous-même
+
+Quand OpenChamber se connecte à un OpenCode que vous lancez vous-même, « Filet de sécurité » et « Tout accepter » ont besoin du plugin OpenChamber dans cet OpenCode : ajoutez-le dans **Paramètres → Général → Serveur OpenCode**. Sans le plugin, le bouclier reste sur « Demander à chaque fois » et son infobulle l’indique. Avec un OpenCode sur un autre ordinateur, le bouclier reste aussi sur « Demander à chaque fois ».
 
 > VS Code n’a pas de filet de sécurité. L’extension propose « Demander à chaque fois » et « Tout accepter », et ne répond aux demandes que tant qu’un panneau OpenChamber est ouvert.
+
+> Dans un espace isolé, il n’y a pas de fournisseur de classification : une session réglée sur « Filet de sécurité » y demande comme en « Demander à chaque fois ».
 
 ## Voir aussi
 

@@ -25,7 +25,6 @@ import type { PreparedWait } from './builtin-waits.js';
 import type { GuestWaitParam, WaitContribution } from '@openchamber/sdk';
 import type { GuestRecord } from '../guests/contracts.js';
 import type { proxyGuestServiceRequest } from '../guests/service.js';
-import type { Application, Response } from '../shared/http-contracts.js';
 import type { SessionActivityOptions } from '../opencode/session-activity.js';
 import type { PrWatchEventHub } from '../pr-watch/runtime.js';
 import type { WaitArgs, WakingWait } from './wake-message.js';
@@ -145,6 +144,7 @@ export interface ExtensionWaitsOptions extends Pick<SessionActivityOptions, 'bui
     properties: ExtensionWaitsSnapshot & { sessionID: string };
   }) => void) | null;
   isSessionArchived?: (sessionID: string) => boolean | Promise<boolean>;
+  routeWake?: (sessionID: string, wake: ReturnType<typeof buildWakeMessage>, deliveryKey: string) => Promise<boolean>;
   insideSpace?: boolean;
   fetchImpl?: typeof fetch;
   now?: () => number;
@@ -174,7 +174,6 @@ const hasFailureStatus = (value: unknown): value is { status: unknown } => isFai
 const failureMessage = (cause: unknown) => hasFailureMessage(cause) ? cause.message : undefined;
 const failureCode = (cause: unknown) => hasFailureCode(cause) ? cause.code : undefined;
 const failureStatus = (cause: unknown) => hasFailureStatus(cause) ? cause.status : undefined;
-const isInteger = (value: unknown): value is number => Number.isInteger(value);
 const isTextInput = (value: unknown): value is string => typeof value === 'string';
 const isWakingWait = (wait: Wait): wait is Wait & WakingWait => Boolean(wait.wake);
 const hasCheckId = (value: unknown): value is { id: string } => value !== null
@@ -243,6 +242,7 @@ export function createExtensionWaitsRuntime({
   dataDir,
   broadcastUiEvent = null,
   isSessionArchived = () => false,
+  routeWake = async () => false,
   insideSpace = false,
   fetchImpl = fetch,
   now = Date.now,
@@ -640,6 +640,12 @@ export function createExtensionWaitsRuntime({
     const archived = await Promise.resolve(isSessionArchived(sessionID)).catch(() => false) === true;
     if (!isCurrent(wait)) return undefined;
     if (archived) return settle(wait, ...waitsOf(sessionID));
+    const message = buildWakeMessage(wait, sourceOf(wait), isBuiltIn(wait) ? wait.type : null);
+    try {
+      if (await routeWake(sessionID, message, wait.id)) return settle(wait, wait);
+    } catch (error) {
+      return retry(wait, failureMessage(error) ?? String(error));
+    }
     if (!wait.wake.messageID) {
       const messageID = createMessageId(now());
       try {
@@ -659,7 +665,7 @@ export function createExtensionWaitsRuntime({
     try {
       await openCodeRequest(`/api/session/${encodeURIComponent(sessionID)}/synthetic`, {
         method: 'POST',
-        body: { id: wait.wake.messageID, ...buildWakeMessage(wait, sourceOf(wait), isBuiltIn(wait) ? wait.type : null), delivery: 'steer', resume: true },
+        body: { id: wait.wake.messageID, ...message, delivery: 'steer', resume: true },
       });
     } catch (error) {
       if (failureStatus(error) !== 409 && failureStatus(error) !== 404) return retry(wait, failureMessage(error) ?? String(error));
@@ -907,29 +913,4 @@ export function createExtensionWaitsRuntime({
     stop,
     flush: () => writePromise,
   };
-}
-
-export function registerExtensionWaitsRoutes(app: Application, runtime: ReturnType<typeof createExtensionWaitsRuntime>) {
-  const respondError = (res: Response, cause: unknown, fallback: string) => {
-    const status = failureStatus(cause);
-    res.status(isInteger(status) ? status : 500).json({ error: failureMessage(cause) ?? fallback });
-  };
-
-  app.get('/api/extension-waits', async (_req, res) => {
-    try {
-      await runtime.load();
-      res.json(runtime.snapshot());
-    } catch (error) {
-      respondError(res, error, 'Failed to load waits');
-    }
-  });
-
-  app.delete('/api/extension-waits/sessions/:sessionID', async (req, res) => {
-    try {
-      const waitId = isTextInput(req.query.waitId) ? req.query.waitId : undefined;
-      res.json(await runtime.stopWaits(req.params.sessionID, waitId));
-    } catch (error) {
-      respondError(res, error, 'Failed to stop waiting');
-    }
-  });
 }

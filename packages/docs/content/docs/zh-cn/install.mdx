@@ -16,7 +16,27 @@ description: 在桌面、Web、VS Code 或手机上安装 OpenChamber。
 
 从[下载页面](https://openchamber.dev/download/)或 [GitHub Releases](https://github.com/openchamber/openchamber/releases/latest) 下载最新版本并打开。Linux 版本提供 `.deb`、`.rpm` 和 AppImage。
 
+在 macOS 上可以用 Homebrew 安装，在 Windows 上可以用 winget 安装：
+
+```bash
+brew install --cask openchamber
+winget install OpenChamber.OpenChamber
+```
+
+两者都会在 Stable 版本发布后几小时内更新。安装后，应用会像下载的版本一样自动更新。
+
 桌面应用自带一份 [OpenCode](https://opencode.ai)（OpenChamber 所基于的 AI 编程智能体），无需另外安装。
+
+### 退出之后
+
+在 macOS、Windows 以及 Linux 的 `.deb` 和 `.rpm` 版本上，服务器作为独立进程运行。退出应用后它会继续工作：代理、计划任务、终端和远程访问不会中断，下次打开应用也会立即可用。
+
+- 如果希望服务器随应用一起停止，请关闭 **设置 → 通用 → 退出后继续工作**。旁边还有 **重启服务器**。
+- 如果只想停止这一次，请在应用菜单或托盘菜单中选择 **退出并停止服务器**。
+- 如果同时开启了 **登录时启动 OpenChamber**，登录时只启动服务器，不打开窗口，也没有托盘图标。macOS 会在系统设置的“登录项”中将其列为后台项目。
+- 在活动监视器或任务管理器中，它显示为 **OpenChamber Server**，旁边是 **OpenCode** 和 **OpenChamber Git**。
+
+AppImage 版本会在应用退出时停止服务器。管理员可以为所有人关闭后台服务器，参见[安全](/zh-cn/security/)。
 
 ## Web + PWA
 

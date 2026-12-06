@@ -46,6 +46,7 @@
   src,
   openchamberCore,
   opencodeCli,
+  notifier ? null,
   ozonePlatformHint ? "auto",
   extraCommandLineFlags ? [ ],
 }:
@@ -176,6 +177,7 @@ stdenv.mkDerivation {
         NSCalendarsWriteOnlyAccessUsageDescription=package["build"]["mac"]["extendInfo"]["NSCalendarsWriteOnlyAccessUsageDescription"],
         NSRemindersUsageDescription=package["build"]["mac"]["extendInfo"]["NSRemindersUsageDescription"],
         NSRemindersFullAccessUsageDescription=package["build"]["mac"]["extendInfo"]["NSRemindersFullAccessUsageDescription"],
+        NSCameraUsageDescription=package["build"]["mac"]["extendInfo"]["NSCameraUsageDescription"],
         # Finder and openchamber:// links start this executable directly, past the
         # wrapper's PATH, so name the pinned CLI here too. Settings still win.
         LSEnvironment=dict(OPENCODE_BINARY="${opencodeCli}/bin/opencode"),
@@ -222,6 +224,11 @@ stdenv.mkDerivation {
     # extraResources (same set as the electron-builder config).
     cp -a ./app/packages/web/dist "$resources/web-dist"
     mkdir -p "$resources/icons"
+    ${lib.optionalString (notifier != null) ''
+    # The notification helper the server service runs while no window is
+    # open (resources/notifier, like build:notifier stages it).
+    install -Dm755 "${notifier}/bin/openchamber-notifier" "$resources/notifier/openchamber-notifier"
+    ''}
     cp -a "${self}/packages/electron/resources/icons/icon.png" \
       "${self}/packages/electron/resources/icons/app-icon.png" \
       "${self}/packages/electron/resources/icons/tray" "$resources/icons/"

@@ -9,6 +9,7 @@ import {
   type GlobalSessionMutation,
 } from "@/stores/useGlobalSessionsStore"
 import { getRuntimeKey, subscribeRuntimeEndpointWillChange } from "@/lib/runtime-switch"
+import { applyRunOwnerEvents } from "@/lib/workflows/runOwners"
 import { streamPerfCount, streamPerfMark } from "@/stores/utils/streamDebug"
 import { applySessionPatch, backfillSessionSelectionFromMessage } from "./event-reducer"
 import { stripSessionDiffSnapshots } from "./sanitize"
@@ -125,6 +126,7 @@ subscribeRuntimeEndpointWillChange(clearPendingGlobalSessionUpdates)
 
 export const applySessionEventsToGlobalSessions = (payloads: readonly SyncEvent[]): void => {
   if (payloads.length === 0) return
+  applyRunOwnerEvents(payloads)
   const runtimeKey = getRuntimeKey()
   const store = useGlobalSessionsStore.getState()
   const changed = new Map<string, Session | null>()

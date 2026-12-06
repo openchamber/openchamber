@@ -17,9 +17,6 @@ import { useBtwStore } from "@/stores/useBtwStore"
 import { syncDebug } from "./debug"
 import { normalizePath } from "@/lib/pathNormalization"
 import { opencodeClient } from "@/lib/opencode/client"
-import { usePermissionStore } from "@/stores/permissionStore"
-import { policySnapshotFromWire } from "@/stores/utils/permissionAutoAccept"
-import { useRoutingStore } from "@/stores/useRoutingStore"
 import { processVSCodePermissionAutoAccept } from "./vscode-permission-auto-accept"
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore"
 import { cleanupPersistedSessionState } from "./session-deletion-cleanup"
@@ -44,7 +41,7 @@ import { claimFirstServerConnect, notifyFirstServerConnect } from "./first-serve
 import { type EventRoutingIndex, normalizeEventDirectory, resolveDirectoryFromRoutingIndex, resolveCachedSessionDirectory, findSessionInChildStores, updateRoutingIndexFromEvent, resolveMaterializationSessionID } from "./event-routing-index"
 import { type DirectoryEventBatch, getDirectoryEventState, type SessionMove } from "./directory-event-batch"
 import { handleUiNotificationEvent, isUiAway } from "./surface-notifications"
-import { showPermissionLeftForUser, isHeldUntilAutoAnswered, recordTurnOutcomeNotification, forgetAutoAnswerWait, notifyBlockingRequestWithoutStore, getVSCodePermissionEventKey, pendingVSCodePermissionEvents, holdBackUntilAutoAnswered, notifyPermissionAsked, pendingPermissionToastIds, notifyFormCreated, getFormToastKey, pendingFormToastIds } from "./sync-request-notifications"
+import { recordTurnOutcomeNotification, notifyBlockingRequestWithoutStore, getVSCodePermissionEventKey, pendingVSCodePermissionEvents, notifyPermissionAsked, pendingPermissionToastIds, notifyFormCreated, getFormToastKey, pendingFormToastIds } from "./sync-request-notifications"
 import { isControlStreamOnlyEvent } from "./sync-control-events"
 import { forgetMcpStatus, dormantLocations, cancelMcpStatusRefresh, scheduleMcpStatusRefresh } from "./dormant-locations"
 import { isRecentBoot } from "./sync-context"
@@ -62,18 +59,6 @@ const isPartEvent = (type: SyncEvent["type"]): boolean => (
   || type === "message.parts.replaced"
 )
 
-const permissionReplayAsAsk = (
-  rawDirectory: string,
-  payload: SyncEvent,
-  childStores: ChildStoreManager,
-  routingIndex: EventRoutingIndex,
-  expectedRuntimeKey: string,
-  streamingDirectory: string | undefined,
-) => () => {
-  if (expectedRuntimeKey !== getRuntimeKey()) return
-  handleEvent(rawDirectory, payload, childStores, routingIndex, expectedRuntimeKey, true, streamingDirectory, undefined, false)
-}
-
 export function handleEvent(
   rawDirectory: string,
   payload: SyncEvent,
@@ -90,21 +75,11 @@ export function handleEvent(
     return
   }
 
-  if (payload.type === "openchamber.permission-left-for-user") {
-    showPermissionLeftForUser(payload.properties)
-    return
-  }
-
   if (isControlStreamOnlyEvent(payload)) return
 
   if (payload.type === "filesystem.changed") {
     if (expectedRuntimeKey !== getRuntimeKey()) return
     notifyWatchedFileChanged(payload.properties.file)
-    return
-  }
-
-  if (payload.type === "openchamber.permission-auto-accept") {
-    usePermissionStore.getState().applySnapshot(policySnapshotFromWire(payload.properties), expectedRuntimeKey, payload.properties.spaceId ?? "")
     return
   }
 
@@ -173,16 +148,11 @@ export function handleEvent(
   if (!globalEffectsAlreadyApplied && expectedRuntimeKey === getRuntimeKey()) noteSessionChildEvent(payload)
 
   if (!globalEffectsAlreadyApplied) {
-    const heldForAutoAnswer = payload.type === "permission.asked"
-      && !autoAnswerDeclined
-      && isHeldUntilAutoAnswered(payload.properties)
     if (batch) {
       batch.globalSessionEvents.push(payload)
-      if (!heldForAutoAnswer) {
-        const statusEvents = batch.globalStatusEventsByDirectory.get(directory)
-        if (statusEvents) statusEvents.push(payload)
-        else batch.globalStatusEventsByDirectory.set(directory, [payload])
-      }
+      const statusEvents = batch.globalStatusEventsByDirectory.get(directory)
+      if (statusEvents) statusEvents.push(payload)
+      else batch.globalStatusEventsByDirectory.set(directory, [payload])
     } else {
       applySessionEventToGlobalSessions(payload)
       applyBackgroundShellEvents(directory, [payload])
@@ -190,7 +160,7 @@ export function handleEvent(
       applySessionLiveWorkEvents([payload])
       applyReplyCommandEvents([payload])
       applyGlobalSessionStatusEvent(directory, payload)
-      if (!heldForAutoAnswer) applyGlobalBlockingRequestEvents(directory, [payload])
+      applyGlobalBlockingRequestEvents(directory, [payload])
       applyRecoverableQuestionEvents(directory, [payload])
     }
   }
@@ -246,18 +216,11 @@ export function handleEvent(
     }
   }
 
-  if (payload.type === "permission.replied" && payload.properties.requestID) {
-    forgetAutoAnswerWait(payload.properties.sessionID, payload.properties.requestID)
-  }
-
   if (!store) {
     if (payload.type === "session.revert.committed") {
       getImperativeSessionMessageLoader()?.invalidateSession({ directory: resolvedDirectory, sessionID: payload.properties.sessionID })
     }
-    const replayAsAsk = payload.type === "permission.asked" && !autoAnswerDeclined
-      ? permissionReplayAsAsk(rawDirectory, payload, childStores, routingIndex, expectedRuntimeKey, streamingDirectory)
-      : null
-    notifyBlockingRequestWithoutStore(payload, directory, replayAsAsk)
+    notifyBlockingRequestWithoutStore(payload, directory)
     if (payload.type === "mcp.status.changed") scheduleMcpStatusRefresh(directory)
     const result = reduceGlobalEvent(payload)
     if (result?.type === "refresh") {
@@ -300,20 +263,11 @@ export function handleEvent(
       )
       return
     }
-    if (!autoAnswerDeclined && holdBackUntilAutoAnswered(
-      permission,
-      permissionReplayAsAsk(rawDirectory, payload, childStores, routingIndex, expectedRuntimeKey, streamingDirectory),
-    )) {
-      updateRoutingIndexFromEvent(routingIndex, resolvedDirectory, payload)
-      return
-    }
-
     notifyPermissionAsked(permission, resolvedDirectory)
   }
 
   if (payload.type === "permission.replied") {
     const { sessionID, requestID } = payload.properties
-    if (requestID) useRoutingStore.getState().releasePermission(requestID)
     const toastKey = getPermissionToastKey(sessionID, requestID)
     const eventKey = getVSCodePermissionEventKey(expectedRuntimeKey, resolvedDirectory, sessionID, requestID)
     if (eventKey) pendingVSCodePermissionEvents.delete(eventKey)
