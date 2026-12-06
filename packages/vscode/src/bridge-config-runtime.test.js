@@ -25,7 +25,7 @@ const { handleConfigBridgeMessage } = await import('./bridge-config-runtime.ts')
 const tempRoots = [];
 const originalOpencodeConfig = process.env.OPENCODE_CONFIG;
 
-const createCtx = (workingDirectory, restartImpl = async () => undefined) => {
+const createCtx = (workingDirectory, restartImpl = async () => true) => {
   const restart = mock(restartImpl);
   return {
     restart,

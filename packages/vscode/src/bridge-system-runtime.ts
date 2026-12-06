@@ -227,6 +227,11 @@ export async function handleSystemBridgeMessage(
       }
     }
 
+    case 'api:opencode/health': {
+      const healthy = await ctx?.manager?.probeHealth() ?? false;
+      return { id, type, success: true, data: { healthy } };
+    }
+
     case 'api:opencode/version': {
       try {
         const apiUrl = ctx?.manager?.getApiUrl();

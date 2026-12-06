@@ -10,13 +10,19 @@ import { recoverOpenCode, type OpenCodeCompatibility } from '@/lib/opencode/comp
 import { runCompatibilityCheck, takeCompatibilityCheck, type CompatibilityCheck } from './openCodeCompatibilityCheck';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 
-export const OpenCodeCompatibilityGate: React.FC<React.PropsWithChildren<{ enabled?: boolean }>> = ({ children, enabled = true }) => {
+type CompatibilityGateProps = React.PropsWithChildren<{
+  enabled?: boolean;
+  subscribeForRecheck?: (recheck: () => void) => () => void;
+}>;
+
+export const OpenCodeCompatibilityGate: React.FC<CompatibilityGateProps> = ({ children, enabled = true, subscribeForRecheck }) => {
   const { t } = useI18n();
   const [compatibility, setCompatibility] = React.useState<OpenCodeCompatibility | null>(null);
   const titleId = React.useId();
   const [operation, setOperation] = React.useState<'install-v2' | 'reconnect' | null>(null);
   const [failed, setFailed] = React.useState(false);
   const generation = React.useRef(0);
+  const recoveryRevision = React.useRef<number | null>(null);
 
   React.useEffect(() => {
     if (!enabled) return;
@@ -32,15 +38,19 @@ export const OpenCodeCompatibilityGate: React.FC<React.PropsWithChildren<{ enabl
       }
     };
     void check(takeCompatibilityCheck());
+    const stopRechecking = subscribeForRecheck?.(() => {
+      if (recoveryRevision.current === null) void check(runCompatibilityCheck());
+    });
     const unsubscribe = subscribeRuntimeEndpointChanged(() => {
       generation.current += 1;
+      recoveryRevision.current = null;
       setCompatibility(null);
       setOperation(null);
       setFailed(false);
       void check(runCompatibilityCheck());
     });
-    return () => { mounted = false; generation.current += 1; unsubscribe(); };
-  }, [enabled]);
+    return () => { mounted = false; generation.current += 1; unsubscribe(); stopRechecking?.(); };
+  }, [enabled, subscribeForRecheck]);
 
   React.useEffect(() => {
     if (compatibility?.state === 'incompatible') {
@@ -49,8 +59,9 @@ export const OpenCodeCompatibilityGate: React.FC<React.PropsWithChildren<{ enabl
   }, [compatibility]);
 
   const recover = async (action: 'install-v2' | 'reconnect') => {
-    if (operation) return;
+    if (recoveryRevision.current !== null) return;
     const revision = ++generation.current;
+    recoveryRevision.current = revision;
     setOperation(action);
     setFailed(false);
     try {
@@ -61,7 +72,10 @@ export const OpenCodeCompatibilityGate: React.FC<React.PropsWithChildren<{ enabl
     } catch {
       if (revision === generation.current) setFailed(true);
     } finally {
-      if (revision === generation.current) setOperation(null);
+      if (recoveryRevision.current === revision) {
+        recoveryRevision.current = null;
+        setOperation(null);
+      }
     }
   };
 

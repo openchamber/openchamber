@@ -367,7 +367,10 @@ export async function activate(context: vscode.ExtensionContext) {
         if (chatViewProvider?.reloadOpenCode()) {
           return;
         }
-        await openCodeManager?.restart();
+        if (!await openCodeManager?.restart()) {
+          vscode.window.showErrorMessage(t('OpenChamber: OpenCode is not ready'));
+          return;
+        }
         vscode.window.showInformationMessage(t('OpenChamber: API connection restarted'));
       } catch (e) {
         vscode.window.showErrorMessage(t('OpenChamber: Failed to restart API - {0}', String(e)));
