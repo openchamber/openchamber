@@ -543,6 +543,15 @@ answer lists no restored file and a reverted turn has no snapshot; a revert that
 restored files, or whose turns all have snapshots and edited nothing, stays silent
 about files.
 
+OpenCode's restore deletes a file a reverted turn created and keeps the folder it
+was in. After each stage, in the session and in each descendant it cascades to,
+`revert-stage.ts` sends the staged revert's `deleted` paths and the start of the
+first reverted turn to `POST /api/fs/reverted-folders/remove`, which removes the
+parents that are empty and were created since (`packages/web/server/lib/fs`). A
+failed request is logged and leaves the folders; the revert stands. A folder the
+turn made without a file in it, and one that still holds ignored files, never
+appear in OpenCode's answer and stay.
+
 ### Why the reverted turns are read again from OpenCode
 
 The loaded messages come from pages the OpenChamber server strips of snapshots

@@ -27,6 +27,7 @@ import { applyVSCodeSettingsNavigation } from '@openchamber/ui/apps/vscodeSettin
 import { applyVSCodeSessionNavigation, vscodeSessionNavigationSchema } from '@openchamber/ui/apps/vscodeSessionNavigation';
 import { BRIDGE_JSON_PUT_ROUTES } from './bridgeJsonPutRoutes';
 import { handleProviderBridgeRequest } from './providerBridgeRoutes';
+import { handleFsBridgeRequest } from './fsBridgeRoutes';
 import { jsonResponse } from './jsonResponse';
 
 type ConnectionStatus = 'connecting' | 'connected' | 'error' | 'disconnected';
@@ -592,23 +593,8 @@ const handleLocalApiRequest = async (input: RequestInfo | URL, url: URL, init: R
     });
   }
 
-  if (pathname.startsWith('/api/fs/list')) {
-    const targetPath = url.searchParams.get('path') || '';
-    const respectGitignore = url.searchParams.get('respectGitignore') === 'true';
-    const data = await sendBridgeMessage('api:fs:list', { path: targetPath, respectGitignore });
-    return new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } });
-  }
-
-  if (pathname.startsWith('/api/fs/mkdir')) {
-    const body = await extractJsonBody(input, init, method);
-    const data = await sendBridgeMessage('api:fs:mkdir', { path: body.path });
-    return new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } });
-  }
-
-  if (pathname.startsWith('/api/fs/home')) {
-    const data = await sendBridgeMessage('api:fs/home');
-    return new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } });
-  }
+  const fsRoute = await handleFsBridgeRequest(input, url, init, method, sendBridgeMessage);
+  if (fsRoute) return fsRoute;
 
   if (pathname.startsWith('/api/vscode/pick-files')) {
     const data = await sendBridgeMessage('api:files/pick');

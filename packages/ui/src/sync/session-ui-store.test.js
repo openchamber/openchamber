@@ -2375,6 +2375,7 @@ describe('routeMessage skill invocation', () => {
       const stage = spyOn(opencodeClient, 'stageRevert').mockImplementation(async () => {
         started();
         await stageGate;
+        return { messageID: 'msg_boundary' };
       });
       try {
         const reverting = revertToMessage('session-command', 'msg_boundary');

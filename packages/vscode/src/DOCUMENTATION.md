@@ -463,8 +463,11 @@ and `PlanView`, which never mount here.
 Reachable filesystem routes: `api:fs:read` (attachments), `api:fs:search`
 (`useFileSearchStore` behind composer file mentions), `api:fs:list`,
 `api:fs:stat`, `api:fs:home` and `api:fs:mkdir` (empty-window Chats root
-bootstrap through `/api/fs/mkdir` in the webview), and `api:fs:reveal` (the
-session sidebar's export "Reveal" action).
+bootstrap through `/api/fs/mkdir` in the webview), `api:fs:reveal` (the
+session sidebar's export "Reveal" action), and `api:fs:reverted-folders:remove`
+(Revert from here and `/undo` remove the folders the revert emptied, through
+`/api/fs/reverted-folders/remove` in the webview and the web server's
+`reverted-folders.ts`).
 
 Maintenance: reviews, changelog entries, and parity claims consult this map;
 whoever mounts or unmounts a surface updates it in the same change.
