@@ -785,7 +785,7 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
     phaseStartedAt = performance.now();
 
     try {
-      const topUp = topUpV1SessionMigration({ env: inheritedEnv });
+      const topUp = await topUpV1SessionMigration({ env: inheritedEnv, launch: resolveManagedOpenCodeLaunchSpec(resolvedBinary) });
       if (topUp && topUp.status !== 'skipped') {
         console.log('[OpenCode] V1 session migration top-up:', topUp);
       }

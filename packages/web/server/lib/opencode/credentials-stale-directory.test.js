@@ -89,7 +89,7 @@ const createLifecycleRuntime = (warmupDirectories) => {
     clearResolvedOpenCodeBinary: vi.fn(),
     buildAugmentedPath: vi.fn(() => '/usr/bin'),
     buildManagedOpenCodePath: vi.fn(() => '/usr/bin'),
-    topUpV1SessionMigration: vi.fn(() => ({ status: 'skipped', missing: 0, revisited: 0, reason: 'no-database' })),
+    topUpV1SessionMigration: vi.fn(async () => ({ status: 'skipped', missing: 0, imported: 0, reason: 'no-database' })),
     getManagedOpenCodeShellEnvSnapshot: vi.fn(() => ({ PATH: '/usr/bin' })),
     reapManagedOrphanedProcesses: vi.fn(async () => ({ reaped: 0 })),
     getWarmupDirectories: vi.fn(async () => warmupDirectories),
