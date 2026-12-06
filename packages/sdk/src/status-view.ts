@@ -75,6 +75,7 @@ export type GuestStatusRow =
 export type GuestStatusView = {
   rows: GuestStatusRow[];
   controls?: GuestStatusControl[];
+  summary?: string;
 };
 
 export type GuestStatusActionEvent = {
