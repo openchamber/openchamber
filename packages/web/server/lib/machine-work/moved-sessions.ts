@@ -15,7 +15,7 @@ const legacyFile = z.object({ version: z.literal(1), sessions: z.record(z.string
 const jobBase = z.object({ sessionId: moveSessionId, source: nodeId, target: nodeId, copyId: moveSessionId });
 const jobSchema = z.discriminatedUnion('phase', [
   jobBase.extend({ phase: z.enum(['locking', 'staging']) }),
-  jobBase.extend({ phase: z.literal('commit'), destination: movedSchema, pushed: z.boolean(), verified: z.literal(true).optional() }),
+  jobBase.extend({ phase: z.literal('commit'), destination: movedSchema, pushed: z.boolean(), durable: z.literal(true).optional() }),
 ]);
 export type MoveJob = z.infer<typeof jobSchema>;
 const participantSchema = z.object({

@@ -1,3 +1,4 @@
+import { constants } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
@@ -136,6 +137,39 @@ const fetchFailureText = async (project: string, stderr: string) => {
   return `The machine could not fetch from ${host}${reason ? `: ${reason}` : ''}. Sign in to ${host} on that machine, or add its key there.`;
 };
 
+const checkoutNotDurable = () => new IntakeError('import_failed', 'The destination could not save the working changes durably', 503);
+
+async function syncCarriedChanges(directory: string, paths: string[]) {
+  const directories = new Set<string>();
+  const sync = async (target: string, flags: number) => {
+    const file = await fs.open(target, flags);
+    try { await file.sync(); } finally { await file.close(); }
+  };
+  try {
+    for (const relative of paths) {
+      const target = insideRoot(directory, relative);
+      await assertRealPathInside(directory, target, relative);
+      const stats = await fs.lstat(target).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === 'ENOENT') return null;
+        throw error;
+      });
+      if (stats?.isFile()) await sync(target, constants.O_RDONLY | constants.O_NOFOLLOW);
+      let parent = await nearestExisting(path.dirname(target));
+      while (!directories.has(parent)) {
+        directories.add(parent);
+        const next = path.dirname(parent);
+        if (next === parent) break;
+        parent = next;
+      }
+    }
+    for (const parent of [...directories].sort((a, b) => b.length - a.length)) {
+      await sync(parent, constants.O_RDONLY | constants.O_DIRECTORY);
+    }
+  } catch {
+    throw checkoutNotDurable();
+  }
+}
+
 export const prepareCheckout = async (input: z.infer<typeof prepareSchema>) => {
   const patch = input.patch ? Buffer.from(input.patch, 'base64') : null;
   const files = input.untracked.map((file) => ({ ...file, bytes: Buffer.from(file.content, 'base64') }));
@@ -145,6 +179,9 @@ export const prepareCheckout = async (input: z.infer<typeof prepareSchema>) => {
     bytes += file.bytes.length;
   }
   if (bytes > MAX_CARRIED_TOTAL_BYTES) throw new IntakeError('files_too_large', 'The uncommitted changes add up to more than 8 MB', 413);
+  if (process.platform === 'win32' && bytes > 0) {
+    throw new IntakeError('import_failed', 'Commit the working changes before moving this session to Windows', 409);
+  }
   const project = path.resolve(input.directory);
   if (!await isGitRoot(project)) throw new IntakeError('not_a_repository', `${project} is not a repository root there`, 400);
   const fetched = await git(project, ['fetch', '--quiet', 'origin']);
@@ -177,8 +214,18 @@ export const prepareCheckout = async (input: z.infer<typeof prepareSchema>) => {
     directory = await createdCheckout(created);
   }
   const carriesWork = Boolean(input.patch) || input.untracked.length > 0;
+  const changedPaths = files.map(({ path }) => path);
+  if (patch) {
+    const stats = await git(directory, ['apply', '--numstat', '-z', '-'], patch.toString('utf8'));
+    if (!stats.success) throw new IntakeError('patch_failed', 'The uncommitted changes could not be read');
+    for (const line of stats.stdout.split('\0').filter(Boolean)) {
+      const changed = /^\S+\t\S+\t([\s\S]+)$/.exec(line)?.[1];
+      if (!changed || changed.includes('\\')) throw checkoutNotDurable();
+      changedPaths.push(changed);
+    }
+  }
   if (carriesWork && !await isClean(directory)) {
-    const patch = await git(directory, ['diff', '--binary', 'HEAD']);
+    const patch = await git(directory, ['diff', '--binary', '--no-renames', 'HEAD']);
     const untracked = await git(directory, ['ls-files', '--others', '--exclude-standard', '-z']);
     const names = untracked.stdout.split('\0').filter(Boolean);
     if (patch.success && untracked.success && Buffer.from(patch.stdout).toString('base64') === (input.patch ?? '')
@@ -190,7 +237,10 @@ export const prepareCheckout = async (input: z.infer<typeof prepareSchema>) => {
         return stats.isFile() && (file.mode === undefined || (stats.mode & 0o777) === file.mode)
           && (await fs.readFile(target)).equals(file.bytes);
       }));
-      if (matches.every(Boolean)) return { directory: directory.replace(/\\/g, '/') };
+      if (matches.every(Boolean)) {
+        await syncCarriedChanges(directory, changedPaths);
+        return { directory: directory.replace(/\\/g, '/') };
+      }
     }
     throw new IntakeError('checkout_dirty', `The checkout at ${directory} has changes of its own; commit or stash them there first`);
   }
@@ -218,6 +268,7 @@ export const prepareCheckout = async (input: z.infer<typeof prepareSchema>) => {
       await handle.close();
     }
   }
+  await syncCarriedChanges(directory, changedPaths);
   return { directory: directory.replace(/\\/g, '/') };
 };
 

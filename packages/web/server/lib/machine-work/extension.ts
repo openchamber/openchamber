@@ -19,7 +19,7 @@ export { assertSessionMoveWriteAllowed, guardMoveWriteUrl } from './move-partici
 export interface MachineWorkExtensionDependencies {
   accountKeys: MachineWorkDependencies['accountKeys'];
   validateDirectory: MachineWorkDependencies['validateDirectory'];
-  sessions: Pick<MoveSessionAccess, 'openCode' | 'assertIdle'>;
+  sessions: Pick<MoveSessionAccess, 'openCode' | 'assertIdle' | 'confirmImportDurable'>;
   registerProject: Parameters<typeof registerMachineIntakeRoutes>[1]['registerProject'];
   accountRuntime: () => Pick<OpenChamberAccountRuntime, 'lease' | 'machines' | 'connectGrant' | 'wake' | 'status'>;
   clientOfToken: Parameters<MachineAccess['registerRoutes']>[2];

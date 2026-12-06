@@ -86,7 +86,7 @@ export function createMoveCoordinator({ journal, requestNode, local, prepareMach
     const source = { operation, sessionId: job.sessionId };
     const target = { operation, sessionId: job.copyId };
     if (job.phase === 'commit') {
-      if (!job.verified) throw new IntakeError('move_proof_invalid', 'The previous build did not verify the destination receipt', 409);
+      if (!job.durable) throw new IntakeError('move_proof_invalid', 'The previous build did not confirm that the destination copy was durable', 409);
       journal.confirmDurable();
       const destination = job.source === null ? job.destination : { ...job.destination, nodeId: null, key: null };
       await call(job.source, { action: 'delete-source', ...source, destination }, okSchema);
@@ -172,7 +172,7 @@ export function createMoveCoordinator({ journal, requestNode, local, prepareMach
         }
         await call(source.id, { action: 'validate', operation, sessionId, digest: snapshot.digest }, okSchema);
         const commit: MoveJob = {
-          ...base, phase: 'commit', verified: true, pushed: !snapshot.state.onRemote,
+          ...base, phase: 'commit', durable: true, pushed: !snapshot.state.onRemote,
           destination: { nodeId: target.id, machine: target.name, sessionId: copyId, directory, key: target.id ? nodeKeyOf(target.id, directory) : directory, at },
         };
         journal.saveJob(operation, commit);

@@ -4,6 +4,7 @@ import { createSessionActivityProbe, type SessionActivityOptions } from '../open
 import type { SessionMetadata } from '../openchamber-sessions/session-metadata-store.js';
 import type { JsonValue } from '../shared/json-values.js';
 import { IntakeError } from './intake.js';
+import { checkpointMoveImport, managedMoveDatabase } from './move-durability.js';
 import type { MoveSessionAccess } from './move-participant.js';
 
 const inboxSchema = z.object({ data: z.array(z.unknown()) });
@@ -18,7 +19,8 @@ export function createOpenCodeMoveAccess(options: SessionActivityOptions & {
   hasPendingSharedPage: (id: string) => Promise<boolean>;
   readMetadata: (id: string) => Promise<SessionMetadata | null | undefined>;
   ownsOpenCode: () => boolean;
-}): Pick<MoveSessionAccess, 'openCode' | 'assertIdle'> {
+  getManagedProcessEnv: () => NodeJS.ProcessEnv | null;
+}): Pick<MoveSessionAccess, 'openCode' | 'assertIdle' | 'confirmImportDurable'> {
   const { buildOpenCodeUrl, getOpenCodeAuthHeaders, queue, hasPendingRequests, hasPendingSharedPage, readMetadata, ownsOpenCode } = options;
   const activity = createSessionActivityProbe(options);
   const openCode = async (method: string, route: string, body?: JsonValue) => {
@@ -39,6 +41,15 @@ export function createOpenCodeMoveAccess(options: SessionActivityOptions & {
   };
   return {
     openCode,
+    confirmImportDurable: (id, operation, digest) => {
+      try {
+        const file = ownsOpenCode() ? managedMoveDatabase(options.getManagedProcessEnv()) : null;
+        if (!file) throw new Error('The managed OpenCode database is unavailable');
+        checkpointMoveImport(file, id, operation, digest);
+      } catch {
+        throw new IntakeError('import_failed', 'The destination could not save the imported session durably', 503);
+      }
+    },
     assertIdle: async (id) => {
       if (await hasPendingSharedPage(id)) {
         throw new IntakeError('session_waiting_shared_page', 'This session is waiting for an answer to a shared page. Move it after the answer arrives.', 409);

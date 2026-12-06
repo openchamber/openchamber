@@ -9,6 +9,7 @@ import { Readable } from 'node:stream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createMachineFileSeal, machineFileKeyProof, openMachineFilePayload } from '../node-self/file-seal.js';
+import { loadLocalSqlite } from '../opencode/local-sqlite.js';
 import { exportPublicKeyJwk, generateEcdhKeyPair } from '../relay/e2ee.js';
 import { deriveServerId } from '../relay/signing-key.js';
 import { IntakeError } from './intake.js';
@@ -25,6 +26,7 @@ const ID = 'ses_00000000original';
 const REMOTE_URL = 'ssh://git@example.invalid/team/app.git';
 const roots = [];
 const coordinators = [];
+const databases = [];
 const git = (cwd, args) => execFileSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_GLOBAL: '/dev/null', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid' } });
 
 async function identity() {
@@ -40,6 +42,7 @@ async function identity() {
 
 afterEach(async () => {
   for (const coordinator of coordinators.splice(0)) coordinator.close();
+  for (const database of databases.splice(0)) database.close();
   for (const root of roots.splice(0)) await fs.rm(root, { recursive: true, force: true });
 });
 
@@ -70,10 +73,23 @@ async function fixture() {
   const failures = new Set();
   const intercepted = [];
   const responses = [];
+  const events = [];
   const answer = (status, body) => ({ status, body });
   const [hubIdentity, islandIdentity] = await Promise.all([identity(), identity()]);
 
   const machine = (directory, sessions, label, keys) => {
+    const dbPath = path.join(root, `${label}.db`);
+    const open = loadLocalSqlite();
+    const db = open(dbPath);
+    databases.push(db);
+    db.all('PRAGMA journal_mode = WAL');
+    db.run('PRAGMA synchronous = NORMAL');
+    db.run('CREATE TABLE IF NOT EXISTS session_v2 (id TEXT PRIMARY KEY, metadata TEXT, messages TEXT)');
+    db.all('PRAGMA wal_checkpoint(TRUNCATE)');
+    const { confirmImportDurable } = createOpenCodeMoveAccess({
+      ownsOpenCode: () => true,
+      getManagedProcessEnv: () => ({ OPENCODE_DB: dbPath }),
+    });
     const journal = createMovedSessions(path.join(root, `data-${label}`));
     const participant = createMoveParticipant(journal, {
       readProjects: async () => [{ path: directory }],
@@ -87,6 +103,14 @@ async function fixture() {
           }).assertIdle(id);
         }
       },
+      confirmImportDurable: (id, operation, digest) => {
+        if (failures.has('lost_before_checkpoint')) {
+          db.run('DELETE FROM session_v2 WHERE id = ?', [id]);
+          sessions.delete(id);
+        }
+        confirmImportDurable(id, operation, digest);
+        events.push('checkpoint');
+      },
       openMachineFilePayload: (value, purpose) => openMachineFilePayload(keys, value, purpose),
       openCode: async (method, route, payload) => {
         if (route.startsWith('/api/session?parentID=')) return answer(200, { data: [] });
@@ -98,19 +122,22 @@ async function fixture() {
         if (method === 'POST') {
           if (failures.has('import')) return answer(500, null);
           const { info: record, messages, location } = payload;
+          db.run('INSERT INTO session_v2 VALUES (?, ?, ?)', [record.id, JSON.stringify(record.metadata), JSON.stringify(messages)]);
           sessions.set(record.id, { info: { ...record, location }, messages });
           return answer(200, { data: record });
         }
         const id = route.split('/').at(-1);
         if (method === 'DELETE') {
           if (failures.has('delete') && id === ID) return answer(502, null);
+          events.push(`delete:${id}`);
+          db.run('DELETE FROM session_v2 WHERE id = ?', [id]);
           return answer(sessions.delete(id) ? 204 : 404, null);
         }
         const record = sessions.get(id);
         return record ? answer(200, { data: record.info }) : answer(404, null);
       },
     });
-    return { journal, participant, sessions, directory };
+    return { journal, participant, sessions, directory, dbPath };
   };
   const remote = machine(island, remoteSessions, 'island', islandIdentity);
   const reopen = () => {
@@ -137,6 +164,7 @@ async function fixture() {
           if (failures.has(input.action)) throw new IntakeError('test_failure', 'simulated transport failure');
           if (input.action === 'stage' && failures.has('forged_import_answer')) return { status: 200, headers: {}, body: Readable.from(['{"ok":true}']) };
           const result = await answerMovePeer(islandIdentity, hubIdentity.serverId, hubIdentity.serverId, wire, remote.participant);
+          if (input.action === 'stage') events.push('signed receipt');
           if (input.action === 'stage' && failures.has('lost_import_answer')) throw new IntakeError('test_failure', 'lost import acknowledgement');
           const wrongDigest = input.action === 'stage' && failures.has('wrong_digest');
           const reply = wrongDigest ? signMoveEnvelope(islandIdentity, hubIdentity.serverId, digestMoveData(input), { ...result.body, digest: '0'.repeat(64) }) : result;
@@ -152,12 +180,65 @@ async function fixture() {
     coordinators.push(coordinator);
     return { local, coordinator };
   };
-  return { ...reopen(), reopen, remote, failures, intercepted, responses, message, hubIdentity, islandIdentity };
+  return { ...reopen(), reopen, remote, failures, intercepted, responses, message, hubIdentity, islandIdentity, events };
 }
 
 const moveOut = ({ coordinator, remote }) => coordinator.move(LOCAL, REMOTE, ID, remote.directory, false);
 
 describe('session moves', () => {
+  it('syncs carried changes and checkpoints the imported transcript before returning a signed receipt', async () => {
+    const stand = await fixture();
+    await fs.writeFile(path.join(stand.local.directory, 'a.txt'), 'changed\n');
+    await fs.mkdir(path.join(stand.local.directory, 'nested'));
+    await fs.writeFile(path.join(stand.local.directory, 'nested/new.txt'), 'new\n');
+    const realOpen = fs.open;
+    const observed = [path.join(stand.remote.directory, 'nested/new.txt'), path.join(stand.remote.directory, 'a.txt'), path.join(stand.remote.directory, 'nested')];
+    const spy = vi.spyOn(fs, 'open').mockImplementation(async (file, ...args) => {
+      const handle = await realOpen(file, ...args);
+      if (observed.includes(file)) {
+        const sync = handle.sync.bind(handle);
+        handle.sync = async () => { await sync(); stand.events.push(file); };
+      }
+      return handle;
+    });
+    try {
+      const out = await moveOut(stand);
+      expect(stand.events).toEqual([...observed, 'checkpoint', 'signed receipt', `delete:${ID}`]);
+      const mainOnly = `${stand.remote.dbPath}.copy`;
+      await fs.copyFile(stand.remote.dbPath, mainOnly);
+      const reopened = loadLocalSqlite()(mainOnly);
+      try {
+        expect(reopened.all('SELECT messages FROM session_v2 WHERE id = ?', [out.sessionId]))
+          .toEqual([{ messages: JSON.stringify([stand.message]) }]);
+      } finally { reopened.close(); }
+    } finally { spy.mockRestore(); }
+  });
+
+  it('unlocks the original when the destination loses its copy after readback and before checkpoint', async () => {
+    const stand = await fixture();
+    stand.failures.add('lost_before_checkpoint');
+    await expect(moveOut(stand)).rejects.toMatchObject({ code: 'import_failed' });
+    expect(stand.local.sessions.get(ID).messages).toEqual([stand.message]);
+    expect(stand.local.journal.isMoving(ID)).toBe(false);
+    expect(stand.local.journal.get(ID)).toBeNull();
+    expect(stand.remote.sessions.size).toBe(0);
+    expect(stand.events).toEqual([]);
+  });
+
+  it('does not resume source deletion from a legacy commit without a durable receipt', async () => {
+    const stand = await fixture();
+    stand.failures.add('delete');
+    await expect(moveOut(stand)).rejects.toMatchObject({ code: 'session_moving' });
+    const [[operation, { durable: _durable, ...job }]] = stand.local.journal.jobs();
+    stand.local.journal.saveJob(operation, { ...job, verified: true });
+    stand.coordinator.close();
+    const restarted = stand.reopen();
+    stand.failures.clear();
+    await restarted.coordinator.recover();
+    expect(restarted.local.sessions.has(ID)).toBe(true);
+    expect(restarted.local.journal.jobs()).toHaveLength(1);
+  });
+
   it('moves there and back with the same transcript, files and work state, and redirects both old IDs', async () => {
     const stand = await fixture();
     await fs.writeFile(path.join(stand.local.directory, 'a.txt'), 'changed\n');

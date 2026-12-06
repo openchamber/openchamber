@@ -17,7 +17,7 @@ import { movedSchema, moveOperationId, moveSessionId, type MovedSessions } from 
 import { digestMoveData, MOVE_TRANSCRIPT_BYTES, moveDigestSchema, movePurpose, signMoveEnvelope, verifyMoveEnvelope } from './move-security.js';
 import { originOf } from './send-project.js';
 
-export const MOVE_PEER_ROUTE = '/api/openchamber/node/session-move/v2';
+export const MOVE_PEER_ROUTE = '/api/openchamber/node/session-move/v3';
 const session = { sessionId: moveSessionId };
 const transaction = { ...session, operation: moveOperationId };
 export const moveProjectsSchema = z.array(z.object({ directory: z.string(), name: z.string(), identity: z.string() }));
@@ -53,6 +53,7 @@ export type MovePeerRequest = z.infer<typeof movePeerSchema>;
 export interface MoveSessionAccess {
   openCode: (method: string, route: string, body?: JsonValue) => Promise<{ status: number; body: JsonValue }>;
   assertIdle: (sessionId: string) => Promise<void>;
+  confirmImportDurable: (sessionId: string, operation: string, digest: string) => void;
   machine: () => Promise<{ serverId: string | null; label: string }>;
   readProjects: () => Promise<{ path: string }[]>;
   getRelayIdentity: () => Promise<RelayIdentity>;
@@ -136,7 +137,7 @@ const checkFilePolicy = () => {
   if (areRemoteMachineFilesBlocked()) throw new IntakeError('enterprise_mode', 'Policy keeps new project files on this computer', 403);
 };
 
-export function createMoveParticipant(journal: MovedSessions, { openCode, assertIdle, machine, readProjects, openMachineFilePayload }: MoveSessionAccess) {
+export function createMoveParticipant(journal: MovedSessions, { openCode, assertIdle, confirmImportDurable, machine, readProjects, openMachineFilePayload }: MoveSessionAccess) {
   const operations = new Map<string, Promise<unknown>>();
 
   const exclusive = <T,>(sessionId: string, run: () => Promise<T>) => {
@@ -267,6 +268,7 @@ export function createMoveParticipant(journal: MovedSessions, { openCode, assert
           if (entry?.phase === 'prepared') {
             const imported = await receipt(sessionId, operation);
             if (entry.digest !== digest || imported.kind !== 'imported' || imported.digest !== digest) throw conflict();
+            confirmImportDurable(sessionId, operation, digest);
             return { operation, sessionId, digest };
           }
           if (entry?.phase === 'checkout-ready') {
@@ -284,6 +286,7 @@ export function createMoveParticipant(journal: MovedSessions, { openCode, assert
               throw new IntakeError('import_failed', 'The destination could not import the session', 502);
             }
           } else if (found.digest !== digest) throw conflict();
+          confirmImportDurable(sessionId, operation, digest);
           set('prepared', digest);
           return { operation, sessionId, digest };
         }
