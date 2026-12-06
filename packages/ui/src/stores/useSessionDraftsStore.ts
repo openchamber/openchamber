@@ -146,7 +146,13 @@ const bumpRevision = (runtimeKey: string): void => {
   revisions.set(runtimeKey, revisionOf(runtimeKey) + 1);
 };
 
-const attachmentIdOf = (file: AttachedFile): string => `a${file.id.replace(/[^A-Za-z0-9_.-]/g, '-')}`;
+const attachmentIdOf = (file: AttachedFile): string => file.draftAttachmentId ?? `a${file.id.replace(/[^A-Za-z0-9_.-]/g, '-')}`;
+
+const composerAttachmentIds = new Map<string, Set<string>>();
+
+export const forgetSessionDraftComposerAttachments = (draftId: string): void => {
+  composerAttachmentIds.delete(uploadKey(draftId));
+};
 
 const serverPathOf = (file: AttachedFile): string | null => {
   if (file.source === 'server' && file.serverPath) return file.serverPath;
@@ -246,35 +252,40 @@ export const useSessionDraftsStore = create<SessionDraftsState & SessionDraftsAc
       retryUnsynced(runtimeKey);
     },
 
-    save: (draftId, content) => enqueue(draftId, async () => {
-      const key = uploadKey(draftId);
-      if (finishedDraftKeys.has(key)) return;
-      const runtimeKey = getRuntimeKey();
-      bumpRevision(runtimeKey);
-      const uploaded = uploadedAttachmentIds.get(key) ?? new Set<string>();
-      const attachments = content.attachments.flatMap((file) => {
-        const base = { id: attachmentIdOf(file), filename: file.filename, mimeType: file.mimeType, size: file.size };
-        const serverPath = serverPathOf(file);
-        if (serverPath) return [{ ...base, path: serverPath }];
-        if (file.source !== 'local' || !file.dataUrl.startsWith('data:')) return [];
-        return [uploaded.has(base.id) ? base : { ...base, dataUrl: file.dataUrl }];
+    save: (draftId, content) => {
+      const unloaded = storedAttachmentsOutsideComposer(draftId, content.attachments.map(attachmentIdOf));
+      return enqueue(draftId, async () => {
+        const key = uploadKey(draftId);
+        if (finishedDraftKeys.has(key)) return;
+        const runtimeKey = getRuntimeKey();
+        bumpRevision(runtimeKey);
+        const uploaded = uploadedAttachmentIds.get(key) ?? new Set<string>();
+        const attachments: PutBody['attachments'] = content.attachments.flatMap((file) => {
+          const base = { id: attachmentIdOf(file), filename: file.filename, mimeType: file.mimeType, size: file.size };
+          const serverPath = serverPathOf(file);
+          if (serverPath) return [{ ...base, path: serverPath }];
+          if (file.source !== 'local' || !file.dataUrl.startsWith('data:')) return [];
+          return [uploaded.has(base.id) ? base : { ...base, dataUrl: file.dataUrl }];
+        });
+        attachments.push(...unloaded);
+        await put(draftId, runtimeKey, {
+          directory: content.directory,
+          projectId: content.projectId,
+          targetFolderId: content.targetFolderId,
+          lead: content.lead === true ? true : undefined,
+          text: content.text,
+          mentions: [...content.mentions],
+          attachments,
+        });
       });
-      await put(draftId, runtimeKey, {
-        directory: content.directory,
-        projectId: content.projectId,
-        targetFolderId: content.targetFolderId,
-        lead: content.lead === true ? true : undefined,
-        text: content.text,
-        mentions: [...content.mentions],
-        attachments,
-      });
-    }),
+    },
 
     discard: (draftId, options) => enqueue(draftId, async () => {
       const key = uploadKey(draftId);
       if (options?.final) finishedDraftKeys.add(key);
       forgetUnsynced(key);
       uploadedAttachmentIds.delete(key);
+      composerAttachmentIds.delete(key);
       const runtimeKey = getRuntimeKey();
       bumpRevision(runtimeKey);
       const previous = draftsOf(runtimeKey);
@@ -322,3 +333,17 @@ export const readSessionDraftAttachment = async (draftId: string, attachment: Se
     reader.readAsDataURL(blob);
   });
 };
+
+const storedAttachmentsOutsideComposer = (draftId: string, composerIds: readonly string[]) => {
+  const key = uploadKey(draftId);
+  const held = composerAttachmentIds.get(key) ?? new Set<string>();
+  for (const id of composerIds) held.add(id);
+  composerAttachmentIds.set(key, held);
+  const { drafts, runtimeKey } = useSessionDraftsStore.getState();
+  if (runtimeKey !== getRuntimeKey()) return [];
+  return (drafts.find((draft) => draft.id === draftId)?.attachments ?? [])
+    .filter(({ id }) => !held.has(id))
+    .map(({ id, filename, mimeType, size }) => ({ id, filename, mimeType, size }));
+};
+
+export const hasUnloadedSessionDraftAttachments = (draftId: string): boolean => storedAttachmentsOutsideComposer(draftId, []).length > 0;

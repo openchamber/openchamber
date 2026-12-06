@@ -4,12 +4,12 @@ import fsSync from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { randomUUID } from 'node:crypto';
-import { readSettingsFileForUpdateSync } from '../settings/settings-update-read.js';
-import type { SettingsDocument } from '../settings/settings-helpers.js';
+import { updateRawSettingsFile } from '../settings/settings-update-read.js';
 import { withSourceControlFileLock } from '../source-control/file-lock.js';
 import { createSourceControlAuthStore } from '../source-control/auth-storage.js';
 import { hasSourceControlErrorCode, isSourceControlFiniteNumber, isSourceControlInteger } from '../source-control/input-guards.js';
 import type { AuthCredentialFields, AuthJson, AuthUser, GitHubAccountInput, GitHubCredential, GitHubCredentialInvalidation } from '../source-control/auth-storage.js';
+import { stripByteOrderMark } from '../shared/json-values.js';
 
 const OPENCHAMBER_DATA_DIR = process.env.OPENCHAMBER_DATA_DIR
   ? path.resolve(process.env.OPENCHAMBER_DATA_DIR)
@@ -487,18 +487,11 @@ const instanceAuthStore = () => createSourceControlAuthStore({ filePath: sourceC
 
 function readSettingsFile(): Settings {
   try {
-    if (fsSync.existsSync(SETTINGS_FILE)) return JSON.parse(fsSync.readFileSync(SETTINGS_FILE, 'utf8')) || {};
+    if (fsSync.existsSync(SETTINGS_FILE)) return JSON.parse(stripByteOrderMark(fsSync.readFileSync(SETTINGS_FILE, 'utf8'))) || {};
   } catch {
     return {};
   }
   return {};
-}
-
-function writeSettingsFile(settings: SettingsDocument) {
-  fsSync.mkdirSync(STORAGE_DIR, { recursive: true });
-  const tmpFile = `${SETTINGS_FILE}.${process.pid}.${Date.now()}.tmp`;
-  fsSync.writeFileSync(tmpFile, JSON.stringify(settings, null, 2), { encoding: 'utf8', mode: 0o600 });
-  fsSync.renameSync(tmpFile, SETTINGS_FILE);
 }
 
 const githubInstanceAccounts = async (host: string) => {
@@ -529,7 +522,7 @@ export const getGitHubAuthByAccountId = async (credentialId: string | undefined,
 export async function setGitHubAuth({ accessToken, scope, tokenType, user, accountId, source = 'oauth' }: SaveCredential & { accountId?: string }) {
   if (accountId !== undefined) throw new Error('GitHub credential IDs are server assigned');
   const credential = await authStore.setAccount({ accessToken, scope, tokenType, user, source });
-  if (readSettingsFile().ghCliActive) setGhCliActive(false);
+  if (readSettingsFile().ghCliActive) await setGhCliActive(false);
   return credential;
 }
 
@@ -537,7 +530,7 @@ export async function setGitHubAuthForHost(host: string, { accessToken, scope, t
   const credential = normalizeInstance(host) === 'github.com'
     ? await authStore.setAccountForHost(host, { accessToken, scope, tokenType, user, source })
     : await instanceAuthStore().github.setAccount(host, { accessToken, scope, tokenType, user, source });
-  if (normalizeInstance(host) === 'github.com' && readSettingsFile().ghCliActive) setGhCliActive(false);
+  if (normalizeInstance(host) === 'github.com' && readSettingsFile().ghCliActive) await setGhCliActive(false);
   return credential;
 }
 
@@ -545,7 +538,7 @@ export async function activateGitHubAuthForHost(host: string, credentialId: stri
   const activated = normalizeInstance(host) === 'github.com'
     ? await authStore.activateForHost(host, credentialId)
     : await instanceAuthStore().github.activate(host, credentialId);
-  if (activated && normalizeInstance(host) === 'github.com' && readSettingsFile().ghCliActive) setGhCliActive(false);
+  if (activated && normalizeInstance(host) === 'github.com' && readSettingsFile().ghCliActive) await setGhCliActive(false);
   return activated;
 }
 export interface GitHubErrorIdentity { instance?: unknown; accountId?: unknown }
@@ -581,13 +574,13 @@ export function isGhCliDisabled() {
 }
 
 export function setGhCliDisabled(disabled: boolean) {
-  const settings = readSettingsFileForUpdateSync(SETTINGS_FILE);
-  settings.ghCliDisabled = Boolean(disabled);
-  if (settings.ghCliDisabled) {
-    settings.ghCliActive = false;
-    settings.ghCliLogin = null;
-  }
-  writeSettingsFile(settings);
+  return updateRawSettingsFile(SETTINGS_FILE, (settings) => {
+    settings.ghCliDisabled = Boolean(disabled);
+    if (settings.ghCliDisabled) {
+      settings.ghCliActive = false;
+      settings.ghCliLogin = null;
+    }
+  });
 }
 
 function isGhCliActive() {
@@ -596,12 +589,12 @@ function isGhCliActive() {
 }
 
 export function setGhCliActive(active: boolean, login?: string | null) {
-  const settings = readSettingsFileForUpdateSync(SETTINGS_FILE);
-  settings.ghCliActive = Boolean(active) && !settings.ghCliDisabled;
-  const requested = isString(login) && login.trim() ? login.trim() : null;
-  const existing = isString(settings.ghCliLogin) && settings.ghCliLogin.trim() ? settings.ghCliLogin.trim() : null;
-  settings.ghCliLogin = !settings.ghCliActive ? null : login === undefined ? existing : requested;
-  writeSettingsFile(settings);
+  return updateRawSettingsFile(SETTINGS_FILE, (settings) => {
+    settings.ghCliActive = Boolean(active) && !settings.ghCliDisabled;
+    const requested = isString(login) && login.trim() ? login.trim() : null;
+    const existing = isString(settings.ghCliLogin) && settings.ghCliLogin.trim() ? settings.ghCliLogin.trim() : null;
+    settings.ghCliLogin = !settings.ghCliActive ? null : login === undefined ? existing : requested;
+  });
 }
 
 export const isGhCliDisabledForHost = async (host: string) => {

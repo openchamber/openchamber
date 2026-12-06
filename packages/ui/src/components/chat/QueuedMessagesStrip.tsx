@@ -7,6 +7,7 @@ import {
     useSensors,
     closestCenter,
     type DragEndEvent,
+    type DragStartEvent,
 } from '@dnd-kit/core';
 import {
     SortableContext,
@@ -14,7 +15,7 @@ import {
     verticalListSortingStrategy,
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { getMessageQueueKey, useMessageQueueStore, type MessageQueueTarget, type QueuedMessage } from '@/stores/messageQueueStore';
+import { getMessageQueueKey, useMessageQueueStore, type MessageQueueTarget, type PendingQueueDrag, type QueuedMessage } from '@/stores/messageQueueStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useAgentColors } from '@/hooks/useAgentColors';
@@ -212,16 +213,33 @@ export const QueuedMessagesStrip = memo(({ target, composerAgentName, onEditMess
         )
     );
     const reorderQueue = useMessageQueueStore((state) => state.reorderQueue);
+    const dragList = React.useRef<HTMLElement | null>(null);
+    const activeDrag = React.useRef<{ event: Event; pending?: PendingQueueDrag } | undefined>(undefined);
+    const bindDragList = React.useCallback((node: HTMLElement | null) => {
+        dragList.current = node;
+        if (!node) activeDrag.current = undefined;
+    }, []);
 
     const sensors = useSensors(
         useSensor(MouseSensor, { activationConstraint: { distance: 8 } }),
         useSensor(TouchSensor, { activationConstraint: { delay: 200, tolerance: 6 } }),
     );
 
+    const handleDragStart = React.useCallback(({ active, activatorEvent }: DragStartEvent) => {
+        if (!target || !(activatorEvent.target instanceof Node) || !dragList.current?.contains(activatorEvent.target)) return;
+        activeDrag.current = undefined;
+        const id = String(active.id);
+        const item = useMessageQueueStore.getState().capturePendingQueueItem(target, id);
+        activeDrag.current = { event: activatorEvent, pending: item ? { id, item } : undefined };
+    }, [target]);
+
     const handleDragEnd = React.useCallback((event: DragEndEvent) => {
-        const { active, over } = event;
+        const { active, activatorEvent, over } = event;
+        const start = activeDrag.current;
+        if (!start || start.event !== activatorEvent) return;
+        activeDrag.current = undefined;
         if (!over || active.id === over.id || !target) return;
-        reorderQueue(target, String(active.id), String(over.id));
+        reorderQueue(target, String(active.id), String(over.id), start.pending);
     }, [target, reorderQueue]);
 
     const handleEdit = React.useCallback((message: QueuedMessage) => {
@@ -276,15 +294,20 @@ export const QueuedMessagesStrip = memo(({ target, composerAgentName, onEditMess
             </div>
             {expanded ? (
                 <DndContext
+                    key={queueKey}
                     sensors={sensors}
                     collisionDetection={closestCenter}
+                    onDragStart={handleDragStart}
                     onDragEnd={handleDragEnd}
+                    onDragCancel={({ activatorEvent }) => {
+                        if (activeDrag.current?.event === activatorEvent) activeDrag.current = undefined;
+                    }}
                 >
                     <SortableContext
                         items={queuedMessages.map((m) => m.id)}
                         strategy={verticalListSortingStrategy}
                     >
-                        <ScrollableOverlay id={listId} outerClassName="max-h-40" className="overscroll-contain" disableHorizontal>
+                        <ScrollableOverlay ref={bindDragList} id={listId} outerClassName="max-h-40" className="overscroll-contain" disableHorizontal>
                             {queuedMessages.map((message) => (
                                 <SortableQueuedMessageRow
                                     key={message.id}

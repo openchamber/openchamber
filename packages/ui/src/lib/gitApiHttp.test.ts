@@ -32,7 +32,6 @@ import {
   gitNetworkOperationSchema,
   planNetworkOperation,
   gitPush,
-  listGitDirectories,
   listGitWorktrees,
   merge,
   prefetchProjectStatuses,
@@ -57,6 +56,7 @@ import {
   type GitNetworkOperationRequest,
   type GitNetworkOperationStep,
 } from './api/types';
+import { listGitDirectories } from './gitDirectories';
 import { switchRuntimeEndpoint } from './runtime-switch';
 
 const diffsRequestSchema = z.object({ paths: z.array(z.string()), staged: z.boolean(), context: z.number().optional() });
@@ -420,10 +420,11 @@ describe('gitApiHttp worktree bootstrap', () => {
   });
 });
 
-test('nested repository discovery scopes the workspace to the requested root', async () => {
+test('nested repository discovery scopes the workspace to the requested root and reads whether the walk was complete', async () => {
   installWindowMock();
   const root = '/projects/plugin collection';
   const repositories = [`${root}/first`, `${root}/second`];
+  let complete: boolean | undefined;
   globalThis.fetch = Object.assign(async (input: RequestInfo | URL) => {
     const url = new URL(String(input), 'http://localhost');
     expect(url.pathname).toBe('/api/fs/git-dirs');
@@ -431,10 +432,16 @@ test('nested repository discovery scopes the workspace to the requested root', a
     if (url.searchParams.get('directory') !== root) {
       return Response.json({ error: 'Path is outside of active workspace' }, { status: 400 });
     }
-    return Response.json({ repositories: repositories.map((path) => ({ path })) });
+    return Response.json({ repositories: repositories.map((path) => ({ path })), complete });
   }, previousFetch);
   try {
-    expect(await listGitDirectories(root)).toEqual(repositories);
+    complete = true;
+    expect(await listGitDirectories(root)).toEqual({ repositories, completeness: 'complete' });
+    complete = false;
+    expect(await listGitDirectories(root)).toEqual({ repositories, completeness: 'incomplete' });
+    // An older server answers without the field: that is neither of the two.
+    complete = undefined;
+    expect(await listGitDirectories(root)).toEqual({ repositories, completeness: 'unknown' });
   } finally {
     restoreMocks();
   }

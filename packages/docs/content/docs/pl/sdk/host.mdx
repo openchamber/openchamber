@@ -48,7 +48,7 @@ Tokeny dostępu nigdy nie pojawiają się tutaj ani w wyniku `request`.
 | --- | --- |
 | `toast({ kind, message })` | pokazuje toast w aplikacji. `kind` to `info`, `success` lub `error`. |
 | `openUrl(url)` | otwiera adres URL w przeglądarce użytkownika |
-| `openSurface(surfaceId)` | przełącza aplikację na ten ekran. Na telefonie twój panel otwiera się jako jego karta w obszarze roboczym, gdy manifest ustawia `panel.mobile`, a w przeciwnym razie wywołanie jest odrzucane z `UNSUPPORTED`. |
+| `openSurface(surfaceId, options?)` | otwiera panel. W `openSurface("notes", { tab: "todos" })` opcja `tab` wybiera kartę `notes`, `todos` lub `plans` w wiedzy projektu. `openSurface("plugin:<id>", { item })` używa identyfikatora rozszerzenia z manifestu i przekazuje `GuestItem` do własnego panelu przez `onItem`. Obie opcje działają także wtedy, gdy panel jest już otwarty lub znajduje się w osobnym oknie. Na telefonie panel rozszerzenia wymaga `panel.mobile` w manifeście. Starsze wersje hosta ignorują `options`. Jeśli rozszerzenie polega na `{ tab }` lub `{ item }`, ustaw minimum `engines.openchamber` w manifeście na `2.8.3`, pierwszą wersję po 2.8.2 obsługującą miejsca docelowe; wersja 2.8.2 odrzuci wtedy rozszerzenie. Zbuduj panel odbiorczy za pomocą SDK z pierwszej obsługiwanej wersji lub nowszego, aby panel mógł potwierdzić odbiór. Na telefonie wywołanie przełącza na kartę miejsca docelowego. Jeśli to przełączenie usunie ramkę wywołującą, na przykład sekcję stanu pracy, miejsce docelowe i tak się otworzy, ale wywołujący nie otrzyma już wyniku. |
 | `writeClipboard(text)` | kopiuje tekst. Od 1 do 32000 znaków. |
 | `compose({ text, mode? })` | wstawia tekst do pola czatu bez wysyłania. `mode` to `append` (domyślnie) lub `replace`. Od 1 do 16000 znaków po przycięciu. |
 | `attach({ ... })` | umieszcza chip na polu czatu, w tym samym miejscu, gdzie trafiają elementy z GitHub i Linear. Tylko jeden chip naraz. |
@@ -157,7 +157,7 @@ Bez `send` `prompt` zastępuje tekst w polu czatu. Z `send: true` wysyła wiadom
 
 `tool` to to, z czym sesja pracuje, dopóki `activity` ma wartość `running`: trwające wywołanie narzędzia albo ostatnie zakończone, gdy agent zastanawia się nad jego wynikiem. Pola: `name` tak, jak nazywa je OpenCode (`read`, `edit`, `bash`), oraz `target`, plik lub folder wskazany w wywołaniu, względem `directory` sesji (dla ścieżki spoza niego sama nazwa), albo `null`, gdy wywołanie żadnego nie wskazuje. Tekst polecenia powłoki nigdy się tu nie pojawia. `context` mówi, jak bardzo zapełnione było okno kontekstu po ostatnim kroku sesji: `tokens`, ile w nim było, i `limit`, rozmiar okna modelu, albo `null`, gdy host go nie zna. `tool` ma wartość `null`, gdy sesja nie działa; `context` ma wartość `null`, zanim host zobaczy krok, oraz po kompaktowaniu do następnego kroku. Starsze hosty pomijają oba pola.
 
-`host.storage.get(key)`, `set(key, value)`, `delete(key)` i `keys()` zapisują własny JSON na połączonym serwerze bez dodatkowego uprawnienia. Brak klucza daje `undefined`, zapisane null pozostaje null. Klucze mają od 1 do 128 znaków, wartość do 64 KiB UTF-8, całość do 2 MiB i 2 000 kluczy. Dla danych projektu umieść jego ID w kluczu. Zapisy są serializowane i atomowe, a błędy zachowują poprzednie dane. Usunięcie rozszerzenia usuwa pamięć.
+`host.storage.get(key)`, `set(key, value)`, `delete(key)` i `keys()` zapisują własny JSON na połączonym serwerze bez dodatkowego uprawnienia. Brak klucza daje `undefined`, zapisane null pozostaje null. Klucze mają od 1 do 128 znaków, wartość do 64 KiB UTF-8, całość do 2 MiB i 2 000 kluczy. Dla danych projektu umieść jego ID w kluczu. Zapisy są serializowane i atomowe, a błędy zachowują poprzednie dane. Aktualizacja i ponowna instalacja zachowują pamięć, a usunięcie rozszerzenia ją usuwa.
 
 ## request
 
@@ -281,6 +281,14 @@ await host.setMark({ sessionId }, null);
 Ponowne ustawienie celu zastępuje jego znacznik, a `null` go usuwa. Wiersz rysuje najwyżej dwa znaczniki, po jednym na rozszerzenie, i wymienia wszystkie w swojej podpowiedzi. W wierszu jednoliniowym przyciski wiersza zasłaniają znaczniki, gdy wskaźnik jest nad nim, więc kliknięcie trafia w znacznik w wierszach dwuliniowych i na ekranach dotykowych.
 
 Znacznik żyje tak długo, jak proces Twojej usługi, więc zadeklaruj `service.keepRunning` i ustaw znaczniki ponownie, gdy usługa startuje. Usługa trzyma do 200 znaczników i zmienia je do 60 razy na minutę. Znaczniki wymagają wersji OpenChamber nowszej niż 2.7.0: starsza ignoruje klucz i odrzuca wywołanie.
+
+## Konta dostawców
+
+Zadeklaruj `contributes.providerAccounts: true` obok `contributes.service`. Użytkownik zatwierdza je jako osobne uprawnienie. W trybie firmowym obowiązuje również polityka rozszerzeń administratora.
+
+`host.providerAccounts.list()` zwraca `{ id, name, accounts }` dla każdego połączonego dostawcy modeli z zapisanymi kontami. Każde konto zawiera `{ id, label, plan, active }`. `plan` pochodzi wyłącznie z pola, które OpenCode dokumentuje dla konta, a `null` oznacza brak wiarygodnej informacji o planie. Obecnie OpenCode nie dokumentuje takiego pola, więc spodziewaj się `null`. Usługa nie otrzymuje kluczy ani tokenów i nie potrzebuje roli `opencode`.
+
+`host.providerAccounts.activate({ providerId, accountId, expectedActiveAccountId })` zmienia aktywne konto dla całej instancji OpenCode i zwraca `{ status, provider }`. `activated` potwierdza, że wybrane konto jest aktywne. Jeśli opcjonalna wartość `expectedActiveAccountId` już się nie zgadza, `stale` zwraca aktualny stan dostawcy bez przełączania konta. Odśwież dostępne konta, zanim poprosisz użytkownika o ponowienie próby. Po błędzie `PROVIDER_ACCOUNTS_UNAVAILABLE` pobierz listę kont przed ponowieniem: OpenCode mogło już zastosować zmianę.
 
 ## Wiersze w menu @
 

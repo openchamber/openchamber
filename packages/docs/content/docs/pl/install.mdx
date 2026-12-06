@@ -16,7 +16,27 @@ Wybierz aplikację, która pasuje do twojego sposobu pracy:
 
 Pobierz najnowszą wersję ze [strony pobierania](https://openchamber.dev/download/) lub z [GitHub Releases](https://github.com/openchamber/openchamber/releases/latest) i otwórz ją. Dla Linuksa są pakiety `.deb`, `.rpm` i AppImage.
 
+Na macOS możesz zainstalować aplikację przez Homebrew, a na Windowsie przez winget:
+
+```bash
+brew install --cask openchamber
+winget install OpenChamber.OpenChamber
+```
+
+Oba dostają każde wydanie Stable w ciągu kilku godzin. Po instalacji aplikacja aktualizuje się sama, tak jak pobrana wersja.
+
 Aplikacja na komputer ma własną kopię [OpenCode](https://opencode.ai) (agenta AI do kodu, na którym działa OpenChamber), więc nie trzeba niczego więcej instalować.
+
+### Po zamknięciu
+
+Na macOS, Windows i w linuksowych wersjach `.deb` i `.rpm` serwer działa jako osobny proces. Gdy zamkniesz aplikację, pracuje dalej: agenci, harmonogramy, terminale i dostęp zdalny działają, a aplikacja następnym razem otwiera się od razu.
+
+- Aby serwer zatrzymywał się razem z aplikacją, wyłącz **Ustawienia → Ogólne → Pracuj dalej po zamknięciu**. Obok jest **Uruchom serwer ponownie**.
+- Aby zatrzymać go jednorazowo, wybierz **Zakończ i zatrzymaj serwer** w menu aplikacji lub w menu zasobnika.
+- Jeśli włączone jest też **Uruchamiaj OpenChamber przy logowaniu**, przy logowaniu startuje tylko serwer, bez okna i bez ikony w zasobniku. macOS pokazuje go jako element w tle w rzeczach otwieranych przy logowaniu w Ustawieniach systemowych.
+- W Monitorze aktywności lub Menedżerze zadań widać go jako **OpenChamber Server**, obok **OpenCode** i **OpenChamber Git**.
+
+AppImage zatrzymuje serwer przy zamknięciu aplikacji. Administrator może wyłączyć serwer w tle dla wszystkich, zobacz [Bezpieczeństwo](/pl/security/).
 
 ## Przeglądarka + PWA
 

@@ -244,11 +244,19 @@ function RunOverviewContent({ runKey }: { runKey: string }): React.ReactNode {
     try {
       const keptLabel = nameOf(sessionId);
       const result = await keepRunMember(run, sessionId, sessionById);
-      if (result.failures.length > 0) {
-        toast.error(result.failures.length === 1
-          ? t('multirun.overview.keep.partialSingle', { name: keptLabel, count: result.failures.length })
-          : t('multirun.overview.keep.partialPlural', { name: keptLabel, count: result.failures.length }));
-      } else {
+      const failed = result.failures.length;
+      if (failed > 0) {
+        toast.error(failed === 1
+          ? t('multirun.overview.keep.partialSingle', { name: keptLabel, count: failed })
+          : t('multirun.overview.keep.partialPlural', { name: keptLabel, count: failed }));
+      }
+      const [onlyInUse, ...moreInUse] = result.inUseIds;
+      if (onlyInUse && moreInUse.length === 0) {
+        toast.info(t('multirun.overview.keep.inUseSingle', { name: keptLabel, other: nameOf(onlyInUse) }));
+      } else if (onlyInUse) {
+        toast.info(t('multirun.overview.keep.inUsePlural', { name: keptLabel, count: result.inUseIds.length }));
+      }
+      if (failed === 0 && !onlyInUse) {
         toast.success(t('multirun.overview.keep.done', { name: keptLabel }));
       }
       openChat(sessionId);

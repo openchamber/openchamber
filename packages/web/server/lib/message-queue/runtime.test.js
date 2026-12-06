@@ -888,6 +888,46 @@ describe('message queue runtime', () => {
     await vi.waitFor(() => expect(runtime.sessionSnapshot(SESSION).items).toHaveLength(0));
   });
 
+  it('[issue-5891] cancels exactly the enqueue it names, before or after admission', async () => {
+    const { runtime, openCode, emit, replayAfterSend } = createRuntime();
+    runtime.start();
+    openCode.state.active = { [SESSION]: { type: 'running' } };
+    const sibling = await runtime.enqueue(SESSION, DIRECTORY, item({ content: 'same', text: 'same' }), 'client-sibling');
+
+    // The cancel overtakes its own enqueue: the enqueue then stores nothing.
+    await runtime.cancelEnqueue(SESSION, 'client-early');
+    const early = await runtime.enqueue(SESSION, DIRECTORY, item({ content: 'same', text: 'same' }), 'client-early');
+    expect(early.itemId).toBeNull();
+
+    // The enqueue was admitted but its reply never reached the client.
+    await runtime.enqueue(SESSION, DIRECTORY, item({ content: 'same', text: 'same' }), 'client-late');
+    await runtime.cancelEnqueue(SESSION, 'client-late');
+    expect(runtime.sessionSnapshot(SESSION).items.map((entry) => entry.id)).toEqual([sibling.itemId]);
+
+    openCode.state.active = {};
+    emit({ type: 'session.status', properties: { sessionID: SESSION, status: { type: 'idle' } } });
+    await replayAfterSend();
+    expect(sendPosts(openCode).map((entry) => entry.body.text)).toEqual(['same']);
+    await expect(runtime.cancelEnqueue(SESSION, 'client-sibling')).rejects.toMatchObject({ status: 409, message: 'message was already sent' });
+  });
+
+  it('refuses to cancel an enqueue whose delivery has started', async () => {
+    const { runtime, openCode, emit } = createRuntime();
+    runtime.start();
+    let release;
+    openCode.fetchImpl.mockImplementationOnce(async () => Response.json({ location: {}, data: {} }))
+      .mockImplementationOnce(async () => Response.json({ data: [], cursor: {} }))
+      .mockImplementationOnce(async () => new Response(null, { status: 204 }))
+      .mockImplementationOnce(() => new Promise((resolve) => { release = () => resolve(new Response(null, { status: 204 })); }));
+    const { itemId } = await runtime.enqueue(SESSION, DIRECTORY, item(), 'client-sending');
+    emit({ type: 'session.status', properties: { sessionID: SESSION, status: { type: 'idle' } } });
+    await vi.waitFor(() => expect(runtime.sessionSnapshot(SESSION).sendingId).toBe(itemId));
+
+    await expect(runtime.cancelEnqueue(SESSION, 'client-sending')).rejects.toMatchObject({ status: 409, message: 'message is being sent' });
+    release();
+    await vi.waitFor(() => expect(runtime.sessionSnapshot(SESSION).items).toHaveLength(0));
+  });
+
   it('take hands back the full payload and leaves the rest queued', async () => {
     const { runtime } = createRuntime();
     runtime.start();

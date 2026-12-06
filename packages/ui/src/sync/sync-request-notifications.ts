@@ -2,17 +2,13 @@ import { type SyncEvent } from "@/lib/opencode/events"
 import type { FormRequest, PermissionRequest } from "@/lib/opencode/model"
 import { isVSCodeRuntime } from "@/lib/desktop"
 import { ChildStoreManager } from "./child-store"
-import { getDirectoryState } from "./sync-refs"
-import { useSessionUIStore } from "./session-ui-store"
 import { LOCATION_SCOPED_FORM_SESSION_ID } from "./location-scoped-forms"
-import { usePermissionStore } from "@/stores/permissionStore"
-import { selectSafetyNetAvailable, useRoutingStore } from "@/stores/useRoutingStore"
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore"
-import { spaceIdOfDirectory } from "@/lib/spaces/space-route"
 import { toast } from "@/components/ui"
 import { appendErrorNotification } from "./notification-store"
 import { recordSessionError, responseBodyOf, summarizeOpenCodeError } from "./session-error-log"
 import { openSessionFromToast } from "./session-navigation"
+import { revealPanelQuestion } from "@/lib/workflows/panel"
 import { revealRequest, revealWaitingPage } from "./request-reveal"
 import { getPermissionToastKey, showPermissionNeededToast } from "./permission-toast"
 import { type DirectoryEventBatch, getDirectoryEventState } from "./directory-event-batch"
@@ -95,52 +91,6 @@ export const notifyPermissionAsked = (permission: PermissionRequest, directory: 
   })
 }
 
-const isAnsweredWithoutUser = (sessionID: string): boolean => {
-  const mode = usePermissionStore.getState().getSessionMode(sessionID)
-  return mode === "auto" || (mode === "safety" && selectSafetyNetAvailable(useRoutingStore.getState()))
-}
-
-const MAX_EARLY_LEFT_FOR_USER = 100
-
-const permissionsAwaitingAutoAnswer = new Map<string, () => void>()
-
-const leftForUserBeforeAsked = new Set<string>()
-
-const autoAnswerKey = (sessionID: string, permissionID: string) => `${sessionID}\n${permissionID}`
-
-export const isHeldUntilAutoAnswered = (permission: PermissionRequest): boolean =>
-  !leftForUserBeforeAsked.has(autoAnswerKey(permission.sessionID, permission.id)) && !isVSCodeRuntime() && isAnsweredWithoutUser(permission.sessionID)
-
-export const holdBackUntilAutoAnswered = (permission: PermissionRequest, replayAsAsk: () => void): boolean => {
-  const key = autoAnswerKey(permission.sessionID, permission.id)
-  if (leftForUserBeforeAsked.delete(key)) return false
-  if (!isHeldUntilAutoAnswered(permission)) return false
-  permissionsAwaitingAutoAnswer.set(key, replayAsAsk)
-  return true
-}
-
-export const showPermissionLeftForUser = (
-  { permissionId, sessionId, directory, spaceId }: Extract<SyncEvent, { type: "openchamber.permission-left-for-user" }>["properties"],
-): void => {
-  if (spaceId && spaceIdOfDirectory(useSessionUIStore.getState().getDirectoryForSession(sessionId)) !== spaceId) return
-  const key = autoAnswerKey(sessionId, permissionId)
-  const replayAsAsk = permissionsAwaitingAutoAnswer.get(key)
-  if (replayAsAsk) {
-    permissionsAwaitingAutoAnswer.delete(key)
-    replayAsAsk()
-    return
-  }
-  if (directory && getDirectoryState(directory)?.permission[sessionId]?.some((entry) => entry.id === permissionId)) return
-  leftForUserBeforeAsked.add(key)
-  const oldest = leftForUserBeforeAsked.values().next()
-  if (leftForUserBeforeAsked.size > MAX_EARLY_LEFT_FOR_USER && !oldest.done) leftForUserBeforeAsked.delete(oldest.value)
-}
-
-export const forgetAutoAnswerWait = (sessionID: string, permissionID: string): void => {
-  permissionsAwaitingAutoAnswer.delete(autoAnswerKey(sessionID, permissionID))
-  leftForUserBeforeAsked.delete(autoAnswerKey(sessionID, permissionID))
-}
-
 export const notifyFormCreated = (form: FormRequest, directory: string): void => {
   const sessionID = form.sessionID
   const toastKey = getFormToastKey(sessionID, form.id)
@@ -165,17 +115,16 @@ export const notifyWaitingPage = (event: Extract<SyncEvent, { type: "openchamber
       onClick: () => {
         revealWaitingPage(sessionID)
         openSessionFromToast(sessionID, directory)
+        revealPanelQuestion(sessionID, directory)
       },
     },
   })
 }
 
-export const notifyBlockingRequestWithoutStore = (payload: SyncEvent, directory: string, replayAsAsk: (() => void) | null): void => {
+export const notifyBlockingRequestWithoutStore = (payload: SyncEvent, directory: string): void => {
   if (isVSCodeRuntime()) return
   if (payload.type === "permission.asked") {
-    const permission = payload.properties
-    if (replayAsAsk && holdBackUntilAutoAnswered(permission, replayAsAsk)) return
-    notifyPermissionAsked(permission, directory)
+    notifyPermissionAsked(payload.properties, directory)
     return
   }
   if (payload.type === "form.created") {

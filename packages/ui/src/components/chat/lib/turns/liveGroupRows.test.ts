@@ -20,7 +20,7 @@ const rowsOf = (steps: number, blankFirst = false) => {
     };
     const [turn] = projectTurnRecords([user, ...Array.from({ length: steps }, (_, index) => step(`m${index}`, blankFirst && index === steps - 1 ? '' : 'Thinking'))], { showTurnChangedFiles: false }).turns;
     return buildTimelineRows([{ kind: 'turn', key: 'turn:u', turn, isLastTurn: true }], {
-        collapsedActivity: false, groupedActivity: true, working: true, showReasoningTraces: true, expandedTurns: new Map(),
+        working: true, showReasoningTraces: true, expandedTurns: new Map(),
     }, []);
 };
 

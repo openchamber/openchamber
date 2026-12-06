@@ -15,15 +15,17 @@ export const requestReasoningReveal = (messageId: string | null): void => {
 
 export const isReasoningRevealTarget = (messageId: string): boolean => target?.messageId === messageId;
 
-const subscribe = (listener: () => void) => {
+export const subscribeReasoningReveal = (listener: () => void) => {
     listeners.add(listener);
     return () => {
         listeners.delete(listener);
     };
 };
 
+export const getReasoningReveal = (messageId: string): number => target?.messageId === messageId ? target.serial : 0;
+
 export const useReasoningReveal = (messageId: string): number => React.useSyncExternalStore(
-    subscribe,
-    () => (target?.messageId === messageId ? target.serial : 0),
+    subscribeReasoningReveal,
+    () => getReasoningReveal(messageId),
     () => 0,
 );

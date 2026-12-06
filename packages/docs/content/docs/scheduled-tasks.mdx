@@ -19,9 +19,32 @@ A scheduled task runs a prompt for you on a schedule — for example, a daily "s
 4. Set what it does: the prompt to send, and the provider, model, and agent to use. The prompt can be a slash command, like `/review`.
 5. Save, and make sure the task is enabled.
 
-You can run any task immediately with **run now** to check it does what you expect.
+You can run any task immediately with **Run now** to check it does what you expect.
 
 Check **Run as goal** to make the run pursue its prompt to completion instead of stopping after one reply — see [Session Goals](/session-goals/).
+
+## Run only when there is something to do
+
+Put a shell command in **Run only if**, and the task runs it before every run. A task that has work only on some days then starts no session on the quiet ones.
+
+```bash
+gh issue list --label bug --state open --json number,title --jq '.[] | "#\(.number) \(.title)"'
+```
+
+This command prints one line for each open issue labelled `bug`, and nothing when there are none. With it, the task runs only while such issues exist, and its prompt gets the list.
+
+| Command result | What happens |
+|---|---|
+| Exit code 0 with output | The task runs. The output is added to the end of the prompt. |
+| No output, or exit code 1 | The run is skipped. No session starts, and the task shows **Skipped** with the reason. |
+| Any other exit code, more than 60 seconds, or a command that can't start | The run fails, and the task shows the error. |
+
+`grep` and `jq -e` exit with code 1 when they find nothing, so they work as conditions as they are. A command that prints nothing on success needs an `echo`, for example `test -f release-notes.md && echo ready`. A misspelled command or an expired login exits with another code, so it shows up as a failed run.
+
+- The command runs in the project folder. For a task that sends its prompt to an existing session, it runs in that session's folder.
+- It sees the same environment as the app's other commands: your login shell's `PATH`, the variables from **Settings → General → Environment variables** (see [Environment Variables](/environment/)) and the [project's environment](/projects/#project-environment).
+- **Run now** checks too, so it shows what the next scheduled run would do.
+- When the prompt is a slash command, the command only decides whether the task runs. Its output is not added.
 
 ## Loops: scheduled tasks as markdown files
 
@@ -56,6 +79,7 @@ If a project loop and a user loop share a name, the project loop wins.
 | `model` | `provider/model` (required), e.g. `anthropic/claude-sonnet-4-5`. |
 | `agent` | Agent to use (optional). |
 | `timezone` | IANA timezone (optional, defaults to the server zone). |
+| `check` | Shell command for **Run only if** (optional). A loop that came with a repository runs it only after you turned the loop on on your machine, and a change to the command needs your approval again. |
 | body | The execution prompt (required). Can be a slash command, like `/review src/`. |
 
 ### How loops behave
@@ -67,7 +91,7 @@ If a project loop and a user loop share a name, the project loop wins.
 
 ## What success looks like
 
-After a run, the task shows when it last ran, whether it succeeded, and a link to the session it created. If a run fails, the error is shown there too.
+After a run, the task shows when it last ran, whether it succeeded, and a link to the session it created. If a run fails, the error is shown there too. A run that **Run only if** skipped shows **Skipped** and the reason.
 
 ## Keep in mind
 

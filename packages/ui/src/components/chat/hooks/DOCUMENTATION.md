@@ -18,7 +18,8 @@ the column-local quote-mark registry. The sync layer owns history retrieval,
 - Loading-state commits keep a pending prepend snapshot armed and refresh its
   geometry so the eventual height delta counts only newly prepended rows.
 - Bottom-pinned prepends return through `goToBottom`. Ordinary appends remain
-  owned by auto-follow, because competing writes can produce viewport jiggle.
+  owned by `useChatTimelineScroll` (the rest pin, and nothing while a turn
+  runs), because competing writes can produce viewport jiggle.
 - Virtualized history owns its keyed prepend and measurement corrections.
   Controller anchor restoration is allowed once when virtualization first turns
   on, because that commit has no previous virtualized key state. Additional
@@ -34,6 +35,9 @@ the column-local quote-mark registry. The sync layer owns history retrieval,
   a page can end within a turn and leave a stored reply without its prompt row.
   Search is bounded because deleted or reverted targets may never arrive, and
   waits for a competing history load because it can occupy the only load slot.
+  An extension search checks that it is still current before fetching each page.
+  If message existence could not be confirmed, it can look through at most the
+  same 3 pages as a remembered viewport.
 - Scroll-triggered history demand requires upward reader movement outside the
   interaction guard. Prepend compensation and settling events cannot demand
   another page.

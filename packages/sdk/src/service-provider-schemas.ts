@@ -34,6 +34,7 @@ import {
   type TrackerProviderMethod,
   type TrackerProviderStatesData,
 } from './service-providers.ts';
+import { TRACKER_PROVIDER_FIELD_LABEL_MAX, TRACKER_PROVIDER_FIELD_VALUE_MAX, TRACKER_PROVIDER_FIELDS_MAX } from './tracker-provider-items.ts';
 import { SESSION_EVENT_ERROR_MAX, type GuestSessionEventResult } from './session-events.ts';
 import { SOURCE_CONTROL_REVIEW_STATES } from './source-control-reviews.ts';
 
@@ -453,7 +454,11 @@ const trackerUrl = z.string().min(1).max(2_048).refine((value) => /^https?:\/\//
 const trackerCategory = z.enum(['triage', 'backlog', 'todo', 'in-progress', 'done', 'canceled']);
 const trackerPriority = z.enum(['none', 'urgent', 'high', 'medium', 'low']);
 const trackerPerson = z.object({ name: z.string().max(256).nullable(), avatarUrl: z.string().max(2_048).nullable() }).strict();
-const trackerContainer = z.object({ id: trackerText, key: z.string().max(64).nullable(), name: z.string().min(1).max(256) }).strict();
+const trackerContainerRef = z.object({ id: trackerText, key: z.string().max(64).nullable(), name: z.string().min(1).max(256) }).strict();
+const trackerContainer = trackerContainerRef.extend({
+  kind: z.enum(['project', 'board', 'sprint']).optional(),
+  parent: trackerContainerRef.nullable().optional(),
+}).strict();
 const trackerState = z.object({ id: trackerText.nullable(), name: z.string().max(256), category: trackerCategory.nullable() }).strict();
 
 const trackerItemFields = {
@@ -464,6 +469,13 @@ const trackerItemFields = {
   state: trackerState.nullable(),
   priority: trackerPriority.nullable().optional(),
   labels: z.array(z.object({ id: trackerText, name: z.string().min(1).max(256), color: z.string().max(32).nullable() }).strict()).max(TRACKER_PROVIDER_LIST_MAX).optional(),
+  fields: z.array(z.object({
+    id: z.string().trim().min(1).max(1_024),
+    label: z.string().trim().min(1).max(TRACKER_PROVIDER_FIELD_LABEL_MAX),
+    value: z.string().trim().min(1).max(TRACKER_PROVIDER_FIELD_VALUE_MAX),
+  }).strict()).max(TRACKER_PROVIDER_FIELDS_MAX)
+    .refine((fields) => new Set(fields.map((field) => field.id)).size === fields.length, 'Field ids must be unique')
+    .optional(),
   assignee: trackerPerson.nullable().optional(),
   container: trackerContainer.nullable().optional(),
   progress: z.object({ total: z.number().int().nonnegative(), done: z.number().int().nonnegative(), more: z.boolean() }).strict().nullable().optional(),

@@ -1,7 +1,7 @@
 {
   "zone": "workflows",
   "name": "Workflows",
-  "sources": ["packages/web/server/lib/workflows/runtime.ts", "packages/ui/src/components/sections/openchamber/OpenChamberToolsSettings.tsx", "packages/ui/src/components/chat/workflows/WorkflowRunCard.tsx"],
+  "sources": ["packages/web/server/lib/workflows/runtime.ts", "packages/ui/src/components/sections/openchamber/OpenChamberToolsSettings.tsx", "packages/ui/src/components/chat/workflows/WorkflowRunCard.tsx", "packages/ui/src/components/chat/workflows/WorkflowsPanel.tsx", "packages/ui/src/components/layout/ContextPanel.tsx"],
   "features": [
     {
       "id": "approval",
@@ -67,6 +67,42 @@
             {"do": "open"},
             {"do": "click", "on": "sidebar.settings"},
             {"do": "see", "on": "settings.switchOff", "item": "sessions.agent-workflow-tool", "timeout": 60}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "hidden-panel",
+      "name": "A hidden Workflows panel stops rendering",
+      "what": "The Workflows panel's content leaves the page once the panel is closed or another surface takes its place, so nothing of it renders while runs keep working.",
+      "reach": "The Workflows button on the right rail of a project's session; clicking it again closes the panel, and the Git button opens another surface in its place.",
+      "proof": "The panel's Turn on workflows button shows while it is open, and once the panel closes or Git replaces it nothing of the panel is left in the page, hidden or not.",
+      "scenarios": [
+        {
+          "id": "closed",
+          "kind": "path",
+          "title": "Closing the Workflows panel removes its content",
+          "steps": [
+            {"do": "session.create", "as": "s", "title": "Workflows panel closes"},
+            {"do": "open", "session": "s"},
+            {"do": "click", "on": "panel.surface", "surface": "workflows"},
+            {"do": "see", "on": "workflows.panelButton", "text": "Turn on workflows"},
+            {"do": "click", "on": "panel.surface", "surface": "workflows"},
+            {"do": "gone", "on": "workflows.panel", "detached": true}
+          ]
+        },
+        {
+          "id": "replaced",
+          "kind": "path",
+          "title": "Opening another surface in the Workflows panel's place removes its content",
+          "steps": [
+            {"do": "session.create", "as": "s", "title": "Workflows panel replaced"},
+            {"do": "open", "session": "s"},
+            {"do": "click", "on": "panel.surface", "surface": "workflows"},
+            {"do": "see", "on": "workflows.panelButton", "text": "Turn on workflows"},
+            {"do": "click", "on": "panel.surface", "surface": "git"},
+            {"do": "see", "on": "panel.surfaceOn", "surface": "git"},
+            {"do": "gone", "on": "workflows.panel", "detached": true}
           ]
         }
       ]

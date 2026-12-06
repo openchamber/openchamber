@@ -62,16 +62,20 @@
       "entry": [
         "entry.mjs",
         "main.mjs",
-        "preload.mjs",
+        "preload.cjs",
         "browser-panel-preload.cjs",
         "tray.mjs",
         "ssh-manager.mjs",
         "opencode-cwd.mjs",
+        "server-service/service.mjs",
+        "server-service/agent.mjs",
         "*.{test,spec}.{js,cjs,mjs}",
+        "server-service/*.{test,spec}.{js,cjs,mjs}",
         "scripts/**/*.{js,cjs,mjs}"
       ],
       "project": [
         "*.{js,cjs,mjs}",
+        "server-service/*.{js,cjs,mjs}",
         "scripts/**/*.{js,cjs,mjs}"
       ]
     },

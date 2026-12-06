@@ -3,6 +3,7 @@ import path from 'path';
 import { z } from 'zod';
 import { unwrapOpenCodeResponse } from '../opencode/response-envelope.js';
 import { createSessionActivityProbe } from '../opencode/session-activity.js';
+import { createDispatchResultStore } from './store.js';
 import { combinedOutcome, DELETED_OUTCOME, joinBodies, NOTHING_LEFT_NOTICE, NEXT_TURN_NOTICE, outcomeBody, stillRunningNotice, WAIT_LIMIT_MS } from './result-text.js';
 import { createOwnWork } from './own-work.js';
 import type { OwnWorkSources } from './own-work.js';
@@ -268,8 +269,6 @@ export function createDispatchResultsRuntime({
   const filePath = path.join(dataDir, FILE_NAME);
 
   const entries = new Map<string, DispatchEntry>();
-  let loadPromise: Promise<void> | null = null;
-  let writePromise = Promise.resolve();
   let stopped = false;
 
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -301,33 +300,7 @@ export function createDispatchResultsRuntime({
     return stored.entries.map((entry) => parsedData(entrySchema.safeParse(entry))).filter((entry) => entry !== null);
   };
 
-  const load = () => {
-    if (!loadPromise) {
-      loadPromise = readFile()
-        .then((stored) => {
-          for (const entry of stored) if (!entries.has(entry.id)) entries.set(entry.id, entry);
-        })
-        .catch((error) => {
-          loadPromise = null;
-          throw error;
-        });
-    }
-    return loadPromise;
-  };
-
-  const persist = () => {
-    const payload = JSON.stringify({ version: FILE_VERSION, entries: Array.from(entries.values()) });
-    const write = writePromise.then(async () => {
-      await fs.promises.mkdir(dataDir, { recursive: true });
-      const tmpPath = `${filePath}.${process.pid}.tmp`;
-      await fs.promises.writeFile(tmpPath, payload, { encoding: 'utf8', mode: 0o600 });
-      await fs.promises.rename(tmpPath, filePath);
-    });
-    writePromise = write.catch((cause: unknown) => {
-      console.warn('[dispatch-results] failed to persist pending results:', (hasMessage(cause) ? cause.message : undefined) ?? cause);
-    });
-    return write;
-  };
+  const { load, register: saveRegistration, persist, flush } = createDispatchResultStore({ filePath, entries, readFile, version: FILE_VERSION, maxEntries: MAX_ENTRIES });
 
   const openCodeRequest = async <Schema extends z.ZodType>(fetchPath: string, schema: Schema, { method = 'GET', body, query }: {
     method?: string;
@@ -424,41 +397,23 @@ export function createDispatchResultsRuntime({
   };
 
   const holdTurns = async (entry: DispatchEntry, turns: FollowedTurn[], cursor: string) => {
-    const before = { ...entry };
     entry.held = {
       since: entry.held?.since ?? now(),
       bodies: [...(entry.held?.bodies ?? []), ...turns.map((turn) => outcomeBody(turn.outcome, entry.sessionId))],
     };
     entry.afterIdleId = cursor;
     delete entry.watching;
-    try {
-      await persist();
-    } catch (error) {
-      delete entry.held;
-      delete entry.afterIdleId;
-      Object.assign(entry, before);
-      throw error;
-    }
+    await persist([entry.id]);
   };
 
   const mint = async (entry: DispatchEntry, title: string, turns: FollowedTurn[], notice: string, watch = false) => {
-    const before = entry.watching;
     const target = turns.at(-1)?.idleId ?? entry.afterIdleId;
     entry.messageId = createMessageId(now());
     if (target) entry.targetIdleId = target;
     delete entry.watching;
     if (watch) entry.watching = true;
     entry.outgoing = buildDispatchResultMessage({ sessionId: entry.sessionId, title, ...combinedOutcome(turns, entry, notice) });
-    try {
-      await persist();
-    } catch (error) {
-      delete entry.messageId;
-      delete entry.targetIdleId;
-      delete entry.outgoing;
-      delete entry.watching;
-      if (before) entry.watching = before;
-      throw error;
-    }
+    await persist([entry.id]);
   };
 
   const pendingFor = (sessionId: string) => Array.from(entries.values()).filter((entry) => entry.sessionId === sessionId);
@@ -491,27 +446,30 @@ export function createDispatchResultsRuntime({
   };
 
   const reconcileFollowers = (sessionId: string, ownerId: string | null) => {
-    let changed = false;
+    const changed: string[] = [];
     const kept = new Map<string, DispatchEntry>();
-    const ordered = pendingFor(sessionId).sort((left, right) => Number(Boolean(right.messageId)) - Number(Boolean(left.messageId)) || left.dispatchedAt - right.dispatchedAt);
+    const ordered = pendingFor(sessionId).sort((left, right) =>
+      Number(Boolean(right.follow)) - Number(Boolean(left.follow)) ||
+      Number(Boolean(right.messageId)) - Number(Boolean(left.messageId)) ||
+      left.dispatchedAt - right.dispatchedAt);
     for (const entry of ordered) {
       const owned = ownerId === entry.parentSessionId;
       if (!owned) {
         if (!entry.follow) continue;
         entries.delete(entry.id);
-        changed = true;
+        changed.push(entry.id);
         console.log(`[dispatch-results] ${sessionId} no longer reports to ${entry.parentSessionId}`);
         continue;
       }
       const follower = kept.get(entry.parentSessionId);
       if (follower) {
         entries.delete(entry.id);
-        changed = true;
+        changed.push(entry.id);
         continue;
       }
       if (!entry.follow) {
         entry.follow = true;
-        changed = true;
+        changed.push(entry.id);
       }
       kept.set(entry.parentSessionId, entry);
     }
@@ -533,7 +491,7 @@ export function createDispatchResultsRuntime({
       delete entry.held;
       delete entry.outgoing;
     }
-    await persist();
+    await persist([entry.id]);
     console.log(`[dispatch-results] delivered the ${message.metadata.state} result of ${entry.sessionId} to ${entry.parentSessionId}`);
     return 'sent' as const;
   };
@@ -584,7 +542,7 @@ export function createDispatchResultsRuntime({
       const watched = await readWatchedSession(sessionId);
       if (watched === null) return retryLater(sessionId);
       if (watched.kind !== 'deleted') await releaseBeforeDropping(sessionId, watched);
-      if (watched.kind !== 'deleted' && reconcileFollowers(sessionId, watched.ownerId)) await persist();
+      if (watched.kind !== 'deleted') await persist(reconcileFollowers(sessionId, watched.ownerId));
       let holdMs: number | undefined;
       if (watched.kind === 'running') {
         for (const entry of pendingFor(sessionId)) {
@@ -635,12 +593,7 @@ export function createDispatchResultsRuntime({
           }
           entry.messageId = messageId;
         }
-        try {
-          await persist();
-        } catch (error) {
-          for (const { entry } of unsent) delete entry.messageId;
-          throw error;
-        }
+        await persist(unsent.map(({ entry }) => entry.id));
       }
 
       const deliveries = new Map<string | undefined, [ReadyResult, ...ReadyResult[]]>();
@@ -656,7 +609,7 @@ export function createDispatchResultsRuntime({
         });
         await deliver(entry, message);
         for (const item of group) entries.delete(item.entry.id);
-        await persist();
+        await persist(group.map(({ entry }) => entry.id));
         console.log(`[dispatch-results] delivered the ${outcome.state} result of ${sessionId} to ${entry.parentSessionId}`);
       }
       failures.delete(sessionId);
@@ -693,33 +646,12 @@ export function createDispatchResultsRuntime({
     const at = parsedData(timeSchema.safeParse(dispatchedAt));
     if (at === null) throw new TypeError('dispatchedAt must be a timestamp');
     await load();
-    const following = Array.from(entries.values()).find((candidate) => candidate.follow && candidate.parentSessionId === parent && candidate.sessionId === watched);
-    if (following) {
-      arm(watched);
-      return { id: following.id };
-    }
     const entry: DispatchEntry = { id: `dispatch-${now()}-${Math.random().toString(36).slice(2, 9)}`, parentSessionId: parent, sessionId: watched, dispatchedAt: at };
     const baseline = afterIdleSchema.safeParse(afterIdleId);
     if (afterIdleId !== undefined && baseline.success) entry.afterIdleId = baseline.data;
-    entries.set(entry.id, entry);
-    if (entries.size > MAX_ENTRIES) {
-      const oldest = Array.from(entries.values())
-        .sort((left, right) => Number(Boolean(left.follow)) - Number(Boolean(right.follow)) || left.dispatchedAt - right.dispatchedAt)
-        .slice(0, entries.size - MAX_ENTRIES);
-      for (const stale of oldest) {
-        entries.delete(stale.id);
-        console.warn(`[dispatch-results] too many pending results; no longer waiting on ${stale.sessionId} for ${stale.parentSessionId}`);
-      }
-    }
-    if (!entries.has(entry.id)) throw new Error('too many sessions are reporting back already');
-    try {
-      await persist();
-    } catch (error) {
-      entries.delete(entry.id);
-      throw error;
-    }
+    const registration = await saveRegistration(entry);
     arm(watched);
-    return { id: entry.id };
+    return registration;
   };
 
   const processPayload = (payload: z.infer<typeof dispatchEventSchema>) => {
@@ -728,14 +660,14 @@ export function createDispatchResultsRuntime({
     const deleted = parsedData(deletedEventSchema.safeParse(payload));
     if (deleted) {
       const deletedSessionId = deleted.properties.sessionID;
-      let changed = false;
+      const changed: string[] = [];
       for (const entry of entries.values()) {
         if (entry.parentSessionId === deletedSessionId) {
           entries.delete(entry.id);
-          changed = true;
+          changed.push(entry.id);
         }
       }
-      if (changed) persist().catch(() => undefined);
+      persist(changed).catch(() => undefined);
       arm(deletedSessionId);
       return;
     }
@@ -794,6 +726,6 @@ export function createDispatchResultsRuntime({
     start,
     stop,
     pending: () => Array.from(entries.values()).sort((left, right) => left.dispatchedAt - right.dispatchedAt),
-    flush: () => writePromise,
+    flush,
   };
 }

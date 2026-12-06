@@ -15,10 +15,22 @@ export function useIntersectionRows(scrollRef: React.RefObject<HTMLElement | nul
     React.useEffect(() => {
         const root = scrollRef.current;
         if (!enabled || !root) return;
+        let rootHidden = false;
         const observer = new IntersectionObserver((changes) => {
-            for (const change of changes) {
-                rowsRef.current.get(change.target)?.(change.isIntersecting);
+            const shown = changes.filter((change) => change.rootBounds && change.rootBounds.height > 0);
+            if (shown.length === 0) {
+                rootHidden = true;
+                return;
             }
+            if (rootHidden) {
+                rootHidden = false;
+                for (const row of rowsRef.current.keys()) {
+                    observer.unobserve(row);
+                    observer.observe(row);
+                }
+                return;
+            }
+            for (const change of shown) rowsRef.current.get(change.target)?.(change.isIntersecting);
         }, { root, rootMargin: `${overscan}px 0px` });
         observerRef.current = observer;
         for (const row of rowsRef.current.keys()) observer.observe(row);

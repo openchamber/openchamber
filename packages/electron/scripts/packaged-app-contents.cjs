@@ -9,7 +9,10 @@ const APP_FILES = [
   'dist-bundle/entry.mjs',
   'dist-bundle/main.mjs',
   'dist-bundle/early-startup.mjs',
-  'preload.mjs',
+  'dist-bundle/service.mjs',
+  'dist-bundle/agent.mjs',
+  'dist-bundle/server-build.json',
+  'preload.cjs',
   'browser-panel-preload.cjs',
   'package.json',
 ];
@@ -34,6 +37,7 @@ const REQUIRED_UNPACKED_FILES = [
   `${WEB_PACKAGE}/build/server/lib/git/repository-credential-helper.js`,
   `${WEB_PACKAGE}/build/server/lib/git/repository-credential-helper-runtime.js`,
   `${WEB_PACKAGE}/build/server/built-in-extensions/registry.json`,
+  'node_modules/piper-phonemize-node/espeak-ng-data/phontab',
 ];
 
 const requiredUnpackedFiles = ({ platform = process.platform, arch = process.arch } = {}) => (
@@ -95,6 +99,11 @@ const findPackagedAppContentProblems = (files, target) => {
   return problems;
 };
 
+const notifierPath = (resourcesPath, { platform = process.platform } = {}) => {
+  if (platform === 'darwin') return path.join(resourcesPath, '..', 'Helpers', 'OpenChamber Notifications.app', 'Contents', 'MacOS', 'OpenChamber Notifications');
+  return path.join(resourcesPath, 'notifier', platform === 'win32' ? 'openchamber-notifier.exe' : 'openchamber-notifier');
+};
+
 const verifyPackagedAppContents = (resourcesPath, target) => {
   const asarPath = path.join(resourcesPath, 'app.asar');
   const problems = findPackagedAppContentProblems(readAsarFiles(asarPath), target);
@@ -107,9 +116,13 @@ const verifyPackagedAppContents = (resourcesPath, target) => {
   if (!fs.existsSync(ripgrep)) {
     problems.push(`${ripgrep} is missing; run prepare:ripgrep before packaging`);
   }
+  const notifier = notifierPath(resourcesPath, target);
+  if (!fs.existsSync(notifier)) {
+    problems.push(`${notifier} is missing; run build:notifier before packaging`);
+  }
   if (problems.length > 0) {
     throw new Error(`Packaged app contents check failed for ${asarPath}:\n- ${problems.join('\n- ')}`);
   }
 };
 
-module.exports = { readAsarFiles, findPackagedAppContentProblems, verifyPackagedAppContents };
+module.exports = { readAsarFiles, findPackagedAppContentProblems, notifierPath, verifyPackagedAppContents };

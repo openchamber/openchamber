@@ -2,7 +2,7 @@ import { shownMobileWorkspaceTabs, storedMobileWorkspaceTabOrder } from '@/lib/m
 import { carrySurfaceToZone, getZoneView, resolveZoneActiveTabId, withZoneView, zoneOfMode, CONTEXT_ZONES } from '@/lib/workspace/zones';
 import type { ContextZonePlacement } from '@/lib/workspace/zones';
 import { sanitizeWorkStatusSectionOrder } from '@/components/chat/work-status/sections';
-import { clampContextEditorTreeWidth, clampGitSidebarWidth } from './preferences';
+import { clampContextEditorTreeWidth, clampGitSidebarWidth, clampWorkflowsSidebarWidth } from './preferences';
 import type { ContextPanelDirectoryState, UIStoreSlice } from './types';
 import { normalizeDirectoryPath, clampContextZoneSize } from './contextTabs';
 import {
@@ -24,6 +24,7 @@ export const createWorkspaceActions: UIStoreSlice<
   | 'toggleContextEditor'
   | 'setContextEditorTreeWidth'
   | 'setGitSidebarWidth'
+  | 'setWorkflowsSidebarWidth'
   | 'closeContextPanel'
   | 'toggleContextPanel'
   | 'closeContextZone'
@@ -95,6 +96,13 @@ export const createWorkspaceActions: UIStoreSlice<
       return;
     }
     set({ gitSidebarWidth: clampGitSidebarWidth(width) });
+  },
+
+  setWorkflowsSidebarWidth: (width) => {
+    if (!Number.isFinite(width)) {
+      return;
+    }
+    set({ workflowsSidebarWidth: clampWorkflowsSidebarWidth(width) });
   },
 
   closeContextPanel: (directory) => {

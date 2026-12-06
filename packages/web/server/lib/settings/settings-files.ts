@@ -4,6 +4,7 @@ import type pathModule from 'node:path';
 import type { SettingsDocument } from './settings-helpers.js';
 import type { Query } from '../shared/http-contracts.js';
 import { isString } from '../shared/object-guards.js';
+import { parseJsonFileText } from '../shared/json-values.js';
 
 const registry: { fields: Record<string, {
   scope?: string;
@@ -82,7 +83,7 @@ const parseStamp = (value: SettingsDocument[string]) => (isFiniteNumber(value) ?
 export const parsePreferencesDocument = (raw: string): PreferencesParseResult => {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(raw);
+    parsed = parseJsonFileText(raw);
   } catch (error) {
     return { ok: false, reason: `invalid JSON: ${error instanceof Error ? error.message : String(error)}` };
   }
@@ -115,6 +116,7 @@ export const serializePreferencesDocument = (fields: PreferenceFields) => JSON.s
 export const flattenPreferences = (fields: PreferenceFields, surface: SettingsSurface | null = null) => {
   const values: SettingsDocument = {};
   for (const [key, entry] of Object.entries(fields)) {
+    if (!isProfileSettingsKey(key)) continue;
     const own = surface && entry.surfaces ? entry.surfaces[surface] : undefined;
     if (own) {
       values[key] = own.value;
@@ -194,7 +196,7 @@ export const readMergedSettingsSync = ({ fs, path, settingsFilePath }: {
 }) => {
   let settings: SettingsDocument = {};
   try {
-    const parsed: unknown = JSON.parse(fs.readFileSync(settingsFilePath, 'utf8'));
+    const parsed: unknown = parseJsonFileText(fs.readFileSync(settingsFilePath, 'utf8'));
     if (isPlainObject(parsed)) settings = parsed;
   } catch {
     settings = {};

@@ -6,6 +6,7 @@ import path from 'node:path';
 import {
   buildPreferencesFields,
   flattenPreferences,
+  withoutRetiredSettings,
   isPerSurfaceSettingsKey,
   instancePartOf,
   isDeviceSettingsKey,
@@ -185,6 +186,20 @@ describe('per-surface keys', () => {
   test('rejects an unknown surface in the file', () => {
     const result = parsePreferencesDocument(JSON.stringify({ version: 1, fields: { x: { surfaces: { toaster: { value: 1 } } } } }));
     assert.equal(result.ok, false);
+  });
+});
+
+describe('retired profile settings', () => {
+  test('a key the registry no longer has stays out of a surface\'s settings', () => {
+    const fields = {
+      themeId: { value: 'nord', updatedAt: 1 },
+      retiredSurfaceFlag: { updatedAt: 0, surfaces: { vscode: { value: true, updatedAt: 2 } } },
+    };
+    assert.deepEqual(flattenPreferences(fields, 'vscode'), { themeId: 'nord' });
+  });
+
+  test('a removed setting cached in globalState by an older extension is dropped', () => {
+    assert.deepEqual(withoutRetiredSettings({ themeId: 'nord', streamingSmoothFollowEnabled: true }), { themeId: 'nord' });
   });
 });
 

@@ -10,13 +10,15 @@ const GIT_PATH_ERROR_MESSAGES = {
 
 export const createGitPathError = (code: keyof typeof GIT_PATH_ERROR_MESSAGES, filePath: string) => Object.assign(new Error(GIT_PATH_ERROR_MESSAGES[code](filePath)), { code });
 
+export const literalPathspec = (repoPath: string) => `:(literal)${repoPath}`;
+
 type ListFiles = (cwd: string, args: string[], options: { timeoutMs: number }) => Promise<{ success: boolean; stdout: string; message?: string }>;
 
 const LISTING_TIMEOUT_MS = 60_000;
 
 export const resolveDirectoryEntry = async (runGitCommand: ListFiles, repoRoot: string, repoPath: string, absolutePath: string) => {
   const entry = `${repoPath}/`;
-  const listing = await runGitCommand(repoRoot, ['ls-files', '-o', '--exclude-standard', '-z', '--', `:(literal)${entry}`], { timeoutMs: LISTING_TIMEOUT_MS });
+  const listing = await runGitCommand(repoRoot, ['ls-files', '-o', '--exclude-standard', '-z', '--', literalPathspec(entry)], { timeoutMs: LISTING_TIMEOUT_MS });
   if (!listing.success) throw new Error(listing.message || `Failed to list ${entry}`);
   if (listing.stdout.split('\0').some((file) => file.endsWith('/'))) return null;
   return { absolutePath, repoPath: entry, repoRoot, isSymbolicLink: false, isSubmodule: false };

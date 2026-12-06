@@ -9,6 +9,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { useI18n } from '@/lib/i18n';
 import {
   fetchDevServers,
+  groupDevServersByFolder,
   mergeDevServerCandidates,
   placeDevServerCandidates,
   type DevServerDiscovery,
@@ -86,9 +87,9 @@ export const BrowserEmptyState: React.FC<{
   const projects = useProjectsStore((state) => state.projects);
   const worktreesByProject = useSessionUIStore((state) => state.availableWorktreesByProject);
   const folders = React.useMemo<WorkFolder[]>(() => [
-    ...projects.map((project) => ({ path: project.path, projectPath: project.path })),
+    ...projects.map((project) => ({ path: project.path, projectPath: project.path, label: project.label })),
     ...[...worktreesByProject].flatMap(([projectPath, worktrees]) => (
-      worktrees.map((worktree) => ({ path: worktree.path, projectPath }))
+      worktrees.map((worktree) => ({ path: worktree.path, projectPath, label: worktree.title?.trim() || worktree.label }))
     )),
   ], [projects, worktreesByProject]);
 
@@ -105,10 +106,12 @@ export const BrowserEmptyState: React.FC<{
   const [showOutsideWork, setShowOutsideWork] = React.useState(false);
   const visibleCandidates = React.useMemo(
     () => candidates.filter((candidate) => candidate.announced || (
-      !hiddenPorts.includes(candidate.port) && (showOutsideWork || (!candidate.outsideWork && !candidate.notWebPage))
+      !hiddenPorts.includes(candidate.port)
+      && (showOutsideWork || (!candidate.outsideWork && !candidate.notWebPage && !candidate.browserProcess))
     )),
     [candidates, hiddenPorts, showOutsideWork],
   );
+  const groups = React.useMemo(() => groupDevServersByFolder(visibleCandidates), [visibleCandidates]);
   const hiddenCount = candidates.length - visibleCandidates.length;
   const unreachableHere = (url: string): boolean => remoteOnly && isLoopbackUrl(url);
 
@@ -121,110 +124,120 @@ export const BrowserEmptyState: React.FC<{
       </div>
 
       {candidates.length > 0 ? (
-        <div className="flex min-h-0 w-full max-w-lg flex-col gap-1">
-          <span className="shrink-0 typography-micro text-start text-muted-foreground">
+        <div className="flex min-h-0 w-full max-w-lg flex-col gap-1 text-start">
+          <span className="shrink-0 px-2 pb-1 typography-micro text-muted-foreground">
             {announced.length > 0
               ? t('contextPanel.browser.devServers.justStarted')
               : t('contextPanel.browser.devServers.title')}
           </span>
           {!spaceUnreachable && visibleCandidates.some((candidate) => unreachableHere(candidate.url)) ? (
-            <span className="shrink-0 pb-1 text-start typography-micro text-muted-foreground">
+            <span className="shrink-0 px-2 pb-1 typography-micro text-muted-foreground">
               {t('contextPanel.browser.devServers.remoteOnly')}
             </span>
           ) : null}
-          <ScrollableOverlay outerClassName="min-h-0" className="flex flex-col gap-1 pe-0.5" disableHorizontal>
-            {visibleCandidates.map((candidate) => (
-              <div key={candidate.port} className="group/server flex shrink-0 items-center gap-1">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size={isMobileSurfaceRuntime() ? 'default' : 'sm'}
-                  className={cn('min-w-0 flex-1 justify-start gap-2', isMobileSurfaceRuntime() && 'min-h-11', unreachableHere(candidate.url) && 'cursor-default opacity-60')}
-                  aria-disabled={unreachableHere(candidate.url) || undefined}
-                  title={candidate.page?.title ? [candidate.page.title, candidate.command].filter(Boolean).join(' · ') : undefined}
-                  onClick={() => {
-                    if (unreachableHere(candidate.url)) return;
-                    clearAnnouncedDevServers(directory);
-                    onOpen(candidate.url);
-                  }}
-                >
-                  {insideSpace ? (
-                    <span
-                      className="shrink-0"
-                      role="img"
-                      aria-label={spaceMark ?? t('contextPanel.browser.spaceAddress')}
-                      title={spaceMark ?? t('contextPanel.browser.spaceAddress')}
-                    >
-                      <Icon name="instance" className="size-3.5" aria-hidden="true" />
-                    </span>
-                  ) : candidate.page?.icon ? (
-                    <img src={candidate.page.icon} alt="" className="size-3.5 shrink-0 object-contain" />
-                  ) : (
-                    <Icon name="global" className="size-3.5 shrink-0" aria-hidden="true" />
-                  )}
-                  {candidate.page?.title ? (
-                    <>
-                      <span className="min-w-0 truncate" dir="auto">{candidate.page.title}</span>
-                      <span className="shrink-0 typography-micro text-muted-foreground" dir="ltr">
-                        {browserUrlLabel(candidate.url) || candidate.url}{pathLabel(candidate.url)}
-                      </span>
-                    </>
-                  ) : (
-                    <span className="truncate">
-                      {browserUrlLabel(candidate.url) || candidate.url}
-                      <span className="typography-micro text-muted-foreground">{pathLabel(candidate.url)}</span>
-                    </span>
-                  )}
-                  {candidate.command && !candidate.page?.title ? (
-                    <span className="min-w-0 truncate typography-micro text-muted-foreground" dir="ltr" title={candidate.command}>
-                      {candidate.command}
+          <ScrollableOverlay outerClassName="min-h-0" className="flex flex-col gap-3 pe-0.5" disableHorizontal>
+            {groups.map((group) => {
+              const caption = group.folderName ?? (groups.length > 1 ? t('contextPanel.browser.devServers.otherFolders') : null);
+              return (
+                <div key={group.folderPath ?? ''} className="flex shrink-0 flex-col">
+                  {caption ? (
+                    <span className="flex min-w-0 items-center gap-1.5 px-2 pb-0.5 typography-ui-label text-muted-foreground" title={group.folderPath ?? undefined}>
+                      {group.folderName ? (
+                        <Icon name={group.folderIsWorktree ? 'worktree' : 'folder'} className="size-3.5 shrink-0" aria-hidden="true" />
+                      ) : null}
+                      <span className="oc-ui-start-align min-w-0 truncate" dir="auto">{caption}</span>
                     </span>
                   ) : null}
-                  {spaceUnreachable ? (
-                    <span
-                      className="ms-auto shrink-0 text-muted-foreground"
-                      role="img"
-                      aria-label={t('contextPanel.browser.devServers.spaceOnlyDesktop')}
-                      title={t('contextPanel.browser.devServers.spaceOnlyDesktop')}
-                    >
-                      <Icon name="computer" className="size-3.5" aria-hidden="true" />
-                    </span>
-                  ) : candidate.folderName ? (
-                    <span
-                      className="ms-auto flex min-w-0 items-center gap-1 typography-micro text-muted-foreground"
-                      title={candidate.directory}
-                    >
-                      <Icon name="folder" className="size-3 shrink-0" aria-hidden="true" />
-                      <span className="truncate" dir="auto">{candidate.folderName}</span>
-                    </span>
-                  ) : null}
-                </Button>
-                {candidate.announced ? null : (
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        className="size-7 shrink-0 text-muted-foreground opacity-0 group-hover/server:opacity-100 focus-visible:opacity-100 pointer-coarse:size-11 pointer-coarse:opacity-100"
-                        onClick={() => hideDevServerPort(candidate.port)}
-                        aria-label={t('contextPanel.browser.devServers.hide', { port: candidate.port })}
-                      >
-                        <Icon name="eye-off" className="size-3.5" aria-hidden="true" />
-                      </Button>
-                    </TooltipTrigger>
-                    <TooltipContent sideOffset={6}>{t('contextPanel.browser.devServers.hide', { port: candidate.port })}</TooltipContent>
-                  </Tooltip>
-                )}
-              </div>
-            ))}
+                  {group.servers.map((candidate) => {
+                    const unreachable = unreachableHere(candidate.url);
+                    const address = `${browserUrlLabel(candidate.url) || candidate.url}${pathLabel(candidate.url)}`;
+                    const title = candidate.page?.title || candidate.command || address;
+                    return (
+                      <div key={candidate.port} className="group/server relative flex items-center">
+                        <button
+                          type="button"
+                          className={cn(
+                            'flex min-h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1 text-start transition-colors focus-visible:outline-none',
+                            isMobileSurfaceRuntime() && 'min-h-11',
+                            unreachable ? 'cursor-default opacity-60 oc-title-rest' : 'oc-title-rest hover:text-foreground focus-visible:text-foreground',
+                          )}
+                          aria-disabled={unreachable || undefined}
+                          title={[candidate.page?.title, candidate.command].filter(Boolean).join(' · ') || undefined}
+                          onClick={() => {
+                            if (unreachable) return;
+                            clearAnnouncedDevServers(directory);
+                            onOpen(candidate.url);
+                          }}
+                        >
+                          {insideSpace ? (
+                            <span
+                              className="shrink-0 text-muted-foreground"
+                              role="img"
+                              aria-label={spaceMark ?? t('contextPanel.browser.spaceAddress')}
+                              title={spaceMark ?? t('contextPanel.browser.spaceAddress')}
+                            >
+                              <Icon name="instance" className="size-3.5" aria-hidden="true" />
+                            </span>
+                          ) : candidate.page?.icon ? (
+                            <img src={candidate.page.icon} alt="" className="size-3.5 shrink-0 object-contain" />
+                          ) : (
+                            <Icon name="global" className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                          )}
+                          <span className="min-w-0 truncate typography-ui-label" dir="auto">{title}</span>
+                          {spaceUnreachable ? (
+                            <span
+                              className="shrink-0 text-muted-foreground"
+                              role="img"
+                              aria-label={t('contextPanel.browser.devServers.spaceOnlyDesktop')}
+                              title={t('contextPanel.browser.devServers.spaceOnlyDesktop')}
+                            >
+                              <Icon name="computer" className="size-3.5" aria-hidden="true" />
+                            </span>
+                          ) : null}
+                          {title === address ? null : (
+                            <span
+                              className={cn(
+                                'ms-auto min-w-0 max-w-[50%] shrink-0 truncate typography-micro tabular-nums text-muted-foreground transition-opacity',
+                                !candidate.announced && 'pointer-fine:group-hover/server:opacity-0 pointer-fine:group-has-[[data-hide-port]:focus-visible]/server:opacity-0',
+                              )}
+                              dir="ltr"
+                              title={address}
+                            >
+                              {address}
+                            </span>
+                          )}
+                        </button>
+                        {candidate.announced ? null : (
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon"
+                                data-hide-port=""
+                                className="absolute end-0.5 size-7 shrink-0 text-muted-foreground opacity-0 group-hover/server:opacity-100 focus-visible:opacity-100 pointer-coarse:static pointer-coarse:size-11 pointer-coarse:opacity-100"
+                                onClick={() => hideDevServerPort(candidate.port)}
+                                aria-label={t('contextPanel.browser.devServers.hide', { port: candidate.port })}
+                              >
+                                <Icon name="eye-off" className="size-3.5" aria-hidden="true" />
+                              </Button>
+                            </TooltipTrigger>
+                            <TooltipContent sideOffset={6}>{t('contextPanel.browser.devServers.hide', { port: candidate.port })}</TooltipContent>
+                          </Tooltip>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })}
           </ScrollableOverlay>
           {hiddenCount > 0 ? (
             <Button
               type="button"
               variant="link"
               size="xs"
-              className="h-auto shrink-0 self-start p-0 typography-micro text-muted-foreground"
+              className="mt-2 h-auto shrink-0 self-start px-2 py-0 typography-micro text-muted-foreground"
               onClick={() => {
                 showHiddenDevServerPorts();
                 setShowOutsideWork(true);

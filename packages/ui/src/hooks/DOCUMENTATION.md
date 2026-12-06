@@ -15,6 +15,7 @@ A hook here owns the lifetime of what it subscribes to. Mechanics that another m
 - A running background subagent does not hold the prompt queue: the parent session is idle and accepts a prompt, as the server queue does.
 - The queue re-reads its state at dispatch time instead of trusting the render-time snapshot, and keys in-flight sends by session rather than directory, so a session that moves mid-send cannot start a second send from its new directory.
 - A queued message is delivered as captured: mentions resolved, attachments kept, and the send configuration recorded at queue time. Legacy items without captured configuration retry until configuration hydration finishes instead of being stranded.
+- `useQueueActionScope` cancels Send and Edit still waiting for a queue receipt when its key changes or the composer unmounts.
 - OpenCode v2 writes the provider and model on the assistant message, and a send switches the session record before the prompt goes out. The session record therefore names the next turn's model before any answer exists, and the composer's model only counts before the first answer.
 - A running compaction names no model until it ends, and its compactor (`agents.compaction.model`, or the session model) can differ from the thread's. While the newest compaction runs, the status row names no model rather than the thread's; an older record still marked running does not count once a newer compaction exists.
 - A provider's rate-limit reset comes from the 429 body, top level or under `error`, as an ISO date or epoch seconds or milliseconds. OpenCode caps a retry at 15 minutes, so a limit that lifts later otherwise shows a retry bound to fail again. Reset headers stay inside OpenCode and never reach the client.
@@ -45,8 +46,13 @@ A hook here owns the lifetime of what it subscribes to. Mechanics that another m
 
 - `useChatTimelineScroll` decides which of two modes is active, `following-end` or `free-scrolling`, and issues one deterministic scroll command for the list. The list's own `maintainScrollAtEnd` stays off so only one writer moves the viewport.
 - Opting out of automatic movement follows real gestures (wheel, touchmove, pointerdown, key, frame scroll, row expand), not inferred intent from scroll positions. Each gesture bumps a generation counter; in-flight automatic movement compares its captured generation and aborts when they differ. There are no guard, settle or entry-stick timers.
-- A remembered reading position is captured before the list is hidden, because ref cleanup can run after the hide when nothing measurable is left. An unknown at-end measurement never clears the record, and a hidden container never overwrites it.
+- A remembered reading position is captured before the list is hidden, because ref cleanup can run after the hide when nothing measurable is left. A hidden container never overwrites it.
 - A message link is an explicit request: it loads history until the message is found or the history ends. A remembered position is a convenience and gives up after a few batches.
+
+### Scroll hover pause
+
+- `useScrollHoverPause` marks the transcript scroller `data-scroll-paused` when the transcript itself scrolls within 100 ms of a `wheel` event (a mouse wheel or trackpad, momentum included; a wheel that starts inside a nested scroller such as a reasoning trace, a code block or a long sticky prompt, or a mostly sideways one, never counts, even when it chains on to the transcript) and clears it 150 ms after the last such scroll; `index.css` then takes pointer events off the content. Only `wheel` arms it, and never with a button held: a scroll the app makes itself (following a stream), a scrollbar drag, keys, touch and a drag selection past the edge never pause. Any pointer movement or press ends a pause at once. A press with the pointer perfectly still within that window still lands on the scroller rather than the content.
+- The reason is Tailwind's `group-hover`, which compiles to `.x:is(:where(.group):hover *)`. The trailing `*` gives Chromium an invalidation set that marks every descendant of an element whose `:hover` changed, so as rows moved under a still pointer each entered or left row (a whole message) was restyled: frames of 30 to 60 ms in the M5 scroll traces. The set is built from every `group-hover` class in the app, so the pause, not a change of those classes, is what stops it.
 
 ### List scroll memory
 
@@ -111,18 +117,49 @@ A hook here owns the lifetime of what it subscribes to. Mechanics that another m
 - An established root keeps its own data and offers its submodules in the picker. Only a root with no repository auto-selects a nested one. That guess is not persisted and yields once the root has its own commit.
 - A worktree whose creation has not finished looks dirty: its setup commands and initial git reset are still running. Surfaces that report uncommitted changes consult the pending state and show nothing instead of reporting bootstrap noise.
 
+### Every repository under a project root
+
+`useProjectRepositories(root, { visible })` answers what a surface showing every repository at once asks: which repositories the root holds, each one's state, which have changes, and which is active. It builds on `useNestedGitDirectory` for the root probe, discovery, auto-select and stale-selection recovery, reads statuses through `useGitStore.fetchStatus`, and derives its answer in `lib/projectRepositories.ts`, which also exports the types of that answer. The selection store stays the owner of the active repository; the git store stays the owner of every status.
+
+- The list is the root when it is a repository, then the discovered repositories in discovery order, then the active repository when discovery did not list it, so the active repository is always in the list.
+- Discovery reaches the caller as one of `pending`, `failed`, `unsupported` (VS Code, which then answers with the root only), `not-searched` (the home folder) and `listed` with its completeness. A failed discovery is never an empty list.
+- A repository's read state is `not-repository`, `unreadable` with Git's message, `read`, `failed` or `pending`, in that order of precedence. `read` means the git store holds a status, which it keeps through a failed refresh as every other git surface does. `failed` means the latest read this hook made of that directory ended and the store has no answer for it. A rejected read is such an end. A read with another one owed behind it records nothing, and neither does a read left behind for a newer one. A read the store dropped because a newer request for the same directory superseded it, as the Git panel's forced read of a fresh worktree does, has not failed: the hook asks again without force, which joins the newer request while it is in flight, and records a failure only when that ends without an answer too (three asks at most). It joins because the store does not say whether a silent status request is in flight: `isLoadingStatus` covers only the reads that show a spinner. The hook keeps the failure itself, per runtime and root, because the store records nothing for a failed read.
+- The root's read state is returned as `rootRead` whether or not the root is listed, so a root whose read failed or that Git cannot read is told apart from one still loading. The hook reads the root on every path that reads repositories: when shown, on `refresh()`, on `retryDiscovery()` while the root is unknown, and on a hint. A root dropped from a read, because a hint or a mutation made the store discard the answer, is read again by the next of these.
+- One repository's failure changes only that repository's entry.
+- A nested repository is in exactly one of three sets, or in none when its probe says it is no repository: shown with its files (read, with changes), without changes (read, clean), or without a clean read (pending, failed, unreadable). The root is always in the first set when it is a repository.
+- A repository's rows leave out the untracked `dir/` rows that are listed repositories, because those repositories are shown on their own. The row has to name the listed folder exactly: `api-gateway/` stays next to a listed `api`. A submodule's row has no trailing slash and stays: the pointer is the root's own change.
+- `ahead` and `behind` come from the store's status. For a branch with an upstream every read counts them. For a branch without one only a full read counts the commits ahead of its base, so after a light read they are the numbers of the last full read of that branch (`stores/gitStatusMerge.ts`; a detached HEAD shows 0 after a light read), and a commit made while the repository stayed clean and inactive shows only after its next full read.
+- The hook returns `useNestedGitDirectory`'s answer whole beside its own, so a surface mounts one of the two: the desktop Git panel and mobile Changes mount this one.
+- `activate(directory)` is an explicit pick: it persists like a choice in the repository picker and turns an automatic selection into a chosen one. It ignores a directory that is not listed. Which file actions call it is one rule for every surface, `activatesRepository` in `lib/projectRepositories.ts`: a stage or an unstage does, a discard does not (`components/views/git/DOCUMENTATION.md`, *Why a discard does not make its repository active*). A repository that becomes active, through `activate` or any other change of the selection, is read in full past the caches, so its header and sync state are current.
+- Every listed repository is read once when the surface is shown, and again, past every cache, each time it is shown again. Hints that arrive while it is hidden start nothing; the read on return covers them. `refresh()` while hidden is paid the same way.
+- A refresh hint without paths re-reads the repository that holds the hinted folder and every listed repository under that folder, so a hint for the root re-reads all of them. A hint with paths re-reads the repositories that own those paths and the listed repositories that contain them: a change inside a submodule changes the root's own row for it. A hint for a folder outside the root does nothing.
+- A repository re-read because of a hint for another folder is read past the caches: the hint invalidated only the folder it names.
+- A directory has one read of this hook in flight. A hint, a first read or an activation that arrives meanwhile is remembered as one owed re-read, which starts past the caches when the running read ends; more of them change nothing. Three hints during a slow read therefore cost one more read per repository, and those reads never supersede each other.
+- `refresh()`, `retryDiscovery()` and the return from hidden do not wait behind a running read: they start a new forced read at once, so a read that never comes back cannot block its directory. The read left behind starts nothing more and records nothing when it ends, and the store drops its answer.
+- Hiding the surface drops the owed re-reads. The one read on return covers them, so nothing new starts while hidden.
+- The record of what was asked and the record of failed reads hold listed directories only. A directory that leaves the list is dropped from both, so it is read again when it comes back; a new root or runtime starts with both empty.
+- Only status reads wait for the root's worktree to be created; discovery runs meanwhile. No probe and no status request goes out during the creation, and when it ends every listed repository is read.
+- The model keeps the identity of everything a change did not touch: a repository object, each of the three sets and the discovery and root read states are the previous ones while their values are the same, compared field by field and, for the rows, item by item. A status landing for one repository therefore changes that repository's object and the sets it is in, and nothing else, so a row memoized on its repository renders only for its own change.
+- The hook also returns what `useNestedGitDirectory` resolved (`gitDirectory`, `nestedRepos`, `repositoryOptions`, `unreadable`), so a surface that mounts it does not mount that hook a second time and run discovery twice.
+- The hook starts no timer and polls nothing.
+- `background: true` is for a consumer that stays on screen while the surfaces come and go (the context rail's Git badge). It finds the repositories once per root, from the store's cache, and never rescans on mount. While a surface without the flag reads the same runtime and root, it starts no read and hears no hint, so a hint costs one round of reads however many consumers are mounted. When that surface stops reading it takes over without a refresh: it reads only the repositories it has not asked yet.
+- `countChangedFiles` adds up the rows of every listed repository. While discovery is still pending it leaves the folder rows out, because any of them may turn out to be a listed repository; the count therefore grows as answers arrive and is never above the final one.
+
 ### Keyboard, focus and window behavior
 
 - Shortcut handling is scoped by surface: VS Code, the phone shell and the desktop app each receive only the chords their UI can act on.
 - A completion key typed into an editable target is a deliberate sequence only when the prefix was armed from that same target. Otherwise it is typing and must not be swallowed.
 - Double Escape from a chat's composer stops that chat's run; the first press arms the prompt and the second within three seconds stops it. An Escape already prevented was spent by the composer itself.
 - The Shift flag follows `shiftKey` on every keyboard and pointer event rather than pairing Shift keydown with keyup, because a keyup can be swallowed. Window blur resets it.
+- The mouse's Back and Forward buttons (`MouseEvent.button` 3 and 4) walk session history like `session_history_back` and `session_history_forward`. A press is consumed only when it moved through history, so at either end the browser's own Back still works in the web app. The phone surface leaves Back to its own handler, which closes the open drawer or sheet first.
 - The document root never scrolls. Chromium still scrolls hidden-overflow ancestors programmatically, most visibly to reveal a textarea caret, so root scroll is snapped back to zero.
 
 ### Desktop and mobile platform
 
+- Desktop window titles read `<project> | <instance> | OpenChamber`: the instance is always named, with translated `Local` for the built-in host, so the native Window menu tells local and remote windows apart, and the project tells windows on the same host apart. A Mini Chat or a detached panel window adds its own mark after the project (`<project> | Mini Chat | <instance> | OpenChamber`), so it never reads the same as the main window it came from. Saved host IDs take precedence over transport URLs, so relay connections keep their labels. Runtime changes refresh the title, and a failed host read keeps the last label for that runtime. Browser tabs carry no instance label.
 - The tray and dock badge admit only sessions with a sidebar row. Sessions from unconfigured directories cannot be opened or cleared from there, and pending approvals follow the same rule.
 - Tray status comes from the status map, not the session list: a session can have a live status before it appears in a list, and several stores can list it. A session is active when either the synced child stores or the cross-project map says so.
+- The push visibility beacon renews "visible" every 20 s, inside the server's 30 s TTL, and its timer runs only while the page or app is visible: a hidden client sends nothing, so a backgrounded phone is not woken for it. In a browser each renewal checks visibility again, because focus can leave without an event the hook listens to.
 - Push visibility on the native app follows `App.appStateChange`. Web visibility signals are unreliable in a WKWebView, where `hasFocus()` can report false while the app is active, which leaked push notifications.
 - iOS grants `navigator.wakeLock` only inside a tap, so the native app uses its own idle-timer plugin. Android drops the wake lock when the app leaves the screen, so it is requested again on visibility.
 - In-flight archive retries stay quiet and never open a trust prompt from a background pass.
@@ -172,6 +209,35 @@ Vite rewrites `import.meta.glob` at build time; a runtime without that transform
 ### Why brand aliases stay out of the extension logo lookup
 
 Brand names users give custom providers (`GLM`, `Grok`, `Kimi`) only pick the app's own artwork. `providerLogoIds` leaves them out, so an extension's logo for `glm` is not replaced by one it ships for `zhipuai`.
+
+### Why nested repositories are read light, and full only where their files are shown
+
+A full status costs about 300 ms per repository and a light one about 55 ms, for a clean repository too, and the server reads four at a time. Measured against a live instance (Apple M1) on a root repository with 26 nested repositories of about 620 tracked files each, 3 of them with changes:
+
+| Read of all 27 | Requests | Time |
+|---|---|---|
+| Refresh, every repository full | 1 `status/batch` | 2.2 s |
+| Refresh, every repository light | 1 `status/batch` | 0.5 s |
+| Refresh, the root and the 3 with changes full, 23 light | 2 `status/batch` | 0.7 s |
+| First read, every repository full | 1 probe, 1 `status/batch` | 2.4 s |
+| First read, the root full, nested light, then full where the light read found changes | 1 probe, 2 `status/batch`, 2 single reads | 1.0 s, every repository's changes known at 0.8 s |
+
+The reads of one tick already share a request: `lib/git-status/batch.ts` puts every read of the same mode into one `POST /api/git/status/batch`, and the repository probes into one `POST /api/git/projects`, so this hook adds no batching of its own. Two modes mean two requests, which is the transport's limit of concurrent status requests.
+
+So the hook reads in full only what shows file rows with line counts or drives the commit box: the root, the active repository and a repository whose status in the store already has changed files. Every other nested repository is read light, and a light read that finds changes is followed by one full read of that repository. A hint arrives after every agent tool call that changes files, so the steady cost is what matters: 0.7 s of server work against 2.2 s. The rejected alternatives are a full read everywhere, which triples the cost for line counts nobody sees, and a light read everywhere, which leaves the file rows without line counts and lets a later light read keep stale ones (the store keeps the previous `diffStats` when a light read brings none).
+
+### Why the rail's reads yield to an open surface and are not shared with it
+
+The rail and the Git panel each mount `useProjectRepositories` for the same root. A hint re-reads every nested repository past the caches, and a forced read is never joined to another, so two owners that both hear a hint read every repository twice. Measured in a live instance on a root with 26 nested repositories, status requests and repository reads per root hint:
+
+| State | Before the rail counted every repository | Now |
+|---|---|---|
+| Panel closed, badge hidden by the Work Status card | 1 request, 1 read | 1 request, 1 read |
+| Panel closed, badge shown | 1 request, 1 read | 2 requests, 27 reads |
+| Panel open | 2 requests, 27 reads | 2 requests, 27 reads |
+| Panel open, the rail reading too (no yielding, in a test of 3 repositories) | | 4 requests, 5 reads against 2 and 3 |
+
+So the owner with `background` stops reading while another owner of the same runtime and root reads (`shownScopes`), which is the same gate that stops a hidden surface. The rejected alternative is one ledger shared by every owner of a root: it also has to share which reads failed and which owner hears a hint, for a second consumer that only needs a number. The rail's reads do not go through `lib/background-network.ts` either: that gate admits two tasks at a time, which would split one `status/batch` of 27 into fourteen requests.
 
 ### Why old worktree archive failures retry quietly
 

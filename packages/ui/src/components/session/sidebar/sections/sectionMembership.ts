@@ -15,7 +15,7 @@ export type VisibleSidebarSection =
   | { kind: 'chats' }
   | { kind: 'pinned'; claims: boolean }
   | { kind: 'work'; claims: boolean }
-  | { kind: 'custom'; section: CustomSidebarSection; preview: boolean }
+  | { kind: 'custom'; section: CustomSidebarSection; preview: boolean; focus?: true }
   | { kind: 'projects' };
 
 export const resolveVisibleSidebarSections = ({
@@ -23,6 +23,7 @@ export const resolveVisibleSidebarSections = ({
   hiddenSections,
   draft,
   draftIsNew,
+  focus = null,
   show,
   keepWorkInPlace,
   keepPinnedInPlace,
@@ -33,12 +34,14 @@ export const resolveVisibleSidebarSections = ({
   hiddenSections: readonly string[];
   draft: CustomSidebarSection | null;
   draftIsNew: boolean;
+  focus?: CustomSidebarSection | null;
   show: Readonly<Record<Exclude<BuiltinSidebarSectionId, 'projects' | 'pages'>, boolean>>;
   keepWorkInPlace: boolean;
   keepPinnedInPlace: boolean;
   customSections: boolean;
   pages: boolean;
 }): VisibleSidebarSection[] => {
+  if (customSections && focus) return [{ kind: 'custom', section: focus, preview: false, focus: true }];
   const entries: SidebarSectionEntry[] = [...sections];
   if (customSections && draft && draftIsNew) {
     const pinnedIndex = entries.findIndex((entry) => entry.kind === 'builtin' && entry.id === 'pinned');
@@ -138,7 +141,7 @@ export const resolveSidebarSectionMembership = ({
         }
         const { filter } = definition;
         const refs = hasSidebarSectionConditions(filter)
-          ? all.filter((ref) => (filter.pins.length > 0 || !isChatWork(ref)) && matchesSidebarSectionFilter(filter, factsOf(ref), now))
+          ? all.filter((ref) => (filter.pins.length > 0 || section.focus || !isChatWork(ref)) && matchesSidebarSectionFilter(filter, factsOf(ref), now))
           : [];
         custom.set(definition.id, refs);
         if (takesFromWork(filter)) for (const ref of refs) takenFromWork.add(ref.key);

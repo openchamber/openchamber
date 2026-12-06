@@ -16,7 +16,27 @@ Kies de app die past bij hoe u werkt:
 
 Download de nieuwste versie van de [downloadpagina](https://openchamber.dev/download/) of van [GitHub Releases](https://github.com/openchamber/openchamber/releases/latest) en open die. Voor Linux zijn er `.deb`, `.rpm` en AppImage.
 
+Op macOS kun je het installeren met Homebrew, op Windows met winget:
+
+```bash
+brew install --cask openchamber
+winget install OpenChamber.OpenChamber
+```
+
+Beide krijgen elke Stable-release binnen een paar uur. Na de installatie werkt de app zichzelf bij, net als een gedownloade versie.
+
 De desktopapp heeft een eigen exemplaar van [OpenCode](https://opencode.ai) aan boord (de AI-codeeragent waarop OpenChamber draait), dus u hoeft verder niets te installeren.
+
+### Na het stoppen
+
+Op macOS, Windows en de Linux-builds `.deb` en `.rpm` draait de server als eigen proces. Als u de app stopt, blijft hij werken: agents, planningen, terminals en externe toegang gaan door, en de app opent de volgende keer meteen.
+
+- Wilt u dat de server telkens met de app stopt, zet dan **Instellingen → Algemeen → Blijven werken na het stoppen** uit. Ernaast staat **Server herstarten**.
+- Om hem één keer te stoppen kiest u **Stoppen en server stoppen** in het app-menu of het systeemvakmenu.
+- Staat **OpenChamber starten bij aanmelden** ook aan, dan start bij het aanmelden alleen de server, zonder venster en zonder pictogram in het systeemvak. macOS toont hem als achtergrondonderdeel bij de inloguitvoering in Systeeminstellingen.
+- In Activiteitenweergave of Taakbeheer staat hij als **OpenChamber Server**, naast **OpenCode** en **OpenChamber Git**.
+
+De AppImage stopt de server wanneer de app stopt. Een beheerder kan de achtergrondserver voor iedereen uitzetten, zie [Beveiliging](/nl/security/).
 
 ## Web en PWA
 

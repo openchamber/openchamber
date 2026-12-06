@@ -1404,6 +1404,33 @@ describe('Codex quota provider (VS Code parity)', () => {
     assert.equal(expired.error, 'Session expired \u2014 please re-authenticate with OpenAI');
   });
 
+  // Usage is read-only: renewing here would race OpenCode's own refresh for the rotating refresh token.
+  test('reports an expired stored login without trying to renew it', async () => {
+    const expiredLogin: CredentialEntry = {
+      id: 'cred_openai',
+      integrationID: 'openai',
+      label: 'default',
+      active: true,
+      value: { type: 'oauth', methodID: 'chatgpt', access: 'test-token', refresh: 'test-refresh', expires: Date.now() - 60_000 },
+    };
+    configureOpenCodeCredentials({ list: async () => [expiredLogin] });
+    const requested: string[] = [];
+    globalThis.fetch = async (url) => {
+      requested.push(String(url));
+      return new Response('unauthorized', { status: 401 });
+    };
+
+    try {
+      const result = await fetchQuotaForProvider('codex');
+
+      assert.equal(result.ok, false);
+      assert.equal(result.error, 'OpenAI access token expired. Send a Codex message to renew it, or sign in again.');
+      assert.deepEqual(requested, ['https://chatgpt.com/backend-api/wham/usage']);
+    } finally {
+      configureOpenCodeCredentials({ list: async () => baseCredentialList() });
+    }
+  });
+
   describe('through the Codex CLI sign-in', () => {
     const REFUSED = { error: { type: 'rejected_by_access_enforcement', code: 'no_matching_rule' } };
     const CLI_USAGE = { email: 'cli@example.com', rate_limit: { primary_window: { used_percent: 42, limit_window_seconds: 18000 } } };
@@ -1519,6 +1546,74 @@ describe('Codex quota provider (VS Code parity)', () => {
       assert.deepEqual(Object.keys(result.usage!.windows), [key]);
     });
   }
+
+  // An `openai` API key cannot be used for the Codex usage endpoint, but its
+  // entry in the store exists and used to hide the OAuth sign-in beside it.
+  describe('with an openai API key and a Codex OAuth sign-in in the same store', () => {
+    const oauthOn = (integrationID: string, access: string): CredentialEntry => ({
+      id: `cred_${integrationID}`,
+      integrationID,
+      label: 'default',
+      active: true,
+      value: { type: 'oauth', methodID: 'chatgpt', access, refresh: `${integrationID}-refresh`, expires: Date.now() + 3_600_000 },
+    });
+    const apiKeyOnly = () => configureOpenCodeCredentials({ list: async () => [key('openai')] });
+
+    afterEach(() => configureOpenCodeCredentials({ list: async () => baseCredentialList() }));
+
+    test('lists Codex as configured instead of hiding it behind the API key', async () => {
+      configureOpenCodeCredentials({ list: async () => [key('openai'), oauthOn('codex', 'codex-oauth-token')] });
+
+      const configured = await listConfiguredQuotaProviders();
+
+      assert.equal(configured.includes('codex'), true);
+    });
+
+    test('sends the OAuth token, not the API key, to the usage endpoint', async () => {
+      configureOpenCodeCredentials({ list: async () => [key('openai'), oauthOn('codex', 'codex-oauth-token')] });
+      const authorizations: string[] = [];
+      stubFetchReturning(async (_url, init) => {
+        authorizations.push(new Headers(init?.headers).get('authorization') ?? '');
+        return Response.json({ rate_limit: null });
+      });
+
+      const result = await fetchQuotaForProvider('codex');
+
+      assert.equal(result.ok, true);
+      assert.deepEqual(authorizations, ['Bearer codex-oauth-token']);
+    });
+
+    test('reads the chatgpt alias when codex is absent', async () => {
+      configureOpenCodeCredentials({ list: async () => [key('openai'), oauthOn('chatgpt', 'chatgpt-oauth-token')] });
+      const authorizations: string[] = [];
+      stubFetchReturning(async (_url, init) => {
+        authorizations.push(new Headers(init?.headers).get('authorization') ?? '');
+        return Response.json({ rate_limit: null });
+      });
+
+      const result = await fetchQuotaForProvider('codex');
+
+      assert.equal(result.ok, true);
+      assert.deepEqual(authorizations, ['Bearer chatgpt-oauth-token']);
+    });
+
+    test('still reports an API-key-only store as not configured, without a request', async () => {
+      apiKeyOnly();
+      let requests = 0;
+      stubFetchReturning(async () => {
+        requests += 1;
+        return Response.json({ rate_limit: null });
+      });
+
+      const configured = await listConfiguredQuotaProviders();
+      const result = await fetchQuotaForProvider('codex');
+
+      assert.equal(configured.includes('codex'), false);
+      assert.equal(result.configured, false);
+      assert.equal(result.error, 'Not configured');
+      assert.equal(requests, 0);
+    });
+  });
 });
 
 describe('GitHub Copilot quota provider (VS Code parity)', () => {

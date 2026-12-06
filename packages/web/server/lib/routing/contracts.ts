@@ -1,10 +1,10 @@
 import type { OpenCode } from '@opencode/client';
-import type { JsonValue } from '../shared/json-values.js';
+import type { JsonObject, JsonValue } from '../shared/json-values.js';
+import type { ToolCallInput } from './safety-action.js';
 import type { CustomEndpoint, RoutingCategory, RoutingConfig, createRoutingStore } from './store.js';
 import type { readPinnedCustomEndpoint } from './classifier.js';
 import type { RoutingHistory } from './history.js';
 import type { createJevClient } from './jev.js';
-import type { RoutingPermission } from './jev.js';
 
 export interface SessionScope {
   sessionId: string;
@@ -54,13 +54,23 @@ export interface RoutingAttempt {
 
 export type RoutingBroadcastProperties = (RoutingAttempt & Selection['decision'])
   | { available: boolean; autoReady: boolean; jevAvailable: boolean; tokenPresent: boolean; jevSource: string }
-  | { permissionId: RoutingPermission['id']; sessionId: RoutingPermission['sessionID']; directory: JsonValue; error: string }
-  | { permissionId: RoutingPermission['id']; sessionId: RoutingPermission['sessionID']; directory: JsonValue; score: number; kind: string | null };
+  | { sessionId: string; directory: null; error: string };
 
-export interface PermissionVerdict {
-  action: 'hold' | 'accept';
-  score: number;
+export interface HookPermissionEvent {
+  sessionID: string;
+  action: string;
+  resources: string[];
+  metadata?: JsonObject | undefined;
+  source?: { messageID: string; id: string } | undefined;
+}
+
+export interface HookPermissionVerdict {
+  effect: 'allow' | 'ask';
+  reason: 'merge' | 'classifier' | 'unavailable' | 'error';
   kind: string | null;
+  score?: number;
+  message?: string;
+  error?: string;
 }
 
 export interface CacheHoldInput extends SessionScope {
@@ -96,6 +106,7 @@ export interface RoutingRuntimeOptions {
   readConfigEntries?: ((directory: SessionScope['directory']) => ReturnType<Client['config']['get']>) | null;
   readSessionAgent?: ((scope: SessionScope) => Promise<string | null>) | null;
   isSessionWarm?: (sessionId: string, cacheLifetimeMs: number) => boolean;
+  readToolCall?: ((source: { sessionID: string; messageID: string; id: string }) => Promise<ToolCallInput | null>) | null;
   now?: () => number;
 }
 

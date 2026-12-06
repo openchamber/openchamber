@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import crypto from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import fs from 'node:fs/promises';
@@ -257,6 +258,206 @@ describe.skipIf(process.platform === 'win32')('checkGuestUpdate overlap', () => 
   });
 });
 
+/**
+ * A git whose remote sends at about 300 KB/s, the way a large repository
+ * behaves on a slow line: anything beyond a few small objects outlasts a
+ * short check timeout. Every command passes through, so the check can use
+ * any repository it likes.
+ */
+const throttledGit = async (dir) => {
+  const gitConfig = path.join(dir, 'global-config');
+  await fs.writeFile(gitConfig, `[remote "origin"]\n  url = "${path.join(dir, 'wrong-origin')}"\n`);
+  const uploadPack = path.join(dir, 'slow-upload-pack');
+  await fs.writeFile(uploadPack, `#!/bin/sh
+git upload-pack "$@" | perl -e '$|=1; while (sysread(STDIN, $b, 16384)) { syswrite(STDOUT, $b); select(undef, undef, undef, 0.05) }'
+`, { mode: 0o755 });
+  const gitBinary = path.join(dir, 'throttled-git');
+  await fs.writeFile(gitBinary, `#!/bin/sh
+export GIT_CONFIG_GLOBAL='${gitConfig}'
+for arg in "$@"; do
+  case "$arg" in update-*) exec git -c "remote.$arg.uploadpack=${uploadPack}" "$@";; esac
+done
+exec git "$@"
+`, { mode: 0o755 });
+  return gitBinary;
+};
+
+// Past fetch.unpackLimit (100 objects) git keeps what it receives as a pack,
+// as it does for any real extension, instead of loose objects.
+const pushLargeVersion = async (work, id, version) => {
+  await fs.mkdir(path.join(work, 'assets'), { recursive: true });
+  await Promise.all(Array.from({ length: 150 }, (_, index) => fs.writeFile(path.join(work, 'assets', `${index}.txt`), `${version} ${index}`)));
+  await fs.writeFile(path.join(work, 'large.bin'), crypto.randomBytes(30 * 1024 * 1024));
+  await pushVersion(work, id, version);
+};
+
+const packFiles = async (guest) => (await fs.readdir(path.join(guest.packageRoot, '.git', 'objects', 'pack'))).sort();
+
+const packKib = (guest) => Number(/size-pack: (\d+)/.exec(git(guest.packageRoot, ['count-objects', '-v']))?.[1]);
+
+/** Points os.tmpdir() at a folder of the test's own, so leftovers there are visible. */
+const withTmpdir = async (dir, run) => {
+  const tmp = path.join(dir, 'tmp');
+  await fs.mkdir(tmp);
+  const previous = process.env.TMPDIR;
+  process.env.TMPDIR = tmp;
+  try {
+    await run(tmp);
+  } finally {
+    if (previous === undefined) {
+      delete process.env.TMPDIR;
+    } else {
+      process.env.TMPDIR = previous;
+    }
+  }
+};
+
+describe.skipIf(process.platform === 'win32')('checkGuestUpdate disk use', () => {
+  test('a check the timeout ends leaves no partial download anywhere', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-upd-'));
+    const persistPath = path.join(dir, 'data', 'extensions.json');
+    const { work, bare } = await setupRemote(dir, 'upd-killed');
+    await installFrom(bare, persistPath);
+    const guest = await loadGuest('upd-killed', persistPath);
+    // A plain git server: no partial fetch, so the whole new tip has to come down.
+    await pushLargeVersion(work, 'upd-killed', '1.1.0');
+    const gitBinary = await throttledGit(dir);
+    const before = await packFiles(guest);
+
+    await withTmpdir(dir, async (tmp) => {
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        expect(await checkGuestUpdate({ guest, origin: guest.gitOrigin, gitBinary, timeoutMs: 1_500 })).toEqual({ available: false, error: 'fetch-failed' });
+      }
+      expect(await fs.readdir(tmp)).toEqual([]);
+    });
+    expect(await packFiles(guest)).toEqual(before);
+
+    await fs.rm(dir, { recursive: true, force: true });
+  }, 30_000);
+
+  test('reads the version without the tree, and repeated checks do not grow the install', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-upd-'));
+    const persistPath = path.join(dir, 'data', 'extensions.json');
+    const { work, bare } = await setupRemote(dir, 'upd-partial');
+    git(bare, ['config', 'uploadpack.allowFilter', 'true']);
+    await installFrom(bare, persistPath);
+    const guest = await loadGuest('upd-partial', persistPath);
+    const gitBinary = await throttledGit(dir);
+    const before = await packFiles(guest);
+    const kibBefore = packKib(guest);
+
+    await withTmpdir(dir, async (tmp) => {
+      for (const version of ['1.1.0', '1.2.0', '1.3.0']) {
+        await pushLargeVersion(work, 'upd-partial', version);
+        // 30 MB at this rate takes over a minute: only a check that skips it answers in time.
+        expect(await checkGuestUpdate({ guest, origin: guest.gitOrigin, gitBinary, timeoutMs: 10_000 })).toEqual({ available: true, version, requested: [] });
+      }
+      expect(await fs.readdir(tmp)).toEqual([]);
+    });
+    expect(await packFiles(guest)).toEqual(before);
+    expect(packKib(guest)).toBe(kibBefore);
+
+    await fs.rm(dir, { recursive: true, force: true });
+  }, 60_000);
+
+  test('answers a missing temp folder and a package.json folder instead of throwing', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-upd-'));
+    const persistPath = path.join(dir, 'data', 'extensions.json');
+    const { work, bare } = await setupRemote(dir, 'upd-odd');
+    await installFrom(bare, persistPath);
+    const guest = await loadGuest('upd-odd', persistPath);
+
+    await withTmpdir(dir, async (tmp) => {
+      // A scratch folder an earlier run could not remove goes once it is old.
+      // Something else that only shares the prefix stays.
+      const departed = spawnSync(process.execPath, ['-e', 'process.exit(0)']);
+      expect(departed.status).toBe(0);
+      const abandoned = path.join(tmp, `openchamber-update-check-${departed.pid}-Ab12Cd`);
+      const active = path.join(tmp, `openchamber-update-check-${process.pid}-Xy34Zz`);
+      const legacy = path.join(tmp, 'openchamber-update-check-Ab12Cd');
+      const unrelated = path.join(tmp, 'openchamber-update-check-notes.txt');
+      await fs.mkdir(abandoned);
+      await fs.mkdir(active);
+      await fs.mkdir(legacy);
+      await fs.writeFile(unrelated, 'mine');
+      const longAgo = new Date(Date.now() - 2 * UPDATE_CHECK_TTL_MS);
+      for (const entry of [abandoned, active, legacy, unrelated]) {
+        await fs.utimes(entry, longAgo, longAgo);
+      }
+      expect(await checkGuestUpdate({ guest, origin: guest.gitOrigin })).toEqual({ available: false, version: '1.0.0' });
+      expect((await fs.readdir(tmp)).sort()).toEqual([active, legacy, unrelated].map((entry) => path.basename(entry)).sort());
+
+      await fs.rm(tmp, { recursive: true });
+      expect(await checkGuestUpdate({ guest, origin: guest.gitOrigin })).toEqual({ available: false, error: 'fetch-failed' });
+      await fs.mkdir(tmp);
+    });
+
+    git(work, ['rm', '-q', 'package.json']);
+    await fs.mkdir(path.join(work, 'package.json'));
+    await fs.writeFile(path.join(work, 'package.json', 'index.json'), '{}');
+    commit(work, 'package.json is a folder');
+    git(work, ['push', '-q', 'origin', 'HEAD']);
+    expect(await checkGuestUpdate({ guest, origin: guest.gitOrigin })).toEqual({ available: false, error: 'invalid-manifest' });
+
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+
+  test('gives back the space killed checks of earlier versions left in the install', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-upd-'));
+    const persistPath = path.join(dir, 'data', 'extensions.json');
+    const { work, bare } = await setupRemote(dir, 'upd-leftovers');
+    await installFrom(bare, persistPath);
+    const guest = await loadGuest('upd-leftovers', persistPath);
+    const packDir = path.join(guest.packageRoot, '.git', 'objects', 'pack');
+    const installedPacks = await packFiles(guest);
+    const kibBefore = packKib(guest);
+    const head = git(guest.packageRoot, ['rev-parse', 'HEAD']);
+    const longAgo = new Date(Date.now() - 2 * UPDATE_CHECK_TTL_MS);
+
+    // What earlier versions left: a fetch killed after its pack was indexed
+    // keeps the pack and its fetch-pack .keep marker; one killed while
+    // downloading keeps the partial tmp_pack_*.
+    await pushLargeVersion(work, 'upd-leftovers', '1.1.0');
+    git(guest.packageRoot, ['fetch', '-q', '--depth', '1', 'origin', 'HEAD']);
+    await fs.rm(path.join(guest.packageRoot, '.git', 'FETCH_HEAD'));
+    const fetched = (await packFiles(guest)).filter((name) => name.endsWith('.pack') && !installedPacks.includes(name));
+    expect(fetched).toHaveLength(1);
+    const stem = fetched[0].replace(/\.pack$/, '');
+    for (const name of await packFiles(guest)) {
+      if (name.startsWith(stem)) {
+        await fs.utimes(path.join(packDir, name), longAgo, longAgo);
+      }
+    }
+    const keep = path.join(packDir, `${stem}.keep`);
+    await fs.writeFile(keep, 'fetch-pack 4242 on example.local\n');
+    await fs.utimes(keep, longAgo, longAgo);
+    const oldTemp = path.join(packDir, 'tmp_pack_Ab12Cd');
+    await fs.writeFile(oldTemp, crypto.randomBytes(1024 * 1024));
+    await fs.utimes(oldTemp, longAgo, longAgo);
+    // Something running right now: left alone.
+    const freshTemp = path.join(packDir, 'tmp_pack_Ef34Gh');
+    await fs.writeFile(freshTemp, 'x');
+    // A pack the user kept on purpose: left alone.
+    const userKeep = path.join(packDir, 'pack-0000000000000000000000000000000000000000.keep');
+    await fs.writeFile(userKeep, 'mine');
+    await fs.utimes(userKeep, longAgo, longAgo);
+    expect(packKib(guest)).toBeGreaterThan(kibBefore + 20 * 1024);
+
+    expect(await checkGuestUpdate({ guest, origin: guest.gitOrigin })).toEqual({ available: true, version: '1.1.0', requested: [] });
+
+    const left = await packFiles(guest);
+    expect(left).not.toContain('tmp_pack_Ab12Cd');
+    expect(left).toContain('tmp_pack_Ef34Gh');
+    expect(left).toContain('pack-0000000000000000000000000000000000000000.keep');
+    expect(left.filter((name) => name.endsWith('.keep'))).toEqual(['pack-0000000000000000000000000000000000000000.keep']);
+    expect(packKib(guest)).toBeLessThan(kibBefore + 1024);
+    expect(git(guest.packageRoot, ['rev-parse', 'HEAD'])).toBe(head);
+    git(guest.packageRoot, ['fsck', '--no-progress']);
+
+    await fs.rm(dir, { recursive: true, force: true });
+  }, 60_000);
+});
+
 describe('checkAllGuestUpdates', () => {
   test('does not cache a failed fetch, so the next check retries', async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-upd-'));
@@ -265,15 +466,17 @@ describe('checkAllGuestUpdates', () => {
     await installFrom(bare, persistPath);
     await pushVersion(work, 'upd-retry', '1.1.0');
     const start = Date.now();
+    const away = `${bare}.away`;
 
-    await fs.rename(bare, `${bare}.away`);
+    // The remote is unreachable for a moment.
+    await fs.rename(bare, away);
     expect(await checkAllGuestUpdates({ persistPath, now: start })).toEqual({});
-    await fs.rename(`${bare}.away`, bare);
+    await fs.rename(away, bare);
     // Inside the TTL, and not forced: the failure was not remembered.
     expect(await checkAllGuestUpdates({ persistPath, now: start + 1 })).toEqual({ 'upd-retry': { version: '1.1.0' } });
 
     // A failed forced check keeps the answer already cached.
-    await fs.rename(bare, `${bare}.away`);
+    await fs.rename(bare, away);
     expect(await checkAllGuestUpdates({ persistPath, force: true, now: start + 2 })).toEqual({ 'upd-retry': { version: '1.1.0' } });
 
     await fs.rm(dir, { recursive: true, force: true });
@@ -733,6 +936,43 @@ exec "$@"
     expect(leftovers).toEqual([]);
     expect((await readExtensionStore(persistPath)).paths).toEqual([before.packageRoot]);
     expect((await readExtensionStore(persistPath)).storageIds['upd-swap']).toBe(store.storageIds['upd-swap']);
+
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+
+  test('a newer floor with a field this host refuses is not offered, and a direct apply names the floor', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-upd-'));
+    const persistPath = path.join(dir, 'data', 'extensions.json');
+    const { work, bare } = await setupRemote(dir, 'upd-floor');
+    await installFrom(bare, persistPath);
+    const guest = await loadGuest('upd-floor', persistPath);
+
+    await fs.writeFile(path.join(work, 'package.json'), JSON.stringify({
+      name: '@openchamber/upd-floor',
+      version: '1.1.0',
+      openchamber: {
+        apiVersion: 1,
+        engines: { openchamber: '>=9.9.9' },
+        contributes: {
+          panel: { id: 'upd-floor', name: 'Floor', icon: 'window', entry: 'panel/index.html' },
+          blocks: [{ name: 'FutureBlock', description: 'A block', args: [], entry: 'panel/index.html', future: true }],
+        },
+      },
+    }));
+    commit(work, 'needs newer host and schema');
+    git(work, ['push', '-q', 'origin', 'HEAD']);
+
+    expect(await checkGuestUpdate({ guest, origin: guest.gitOrigin, persistPath })).toEqual({ available: false, error: 'invalid-manifest' });
+    expect(await checkAllGuestUpdates({ persistPath, force: true })).toEqual({});
+
+    expect(await updateGuest({ guest, origin: guest.gitOrigin, persistPath, openchamberVersion: '1.30.0' })).toEqual({
+      ok: false,
+      code: 'host-too-old',
+      required: '9.9.9',
+    });
+    expect((await loadGuest('upd-floor', persistPath)).version).toBe('1.0.0');
+    const leftovers = (await fs.readdir(path.dirname(guest.packageRoot))).filter((name) => name.startsWith('.'));
+    expect(leftovers).toEqual([]);
 
     await fs.rm(dir, { recursive: true, force: true });
   });

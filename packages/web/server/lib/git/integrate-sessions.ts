@@ -2,6 +2,7 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
 import type { SessionClient } from '../openchamber-sessions/opencode-client-contract.js';
+import { withSessionLocation } from '../openchamber-sessions/session-location-gate.js';
 
 interface IntegrateSessionsDependencies {
   client(): SessionClient;
@@ -84,7 +85,8 @@ export const moveSessionsOut = async (
         continue;
       }
       requestedAt.set(id, Date.now());
-      await client.session.move({ sessionID: id, directory: destination }, bounded()).catch((error) => {
+      const target = destination;
+      await withSessionLocation(id, () => client.session.move({ sessionID: id, directory: target }, bounded())).catch((error) => {
         console.warn(`Failed to move session ${id} out of the temporary checkout:`, error instanceof Error ? error.message : error);
       });
     }

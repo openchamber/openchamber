@@ -153,6 +153,22 @@ describe('settings registry', () => {
       useUIStore.setState({ lastUsedEfforts: original });
     }
   });
+  test('a saved effort-map clear replaces populated client state, malformed maps leave it alone', () => {
+    const { recentEfforts, lastUsedEfforts } = useUIStore.getState();
+    try {
+      const populated = { recentEfforts: { 'anthropic/claude': ['high'] }, lastUsedEfforts: { 'anthropic/claude': 'high' } };
+      useUIStore.setState(populated);
+      expect(parseSettingsDocument({ recentEfforts: { 'anthropic/claude': [3] }, lastUsedEfforts: { 'anthropic/claude': 3 } })).toEqual({});
+      const parsed = parseSettingsDocument({ recentEfforts: {}, lastUsedEfforts: {} });
+      expect(parsed).toEqual({ recentEfforts: {}, lastUsedEfforts: {} });
+      if (!parsed) throw new Error('Expected valid settings');
+      applySettingsToStores(parsed);
+      expect(useUIStore.getState().recentEfforts).toEqual({});
+      expect(useUIStore.getState().lastUsedEfforts).toEqual({});
+    } finally {
+      useUIStore.setState({ recentEfforts, lastUsedEfforts });
+    }
+  });
   test('project paths retain absolute Windows roots across parsing and serialization', () => {
     const parsed = parseSettingsDocument({ projects: [
       { path: 'c:\\', label: 'Drive' },
@@ -322,43 +338,41 @@ describe('settings registry', () => {
     expect(parseSettingsDocument([])).toBeNull();
   });
 
-  test('reads the removed Sorted chat mode as collapsed activity until the user picks a mode', () => {
-    expect(parseSettingsDocument({ chatRenderMode: 'sorted', activityRenderMode: 'summary' }))
-      .toEqual({ chatRenderMode: 'sorted', activityRenderMode: 'collapsed' });
-    expect(parseSettingsDocument({ chatRenderMode: 'sorted' }))
-      .toEqual({ chatRenderMode: 'sorted', activityRenderMode: 'collapsed' });
-    // Picking a mode in Settings writes chatRenderMode 'live' along with it.
-    expect(parseSettingsDocument({ chatRenderMode: 'live', activityRenderMode: 'summary' }))
-      .toEqual({ chatRenderMode: 'live', activityRenderMode: 'summary' });
-    expect(parseSettingsDocument({ activityRenderMode: 'summary' })).toEqual({ activityRenderMode: 'summary' });
-  });
-
-  test('reads the removed Show notes mode as Grouped with earlier replies kept open until either is chosen', () => {
+  test('keeps earlier replies open for a document that still says the removed Show notes mode', () => {
     expect(parseSettingsDocument({ activityRenderMode: 'text' }))
-      .toEqual({ activityRenderMode: 'grouped', keepEarlierReplies: true });
+      .toEqual({ activityRenderMode: 'text', keepEarlierReplies: true });
     expect(parseSettingsDocument({ activityRenderMode: 'text', keepEarlierReplies: false }))
-      .toEqual({ activityRenderMode: 'grouped', keepEarlierReplies: false });
+      .toEqual({ activityRenderMode: 'text', keepEarlierReplies: false });
     expect(parseSettingsDocument({ activityRenderMode: 'grouped' })).toEqual({ activityRenderMode: 'grouped' });
     expect(parseSettingsDocument({ chatRenderMode: 'sorted', activityRenderMode: 'text' }))
-      .toEqual({ chatRenderMode: 'sorted', activityRenderMode: 'collapsed' });
+      .toEqual({ chatRenderMode: 'sorted', activityRenderMode: 'text' });
   });
 
-  test('reads the old Wide chat layout switch as the Full chat width until a width is picked', () => {
+  test('reads the old Wide chat layout switch and the retired Full width as Wider', () => {
     expect(parseSettingsDocument({ wideChatLayoutEnabled: true }))
-      .toEqual({ wideChatLayoutEnabled: true, chatWidth: 'full' });
+      .toEqual({ wideChatLayoutEnabled: true, chatWidth: 'wider' });
     expect(parseSettingsDocument({ wideChatLayoutEnabled: false }))
       .toEqual({ wideChatLayoutEnabled: false, chatWidth: 'default' });
     expect(parseSettingsDocument({ wideChatLayoutEnabled: true, chatWidth: 'wider' }))
       .toEqual({ wideChatLayoutEnabled: true, chatWidth: 'wider' });
+    expect(parseSettingsDocument({ chatWidth: 'full' })).toEqual({ chatWidth: 'wider' });
     expect(parseSettingsDocument({ chatWidth: 'wide' })).toEqual({});
   });
 
-  test('applies only the fields a snapshot carries and leaves the rest alone', () => {
+  test('an instance field the server omits shows the default, any other omitted field keeps its value', () => {
+    // The server treats a missing tool switch as its default, so a remembered "on" would claim a tool the agent lacks.
+    useUIStore.getState().setAgentMemoryToolEnabled(true);
+    useUIStore.getState().setAgentKnowledgeToolEnabled(false);
     useUIStore.getState().setTerminalShell('fish');
+    useUIStore.getState().setSelectionApprovalText('Keep this');
     useUIStore.getState().setShowReasoningTraces(true);
-    applySettingsToStores({ showReasoningTraces: false });
+    applySettingsToStores({ showReasoningTraces: false, terminalShell: 'zsh' });
     expect(useUIStore.getState().showReasoningTraces).toBe(false);
-    expect(useUIStore.getState().terminalShell).toBe('fish');
+    expect(useUIStore.getState().terminalShell).toBe('zsh');
+    expect(useUIStore.getState().agentMemoryToolEnabled).toBe(false);
+    expect(useUIStore.getState().agentKnowledgeToolEnabled).toBe(true);
+    expect(useUIStore.getState().selectionApprovalText).toBe('Keep this');
+    useUIStore.getState().setSelectionApprovalText('');
   });
 
   test('persists archived-only retention as an opt-in boolean and enforces its delete action', () => {
@@ -379,7 +393,10 @@ describe('settings registry', () => {
 
     applySettingsToStores({ sessionRetentionOnlyArchived: true, sessionRetentionAction: 'archive' });
     expect(useUIStore.getState().sessionRetentionAction).toBe('delete');
-    applySettingsToStores({ fontSize: 100 });
+    applySettingsToStores({});
+    expect(useUIStore.getState().sessionRetentionOnlyArchived).toBe(false);
+    expect(useUIStore.getState().sessionRetentionAction).toBe('archive');
+    applySettingsToStores({ sessionRetentionOnlyArchived: true, sessionRetentionAction: 'archive' });
     expect(useUIStore.getState().sessionRetentionOnlyArchived).toBe(true);
     applySettingsToStores({ sessionRetentionOnlyArchived: false, sessionRetentionAction: 'archive' });
     expect(useUIStore.getState().sessionRetentionOnlyArchived).toBe(false);
@@ -438,8 +455,8 @@ test('the server\'s message search value replaces whatever the client remembered
     useUIStore.setState({ messageSearchEnabled: false });
     applySettingsToStores({ messageSearchEnabled: true });
     expect(useUIStore.getState().messageSearchEnabled).toBe(true);
-    // A settings payload without the key (VS Code) leaves the client's value alone.
-    useUIStore.setState({ messageSearchEnabled: false });
+    // A settings payload without the key (VS Code has no message search) shows the default, off.
+    useUIStore.setState({ messageSearchEnabled: true });
     applySettingsToStores({});
     expect(useUIStore.getState().messageSearchEnabled).toBe(false);
   } finally {

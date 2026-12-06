@@ -16,7 +16,27 @@ description: OpenChamber'ı masaüstüne, web'e, VS Code'a ya da telefonunuza ku
 
 En son sürümü [indirme sayfasından](https://openchamber.dev/download/) ya da [GitHub Releases](https://github.com/openchamber/openchamber/releases/latest) üzerinden indirip açın. Linux için `.deb`, `.rpm` ve AppImage paketleri var.
 
+macOS'ta Homebrew ile, Windows'ta winget ile de kurabilirsiniz:
+
+```bash
+brew install --cask openchamber
+winget install OpenChamber.OpenChamber
+```
+
+İkisi de her Stable sürümü birkaç saat içinde alır. Kurulumdan sonra uygulama, indirilen sürümde olduğu gibi kendini günceller.
+
 Masaüstü uygulaması kendi [OpenCode](https://opencode.ai) kopyasıyla gelir (OpenChamber'ın üzerinde çalıştığı yapay zekâ kodlama agent'ı), bu yüzden başka bir şey kurmanız gerekmez.
+
+### Çıktığınızda
+
+macOS, Windows ve Linux'un `.deb` ile `.rpm` sürümlerinde sunucu kendi sürecinde çalışır. Uygulamadan çıktığınızda çalışmaya devam eder: ajanlar, zamanlanmış görevler, terminaller ve uzaktan erişim sürer, uygulama da bir dahaki sefere hemen açılır.
+
+- Sunucunun uygulamadan her çıkışta durması için **Ayarlar → Genel → Çıktıktan sonra çalışmaya devam et** seçeneğini kapatın. Hemen yanında **Sunucuyu yeniden başlat** var.
+- Yalnızca bu seferlik durdurmak için uygulama menüsünden veya tepsi menüsünden **Çık ve sunucuyu durdur**'u seçin.
+- **Oturum açtığınızda OpenChamber'ı başlat** da açıksa oturum açılırken pencere ve tepsi simgesi olmadan yalnızca sunucu başlar. macOS onu Sistem Ayarları'ndaki giriş öğelerinde arka plan öğesi olarak gösterir.
+- Etkinlik Monitörü'nde veya Görev Yöneticisi'nde **OpenChamber Server** olarak, **OpenCode** ve **OpenChamber Git** ile birlikte görünür.
+
+AppImage, uygulama kapandığında sunucuyu durdurur. Bir yönetici arka plan sunucusunu herkes için kapatabilir, bkz. [Güvenlik](/tr/security/).
 
 ## Web + PWA
 

@@ -14,7 +14,18 @@ export async function revertLeftFilesUnchanged(sessionId: string, staged: NonNul
 
 export async function revertAndReportFiles(sessionId: string, messageId: string): Promise<{ filesUnchanged: boolean }> {
   const isCurrentRuntime = captureRuntimeInstance()
-  const staged = await revertToMessage(sessionId, messageId, { refresh: true })
+  let staged: NonNullable<Session["revert"]>
+  try {
+    staged = await revertToMessage(sessionId, messageId, { refresh: true })
+  } catch (error) {
+    console.warn("[revert] failed to revert session:", error)
+    if (isCurrentRuntime()) {
+      const { toast } = await import("sonner")
+      const { useI18nStore, formatMessage } = await import("@/lib/i18n/store")
+      toast.error(formatMessage(useI18nStore.getState().dictionary, "chat.revert.toast.failed"))
+    }
+    throw error
+  }
   let filesUnchanged = !staged.snapshot
   try {
     filesUnchanged = await revertLeftFilesUnchanged(sessionId, staged, getSyncSessionDirectory(sessionId))

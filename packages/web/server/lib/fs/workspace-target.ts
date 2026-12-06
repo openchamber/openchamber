@@ -34,7 +34,7 @@ const canonicalBasePath = (base: string, fsPromises: RealPath, path: PathModule)
   canonicalDirectoryPath(base, fsPromises, path).catch(() => path.resolve(base))
 );
 
-const containedPath = async (resolved: ResolvedTarget, { fsPromises, path, os }: TargetDeps) => {
+export const containedPath = async (resolved: ResolvedTarget, { fsPromises, path, os }: TargetDeps) => {
   const canonicalBase = await canonicalBasePath(resolved.base, fsPromises, path);
   const target = await canonicalizeFinishedPath(resolved.resolved, fsPromises, path);
   return isPathWithinRoot(target, canonicalBase, path, os) ? target : null;

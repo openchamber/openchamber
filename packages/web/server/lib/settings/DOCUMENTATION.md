@@ -7,7 +7,7 @@ This module owns OpenChamber's settings persistence: the instance and profile fi
 ## Invariants
 
 - Settings callers that regenerate persisted identity use the strict reader: only ENOENT means first run. Corrupt JSON, non-object content, and I/O errors throw so a transient read failure cannot replace pairing keys and orphan devices.
-- Feature switches that rewrite `settings.json` outside the save queue (GitHub's gh switches, Linear's session comments) read it with `settings-update-read.ts`: only ENOENT means an empty document, and any other failure rejects the change before anything is written, so a locked or torn file is never replaced by the one changed key.
+- Feature switches that rewrite `settings.json` outside the save queue (GitHub's gh switches, Linear's session comments) use `settings-update-read.ts` to lock and mutate the raw object. Only ENOENT means an empty document; any other read failure rejects the change before anything is written.
 - Settings writes replace complete files atomically because Electron and SSH readers can treat a partial JSON read as an empty document and then overwrite the user's settings. The temporary file is flushed to disk before the rename (here, in the VS Code extension host and in the Electron shell), so a machine that stops mid-write keeps the old file or the new one, never a file of NUL bytes. Only directories created by the write receive tightened permissions; existing administrator permissions and ACLs remain intact.
 - Project validation preserves entries after permission or transient filesystem failures. Project context reconciliation merges lists by identity across ID changes because a directory move cannot merge two existing `context.json` files; version-1 string conversion stays owned by `project-context`, and the destination wins when both values remain strings.
 - Project-folder migration also checks raw names that the filesystem can hold because older IDs can still have data there. Orphan recovery uses a unique setup-command match against an otherwise empty canonical project; an orphan's folder is named by its actual raw filename.
@@ -41,11 +41,22 @@ keys it did not save. The exception is an outside profile edit still pending in
 `settings.json`: writing that file would mark the edit as seen and lose it, so
 the whole save fails and nothing is written.
 
-Saves, reconciliation and migration writes hold `settings.json.lock`
-(`source-control/file-lock.ts`), so two OpenChamber servers on one data
-directory do not overwrite each other. A program that does not take the lock
+The server, Electron main, the SSH manager and CLI settings mutations hold
+`settings.json.lock` through `settings-lock.ts` from the read through
+publication. They can share one data directory without replacing each other's
+changes. A program that does not take the lock
 can still replace a file in the instant between a save's last check and its
 rename; that edit is lost, as no file system offers compare and rename.
+
+### Why the first preference read takes the write lock
+
+Concurrent startup reads can all observe a missing `preferences.json`.
+The reader rechecks both files under the settings lock before creating it.
+Blank-file recovery, including reads from the watcher, also rechecks the file
+under that lock before moving it aside. Reads of valid files do not take the
+lock. Recovery reached from an active settings transaction reuses its lock.
+Reconciliation runs runtime callbacks after unlocking because an already
+running managed config refresh can be waiting for the recovery lock.
 
 ### Why a migrating read writes through the save queue
 
@@ -186,7 +197,7 @@ Validation probes every project's filesystem path. Theme and window-state saves 
     document, rejects malformed input settings and reports success after the
     atomic write. Trust checking belongs to the session destination route.
   - `takeSetAsideSettingsFiles()`: names of blank settings files moved aside since the last call; the settings `GET` route hands them to the first client that reads.
-- Persistent per-session permission modes are stored under `permissionAutoAccept`, and the mode for new sessions under `permissionDefaultMode`; execution ownership lives in `lib/permission-auto-accept/`.
+- The mode for new sessions is stored under `permissionDefaultMode`. `permissionAutoAccept` held per-session modes before they moved into session metadata; `lib/permission-auto-accept/` empties it once and reads it no more.
 - Queued follow-up messages live in `<data-dir>/message-queue.json`, not in settings; execution ownership lives in `lib/message-queue/`.
 - Shared sidebar preferences are stored as validated top-level fields: `sidebarProjectDisplayMode`, `sidebarSessionGroupingMode`, `sidebarListSessionGrouping`, `sidebarProjectSortOrder`, `sidebarShowChatsSection`, `sidebarShowWorkSection`, `sidebarShowPinnedSection`, `sidebarDetailedZoneRows`, and `sidebarWorktreeNameByBranch`. Device-local picker selection and sticky-header state do not enter either settings file.
 - Two files (`settings-files.js`): `settings.json` holds instance facts and any legacy or unknown keys; `preferences.json` beside it holds every key the generated registry snapshot (`settings-registry.json`) marks `profile`, as `{ version: 1, fields: { key: { value, updatedAt, surfaces? } } }`. Keys the snapshot marks `perSurface` are stored per surface kind: `GET`/`PUT /api/config/settings` read the client's kind from the `surface` query parameter (`settingsSurfaceOf`; the legacy `x-openchamber-surface` header is still honoured, but a header forces a CORS preflight that cross-origin shells and older instances refuse, so clients must not send one) (`web`, `desktop`, `vscode`, `mobile`; anything else means base), `persistSettings(changes, { surface })` writes a changed per-surface key under `surfaces[surface]` and never touches its base, and `readSettingsFromDisk({ surface })` resolves that kind's value first, the base otherwise. A write only clears a per-surface key its own view held: a key set from one kind alone has no base, so another kind's write or a base write never sees it and must keep it (`buildPreferencesFields`); dropping it there once wiped a fresh setting on every unrelated save. Callers without a surface (migrations, the seed, server-side feature writers) read and write the base. `readSettingsFromDisk()` returns the merged document and seeds `preferences.json` once from an existing `settings.json` (which it leaves intact). An existing `preferences.json` that fails to parse is a failure, not an empty profile, unless it is blank (moved aside, above): it is never seeded or overwritten, the merged read serves the instance part, and `persistSettings` drops profile keys with a warning until the file is fixed or removed. `writeSettingsToDisk(document)` splits by scope and writes `settings.json` as the instance part plus a copy of the profile's base values (`legacySettingsDocumentOf`): a build from before the split reads only that file, so a rollback keeps the user's preferences, while current builds ignore the copy because `preferences.json` wins in the merge; device keys are dropped from writes. Modules that read one profile key off the disk on a hot path use `readMergedSettingsSync`.

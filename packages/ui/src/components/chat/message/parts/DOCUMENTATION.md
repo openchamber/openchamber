@@ -22,7 +22,7 @@ Use this doc when you ask an agent to change tool/header/description behavior.
 
 - `ToolPart.tsx`
   - The entry of expandable tool rows (shell/edit/write/question/subagent + fallback). It only composes: it picks the row for the call (`BackgroundShellToolPartContent`, `SubagentToolPartContent`, `ShellToolPartContent` or `ToolPartContent`) and wraps it in `ToolPartErrorBoundary`.
-  - The pieces live in `toolRow/`: `ToolPartContent.tsx` is the row (header title/description/diff stats/timer, with `useToolRowTiming` and `useToolRowOpenActions`), `ToolExpandedContent.tsx` is the expanded body, `toolDescriptions.ts` builds the row's text, `shellCommand.ts` splits a shell command into the directory it changes into, the program, the arguments and the trailing path its row shows apart, and the output views (`ToolScrollableTextOutput`, `JsonToolOutput`, `CommandOutput`, `DiffPreview`, ...) are one file each.
+  - The pieces live in `toolRow/`: `ToolPartContent.tsx` is the row (header title/description/diff stats/timer, with `useToolRowTiming` and `useToolRowOpenActions`), `ToolExpandedContent.tsx` is the expanded body, `toolDescriptions.ts` builds the row's text, and the output views (`ToolScrollableTextOutput`, `JsonToolOutput`, `CommandOutput`, `DiffPreview`, ...) are one file each.
   - If you want to change expandable tool layout, edit in `toolRow/`.
   - A question call's expanded body reads the answers the tool recorded in its result metadata (`answers`, one entry per asked question) before the reply text, and the text parse stays the fallback for a call that carries none. The tool writes each answer between quotes without escaping a quote the reader typed, so the reply alone cannot say where an answer ends. Older calls without that metadata keep the previous best-effort text parse unchanged: an answer holding a quote, or a quote followed by a comma, can still split or merge there. An answer the reader left blank shows as `chat.htmlRender.unanswered`, which the component must pass into `questionAnswersForCall`, so the pure module keeps no i18n hook and no English default; the fallback parse never relabels what the tool stored.
   - A subagent call is an ordinary tool row, rendered through `SubagentToolPartContent`: shine and a live duration while it runs, the final duration (red on failure) once settled, and an open action that shows the child session. Expanded, it shows the prompt and the result. The row never reads the child session's messages; the child's own chat is where its work is shown.
@@ -66,23 +66,31 @@ Use this doc when you ask an agent to change tool/header/description behavior.
 
 - `ReasoningPart.tsx`
   - Thinking block UI (`ReasoningTimelineBlock`), summary + optional duration.
+  - Assistant and notice rows in the DOM transcript draw their own disclosure headers. They share text cleanup, summary formatting and the measured `ReasoningBody` with the React disclosure.
   - Live reasoning displays throttled partial paragraphs, so an expanded trace does not stay empty until a paragraph finishes. The 100 ms throttle limits updates; assistant answer text retains its block-level reveal.
   - The collapsed header keeps up to 400 characters of the summary in the DOM; CSS truncates at the real row width. A per-row measured character budget was rejected because a ResizeObserver per row would re-render the chat on every frame of a sidebar animation, the cost `useWorkStatusVisibility` records.
+  - The collapsed header text is `markdownToPlainText` from `@/lib/markdownText` through `getReasoningSummary` in `reasoningPresentation.ts`, which the React disclosure and the native assistant and notice rows share; its rules, the rejected parser alternative and the fence-pattern cost live in `lib/DOCUMENTATION.md`. Code spans and fences reach the header verbatim, so an underscore or a comment inside them survives, and emphasis is unwrapped only where the renderer would apply it.
   - Presentation titles accept inline content. `TimelineNotice` uses this for completed compactions, appending the recorded `providerID/id` in the description color (also on empty-summary rows). Attribution comes from the stored compaction message or `session.compaction.ended`, never the current session selection. Running, failed, and older model-less compactions have no attribution. Custom presentation headers can shrink and wrap long identifiers; ordinary thinking rows retain their existing layout.
 
-- `components/LiveTurnActivity.tsx` (relative to the chat folder)
-  - Owns the optional turn disclosure. `MessageList` enables it when Activity
-    Default is Collapsed and the turn has visible Activity content.
-  - The turn's rows (`lib/turns/timelineRows.ts`) are the fold's header,
-    the steps once it is opened, and the final answer; `TurnFold` draws the
-    header and, folded, what stays in view. `components/LiveActivityCollapse.tsx`
-    shows or hides the folded content at once; `components/liveActivityContext.ts` scopes the final message's non-text
-    disclosure without changing message context or tool rendering.
+- `engine/native/rows/turnFold.ts` (relative to the chat folder)
+  - Draws the header of the turn's fold: one line and nothing under it. The
+    row build (`unifiedRows` in `lib/turns/timelineRows.ts`) decides when a
+    turn has a header and which of its work rows show; those rules are in the
+    turn projection document.
+  - The line says Working while the row is `live`. After that it says Worked
+    and what the turn did the way a group line does
+    (`engine/native/rows/lines.ts`), counted over every call of the turn, the
+    answer's own included, except notices and the pages shown in place. A
+    settled turn with nothing to count says Thinking. When the window left
+    items out, the line ends with their count (`hiddenItems`).
+  - A click opens or closes the turn's work. An Alt-click opens it with every
+    group open.
   - `lib/turns/liveActivity.ts` owns final-answer and interruption boundaries.
-  - `lib/turns/liveActivitySummary.ts` derives the report from tool results.
+  - `lib/turns/liveActivitySummary.ts` derives the changed files and line counts
+    from tool results.
 
 - `ShownToolCard.tsx`
-  - What a call drawn in place of its row shows (`isShownInPlace` in `@/lib/opencode/tools`): the run a completed `workflow.run` call proposed (`proposedWorkflowRunId`, read from the call's result envelope), the images a completed `image.generate` call saved (`generatedImagePaths`, drawn by `GeneratedImages.tsx` through the chat's Markdown media, so they load lazily and open in the gallery; each has a download above it that saves the file itself at full size through the same grant, with `saveFile.ts`, which a shown page's download uses too), the card of an `openchamber_secret` call (`requestedSecret`), else the page of an `openchamber_render` call. The user is meant to see all of them, so they are hoisted to the answer with the turn's pages when Activity is collapsed. A form or secret card that asked the user is hoisted only while it waits: once answered, answered in the chat instead, or stopped, it is a step like the question tool's card and folds with Activity (`getShownPages`). It was hoisted for good before, which left every answered form at full height above the reply. A settled form right after text a collapsed Activity keeps in view stays out of the fold as one line saying how it was answered (`SettledAskLine`): with the form folded away, that text and the reply read as one passage with the question gone from between them.
+  - What a call drawn in place of its row shows (`isShownInPlace` in `@/lib/opencode/tools`): the run a completed `workflow.run` call proposed (`proposedWorkflowRunId`, read from the call's result envelope), the images a completed `image.generate` call saved (`generatedImagePaths`, drawn by `GeneratedImages.tsx` through the chat's Markdown media, so they load lazily and open in the gallery; each has a download above it that saves the file itself at full size through the same grant, with `saveFile.ts`, which a shown page's download uses too), the card of an `openchamber_secret` call (`requestedSecret`), else the page of an `openchamber_render` call. The user is meant to see all of them, so the row that draws one is never folded away (`getShownPages`; `unifiedRows` keeps that row). A form or secret card that asked the user stays out of the fold only while it waits: once answered, answered in the chat instead, or stopped, it is a step like the question tool's card and folds with the turn's work. Kept out for good, every answered form stood at full height above the reply. A settled form right after text the fold keeps in view stays out of the fold as one line saying how it was answered (`SettledAskLine`): with the form folded away, that text and the reply read as one passage with the question gone from between them.
 - `SecretRequestCard.tsx`
   - The card an agent asks for a secret on: label, reason, a masked field that password managers are told to skip, an eye that reveals the typed value for this client only, Save securely and Decline. The value goes to the server through `answerSecretRequest` (`@/lib/secretRequestAnswer`) and never into the call. A refused answer (answered elsewhere, turn ended) shows a toast and keeps the card. Once this client answered, the call shows as its tool row (below). The answer names the session's directory, so a card in an isolated space reaches the space's server, where the call waits and the agent's commands run. A card that waits is brought into view the way a waiting page is (`data-waiting-page`, `dispatchPageWaiting`).
   - `SecretRunCard` is the card of a `secret.run` call (`requestedSecretRun`): the command line as the user approved it (`secretRunCommandLine`, the server's rule mirrored), then one masked field per secret the server still needs, each with a dropdown for how long it is kept: "Use only this time" (the default), "Remember in this chat for 10 minutes", "Save for this project" (only when the session is in a configured project, `canSave`) and "Save for all projects" (`canSaveGlobally`); then Run and Decline. While the call runs, the call alone cannot tell its stage, so the card reads the live state: once the server announces the card as waiting (`useIsCallWaiting`, the global blocking-requests index), the card reads which fields to ask and which the chat reuses from the server (`readSecretRunFields`), so a reload or another device draws the same card. A saved secret shows as a row without a field that says where it is saved (`savedGlobally`): Run confirms it, sending the saved names the card showed, and Forget removes it from where it was saved (`forgetSavedSecret`) and turns the row into a field. A card whose secrets are all saved still waits, so `secret.run` never uses a saved value without that click. The server's `fields` lists the saved names as well, for apps older than saved secrets, which then ask for them; this card asks only for fields that are not `saved`. When a field is set to save for the project or all projects, the line under the fields warns that the value is kept unencrypted on the server, where the user's other programs can read it, in place of the line saying it goes only to the command. Inside an isolated space the server offers neither save. When Run or Forget fails, the card reads its fields again, so a card another device changed recovers.
@@ -107,10 +115,10 @@ Use this doc when you ask an agent to change tool/header/description behavior.
   - The bootstrap moves a tooltip or popup the page positions itself back inside the frame when it sticks out past an edge (`translate`, so the page's own `transform` still applies). Only absolutely or fixed positioned elements that are partly inside are moved; one wholly outside, wider than the frame, or inside a box that scrolls or clips is left alone. Hover counts as a trigger, because a CSS `:hover` tooltip changes nothing in the DOM. The tool description also asks agents to keep tooltips inside the page.
   - In the mobile layout (`useUIStore.isMobile`) the page has no full screen or download: it is already as wide as the screen.
   - Full screen opens the page in a dialog, inset from its edges and as tall as the page up to the window, past which the page scrolls. Download saves the page with the theme it was viewed in; on Capacitor it goes through the native share sheet, and VS Code shows no download because its bridge has no save route for HTML.
-  - A page can name an image file on the machine by its absolute path (`renderPageImages.ts`). The page cannot read files, so before drawing it the chat asks the image grant route for the paths the page names (the server checks them against the call's stored HTML; see `packages/web/server/lib/markdown-image-grants/`), reads each through `/api/fs/raw` as a data URL and puts it in place of the path. A data URL, not the asset URL: the asset URL carries the URL auth token, which the page's script would see. The page is drawn once its images are in, never before and again after, since a second draw reloads it; its space stays reserved meanwhile. The chat sends every path the page names in one request with the page's call id, and the server shows them in page order while their files add up to 25 MB; the agent's tool result names the rest. An image that does not load keeps its path. VS Code reads workspace images through its file bridge, one by one in page order up to the same 25 MB, since no server weighs the page there, and has no temporary-directory images. A page that scrolls away is remembered with its images in place so it comes back without reading them again; remembered pages are bounded by their total length, 100 MB of characters (about a byte each), and past it the oldest go and read their images again when scrolled back to.
+  - A page can name an image file on the machine by its absolute path (`renderPageImages.ts`). The page cannot read files, so before drawing it the chat asks the image grant route for the paths the page names (the server checks them against the call's stored HTML; see `packages/web/server/lib/markdown-image-grants/`), reads each through `/api/fs/raw` as a data URL and puts it in place of the path. A data URL, not the asset URL: the asset URL carries the URL auth token, which the page's script would see. The page is drawn once its images are in, never before and again after, since a second draw reloads it and drops what the user typed; meanwhile its reserved space shows a loading line and full screen is hidden, since the dialog would draw the page twice too. The wait has one 30 s deadline for the grant request and every read together, the same as chat markdown's document image reads: past it the page draws with the images that arrived, so a request that never answers cannot leave a waiting page blank with nothing to answer on. A page drawn at the deadline is not remembered, so scrolling back to it tries its images again. The deadline is a plain timer on its own controller (`runBeforeDeadline`), not `AbortSignal.any` or `AbortSignal.timeout`: iOS WebViews before 17.4 lack them, and the throw there would draw every such page without images. The chat sends every path the page names in one request with the page's call id, and the server shows them in page order while their files add up to 25 MB; the agent's tool result names the rest. An image that does not load keeps its path. VS Code reads workspace images through its file bridge, one by one in page order up to the same 25 MB, since no server weighs the page there, and has no temporary-directory images. A page that scrolls away is remembered with its images in place so it comes back without reading them again; remembered pages are bounded by their total length, 100 MB of characters (about a byte each), and past it the oldest go and read their images again when scrolled back to.
   - VS Code's webview CSP allows inline scripts but no remote ones, and a `srcdoc` page inherits that policy, so the tool description tells agents to draw with inline SVG or their own script.
-  - With Activity collapsed, a page is never folded away, and neither is the text of an earlier step that holds a UI block (`ShownPartCard` draws either). `LiveTurnActivity` collects the turn's pages (`getShownPages`) and `LiveTurnHoistedPagesContext` keeps their rows out of the fold, so an opened fold does not draw them twice. While the turn works, and in a turn that ended without a final answer (stopped, failed), the pages sit right below the fold, and what the agent did after the last page (more steps, the reply it is still writing) is drawn below them, so the page stays put while new work appears under it; once the final answer arrives, the final message draws them above its first answer text. With Activity expanded there is no fold, and a page sits where its call ran.
-  - A completed UI page hoisted outside a message body gets the chat column's selection menu; a waiting form keeps its existing behavior. Its quotes carry the source message and render part as their rendering identity, with offsets inside that page. The highlight layer finds the same page after it moves; reveal maps its source to the final message row when one draws it, without rewriting sent messages. The column owns the menu so an open comment survives the page moving or the fold changing rows.
+  - A page is never folded away, and neither is the text of an earlier step that holds a UI block. The row build finds them (`getShownPages`) and keeps the row that draws them out of the fold, in a running turn and a settled one alike. A page sits where its call ran: the steps before it fold behind the header above it, what the agent did after it is drawn below, and the final answer follows without taking the page into its own row. The alternative moved the pages out of their steps, under the fold while the turn worked and above the answer's first text once it arrived, so a page changed rows the moment the answer landed.
+  - A UI page has no selection menu of its own. A quote taken on one by an earlier build carries the source message and render part as its rendering identity (`page: { partId, kind: 'ui' }`), with offsets inside that page, and still reveals: the chat scrolls to the message that drew the page, since a page is drawn in that message's own row.
 
 - `BlockLine.tsx`
   - The vertical connector line left of a collapsible block's body. It is also a click target: clicking it folds/expands the block via its header toggle handler (`onToggle`), or toggles the nearest native `<details>` when no handler is passed (JSON summary sections). Geometry is inline-styled (12px hit strip centered on the 1px line) so it does not depend on compiled Tailwind classes.
@@ -564,71 +572,60 @@ tokens that React renders as rows. Streamdown reads only `getThemes` and
 `highlight` from it; its language questions belong to its own code block, which
 `MarkdownCode` replaces.
 
-### Optional history disclosure
+### The turn's fold
 
-The chat has one render mode: parts stream in and stay in the order they ran.
+The chat has one render mode and one view of a turn's work: parts stream in
+and stay in the order they ran. A turn whose work has two items or more gets a
+fold header, one line that says Working while the turn runs and sums the turn
+up once it settles. A running turn shows its latest six items under the header
+and the latest 7 rows of the group still growing; a settled turn shows the
+header and the answer. The row build owns these rules (turn projection, *Why
+one view and not Collapsed, Grouped and Expanded*). Opened, the turn's rows
+stand at the turn's own indent with no side line, height cap or inner
+scroller, and runs of calls stay behind their group lines until those are
+opened too. Subagent calls alone do not give a turn a header.
+
 The Sorted mode, which folded a turn's work into one block above its answers,
-was removed; a stored `chatRenderMode: 'sorted'` reads as Collapsed Activity
-(`lib/settings/parsers.ts`, `parseActivityRenderMode`). Expanded preserves the
-timeline without a turn disclosure. Collapsed adds one Activity header after
-completion or interruption while preserving the original rows, their order, and
-their individual controls. The header is one line naming what the turn did; the word
-Activity stands there only while nothing can be named. Opened, its rows are
-indented behind a side line, without tool subgroups, height cap or inner scroller. Subagent calls alone do not make a turn collapsible. Grouped
-draws one line per phase of work instead (turn projection, *Why Grouped splits by
-phase and not only by text*).
+and the Collapsed, Grouped and Expanded activity modes are gone, with the
+settings that chose them. A stored `chatRenderMode: 'sorted'` has one effect
+left: it stops a stored Expanded mode from turning `keepEarlierReplies` on
+(`parseKeepEarlierReplies` in `lib/settings/parsers.ts`).
 
-The active turn has its Activity header from the first step. Folded, it shows
-only the latest 7 rows (a text, a reasoning block or a tool call each;
-`lib/turns/activityRows.ts`); the header counts the earlier ones ("+N more")
-and opens them all. `LiveTurnActivity` leaves out the messages entirely above
-the cut and tells the message it cuts into, through
-`ActivityRowSkipContext`, how many of its first rows `MessageBody` skips; both
-count with the same rule. When the cut moves down, `useActivityRowGlide`
-replays the jump as a 220 ms glide of the rows (FLIP, `transform` only, skipped
-with reduced motion). While the turn works what stays in view (the rows
-above and below its pages) never shrinks (`useLiveRowsFloor`): it keeps the
-tallest height it has had, its rows right under the header and the space it
-keeps below the newest row, where the next step lands (kept above the rows, it
-read as a hole under the header). Rows differ in height (a one-line text, a tool row), so a step that
-pushed a tall row out for a short one shrank the window, and a reader following
-the end glided down for one step and was pulled back up by the next. A change of
-width is no step: the rows re-wrap and the floor takes their new height, or a
-chat narrowed and widened again (a panel opened and closed) kept the narrow
-height as empty space above the rows until the fold was opened. Nor is a big row
-leaving the window: the floor holds at most 96 px, or a long reply among the
-latest rows (one with a table, before the reader's answer to its question)
-left hundreds of pixels of empty space under the steps that followed. The trim
-stays while the settled fold closes and lifts when the reader opens it.
+When the window of a closed, still growing group moves down a row,
+`useFoldMotion` replays the jump as a glide of its rows (`timeline/rowShift.ts`,
+skipped with reduced motion).
 
-A long turn, in either mode, is several list rows: a row per step once the
-fold is open, a step that ran dozens of calls cut every 24 parts, and a long
-answer cut between its blocks (`lib/turns/timelineRows.ts`). The list mounts
-only the rows near the view.
+A long turn is several list rows: a row per piece of a step, a step that ran
+dozens of calls cut every 24 parts, and a long answer cut between its blocks
+(`lib/turns/timelineRows.ts`). The list mounts only the rows near the view.
 
-A final assistant message with `finish: stop`
-collapses the earlier messages and the final message's non-text parts, keeping
-the answer and its existing footer outside. Intermediate-text summary fallback
-and compaction summaries never become final answers. An older turn without a
-final answer collapses once a later visible turn has an assistant response;
-a queued user message alone is not enough. Hidden user continuations retain
-the visible-turn mapping established by `projectTurnRecords`. A notice the
-timeline skips that separates a `stop` answer from the next assistant message
-opens a turn there (`createNoticeTurnSplitter`), so each answer keeps its own
-Activity and stays outside it; a notice between steps of one run does not.
+A final assistant message with `finish: stop` and visible text is the answer.
+The messages before it and the final message's own grouped calls fold behind
+the header; the answer text and its footer stay out. Intermediate-text summary
+fallback and compaction summaries never become final answers. A turn without
+a final answer shows its window only while it is the last turn (`isLastTurn`
+on its entry); after that it folds to its header. Hidden user
+continuations retain the visible-turn mapping established by
+`projectTurnRecords`. A notice the timeline skips that separates a `stop`
+answer from the next assistant message opens a turn there
+(`createNoticeTurnSplitter`), so each answer keeps its own fold and stays
+outside it; a notice between steps of one run does not.
 
 Manual expansion survives later metadata updates and timeline virtualization
-within the session. The disclosure opens and closes at once and delegates end
-pinning to the existing timeline. It never calls scroll-to-bottom. Collapsed
-history does not mount its hidden message bodies.
+within the session. Opening or closing the header changes the list's rows and
+leaves end pinning to the timeline; it never calls scroll-to-bottom. Folded
+work has no rows, so none of it is mounted.
 
 ### Why the fold opens and closes without a height animation
 
-Once the steps became list rows of their own, a fold no longer closes a block
-inside one row: closing it removes rows from the list's data, and the list
-keeps the reader's place. A 180 ms height transition across several rows would
-need its own choreography; the maintainer chose to start without one and add
-it back if it is missed.
+A fold does not close a block inside one row: closing it removes rows from the
+list's data, and the list keeps the reader's place. A height transition across
+several rows would need its own choreography in the layout. The layout
+therefore changes at once, and the motion is drawn over it with transforms for
+220 ms (`timeline/foldMotion.ts`, skipped with reduced motion): for a group
+line or a reply line the reader toggles, for a closed group whose live rows
+leave by themselves, and for the turn's work when its final answer lands. A
+click on the turn's own header changes the rows with no motion.
 
 When a correction for prepended history would scroll past the end of the
 content, the list makes room with a spacer element appended to its content
@@ -711,13 +708,24 @@ type its title out. Opening a session whose live turn had over a hundred
 tool calls started an animation for each of them, and the switch felt heavy.
 Rows now appear as they are, and no list of revealed calls is kept per message.
 
-### Why empty reasoning does not separate the answer
+### Why row icon buttons stay 16px on touch
 
-`MessageBody` omits reasoning containing only whitespace or default-ignorable
-characters before adding its React element. The final-answer divider counts
-preceding rendered elements, so adding a reasoning element whose child returns
-`null` would leave a divider above a direct answer. Visible reasoning and tool
-rows keep their divider.
+The quick-open, subagent and image-expand icons in a tool row carry
+`oc-row-icon-button` (`ICON_ACTION_CLASS` in the native engine). `mobile.css`
+leaves them out of the 36px button floor, which stretched every row carrying
+one to 48px. They keep the floor's 36px width, and a positioned `::after`
+reaches 36px tall around the icon, so the row keeps its height. The hit area
+never reaches sideways past the button's own box: the gap to the label or a
+Read row's file path shrinks with the spacing setting, and a wider hit area
+took taps meant to expand the row or open the file.
+
+### Why the final answer has no divider
+
+A line between the turn's work and its final answer could show only once the
+turn ended (`hasStopFinish`): until then the text might be a note before more
+tool calls. With room of its own it pushed the finished answer down the moment
+the turn ended; drawn in the gap the row above leaves, it sat pressed against
+the text. Neither looked right, so the answer follows the work with no line.
 
 ### Why media reconnects in layout setup
 
@@ -762,37 +770,6 @@ read a second. A collapsed row shows no output, so it reads nothing; foreground
 and background rows follow the same rule through `useShellOutput`. Reading the
 whole output on every progress update is not an option: OpenCode sends one
 update, with the `shellID`, when the command starts.
-
-### Why a shell row shows its command as the row's content
-
-A shell row printed its name, its duration, then the whole command, so the
-command began at a different x on every row, and a `cd … &&` prefix spent width
-the command needed before the part that tells two calls apart appeared at all.
-The directory it changes into is now a chip of its last two steps, marked `…/`
-whenever steps were dropped or the path is absolute on another top-level, so a
-chip never looks like a path relative to the session when it is not; the program
-and the trailing file name keep full contrast with the arguments slightly dimmed
-between them. The arguments give up their width first; the tail shows as
-`…/name` because the file name is what distinguishes two calls, and the full
-path stays in the row's tooltip. The tail
-keeps its own width up to 80% of the command area and does not shrink below it,
-because a tail one glyph short of its width ellipsized the file name's last
-letters on a wide row; below that cap it truncates inside the name. The row
-degrades in steps as its command area narrows: below 470px the chip is left out,
-below 420px the tail is, so the arguments keep one ellipsis at the end instead of
-a program cut to `bun te…` beside a half file name. A directory the shell would
-resolve itself (`$HOME`, `cd -`) stays in the command text. The duration stays
-next to the tool name where every other row keeps it, in a fixed slot so the
-command starts at the same x.
-
-### What colors a shell row
-
-The program takes the theme's `--syntax-function`, the token the same command
-carries in a fenced code block, quoted values `--syntax-string`
-and shell operators `--syntax-operator`; anything else in the arguments stays at
-the row's own text tone. `tokenizeShellArgs` splits on whitespace with quoting and
-escapes honored, keeps each run of spaces on the token before it, and never drops
-a character, so a highlighted row still reads as the command the shell saw.
 
 ### Why a write row prefers a reported diff to its input preview
 
@@ -942,9 +919,10 @@ native, unusable-patch and long-diagnostic cases.
 - A foreground shell row has the background row's Stop while its call runs with a `shellID` and `sync/background-shells.ts` lists the command (its directory and command text go into the stop). OpenCode 2.x cannot cancel a call the turn waits for, so `stopForegroundShell` (`foregroundShellStop.ts`) moves the session's blocking work to the background with `session.background`, waits for this call's own settle event (`waitForShellSettle`), and then stops the command with `stopBackgroundShells`, note included, so the row ends as the background row reading "stopped". The index's `background` flag gates neither the button nor the wait: a command first seen in a list reads as background while its call may still wait for it, and a removal before the call settled would make it fail as a foreground call with no completion. OpenCode does not store the progress metadata, so a call read back from history (after a page reload) has no `shellID`: that row offers no Stop, as it shows no live output. `session.background` moves everything the turn waits on, so a parallel shell call or subagent goes to the background too and keeps running there, stoppable from its own row. The stop runs outside React, because the row that started it unmounts when the call becomes a background row; a module-level set of commands being stopped keeps both rows, the composer's background commands strip and an extension's `shellStop` (refused with `HOST_REJECTED` in `PluginPane.tsx`) from sending a second stop. A command that ends before or right after it settles is not stopped. When `session.background` finds nothing blocking (the turn ended while the click was on its way) no settle comes, and after 10 s the stop fails with the usual toast; the same happens when the settle falls into a stream gap, and the command then runs on in the background with its row's own Stop.
 - A `subagent` call that went to the background (`background: true`, or moved there with `session.background`) settles at once with `metadata.status: "running"` and the child in `metadata.sessionID`. `SubagentToolPartContent` rebuilds it from the child (`backgroundSubagentPart.ts`): running while the child session is active in `global-session-status`, then finished, failed or stopped from the report OpenCode appends (`findSubagentRun`), with the `in background` header label while it runs, `stopped` after a cancel, and the stop action described for subagent rows above. `ChatContainer` drops that report from the timeline (`keepCommandSubagentReports`), so the subagent stays where it was started instead of reappearing as a new turn at the end. Only reports of `subagent: true` commands, which have no call row, still render as their own `TimelineNotice` turn, and only when the child started inside the loaded history; any other report (a call not loaded yet, an unknown child) stays out of the chat and is reachable from the session's subagent list, so loading older history never makes the chat shift.
 - The result of a session the agent dispatched with `returnResult` arrives as a `synthetic` message with `source: "openchamber-session"` (`@/lib/opencode/dispatched-session`, delivered by the server's `lib/dispatch-results`). It is a background report like a subagent run (`isBackgroundReportEntry`): it opens a turn, so the woken agent's reply renders below it, and a fork after an answer cuts before it. `TimelineNotice` renders it as one collapsed row, `Session finished: <title>` (failed / stopped variants carry the status icon), that opens to the answer as Markdown with an `Open session` action going through `openSessionLink`.
-- A session notice is a labelled message OpenCode, a plugin or OpenChamber puts into a session: a `synthetic` message with a `description`, or the `system` message OpenCode writes when the session's instructions change. `@/lib/opencode/session-notices` decides which ones the timeline shows (plugin notices, a restart, a `!command` that could not start, a move to another folder), and its header lists every kind, shown and hidden, with the reason; change that list there when a kind turns out to be noise. The rest about the session's instructions (skills, MCP servers, instruction files, "Loaded AGENTS.md") stays hidden as noise. The live `session.instructions.updated` event gets the `instructionSources` metadata OpenCode stores, so a live move reads like one loaded from history. A shown notice draws through `SessionNoticeBlock` as one folded row with an info icon (a `!command` that could not start takes the error icon) that opens to the text the model received. A pull request wake is one line that opens the pull request and does not expand, since its text only repeats the line. An extension wait's wake is titled by the wait and opens to the extension's report (`summary` in the message metadata), which can run longer than the description's first line. The answer to a page an agent showed with `answerLater` is titled by the page and the user's choice and opens to the data the page sent (or the parser's errors for a page that could not be drawn); the row reads the JSON line inside the envelope, because the prose around it is instructions to the agent, and a declined page is one line that does not expand. `attachSyntheticContext` places it: a notice that lands while a step runs becomes a row of that step, the final step included after it answers (the notice came before the step's `time.completed`) and also when a prompt was queued behind the running step; one that lands before the run's first step joins that step, and until the step exists turn projection keeps it in the prompt's turn (`TurnRecord.waitingNotices`, drawn by `TurnItem`), so it shows even when the run fails or is stopped before its first token and the turn stays the live tail. The row is a tool part only OpenChamber makes (`SESSION_NOTICE_TOOL`) that records whether it sits before or after the step's own parts, so Activity counts and trims it with the step's other rows and `MessageBody` draws it as a notice; `streamingTailEntry` puts these rows back before or after the step's live parts, and a turn whose only row is a notice gets no Activity fold (`hasLiveActivity`). A notice after an answer stays its own entry between turns; when a step follows, the last such notice opens that step's turn, as a hidden one did before, and a notice the answer took moves out of it to open that turn.
+- A finished subagent run row (the report of a `subagent: true` command, drawn by `engine/native/rows/timelineNotice.ts`) carries Revert and Fork. On a pointer device they float over the end of the row's line, on the chat's background, and show on hover or keyboard focus, so they take no row of their own; on touch they stay visible on a row below. The peek surface has neither and the mini chat only Revert. A row opened by another session's prompt ("From session ...") has no such buttons, only the action that opens that session.
+- A session notice is a labelled message OpenCode, a plugin or OpenChamber puts into a session: a `synthetic` message with a `description`, or the `system` message OpenCode writes when the session's instructions change. `@/lib/opencode/session-notices` decides which ones the timeline shows (plugin notices, a restart, a `!command` that could not start, a move to another folder), and its header lists every kind, shown and hidden, with the reason; change that list there when a kind turns out to be noise. The rest about the session's instructions (skills, MCP servers, instruction files, "Loaded AGENTS.md") stays hidden as noise. The live `session.instructions.updated` event gets the `instructionSources` metadata OpenCode stores, so a live move reads like one loaded from history. A shown notice draws through `SessionNoticeBlock` as one folded row with an info icon (a `!command` that could not start takes the error icon) that opens to the text the model received. A pull request wake is one line that opens the pull request and does not expand, since its text only repeats the line. An extension wait's wake is titled by the wait and opens to the extension's report (`summary` in the message metadata), which can run longer than the description's first line. The answer to a page an agent showed with `answerLater` is titled by the page and the user's choice and opens to the data the page sent (or the parser's errors for a page that could not be drawn); the row reads the JSON line inside the envelope, because the prose around it is instructions to the agent, and a declined page is one line that does not expand. `attachSyntheticContext` places it: a notice that lands while a step runs becomes a row of that step, the final step included after it answers (the notice came before the step's `time.completed`) and also when a prompt was queued behind the running step; one that lands before the run's first step joins that step, and until the step exists turn projection keeps it in the prompt's turn (`TurnRecord.waitingNotices`, drawn by `TurnItem`), so it shows even when the run fails or is stopped before its first token and the turn stays the live tail. The row is a tool part only OpenChamber makes (`SESSION_NOTICE_TOOL`) that records whether it sits before or after the step's own parts, so the turn's fold windows it with the step's other rows and `MessageBody` draws it as a notice; `streamingTailEntry` puts these rows back before or after the step's live parts, and a turn whose only row is a notice gets no fold (`hasLiveActivity`). A notice after an answer stays its own entry between turns; when a step follows, the last such notice opens that step's turn, as a hidden one did before, and a notice the answer took moves out of it to open that turn.
 - Reasoning streaming presentation derives from the live stream phase (`streaming`/`cooldown`), never from missing persisted timing: a cached part without `time.end` is not live, and a part whose `time.end` is set never streams (issue #2020).
-- Text that draws nothing takes no space (#5215). `lib/invisibleText.ts` supplies the shared test for whitespace and Unicode default-ignorable characters. Part renderers and turn projection use it for whole parts. `MarkdownArrivalBlock` omits an invisible-only streaming block before creating its wrapper; `remarkVisibleBlocks` in `streamdownPlugins.ts` filters top-level source ranges after disclosure reconstruction, including static rendering which bypasses that wrapper. Its source view omits the leading BOM as the parser does, so node offsets still identify the intended text. Both checks use the complete source block, so code fences and joiners inside visible text remain intact. The shared predicate avoids divergent definitions of empty text; CSS `:empty` cannot detect zero-width characters.
+- Text that draws nothing takes no space (#5215). `lib/invisibleText.ts` supplies the shared test for whitespace and Unicode default-ignorable characters. Part renderers and turn projection use it for whole parts. `MarkdownStreamBlock` omits an invisible-only streaming block before creating its wrapper; `remarkVisibleBlocks` in `streamdownPlugins.ts` filters top-level source ranges after disclosure reconstruction, including static rendering which bypasses that wrapper. Its source view omits the leading BOM as the parser does, so node offsets still identify the intended text. Both checks use the complete source block, so code fences and joiners inside visible text remain intact. The shared predicate avoids divergent definitions of empty text; CSS `:empty` cannot detect zero-width characters.
 - Assistant text parts carry the same part-finalization gate (`assistantTextVisibility.ts`): the block-level reveal (`lib/streamTextCommit.ts`) holds a still-growing part's unfinished block, and the reply takes new text at most every 400 ms, while a part sealed with `time.end` renders in full immediately — including while the turn stays blocked on a pending question or permission ask (#3277).
 
 ## Invariants
@@ -1096,7 +1074,7 @@ Why: only navigation tools use the compact static path; all other tools need obs
 1. Update `toolRenderUtils.ts`:
    - add/remove a tool name from `STATIC_TOOL_NAMES` only when it has a reliable direct in-app navigation action
 2. Ensure `ToolPart.tsx` (`toolRow/`) supports desired header + expanded output format for that tool.
-3. Validate with Activity Default set to Expanded and to Collapsed.
+3. Validate the row in a running turn, in an opened group and in a settled turn with its fold opened.
 
 ## Safe editing checklist
 

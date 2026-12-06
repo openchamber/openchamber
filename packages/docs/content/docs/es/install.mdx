@@ -16,7 +16,27 @@ Elige la app que encaje con tu forma de trabajar:
 
 Descarga la última versión desde la [página de descarga](https://openchamber.dev/download/) o desde [GitHub Releases](https://github.com/openchamber/openchamber/releases/latest) y ábrela. Para Linux hay `.deb`, `.rpm` y AppImage.
 
+En macOS puedes instalarla con Homebrew y en Windows con winget:
+
+```bash
+brew install --cask openchamber
+winget install OpenChamber.OpenChamber
+```
+
+Ambos reciben cada versión Stable en pocas horas. Después de instalarla, la app se actualiza sola igual que una versión descargada.
+
 La app de escritorio trae su propia copia de [OpenCode](https://opencode.ai) (el agente de IA para código sobre el que funciona OpenChamber), así que no hay que instalar nada más.
+
+### Al salir
+
+En macOS, Windows y las versiones `.deb` y `.rpm` de Linux, el servidor se ejecuta como un proceso propio. Cuando sales de la app, sigue trabajando: los agentes, las tareas programadas, las terminales y el acceso remoto continúan, y la app se abre al instante la próxima vez.
+
+- Para que el servidor se detenga siempre que salgas de la app, desactiva **Configuración → General → Seguir trabajando al salir**. Al lado está **Reiniciar el servidor**.
+- Para detenerlo una sola vez, elige **Salir y detener el servidor** en el menú de la app o en el de la bandeja.
+- Si además está activado **Iniciar OpenChamber al iniciar sesión**, al iniciar sesión solo se inicia el servidor, sin ventana ni icono en la bandeja. macOS lo muestra como elemento en segundo plano en los ítems de inicio de la configuración del sistema.
+- En el Monitor de Actividad o el Administrador de tareas aparece como **OpenChamber Server**, junto a **OpenCode** y **OpenChamber Git**.
+
+La AppImage detiene el servidor al salir de la app. Un administrador puede desactivar el servidor en segundo plano para todos, consulta [Seguridad](/es/security/).
 
 ## Web + PWA
 

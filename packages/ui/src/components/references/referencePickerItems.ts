@@ -17,13 +17,16 @@ import type {
     TrackerPriorityFilter,
 } from '@/lib/api/types';
 import type { I18nKey } from '@/lib/i18n';
+import type { CachedValue } from './referenceCache';
 import { prVisualStateOf } from '@/lib/source-control/prVisualState';
 import type { ChangeRequestTerm, SourceControlProviderDescriptor } from '@/lib/source-control/providers/descriptor';
 import { formatChangeRequestReference } from '@/lib/source-control/providers/terminology';
 
 const STATE_QUALIFIER = /(^|\s)(is:(open|closed|merged|unmerged|answered|unanswered)|state:\S+)/i;
+const PEOPLE_QUALIFIER = /(^|\s)(assignee|author|mentions|review-requested|reviewed-by):\S+/i;
 
 export const stateQualifierIn = (query: string): string | null => query.match(STATE_QUALIFIER)?.[0].trim() ?? null;
+export const peopleQualifierIn = (query: string): string | null => query.match(PEOPLE_QUALIFIER)?.[0].trim() ?? null;
 
 export type TrackerReferenceSource = `tracker:${string}`;
 
@@ -204,8 +207,10 @@ const discussionStateLook = (state: DiscussionState, answered: boolean | null): 
     }
 };
 
-export const canChangeReferenceState = (reference: RepositoryReference, detail: RepositoryReferenceDetail | null): boolean => {
+export const canChangeReferenceState = (reference: RepositoryReference, read: CachedValue<RepositoryReferenceDetail | null>): boolean => {
     if (reference.state === 'merged') return false;
+    if (read.status === 'idle' || read.status === 'loading') return false;
+    const detail = read.status === 'ready' ? read.value : null;
     if (!detail) return true;
     if (reference.kind === 'discussion') {
         const permissions = detail.discussion;

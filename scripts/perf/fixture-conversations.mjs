@@ -786,6 +786,179 @@ const VERIFY_TURNS = [
     }],
     answer: "Releasing on the day you picked.\n",
   },
+  {
+    id: "verify_markdown_links_and_media",
+    prompt: "Show the release references for",
+    answer: (prompt) => {
+      const target = /\bses_[A-Za-z0-9_-]+/.exec(prompt)?.[0]
+      return [
+        "[Open the release source](./src/release-check.ts)",
+        target ? `[Open the release discussion](openchamber://session/${target})` : "No release discussion was supplied.",
+        "![Release swatch](data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAYCAIAAAAUMWhjAAAAJElEQVR4nGNQKZ1FU8QwasGoBaMWjFowasGoBaMWjFowNCwAAEhtmS5ocEjmAAAAAElFTkSuQmCC)",
+        ["```mermaid", "flowchart LR", "  A[Review release] --> B[Publish release]", "```"].join("\n"),
+      ].join("\n\n")
+    },
+  },
+  {
+    id: "verify_assistant_attachments",
+    prompt: "Return the verification attachments.",
+    steps: [{ text: "Collecting the attachments.", calls: [{ name: "shell", arguments: { command: "echo verify-attachments", description: "Collect the verification attachments" } }] }],
+    answer: "The verification attachments are ready.\n",
+  },
+  {
+    id: "verify_code_block_actions",
+    prompt: "Show the verification code blocks.",
+    answer: [
+      "```text",
+      "Code block copy marker",
+      "  This deliberately long line has enough words to wrap onto a second line in the transcript when line wrapping is on.",
+      "```",
+      "",
+      "```bash",
+      "echo v9-code-run-marker This deliberately long command has enough words to wrap onto a second line in the transcript.",
+      "```",
+    ].join("\n"),
+  },
+  {
+    id: "verify_code_block_command_finished",
+    prompt: "The command the user ran from your reply has ended; its output is above. Continue from it.",
+    answer: "The verification command finished.\n",
+  },
+  {
+    id: "verify_prompt_parts",
+    prompt: "בבקשה קראו את ההערות לפני הסקירה",
+    answer: "The review prompt arrived.\n",
+  },
+  {
+    id: "verify_session_notices",
+    prompt: "Read the sample release notes.",
+    steps: [{ text: "Reading the release notes.", calls: [{ name: "read", arguments: { path: "session-notice-trigger.txt" } }] }],
+    answer: "The sample release notes are ready.\n",
+  },
+  {
+    id: "verify_session_notices_after_wake",
+    prompt: "The sample release checks passed.",
+    answer: "The sample release notes are ready.\n",
+  },
+  {
+    id: "verify_hoisted_page",
+    prompt: "Show the release checklist between verification steps.",
+    steps: [
+      {
+        text: "Reading the release notes first.",
+        calls: [{ name: "read", arguments: { path: "src/api/retry.ts" } }],
+      },
+      {
+        text: "Putting the checklist here.",
+        calls: [{
+          name: "openchamber_render",
+          arguments: { action: "render.page", parameters: { title: "Release checklist", html: "<p>Review the release notes before publishing.</p>" } },
+        }],
+      },
+      {
+        text: "Checking the release gate next.",
+        calls: [{ name: "shell", arguments: { command: fixtureCommand({ gate: "release-checklist.ready" }) } }],
+      },
+    ],
+    answer: "The release checks are complete.\n",
+  },
+  {
+    id: "verify_live_reasoning",
+    prompt: "Check the migration batches one by one.",
+    steps: [{
+      // Scripted turns otherwise use the provider's fast seed rate.
+      charactersPerSecond: 100,
+      reasoning: [
+        "- First check the source inventory.",
+        ...Array.from({ length: 30 }, (_, index) => `- Compare source and destination row counts for batch ${index + 1}.`),
+        "- The copied rows match the inventory.",
+        ...Array.from({ length: 24 }, (_, index) => `- Confirm the destination checksum for batch ${index + 1}.`),
+      ].join("\n"),
+      text: "The migration batches are verified.",
+      calls: [],
+    }],
+  },
+  {
+    id: "verify_read_files",
+    prompt: "Read the two verification notes.",
+    steps: [{
+      text: "Reading both notes.",
+      calls: [
+        { name: "read", arguments: { path: "arrival.md" } },
+        { name: "read", arguments: { path: "departure.md" } },
+      ],
+    }],
+    answer: "I read both verification notes.\n",
+  },
+  {
+    id: "verify_compaction_history",
+    prompt: "Record the release checklist for compaction.",
+    answer: "The release checklist is ready to summarize.\n",
+  },
+  {
+    id: "verify_compaction_summary",
+    prompt: "Summarize only what the user and the assistant said and did.",
+    answer: [
+      "## Work State",
+      "### Completed",
+      "- The **release checklist** is complete.",
+      "",
+      "## Next Move",
+      "1. Review the changelog.",
+    ].join("\n"),
+  },
+  {
+    id: "verify_prompt_origin_sender",
+    prompt: "Send the review request to the notice recipient.",
+    steps: [{
+      text: "Sending the review request to the other session.",
+      calls: [{
+        name: "execute",
+        arguments: {
+          code: [
+            "const listing = await tools.openchamber({ action: 'session.list', parameters: { query: 'Notice recipient' } })",
+            "const recipient = JSON.parse(listing).data.sessions.find((session) => session.title === 'Notice recipient')",
+            "if (!recipient) throw new Error('Notice recipient session was not found')",
+            "return await tools.openchamber({ action: 'session.send', parameters: { sessionId: recipient.id, prompt: 'Review the release notes for missing entries.' } })",
+          ].join("\n"),
+        },
+      }],
+    }],
+    answer: "The sender finished dispatching the review request.\n",
+  },
+  {
+    id: "verify_prompt_origin_recipient",
+    prompt: "Review the release notes for missing entries.",
+    answer: "The release notes have no missing entries.\n",
+  },
+  {
+    id: "verify_subagent_notice_parent",
+    prompt: "Delegate the release checklist to a subagent.",
+    steps: [{
+      text: "Delegating the checklist.",
+      calls: [{ name: "subagent", arguments: { agent: "general", description: "Check release readiness", prompt: "Verify the checklist once the release gate opens." } }],
+    }],
+    answer: "The release checklist is with the subagent.\n",
+  },
+  {
+    id: "verify_subagent_notice_child",
+    prompt: "Verify the checklist once the release gate opens.",
+    steps: [{
+      text: "Waiting for the release gate.",
+      calls: [{ name: "shell", arguments: { command: fixtureCommand({ gate: "subagent-notice.ready" }) } }],
+    }],
+    answer: "The changelog and release checklist agree.\n",
+  },
+  {
+    id: "verify_subagent_notice_report",
+    prompt: "Check release readiness",
+    answer: "I received the release readiness report.\n",
+  },
+  {
+    id: "verify_prompt_origin_history",
+    prompt: "Start a release notes review.",
+    answer: "Ready to review the release notes.\n",
+  },
 ]
 
 const TURNS = [
@@ -829,9 +1002,10 @@ export const planScriptedResponse = (messages) => {
         reasoningAfter: step.reasoningAfter,
         text: `${step.text}\n\n`,
         toolCalls: step.calls.map((call, index) => ({ id: `call_${turn.id}_${stepIndex + 1}_${index + 1}`, ...call })),
+        ...(step.charactersPerSecond === undefined ? {} : { charactersPerSecond: step.charactersPerSecond }),
       }
     }
     callsBefore += step.calls.length
   }
-  return { text: turn.answer, toolCalls: [] }
+  return { text: typeof turn.answer === "function" ? turn.answer(prompt) : turn.answer, toolCalls: [] }
 }

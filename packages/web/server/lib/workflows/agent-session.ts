@@ -54,6 +54,8 @@ export interface WorkflowAgentSessionOptions {
 type AgentSessions = WorkflowRuntimeOptions['agentSessions'];
 type ModelRef = NonNullable<z.infer<typeof sessionSchema>['model']>;
 
+export const WORKFLOW_PARKED = 'workflow-parked';
+
 export class WorkflowAgentStopped extends Error {
   constructor() {
     super('The agent was stopped');
@@ -74,6 +76,53 @@ const sameModel = (a: ModelRef, b: ModelRef | null | undefined) =>
   Boolean(b) && a.providerID === b?.providerID && a.id === b.id && (a.variant ?? null) === (b.variant ?? null);
 
 const workflowAgentMetadata = (parentSessionId: string) => ({ openchamber: { kind: 'workflow-agent', parentID: parentSessionId } });
+const runAgentMetadata = (runId: string) => ({ openchamber: { kind: 'workflow-agent', parentID: runId, parentKind: 'run' } });
+
+type PermissionRule = z.infer<typeof permissionRuleSchema>;
+
+const READ_ONLY_TOOLS = ['read', 'grep', 'glob'];
+const readOnlyRules = (allowTools: string[]): PermissionRule[] => [
+  { action: '*', resource: '*', effect: 'deny' },
+  ...[...READ_ONLY_TOOLS, ...allowTools].map((tool): PermissionRule => ({ action: tool, resource: '*', effect: 'allow' })),
+];
+
+const agentPermissionsSchema = z.object({ permissions: z.array(permissionRuleSchema) });
+const agentListSchema = z.array(agentPermissionsSchema);
+
+const actionMatches = (tool: string, pattern: string) => {
+  const source = pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.');
+  return new RegExp(`^${source}$`, 's').test(tool);
+};
+
+export const readOnlyAgentRules = (agentRules: PermissionRule[], allowTools: string[]): PermissionRule[] => [
+  { action: '*', resource: '*', effect: 'deny' },
+  ...READ_ONLY_TOOLS.map((tool): PermissionRule => ({ action: tool, resource: '*', effect: 'allow' })),
+  ...agentRules.flatMap((rule) => READ_ONLY_TOOLS
+    .filter((tool) => actionMatches(tool, rule.action))
+    .map((tool): PermissionRule => ({ action: tool, resource: rule.resource, effect: rule.effect === 'ask' ? 'deny' : rule.effect }))),
+  ...allowTools.map((tool): PermissionRule => ({ action: tool, resource: '*', effect: 'allow' })),
+];
+
+const plainSessionRequest = async ({ title, runId, directory, agent, modelRef, defaults, allowTools, readOnly, canonical }: {
+  title: string;
+  runId: string;
+  directory: string;
+  agent: string | undefined;
+  modelRef: ModelRef | null;
+  defaults: { model: ModelRef | null; agent: string | null } | undefined;
+  allowTools: string[];
+  readOnly: boolean;
+  canonical: (directory: string) => Promise<string>;
+}) => {
+  const request: WorkflowSessionRequest = { title, metadata: runAgentMetadata(runId), location: { directory: await canonical(directory) } };
+  const useAgent = agent ?? defaults?.agent;
+  const useModel = modelRef ?? defaults?.model;
+  if (useAgent) request.agent = useAgent;
+  if (useModel) request.model = useModel;
+  if (readOnly) request.permissions = readOnlyRules(allowTools);
+  else if (allowTools.length > 0) request.permissions = allowTools.map((tool) => ({ action: tool, resource: '*', effect: 'allow' as const }));
+  return request;
+};
 
 export const createWorkflowAgentSessions = ({
   buildOpenCodeUrl,
@@ -162,11 +211,14 @@ export const createWorkflowAgentSessions = ({
     }
   };
 
-  const prompt = async (client: WorkflowSessionClient, sessionId: string, text: string, signal: AbortSignal) => {
+  type OnPrompt = ((afterIdleId: string | null) => void | Promise<void>) | undefined;
+
+  const prompt = async (client: WorkflowSessionClient, sessionId: string, text: string, signal: AbortSignal, onPrompt: OnPrompt) => {
     const afterIdleId = await latestIdleId(client, sessionId);
     if (signal.aborted) throw new WorkflowAgentStopped();
+    await onPrompt?.(afterIdleId);
     await client.session.prompt({ sessionID: sessionId, text });
-    if (signal.aborted) {
+    if (signal.aborted && signal.reason !== WORKFLOW_PARKED) {
       await client.session.interrupt({ sessionID: sessionId }).catch(() => undefined);
       throw new WorkflowAgentStopped();
     }
@@ -182,7 +234,16 @@ export const createWorkflowAgentSessions = ({
     }
   };
 
-  const start: AgentSessions['start'] = async ({ directory, parentSessionId, forkFromSessionId, title, agent, model, allowTools = [], text, signal, onSession }) => {
+  const keepAgentReadLimits = async (client: Awaited<ReturnType<typeof getClient>>, sessionId: string, agentId: string | null | undefined, allowTools: string[]) => {
+    const [selected] = agentId
+      ? [agentPermissionsSchema.parse((await client.agent.get({ agentID: agentId })).data)]
+      : agentListSchema.parse((await client.agent.list()).data);
+    if (!selected) throw new Error('OpenCode lists no agent for the read-only session');
+    const { permissions } = selected;
+    await client.session.update({ sessionID: sessionId, permissions: readOnlyAgentRules(permissions, allowTools) });
+  };
+
+  const start: AgentSessions['start'] = async ({ directory, parentSessionId, runId = '', defaults, forkFromSessionId, title, agent, model, allowTools = [], readOnly = false, text, signal, onSession, onPrompt }) => {
     const client = await getClient(directory);
     let modelRef = model ? parseModelRef(model) : null;
     if (model && !modelRef) throw new Error(`model must be provider/model or provider/model#variant, got ${model}`);
@@ -192,11 +253,13 @@ export const createWorkflowAgentSessions = ({
       const created = sessionSchema.parse(await client.session.fork({ sessionID: forkFromSessionId }));
       await onSession(created.id);
       if (signal.aborted) throw new WorkflowAgentStopped();
-      const permissions: z.infer<typeof permissionRuleSchema>[] = [
+      const permissions: PermissionRule[] = readOnly ? readOnlyRules(allowTools) : [
         ...(source.permissions ?? []).filter((rule) => rule.action !== WORKFLOW_ANSWER_TOOL),
         { action: WORKFLOW_ANSWER_TOOL, resource: '*', effect: allowTools.includes(WORKFLOW_ANSWER_TOOL) ? 'allow' : 'deny' },
       ];
-      await client.session.update({ sessionID: created.id, title, metadata: workflowAgentMetadata(parentSessionId), permissions });
+      await client.session.update(parentSessionId
+        ? { sessionID: created.id, title, metadata: workflowAgentMetadata(parentSessionId), permissions }
+        : { sessionID: created.id, title, metadata: runAgentMetadata(runId), permissions });
       const useAgent = agent ?? source.agent;
       if (useAgent && useAgent !== created.agent) await client.session.switchAgent({ sessionID: created.id, agent: useAgent });
       const useModel = modelRef ?? source.model;
@@ -204,8 +267,17 @@ export const createWorkflowAgentSessions = ({
         const { variant, ...ref } = useModel;
         await client.session.switchModel({ sessionID: created.id, model: variant === undefined ? ref : { ...ref, variant } });
       }
-      const outcome = await prompt(client, created.id, text, signal);
+      if (readOnly) await keepAgentReadLimits(client, created.id, useAgent ?? created.agent, allowTools);
+      const outcome = await prompt(client, created.id, text, signal, onPrompt);
       return { sessionId: created.id, outcome };
+    }
+    if (!parentSessionId) {
+      const request = await plainSessionRequest({ title, runId, directory, agent, modelRef, defaults, allowTools, readOnly, canonical: (path) => canonicalizeWith(getSessionDirectoryCanonicalizer?.(), path) });
+      const created = sessionSchema.parse(await client.session.create(request));
+      await onSession(created.id);
+      if (readOnly) await keepAgentReadLimits(client, created.id, created.agent, allowTools);
+      if (signal.aborted) throw new WorkflowAgentStopped();
+      return { sessionId: created.id, outcome: await prompt(client, created.id, text, signal, onPrompt) };
     }
     const parent = sessionSchema.parse(await client.session.get({ sessionID: parentSessionId }));
     if (!modelRef && parent.model) modelRef = parent.model;
@@ -218,26 +290,33 @@ export const createWorkflowAgentSessions = ({
     };
     if (agent) request.agent = agent;
     if (modelRef) request.model = modelRef;
-    const permissions: z.infer<typeof permissionRuleSchema>[] = [
+    const permissions: PermissionRule[] = readOnly ? readOnlyRules(allowTools) : [
       ...(parent.permissions ?? []),
-      ...allowTools.map((tool): z.infer<typeof permissionRuleSchema> => ({ action: tool, resource: '*', effect: 'allow' })),
+      ...allowTools.map((tool): PermissionRule => ({ action: tool, resource: '*', effect: 'allow' })),
     ];
     if (permissions.length > 0) request.permissions = permissions;
     const created = sessionSchema.parse(await client.session.create(request));
     await onSession(created.id);
+    if (readOnly) await keepAgentReadLimits(client, created.id, created.agent, allowTools);
     if (signal.aborted) throw new WorkflowAgentStopped();
-    const outcome = await prompt(client, created.id, text, signal);
+    const outcome = await prompt(client, created.id, text, signal, onPrompt);
     return { sessionId: created.id, outcome };
   };
 
   const createSession: AgentSessions['createSession'] = async ({ directory, title }) => {
     const client = await getClient(directory);
-    return sessionSchema.parse(await client.session.create({ title })).id;
+    const location = { directory: await canonicalizeWith(getSessionDirectoryCanonicalizer?.(), directory) };
+    return sessionSchema.parse(await client.session.create({ title, location })).id;
   };
 
-  const followUp: AgentSessions['followUp'] = async ({ directory, sessionId, text, signal }) => {
+  const followUp: AgentSessions['followUp'] = async ({ directory, sessionId, text, signal, onPrompt }) => {
     const client = await getClient(directory);
-    return prompt(client, sessionId, text, signal);
+    return prompt(client, sessionId, text, signal, onPrompt);
+  };
+
+  const attach: AgentSessions['attach'] = async ({ directory, sessionId, afterIdleId, signal }) => {
+    const client = await getClient(directory);
+    return waitForTurn(client, sessionId, afterIdleId, signal);
   };
 
   const readUsage: AgentSessions['readUsage'] = async ({ directory, sessionId }) => {
@@ -272,5 +351,5 @@ export const createWorkflowAgentSessions = ({
     }
   };
 
-  return { start, createSession, followUp, interrupt, readUsage, sessionGone, postSynthetic, stop: unsubscribe };
+  return { start, createSession, followUp, attach, interrupt, readUsage, sessionGone, postSynthetic, stop: unsubscribe };
 };

@@ -29,6 +29,7 @@ actually exercised, and the limits below name the remaining setup requirements.
 | Stashes | Name and create a stash including untracked files, search, apply, pop or drop | Empty search/list states, disabled creation on a clean tree, failed writes and restoration conflicts |
 | Publication | Press Publish | With no remote, a toast explains the missing destination and no chooser opens |
 | Repository configuration | Open the identity/configuration controls | No connected account or granted remote is available |
+| Repositories of a project | A row per repository over its own files, repositories without changes behind one row, staging, committing and discarding in the file's own repository, Revert all in the active one, a repository inside a repository | A refused stage restores its own repository's row and leaves the others; a project of one repository shows no row |
 
 The 20 scenarios prioritize staging, discard confirmations, commit boundaries,
 dirty checkout, history recovery and stash restoration. They use the real UI
@@ -48,9 +49,20 @@ branches and return to `main`, so the unchanged reset can remove those branches.
 - Successful generated commit subjects, highlights and conflict resolution
   need a model that follows those prompts. The fixed conversation fixture has
   no scripted response for them.
-- Initializing a repository, unreadable/nested-repository recovery, worktree
-  rename and reintegration across worktrees need additional repository setup. No Git setup
-  step exists, and the existing fixture is left unchanged.
+- Initializing a repository, an unreadable repository, worktree rename and
+  reintegration across worktrees need repository setup no step makes.
+- Nested repositories are made by `repository.create` and played by the
+  `repositories` feature in the narrow panel. Not played there: the wide
+  sidebar's repository rows, a repository whose status cannot be read (its
+  Retry row), the line for a search that stopped early, a file opened in
+  another repository from a chat tool row, find across repositories and
+  comments on a nested repository's file. Sync, publish and commit-and-sync
+  in a nested repository need a remote, as in the first item.
+- The phone's Changes screen is played by `phone-repositories`: the list, a
+  stage and a commit in a nested repository, and a project of one repository.
+  Discard there is a long press, which the scenarios do not play; Revert all,
+  the detail screen and the row with Retry are covered by the pane's tests
+  (`MobileChangesSurface.repositories.test.tsx`).
 - Stash Drop uses a native browser confirmation. The step vocabulary has no
   way to accept or dismiss that confirmation.
 - Phone-specific commit focus and long-press revert are not
@@ -78,6 +90,20 @@ branches and return to `main`, so the unchanged reset can remove those branches.
   Successful branch scenarios explicitly return to `main`. This infrastructure
   limitation is left unchanged because fixtures and reset behavior are outside
   this task.
+
+- Staging a file in a repository that was not the active one showed it under
+  Staged, then put it back under Changes for about 15 seconds, although the
+  index held it: the status read that making the repository active starts
+  answered with the index as it was before the stage and replaced the moved
+  row, and nothing read again until the reconcile timer. Found while writing
+  `repositories.stage-commit`: its wait for Unstage took 15.5 seconds. Evidence
+  of the row gone after the stage completed is
+  `tmp/verify/2026-11-29T06-14-06/git.repositories.stage-commit/failure.png`,
+  with `repositories.inside` and `repositories.stage-error` red in the same
+  run. Fixed in `useWorkingChangeActions.ts`: a stage or unstage that finishes
+  after a status read landed during it reads the status again at once. The
+  three scenarios check Unstage again once the list is no longer busy, with a
+  5 second limit, so the defect is red and not a slow green.
 
 ## Mutation proof
 
@@ -112,6 +138,30 @@ Additional no-op mutations proved that unchanged indexes fail those checks.
 | `stash.roundtrip` | Skip Apply in `StashesDialog.tsx` | `stash.txt` was not restored |
 | `publish.no-remote` | Report cancellation for a missing remote in `useGitPublishChooser.ts` | The missing-remote explanation was absent |
 
+The `repositories` scenarios passed together on the unchanged product in
+`tmp/verify/2026-11-29T06-15-22`. Each break below was applied alone, played
+against that scenario, and restored.
+
+| Scenario, prefixed with `git.repositories.` | Temporary product break | Observed failure |
+| --- | --- | --- |
+| `list` | Keep a listed repository's folder among its parent's changes in `lib/projectRepositories.ts` | The project's own repository still offered to stage `api/` |
+| `stage-commit` | Stage in the active repository instead of the file's own in `useGitPanelRepositories.ts` | Unstage never appeared under `api` |
+| `same-path` | Revert the file in the last listed repository instead of its own in `useGitPanelRepositories.ts` | `api/src/index.ts` kept its edit on disk |
+| `revert-all` | Give Revert all every repository's files in `UnifiedWorkingChangesBody.tsx` | The dialog did not ask about 2 files in `api` |
+| `inside` | Leave out a repository that sits inside another nested one in `lib/projectRepositories.ts` | No row for `api/vendor/lib` |
+| `stage-error` | Suppress the stage-error toast in `useWorkingChangeActions.ts` | The error notification was absent |
+| `single` | List repositories for a project of one in `useGitPanelRepositories.ts` | The unnamed Revert all was gone |
+| `stage-commit`, `inside`, `stage-error` | Skip the status read after a stage that a read landed during, in `useWorkingChangeActions.ts` (the defect above) | Unstage was absent once the list was no longer busy |
+
+The `phone-repositories` scenarios passed together in
+`tmp/verify/2026-11-29T07-57-32`, then each break below made its scenario fail.
+
+| Scenario, prefixed with `git.phone-repositories.` | Temporary product break | Observed failure |
+| --- | --- | --- |
+| `list` | Never list repositories in `useMobileWorkingChanges.tsx` | No row for the project's own repository |
+| `stage-commit` | Stage in the active repository instead of the file's own in `useMobileWorkingChanges.tsx` | Unstage never appeared under `api` |
+| `single` | List repositories for a project of one in `useMobileWorkingChanges.tsx` | The unnamed Revert all was gone |
+
 Red-run artifacts are under `tmp/verify/`, at these timestamps:
 
 - Changes: `2026-11-17T13-48-37`.
@@ -123,6 +173,12 @@ Red-run artifacts are under `tmp/verify/`, at these timestamps:
   `2026-11-17T14-00-31`.
 - History: `2026-11-17T14-01-55`.
 - Stash and publication: `2026-11-17T14-04-03`.
+- Repositories, in the table's order: `2026-11-29T06-17-08`,
+  `2026-11-29T06-17-42`, `2026-11-29T06-18-01`, `2026-11-29T06-18-35`,
+  `2026-11-29T06-19-09`, `2026-11-29T06-19-42`, `2026-11-29T06-20-19`; the
+  defect before its fix: `2026-11-29T06-14-06`.
+- Phone repositories, in the table's order: `2026-11-29T07-59-15`,
+  `2026-11-29T07-59-49`, `2026-11-29T08-00-08`.
 - Strengthened file/folder/bulk/retry scenarios: `2026-11-17T14-15-49`;
   real unstaging skipped: `2026-11-17T14-18-25`; real retry skipped:
   `2026-11-17T14-20-21`.

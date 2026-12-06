@@ -92,6 +92,8 @@ describe('account events', () => {
 describe('extension providers in the registry', () => {
   const descriptor = Object.freeze({
     ...gitlabDescriptor, id: 'ext-forge', label: 'Forge',
+    // An extension provider takes no SSH address; GitLab's own field stays with GitLab.
+    settings: gitlabDescriptor.settings.filter((field) => field.key !== 'sshUrl'),
     extension: { guestId: 'forge', name: 'Forge', version: '1.0.0', token: { header: 'authorization', scheme: 'token' } },
   });
   const guest = { id: 'forge', name: 'Forge', packageRoot: '/pkg', service: { entry: 'service/main.js' }, capabilityGrants: ['service'] };

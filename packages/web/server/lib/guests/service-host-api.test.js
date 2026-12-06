@@ -1,10 +1,15 @@
-import { describe, expect, test, vi } from 'vitest';
+import { EventEmitter } from 'node:events';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, test, vi } from 'vitest';
 
+import { createLimitFailoverRuntime } from '../limit-failover/runtime.js';
 import { OpenChamberControlError } from '../openchamber-control/error.js';
 import { SERVICE_MARKS_MAX, SERVICE_MARK_RATE_MAX } from '@openchamber/sdk';
 
 import { enterpriseBlockedCapabilities } from './enterprise.js';
 import { createGuestMarks } from './marks.js';
+import { createProviderAccounts, registerProviderAccountRoutes } from './provider-accounts.js';
 import { createServiceHostApi } from './service-host-api.js';
 
 const row = (overrides = {}) => ({
@@ -46,6 +51,312 @@ const harness = (guest = row(), overrides = {}) => {
   const call = (method, input, bearer = 'live-token') => api.serve({ bearer, body: { method, input } });
   return { api, control, instructions, emitToFrames, setConfigurationNote, marks, call };
 };
+
+describe('provider account host calls', () => {
+  const primary = { id: 'cred_primary', label: 'Primary', plan: null, active: true };
+  const spare = { id: 'cred_spare', label: 'Spare', plan: null, active: false };
+  const activation = { providerId: 'openai', accountId: spare.id, expectedActiveAccountId: primary.id };
+  const provider = { id: 'openai', name: 'OpenAI' };
+  const approved = row({ providerAccounts: true, capabilityGrants: [...row().capabilityGrants, 'providerAccounts'] });
+
+  const setup = (guest = approved, { onCredentialRead = () => {}, onActivate = () => {}, switchAccount = true } = {}) => {
+    let active = primary.id;
+    const stored = [
+      { id: primary.id, label: primary.label, integrationID: 'openai-login', value: { type: 'oauth', access: 'secret-access', refresh: 'secret-refresh', metadata: { plan: 'Team', private: 'secret-metadata' } } },
+      { id: spare.id, label: spare.label, integrationID: 'openai-login', value: { type: 'key', key: 'secret-key' } },
+      { id: 'cred_mcp', label: 'MCP login', integrationID: 'mcp_test', value: { type: 'oauth', access: 'mcp-secret' } },
+    ];
+    const upstream = vi.fn(async (input, init) => {
+      const request = new Request(input, init);
+      request.signal.throwIfAborted();
+      const pathname = new URL(request.url).pathname;
+      if (pathname === '/api/plugin') return Response.json({ location: {}, data: [{ id: 'ready' }] });
+      if (pathname === '/api/provider') {
+        return Response.json({ location: {}, data: [{ ...provider, integrationID: 'openai-login' }, { id: 'no-stored-login', name: 'No stored login' }] });
+      }
+      if (pathname === '/api/credential') {
+        await onCredentialRead(active);
+        return Response.json({ data: stored.map((account) => ({ ...account, active: account.id === active })) });
+      }
+      if (request.method === 'POST' && /^\/api\/credential\/[^/]+\/activate$/.test(pathname)) {
+        if (switchAccount) active = pathname.split('/')[3];
+        onActivate();
+        return new Response(null, { status: 204 });
+      }
+      return new Response(null, { status: 404 });
+    });
+    vi.stubGlobal('fetch', upstream);
+    const providerAccounts = createProviderAccounts({
+      buildOpenCodeUrl: () => 'http://localhost:4096',
+      getOpenCodeAuthHeaders: () => ({}),
+      getDefaultDirectory: async () => '/repo',
+      getAccountWrites: () => failover,
+    });
+    // Limit failover's queue for real, so extension writes order against failover decisions.
+    const failover = createLimitFailoverRuntime({
+      path,
+      instanceDir: os.tmpdir(),
+      readSettings: async () => ({ accountSwitchProviders: [provider.id] }),
+      authorizeRequest: () => true,
+    });
+    vi.spyOn(failover, 'noteAccountSwitch');
+    // What the failover plugin's own write does inside OpenCode.
+    const pluginActivates = (id) => { active = id; };
+    return { ...harness(guest, { providerAccounts }), providerAccounts, upstream, failover, pluginActivates };
+  };
+  const storedState = (activeId) => ({
+    ...provider,
+    accounts: [primary, spare].map((account) => ({ ...account, active: account.id === activeId })),
+  });
+  const quotaReport = (activeCredentialID) => ({
+    sessionID: 'ses_1',
+    providerID: provider.id,
+    modelID: 'model',
+    error: { type: 'provider.quota', message: 'usage limit reached' },
+    proposed: { retry: false },
+    credentials: [primary, spare],
+    activeCredentialID,
+  });
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  test('requires the current declaration and the grant even with OpenCode read access', async () => {
+    for (const guest of [
+      row({ service: { ...row().service, provides: ['opencode'] }, capabilityGrants: [...row().capabilityGrants, 'opencode'] }),
+      row({ providerAccounts: true }),
+      row({ capabilityGrants: approved.capabilityGrants }),
+    ]) {
+      const { call, upstream } = setup(guest);
+      expect(await call('providerAccounts.list', {})).toMatchObject({ status: 403 });
+      expect(await call('providerAccounts.activate', activation)).toMatchObject({ status: 403 });
+      expect(upstream).not.toHaveBeenCalled();
+    }
+  });
+
+  test('lists only model-provider accounts and safe metadata, with no plan read from undocumented credential metadata', async () => {
+    const { call } = setup();
+    expect(await call('providerAccounts.list', {})).toEqual({
+      status: 200, body: { result: { providers: [storedState(primary.id)] } },
+    });
+  });
+
+  test('confirms the actual selection after switching and refuses accounts outside the provider', async () => {
+    const { call, failover } = setup();
+    expect(await call('providerAccounts.activate', { ...activation, accountId: 'cred_mcp' })).toMatchObject({ status: 404 });
+    expect(await call('providerAccounts.activate', { providerId: provider.id, accountId: spare.id })).toEqual({
+      status: 200, body: { result: { status: 'activated', provider: storedState(spare.id) } },
+    });
+    expect(await call('providerAccounts.activate', { ...activation, expectedActiveAccountId: spare.id })).toMatchObject({ status: 200 });
+    expect(failover.noteAccountSwitch.mock.calls).toEqual([[spare.id]]);
+  });
+
+  test('refuses a stale switch after limit failover leaves a different account active', async () => {
+    const { call, pluginActivates } = setup();
+    pluginActivates(spare.id);
+    expect(await call('providerAccounts.activate', { ...activation, accountId: primary.id })).toEqual({
+      status: 200, body: { result: { status: 'stale', provider: storedState(spare.id) } },
+    });
+    expect(await call('providerAccounts.list', {})).toMatchObject({ body: { result: { providers: [storedState(spare.id)] } } });
+  });
+
+  test('overlapping switches from the same view cannot both apply', async () => {
+    const { call } = setup();
+    const outcomes = await Promise.all([
+      call('providerAccounts.activate', activation),
+      call('providerAccounts.activate', { ...activation, accountId: primary.id }),
+    ]);
+    expect(outcomes[0].body.result.status).toBe('activated');
+    expect(outcomes[1].body.result).toEqual({ status: 'stale', provider: storedState(spare.id) });
+  });
+
+  test('an extension switch waits until the failover plugin settles its account write', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const { call, failover, pluginActivates, upstream } = setup();
+      const decision = await failover.decide(quotaReport(primary.id));
+      expect(decision).toMatchObject({ action: 'activate-credential', credentialID: spare.id });
+      const switching = call('providerAccounts.activate', { ...activation, accountId: spare.id, expectedActiveAccountId: primary.id });
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(upstream.mock.calls.some(([url]) => new URL(url).pathname === '/api/provider')).toBe(true);
+      expect(upstream.mock.calls.some(([url]) => new URL(url).pathname === '/api/credential')).toBe(false);
+      pluginActivates(spare.id);
+      failover.settle(decision.ticket, true);
+      // The extension's view is stale now, so it writes nothing over the failover switch.
+      expect(await switching).toEqual({ status: 200, body: { result: { status: 'stale', provider: storedState(spare.id) } } });
+      expect(upstream.mock.calls.some(([url, init]) => new Request(url, init).method === 'POST')).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test('an extension switch queued behind a failover switch that never settles gives up without writing', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const { call, failover, upstream } = setup();
+      await failover.decide(quotaReport(primary.id));
+      const switching = call('providerAccounts.activate', activation);
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(await switching).toMatchObject({ status: 502, body: { error: { code: 'PROVIDER_ACCOUNTS_UNAVAILABLE' } } });
+      expect(upstream.mock.calls.some(([url, init]) => new Request(url, init).method === 'POST')).toBe(false);
+    } finally {
+      warn.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  test('a failover decision waits for an extension switch already in progress, and then gives the session a retry on it', async () => {
+    const confirming = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    const { call, failover } = setup(approved, {
+      onCredentialRead: (active) => {
+        if (active !== spare.id) return;
+        confirming.resolve();
+        return release.promise;
+      },
+    });
+    const switched = call('providerAccounts.activate', activation);
+    await confirming.promise;
+    // The plugin read the account after the extension's write, before the host confirmed it.
+    const decision = failover.decide(quotaReport(spare.id));
+    release.resolve();
+    expect(await switched).toMatchObject({ body: { result: { status: 'activated' } } });
+    // Decided before the confirmation, the report would have blamed the new account and switched back.
+    expect(await decision).toEqual({ action: 'retry' });
+  });
+
+  const credentialRoute = (providerAccounts) => {
+    let handler;
+    registerProviderAccountRoutes({ use: (mount, run) => { expect(mount).toBe('/api'); handler = run; } }, providerAccounts);
+    const request = (path, { destroyed = false } = {}) => {
+      const res = Object.assign(new EventEmitter(), { destroyed });
+      const passed = vi.fn();
+      const answer = new Promise((resolve) => {
+        const finish = (body) => { resolve({ status: res.statusCode ?? 200, body }); res.emit('close'); return res; };
+        res.status = (code) => { res.statusCode = code; return res; };
+        res.json = finish;
+        res.end = () => finish(undefined);
+      });
+      const done = handler({ method: 'POST', url: path }, res, passed);
+      return { answer, leave: () => res.emit('close'), done, passed };
+    };
+    return Object.assign((credentialID, options) => request(`/credential/${credentialID}/activate`, options), { request });
+  };
+  const posts = (upstream) => upstream.mock.calls.filter(([url, init]) => new Request(url, init).method === 'POST');
+
+  test('a Settings switch waits for a failover switch to settle, then writes the account the user picked', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const { providerAccounts, failover, pluginActivates, upstream } = setup();
+      const decision = await failover.decide(quotaReport(primary.id));
+      expect(decision).toMatchObject({ action: 'activate-credential', credentialID: spare.id });
+      const switching = credentialRoute(providerAccounts)(primary.id);
+      await vi.advanceTimersByTimeAsync(1_000);
+      // Written now, the plugin's write would undo it a moment later.
+      expect(upstream).not.toHaveBeenCalled();
+      pluginActivates(spare.id);
+      failover.settle(decision.ticket, true);
+      expect(await switching.answer).toEqual({ status: 204, body: undefined });
+      expect(await providerAccounts.list()).toEqual([storedState(primary.id)]);
+      expect(failover.noteAccountSwitch.mock.calls).toEqual([[primary.id]]);
+      // The session that hit the limit on the old account gets one retry on the user's pick.
+      expect(await failover.decide({ ...quotaReport(primary.id), sessionID: 'ses_2' })).toEqual({ action: 'retry' });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test('a Settings switch whose client left, while it waited or before the handler ran, writes nothing', async () => {
+    const { providerAccounts, failover, upstream } = setup();
+    const activate = credentialRoute(providerAccounts);
+    const decision = await failover.decide(quotaReport(primary.id));
+    const waiting = activate(spare.id);
+    waiting.leave();
+    // Gone during authentication: its close event fired before the handler listened.
+    const early = activate(spare.id, { destroyed: true });
+    failover.settle(decision.ticket, false);
+    await Promise.all([waiting.done, early.done]);
+    expect(posts(upstream)).toEqual([]);
+  });
+
+  test('every spelling of the activation path OpenCode accepts joins the queue', async () => {
+    const { providerAccounts, upstream } = setup();
+    const { request } = credentialRoute(providerAccounts);
+    // Paths below the authenticated /api mount, as the proxy forwards them after its rewrites.
+    for (const path of ['//credential//cred_gone//activate/', '/Credential/cred_gone/Activate', '/%63redential/cred_gone/%61ctivate', '/credential/cred_gone/activate;foo?x=1']) {
+      expect(await request(path).answer).toMatchObject({ status: 404 });
+    }
+    for (const path of ['/credential/cred_gone', '/credential/cred_gone/activate/x', '/credential/activate', '/api/credential/cred_gone/activate']) {
+      const forwarded = request(path);
+      await forwarded.done;
+      expect(forwarded.passed).toHaveBeenCalled();
+    }
+    expect(posts(upstream)).toEqual([]);
+  });
+
+  test('the credential activation route answers missing, already active and switched accounts', async () => {
+    const { providerAccounts, failover, upstream } = setup();
+    const activate = credentialRoute(providerAccounts);
+    expect(await activate('cred_gone').answer).toMatchObject({ status: 404 });
+    expect(await activate(primary.id).answer).toEqual({ status: 204, body: undefined });
+    expect(posts(upstream)).toEqual([]);
+    expect(await activate(spare.id).answer).toEqual({ status: 204, body: undefined });
+    expect(failover.noteAccountSwitch.mock.calls).toEqual([[spare.id]]);
+  });
+
+  test('the credential activation route answers a failed switch without OpenCode text', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const { providerAccounts } = setup(approved, { onActivate: () => { throw Object.assign(new Error('sk-leaked'), { name: 'sk-leaked' }); } });
+      const answer = await credentialRoute(providerAccounts)(spare.id).answer;
+      expect(answer.status).toBe(502);
+      expect(JSON.stringify([answer, warn.mock.calls])).not.toContain('sk-leaked');
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  test('a 204 from OpenCode does not confirm that the target is active', async () => {
+    const { call } = setup(approved, { switchAccount: false });
+    expect(await call('providerAccounts.activate', activation)).toMatchObject({ status: 502, body: { error: { code: 'PROVIDER_ACCOUNTS_UNAVAILABLE' } } });
+  });
+
+  test('a failed credential read logs the operation and a safe reason, never the upstream text', async () => {
+    const leaked = 'sk-leaked-credential-value';
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      for (const [failure, reason] of [
+        [new SyntaxError(`Unexpected token in JSON at {"key":"${leaked}"`), 'OpenCode SyntaxError'],
+        [Object.assign(new Error(`cannot read ${leaked}`), { _tag: 'UnknownError', status: 500 }), 'OpenCode UnknownError (status 500)'],
+      ]) {
+        warn.mockClear();
+        const decoderFailure = async () => { throw failure; };
+        const { call } = harness(approved, { providerAccounts: { list: decoderFailure, activate: decoderFailure } });
+        for (const [method, input] of [['providerAccounts.list', {}], ['providerAccounts.activate', activation]]) {
+          const answer = await call(method, input);
+          expect(answer).toEqual({ status: 502, body: { error: { code: 'PROVIDER_ACCOUNTS_UNAVAILABLE', message: 'OpenChamber could not read or confirm the provider accounts.' } } });
+        }
+        expect(warn.mock.calls).toEqual([
+          [`[service-host] providerAccounts.list failed: ${reason}`],
+          [`[service-host] providerAccounts.activate failed: ${reason}`],
+        ]);
+      }
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  test('dropping effective grants during a credential read prevents disclosure and writes', async () => {
+    for (const [method, input] of [['providerAccounts.list', {}], ['providerAccounts.activate', activation]]) {
+      const guest = { ...approved };
+      const { call, upstream } = setup(guest, {
+        onCredentialRead: () => { guest.capabilityGrants = []; },
+      });
+      expect(await call(method, input)).toMatchObject({ status: 403, body: { error: { code: 'DISABLED' } } });
+      expect(upstream.mock.calls.some(([url, init]) => new Request(url, init).method === 'POST')).toBe(false);
+    }
+  });
+});
 
 describe('service host calls', () => {
   test('refuses a bearer no running service holds, before the body is read', () => {

@@ -1148,6 +1148,33 @@ describe('OpenCode proxy SSE forwarding', () => {
     expect(merges).toHaveLength(1);
   });
 
+  it('leaves host children out of a roots-only list and keeps the full list of each space', async () => {
+    const upstream = express();
+    upstream.get('/api/session', (_req, res) => res.json({ data: [
+      { id: 'root', location: { directory: '/repo' } },
+      { id: 'worker', location: { directory: '/repo' }, metadata: { openchamber: { kind: 'operator-child', parentID: 'root' } } },
+      { id: 'sub', parentID: 'root', location: { directory: '/repo' } },
+    ], cursor: {} }));
+    upstreamServer = await listen(upstream);
+    const upstreamPort = upstreamServer.address().port;
+    const app = express();
+    registerOpenCodeProxy(app, {
+      fs: {}, os: {}, path, OPEN_CODE_READY_GRACE_MS: 0,
+      getRuntime: () => ({ openCodePort: upstreamPort, isOpenCodeReady: true, openCodeNotReadySince: 0, isRestartingOpenCode: false }),
+      getOpenCodeAuthHeaders: () => ({}),
+      buildOpenCodeUrl: (requestPath) => `http://127.0.0.1:${upstreamPort}${requestPath}`,
+      ensureOpenCodeApiPrefix: () => {},
+      mergeSpaceSessionList: async (payload) => ({ ...payload, data: [...payload.data, { id: 'space-sub', parentID: 's1', location: { directory: '/spaces/a1b2c3d4e5f6/repo' } }] }),
+    });
+    proxyServer = await listen(app);
+    const base = `http://127.0.0.1:${proxyServer.address().port}`;
+
+    const roots = await (await fetch(`${base}/api/session?limit=50`, { headers: { 'x-openchamber-roots-only': '1' } })).json();
+    expect(roots.data.map((item) => item.id)).toEqual(['root', 'space-sub']);
+    const all = await (await fetch(`${base}/api/session?limit=50`)).json();
+    expect(all.data.map((item) => item.id)).toEqual(['root', 'worker', 'sub', 'space-sub']);
+  });
+
   it('writes the events of isolated spaces into the global event stream between the upstream\'s blocks', async () => {
     const upstream = express();
     let upstreamRes = null;

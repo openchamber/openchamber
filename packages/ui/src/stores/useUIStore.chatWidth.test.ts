@@ -26,9 +26,9 @@ describe('chat width migration', () => {
     expect(useUIStore.getInitialState().chatWidth).toBe('default');
   });
 
-  test('the old Wide chat layout becomes Full', async () => {
+  test('the old Wide chat layout becomes Wider', async () => {
     const state = await hydrate(29, { wideChatLayoutEnabled: true });
-    expect(state.chatWidth).toBe('full');
+    expect(state.chatWidth).toBe('wider');
     expect('wideChatLayoutEnabled' in state).toBe(false);
   });
 
@@ -38,5 +38,10 @@ describe('chat width migration', () => {
 
   test('runs once: a width picked after the migration stays', async () => {
     expect((await hydrate(30, { chatWidth: 'wider' })).chatWidth).toBe('wider');
+    expect((await hydrate(31, { chatWidth: 'default' })).chatWidth).toBe('default');
+  });
+
+  test('the retired Full width becomes Wider', async () => {
+    expect((await hydrate(31, { chatWidth: 'full' as never })).chatWidth).toBe('wider');
   });
 });

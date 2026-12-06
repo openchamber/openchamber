@@ -57,7 +57,20 @@ brings in can change how worktrees are made.
 
 A shared file that exists but cannot be parsed (or names a `plansDir` outside the
 repo) is `shared.status: "invalid"` with a `reason`; the personal setup is still
-served. It is never treated as "no shared setup".
+served. It is never treated as "no shared setup". `resolveSharedPlansDir`
+throws `shared_config_invalid` when that file leaves the plans folder unknown
+(unreadable, not JSON, an unsupported version, or an invalid `plansDir`): the
+default folder there would show and change the wrong plans. A mistake in another
+key leaves the folder known. The folder must also lead somewhere inside the
+project's real root (`plans-directory.ts`): every existing part of its path is
+resolved through symbolic links on each call, a part still to be created hangs
+under a resolved parent, and a folder that resolves outside, or through a
+dangling link, throws `plans_dir_outside_project`. A link that stays inside the
+project is followed; the returned path keeps the registered project path. This
+guards against links a repository carries, checked on every operation; a link
+swapped into a parent folder between that check and the file operation is not
+caught, because Node's `fs` has no `openat`-style calls to pin a verified
+directory, and pinning it by real path would change the paths the panel shows.
 
 ### Writing the shared file
 
@@ -112,17 +125,13 @@ in `packages/ui/src/lib/sharedTrustConfirmation.ts`).
 
 ## Modules
 
-`session-directory.js` serves `POST /api/projects/session-directory` for a
+`session-directory.ts` serves `POST /api/projects/session-directory` for a
 session's unregistered host destination. It validates the directory, verifies
 the session still lives there, and checks the existing OpenCode fingerprint
 trust before appending. Empty configurations and already trusted fingerprints
-need no new answer. Untrusted code answers 403 `opencode_trust_required`; a
-changed destination answers 409; failed writes answer 503. A session OpenCode
-recorded under a symlinked spelling of the folder (`/tmp` for `/private/tmp`)
-is no changed destination: after registering, the route moves it in OpenCode
-to the canonical folder. The answer always names the session's canonical
-folder as `directory`. It creates no folder,
-runs no project code, and never changes active-project or directory pointers.
+need no new answer. Untrusted code answers 403 `opencode_trust_required` and names the path to approve. The route checks the recorded and canonical spellings of a symlinked path before registering or moving the session. Success returns the canonical `directory`. A changed destination answers 409 and failed writes answer 503.
+
+The route creates no folder, runs no project code, and never changes active-project or directory pointers.
 A destination inside a registered project returns that project. A linked
 worktree whose repository (the trust assessment's `repositoryKey`) matches a
 registered project's also returns that project, appends nothing, and emits
@@ -141,6 +150,18 @@ through its workspace-folder bridge instead.
 
 `project-directory-runtime.js` resolves and validates the project directory of
 a request, from the request itself or from settings.
+
+`restorable-workspace.ts` judges whether a saved directory is still a place to
+restore after a restart (`restorable`, `stale` or `unknown`); the warmup in
+`../opencode/default-directory.ts` acts on it. It resolves and refuses the path
+the way the server does before it reads anything, and the nearest `.git` at or
+above the folder decides first: a directory or a pointer whose Git directory
+exists keeps it, a pointer whose Git directory is gone makes it `stale`. The
+pointer is read as Git reads it (`../git/gitfile.ts`): spaces in the path are
+part of it. Without a checkout, a folder at or inside a registered project or a
+chat root is kept under any spelling (symlinks, and case on macOS and Windows),
+any other non-empty folder is kept, and only an empty one is `stale`. Every
+failed probe answers `unknown`, never `stale`.
 
 ### Why registration uses the settings write queue
 

@@ -1,12 +1,12 @@
 import { createVSCodeAPIs } from './api';
 import { createRemovalTombstones } from './inlineCommentRemovals';
 import { needsComposerDraft, resolveCommentTarget, type InlineCommentRecord } from './inlineCommentTarget';
-import { fetchLastAssistantMessageText } from './notificationMessage';
+import { findNotificationReply, observeTurnReply, prepareNotificationLastMessage, resolveReplyTarget, resolvesNotificationReply, terminalNotificationOf } from './notificationMessage';
 import { findMessagePageItem } from '@openchamber/ui/lib/opencode/messagePaging';
 import { BridgeRequestError, bridgeRequestErrorResponse, onCommand, onThemeChange, postBridgeNotification, proxyApiRequest, proxySessionMessageRequest, sendBridgeMessage, sendBridgeMessageWithOptions, startSseProxy, stopSseProxy } from './api/bridge';
 import { vscodeStreamPerfCount, vscodeStreamPerfMeasure, vscodeStreamPerfObserve } from './api/streamPerf';
 import { quotaGiftResetBridgePayload } from './quotaGiftResetRequest';
-import { sessionMetadataRequest } from './sessionMetadataRequest';
+import { sessionBridgeRoute } from './sessionBridgeRoute';
 import { extractBodyBase64, extractBodyText, extractJsonBody, hasInitBody } from './requestBodyTransport';
 import { emitVSCodeTheme, startVSCodeThemeBootstrap } from './vscodeThemeBootstrap';
 import type { RuntimeAPIs } from '@openchamber/ui/lib/api/types';
@@ -392,19 +392,8 @@ const handleLocalApiRequest = async (input: RequestInfo | URL, url: URL, init: R
     return unsupportedWebRouteResponse('Remote tunnel settings');
   }
 
-  if (normalizedPathname === '/api/openchamber/sessions/archive' && method === 'POST') {
-    return bridgeJsonRoute('api:sessions/archive', await extractJsonBody(input, init, method));
-  }
-  if (normalizedPathname === '/api/openchamber/sessions/unarchive' && method === 'POST') {
-    return bridgeJsonRoute('api:sessions/unarchive', await extractJsonBody(input, init, method));
-  }
-  const sessionMetadataMatch = normalizedPathname.match(/^\/api\/openchamber\/sessions\/([^/]+)\/metadata(\/compare-and-set)?$/);
-  if (sessionMetadataMatch && (method === 'GET' || method === 'POST')) {
-    const sessionId = decodeURIComponent(sessionMetadataMatch[1]);
-    if (method === 'GET') return bridgeJsonRoute('api:sessions/metadata:get', { sessionId });
-    const request = sessionMetadataRequest(sessionId, await extractJsonBody(input, init, method), !!sessionMetadataMatch[2]);
-    return request ? bridgeJsonRoute(request.type, request.payload) : Response.json({ error: 'expected must be an object' }, { status: 400 });
-  }
+  const sessionRoute = await sessionBridgeRoute(normalizedPathname, method, () => extractJsonBody(input, init, method));
+  if (sessionRoute) return 'error' in sessionRoute ? Response.json({ error: sessionRoute.error }, { status: 400 }) : bridgeJsonRoute(sessionRoute.type, sessionRoute.payload);
 
   if (/^\/api\/projects\/[^/]+\/scheduled-tasks(?:\/[^/]+)?$/.test(normalizedPathname)) {
     return unsupportedWebRouteResponse('Scheduled tasks');
@@ -1698,8 +1687,8 @@ onCommand('reloadOpenCode', () => {
   });
 });
 
-const showOpenChamberNotification = (payload: { title: string; body: string; sessionId: string; requireHidden: boolean }) => {
-  void sendBridgeMessage('api:notifications:show', payload).catch(() => undefined);
+const showOpenChamberNotification = (payload: { title: string; body: string; sessionId: string; requireHidden: boolean }, messageId?: string) => {
+  void sendBridgeMessage('api:notifications:show', { ...payload, messageId }).catch(() => undefined);
 };
 
 onCommand('openSession', (payload) => {
@@ -1716,30 +1705,7 @@ onCommand('viewerStateChanged', (payload) => {
 const readyNotificationCooldowns = new Map<string, number>();
 const errorNotificationCooldowns = new Map<string, number>();
 const READY_NOTIFICATION_COOLDOWN_MS = 5000;
-const DEFAULT_NOTIFICATION_MESSAGE_MAX_LENGTH = 250;
 let notificationSettingsSyncPromise: Promise<void> | null = null;
-
-const normalizeNotificationPlainText = (text: string): string => text
-  .replace(/```[\s\S]*?```/g, ' ')
-  .replace(/`([^`]*)`/g, '$1')
-  .replace(/^[\t ]*[-*+]\s+/gm, '')
-  .replace(/^#{1,6}\s+/gm, '')
-  .replace(/\*\*(.*?)\*\*/g, '$1')
-  .replace(/__(.*?)__/g, '$1')
-  .replace(/\*(.*?)\*/g, '$1')
-  .replace(/_(.*?)_/g, '$1')
-  .replace(/\[(.*?)\]\((.*?)\)/g, '$1')
-  .replace(/\s*\n\s*/g, ' ')
-  .replace(/\s+/g, ' ')
-  .trim();
-
-const truncateNotificationText = (text: string, maxLength: number): string => (
-  text.length <= maxLength ? text : `${text.slice(0, maxLength)}...`
-);
-
-const resolvePositiveNotificationNumber = (value: unknown, fallback: number): number => (
-  typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : fallback
-);
 
 const ensureNotificationSettingsSynced = async () => {
   if (!notificationSettingsSyncPromise) {
@@ -1751,14 +1717,6 @@ const ensureNotificationSettingsSynced = async () => {
       });
   }
   await notificationSettingsSyncPromise;
-};
-
-const prepareNotificationLastMessage = (
-  message: string,
-  settings: { maxLastMessageLength: number },
-): string => {
-  const maxLength = resolvePositiveNotificationNumber(settings.maxLastMessageLength, DEFAULT_NOTIFICATION_MESSAGE_MAX_LENGTH);
-  return truncateNotificationText(normalizeNotificationPlainText(message), maxLength);
 };
 
 const resolveTemplate = (template: string, variables: Record<string, string>): string => (
@@ -1860,6 +1818,7 @@ window.addEventListener('openchamber:vscode-notification-event', (event) => {
     return;
   }
   const directory = detail?.directory && detail.directory !== 'global' ? detail.directory : null;
+  const turnReplyId = observeTurnReply(syncEvent);
 
   void (async () => {
     const { useUIStore } = await import('@/stores/useUIStore');
@@ -1870,17 +1829,15 @@ window.addEventListener('openchamber:vscode-notification-event', (event) => {
     }
     const requireHidden = settings.notificationMode !== 'always';
     const assistant = notificationAssistantMessage(syncEvent);
-    const finish = assistant?.finish;
-    const isCompletion = syncEvent.type === 'session.idle' || finish === 'stop';
-    const isError = syncEvent.type === 'session.error' || finish === 'error';
+    const { isCompletion, isError } = terminalNotificationOf(syncEvent);
     const showsLastMessage = isCompletion || isError;
     if (!showsLastMessage && syncEvent.type !== 'form.created' && syncEvent.type !== 'permission.asked') return;
     const errorMessage = syncEvent.type === 'session.error'
       ? syncEvent.properties.error.message
       : assistant?.error?.message ?? '';
-    const rawLastMessage = showsLastMessage
-      ? errorMessage || await fetchLastAssistantMessageText(findMessagePageItem, sessionId, assistant?.id)
-      : '';
+    const assistantId = assistant?.id ?? turnReplyId;
+    const reply = resolvesNotificationReply({ isCompletion, isError, assistantId }) ? await findNotificationReply(findMessagePageItem, sessionId, assistantId) : null;
+    const rawLastMessage = showsLastMessage ? errorMessage || reply?.text || '' : '';
     const lastMessage = prepareNotificationLastMessage(rawLastMessage, settings);
     const variables = buildNotificationVariables(syncEvent, directory, sessionId, lastMessage);
 
@@ -1903,7 +1860,7 @@ window.addEventListener('openchamber:vscode-notification-event', (event) => {
         body: shouldApplyTemplateMessage(template.message, body, variables) ? body : resolveTemplate(defaults.message, variables),
         sessionId,
         requireHidden,
-      });
+      }, await resolveReplyTarget(assistantId, async () => session));
       return;
     }
 
@@ -1922,7 +1879,7 @@ window.addEventListener('openchamber:vscode-notification-event', (event) => {
         body: shouldApplyTemplateMessage(template.message, body, variables) ? body : notificationText('notifications.error.bodyFallback'),
         sessionId,
         requireHidden,
-      });
+      }, await resolveReplyTarget(assistantId, () => opencodeClient.getSession(sessionId, directory)));
       return;
     }
 

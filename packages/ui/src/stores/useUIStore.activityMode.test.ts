@@ -9,34 +9,29 @@ afterEach(() => {
 });
 
 const rehydrate = async (version: number, activityRenderMode: string) => {
-  const { keepEarlierReplies: _unset, ...initial } = useUIStore.getInitialState();
-  useUIStore.setState({ keepEarlierReplies: false });
+  const initial = { ...useUIStore.getInitialState(), keepEarlierReplies: false };
   useUIStore.persist.setOptions({ storage: {
     getItem: () => ({ version, state: JSON.parse(JSON.stringify({ ...initial, activityRenderMode })) }),
     setItem: () => undefined,
     removeItem: () => undefined,
   } });
   await useUIStore.persist.rehydrate();
-  const { activityRenderMode: mode, keepEarlierReplies } = useUIStore.getState();
-  return { mode, keepEarlierReplies };
+  const state = useUIStore.getState();
+  return { keepEarlierReplies: state.keepEarlierReplies, staleMode: 'activityRenderMode' in state };
 };
 
-describe('activity mode', () => {
-  test('is Grouped with earlier replies folded for a new user', () => {
-    const { activityRenderMode, keepEarlierReplies } = useUIStore.getInitialState();
-    expect({ activityRenderMode, keepEarlierReplies }).toEqual({ activityRenderMode: 'grouped', keepEarlierReplies: false });
+describe('earlier replies stay open by default', () => {
+  test('keeps earlier replies open for a new user', () => {
+    expect(useUIStore.getInitialState().keepEarlierReplies).toBe(true);
   });
 
-  test('turns Show notes into Grouped with earlier replies kept open', async () => {
-    expect(await rehydrate(30, 'text')).toEqual({ mode: 'grouped', keepEarlierReplies: true });
+  test('turns it on once for a store saved before the default changed, and drops the stale mode', async () => {
+    expect(await rehydrate(30, 'text')).toEqual({ keepEarlierReplies: true, staleMode: false });
+    expect(await rehydrate(30, 'collapsed')).toEqual({ keepEarlierReplies: true, staleMode: false });
+    expect(await rehydrate(32, 'collapsed')).toEqual({ keepEarlierReplies: true, staleMode: true });
   });
 
-  test('moves the old Expanded default to Grouped and leaves Collapsed', async () => {
-    expect(await rehydrate(30, 'summary')).toEqual({ mode: 'grouped', keepEarlierReplies: false });
-    expect(await rehydrate(30, 'collapsed')).toEqual({ mode: 'collapsed', keepEarlierReplies: false });
-  });
-
-  test('keeps Expanded chosen after the upgrade', async () => {
-    expect(await rehydrate(31, 'summary')).toEqual({ mode: 'summary', keepEarlierReplies: false });
+  test('keeps the choice of a store saved since', async () => {
+    expect(await rehydrate(33, 'collapsed')).toEqual({ keepEarlierReplies: false, staleMode: true });
   });
 });

@@ -159,7 +159,7 @@ describe('openchamber events', () => {
       // A native EventSource cannot reach this tunnel: its mock has no forwarding path.
       expect(MockEventSource.instances).toHaveLength(0);
       expect(requests).toHaveLength(1);
-      expect(requests[0].path).toBe('/api/openchamber/events?browser=1');
+      expect(requests[0].path).toBe('/api/openchamber/events?browser=1&heartbeat=25000');
       expect(requests[0].authorization).toBe('Bearer fixture-token');
       streamController?.enqueue(encoder.encode('data: {"type":"openchamber:event-stream-ready"}\n\n'));
       streamController?.enqueue(encoder.encode('data: {"type":"openchamber:browser-control-'));
@@ -174,6 +174,31 @@ describe('openchamber events', () => {
     expect(requests[0].signal?.aborted).toBe(true);
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(events).toEqual(['event-stream-ready', 'browser-control-request']);
+  });
+
+  test('asks for the 25 s default, or 30 s on a phone, and gives up after two silent intervals', async () => {
+    const { subscribeOpenchamberEvents } = await import('./openchamberEvents');
+    const timeoutSpy = spyOn(globalThis, 'setTimeout');
+    let seenCalls = 0;
+    const timeouts = () => timeoutSpy.mock.calls.slice(seenCalls).map((call) => call[1]);
+    try {
+      const desktop = subscribeOpenchamberEvents(() => undefined);
+      MockEventSource.instances[0].onopen?.();
+      expect(new URL(MockEventSource.instances[0].url, 'http://runtime.test').searchParams.get('heartbeat')).toBe('25000');
+      expect(timeouts()).toContain(50_000);
+      desktop();
+
+      Object.assign(window, { __OPENCHAMBER_SURFACE__: 'mobile' });
+      seenCalls = timeoutSpy.mock.calls.length;
+      const phone = subscribeOpenchamberEvents(() => undefined);
+      MockEventSource.instances[1].onopen?.();
+      expect(new URL(MockEventSource.instances[1].url, 'http://runtime.test').searchParams.get('heartbeat')).toBe('30000');
+      expect(timeouts()).toContain(60_000);
+      phone();
+    } finally {
+      timeoutSpy.mockRestore();
+      Reflect.deleteProperty(window, '__OPENCHAMBER_SURFACE__');
+    }
   });
 
   test('declares browser control on the stream only from a driving host', async () => {
@@ -334,82 +359,6 @@ describe('openchamber events', () => {
     }
   });
 
-  test('the control SSE stream carries permission modes and requests left for the user, and rereads the modes on connect and when a space reconnects', async () => {
-    // The permission store's imports read localStorage once a window exists.
-    const storage = new Map<string, string>();
-    Object.defineProperty(globalThis, 'localStorage', {
-      value: { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, value), removeItem: (key: string) => storage.delete(key) },
-      configurable: true,
-    });
-    const { subscribePermissionPolicySync } = await import('@/sync/permission-mode-sync');
-    const { getRuntimeKey } = await import('./runtime-switch');
-    const { usePermissionStore } = await import('@/stores/permissionStore');
-    const waitFor = async (done: () => boolean) => {
-      for (let i = 0; i < 50 && !done(); i += 1) await new Promise((resolve) => setTimeout(resolve, 0));
-      expect(done()).toBe(true);
-    };
-    usePermissionStore.getState().reset();
-    const originalFetch = globalThis.fetch;
-    let reads = 0;
-    const spaceReads: string[] = [];
-    globalThis.fetch = Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(input instanceof Request ? input.url : String(input), 'http://runtime.test');
-      if (url.pathname !== '/api/permission-auto-accept') return new Response(null, { status: 404 });
-      const directory = new Headers(input instanceof Request ? input.headers : init?.headers).get('x-opencode-directory');
-      if (directory) {
-        spaceReads.push(decodeURIComponent(directory));
-        return Response.json({ sessions: {}, modes: {}, revision: 1 });
-      }
-      reads += 1;
-      return Response.json({ sessions: { ses_1: true }, modes: { ses_1: 'auto' }, revision: 1 });
-    }, originalFetch);
-    const applied: Array<{ type: string; permissionId?: string }> = [];
-    const unsubscribe = subscribePermissionPolicySync(getRuntimeKey(), (event) => {
-      applied.push(event.type === 'openchamber.permission-left-for-user'
-        ? { type: event.type, permissionId: event.properties.permissionId }
-        : { type: event.type });
-      if (event.type === 'openchamber.permission-auto-accept') {
-        usePermissionStore.getState().applySnapshot({ modes: event.properties.modes ?? {}, revision: event.properties.revision });
-      }
-    });
-    const source = MockEventSource.instances[0];
-    const send = (data: string) => source.onmessage?.({ data });
-    try {
-      send(JSON.stringify({ type: 'openchamber:event-stream-ready', properties: {} }));
-      await waitFor(() => usePermissionStore.getState().getSessionMode('ses_1') === 'auto');
-      expect(reads).toBe(1);
-
-      // Another window switched the session to Ask.
-      send(JSON.stringify({ type: 'openchamber:permission-auto-accept.updated', properties: { sessions: { ses_1: false }, modes: { ses_1: 'ask' }, revision: 2 } }));
-      expect(usePermissionStore.getState().getSessionMode('ses_1')).toBe('ask');
-
-      send(JSON.stringify({ type: 'openchamber:permission-auto-accept.left-for-user', properties: { permissionId: 'per_1', sessionId: 'ses_1', directory: '/repo' } }));
-      send(JSON.stringify({ type: 'openchamber:permission-auto-accept.left-for-user', properties: { sessionId: 'ses_1', directory: '/repo' } }));
-      expect(applied).toEqual([
-        { type: 'openchamber.permission-auto-accept' },
-        { type: 'openchamber.permission-left-for-user', permissionId: 'per_1' },
-      ]);
-
-      // A reconnect reads the modes again: a change made during the gap was never announced here.
-      send(JSON.stringify({ type: 'openchamber:event-stream-ready', properties: {} }));
-      await waitFor(() => reads === 2);
-
-      // The host follows a space's modes again: that space's modes are read from it.
-      send(JSON.stringify({ type: 'openchamber:space-permission-stream', properties: { spaceId: '0123456789ab', status: 'connected' } }));
-      await waitFor(() => spaceReads.length === 1);
-      expect(spaceReads).toEqual(['/spaces/0123456789ab']);
-
-      unsubscribe();
-      send(JSON.stringify({ type: 'openchamber:permission-auto-accept.left-for-user', properties: { permissionId: 'per_2', sessionId: 'ses_1', directory: '/repo' } }));
-      expect(applied).toHaveLength(2);
-    } finally {
-      unsubscribe();
-      globalThis.fetch = originalFetch;
-      usePermissionStore.getState().reset();
-      Reflect.deleteProperty(globalThis, 'localStorage');
-    }
-  });
-
   test('an expired session stops the stream from reconnecting until the user logs in', async () => {
     const { useAuthSessionStore } = await import('./runtime-auth-expiry');
     const { subscribeOpenchamberEvents } = await import('./openchamberEvents');
@@ -481,7 +430,7 @@ describe('openchamber events', () => {
     });
     const run = {
       id: 'wf_one', parentSessionId: 'ses_1', directory: '/repo', name: 'audit', description: '', state: 'running',
-      attempt: 1, createdAt: 1, currentPhase: null, phases: [], agents: [], logs: [],
+      attempt: 1, createdAt: 1, currentPhase: null, phases: [], agents: [], steps: [], questions: [], logs: [],
     };
     try {
       for (const payload of [

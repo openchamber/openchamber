@@ -110,6 +110,17 @@ describe('Gerrit change list', () => {
   });
 });
 
+describe('Gerrit change list hashtags', () => {
+  it('narrows by every chosen label as a hashtag, quoting what the query syntax would read', async () => {
+    const { service, calls } = setup({ 'GET /changes/': () => [] });
+
+    await service.listChangeRequests('/repo', { page: 1, state: 'open', labels: ['ui', 'needs "review"'], remote: 'origin' });
+
+    const query = calls.find((call) => call.url.pathname === '/a/changes/').url.searchParams.get('q');
+    expect(query).toBe('project:platform/app status:open hashtag:"ui" hashtag:"needs \\"review\\""');
+  });
+});
+
 describe('Gerrit change context', () => {
   it('reads votes, requirements, patchsets, messages, inline comments, files and the diff', async () => {
     const { service, calls } = setup();

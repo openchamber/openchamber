@@ -131,7 +131,9 @@ Voor een server zonder webinterface die bij het aanmelden start en desktop- of m
 openchamber startup enable --port 3000 --api-only --host 0.0.0.0 --ui-password secret
 ```
 
-`startup enable` neemt een momentopname van uw huidige omgevingsvariabelen over in de service. Daardoor gedraagt die zich meer alsof u `openchamber` vanuit dezelfde shell start. Providertokens, `PATH`, SSH-agentinstellingen en andere CLI-variabelen voor authenticatie en configuratie blijven beschikbaar. Variabelen die een draaiende OpenChamber zelf in die shell heeft gezet, zoals de eigen instellingen van de desktop-app of het wachtwoord van de beheerde OpenCode-server, worden weggelaten. Gebruik `--no-env-snapshot` voor een minimale serviceomgeving.
+`startup enable` neemt een momentopname van uw huidige omgevingsvariabelen over in de service. Daardoor gedraagt die zich meer alsof u `openchamber` vanuit dezelfde shell start. Providertokens, SSH-agentinstellingen en andere CLI-variabelen voor authenticatie en configuratie blijven beschikbaar; `PATH` wordt niet opgeslagen. Variabelen die een draaiende OpenChamber zelf in die shell heeft gezet, zoals de eigen instellingen van de desktop-app of het wachtwoord van de beheerde OpenCode-server, worden weggelaten. Gebruik `--no-env-snapshot` voor een minimale serviceomgeving.
+
+Op Linux laat de momentopname ook waarden van de inlogsessie weg, zoals `DISPLAY`, `WAYLAND_DISPLAY` en invoermethode-instellingen, die na opnieuw inloggen verouderd zijn. Hebt u de service op Linux met een eerdere versie ingeschakeld, voer `openchamber startup enable` dan opnieuw uit met uw oorspronkelijke opties (en opnieuw `OPENCHAMBER_UI_PASSWORD` als u die in de opdracht meegaf), vanuit de shell waarvan de service de omgeving moet gebruiken. Dat schrijft de momentopname opnieuw; alleen de service herstarten houdt de oude.
 
 De opstartservice onthoudt `--port`, `--host`, `--ui-password` en `--api-only`. Herstarts via de CLI en na updates gebruiken deze opgeslagen instellingen opnieuw.
 

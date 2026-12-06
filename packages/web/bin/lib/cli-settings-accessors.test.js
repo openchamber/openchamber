@@ -83,7 +83,7 @@ describe('cli settings accessors', () => {
   it('persists the full object atomically and cleans up its tmp file', async () => {
     await withTempDir(async (dir) => {
       const accessors = makeAccessors(dir);
-      await accessors.writeSettingsToDisk({ theme: 'dark', count: 3 });
+      await accessors.updateSettings((settings) => { Object.assign(settings, { theme: 'dark', count: 3 }); });
 
       const raw = JSON.parse(fs.readFileSync(path.join(dir, 'settings.json'), 'utf8'));
       expect(raw).toEqual({ theme: 'dark', count: 3 });
@@ -101,7 +101,7 @@ describe('cli settings accessors', () => {
 
       // Each write is chunked with a pause, yet the reader must never see a
       // partial payload: the target only changes via a complete atomic rename.
-      const torn = await countTornReads(filePath, (settings) => accessors.writeSettingsToDisk(settings), 20);
+      const torn = await countTornReads(filePath, (next) => accessors.updateSettings((settings) => { Object.assign(settings, next); }), 20);
       expect(torn).toBe(0);
 
       const leftovers = fs.readdirSync(dir).filter((name) => name.startsWith('settings.json.tmp-'));

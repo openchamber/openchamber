@@ -12,9 +12,9 @@ afterEach(async () => {
 });
 
 const run = (id = 'wf_abcdefgh') => ({
-  version: 1, id, parentSessionId: 'ses_parent', directory: '/repo', name: 'test', description: '',
+  version: 2, id, parentSessionId: 'ses_parent', directory: '/repo', name: 'test', description: '',
   phases: [], script: 'return 1', args: { value: 'original' }, state: 'awaiting-approval', attempt: 0,
-  createdAt: 1, currentPhase: null, agents: [], logs: [],
+  createdAt: 1, currentPhase: null, agents: [], steps: [], questions: [], logs: [],
 });
 
 const setup = async (rename = fs.rename) => {
@@ -24,6 +24,23 @@ const setup = async (rename = fs.rename) => {
   const reload = () => createWorkflowRunStore({ fsPromises: fs, path, dataDir });
   return { store, reload, file: (id) => path.join(dataDir, 'workflow-runs', `${id}.json`) };
 };
+
+describe('workflow run retention', () => {
+  it('keeps at most the bound of finished runs per workflow, dropping only that workflow\'s oldest reported ones', async () => {
+    const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'workflow-store-'));
+    directories.push(dataDir);
+    const store = createWorkflowRunStore({ fsPromises: fs, path, dataDir, finishedPerWorkflow: 2 });
+    const done = (id, endedAt, fields = {}) => ({ ...run(id), state: 'completed', createdAt: endedAt, endedAt, ...fields });
+    await store.save(done('wf_saved001', 1, { savedName: 'audit', name: 'renamed-meta' }));
+    await store.save(done('wf_unread01', 2, { savedName: 'audit', report: { messageId: 'm', delivered: false, resume: true } }));
+    await store.save({ ...run('wf_running1'), savedName: 'audit', state: 'running', createdAt: 3 });
+    await store.save(done('wf_other001', 4, { name: 'other' }));
+    await store.save(done('wf_saved002', 5, { savedName: 'audit' }));
+    await store.save(done('wf_saved003', 6, { savedName: 'audit' }));
+    const ids = (await store.list()).map((item) => item.id).sort();
+    expect(ids).toEqual(['wf_other001', 'wf_running1', 'wf_saved003', 'wf_unread01']);
+  });
+});
 
 describe('workflow run store durability', () => {
   it('rejects failed A, commits queued B in order, and never publishes a failed first write', async () => {
@@ -102,6 +119,39 @@ describe('workflow run store durability', () => {
     fail = false;
     await store.save(original);
     expect((await reload().get(original.id)).args.value).toBe('unsaved working state');
+  });
+});
+
+describe('workflow run store versions', () => {
+  it('loads a version 1 file as it is, with no steps or questions, and keeps its version on save', async () => {
+    const { store, reload, file } = await setup();
+    await fs.mkdir(path.dirname(file('wf_legacy01')), { recursive: true });
+    const { steps: _steps, questions: _questions, ...legacy } = { ...run('wf_legacy01'), version: 1, state: 'stopped', endedAt: 3 };
+    await fs.writeFile(file('wf_legacy01'), JSON.stringify(legacy));
+    const loaded = await store.get('wf_legacy01');
+    expect(loaded).toMatchObject({ version: 1, state: 'stopped', steps: [], questions: [] });
+    await store.save(loaded);
+    expect(JSON.parse(await fs.readFile(file('wf_legacy01'), 'utf8')).version).toBe(1);
+    expect((await reload().get('wf_legacy01')).version).toBe(1);
+  });
+
+  it('moves aside a version 1 file in a state only version 2 knows', async () => {
+    const { store, file } = await setup();
+    await fs.mkdir(path.dirname(file('wf_legacy02')), { recursive: true });
+    const { steps: _steps, questions: _questions, ...legacy } = { ...run('wf_legacy02'), version: 1, state: 'waiting' };
+    await fs.writeFile(file('wf_legacy02'), JSON.stringify(legacy));
+    expect(await store.get('wf_legacy02')).toBeNull();
+  });
+
+  it('hands a parked run state over once and deletes it with the run', async () => {
+    const { store, file } = await setup();
+    await store.save(run('wf_parked01'));
+    await store.saveState('wf_parked01', new Uint8Array([1, 2, 3]));
+    expect(await store.takeState('wf_parked01')).toEqual(new Uint8Array([1, 2, 3]));
+    expect(await store.takeState('wf_parked01')).toBeNull();
+    await store.saveState('wf_parked01', new Uint8Array([4]));
+    await store.remove('wf_parked01');
+    await expect(fs.access(file('wf_parked01').replace(/\.json$/, '.state'))).rejects.toThrow();
   });
 });
 

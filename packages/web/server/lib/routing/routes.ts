@@ -34,7 +34,7 @@ export function registerRoutingRoutes(app: Application, runtime: RoutingRuntime)
   app.get('/api/routing', async (_req, res) => {
     try {
       const state = await runtime.describe();
-      res.json({ ...state, heldPermissions: runtime.heldPermissions() });
+      res.json(state);
     } catch (error) {
       sendError(res, error);
     }

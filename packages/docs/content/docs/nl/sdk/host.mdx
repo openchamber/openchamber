@@ -48,7 +48,7 @@ Toegangstokens verschijnen hier nooit, ook niet in een `request`-resultaat.
 | --- | --- |
 | `toast({ kind, message })` | toont een melding in de app; `kind` is `info`, `success` of `error` |
 | `openUrl(url)` | opent een URL in de browser van de gebruiker |
-| `openSurface(surfaceId)` | schakelt de app naar die weergave. Op de telefoon opent uw paneel als zijn tabblad in de werkruimte als het manifest `panel.mobile` instelt, anders wordt de aanroep geweigerd met `UNSUPPORTED`. |
+| `openSurface(surfaceId, options?)` | opent een paneel. Met `openSurface("notes", { tab: "todos" })` kiest u `notes`, `todos` of `plans` in de projectkennis. `openSurface("plugin:<id>", { item })` gebruikt de extensie-ID uit het manifest en levert een `GuestItem` aan uw eigen paneel via `onItem`. Beide opties werken ook als het paneel al openstaat of in een apart venster staat. Op een telefoon heeft uw paneel `panel.mobile` nodig in het manifest. Oudere hosts negeren `options`. Als uw extensie op `{ tab }` of `{ item }` rekent, zet het minimum voor `engines.openchamber` in het manifest dan op `2.8.3`, de eerste release na 2.8.2 met bestemmingen; 2.8.2 weigert de extensie dan. Bouw het ontvangende paneel met de SDK van de eerste ondersteunde release of nieuwer, zodat het de ontvangst kan bevestigen. Op een telefoon schakelt de aanroep naar het tabblad van de bestemming. Als die wissel het aanroepende frame verwijdert, zoals een sectie in Werkstatus, opent de bestemming toch, maar kan de aanroeper het resultaat niet meer ontvangen. |
 | `writeClipboard(text)` | kopieert tekst, van 1 tot 32000 tekens |
 | `compose({ text, mode? })` | plaatst tekst in het chatveld zonder te versturen; `mode` is standaard `append`, of `replace`; 1 tot 16000 tekens na trimmen |
 | `attach({ ... })` | koppelt een item aan het chatveld, op dezelfde plek als GitHub- en Linear-items; maximaal één tegelijk |
@@ -181,7 +181,7 @@ const keys = await host.storage.keys();
 await host.storage.delete("board");
 ```
 
-Extra toestemming is niet nodig. De opslag hoort bij deze extensie op de verbonden server, blijft na herladen bestaan en wordt bij verwijderen gewist. `get` geeft `undefined` voor een ontbrekende sleutel; opgeslagen JSON-null blijft null. Sleutels bevatten 1 tot 128 tekens. Elke geserialiseerde JSON-waarde is maximaal 64 KiB UTF-8. De hele naamruimte is maximaal 2 MiB of 2.000 sleutels. Neem voor projectgebonden gegevens een project-ID op in de sleutel. Schrijfbewerkingen worden na elkaar uitgevoerd en zijn atomair. Bij fouten blijven bestaande gegevens behouden.
+Extra toestemming is niet nodig. De opslag hoort bij deze extensie op de verbonden server, blijft na herladen, updates en herinstallaties bestaan en wordt bij verwijderen gewist. `get` geeft `undefined` voor een ontbrekende sleutel; opgeslagen JSON-null blijft null. Sleutels bevatten 1 tot 128 tekens. Elke geserialiseerde JSON-waarde is maximaal 64 KiB UTF-8. De hele naamruimte is maximaal 2 MiB of 2.000 sleutels. Neem voor projectgebonden gegevens een project-ID op in de sleutel. Schrijfbewerkingen worden na elkaar uitgevoerd en zijn atomair. Bij fouten blijven bestaande gegevens behouden.
 
 ## request
 
@@ -305,6 +305,14 @@ await host.setMark({ sessionId }, null);
 Een doel opnieuw instellen vervangt de markering, en `null` verwijdert haar. Een rij tekent hoogstens twee markeringen, één per extensie, en toont ze allemaal in zijn tooltip. Op een rij van één regel bedekken de knoppen van de rij de markeringen zolang de aanwijzer erboven staat, dus een klik bereikt een markering op rijen van twee regels en op aanraakschermen.
 
 Een markering leeft zo lang als uw serviceproces. Declareer daarom `service.keepRunning` en zet de markeringen opnieuw wanneer de service start. Een service houdt maximaal 200 markeringen vast en wijzigt ze maximaal 60 keer per minuut. Markeringen vereisen een OpenChamber-versie die nieuwer is dan 2.7.0: een oudere negeert de sleutel en weigert de aanroep.
+
+## Provideraccounts
+
+Declareer `contributes.providerAccounts: true` naast `contributes.service`. De gebruiker keurt dit als afzonderlijke toestemming goed. In de bedrijfsmodus geldt ook het extensiebeleid van de beheerder.
+
+`host.providerAccounts.list()` geeft `{ id, name, accounts }` terug voor elke gekoppelde modelprovider met opgeslagen accounts. Elk account bevat `{ id, label, plan, active }`. `plan` komt alleen uit een veld dat OpenCode voor het account documenteert, en `null` betekent dat er geen betrouwbaar abonnement bekend is. OpenCode documenteert er nu geen, dus reken op `null`. De service krijgt geen sleutels of tokens en heeft de rol `opencode` niet nodig.
+
+`host.providerAccounts.activate({ providerId, accountId, expectedActiveAccountId })` wijzigt het actieve account voor de hele OpenCode-instantie en geeft `{ status, provider }` terug. `activated` bevestigt dat het gekozen account actief is. Als de optionele `expectedActiveAccountId` niet meer overeenkomt, geeft `stale` de huidige status van de provider terug zonder van account te wisselen. Vernieuw de accountkeuzes voordat u de gebruiker vraagt het opnieuw te proberen. Mislukt de oproep met `PROVIDER_ACCOUNTS_UNAVAILABLE`, vraag de accounts dan opnieuw op voordat u het nog eens probeert: OpenCode kan de wissel al hebben toegepast.
 
 ## Rijen in het @-menu
 

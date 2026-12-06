@@ -2,7 +2,6 @@ import { resolveHydrationSource } from './hydration-source.js';
 import { isGitString as isString } from './input-guards.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
 import { constants as fsConstants } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import crypto from 'node:crypto';
@@ -11,14 +10,14 @@ import { createGitCredentialBroker, GIT_CREDENTIAL_NONCE_ENV } from './credentia
 import { helperShellCommand } from './helper-launch.js';
 import { gitLfsCredentialEndpointAliases, normalizeGitRemoteEndpoint, parseGitCredentialReference } from './credential-resolver.js';
 import { createNetworkOperationPlanner, isChangeReviewRemote } from './network-operation-plan.js';
-import { createNetworkOperationRegistry, expectedHydrationStatus } from './network-operation-registry.js';
+import { createNetworkOperationRegistry, expectedHydrationStatus, isSafeDisplayEndpoint } from './network-operation-registry.js';
 import { createGitRedactor, redactGitText } from './redaction.js';
 import { createGitlinksStream, SUBMODULE_DISCOVERY_LIMITS } from './submodule-discovery.js';
-import { createLfsFileScanner, discoverLfs, scanLfsPushObjects, resolveLfsPushConfig, LFS_DISCOVERY_LIMITS, SAFE_FILTERS } from './lfs-discovery.js';
+import { createLfsFileScanner, discoverLfs, scanLfsPushObjects, resolveLfsPushConfig, LFS_CLIENT_MISSING_ERROR, LFS_DISCOVERY_LIMITS, SAFE_FILTERS } from './lfs-discovery.js';
 import { checkoutAuxiliaryOf, hydrationError, hydrationFailure, parseHydrationSubmodules, resolveHydrationSubmodule, withDerivedFromRemote } from './hydration-results.js';
 import { fingerprintRemoteUrl, redactRemoteUrl } from '../source-control/url-redaction.js';
 import { birthtimeHoldsStill } from './directory-birthtime.js';
-import type { ChildProcess } from 'node:child_process';
+import { spawnGit, type GitProcess, type StartGit } from '../git-process/index.js';
 import type { Stats } from 'node:fs';
 import type { BinaryLike } from 'node:crypto';
 import type { LfsEndpoint, LfsObjectEntry } from './lfs-discovery.js';
@@ -265,14 +264,14 @@ const gitConfigValue = (value: string) => `"${value.replace(/\\/g, '\\\\').repla
 export const createTrustedDirectoriesConfig = ({
   gitBinary = 'git',
   inheritedEnv = process.env,
-  spawnImpl = spawn,
+  spawnImpl = spawnGit,
   fsImpl = fs,
   pathImpl = path,
   tmpdir = os.tmpdir,
 }: TrustedDirectoriesOptions = {}) => {
   let directory: string | null = null;
   const readValues = () => new Promise<string[]>((resolve) => {
-    let child: ReturnType<typeof spawn> & { stdout: NonNullable<ChildProcess['stdout']> };
+    let child: GitProcess;
     try {
       child = spawnImpl(gitBinary, ['config', '--null', '--includes', '--get-all', 'safe.directory'], {
         cwd: tmpdir(), env: { ...inheritedEnv }, shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'],
@@ -284,7 +283,7 @@ export const createTrustedDirectoriesConfig = ({
     const chunks: Buffer[] = [];
     const timer = setTimeout(() => child.kill(), TRUSTED_DIRECTORIES_READ_TIMEOUT_MS);
     timer.unref?.();
-    child.stdout.on('data', (chunk) => chunks.push(chunk));
+    child.stdout?.on('data', (chunk: Buffer) => chunks.push(chunk));
     child.once('error', () => {
       clearTimeout(timer);
       resolve([]);
@@ -350,39 +349,33 @@ const configResetValue = (key: string) => {
   return undefined;
 };
 
-const terminateProcessTree = (child: ChildProcess, { platform, spawnImpl, escalationMs }: {
-  platform: NodeJS.Platform; spawnImpl: typeof spawn; escalationMs: number;
+const terminateProcessTree = (child: GitProcess, options: {
+  platform: NodeJS.Platform; spawnImpl: StartGit; escalationMs: number;
 }) => {
   if (!child || child.exitCode !== null || child.signalCode) return;
-  try {
-    if (platform === 'win32' && Number.isInteger(child.pid)) {
-      const killer = spawnImpl('taskkill', ['/pid', String(child.pid), '/t'], {
-        shell: false, windowsHide: true, stdio: 'ignore',
-      });
-      killer.unref?.();
-    } else if (Number.isInteger(child.pid)) {
-      try { process.kill(-occupied(child.pid), 'SIGTERM'); } catch { try { child.kill('SIGTERM'); } catch { void 0; } }
-    } else {
-      try { child.kill('SIGTERM'); } catch { void 0; }
-    }
-  } catch { void 0; }
-  const timer = setTimeout(() => {
-    if (child.exitCode !== null || child.signalCode) return;
+  const { platform, spawnImpl, escalationMs } = options;
+  const pid = child.pid;
+  if (pid === undefined || !Number.isInteger(pid)) {
+    child.once('spawn', () => terminateProcessTree(child, options));
+    return;
+  }
+  const signalTree = (force: boolean) => {
     try {
-      if (platform === 'win32' && Number.isInteger(child.pid)) {
-        const killer = spawnImpl('taskkill', ['/pid', String(child.pid), '/t', '/f'], {
+      if (platform === 'win32') {
+        spawnImpl('taskkill', ['/pid', String(pid), '/t', ...(force ? ['/f'] : [])], {
           shell: false, windowsHide: true, stdio: 'ignore',
-        });
-        killer.unref?.();
-      } else if (Number.isInteger(child.pid)) {
-        try { process.kill(-occupied(child.pid), 'SIGKILL'); } catch { try { child.kill('SIGKILL'); } catch { void 0; } }
-      } else {
-        try { child.kill('SIGKILL'); } catch { void 0; }
+        }).unref?.();
+        return;
       }
+      try { process.kill(-pid, force ? 'SIGKILL' : 'SIGTERM'); } catch { child.kill(force ? 'SIGKILL' : 'SIGTERM'); }
     } catch { void 0; }
+  };
+  signalTree(false);
+  const timer = setTimeout(() => {
+    if (child.exitCode === null && !child.signalCode) signalTree(true);
   }, escalationMs);
   timer.unref?.();
-  child.once?.('close', () => clearTimeout(timer));
+  child.once('close', () => clearTimeout(timer));
 };
 
 const appendBounded = (chunks: Buffer[], chunk: Buffer, state: { bytes: number }, limit: number) => {
@@ -473,7 +466,7 @@ export function createNetworkOperations({
   runtimeIdentity,
   credentialBroker,
   registry,
-  spawnImpl = spawn,
+  spawnImpl = spawnGit,
   fsImpl = fs,
   pathImpl = path,
   gitBinary = 'git',
@@ -508,7 +501,7 @@ export function createNetworkOperations({
     return env;
   };
 
-  const cancelChild = (child: ChildProcess) => terminateProcessTree(child, { platform, spawnImpl, escalationMs });
+  const cancelChild = (child: GitProcess) => terminateProcessTree(child, { platform, spawnImpl, escalationMs });
   const registryOptions = { cancelChild, store: operationStore };
   const operationRegistry = registry ?? createNetworkOperationRegistry(registryOptions);
   if (auditStore && (!(auditStore.plan instanceof Function)
@@ -1605,13 +1598,13 @@ export function createNetworkOperations({
         lfsBinaryAvailable: Boolean(binaryResult.trim()),
       });
       if (!discovery.needed) lfs.push({ path: lfsPath, status: 'not-needed' });
-      else if (discovery.client.status === 'missing') lfs.push({
-        path: lfsPath, status: 'client-missing',
-        error: publicError('GIT_LFS_CLIENT_MISSING', 'Git LFS is required for this checkout; install git-lfs and retry'),
-      });
       else {
         const { candidate: { endpoint: rawEndpoint }, source } = resolvedLfsEndpoint(discovery.endpoint);
         const endpoint = { displayUrl: redactRemoteUrl(rawEndpoint), fingerprint: fingerprintRemoteUrl(rawEndpoint) };
+        if (discovery.client.status === 'missing') {
+          lfs.push({ path: lfsPath, status: 'client-missing', endpoint: isSafeDisplayEndpoint(endpoint.displayUrl) ? endpoint : undefined, error: LFS_CLIENT_MISSING_ERROR });
+          return;
+        }
         try {
           const transfer = await auxiliaryTransport(childPlan(directory), 'lfs', rawEndpoint, controls, deadline, foundAfterPlanning, source === 'git-remote' ? parentEndpoint : undefined);
           if (transfer.authority.transportMode === 'managed') await controls.markStepCompleted('authenticated');
@@ -1622,7 +1615,7 @@ export function createNetworkOperations({
             ], context, deadline);
             await controls.markStepCompleted('transferred');
             await commandResult(transfer.auxiliaryPlan, controls, [
-              '-c', `lfs.url=${rawEndpoint}`, 'lfs', 'checkout',
+              '-c', `lfs.url=${rawEndpoint}`, ...(discovery.cleanFilter ? ['-c', `filter.lfs.clean=${discovery.cleanFilter}`] : []), 'lfs', 'checkout',
             ], context, deadline);
           } finally {
             if (await safeRevoke(transfer.context, hydrationPlan.operationId)) {
@@ -2318,7 +2311,7 @@ export function createNetworkOperations({
                 const specific = [...hydration.submodules, ...hydration.lfs]
                   .find((entry) => ['RUNTIME_UNSUPPORTED', 'CHECKOUT_TOO_LARGE'].some((code) => code === entry.error?.code));
                 const failure = specific?.error ?? (hydration.status === 'client-missing'
-                  ? publicError('GIT_LFS_CLIENT_MISSING', 'Git LFS is required for this checkout; install git-lfs and retry')
+                  ? LFS_CLIENT_MISSING_ERROR
                   : hydration.status === 'authorization-required'
                     ? publicError('AUTHENTICATION_REQUIRED', 'Checkout hydration requires an explicit endpoint grant')
                     : hydration.status === 'invalid'
@@ -2425,7 +2418,7 @@ export function createNetworkOperations({
       };
     }
     if (hydration.status === 'client-missing') {
-      return { state: 'failed', error: publicError('GIT_LFS_CLIENT_MISSING', 'Git LFS is required for this checkout; install git-lfs and retry'), hydration };
+      return { state: 'failed', error: LFS_CLIENT_MISSING_ERROR, hydration };
     }
     if (hydration.status === 'authorization-required') {
       return { state: 'failed', error: publicError('AUTHENTICATION_REQUIRED', 'Checkout hydration requires an explicit endpoint grant'), hydration };

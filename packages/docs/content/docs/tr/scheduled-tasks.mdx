@@ -23,6 +23,29 @@ Zamanlanmış bir görev, sizin için bir promptu belirlediğiniz programa göre
 
 Çalışmanın tek bir yanıttan sonra durmak yerine promptu tamamlamaya devam etmesini istiyorsanız **Run as goal** seçin. Ayrıntı için [Oturum hedefleri](/session-goals/) sayfasına bakın.
 
+## Yalnızca yapılacak iş olduğunda çalıştırma
+
+**Yalnızca şu koşulda çalıştır** alanına bir kabuk komutu yazın; görev bu komutu her çalışmadan önce çalıştırır. Böylece yalnızca bazı günlerde işi olan bir görev, sakin günlerde oturum açmaz.
+
+```bash
+gh issue list --label bug --state open --json number,title --jq '.[] | "#\(.number) \(.title)"'
+```
+
+Bu komut `bug` etiketli her açık issue için bir satır yazar, hiç yoksa hiçbir şey yazmaz. Bu komutla görev yalnızca böyle issue'lar varken çalışır ve prompt'u listeyi alır.
+
+| Komutun sonucu | Ne olur |
+|---|---|
+| Çıkış kodu 0 ve çıktı var | Görev çalışır. Çıktı prompt'un sonuna eklenir. |
+| Çıktı yok ya da çıkış kodu 1 | Çalışma atlanır. Oturum açılmaz ve görev nedeniyle birlikte **Atlandı** gösterir. |
+| Başka herhangi bir çıkış kodu, 60 saniyeden uzun süre ya da başlamayan bir komut | Çalışma başarısız olur ve görev hatayı gösterir. |
+
+`grep` ve `jq -e` hiçbir şey bulamadığında 1 koduyla çıkar, bu yüzden olduğu gibi koşul olarak işe yarar. Başarılı olduğunda hiçbir şey yazmayan bir komutun `echo`'ya ihtiyacı vardır, örneğin `test -f release-notes.md && echo ready`. Yanlış yazılmış bir komut ya da süresi dolmuş bir oturum açma başka bir kodla çıkar, bu yüzden başarısız çalışma olarak görünür.
+
+- Komut proje klasöründe çalışır. Prompt'unu var olan bir oturuma gönderen görevde, o oturumun klasöründe çalışır.
+- Uygulamanın diğer komutlarıyla aynı ortamı görür: giriş kabuğunuzun `PATH`'i, **Ayarlar → Genel → Ortam değişkenleri** bölümündeki değişkenler ([Ortam değişkenleri](/tr/environment/) sayfasına bakın) ve [projenin ortamı](/tr/projects/#proje-ortamı).
+- **Şimdi çalıştır** da komutu kontrol eder, böylece bir sonraki zamanlanmış çalışmanın ne yapacağını gösterir.
+- Prompt bir slash komutu olduğunda komut yalnızca görevin çalışıp çalışmayacağına karar verir. Çıktısı eklenmez.
+
 ## Döngüler: markdown dosyası olarak zamanlanmış görevler
 
 Bir **loop**, depoya commit edebileceğiniz taşınabilir bir markdown dosyası olarak tanımlanan zamanlanmış görevdir. `.agents/loops/` içine bir dosya koyun ve senkronize etmek için Zamanlanmış Görevler listesini açın. Sunucuyu yeniden başlatmanız gerekmez:
@@ -56,6 +79,7 @@ Bir proje loop'u ile bir kullanıcı loop'u aynı adı paylaşırsa proje loop'u
 | `model` | `provider/model`, zorunlu. Örneğin `anthropic/claude-sonnet-4-5`. |
 | `agent` | Kullanılacak agent, isteğe bağlı. |
 | `timezone` | IANA saat dilimi, isteğe bağlı, varsayılan olarak sunucu saat dilimi kullanılır. |
+| `check` | **Yalnızca şu koşulda çalıştır** için kabuk komutu, isteğe bağlı. Bir depoyla gelen loop bu komutu ancak siz loop'u kendi makinenizde açtıktan sonra çalıştırır; komuttaki bir değişiklik yeniden onayınızı ister. |
 | body | Çalıştırma promptu, zorunlu. `/review src/` gibi bir slash komutu olabilir. |
 
 ### Loop'lar nasıl davranır
@@ -67,7 +91,7 @@ Bir proje loop'u ile bir kullanıcı loop'u aynı adı paylaşırsa proje loop'u
 
 ## Başarılı olduğunda ne görünür
 
-Bir çalışmadan sonra görev son ne zaman çalıştığını, başarılı olup olmadığını ve oluşturduğu oturuma bağlantıyı gösterir. Çalışma başarısız olursa hata da burada görünür.
+Bir çalışmadan sonra görev son ne zaman çalıştığını, başarılı olup olmadığını ve oluşturduğu oturuma bağlantıyı gösterir. Çalışma başarısız olursa hata da burada görünür. **Yalnızca şu koşulda çalıştır** tarafından atlanan bir çalışma, nedeniyle birlikte **Atlandı** olarak görünür.
 
 ## Aklınızda bulunsun
 

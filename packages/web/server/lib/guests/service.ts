@@ -29,6 +29,7 @@ import type { ChildProcess } from 'node:child_process';
 import type { ServiceContribution } from '@openchamber/sdk';
 import type { createGuestOpenCodeProvider } from './opencode-provider/index.js';
 import { hasErrorMessage, isString } from './input-guards.js';
+import { PROCESS_TITLES, processTitleArgs, titledExecutable } from '../process-title.js';
 
 const METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']);
 const SERVICE_READY_TIMEOUT_MS = 15_000;
@@ -465,7 +466,7 @@ const startGuestService = async ({
     openCodeProvider?.revokeGuest(guestId);
     throw stoppedError();
   }
-  const child = spawn(process.execPath, [absoluteEntry], {
+  const child = spawn(titledExecutable(PROCESS_TITLES.extension), [...processTitleArgs(`${PROCESS_TITLES.extension} ${guestId}`), absoluteEntry], {
     cwd: packageRoot,
     env,
     stdio: ['ignore', 'pipe', 'pipe'],

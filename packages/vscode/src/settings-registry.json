@@ -34,6 +34,13 @@
     "opencodeBinary": {
       "scope": "instance"
     },
+    "outboundProxyUrl": {
+      "scope": "instance"
+    },
+    "outboundProxySupported": {
+      "scope": "instance",
+      "computed": true
+    },
     "useGlobalOpenCodeService": {
       "scope": "instance"
     },
@@ -150,14 +157,6 @@
       ]
     },
     "messageSearchEnabled": {
-      "scope": "instance",
-      "surfaces": [
-        "web",
-        "desktop",
-        "mobile"
-      ]
-    },
-    "messageSearchReasoningEnabled": {
       "scope": "instance",
       "surfaces": [
         "web",
@@ -444,10 +443,6 @@
     "showReasoningTraces": {
       "scope": "profile"
     },
-    "streamingAutoFollowEnabled": {
-      "scope": "profile",
-      "perSurface": true
-    },
     "collapsibleThinkingBlocks": {
       "scope": "profile"
     },
@@ -492,9 +487,6 @@
       "scope": "profile"
     },
     "showToolFileIcons": {
-      "scope": "profile"
-    },
-    "showLiveActivityPreview": {
       "scope": "profile"
     },
     "codeBlockLineWrap": {
@@ -831,6 +823,9 @@
     "sessionWorkEnabled": {
       "scope": "profile"
     },
+    "sessionWorkAutoDoneDays": {
+      "scope": "profile"
+    },
     "sessionReviewOfferEnabled": {
       "scope": "profile",
       "surfaces": [
@@ -1053,6 +1048,10 @@
       "scope": "device",
       "local": true
     },
+    "workflowsSidebarWidth": {
+      "scope": "device",
+      "local": true
+    },
     "lastGitPanelScope": {
       "scope": "device",
       "local": true
@@ -1163,6 +1162,13 @@
       ]
     },
     "desktopInstallId": {
+      "scope": "instance",
+      "owner": "desktop-shell",
+      "surfaces": [
+        "desktop"
+      ]
+    },
+    "desktopKeepServerRunning": {
       "scope": "instance",
       "owner": "desktop-shell",
       "surfaces": [

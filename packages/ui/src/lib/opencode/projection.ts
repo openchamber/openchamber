@@ -3,7 +3,6 @@ import type {
   ConfigEntry,
   JsonValue,
   Project as ProjectWire,
-  PromptFileAttachment,
   VcsInfo,
   SessionInboxSyntheticPayload,
   SessionInboxUserPayload,
@@ -36,6 +35,7 @@ import {
 import { formatModelSelection, parseModelSelection } from "../modelIdentifier"
 import { workflowAgentParentId } from "../sessionWorkflowMetadata"
 import { operatorChildParentId } from "../sessionOperatorChild"
+import { compactHistoryFile, decodeHistoryImage } from "./history-image"
 
 export type AssistantContentItem = SessionMessageAssistant["content"][number]
 export type AssistantToolItem = Extract<AssistantContentItem, { type: "tool" }>
@@ -113,7 +113,7 @@ export function toolAttachments(
   const files = content.filter((item): item is Extract<ToolContent, { type: "file" }> => item.type === "file")
   if (files.length === 0) return undefined
   return files.map((file, index) =>
-    compact<FilePart>({
+    compactHistoryFile(compact<FilePart>({
       id: `${owner.callID}:file:${index}`,
       sessionID: owner.sessionID,
       messageID: owner.messageID,
@@ -121,7 +121,7 @@ export function toolAttachments(
       mime: file.mime,
       filename: file.name ?? undefined,
       url: file.uri,
-    }),
+    })),
   )
 }
 
@@ -249,11 +249,6 @@ function projectAssistantMessage(info: SessionMessageAssistant, sessionID: strin
 }
 
 
-function fileAttachmentUrl(file: PromptFileAttachment): string {
-  if (file.source.type === "uri") return file.source.uri
-  return `data:${file.mime};base64,${file.data}`
-}
-
 export type InboxMessageItem = (
   | { type: "user"; payload: SessionInboxUserPayload }
   | { type: "synthetic"; payload: SessionInboxSyntheticPayload }
@@ -318,16 +313,19 @@ export function projectUserParts(
     })
   }
   payload.files?.forEach((file, index) => {
+    const id = partIds.userFile(owner.messageID, index)
+    const inlineImage = file.source.type === "inline" ? decodeHistoryImage(file.mime, file.data) : undefined
     parts.push(
-      compact<FilePart>({
-        id: partIds.userFile(owner.messageID, index),
+      compactHistoryFile(compact<FilePart>({
+        id,
         sessionID: owner.sessionID,
         messageID: owner.messageID,
         type: "file",
         mime: file.mime,
         filename: file.name,
-        url: fileAttachmentUrl(file),
-      }),
+        url: file.source.type === "uri" ? file.source.uri : inlineImage ? `inline-image:${id}` : `data:${file.mime};base64,${file.data}`,
+        inlineImage,
+      })),
     )
   })
   payload.agents?.forEach((agent, index) => {
@@ -527,12 +525,33 @@ function documentPolicies(entry: ConfigDocument) {
   return [...(entry.info.experimental?.policies ?? []), ...(entry.info.policies ?? [])]
 }
 
-export function deniesAnyProvider(entries: readonly ConfigEntry[]): boolean {
-  return entries.some((entry) => isDocument(entry)
-    && documentPolicies(entry).some((policy) => policy.action === "provider.use" && policy.effect === "deny"))
+export type IntegrationPolicy = { resource: string; effect: "allow" | "deny"; path: string | null }
+
+export interface ProviderPolicyConfig {
+  configuredProviders: ReadonlyMap<string, string | undefined>
+  policies: readonly IntegrationPolicy[]
+  ignoreResourceCase: boolean
 }
 
-export type IntegrationPolicy = { resource: string; effect: "allow" | "deny"; path: string | null }
+export function readProviderPolicyConfig(entries: readonly ConfigEntry[]): ProviderPolicyConfig {
+  const documents = entries.filter(isDocument)
+  const configuredProviders = new Map<string, string | undefined>()
+  for (const document of documents) {
+    for (const [id, provider] of Object.entries(document.info.providers ?? {})) {
+      configuredProviders.set(id, provider.name || configuredProviders.get(id))
+    }
+  }
+
+  const policies = documents.reverse().flatMap((document) => documentPolicies(document)
+    .filter((policy) => policy.action === "provider.use")
+    .map(({ resource, effect }) => ({ resource, effect, path: document.path ?? null })))
+
+  return {
+    configuredProviders,
+    policies,
+    ignoreResourceCase: documents.some(({ path }) => path !== undefined && /^(?:[a-z]:[\\/]|\\\\|\/\/)/i.test(path)),
+  }
+}
 
 function integrationResource(policy: { action: string; resource: string }): string | null {
   if (policy.action === "mcp.use") return `mcp:${policy.resource}`
@@ -552,19 +571,19 @@ export function readIntegrationPolicies(entries: readonly ConfigEntry[]): Integr
     }))
 }
 
-function matchesWildcard(input: string, pattern: string): boolean {
+function matchesWildcard(input: string, pattern: string, ignoreCase: boolean): boolean {
   let escaped = pattern
     .replaceAll("\\", "/")
     .replace(/[.+^${}()|[\]\\]/g, "\\$&")
     .replace(/\*/g, ".*")
     .replace(/\?/g, ".")
   if (escaped.endsWith(" .*")) escaped = `${escaped.slice(0, -3)}( .*)?`
-  return new RegExp(`^${escaped}$`, "s").test(input.replaceAll("\\", "/"))
+  return new RegExp(`^${escaped}$`, ignoreCase ? "si" : "s").test(input.replaceAll("\\", "/"))
 }
 
-export function findIntegrationPolicy(policies: readonly IntegrationPolicy[], resource: string): IntegrationPolicy | null {
+export function findIntegrationPolicy(policies: readonly IntegrationPolicy[], resource: string, ignoreCase = false): IntegrationPolicy | null {
   for (let index = policies.length - 1; index >= 0; index -= 1) {
-    if (matchesWildcard(resource, policies[index].resource)) return policies[index]
+    if (matchesWildcard(resource, policies[index].resource, ignoreCase)) return policies[index]
   }
   return null
 }

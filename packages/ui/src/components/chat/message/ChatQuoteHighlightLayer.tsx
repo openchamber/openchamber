@@ -58,8 +58,6 @@ interface ChatQuoteHighlightLayerProps {
     scrollNode: HTMLElement | null;
     loadHistoryUntilMessage: (messageId: string) => Promise<boolean>;
     scrollToMessage: (messageId: string, options?: { behavior?: ScrollBehavior }) => Promise<boolean>;
-    resolveUiPageMessageId?: (messageId: string, partId: string) => string;
-    scrollToUiPageRow?: (messageId: string) => boolean;
 }
 
 function markAtPoint(ranges: Map<string, Range[]>, x: number, y: number): string | null {
@@ -115,8 +113,6 @@ export const ChatQuoteHighlightLayer = React.memo(function ChatQuoteHighlightLay
     scrollNode,
     loadHistoryUntilMessage,
     scrollToMessage,
-    resolveUiPageMessageId,
-    scrollToUiPageRow,
 }: ChatQuoteHighlightLayerProps) {
     const session = React.useContext(ChatColumnSessionContext);
     const marks = React.useSyncExternalStore(store.subscribe, store.getMarks);
@@ -137,10 +133,6 @@ export const ChatQuoteHighlightLayer = React.memo(function ChatQuoteHighlightLay
     scrollNodeRef.current = scrollNode;
     const scrollToMessageRef = React.useRef(scrollToMessage);
     scrollToMessageRef.current = scrollToMessage;
-    const resolveUiPageMessageIdRef = React.useRef(resolveUiPageMessageId);
-    resolveUiPageMessageIdRef.current = resolveUiPageMessageId;
-    const scrollToUiPageRowRef = React.useRef(scrollToUiPageRow);
-    scrollToUiPageRowRef.current = scrollToUiPageRow;
     const loadHistoryUntilMessageRef = React.useRef(loadHistoryUntilMessage);
     loadHistoryUntilMessageRef.current = loadHistoryUntilMessage;
     const revealGenerationRef = React.useRef(0);
@@ -264,14 +256,9 @@ export const ChatQuoteHighlightLayer = React.memo(function ChatQuoteHighlightLay
                 }
                 return;
             }
-            const targetMessageId = anchor.page?.kind === 'ui'
-                ? resolveUiPageMessageIdRef.current?.(messageId, anchor.page.partId) ?? messageId
-                : messageId;
             const uiRoot = anchor.page && scrollNode ? findUiRenderQuoteRoot(scrollNode, messageId, anchor.page.partId) : null;
             const mounted = uiRoot !== null || (scrollNodeRef.current ? findChatQuoteRoots(scrollNodeRef.current, messageId).length > 0 : false);
-            let pageRowRequested = anchor.page?.kind === 'ui' && uiRoot === null && scrollToUiPageRowRef.current?.(messageId) === true;
-            const scrolled = uiRoot !== null || pageRowRequested
-                || await scrollToMessage(targetMessageId, { behavior: 'auto' }).catch(() => false);
+            const scrolled = uiRoot !== null || await scrollToMessage(messageId, { behavior: 'auto' }).catch(() => false);
             if (!isCurrent() || !scrollNode) return;
             if (!scrolled && !mounted) return;
             let steps = 0;
@@ -280,15 +267,11 @@ export const ChatQuoteHighlightLayer = React.memo(function ChatQuoteHighlightLay
                 if (!isCurrent()) { cancel(); return; }
                 const pageRoot = anchor.page ? findUiRenderQuoteRoot(scrollNode, messageId, anchor.page.partId) : null;
                 const roots = anchor.page ? pageRoot ? [pageRoot] : [] : findChatQuoteRoots(scrollNode, messageId);
-                if (anchor.page?.kind === 'ui' && roots.length === 0 && !pageRowRequested && scrollToUiPageRowRef.current?.(messageId)) {
-                    pageRowRequested = true;
-                    return;
-                }
                 if (roots.length === 0 || roots.some((root) => root.querySelector('[data-chat-quote-pending]'))) return;
                 const parts = resolveChatQuoteRanges(roots, anchor);
-                if (!parts && steps < REVEAL_ATTEMPTS && messageContinuesBelow(scrollNode, targetMessageId)) {
+                if (!parts && steps < REVEAL_ATTEMPTS && messageContinuesBelow(scrollNode, messageId)) {
                     dispatchNavigationRelease(scrollNode);
-                    scrollToNextSlice(scrollNode, targetMessageId);
+                    scrollToNextSlice(scrollNode, messageId);
                     steps += 1;
                     return;
                 }
@@ -302,7 +285,7 @@ export const ChatQuoteHighlightLayer = React.memo(function ChatQuoteHighlightLay
                     paintFlash([]);
                 }, FLASH_DURATION_MS);
             };
-            const selector = `[data-message-id="${CSS.escape(targetMessageId)}"]`;
+            const selector = `[data-message-id="${CSS.escape(messageId)}"]`;
             const pageSelector = anchor.page?.kind === 'ui'
                 ? `[data-ui-render-message="${CSS.escape(messageId)}"][data-ui-render-part="${CSS.escape(anchor.page.partId)}"]`
                 : null;
@@ -312,7 +295,7 @@ export const ChatQuoteHighlightLayer = React.memo(function ChatQuoteHighlightLay
                     const element = record.target instanceof Element ? record.target : record.target.parentElement;
                     if (pageSelector && element?.closest(pageSelector)) return true;
                     const message = element?.closest('[data-message-id]');
-                    if (message?.getAttribute('data-message-id') === targetMessageId) return true;
+                    if (message?.getAttribute('data-message-id') === messageId) return true;
                     return [...record.addedNodes].some((node) => node instanceof Element
                         && (node.matches(selector) || node.querySelector(selector)
                             || (pageSelector && (node.matches(pageSelector) || node.querySelector(pageSelector)))));

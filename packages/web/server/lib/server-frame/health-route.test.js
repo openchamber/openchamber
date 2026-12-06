@@ -41,6 +41,7 @@ const snapshot = () => ({
   bunBinaryResolved: '/usr/bin/bun',
   desktopNotifyEnabled: false,
   apiOnly: false,
+  openCodeProxy: { state: 'unsupported-node', nodeVersion: '22.16.0' },
   futureMachineField: '/home/me/private',
 });
 
@@ -76,6 +77,7 @@ describe('health route', () => {
       lastOpenCodeError: 'OpenCode process exited before serving with code 1',
       lastOpenCodeHealthFailure: { class: 'connection_refused', at: '2026-01-01T00:00:00.000Z' },
       lastOpenCodeRestartDiagnostics: { at: '2026-01-01T00:01:00.000Z', busySessionCount: 2 },
+      openCodeProxy: { state: 'unsupported-node', nodeVersion: '22.16.0' },
     });
     expect(JSON.stringify(response.body)).not.toMatch(/home\/me|4242|secret|ECONNREFUSED/);
   });

@@ -8,7 +8,7 @@ export type BuiltInMobileWorkspaceTab = (typeof ALL_BUILT_IN_MOBILE_WORKSPACE_TA
 const builtInMobileWorkspaceTabs = (): readonly BuiltInMobileWorkspaceTab[] => (
   isCapacitorApp() ? ALL_BUILT_IN_MOBILE_WORKSPACE_TABS : ALL_BUILT_IN_MOBILE_WORKSPACE_TABS.filter((id) => id !== 'preview')
 );
-export type MobileWorkspaceTab = OrderedMobileWorkspaceTab | 'pages';
+export type MobileWorkspaceTab = OrderedMobileWorkspaceTab | 'pages' | 'workflows';
 
 type OrderedMobileWorkspaceTab = BuiltInMobileWorkspaceTab | PluginContextPanelMode;
 
@@ -71,6 +71,12 @@ export const stripMobileWorkspaceTabs = (
   const shown = shownMobileWorkspaceTabs(order, hidden, extensions);
   if (shown.some((id) => id === active)) return shown;
   return orderMobileWorkspaceTabs(order, extensions).filter((id) => id === active || shown.includes(id));
+};
+
+export const withWorkflowsTab = (tabs: readonly MobileWorkspaceTab[]): MobileWorkspaceTab[] => {
+  const next: MobileWorkspaceTab[] = tabs.filter((id) => id !== 'workflows');
+  next.splice(Math.max(next.indexOf('pages'), next.indexOf('status')) + 1, 0, 'workflows');
+  return next;
 };
 
 export const withReceivedPagesTab = (tabs: readonly MobileWorkspaceTab[]): MobileWorkspaceTab[] => {

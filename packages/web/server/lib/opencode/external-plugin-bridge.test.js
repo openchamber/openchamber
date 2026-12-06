@@ -48,6 +48,8 @@ const createMockPluginContext = (initialTools = []) => {
   let toolReloads = 0;
   let agentReloads = 0;
   let sessionPermissions = [];
+  let sessionMetadata;
+  let permissionHook = null;
 
   const runToolTransform = () => {
     const added = {};
@@ -91,8 +93,11 @@ const createMockPluginContext = (initialTools = []) => {
         (requestHooks[name] ??= []).push(fn);
         if (name === 'title') titleHook = fn;
       },
-      get: async () => ({ permissions: sessionPermissions }),
+      get: async () => ({ permissions: sessionPermissions, metadata: sessionMetadata }),
       context: async () => [],
+    },
+    permission: {
+      hook: async (name, fn) => { if (name === 'evaluate') permissionHook = fn; },
     },
     event: {
       subscribe: () => (async function* () {})(),
@@ -129,6 +134,8 @@ const createMockPluginContext = (initialTools = []) => {
       return draft;
     },
     setSessionPermissions: (rules) => { sessionPermissions = rules; },
+    setSessionMetadata: (metadata) => { sessionMetadata = metadata; },
+    getPermissionHook: () => permissionHook,
     getReloadCounts: () => ({ toolReloads, agentReloads }),
   };
 };
@@ -512,6 +519,61 @@ describe('external-plugin-bridge', () => {
       }
     } finally {
       await cleanup?.();
+    }
+  });
+
+  it('applies the session permission mode, asking the safety net through the bridge and asking the user while OpenChamber is away', async () => {
+    const dataDir = await createTempDir('oc-ext-permission-hook-');
+    const runtime = createExternalPluginBridgeRuntime({
+      fsPromises: fs,
+      path,
+      dataDir,
+      readSettings: () => ({}),
+      ensureCredentials: () => ({ url: 'http://127.0.0.1:41234/api/openchamber/agent-tool', token: 'tok' }),
+      isExternalLocal: () => true,
+    });
+    const pluginDir = await runtime.materializePlugin();
+    const mod = await import(`${path.join(pluginDir, 'index.js')}?t=${Date.now()}`);
+    const mock = createMockPluginContext();
+    const cleanup = await mod.default.setup(mock.ctx);
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ effect: 'ask', message: 'Held by safety net' })));
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      const evaluate = mock.getPermissionHook();
+      const event = (effect) => ({ sessionID: 'ses_1', action: 'shell', resources: ['rm -rf build'], effect });
+      mock.setSessionMetadata({ permissions: { mode: 'auto' } });
+      const away = event('ask');
+      await evaluate(away);
+      expect(away.effect).toBe('allow');
+      mock.setSessionMetadata({ permissions: { mode: 'safety' } });
+      const unchecked = event('allow');
+      await evaluate(unchecked);
+      expect(unchecked.effect).toBe('ask');
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      await runtime.syncBridge();
+      mock.setSessionMetadata({ permissions: { mode: 'auto' } });
+      const auto = event('ask');
+      await evaluate(auto);
+      expect(auto.effect).toBe('allow');
+
+      mock.setSessionMetadata({ permissions: { mode: 'safety' } });
+      const safety = event('allow');
+      await evaluate(safety);
+      expect(safety).toMatchObject({ effect: 'ask', message: 'Held by safety net' });
+      expect(fetchMock.mock.calls[0][0]).toBe('http://127.0.0.1:41234/api/openchamber/permission-evaluate');
+      expect(fetchMock.mock.calls[0][1].headers.authorization).toBe('Bearer tok');
+
+      // In an OpenCode OpenChamber started, the managed plugin applies the mode and this one stays out.
+      process.env.OPENCHAMBER_AGENT_TOOL_URL = 'http://127.0.0.1:1/api/openchamber/agent-tool';
+      mock.setSessionMetadata({ permissions: { mode: 'auto' } });
+      const managed = event('ask');
+      await evaluate(managed);
+      expect(managed.effect).toBe('ask');
+    } finally {
+      vi.unstubAllGlobals();
+      await cleanup?.();
+      await runtime.cleanupBridge();
     }
   });
 

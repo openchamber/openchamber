@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 
 const agentStateSchema = z.enum(['queued', 'running', 'completed', 'failed', 'stopped']);
-export const workflowRunStateSchema = z.enum(['awaiting-approval', 'running', 'completed', 'failed', 'stopped', 'declined']);
+export const workflowRunStateSchema = z.enum(['awaiting-approval', 'running', 'waiting', 'completed', 'failed', 'stopped', 'declined']);
 
 const workflowAgentSchema = z.object({
   key: z.string().min(1),
@@ -26,9 +26,36 @@ const workflowAgentSchema = z.object({
   preview: z.string().optional(),
 });
 
+const workflowStepSchema = z.object({
+  key: z.string().min(1),
+  name: z.string(),
+  phase: z.string().nullable(),
+  state: z.enum(['completed', 'failed']),
+  replayed: z.boolean().optional(),
+  startedAt: z.number(),
+  endedAt: z.number(),
+  error: z.string().optional(),
+  preview: z.string().optional(),
+});
+
+const workflowQuestionSchema = z.object({
+  key: z.string().min(1),
+  question: z.string(),
+  choices: z.array(z.string()).nullable(),
+  phase: z.string().nullable(),
+  replayed: z.boolean().optional(),
+  askedAt: z.number(),
+  answeredAt: z.number().optional(),
+  answer: z.object({ choice: z.string().nullable(), note: z.string() }).optional(),
+});
+
 export const workflowRunSchema = z.object({
   id: z.string().min(1),
-  parentSessionId: z.string().min(1),
+  version: z.number().optional(),
+  origin: z.literal('panel').optional(),
+  trigger: z.object({ key: z.string(), index: z.number(), kind: z.enum(['cron', 'event', 'webhook']) }).optional().catch(undefined),
+  savedName: z.string().optional().catch(undefined),
+  parentSessionId: z.string().min(1).nullable(),
   directory: z.string(),
   name: z.string(),
   description: z.string(),
@@ -40,6 +67,8 @@ export const workflowRunSchema = z.object({
   currentPhase: z.string().nullable(),
   phases: z.array(z.string()),
   agents: z.array(workflowAgentSchema),
+  steps: z.array(workflowStepSchema).default([]),
+  questions: z.array(workflowQuestionSchema).default([]),
   logs: z.array(z.object({ at: z.number(), message: z.string() })),
   error: z.string().optional(),
   resultPreview: z.string().optional(),
@@ -49,6 +78,18 @@ export type WorkflowRun = z.infer<typeof workflowRunSchema>;
 export type WorkflowRunState = WorkflowRun['state'];
 export type WorkflowAgent = z.infer<typeof workflowAgentSchema>;
 export type WorkflowAgentState = WorkflowAgent['state'];
+export type WorkflowStep = z.infer<typeof workflowStepSchema>;
+export type WorkflowQuestion = z.infer<typeof workflowQuestionSchema>;
+
+export const workflowQuestionPageId = (run: Pick<WorkflowRun, 'id' | 'origin'>, key: string): string => `workflow:${run.origin === 'panel' ? 'panel:' : ''}${run.id}:${key}`;
+
+export const panelWorkflowRunOfPage = (pageId: string): string | null => /^workflow:panel:([^:]+):/.exec(pageId)?.[1] ?? null;
+
+export const openWorkflowQuestions = (run: WorkflowRun): WorkflowQuestion[] => (
+  run.state === 'running' || run.state === 'waiting' ? run.questions.filter((question) => !question.answer) : []
+);
+
+export const canResumeWorkflowRun = (run: WorkflowRun): boolean => (run.state === 'failed' || run.state === 'stopped') && run.version !== 1;
 
 export const workflowRunListSchema = z.object({ runs: z.array(workflowRunSchema) });
 
@@ -79,7 +120,8 @@ export const workflowRunDetailSchema = z.object({
   script: z.string(),
   args: z.json().optional(),
   result: workflowAnswerSchema.optional(),
-});
+  saved: z.object({ name: z.string(), path: z.string(), status: z.enum(['same', 'changed', 'missing']) }).nullish().catch(undefined),
+}).transform((detail) => ({ ...detail, argsTree: detail.args === undefined ? undefined : jsonNodeSchema.parse(detail.args) }));
 
 export type WorkflowRunDetail = z.infer<typeof workflowRunDetailSchema>;
 
@@ -114,29 +156,36 @@ export const workflowAgentsTotals = (agents: readonly WorkflowAgent[]): Workflow
 
 export const workflowRunTotals = (run: WorkflowRun): WorkflowRunTotals => workflowAgentsTotals(run.agents);
 
-export const isWorkflowRunOpen = (run: WorkflowRun): boolean => run.state === 'running' || run.state === 'awaiting-approval';
+export const isWorkflowRunOpen = (run: WorkflowRun): boolean => run.state === 'running' || run.state === 'waiting' || run.state === 'awaiting-approval';
 
 type WorkflowPhaseGroup = {
   title: string | null;
   agents: WorkflowAgent[];
+  steps: WorkflowStep[];
+  questions: WorkflowQuestion[];
   done: number;
   running: number;
   failed: number;
 };
 
 export const groupWorkflowAgentsByPhase = (run: WorkflowRun): WorkflowPhaseGroup[] => {
-  const groups = new Map<string | null, WorkflowAgent[]>();
-  for (const title of run.phases) groups.set(title, []);
-  for (const agent of run.agents) {
-    const list = groups.get(agent.phase) ?? [];
-    list.push(agent);
-    groups.set(agent.phase, list);
-  }
+  const groups = new Map<string | null, { agents: WorkflowAgent[]; steps: WorkflowStep[]; questions: WorkflowQuestion[] }>();
+  const groupOf = (title: string | null) => {
+    const group = groups.get(title) ?? { agents: [], steps: [], questions: [] };
+    groups.set(title, group);
+    return group;
+  };
+  for (const title of run.phases) groupOf(title);
+  for (const agent of run.agents) groupOf(agent.phase).agents.push(agent);
+  for (const step of run.steps) groupOf(step.phase).steps.push(step);
+  for (const question of run.questions) groupOf(question.phase).questions.push(question);
   return [...groups.entries()]
-    .filter(([title, agents]) => title !== null || agents.length > 0)
-    .map(([title, agents]) => ({
+    .filter(([title, { agents, steps, questions }]) => title !== null || agents.length > 0 || steps.length > 0 || questions.length > 0)
+    .map(([title, { agents, steps, questions }]) => ({
       title,
       agents,
+      steps,
+      questions,
       done: agents.filter((agent) => agent.state === 'completed').length,
       running: agents.filter((agent) => agent.state === 'running').length,
       failed: agents.filter((agent) => agent.state === 'failed' || agent.state === 'stopped').length,

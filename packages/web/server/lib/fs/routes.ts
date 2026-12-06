@@ -1,16 +1,17 @@
 import { createRealpathCache } from '../path-realpath-cache.js';
-import { GIT_LAUNCH_DIRECTORY, gitArgsIn } from '../git/git-launch.js';
 import { whileReachable } from '../directory-reachability/while-reachable.js';
 import { canonicalDirectoryPath } from './canonical-path.js';
-import { containedMkdirPath, containedPathOrChatFolder, containedRenamePaths, containedWritePath, isPathWithinRoot } from './workspace-target.js';
+import { findGitDirectories } from './git-directories.js';
+import { containedMkdirPath, containedPathOrChatFolder, containedRenamePaths, isPathWithinRoot } from './workspace-target.js';
 import { redactGitText } from '../git/redaction.js';
 import { resolveByteRange } from './byte-range.js';
-import { createKeyedSerializer, createTextFileWriter, DanglingLinkError } from './text-write.js';
+import { registerTextFileRoutes } from './text-file-routes.js';
+import { readTextFile } from './text-read.js';
 import { injectPreviewBridge } from './preview-bridge.js';
 import { openWindowsFolder, selectInWindowsExplorer } from './windows-shell-open.js';
 import { createWorkspaceFileNameIndex } from './workspace-file-names.js';
 import { runCommandInDirectory, type CapturedCommandResult, type CommandOptions } from './exec-command.js';
-import { createFsSearchRuntime, createGitCheckIgnoreTimeoutMs } from './search.js';
+import { createFsSearchRuntime, createGitCheckIgnoreTimeoutMs, listGitIgnoredNames, readIgnoredFoldersWithin } from './search.js';
 import { createExecJobStore, type CommandResult } from './exec-jobs.js';
 import { EXEC_JOB_MAX_OUTPUT_BYTES } from './exec-output.js';
 import {
@@ -24,6 +25,7 @@ import nodeFsPromises from 'node:fs/promises';
 import nodePath from 'node:path';
 import type nodeOs from 'node:os';
 import type { spawn as nodeSpawn, ChildProcess } from 'node:child_process';
+import { spawnGit, type StartGit } from '../git-process/index.js';
 import type { FileHandle } from 'node:fs/promises';
 import type { Application, Request, Response } from '../shared/http-contracts.js';
 import type { EnvironmentRuntime } from '../environment/runtime.js';
@@ -71,6 +73,7 @@ export interface FsRouteDependencies {
   path: typeof nodePath;
   fsPromises: typeof nodeFsPromises;
   spawn: typeof nodeSpawn;
+  startGit?: StartGit;
   platform?: NodeJS.Platform;
   crypto: Pick<Crypto, 'randomUUID'>;
   normalizeDirectoryPath: DirectoryNormalizer;
@@ -453,89 +456,6 @@ const resolveWorkspacePathFromContext = async ({ req, targetPath, resolveProject
   return worktree;
 };
 
-const GIT_DIRS_MAX_DEPTH = 3;
-const GIT_DIRS_MAX_DIRS = 100;
-const GIT_DIRS_SKIP_LIST = new Set(['node_modules', 'dist', 'build', '.venv', 'target', '.next']);
-
-const findGitDirectories = async ({ rootPath, fsPromises, path: pathModule, maxDepth, maxDirs }: {
-  rootPath: string; fsPromises: typeof nodeFsPromises; path: typeof nodePath; maxDepth: number; maxDirs: number;
-}) => {
-  const results: string[] = [];
-  const walkedRealPaths = new Set<string>();
-  const queue = [{ dir: rootPath, depth: 0 }];
-  let visited = 0;
-
-  const scanDirectory = async (dir: string, depth: number) => {
-    let realPath;
-    try {
-      realPath = await fsPromises.realpath(dir);
-    } catch (error) {
-      if (dir === rootPath) {
-        throw error;
-      }
-      return;
-    }
-    if (walkedRealPaths.has(realPath)) {
-      return;
-    }
-    walkedRealPaths.add(realPath);
-
-    let dirents;
-    try {
-      dirents = await fsPromises.readdir(dir, { withFileTypes: true });
-    } catch (error) {
-      if (dir === rootPath) {
-        throw error;
-      }
-      return;
-    }
-    visited += 1;
-
-    let isRepoBoundary = false;
-    const subdirectories = [];
-    for (const dirent of dirents) {
-      if (dirent.name === '.git') {
-        isRepoBoundary = true;
-        continue;
-      }
-      if (!dirent.isDirectory() && !dirent.isSymbolicLink()) {
-        continue;
-      }
-      if (GIT_DIRS_SKIP_LIST.has(dirent.name)) {
-        continue;
-      }
-      if (depth >= maxDepth) {
-        continue;
-      }
-      if (dirent.isSymbolicLink()) {
-        const target = await fsPromises.stat(pathModule.join(dir, dirent.name)).catch(() => null);
-        if (!target?.isDirectory()) {
-          continue;
-        }
-      }
-      subdirectories.push(dirent.name);
-    }
-
-    if (isRepoBoundary && dir !== rootPath) {
-      results.push(dir);
-      return;
-    }
-
-    subdirectories.sort();
-    for (const name of subdirectories) {
-      queue.push({ dir: pathModule.join(dir, name), depth: depth + 1 });
-    }
-  };
-
-  for (let index = 0; index < queue.length && visited < maxDirs; index += 1) {
-    const entry = queue[index];
-    if (!entry) break;
-    const { dir, depth } = entry;
-    await scanDirectory(dir, depth);
-  }
-  return results;
-};
-
 const deriveCloneDirectoryName = (remoteUrl: string) => {
   const remote = remoteUrl.trim();
   if (!remote) return '';
@@ -578,6 +498,7 @@ export const registerFsRoutes = (app: Application, dependencies: FsRouteDependen
     path,
     fsPromises,
     spawn,
+    startGit = spawnGit,
     platform = process.platform,
     crypto,
     normalizeDirectoryPath,
@@ -598,8 +519,6 @@ export const registerFsRoutes = (app: Application, dependencies: FsRouteDependen
   const chatsRoots = [...new Set([chatsRoot, path.join(openchamberUserConfigRoot, 'chats')])];
   const previewGrants = createPreviewGrants({ crypto });
   const realpathCache = createRealpathCache({ realpath: fsPromises.realpath.bind(fsPromises) });
-  const writeTextFile = createTextFileWriter(fsPromises);
-  const inArrivalOrder = createKeyedSerializer();
   const resolveWorkspaceTarget = (req: Request, targetPath: string) => resolveWorkspacePathFromContext({ fsPromises, req, targetPath, resolveProjectDirectory, path, os, normalizeDirectoryPath, managedRoots, chatsRoots });
 
   const spawnDetached = (command: string, args: string[]) => new Promise<void>((resolve, reject) => {
@@ -921,7 +840,7 @@ export const registerFsRoutes = (app: Application, dependencies: FsRouteDependen
     }
   });
 
-  const workspaceFileNames = createWorkspaceFileNameIndex({ spawn, resolveGitBinary: resolveGitBinaryForSpawn });
+  const workspaceFileNames = createWorkspaceFileNameIndex({ spawn: startGit, resolveGitBinary: resolveGitBinaryForSpawn });
   app.get('/api/fs/find-by-name', async (req, res) => {
     const name = isStringInput(req.query.name) ? req.query.name.trim() : '';
     if (!name || name.length > 255 || name === '.' || name === '..' || /[/\\*?[\]:]/.test(name)) {
@@ -976,7 +895,7 @@ export const registerFsRoutes = (app: Application, dependencies: FsRouteDependen
       return res.status(500).json({ error: (error && errorFields(error)?.message) || 'Failed to search files' });
     }
 
-    const fsSearch = createFsSearchRuntime({ fsPromises, path, spawn, resolveGitBinaryForSpawn, workspaceSearch: true });
+    const fsSearch = createFsSearchRuntime({ fsPromises, path, spawn: startGit, resolveGitBinaryForSpawn, workspaceSearch: true });
     const abort = new AbortController();
     res.on('close', () => abort.abort());
     if (res.destroyed) abort.abort();
@@ -1180,18 +1099,9 @@ export const registerFsRoutes = (app: Application, dependencies: FsRouteDependen
         return res.status(400).json({ error: 'Specified path is not a file' });
       }
 
-      let content = await fsPromises.readFile(canonicalPath, 'utf8');
-      if (content.length === 0 && stats.size > 0) {
-        for (let attempt = 0; attempt < 3; attempt++) {
-          await new Promise((r) => setTimeout(r, 50 * (attempt + 1)));
-          content = await fsPromises.readFile(canonicalPath, 'utf8');
-          if (content.length > 0) break;
-        }
-        if (content.length === 0) {
-          console.warn(`Read retry exhausted for ${canonicalPath}: stat reported ${stats.size} bytes but content is empty`);
-        }
-      }
-      return res.type('text/plain').send(content);
+      const { encoding, text } = await readTextFile(fsPromises, canonicalPath, stats.size);
+      res.setHeader('X-File-Encoding', encoding);
+      return res.type('text/plain').send(text);
     } catch (error) {
       const err = error;
       if (isErrorObject(err) && err.code === 'ENOENT') {
@@ -1397,44 +1307,7 @@ export const registerFsRoutes = (app: Application, dependencies: FsRouteDependen
     }
   });
 
-  app.post('/api/fs/write', async (req, res) => {
-    const { path: filePath, content } = hasBodyFields(req.body) ? req.body : {};
-    if (!filePath || !isStringInput(filePath)) {
-      return res.status(400).json({ error: 'Path is required' });
-    }
-    if (!isStringInput(content)) {
-      return res.status(400).json({ error: 'Content is required' });
-    }
-
-    return inArrivalOrder(filePath, async () => {
-      try {
-        const resolved = await resolveWorkspaceTarget(req, filePath);
-        if (!resolved.ok) {
-          return res.status(400).json({ error: resolved.error });
-        }
-
-        const writePath = await containedWritePath(resolved, { fsPromises, path, os });
-        if (!writePath) {
-          return res.status(403).json({ error: 'Access denied' });
-        }
-
-        await fsPromises.mkdir(path.dirname(writePath), { recursive: true });
-
-        await writeTextFile(writePath, content);
-        return res.json({ success: true, path: resolved.resolved });
-      } catch (error) {
-        const err = error;
-        if (err instanceof DanglingLinkError) {
-          return res.status(403).json({ error: 'Access denied' });
-        }
-        if (isOsPermissionError(err)) {
-          return sendOsPermissionDenied(res, 'Access denied');
-        }
-        console.error('Failed to write file:', error);
-        return res.status(500).json({ error: (error && errorFields(error)?.message) || 'Failed to write file' });
-      }
-    });
-  });
+  registerTextFileRoutes(app, { fsPromises, path, os, resolveWorkspaceTarget, isOsPermissionError, sendOsPermissionDenied });
 
   app.post('/api/fs/upload', async (req, res) => {
     const filePath = isStringInput(req.query?.path) ? req.query.path.trim() : '';
@@ -1779,53 +1652,9 @@ export const registerFsRoutes = (app: Application, dependencies: FsRouteDependen
       const dirents = await fsPromises.readdir(resolvedPath, { withFileTypes: true });
       const ignoredPaths = new Set<string>();
       if (respectGitignore) {
-        try {
-          const pathsToCheck = dirents.map((d) => d.name);
-          if (pathsToCheck.length > 0) {
-            try {
-              const result = await new Promise<string>((resolve) => {
-                const child = spawn(resolveGitBinaryForSpawn(), gitArgsIn(resolvedPath, ['check-ignore', '--', ...pathsToCheck]), {
-                  cwd: GIT_LAUNCH_DIRECTORY,
-                  windowsHide: true,
-                  stdio: ['ignore', 'pipe', 'ignore'],
-                });
-
-                let stdout = '';
-                let settled = false;
-                let timeout: ReturnType<typeof setTimeout> | null = null;
-                const finish = (value: string) => {
-                  if (settled) return;
-                  settled = true;
-                  if (timeout) clearTimeout(timeout);
-                  resolve(value);
-                };
-
-                if (gitCheckIgnoreTimeoutMs > 0) {
-                  timeout = setTimeout(() => {
-                    try {
-                      child.kill('SIGKILL');
-                    } catch {
-                      void 0;
-                    }
-                    finish('');
-                  }, gitCheckIgnoreTimeoutMs);
-                }
-
-                child.stdout.on('data', (data) => { stdout += data.toString(); });
-                child.on('close', () => finish(stdout));
-                child.on('error', () => finish(''));
-              });
-
-              result.split('\n').filter(Boolean).forEach((name) => {
-                const fullPath = path.join(resolvedPath, name.trim());
-                ignoredPaths.add(fullPath);
-              });
-            } catch {
-              void 0;
-            }
-          }
-        } catch {
-          void 0;
+        const names = dirents.map((d) => d.name);
+        for (const name of await listGitIgnoredNames(startGit, resolveGitBinaryForSpawn(), resolvedPath, names, gitCheckIgnoreTimeoutMs)) {
+          ignoredPaths.add(path.join(resolvedPath, name));
         }
       }
 
@@ -1905,13 +1734,7 @@ export const registerFsRoutes = (app: Application, dependencies: FsRouteDependen
         return res.status(400).json({ error: 'Specified path is not a directory', reason: 'not-directory' });
       }
 
-      const repositories = await findGitDirectories({
-        rootPath: resolved.resolved,
-        fsPromises,
-        path,
-        maxDepth: GIT_DIRS_MAX_DEPTH,
-        maxDirs: GIT_DIRS_MAX_DIRS,
-      });
+      const { repositories, complete } = await findGitDirectories({ rootPath: resolved.resolved, fsPromises, path, readIgnoredFolders: readIgnoredFoldersWithin(startGit, resolveGitBinaryForSpawn(), gitCheckIgnoreTimeoutMs) });
 
       return res.json({
         path: resolved.resolved,
@@ -1919,6 +1742,7 @@ export const registerFsRoutes = (app: Application, dependencies: FsRouteDependen
           path: repoPath,
           name: path.basename(repoPath),
         })),
+        complete,
       });
     } catch (error) {
       const err = error;

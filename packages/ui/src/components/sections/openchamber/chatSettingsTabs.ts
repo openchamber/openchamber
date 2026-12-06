@@ -11,14 +11,11 @@ export const useChatSettingsTabStore = create<{
 }));
 
 const SEARCH_TARGET_TABS = new Map<string, ChatSettingsTab>([
-  ['chat.activity-default', 'messages'],
-  ['chat.live-activity-preview', 'messages'],
   ['chat.reasoning', 'messages'],
   ['chat.reasoning-traces', 'messages'],
   ['chat.tool-file-icons', 'messages'],
   ['chat.keep-earlier-replies', 'messages'],
   ['chat.changed-files', 'messages'],
-  ['chat.streaming-auto-follow', 'messages'],
   ['chat.message-appearance', 'messages'],
   ['chat.width', 'messages'],
   ['chat.prompt-navigator', 'messages'],
@@ -35,7 +32,6 @@ const SEARCH_TARGET_TABS = new Map<string, ChatSettingsTab>([
   ['chat.image-export', 'messages'],
   ['chat.message-search', 'messages'],
   ['chat.message-search-enabled', 'messages'],
-  ['chat.message-search-reasoning', 'messages'],
   ['chat.composer', 'composer'],
   ['chat.enter-to-send', 'composer'],
   ['chat.mobile-return-key-sends', 'composer'],

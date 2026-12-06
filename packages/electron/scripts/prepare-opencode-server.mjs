@@ -10,6 +10,7 @@ import {
   readManifest,
 } from '../../web/scripts/prepare-opencode-server.mjs';
 import { resolveTargetArchitecture } from './target-architecture.mjs';
+import { buildMacOSProcessProbe } from './opencode-server-staging.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const electronRoot = path.resolve(__dirname, '..');
@@ -60,6 +61,7 @@ const main = async () => {
     outputDir,
     cacheRoot,
   });
+  if (platform === 'darwin') buildMacOSProcessProbe(outputDir, arch);
 
   const manifest = {};
   for (const [key, target] of Object.entries(nativeTargets(coreDir, platform, arch))) {

@@ -40,4 +40,21 @@ describe('notification message helpers', () => {
 
     expect(result).toBe('Renamed user_id to session_id, kept 2 * 3 * 4, and really fixed it.');
   });
+
+  // See issue #7651: `**/*.ts` arrived as `*/.ts`, and prose after a long code block must survive the cut.
+  it('keeps globs, drops fenced code and cuts only the plain text', async () => {
+    const code = 'value_x = load_config(user_id)\n'.repeat(200);
+    const result = await prepareNotificationLastMessage({
+      message: `Changed the glob to **/*.ts and renamed snake_case_name.\r\n\r\n\`\`\`py\r\n${code}\`\`\`\r\n\r\nAll **tests** pass now.`,
+      settings: {},
+    });
+
+    expect(result).toBe('Changed the glob to **/*.ts and renamed snake_case_name. All tests pass now.');
+  });
+
+  it('never lets the length setting grow a body past 1,000 characters', async () => {
+    const result = await prepareNotificationLastMessage({ message: 'word '.repeat(2000), settings: { maxLastMessageLength: 5000 } });
+
+    expect(result).toHaveLength(1003);
+  });
 });

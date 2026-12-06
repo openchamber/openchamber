@@ -48,6 +48,7 @@ const setup = (options: {
     // Stands for the delay: a failed worktree waits until the test lets it retry.
     markFailed: (entry: MergedWorktreeCandidate) => { handled.add(entry.worktree.path); calls.failed += 1; },
     getWorktreeSessions: () => options.sessions ?? [session('a')],
+    holdWorktreeSessions: async () => () => {},
     readWorktreeUse: async () => options.use ?? 'free',
     isCurrentRuntime: () => !options.switchedRuntime,
     isWorktreeRemoving: () => options.removing ?? false,

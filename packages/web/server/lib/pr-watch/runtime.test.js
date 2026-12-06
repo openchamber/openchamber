@@ -1,10 +1,12 @@
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { trackedItemKey } from '../tracked-items/items.js';
-import { changesBetween, createPrWatchRuntime, parsePullRequestUrl, PR_WATCH_SOURCE, registerPrWatchRoutes } from './runtime.js';
+import { changesBetween, createPrWatchRuntime, parsePullRequestUrl, PR_WATCH_SOURCE } from './runtime.js';
+import { registerPrWatchRoutes } from './routes.js';
 
 const SESSION = 'ses_agent';
 const DIRECTORY = '/repo';
@@ -46,6 +48,35 @@ const makeDataDir = async () => {
   temporaryDirectories.push(directory);
   return directory;
 };
+
+const GIT_IDENTITY = ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false'];
+const git = (cwd, ...args) => execFileSync('git', [...GIT_IDENTITY, ...args], { cwd, stdio: 'ignore' });
+
+/**
+ * A clone of a fork (me/app) of acme/app with `feature` checked out, a remote left from checking out
+ * someone's pull request, and a linked worktree on `fix`.
+ */
+const createCheckouts = async () => {
+  // git answers real paths; macOS's temporary folder sits behind a symlink.
+  const root = await fs.realpath(await makeDataDir());
+  const project = path.join(root, 'app');
+  const worktree = path.join(root, 'app-fix');
+  git(root, 'init', '-q', '-b', 'feature', project);
+  git(project, 'commit', '-q', '--allow-empty', '-m', 'init');
+  git(project, 'remote', 'add', 'origin', 'git@github.com:me/app.git');
+  git(project, 'remote', 'add', 'upstream', 'https://github.com/acme/app.git');
+  git(project, 'remote', 'add', 'pr-someone', 'https://github.com/someone/app.git');
+  git(project, 'worktree', 'add', '-q', '-b', 'fix', worktree);
+  // From a folder below the checkout's top, git answers the common directory as a relative path.
+  const projectFolder = path.join(project, 'src');
+  await fs.mkdir(projectFolder);
+  const nested = path.join(project, 'vendor');
+  git(root, 'init', '-q', nested);
+  return { project, projectFolder, nested, worktree };
+};
+
+/** Branch status reads the project's GitHub pull requests through `remote`; null when it has no ready context. */
+const readsThrough = (remote) => async () => (remote ? { remote, sshUrl: null } : null);
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
@@ -95,7 +126,7 @@ const createTracked = (read = async () => ({ status: 'ok', pulls: [pull()] })) =
   };
 };
 
-const createRuntime = async ({ dataDir, openCode = createOpenCode(), cleanupOnMerge = false, archived = false, isSessionArchived = async () => archived, now } = {}) => {
+const createRuntime = async ({ dataDir, openCode = createOpenCode(), cleanupOnMerge = false, projects = [], readArchiveState = async () => 'active', now, cleanupGraceMs = 0, routeWake } = {}) => {
   let eventHandler = () => {};
   const broadcasts = [];
   const signal = createSignal();
@@ -104,12 +135,14 @@ const createRuntime = async ({ dataDir, openCode = createOpenCode(), cleanupOnMe
     getOpenCodeAuthHeaders: () => ({}),
     broadcastUiEvent: (event) => { broadcasts.push(event); signal.notify(); },
     dataDir: dataDir ?? await makeDataDir(),
-    readCleanupOnMerge: async () => cleanupOnMerge,
-    isSessionArchived,
+    readSettings: async () => ({ mergedWorktreeCleanupEnabled: cleanupOnMerge, projects: projects.map((project) => ({ path: project })) }),
+    readArchiveState,
     fetchImpl: openCode.fetchImpl,
     now,
     quietMs: 0,
+    cleanupGraceMs,
     retryDelayMs: () => 5,
+    routeWake,
   });
   runtimes.push(runtime);
   runtime.start({
@@ -211,6 +244,22 @@ describe('createPrWatchRuntime', () => {
     });
     expect(await until(() => runtime.snapshot().watches.length === 0)).toBe(true);
     expect(tracked.interest.size).toBe(0);
+  });
+
+  it('hands a wake that routeWake takes to it instead of the session, and ends the watch', async () => {
+    const { tracked, readers, move } = createTracked();
+    const routed = [];
+    const routeWake = async (sessionID, wake) => {
+      routed.push({ sessionID, wake });
+      return true;
+    };
+    const { runtime, openCode, until } = await createRuntime({ routeWake });
+    runtime.attach({ trackedItems: tracked, readers });
+    await runtime.watch({ sessionID: SESSION, directory: DIRECTORY, url: URL_7 });
+    move(pull({ checks: { state: 'success' } }));
+    expect(await until(() => runtime.snapshot().watches.length === 0)).toBe(true);
+    expect(routed).toEqual([{ sessionID: SESSION, wake: expect.objectContaining({ metadata: expect.objectContaining({ url: URL_7, events: ['checks-passed'] }) }) }]);
+    expect(openCode.state.admitted).toEqual([]);
   });
 
   it('wakes once for a queue removal even when the enqueue was missed and the head stayed green', async () => {
@@ -521,16 +570,90 @@ describe('createPrWatchRuntime', () => {
     expect(openCode.state.admitted[0]).toMatchObject({ delivery: 'steer', resume: true });
   });
 
-  it('ends quietly on a merge when the merged worktree is about to be archived', async () => {
+  describe('a merge the cleanup may archive', () => {
+    const GRACE_MS = 60_000;
+    const mergeInCleanupWorktree = async ({ archived, unreadable = 0, registered = 'project' }) => {
+      const checkouts = await createCheckouts();
+      const { worktree } = checkouts;
+      const { tracked, readers, move } = createTracked();
+      let clock = ARM_AT;
+      const state = { archived: false, unreadable };
+      const { runtime, openCode, emit, until: untilEvent } = await createRuntime({
+        cleanupOnMerge: true, projects: [checkouts[registered]], now: () => clock, cleanupGraceMs: GRACE_MS,
+        readArchiveState: async () => {
+          if (state.unreadable === 0) return state.archived ? 'archived' : 'active';
+          state.unreadable -= 1;
+          return 'unknown';
+        },
+      });
+      runtime.attach({ trackedItems: tracked, readers, readProviderRemote: readsThrough('origin') });
+      await runtime.watch({ sessionID: SESSION, directory: worktree, url: URL_7 });
+
+      move(pull({ state: 'merged', head: 'fix', headRepository: 'me/app', checks: null }));
+      expect(await untilEvent(() => runtime.snapshot().watches[0]?.status === 'waking')).toBe(true);
+      // An idle session before the cleanup had its chance still waits.
+      emit({ type: 'session.status', properties: { sessionID: SESSION, status: { type: 'idle' } } });
+      await runtime.flush();
+      expect(openCode.state.admitted).toEqual([]);
+
+      state.archived = archived;
+      clock += GRACE_MS;
+      emit({ type: 'session.status', properties: { sessionID: SESSION, status: { type: 'idle' } } });
+      expect(await untilEvent(() => runtime.snapshot().watches.length === 0)).toBe(true);
+      await runtime.flush();
+      return openCode.state.admitted.map((message) => message.metadata.events);
+    };
+
+    it('ends quietly when the cleanup archives the session', async () => {
+      expect(await mergeInCleanupWorktree({ archived: true })).toEqual([]);
+    });
+
+    it('wakes once when the session stays active, since the cleanup deferred or skipped the archive', async () => {
+      expect(await mergeInCleanupWorktree({ archived: false })).toEqual([['merged']]);
+    });
+
+    it('waits for the archive state through a failed read, then ends quietly when the cleanup archived the session', async () => {
+      expect(await mergeInCleanupWorktree({ archived: true, unreadable: 2 })).toEqual([]);
+    });
+
+    it('waits too when the project is a folder of the repository', async () => {
+      expect(await mergeInCleanupWorktree({ archived: true, registered: 'projectFolder' })).toEqual([]);
+    });
+  });
+
+  it('wakes on a merge when nothing will archive the session', async () => {
+    // The setting is on, but DIRECTORY is the project's own checkout, which the UI cleanup never archives.
     const { tracked, readers, move } = createTracked();
-    const { runtime, openCode, until } = await createRuntime({ cleanupOnMerge: true, now: () => ARM_AT });
+    const { runtime, openCode, until } = await createRuntime({ cleanupOnMerge: true });
     runtime.attach({ trackedItems: tracked, readers });
     await runtime.watch({ sessionID: SESSION, directory: DIRECTORY, url: URL_7 });
 
-    move(pull({ state: 'merged', checks: null, latestQueueRemoval: removal('terminal-removal', 10_000) }));
+    move(pull({ state: 'merged', checks: null }));
     expect(await until(() => runtime.snapshot().watches.length === 0)).toBe(true);
     await runtime.flush();
-    expect(openCode.state.admitted).toEqual([]);
+    expect(openCode.state.admitted.map((message) => message.metadata.events)).toEqual([['merged']]);
+  });
+
+  it.each([
+    ['a folder of the project\'s own checkout, on the merged branch', 'projectFolder', 'feature', 'me/app', ['project']],
+    ['a worktree on another branch', 'worktree', 'other', 'me/app', ['project']],
+    ['a worktree whose branch shares its name with someone else\'s fork branch', 'worktree', 'fix', 'someone/app', ['project']],
+    ['a worktree whose project reads its pull requests through another remote', 'worktree', 'fix', 'me/app', ['project'], readsThrough('upstream')],
+    ['a worktree that branch status cannot read', 'worktree', 'fix', 'me/app', ['project'], readsThrough(null)],
+    ['a worktree of a repository with no project', 'worktree', 'fix', 'me/app', []],
+    ['a worktree whose main checkout only holds another repository\'s project', 'worktree', 'fix', 'me/app', ['nested']],
+    ['a worktree that is a project of its own', 'worktree', 'fix', 'me/app', ['project', 'worktree']],
+  ])('wakes on a merge when the session is in %s, which the cleanup does not archive', async (_name, checkout, head, headRepository, projectKeys, readProviderRemote = readsThrough('origin')) => {
+    const checkouts = await createCheckouts();
+    const { tracked, readers, move } = createTracked();
+    const { runtime, openCode, until } = await createRuntime({ cleanupOnMerge: true, projects: projectKeys.map((key) => checkouts[key]) });
+    runtime.attach({ trackedItems: tracked, readers, readProviderRemote });
+    await runtime.watch({ sessionID: SESSION, directory: checkouts[checkout], url: URL_7 });
+
+    move(pull({ state: 'merged', head, headRepository, checks: null }));
+    expect(await until(() => runtime.snapshot().watches.length === 0)).toBe(true);
+    await runtime.flush();
+    expect(openCode.state.admitted.map((message) => message.metadata.events)).toEqual([['merged']]);
   });
 
   it('refuses what it cannot follow, with the reason', async () => {
@@ -615,10 +738,10 @@ describe('createPrWatchRuntime', () => {
     const gate = new Promise((resolve) => { release = resolve; });
     const checking = Promise.withResolvers();
     const { runtime, openCode } = await createRuntime({
-      isSessionArchived: async () => {
+      readArchiveState: async () => {
         checking.resolve();
         await gate;
-        return false;
+        return 'active';
       },
     });
     runtime.attach({ trackedItems: tracked, readers });

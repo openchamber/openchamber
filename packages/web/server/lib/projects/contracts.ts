@@ -93,6 +93,7 @@ export type ScheduledTaskSchedule =
 
 export type ScheduledTaskExecution = {
   prompt: string;
+  check?: string;
   providerID?: string;
   modelID?: string;
   variant?: string;
@@ -175,6 +176,7 @@ export interface ScheduledTaskInput {
 export interface ScheduledTaskStore extends ScheduledTaskConfig {
   upsertScheduledTask: (projectID: string, input: ScheduledTaskInput) => Promise<{ task: ScheduledTask; tasks: ScheduledTask[]; created: boolean }>;
   reconcileLoopTasks: (projectID: string, loops: Awaited<ReturnType<typeof discoverLoops>>) => Promise<ScheduledTask[]>;
+  isLoopCheckApproved?: (projectID: string, loopFile: string, check: string) => Promise<boolean>;
   listScheduledWorktreeCleanups: () => Promise<ScheduledWorktreeCleanup[]>;
   saveScheduledWorktreeCleanup: (projectID: string, record: Omit<ScheduledWorktreeCleanup, 'projectID'>) => Promise<ScheduledWorktreeCleanup>;
   finishScheduledWorktreeCleanup: (projectID: string, sessionID: string, remove: ((record: ScheduledWorktreeCleanup, resumingRemoval: boolean) => Promise<void>) | null, options: { signal: AbortSignal }) => Promise<boolean>;

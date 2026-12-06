@@ -62,6 +62,9 @@ window focus, acknowledgement deadlines, and document-navigation fallback.
   selected. Only synchronous selection notifications during a redirect replace history.
 - Message-focus requests accept plain identifier characters because session and
   message IDs pass through URLs into DOM attribute selectors.
+- Extension opens request focus in the primary chat on the connected runtime.
+  The main timeline consumes an open without an anchor as an explicit jump to
+  the end. A missing extension anchor also jumps to the end, silently.
 - Legacy settings section IDs remain intact during parsing because route
   application owns their mapping. Legacy non-chat `tab` values open context-panel
   surfaces while chat retains the main area.

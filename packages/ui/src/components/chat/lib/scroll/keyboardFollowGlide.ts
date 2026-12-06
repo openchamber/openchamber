@@ -60,7 +60,7 @@ export function createKeyboardFollowGlide(options: KeyboardFollowGlideOptions): 
         observer: ResizeObserver | null;
     } | null = null;
 
-    const contentNode = (): HTMLElement | null => scrollNode.querySelector<HTMLElement>(':scope > .legend-list-content-container');
+    const contentNode = (): HTMLElement | null => scrollNode.querySelector<HTMLElement>(':scope > .oc-transcript-content');
 
     const currentOffset = (element: HTMLElement): number => {
         const transform = getComputedStyle(element).transform;

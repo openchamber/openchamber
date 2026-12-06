@@ -127,7 +127,7 @@ describe('image.generate', () => {
   it('tells the agent what OpenCode refused', async () => {
     const failing = (error) => setup({ answer: () => { throw error; } }).generate({ prompt: 'x', path: '/tmp/never.png' }, {});
     await expect(failing(tagged('UnsupportedModelError'))).rejects.toMatchObject({ statusCode: 409, message: expect.stringContaining('cannot generate images') });
-    await expect(failing(tagged('ModelNotFoundError'))).rejects.toMatchObject({ statusCode: 409, message: expect.stringContaining('no longer available') });
+    await expect(failing(tagged('ModelNotFoundError', 'Model not found: openrouter/openai/gpt-image-2'))).rejects.toMatchObject({ statusCode: 409, message: 'Model not found: openrouter/openai/gpt-image-2. If this keeps happening, ask the user to choose another image model in Settings > General > OpenChamber Tools' });
     await expect(failing(tagged('ProviderRequestError', 'insufficient credits'))).rejects.toMatchObject({ statusCode: 502, message: 'The provider refused: insufficient credits' });
     await expect(setup({ answer: () => ({ images: [] }) }).generate({ prompt: 'x' }, {})).rejects.toMatchObject({ statusCode: 502 });
   });
@@ -136,7 +136,7 @@ describe('image.generate', () => {
     let attempts = 0;
     const answer = () => {
       attempts += 1;
-      if (attempts < 3) throw tagged('ModelNotFoundError');
+      if (attempts < 3) throw tagged('ModelNotFoundError', 'Model not found: openrouter/openai/gpt-image-2');
       return { images: [{ type: 'image', data: PNG.toString('base64'), mime: 'image/png' }] };
     };
     const directory = makeDir();

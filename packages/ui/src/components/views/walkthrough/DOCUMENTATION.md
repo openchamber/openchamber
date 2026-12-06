@@ -31,6 +31,9 @@ published pull request snapshots, comment origins and shared diff search.
   flashing as selected. Login gaps disable Generate without replacing the
   panel with a provider error; models known to lack structured output stay out
   of the choices.
+- A readiness refusal never disables Generate silently. Without a walkthrough it
+  replaces the panel with the blocker; with one on screen, a warning banner above
+  it names the same reason and the stale banner drops its Regenerate action.
 - Readiness belongs to the complete request, including its language instruction
   and model. Changing either requires a new read. An unselected subject loads
   nothing, and a new generated result clears visited stops because it defines
@@ -55,6 +58,10 @@ published pull request snapshots, comment origins and shared diff search.
   Marking a file reviewed collapses every run of that file in the walkthrough;
   when the file's hunks change or it leaves the scope, the mark clears and the
   file expands again.
+- Unreviewed files only hides the reviewed runs, including uncovered changes.
+  The explanation, contents and step navigation stay available. Find searches
+  the remaining runs and keeps their original identifiers so the same match
+  still opens the right file.
 - Export is available only while the panel shows the walkthrough: not behind a
   blocker or the generation stages, even when the store still holds a result. The header's download
   menu folds into More at narrow widths, and the phone offers the same choices

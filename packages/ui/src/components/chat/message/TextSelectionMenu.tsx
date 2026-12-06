@@ -23,7 +23,6 @@ import { useI18n } from '@/lib/i18n';
 import { getTypeToCommentText } from '@/lib/typeToComment';
 import { useCommentImagePaste } from '@/components/comments/useCommentImagePaste';
 import { useMessageTTS } from '@/hooks/useMessageTTS';
-import { useLiveActivityHold } from '@/hooks/useLiveActivityHold';
 import { useCommentQuoteRects } from '@/hooks/useCommentQuoteRects';
 import { useSelectionCommentHandoff } from '@/hooks/useSelectionCommentHandoff';
 import {
@@ -33,6 +32,7 @@ import {
 import { appendWithLineBreaks } from '../composer/text';
 import { SelectionApprovalButton } from './SelectionApprovalButton';
 import { SelectionCommentInput } from './SelectionCommentInput';
+import { useSelectionCommentState } from './useSelectionCommentState';
 import { GUEST_ITEM_MESSAGE_TEXT_MAX } from '@openchamber/sdk';
 import { GuestIcon } from '@/components/layout/GuestRailIcon';
 import { useGuestActions } from '@/hooks/useGuestSurfaces';
@@ -45,8 +45,9 @@ import { TooltipLabelWithShortcut } from '@/components/ui/action-toolbar';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { formatShortcutForDisplay, getEffectiveShortcutCombo } from '@/lib/shortcuts';
 import { frameRectInApp, onFrameSelection } from './frameSelection';
-import { ownsSelection } from './selectionOwner';
-import { captureChatQuoteAnchor, findChatQuoteRoots, findUiRenderQuoteRoot, resolveChatQuoteAnchor, type ChatQuoteAnchor } from '@/lib/chatQuoteAnchor';
+import { answerRootOfSelection, ownsSelection } from './selectionOwner';
+import { captureChatQuoteAnchor, findChatQuoteRoots, type ChatQuoteAnchor } from '@/lib/chatQuoteAnchor';
+import { useCommentAnchorRestore } from '@/hooks/useCommentAnchorRestore';
 import {
   DESKTOP_MENU_FALLBACK_HEIGHT_PX,
   DESKTOP_MENU_FALLBACK_WIDTH_PX,
@@ -59,7 +60,7 @@ interface TextSelectionMenuProps {
   containerRef: React.RefObject<HTMLElement | null>;
   readingKey: string;
   canReadAloud: boolean;
-  uiRenderSelection?: boolean;
+  answerSelection?: boolean;
   frameSelections?: boolean;
 }
 
@@ -85,7 +86,7 @@ const normalizeDistilledInsight = (insight: string): string => (
   insight.trim().replace(/^[-*+]\s+/, '').slice(0, PROJECT_NOTE_BODY_MAX_LENGTH)
 );
 
-const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef, readingKey, canReadAloud, frameSelections = false, uiRenderSelection = false }) => {
+const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef, readingKey, canReadAloud, frameSelections = false, answerSelection = false }) => {
   const guestActions = useGuestActions();
   const { t } = useI18n();
   const [position, setPosition] = React.useState<MenuPosition>({ x: 0, y: 0, placement: 'above', show: false });
@@ -93,12 +94,9 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
   const [selectedText, setSelectedText] = React.useState('');
   const [selectedTextMarkdown, setSelectedTextMarkdown] = React.useState('');
   const [selectedMessageId, setSelectedMessageId] = React.useState<string | null>(null);
-  const { isPlaying: isReading, play: playReading, stop: stopReading } = useMessageTTS(uiRenderSelection ? selectedMessageId ?? readingKey : readingKey);
+  const { isPlaying: isReading, play: playReading, stop: stopReading } = useMessageTTS(answerSelection ? selectedMessageId ?? readingKey : readingKey);
   const [selectedAnchor, setSelectedAnchor] = React.useState<ChatQuoteAnchor | null>(null);
-  const [commentMode, setCommentMode] = React.useState(false);
-  const commentModeRef = React.useRef(false);
-  const foldPagesShown = useLiveActivityHold(position.show);
-  const [commentText, setCommentText] = React.useState('');
+  const { commentMode, commentModeRef, commentText, setCommentMode, setCommentText, resetComment, isCommentProtected } = useSelectionCommentState();
   const pendingSelectionRef = React.useRef<SelectionPayload | null>(null);
   const { commentRects, setCommentRects, updateCommentRects } = useCommentQuoteRects(pendingSelectionRef, commentMode);
 
@@ -106,7 +104,8 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
   const { attachCitedImages, discardPastedImages, snapshotPastedImages, adoptPastedImages } = commentImagePaste;
   const isDraggingRef = React.useRef(false);
   const [isOpening, setIsOpening] = React.useState(false);
-  const [isAddingToNotes, setIsAddingToNotes] = React.useState(false);
+  const [notesBusy, setIsAddingToNotes] = React.useState(false);
+  const notesSelectionRef = React.useRef<SelectionPayload | null>(null);
   const menuRef = React.useRef<HTMLDivElement>(null);
   const menuWidthRef = React.useRef(DESKTOP_MENU_FALLBACK_WIDTH_PX);
   const menuHeightRef = React.useRef(DESKTOP_MENU_FALLBACK_HEIGHT_PX);
@@ -175,11 +174,9 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
     setSelectedTextMarkdown('');
     setSelectedMessageId(null);
     setSelectedAnchor(null);
-    setCommentMode(false);
-    commentModeRef.current = false;
-    setCommentText('');
+    resetComment();
     isMenuVisibleRef.current = false;
-  }, []);
+  }, [resetComment]);
 
   React.useEffect(() => hideMenu, [currentSessionId, newSessionDraftOpen, hideMenu]);
 
@@ -189,7 +186,7 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
     if (!mobileCommentActive && isMobile && commentModeRef.current) {
       hideMenu();
     }
-  }, [hideMenu, isMobile, mobileCommentActive]);
+  }, [commentModeRef, hideMenu, isMobile, mobileCommentActive]);
 
   const getDesktopPosition = React.useCallback((rect: DOMRect) => {
     const boundary = containerRef.current?.closest('[data-scrollbar="chat"], [data-selection-menu-boundary]');
@@ -208,42 +205,18 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
     };
   }, [containerRef]);
 
-  React.useEffect(() => {
-    const scope = containerRef.current;
-    const partId = selectedAnchor?.page?.kind === 'ui' ? selectedAnchor.page.partId : null;
-    if (!uiRenderSelection || !commentMode || !scope || !selectedMessageId || !partId || !selectedAnchor) return;
-    const selector = `[data-ui-render-message="${CSS.escape(selectedMessageId)}"][data-ui-render-part="${CSS.escape(partId)}"]`;
-    let frame: number | null = null;
-    const restore = () => {
-      frame = null;
-      const page = findUiRenderQuoteRoot(scope, selectedMessageId, partId);
-      const pending = pendingSelectionRef.current;
-      if (!page || !pending || (pending.range && page.contains(pending.range.startContainer))) return;
-      const range = resolveChatQuoteAnchor(page, selectedAnchor);
-      if (!range) return;
-      pending.range = range;
-      const rect = range.getBoundingClientRect();
+  useCommentAnchorRestore({
+    answers: answerSelection, scopeRef: containerRef, active: commentMode,
+    messageId: selectedMessageId, anchor: selectedAnchor, pendingRef: pendingSelectionRef,
+    onRestored: (rect) => {
       anchorRectRef.current = rect;
       updateCommentRects();
-      if (!isMobile) {
-        const boundary = scope.closest('[data-scrollbar="chat"], [data-selection-menu-boundary]')?.getBoundingClientRect();
-        setAnchorVisible(!boundary || (rect.bottom > boundary.top && rect.top < boundary.bottom));
-        setPosition((previous) => ({ ...previous, ...getDesktopPosition(rect) }));
-      }
-    };
-    const observer = new MutationObserver((records) => {
-      const relevant = records.some((record) => {
-        const target = record.target instanceof Element ? record.target : record.target.parentElement;
-        return target?.closest(selector) || [...record.addedNodes].some((node) => node instanceof Element && (node.matches(selector) || node.querySelector(selector)));
-      });
-      if (relevant && frame === null) frame = window.requestAnimationFrame(restore);
-    });
-    observer.observe(scope, { childList: true, subtree: true });
-    return () => {
-      observer.disconnect();
-      if (frame !== null) window.cancelAnimationFrame(frame);
-    };
-  }, [commentMode, containerRef, getDesktopPosition, isMobile, selectedAnchor, selectedMessageId, uiRenderSelection, updateCommentRects]);
+      if (isMobile) return;
+      const boundary = containerRef.current?.closest('[data-scrollbar="chat"], [data-selection-menu-boundary]')?.getBoundingClientRect();
+      setAnchorVisible(!boundary || (rect.bottom > boundary.top && rect.top < boundary.bottom));
+      setPosition((previous) => ({ ...previous, ...getDesktopPosition(rect) }));
+    },
+  });
 
   const addMarkdownToChat = React.useCallback((markdownText: string) => {
     const markdownBlock = wrapMarkdownSelectionForChat(markdownText);
@@ -352,15 +325,6 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
     };
   }, [followAnchor, isMobile, position.show]);
 
-  const foldPagesShownRef = React.useRef(foldPagesShown);
-  React.useLayoutEffect(() => {
-    if (foldPagesShownRef.current === foldPagesShown) return;
-    foldPagesShownRef.current = foldPagesShown;
-    if (!position.show || isMobile) return;
-    followAnchor();
-    if (commentModeRef.current) updateCommentRects();
-  }, [foldPagesShown, followAnchor, isMobile, position.show, updateCommentRects]);
-
   React.useEffect(() => {
     if (!position.show || isMobile) {
       return;
@@ -406,16 +370,7 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
     }
 
     const range = selection.getRangeAt(0);
-    if (uiRenderSelection) {
-      const element = range.startContainer instanceof Element ? range.startContainer : range.startContainer.parentElement;
-      const page = element?.closest('[data-ui-render-hoisted]');
-      if (!page || !page.contains(range.endContainer)) {
-        if (!isDraggingRef.current) hideMenu();
-        return;
-      }
-    }
-    
-    if (!ownsSelection(container, range)) {
+    if (answerSelection ? !container.contains(answerRootOfSelection(range)) : !ownsSelection(container, range)) {
       if (!isDraggingRef.current) {
         hideMenu();
       }
@@ -433,9 +388,7 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
       plainText: text,
       markdownText: rangeToMarkdown(range, text),
       rect,
-      messageId: uiRenderSelection
-        ? anchorElement?.closest('[data-ui-render-message]')?.getAttribute('data-ui-render-message') ?? null
-        : anchorElement?.closest('[data-message-id]')?.getAttribute('data-message-id') ?? null,
+      messageId: anchorElement?.closest('[data-message-id]')?.getAttribute('data-message-id') ?? null,
       range: measuredRange.cloneRange(),
     };
     replaced?.clear?.();
@@ -443,7 +396,7 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
     if (!isDraggingRef.current) {
       showMenu();
     }
-  }, [containerRef, hideMenu, showMenu, uiRenderSelection]);
+  }, [answerSelection, commentModeRef, containerRef, hideMenu, showMenu]);
 
   React.useEffect(() => {
     const container = containerRef.current;
@@ -452,12 +405,8 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
     const handleMouseDown = (event: MouseEvent) => {
       // SAFETY: a MouseEvent target inside the document is always a Node;
       // `contains` only needs that.
-      if (commentModeRef.current && menuRef.current?.contains(event.target as Node)) {
-        return;
-      }
-      if (mobileCommentActiveRef.current) {
-        return;
-      }
+      if (commentModeRef.current && menuRef.current?.contains(event.target as Node)) return;
+      if (mobileCommentActiveRef.current || isCommentProtected()) return;
       isDraggingRef.current = true;
       hideMenu();
     };
@@ -489,9 +438,7 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
     document.addEventListener('mouseup', handleMouseUp);
 
     const handleClickOutside = (e: MouseEvent) => {
-      if (mobileCommentActiveRef.current) {
-        return;
-      }
+      if (mobileCommentActiveRef.current || isCommentProtected()) return;
       if (
         menuRef.current &&
         !menuRef.current.contains(e.target as Node) &&
@@ -513,7 +460,7 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
       document.removeEventListener('mouseup', handleMouseUp);
       document.removeEventListener('mousedown', handleClickOutside);
     };
-  }, [containerRef, handleSelectionChange, hideMenu, showMenu]);
+  }, [commentModeRef, containerRef, handleSelectionChange, hideMenu, isCommentProtected, showMenu]);
 
   React.useEffect(() => {
     const container = containerRef.current;
@@ -522,7 +469,7 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
       const text = trimSelectionValue(selection.text);
       const isFrameSelection = Boolean(pendingSelectionRef.current && !pendingSelectionRef.current.range);
       if (!text && selection.dismiss) {
-        if (isFrameSelection) hideMenu();
+        if (isFrameSelection && !isCommentProtected()) hideMenu();
         return;
       }
       if (commentModeRef.current || mobileCommentActiveRef.current) return;
@@ -542,7 +489,7 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
       };
       showMenu();
     });
-  }, [containerRef, frameSelections, hideMenu, readingKey, showMenu]);
+  }, [commentModeRef, containerRef, frameSelections, hideMenu, isCommentProtected, readingKey, showMenu]);
 
   const handleAddToChat = React.useCallback(() => {
     if (!selectedTextMarkdown) return;
@@ -580,34 +527,27 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
     const pending = pendingSelectionRef.current;
     if (pending && !pending.range) return pending.anchor ?? null;
     if (!container || !pending?.range) return null;
-    if (uiRenderSelection) {
-      const element = pending.range.startContainer instanceof Element ? pending.range.startContainer : pending.range.startContainer.parentElement;
-      const page = element?.closest('[data-ui-render-part]');
-      const partId = page?.getAttribute('data-ui-render-part');
-      if (!page || !partId) return null;
-      const anchor = captureChatQuoteAnchor(page, pending.range);
-      return anchor ? { ...anchor, page: { partId, kind: 'ui' } } : null;
-    }
     const scope = container.closest('[data-scrollbar="chat"]');
     const roots = scope && pending.messageId ? findChatQuoteRoots(scope, pending.messageId) : [];
-    return captureChatQuoteAnchor(roots.includes(container) ? roots : [container], pending.range);
-  }, [containerRef, uiRenderSelection]);
+    return captureChatQuoteAnchor(answerSelection || roots.includes(container) ? roots : [container], pending.range);
+  }, [answerSelection, containerRef]);
 
   const openComment = React.useCallback((initialText: string) => {
     if (!selectedTextMarkdown) return;
+    activeAddToChatCleanupRef.current?.();
+    activeAddToChatCleanupRef.current = null;
     discardPastedImages();
     setSelectedAnchor(captureCommentAnchor());
     setCommentText(initialText);
     setCommentMode(true);
-    commentModeRef.current = true;
     updateCommentRects();
     window.getSelection()?.removeAllRanges();
-  }, [captureCommentAnchor, discardPastedImages, selectedTextMarkdown, updateCommentRects]);
+  }, [captureCommentAnchor, discardPastedImages, selectedTextMarkdown, setCommentMode, setCommentText, updateCommentRects]);
 
   const handleOpenComment = React.useCallback(() => openComment(''), [openComment]);
 
   useSelectionCommentHandoff({
-    handoffKey: currentSessionId && !uiRenderSelection && !frameSelections && !isMobile ? `${currentSessionId}:${readingKey}` : null,
+    handoffKey: currentSessionId && !answerSelection && !frameSelections && !isMobile ? `${currentSessionId}:${readingKey}` : null,
     containerRef,
     messageId: readingKey,
     readDraft: () => (commentMode && selectedAnchor ? {
@@ -618,10 +558,11 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
       pendingSelectionRef.current = { plainText: draft.plainText, markdownText: draft.markdownText, messageId: draft.messageId, rect: range.getBoundingClientRect(), range };
       showMenu();
       adoptPastedImages(draft.pastedImages);
+      activeAddToChatCleanupRef.current?.();
+      activeAddToChatCleanupRef.current = null;
       setSelectedAnchor(draft.anchor);
       setCommentText(draft.commentText);
       setCommentMode(true);
-      commentModeRef.current = true;
       updateCommentRects();
     },
   });
@@ -652,7 +593,6 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
     };
     setSelectedAnchor(quote.anchor);
     setCommentMode(true);
-    commentModeRef.current = true;
     updateCommentRects();
     window.getSelection()?.removeAllRanges();
     const opened = flushSync(() => (
@@ -661,7 +601,7 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
     if (!opened) {
       hideMenu();
     }
-  }, [captureCommentAnchor, hideMenu, mobileCommentController, selectedMessageId, selectedText, selectedTextMarkdown, updateCommentRects]);
+  }, [captureCommentAnchor, hideMenu, mobileCommentController, selectedMessageId, selectedText, selectedTextMarkdown, setCommentMode, updateCommentRects]);
 
   const handleAttachComment = React.useCallback(() => {
     const composerTarget = mobileCommentController?.getScope() ?? null;
@@ -720,6 +660,8 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
       return;
     }
 
+    const started = pendingSelectionRef.current;
+    notesSelectionRef.current = started;
     try {
       setIsAddingToNotes(true);
       const noteText = await summarizeSelectionForNotes(selectedTextMarkdown || selectedText, currentSessionId);
@@ -738,6 +680,7 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
         return;
       }
       toast.success(t('chat.textSelection.toast.addToNotesSuccess'));
+      if (pendingSelectionRef.current !== started) return;
       hideMenu();
       window.getSelection()?.removeAllRanges();
     } catch (error) {
@@ -749,6 +692,7 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
   }, [currentProjectRef, currentSessionId, hideMenu, selectedText, selectedTextMarkdown, t]);
 
   if (!position.show) return null;
+  const isAddingToNotes = notesBusy && notesSelectionRef.current === pendingSelectionRef.current;
 
   const commentHighlightOverlay = commentMode && commentRects && commentRects.length > 0
     ? createPortal(

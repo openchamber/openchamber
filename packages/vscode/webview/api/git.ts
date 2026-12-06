@@ -205,7 +205,8 @@ export const createVSCodeGitAPI = (): GitAPI => ({
     return sendBridgeMessage<GitStatus>('api:git/status', { directory, mode: options?.mode });
   },
 
-  revertGitFile: async (directory: string, filePath: string, options?: { scope?: 'all' | 'working' }): Promise<void> => {
+  revertGitFile: async (directory: string, filePath: string, options?: { scope?: 'all' | 'working' | 'unstaged' }): Promise<void> => {
+    if (options?.scope === 'unstaged') throw new Error('Reverting only unstaged changes is not supported in VS Code');
     await sendBridgeMessage('api:git/revert', { directory, path: filePath, scope: options?.scope });
   },
 
@@ -298,7 +299,7 @@ export const createVSCodeGitAPI = (): GitAPI => ({
       directory,
       method: 'POST',
       ...(payload || {}),
-    }, payload.createCommand ? { timeoutMs: 0 } : undefined);
+    }, { timeoutMs: 0 });
   },
 
   deleteGitWorktree: async (directory: string, payload: RemoveGitWorktreePayload): Promise<{ success: boolean }> => removeWorktreeThroughBridge(directory, payload),

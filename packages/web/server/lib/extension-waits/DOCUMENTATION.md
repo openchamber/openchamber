@@ -105,6 +105,13 @@ request, and each wait request carries that same idle stop.
   before the send because a second attempt would otherwise mint another and
   OpenCode would admit the wake twice.
 
+A wait may belong to a workflow trigger instead of a session
+(`../workflows/DOCUMENTATION.md`, *Triggers*): its `sessionID` is the
+trigger's own id. Before a wake is posted, `routeWake` (given by the server)
+is asked; it takes a trigger's wake and the wait ends as if delivered, and a
+throw is retried like a failed delivery. The server answers "not archived" for
+such an id. The extension sees that id as the wait's session.
+
 ## Persistence
 
 `<data-dir>/extension-waits.json`, written atomically, owner-readable only:

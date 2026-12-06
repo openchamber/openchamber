@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PERMISSION_MODES, isAutoAnsweringMode, isPermissionMode, toPermissionMode } from './modes.js';
+import { PERMISSION_MODES, isPermissionMode, toPermissionMode } from './modes.js';
 
 describe('permission modes', () => {
   it('keeps the ordered mode vocabulary', () => {
@@ -13,7 +13,6 @@ describe('permission modes', () => {
 
   it.each([undefined, null, '', 'always', 0, 1, true, false, {}, [], ['auto']])('rejects the non-mode %j', (value) => {
     expect(isPermissionMode(value)).toBe(false);
-    expect(isAutoAnsweringMode(value)).toBe(false);
     expect(toPermissionMode(value)).toBe(value === true ? 'auto' : value === false ? 'ask' : null);
   });
 
@@ -23,9 +22,4 @@ describe('permission modes', () => {
     expect(toPermissionMode('auto', legacyEnabledMode)).toBe('auto');
   });
 
-  it('auto-answers in safety and auto modes only', () => {
-    expect(isAutoAnsweringMode('ask')).toBe(false);
-    expect(isAutoAnsweringMode('safety')).toBe(true);
-    expect(isAutoAnsweringMode('auto')).toBe(true);
-  });
 });

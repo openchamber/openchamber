@@ -44,6 +44,7 @@ mock.module('@/stores/useConfigStore', () => ({
   invalidateConfigCatalogsForReload: () => undefined,
   selectCatalogLoadedForDirectory: () => false,
   selectConfigAgentsForDirectory: () => [],
+  selectProvidersForDirectory: () => [],
   invalidateConfigAgentsLoad: () => undefined,
   useConfigStore: {
     getState: () => ({ isConnected: true, hasEverConnected: true, settingsMessageStreamTransport: 'auto' }),

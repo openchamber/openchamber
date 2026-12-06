@@ -76,6 +76,8 @@ const { useSessionUIStore: sessionUI } = await import('@/sync/session-ui-store')
 const { useGlobalSessionsStore } = await import('@/stores/useGlobalSessionsStore');
 useGlobalSessionsStore.setState({ activeSessions: [first, second], archivedSessions: [], entityById: new Map([[first.id, first], [second.id, second]]) });
 const childStores = new ChildStoreManager();
+const { setActionRefs } = await import('@/sync/session-actions');
+setActionRefs(childStores, () => rootDirectory);
 const reads: Array<{ id: string; directory: string | null | undefined }> = [];
 const loader = new SessionMessageLoader(childStores, {
   runtimeKey: getRuntimeKey(),

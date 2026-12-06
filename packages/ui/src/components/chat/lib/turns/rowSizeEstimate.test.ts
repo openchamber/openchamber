@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import type { AssistantMessage, Metadata, Part, ReasoningPart, TextPart, ToolPart } from '@/lib/opencode/model';
 import { projectTurnRecords } from './projectTurnRecords';
 import { estimateTimelineRowSize, type RowSizeMetrics } from './rowSizeEstimate';
-import { buildTimelineRows, type TimelineRow } from './timelineRows';
+import { buildTimelineRows, deepExpansionKey, type TimelineRow } from './timelineRows';
 import type { TimelineEntry } from './timelineEntries';
 import type { ChatMessageEntry } from './types';
 
@@ -30,7 +30,7 @@ const rowsOf = (messages: ChatMessageEntry[], prompt = 'Explain'): TimelineRow[]
         ...messages,
     ]).turns[0]!;
     const entry: TimelineEntry = { kind: 'turn', key: `turn:${turn.turnId}`, turn, isLastTurn: true };
-    return buildTimelineRows([entry], { collapsedActivity: false, expandedTurns: new Map(), showReasoningTraces: true }, []);
+    return buildTimelineRows([entry], { expandedTurns: new Map([[turn.turnId, true], [deepExpansionKey(turn.turnId), true]]), showReasoningTraces: true }, []);
 };
 
 const messageRow = (rows: TimelineRow[], messageId: string) => rows.find((row) => row.kind === 'turn-message' && row.messageId === messageId)!;

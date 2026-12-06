@@ -88,13 +88,13 @@ export const createGoalInterruptions = ({ persistSessionGoal, parseGoalMetadata,
     void run();
   };
 
-  const pause = (sessionId: string, directory: string) => {
+  const pause = (sessionId: string, directory: string, reason: 'abort' | 'archive') => {
     const tick = activeTicks.get(sessionId);
     if (tick) tick.aborted = true;
     persist(pauses, sessionId, directory, null, (goal) => {
       if (goal?.status !== 'active') return null;
-      return { ...goal, status: 'paused', statusReason: 'paused after abort', updatedAt: Date.now() };
-    }, 'pause after abort failed');
+      return { ...goal, status: 'paused', statusReason: `paused after ${reason}`, updatedAt: Date.now() };
+    }, `pause after ${reason} failed`);
   };
 
   const rollback = (sessionId: string, directory: string, written: SessionGoal) => {

@@ -387,6 +387,15 @@ default and when to set it. Field names and JSON types carry the rest.
   `variant`, `returnResult`) state their default and an explicit "only when
   the user asks" rule so agents do not invent worktrees, goal mode, or result
   deliveries the user never requested.
+- `agent` has one exception to that rule: both descriptions tell the agent to
+  pass `build` for a task that edits files, because the default can be plan
+  and a worker started in plan cannot write anything. `session.create` without
+  an agent takes the project default, then the Chats or global default, then
+  OpenCode `default_agent`, then `build` (`resolveDefaultSelection` in
+  `../openchamber-sessions/routes.ts`). A scheduled task this tool creates in
+  a new session always names its model, so it skips those settings and gets OpenCode
+  `default_agent`, then `build`. The defaults themselves stay: sessions an
+  agent starts follow the same defaults as the user's own new chats.
 - `pullRequest` is a pull or merge request number in the project. The session
   starts in a worktree made from it the way the New worktree dialog makes one
   (`../git/DOCUMENTATION.md`, *Worktree creation from a GitHub pull request*);

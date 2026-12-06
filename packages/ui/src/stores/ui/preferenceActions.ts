@@ -9,10 +9,10 @@ export const createPreferenceActions: UIStoreSlice<
   | 'setTerminalCloseOnExit'
   | 'setTerminalOpenOnProjectAction'
   | 'setShowReasoningTraces'
-  | 'setStreamingAutoFollowEnabled'
   | 'setSessionRecapEnabled'
   | 'setSessionSuggestionEnabled'
   | 'setSessionWorkEnabled'
+  | 'setSessionWorkAutoDoneDays'
   | 'setSessionReviewOfferEnabled'
   | 'setSessionGoalEnabled'
   | 'setSessionGoalChecker'
@@ -21,7 +21,6 @@ export const createPreferenceActions: UIStoreSlice<
   | 'setSessionGoalDefaultBudget'
   | 'setCollapsibleThinkingBlocks'
   | 'setExpandReasoningWhileStreaming'
-  | 'setActivityRenderMode'
   | 'setShowDeletionDialog'
   | 'setAutoDeleteEnabled'
   | 'setMergedWorktreeCleanupEnabled'
@@ -76,7 +75,6 @@ export const createPreferenceActions: UIStoreSlice<
   | 'setCopyMessagesAsPlainText'
   | 'setImageExportTarget'
   | 'setShowToolFileIcons'
-  | 'setShowLiveActivityPreview'
   | 'setShowTurnChangedFiles'
   | 'setKeepEarlierReplies'
   | 'setTimeFormatPreference'
@@ -118,10 +116,6 @@ export const createPreferenceActions: UIStoreSlice<
     set({ showReasoningTraces: value });
   },
 
-  setStreamingAutoFollowEnabled: (value) => {
-    set({ streamingAutoFollowEnabled: value });
-  },
-
   setSessionRecapEnabled: (value) => {
     set({ sessionRecapEnabled: value });
   },
@@ -132,6 +126,11 @@ export const createPreferenceActions: UIStoreSlice<
 
   setSessionWorkEnabled: (value) => {
     set({ sessionWorkEnabled: value });
+  },
+
+  setSessionWorkAutoDoneDays: (days) => {
+    const normalized = Number.isFinite(days) ? Math.max(0, Math.min(365, Math.round(days))) : 0;
+    set({ sessionWorkAutoDoneDays: normalized });
   },
 
   setSessionReviewOfferEnabled: (value) => {
@@ -165,10 +164,6 @@ export const createPreferenceActions: UIStoreSlice<
 
   setExpandReasoningWhileStreaming: (value) => {
     set({ expandReasoningWhileStreaming: value });
-  },
-
-  setActivityRenderMode: (value) => {
-    set({ activityRenderMode: value });
   },
 
   setShowDeletionDialog: (value) => {
@@ -395,10 +390,6 @@ export const createPreferenceActions: UIStoreSlice<
 
   setShowToolFileIcons: (value) => {
     set({ showToolFileIcons: value });
-  },
-
-  setShowLiveActivityPreview: (value) => {
-    set({ showLiveActivityPreview: value });
   },
 
   setKeepEarlierReplies: (value) => {

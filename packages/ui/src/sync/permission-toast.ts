@@ -1,4 +1,5 @@
 import type { PermissionRequest } from '@/types/permission';
+import { safetyHoldOf } from '@/lib/permissionSafetyHold';
 
 type PermissionToastOptions = {
   permission: PermissionRequest;
@@ -30,7 +31,8 @@ export const showPermissionNeededToast = ({
   if (isViewed || !key || pendingIds.has(key)) return false;
 
   pendingIds.add(key);
-  const description = permission.message?.trim()
+  const ownMessage = safetyHoldOf(permission.message) ? '' : permission.message?.trim()
+  const description = ownMessage
     || permission.action.trim()
     || 'Agent needs your approval';
   show('Permission needed', {

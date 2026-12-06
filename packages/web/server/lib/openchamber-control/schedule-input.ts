@@ -1,9 +1,10 @@
-import { asNonEmptyString, isBoolean } from '../shared/guards.js';
+import { asNonEmptyString, isBoolean, isString } from '../shared/guards.js';
 import { OpenChamberControlError } from './error.js';
 import type { ControlInput } from './contracts.js';
 
 interface TaskExecution {
   prompt: string;
+  check?: string;
   providerID?: string;
   modelID?: string;
   agent?: string;
@@ -11,6 +12,7 @@ interface TaskExecution {
   useDefaults?: boolean;
   goalEnabled?: boolean;
   goalTokenBudget?: number;
+  permissionAutoAccept?: boolean;
 }
 
 type TaskSchedule =
@@ -89,6 +91,18 @@ const buildSchedule = (input: ControlInput): TaskSchedule => {
   return schedule;
 };
 
+const assertPermissionAutoAccept = (input: ControlInput, targetSessionId: ControlInput['targetSessionId']) => {
+  if (input.check !== undefined && input.check !== null && !isString(input.check)) {
+    throw new OpenChamberControlError('check must be a string', 400);
+  }
+  if (input.permissionAutoAccept !== undefined && !isBoolean(input.permissionAutoAccept)) {
+    throw new OpenChamberControlError('permissionAutoAccept must be a boolean', 400);
+  }
+  if (input.permissionAutoAccept === true && asNonEmptyString(targetSessionId)) {
+    throw new OpenChamberControlError('permissionAutoAccept applies to new task sessions; an existing-session target keeps its own permission mode', 400);
+  }
+};
+
 const assertWorktreeIsolation = (input: ControlInput, targetSessionId: ControlInput['targetSessionId']) => {
   for (const field of ['runInWorktree', 'cleanupWorktree'] as const) {
     if (input[field] !== undefined && !isBoolean(input[field])) {
@@ -131,9 +145,12 @@ export const buildScheduledTask = (input: ControlInput) => {
     },
   };
   if (hasText(input.agent)) task.execution.agent = input.agent.trim();
+  if (hasText(input.check)) task.execution.check = input.check.trim();
   if (hasText(input.variant)) task.execution.variant = input.variant.trim();
   if (input.goal === true) task.execution.goalEnabled = true;
   if (goalTokenBudget !== undefined) task.execution.goalTokenBudget = goalTokenBudget;
+  assertPermissionAutoAccept(input, targetSessionId);
+  if (input.permissionAutoAccept === true) task.execution.permissionAutoAccept = true;
   if (input.targetSessionId !== undefined) task.targetSessionId = targetSessionId ?? input.targetSessionId;
   if (input.runInWorktree === true) task.runInWorktree = true;
   if (input.cleanupWorktree === false) task.cleanupWorktree = false;
@@ -156,7 +173,7 @@ export const patchScheduledTask = (existing: ControlTask & { id: string }, input
     delete execution.variant;
     delete execution.useDefaults;
   }
-  for (const field of ['variant', 'agent'] as const) {
+  for (const field of ['variant', 'agent', 'check'] as const) {
     if (input[field] === undefined) continue;
     const value = asNonEmptyString(input[field]);
     if (value) execution[field] = value;
@@ -169,6 +186,11 @@ export const patchScheduledTask = (existing: ControlTask & { id: string }, input
       delete execution.goalEnabled;
       delete execution.goalTokenBudget;
     }
+  }
+  assertPermissionAutoAccept(input, input.targetSessionId === undefined ? existing.targetSessionId : input.targetSessionId);
+  if (isBoolean(input.permissionAutoAccept)) {
+    if (input.permissionAutoAccept) execution.permissionAutoAccept = true;
+    else delete execution.permissionAutoAccept;
   }
   if (input.goalTokenBudget !== undefined) {
     if (!execution.goalEnabled) throw new OpenChamberControlError('goalTokenBudget requires goal', 400);

@@ -4,6 +4,7 @@ import { shownRowsOf } from '@/lib/measure-shown-row';
 
 import { UiBlock } from '@/components/chat/uiBlocks/UiBlock';
 import { QuoteCommentMenu } from '@/components/comments/QuoteCommentMenu';
+import { useLockedQuoteComment } from '@/components/comments/useLockedQuoteComment';
 import { Icon } from '@/components/icon/Icon';
 import { ButtonTooltip, PRESSED_CLASS } from '@/components/ui/action-toolbar';
 import { Button } from '@/components/ui/button';
@@ -27,7 +28,8 @@ import { openExternalUrl } from '@/lib/url';
 import { cn } from '@/lib/utils';
 import { ArtifactMetaBar } from './ArtifactMetaBar';
 import { formatArtifactSize } from './artifactMeta';
-import { parseDelimitedText, setDelimitedField, shiftDelimitedColumn, shiftDelimitedRow, type TableDelimiter } from './delimitedText';
+import { parseDelimitedText, setDelimitedField, type TableDelimiter } from './delimitedText';
+import { reversalOf, shiftColumnChange, shiftRowChange, stepHistory, type TableEdit, type TableHistoryEntry } from './tableHistory';
 import { columnName } from '@/sync/document-attachments';
 import { markSeen, traceTableRows } from './cellTraces';
 import { chartProgram } from './tableChart';
@@ -257,15 +259,7 @@ export const TableGrid: React.FC<{
   const [active, setActive] = React.useState<CellPosition | null>(null);
   const [rangeEnd, setRangeEnd] = React.useState<CellPosition | null>(null);
   const [editor, setEditor] = React.useState<Editor | null>(null);
-  const [commentAnchor, setCommentAnchor] = React.useState<{ x: number; y: number } | null>(null);
-  const commenting = React.useRef(false);
-  const openComment = React.useCallback(() => {
-    commenting.current = true;
-  }, []);
-  const closeComment = React.useCallback(() => {
-    commenting.current = false;
-    setCommentAnchor(null);
-  }, []);
+  const { anchor: commentAnchor, setAnchor: setCommentAnchor, locked: lockedComment, commenting, open: openComment, close: closeComment, onDirtyChange: setCommentDirty } = useLockedQuoteComment();
   const [pressing, setPressing] = React.useState(false);
   const viewIndexOf = React.useMemo(() => new Map(viewRows.map((row, index) => [row, index])), [viewRows]);
   const range = React.useMemo(() => {
@@ -315,7 +309,7 @@ export const TableGrid: React.FC<{
     setActive(null);
     setRangeEnd(null);
     setCommentAnchor(null);
-  }, [query, valueFilters]);
+  }, [query, setCommentAnchor, valueFilters]);
 
   const restructure = (change: () => void) => {
     setSort(null);
@@ -468,7 +462,7 @@ export const TableGrid: React.FC<{
     const top = Math.max(frame.top + COMMENT_TOP_INSET, Math.min(...cells.map((cell) => cell.top)));
     const x = Math.min(window.innerWidth - COMMENT_EDGE_INSET, Math.max(COMMENT_EDGE_INSET, (left + right) / 2));
     setCommentAnchor({ x, y: top - 6 });
-  }, []);
+  }, [commenting, setCommentAnchor]);
   const canComment = Boolean(commentTarget);
   const isEditing = editor !== null;
   React.useEffect(() => {
@@ -487,7 +481,7 @@ export const TableGrid: React.FC<{
       window.clearTimeout(timer);
       document.removeEventListener('pointerdown', cancelOutside);
     };
-  }, [rangeName, canComment, pressing, isEditing, placeComment]);
+  }, [rangeName, canComment, pressing, isEditing, placeComment, setCommentAnchor]);
   const commentShown = commentAnchor !== null;
   React.useEffect(() => {
     if (!pressing) return;
@@ -500,12 +494,12 @@ export const TableGrid: React.FC<{
     };
   }, [pressing]);
   React.useEffect(() => {
-    if (!commentShown) commenting.current = false;
+    if (!commentShown && !lockedComment) commenting.current = false;
     const scroller = scrollRef.current;
     if (!commentShown || !scroller) return;
     scroller.addEventListener('scroll', placeComment, { passive: true });
     return () => scroller.removeEventListener('scroll', placeComment);
-  }, [commentShown, placeComment]);
+  }, [commentShown, commenting, lockedComment, placeComment]);
   const headingRow = pinnedRows > 0 ? rows[0] : header;
   const commentQuote = () => {
     if (!range) return '';
@@ -513,6 +507,7 @@ export const TableGrid: React.FC<{
     const heading = range.top === 0 && pinnedRows > 0 ? null : headingRow?.slice(range.left, range.right + 1);
     return `${place}:\n${toTsv(heading && heading.some(Boolean) ? [heading, ...rangeRows] : rangeRows)}`;
   };
+  const activeComment = lockedComment ?? (commentAnchor ? { key: rangeName, quote: commentQuote(), anchor: commentAnchor } : null);
 
   const onEditorKey = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
     event.stopPropagation();
@@ -742,14 +737,15 @@ export const TableGrid: React.FC<{
           <UiBlock source={selectionChart} complete />
         </div>
       ) : null}
-      {commentAnchor && commentTarget ? (
+      {activeComment && commentTarget ? (
         <QuoteCommentMenu
-          key={rangeName}
-          anchor={commentAnchor}
-          quote={commentQuote()}
+          key={activeComment.key}
+          anchor={activeComment.anchor}
+          quote={activeComment.quote}
           fileLabel={commentTarget.fileLabel}
           onOpen={openComment}
           onClose={closeComment}
+          onDirtyChange={(dirty) => setCommentDirty(dirty, () => (commentAnchor ? { key: rangeName, quote: commentQuote(), anchor: commentAnchor } : null))}
         />
       ) : null}
       {columnCount === 0 ? (
@@ -890,8 +886,8 @@ export const TableArtifact: React.FC<{
   onContentChange?: (content: string) => void;
 }> = ({ path, content, delimiter, sizeBytes, onContentChange }) => {
   const table = React.useMemo(() => parseDelimitedText(content, delimiter), [content, delimiter]);
-  const undoStack = React.useRef<string[]>([]);
-  const redoStack = React.useRef<string[]>([]);
+  const undoStack = React.useRef<TableHistoryEntry[]>([]);
+  const redoStack = React.useRef<TableHistoryEntry[]>([]);
   const ownChange = React.useRef(false);
   const [changedCells, setChangedCells] = React.useState<ReadonlySet<string>>(() => new Set());
   React.useEffect(() => {
@@ -918,38 +914,34 @@ export const TableArtifact: React.FC<{
     return table.truncated ? padded : [...padded, Array.from({ length: table.columnCount + 1 }, () => '')];
   }, [table, onContentChange]);
   const header = React.useMemo(() => (onContentChange ? [...table.header, ...Array.from({ length: table.columnCount + 1 - table.header.length }, () => '')] : table.header), [table, onContentChange]);
-  const restructure = (next: string) => {
-    undoStack.current.push(latest.current);
+  const pushStep = ({ change: edit, text }: TableEdit) => {
+    undoStack.current.push(reversalOf(edit, latest.current, text));
+    if (undoStack.current.length > MAX_UNDO) undoStack.current.shift();
     redoStack.current = [];
-    change(next);
+    change(text);
+  };
+  const travel = (from: React.RefObject<TableHistoryEntry[]>, to: React.RefObject<TableHistoryEntry[]>) => {
+    const step = stepHistory(from.current, latest.current, delimiter);
+    if (!step) return;
+    to.current.push(step.reversal);
+    change(step.text);
   };
   const rowLabels = React.useMemo(() => rows.map((_, index) => index + 2), [rows]);
+  const inputOf = (row: number, column: number) => (row < 0 ? header[column] : rows[row]?.[column]) ?? '';
   const editing: TableEditing | undefined = onContentChange ? {
     canEdit: () => true,
-    inputOf: (row, column) => (row < 0 ? header[column] : rows[row]?.[column]) ?? '',
+    inputOf,
     commit: (cells) => {
-      undoStack.current.push(latest.current);
-      if (undoStack.current.length > MAX_UNDO) undoStack.current.shift();
-      redoStack.current = [];
-      change(cells.reduce((text, cell) => setDelimitedField(text, delimiter, cell.row + 1, cell.column, cell.input), latest.current));
+      const edits = cells.map((cell) => ({ record: cell.row + 1, column: cell.column, expected: inputOf(cell.row, cell.column), value: cell.input }));
+      pushStep({ change: { kind: 'cells', cells: edits }, text: edits.reduce((text, cell) => setDelimitedField(text, delimiter, cell.record, cell.column, cell.value), latest.current) });
     },
-    undo: () => {
-      const previous = undoStack.current.pop();
-      if (previous === undefined) return;
-      redoStack.current.push(latest.current);
-      change(previous);
-    },
-    redo: () => {
-      const next = redoStack.current.pop();
-      if (next === undefined) return;
-      undoStack.current.push(latest.current);
-      change(next);
-    },
+    undo: () => travel(undoStack, redoStack),
+    redo: () => travel(redoStack, undoStack),
     structure: {
-      insertRow: (row) => restructure(shiftDelimitedRow(latest.current, delimiter, row + 1, 1)),
-      deleteRow: (row) => restructure(shiftDelimitedRow(latest.current, delimiter, row + 1, -1)),
-      insertColumn: (column) => restructure(shiftDelimitedColumn(latest.current, delimiter, column, 1)),
-      deleteColumn: (column) => restructure(shiftDelimitedColumn(latest.current, delimiter, column, -1)),
+      insertRow: (row) => pushStep(shiftRowChange(latest.current, delimiter, row + 1, 1)),
+      deleteRow: (row) => pushStep(shiftRowChange(latest.current, delimiter, row + 1, -1)),
+      insertColumn: (column) => pushStep(shiftColumnChange(latest.current, delimiter, column, 1)),
+      deleteColumn: (column) => pushStep(shiftColumnChange(latest.current, delimiter, column, -1)),
     },
   } : undefined;
   return (

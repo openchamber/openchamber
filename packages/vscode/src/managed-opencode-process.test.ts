@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { spawnManagedOpenCodeProcess } from './managed-opencode-process';
+import { createManagedProcessRegistry } from './opencodeProcessRegistry';
 
 const alive = (pid: number) => {
   try { process.kill(pid, 0); return true; } catch { return false; }
@@ -16,8 +17,6 @@ for (const mode of ['timeout', 'malformed', 'abort', 'ready', 'ready-stdio']) {
     const cwd = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-vscode-managed-'));
     const marker = path.join(cwd, 'pids');
     const registry = path.join(cwd, 'registry');
-    const previous = process.env.OPENCHAMBER_MANAGED_PROCESS_REGISTRY;
-    process.env.OPENCHAMBER_MANAGED_PROCESS_REGISTRY = registry;
     const descendant = `process.on('SIGTERM', () => {}); require('node:fs').appendFileSync(${JSON.stringify(marker)}, process.pid + '\\n'); process.stdout.write('ready'); setInterval(() => {}, 1000);`;
     let message = '';
     // OpenCode 2.x prints the line without the `opencode ` prefix.
@@ -33,6 +32,7 @@ for (const mode of ['timeout', 'malformed', 'abort', 'ready', 'ready-stdio']) {
     `;
     const controller = new AbortController();
     const server = spawnManagedOpenCodeProcess(process.execPath, ['-e', script], {
+      registry: createManagedProcessRegistry({ directory: registry }),
       cwd, env: process.env, port: 45678, timeoutMs: 1500,
       signal: controller.signal, sourceBinary: process.execPath, appBundleHint: '',
     });
@@ -66,8 +66,6 @@ for (const mode of ['timeout', 'malformed', 'abort', 'ready', 'ready-stdio']) {
     } finally {
       await server.close().catch(() => {});
       for (const pid of await readPids(marker)) if (alive(pid)) process.kill(pid, 'SIGKILL');
-      if (previous === undefined) delete process.env.OPENCHAMBER_MANAGED_PROCESS_REGISTRY;
-      else process.env.OPENCHAMBER_MANAGED_PROCESS_REGISTRY = previous;
       await fs.rm(cwd, { recursive: true, force: true });
     }
   });

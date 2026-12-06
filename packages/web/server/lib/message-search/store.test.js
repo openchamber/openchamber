@@ -135,17 +135,38 @@ describe.skipIf(!open)('message search store', () => {
     store.close();
   });
 
-  it('counts a reply and its reasoning as one distinct message match', () => {
-    const store = openMessageSearchStore(open(':memory:'));
-    seedSession(store, 'a');
-    store.putMessages([
-      { id: 'reply', messageId: 'reply', sessionId: 'a', role: 'assistant', createdAt: 2, text: 'common answer' },
-      { id: 'reply:reasoning', messageId: 'reply', sessionId: 'a', role: 'reasoning', createdAt: 2, text: 'common thought' },
-      { id: 'prompt', messageId: 'prompt', sessionId: 'a', role: 'user', createdAt: 1, text: 'common request' },
-    ]);
+  it('migrates schema 4 to 5 by purging reasoning rows and vacuuming the database', () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'message-search-v4-'));
+    try {
+      const file = path.join(directory, 'message-search.sqlite');
+      const legacy = open(file);
+      legacy.exec(`CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+        CREATE TABLE sessions (id TEXT PRIMARY KEY, directory TEXT NOT NULL, title TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL DEFAULT 0, revert_id TEXT, user_cursor TEXT, assistant_cursor TEXT, user_anchor TEXT, assistant_anchor TEXT, synced_updated_at INTEGER, archived_at INTEGER, lifecycle_known INTEGER NOT NULL DEFAULT 0);
+        CREATE TABLE messages (seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, message_id TEXT NOT NULL, session_id TEXT NOT NULL, role TEXT NOT NULL, created_at INTEGER NOT NULL, text TEXT NOT NULL);
+        CREATE VIRTUAL TABLE messages_fts USING fts5(text, content='messages', content_rowid='seq', tokenize='trigram');
+        CREATE TRIGGER messages_ai AFTER INSERT ON messages BEGIN INSERT INTO messages_fts (rowid, text) VALUES (new.seq, new.text); END;
+        CREATE TRIGGER messages_ad AFTER DELETE ON messages BEGIN INSERT INTO messages_fts (messages_fts, rowid, text) VALUES ('delete', old.seq, old.text); END;
+        CREATE TRIGGER messages_au AFTER UPDATE OF text ON messages BEGIN INSERT INTO messages_fts (messages_fts, rowid, text) VALUES ('delete', old.seq, old.text); INSERT INTO messages_fts (rowid, text) VALUES (new.seq, new.text); END;`);
+      legacy.run("INSERT INTO meta (key, value) VALUES ('schema', '4')");
+      legacy.run("INSERT INTO meta (key, value) VALUES ('reasoning', '1')");
+      legacy.run("INSERT INTO sessions (id, directory, title, lifecycle_known) VALUES ('a', '/repo/a', 'A', 1)");
+      legacy.run("INSERT INTO messages (id, message_id, session_id, role, created_at, text) VALUES ('reply', 'reply', 'a', 'assistant', 2, 'kept answer')");
+      legacy.run("INSERT INTO messages (id, message_id, session_id, role, created_at, text) VALUES ('reply:reasoning', 'reply', 'a', 'reasoning', 2, 'purged thought')");
+      legacy.close();
 
-    expect(groupedPage(store, null, { includeReasoning: true }).hits[0].matchCount).toBe(2);
-    store.close();
+      const migrated = openMessageSearchStore(open(file));
+      expect(migrated.search({ match: toMatchExpression('purged'), limit: 20 })).toEqual([]);
+      expect(migrated.search({ match: toMatchExpression('kept'), limit: 20 })).toHaveLength(1);
+      expect(migrated.counts()).toMatchObject({ sessions: 1, messages: 1 });
+      migrated.close();
+
+      const inspected = open(file);
+      expect(inspected.get("SELECT value FROM meta WHERE key = 'schema'").value).toBe('5');
+      expect(inspected.get("SELECT value FROM meta WHERE key = 'reasoning'")).toBeNull();
+      inspected.close();
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
   });
 
   it('rolls back an interrupted schema 3 migration and reopens with rows and cursors intact', () => {

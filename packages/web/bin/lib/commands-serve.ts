@@ -23,6 +23,7 @@ import {
 } from '../cli-output.js';
 import type { CliOptions } from './cli-args.js';
 import type { CliNotice } from './cli-process.js';
+import { captureLaunchEnv } from './cli-launch-env.js';
 import { isString } from '../../server/lib/shared/object-guards.js';
 
 export interface ServeOptions extends Partial<Omit<CliOptions, 'port' | 'host' | 'uiPassword' | 'apiOnly'>> {
@@ -396,6 +397,7 @@ async function serveCommand(options: ServeOptions) {
       launchMode: 'daemon',
       uiPassword: effectiveUiPassword,
       apiOnly: options.apiOnly === true,
+      launchEnv: captureLaunchEnv(childBaseEnv),
     }, emitNotice);
 
     const serveResult = {

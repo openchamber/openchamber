@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { mergeDevServerCandidates, placeDevServerCandidates } from './devServers';
+import { groupDevServersByFolder, mergeDevServerCandidates, placeDevServerCandidates } from './devServers';
 
 const discovered = [
   { port: 3000, url: 'http://localhost:3000/', command: 'node' },
@@ -126,7 +126,22 @@ describe('placing dev servers', () => {
   test('names the project or worktree folder, even from a subfolder', () => {
     const [placed] = place([server(5173, '/wt/app/feature/packages/web')]);
     expect(placed?.folderName).toBe('feature');
+    expect(placed?.folderIsWorktree).toBe(true);
     expect(placed?.outsideWork).toBe(false);
+  });
+
+  test('names a folder the way the sidebar does, by its label', () => {
+    const placed = placeDevServerCandidates({
+      candidates: [server(3000, '/work/app'), server(4000, '/wt/app/feature')],
+      folders: [
+        { path: '/work/app', projectPath: '/work/app', label: 'OpenChamber' },
+        { path: '/wt/app/feature', projectPath: '/work/app', label: 'Faster startup' },
+      ],
+      directory: '/work/app',
+    });
+    expect(placed.map((entry) => [entry.folderName, entry.folderIsWorktree])).toEqual([
+      ['OpenChamber', false], ['Faster startup', true],
+    ]);
   });
 
   test('marks servers started outside every project', () => {
@@ -175,6 +190,39 @@ describe('placing dev servers', () => {
     });
     expect(placed.map((entry) => [entry.port, entry.notWebPage])).toEqual([
       [5000, false], [3000, false], [4000, true], [6000, false],
+    ]);
+  });
+
+  test('sets aside a browser debugging port, unless it announced itself', () => {
+    const placed = placeDevServerCandidates({
+      candidates: [
+        { ...server(9222, '/wt/app/feature'), command: 'Google Chrome H' },
+        { ...server(9223, '/wt/app/feature'), command: 'Arc' },
+        { ...server(5174, '/wt/app/feature'), command: 'arc-api' },
+        { ...server(9224, '/wt/app/feature', true), command: 'Chromium' },
+        { ...server(5173, '/wt/app/feature'), command: 'node' },
+      ],
+      folders,
+      directory: '/wt/app/feature',
+    });
+    expect(placed.map((entry) => [entry.port, entry.browserProcess])).toEqual([
+      [9224, false], [5173, false], [5174, false], [9222, true], [9223, true],
+    ]);
+  });
+
+  test('groups servers by work folder in placement order, unplaced last', () => {
+    const groups = groupDevServersByFolder(place([
+      server(3000, '/work/site'),
+      server(4000),
+      server(5000, '/work/app'),
+      server(6000, '/wt/app/feature'),
+      server(6001, '/wt/app/feature/web'),
+    ]));
+    expect(groups.map((group) => [group.folderName, group.servers.map((entry) => entry.port)])).toEqual([
+      ['feature', [6000, 6001]],
+      ['app', [5000]],
+      ['site', [3000]],
+      [null, [4000]],
     ]);
   });
 

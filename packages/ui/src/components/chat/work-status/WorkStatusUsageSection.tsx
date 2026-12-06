@@ -9,15 +9,55 @@ import { preloadProviderLogos } from '@/hooks/useProviderLogo';
 import { compactQuotaValueLabel, formatQuotaResetLabel, formatQuotaResetShort, formatQuotaWindowValueLabel, isExtensionQuotaProviderId } from '@/lib/quota';
 import { useQuotaAutoRefresh, useQuotaStore } from '@/stores/useQuotaStore';
 import { useUIStore } from '@/stores/useUIStore';
-import { useUsageProviderGroups } from '@/components/usage/usageGroups';
+import { useUsageProviderGroups, type UsageProviderGroup } from '@/components/usage/usageGroups';
 import { UsageGiftResetButton } from '@/components/usage/UsageGiftResetButton';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { pickUsageHeadline } from './usageHeadline';
 import { WorkStatusRow, WorkStatusCollapsibleSection, WorkStatusValue } from './WorkStatusPrimitives';
 import { useReportWorkStatusPresence } from './presenceContext';
+import { WorkStatusTouchContext } from './touchContext';
 import { usageValueTone } from './usageValueTone';
 
+const UsageProviderRows: React.FC<React.PropsWithChildren<{
+  group: UsageProviderGroup;
+  className?: string;
+}>> = ({ group, className, children }) => {
+  const bodyId = React.useId();
+  const touch = React.useContext(WorkStatusTouchContext);
+  const sectionId = `usage:provider:${group.providerId}`;
+  const expanded = useUIStore((state) => state.workStatusExpandedSections[sectionId]) ?? true;
+  const setExpanded = useUIStore((state) => state.setWorkStatusSectionExpanded);
+  const hasRows = group.rows.length > 0;
+  const status = hasRows ? null : group.status;
 
+  return (
+    <>
+      <WorkStatusRow
+        className={className}
+        leading={<QuotaProviderLogo providerId={group.providerId} className="size-[13px] shrink-0 text-muted-foreground" tint />}
+        label={status ? (
+          <span className="flex min-w-0 items-center gap-2">
+            <span className="min-w-0 truncate text-foreground">{group.providerName}</span>
+            <span dir="auto" className="ms-auto max-w-[calc(100%-2rem)] shrink-0 truncate">{status}</span>
+          </span>
+        ) : (
+          <span className="flex min-w-0 items-center gap-2">
+            <span className="min-w-0 truncate text-foreground">{group.providerName}</span>
+            {group.accountLabel ? (
+              <span className="min-w-0 shrink-[9999] truncate">{group.accountLabel}</span>
+            ) : null}
+          </span>
+        )}
+        tooltip={status ?? (group.accountLabel || (isExtensionQuotaProviderId(group.providerId) ? group.providerName : undefined))}
+        onClick={hasRows ? () => setExpanded(sectionId, !expanded) : undefined}
+        expanded={hasRows ? expanded : undefined}
+        controlsId={hasRows ? bodyId : undefined}
+        value={hasRows ? <Icon name={expanded ? 'arrow-down-s' : 'arrow-right-s'} className={cn(touch ? 'size-3.5' : 'size-[13px]', 'text-muted-foreground rtl:-scale-x-100')} /> : undefined}
+      />
+      {hasRows ? <div id={bodyId} hidden={!expanded}>{children}</div> : null}
+    </>
+  );
+};
 
 export const WorkStatusUsageSection: React.FC<{ visible?: boolean }> = ({ visible = true }) => {
   const { t } = useI18n();
@@ -93,25 +133,7 @@ export const WorkStatusUsageSection: React.FC<{ visible?: boolean }> = ({ visibl
       )}
     >
       {groups.map((group, groupIndex) => (
-        <React.Fragment key={group.providerId}>
-          <WorkStatusRow
-            className={groupIndex > 0 ? 'mt-2' : undefined}
-            leading={<QuotaProviderLogo providerId={group.providerId} className="size-[13px] shrink-0 text-muted-foreground" tint />}
-            label={group.status && group.rows.length === 0 ? (
-              <span className="flex min-w-0 items-center gap-2">
-                <span className="min-w-0 truncate text-foreground">{group.providerName}</span>
-                <span dir="auto" className="ms-auto max-w-[calc(100%-2rem)] shrink-0 truncate">{group.status}</span>
-              </span>
-            ) : (
-              <span className="flex min-w-0 items-center gap-2">
-                <span className="shrink-0 text-foreground">{group.providerName}</span>
-                {group.accountLabel ? (
-                  <span className="min-w-0 truncate" title={group.accountLabel}>{group.accountLabel}</span>
-                ) : null}
-              </span>
-            )}
-            tooltip={group.status && group.rows.length === 0 ? group.status : undefined}
-          />
+        <UsageProviderRows key={group.providerId} group={group} className={groupIndex > 0 ? 'mt-2' : undefined}>
           {group.rows.map((row) => {
             const displayPercent = displayMode === 'remaining'
               ? row.window.remainingPercent
@@ -153,7 +175,7 @@ export const WorkStatusUsageSection: React.FC<{ visible?: boolean }> = ({ visibl
               />
             );
           })}
-        </React.Fragment>
+        </UsageProviderRows>
       ))}
     </WorkStatusCollapsibleSection>
   );

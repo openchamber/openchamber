@@ -31,6 +31,7 @@ export interface RelayHostOptions {
   getLocalPort?: () => number;
   onStatus?: (status: RelayHostStatus) => void;
   onShareState?: (shareId: string) => void;
+  onHookEvent?: () => void;
   logger?: Pick<Console, 'warn'> & Partial<Pick<Console, 'info'>>;
   createSocket?: (url: string) => RelayWebSocket<Buffer>;
   batchWindowMs?: number;
@@ -57,6 +58,7 @@ const isConnectionId = (value: unknown): value is string => typeof value === 'st
 const isNonemptyConnectionId = (value: unknown): value is string => typeof value === 'string' && value.length > 0;
 
 const shareStateMessageSchema = z.object({ type: z.literal('share-state'), shareId: z.string().min(1) });
+const hookEventMessageSchema = z.object({ type: z.literal('hook-event') });
 
 const relayRetireSchema = z.object({ type: z.literal('relay-retire'), code: z.number().int(), reason: z.string().catch('') });
 const parseRelayRetire = (raw: string) => {
@@ -122,7 +124,7 @@ const defaultRelaySocket = (url: string) => {
   return new WebSocket(url, { agent: secure ? https.globalAgent : http.globalAgent });
 };
 
-export const startRelayHost = ({ relayUrl, identity, localPort, getLocalPort, onStatus, onShareState, logger = console, createSocket = defaultRelaySocket, batchWindowMs, batch, flowControl }: RelayHostOptions) => {
+export const startRelayHost = ({ relayUrl, identity, localPort, getLocalPort, onStatus, onShareState, onHookEvent, logger = console, createSocket = defaultRelaySocket, batchWindowMs, batch, flowControl }: RelayHostOptions) => {
   const { version }: { version?: unknown } = createRequire(import.meta.url)(webPackagePaths.packageJson);
   const platform = process.env.OPENCHAMBER_RUNTIME || 'web';
   const resolveLocalPort = getLocalPort ?? (() => localPort);
@@ -432,6 +434,14 @@ export const startRelayHost = ({ relayUrl, identity, localPort, getLocalPort, on
         onShareState?.(shareState.data.shareId);
       } catch (error) {
         logger.warn?.(`[Relay] share-state listener failed: ${describeRelayError(error)}`);
+      }
+      return;
+    }
+    if (hookEventMessageSchema.safeParse(message).success) {
+      try {
+        onHookEvent?.();
+      } catch (error) {
+        logger.warn?.(`[Relay] hook-event listener failed: ${describeRelayError(error)}`);
       }
     }
   };

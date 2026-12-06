@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { createProjectIdFromPath, projectConfigFileStemOf } from '../projects/project-id.js';
+import { PLAN_FILE_MAX_BYTES } from './plan-file.js';
 import { createProjectContextRuntime, parsePlanMarkdown } from './runtime.js';
 
 const PROJECT_ID = 'path_dGVzdA';
@@ -229,6 +230,38 @@ describe('readContext', () => {
       sharedPlansDir: null,
       notesTodosStore: expect.stringMatching(/^local:/),
     });
+  });
+
+  test('an unknown shared plans folder is reported apart from the notes, todos and personal plans', async () => {
+    const sharedDir = path.join(projectsDirPath, 'shared');
+    let broken = false;
+    const shared = createProjectContextRuntime({
+      fsPromises, path, projectsDirPath, createId: () => `plan-${++idCounter}`,
+      resolveSharedPlansDir: async () => {
+        if (broken) throw new Error('.openchamber/project.json is invalid: invalid JSON');
+        return sharedDir;
+      },
+    });
+    await shared.createNote(PROJECT_ID, { body: 'Keep me' });
+    const { plan: moved } = await shared.createPlan(PROJECT_ID, { title: 'Moved', body: '- step' });
+    await shared.sharePlan(PROJECT_ID, moved.id);
+    await shared.saveTodos(PROJECT_ID, [{ id: 't1', text: 'Linked', completed: false, createdAt: 1, planId: moved.id }]);
+    broken = true;
+
+    const context = await shared.readContext(PROJECT_ID);
+    expect(context.notes.map((note) => note.body)).toEqual(['Keep me']);
+    expect(context.plans).toEqual([]);
+    expect(context.sharedPlansDir).toBeNull();
+    expect(context.sharedPlansError).toBe('.openchamber/project.json is invalid: invalid JSON');
+
+    const { plan: personal } = await shared.createPlan(PROJECT_ID, { title: 'Personal', body: '' });
+    expect(personal.title).toBe('Personal');
+
+    // Deleting the moved plan cannot reach its file, so its links stay.
+    await expect(shared.deletePlan(PROJECT_ID, moved.id)).rejects.toThrow('invalid JSON');
+    broken = false;
+    expect((await shared.readContext(PROJECT_ID)).todos).toMatchObject([{ id: 't1', planId: moved.id }]);
+    expect((await shared.readContext(PROJECT_ID)).plans.map((plan) => plan.id)).toContain(moved.id);
   });
 
   test('malformed stored context fails instead of reading as empty', async () => {
@@ -870,6 +903,49 @@ describe('shared plans', () => {
     expect(read.path).toBe(path.join(sharedDir, 'roadmap.md'));
     expect(await sharedRuntime.readPlan(PROJECT_ID, 'shared:missing.md')).toBeNull();
     expect(await sharedRuntime.readPlan(PROJECT_ID, 'shared:../escape.md')).toBeNull();
+  });
+
+  test('a shared plan replaced by a symbolic link is neither read nor written through', async () => {
+    const outside = path.join(projectsDirPath, 'outside.md');
+    await fsPromises.mkdir(sharedDir, { recursive: true });
+    await fsPromises.writeFile(outside, '# Private\n');
+    await fsPromises.writeFile(path.join(sharedDir, 'team.md'), '# Team\n');
+    const { plan } = await sharedRuntime.createPlan(PROJECT_ID, { title: 'Moved', body: '' });
+    const moved = await sharedRuntime.sharePlan(PROJECT_ID, plan.id);
+    const movedFile = path.join(sharedDir, moved.plan.file);
+    for (const file of [path.join(sharedDir, 'team.md'), movedFile]) {
+      await fsPromises.rm(file);
+      await fsPromises.symlink(outside, file);
+    }
+
+    expect(await sharedRuntime.readPlan(PROJECT_ID, 'shared:team.md')).toBeNull();
+    expect(await sharedRuntime.readPlan(PROJECT_ID, plan.id)).toBeNull();
+    expect(await sharedRuntime.updatePlan(PROJECT_ID, 'shared:team.md', { raw: '# Overwritten\n' })).toBeNull();
+    expect(await sharedRuntime.updatePlan(PROJECT_ID, plan.id, { raw: '# Overwritten\n' })).toBeNull();
+    expect(await sharedRuntime.unsharePlan(PROJECT_ID, 'shared:team.md')).toBeNull();
+    const context = await sharedRuntime.readContext(PROJECT_ID);
+    expect(context.plans.map((entry) => entry.id)).toEqual([plan.id]);
+    expect(context.plans[0].progress).toBeUndefined();
+    expect(await fsPromises.readFile(outside, 'utf8')).toBe('# Private\n');
+  });
+
+  test('sharing never writes through a dangling link in the shared folder', async () => {
+    const outside = path.join(projectsDirPath, 'created-outside.md');
+    await fsPromises.mkdir(sharedDir, { recursive: true });
+    const { plan } = await sharedRuntime.createPlan(PROJECT_ID, { title: 'Plan', body: '' });
+    const file = (await sharedRuntime.readContext(PROJECT_ID)).plans[0].file;
+    await fsPromises.symlink(outside, path.join(sharedDir, file));
+
+    const moved = await sharedRuntime.sharePlan(PROJECT_ID, plan.id);
+    expect(moved.plan.file).not.toBe(file);
+    await expect(fsPromises.access(outside)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  test('opening a shared plan larger than the limit fails instead of loading all of it', async () => {
+    await fsPromises.mkdir(sharedDir, { recursive: true });
+    await fsPromises.writeFile(path.join(sharedDir, 'huge.md'), `# Huge\n${'x'.repeat(PLAN_FILE_MAX_BYTES)}`);
+    await expect(sharedRuntime.readPlan(PROJECT_ID, 'shared:huge.md')).rejects.toThrow('larger than');
+    expect((await sharedRuntime.readContext(PROJECT_ID)).plans.map((entry) => entry.title)).toEqual(['Huge']);
   });
 
   test('a missing shared folder lists nothing; no folder configured lists nothing', async () => {

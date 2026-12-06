@@ -2,6 +2,13 @@ import type { JsonValue } from './contract.ts';
 
 export type GuestLoadState = 'loading' | 'ready' | 'error';
 export type GuestProject = { id: string; name: string; directory: string };
+
+export const GUEST_PROJECT_ICON_MAX_BYTES = 262144;
+export const GUEST_PROJECT_ICON_DATA_URL_MAX = 400_000;
+
+export type GuestProjectIcon =
+  | { kind: 'image'; mime: string; dataUrl: string; background: string | null }
+  | { kind: 'symbol'; symbol: string; color: string | null };
 export type GuestWorktree = {
   directory: string;
   name: string;

@@ -158,8 +158,8 @@ export const parseRecentEfforts = fromSchema(
       const unique = Array.from(new Set(parsed.data.map(String)));
       if (unique.length > 0) result[key] = unique.slice(0, 5);
     }
-    return result;
-  }).refine((record) => Object.keys(record).length > 0),
+    return Object.keys(result).length > 0 || Object.keys(record).length === 0 ? result : null;
+  }).pipe(z.record(z.string(), z.array(z.string()))),
 );
 
 export const parseLastUsedEfforts = fromSchema(
@@ -175,8 +175,8 @@ export const parseLastUsedEfforts = fromSchema(
       const parsed = nonEmptyTrimmed.safeParse(effort);
       if (parsed.success) result[normalizedKey] = parsed.data;
     }
-    return result;
-  }).refine((record) => Object.keys(record).length > 0),
+    return Object.keys(result).length > 0 || Object.keys(record).length === 0 ? result : null;
+  }).pipe(z.record(z.string(), z.string().nullable())),
 );
 
 export const parseShortcutOverrides = fromSchema(
@@ -399,23 +399,14 @@ export const parseFollowUpBehavior: SettingsParser<'steer' | 'queue'> = (value, 
   return legacy.data ? 'queue' : 'steer';
 };
 
-const chatWidthSchema = z.enum(['default', 'wider', 'full']);
+const chatWidthSchema = z.enum(['default', 'wider', 'full']).transform((width) => (width === 'full' ? 'wider' : width));
 
-export const parseChatWidth: SettingsParser<'default' | 'wider' | 'full'> = (value, raw) => {
+export const parseChatWidth: SettingsParser<'default' | 'wider'> = (value, raw) => {
   const direct = chatWidthSchema.safeParse(value);
   if (direct.success) return direct.data;
   const legacy = z.boolean().safeParse(raw.wideChatLayoutEnabled);
   if (!legacy.success) return undefined;
-  return legacy.data ? 'full' : 'default';
-};
-
-const activityRenderModeSchema = trimmed.pipe(z.enum(['collapsed', 'text', 'grouped', 'summary'])
-  .transform((mode) => (mode === 'text' ? 'grouped' : mode)));
-
-export const parseActivityRenderMode: SettingsParser<'collapsed' | 'grouped' | 'summary'> = (value, raw) => {
-  if (raw.chatRenderMode === 'sorted') return 'collapsed';
-  const direct = activityRenderModeSchema.safeParse(value);
-  return direct.success ? direct.data : undefined;
+  return legacy.data ? 'wider' : 'default';
 };
 
 export const parseKeepEarlierReplies: SettingsParser<boolean> = (value, raw) => {

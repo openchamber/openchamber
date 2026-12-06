@@ -2,6 +2,7 @@
 import React from 'react';
 
 import { ClockPausedContext } from './clockPausedContext';
+import { everyDelay } from '@/lib/timing/everyDelay';
 
 const BEAT_MS = 250;
 const BEATS_PER_SECOND = 4;
@@ -12,7 +13,7 @@ type Subscriber = { rate: Rate; notify: (now: number, step: number) => void };
 
 const subscribers = new Set<Subscriber>();
 let beat = 0;
-let timerId: number | null = null;
+let cancelTimer: (() => void) | undefined;
 let timerMs = 0;
 
 const stepOf = (rate: Rate): number => (rate === 'beat' ? beat : Math.floor(beat / BEATS_PER_SECOND));
@@ -27,7 +28,7 @@ const onTimer = () => {
 };
 
 const syncTimer = () => {
-    if (typeof window === 'undefined') return;
+    if (!globalThis.window) return;
     let wanted = 0;
     subscribers.forEach((subscriber) => {
         if (subscriber.rate === 'beat') wanted = BEAT_MS;
@@ -35,8 +36,8 @@ const syncTimer = () => {
     });
     if (wanted === 0) beat = 0;
     if (wanted === timerMs) return;
-    if (timerId !== null) window.clearInterval(timerId);
-    timerId = wanted === 0 ? null : window.setInterval(onTimer, wanted);
+    cancelTimer?.();
+    cancelTimer = wanted === 0 ? undefined : everyDelay(wanted, onTimer);
     timerMs = wanted;
 };
 
@@ -63,6 +64,9 @@ const useClockStep = (active: boolean, rate: Rate): number => {
     return step;
 };
 
+export const subscribeDurationTicker = (notify: (now: number, step: number) => void): (() => void) =>
+    subscribe({ rate: 'second', notify });
+
 export const useDurationTickerNow = (active: boolean): number => {
     const paused = React.useContext(ClockPausedContext);
     const running = active && !paused;
@@ -70,7 +74,7 @@ export const useDurationTickerNow = (active: boolean): number => {
 
     React.useEffect(() => {
         if (!running) return;
-        return subscribe({ rate: 'second', notify: (next) => setNow(next) });
+        return subscribeDurationTicker(setNow);
     }, [running]);
 
     return now;

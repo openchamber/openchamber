@@ -1,4 +1,5 @@
 import { getGitLog, getGitStatus } from '@/lib/gitApi';
+import { holdChildrenInDirectory } from '@/sync/session-children-window';
 import type { Session } from '@/lib/opencode/model';
 import { isNothingLost, type OverviewWorktreeLosses } from '@/lib/overview/overviewModel';
 import { isSessionInWork } from '@/lib/sessionWorkMetadata';
@@ -74,11 +75,19 @@ export async function removeOverviewWorktree(input: {
     const after = await readWorktreeUse(path);
     if (after !== 'free') return { kind: after };
 
-    const sessions = sessionsInWorktree(useGlobalSessionsStore.getState().activeSessions, path);
-    await markOverviewSessionsDone(sessions.filter((session) => !session.parentID && isSessionInWork(session)));
-    if (sessions.length > 0) {
-      const { failedIds } = await archiveSessions(sessions.map((session) => session.id));
-      if (failedIds.length > 0) throw new Error(`Could not archive ${failedIds.length} session(s)`);
+    const release = await holdChildrenInDirectory(path);
+    if (!release) return { kind: 'unknown' };
+    try {
+      const held = await readWorktreeUse(path);
+      if (held !== 'free') return { kind: held };
+      const sessions = sessionsInWorktree(useGlobalSessionsStore.getState().activeSessions, path);
+      await markOverviewSessionsDone(sessions.filter((session) => !session.parentID && isSessionInWork(session)));
+      if (sessions.length > 0) {
+        const { failedIds } = await archiveSessions(sessions.map((session) => session.id));
+        if (failedIds.length > 0) throw new Error(`Could not archive ${failedIds.length} session(s)`);
+      }
+    } finally {
+      release();
     }
     await removeProjectWorktree(target.project, target.worktree, { deleteLocalBranch: true, skipTeardown: input.skipTeardown });
     return { kind: 'removed' };

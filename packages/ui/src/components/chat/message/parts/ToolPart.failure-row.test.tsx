@@ -3,25 +3,11 @@ import { expect, test } from 'bun:test';
 import { createRoot } from 'react-dom/client';
 import { Window } from 'happy-dom';
 import { OpenCode } from '@opencode/client';
-import type { Message, ToolPart as ToolPartData } from '@/lib/opencode/model';
+import type { ToolPart as ToolPartData } from '@/lib/opencode/model';
 import { SyncProvider } from '@/sync/sync-context';
 import { I18nProvider } from '@/lib/i18n';
 
 const { default: ToolPart } = await import('./ToolPart');
-const { TimelineNotice } = await import('../TimelineNotice');
-
-type ShellMessage = Extract<Message, { role: 'shell' }>;
-
-const shellMessage = (fields: Pick<ShellMessage, 'command' | 'status'> & Partial<ShellMessage>): Message => ({
-  id: 'msg_shell_failure',
-  sessionID: 'ses_shell_failure',
-  role: 'shell',
-  shellID: 'shl_failure',
-  time: { created: 1, completed: 2 },
-  ...fields,
-});
-
-const shellOutput = (output: string): ShellMessage['output'] => ({ output, cursor: output.length, size: output.length, truncated: false });
 
 const render = async (element: React.ReactElement, run: (container: HTMLElement) => void) => {
   const happyWindow = new Window({ url: 'http://localhost' });
@@ -77,47 +63,6 @@ const render = async (element: React.ReactElement, run: (container: HTMLElement)
     }
   }
 };
-
-test('a failed !command row shows the reason its command printed, collapsed', async () => {
-  const message = shellMessage({
-    command: 'sudo true',
-    status: 'exited',
-    exit: 1,
-    output: shellOutput('sudo: a terminal is required to read the password\nsudo: a password is required\n'),
-  });
-  await render(<TimelineNotice message={message} />, (container) => {
-    expect(container.textContent).toContain('sudo true');
-    expect(container.textContent).toContain('sudo: a password is required');
-  });
-});
-
-test('a !command that printed nothing shows how it ended, collapsed', async () => {
-  const message = shellMessage({ command: 'false', status: 'exited', exit: 1, output: shellOutput('') });
-  await render(<TimelineNotice message={message} />, (container) => {
-    expect(container.textContent).toContain('exited (1)');
-  });
-});
-
-test('a timed out !command shows that it timed out, not its last progress line', async () => {
-  const message = shellMessage({ command: 'make', status: 'timeout', output: shellOutput('Compiling 34/120\n') });
-  await render(<TimelineNotice message={message} />, (container) => {
-    expect(container.textContent).toContain('timeout');
-    expect(container.textContent).not.toContain('Compiling 34/120');
-  });
-});
-
-test('a !command whose output was truncated shows how it ended, not a line from the middle', async () => {
-  const message = shellMessage({
-    command: 'seq 1 300000; false',
-    status: 'exited',
-    exit: 1,
-    output: { output: '1\n2\n16566\n', cursor: 10, size: 2_000_000, truncated: true },
-  });
-  await render(<TimelineNotice message={message} />, (container) => {
-    expect(container.textContent).toContain('exited (1)');
-    expect(container.textContent).not.toContain('16566');
-  });
-});
 
 test('a failed agent tool row shows no reason line, collapsed', async () => {
   const part: ToolPartData = {

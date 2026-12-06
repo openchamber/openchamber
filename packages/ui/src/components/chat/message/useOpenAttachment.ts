@@ -7,21 +7,21 @@ import type { AttachmentOpenTarget } from '@/lib/messages/attachmentPreview';
 import { getDirectoryForFilePath } from '@/lib/path-utils';
 import { useOpenTrackerItem, type TrackerItemEvent } from '@/components/sourceBoard/openTrackerItem';
 import { useUIStore } from '@/stores/useUIStore';
-import type { ToolPopupContent } from './types';
+import type { ShowToolPopup } from './types';
 
-export function useOpenAttachment(onShowPopup: ((content: ToolPopupContent) => void) | undefined) {
+export function useOpenAttachment(onShowPopup: ShowToolPopup | undefined) {
     const runtime = React.useContext(RuntimeAPIContext);
     const mobileActions = useMobileAppActions();
     const effectiveDirectory = useEffectiveDirectory();
     const openTrackerItem = useOpenTrackerItem();
 
-    return React.useCallback((target: AttachmentOpenTarget, event?: TrackerItemEvent) => {
+    return React.useCallback((target: AttachmentOpenTarget, event?: TrackerItemEvent, trigger?: HTMLElement) => {
         if (target.kind === 'external') {
             openTrackerItem(target.url, effectiveDirectory, event);
             return;
         }
         if (target.kind === 'popup') {
-            onShowPopup?.(target.popup);
+            onShowPopup?.(target.popup, trigger);
             return;
         }
         if (runtime?.editor) {

@@ -46,7 +46,7 @@ describe('filesystem Git process ownership', () => {
         registerFsRoutes({
           get(route, handler) { routes.set(route, handler); }, post() {}, put() {}, delete() {},
         }, {
-          ...dependencies, os, crypto, normalizeDirectoryPath: (value) => value,
+          ...dependencies, startGit: launch, os, crypto, normalizeDirectoryPath: (value) => value,
           resolveProjectDirectory: async () => ({ directory: root }),
           buildAugmentedPath: () => process.env.PATH,
           openchamberUserConfigRoot: root,

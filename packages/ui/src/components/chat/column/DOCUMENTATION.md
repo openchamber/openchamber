@@ -6,7 +6,7 @@ The column binds one shown session to its transcript, composer, navigation, load
 
 ## Invariants
 
-- Session ID and directory travel together through deferred selection so timeline keys, subscriptions, and loader targets always refer to the same session. The live selection updates the sidebar, URL, and tab before the interruptible transcript transition finishes.
+- Session ID and directory travel together through deferred selection so timeline keys, subscriptions, and loader targets always refer to the same session. The live selection updates the sidebar, URL, and tab before the interruptible transcript transition finishes; a transition a live stream keeps interrupting is forced after 300 ms (`sync/DOCUMENTATION.md`, "Session switch commit").
 - A pinned column navigates locally and resets only when its owner supplies a different origin. Its timeline dialog is local; the main column uses app state so the global shortcut can open it. Returning to a parent is hidden at the pinned origin because that parent is already in the main chat, but remains available in deeper subtasks.
 - Mobile message selections use a controller owned by their column so quoted comments reach that column's composer.
 - A pinned session demands bootstrap for its own directory because app bootstrap covers only the current directory and globally selected session. History retention follows the actually rendered session through the deferred switch until commit.
@@ -50,6 +50,8 @@ On touch screens `mobile.css` gives every `.flex.flex-col` `min-height: 0`. With
 
 A bounded hold avoids a skeleton flash between conversations while an uncached session loads. It ends when the target is renderable or the hold expires, and applies only when a previous session is visible and the target is not a newly materialized draft.
 
+The skeleton and the load-error card show for a session with no rows whether or not the agent is running. The history read is independent of the turn, and a busy session whose transcript has not loaded otherwise renders an empty body with no way to retry (#7337). Once a busy session has live rows, a failed history read leaves them on screen; the error card replaces rows only while the session is idle.
+
 ### Why close search during render and not in a passive effect
 
 Search results belong to the session that opened them. Synchronous closure prevents a commit from focusing an old hit under a new session ID and producing a false missing-message notice.
@@ -64,7 +66,7 @@ Automatic speech uses the reply message ID so its message button shows playback 
 
 ### Why retain timelines by session ID and not the full session key
 
-The directory can settle after opening, so caching by the full key can retain a second hidden copy of the same session. The list still remounts on a full-key change; mobile retains only the open timeline because retained DOM increases web-view memory pressure, while other surfaces reuse recent timelines.
+The directory can settle after opening, so caching by the full key can retain a second hidden copy of the same session. The list still remounts on a full-key change. Electron keeps the visible timeline and hidden timelines with live session or background activity. Once a hidden timeline is idle, it is disposed and stays unmounted until reopened. The history cache and the reading position are separate from the mounted timeline. Mobile retains one timeline per column; other surfaces still reuse recent timelines.
 
 ### Why transcript eligibility uses context and geometry follows the table
 

@@ -1,0 +1,108 @@
+import { escapeAttribute } from '../../dispatch-results/runtime.js';
+import { isWorkflowText } from '../contracts.js';
+import type { WorkflowText } from '../contracts.js';
+import type { WorkflowAgent, WorkflowRun } from '../store.js';
+
+const RESULT_CHAR_LIMIT = 50_000;
+const PREVIEW_CHAR_LIMIT = 400;
+
+export const truncate = <T extends WorkflowText>(text: T, limit: number) => (text.length > limit ? `${text.slice(0, limit)}…` : text);
+const asText = (value: WorkflowAgent['result']) => (isWorkflowText(value) ? value : JSON.stringify(value ?? null, null, 2));
+
+const preview = (value: WorkflowRun['result']): WorkflowRun['result'] => JSON.parse(JSON.stringify(asText(value).slice(0, PREVIEW_CHAR_LIMIT + 1)));
+
+export const lightenWorkflowRun = (run: WorkflowRun): WorkflowRun => ({
+  ...run,
+  script: '',
+  args: undefined,
+  agents: run.agents.map((agent) => ({
+    ...agent,
+    prompt: '',
+    schema: undefined,
+    submitted: undefined,
+    result: agent.state === 'completed' ? preview(agent.result) : undefined,
+  })),
+  steps: run.steps.map((step) => ({ ...step, result: step.state === 'completed' ? preview(step.result) : undefined })),
+  logs: run.logs.slice(-20),
+  result: run.result === undefined ? undefined : preview(run.result),
+});
+
+export const summarizeRun = (run: WorkflowRun) => ({
+  id: run.id,
+  version: run.version,
+  origin: run.origin,
+  trigger: run.trigger,
+  savedName: run.savedName,
+  parentSessionId: run.parentSessionId,
+  directory: run.directory,
+  name: run.name,
+  description: run.description,
+  state: run.state,
+  attempt: run.attempt,
+  createdAt: run.createdAt,
+  startedAt: run.startedAt,
+  endedAt: run.endedAt,
+  currentPhase: run.currentPhase,
+  phases: run.phases,
+  agents: run.agents.map((agent) => ({
+    key: agent.key,
+    label: agent.label,
+    phase: agent.phase,
+    state: agent.state,
+    sessionId: agent.sessionId,
+    replayed: agent.replayed,
+    startedAt: agent.startedAt,
+    endedAt: agent.endedAt,
+    model: agent.modelUsed ?? agent.model,
+    usage: agent.usage,
+    error: agent.error,
+    preview: agent.state === 'completed' ? truncate(asText(agent.result), PREVIEW_CHAR_LIMIT) : undefined,
+  })),
+  steps: run.steps.map((step) => ({
+    key: step.key,
+    name: step.name,
+    phase: step.phase,
+    state: step.state,
+    replayed: step.replayed,
+    startedAt: step.startedAt,
+    endedAt: step.endedAt,
+    error: step.error,
+    preview: step.state === 'completed' ? truncate(asText(step.result), PREVIEW_CHAR_LIMIT) : undefined,
+  })),
+  questions: run.questions.map((question) => ({
+    key: question.key,
+    question: question.question,
+    choices: question.choices,
+    phase: question.phase,
+    replayed: question.replayed,
+    askedAt: question.askedAt,
+    answeredAt: question.answeredAt,
+    answer: question.answer,
+  })),
+  logs: run.logs.slice(-20),
+  error: run.error,
+  resultPreview: run.result === undefined ? undefined : truncate(asText(run.result), PREVIEW_CHAR_LIMIT),
+});
+
+export const reportText = (run: WorkflowRun) => {
+  const attributes = `runId="${run.id}" name="${escapeAttribute(run.name)}" state="${run.state}"`;
+  const counts = run.agents.reduce<Partial<Record<WorkflowAgent['state'], number>>>((total, agent) => ({ ...total, [agent.state]: (total[agent.state] ?? 0) + 1 }), {});
+  const tally = Object.entries(counts).map(([state, count]) => `${count} ${state}`).join(', ') || 'no agents';
+  const lines: (string | WorkflowText)[] = [`Agents: ${tally}.`];
+  if (run.state === 'completed') {
+    const result = asText(run.result);
+    lines.push('', result.length > RESULT_CHAR_LIMIT
+      ? `${result.slice(0, RESULT_CHAR_LIMIT)}\n\n[Cut at ${RESULT_CHAR_LIMIT} characters; read the rest with workflow.result for ${run.id}.]`
+      : result);
+  } else if (run.state === 'failed') {
+    lines.push('', `The workflow failed: ${run.error ?? 'unknown error'}. Completed agents and steps keep their results; workflow.resume runs the script again and reuses them.`);
+  } else if (run.state === 'stopped') {
+    lines.push('', `${run.error ?? 'The user stopped the workflow.'} ${run.version === 1
+      ? 'An earlier version of OpenChamber made this run, so it cannot be resumed: run the workflow again.'
+      : 'workflow.resume continues it and reuses completed agents and steps.'}`);
+  } else if (run.state === 'declined') {
+    lines.push('', 'The user declined to run this workflow. Continue from what they say next.');
+  }
+  lines.push('', `Each agent's full answer: workflow.result with runId ${run.id} and agent set to its key or session id.`);
+  return `<openchamber-workflow ${attributes}>\n${lines.join('\n')}\n</openchamber-workflow>`;
+};

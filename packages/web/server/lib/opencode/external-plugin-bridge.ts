@@ -3,6 +3,7 @@ import type { OpenCodeClient } from '@opencode/client';
 import { createDynamicAgentToolPluginFragment } from '../agent-tool/external-plugin-fragment.js';
 import { isLimitFailoverConfigured } from '../limit-failover/policy.js';
 import { LIMIT_FAILOVER_PLUGIN_HELPERS, createLimitFailoverSetupCode } from '../limit-failover/runtime.js';
+import { PERMISSION_HOOK_PLUGIN_HELPERS, createPermissionHookSetupCode } from '../permission-auto-accept/hook.js';
 import { isSharingAvailable } from '../share-pages/relay-client.js';
 import { isRecord } from '../shared/guards.js';
 import { isString } from '../shared/object-guards.js';
@@ -190,6 +191,12 @@ const failoverCallback = () => {
   return { url: new URL(LIMIT_FAILOVER_ROUTE, connection.url).href, token: connection.token }
 }
 
+const permissionCallback = () => {
+  const connection = resolveConnection()
+  if (!connection) return null
+  return { url: new URL(PERMISSION_EVALUATE_ROUTE, connection.url).href, token: connection.token }
+}
+
 const toolsFingerprint = (connection) => {
   if (!connection) return "inactive"
   return JSON.stringify(connection.tools)
@@ -207,6 +214,7 @@ const commandsFingerprint = (connection) => {
 
 ${agentTool.helpers}
 ${LIMIT_FAILOVER_PLUGIN_HELPERS}
+${PERMISSION_HOOK_PLUGIN_HELPERS}
 ${SESSION_TITLE_PLUGIN_HELPERS}
 export default {
   id: ${JSON.stringify(EXTERNAL_PLUGIN_ID)},
@@ -316,6 +324,7 @@ ${agentTool.transformBody}
     }
 ${agentTool.hooksSetup}
 ${createLimitFailoverSetupCode({ callbackExpr: 'failoverCallback()' })}
+${createPermissionHookSetupCode({ callbackExpr: 'permissionCallback()', isActiveExpr: '!process.env.OPENCHAMBER_AGENT_TOOL_URL' })}
 ${createSessionTitleSetupCode({ isActiveExpr: 'Boolean(resolveConnection())' })}
 
     let startupReorderTimer = null

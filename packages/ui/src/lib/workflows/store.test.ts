@@ -16,6 +16,8 @@ const run = (overrides: Partial<WorkflowRun> = {}): WorkflowRun => ({
   currentPhase: null,
   phases: ['Audit'],
   agents: [],
+  steps: [],
+  questions: [],
   logs: [],
   ...overrides,
 });
@@ -66,6 +68,25 @@ describe('workflow runs store', () => {
     expect(state.byDirectory['/repo']).toBe('ready');
     expect(state.bySession.ses_a?.runs.map((entry) => entry.id)).toEqual(['wf_a']);
     expect(state.bySession.ses_b?.runs.map((entry) => entry.id)).toEqual(['wf_b']);
+  });
+
+  test('a directory read made after an event replaces that run, so a run without a session catches up after a reconnect', async () => {
+    let state: WorkflowRun['state'] = 'waiting';
+    const store = createWorkflowRunsStore(async () => [], async () => [run({ parentSessionId: null, state })]);
+    store.getState().apply(run({ parentSessionId: null, state: 'waiting' }));
+    state = 'completed';
+    await store.getState().loadDirectory(['/repo']);
+    expect(store.getState().bySession['']?.runs.map((entry) => entry.state)).toEqual(['completed']);
+  });
+
+  test('drops a directory read that was on its way when the runs were reset for another server', async () => {
+    const reply = deferred<WorkflowRun[]>();
+    const store = createWorkflowRunsStore(async () => [], () => reply.promise);
+    const loading = store.getState().loadDirectory(['/repo']);
+    store.getState().reset();
+    reply.resolve([run({ parentSessionId: null, state: 'waiting' })]);
+    await loading;
+    expect(store.getState().bySession['']).toBeUndefined();
   });
 
   test('keeps a run an event changed while a read was on its way', async () => {

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test';
-import { getOpenCodeTrustSnapshot, settleOpenCodeTrust, forgetOpenCodeTrustDeclines } from '@/lib/opencodeTrust';
+import { getOpenCodeTrustSnapshot, settleOpenCodeTrust, forgetOpenCodeTrustDeclines, requestOpenCodeTrust, subscribeOpenCodeTrust } from '@/lib/opencodeTrust';
 import { configureRuntimeUrlResolver, getRuntimeUrlResolver, setRuntimeUrlResolver } from '@/lib/runtime-url';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
@@ -25,6 +25,11 @@ const moveSession = (id: string, to: string, from = '/kept') => {
   applySessionEventsToGlobalSessions([patchDirectory(id, to)]);
 };
 const settle = async () => { for (let i = 0; i < 40; i += 1) await Promise.resolve(); };
+const deferred = <T,>() => {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => { resolve = done; });
+  return { promise, resolve };
+};
 const originalFetch = globalThis.fetch;
 const originalResolver = getRuntimeUrlResolver();
 const originalProjects = useProjectsStore.getState();
@@ -40,14 +45,41 @@ let registrationReads = 0;
 let registrationFailures = 0;
 let registeredProjectPath: string | null = null;
 let canonicalDirectory: string | null = null;
+let canonicalTrustPending = false;
+let onTrustRead: ((directory: string) => void | Promise<void>) | null = null;
+let onRegistration: ((sessionId: string) => void | Promise<void>) | null = null;
+let holdGitLookup: (() => Promise<void>) | null = null;
 let coldLinkedDirectory: string | null = null;
 let resolveColdGitListing: (() => void) | null = null;
 let coldGitListing: Promise<void>;
+
+const requireCanonicalApproval = (name: string) => {
+  const alias = `/tmp/${name}`;
+  const canonical = `/private/tmp/${name}`;
+  trusted = true;
+  canonicalDirectory = canonical;
+  registeredProjectPath = canonical;
+  canonicalTrustPending = true;
+  return { alias, canonical };
+};
+
+const watchTrustPrompt = () => {
+  const prompted = deferred<string>();
+  const unsubscribe = subscribeOpenCodeTrust(() => {
+    const directory = getOpenCodeTrustSnapshot()?.directory;
+    if (directory) prompted.resolve(directory);
+  });
+  return { prompt: prompted.promise, unsubscribe };
+};
 
 beforeEach(() => {
   trusted = false; runsCode = true; registrations = []; trustWrites = 0;
   trustReads = 0; trustFailures = 0; registrationReads = 0; registrationFailures = 0; registeredProjectPath = null;
   canonicalDirectory = null;
+  canonicalTrustPending = false;
+  onTrustRead = null;
+  onRegistration = null;
+  holdGitLookup = null;
   coldLinkedDirectory = null;
   coldGitListing = new Promise((resolve) => { resolveColdGitListing = resolve; });
   forgetOpenCodeTrustDeclines();
@@ -61,26 +93,37 @@ beforeEach(() => {
     if (url.pathname === '/api/git/project-worktrees' || url.pathname === '/api/git/projects') {
       const { directories } = z.object({ directories: z.array(z.string()) }).parse(JSON.parse(String(init?.body)));
       if (url.pathname === '/api/git/project-worktrees') resolveColdGitListing?.();
+      if (holdGitLookup) await holdGitLookup();
       return Response.json({ projects: directories.map((directory) => ({ directory, isGitRepository: false,
         worktrees: directory === coldLinkedDirectory ? [{ path: '/kept/repo' }, { path: directory }]
           : directory === '/kept/repo' ? [{ path: '/kept/repo' }, { path: '/trees/nested' }] : [],
       })) });
     }
     if (url.pathname === '/api/opencode/trust') {
-      if (init?.method === 'POST') { trusted = true; trustWrites += 1; }
-      else {
+      const directory = url.searchParams.get('directory') ?? '/outside';
+      if (init?.method === 'POST') {
+        const answered = JSON.parse(String(init.body)).directory;
+        if (answered === canonicalDirectory) canonicalTrustPending = false;
+        else trusted = true;
+        trustWrites += 1;
+      } else {
         trustReads += 1;
         if (trustFailures-- > 0) return new Response(null, { status: 503 });
+        if (onTrustRead) await onTrustRead(directory);
       }
-      return Response.json({ directory: url.searchParams.get('directory') ?? '/outside', trusted: trusted || !runsCode,
+      return Response.json({ directory, trusted: (trusted || !runsCode) && !(canonicalTrustPending && directory === canonicalDirectory),
         fingerprint: runsCode ? 'fingerprint' : null,
         items: runsCode ? [{ kind: 'mcp', source: 'opencode.json', name: 'local', detail: 'node server.js' }] : [],
       });
     }
     if (url.pathname === '/api/projects/session-directory') {
       registrationReads += 1;
-      if (registrationFailures-- > 0) return new Response(null, { status: 503 });
       const body = JSON.parse(String(init?.body));
+      if (onRegistration) await onRegistration(body.sessionId);
+      if (registrationFailures-- > 0) return new Response(null, { status: 503 });
+      if (canonicalTrustPending) {
+        return Response.json({ code: 'opencode_trust_required', directory: canonicalDirectory }, { status: 403 });
+      }
       registrations.push(body.directory);
       const path = registeredProjectPath ?? body.directory;
       if (!canonicalDirectory) return Response.json({ project: { id: path, path } });
@@ -353,6 +396,27 @@ describe('session admission', () => {
     expect(registrations).toEqual(['/outside']);
   });
 
+  test('opens the newer session in a folder with a pending registration', async () => {
+    trusted = true;
+    const directory = '/outside';
+    const lookup = deferred<void>(), opened = deferred<string>();
+    holdGitLookup = () => lookup.promise;
+    const ui = useSessionUIStore.getState();
+    const stop = useSessionUIStore.subscribe(({ currentSessionId }) => { if (currentSessionId) opened.resolve(currentSessionId); });
+    try {
+      await ui.setCurrentSession('first', directory);
+      await coldGitListing;
+      await ui.setCurrentSession('second', directory);
+      lookup.resolve();
+      expect(await opened.promise).toBe('second');
+      expect(registrations).toEqual([directory]);
+      expect(useSessionUIStore.getState().currentSessionDirectory).toBe(directory);
+    } finally {
+      lookup.resolve();
+      stop();
+    }
+  });
+
   test('declining keeps the project absent and background rediscovery does not ask again', async () => {
     const first = admitSession('one', '/declined');
     await settle();
@@ -470,6 +534,187 @@ describe('session admission', () => {
     expect(registrations).toEqual(['/tmp/respelled']);
     expect(useSessionUIStore.getState().currentSessionId).toBe('respelled');
     expect(useSessionUIStore.getState().currentSessionDirectory).toBe('/private/tmp/respelled');
+  });
+
+  for (const [title, leaves] of [
+    ['asks for the canonical folder before admitting a session from an approved alias', false],
+    ['does not ask about a canonical folder after leaving that session', true],
+  ] as const) test(title, async () => {
+    const { alias, canonical } = requireCanonicalApproval('approval-needed');
+    useGlobalSessionsStore.getState().upsertSession(session('alias', alias));
+
+    const held = deferred<void>(), started = deferred<void>();
+    const posts: string[] = [];
+    onRegistration = (id) => {
+      posts.push(id);
+      if (leaves) { started.resolve(); return held.promise; }
+    };
+    const { prompt, unsubscribe } = watchTrustPrompt();
+    try {
+      let stillSelected = true;
+      const admitted = admitSession('alias', alias, true, () => stillSelected);
+      if (leaves) {
+        await started.promise;
+        stillSelected = false;
+        held.resolve();
+        expect(await Promise.race([prompt, admitted])).toBeNull();
+        expect(posts).toEqual(['alias']);
+        expect(isSessionAdmitted(canonical)).toBe(false);
+        return;
+      }
+      expect(await Promise.race([prompt, admitted])).toBe(canonical);
+      expect(isSessionAdmitted(canonical)).toBe(false);
+      await settleOpenCodeTrust('trust');
+
+      expect(await admitted).toBe(canonical);
+      expect(isSessionAdmitted(canonical)).toBe(true);
+      expect(posts).toEqual(['alias', 'alias']);
+    } finally {
+      held.resolve();
+      unsubscribe();
+    }
+  });
+
+  for (const [title, backgroundFirst] of [
+    ['a background join does not prompt for a deliberate open after navigation', false],
+    ['a deliberate join does not cancel a pending background move on navigation', true],
+  ] as const) test(title, async () => {
+    const { alias, canonical } = requireCanonicalApproval('moving');
+    const held = deferred<void>(), started = deferred<void>();
+    onRegistration = () => { started.resolve(); return held.promise; };
+    const stop = subscribeSessionAdmission();
+    const { prompt, unsubscribe } = watchTrustPrompt();
+    try {
+      if (backgroundFirst) {
+        moveSession('moving', alias);
+        await started.promise;
+      }
+      let stillSelected = true;
+      const opened = admitSession('moving', alias, true, () => stillSelected);
+      await started.promise;
+      if (!backgroundFirst) moveSession('moving', alias);
+      stillSelected = false;
+      held.resolve();
+
+      expect(await Promise.race([opened, prompt])).toBe(backgroundFirst ? canonical : null);
+      if (backgroundFirst) {
+        await settleOpenCodeTrust('trust');
+        expect(await opened).toBe(canonical);
+      }
+      expect(isSessionAdmitted(canonical)).toBe(backgroundFirst);
+    } finally {
+      held.resolve();
+      stop();
+      unsubscribe();
+    }
+  });
+
+  for (const [title, independentJoin] of [
+    ['leaving during the canonical trust read prevents a late prompt', false],
+    ['an independent join keeps the canonical trust read needed after the open is abandoned', true],
+  ] as const) test(title, async () => {
+    const { alias, canonical } = requireCanonicalApproval('held-trust');
+    useGlobalSessionsStore.getState().upsertSession(session('alias', alias));
+
+    const held = deferred<void>(), reading = deferred<void>();
+    let canonicalReads = 0;
+    onTrustRead = (directory) => {
+      if (directory === canonical && ++canonicalReads === 2) { reading.resolve(); return held.promise; }
+    };
+    const { prompt, unsubscribe } = watchTrustPrompt();
+    try {
+      let stillSelected = true;
+      const admitted = admitSession('alias', alias, true, () => stillSelected);
+      await reading.promise;
+      const independent = independentJoin ? requestOpenCodeTrust(canonical, { deliberate: true }) : null;
+      stillSelected = false;
+      held.resolve();
+
+      expect(await Promise.race([admitted, prompt])).toBe(independentJoin ? canonical : null);
+      if (independent) {
+        await settleOpenCodeTrust('trust');
+        expect(await independent).toBe(true);
+      }
+      expect(await admitted).toBeNull();
+      expect(trustWrites).toBe(independentJoin ? 1 : 0);
+      expect(registrationReads).toBe(1);
+    } finally {
+      held.resolve();
+      unsubscribe();
+    }
+  });
+
+  test('a deliberate resume can join a background registration for a declined canonical folder', async () => {
+    const { alias, canonical } = requireCanonicalApproval('resume');
+    const declined = requestOpenCodeTrust(canonical, { deliberate: true });
+    await settle();
+    expect(await settleOpenCodeTrust('skip')).toBe('skipped');
+    expect(await declined).toBe(false);
+
+    const held = deferred<void>(), reading = deferred<void>();
+    onTrustRead = (directory) => {
+      if (directory === canonical) { reading.resolve(); return held.promise; }
+    };
+    const stop = subscribeSessionAdmission();
+    const { prompt, unsubscribe } = watchTrustPrompt();
+    try {
+      moveSession('moving', alias);
+      await reading.promise;
+      const moved = admitSession('moving', alias);
+      const resume = requestOpenCodeTrust(canonical, { deliberate: true });
+      held.resolve();
+
+      expect(await Promise.race([resume, prompt])).toBe(canonical);
+      expect(await settleOpenCodeTrust('trust')).toBe('saved');
+      expect(await resume).toBe(true);
+      expect(await moved).toBe(canonical);
+      expect(isSessionAdmitted(canonical)).toBe(true);
+    } finally {
+      held.resolve();
+      stop();
+      unsubscribe();
+    }
+  });
+
+  for (const [title, liveResume] of [
+    ['does not retry an abandoned registration after its canonical trust read fails', false],
+    ['keeps the live resume error without retrying an abandoned registration', true],
+  ] as const) test(title, async () => {
+    const { alias, canonical } = requireCanonicalApproval('failed-trust');
+
+    const held = deferred<void>(), reading = deferred<void>();
+    let canonicalReads = 0;
+    onTrustRead = async (directory) => {
+      if (directory !== canonical || ++canonicalReads !== 1) return;
+      reading.resolve();
+      await held.promise;
+      throw new Error('Canonical trust read failed');
+    };
+    const stop = subscribeSessionAdmission();
+    try {
+      let stillSelected = true;
+      const opened = admitSession('moving', alias, true, () => stillSelected);
+      await reading.promise;
+      jest.useFakeTimers();
+      moveSession('moving', alias);
+      const resumed = liveResume
+        ? requestOpenCodeTrust(canonical, { deliberate: true, throwOnError: true }).catch((error) => error)
+        : null;
+      stillSelected = false;
+      held.resolve();
+      expect(await opened).toBeNull();
+      if (resumed) expect(await resumed).toMatchObject({ message: 'Canonical trust read failed' });
+      await settle();
+      jest.advanceTimersByTime(1_000);
+      await settle();
+
+      expect(registrationReads).toBe(1);
+      expect(canonicalReads).toBe(1);
+      expect(getOpenCodeTrustSnapshot()).toBeNull();
+    } finally {
+      held.resolve();
+      stop();
+    }
   });
 
   test('admitting an unindexed session recorded under a symlinked spelling answers the canonical folder', async () => {

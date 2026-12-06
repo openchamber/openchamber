@@ -12,11 +12,14 @@ import {
   storedProviderEntrySchema,
   resolveProviderConfigScope,
   validateCustomProvider,
+  withPickedProtocol,
   type CustomProviderConfig,
   type CustomProviderFormState,
 } from './custom-provider-form';
 
 const t = (key: string) => key;
+
+const NO_PRICES = { inputPrice: '', outputPrice: '', cacheReadPrice: '', cacheWritePrice: '', savedPrices: null };
 
 const baseForm = (overrides: Partial<CustomProviderFormState> = {}): CustomProviderFormState => ({
   providerID: 'custom-provider',
@@ -37,6 +40,7 @@ const baseForm = (overrides: Partial<CustomProviderFormState> = {}): CustomProvi
     tools: true,
     capabilitiesKnown: { tools: false, input: false, output: false },
     variants: '',
+    ...NO_PRICES,
   }],
   headers: [{ row: 'h0', key: '', value: '' }],
   tls: null,
@@ -55,6 +59,7 @@ const baseModel = (overrides: Partial<CustomProviderFormState['models'][number]>
   tools: true,
   capabilitiesKnown: { tools: false, input: false, output: false },
   variants: '',
+  ...NO_PRICES,
   ...overrides,
 });
 
@@ -66,6 +71,7 @@ const MODEL_ROW_DEFAULTS = {
   outputCapabilities: ['text'],
   tools: true,
   capabilitiesKnown: { tools: false, input: false, output: false },
+  ...NO_PRICES,
 };
 
 describe('client certificate', () => {
@@ -725,6 +731,47 @@ describe('edit form from the stored config entry', () => {
     }
   });
 
+  test('keeps a hand-written package the form has no protocol for until the user picks a protocol', () => {
+    const stored = storedProviderEntrySchema.parse({
+      name: 'Gemini Proxy',
+      package: '@opencode/ai/providers/google',
+      settings: { baseURL: 'https://gemini.example.com/v1beta' },
+      models: { pro: {
+        name: 'Pro',
+        limit: { context: 1000000 },
+        variants: [{ id: 'high', settings: { thinkingConfig: { thinkingLevel: 'high' } } }],
+      } },
+    });
+    const form = providerToEditFormState(live, stored);
+    const withContext = (contextWindow: string, variants = form.models[0].variants) => ({
+      ...form,
+      models: [{ ...form.models[0], contextWindow, variants }],
+    });
+
+    expect(editAndSave(withContext('900000'))).toMatchObject({
+      package: '@opencode/ai/providers/google',
+      models: { pro: {
+        limit: { context: 900000 },
+        variants: [{ id: 'high', settings: { thinkingConfig: { thinkingLevel: 'high' } } }],
+      } },
+    });
+    expect(editAndSave(withContext('1000000', 'high, low'))?.models.pro.variants).toEqual([
+      { id: 'high', settings: { thinkingConfig: { thinkingLevel: 'high' } } },
+      { id: 'low' },
+    ]);
+    expect(editAndSave(withPickedProtocol(form, 'anthropic-messages'))?.package).toBe('aisdk:@ai-sdk/anthropic');
+    // The picker shows Chat Completions for it, so picking that adapter back on purpose switches too.
+    const pickedBack = withPickedProtocol(withPickedProtocol(form, 'openai-responses'), 'openai-chat');
+    expect(editAndSave(pickedBack)?.package).toBe('aisdk:@ai-sdk/openai-compatible');
+
+    // The stored entry not read yet: the package OpenCode reports is the stored one.
+    const unread = providerToEditFormState({ ...live, package: '@opencode/ai/providers/google' }, null);
+    expect(editAndSave(unread)?.package).toBe('@opencode/ai/providers/google');
+
+    const broken = providerToEditFormState(live, { ...stored, package: 'aisdk:@opencode/ai/providers/anthropic-compatible' });
+    expect(editAndSave(broken)?.package).toBe('aisdk:@ai-sdk/openai-compatible');
+  });
+
   test('keeps env and writes back only the levels the user stored', () => {
     const stored = storedProviderEntrySchema.parse({
       name: 'Campus LLM',
@@ -849,5 +896,124 @@ describe('edit form from the stored config entry', () => {
     const form = providerToEditFormState(live, null);
     expect(editAndSave(form)?.package).toBe('aisdk:@ai-sdk/openai-compatible');
     expect(editAndSave(form)?.models.fast).toEqual({ modelID: 'fast', name: 'Fast' });
+  });
+});
+
+describe('custom model prices', () => {
+  const live = {
+    id: 'gw',
+    name: 'Gateway',
+    package: '@opencode/ai/providers/openai-compatible',
+    settings: { baseURL: 'https://gw.example.com/v1' },
+    models: [{ id: 'm', name: 'M', cost: [{ input: 3, output: 15, cache: { read: 0.3, write: 3.75 } }] }],
+  };
+  const stored = (cost?: unknown) => storedProviderEntrySchema.parse({
+    env: ['GW_KEY'],
+    models: { m: { modelID: 'm', name: 'M', cost } },
+  });
+  const save = (form: CustomProviderFormState) => validateCustomProvider({
+    form,
+    t,
+    existingProviderIDs: new Set(['gw']),
+    editingProviderID: 'gw',
+    allowExistingAuth: true,
+  });
+  const pricesOf = (form: CustomProviderFormState) => form.models.map(({ inputPrice, outputPrice, cacheReadPrice, cacheWritePrice, savedPrices }) => (
+    { inputPrice, outputPrice, cacheReadPrice, cacheWritePrice, saved: savedPrices !== null }
+  ));
+  const edit = (form: CustomProviderFormState, fields: Partial<CustomProviderFormState['models'][number]>) => (
+    { ...form, models: form.models.map((model) => ({ ...model, ...fields })) }
+  );
+
+  test('a new model saves the prices typed into it, and none when they stay empty', () => {
+    const typed = baseForm({ models: [baseModel({ inputPrice: ' 3 ', outputPrice: '15', cacheReadPrice: '.3' })] });
+    expect(save(typed).result?.config.models['model-a'].cost).toEqual({ input: 3, output: 15, cache: { read: 0.3 } });
+    expect(save(baseForm()).result?.config.models['model-a']).not.toHaveProperty('cost');
+  });
+
+  test('a price the gateway declared arrives in the row and saves like a typed one', () => {
+    const discovered = modelDiscoveryResponseSchema.parse({
+      models: [{ id: 'glm-4.6', name: 'GLM 4.6', cost: { input: 0.6, output: 2.2, cache: { read: 0.11 } } }],
+    }).models[0];
+    const form = baseForm({ models: [modelRowFromDiscovery(discovered)] });
+    expect(pricesOf(form)).toEqual([{ inputPrice: '0.6', outputPrice: '2.2', cacheReadPrice: '0.11', cacheWritePrice: '', saved: false }]);
+    expect(save(form).result?.config.models['glm-4.6'].cost).toEqual({ input: 0.6, output: 2.2, cache: { read: 0.11 } });
+  });
+
+  test('an unusable discovered price leaves the row empty and keeps the model', () => {
+    const { models } = modelDiscoveryResponseSchema.parse({
+      models: [
+        { id: 'no-output', name: 'no-output', cost: { input: 1 } },
+        { id: 'negative', name: 'negative', cost: { input: 1, output: -2 } },
+        { id: 'bad-cache', name: 'bad-cache', cost: { input: 1, output: 2, cache: { read: -1 } } },
+        { id: 'tiers', name: 'tiers', cost: [{ input: 1, output: 2 }] },
+      ],
+    });
+    expect(models.map((model) => model.id)).toEqual(['no-output', 'negative', 'bad-cache', 'tiers']);
+    const form = baseForm({ models: models.map(modelRowFromDiscovery) });
+    expect(pricesOf(form)).toEqual(models.map(() => ({ inputPrice: '', outputPrice: '', cacheReadPrice: '', cacheWritePrice: '', saved: false })));
+  });
+
+  test('a model discovered without a price keeps the row empty and saves none', () => {
+    const form = baseForm({ models: [modelRowFromDiscovery({ id: 'plain', name: 'plain' })] });
+    expect(pricesOf(form)).toEqual([{ inputPrice: '', outputPrice: '', cacheReadPrice: '', cacheWritePrice: '', saved: false }]);
+    expect(save(form).result?.config.models.plain).not.toHaveProperty('cost');
+  });
+
+  test('editing shows the stored base price, and saves it only once the user changes it', () => {
+    const form = providerToEditFormState(live, stored({ input: 3, output: 15, cache: { read: 0.3, write: 3.75 } }));
+    expect(pricesOf(form)).toEqual([{ inputPrice: '3', outputPrice: '15', cacheReadPrice: '0.3', cacheWritePrice: '3.75', saved: true }]);
+    expect(save(form).result?.config.models.m).not.toHaveProperty('cost');
+    expect(save(edit(form, { inputPrice: '2.5' })).result?.config.models.m.cost).toEqual({ input: 2.5, output: 15, cache: { read: 0.3, write: 3.75 } });
+    expect(save(edit(form, { id: 'm2' })).result?.config.models.m2.cost).toEqual({ input: 3, output: 15, cache: { read: 0.3, write: 3.75 } });
+  });
+
+  test('a stored price the form would refuse does not block saving other fields', () => {
+    const form = providerToEditFormState(live, stored({ input: 3, output: 15, cache: { read: -0.25 } }));
+    const renamed = save({ ...form, name: 'Renamed gateway' });
+    expect(renamed.result?.config.name).toBe('Renamed gateway');
+    expect(renamed.result?.config.models.m).not.toHaveProperty('cost');
+    expect(save(edit(form, { inputPrice: '4' })).models[0].cacheReadPrice).toBe('settings.providers.page.custom.error.price');
+  });
+
+  test('clearing all four removes a stored price', () => {
+    const form = providerToEditFormState(live, stored({ input: 3, output: 15 }));
+    const cleared = edit(form, { inputPrice: '', outputPrice: '', cacheReadPrice: '', cacheWritePrice: '' });
+    expect(save(cleared).result?.config.models.m.cost).toBeNull();
+  });
+
+  test('a tiered list shows its base entry, and one with only tiers shows nothing and sends nothing', () => {
+    const tier = { tier: { type: 'context', size: 200000 }, input: 6, output: 22.5 };
+    expect(pricesOf(providerToEditFormState(live, stored([tier, { input: 3, output: 15 }])))[0])
+      .toEqual({ inputPrice: '3', outputPrice: '15', cacheReadPrice: '', cacheWritePrice: '', saved: true });
+    for (const cost of [[tier], tier]) {
+      const tiersOnly = providerToEditFormState(live, stored(cost));
+      expect(pricesOf(tiersOnly)[0]).toEqual({ inputPrice: '', outputPrice: '', cacheReadPrice: '', cacheWritePrice: '', saved: false });
+      expect(save(tiersOnly).result?.config.models.m).not.toHaveProperty('cost');
+    }
+  });
+
+  test('prices OpenCode resolved but the entry does not store are never shown or written', () => {
+    for (const form of [providerToEditFormState(live, stored()), providerToEditFormState(live, null)]) {
+      expect(pricesOf(form)).toEqual([{ inputPrice: '', outputPrice: '', cacheReadPrice: '', cacheWritePrice: '', saved: false }]);
+      expect(save(form).result?.config.models.m).not.toHaveProperty('cost');
+    }
+  });
+
+  test('input and output are required once any price is set, and each price must be a number of 0 or more', () => {
+    const cacheOnly = save(baseForm({ models: [baseModel({ cacheReadPrice: '0.3' })] }));
+    expect(cacheOnly.result).toBeUndefined();
+    expect(cacheOnly.models[0]).toEqual({
+      inputPrice: 'settings.providers.page.custom.error.required',
+      outputPrice: 'settings.providers.page.custom.error.required',
+    });
+
+    for (const value of ['-1', 'abc', '1,000.5', '1.5,0', 'Infinity', '0x10']) {
+      const bad = save(baseForm({ models: [baseModel({ inputPrice: value, outputPrice: '1' })] }));
+      expect(bad.result).toBeUndefined();
+      expect(bad.models[0].inputPrice).toBe('settings.providers.page.custom.error.price');
+    }
+    expect(save(baseForm({ models: [baseModel({ inputPrice: '0', outputPrice: '1e-1', cacheWritePrice: '0,15' })] })).result?.config.models['model-a'].cost)
+      .toEqual({ input: 0, output: 0.1, cache: { write: 0.15 } });
   });
 });

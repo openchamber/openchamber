@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 
-import { classifyLimitFailure, reportSchema, parseModelSetting } from './policy.js';
+import { classifyLimitFailure, LIMIT_ERROR_TYPES, reportSchema, parseModelSetting } from './policy.js';
 import type { FailoverModel, LimitReport } from './policy.js';
 import type { Application, ExpressFactory, Request } from '../shared/http-contracts.js';
 
@@ -23,7 +23,7 @@ export type LimitFailoverAnnouncement = {
 export type LimitFailoverDecision =
   | { action: 'none' }
   | { action: 'retry' }
-  | { action: 'activate-credential'; credentialID: string; ticket?: string }
+  | { action: 'activate-credential'; credentialID: string; ticket: string }
   | { action: 'switch-model'; model: FailoverModel; ticket: string };
 
 export interface LimitFailoverDependencies {
@@ -47,7 +47,8 @@ const isStoredModelSelection = (value: unknown): value is string => typeof value
 interface SwitchTicket {
   sessionID: string;
   credentialID: string | null;
-  announcement: LimitFailoverAnnouncement;
+  announcement: LimitFailoverAnnouncement | null;
+  release: () => void;
 }
 
 const settleSchema = z.object({ ticket: z.string().min(1), applied: z.boolean() });
@@ -56,6 +57,7 @@ const PLUGIN_ID = 'openchamber-limit-failover';
 const ROUTE = '/api/openchamber/limit-failover';
 
 const SWITCH_GRACE_MS = 60_000;
+const ACCOUNT_LEASE_MS = 20_000;
 
 const PLUGIN_PACKAGE_JSON = `${JSON.stringify({
   name: PLUGIN_ID,
@@ -65,8 +67,9 @@ const PLUGIN_PACKAGE_JSON = `${JSON.stringify({
   exports: { '.': './index.js' },
 }, null, 2)}\n`;
 
-export const LIMIT_FAILOVER_PLUGIN_HELPERS = `const LIMIT_ERROR_TYPES = new Set(["provider.quota", "provider.free-limit", "provider.budget-limit", "provider.model-budget-limit", "provider.rate-limit"])
+export const LIMIT_FAILOVER_PLUGIN_HELPERS = `const LIMIT_ERROR_TYPES = new Set(${JSON.stringify([...LIMIT_ERROR_TYPES])})
 const LIMIT_FAILOVER_ROUTE = ${JSON.stringify(ROUTE)}
+const ACCOUNT_LEASE_MS = ${ACCOUNT_LEASE_MS}
 
 // Location-scoped reads answer { location, data }.
 const failoverAccounts = async (ctx, providerID) => {
@@ -88,6 +91,8 @@ export const createLimitFailoverSetupCode = ({ callbackExpr }: { callbackExpr: s
       const target = (${callbackExpr})
       if (!target) return
       try {
+        const sentAt = Date.now()
+        const accounts = await failoverAccounts(ctx, event.model.providerID)
         const response = await fetch(target.url, {
           method: "POST",
           headers: { "content-type": "application/json", authorization: "Bearer " + target.token },
@@ -102,7 +107,7 @@ export const createLimitFailoverSetupCode = ({ callbackExpr }: { callbackExpr: s
               retryAfterMs: event.error.retryAfterMs,
             },
             proposed: event.decision,
-            ...(await failoverAccounts(ctx, event.model.providerID)),
+            ...accounts,
           }),
           signal: AbortSignal.timeout(10_000),
         })
@@ -113,17 +118,27 @@ export const createLimitFailoverSetupCode = ({ callbackExpr }: { callbackExpr: s
           return
         }
         if (answer.action !== "activate-credential" && answer.action !== "switch-model") return
-        // The server announces a switch only once it happened, so it hears the outcome either way.
-        const settle = (applied) => answer.ticket
-          ? fetch(target.url + "/settle", {
-              method: "POST",
-              headers: { "content-type": "application/json", authorization: "Bearer " + target.token },
-              body: JSON.stringify({ ticket: answer.ticket, applied }),
-              signal: AbortSignal.timeout(10_000),
-            }).catch(() => undefined)
-          : undefined
+        // The server announces a switch only once it happened, and holds account
+        // writes until it hears the outcome, so it hears it either way.
+        const settle = (applied) => fetch(target.url + "/settle", {
+          method: "POST",
+          headers: { "content-type": "application/json", authorization: "Bearer " + target.token },
+          body: JSON.stringify({ ticket: answer.ticket, applied }),
+          signal: AbortSignal.timeout(10_000),
+        }).catch(() => undefined)
         try {
+          // The server holds every other account write until this settles, so an
+          // account still active as reported was not switched by anyone else. One
+          // that was switched meanwhile is fresh: retry on it instead of switching.
+          const current = await failoverAccounts(ctx, event.model.providerID)
+          if (current.activeCredentialID !== accounts.activeCredentialID) {
+            await settle(false)
+            event.decision = { retry: true, delay: 0 }
+            return
+          }
           if (answer.action === "activate-credential") {
+            // Half the lease is left for the write itself, which the lease must outlast.
+            if (Date.now() - sentAt >= ACCOUNT_LEASE_MS / 2) throw new Error("account lease running out")
             await ctx.credential.activate({ credentialID: answer.credentialID })
           } else {
             await ctx.session.switchModel({ sessionID: event.sessionID, model: answer.model })
@@ -171,9 +186,28 @@ export const createLimitFailoverRuntime = ({
   const settledAt = new Map<string, number>();
   const tickets = new Map<string, SwitchTicket & { openedAt: number }>();
 
-  const openTicket = (at: number, ticket: SwitchTicket) => {
+  let accountQueue: Promise<unknown> = Promise.resolve();
+  const inAccountQueue = <Result>(run: () => Promise<Result>, holdAfter: (result: Result) => Promise<void> | undefined = () => undefined) => {
+    const result = accountQueue.then(run);
+    accountQueue = result.then(holdAfter).catch(() => {});
+    return result;
+  };
+
+  const leases = new Map<string, Promise<void>>();
+  const openTicket = (at: number, ticket: Omit<SwitchTicket, 'release'>) => {
     const id = randomUUID();
-    tickets.set(id, { ...ticket, openedAt: at });
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = () => {
+        clearTimeout(timer);
+        leases.delete(id);
+        resolve();
+      };
+      const timer = setTimeout(release, ACCOUNT_LEASE_MS);
+      timer.unref?.();
+    });
+    leases.set(id, held);
+    tickets.set(id, { ...ticket, release, openedAt: at });
     return id;
   };
 
@@ -185,15 +219,18 @@ export const createLimitFailoverRuntime = ({
       if (when <= at - SWITCH_GRACE_MS) settledAt.delete(key);
     }
     for (const [id, ticket] of tickets) {
-      if (ticket.openedAt <= at - SWITCH_GRACE_MS) tickets.delete(id);
+      if (ticket.openedAt > at - SWITCH_GRACE_MS) continue;
+      ticket.release();
+      tickets.delete(id);
     }
   };
 
-  const materializePlugin = async () => {
-    await fsPromises.mkdir(pluginDirectory, { recursive: true });
-    await fsPromises.writeFile(path.join(pluginDirectory, 'package.json'), PLUGIN_PACKAGE_JSON, { mode: 0o600 });
-    await fsPromises.writeFile(path.join(pluginDirectory, 'index.js'), PLUGIN_SOURCE, { mode: 0o600 });
-    return pluginDirectory;
+  const materializePlugin = async (targetDir = instanceDir) => {
+    const directory = path.join(targetDir, 'limit-failover', PLUGIN_ID);
+    await fsPromises.mkdir(directory, { recursive: true });
+    await fsPromises.writeFile(path.join(directory, 'package.json'), PLUGIN_PACKAGE_JSON, { mode: 0o600 });
+    await fsPromises.writeFile(path.join(directory, 'index.js'), PLUGIN_SOURCE, { mode: 0o600 });
+    return directory;
   };
 
   const isExhausted = (credentialID: string, at: number) => {
@@ -236,7 +273,10 @@ export const createLimitFailoverRuntime = ({
       const next = nextCredential(report, at);
       if (next) {
         settledAt.set(`${report.sessionID}:${next.id}`, at);
-        if (switchedAt.has(next.id)) return { action: 'activate-credential', credentialID: next.id };
+        if (switchedAt.has(next.id)) {
+          const ticket = openTicket(at, { sessionID: report.sessionID, credentialID: null, announcement: null });
+          return { action: 'activate-credential', credentialID: next.id, ticket };
+        }
         switchedAt.set(next.id, at);
         const ticket = openTicket(at, {
           sessionID: report.sessionID,
@@ -279,20 +319,27 @@ export const createLimitFailoverRuntime = ({
     const ticket = tickets.get(ticketID);
     if (!ticket) return false;
     tickets.delete(ticketID);
+    ticket.release();
     if (applied) {
-      broadcastUiEvent({ type: 'openchamber:limit-failover', properties: ticket.announcement });
-    } else if (ticket.credentialID) {
+      if (ticket.announcement) broadcastUiEvent({ type: 'openchamber:limit-failover', properties: ticket.announcement });
+    } else if (ticket.credentialID && switchedAt.get(ticket.credentialID) === ticket.openedAt) {
       switchedAt.delete(ticket.credentialID);
       settledAt.delete(`${ticket.sessionID}:${ticket.credentialID}`);
     }
     return true;
   };
 
-  let queue: Promise<void | LimitFailoverDecision> = Promise.resolve();
-  const decide = (report: LimitReport) => {
-    const result = queue.then(() => decideNow(report));
-    queue = result.catch(() => {});
-    return result;
+  const decide = (report: LimitReport) => inAccountQueue(
+    () => decideNow(report),
+    (decision) => ('ticket' in decision ? leases.get(decision.ticket) : undefined),
+  );
+
+  const withAccountWrite = <Result>(run: () => Promise<Result>) => inAccountQueue(run);
+
+  const noteAccountSwitch = (credentialID: string) => {
+    const at = now();
+    forgetOldSettlements(at);
+    switchedAt.set(credentialID, at);
   };
 
   const registerRoutes = (app: Application, express: Pick<ExpressFactory, 'json'>) => {
@@ -300,7 +347,12 @@ export const createLimitFailoverRuntime = ({
       if (!authorizeRequest(req)) return res.status(401).json({ error: 'Unauthorized' });
       const report = reportSchema.safeParse(req.body);
       if (!report.success) return res.status(400).json({ error: 'Invalid limit report' });
-      return res.json(await decide(report.data));
+      const decision = await decide(report.data);
+      if (res.destroyed) {
+        if ('ticket' in decision) settle(decision.ticket, false);
+        return;
+      }
+      return res.json(decision);
     });
     app.post(`${ROUTE}/settle`, express.json({ limit: '16kb' }), (req, res) => {
       if (!authorizeRequest(req)) return res.status(401).json({ error: 'Unauthorized' });
@@ -310,5 +362,5 @@ export const createLimitFailoverRuntime = ({
     });
   };
 
-  return { pluginDirectory, materializePlugin, decide, settle, registerRoutes };
+  return { pluginDirectory, materializePlugin, decide, settle, withAccountWrite, noteAccountSwitch, registerRoutes };
 };

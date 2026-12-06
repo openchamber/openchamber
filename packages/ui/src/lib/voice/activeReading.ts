@@ -8,6 +8,8 @@ interface ActiveReading {
 
 const useActiveReadingStore = create<{ active: ActiveReading | null }>(() => ({ active: null }));
 
+export const useActiveReadingKey = () => useActiveReadingStore((state) => state.active?.key);
+
 export const useIsReading = (key: string): boolean => (
     useActiveReadingStore((state) => state.active?.key === key)
 );

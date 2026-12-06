@@ -130,13 +130,19 @@ export const mergeDevServerCandidates = ({
 export type WorkFolder = {
   readonly path: string;
   readonly projectPath: string;
+  readonly label?: string;
 };
 
 type PlacedDevServer = DevServerCandidate & {
+  readonly folderPath: string | null;
   readonly folderName: string | null;
+  readonly folderIsWorktree: boolean;
   readonly outsideWork: boolean;
   readonly notWebPage: boolean;
+  readonly browserProcess: boolean;
 };
+
+const BROWSER_COMMAND = /^(google chrome|chromium|chrome|microsoft edge|msedge|brave browser|firefox|arc)(?:$|\s)/i;
 
 const contains = (folder: string, path: string): boolean => (
   path === folder || path.startsWith(folder.endsWith('/') ? folder : `${folder}/`)
@@ -165,7 +171,7 @@ export const placeDevServerCandidates = ({
   const knownFolders = folders.flatMap((folder) => {
     const path = normalizePath(folder.path);
     const projectPath = normalizePath(folder.projectPath);
-    return path && projectPath ? [{ path, projectPath }] : [];
+    return path && projectPath ? [{ path, projectPath, label: folder.label?.trim() || undefined }] : [];
   });
   const panelPath = normalizePath(directory);
   const current = panelPath
@@ -183,9 +189,12 @@ export const placeDevServerCandidates = ({
     return {
       server: {
         ...candidate,
-        folderName: folder ? lastSegment(folder.path) : null,
+        folderPath: folder?.path ?? null,
+        folderName: folder ? folder.label ?? lastSegment(folder.path) : null,
+        folderIsWorktree: folder !== null && folder.path !== folder.projectPath,
         outsideWork: serverDirectory !== null && folder === null && !candidate.announced,
         notWebPage: candidate.page === null && !candidate.announced,
+        browserProcess: !candidate.announced && BROWSER_COMMAND.test(candidate.command ?? ''),
       },
       rank,
     };
@@ -194,4 +203,32 @@ export const placeDevServerCandidates = ({
   return placed
     .sort((left, right) => left.rank - right.rank || left.server.port - right.server.port)
     .map((entry) => entry.server);
+};
+
+type GroupedFields = Pick<PlacedDevServer, 'folderPath' | 'folderName' | 'folderIsWorktree'>;
+
+type DevServerFolderGroup<T extends GroupedFields> = {
+  readonly folderPath: string | null;
+  readonly folderName: string | null;
+  readonly folderIsWorktree: boolean;
+  readonly servers: T[];
+};
+
+export const groupDevServersByFolder = <T extends GroupedFields>(
+  servers: ReadonlyArray<T>,
+): DevServerFolderGroup<T>[] => {
+  const groups = new Map<string | null, DevServerFolderGroup<T>>();
+  for (const server of servers) {
+    const group = groups.get(server.folderPath);
+    if (group) group.servers.push(server);
+    else groups.set(server.folderPath, {
+      folderPath: server.folderPath,
+      folderName: server.folderName,
+      folderIsWorktree: server.folderIsWorktree,
+      servers: [server],
+    });
+  }
+  const unplaced = groups.get(null);
+  groups.delete(null);
+  return unplaced ? [...groups.values(), unplaced] : [...groups.values()];
 };

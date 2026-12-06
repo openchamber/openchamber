@@ -1,10 +1,5 @@
 import { cancelWhenLayoutSettled, isLayoutAnimating, runWhenLayoutSettled } from '@/lib/layoutAnimation';
 
-type OffsetTurn = {
-    id: string;
-    top: number;
-};
-
 type ScrollSpyInput = {
     onActive: (id: string) => void;
     raf?: (cb: FrameRequestCallback) => number;
@@ -23,32 +18,26 @@ const isInBottomAnchorZone = (container: HTMLDivElement): boolean => {
     return distanceFromBottom <= Math.max(BOTTOM_ANCHOR_MIN_PX, container.clientHeight * BOTTOM_ANCHOR_VIEWPORT_FACTOR);
 };
 
-const pickOffsetTurnId = (list: OffsetTurn[], cutoff: number): string | undefined => {
-    if (list.length === 0) {
-        return undefined;
-    }
+const DOCUMENT_POSITION_FOLLOWING = 4;
 
+const byDocumentOrder = (a: HTMLElement, b: HTMLElement): number => (
+    a.compareDocumentPosition(b) & DOCUMENT_POSITION_FOLLOWING ? -1 : 1
+);
+
+const pickTurnAt = (ordered: readonly HTMLElement[], cutoff: number): number => {
     let lo = 0;
-    let hi = list.length - 1;
+    let hi = ordered.length - 1;
     let out = 0;
-
     while (lo <= hi) {
         const mid = (lo + hi) >> 1;
-        const top = list[mid]?.top;
-        if (top === undefined) {
-            break;
-        }
-
-        if (top <= cutoff) {
+        if (ordered[mid].getBoundingClientRect().top <= cutoff) {
             out = mid;
             lo = mid + 1;
-            continue;
+        } else {
+            hi = mid - 1;
         }
-
-        hi = mid - 1;
     }
-
-    return list[out]?.id;
+    return out;
 };
 
 export const createScrollSpy = (input: ScrollSpyInput) => {
@@ -61,12 +50,11 @@ export const createScrollSpy = (input: ScrollSpyInput) => {
     let ro: ResizeObserver | undefined;
     let mo: MutationObserver | undefined;
     let frame: number | undefined;
-    let roDebounce: ReturnType<typeof setTimeout> | undefined;
     let active: string | undefined;
     let dirty = true;
 
     const nodes = new Map<HTMLElement, string>();
-    let offsets: OffsetTurn[] = [];
+    let ordered: HTMLElement[] = [];
 
     const schedule = () => {
         if (frame !== undefined) {
@@ -82,39 +70,23 @@ export const createScrollSpy = (input: ScrollSpyInput) => {
         });
     };
 
-    const refreshOffsets = () => {
-        const container = root;
-        if (!container) {
-            offsets = [];
-            dirty = false;
-            return;
-        }
-
-        const baseTop = container.getBoundingClientRect().top;
-        offsets = [...nodes].map(([element, id]) => ({
-            id,
-            top: element.getBoundingClientRect().top - baseTop + container.scrollTop,
-        }));
-        offsets.sort((a, b) => a.top - b.top);
-        dirty = false;
-    };
-
     const update = () => {
         const container = root;
         if (!container) {
             return;
         }
-
         if (dirty) {
-            refreshOffsets();
+            ordered = [...nodes.keys()].sort(byDocumentOrder);
+            dirty = false;
+        }
+        if (ordered.length === 0) {
+            return;
         }
 
-        const next = isInBottomAnchorZone(container)
-            ? offsets[offsets.length - 1]?.id
-            : pickOffsetTurnId(
-                offsets,
-                container.scrollTop + container.clientHeight * READ_LINE_VIEWPORT_FACTOR,
-            );
+        const index = isInBottomAnchorZone(container)
+            ? ordered.length - 1
+            : pickTurnAt(ordered, container.getBoundingClientRect().top + container.clientHeight * READ_LINE_VIEWPORT_FACTOR);
+        const next = nodes.get(ordered[index]);
         if (!next || next === active) {
             return;
         }
@@ -129,40 +101,20 @@ export const createScrollSpy = (input: ScrollSpyInput) => {
             return;
         }
 
-        clearTimeout(roDebounce);
-        roDebounce = undefined;
         ro?.disconnect();
         ro = undefined;
         if (CtorRO) {
-            ro = new CtorRO(() => {
-                clearTimeout(roDebounce);
-                roDebounce = setTimeout(() => {
-                    dirty = true;
-                    schedule();
-                }, 100);
-            });
-            ro.observe(container);
-            for (const element of nodes.keys()) {
-                ro.observe(element);
-            }
+            const observer = new CtorRO(schedule);
+            observer.observe(container);
+            ro = observer;
         }
 
         mo?.disconnect();
         mo = undefined;
         if (CtorMO) {
-            mo = new CtorMO(() => {
-                dirty = true;
-                schedule();
-            });
-            const moConfig: MutationObserverInit = {
-                subtree: true,
-                childList: true,
-            };
-            if (!CtorRO) {
-                moConfig.characterData = true;
-                moConfig.characterDataOldValue = false;
-            }
-            mo.observe(container, moConfig);
+            const observer = new CtorMO(schedule);
+            observer.observe(container, { subtree: true, childList: true });
+            mo = observer;
         }
 
         dirty = true;
@@ -181,9 +133,6 @@ export const createScrollSpy = (input: ScrollSpyInput) => {
 
     const register = (element: HTMLElement, id: string) => {
         nodes.set(element, id);
-        if (ro) {
-            ro.observe(element);
-        }
         dirty = true;
         schedule();
     };
@@ -193,7 +142,6 @@ export const createScrollSpy = (input: ScrollSpyInput) => {
             return;
         }
 
-        ro?.unobserve(element);
         nodes.delete(element);
         dirty = true;
         schedule();
@@ -205,12 +153,8 @@ export const createScrollSpy = (input: ScrollSpyInput) => {
     };
 
     const clear = () => {
-        for (const element of nodes.keys()) {
-            ro?.unobserve(element);
-        }
-
         nodes.clear();
-        offsets = [];
+        ordered = [];
         active = undefined;
         dirty = true;
     };
@@ -221,8 +165,6 @@ export const createScrollSpy = (input: ScrollSpyInput) => {
         }
         frame = undefined;
         cancelWhenLayoutSettled(schedule);
-        clearTimeout(roDebounce);
-        roDebounce = undefined;
         clear();
         ro?.disconnect();
         mo?.disconnect();

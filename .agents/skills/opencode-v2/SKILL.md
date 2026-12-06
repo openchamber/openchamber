@@ -57,7 +57,8 @@ a directory, and only one the user is working in:
   the last-used directory it warmed at startup.
 - **Fan-out is the failure:** a loop over every project, worktree or store
   directory starts one fleet each. A refresh after a catalog event re-reads
-  only the directories the events named; they are already running.
+  only the directories the events named that this app has opened; they are
+  already running, and one it never opened has nothing cached to refresh.
 - **Releasing one:** 2.x has no `/instance/dispose`. `DELETE /api/debug/location`
   (`client.debug.location.evict`) with the directory disposes that location;
   `GET /api/debug/location` lists the running ones and starts none.
@@ -114,13 +115,11 @@ Watched upstream issues, checked on every new tag (status with
 
 ## Patches over OpenCode's bugs
 
-The bundled server carries two fixes for OpenCode's file watching on Windows
-(`packages/web/opencode-server/windows-folder-watch.mjs`, reasons in the
-`DOCUMENTATION.md` beside it). On every new tag, read
-`git diff vPINNED..vNEWEST -- packages/core/src/filesystem/watcher.ts packages/core/src/filesystem/location-watcher.ts packages/core/src/vcs.ts`
+The bundled server carries patches in `packages/web/scripts/prepare-opencode-server.mjs` and `packages/web/opencode-server/` (reasons in `packages/web/opencode-server/DOCUMENTATION.md`). On every new tag, read
+`git diff vPINNED..vNEWEST -- packages/core/src/filesystem/watcher.ts packages/core/src/filesystem/location-watcher.ts packages/core/src/vcs.ts packages/core/src/mcp/stdio.ts packages/core/src/mcp/pool.ts packages/cli/script/build.ts`
 and say for each patch whether it stays:
 
-- **Deleted folder** (`fs.watch` wrapper): goes when `watcher.ts` itself closes
+- **Deleted folder** (`fs.watch` wrapper in `windows-folder-watch.mjs`): goes when `watcher.ts` itself closes
   a watch whose event carries an absolute path, or stops using `fs.watch` for
   folders. Nothing fails when OpenCode changes here, so only this check finds
   a patch that is no longer needed or no longer reached.
@@ -131,6 +130,23 @@ and say for each patch whether it stays:
   cause. The build cannot see a `HEAD` watch that moved to another path while
   the old text stayed, so check that `location-watcher.ts` still subscribes
   with `type: "file"`.
+- **MCP pooling defaults and chat `cwd` pooling** (`mcpPoolCwdPlugin` in
+  `packages/web/scripts/prepare-opencode-server.mjs` + `packages/web/opencode-server/mcp-pool-cwd.mjs`):
+  rewrites `makeEntry` so non-legacy remote MCP servers pool unless
+  `pool: false`, non-legacy local stdio MCP servers under the managed chats root
+  pool under `<chatsRoot>` unless `pool: false` (preserving explicit `cwd`), and
+  local servers in regular projects keep `pool: false` unless opted in. Bundling
+  fails if `makeEntry`, its `pooled` expression, the shared slot's `spec` in `open`,
+  or the pool key's `McpStdio.resolveCwd` call changes: port the rewrite, or
+  remove it if OpenCode changes its default pooling and chat-directory keying.
+  The private fallback keeps the original location directory. Never rewrite the
+  `makeEntry` directory: legacy negotiation and refused shared handshakes reuse
+  it for private connections.
+- **Bundled worker threads** (`workerUrlPlugin` and `workerEntries` in
+  `packages/web/scripts/prepare-opencode-server.mjs`): bundles `photon-worker`
+  and `claude-folder-worker` as `.mjs` files beside `chunks/`. Bundling fails if
+  either specifier or entrypoint disappears, and checking `packages/cli/script/build.ts`
+  catches any new worker thread OpenCode adds on a new tag.
 
 A patch is removed or ported only after its Windows scenario ran on the new
 tag's staged server: delete an open worktree and see idle CPU fall back to
@@ -232,6 +248,15 @@ gap.
   `experimental.skill.file`, and a prompt that attaches one can fail with
   `SkillLoadError` (502). OpenCode caches a read body per digest for the life
   of the process, so testing a failing read needs a fresh OpenCode.
+- **Input no longer unarchives a session** (2.4.4, #67365): prompt, command,
+  skill and shell leave `time.archived` as it is. OpenChamber restores a
+  session itself after a user's prompt, command or skill
+  (`sync/user-message-resume.ts`, the `/api/openchamber/sessions/:id/send`
+  route); shell, queued auto-sends and guest prompts leave it archived, and
+  archiving pauses an active goal (`session-goal/runtime.ts`).
+- **Message `tokens` are context-sized** (2.4.4, #67833): the `contextTokens`
+  field is gone, and `tokens` already describes the context window, so summing
+  them gives the context size directly.
 - **Tool results carry no structured output on the wire.** The UI reads
   `content` text and `metadata`; a tool's `output` schema change (2.3.0 made
   edit/write strings and patch `{}`) does not reach it.
@@ -313,6 +338,20 @@ rewrite in the Node build. Then `bun run --cwd packages/web prepare:opencode-ser
 and one real turn through the staged server
 (`packages/web/opencode-server/DOCUMENTATION.md`). A bump also runs the check in
 *Patches over OpenCode's bugs*.
+
+Two pieces of the staged server keep outbound requests on HTTP/1.1 and move
+with `@opencode/core`:
+
+- `packages/web/package.json` pins `undici` exactly to the version
+  `@opencode/core` pins (8.12.3 for 2.4.4). Set it to the new core's pin, so
+  `bun.lock` keeps a single `undici` 8 copy. `opencode-server/http1-fetch.mjs`
+  branches on the runtime's undici major (`process.versions.undici`), so a new
+  major needs those branches checked too.
+- `scripts/prepare-opencode-server.mjs` (`clientTlsHttp1Plugin`) patches
+  `@opencode/core/dist/effect/client-tls/client-tls.node.js`, inserting
+  `allowH2: false` after `new Agent({ connect: {`. When upstream changes that
+  text the build fails on purpose; find the `Agent` construction again and
+  update the patch, or drop it when upstream already forces HTTP/1.1.
 
 Set `opencode.url` in `flake.nix` to the same `vX.Y.Z` tag and run
 `nix flake update opencode` from the OpenChamber root. Include `flake.nix` and

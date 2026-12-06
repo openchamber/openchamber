@@ -20,8 +20,11 @@ const digestSchema = z.object({
   updatedAt: z.number().finite(),
 });
 
-const leadSchema = z.object({
+export const leadMarkSchema = z.object({
   at: z.number().finite(),
+});
+
+const leadSchema = leadMarkSchema.extend({
   digest: digestSchema.optional().catch(undefined),
   dismissed: z.array(z.string()).catch([]).optional(),
 });

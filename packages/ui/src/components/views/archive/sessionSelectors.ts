@@ -1,6 +1,8 @@
 import type { Session } from '@/lib/opencode/model';
 import { memoizeSessionListProjection } from '@/stores/sessionListProjection';
-import type { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
+import { useShallow } from 'zustand/react/shallow';
+import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
+import { useWithoutPendingRemovals } from '@/sync/session-optimistic-edits';
 import { isRestorableOnItsOwn } from '@/sync/session-restore-rule';
 
 type State = ReturnType<typeof useGlobalSessionsStore.getState>;
@@ -21,3 +23,5 @@ const parentTitles = memoizeSessionListProjection(
 export const selectArchivedSessions = (state: State): Session[] => archived(state.archivedSessions, state.entityById);
 export const selectActiveArchiveSessions = (state: State): Session[] => active(state.activeSessions, state.entityById);
 export const selectArchiveParentTitles = (state: State): string[] => parentTitles(state.archivedSessions, state.entityById);
+
+export const useListedArchivedSessions = (): Session[] => useWithoutPendingRemovals(useGlobalSessionsStore(useShallow(selectArchivedSessions)));

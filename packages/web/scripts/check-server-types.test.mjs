@@ -4,7 +4,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from 'vitest';
-import { batchByCommandLength, findPairedDeclarations, findServerJavaScript, findServerTypeScript } from './check-server-types.mjs';
+import { JAVASCRIPT_ENTRIES, batchByCommandLength, findPairedDeclarations, findServerJavaScript, findServerTypeScript } from './check-server-types.mjs';
 
 const webRoot = fileURLToPath(new URL('../', import.meta.url));
 
@@ -117,4 +117,9 @@ test('a new JavaScript module under server or bin is refused; entries, tests and
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('the server build compiles every entry Node runs by file name', () => {
+  const { include } = JSON.parse(fs.readFileSync(path.join(webRoot, 'tsconfig.server.json'), 'utf8'));
+  expect(JAVASCRIPT_ENTRIES.filter((entry) => !include.includes(entry))).toEqual([]);
 });

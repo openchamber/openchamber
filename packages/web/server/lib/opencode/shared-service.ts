@@ -37,6 +37,7 @@ export interface ConnectSharedServiceOptions {
 export interface SharedOpenCodeServiceConnector {
   isEnabled: () => Promise<boolean>;
   connect: (options?: { replaceOutdated?: boolean }) => Promise<SharedOpenCodeServiceEndpoint>;
+  useEndpointAuth: (endpoint: SharedOpenCodeServiceEndpoint) => void;
 }
 
 export interface SharedServiceConnectorDependencies {
@@ -191,18 +192,17 @@ export const createSharedOpenCodeServiceConnector = ({
   readCliVersion,
 }: SharedServiceConnectorDependencies): SharedOpenCodeServiceConnector => ({
   isEnabled: async () => isSharedOpenCodeServiceEnabled(await Promise.resolve(readSettings()).catch(() => null)),
-  connect: async ({ replaceOutdated = true } = {}) => {
-    const endpoint = await connectSharedOpenCodeService({
-      replaceOutdated,
-      binary: await Promise.resolve(resolveBinary()).catch(() => null),
-      env: buildEnv(),
-      discoverService,
-      ensureService,
-      resolveLaunch,
-      readCliVersion,
-    });
+  connect: async ({ replaceOutdated = true } = {}) => connectSharedOpenCodeService({
+    replaceOutdated,
+    binary: await Promise.resolve(resolveBinary()).catch(() => null),
+    env: buildEnv(),
+    discoverService,
+    ensureService,
+    resolveLaunch,
+    readCliVersion,
+  }),
+  useEndpointAuth: (endpoint) => {
     setAuthPassword(endpoint.password ?? '', 'shared-service');
-    return endpoint;
   },
 });
 
@@ -235,13 +235,14 @@ export const attachSharedService = async (
   const endpoint = await connector.connect();
   if (stopManaged && target.state.openCodeProcess) {
     const portToKill = target.state.openCodePort;
-    await target.state.openCodeProcess.close().catch(() => {});
+    await target.state.openCodeProcess.close();
     target.state.openCodeProcess = null;
     target.syncToHmrState();
     await target.killProcessOnPort(portToKill);
     await target.waitForPortRelease(portToKill, 5000);
   }
   console.log(`Connected to shared OpenCode service at ${endpoint.origin}`);
+  connector.useEndpointAuth(endpoint);
   target.state.openCodeBaseUrl = endpoint.origin;
   target.setOpenCodePort(endpoint.port);
   target.state.isOpenCodeReady = true;
@@ -266,6 +267,7 @@ export const restoreSharedServiceState = async (
   target: Pick<SharedServiceLifecycleTarget, 'state' | 'setOpenCodePort' | 'syncToHmrState'>,
 ) => {
   const endpoint = await connector?.connect({ replaceOutdated: false }).catch(() => null);
+  if (endpoint) connector?.useEndpointAuth(endpoint);
   const port = endpoint?.port ?? prev.port;
   target.state.isExternalOpenCode = true;
   target.state.openCodeBaseUrl = endpoint?.origin ?? prev.origin;

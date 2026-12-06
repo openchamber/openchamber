@@ -23,6 +23,7 @@ import { MOBILE_TREE_GEOMETRY } from './mobileSidebarGeometry';
 import { useMobileSidebarActions, useMobileSidebarRowsStore } from './mobileSidebarState';
 import { MobileShowControl } from './mobileRowParts';
 import { findCurrentRowIndex } from './mobileCurrentRow';
+import { MobileSidebarFocusChip } from './MobileSidebarFocusChip';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { SidebarConversationRow, SidebarSearchArchivedCaption, SidebarSearchShowMore, SidebarSearchMore } from '@/components/session/sidebar/SidebarConversationRow';
 
@@ -129,22 +130,25 @@ export const MobileSessionList: React.FC<SessionProjectListProps> = ({ model, vi
         if (row.emptyKind === 'sidebar') return model.emptyState;
         if (row.emptyKind === 'search') return model.searchEmptyState;
         return <div className="py-1 typography-micro text-muted-foreground" style={{ paddingInlineStart: geometry.textLeft(row.depth ?? 0) }}>
-          {row.emptyKind === 'section' ? t('sessions.sidebar.sections.empty') : t('sessions.sidebar.group.empty.noArchivedSessions')}
+          {row.emptyKind === 'section' ? t('sessions.sidebar.sections.empty') : row.emptyKind === 'section-loading' ? t('sessions.sidebar.group.empty.loadingSessions') : row.emptyKind === 'section-failed' ? t('sessions.sidebar.group.empty.loadFailed') : t('sessions.sidebar.group.empty.noArchivedSessions')}
         </div>;
     }
   }, [actions, childStores, geometry, model, phone, t, view.homeDirectory]);
 
   return (
-    <ScrollableOverlay ref={setScrollElement} outerClassName="min-h-0 flex-1" className="px-3 pb-4 [overflow-anchor:none]" useScrollShadow disableHorizontal>
-      <SessionSidebarRows
-        model={model.rowModel}
-        scrollElement={scrollElement}
-        pinnedRowIndexes={pinnedRowIndexes}
-        renderRow={renderRow}
-        onFirstVisibleIndexChange={NO_FIRST_VISIBLE}
-        guideSlotStartPx={geometry.base}
-        scrollRequest={scrollRequest}
-      />
-    </ScrollableOverlay>
+    <>
+      <MobileSidebarFocusChip />
+      <ScrollableOverlay ref={setScrollElement} outerClassName="min-h-0 flex-1" className="px-3 pb-4 [overflow-anchor:none]" useScrollShadow disableHorizontal>
+        <SessionSidebarRows
+          model={model.rowModel}
+          scrollElement={scrollElement}
+          pinnedRowIndexes={pinnedRowIndexes}
+          renderRow={renderRow}
+          onFirstVisibleIndexChange={NO_FIRST_VISIBLE}
+          guideSlotStartPx={geometry.base}
+          scrollRequest={scrollRequest}
+        />
+      </ScrollableOverlay>
+    </>
   );
 };

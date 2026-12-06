@@ -41,6 +41,7 @@
 - The workspace drawer's tab strip scrolls the open tab clear of its edge fades whenever it changes, also when an action, `openSurface` or attach opened it while the drawer was closed (`SortableTabsStrip`, `layoutMode="scrollable"`).
 - The workspace Browser tab (native app only, `packages/mobile/DOCUMENTATION.md`) is positioned and clipped below the tab strip; the iframe browser must not use its absolute root against the viewport. Home returns to the running dev servers. Back, the toolbar's and Android's, goes back inside the page first, then through the addresses opened, then to the server list; at the list Android Back closes the drawer.
 - Extension pages that opted into the phone open full screen from the sessions list's More menu (`useUIStore.openGuestPageId`); the back ladder closes one before the drawers. `GuestHosts` (attach dialogs full screen, hidden frames for slash commands and background actions) is mounted by the shell as by the desktop layout.
+- When an extension opens a session, the mobile shell uses its return-to-chat action to dismiss the layers that cover the selected transcript.
 - The tablet composer stays expanded except in the one-panel class, which keeps the phone's pill; a hardware keyboard expands it everywhere.
 - The keyboard hold in `readTabletLayout` needs a focused text field. A keyboard class left on the root without one (a foldable switching screens can take the keyboard without the hide event) holds no layout, and a WebView resize with no field focused runs the hide (`mobileNativeChrome.ts`).
 - Side safe-area insets (a landscape notch, the status bar column on the right of iPhone Duo) are cleared by `.oc-side-safe-area` on the shell and on every surface that covers the screen from outside it, and by the side paddings of sheets, dialogs and toasts. The Capacitor WebView does not match `display-mode: standalone`, so the PWA's `.main-content-safe-area` padding never applies there.
@@ -107,11 +108,38 @@
 
 ### Changes and files
 
+- The Changes list and detail share the same review scope and fingerprints as
+  desktop Changes. Marking a file advances through the remaining files in the
+  current comparison or, in working changes, through Staged then Changes. With
+  the unreviewed filter on, marking the last file returns to the list. With
+  several repositories listed the marks are kept per repository
+  (`useWorkingReviewedFiles`). The step opens the next file the way a tap on
+  its row does, so a step into another repository makes it active. Under the
+  filter a repository's row counts the files listed under it, and when no file
+  is left the rows stay with the all-reviewed note under them.
+- Whether the row of repositories without changes is open is kept by
+  `useMobileWorkingChanges`, per project folder, not by the row: the list
+  unmounts while a file's detail screen is shown, and a row that kept it
+  came back folded after Back, with the list's remembered scroll position
+  pointing past the shorter list. The opened rows are scrolled into view only
+  on the tap that opens them, so a return from the detail screen leaves the
+  list where it was.
+- Changes lists every repository under the project root when there is more than one, from the same owner the desktop Git panel uses (`useProjectRepositories`, mounted by `MobileChangesSurface`; `MobileChangesPane` receives its result and never mounts it, so a test hands the pane a result). The root has a row whenever it is a repository, a nested repository when it has changes; the clean ones wait behind one row that opens to name them, a repository whose read failed is a row with Retry, one line says when discovery stopped early, and a row with Retry says when discovery failed (`useMobileWorkingChanges`, `MobileRepositoryRows`). A project with one repository, and a folder with exactly one repository inside, get no row and no name: the pane then reads its one repository as it always did. A failed discovery turns the list on for a project whose root is its one known repository, so the failure row has a list to stand under, as on the desktop.
+- One repository is active, by the selection the desktop shares. Stage, unstage, opening a file and a tap on a repository's row make that repository active; a discard does not, by the rule the desktop uses (`activatesRepository`). The branch, identity, sync, commit form, comparisons and Walkthrough work in the active repository, and the Walkthrough screen names it under its title where the mode menu's name would stand. Its name stands beside the mode menu where the repository picker stood, whenever more than one repository is listed or the active one is not the project root itself. While no repository is active (a folder whose repositories are never picked automatically, one such repository included) the list shows without the branch, identity and sync controls and without the commit form, and a tap on a row makes that repository active. A stage, unstage or discard goes to the repository of the file's row, and its reverting marks, its error and its result toast belong to that repository; a toast for a repository that is no longer active names it.
+- The commit form's message, generated highlights and its committing and generating states belong to a repository (`useCommitBox`, the desktop's): a commit or a generation started in one repository writes its result, its clearing and its error there, whichever repository is active when it returns. A sync, publish or pull is reported and refreshes the repository it was started in.
+- Revert all reverts the active repository only, names it on the button and in the question, and is absent while that repository has nothing to revert.
+- A link to a working diff (a chat tool row, a deep link) names a path from the project root. The detail screen resolves it to the deepest listed repository that holds it and reads the path inside that repository, whichever repository is active; it waits for the repositories to be known before it reads.
+- A merge or rebase conflict keeps its repository with its files: the dialog and its abort act there, also when Continue returned after another repository became active.
+- The question before a discard names the file's repository when several are listed.
+- One tap on a file is one read of its diff. The detail screen's read is keyed on what it asks for (repository, path, staged, previous path, the retry count) and on the two things that make a diff stale: its cache entry being dropped and the repository's `lastStatusChange`. It used to restart whenever the route, the file list or the resolved detail object was rebuilt, and opening a file of a repository that is not active rebuilds all three while the read is on its way: the repository becomes active, its listing and its status are read again. The read is also told to the store (`beginDiffRead`), so the prefetch that follows a repository becoming active does not read the open file a second time.
+- The detail screen reads a working-tree file from the repository its row belongs to, which the route carries; the pane can be held on another repository (a pull request picked on the board) and still open it. A file of a repository under the project root is headed, and its comments are labelled, with the path from the project root, and its reviewed mark is kept under its repository, whether or not repositories are listed.
+- The pane's navigation (mode, route, the list's saved offset) is owned by the runtime and the project root. Making another repository active keeps the screen and the list's place; the comparison pickers are keyed by the active repository too, so they start over for it.
 - Changes waits for the requested repository before applying commit scope; a repository outside the folder cannot borrow another repository's commit selection. Explicit commit navigation ends a board-selected PR override, and every repository change clears repository-bound PR selection.
 - A changed-file request looks in its turn first (Last turn, or the older turn its chip names), then in its repository's freshly read working-tree status. The request carries the chip's session and folder, which read the turn, and the session on screen at the click, which owns it: only an answer while that session is on screen settles it, so a chip from another session still reaches the working-tree step; failed reads retain Retry. Manual navigation or leaving the scope ends the request, while repository resolution alone does not replay it. The older turn's folder lives in the pane's navigation, not in the surface's root, so a project switch drops the selection with the owner and the list, Last turn and Git actions belong to the new project.
 - Comparison expansion belongs to the exact path, range and retry cache entry. Branch and commit views request full context from Git; PR views reconstruct full contents from GitHub's two file versions. A pure rename has no hunks to draw. New nested-repository answers supersede earlier declined-diff results.
 - Hidden workspace panes keep navigation but perform visibility-scoped reads only while shown. Entering a comparison scope reports loading during render to avoid a false empty frame; revisits retain the previous list while refreshing. Failed background folder reloads preserve the listing already on screen.
 - Mobile reverts bound concurrency because the server serializes them per repository and excess POSTs occupy connections needed for reads. Local branch creation never implicitly pushes. A failed publish before a dirty switch leaves the user on the committed branch; pull conflicts remain a merge in progress.
+- Reverting a row under Changes sends scope `unstaged`, so a file staged and then edited again keeps its staged version. The row never decides from cached status whether the file is conflicted: the server reads the live index at execution, reverts a still-unmerged path entirely, keeps a staged resolution, and writes nothing when the index can't be read. Revert all reverts index and working tree of every file.
 - Identity selection uses the repository's bound primary remote and the same configuration answers as add and clone. Trusting system Git is confirmed in repository configuration because selecting a menu item alone cannot authorize that trust.
 - Worktree deletion handles sessions in every subfolder while their directory still exists. Archiving rolls back if removal fails; keeping sessions moves them to the project first. Teardown retries reread options at execution time, and failed remote-branch deletion preserves the worktree with its reason.
 - Files navigation remains rooted for parent traversal, while an explicit chat tool target can open outside the workspace through the editor's existing outside-workspace read path. Image-preview navigation retains the browsed folder as Back's destination. Upload completion reloads only the folder still on screen.
@@ -212,6 +240,10 @@ The Capacitor proxy can stall while loading the secure-storage plugin's platform
 
 CameraX previews behind the WebView, while independent portal roots can still paint sheets over it. Each top-level sibling becomes transparent as a whole subtree, and an inline important background clears the reduced-transparency theme's important color despite Android CSS minification behavior.
 
+### Why Android sheets reserve the full bottom inset and not the visual one
+
+The softer visual inset is sized for iOS's home indicator, a thin overlay. On an edge-to-edge Android WebView a three-button navigation bar is a taller opaque bar that eats the sheet's action row, so the sheet's bottom padding uses the whole `--oc-safe-area-bottom` there. Android 14 and older keep the visual value: their WebView already sits above the bar.
+
 ### Why tablet app pages use dialogs and not full-width pages
 
 Settings and Instances contain little content for a tablet-wide page, and a centered card preserves the visible chat context. App-level dialogs center on the window; content opened from chat centers on its column.
@@ -223,3 +255,15 @@ The selected directory's live record owns the chat header; a blank live title sh
 ### Why the mobile switcher shares the header layer
 
 The switcher wrapper sits beside the header and uses the header's stacking level. At the chat's level, the later collapsed lead digest can paint over the first session title and intercept its taps.
+
+### Why mobile Changes navigation is owned by the project root and not the active repository
+
+The owner key was the runtime and the active repository's directory, so picking another repository in the old picker reset the mode and the route and gave the list another saved offset. With every repository in one list, a stage in another repository makes it active while the user is still reading that list, and opening its file must come back to the same place. The key is now the runtime and the project root; a working-tree route names its repository itself, and what belongs to one repository (the comparison pickers, the commit form, the sync state) is keyed by the active directory.
+
+### Why the phone stages and discards with its own requests and shares only the commit form
+
+The desktop moves a row at once and reconciles later (`useWorkingChangeActions`); the phone waits for the request and then reads that repository's status, so no row is ever ahead of the index and no late read can put it back on the wrong side. Keeping that meant only giving the three requests the repository of the row. The commit form had one message and one pair of busy flags for the pane, which is the per-repository state `useCommitBox` already owns, so the phone uses it as it is: like the desktop it commits what is staged, takes its recovery scope at the press and keeps a typed message when a generation returns no subject. The phone's old request named the staged paths and let the server add and commit those paths whole: a later unstaged edit of a staged file went into the commit, and a staged rename was split, its new path committed and the removal of the old one left staged for a second commit. The one switch is the `stageFiles: []` field of the commit request in `useCommitBox`; both panes' tests pin the request.
+
+### Why the phone's repository rows do not fold and the clean ones open in place
+
+A 44px row with a fold chevron and a name is two targets in one finger's height, so a tap on a repository's row does one thing: it makes that repository active. The Staged and Changes headings under it still fold. The row of clean repositories opens in the list, as on the desktop, and scrolls its names into view: they are rows of the same list the user is scrolling, where a sheet would cover the files a repository is being picked next to.

@@ -9,15 +9,19 @@ import { getLatestWorktreeMetadata, removeProjectWorktree, type ProjectRef } fro
 import { checkoutHoldsDirectory, findWorktreeHoldingDirectory } from '@/lib/worktrees/worktreePaths';
 import { resolveWorktreeStartDirectory } from '@/lib/worktrees/worktreeStartDirectory';
 import { refreshGlobalSessionsForDirectories } from '@/stores/useGlobalSessionsStore';
+import { areChildSessionsWindowed } from '@/stores/childSessionsWindow';
 import { isAmbiguousSendFailure } from '@/sync/send-failure-classification';
 import { isSessionBusyNow, moveSessionToDirectory, readSessionsLiveActivity } from '@/sync/session-actions';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import type { WorktreeMetadata } from '@/types/worktree';
 import { waitForWorktreeGitReady } from '@/lib/worktrees/worktreeBootstrap';
 import { moveSessionsThenRemoveWorktree, WorktreeKeepStoppedError, type WorktreeKeepStop } from '@/lib/worktrees/worktreeRemovalFlow';
+import { withWorktreeSessionsHeld } from '@/lib/worktrees/worktreeUse';
 import { captureRuntimeInstance } from '@/lib/runtime-switch';
 import { opencodeClient } from '@/lib/opencode/client';
 import { create } from 'zustand';
+import { readGlobalSessionLineage } from '@/stores/sessionLineage';
+import { ensureLineageLoaded } from '@/sync/session-children-window';
 
 export type SessionTreeMoveMessages = {
   success: string;
@@ -387,7 +391,7 @@ export const moveWorktreeSessionsThenRemove = (input: {
   projectDirectory: string;
   readSessions: () => readonly Session[];
   removeWorktree: () => Promise<boolean>;
-}): Promise<{ removed: boolean }> => {
+}): Promise<{ removed: boolean }> => withWorktreeSessionsHeld(input.worktreePath, () => {
   const worktreePath = normalizePath(input.worktreePath) ?? input.worktreePath;
   const isCurrent = captureRuntimeInstance();
   return moveSessionsThenRemoveWorktree({
@@ -417,7 +421,7 @@ export const moveWorktreeSessionsThenRemove = (input: {
     removeWorktree: input.removeWorktree,
     isCurrent,
   });
-};
+});
 
 const KEEP_STOP_KEYS = {
   busy: 'sessions.sidebar.work.archive.keptRunning',
@@ -500,7 +504,30 @@ const executeSessionTreeMove = (intent: SessionTreeMoveIntent): void => {
     });
 };
 
+const loadingMoveRoots = new Set<string>();
+
+const withLoadedDescendants = (intent: SessionTreeMoveIntent): SessionTreeMoveIntent => ({
+  ...intent,
+  descendants: readGlobalSessionLineage().descendantsOf(intent.root.id, 'active').filter((session) => session.id !== intent.root.id),
+});
+
 export const requestSessionTreeMove = (intent: SessionTreeMoveIntent): void => {
-  if (useSessionMoveState.getState().pendingSessionIds.has(intent.root.id)) return;
-  executeSessionTreeMove(intent);
+  const rootId = intent.root.id;
+  if (useSessionMoveState.getState().pendingSessionIds.has(rootId) || loadingMoveRoots.has(rootId)) return;
+  if (!areChildSessionsWindowed()) {
+    executeSessionTreeMove(intent);
+    return;
+  }
+  loadingMoveRoots.add(rootId);
+  const isCurrent = captureRuntimeInstance();
+  void ensureLineageLoaded([rootId])
+    .then((loaded) => {
+      if (!isCurrent()) return;
+      if (!loaded) {
+        toast.error(intent.messages.failure);
+        return;
+      }
+      if (!useSessionMoveState.getState().pendingSessionIds.has(rootId)) executeSessionTreeMove(withLoadedDescendants(intent));
+    })
+    .finally(() => { loadingMoveRoots.delete(rootId); });
 };

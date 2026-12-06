@@ -1,104 +1,65 @@
-# Permission Auto-Accept
+# Permission modes
 
 ## Purpose
 
-This module owns the authoritative per-session permission policy for web, desktop, and mobile runtimes. Policy is persisted in OpenChamber settings so permission handling survives UI disconnects and server restarts.
+This module owns the per-session permission mode (Ask, Safety, Auto) for web, desktop and mobile runtimes and the OpenCode plugin that applies it. A session's mode is `metadata.permissions = { mode }` on its OpenCode record; OpenCode applies it inside its own `permission.evaluate` hook, so nothing answers permission requests from outside and a request that reaches a client waits for the user.
 
-## Invariants
+VS Code keeps its own on/off policy in the extension host (see *UI ownership*); nothing here runs there.
 
-- A stored session entry that is neither a mode nor a pre-modes boolean is dropped on its own. One unreadable entry never discards the rest of the policy.
-- A partial `session.updated` keeps the parent and directory an earlier record established; a field the update does not name is not cleared.
+## Modes
 
-## Policy
+- `ask`: every request OpenCode's rules ask about waits for the user.
+- `safety`: shell, edit, webfetch and MCP calls always go to the safety net, other actions when the rules ask; the net's "do not ask" runs the action, anything else shows the request with the reason.
+- `auto`: nothing asks except a configured deny, which stays a deny in every mode.
 
-Each session has a mode (`modes.ts`, imported through `modes.js`):
+A session without a mode follows its nearest ancestor that has one; with none in the chain, OpenCode's rules decide alone (the same as `ask`).
 
-- `ask`: every request waits for the user.
-- `safety`: a request is accepted when the safety net (Jev, `../routing/DOCUMENTATION.md`) says the user need not decide; otherwise it waits. Without a usable classification provider, or when Jev fails, it waits.
-- `auto`: every request is accepted.
+## Who writes the mode (`runtime.ts`)
 
-`permissionAutoAccept.sessions` maps session ids to modes. Inheritance uses the nearest explicit session value, so a child `ask` overrides a parent `auto`; descendants without an explicit value inherit from their nearest configured ancestor.
+- The composer's shield, a draft's choice, `/btw`, review and fork flows write through the UI's `patchSessionMetadata`.
+- `setSessionMode` writes it for server callers: scheduled tasks (`execution.permissionAutoAccept` is Auto).
+- New top-level sessions get `permissionDefaultMode` (Settings → Sessions) on `session.created` when they carry no mode yet; a mode the creating flow wrote wins, `ask` writes nothing. Inside an isolated space the default comes from the file the host keeps current (`readDefaultMode`, "Default permission mode" in `../spaces/DOCUMENTATION.md`).
+- OpenCode copies a parent's metadata into a subagent. On `session.created` of a child, a copied mode equal to the parent's is removed, so the subagent follows the parent's later changes; a child created with a different mode keeps it.
+- A fork keeps the mode OpenCode copied. A fork without one (forked from a subagent that inherited) gets the effective mode of its source on `session.forked`.
 
-Policies written before the modes stored booleans. The first read converts them and persists the result once: `false` becomes `ask`, `true` becomes `safety` when the old global safety-net switch in the routing config was on and `auto` otherwise (`resolveLegacyEnabledMode`). The conversion is persisted at that first read because the old switch is gone once the routing config is next saved. The settings sanitizer accepts both shapes so the converting write and older files pass.
+### One-time move of the modes stored in settings
 
-## Default mode
+Before the modes lived in metadata, `permissionAutoAccept.sessions` in settings held them (booleans before the modes; `true` became `safety` when the old global safety-net switch was on, `auto` otherwise). On start and on each reconnect until done, every entry is written onto its session when the session has no mode of its own; a session that no longer exists is dropped; one OpenCode could not take stays for the next connect. The list left over is written back, so an emptied list is never read again.
 
-`permissionDefaultMode` (Settings → Sessions) is written onto each new top-level session when `session.created` arrives, and only when no policy exists for it yet: a mode the creating flow already set wins, and changing the default never reaches back into older sessions. Subagents inherit instead. `ask` writes nothing. Mode resolution waits for pending writes, so a session's first permission request sees its default. The server inside an isolated space has no such setting; it reads the default from a file the host keeps current instead (`readDefaultMode`), see "Default permission mode" in `../spaces/DOCUMENTATION.md`. The UI also writes the default for a session it creates in a space from a draft or for a `/btw` fork, which covers a space still running an older server; a mode chosen there wins as on the host.
+### Why the mode lives in session metadata and not in OpenChamber's settings
 
-## Fork inheritance
+The plugin reads the mode where OpenCode already is, on every evaluation, without the server; Auto then works with OpenChamber unreachable, a change applies from the next action even mid-turn, and the mode follows the session across clients. The server-side responder it replaced answered requests after they appeared, so a card flashed in Safety and Auto, and Safety only saw what the rules already asked about.
 
-On `session.forked`, the runtime copies the source session's effective mode into the fork's own policy, including an implicit `ask`. The Settings default applies to ordinary new sessions. A fork keeps its copied mode when the source changes, and an explicit policy already set on the fork wins. Duplicate events do not replace that policy. Permission resolution waits for pending inheritance, including when the source is itself a new fork.
+### Why a subagent loses the copied mode and a fork keeps it
 
-Source lookup or persistence failure leaves the fork unconfigured and logs the failure; unknown policy remains `ask`. Failed writes preserve the previous policy and do not block later writes. Existing forks are not backfilled.
+A subagent is part of its parent's work, so it follows the parent's mode live. A fork is a new line of work from that point, so it keeps the mode it was made in.
 
-### Why fork permissions are copied rather than linked
+## Permission hook
 
-The fork event's `parentID` identifies the source transcript, not subagent lineage. Copying the effective mode gives the fork an independent policy and covers forks made by any connected client without relying on a `session.created` event, which OpenCode does not emit for forks.
+`hook.ts` is the OpenCode plugin that applies a session's mode inside OpenCode, in its `permission.evaluate` hook, before a request exists. It reads the mode from the session's `metadata.permissions.mode`, else from the nearest ancestor by `parentID` (or, for a session OpenChamber linked to a parent without one, `metadata.openchamber.parentID`), on every evaluation, so a change applies from the next action. Without a mode anywhere in the chain it changes nothing. OpenCode settles `deny` before the hook runs, so a configured deny stays a deny in every mode.
 
-## Runtime
+- `ask`: nothing changes.
+- `auto`: `ask` becomes `allow`, without the server.
+- `safety`: shell, edit, webfetch and MCP calls (an event whose `metadata.input` is an object) always go to the server, any other action only when OpenCode would ask. The server's `allow` allows, anything else asks with the server's `message` on the request. A server that cannot be reached, a failure, an answer that is not JSON or the 6-second timeout ask.
 
-`createPermissionAutoAcceptRuntime` loads and serializes policy writes, subscribes to the global OpenCode event hub, caches session lineage, retries transient replies, and reconciles pending permissions after startup, reconnect, and when a session moves to `safety` or `auto`. It keeps handling requests without a connected UI. Startup and reconnect ask the pending list of each running session's directory (`/api/session/active`, then each session's record); a pending request belongs to a turn that is still running, so its location is already started. Never a list without a directory: OpenCode 2 answers that one for its own working directory only and starts that location, MCP servers included.
+When a session in the chain cannot be read, the mode is unknown: shell, edit, webfetch and MCP calls ask, other actions keep the configured effect.
 
-Lineage comes from session events and, when unknown, from the session record in OpenCode. Only `session.created` or a fetched record proves a session has no parent: a `session.updated` is partial (title, usage) and leaves the parent unknown, so the next lookup fetches the record. After a restart, a running subagent's first event is such an update. A failed lookup is retried like a failed reply and then leaves the request for the user.
+The plugin forwards the event as OpenCode gave it, `source` included, to `POST /api/openchamber/permission-evaluate`, which checks the agent tool's callback token like the limit-failover route and hands it to the routing runtime's `evaluateHookPermission` (`../routing/DOCUMENTATION.md`). The managed OpenCode config always lists the plugin. The `openchamber` plugin for an OpenCode the user started (`../opencode/external-plugin-bridge.ts`) carries the same hook and reaches the route through the bridge file's address and token. Unlike that plugin's tools, the hook stays on while no OpenChamber server owns the bridge file: the mode belongs to the session, so Auto still allows and Safety, with no safety net to ask, asks the user. It stays out of an OpenCode OpenChamber started (`OPENCHAMBER_AGENT_TOOL_URL` set), where the managed plugin applies the mode.
 
-Unknown lineage and failed policy loads fail closed (`ask`). A failed pending-permission fetch is distinct from an empty successful response and never clears policy state.
+### Why the plugin catches every failure and has its own timeout
 
-## Safety net
+OpenCode gives the hook no timeout, and an error thrown in it fails the tool call. A Safety session that cannot reach its safety net asks the user instead. The timeout is 6 seconds and not the classifier's 4: the server reads the tool call (at most 1 second) before the classifier gets its own 4 seconds, and a plugin that gave up first would ask about an action the classifier allowed.
 
-`evaluatePermission` (the routing runtime) is consulted in `safety` sessions only, before the reply. Only `accept` replies; anything else counts the request as handled without replying, so it stays on screen. A `permission.replied` event is passed to `onPermissionReplied` so the routing runtime forgets its cached decision.
+### Why the server reads the tool call and not the plugin
 
-Each request's outcome (`replied`, `held`, `ignored`, `failed`) is kept for a bounded while. `isPermissionAutoAnswered` lets notifications skip only a request that was actually answered: a held one still notifies. When its own lineage lookup fails, it waits for the request's outcome, so a reply that succeeds on retry sends no push.
-
-A `held` or `failed` outcome is broadcast as `openchamber:permission-auto-accept.left-for-user` (`permissionId`, `sessionId`, `directory`). Clients keep a `safety` or `auto` session's request out of sight until this arrives or the request is answered, so an accepted request never flashes a card; the broadcast is what puts a held one on screen. Reconnect reconciliation broadcasts again for a request still held, which a client that already shows it ignores.
-
-Both broadcasts (`updated` and `left-for-user`) go to the main WebSocket, the legacy notification stream (an isolated space's host reads it) and the control stream (`broadcastPermissionUiEvent` in `server/index.js`). A window whose main event stream runs over SSE, by setting or after a WebSocket fallback, reads only the control stream; without it, such a window hid a held request for good and kept a mode another window had changed.
-
-## Routes
-
-- `GET /api/permission-auto-accept` answers `{ sessions, modes, revision }`. `modes` is the policy; `sessions` is its on/off view (`ask` is off) for clients from before the modes.
-- `PUT /api/permission-auto-accept/sessions/:sessionId` takes `{ mode, directory }`. A boolean is still accepted from callers that know only on/off: older clients and VS Code's bridge send `enabled`, and scheduled tasks pass `true` to the runtime directly. `true` is `auto`, `false` is `ask`.
-
-These are normal authenticated OpenChamber runtime routes. They must not be added to browser URL-token allowlists.
+The hook's event carries the parts of a shell command OpenCode parsed (`git status`, `head -3`) without the connectors, and an edit's diff without the replaced text. The classifiers were measured on the full command. The plugin's session API cannot read a message; the server reads it through OpenCode's HTTP API within a few milliseconds while the call is still `running`.
 
 ## UI ownership
 
-`packages/ui/src/stores/permissionStore.ts` is a projection of server policy and does not persist an independent policy. A session in an isolated space has its mode in this module inside that space, which sees the space's OpenCode and answers there; the host's runtime sees the host's events only and never answers into a space. The host forwards the space's `updated` and `left-for-user` events to the browsers, see "Sessions and events" in `packages/web/server/lib/spaces/DOCUMENTATION.md`. The server is the sole responder and the UI renders pending requests until the authoritative `permission.replied` event arrives. The composer's shield button cycles ask → safety → auto, skipping `safety` while no classification provider can run it (a `safety` session then shows as `ask`).
+`packages/ui/src/stores/permissionStore.ts` reads a session's mode from its record in the sync stores (its own, else the nearest parent's) and writes it into the record's metadata; a click shows the new mode at once and the old one again if the write fails. The composer's shield cycles ask → safety → auto, skipping `safety` while no classification provider can run it. The shield stays on Ask and a click changes nothing in two cases, told apart by the delivery `/api/config/external-opencode-plugin` reports (`permissionModesLockOf` in `usePermissionHookStore`, read again when the window regains focus and when the locked shield is clicked): an OpenCode the user started on this computer without the OpenChamber plugin loaded (`none`), where the tooltip says where to add the plugin, and an OpenCode at an address that is not this computer (`remote`), which cannot load the plugin's hook from here, where the tooltip says the modes need OpenCode on this computer. A chat in an isolated space is never locked this way: the route describes the host's OpenCode, and the OpenCode inside a space is always managed by the server there, with the hook.
 
-VS Code retains its foreground-only responder because it does not run the web server runtime. Its extension host persists and broadcasts an on/off policy across webviews, so VS Code has only `ask` and `auto` and no default mode. The active UI handles live events plus startup, reconnect, and enablement reconciliation. With all OpenChamber webviews closed or suspended, permissions are not auto-accepted; this is an intentional VS Code limitation.
-
-For forks initiated in the VS Code UI, the shared fork action refreshes the extension host's policy and saves the source mode onto the fork through the existing permission bridge. A fork policy already present is preserved. A failed read or write is logged and leaves the created fork usable at `ask`, while metadata cleanup and goal objective copying continue. Runtime changes stop subsequent inheritance work.
+VS Code does not run this server. Its extension host persists an on/off policy and answers in the foreground (`bridge-permission-auto-accept-runtime.ts`, `sync/vscode-permission-auto-accept.ts`), so VS Code has only `ask` and `auto`; the store keeps that path behind `isVSCodeRuntime()`.
 
 ## Tests
 
-`runtime.test.js` covers restart persistence, on/off requests, the one-time conversion of pre-modes policies, the default mode on new sessions, independent fork modes and nested forks, explicit fork choices during inheritance, failed fork reads and writes, nearest explicit subagent inheritance, missing-lineage lookup (including a subagent first seen through a partial update, and a failed lookup), retry/deduplication, reconnect reconciliation, the safety net's hold and accept, and which outcomes notifications may skip.
-
-`modes.test.js` covers the ordered vocabulary, invalid external values, legacy booleans and the modes that auto-answer.
-
-## TypeScript boundary
-
-`modes.ts` owns `PermissionMode`. `isPermissionMode` validates raw settings and file values; mode conversion accepts modes and legacy booleans, with null or absence producing no mode.
-
-### Runtime conversion contracts
-
-The event hub and translator are typed, and translated properties expose `info`,
-`directory` and `requestID`. Pending permissions also arrive directly from HTTP
-JSON. That path checks only that the list is an array and the request ids are
-truthy. `RoutingPermission` in `../routing/jev.ts` keeps these fields as JSON
-values because the safety net forwards `action`, `resources` and `metadata`
-unchanged. Its decision cache and broadcast contracts preserve non-string ids
-and directories too.
-
-`contracts.ts` owns policy snapshots, cached lineage and runtime dependencies.
-Settings and HTTP bodies retain their JSON types until the existing checks
-establish a mode, session id or directory. JSON property reads distinguish
-objects from primitives and arrays, whose decoded values have none of the
-named fields this runtime reads. URI components and policy keys retain
-JavaScript's string conversion; permission objects and cache keys retain their
-original values.
-
-Own-property checks remain necessary on policy dictionaries: `constructor`
-must not supply an inherited mode. String checks remain at the session, request
-and directory boundaries. Only the event hub's already-typed directory no
-longer needs a string check. OpenCode session records can put their directory
-on `location`; requests scope that directory through `x-opencode-directory`,
-and permission replies use the `decision` body field.
+`runtime.test.js`: the default on new sessions, a creating flow's mode winning, a subagent's copied mode dropped and its own kept, a fork's mode, `setSessionMode`, and the move of stored modes (booleans, sessions gone, retry on reconnect, no write while OpenCode takes none). `hook.test.js` loads the generated plugin against a fake plugin context. `modes.test.js` covers the vocabulary.

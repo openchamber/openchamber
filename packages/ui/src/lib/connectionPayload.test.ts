@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 
 import {
   buildPairingConnectionPayload,
+  encodeCompactPairingConnectionPayload,
   encodePairingConnectionPayload,
   parsePairingConnectionPayload,
   parsePairingConnectionPayloadString,
@@ -237,5 +238,55 @@ describe('parsePairingConnectionPayloadString (Android WebView fallback)', () =>
     expect(parsePairingConnectionPayloadString('openchamber:///connect?v=2&p=x')).toBeNull();
     expect(parsePairingConnectionPayloadString('openchamber://connect?v=1&server=http%3A%2F%2F192.168.1.10%3A2606&token=t')).toBeNull();
     expect(parsePairingConnectionPayloadString('openchamber://connect?v=2&p=not-json')).toBeNull();
+  });
+});
+
+describe('compact v3 pairing payloads', () => {
+  test('compresses real P-256 relay keys, omits default relay URL, and round-trips through both parsers', async () => {
+    const keyPair = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+    const jwk = await crypto.subtle.exportKey('jwk', keyPair.publicKey);
+    const payload = buildPairingConnectionPayload({
+      pairingId: 'pair_1234567890abcdef',
+      secret: 'secret_abcdefghijklmnopqrstuvwxyz0123456789',
+      label: 'Studio Mac',
+      expiresAt: '2099-01-01T00:00:00.000Z',
+      candidates: [
+        { type: 'lan', url: 'http://192.168.1.20:4096', priority: 10 },
+        {
+          type: 'relay',
+          relayUrl: 'wss://relay.openchamber.dev/ws',
+          serverId: 'srv_1234567890abcdef',
+          hostEncPubJwk: { kty: 'EC', crv: 'P-256', x: jwk.x, y: jwk.y },
+          priority: 30,
+        },
+      ],
+    });
+
+    const v2 = encodePairingConnectionPayload(payload);
+    const v3 = encodeCompactPairingConnectionPayload(payload);
+
+    expect(v3.startsWith('openchamber://connect?v=3&')).toBe(true);
+    expect(v3).not.toContain('relay.openchamber.dev');
+    expect(v3.length).toBeLessThan(v2.length * 0.55);
+    expect(parsePairingConnectionPayload(v3)).toEqual(payload);
+    expect(parsePairingConnectionPayloadString(v3)).toEqual(payload);
+  });
+
+  test('round-trips custom relay URL with tildes, grant, and rejects malformed expiry or duplicate v', () => {
+    const payload = buildPairingConnectionPayload({
+      pairingId: 'pair_custom',
+      secret: 'one-time-secret',
+      candidates: [
+        { type: 'tunnel', url: 'https://oc.example', priority: 20 },
+        { type: 'relay', relayUrl: 'wss://relay.selfhosted.example/~openchamber/ws', serverId: 'srv_1', hostEncPubJwk, grant: 'grant-tok', priority: 30 },
+      ],
+    });
+
+    const v3 = encodeCompactPairingConnectionPayload(payload);
+    expect(parsePairingConnectionPayload(v3)).toEqual(payload);
+    expect(parsePairingConnectionPayloadString(v3)).toEqual(payload);
+    expect(parsePairingConnectionPayload(`${v3}&i=dup`)).toBeNull();
+    expect(parsePairingConnectionPayloadString(`${v3}&v=3`)).toBeNull();
+    expect(parsePairingConnectionPayloadString(`${v3}&e=zzzzzzzzzzzz`)).toBeNull();
   });
 });

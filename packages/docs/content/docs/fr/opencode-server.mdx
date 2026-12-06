@@ -131,7 +131,9 @@ Pour un serveur headless qui démarre à la connexion et doit servir des clients
 openchamber startup enable --port 3000 --api-only --host 0.0.0.0 --ui-password secret
 ```
 
-`startup enable` capture votre environnement actuel dans le service, pour qu’il se comporte davantage comme un lancement de `openchamber` depuis le même shell. Les tokens de fournisseurs, `PATH`, les réglages d’agent SSH et les autres variables d’auth/config CLI restent ainsi disponibles. Les variables qu’une instance d’OpenChamber en cours d’exécution a placées dans ce shell, comme les propres réglages de l’application de bureau ou le mot de passe du serveur OpenCode géré, sont exclues. Utilisez `--no-env-snapshot` si vous voulez un environnement de service minimal.
+`startup enable` capture votre environnement actuel dans le service, pour qu’il se comporte davantage comme un lancement de `openchamber` depuis le même shell. Les tokens de fournisseurs, les réglages d’agent SSH et les autres variables d’auth/config CLI restent disponibles ; `PATH` est exclu de la capture. Les variables qu’une instance d’OpenChamber en cours d’exécution a placées dans ce shell, comme les propres réglages de l’application de bureau ou le mot de passe du serveur OpenCode géré, sont exclues. Utilisez `--no-env-snapshot` si vous voulez un environnement de service minimal.
+
+Sous Linux, la capture exclut aussi les valeurs de la session de connexion, comme `DISPLAY`, `WAYLAND_DISPLAY` et les réglages de méthode de saisie, qui deviennent obsolètes après une nouvelle connexion. Si vous avez activé le service sous Linux avec une version antérieure, relancez `openchamber startup enable` avec vos options d’origine (et de nouveau `OPENCHAMBER_UI_PASSWORD` si vous l’aviez défini sur la ligne de commande) depuis le shell dont le service doit reprendre l’environnement. Cela réécrit la capture ; un simple redémarrage du service garde l’ancienne.
 
 Le service de démarrage mémorise `--port`, `--host`, `--ui-password` et `--api-only`. Les redémarrages CLI et les redémarrages après mise à jour réutilisent ces réglages enregistrés.
 

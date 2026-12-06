@@ -1,5 +1,5 @@
 import type { ScheduledTask } from '../projects/contracts.js';
-import { DateTime } from 'luxon';
+import { DateTime } from '../shared/luxon.js';
 import { CronExpressionParser } from 'cron-parser';
 
 import { isString } from '../shared/object-guards.js';

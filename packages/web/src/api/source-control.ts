@@ -222,7 +222,7 @@ type PostBody =
   | (MutationBody<SourceControlExistingMutationTarget> & { threadId: string; body: string })
   | (MutationBody<SourceControlExistingMutationTarget> & { threadId: string; resolved: boolean })
   | (MutationBody<SourceControlExistingMutationTarget> & { state: SetStateInput['state']; reason?: IssueCloseReason })
-  | (MutationBody<SourceControlExistingMutationTarget> & { labels: string[] })
+  | (MutationBody<SourceControlExistingMutationTarget> & { labels: string[]; add: string[]; remove: string[] })
   | (MutationBody<SourceControlExistingMutationTarget> & { assignees: string[] })
   | (MutationBody<SourceControlExistingMutationTarget> & { reviewers: string[] })
   | (MutationBody<SourceControlExistingMutationTarget> & { body: string; replyTo?: string })
@@ -1529,14 +1529,14 @@ export const createWebSourceControlAPI = (options: WebSourceControlAPIOptions = 
     changeRequestSetLabels: async (payload: SetLabelsInput) => {
       const identity = normalizeIdentity(payload);
       const result = await post<MutationReceiptDTO>(fetch, identity, '/pr/labels', {
-        ...mutationBody(payload, identity, 'existing'), labels: payload.labels,
+        ...mutationBody(payload, identity, 'existing'), labels: payload.labels, add: payload.add, remove: payload.remove,
       });
       return parseMutationReceipt(result, payload, identity, parseEmptyMutationResult);
     },
     issueSetLabels: async (payload: SetLabelsInput) => {
       const identity = normalizeIdentity(payload);
       const result = await post<MutationReceiptDTO>(fetch, identity, '/issues/labels', {
-        ...mutationBody(payload, identity, 'existing'), labels: payload.labels,
+        ...mutationBody(payload, identity, 'existing'), labels: payload.labels, add: payload.add, remove: payload.remove,
       });
       return parseMutationReceipt(result, payload, identity, parseEmptyMutationResult);
     },
@@ -1598,7 +1598,7 @@ export const createWebSourceControlAPI = (options: WebSourceControlAPIOptions = 
     discussionSetLabels: async (payload: SetLabelsInput) => {
       const identity = normalizeIdentity(payload);
       const result = await post<MutationReceiptDTO>(fetch, identity, '/discussions/labels', {
-        ...mutationBody(payload, identity, 'existing'), labels: payload.labels,
+        ...mutationBody(payload, identity, 'existing'), labels: payload.labels, add: payload.add, remove: payload.remove,
       });
       return parseMutationReceipt(result, payload, identity, parseEmptyMutationResult);
     },

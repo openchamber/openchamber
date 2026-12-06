@@ -8,10 +8,10 @@ import { toast } from '@/components/ui';
 import { useI18n } from '@/lib/i18n';
 import { toInterruptedShellPart } from '../backgroundShellPart';
 import { useShellOutput } from '../useShellOutput';
-import type { ToolPartProps, ToolRowHeader } from './types';
+import type { ToolRowControllerProps, ToolRowHeader } from './types';
 import { ToolPartContent } from './ToolPartContent';
 
-export const ShellToolPartContent: React.FC<ToolPartProps> = (props) => {
+export const ShellToolPartContent: React.FC<ToolRowControllerProps> = ({ Content = ToolPartContent, ...props }) => {
     const { t } = useI18n();
     const directory = useEffectiveDirectory();
     const shellID = readRunningShellID(props.part);
@@ -43,5 +43,5 @@ export const ShellToolPartContent: React.FC<ToolPartProps> = (props) => {
             ? { stop: { onStop: stop, ariaLabel: t('chat.toolPart.background.stop') } }
             : undefined;
 
-    return <ToolPartContent {...props} part={part} header={header} />;
+    return <Content {...props} part={part} header={header} />;
 };

@@ -6,6 +6,21 @@ export const hasChildProcessExited = (child: Pick<ChildProcess, 'exitCode' | 'si
   || (child.exitCode !== null && child.exitCode !== undefined)
   || (child.signalCode !== null && child.signalCode !== undefined);
 
+export const isManagedOpenCodeProcessAlive = (child: {
+  pid: number | null;
+  exitCode: number | null;
+  signalCode: NodeJS.Signals | null;
+} | null | undefined) => {
+  if (!child || hasChildProcessExited(child)) return false;
+  if (!child.pid) return true;
+  try {
+    process.kill(child.pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 export const waitForChildProcessClose = (child: ChildProcess | null | undefined, timeoutMs: number) => new Promise<boolean>((resolve) => {
   if (!child || hasChildProcessExited(child)) {
     resolve(true);

@@ -7,6 +7,7 @@ import { LOCATION_SCOPED_FORM_SESSION_ID } from "./location-scoped-forms"
 import { useGlobalBlockingRequestsStore, type PendingBlockingRequests } from "./global-blocking-requests"
 import { getDirectoryState } from "./sync-refs"
 import { normalizePath } from "@/lib/pathNormalization"
+import { revealPanelQuestion } from "@/lib/workflows/panel"
 import { revealRequest, revealWaitingPage } from "./request-reveal"
 import type { State } from "./types"
 import { areRequestArraysReferentiallyEqual, collectScopedBlockingRequests, computeSubtreeIds } from "./scoped-blocking-requests"
@@ -67,7 +68,7 @@ const NO_SESSION_BLOCKING_REQUESTS: SessionBlockingRequests = {
 
 type RequestState = Pick<State, "permission" | "form" | "status" | "requestCoverage">
 
-const storeAnswersFor = (state: RequestState | undefined, sessionID: string): boolean => (
+export const storeAnswersFor = (state: RequestState | undefined, sessionID: string): boolean => (
   state?.status === "complete" && Boolean(state.requestCoverage?.has(sessionID))
 )
 
@@ -115,6 +116,7 @@ export const openBlockingRequestTarget = (
   if (target.reveal.kind === "page") {
     revealWaitingPage(target.sessionID)
     openSession(target.sessionID, target.directory)
+    revealPanelQuestion(target.sessionID, target.directory)
     return
   }
   openSession(target.sessionID, target.directory)

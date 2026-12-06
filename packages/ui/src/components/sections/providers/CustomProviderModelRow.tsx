@@ -13,9 +13,10 @@ import { useI18n } from '@/lib/i18n';
 import { formatGoalTokens } from '@/lib/sessionGoalMetadata';
 import { cn } from '@/lib/utils';
 import type { ModelFieldErrors, ModelRow } from './custom-provider-form';
+import type { ModelPriceField } from './model-numbers';
 import { MODEL_CAPABILITIES } from './model-capabilities';
 
-export type ModelTextField = 'id' | 'name' | 'variants' | 'contextWindow' | 'maxOutputTokens';
+export type ModelTextField = 'id' | 'name' | 'variants' | 'contextWindow' | 'maxOutputTokens' | ModelPriceField;
 export type ModelCapabilityList = 'inputCapabilities' | 'outputCapabilities';
 
 type Props = {
@@ -29,6 +30,13 @@ type Props = {
   onImageGenerationChange: (imageGeneration: boolean) => void;
   onRemove?: () => void;
 };
+
+const PRICE_FIELDS = [
+  { field: 'inputPrice', labelKey: 'settings.providers.page.custom.models.inputPrice' },
+  { field: 'outputPrice', labelKey: 'settings.providers.page.custom.models.outputPrice' },
+  { field: 'cacheReadPrice', labelKey: 'settings.providers.page.custom.models.cacheReadPrice' },
+  { field: 'cacheWritePrice', labelKey: 'settings.providers.page.custom.models.cacheWritePrice' },
+] as const;
 
 const positive = (value: string): number | null => {
   const parsed = Number(value.trim());
@@ -159,6 +167,29 @@ export const CustomProviderModelRow: React.FC<Props> = ({
                 aria-label={t('settings.providers.page.custom.models.maxOutputTokens')}
               />
               {fieldError(errors?.maxOutputTokens)}
+            </div>
+          </div>
+
+          <div className="space-y-1">
+            <div className="flex items-center gap-1">
+              <span className={SETTINGS_FIELD_LABEL_CLASS}>{t('settings.providers.page.custom.models.prices')}</span>
+              <SettingsInfoHint>{t('settings.providers.page.custom.models.pricesInfo')}</SettingsInfoHint>
+            </div>
+            <div className="grid grid-cols-1 gap-2 @xl:grid-cols-2">
+              {PRICE_FIELDS.map(({ field, labelKey }) => (
+                <div key={field}>
+                  <label className={SETTINGS_FIELD_LABEL_CLASS}>{t(labelKey)}</label>
+                  <Input
+                    inputMode="decimal"
+                    value={model[field]}
+                    onChange={(event) => onChange(field, event.target.value)}
+                    className="mt-1 h-8 rounded-md px-3 font-mono text-xs"
+                    aria-invalid={Boolean(errors?.[field])}
+                    aria-label={t(labelKey)}
+                  />
+                  {fieldError(errors?.[field])}
+                </div>
+              ))}
             </div>
           </div>
 

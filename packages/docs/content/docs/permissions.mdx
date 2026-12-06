@@ -5,7 +5,7 @@ description: Choose how much the agent may do without asking, per session.
 
 # Permissions & Safety Net
 
-Every action the agent takes (running a command, editing a file, calling an MCP tool, fetching a page) goes through the agent's permission rules first. OpenChamber's permission modes decide what happens when a rule says "ask".
+Every action the agent takes (running a command, editing a file, calling an MCP tool, fetching a page) goes through the agent's permission rules first. OpenChamber's permission modes decide what happens next: who answers when a rule says "ask", and in Safety net, which allowed actions still wait for you.
 
 ## Allow, ask and deny
 
@@ -17,38 +17,49 @@ Permission rules live in OpenCode. Each rule gives an action one of three effect
 
 Out of the box most actions are allowed. OpenCode asks only before the agent touches folders outside the project or reads `.env` files. Add your own rules to ask before, say, any shell command. See [Permissions in the OpenCode docs](https://opencode.ai/v2/docs/permissions/) for the rule format, and **Settings → Agents** to see an agent's permissions in OpenChamber.
 
-Permission modes only change who answers the "ask". They never unblock a "deny", and "allow" never asks in the first place.
+No mode unblocks a "deny". In Ask every time and Accept everything an "allow" never asks. Safety net looks at allowed actions too, as described below.
 
 ## The three modes
 
-| Mode | Who answers "ask" |
+| Mode | What happens |
 | --- | --- |
-| **Ask every time** | You. Every request waits for your answer. |
-| **Safety net** | Jev lets routine actions through and keeps risky ones for you. |
-| **Accept everything** | OpenChamber, always yes. Every request is allowed right away, no checks. |
+| **Ask every time** | Every "ask" waits for your answer. Allowed actions run. |
+| **Safety net** | Jev looks at every command, file change, web fetch and MCP call, whatever the rules say about it, lets routine ones through and keeps risky ones for you. |
+| **Accept everything** | Every "ask" is allowed right away, no checks, and no card appears. |
 
 **Accept everything** needs nothing extra: it simply treats every "ask" as allowed. Use it when you trust the task and don't want interruptions.
 
 ## Switch modes
 
-- **For one session:** press the shield button in the composer. Each press moves to the next mode.
+- **For one session:** press the shield button in the composer. Each press moves to the next mode, and the change applies from the agent's next action, also in the middle of a turn.
 - **For new sessions:** pick the default in **Settings → Sessions → Permissions**. Existing sessions keep their mode.
 
-Subagents follow the session that started them.
+Subagents follow the session that started them, including a change you make while they work. A fork keeps the mode of the session it came from.
 
 ## The safety net
 
-In this mode OpenChamber asks [Jev](/classification-providers/) about each request: is this routine, or should you decide? Reading, building, running tests, editing project files and ordinary commits go through. Rewriting git history, deleting data, changing the system, deploying, posting somewhere or sending files outside wait for you, and so does anything unclear.
+In this mode OpenChamber asks [Jev](/classification-providers/) about every shell command, file change, web fetch and MCP call: is this routine, or should you decide? It asks even when your rules allow the action, so the safety net works with no permission rules at all. Other actions are checked only when a rule says "ask". Jev sees the whole command as the agent wrote it. Reading, building, running tests, editing project files and ordinary commits go through. Rewriting git history, deleting data, changing the system, deploying, posting somewhere or sending files outside wait for you, and so does anything unclear.
 
 A held request shows the usual permission card with one extra line, **The safety net held this action for you to decide**, and what kind of action it is. If Jev can't answer within four seconds, the action waits for you too. The safety net never allows something because the check failed.
+
+Two things always hold in this mode:
+
+- **Merging a pull or merge request always waits for you**, whatever Jev would say.
+- **"Always allow" on a card does not silence the safety net.** After "Always: git push *", a later `git push --force` is still checked and shows its card. In Ask every time the saved rule works as before.
 
 The safety net needs a [classification provider](/classification-providers/). Without one it's skipped by the shield button and disabled in Settings.
 
 ## Keeps working while you're away
 
-The mode lives in the OpenChamber server, so it keeps answering requests after you close the tab or lock your phone, and it survives restarts.
+The mode is stored on the session in OpenCode and applied there, before a request is raised, so it keeps working after you close the tab or lock your phone, and it survives restarts. The safety net itself runs in the OpenChamber server: if the server can't be reached, the action waits for you.
+
+## An OpenCode you started yourself
+
+When OpenChamber connects to an OpenCode you run on your own, Safety net and Accept everything need the OpenChamber plugin in that OpenCode: add it in **Settings → General → OpenCode Server**. Without the plugin the shield stays on Ask every time and its tooltip says so. With an OpenCode on another computer the shield stays on Ask every time.
 
 > VS Code has no safety net. The extension offers ask every time and accept everything, and answers requests only while an OpenChamber panel is open.
+
+> Inside an isolated space there is no classification provider: a session set to Safety net there asks the way Ask every time does.
 
 ## Related
 

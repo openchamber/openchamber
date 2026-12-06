@@ -4,7 +4,7 @@ import { useSessionUIStore } from '@/sync/session-ui-store';
 export type ChangesMode = 'working' | 'turn' | 'branch' | 'commit' | 'pr';
 export type ChangesRoute =
   | { type: 'list' }
-  | { type: 'diff'; path: string; staged: boolean }
+  | { type: 'diff'; path: string; staged: boolean; repository?: string }
   | { type: 'turn'; path: string }
   | { type: 'comparison'; path: string; sourceKey: string }
   | { type: 'walkthrough' };

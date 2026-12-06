@@ -52,13 +52,28 @@ Auto. There is no env gate — the feature shipped dark behind
   endpoint a Jev request goes to now, or null; also used by
   `../session-work` and `../session-goal`), `noteModelSelection`,
   `isAutoSession`, `resolveAutoSelection`, `applySessionSelection`, `routeSend`,
-  `evaluatePermission`, `legacySafetyNetEnabled`, config, token, classifier and
+  `evaluateHookPermission` (the safety net for OpenCode's
+  `permission.evaluate` hook, below), `registerRoutes` (that hook's route,
+  mounted with the agent tool's callback routes before UI auth and checked
+  with the same token), `legacySafetyNetEnabled`, config, token, classifier and
   custom endpoint writes, event broadcasts, and `testClassifier` (one probe
   request from Settings' Test button, through the provider answering now or
   through custom endpoint fields as typed; stores nothing, and typed fields are
   refused in enterprise mode like a save). The classifier judges the user's
   text plus one attachment fact for sends with images (`attachmentHint`,
   `routingRequestTextOf`); that fact never reaches OpenCode.
+- `safety-action.ts` — the action the safety net judges for a hook event
+  (`SafetyAction`): `bash` with the full command, `edit` with a diff cut to
+  1500 characters a side, `webfetch` with the URL, `mcp` with the tool and its
+  arguments, other actions as OpenCode named them. The local safety model
+  was trained on this shape and the classifier comparisons were measured on
+  it. From the event alone, an action keeps that
+  shape only when its metadata holds nothing else; an automation's shell or
+  edit request carries its program in `metadata.code` and goes to the
+  classifier as OpenCode named it, metadata included.
+- `safety-rules.ts` — rules that answer before any classifier: merging a pull
+  or merge request always asks, in a shell command, an automation's program
+  or a tool named for it.
 - `routes.ts` — `/api/routing` (GET, PUT), `/api/routing/token` (PUT, DELETE),
   `/api/routing/classifier` (PUT), `/api/routing/classifier/custom` (PUT,
   DELETE), `/api/routing/classifier/gemini` (PUT, DELETE: the Gemini key),
@@ -109,13 +124,29 @@ Auto. There is no env gate — the feature shipped dark behind
   without `criteria` on `ask`, Ollama `kev` also scored `brew install` and
   `git checkout -- .` below the 0.6 hold threshold (#6028).
 - The safety net accepts only on a verdict from Jev. With no usable
-  classification provider it holds quietly (the session behaves like `ask`);
-  when Jev fails it holds, broadcasts `openchamber:routing.safety-skipped` with
-  the error, and does not remember the failure, so reconnect reconciliation asks
-  again. It runs whether or not Auto routing is enabled: the routing config's
-  `safetyNet.enabled` is no longer read except once, by
-  `legacySafetyNetEnabled`, when the permission policy converts pre-modes
-  entries. `safetyNet.threshold` still applies.
+  classification provider it asks quietly (the session behaves like `ask`);
+  when Jev fails it asks, broadcasts `openchamber:routing.safety-skipped` with
+  the session and the error (the composer shows a toast), and does not
+  remember the failure. It runs whether or not Auto routing is enabled: the
+  routing config's `safetyNet.enabled` is no longer read except once, by
+  `legacySafetyNetEnabled`, when the stored session modes move into session
+  metadata. `safetyNet.threshold` still applies.
+- `evaluateHookPermission` answers the `permission.evaluate` hook
+  (`../permission-auto-accept/hook.ts`), where no request id exists yet. It
+  reads the tool call the event's `source` names from its message
+  (`GET /api/session/:id/message/:messageID`, the call is `running` with its
+  full input while the hook waits) and judges that input, so Jev reads the
+  whole shell command where the event has only the parts OpenCode parsed out
+  of it. When the call is another tool (a fetch inside a Code Mode program, a
+  plugin tool running a command) or the message cannot be read, it judges the
+  event's own fields. The merge rule answers before the classifier. A
+  classifier verdict is kept for 60 seconds by what the action does, because
+  OpenCode evaluates one action several times, and dropped when the
+  classification provider or the routing config changes; a failure or a
+  missing provider answers `ask` and is not kept. A hold's reason travels back
+  in the answer's `message`, which OpenCode puts on the request; a check that
+  failed also broadcasts `openchamber:routing.safety-skipped`, which the composer
+  shows as a toast.
 - A category without a model uses the fallback model *and* variant; a variant
   only travels with the model it was chosen for. A category agent replaces the
   session's agent, and the runtime remembers which agent it replaced. A send
@@ -152,9 +183,6 @@ Auto. There is no env gate — the feature shipped dark behind
 - Auto is offered (`autoReady`) with a usable classification provider
   (`jevAvailable`), `enabled`, a fallback model and at least two enabled
   categories.
-- Held permission decisions are cached for 15 minutes per request id so
-  reconnect reconciliation in `permission-auto-accept` does not re-ask Jev;
-  `permission.replied` forgets them.
 - The send rewrite reads a body only in a session already marked as routed,
   which the URL alone answers; every other send, and anything that is not JSON,
   reaches the proxy as the stream it arrived as.
@@ -199,9 +227,9 @@ without changing the runtime's validation errors. Error guards preserve integer
 status codes and non-string message values on thrown objects and functions;
 missing fields keep their existing defaults.
 
-`RoutingPermission` models the fields forwarded by the event translator.
-Only ids are established as strings. Resource elements and metadata retain
-their JSON types; `buildPermissionRequest` serializes them unchanged.
+`PermissionState` is what the classifier is asked about: the action's type,
+its patterns and its metadata. Patterns and metadata keep their JSON types;
+`buildPermissionRequest` serializes them unchanged.
 
 The cache boundary accepts the SDK's complete `config.get()` result and
 parses it with the warming schema. Entries with no `info` field leave the
@@ -229,6 +257,17 @@ need a hard model. History resolves references and bare approvals to planned
 work; letting finished work influence a follow-up's category sends simple
 follow-ups to the fallback through low-confidence answers. Warm-context cost
 belongs to cache preservation and leaves classification unchanged.
+
+### Why a merge always asks, before any classifier
+
+A merge without a question is the costly mistake for every user. The local
+safety model learned from rules where GitHub work inside the task runs
+without asking and scored two merge actions 0.13 and 0.22, far under its
+0.658 threshold, so the rule answers first, whichever provider runs. It
+matches `gh pr merge`, `glab mr merge`, `hub merge` and the merge endpoints
+of `gh api`, with global flags before the subcommand (`gh -R owner/repo pr
+merge`), behind a path (`/usr/local/bin/gh`) and inside a quoted
+`sh -c` string, plus MCP tools named after merging a pull or merge request.
 
 ### Why the safety question asks for consent and not destructiveness
 
@@ -442,10 +481,8 @@ limited time", and the keys are what users fall back to when it ends.
 
 Broadcast on the OpenChamber control stream: `openchamber:routing.updated`
 (availability, including `jevAvailable`), `openchamber:routing.decision` (per
-send), `openchamber:routing.permission-held`,
-`openchamber:routing.safety-skipped`. Showing the held request itself is not
-routing's job: the permission auto-accept runtime reports every request it
-left for the user (`../permission-auto-accept/DOCUMENTATION.md`).
+send) and `openchamber:routing.safety-skipped`. The reason a request was held
+travels on the request itself (`message`), which the permission card reads.
 
 `/api/routing` keeps `jevSource` (`typesafe` or `zen-free`) for clients from
 before the classifier pick and adds `jevAvailable`, `classifier` and
@@ -481,8 +518,7 @@ deleted built-ins, malformed
 file, token file mode, classifier pick, custom endpoint file, Gemini key file), `runtime.test.js` (request text,
 excerpts, decisions, the agent a category set and the way back from it, cache holds and the warm window, endpoints, custom URL normalization and setter,
 classifier fallback (never to Gemini), the Gemini key's precedence, validation and enterprise refusal, rewrite and fallback
-paths, safety net accept/hold/skip/unavailable), `routes.http.test.js`
+paths, the hook's safety net: full input, merge rule, cache, fallbacks), `routes.http.test.js`
 (sentinel dropped from a create and swallowed on the model switch, routed send
-ahead of a stand-in proxy, the routes). The queue and auto-accept tests cover
-their hooks. In `packages/ui`, `ClassificationProvidersPage.test.tsx` renders
+ahead of a stand-in proxy, the routes). The queue tests cover its hooks. In `packages/ui`, `ClassificationProvidersPage.test.tsx` renders
 the page and checks the Gemini option and its key field.

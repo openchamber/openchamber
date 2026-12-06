@@ -17,6 +17,7 @@ import { readPendingReview } from './review-draft.js';
 import { ROUTE_OPERATIONS } from './mutation-routes.js';
 import { normalizeReviewDismiss, performReviewDismiss, reconcileReviewDismiss, resolveReviewDismissTarget } from './review-dismiss.js';
 import { normalizeAssignees, normalizeStateOperation, performAssignees, performIssueState, reconcileAssignees, reconcileIssueState } from './mutations-items.js';
+import { changeFromSet, issueLabelNames, labelChangeOf, labelsMatch, normalizeLabels, writeIssueLabels } from './mutations-labels.js';
 import { readReviewThread, replyToReviewThread, setReviewThreadResolved } from './review-thread-actions.js';
 import { isSourceControlInteger } from '../source-control/input-guards.js';
 import type { SourceControlJson, SourceControlJsonObject, SourceControlMutationTarget } from '@openchamber/sdk';
@@ -45,7 +46,7 @@ interface GitHubMutationOptions {
 export interface GitHubMutationInput {
   title?: string | undefined; body?: string | undefined; draft?: boolean | undefined; remote?: string | undefined;
   headRemote?: string | undefined; head?: string | undefined; base?: string | undefined; method?: MergeMethod; cancel?: boolean;
-  labels?: string[]; reviewers?: string[]; assignees?: string[]; replyTo?: string | undefined; state?: ItemState; reason?: SourceControlJson | undefined;
+  labels?: string[]; addLabels?: string[]; removeLabels?: string[]; reviewers?: string[]; assignees?: string[]; replyTo?: string | undefined; state?: ItemState; reason?: SourceControlJson | undefined;
   commentId?: number | string; answer?: boolean; threadId?: string; resolved?: boolean; verdict?: SourceControlJson | undefined;
   path?: string; side?: ReviewPosition['side']; line?: number; startLine?: number; expectedHeadSha?: string;
   reviewId?: string | number;
@@ -222,8 +223,7 @@ function normalizeOperation(operation: string, body: SourceControlJsonObject, co
   const changeWrite = normalizeChangeRequestWrite(operation, body, context, digestOf, mutationError, requiredText, isProviderString);
   if (changeWrite) return changeWrite;
   if (operation === 'labels' || operation === 'issue-labels' || operation === 'discussion-labels') {
-    const labels = nameList(body.labels, 'labels', limits.labelsMax);
-    return { input: { labels }, digest: (target) => digestOf({ target, labels }) };
+    return normalizeLabels(body, limits.labelsMax, digestOf, nameList, mutationError);
   }
   if (operation === 'discussion-comment') {
     const replyTo = body.replyTo === undefined ? undefined : nodeId(body.replyTo, 'replyTo');
@@ -730,25 +730,25 @@ export function createGitHubMutations({ descriptor, octokitOf, resolveRepo, reso
     if (!isProviderString(gqlPath(data, field, 'discussion', 'id'))) throw invalidProviderPayload('GitHub returned an invalid answer');
     return {};
   };
-  const setDiscussionLabels = async (octokit: Octokit, project: Project, discussion: Discussion, labels: string[]) => {
-    let ids: string[] = [];
-    if (labels.length > 0) {
+  const setDiscussionLabels = async (octokit: Octokit, project: Project, discussion: Discussion, input: GitHubMutationInput) => {
+    const change = input.labels === undefined ? labelChangeOf(input) : changeFromSet(discussion.labels.map((label) => label.name), input.labels);
+    const adding = change.add.filter((name) => !discussion.labels.some((label) => label.name === name));
+    const remove = discussion.labels.filter((label) => change.remove.includes(label.name)).map((label) => label.id);
+    let add: string[] = [];
+    if (adding.length > 0) {
       const variables: LabelVariables = { owner: project.owner, name: project.name };
-      const selections = labels.map((label, index) => {
+      const selections = adding.map((label, index) => {
         variables[`l${index}`] = label;
         return `l${index}: label(name: $l${index}) { id name }`;
       });
-      const declarations = labels.map((_label, index) => `$l${index}: String!`).join(', ');
+      const declarations = adding.map((_label, index) => `$l${index}: String!`).join(', ');
       const data = await graphqlWrite(octokit, `query($owner: String!, $name: String!, ${declarations}) { repository(owner: $owner, name: $name) { ${selections.join(' ')} } }`, variables);
-      ids = labels.map((label, index) => {
+      add = adding.map((label, index) => {
         const id = gqlPath(data, 'repository', `l${index}`, 'id');
         if (!isProviderString(id)) throw mutationError(`Label ${label} does not exist in this repository`, 'SOURCE_CONTROL_MUTATION_REJECTED', 422);
         return id;
       });
     }
-    const current = discussion.labels.map((label) => label.id);
-    const add = ids.filter((id) => !current.includes(id));
-    const remove = current.filter((id) => !ids.includes(id));
     if (add.length) {
       await graphqlWrite(octokit, 'mutation($id: ID!, $labelIds: [ID!]!) { addLabelsToLabelable(input: { labelableId: $id, labelIds: $labelIds }) { clientMutationId } }', { id: discussion.id, labelIds: add });
     }
@@ -762,11 +762,7 @@ export function createGitHubMutations({ descriptor, octokitOf, resolveRepo, reso
     }
     return {};
   };
-  const setLabels = async (octokit: Octokit, project: Project, number: number, labels: string[]) => {
-    const response = await rejected(() => octokit.rest.issues.setLabels({ owner: project.owner, repo: project.name, issue_number: number, labels }));
-    requireProviderArray(fieldAt(response, 'data'), 'GitHub returned an invalid label list');
-    return {};
-  };
+
   const requestedReviewers = async (octokit: Octokit, project: Project, number: number) => {
     const response = await octokit.rest.pulls.listRequestedReviewers({ owner: project.owner, repo: project.name, pull_number: number });
     const users = response?.data?.users;
@@ -859,7 +855,7 @@ export function createGitHubMutations({ descriptor, octokitOf, resolveRepo, reso
     }
     if (operation === 'discussion-labels') {
       const names = (await readDiscussion(octokit, project, target.number)).labels.map((label) => label.name);
-      return sameNames(names, requireField(input.labels, 'labels')) ? { state: 'succeeded', result: {} } : unknownOutcome();
+      return labelsMatch(names, input, sameNames) ? { state: 'succeeded', result: {} } : unknownOutcome();
     }
     if (operation === 'thread-resolve') {
       const thread = await readReviewThread(octokit, requireField(input.threadId, 'threadId'), project, requireField(target.number, 'number'), mutationError);
@@ -867,9 +863,8 @@ export function createGitHubMutations({ descriptor, octokitOf, resolveRepo, reso
     }
     if (operation === 'review-dismiss') return reconcileReviewDismiss(octokit, project, requireField(target.number, 'number'), Number(requireField(input.reviewId, 'reviewId')));
     if (operation === 'labels' || operation === 'issue-labels') {
-      const current = await octokit.rest.issues.listLabelsOnIssue({ owner: project.owner, repo: project.name, issue_number: requireField(target.number, 'number'), per_page: 100 });
-      const names = requireProviderArray(current?.data, 'GitHub returned an invalid label list').map((label) => fieldAt(label, 'name'));
-      return names.every(isProviderString) && sameNames(names, requireField(input.labels, 'labels')) ? { state: 'succeeded', result: {} } : unknownOutcome();
+      const names = await issueLabelNames(octokit, project, requireField(target.number, 'number'));
+      return names && labelsMatch(names, input, sameNames) ? { state: 'succeeded', result: {} } : unknownOutcome();
     }
     if (operation === 'reviewers') {
       return sameNames(await requestedReviewers(octokit, project, requireField(target.number, 'number')), requireField(input.reviewers, 'reviewers')) ? { state: 'succeeded', result: {} } : unknownOutcome();
@@ -1014,7 +1009,6 @@ export function createGitHubMutations({ descriptor, octokitOf, resolveRepo, reso
     const number = () => requireField(target.number, 'number');
     const title = () => requireField(input.title, 'title');
     const body = () => requireField(input.body, 'body');
-    const labels = () => requireField(input.labels, 'labels');
     const discussion = () => requireField(providerTarget.discussion, 'discussion');
     const threadId = () => requireField(input.threadId, 'threadId');
     const state = () => requireField(input.state, 'state');
@@ -1069,7 +1063,7 @@ export function createGitHubMutations({ descriptor, octokitOf, resolveRepo, reso
         }, providerTarget);
       case 'labels':
       case 'issue-labels':
-        return setLabels(octokit, project, number(), labels());
+        return writeIssueLabels(octokit, project, number(), input, rejected);
       case 'reviewers':
         return setReviewers(octokit, project, number(), requireField(input.reviewers, 'reviewers'));
       case 'state':
@@ -1132,7 +1126,7 @@ export function createGitHubMutations({ descriptor, octokitOf, resolveRepo, reso
       case 'discussion-answer':
         return setDiscussionAnswer(octokit, graphqlId(input.commentId), requireField(input.answer, 'answer'));
       case 'discussion-labels':
-        return setDiscussionLabels(octokit, project, discussion(), labels());
+        return setDiscussionLabels(octokit, project, discussion(), input);
       case 'review-comment':
         return addReviewComment(octokit, providerTarget, target.headSha, input);
       case 'review-comment-update':

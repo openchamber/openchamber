@@ -1,10 +1,10 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
-import { dirname, join } from "node:path"
+import { dirname, join, relative, sep } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import { wait } from "../perf/cdp.mjs"
 import { DEEP_QUERY } from "./browser.mjs"
-import { PROFILE_KEYS } from "./stand.mjs"
+import { PROFILE_KEYS, gitIn } from "./stand.mjs"
 import { fixtureCommand } from "../perf/shell-command.mjs"
 
 const DEFAULT_TIMEOUT_MS = 20_000
@@ -78,7 +78,7 @@ const sessionStatus = async (ctx, id) => {
 }
 
 const visibleState = async (ctx, target) => ctx.page.evaluate(`(() => {
-  const all = ${DEEP_QUERY}(${JSON.stringify(target.selector)}).length
+  const all = ${ctx.page.query({ ...target, all: true, inView: false })}.length
   const shown = ${ctx.page.query(target)}
   return { all, shown: shown.length, texts: shown.slice(0, 4).map((element) => (element.innerText ?? "").trim().replace(/\\s+/g, " ").slice(0, 80)), disabled: shown.map((element) => element.disabled === true || element.getAttribute("aria-disabled") === "true") }
 })()`)
@@ -174,6 +174,17 @@ const ACTIONS = {
     if (!response.ok) fail(`seeding session metadata answered ${response.status}`)
     await response.body?.cancel()
   },
+  async "session.notice"(step, ctx) {
+    if (!step.text || !step.description) fail("session.notice needs text and description")
+    const response = await fetch(`${ctx.stand.apiUrl}/api/session/${encodeURIComponent(sessionId(step, ctx))}/synthetic`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ text: step.text, description: step.description, delivery: "steer", resume: false }),
+      signal: AbortSignal.timeout(timeoutOf(step)),
+    })
+    if (!response.ok) fail(`the session notice answered ${response.status}`)
+    await response.body?.cancel()
+  },
   async "session.send"(step, ctx) {
     const args = ["send", "--session", sessionId(step, ctx), "--prompt", step.prompt, "--model", step.model ?? ctx.defaultModel, "--wait", "--timeout", String(step.timeout ?? 90)]
     if (step.goal) args.push("--goal")
@@ -222,6 +233,19 @@ const ACTIONS = {
   },
   async "file.delete"(step, ctx) {
     rmSync(projectPath(ctx, step.path), { force: true })
+  },
+  async "repository.create"(step, ctx) {
+    const directory = projectPath(ctx, step.path ?? "")
+    const inside = relative(ctx.stand.project, directory)
+    if (!inside || inside === ".." || inside.startsWith(`..${sep}`)) fail("repository.create needs a path inside the project")
+    mkdirSync(directory, { recursive: true })
+    gitIn(directory, ["init", "-q", "-b", "main"])
+    for (const [file, content] of Object.entries(step.files ?? {})) {
+      mkdirSync(dirname(join(directory, file)), { recursive: true })
+      writeFileSync(join(directory, file), Array.isArray(content) ? content.join("\n") : content)
+    }
+    gitIn(directory, ["add", "-A"])
+    gitIn(directory, ["commit", "-q", "--allow-empty", "-m", `Start ${step.path}`])
   },
   async "file.expect"(step, ctx) {
     const file = projectPath(ctx, step.path)
@@ -298,8 +322,10 @@ const ACTIONS = {
     await ctx.page.reload()
     if (step.ready !== false) await waitForReady(ctx)
   },
-  async click(step, ctx) {
-    const point = await ctx.page.click(resolveTarget(step, ctx), timeoutOf(step), { button: ["right", "long"].includes(step.button) ? step.button : "left", count: step.clicks ?? 1, modifiers: step.mods ?? [], onCovered: step.dismissToasts ? (deadline) => ACTIONS["toast.dismiss"](step, ctx, deadline) : undefined })
+  async click(step, ctx, allowCover) {
+    const target = resolveTarget(step, ctx)
+    if (allowCover) target.allowCover = allowCover
+    const point = await ctx.page.click(target, timeoutOf(step), { button: ["right", "long"].includes(step.button) ? step.button : "left", count: step.clicks ?? 1, modifiers: step.mods ?? [], onCovered: step.dismissToasts ? (deadline) => ACTIONS["toast.dismiss"](step, ctx, deadline) : undefined })
     if (!point) fail(`nothing to click: ${describe(step)} is not visible`)
     if (!point.hits) fail(`nothing to click: ${describe(step)} stays covered by another element`)
   },
@@ -425,8 +451,8 @@ const ACTIONS = {
   },
   async gone(step, ctx) {
     const target = resolveTarget(step, ctx)
-    const { ok, state } = await waitForState(ctx, target, (current) => current.shown === 0, timeoutOf(step))
-    if (!ok) fail(`expected ${describe(step)} to disappear; still ${stateLine(state)}`)
+    const { ok, state } = await waitForState(ctx, target, (current) => (step.detached ? current.all : current.shown) === 0, timeoutOf(step))
+    if (!ok) fail(`expected ${describe(step)} to ${step.detached ? "leave the page" : "disappear"}; still ${step.detached ? `${state.all} in the page` : stateLine(state)}`)
   },
   async steady(step, ctx) {
     const target = resolveTarget(step, ctx)
@@ -547,6 +573,10 @@ const ACTIONS = {
   },
   async pause(step) {
     await wait(step.ms)
+  },
+  async "click.at"(step, ctx) {
+    if (!step.to?.on) fail("click.at needs \"to\" with the allowed cover's \"on\"")
+    await ACTIONS.click(step, ctx, resolveTarget(step.to, ctx).selector)
   },
 }
 

@@ -20,7 +20,6 @@ import { ChatColumnActionsContext, ChatColumnSessionContext, useChatColumnAction
 import { createChatDraftIdentity } from '@/lib/chatDraftPersistence';
 import { dispatchFrameSelection } from './frameSelection';
 import { MobileCommentComposerContext } from '../composer/comment/MobileCommentComposerContext';
-import { LiveActivityInteractionContext } from '../components/liveActivityContext';
 import { createMobileCommentDraftController, type MobileCommentDraftController } from '../composer/comment/mobileCommentDraft';
 
 // React DOM probes for a DOM when first imported; give it one, then restore
@@ -149,81 +148,6 @@ describe('TextSelectionMenu render subscriptions', () => {
     containerRef.current = null;
   });
 
-  test('holds its Activity open while the menu shows and releases it when cleared', async () => {
-    let holds = 0;
-    const interaction = { hold: () => { holds += 1; }, release: () => { holds -= 1; }, pagesShown: false };
-    const host = document.createElement('div');
-    const frame = document.createElement('iframe');
-    host.appendChild(frame);
-    document.body.appendChild(host);
-    containerRef.current = host;
-    await act(async () => root.render(
-      <SyncProvider sdk={sdk} directory={directory}>
-        <I18nProvider>
-          <ChatColumnSessionContext.Provider value={column}>
-            <LiveActivityInteractionContext.Provider value={interaction}>
-              <TextSelectionMenu containerRef={containerRef} readingKey="message-1" canReadAloud={false} frameSelections />
-            </LiveActivityInteractionContext.Provider>
-          </ChatColumnSessionContext.Provider>
-        </I18nProvider>
-      </SyncProvider>,
-    ));
-    expect(holds).toBe(0);
-
-    await act(async () => {
-      dispatchFrameSelection(frame, { text: 'picked words', rect: { top: 10, left: 20, width: 80, height: 16 } });
-    });
-    expect(holds).toBe(1);
-
-    await act(async () => {
-      dispatchFrameSelection(frame, { text: '', rect: { top: 0, left: 0, width: 0, height: 0 } });
-    });
-    expect(holds).toBe(0);
-    containerRef.current = null;
-  });
-
-  test('on a phone, holds its Activity open while the comment is written in the composer', async () => {
-    let holds = 0;
-    const interaction = { hold: () => { holds += 1; }, release: () => { holds -= 1; }, pagesShown: false };
-    const host = document.createElement('div');
-    const frame = document.createElement('iframe');
-    host.appendChild(frame);
-    document.body.appendChild(host);
-    containerRef.current = host;
-    const settings = useUIStore.getState();
-    const controller = createMobileCommentDraftController();
-    controller.setScope({ runtimeKey: getRuntimeKey(), directory, sessionKey: sessionId });
-    try {
-      useUIStore.setState({ isMobile: true });
-      await act(async () => root.render(
-        <SyncProvider sdk={sdk} directory={directory}>
-          <I18nProvider>
-            <MobileCommentComposerContext.Provider value={controller}>
-              <ChatColumnSessionContext.Provider value={column}>
-                <LiveActivityInteractionContext.Provider value={interaction}>
-                  <TextSelectionMenu containerRef={containerRef} readingKey="message-1" canReadAloud={false} frameSelections />
-                </LiveActivityInteractionContext.Provider>
-              </ChatColumnSessionContext.Provider>
-            </MobileCommentComposerContext.Provider>
-          </I18nProvider>
-        </SyncProvider>,
-      ));
-      await act(async () => {
-        dispatchFrameSelection(frame, { text: 'picked words', rect: { top: 10, left: 20, width: 80, height: 16 } });
-      });
-      const comment = Array.from(document.querySelectorAll('button')).find((button) => button.textContent === 'Comment');
-      await act(async () => { comment?.click(); });
-      expect(controller.getState().status).toBe('open');
-      expect(holds).toBe(1);
-
-      await act(async () => { controller.cancel(); });
-      expect(holds).toBe(0);
-    } finally {
-      await act(async () => useUIStore.setState({ isMobile: settings.isMobile }));
-      containerRef.current = null;
-    }
-  });
-
   test('opening a new-session draft over the chat closes the menu', async () => {
     const host = document.createElement('div');
     const frame = document.createElement('iframe');
@@ -339,16 +263,13 @@ describe('TextSelectionMenu render subscriptions', () => {
         </div>
       );
     };
-    const hold = () => undefined;
-    const renderBody = async (row: string, controller: MobileCommentDraftController, pagesShown = true) => {
+    const renderBody = async (row: string, controller: MobileCommentDraftController) => {
       await act(async () => root.render(
         <SyncProvider sdk={sdk} directory={directory}>
           <I18nProvider>
             <MobileCommentComposerContext.Provider value={controller}>
               <ChatColumnSessionContext.Provider value={column}>
-                <LiveActivityInteractionContext.Provider value={{ hold, release: hold, pagesShown }}>
-                  <MessageBody key={row} row={row} />
-                </LiveActivityInteractionContext.Provider>
+                <MessageBody key={row} row={row} />
               </ChatColumnSessionContext.Provider>
             </MobileCommentComposerContext.Provider>
           </I18nProvider>
@@ -400,36 +321,6 @@ describe('TextSelectionMenu render subscriptions', () => {
       expect(drafts).toHaveLength(1);
       expect(drafts[0]).toMatchObject({ code: 'the source', text: 'W', anchor: { text: 'the source' } });
       expect(editor()).toBeNull();
-    });
-
-    test('follows its quote when the answer drops the page above it without a scroll', async () => {
-      let quoteTop = 300;
-      const quoteRect = () => new DOMRect(40, quoteTop, 80, 16);
-      const lineList = (): DOMRectList => {
-        const line = quoteRect();
-        return Object.assign([line], { item: (index: number) => (index === 0 ? line : null) });
-      };
-      const box = spyOn(window.Range.prototype, 'getBoundingClientRect').mockImplementation(quoteRect);
-      const lines = spyOn(window.Range.prototype, 'getClientRects').mockImplementation(lineList);
-      try {
-        const controller = createMobileCommentDraftController();
-        controller.setScope({ runtimeKey: getRuntimeKey(), directory, sessionKey: sessionId });
-        const fold = await renderBody('fold', controller);
-        await commentOn(fold, 'W');
-        const menuTop = () => editor()?.closest<HTMLElement>('.fixed')?.style.top;
-        const highlightTop = () => document.querySelector<HTMLElement>('.oc-chat-comment-rect')?.style.top;
-        const [menuBefore, highlightBefore] = [menuTop(), highlightTop()];
-        expect(highlightBefore).toBe('300px');
-
-        quoteTop = 100;
-        await renderBody('fold', controller, false);
-        expect(menuTop()).not.toBe(menuBefore);
-        expect(highlightTop()).toBe('100px');
-        expect(editor()?.textContent).toBe('W');
-      } finally {
-        box.mockRestore();
-        lines.mockRestore();
-      }
     });
 
     test('is not reopened by a later menu for a message whose comment was cancelled', async () => {

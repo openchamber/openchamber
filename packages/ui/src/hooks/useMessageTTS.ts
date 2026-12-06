@@ -57,6 +57,13 @@ export function useMessageTTS(readingKey?: string): UseMessageTTSReturn {
     const instanceKey = useId();
     const key = readingKey ?? instanceKey;
     const isPlaying = useIsReading(key);
+    const playUnderKey = usePlayMessageTTS();
+    const play = useCallback((text: string, options?: PlayMessageTTSOptions) => playUnderKey(key, text, options), [key, playUnderKey]);
+    const stop = useCallback(() => stopReadingUnderKey(key), [key]);
+    return { isPlaying, play, stop };
+}
+
+export function usePlayMessageTTS() {
     const ownTokenRef = useRef<symbol | null>(null);
 
     const voiceProvider = useConfigStore((state) => state.voiceProvider);
@@ -99,8 +106,6 @@ export function useMessageTTS(readingKey?: string): UseMessageTTSReturn {
         browserVoiceService.cancelSpeech();
     }, [stopServerTTS, stopSayTTS, stopLocalTTS]);
 
-    const stop = useCallback(() => stopReadingUnderKey(key), [key]);
-
     useEffect(() => () => {
         const token = ownTokenRef.current;
         if (token && isCurrentReading(token)) {
@@ -108,11 +113,12 @@ export function useMessageTTS(readingKey?: string): UseMessageTTSReturn {
         }
     }, []);
 
-    const play = useCallback(async (text: string, options?: PlayMessageTTSOptions) => {
+    return useCallback(async (key: string, text: string, options?: PlayMessageTTSOptions, onStart?: (token: symbol) => void) => {
         if (!text.trim()) return;
 
         const { token, finish, beforePlayback } = startFocusedReading(key, stopPlayback, options?.canStart);
         ownTokenRef.current = token;
+        onStart?.(token);
 
         try {
             let sourceText = text;
@@ -224,13 +230,6 @@ export function useMessageTTS(readingKey?: string): UseMessageTTSReturn {
         localTtsVoiceId,
         localTtsModelId,
         ttsFollowTextLanguage,
-        key,
         stopPlayback,
     ]);
-
-    return {
-        isPlaying,
-        play,
-        stop,
-    };
 }

@@ -2,15 +2,19 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
+import express from 'express';
+import request from 'supertest';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { trackerProviderTimeoutMs } from '@openchamber/sdk';
+import { TRACKER_PROVIDER_LIST_MAX, TRACKER_PROVIDER_RESPONSE_MAX, trackerProviderTimeoutMs } from '@openchamber/sdk';
 
 import { createOutboundHandles } from '../source-control/outbound-handles.js';
 import { createTrackerAccounts, trackerAccountsPersistPath } from './extension-accounts.js';
 import { buildExtensionTrackerDescriptor } from './extension-descriptor.js';
 import { createTrackerOAuth } from './extension-oauth.js';
 import { createExtensionTracker, isTrackerGuest, normalizeTrackerInstance } from './extension-tracker.js';
+import { createTrackerRegistry } from './registry.js';
+import { registerTrackerRoutes } from './routes.js';
 
 const contribution = {
   wire: 1,
@@ -20,7 +24,7 @@ const contribution = {
     token: { header: 'authorization', scheme: 'bearer' },
     oauth: { authorizeUrl: '/hub/api/rest/oauth2/auth', tokenUrl: '/hub/api/rest/oauth2/token', scopes: ['YouTrack'] },
   },
-  capabilities: { multipleAccounts: true, stateUpdate: true, children: true, labels: true, priority: true, filters: { people: true, priority: true }, projectMapping: true, sessionComments: true },
+  capabilities: { multipleAccounts: true, stateUpdate: true, children: true, labels: true, priority: true, fields: true, filters: { people: true, priority: true }, projectMapping: true, sessionComments: true },
   stateFilters: ['open', 'all', 'todo', 'in-progress', 'done'],
   identifier: 'key-number',
   urls: { item: ['/issue/{id}'] },
@@ -38,6 +42,7 @@ const INSTANCE = 'https://yt.example.com';
 const summary = (identifier = 'PROJ-1') => ({
   id: `id-${identifier}`, identifier, title: `Item ${identifier}`, url: `${INSTANCE}/issue/${identifier}`,
   state: { id: 's-1', name: 'Open', category: 'todo' }, priority: 'high', labels: [], assignee: null, container: { id: 'p-1', key: 'PROJ', name: 'Project' },
+  fields: [{ id: 'f-1', label: 'Story points', value: '5' }],
 });
 
 const dirs = [];
@@ -75,7 +80,12 @@ const harness = async ({ guest = trackerGuest(), server = async () => new Respon
     calls.push({ params, request });
     if (proxyFailure) throw proxyFailure;
     const answer = await answers[request.method](request, params);
-    return typeof answer === 'string' ? { status: 200, body: answer } : { status: 200, body: JSON.stringify(answer) };
+    const body = typeof answer === 'string' ? answer : JSON.stringify(answer);
+    // The real proxy stops reading past the call's limit on the UTF-8 body.
+    if (Buffer.byteLength(body) > params.responseMax) {
+      throw Object.assign(new Error(`The service answered with more than ${params.responseMax} bytes.`), { code: 'RESPONSE_TOO_LARGE' });
+    }
+    return { status: 200, body };
   };
   const reconcile = vi.fn(async () => {});
   const descriptor = buildExtensionTrackerDescriptor({ guestId: guest.id, contribution: guest.tracker, instance });
@@ -277,7 +287,7 @@ describe('reading and writing through an extension tracker', () => {
     const h = await harness();
     await connect(h);
     const list = await h.tracker.list({ query: 'login', state: 'todo', people: 'me', priority: 'all', containerId: null });
-    expect(list).toMatchObject({ connected: true, hasMore: false, cursor: null, items: [{ provider: 'ext-youtrack', identifier: 'PROJ-1' }] });
+    expect(list).toMatchObject({ connected: true, hasMore: false, cursor: null, items: [{ provider: 'ext-youtrack', identifier: 'PROJ-1', fields: [{ id: 'f-1', label: 'Story points', value: '5' }] }] });
     const listCall = h.calls.at(-1).request;
     expect(listCall).toMatchObject({ method: 'items.list', session: { instance: INSTANCE, account: { id: 'u-1', login: 'mona' } }, input: { query: 'login', state: 'todo', people: 'me', priority: 'all', containerId: null } });
     expect(h.calls.at(-1).params.granted).toEqual(['service']);
@@ -289,6 +299,36 @@ describe('reading and writing through an extension tracker', () => {
     // Defaults the shell leaves out are filled in before the service sees them.
     await h.tracker.list();
     expect(h.calls.at(-1).request.input).toEqual({ state: 'open', people: 'any', priority: 'all', containerId: null });
+  });
+
+  it('a provider with long fields pages under the response limit, and the list route returns both pages with their fields', async () => {
+    const h = await harness();
+    await connect(h);
+    // Twenty fields of 1,024 characters each, the schema's bounds.
+    const page = (from, count) => Array.from({ length: count }, (_, n) => {
+      const identifier = `PROJ-${from + n}`;
+      return {
+        ...summary(identifier),
+        fields: Array.from({ length: 20 }, (_, field) => ({ id: `f-${field}`, label: `Field ${field}`, value: `${identifier}:${field} `.padEnd(1_024, 'x') })),
+      };
+    });
+    const answer = (items, cursor) => ({ ok: true, data: { items, cursor, hasMore: cursor !== null } });
+    expect(Buffer.byteLength(JSON.stringify(answer(page(1, TRACKER_PROVIDER_LIST_MAX), null)))).toBeGreaterThan(TRACKER_PROVIDER_RESPONSE_MAX);
+    h.answers['items.list'] = (call) => (call.input.cursor === 'page-2' ? answer(page(51, 50), null) : answer(page(1, 50), 'page-2'));
+    const registry = createTrackerRegistry([], { foreignIds: [] });
+    registry.attachExtension({ descriptor: h.descriptor, load: async () => h.tracker });
+    const app = express();
+    registerTrackerRoutes(app, { registry });
+
+    const first = (await request(app).get('/api/tracker/ext-youtrack/items/list').expect(200)).body;
+    const second = (await request(app).get('/api/tracker/ext-youtrack/items/list').query({ cursor: first.cursor }).expect(200)).body;
+
+    expect(first).toMatchObject({ connected: true, cursor: 'page-2', hasMore: true });
+    expect(second).toMatchObject({ connected: true, cursor: null, hasMore: false });
+    expect(h.calls.at(-1).request.input.cursor).toBe('page-2');
+    expect([...first.items, ...second.items].map((item) => item.identifier)).toEqual(page(1, 100).map((item) => item.identifier));
+    expect(second.items.at(-1).fields).toEqual(page(100, 1)[0].fields);
+    expect([...first.items, ...second.items].every((item) => item.fields.length === 20)).toBe(true);
   });
 
   it('a pasted link the patterns claim, or an identifier of the declared shape, reads that one item instead of searching', async () => {
@@ -420,6 +460,22 @@ describe('reading and writing through an extension tracker', () => {
     expect(h.calls.filter((call) => call.request.method === 'items.liveSummaries').map((call) => call.request.input.identifiers.length)).toEqual([50, 10]);
     expect(h.tracker.matchUrl('https://yt.example.com/issue/proj-7')).toBe('PROJ-7');
     expect(h.tracker.matchUrl('https://other.example.com/issue/PROJ-7')).toBeNull();
+  });
+
+  it('passes a container kind and parent through the mapping', async () => {
+    const h = await harness();
+    const project = { id: 'p-1', key: 'PROJ', name: 'Project', kind: 'project' };
+    const parent = { id: 'p-1', key: 'PROJ', name: 'Project' };
+    h.answers['containers.list'] = () => ({ ok: true, data: { containers: [project, { id: 'b-1', key: null, name: 'Board', kind: 'board', parent }] } });
+    await connect(h);
+    expect(await h.tracker.mapping.get()).toEqual({
+      connected: true,
+      defaultProjectPath: null,
+      containers: [
+        { id: 'p-1', key: 'PROJ', name: 'Project', kind: 'project', projectPath: null },
+        { id: 'b-1', key: null, name: 'Board', kind: 'board', parent, projectPath: null },
+      ],
+    });
   });
 
   it('merges the stored mapping with the containers the service lists, and keeps preferences', async () => {

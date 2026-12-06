@@ -423,4 +423,26 @@ describe('enterprise-host octokit request URLs', () => {
       globalThis.fetch = previousFetch;
     }
   });
+
+  test('does not log expected 403/404 responses from /user/emails as errors', async () => {
+    const previousFetch = globalThis.fetch;
+    const previousError = console.error;
+    const errors = [];
+    console.error = (...args) => {
+      errors.push(args.join(' '));
+    };
+    globalThis.fetch = async () => new Response(JSON.stringify({ message: 'Not Found' }), {
+      status: 404,
+      headers: { 'content-type': 'application/json' },
+    });
+    try {
+      await expect(
+        createOctokit('no-email-scope', '1', 'github.com').rest.users.listEmailsForAuthenticatedUser({ per_page: 100 }),
+      ).rejects.toMatchObject({ status: 404 });
+      expect(errors).toEqual([]);
+    } finally {
+      console.error = previousError;
+      globalThis.fetch = previousFetch;
+    }
+  });
 });

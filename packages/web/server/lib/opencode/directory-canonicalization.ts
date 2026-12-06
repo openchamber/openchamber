@@ -5,6 +5,7 @@ import { promisify } from 'node:util';
 
 import { directoryReachability } from '../directory-reachability/index.js';
 import type { SessionClient } from '../openchamber-sessions/opencode-client-contract.js';
+import { withSessionLocation } from '../openchamber-sessions/session-location-gate.js';
 import { createRealpathCache } from '../path-realpath-cache.js';
 import type { RealpathCacheOptions } from '../path-realpath-cache.js';
 import { isString } from '../shared/object-guards.js';
@@ -90,7 +91,7 @@ export const relocateSessionsFromDriveTargets = async ({
   let moved = 0;
   for (const move of stranded) {
     if (Object.hasOwn(active, move.sessionID)) continue;
-    await client.session.move(move, bounded())
+    await withSessionLocation(move.sessionID, () => client.session.move(move, bounded()))
       .then(() => { moved += 1; })
       .catch((error) => console.warn(`[sessions] could not move session ${move.sessionID} back to its project folder:`, error instanceof Error ? error.message : error));
   }

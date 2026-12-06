@@ -20,8 +20,6 @@ type MermaidRenderingMode = 'svg' | 'ascii';
 
 type UserMessageRenderingMode = 'markdown' | 'plain';
 
-type ActivityRenderMode = 'collapsed' | 'grouped' | 'summary';
-
 export type SessionRetentionAction = 'archive' | 'delete';
 
 export type TimeFormatPreference = 'auto' | '12h' | '24h';
@@ -42,7 +40,7 @@ export type DocumentAttachBehavior = 'ask' | 'save' | 'convert';
 
 export type ImageExportTarget = 'file' | 'clipboard' | 'both';
 
-export type ChatWidth = 'default' | 'wider' | 'full';
+export type ChatWidth = 'default' | 'wider';
 
 export type SessionGoalChecker = 'classifier' | 'small-model';
 
@@ -132,6 +130,7 @@ export interface UIStore {
   contextEditorVisible: boolean;
   contextEditorTreeWidth: number;
   gitSidebarWidth: number;
+  workflowsSidebarWidth: number;
   contextZoneSizes: Partial<Record<ContextZone, number>>;
   contextZoneExpandedChatSizes: Partial<Record<ContextZone, number>>;
   workStatusExpandedSections: Record<string, boolean>;
@@ -189,10 +188,10 @@ export interface UIStore {
   eventStreamStatus: EventStreamStatus;
   eventStreamHint: string | null;
   showReasoningTraces: boolean;
-  streamingAutoFollowEnabled: boolean;
   sessionRecapEnabled: boolean;
   sessionSuggestionEnabled: boolean;
   sessionWorkEnabled: boolean;
+  sessionWorkAutoDoneDays: number;
   sessionReviewOfferEnabled: boolean;
   sessionGoalEnabled: boolean;
   sessionGoalChecker: SessionGoalChecker;
@@ -201,7 +200,6 @@ export interface UIStore {
   sessionGoalDefaultBudget: number;
   collapsibleThinkingBlocks: boolean;
   expandReasoningWhileStreaming: boolean;
-  activityRenderMode: ActivityRenderMode;
   showDeletionDialog: boolean;
   autoDeleteEnabled: boolean;
   autoSaveEnabled: boolean;
@@ -299,7 +297,6 @@ export interface UIStore {
   agentScheduleToolEnabled: boolean;
   agentWebToolEnabled: boolean;
   messageSearchEnabled: boolean;
-  messageSearchReasoningEnabled: boolean;
   browserProvider: string;
   agentMemoryToolEnabled: boolean;
   agentKnowledgeToolEnabled: boolean;
@@ -339,7 +336,6 @@ export interface UIStore {
   imageExportTarget: ImageExportTarget;
   selectionApprovalText: string;
   showToolFileIcons: boolean;
-  showLiveActivityPreview: boolean;
   showTurnChangedFiles: boolean;
   keepEarlierReplies: boolean;
   timeFormatPreference: TimeFormatPreference;
@@ -371,6 +367,7 @@ export interface UIStore {
   toggleContextEditor: () => void;
   setContextEditorTreeWidth: (width: number) => void;
   setGitSidebarWidth: (width: number) => void;
+  setWorkflowsSidebarWidth: (width: number) => void;
   openContextSurface: (directory: string, mode: ContextPanelMode) => void;
   openContextPanelTab: (directory: string, tab: ContextPanelTabDescriptor, options?: { reveal?: boolean; recordReturn?: boolean }) => void;
   openTrackerItem: (directory: string, item: { url: string; key: string; label: string; targetDirectory: string | null }) => string | null;
@@ -464,10 +461,10 @@ export interface UIStore {
   setSettingsRemoteInstancesSelectedId: (instanceId: string | null) => void;
   setEventStreamStatus: (status: EventStreamStatus, hint?: string | null) => void;
   setShowReasoningTraces: (value: boolean) => void;
-  setStreamingAutoFollowEnabled: (value: boolean) => void;
   setSessionRecapEnabled: (value: boolean) => void;
   setSessionSuggestionEnabled: (value: boolean) => void;
   setSessionWorkEnabled: (value: boolean) => void;
+  setSessionWorkAutoDoneDays: (days: number) => void;
   setSessionReviewOfferEnabled: (value: boolean) => void;
   setSessionGoalEnabled: (value: boolean) => void;
   setSessionGoalChecker: (value: SessionGoalChecker) => void;
@@ -476,7 +473,6 @@ export interface UIStore {
   setSessionGoalDefaultBudget: (value: number) => void;
   setCollapsibleThinkingBlocks: (value: boolean) => void;
   setExpandReasoningWhileStreaming: (value: boolean) => void;
-  setActivityRenderMode: (value: ActivityRenderMode) => void;
   setShowDeletionDialog: (value: boolean) => void;
   setAutoDeleteEnabled: (value: boolean) => void;
   setMergedWorktreeCleanupEnabled: (value: boolean) => void;
@@ -582,7 +578,6 @@ export interface UIStore {
   setAgentScheduleToolEnabled: (value: boolean) => void;
   setAgentWebToolEnabled: (value: boolean) => void;
   setMessageSearchEnabled: (value: boolean) => void;
-  setMessageSearchReasoningEnabled: (value: boolean) => void;
   setBrowserProvider: (value: string) => void;
   setAgentMemoryToolEnabled: (value: boolean) => void;
   setAgentKnowledgeToolEnabled: (value: boolean) => void;
@@ -621,7 +616,6 @@ export interface UIStore {
   setImageExportTarget: (value: ImageExportTarget) => void;
   setSelectionApprovalText: (value: string) => void;
   setShowToolFileIcons: (value: boolean) => void;
-  setShowLiveActivityPreview: (value: boolean) => void;
   setShowTurnChangedFiles: (value: boolean) => void;
   setKeepEarlierReplies: (value: boolean) => void;
   setTimeFormatPreference: (value: TimeFormatPreference) => void;

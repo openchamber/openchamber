@@ -20,6 +20,7 @@ import { Icon } from "@/components/icon/Icon";
 import { cn } from '@/lib/utils';
 import { TranscriptForms } from '../TranscriptForms';
 import { getRuntimeKey } from '@/lib/runtime-switch';
+import { isDesktopShell } from '@/lib/desktop';
 import { isMobileSurfaceRuntime } from '@/lib/runtimeSurface';
 import { useMessageSelectionClicks } from '../messageSelection/useMessageSelectionClicks';
 import { useI18n } from '@/lib/i18n';
@@ -27,6 +28,7 @@ import { CHAT_SCROLL_STYLE } from './chatScrollStyle';
 import { shouldIgnoreChatNavigationTarget } from './chatKeyboardNavigation';
 import { usePromptRail } from './usePromptRail';
 import { useTimelineReveal } from './useTimelineReveal';
+import { RetainedDesktopTranscript } from './RetainedDesktopTranscript';
 import type { RetryOverlay } from '../timeline/types';
 
 type SessionMessageRecord = { info: Message; parts: Part[] };
@@ -122,6 +124,8 @@ export const ChatViewport = React.memo(({
         registerList(list, currentSessionKey);
     }, [currentSessionKey, registerList]);
     const showingTranscript = placeholder === undefined;
+    const desktop = isDesktopShell();
+    const transcriptVisible = showingTranscript && !(desktop && isDesktopExpandedInput);
     const { promptPreviewsByTurnId, promptTurnIds, railActiveTurnId } = usePromptRail({ renderedMessages, turnIds, activeTurnId });
     const focusScrollContainer = React.useCallback((event: React.MouseEvent<HTMLElement>) => {
         if (event.defaultPrevented || shouldIgnoreChatNavigationTarget(event.target)) {
@@ -185,7 +189,7 @@ export const ChatViewport = React.memo(({
     };
 
     const timelineRootRef = React.useRef<HTMLDivElement | null>(null);
-    useTimelineReveal({ timelineRootRef, scrollRef, revealGate, showingTranscript, endPinningReleased });
+    useTimelineReveal({ timelineRootRef, scrollRef, revealGate, showingTranscript: transcriptVisible, endPinningReleased });
 
     const scrollContainerProps = React.useMemo(() => ({
         className: 'absolute inset-0 overflow-y-auto overflow-x-hidden z-0 chat-scroll overlay-scrollbar-target',
@@ -216,8 +220,9 @@ export const ChatViewport = React.memo(({
                 <div className="absolute inset-0">
                     <KeepAlive
                         key={getRuntimeKey()}
-                        cacheKey={showingTranscript ? currentSessionId : null}
+                        cacheKey={transcriptVisible ? currentSessionId : null}
                         capacity={retainedTimelines()}
+                        retention={desktop ? RetainedDesktopTranscript : undefined}
                         onBeforeHide={captureOutgoingPosition}
                     >
                         <ChatTranscriptContext.Provider value={tableExpansion}>
@@ -236,7 +241,6 @@ export const ChatViewport = React.memo(({
                                     endPinningReleased={endPinningReleased}
                                     directory={directory}
                                     registerList={registerSessionList}
-                                    composerOverlayHeight={0}
                                     onIsAtEndChange={onIsAtEndChange}
                                     onListMetricsChange={onListMetricsChange}
                                     onTimelineDataChange={onTimelineDataChange}

@@ -9,7 +9,18 @@ This module owns server-side session creation, dispatch, forking, archive and me
 - The OpenCode session record is authoritative for metadata and archive state after migration. A pending legacy entry overrides that record in reads and proxy responses until migration succeeds. Archive entries distinguish a timestamp, an explicit unarchive represented by `null`, and an absent entry represented by `undefined`.
 - Archive-file mutations, persistence, and rollback form one serialized transaction. Serializing only disk writes lets an older rollback erase a later committed batch from memory and from the next snapshot. Temporary files share the destination directory so rename exposes a complete snapshot atomically.
 - Archive writes remain disabled until the file is known. A missing file permits writes; a failed read preserves memory and permits a later retry. Loading merges into memory so changes made during loading survive. Malformed archive and metadata files are moved aside for recovery.
+- The session index and lead inventory need a complete archive overlay. They use
+  `getAll({ requireComplete: true })` so an I/O failure cannot look like absence
+  of a legacy archive or restore.
+- Archived-only cleanup deletes through `POST /api/openchamber/sessions/:id/delete-if-archived`
+  (`deleteIfArchivedBefore`): inside the same per-session queue as restores, it
+  reads the archive state and deletes only a session still archived before the
+  cutoff, answering `deleted`, `kept` or `missing`. A restore from another client
+  that reached this server first is therefore never undone by a cleanup that
+  decided earlier. A restore made directly against OpenCode, outside this server,
+  can still land between the read and the delete.
 - Archive migration and user archive operations share a per-session queue. Migration reads the entry inside its turn so an older archive cannot overwrite a newer restore. Unknown sessions lose their legacy entries; failed pushes retain them for a later migration.
+- An archive or restore batch takes its place in the per-session queue for every session as soon as it arrives; a separate limiter bounds how many OpenCode calls run at once. Queuing a session only when a worker lane reaches it would let a conditional delete that arrived after a long restore batch run before that batch's restore of the same session.
 - Archive batches bound request work and return per-session partial results. Callers split larger sets into batches. `archiveState` preserves an unknown read result for callers that might wake a session; the display-oriented `archivedAt` falls back to active on read failure.
 - Restoring an archived top-level session discovers archived descendants across every directory and uses OpenChamber lineage as well as OpenCode parentage. Moved parents can leave children in another worktree. Parents precede children, and repeated pagination cursors terminate the walk.
 - A send reads the archived tree before restoring its root and yields to a newer archive or restore. Restore failure after prompt acceptance is logged without failing the accepted send.
@@ -20,16 +31,17 @@ This module owns server-side session creation, dispatch, forking, archive and me
 - Failure to rewrite the legacy metadata file does not fail an already successful OpenCode write. The stale disk entry can be pushed again after restart until a later successful rewrite clears it.
 - Metadata broadcasts contain the full merged record so clients that missed a patch can recover. Injected writers own persistence, broadcast, and goal-loop notification; local fallbacks perform persistence and broadcast without duplicating the injected writer's work.
 - Linked-item requests contain operations against the record at write time. Accepting a client-computed `linked_issues` snapshot can erase a concurrent agent link even with serialized writes. Identity validation preserves unrelated metadata, untouched entries, and UI-owned extra fields such as author, avatar, guest payload, and thread.
+- An extension can remove only links its installation added to that session. The ownership check runs in the metadata write queue. An explicit target must resolve to the same registered project as the frame directory; an archived session whose worktree checkout is gone resolves through the project's worktree archive records. A failed lookup writes nothing. The project check and the write share the session's location turn (`session-location-gate.ts`), which every move this server makes or proxies also takes, so a move lands before the check (and the call gets 404) or after the write. The turn is held in this process only (`withSessionLocation`; proxied `POST /api/session/:id/move` holds it until OpenCode answers), so a move OpenCode receives from another client, such as the TUI, is not covered. OpenCode answers a move of a busy session before applying it at a step boundary, and the agent's own moves skip the turn, so right before the write the session's inbox must hold no pending move (else 404) and its location is read again; a move both queued and applied in the instant between that read and the write still lands after the link, because OpenCode's metadata write takes no location precondition. A same-ID link with no owner (from before owners existed, or edited by the user) is refreshed by an extension link the way a plain link always was and stays unowned.
 - Stored link identity prefers the id even when the stored number is unusable. Older repository links can match by kind, number, and normalized address. UI re-link operations remove matching identities and append the refreshed entry; agent re-links preserve the original time, position, and fields the agent cannot know.
 - Link URLs determine service and thread kind because an agent-supplied kind can be wrong. Native GitHub issue and pull entries exist only for github.com; discussions remain external entries that every UI can retain. Provider thread patterns canonicalize tab and query URLs so repeated links name one thread.
 - Tracker matching follows registry order. A tracker that fails to load leaves its links usable as external entries. Unlinking accepts canonical thread URLs and case-insensitive identifiers; an ambiguous identifier removes nothing and requests a URL. `#N` identifies GitHub entries, while GitLab merge requests use `!N`.
-- Explicit agent and model validation precedes session, worktree, and goal side effects. An empty catalogue is not authoritative absence and cannot reject an otherwise valid explicit choice. A new session's defaults require directory-scoped inputs to become ready within their deadline.
+- Explicit agent and model validation precedes session, worktree, and goal side effects. A create checks a named concrete model in the session's own directory and returns 503 while the catalogue stays empty. Send and fork still accept an explicit choice on an empty catalogue. A new session's defaults require directory-scoped inputs to become ready within their deadline.
 - Catalogue id wins over upstream `modelID` regardless of catalogue order so a base reference cannot select a derived entry accidentally. Saved upstream names remain accepted. Hidden-model keys and selection objects use catalogue ids, including the selection object's `modelID` field.
 - Selection precedence matches the composer. A named agent's model binding outranks defaults; an existing session retains its selection when dispatch supplies no replacement. Project defaults outrank global defaults, and a chat's Chats defaults take the project's place; legacy agent display names still resolve to agent ids.
 - A nonempty catalogue skips configured models it no longer offers. An empty catalogue preserves configured models and saved variants. Hidden models are skipped for remembered and fallback picks, while explicit configured defaults stay valid; an all-hidden catalogue still supplies a fallback model.
 - Variant resolution uses the agent pin and matching project or global model defaults before remembered effort and Default. An empty project or Chats level on the global model takes the remembered effort first, then the global level. A send that reuses an empty session's selection resolves the variant for the default model it picks; only a stored session selection keeps its own. Unsupported known variants are ignored, and a failed remembered-settings lookup cannot invalidate a valid model-only dispatch. Settings keep variant fields separate; OpenCode config uses its canonical parser and last-definition-wins precedence.
 - Auto must resolve before either the goal or session selection reaches OpenCode because SDK dispatch bypasses proxy interception. An unavailable or unanswerable routing check skips a remembered Auto pick without refusing an otherwise valid request.
-- Prompt delivery compares idle record ids so a remote clock skew cannot invalidate completion matching. No idle record is `null`; unreadable history is `undefined`. Prompt attribution retains the source session id even when its title cannot be read.
+- Prompt delivery compares idle record ids so a remote clock skew cannot invalidate completion matching. No idle record is `null`; unreadable history is `undefined`. Prompt attribution retains the source session id even when its title cannot be read. A send result carries the target session's current title, so the caller's tool card names it; an unreadable title is left out and the send still succeeds.
 - Server-dispatched sessions receive standing project context here because no UI writes it. Context synchronization failure does not prevent dispatch. Fork repair precedes dispatch so a newly armed goal can replace the copied objective.
 - Forks clear source-owned side-thread and review links and scheduled-run ownership. An active inherited goal is paused so the fork cannot pursue the source goal concurrently. File-backed objectives need a fork-specific copy, with inline text as the fallback; repair failures are logged because the fork already exists and remains usable.
 - A child OpenCode creates itself (a subagent) gets a copy of its parent's metadata. When such a session appears with an OpenCode parent (not one linked only by metadata, as workflow agents and operator children are), every key of its `openchamber` namespace that still equals the parent's is removed, and a list such as linked issues or pins loses the parent's entries and keeps the child's own (`inheritedFromParentPatch`, run from the session-lead runtime's `session.created` handler). The lead mark always goes: a lead has no parent, and the parent may have rewritten its digest before the cleanup ran. A child created with metadata of its own keeps it, because its keys differ from the parent's.
@@ -47,6 +59,10 @@ This module owns server-side session creation, dispatch, forking, archive and me
 
 ## Decisions
 
+### Why an extension link carries its owner
+
+The ownership marker and link list share one metadata write, so a restart or a failed write cannot separate them. A duplicate does not acquire an owner. User and agent replacements clear the marker, and a copied marker cannot authorize removal in a fork because the marker names the source session. Pre-existing links have no recorded owner.
+
 ### Why an absent model is looked up again before it is refused
 
 While OpenCode takes in a changed managed config (a tool switched in Settings),
@@ -58,6 +74,8 @@ fails, so a wrong model is still refused. A default is treated the same: a
 list holding only OpenCode's own provider counts no other provider's model as
 missing, and when no named model is listed the create waits, then refuses.
 Only a user who named no model gets the fallback.
+
+A prompted create with a concrete model also rereads an initially empty list. It checks the destination after setup because setup can make the model available. So for a new worktree or pull request checkout, an empty source list does not stop the checkout, while a model missing from a nonempty source list is still refused before it. If the destination list stays empty, the create returns 503 with the `worktree-created` retry directory and no session exists.
 
 ### Why a server-side unread baseline and not marking all old turns unread
 
@@ -99,12 +117,12 @@ ids such as `__proto__` that a parser's cloned output could omit. Recursive
 merges narrow the previous field only after checking the incoming field, so
 scalar replacements do not read inherited getters.
 
-### Why archive batching shares a value iterator
+### Why archive batches read ids through `Array.from` and migration through a shared value iterator
 
-The shared iterator yields each indexed value without asserting array
-occupancy. It keeps the existing sparse-array calls, result indices and
-concurrency limit. The archive predicate retains its number check for upstream
-and injected values, including the previous acceptance of non-finite numbers.
+Both yield each indexed value without asserting array occupancy, so a sparse
+id array keeps its calls and result indices (`map` would skip the holes).
+Migration's shared iterator also keeps its concurrency limit. The archive
+predicate retains its number check for upstream and injected values, including the previous acceptance of non-finite numbers.
 
 ### Why route inputs retain unchecked fields
 

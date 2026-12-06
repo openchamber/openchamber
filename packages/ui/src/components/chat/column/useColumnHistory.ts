@@ -3,7 +3,7 @@ import type { Message, Part } from '@/lib/opencode/model';
 import { keepCommandSubagentReports } from '@/lib/opencode/subagent-run';
 import { dropReplyCommandRows } from '@/lib/opencode/reply-command';
 import { useSessionStartTimes, useSessionMessageLoader } from '@/sync/sync-context';
-import { useChatTimelineController } from '../hooks/useChatTimelineController';
+import { useChatTimelineController, type UseChatTimelineControllerResult } from '../hooks/useChatTimelineController';
 import type { MessageListHandle } from '../MessageList';
 
 const HISTORY_TRIM_DELAY_MS = 3000;
@@ -49,7 +49,7 @@ export const useColumnHistory = ({
     showScrollButton: boolean;
     nearContentStart: boolean;
     activeTurnChangeRef: React.MutableRefObject<(turnId: string | null) => void>;
-    loadHistoryUntilMessageRef: React.MutableRefObject<(messageId: string, maxBatches: number) => Promise<boolean>>;
+    loadHistoryUntilMessageRef: React.MutableRefObject<UseChatTimelineControllerResult['loadHistoryUntilMessage']>;
 }) => {
     const sessionStartTimes = useSessionStartTimes(effectiveSessionDirectory);
     const viewportMessages = React.useMemo(
@@ -112,12 +112,12 @@ export const useColumnHistory = ({
         activeTurnChangeRef.current = timelineController.handleActiveTurnChange;
     }, [activeTurnChangeRef, timelineController.handleActiveTurnChange]);
     const controllerLoadHistoryUntilMessage = timelineController.loadHistoryUntilMessage;
-    loadHistoryUntilMessageRef.current = async (messageId, maxBatches) => {
+    loadHistoryUntilMessageRef.current = async (messageId, options) => {
         const release = currentSessionId && effectiveSessionDirectory
             ? messageLoader.retainSessionHistory({ directory: effectiveSessionDirectory, sessionID: currentSessionId }, 'browsing')
             : null;
         try {
-            return await controllerLoadHistoryUntilMessage(messageId, { maxBatches });
+            return await controllerLoadHistoryUntilMessage(messageId, options);
         } finally {
             release?.();
         }

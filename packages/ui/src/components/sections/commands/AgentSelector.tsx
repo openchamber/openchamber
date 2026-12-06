@@ -38,7 +38,7 @@ export const AgentSelector: React.FC<AgentSelectorProps> = ({
     directory,
 }) => {
     const { t } = useI18n();
-    const { isReady, isUnavailable } = useOpenCodeReadiness('agents', directory);
+    const { isReady, isUnavailable } = useOpenCodeReadiness('agents', directory, true);
     const configAgents = useConfigStore((state) => selectConfigAgentsForDirectory(state, directory));
     const agentsStoreAgents = useAgentsStore((state) => state.agents);
     const loadAgentsStore = useAgentsStore((state) => state.loadAgents);

@@ -5,7 +5,6 @@ import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import { toast } from '@/components/ui';
 import { cn } from '@/lib/utils';
 import { formatFileSize } from '@/lib/fileSize';
-import { isDrawioFile, isExcalidrawFile } from '@/lib/toolHelpers';
 import { trackerPresentation } from '@/lib/trackers/presentation';
 import { getIssueLinkKind, getRepositoryIssueLinkProvider, getTrackerItemLinkProvider, resolveAttachmentOpenTarget, type IssueLinkKind } from '@/lib/messages/attachmentPreview';
 import { ProviderIcon } from '@/components/sourceControl/ProviderIcon';
@@ -17,8 +16,9 @@ import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import { FileTypeIcon } from '@/components/icons/FileTypeIcon';
 import { Icon } from "@/components/icon/Icon";
 import { useI18n } from '@/lib/i18n';
+import { attachmentDiagramPath, attachmentTileName, attachmentTilePopup } from './messageAttachmentGrid';
 
-import type { ToolPopupContent } from './message/types';
+import type { ShowToolPopup } from './message/types';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 
 
@@ -127,12 +127,13 @@ export const ActiveEditorFileSuggestion = memo(() => {
 ActiveEditorFileSuggestion.displayName = 'ActiveEditorFileSuggestion';
 
 interface FilePart {
+  inlineImage?: Blob;
   type: string;
   mime?: string;
   url?: string;
   filename?: string;
   size?: number;
-  source?: Record<string, unknown>;
+  source?: object;
 }
 
 const issueLinkIcon = (kind: Exclude<IssueLinkKind, 'repository-issue' | 'tracker-item'>): 'git-pull-request' | 'attachment-2' => (
@@ -148,125 +149,91 @@ const IssueLinkIcon: React.FC<{ file: { mime?: string }; kind: IssueLinkKind; cl
 
 interface MessageFilesDisplayProps {
   files: FilePart[];
-  onShowPopup?: (content: ToolPopupContent) => void;
+  onShowPopup?: ShowToolPopup;
   compact?: boolean;
+  compactTilesOnly?: boolean;
   className?: string;
 }
 
-export const MessageFilesDisplay = memo(({ files, onShowPopup, compact = false, className }: MessageFilesDisplayProps) => {
+export const MessageFilesDisplay = memo(({ files, onShowPopup, compact = false, compactTilesOnly = false, className }: MessageFilesDisplayProps) => {
   const { t } = useI18n();
   const openAttachment = useOpenAttachment(onShowPopup);
 
   const fileItems = files.filter(f => f.type === 'file' && (f.mime || f.url));
-
-  const extractFilename = (path?: string): string => {
-    if (!path) return 'Unnamed file';
-
-    const normalized = path.replace(/\\/g, '/');
-    const parts = normalized.split('/');
-    const filename = parts[parts.length - 1];
-
-    return filename || path;
-  };
-
-  const resolveDisplayName = React.useCallback((file: FilePart): string => {
-    const isIssueLink = getIssueLinkKind(file) !== null;
-    if (isIssueLink && typeof file.filename === 'string' && file.filename.trim().length > 0) {
-      return file.filename.trim();
-    }
-    return extractFilename(file.filename || file.url);
-  }, []);
-
 
   const resolveOpenTarget = (file: FilePart) => {
     const target = resolveAttachmentOpenTarget(file, fileItems);
     return target?.kind === 'popup' && !onShowPopup ? null : target;
   };
 
-  const showFilePopup = React.useCallback((file: FilePart, fileName: string) => {
-    if (!onShowPopup || !file.url) {
-      return;
-    }
-
-    const target = resolveAttachmentOpenTarget(file, [file]);
-    if (target?.kind === 'popup' && !target.popup.image) {
-      onShowPopup({ ...target.popup, title: fileName });
-      return;
-    }
-
-    onShowPopup({
-      open: true,
-      title: fileName,
-      content: '',
-      image: {
-        url: file.url,
-        mimeType: file.mime,
-        filename: fileName,
-      },
-    });
+  const showFilePopup = React.useCallback((file: FilePart, fileName: string, trigger: HTMLElement) => {
+    if (!onShowPopup) return;
+    const popup = attachmentTilePopup(file, fileName);
+    if (popup) onShowPopup(popup, trigger);
   }, [onShowPopup]);
 
   if (fileItems.length === 0) return null;
 
   if (compact) {
     const tileClass = 'relative flex-none snap-start h-16 rounded-lg overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:ring-ring';
+    const tiles = fileItems.map((file, index) => {
+      const fileName = attachmentTileName(file) || 'File';
+      const openTarget = resolveOpenTarget(file);
+      const issueLinkKind = getIssueLinkKind(file);
+      const isImage = Boolean(file.mime?.startsWith('image/') && file.url) && !issueLinkKind;
+      const sizeText = formatFileSize(file.size);
+      const ext = fileName.includes('.') ? fileName.split('.').pop() ?? '' : '';
+      const kindText = [issueLinkKind ? null : ext.toUpperCase() || null, sizeText || null].filter(Boolean).join(' · ');
+      const open = openTarget
+        ? (event: React.MouseEvent<HTMLButtonElement>) => openAttachment(openTarget, issueLinkKind ? event : undefined, event.currentTarget)
+        : undefined;
+      return (
+        <Tooltip key={`attachment-${file.url || file.filename || index}`}>
+          <TooltipTrigger asChild>
+            <button
+              type="button"
+              onClick={open}
+              disabled={!open}
+              aria-label={fileName}
+              className={cn(tileClass, isImage
+                ? 'w-16 bg-muted/10 cursor-zoom-in'
+                : 'oc-tile flex w-36 flex-col justify-between px-2 py-1 text-start enabled:hover:text-foreground disabled:cursor-default')}
+            >
+              {isImage && file.url ? (
+                <StatusImage
+                  src={file.url}
+                  blob={file.inlineImage}
+                  alt={fileName}
+                  variant="thumbnail"
+                  className="absolute inset-0 h-full w-full"
+                  imgClassName="h-full w-full object-cover"
+                  lazy
+                />
+              ) : (
+                <>
+                  <span dir="auto" className="line-clamp-2 [overflow-wrap:anywhere] typography-meta leading-tight text-foreground">{fileName}</span>
+                  <span className="flex min-w-0 items-center gap-1">
+                    {issueLinkKind ? (
+                      <IssueLinkIcon file={file} kind={issueLinkKind} className="h-3 w-3 shrink-0 text-muted-foreground" />
+                    ) : (
+                      <FileTypeIcon filePath={fileName} extension={ext} className="h-3 w-3 shrink-0" />
+                    )}
+                    {kindText ? <span className="min-w-0 truncate typography-micro text-muted-foreground">{kindText}</span> : null}
+                  </span>
+                </>
+              )}
+            </button>
+          </TooltipTrigger>
+          <TooltipContent side="top" sideOffset={6} className="typography-meta px-2 py-1">
+            {fileName}{sizeText ? ` (${sizeText})` : ''}
+          </TooltipContent>
+        </Tooltip>
+      );
+    });
+    if (compactTilesOnly) return <>{tiles}</>;
     return (
       <ScrollableOverlay outerClassName={cn('overlay-scrollbar-wrapper--no-gutter -mx-1 w-auto', className ?? 'mt-1.5')} className="px-1 py-0.5" fillContainer={false}>
-        <div className="flex snap-x snap-mandatory gap-1.5">
-          {fileItems.map((file, index) => {
-            const fileName = resolveDisplayName(file) || 'File';
-            const openTarget = resolveOpenTarget(file);
-            const issueLinkKind = getIssueLinkKind(file);
-            const isImage = Boolean(file.mime?.startsWith('image/') && file.url) && !issueLinkKind;
-            const sizeText = formatFileSize(file.size);
-            const ext = fileName.includes('.') ? fileName.split('.').pop() ?? '' : '';
-            const kindText = [issueLinkKind ? null : ext.toUpperCase() || null, sizeText || null].filter(Boolean).join(' · ');
-            const open = openTarget
-              ? (event: React.MouseEvent) => openAttachment(openTarget, issueLinkKind ? event : undefined)
-              : undefined;
-            return (
-              <Tooltip key={`attachment-${file.url || file.filename || index}`}>
-                <TooltipTrigger asChild>
-                  <button
-                    type="button"
-                    onClick={open}
-                    disabled={!open}
-                    aria-label={fileName}
-                    className={cn(tileClass, isImage
-                      ? 'w-16 bg-muted/10 cursor-zoom-in'
-                      : 'oc-tile flex w-36 flex-col justify-between px-2 py-1 text-start enabled:hover:text-foreground disabled:cursor-default')}
-                  >
-                    {isImage && file.url ? (
-                      <StatusImage
-                        src={file.url}
-                        alt={fileName}
-                        variant="thumbnail"
-                        className="absolute inset-0 h-full w-full"
-                        imgClassName="h-full w-full object-cover"
-                        lazy
-                      />
-                    ) : (
-                      <>
-                        <span dir="auto" className="line-clamp-2 [overflow-wrap:anywhere] typography-meta leading-tight text-foreground">{fileName}</span>
-                        <span className="flex min-w-0 items-center gap-1">
-                          {issueLinkKind ? (
-                            <IssueLinkIcon file={file} kind={issueLinkKind} className="h-3 w-3 shrink-0 text-muted-foreground" />
-                          ) : (
-                            <FileTypeIcon filePath={fileName} extension={ext} className="h-3 w-3 shrink-0" />
-                          )}
-                          {kindText ? <span className="min-w-0 truncate typography-micro text-muted-foreground">{kindText}</span> : null}
-                        </span>
-                      </>
-                    )}
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent side="top" sideOffset={6} className="typography-meta px-2 py-1">
-                  {fileName}{sizeText ? ` (${sizeText})` : ''}
-                </TooltipContent>
-              </Tooltip>
-            );
-          })}
-        </div>
+        <div className="flex snap-x snap-mandatory gap-1.5">{tiles}</div>
       </ScrollableOverlay>
     );
   }
@@ -277,7 +244,7 @@ export const MessageFilesDisplay = memo(({ files, onShowPopup, compact = false, 
       compact ? "grid-cols-1" : "grid-cols-1 sm:grid-cols-2"
     )}>
       {fileItems.map((file, index) => {
-        const fileName = resolveDisplayName(file);
+        const fileName = attachmentTileName(file);
         const isImage = file.mime?.startsWith('image/');
         const sizeText = formatFileSize(file.size);
         const issueLinkKind = getIssueLinkKind(file);
@@ -290,6 +257,7 @@ export const MessageFilesDisplay = memo(({ files, onShowPopup, compact = false, 
             >
               <StatusImage
                 src={file.url}
+                blob={file.inlineImage}
                 alt={fileName}
                 variant="thumbnail"
                 className="h-full w-full"
@@ -334,13 +302,8 @@ export const MessageFilesDisplay = memo(({ files, onShowPopup, compact = false, 
           );
         }
 
-        const source = file.source;
-        const sourceType = typeof source?.type === 'string' ? source.type : undefined;
-        const sourcePath = source && typeof (source as Record<string, unknown>).path === 'string' ? (source as Record<string, unknown>).path as string : undefined;
-        const filePath = sourceType === 'file' && sourcePath ? sourcePath : (file.url || '');
-        const opensInDiagramEditor = filePath && (isDrawioFile(filePath) || isExcalidrawFile(filePath));
-
-        if (opensInDiagramEditor) {
+        const filePath = attachmentDiagramPath(file);
+        if (filePath) {
           return (
             <Tooltip key={file.url || `${fileName}-${index}`}>
               <TooltipTrigger asChild>
@@ -377,8 +340,8 @@ export const MessageFilesDisplay = memo(({ files, onShowPopup, compact = false, 
             <TooltipTrigger asChild>
               <button
                 type="button"
-                onClick={() => {
-                  showFilePopup(file, fileName);
+                onClick={(event) => {
+                  showFilePopup(file, fileName, event.currentTarget);
                 }}
                 className={cn(
                   "flex items-center gap-2 p-2 rounded-lg oc-tile oc-tile-hover text-start",
@@ -415,7 +378,7 @@ MessageFilesDisplay.displayName = 'MessageFilesDisplay';
 interface ImageGalleryProps {
   urls: string[];
   caption?: string;
-  onShowPopup?: (content: ToolPopupContent) => void;
+  onShowPopup?: ShowToolPopup;
 }
 
 const ImageGallery = memo(({ urls, caption, onShowPopup }: ImageGalleryProps) => {
@@ -435,7 +398,7 @@ const ImageGallery = memo(({ urls, caption, onShowPopup }: ImageGalleryProps) =>
           <button
             key={url}
             type="button"
-            onClick={() => onShowPopup?.({
+            onClick={(event) => onShowPopup?.({
               open: true,
               title: caption || `Image ${index + 1} of ${urls.length}`,
               content: '',
@@ -444,7 +407,7 @@ const ImageGallery = memo(({ urls, caption, onShowPopup }: ImageGalleryProps) =>
                 gallery: urls.map(u => ({ url: u })),
                 index,
               },
-            })}
+            }, event.currentTarget)}
             className="relative aspect-square rounded-lg border border-edge-muted bg-muted/10 overflow-hidden group"
           >
             <img

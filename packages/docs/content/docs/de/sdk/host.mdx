@@ -48,7 +48,7 @@ Zugriffstokens tauchen hier nie auf, auch nicht in einem `request`-Ergebnis.
 | --- | --- |
 | `toast({ kind, message })` | einen Toast in der App anzeigen. `kind` ist `info`, `success` oder `error`. |
 | `openUrl(url)` | eine URL im Browser des Nutzers öffnen |
-| `openSurface(surfaceId)` | die App auf diesen Bildschirm umschalten. Auf dem Handy öffnet sich dein Panel als sein Tab im Arbeitsbereich, wenn das Manifest `panel.mobile` setzt, sonst lehnt der Aufruf mit `UNSUPPORTED` ab. |
+| `openSurface(surfaceId, options?)` | öffnet ein Panel. `openSurface("notes", { tab: "todos" })` wählt in der Projektwissensansicht `notes`, `todos` oder `plans`. `openSurface("plugin:<id>", { item })` verwendet die ID der Erweiterung aus dem Manifest und übergibt ein `GuestItem` per `onItem` an das eigene Panel. Beide Optionen funktionieren auch bei einem bereits geöffneten oder ausgelagerten Panel. Auf dem Handy braucht das eigene Panel `panel.mobile` im Manifest. Ältere Hosts ignorieren `options`. Wenn die Erweiterung `{ tab }` oder `{ item }` voraussetzt, setze `engines.openchamber` im Manifest mindestens auf `2.8.3`, die erste Veröffentlichung nach 2.8.2 mit Zielen; 2.8.2 lehnt die Erweiterung dann ab. Baue das empfangende Panel mit dem SDK der ersten unterstützten Veröffentlichung oder neuer, damit es den Empfang bestätigen kann. Auf dem Handy wechselt der Aufruf zum Tab des Ziels. Entfernt dieser Wechsel den aufrufenden Frame, etwa einen Abschnitt im Arbeitsstatus, öffnet sich das Ziel trotzdem, aber der Aufrufer kann das Ergebnis nicht mehr empfangen. |
 | `writeClipboard(text)` | Text kopieren. 1 bis 32000 Zeichen. |
 | `compose({ text, mode? })` | Text ins Chatfeld setzen, ohne zu senden. `mode` ist `append` (Standard) oder `replace`. 1 bis 16000 Zeichen nach dem Trimmen. |
 | `attach({ ... })` | einen Chip ans Chatfeld hängen, an dieselbe Stelle, an der GitHub- und Linear-Einträge landen. Nur ein Chip auf einmal. |
@@ -157,7 +157,7 @@ Ohne `send` ersetzt `prompt` den Text im Chatfeld. Mit `send: true` sendet es di
 
 `tool` ist das, womit die Sitzung arbeitet, solange `activity` `running` ist: der laufende Werkzeugaufruf oder der zuletzt beendete, während der Agent über dessen Ergebnis nachdenkt. Felder: `name`, wie OpenCode es nennt (`read`, `edit`, `bash`), und `target`, die Datei oder der Ordner aus dem Aufruf relativ zum `directory` der Sitzung (bei einem Pfad außerhalb nur der Name), oder `null`, wenn der Aufruf keinen nennt. Der Text eines Shell-Befehls erscheint hier nie. `context` gibt an, wie voll das Kontextfenster nach dem letzten Schritt der Sitzung war: `tokens`, die es enthielt, und `limit`, das Fenster des Modells, oder `null`, wenn der Host es nicht kennt. `tool` ist `null`, solange die Sitzung nicht läuft; `context` ist `null`, bevor der Host einen Schritt gesehen hat, und nach einer Komprimierung bis zum nächsten Schritt. Ältere Hosts lassen beide Felder weg.
 
-`host.storage.get(key)`, `set(key, value)`, `delete(key)` und `keys()` speichern eigenes JSON ohne weitere Berechtigung. Fehlende Schlüssel liefern `undefined`, gespeichertes null bleibt null. Schlüssel haben 1 bis 128 Zeichen, Werte höchstens 64 KiB UTF-8, der gesamte Speicher 2 MiB und 2.000 Schlüssel. Nutze Projekt-IDs im Schlüssel für projektspezifische Daten. Schreibvorgänge sind serialisiert und atomar; Fehler erhalten vorhandene Daten. Entfernen löscht den Speicher auf dem verbundenen Server.
+`host.storage.get(key)`, `set(key, value)`, `delete(key)` und `keys()` speichern eigenes JSON ohne weitere Berechtigung. Fehlende Schlüssel liefern `undefined`, gespeichertes null bleibt null. Schlüssel haben 1 bis 128 Zeichen, Werte höchstens 64 KiB UTF-8, der gesamte Speicher 2 MiB und 2.000 Schlüssel. Nutze Projekt-IDs im Schlüssel für projektspezifische Daten. Schreibvorgänge sind serialisiert und atomar; Fehler erhalten vorhandene Daten. Updates und Neuinstallationen behalten den Speicher; Entfernen löscht ihn auf dem verbundenen Server.
 
 ## request
 
@@ -281,6 +281,14 @@ await host.setMark({ sessionId }, null);
 Setzt du ein Ziel erneut, ersetzt das seine Markierung, und `null` entfernt sie. Eine Zeile zeichnet höchstens zwei Markierungen, eine pro Erweiterung, und listet alle in ihrem Tooltip auf. In einer einzeiligen Zeile verdecken die Schaltflächen der Zeile die Markierungen, solange der Zeiger darüber steht. Ein Klick erreicht eine Markierung daher in zweizeiligen Zeilen und auf Touchscreens.
 
 Eine Markierung lebt so lange wie dein Dienstprozess. Deklariere deshalb `service.keepRunning` und setze die Markierungen beim Start des Dienstes erneut. Ein Dienst hält bis zu 200 Markierungen und ändert sie bis zu 60 Mal pro Minute. Markierungen brauchen eine OpenChamber-Version, die neuer als 2.7.0 ist: Eine ältere ignoriert den Schlüssel und lehnt den Aufruf ab.
+
+## Anbieterkonten
+
+Deklariere `contributes.providerAccounts: true` neben `contributes.service`. Der Nutzer genehmigt dies als eigene Berechtigung. Im Enterprise-Modus gilt zusätzlich die Erweiterungsrichtlinie des Administrators.
+
+`host.providerAccounts.list()` liefert für jeden verbundenen Modellanbieter mit gespeicherten Konten `{ id, name, accounts }`. Jedes Konto enthält `{ id, label, plan, active }`. `plan` stammt nur aus einem Feld, das OpenCode für das Konto dokumentiert; `null` heißt, dass es keinen verlässlichen Tarif gibt. OpenCode dokumentiert derzeit keines, rechne also mit `null`. Der Dienst erhält keine Schlüssel oder Tokens und braucht die Rolle `opencode` nicht.
+
+`host.providerAccounts.activate({ providerId, accountId, expectedActiveAccountId })` wechselt das aktive Konto für die gesamte OpenCode-Instanz und liefert `{ status, provider }`. `activated` bestätigt, dass das gewählte Konto aktiv ist. Stimmt die optionale Angabe `expectedActiveAccountId` nicht mehr überein, liefert `stale` den aktuellen Anbieterzustand, ohne das Konto zu wechseln. Lade die Kontenauswahl neu, bevor du den Nutzer erneut um Bestätigung bittest. Bei `PROVIDER_ACCOUNTS_UNAVAILABLE` liste die Konten vor einem erneuten Versuch neu auf: OpenCode könnte den Wechsel bereits vorgenommen haben.
 
 ## Zeilen im @-Menü
 

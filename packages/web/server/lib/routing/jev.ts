@@ -21,13 +21,6 @@ export interface JevRequest {
   state: unknown;
   questions: Record<string, JevQuestion>;
 }
-export interface RoutingPermission {
-  id?: JsonValue | undefined;
-  sessionID?: JsonValue | undefined;
-  action?: JsonValue | undefined;
-  resources?: JsonValue | readonly JsonValue[] | undefined;
-  metadata?: JsonValue | undefined;
-}
 interface JevClientOptions {
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
@@ -44,14 +37,14 @@ export const buildRoutingRequest = ({ categories, history, request }: { categori
   };
 };
 
-export const buildPermissionRequest = (permission: RoutingPermission): JevRequest => ({
-  state: {
-    permission: {
-      type: permission.action,
-      patterns: permission.resources,
-      metadata: permission.metadata,
-    },
-  },
+export interface PermissionState {
+  type: JsonValue | undefined;
+  patterns?: JsonValue | readonly JsonValue[] | undefined;
+  metadata?: JsonValue | undefined;
+}
+
+export const buildPermissionRequest = (permission: PermissionState): JevRequest => ({
+  state: { permission },
   questions: {
     ask: { type: 'noul', instructions: SAFETY_INSTRUCTIONS, criteria: SAFETY_CRITERIA },
     kind: { type: 'choice', instructions: 'What is the most significant effect of this action?', criteria: SAFETY_KINDS },

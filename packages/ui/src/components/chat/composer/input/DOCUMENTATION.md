@@ -26,6 +26,14 @@ preferences are inputs to these owners.
 - `useComposerSending` creates and publishes both outgoing handler refs. Queue
   and submission mechanics receive those refs, and external submit requests
   follow draft restoration. Dictation handles only recorded transcripts.
+- A send or queue that resumes through a handler ref after a wait (files still
+  being read, held files being saved, a space starting, open permissions or
+  forms being dismissed before a send turns into a queue) passes the draft key
+  it started in (`startedInDraft`). The ref then holds the handler of the draft
+  on screen, and a handler for another draft drops the call, so opening another
+  session during the wait never sends that session's unfinished draft. The
+  first draft keeps its text; nothing is sent until the user presses Enter
+  again (#8013).
 - Abort prompt ownership follows the session being left. Abort acknowledgement
   and shortcut reach belong to controls; file-drop eligibility belongs to drop.
 
@@ -44,8 +52,11 @@ preferences are inputs to these owners.
   during composition.
 - Shell-mode entry consumes its trigger in the same transaction, including
   mobile keyboard and paste paths, so a later caret write cannot use stale text.
-- Empty-composer history recall edits the newest queued message when present;
-  recalling a copy would queue it twice. Local and extension action commands
+- In normal mode, empty-composer history recall edits the newest queued message
+  when present; recalling a copy would queue it twice. Shell mode leaves the
+  queue alone and recalls the session's shell commands, and a shell submission
+  sends only the typed command without taking queued prompts, so Enter never
+  runs a queued prompt as a command. Local and extension action commands
   execute before attached context or queue items are consumed.
 - A new worktree stays pinned while its list refreshes so target validation
   cannot reset the draft to the project root. Target dialogs retain the project
@@ -77,6 +88,7 @@ preferences are inputs to these owners.
 - Editing a queued message removes it from the queue and restores its complete
   content from the owner, including attachments and armed goal. Scheduled or
   already-delivering items stay outside manual delivery to prevent duplicates.
+- Send and Edit waiting for a queued row's server ID belong to the composer that started them. Leaving that session or runtime cancels the wait quietly. The phone's collapsed and expanded composer share the same scope. Send captures the pending receipt and model at the click, because the optimistic row may be replaced while Send prepares.
 - A queued goal travels with its captured message. A queued-only send leaves
   the normal composer's armed goal and remembered effort unchanged.
 - A question that still holds a turn requires inbox delivery because waiting

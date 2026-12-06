@@ -356,6 +356,73 @@ describe('dispatch results runtime', () => {
     expect(openCode.state.synthetic[0].text).not.toContain('Turn A');
   });
 
+  it('does not deliver the same followed result again after another server saves an older snapshot', async () => {
+    const { runtime, openCode, dataDir } = await createRuntime();
+    openCode.state.sessions.ses_child.metadata = { openchamber: { kind: 'operator-child', parentID: 'ses_parent' } };
+    openCode.state.active.ses_child = { type: 'running' };
+    await runtime.register({ parentSessionId: 'ses_parent', sessionId: 'ses_child', dispatchedAt: 10, afterIdleId: null });
+    await vi.waitFor(() => expect(runtime.pending()).toEqual([expect.objectContaining({ follow: true })]));
+    await runtime.flush();
+    const other = await createRuntime({ openCode, dataDir });
+    await other.runtime.load();
+
+    delete openCode.state.active.ses_child;
+    openCode.state.records.ses_child.push(assistant('First delivery', 12), idle('succeeded', 13));
+    runtime.processPayload({ type: 'session.status', properties: { sessionID: 'ses_child', status: { type: 'idle' } } });
+    await vi.waitFor(() => expect(openCode.state.synthetic).toHaveLength(1));
+    await runtime.flush();
+    runtime.stop();
+    openCode.state.sessions.ses_another = { id: 'ses_another', title: 'Other session' };
+    openCode.state.active.ses_another = { type: 'running' };
+    await other.runtime.register({ parentSessionId: 'ses_parent', sessionId: 'ses_another', dispatchedAt: 14, afterIdleId: null });
+    other.runtime.stop();
+
+    const restarted = await createRuntime({ openCode, dataDir });
+    restarted.runtime.start();
+    await vi.waitFor(() => expect(restarted.runtime.pending()).toContainEqual(expect.objectContaining({ sessionId: 'ses_child', afterIdleId: 'msg_i13' })));
+    expect(openCode.state.synthetic).toHaveLength(1);
+
+    openCode.state.records.ses_child.push(assistant('Undelivered before restart', 15), idle('succeeded', 16));
+    await restarted.runtime.flush();
+    restarted.runtime.stop();
+    const next = await createRuntime({ openCode, dataDir });
+    next.runtime.start();
+    await vi.waitFor(() => expect(next.runtime.pending()).toContainEqual(expect.objectContaining({ sessionId: 'ses_child', afterIdleId: 'msg_i16' })));
+    expect(openCode.state.synthetic.map((message) => message.text)).toEqual([
+      expect.stringContaining('First delivery'),
+      expect.stringContaining('Undelivered before restart'),
+    ]);
+    expect(syntheticPosts(openCode)).toHaveLength(2);
+  });
+
+  it('sends one result when two servers start watching the same child before it ends', async () => {
+    const { runtime, openCode, dataDir } = await createRuntime({ quietMs: 60_000 });
+    const other = await createRuntime({ openCode, dataDir });
+    await other.runtime.load();
+    openCode.state.sessions.ses_child.metadata = { openchamber: { kind: 'operator-child', parentID: 'ses_parent' } };
+    const dispatch = { parentSessionId: 'ses_parent', sessionId: 'ses_child', dispatchedAt: 10, afterIdleId: null };
+    const first = await runtime.register(dispatch);
+    const stale = await createRuntime({ openCode, dataDir });
+    await stale.runtime.load();
+    openCode.state.records.ses_child.push(assistant('Earlier answer', 12), idle('succeeded', 13));
+    await other.runtime.register({ ...dispatch, dispatchedAt: 14, afterIdleId: 'msg_i13' });
+    openCode.state.records.ses_child.push(assistant('Later answer', 15), idle('succeeded', 16));
+    const idleEvent = { type: 'session.status', properties: { sessionID: 'ses_child', status: { type: 'idle' } } };
+    other.emit(idleEvent);
+    await vi.waitFor(() => expect(other.runtime.pending()).toEqual([expect.objectContaining({ id: first.id, afterIdleId: 'msg_i16' })]));
+    await other.runtime.flush();
+    // Reuse the existing follower even though this server loaded before it was registered.
+    expect(await runtime.register(dispatch)).toEqual(first);
+    stale.emit(idleEvent);
+    await vi.waitFor(() => expect(stale.runtime.pending()).toEqual([
+      expect.objectContaining({ follow: true, afterIdleId: 'msg_i16' }),
+    ]));
+    await stale.runtime.flush();
+    expect(syntheticPosts(openCode)).toHaveLength(1);
+    expect(openCode.state.synthetic[0].text).toContain('Earlier answer');
+    expect(openCode.state.synthetic[0].text).toContain('Later answer');
+  });
+
   it('never sends a followed session\'s answer to a parent that lost it before its first turn ended', async () => {
     const { runtime, openCode, emit } = await createRuntime();
     openCode.state.sessions.ses_child.metadata = { openchamber: { kind: 'operator-child', parentID: 'ses_parent' } };

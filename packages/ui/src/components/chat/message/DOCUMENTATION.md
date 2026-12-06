@@ -54,6 +54,9 @@ turn projection and scroll-follow policy.
   neighbouring visible turns continuous. Linked-item display parts preserve
   their context identity and stay client-only; their backing data stays outside
   the ordinary file shape. Provider descriptor changes refresh chip labels.
+  File range deduplication compares against code comments when a message has
+  them. Hashing every attachment URL, even against an empty set, flattened
+  large inline image strings in V8 during session switches.
 - Message comparison includes assistant error identity, tool output, synthetic
   shell-action state, pending inbox state and compaction summaries, so
   error-only, delivery-only and streamed changes reach memoized rows.
@@ -72,12 +75,21 @@ turn projection and scroll-follow policy.
   bubble however long the inbox holds it: `pending` alone never changes it.
 - Image preview measurements belong to their URL. An effect-based reset can
   race the load event of a cached image and leave the viewer incorrectly sized.
+- The image viewer never upscales a picture past its natural size. The column
+  keeps a minimum width so the title, download and close controls stay usable
+  beside a small picture, while the picture itself keeps its natural size. A
+  click beside a small picture dismisses the viewer; a click in the gap
+  between the header and the picture does not, because that gap is the
+  header's padding.
 - A quote popover's shadow belongs to the outer box that hugs its card. Keeping
   it off the backdrop-filter element preserves the card's matching radius.
 - Image downloads read an owner-supplied loader or an inline data/object URL.
   The viewer does not fetch arbitrary remote or runtime asset URLs, and VS Code
   offers no download. Export geometry and runtime save contracts are documented
   in [message parts](parts/DOCUMENTATION.md#turn-footer-copy-and-image).
+- Inline prompt image tiles and their full-size previews give `StatusImage`
+  the image Blob. Each mounted image owns its object URL. The stable part
+  identity is used for navigation and gallery selection, never for fetching.
 
 ## Decisions
 
@@ -102,6 +114,10 @@ side on its own.
 ### Why HTTP Mermaid sources use runtime URL classification
 
 A Mermaid source URL can name the UI origin, the active remote server or an external host. `runtimeFetch` owns that distinction so active-server reads retain authentication even when the UI has another origin; external URLs keep their destination without runtime credentials. Inline data/blob image reads use `fetchBypassingRuntimeBridge`.
+
+### Why the image viewer keeps its column wider than a small picture
+
+The Files preview never upscales, and a 64×64 image blown up to the viewport reads as blurry. Capping the picture alone would collapse the title, download and close row to the picture's width, so `imagePreviewLayout.ts` keeps the column at a 240 px minimum while the picture stays at its natural size and centres in it. Only the header and the picture take pointer events, so a click beside a small picture still reaches the backdrop and closes the viewer. The space between header and picture is the header's bottom padding, not a flex gap, so a click there lands on the header and keeps the viewer open, as it did before the column became click-through. Sizing the picture box to the column with `object-contain` would paint the same pixels but reserve a viewport-tall frame under the header for a 24 px badge.
 
 ### Why selection overlays use text rectangles and not whole Range boxes
 
@@ -181,6 +197,17 @@ The VS Code webview retains its existing font policy and skips the CDN prefetch.
 
 The dialog first mounts when opened, then stays mounted for its closing
 animation. Unopened dialogs add no rendering work to streamed messages.
+
+### Why preview overlays hold the row through the close animation
+
+Closing a transcript preview clears `setImagePreviewOpen` immediately, as in
+the React message. The list overlay stays mounted through the existing exit
+motion so the same preview can finish closing and return focus to its opener
+when focus was inside. The hold anchors to the message element, which survives
+updates to individual attachment tiles and tool bodies. Disposing the message
+closes its overlay immediately. A reopened preview of the same kind starts
+closed for its first render so it can play the existing entrance motion
+without keeping the previous dialog mounted between opens.
 
 ### Why footer facts use measurement and not width breakpoints
 

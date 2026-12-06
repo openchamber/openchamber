@@ -146,24 +146,31 @@ for (const [path, url] of Object.entries(localLogoModules)) {
     }
 }
 
-export function useProviderLogo(providerId: string | null | undefined): UseProviderLogoReturn {
+export function providerLogoSources(providerId: string | null | undefined) {
     const candidates = buildLogoCandidates(providerId);
     const localResolvedId = candidates.find((candidate) => LOCAL_PROVIDER_LOGO_MAP.has(candidate)) ?? null;
     const remoteResolvedId = remoteLogoIdOf(candidates);
-    const hasLocalLogo = Boolean(localResolvedId);
-    const localLogoSrc = localResolvedId ? LOCAL_PROVIDER_LOGO_MAP.get(localResolvedId) ?? null : null;
+    return {
+        localLogoSrc: localResolvedId ? LOCAL_PROVIDER_LOGO_MAP.get(localResolvedId) ?? null : null,
+        remoteLogoSrc: remoteResolvedId ? `https://models.dev/logos/${remoteResolvedId}.svg` : null,
+    };
+}
+
+export function useProviderLogo(providerId: string | null | undefined): UseProviderLogoReturn {
+    const { localLogoSrc, remoteLogoSrc } = providerLogoSources(providerId);
+    const hasLocalLogo = Boolean(localLogoSrc);
 
     const [source, setSource] = useState<LogoSource>(hasLocalLogo ? 'local' : 'remote');
 
     useEffect(() => {
         setSource(hasLocalLogo ? 'local' : 'remote');
-    }, [hasLocalLogo, localResolvedId, remoteResolvedId]);
+    }, [hasLocalLogo, localLogoSrc, remoteLogoSrc]);
 
     const handleError = useCallback(() => {
         setSource((current) => (current === 'local' && hasLocalLogo ? 'remote' : 'none'));
     }, [hasLocalLogo]);
 
-    if (!localResolvedId && !remoteResolvedId) {
+    if (!localLogoSrc && !remoteLogoSrc) {
         return { src: null, onError: handleError, hasLogo: false, isBundled: false };
     }
 
@@ -176,9 +183,9 @@ export function useProviderLogo(providerId: string | null | undefined): UseProvi
         };
     }
 
-    if (source === 'remote' && remoteResolvedId) {
+    if (source === 'remote' && remoteLogoSrc) {
         return {
-            src: `https://models.dev/logos/${remoteResolvedId}.svg`,
+            src: remoteLogoSrc,
             onError: handleError,
             hasLogo: true,
             isBundled: false,

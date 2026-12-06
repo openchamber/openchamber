@@ -7,10 +7,18 @@ import { useSessionUIStore } from '@/sync/session-ui-store';
 import { createDeepLinkQueue, notificationTapIntent, openShortcutSession, type NotificationTapData } from './deepLinkNavigation';
 import type { SavedInstanceSwitchOutcome } from './mobileConnections';
 
-test('a notification names its session and the server that sent it', () => {
+test('a notification names its session, the message it is about, and the server that sent it', () => {
   expect(notificationTapIntent({ serverId: 'srv-b', sessionId: 'ses-b' })).toEqual({ type: 'session', sessionId: 'ses-b', serverId: 'srv-b' });
   expect(notificationTapIntent({ sessionId: 'ses-old' })).toEqual({ type: 'session', sessionId: 'ses-old' });
+  expect(notificationTapIntent({ sessionId: 'ses-b', messageId: 'msg_1' })).toEqual({ type: 'session', sessionId: 'ses-b', messageId: 'msg_1' });
+  expect(notificationTapIntent({ sessionId: 'ses-b', messageId: 'not a message' })).toEqual({ type: 'session', sessionId: 'ses-b' });
   expect(notificationTapIntent({})).toBeNull();
+});
+
+test('a question of a run without a session opens that run, on the server that sent it', () => {
+  expect(notificationTapIntent({ serverId: 'srv-b', url: 'openchamber://workflow-run/wf_1?dir=%2Fwork%2Fapp' })).toEqual({ type: 'workflow-run', runId: 'wf_1', directory: '/work/app', serverId: 'srv-b' });
+  expect(notificationTapIntent({ url: 'openchamber://workflow-run/wf_1' })).toBeNull();
+  expect(notificationTapIntent({ serverId: 'srv-b', sessionId: 'ses_b', url: 'openchamber://session/ses_b?workflowRun=wf_2' })).toEqual({ type: 'session', sessionId: 'ses_b', workflowRunId: 'wf_2', serverId: 'srv-b' });
 });
 
 test('a link outside the sealed url field does not decide what a tap opens', () => {

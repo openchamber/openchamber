@@ -131,7 +131,9 @@ Dla serwera headless uruchamianego przy logowaniu i używanego przez aplikacje d
 openchamber startup enable --port 3000 --api-only --host 0.0.0.0 --ui-password secret
 ```
 
-`startup enable` zapisuje migawkę bieżącego środowiska w usłudze, aby uruchomienie było bliższe ręcznemu startowi `openchamber` z tej samej powłoki. Zachowuje to tokeny dostawców, `PATH`, ustawienia agenta SSH i inne zmienne CLI auth/config. Zmienne wstawione do tej powłoki przez działającego OpenChamber, takie jak własne ustawienia aplikacji desktopowej albo hasło zarządzanego OpenCode, są pomijane. Użyj `--no-env-snapshot`, jeśli chcesz minimalne środowisko usługi.
+`startup enable` zapisuje migawkę bieżącego środowiska w usłudze, aby uruchomienie było bliższe ręcznemu startowi `openchamber` z tej samej powłoki. Migawka zachowuje tokeny dostawców, ustawienia agenta SSH i inne zmienne uwierzytelniania oraz konfiguracji CLI, z wyjątkiem `PATH`. Zmienne wstawione do tej powłoki przez działającego OpenChamber, takie jak własne ustawienia aplikacji desktopowej albo hasło zarządzanego OpenCode, są pomijane. Użyj `--no-env-snapshot`, jeśli chcesz minimalne środowisko usługi.
+
+W Linuksie migawka pomija też wartości sesji logowania, takie jak `DISPLAY`, `WAYLAND_DISPLAY` i ustawienia metody wprowadzania, które po ponownym zalogowaniu są nieaktualne. Jeśli usługa w Linuksie została włączona we wcześniejszej wersji, uruchom ponownie `openchamber startup enable` z pierwotnymi opcjami (i ponownie z `OPENCHAMBER_UI_PASSWORD`, jeśli było ustawione w poleceniu) z powłoki, której środowiska ma używać usługa. To zapisuje migawkę od nowa; sam restart usługi zostawia starą.
 
 Usługa startowa pamięta `--port`, `--host`, `--ui-password` i `--api-only`. Restart z CLI oraz restart podczas aktualizacji używają tych zapisanych ustawień.
 

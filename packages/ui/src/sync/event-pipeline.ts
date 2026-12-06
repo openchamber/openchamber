@@ -17,13 +17,13 @@ import { spaceCreationStepSchema, spaceTaskTitleSchema, type SpaceTaskTitle } fr
 import { workflowRunSchema } from "@/lib/workflows/model"
 import { syncDebug } from "./debug"
 import { countSyncPerformance } from "./performance-diagnostics"
+import { globalEventWsQuery, messageStreamHeartbeatIntervalMs } from "./message-stream-heartbeat"
 
 const FLUSH_FRAME_MS = 100
 const BACKPRESSURE_FLUSH_FRAME_MS = 200
 const BACKPRESSURE_MODE_MS = 10_000
 const STREAM_YIELD_MS = 8
 const DEFAULT_RECONNECT_DELAY_MS = 250
-const DEFAULT_HEARTBEAT_TIMEOUT_MS = 30_000
 const WS_FALLBACK_WINDOW_MS = 60_000
 const WS_PROVEN_OPEN_FAILURES_BEFORE_FALLBACK = 3
 const DEFAULT_WS_READY_TIMEOUT_MS = 2_000
@@ -50,7 +50,6 @@ export type EventPipelineInput = {
   onSpaceProgress?: (details: SpaceProgress) => void
   onSpaceTaskTitle?: (spaceId: string, taskTitle: SpaceTaskTitle | null) => void
   onSpaceSetup?: (spaceId: string) => void
-  onSpacePermissionStream?: (spaceId: string) => void
   onStreamActivity?: () => void
   transport?: "auto" | "ws" | "sse"
   heartbeatTimeoutMs?: number
@@ -64,7 +63,7 @@ export type EventPipeline = {
 }
 
 const wsFrameSchema = z.object({
-  type: z.enum(["ready", "event", "error", "backpressure"]),
+  type: z.enum(["ready", "event", "error", "backpressure", "upstream-unavailable"]),
   replayReset: z.boolean().optional(),
   replayed: z.boolean().optional(),
   cursor: z.string().optional(),
@@ -126,7 +125,7 @@ const openchamberWorkflowRunSchema = z.object({
 
 const openchamberWorkflowRunRemovedSchema = z.object({
   type: z.literal("openchamber:workflow-run-removed"),
-  properties: z.object({ runId: z.string().min(1), parentSessionId: z.string().min(1) }),
+  properties: z.object({ runId: z.string().min(1), parentSessionId: z.string().min(1).nullable() }),
 })
 
 const openchamberSpaceStreamSchema = z.object({
@@ -157,31 +156,6 @@ export type SpaceProgress = z.infer<typeof openchamberSpaceProgressSchema>["prop
 const openchamberSpaceSetupSchema = z.object({
   type: z.literal("openchamber:space-setup"),
   properties: z.object({ spaceId: z.string().regex(/^[0-9a-f]{12}$/) }),
-})
-
-const openchamberAutoAcceptSchema = z.object({
-  type: z.literal("openchamber:permission-auto-accept.updated"),
-  properties: z.object({
-    sessions: z.record(z.string(), z.boolean()),
-    modes: z.record(z.string(), z.enum(["ask", "safety", "auto"])).optional(),
-    revision: z.number().optional(),
-    spaceId: z.string().regex(/^[0-9a-f]{12}$/).optional(),
-  }),
-})
-
-const openchamberSpacePermissionStreamSchema = z.object({
-  type: z.literal("openchamber:space-permission-stream"),
-  properties: z.object({ spaceId: z.string().regex(/^[0-9a-f]{12}$/), status: z.literal("connected") }),
-})
-
-const openchamberLeftForUserSchema = z.object({
-  type: z.literal("openchamber:permission-auto-accept.left-for-user"),
-  properties: z.object({
-    permissionId: z.string().min(1),
-    sessionId: z.string().min(1),
-    directory: z.string().nullable(),
-    spaceId: z.string().regex(/^[0-9a-f]{12}$/).optional(),
-  }),
 })
 
 const payloadTypeSchema = z.object({ type: z.string() })
@@ -229,10 +203,6 @@ function translateOpenchamberEvent(type: string, payload: unknown): SyncEvent | 
       const parsed = openchamberNotificationSchema.safeParse(payload)
       return parsed.success ? { type: "openchamber.notification", properties: parsed.data.properties } : null
     }
-    case "openchamber:permission-auto-accept.updated": {
-      const parsed = openchamberAutoAcceptSchema.safeParse(payload)
-      return parsed.success ? { type: "openchamber.permission-auto-accept", properties: parsed.data.properties } : null
-    }
     case "openchamber:page-waiting": {
       const parsed = openchamberPageWaitingSchema.safeParse(payload)
       return parsed.success ? { type: "openchamber.page-waiting", properties: parsed.data.properties } : null
@@ -244,10 +214,6 @@ function translateOpenchamberEvent(type: string, payload: unknown): SyncEvent | 
     case "openchamber:session-assist": {
       const parsed = openchamberSessionAssistSchema.safeParse(payload)
       return parsed.success ? { type: "openchamber.session-assist", properties: parsed.data.properties } : null
-    }
-    case "openchamber:permission-auto-accept.left-for-user": {
-      const parsed = openchamberLeftForUserSchema.safeParse(payload)
-      return parsed.success ? { type: "openchamber.permission-left-for-user", properties: parsed.data.properties } : null
     }
     case "openchamber:workflow-run": {
       const parsed = openchamberWorkflowRunSchema.safeParse(payload)
@@ -279,7 +245,6 @@ type ClassifiedStreamPayload =
   | { kind: "space-progress"; properties: SpaceProgress }
   | { kind: "space-task-title"; properties: z.infer<typeof openchamberSpaceTaskTitleSchema>["properties"] }
   | { kind: "space-setup"; spaceId: string }
-  | { kind: "space-permission-stream"; spaceId: string }
   | { kind: "events"; events: Array<{ directory: string; event: SyncEvent }> }
 
 const NO_EVENTS: ClassifiedStreamPayload = { kind: "events", events: [] }
@@ -307,10 +272,6 @@ export function classifyStreamPayload(payload: unknown, frameDirectory: string |
       const parsed = openchamberSpaceSetupSchema.safeParse(payload)
       return parsed.success ? { kind: "space-setup", spaceId: parsed.data.properties.spaceId } : NO_EVENTS
     }
-    case "openchamber:space-permission-stream": {
-      const parsed = openchamberSpacePermissionStreamSchema.safeParse(payload)
-      return parsed.success ? { kind: "space-permission-stream", spaceId: parsed.data.properties.spaceId } : NO_EVENTS
-    }
   }
   const bridged = translateOpenchamberEvent(type, payload)
   if (bridged) return { kind: "events", events: [{ directory: frameDirectory ?? GLOBAL_EVENT_DIRECTORY, event: bridged }] }
@@ -325,10 +286,7 @@ function buildGlobalEventWsUrl(lastEventId?: string): string {
     baseUrl = "/api"
   }
   const normalizedBase = baseUrl.endsWith("/") ? baseUrl : `${baseUrl}/`
-  return getRuntimeUrlResolver().websocket(
-    `${normalizedBase}global/event/ws`,
-    lastEventId && lastEventId.length > 0 ? { lastEventId } : undefined,
-  )
+  return getRuntimeUrlResolver().websocket(`${normalizedBase}global/event/ws`, globalEventWsQuery(lastEventId, messageStreamHeartbeatIntervalMs()))
 }
 
 function openGlobalEventSocket(lastEventId?: string): RelayTunnelWebSocket {
@@ -403,11 +361,10 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
     onSpaceProgress,
     onSpaceTaskTitle,
     onSpaceSetup,
-    onSpacePermissionStream,
     onStreamActivity,
     routeDirectory,
     transport = "auto",
-    heartbeatTimeoutMs = DEFAULT_HEARTBEAT_TIMEOUT_MS,
+    heartbeatTimeoutMs = 2 * messageStreamHeartbeatIntervalMs(),
     reconnectDelayMs = DEFAULT_RECONNECT_DELAY_MS,
     wsReadyTimeoutMs = DEFAULT_WS_READY_TIMEOUT_MS,
   } = input
@@ -638,10 +595,6 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
       onSpaceSetup?.(classified.spaceId)
       return
     }
-    if (classified.kind === "space-permission-stream") {
-      onSpacePermissionStream?.(classified.spaceId)
-      return
-    }
     for (const { directory, event } of classified.events) {
       enqueueEvent(directory, event)
     }
@@ -739,12 +692,12 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
           // ignore
         }
       }, wsReadyTimeoutMs)
-
+      const cancelReadyTimer = () => {
+        clearTimeout(readyTimer)
+        readyTimer = undefined
+      }
       const cleanup = () => {
-        if (readyTimer) {
-          clearTimeout(readyTimer)
-          readyTimer = undefined
-        }
+        cancelReadyTimer()
         socket.onopen = null
         socket.onmessage = null
         socket.onerror = null
@@ -805,10 +758,7 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
           wsEverReady = true
           wsOpenFailuresSinceReady = 0
           readyAt = Date.now()
-          if (readyTimer) {
-            clearTimeout(readyTimer)
-            readyTimer = undefined
-          }
+          cancelReadyTimer()
           streamErrorLogged = false
           markConnected(frame.replayReset === true, frame.replayed === true)
           return
@@ -829,6 +779,12 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
 
         if (frame.type === "backpressure") {
           backpressureUntil = Date.now() + BACKPRESSURE_MODE_MS
+          return
+        }
+
+        if (frame.type === "upstream-unavailable") {
+          cancelReadyTimer()
+          notifyDisconnected("ws_upstream_unavailable")
           return
         }
 

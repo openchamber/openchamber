@@ -1,6 +1,4 @@
-import React from 'react';
-
-import { useI18n } from '@/lib/i18n';
+import type { useI18n } from '@/lib/i18n';
 import type { Part } from '@/lib/opencode/model';
 import { isFileChangeTool } from '@/lib/opencode/tools';
 import { countActivityGroup } from '../lib/turns/activityGroups';
@@ -29,10 +27,9 @@ export interface ActivityDescription {
     kind: ActivityKind;
 }
 
-export const useActivityDescription = (messages: readonly ChatMessageEntry[], parts: readonly Part[]): ActivityDescription => {
-    const { t } = useI18n();
-    const counts = React.useMemo(() => countActivityGroup(parts), [parts]);
-    const summary = React.useMemo(() => summarizeLiveActivity(messages), [messages]);
+type Translate = ReturnType<typeof useI18n>['t'];
+
+const describe = (counts: ReturnType<typeof countActivityGroup>, summary: LiveActivitySummary, parts: readonly Part[], t: Translate): ActivityDescription => {
     const pending = pendingFileCount(parts, summary.changedFiles);
     const files = summary.files + pending;
     const labels: string[] = [];
@@ -48,5 +45,9 @@ export const useActivityDescription = (messages: readonly ChatMessageEntry[], pa
     else if (counts.explored || counts.searchedWeb) kind = 'explore';
     return { files, countsComplete: pending === 0 && summary.hasCompleteDiff, labels, summary, kind };
 };
+
+export const activityDescription = (messages: readonly ChatMessageEntry[], parts: readonly Part[], t: Translate): ActivityDescription => (
+    describe(countActivityGroup(parts), summarizeLiveActivity(messages), parts, t)
+);
 
 export const isActivityDescribed = ({ files, labels }: ActivityDescription): boolean => files > 0 || labels.length > 0;
