@@ -180,6 +180,22 @@ const workerUrlPlugin = (rewritten) => ({
   },
 });
 
+const v1MigrationPlugin = (coreDir) => ({
+  name: 'opencode-v1-migration',
+  setup(build) {
+    const migration = path.join(coreDir, 'dist', 'database', 'v1-migration.bun.js');
+    if (!fs.existsSync(migration)) throw new Error(`@opencode/core no longer ships its 1.x session import: ${migration}`);
+    build.onResolve({ filter: /^#v1-migration$/ }, () => ({ path: migration }));
+    build.onResolve({ filter: /^bun:sqlite$/ }, () => ({ path: path.join(webRoot, 'opencode-server', 'bun-sqlite.mjs') }));
+    build.onLoad({ filter: /[/\\]database[/\\]v1-migration\.bun\.js$/ }, async (args) => {
+      const code = await Bun.file(args.path).text();
+      const contents = code.replaceAll('new Bun.CryptoHasher("sha256")', 'createHash("sha256")');
+      if (contents === code || /\bBun\./.test(contents)) throw new Error('Failed to rewrite the 1.x session import for Node');
+      return { loader: 'js', contents: `import { createHash } from "node:crypto"\n${contents}` };
+    });
+  },
+});
+
 const nativeLoaderPlugin = {
   name: 'opencode-native-loaders',
   setup(build) {
@@ -277,6 +293,7 @@ export const bundleOpenCodeServer = async ({
       workerUrlPlugin(workerUrls),
       clientTlsHttp1Plugin(clientTlsAgents),
       pacoteGitFallbackPlugin(pacoteGitFallbacks),
+      v1MigrationPlugin(coreDir),
       nativeLoaderPlugin,
     ],
   });

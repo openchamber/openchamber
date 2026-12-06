@@ -6,23 +6,21 @@ import { z } from 'zod';
 
 import { getOpenCodeDataDir } from './config-files.js';
 import type { BunSqliteModule } from './dependency-contracts.js';
+import { importV1Sessions, runOpenCodeOnCopy } from './v1-migration-import.js';
+import type { MigrationDatabase, RunV1Import, V1ImportLaunch } from './v1-migration-import.js';
 
-interface MigrationDatabase {
-  all: (sql: string, params?: (string | number)[]) => unknown[];
-  run: (sql: string, params?: (string | number)[]) => void;
-  close: () => void;
-}
 export interface V1MigrationOptions {
   env?: NodeJS.ProcessEnv;
   dbPath?: string;
+  launch: V1ImportLaunch;
+  runOpenCode?: RunV1Import;
   fileSystem?: Pick<typeof fs, 'existsSync'>;
   logger?: Pick<Console, 'log' | 'warn'>;
-  now?: () => number;
 }
 export interface V1MigrationOutcome {
-  status: 'skipped' | 'scheduled' | 'unsafe' | 'unavailable';
+  status: 'skipped' | 'imported' | 'unavailable';
   missing: number;
-  revisited: number;
+  imported: number;
   reason?: string;
 }
 
@@ -35,17 +33,9 @@ const resolveOpenCodeDbPath = (env: NodeJS.ProcessEnv) => {
 
 const MIGRATION_STATE_KEY = 'migration.v1-v2';
 
-const V1_IMPORT_MESSAGE_TYPES = ['user', 'assistant', 'synthetic', 'compaction'];
-
-const CURSOR_SUFFIX = '￿';
-
-export const computeResumeCursor = (maxMissingId: string) => `${maxMissingId}${CURSOR_SUFFIX}`;
-
 const kvRowSchema = z.object({ value: z.string(), time_updated: z.number() });
 const idRowSchema = z.object({ id: z.string() });
 const nameRowSchema = z.object({ name: z.string() });
-const countRowSchema = z.object({ value: z.number() });
-const nullableIdRowSchema = z.object({ id: z.string().nullable() });
 const migrationStateSchema = z.object({ phase: z.string() });
 
 let openConnection: ((dbPath: string) => MigrationDatabase) | null | undefined;
@@ -89,8 +79,8 @@ const loadSqlite = () => {
   return openConnection;
 };
 
-const outcome = (status: V1MigrationOutcome['status'], reason: string | undefined, missing = 0, revisited = 0): V1MigrationOutcome =>
-  reason === undefined ? { status, missing, revisited } : { status, missing, revisited, reason };
+const outcome = (status: V1MigrationOutcome['status'], reason: string | undefined, missing = 0, imported = 0): V1MigrationOutcome =>
+  reason === undefined ? { status, missing, imported } : { status, missing, imported, reason };
 
 const firstRow = <Schema extends z.ZodType>(schema: Schema, rows: unknown[]) => {
   const parsed = schema.safeParse(rows[0]);
@@ -125,101 +115,58 @@ const readCompletedMigration = (db: MigrationDatabase) => {
   return { completedAt: row.time_updated };
 };
 
-const findRevisitedSessionsWithV2Activity = (db: MigrationDatabase, cursor: string, completedAt: number) =>
+const findMissingSessions = (db: MigrationDatabase, completedAt: number) =>
   db
-    .all(
-      `SELECT s.id AS id FROM session s
-       WHERE s.id < ?
-         AND s.id IN (SELECT id FROM session_v2)
-         AND (
-           EXISTS (SELECT 1 FROM session_v2 v WHERE v.id = s.id AND v.time_updated > ?)
-           OR EXISTS (
-             SELECT 1 FROM session_message m
-             WHERE m.session_id = s.id
-               AND (m.time_created > ? OR m.type NOT IN (${V1_IMPORT_MESSAGE_TYPES.map(() => '?').join(', ')}))
-           )
-         )
-       ORDER BY s.id DESC`,
-      [cursor, completedAt, completedAt, ...V1_IMPORT_MESSAGE_TYPES],
-    )
+    .all('SELECT id FROM session WHERE id NOT IN (SELECT id FROM session_v2) AND time_updated > ? ORDER BY id', [completedAt])
     .flatMap((row) => {
       const parsed = idRowSchema.safeParse(row);
       return parsed.success ? [parsed.data.id] : [];
     });
 
-const MISSING_CONDITION = 'id NOT IN (SELECT id FROM session_v2) AND time_updated > ?';
+const readMissingSessions = (open: (dbPath: string) => MigrationDatabase, dbPath: string) => {
+  const db = open(dbPath);
+  try {
+    if (!hasTables(db, ['session', 'session_v2', 'session_message', 'kv'])) return { reason: 'no-v1-sessions', ids: [] };
+    const migration = readCompletedMigration(db);
+    if (!migration) return { reason: 'migration-not-completed', ids: [] };
+    const ids = findMissingSessions(db, migration.completedAt);
+    return ids.length === 0 ? { reason: 'nothing-missing', ids } : { reason: undefined, ids };
+  } finally {
+    db.close();
+  }
+};
 
-const countMissingSessions = (db: MigrationDatabase, completedAt: number) =>
-  firstRow(countRowSchema, db.all(`SELECT COUNT(*) AS value FROM session WHERE ${MISSING_CONDITION}`, [completedAt]))
-    ?.value ?? 0;
-
-const countRevisitedSessions = (db: MigrationDatabase, cursor: string) =>
-  firstRow(
-    countRowSchema,
-    db.all('SELECT COUNT(*) AS value FROM session WHERE id < ? AND id IN (SELECT id FROM session_v2)', [cursor]),
-  )?.value ?? 0;
-
-export const topUpV1Migration = (options: V1MigrationOptions = {}) => {
+export const topUpV1Migration = async (options: V1MigrationOptions): Promise<V1MigrationOutcome> => {
   const {
     env = process.env,
     dbPath = resolveOpenCodeDbPath(env),
+    launch,
+    runOpenCode = runOpenCodeOnCopy(launch, env),
     fileSystem = fs,
     logger = console,
-    now = Date.now,
   } = options;
 
   const open = loadSqlite();
   if (!open) return outcome('unavailable', 'no-sqlite-runtime');
   if (!fileSystem.existsSync(dbPath)) return outcome('skipped', 'no-database');
 
-  let db: MigrationDatabase | undefined;
+  let missing: string[];
   try {
-    db = open(dbPath);
-    if (!hasTables(db, ['session', 'session_v2', 'session_message', 'kv'])) {
-      return outcome('skipped', 'no-v1-sessions');
-    }
-    const migration = readCompletedMigration(db);
-    if (!migration) return outcome('skipped', 'migration-not-completed');
-
-    const missingCount = countMissingSessions(db, migration.completedAt);
-    if (missingCount === 0) return outcome('skipped', 'nothing-missing');
-
-    const maxMissing = firstRow(
-      nullableIdRowSchema,
-      db.all(`SELECT MAX(id) AS id FROM session WHERE ${MISSING_CONDITION}`, [migration.completedAt]),
-    )?.id;
-    if (!maxMissing) return outcome('skipped', 'nothing-missing');
-
-    const cursor = computeResumeCursor(maxMissing);
-    const revisitedCount = countRevisitedSessions(db, cursor);
-    const unsafe = findRevisitedSessionsWithV2Activity(db, cursor, migration.completedAt);
-    if (unsafe.length > 0) {
-      logger.warn(
-        `[OpenCode] ${missingCount} OpenCode 1.x session(s) are missing from the v2 database, but importing them ` +
-          `would make OpenCode rewrite ${unsafe.length} already-migrated session(s) that have been used in v2 ` +
-          `since. Leaving the migration state untouched.`,
-      );
-      return outcome('unsafe', 'revisited-sessions-have-v2-activity', missingCount, revisitedCount);
-    }
-
-    db.run('UPDATE kv SET value = ?, time_updated = ? WHERE key = ?', [
-      JSON.stringify({ phase: 'sessions', cursor }),
-      now(),
-      MIGRATION_STATE_KEY,
-    ]);
-    logger.log(
-      `[OpenCode] Scheduled the import of ${missingCount} OpenCode 1.x session(s) changed since the last v2 import; ` +
-        `OpenCode will re-import ${revisitedCount} untouched session(s) on the way.`,
-    );
-    return outcome('scheduled', undefined, missingCount, revisitedCount);
+    const found = readMissingSessions(open, dbPath);
+    if (found.reason !== undefined) return outcome('skipped', found.reason);
+    missing = found.ids;
   } catch (error) {
     logger.warn('[OpenCode] Could not check the v1 session migration:', error instanceof Error ? error.message : error);
     return outcome('unavailable', 'database-error');
-  } finally {
-    try {
-      db?.close();
-    } catch {
-      db = undefined;
-    }
+  }
+
+  try {
+    const { imported, stoppedAt } = await importV1Sessions({ open, dbPath, ids: missing, runOpenCode, migrationStateKey: MIGRATION_STATE_KEY });
+    logger.log(`[OpenCode] Imported ${imported} of ${missing.length} OpenCode 1.x session(s) missing from the v2 database.`);
+    if (stoppedAt) logger.warn(`[OpenCode] The 1.x session import stopped at session ${stoppedAt}; the rest are retried on the next start.`);
+    return outcome('imported', undefined, missing.length, imported);
+  } catch (error) {
+    logger.warn('[OpenCode] Could not import the missing v1 sessions:', error instanceof Error ? error.message : error);
+    return outcome('unavailable', 'import-error', missing.length);
   }
 };
