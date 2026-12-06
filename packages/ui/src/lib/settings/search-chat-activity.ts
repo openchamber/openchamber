@@ -15,6 +15,20 @@ export const CHAT_ACTIVITY_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     keywords: ['replies', 'background', 'fold', 'collapse', 'subagents'],
   },
   {
+    id: 'chat.keep-step-notes',
+    page: 'chat',
+    titleKey: 'settings.openchamber.visual.field.keepStepNotes',
+    descriptionKey: 'settings.openchamber.visual.field.keepStepNotesInfo',
+    keywords: ['steps', 'notes', 'text', 'fold', 'collapse', 'activity'],
+  },
+  {
+    id: 'chat.expand-all-steps',
+    page: 'chat',
+    titleKey: 'settings.openchamber.visual.field.expandAllSteps',
+    descriptionKey: 'settings.openchamber.visual.field.expandAllStepsInfo',
+    keywords: ['steps', 'expand', 'open', 'tools', 'activity', 'alt'],
+  },
+  {
     id: 'chat.changed-files',
     page: 'chat',
     titleKey: 'settings.openchamber.visual.field.showTurnChangedFiles',

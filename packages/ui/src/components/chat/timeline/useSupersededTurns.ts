@@ -3,7 +3,7 @@ import React from 'react';
 import { isOperatorChildSession } from '@/lib/sessionOperatorChild';
 import { useSurfaceAttention } from '@/hooks/useSurfaceAttention';
 import { isSurfaceAttended } from '@/lib/surfaceAttention';
-import { endSessionVisit, readVisitBaseline } from '@/sync/session-unread';
+import { beginSessionVisit, endSessionVisit, endSessionVisitSoon, readVisitBaseline } from '@/sync/session-unread';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { startedReplyCommands } from '@/lib/opencode/reply-command';
@@ -45,13 +45,14 @@ export const useSupersededTurns = (sessionKey: string, directory: string | undef
         }
         queueMicrotask(() => setVisit((current) => current + 1));
     }, () => {
+        beginSessionVisit(sessionKey);
         if (!leftRef.current) return;
         leftRef.current = false;
         setVisit((current) => current + 1);
     }, () => {
         leftRef.current = true;
         witnessedRef.current.turnIds.clear();
-        endSessionVisit(sessionKey);
+        endSessionVisitSoon(sessionKey);
     });
 
     const keepEarlierReplies = useUIStore((state) => state.keepEarlierReplies);

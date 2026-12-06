@@ -15,6 +15,8 @@ const SEARCH_TARGET_TABS = new Map<string, ChatSettingsTab>([
   ['chat.reasoning-traces', 'messages'],
   ['chat.tool-file-icons', 'messages'],
   ['chat.keep-earlier-replies', 'messages'],
+  ['chat.keep-step-notes', 'messages'],
+  ['chat.expand-all-steps', 'messages'],
   ['chat.changed-files', 'messages'],
   ['chat.message-appearance', 'messages'],
   ['chat.width', 'messages'],

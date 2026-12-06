@@ -513,6 +513,12 @@
     "keepEarlierReplies": {
       "scope": "profile"
     },
+    "keepStepNotes": {
+      "scope": "profile"
+    },
+    "expandAllSteps": {
+      "scope": "profile"
+    },
     "showTurnChangedFiles": {
       "scope": "profile"
     },

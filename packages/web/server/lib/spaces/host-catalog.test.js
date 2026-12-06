@@ -52,12 +52,16 @@ describe('the host\'s catalog providers', () => {
     const hostCatalog = createHostCatalog({ readCatalog: catalog(), readStoredKey: async (integration) => (integration === 'opencode' ? 'sk-go' : null) });
     const listed = await hostCatalog.list('/p');
     expect(listed).toEqual([
-      { id: 'opencode-go', name: 'OpenCode Go', supported: true, storedKey: true },
-      { id: 'zai-coding-plan', name: 'Z.AI Coding Plan', supported: true, storedKey: false },
-      { id: 'opencode', name: 'OpenCode', supported: false, storedKey: true },
-      { id: 'mixed', name: 'Mixed', supported: false, storedKey: false },
+      { id: 'opencode-go', name: 'OpenCode Go', supported: true, storedKey: true, storedLogin: false },
+      { id: 'zai-coding-plan', name: 'Z.AI Coding Plan', supported: true, storedKey: false, storedLogin: false },
+      { id: 'opencode', name: 'OpenCode', supported: false, storedKey: true, storedLogin: false },
+      { id: 'mixed', name: 'Mixed', supported: false, storedKey: false, storedLogin: false },
     ]);
     expect(JSON.stringify(listed)).not.toContain('sk-go');
+
+    // A Console signed in by device login holds Go with no key to give.
+    const signedIn = createHostCatalog({ readCatalog: catalog(), hasStoredLogin: async (integration) => integration === 'opencode' });
+    expect((await signedIn.list('/p')).find((provider) => provider.id === 'opencode-go')).toMatchObject({ storedKey: false, storedLogin: true });
   });
 
   it('fails when the host\'s OpenCode cannot be asked, rather than answering no providers', async () => {

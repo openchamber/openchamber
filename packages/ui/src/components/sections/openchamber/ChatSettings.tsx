@@ -133,6 +133,10 @@ const MessagesTab: React.FC = () => {
   const setShowToolFileIcons = useUIStore((state) => state.setShowToolFileIcons);
   const keepEarlierReplies = useUIStore((state) => state.keepEarlierReplies);
   const setKeepEarlierReplies = useUIStore((state) => state.setKeepEarlierReplies);
+  const keepStepNotes = useUIStore((state) => state.keepStepNotes);
+  const setKeepStepNotes = useUIStore((state) => state.setKeepStepNotes);
+  const expandAllSteps = useUIStore((state) => state.expandAllSteps);
+  const setExpandAllSteps = useUIStore((state) => state.setExpandAllSteps);
   const showTurnChangedFiles = useUIStore((state) => state.showTurnChangedFiles);
   const setShowTurnChangedFiles = useUIStore((state) => state.setShowTurnChangedFiles);
   const chatWidth = useUIStore((state) => state.chatWidth);
@@ -212,6 +216,28 @@ const MessagesTab: React.FC = () => {
             ariaLabel={t('settings.openchamber.visual.field.keepEarlierReplies')}
             info={t('settings.openchamber.visual.field.keepEarlierRepliesInfo')}
             settingsItem="chat.keep-earlier-replies"
+          />
+          <SettingsCheckboxRow
+            checked={keepStepNotes}
+            onChange={(enabled) => {
+              setKeepStepNotes(enabled);
+              void updateDesktopSettings({ keepStepNotes: enabled });
+            }}
+            label={t('settings.openchamber.visual.field.keepStepNotes')}
+            ariaLabel={t('settings.openchamber.visual.field.keepStepNotes')}
+            info={t('settings.openchamber.visual.field.keepStepNotesInfo')}
+            settingsItem="chat.keep-step-notes"
+          />
+          <SettingsCheckboxRow
+            checked={expandAllSteps}
+            onChange={(enabled) => {
+              setExpandAllSteps(enabled);
+              void updateDesktopSettings({ expandAllSteps: enabled });
+            }}
+            label={t('settings.openchamber.visual.field.expandAllSteps')}
+            ariaLabel={t('settings.openchamber.visual.field.expandAllSteps')}
+            info={t('settings.openchamber.visual.field.expandAllStepsInfo')}
+            settingsItem="chat.expand-all-steps"
           />
           <SettingsCheckboxRow
             checked={showTurnChangedFiles}

@@ -72,9 +72,10 @@ export const addressThroughWindow = (address: string, upstream: string, windowUr
 export interface HostCatalogOptions {
   readCatalog: (directory: string | null) => Promise<{ providers: unknown[]; models: unknown[] }>;
   readStoredKey?: (integration: string) => Promise<string | null>;
+  hasStoredLogin?: (integration: string) => Promise<boolean>;
 }
 
-export function createHostCatalog({ readCatalog, readStoredKey = async () => null }: HostCatalogOptions) {
+export function createHostCatalog({ readCatalog, readStoredKey = async () => null, hasStoredLogin = async () => false }: HostCatalogOptions) {
   const definitionOf = (provider: z.infer<typeof providerSchema>, models: z.infer<typeof modelSchema>[]) => {
     const definition = {
       id: provider.id,
@@ -108,9 +109,11 @@ export function createHostCatalog({ readCatalog, readStoredKey = async () => nul
     const { providers, models } = await parsedCatalog(directory);
     return Promise.all(providers.map(async (provider) => {
       const definition = definitionOf(provider, models);
-      return { id: definition.id, name: definition.name, supported: definition.window !== null, storedKey: await hasStoredKey(definition.integration) };
+      const storedKey = await hasStoredKey(definition.integration);
+      const storedLogin = !storedKey && await hasStoredLogin(definition.integration).catch(() => false);
+      return { id: definition.id, name: definition.name, supported: definition.window !== null, storedKey, storedLogin };
     }));
   };
 
-  return { read, list, readStoredKey };
+  return { read, list, readStoredKey, hasStoredLogin };
 }

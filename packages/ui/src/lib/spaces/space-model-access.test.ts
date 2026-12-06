@@ -73,7 +73,7 @@ describe('spaceModelRefusal', () => {
   test('a provider of the host\'s catalog counts once the host lists it as one a key can be given for', () => {
     listed(running());
     expect(spaceModelRefusal(session, 'opencode-go')).toBeNull();
-    useSpacesStore.getState().noteCatalogProviders('/home/me/app', [{ id: 'opencode-go', name: 'OpenCode Go', supported: true, storedKey: true }, { id: 'amazon-bedrock', name: 'Bedrock', supported: false, storedKey: false }]);
+    useSpacesStore.getState().noteCatalogProviders('/home/me/app', [{ id: 'opencode-go', name: 'OpenCode Go', supported: true, storedKey: true, storedLogin: false }, { id: 'amazon-bedrock', name: 'Bedrock', supported: false, storedKey: false, storedLogin: false }]);
     expect(spaceModelRefusal(session, 'opencode-go')).toEqual({ spaceId: ID, providerId: 'opencode-go', reason: 'not_granted' });
     // One no grant can give would send the user to a dialog that cannot help.
     expect(spaceModelRefusal(session, 'amazon-bedrock')).toBeNull();
@@ -306,7 +306,7 @@ describe('the composer model for a new space', () => {
     useUIStore.setState({ recentModels: [], hiddenModels: [] });
     const go = { kind: 'model' as const, id: 'opencode-go', provider: 'opencode-go', upstream: 'https://opencode.ai/inference/go/', source: { kind: 'stored' as const, integration: 'opencode' }, url: 'http://gatekeeper:8080/model/opencode-go' };
     listed(running({ grants: [go] }));
-    useSpacesStore.getState().noteCatalogProviders('/home/me/app', [{ id: 'opencode-go', name: 'OpenCode Go', supported: true, storedKey: true }]);
+    useSpacesStore.getState().noteCatalogProviders('/home/me/app', [{ id: 'opencode-go', name: 'OpenCode Go', supported: true, storedKey: true, storedLogin: false }]);
     useConfigStore.setState({ currentProviderId: 'opencode' });
     expect(composerModelForSpace(spaceModelOffer(session), null)).toEqual({ providerId: 'opencode-go', modelId: 'deepseek-v4.1-flash' });
     // A model the space takes stays.

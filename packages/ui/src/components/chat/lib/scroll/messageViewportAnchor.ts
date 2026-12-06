@@ -4,12 +4,14 @@ export interface MessageViewportAnchor {
     readonly messageId: string;
     readonly offsetTop: number;
     readonly slice?: string;
+    readonly rowKey?: string;
 }
 
 export type ViewportAnchorAlignment = 'missing' | 'moved' | 'aligned';
 
 export type PositionTarget =
     | { readonly kind: 'remembered'; readonly anchor: MessageViewportAnchor }
+    | { readonly kind: 'unread'; readonly anchor: MessageViewportAnchor }
     | { readonly kind: 'link'; readonly anchor: MessageViewportAnchor; readonly request: MessageFocusRequest };
 
 export const ANCHOR_HOLD_STABLE_FRAMES = 30;
@@ -27,6 +29,47 @@ export const messageFocusTarget = (request: MessageFocusRequest, node: HTMLEleme
         ? null
         : { kind: 'link', request, anchor: { messageId: request.messageId, offsetTop: messageLinkOffsetTop(node) } }
 );
+
+type ListPositions = {
+    readonly data: readonly unknown[];
+    readonly scrollLength: number;
+    readonly positionAtIndex: (index: number) => number | undefined;
+    readonly sizeAtIndex: (index: number) => number | undefined;
+};
+
+export const unreadStartTarget = (
+    start: { readonly anchor: Omit<MessageViewportAnchor, 'offsetTop'>; readonly index: number } | null | undefined,
+    list: ListPositions | undefined,
+    node: HTMLElement,
+    footerSize: number,
+): PositionTarget | null => {
+    if (!start || !list) return null;
+    const last = list.data.length - 1;
+    const top = list.positionAtIndex(start.index);
+    const lastTop = list.positionAtIndex(last);
+    const lastSize = list.sizeAtIndex(last);
+    if (top === undefined || lastTop === undefined || lastSize === undefined) return null;
+    if (lastTop + lastSize - top <= list.scrollLength - footerSize) return null;
+    return { kind: 'unread', anchor: { ...start.anchor, offsetTop: messageLinkOffsetTop(node) } };
+};
+
+type LateUnread = { readonly key: string; readonly generation: number };
+
+export const takeLateUnreadTarget = (
+    ref: { current: LateUnread | null },
+    now: { readonly key: string | null; readonly generation: number; readonly running: boolean },
+    ...measure: Parameters<typeof unreadStartTarget>
+): PositionTarget | null => {
+    const late = ref.current;
+    if (!late) return null;
+    if (late.key !== now.key || late.generation !== now.generation || now.running) {
+        ref.current = null;
+        return null;
+    }
+    const target = unreadStartTarget(...measure);
+    if (target) ref.current = null;
+    return target;
+};
 
 export const highlightLinkedMessage = (node: HTMLElement, messageId: string): void => {
     const element = node.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(messageId)}"]`);
