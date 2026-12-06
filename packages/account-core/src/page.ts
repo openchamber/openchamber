@@ -9,15 +9,14 @@ import { openWrap, sealWrap } from './wrap.ts';
 
 const PAGE_LABEL = 'openchamber-page-v1';
 const PAGE_BLOB_VERSION = 0x01;
-export const PAGE_SHARE_ID_BYTES = 16;
+const PAGE_SHARE_ID_BYTES = 16;
 
-export const pageKindSchema = z.enum(['page', 'questionnaire', 'message', 'plan']);
-export type PageKind = z.infer<typeof pageKindSchema>;
+const pageKindSchema = z.enum(['page', 'questionnaire', 'message', 'plan']);
 
 const senderSchema = z.object({ accountId: z.string().min(1).max(64), root: base64UrlBytesSchema(32), deviceId: z.string().min(1).max(64), name: z.string().max(80) });
 const recipientSchema = z.object({ accountId: z.string().min(1).max(64), root: base64UrlBytesSchema(32), headDigest: base64UrlBytesSchema(32) });
 
-export const pageContextSchema = z.object({
+const pageContextSchema = z.object({
   v: z.literal(1),
   shareId: base64UrlBytesSchema(PAGE_SHARE_ID_BYTES),
   kind: pageKindSchema,
@@ -96,8 +95,8 @@ export const verifyPageManifest = async (signPub: Uint8Array, ctx: Uint8Array, d
   return message;
 };
 
-export const pageAnswerSchema = z.object({ v: z.literal(1), data: jsonValueSchema, summary: z.string().max(500), submittedAt: z.number().int().min(0) });
-export type PageAnswer = z.infer<typeof pageAnswerSchema>;
+const pageAnswerSchema = z.object({ v: z.literal(1), data: jsonValueSchema, summary: z.string().max(500), submittedAt: z.number().int().min(0) });
+type PageAnswer = z.infer<typeof pageAnswerSchema>;
 
 export const sealPageAnswer = async (pageKey: Uint8Array, ctx: Uint8Array, deviceId: string, answer: PageAnswer): Promise<Uint8Array> =>
   seal(await keyFor(pageKey, ctx, 'answer'), utf8.encode(JSON.stringify(pageAnswerSchema.parse(answer))), aad(`${PAGE_LABEL} answer`, ctx, deviceId));

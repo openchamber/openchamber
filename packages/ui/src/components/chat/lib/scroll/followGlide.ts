@@ -25,7 +25,7 @@ interface FollowGlideOptions {
     now?: () => number;
 }
 
-export interface FollowGlide {
+interface FollowGlide {
     aim: (target: number, stateEnd: number, instant: boolean) => void;
     isHeadingTo: (stateEnd: number, stateScroll: number) => boolean;
     isAimedAt: (stateEnd: number) => boolean;

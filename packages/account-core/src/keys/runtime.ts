@@ -68,9 +68,9 @@ export type AccountMembers = {
   devices: { id: string; kind: string; encPub: string; signPub: string; revoked: boolean }[];
 };
 export type PageIdentity = { credential: AccountCredential; deviceId: string; incarnation: string; root: string; keys: DeviceKeys };
-export type ChannelListener = (accountId: string, message: ChannelMessage | { t: 'open' }) => void;
-export type EngineKeyAccess = StorageKeyAccess & { initialKey(): Uint8Array };
-export type KeysListener = (accountId: string, access: EngineKeyAccess | null) => void;
+type ChannelListener = (accountId: string, message: ChannelMessage | { t: 'open' }) => void;
+type EngineKeyAccess = StorageKeyAccess & { initialKey(): Uint8Array };
+type KeysListener = (accountId: string, access: EngineKeyAccess | null) => void;
 
 const DRAFT_TTL_MS = 30 * 60_000;
 const ENROLMENT_POLL_MS = 3_000;
@@ -91,7 +91,7 @@ export class KeysActionError extends Error {
   }
 }
 
-export type RuntimeTimers = { after(callback: () => void, ms: number): () => void; every(callback: () => void, ms: number): () => void };
+type RuntimeTimers = { after(callback: () => void, ms: number): () => void; every(callback: () => void, ms: number): () => void };
 
 export const createAccountKeysRuntime = (options: {
   storeFor: (accountId: string, deviceId: string) => AccountKeyStore;

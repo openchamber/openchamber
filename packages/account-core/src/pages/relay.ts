@@ -26,7 +26,7 @@ const b64 = z.string().regex(/^[A-Za-z0-9_-]*$/);
 const shareStatusSchema = z.enum(['open', 'answered', 'expired', 'cancelled', 'missing']);
 const refusalSchema = z.object({ error: z.string().optional(), code: z.string().optional(), status: z.string().optional(), state: z.unknown().optional() });
 
-export const pageInboxEntrySchema = z.object({
+const pageInboxEntrySchema = z.object({
   shareId: z.string().min(1).max(64),
   fromAccountId: z.string().min(1).max(64),
   kind: z.string(),

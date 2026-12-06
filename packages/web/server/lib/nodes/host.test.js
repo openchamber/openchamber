@@ -8,6 +8,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 
 import { createNodesHost } from './host.js';
 import { createNodeRegistry } from './registry.js';
+import { createDesktopWindows } from './windows.js';
 
 const opened = [];
 afterEach(async () => {
@@ -20,6 +21,9 @@ const startMachine = (serverId) => new Promise((resolve) => {
   const server = http.createServer((req, res) => {
     req.resume();
     if (req.url !== '/health') authorizations.push(req.headers.authorization ?? null);
+    if (machine.exchangeRefused && req.url === '/api/client-auth/clients/hub-exchange') {
+      return res.writeHead(403).end(JSON.stringify({ code: 'account_access_revoked' }));
+    }
     if (machine.refuses && req.url !== '/health') return res.writeHead(401).end('{}');
     const body = req.url === '/health' ? { serverId }
       : req.url === '/api/openchamber/node/status' ? { v: 1, serverId, name: 'studio', version: '9.9.9', platform: 'linux', capabilities: [], slots: { total: 1, busy: 0, free: 1 } }
@@ -33,6 +37,29 @@ const startMachine = (serverId) => new Promise((resolve) => {
 });
 
 const fakeRelay = { allows: () => false, connection: () => { throw new Error('no relay'); }, wake: () => undefined, retire: () => undefined, close: () => undefined };
+
+it('shows the account link refusal on a saved window with or without a previously linked hub', async () => {
+  const studio = await startMachine('srv-studio');
+  studio.exchangeRefused = true;
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-link-refusal-'));
+  const registry = createNodeRegistry({ directory });
+  const windows = createDesktopWindows({ directory });
+  const host = createNodesHost({ registry, hubIdentity: async () => ({ serverId: 'hub', label: 'hub', version: '1' }), controlDirectory: null, installSpec: () => '', relayClient: { appVersion: '1', platform: 'test' }, relay: fakeRelay, isBlocked: () => false });
+  try {
+    await windows.writeHosts([{ id: 'studio', label: 'Studio', url: studio.url, clientToken: 'oc_client_window' }]);
+    const [pending] = await registry.machines();
+    expect(await host.link(pending.id)).toMatchObject({ linked: false, errorCode: 'account_access_revoked' });
+
+    const { node } = await registry.add({ name: 'studio', serverId: 'srv-studio', source: 'desktop', routes: [{ kind: 'direct', url: studio.url }], clientId: 'hub', token: 'oc_client_hub', last: null }, { recordId: pending.id });
+    studio.refuses = true;
+    expect(await host.retry(node.id)).toMatchObject({ reach: 'refused' });
+    expect(await host.link(node.id)).toMatchObject({ linked: true, reach: 'refused', errorCode: 'account_access_revoked' });
+    expect(await host.list()).toMatchObject([{ id: node.id, errorCode: 'account_access_revoked' }]);
+  } finally {
+    host.close();
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
 
 it('blocks file bytes on the verified HTTP network route and allows loopback even with another saved address', async () => {
   const studio = await startMachine('srv-studio');

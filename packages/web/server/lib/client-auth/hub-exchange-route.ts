@@ -32,14 +32,16 @@ export const registerHubExchangeRoute = (app: Application, { express, uiAuthCont
         issuedBy: owner ? null : client.id,
         expiresAt: owner ? null : client.expiresAt,
         authMethod: owner ? 'desktop' : client.authMethod,
-      }).catch((error: Error & { statusCode?: number }) => {
-        if (error.statusCode === 403) return null;
-        throw error;
       });
-      if (!result) return res.status(403).json({ error: 'Another device of yours already connected this computer as a machine there', code: 'hub_held_by_another_device' });
       res.setHeader('Cache-Control', 'no-store');
       return res.status(201).json(result);
     } catch (error) {
+      if (error instanceof Error && 'statusCode' in error && error.statusCode === 403) {
+        if ('code' in error && error.code === 'account_access_revoked') {
+          return res.status(403).json({ error: error.message, code: error.code });
+        }
+        return res.status(403).json({ error: 'Another device of yours already connected this computer as a machine there', code: 'hub_held_by_another_device' });
+      }
       return next(error);
     }
   });

@@ -7,13 +7,12 @@ import { runtimeFetch } from '@/lib/runtime-fetch';
 
 const BASE = '/api/openchamber-account';
 
-export const keyStateSchema = z.enum([
+const keyStateSchema = z.enum([
   'checking', 'offline', 'needs-setup', 'needs-enrolment', 'waiting-approval', 'ready', 'rotating',
   'keys-unreadable', 'revoked', 'fork-detected', 'incarnation-changed', 'unsupported-format',
 ]);
-export type KeyState = z.infer<typeof keyStateSchema>;
 
-export const accountKeysSchema = z.object({
+const accountKeysSchema = z.object({
   accountId: z.string(),
   keys: keyStateSchema,
   syncs: z.boolean(),
@@ -61,7 +60,7 @@ export const syncSnapshotSchema = z.object({
 export type SyncSnapshot = z.infer<typeof syncSnapshotSchema>;
 export type NamespaceSyncState = z.infer<typeof namespaceStateSchema>;
 
-export const syncStatusSchema = z.object({
+const syncStatusSchema = z.object({
   configured: z.boolean(),
   policy: z.object({ accountSync: z.boolean(), accountSyncSecrets: z.boolean() }),
   kinds: z.record(z.string(), z.object({ enabled: z.boolean(), secret: z.boolean() })),
@@ -101,7 +100,7 @@ const request = async <Schema extends z.ZodType>(method: string, route: string, 
 const keysRoute = (accountId: string, suffix: string) => `/accounts/${encodeURIComponent(accountId)}/keys${suffix}`;
 const kitSchema = z.object({ kit: z.string() });
 
-export const planConflictSchema = z.object({
+const planConflictSchema = z.object({
   key: z.string(),
   token: z.string(),
   local: z.string(),

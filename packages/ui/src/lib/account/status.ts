@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-export const accountSummarySchema = z.object({
+const accountSummarySchema = z.object({
   id: z.string().min(1),
   email: z.string(),
   firstName: z.string().nullable(),

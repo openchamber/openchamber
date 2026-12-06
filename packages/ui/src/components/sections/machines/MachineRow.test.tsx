@@ -39,8 +39,12 @@ test('shows one row per project, the offline and revoked states with their actio
   const button = (text: string) => [...host.querySelectorAll('button')].find((item) => item.textContent?.trim() === text);
   let pairedAgain = 0;
   let setup = 0;
+  const savedWindow = () => ({
+    label: 'Workshop', address: 'relay://server-test', isDefault: false, status: { reach: 'online' as const, text: 'Connected' },
+    switchTo: () => undefined, openWindow: () => undefined, setDefault: () => undefined, edit: () => undefined, remove: async () => undefined,
+  });
   const render = (value: Machine, account?: { siteUrl: string; hasKeys: boolean } | null) => act(async () => root.render(
-    <I18nProvider><MachineRow machine={value} account={account} onSetUpAccount={() => { setup += 1; }} onChange={() => undefined} onPairAgain={() => { pairedAgain += 1; }} /></I18nProvider>,
+    <I18nProvider><MachineRow machine={value} controls={value.linked ? [] : [savedWindow()]} account={account} onSetUpAccount={() => { setup += 1; }} onChange={() => undefined} onPairAgain={() => { pairedAgain += 1; }} /></I18nProvider>,
   ));
   try {
     const recent = new Date().toISOString();
@@ -85,6 +89,10 @@ test('shows one row per project, the offline and revoked states with their actio
     expect(host.textContent).toContain('Can read your synced data');
     expect(button('Remove from your account…')).toBeDefined();
     expect(button('Set up with your account')).toBeUndefined();
+
+    await render(machine({ linked: false, reach: 'unreachable', errorCode: 'account_access_revoked', error: 'Account access was revoked on this computer' }));
+    expect(host.textContent).toContain("Workshop revoked this computer's access. Turn it back on there, or connect again with a link.");
+    expect(host.textContent).toContain('Connected');
   } finally {
     await act(async () => root.unmount());
     browser.close();

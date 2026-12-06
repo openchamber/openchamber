@@ -16,7 +16,8 @@ import type { createClientPairingRuntime } from '../client-auth/pairing.js';
 import type { ClientInput, PairingInput, RedemptionInput } from '../client-auth/contracts.js';
 import type { AccountGrantRedemptionInput, VerifyAccountGrant } from '../client-auth/account-grant.js';
 import { registerAccountGrantRoutes } from '../client-auth/account-grant-routes.js';
-import { createRedeemRateLimiter, REDEEM_RATE_LIMIT_MAX_ATTEMPTS } from '../client-auth/redeem-rate-limit.js';
+import { createRedeemRateLimiter } from '../client-auth/redeem-rate-limit.js';
+import { registerPairingRedemptionRoute } from '../client-auth/pairing-redemption-route.js';
 import { createClientRevoker } from '../client-auth/client-revoker.js';
 import { DESKTOP_LOCAL_CLIENT_ID, trustedDesktopLocalClient } from '../client-auth/desktop-local-token.js';
 import type { ClientRevoker } from '../client-auth/client-revoker.js';
@@ -584,14 +585,6 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
     return req.socket?.remoteAddress || req.connection?.remoteAddress || 'unknown';
   };
 
-  const pairingIdFromRequest = (req: Request) => {
-    const pairingId = readBody(req)?.pairingId;
-    const raw = isString(pairingId) ? pairingId.trim() : '';
-    return raw || 'missing';
-  };
-
-  const pairingRedeemKey = (req: Request) => `${requestIp(req)}:${pairingIdFromRequest(req)}`;
-
   const pairingServerCandidates = async (req: Request, { preferredServerUrl, includeRelay, includeDirect = true }: {
     preferredServerUrl?: RouteInput['serverUrl'];
     includeRelay?: boolean | undefined;
@@ -618,11 +611,6 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
       }
     }
     return candidates;
-  };
-
-  const sendPairingRedeemError = (res: Response, error: { statusCode?: unknown }) => {
-    const statusCode = isNumber(error?.statusCode) ? error.statusCode : 400;
-    res.status(statusCode).json({ error: 'Invalid or expired pairing session' });
   };
 
   const requireApiAuth = createApiAuthGate({ tunnelAuthController, uiAuthController });
@@ -925,50 +913,16 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
     });
   });
 
-  app.post('/api/client-auth/pairing/redeem', express.json({ limit: '64kb' }), async (req, res, next) => {
-    try {
-      const rateLimit = redeemRateLimiter.check(pairingRedeemKey(req));
-      res.setHeader('X-RateLimit-Limit', REDEEM_RATE_LIMIT_MAX_ATTEMPTS);
-      res.setHeader('X-RateLimit-Remaining', rateLimit.remaining);
-      res.setHeader('X-RateLimit-Reset', rateLimit.reset);
-      if (!rateLimit.allowed) {
-        res.setHeader('Retry-After', rateLimit.retryAfter);
-        return res.status(429).json({ error: 'Invalid or expired pairing session' });
-      }
-      const result = await clientPairingRuntime.redeemPairingSession({
-        pairingId: readBody(req)?.pairingId,
-        secret: readBody(req)?.secret,
-        clientLabel: readBody(req)?.clientLabel,
-        clientKind: readBody(req)?.clientKind,
-        deviceName: readBody(req)?.deviceName, devicePlatform: readBody(req)?.devicePlatform,
-        deviceModel: readBody(req)?.deviceModel, appVersion: readBody(req)?.appVersion,
-        dedupeKey: readBody(req)?.dedupeKey, hubServerId: readBody(req)?.hubServerId,
-      });
-      redeemRateLimiter.clear(pairingRedeemKey(req));
-      if (result.replacedClientIds?.length) {
-        await removeClientPushDevices(result.replacedClientIds).catch((error) => {
-          console.warn('Failed to remove push registrations of a replaced client:', error?.message ?? error);
-        });
-      }
-      void reconcileRelay();
-      res.setHeader('Cache-Control', 'no-store');
-      res.json({
-        ok: true,
-        server: {
-          label: getServerLabel(),
-          url: requestOrigin(req),
-          fingerprint: result.pairing?.fingerprint || null,
-        },
-        client: result.client,
-        clientToken: result.token,
-      });
-    } catch (error) {
-      if (hasErrorDetails(error) && error.message === 'Invalid or expired pairing session') {
-        sendPairingRedeemError(res, error);
-        return;
-      }
-      next(error);
-    }
+  registerPairingRedemptionRoute(app, {
+    express,
+    clientPairingRuntime,
+    rateLimiter: redeemRateLimiter,
+    requestIp,
+    readBody,
+    requestOrigin,
+    removeClientPushDevices,
+    reconcileRelay,
+    getServerLabel,
   });
 
   registerAccountGrantRoutes(app, {

@@ -7,15 +7,15 @@ import { assertIncarnation, assertKeyspaceId } from './ids.ts';
 import { base64UrlBytesSchema, encodeCanonicalJson, parseCanonicalJson, positiveUint32Schema } from './json.ts';
 import { aesGcmDecrypt, aesGcmEncrypt, hkdfAesKey, LABEL, sha256 } from './kdf.ts';
 
-export const WRAP_FORMAT = 0x01;
+const WRAP_FORMAT = 0x01;
 export const WRAP_MODE_SEALED = 0x01;
-export const WRAP_MODE_CODE_BOUND = 0x02;
+const WRAP_MODE_CODE_BOUND = 0x02;
 const WRAP_PREFIX_BYTES = 2 + PUBLIC_KEY_BYTES + 12;
 
-export type WrapPurpose = 'device-key' | 'recovery-key' | 'org-admin-private' | 'sealed-record' | 'page-key';
-export type WrapMode = 'sealed' | 'code-bound';
+type WrapPurpose = 'device-key' | 'recovery-key' | 'org-admin-private' | 'sealed-record' | 'page-key';
+type WrapMode = 'sealed' | 'code-bound';
 
-export type WrapContext = {
+type WrapContext = {
   purpose: WrapPurpose;
   keyspace: string;
   incarnation: string;
@@ -23,7 +23,7 @@ export type WrapContext = {
   binding: string;
 };
 
-export type SealWrapInput = WrapContext & {
+type SealWrapInput = WrapContext & {
   recipientPublicKey: Uint8Array;
   mode: WrapMode;
   codeKey?: Uint8Array | undefined;
@@ -32,7 +32,7 @@ export type SealWrapInput = WrapContext & {
   nonce?: Uint8Array | undefined;
 };
 
-export type OpenWrapInput = WrapContext & {
+type OpenWrapInput = WrapContext & {
   wrap: Uint8Array;
   recipient: SharedSecretSource;
   mode: WrapMode;
@@ -96,7 +96,7 @@ export const openWrap = async (input: OpenWrapInput): Promise<Uint8Array> => {
   return aesGcmDecrypt(key, nonce, wrap.subarray(WRAP_PREFIX_BYTES), await wrapAad(input, recipientPublic));
 };
 
-export const keyGrantSchema = z.strictObject({
+const keyGrantSchema = z.strictObject({
   v: z.literal(1),
   keyspace: z.string(),
   incarnation: z.string(),
@@ -104,9 +104,7 @@ export const keyGrantSchema = z.strictObject({
   key: base64UrlBytesSchema(32),
   head: base64UrlBytesSchema(32),
 });
-export type KeyGrant = z.infer<typeof keyGrantSchema>;
-
-export type KeyGrantInput = Omit<SealWrapInput, 'payload' | 'purpose'> & {
+type KeyGrantInput = Omit<SealWrapInput, 'payload' | 'purpose'> & {
   purpose: 'device-key' | 'recovery-key';
   key: Uint8Array;
   head: string;
@@ -120,12 +118,12 @@ export const sealKeyGrant = (input: KeyGrantInput): Promise<Uint8Array> => sealW
   }),
 });
 
-export type OpenKeyGrantInput = Omit<OpenWrapInput, 'purpose'> & {
+type OpenKeyGrantInput = Omit<OpenWrapInput, 'purpose'> & {
   purpose: 'device-key' | 'recovery-key';
   expectedHead?: string | undefined;
 };
 
-export type OpenedKeyGrant = { key: Uint8Array; head: string };
+type OpenedKeyGrant = { key: Uint8Array; head: string };
 
 export const openKeyGrant = async (input: OpenKeyGrantInput): Promise<OpenedKeyGrant> => {
   const grant = parseCanonicalJson(await openWrap(input), keyGrantSchema);

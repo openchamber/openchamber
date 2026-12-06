@@ -4,8 +4,8 @@ import { fail } from './errors.ts';
 import { assertDeviceId, assertKeyspaceId } from './ids.ts';
 import { hkdfHmacKey, hmacSha256, LABEL, owned, sha256 } from './kdf.ts';
 
-export const ENROLMENT_CODE_LENGTH = 12;
-export const ENROLMENT_PBKDF2_ITERATIONS = 600_000;
+const ENROLMENT_CODE_LENGTH = 12;
+const ENROLMENT_PBKDF2_ITERATIONS = 600_000;
 export const ENROLMENT_NONCE_BYTES = 16;
 
 export const generateEnrolmentCode = (): string => crockfordFromBits(randomBytes(8), ENROLMENT_CODE_LENGTH * 5);
@@ -25,7 +25,7 @@ export const enrolmentCodeKey = async (code: string, enrolNonce: Uint8Array): Pr
   return new Uint8Array(bits);
 };
 
-export type EnrolmentTagInput = {
+type EnrolmentTagInput = {
   codeKey: Uint8Array;
   keyspace: string;
   enrolmentId: string;
@@ -46,14 +46,14 @@ export const enrolmentTagMatches = async (input: EnrolmentTagInput, tag: Uint8Ar
   bytesEqual(await enrolmentTag(input), tag);
 
 export const ENROLMENT_SECRET_BYTES = 32;
-export const ENROLMENT_MATCH_DIGITS = 6;
+const ENROLMENT_MATCH_DIGITS = 6;
 
 export const enrolmentCommit = (secret: Uint8Array): Promise<Uint8Array> => {
   if (secret.length !== ENROLMENT_SECRET_BYTES) return fail('invalid-input', 'Enrolment secret must be 32 bytes');
   return sha256(secret);
 };
 
-export type EnrolmentMatchInput = {
+type EnrolmentMatchInput = {
   secret: Uint8Array;
   nonce: Uint8Array;
   enrolmentId: string;

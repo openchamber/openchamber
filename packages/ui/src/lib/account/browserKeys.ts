@@ -30,7 +30,7 @@ const recordSchema = z.object({ id: z.string(), origin: z.string(), accountId: z
 type KeyPairs = { encryption: CryptoKeyPair; signing: CryptoKeyPair };
 type BrowserKeyRecord = z.infer<typeof recordSchema>;
 
-export type BrowserKeys = DeviceKeys & { keyId: string; encPub: string; signPub: string };
+type BrowserKeys = DeviceKeys & { keyId: string; encPub: string; signPub: string };
 
 export const generateBrowserKeyPairs = async (): Promise<KeyPairs> => ({ encryption: await generateEcdhPair(false), signing: await generateEcdsaPair(false) });
 

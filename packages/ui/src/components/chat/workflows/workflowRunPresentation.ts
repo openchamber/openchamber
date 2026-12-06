@@ -36,7 +36,7 @@ const WORKFLOW_AGENT_STATE_LOOK = {
 
 export const workflowRunLook = (state: WorkflowRunState): StateLook => WORKFLOW_RUN_STATE_LOOK[state];
 
-export type WorkflowAgentWait = 'permission' | 'question' | null;
+type WorkflowAgentWait = 'permission' | 'question' | null;
 
 const WORKFLOW_AGENT_WAIT_LOOK = {
   permission: { icon: 'alert', color: 'var(--status-warning)', labelKey: 'chat.workStatus.subagent.needsPermission' },

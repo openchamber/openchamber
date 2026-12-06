@@ -5,7 +5,7 @@ export const SHARE_PAGE_ROOT_ID = 'oc-share-root';
 
 const pageFields = { title: z.string(), expectAnswer: z.boolean().catch(true) };
 
-export const sharePlanStepSchema = z.object({ id: z.string().min(1), title: z.string(), detail: z.string().nullable() });
+const sharePlanStepSchema = z.object({ id: z.string().min(1), title: z.string(), detail: z.string().nullable() });
 
 export type SharePlanStep = z.infer<typeof sharePlanStepSchema>;
 

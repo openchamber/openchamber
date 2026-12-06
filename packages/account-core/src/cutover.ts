@@ -19,9 +19,9 @@ export const encodeCutover = (manifest: CutoverManifest): Uint8Array => {
 
 export const parseCutover = (bytes: Uint8Array): CutoverManifest => parseCanonicalJson(bytes, cutoverManifestSchema);
 
-export type KnownObject = { q: number; digest: string } | null;
+type KnownObject = { q: number; digest: string } | null;
 
-export type ObjectCandidate = {
+type ObjectCandidate = {
   oid: string;
   derivedOid: string;
   q: number;
@@ -29,14 +29,14 @@ export type ObjectCandidate = {
   generation: number;
 };
 
-export type AcceptanceContext = {
+type AcceptanceContext = {
   currentGeneration: number;
   known: KnownObject;
   cutover: CutoverManifest | null;
 };
 
 export type RejectReason = 'oid-mismatch' | 'stale-object' | 'equivocation' | 'not-in-cutover';
-export type Acceptance = { accept: true; seen: boolean } | { accept: false; reason: RejectReason };
+type Acceptance = { accept: true; seen: boolean } | { accept: false; reason: RejectReason };
 
 export const acceptObject = (candidate: ObjectCandidate, context: AcceptanceContext): Acceptance => {
   if (candidate.derivedOid !== candidate.oid) return { accept: false, reason: 'oid-mismatch' };

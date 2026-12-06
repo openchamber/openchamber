@@ -23,7 +23,7 @@ const missingSignInSchema = z.object({
   devices: z.array(z.string()),
   action: signInActionSchema,
 });
-export type MissingSignIn = z.infer<typeof missingSignInSchema>;
+type MissingSignIn = z.infer<typeof missingSignInSchema>;
 
 const missingSignInsSchema = z.object({ logins: z.array(missingSignInSchema) });
 

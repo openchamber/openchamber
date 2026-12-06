@@ -5,7 +5,7 @@ import {
   generateEnrolmentCode, normalizeEnrolmentCode,
 } from '../enrolment.ts';
 import { AccountCoreError } from '../errors.ts';
-import { advancePin, assertKeyCommit, encodeHead, headDigest, isEnrolled, parseHead, signHead, verifyChainFrom, verifyChainFromFirst, verifyFirstHead, type Head, type HeadDevice, type VerifiedHead } from '../head.ts';
+import { advancePin, assertKeyCommit, encodeHead, headDigest, parseHead, signHead, verifyChainFrom, verifyChainFromFirst, verifyFirstHead, type Head, type HeadDevice, type VerifiedHead } from '../head.ts';
 import { newEnrolmentId, newIncarnation } from '../ids.ts';
 import { keyCommit } from '../kdf.ts';
 import { openKeyring, sealKeyring, type Keyring } from '../keyring.ts';
@@ -16,7 +16,7 @@ import type { AccountKeyState, AccountKeyStore, KeyspaceRecord, PendingEnrolment
 import { headToWire, KeysApiError, type CutoverCommit, type KeysApi, type PendingEnrolmentWire, type RotateBody } from './keys-api.ts';
 
 
-export type DeviceKind = 'server' | 'mobile' | 'browser';
+type DeviceKind = 'server' | 'mobile' | 'browser';
 
 export type CeremonyContext = {
   api: KeysApi;
@@ -35,7 +35,7 @@ export type Unlocked = {
   keyring: Keyring;
 };
 
-export type CeremonyErrorCode =
+type CeremonyErrorCode =
   | 'keys-unreadable'
   | 'not-set-up'
   | 'already-set-up'
@@ -255,13 +255,13 @@ const sealBox = async (material: RecoveryMaterial, keyspace: string, incarnation
   return { box: toBase64Url(box), admissionHash: toBase64Url(await recoveryAdmissionHash(admission)) };
 };
 
-export const kitCheckCharacters = (kit: string): string => kit.replace(/-/g, '').slice(-4);
+const kitCheckCharacters = (kit: string): string => kit.replace(/-/g, '').slice(-4);
 
 export const kitCheckMatches = (kit: string, typed: string): boolean =>
   typed.replace(/[\s-]/g, '').toUpperCase().replace(/[IL]/g, '1').replace(/O/g, '0') === kitCheckCharacters(kit);
 
 
-export type PreparedSetup = { kit: string; publish: () => Promise<Unlocked> };
+type PreparedSetup = { kit: string; publish: () => Promise<Unlocked> };
 
 export const prepareSetup = async (ctx: CeremonyContext): Promise<PreparedSetup> => {
   const status = await ctx.api.status();
@@ -300,7 +300,7 @@ export const prepareSetup = async (ctx: CeremonyContext): Promise<PreparedSetup>
 };
 
 
-export type StartedEnrolment = { code: string; expiresAt: number; enrolmentId: string };
+type StartedEnrolment = { code: string; expiresAt: number; enrolmentId: string };
 
 export const startEnrolment = async (ctx: CeremonyContext, presetCode?: string): Promise<StartedEnrolment> => {
   const status = await ctx.api.status();
@@ -339,7 +339,7 @@ export const startEnrolment = async (ctx: CeremonyContext, presetCode?: string):
   return { code: formatEnrolmentCode(code), expiresAt: settled.expiresAt, enrolmentId };
 };
 
-export type EnrolmentProgress =
+type EnrolmentProgress =
   | { state: 'waiting'; code: string; expiresAt: number; enrolmentId: string; match: string | null; matchConfirmed: boolean }
   | { state: 'done'; unlocked: Unlocked }
   | { state: 'ended'; reason: 'denied' | 'expired' | 'failed' | 'cancelled' | 'gone' };
@@ -453,7 +453,7 @@ export const cancelEnrolment = async (ctx: CeremonyContext, pending: PendingEnro
 
 const headKind = (kind: string | undefined): DeviceKind => (kind === 'mobile' ? 'mobile' : kind === 'browser' ? 'browser' : 'server');
 
-export type ApproveResult = { ok: true; unlocked: Unlocked } | { ok: false; reason: 'wrong-code'; attemptsLeft: boolean };
+type ApproveResult = { ok: true; unlocked: Unlocked } | { ok: false; reason: 'wrong-code'; attemptsLeft: boolean };
 
 export const approveEnrolment = async (
   ctx: CeremonyContext, unlocked: Unlocked, enrolment: PendingEnrolmentWire, typedCode: string, kind: string | undefined,
@@ -479,7 +479,7 @@ export const approveEnrolment = async (
   return admit(ctx, unlocked, enrolment, kind, { mode: 'code-bound', codeKey });
 };
 
-export type MatchApproveResult = { ok: true; unlocked: Unlocked } | { ok: false; reason: 'mismatch' | 'not-revealed' };
+type MatchApproveResult = { ok: true; unlocked: Unlocked } | { ok: false; reason: 'mismatch' | 'not-revealed' };
 
 export type PinnedRequest = { id: string; deviceId: string; encPub: string; signPub: string; commit: string; nonce: Uint8Array };
 
@@ -601,10 +601,10 @@ export const restoreFromKit = async (ctx: CeremonyContext, kitText: string): Pro
 };
 
 
-export type CutoverInput = { keyspace: string; incarnation: string; deviceId: string; keyring: Keyring };
+type CutoverInput = { keyspace: string; incarnation: string; deviceId: string; keyring: Keyring };
 export type CutoverBuilder = (input: CutoverInput) => Promise<{ namespace: string; baseVersion: number; cutover: CutoverCommit }[]>;
 
-export type RotationPlan = { revocations: string[]; newKit: RecoveryMaterial | null };
+type RotationPlan = { revocations: string[]; newKit: RecoveryMaterial | null };
 
 export const rotate = async (ctx: CeremonyContext, unlocked: Unlocked, plan: RotationPlan, buildCutovers: CutoverBuilder): Promise<Unlocked> => {
   const keys = await deviceKeysOf(ctx, false);
@@ -643,5 +643,3 @@ export const rotate = async (ctx: CeremonyContext, unlocked: Unlocked, plan: Rot
 
 export const prepareNewKit = newRecoveryMaterial;
 export type NewKitMaterial = RecoveryMaterial;
-
-export const isMember = (unlocked: Unlocked, deviceId: string) => isEnrolled(unlocked.head.head, deviceId);

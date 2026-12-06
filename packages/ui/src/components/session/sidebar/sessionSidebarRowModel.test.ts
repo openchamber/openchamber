@@ -853,7 +853,11 @@ describe('buildSessionSidebarRowModel', () => {
       const checkout = '/nodes/f0f00f5875a1/home/me/app';
       const machineGroup = (id: string, directory: string, worktreeFolder: boolean, sessions: SessionNode[]) => group(sessions, {
         id, label: 'island', isMain: false, directory, folderScopeKey: directory,
-        machine: { nodeId: 'f0f00f5875a1', name: 'island', directory, worktree: worktreeFolder },
+        machine: {
+          nodeId: 'f0f00f5875a1', name: 'island', directory, worktree: worktreeFolder,
+          // The ownership index supplies the parent checkout so its linked worktree nests under it.
+          checkoutDirectory: worktreeFolder ? checkout : undefined,
+        },
       });
       const input = args([project([
         group([]),
@@ -863,6 +867,10 @@ describe('buildSessionSidebarRowModel', () => {
       input.expandedParents = new Set(['project:active:m1']);
 
       const model = buildSessionSidebarRowModel(input);
+      expect(model.rows.flatMap((row) => row.kind === 'group-header' ? [[row.group.id, row.depth]] : [])).toEqual([
+        [`node:${checkout}`, 0],
+        [`node:${checkout}-fix`, 1],
+      ]);
       const owners = model.rows.flatMap((row) => (
         row.kind === 'session' ? [`${row.node.session.id}:${row.ownsWork}`] : []
       ));

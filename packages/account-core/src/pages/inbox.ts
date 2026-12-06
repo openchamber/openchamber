@@ -18,7 +18,7 @@ const refuse = (reason: string): never => {
 
 const sameBytes = (left: Uint8Array, right: Uint8Array) => left.length === right.length && left.every((byte, index) => byte === right[index]);
 
-export type OpenedPage = {
+type OpenedPage = {
   context: PageContext;
   contextBytes: Uint8Array;
   manifest: Uint8Array;
@@ -26,7 +26,7 @@ export type OpenedPage = {
   document: JsonValue;
 };
 
-export type ReceivedPageKeys = { contextBytes: Uint8Array; manifest: Uint8Array; pageKey: Uint8Array };
+type ReceivedPageKeys = { contextBytes: Uint8Array; manifest: Uint8Array; pageKey: Uint8Array };
 
 export const openReceivedPage = async ({ share, shareId, fromAccountId, identity, sender }: {
   share: PageShare; shareId: string; fromAccountId: string; identity: PageIdentity; sender: VerifiedContact;

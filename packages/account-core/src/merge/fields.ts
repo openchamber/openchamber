@@ -1,15 +1,15 @@
 import type { JsonObject, JsonValue } from '../json.ts';
 
-export type FieldSide = { value: JsonObject; t: number; device: string };
+type FieldSide = { value: JsonObject; t: number; device: string };
 
-export type MergeFieldsInput = {
+type MergeFieldsInput = {
   base: JsonObject | null;
   local: FieldSide;
   remote: FieldSide;
   sets?: readonly string[];
 };
 
-export type MergeFieldsResult = { merged: JsonObject; contested: string[] };
+type MergeFieldsResult = { merged: JsonObject; contested: string[] };
 
 const canonical = (value: JsonValue | undefined): string => {
   if (value === undefined) return 'undefined';

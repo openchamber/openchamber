@@ -8,7 +8,7 @@ export type AccountKeysPrompt = { accountId: string; need: AccountKeysNeed; fini
 
 export const useAccountKeysPromptStore = create<{ prompt: AccountKeysPrompt | null }>(() => ({ prompt: null }));
 
-export const requestAccountKeys = (accountId: string, need: AccountKeysNeed): Promise<boolean> => new Promise((resolve) => {
+const requestAccountKeys = (accountId: string, need: AccountKeysNeed): Promise<boolean> => new Promise((resolve) => {
   useAccountKeysPromptStore.getState().prompt?.finish(false);
   const prompt: AccountKeysPrompt = {
     accountId,

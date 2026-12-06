@@ -1,17 +1,17 @@
 import { aad, crockfordFromBits, fromBase64Url, groupCode } from './bytes.ts';
 import { AccountCoreError, fail } from './errors.ts';
-import { advancePin, headDigest, parseHead, verifyChainFrom, verifyFirstHead, type HeadPin, type SignedHead, type VerifiedHead } from './head.ts';
+import { advancePin, parseHead, verifyChainFrom, verifyFirstHead, type HeadPin, type SignedHead, type VerifiedHead } from './head.ts';
 import { accountKeyspace } from './ids.ts';
 import { LABEL, sha256 } from './kdf.ts';
 
-export const SAFETY_CODE_LENGTH = 26;
+const SAFETY_CODE_LENGTH = 26;
 
 export const safetyCode = async (root: string): Promise<string> =>
   groupCode(crockfordFromBits(await sha256(aad(`${LABEL} safety code`, fromBase64Url(root))), SAFETY_CODE_LENGTH * 5), 4);
 
 export type ContactPin = { accountId: string; root: string; incarnation: string; head: HeadPin };
 
-export type ContactDevice = { id: string; encPub: string; signPub: string };
+type ContactDevice = { id: string; encPub: string; signPub: string };
 
 export type VerifiedContact = ContactPin & { devices: ContactDevice[]; newest: VerifiedHead };
 
@@ -70,8 +70,6 @@ export const verifyContact = async (accountId: string, heads: SignedHead[], pin:
     return asContactError(error);
   }
 };
-
-export const rootOfChain = async (heads: SignedHead[]): Promise<string> => headDigest(firstOf(heads).bytes);
 
 export const assertContactDevice = (contact: VerifiedContact, deviceId: string, wrapped: readonly string[]): ContactDevice => {
   const device = contact.devices.find((candidate) => candidate.id === deviceId);

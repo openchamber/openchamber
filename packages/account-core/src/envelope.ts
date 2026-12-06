@@ -6,13 +6,13 @@ import { isDeviceId } from './ids.ts';
 import { jsonObjectSchema, encodeCanonicalJson, parseCanonicalJson, positiveUint32Schema, sequenceSchema, timestampSchema } from './json.ts';
 import { aesGcmDecrypt, aesGcmEncrypt, LABEL, sha256 } from './kdf.ts';
 
-export const ENVELOPE_FORMAT = 0x01;
-export const FLAG_COMPRESSED = 0x01;
-export const FLAG_PADDED = 0x02;
-export const ENVELOPE_HEADER_BYTES = 18;
-export const MAX_FRAME_BYTES = 8 * 1024 * 1024;
-export const MAX_OBJECT_HEADER_BYTES = 4096;
-export const PAD_BLOCK = 256;
+const ENVELOPE_FORMAT = 0x01;
+const FLAG_COMPRESSED = 0x01;
+const FLAG_PADDED = 0x02;
+const ENVELOPE_HEADER_BYTES = 18;
+const MAX_FRAME_BYTES = 8 * 1024 * 1024;
+const MAX_OBJECT_HEADER_BYTES = 4096;
+const PAD_BLOCK = 256;
 
 export const objectHeaderSchema = z.strictObject({
   k: z.string().min(1).max(1024),
@@ -32,9 +32,9 @@ export interface Compression {
 }
 
 export type ObjectAddress = { keyspace: string; incarnation: string; namespace: string; oid: string };
-export type CompressMode = 'never' | 'auto' | 'always';
+type CompressMode = 'never' | 'auto' | 'always';
 
-export type SealObjectInput = {
+type SealObjectInput = {
   key: CryptoKey;
   generation: number;
   address: ObjectAddress;
@@ -46,9 +46,9 @@ export type SealObjectInput = {
   nonce?: Uint8Array | undefined;
 };
 
-export type OpenedObject = { header: ObjectHeader; body: Uint8Array; flags: number; generation: number };
+type OpenedObject = { header: ObjectHeader; body: Uint8Array; flags: number; generation: number };
 
-export type EnvelopeInfo = { flags: number; generation: number };
+type EnvelopeInfo = { flags: number; generation: number };
 
 const objectAad = (fixedHeader: Uint8Array, address: ObjectAddress): Uint8Array =>
   aad(`${LABEL} object`, fixedHeader, address.keyspace, address.incarnation, address.namespace, address.oid);
@@ -108,7 +108,7 @@ export const sealObject = async (input: SealObjectInput): Promise<Uint8Array> =>
   return concat(fixedHeader, ciphertext);
 };
 
-export type OpenObjectInput = {
+type OpenObjectInput = {
   envelope: Uint8Array;
   address: ObjectAddress;
   keyFor: (generation: number) => Promise<CryptoKey>;

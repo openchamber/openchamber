@@ -42,7 +42,6 @@ export const keysServerStatusSchema = keysStatusSchema.extend({ pendingEnrolment
 export type KeysServerStatus = z.infer<typeof keysServerStatusSchema>;
 
 const ceremonyAnswerSchema = z.object({ ok: z.literal(true), head: z.object({ seq: z.number(), digest: z.string() }) });
-export type CeremonyAnswer = z.infer<typeof ceremonyAnswerSchema>;
 
 const accountDeviceSchema = z.object({
   id: z.string(),
@@ -54,11 +53,11 @@ const accountDeviceSchema = z.object({
 export type AccountDevice = z.infer<typeof accountDeviceSchema>;
 
 export const headToWire = (head: SignedHead): HeadWire => ({ bytes: toBase64Url(head.bytes), signature: toBase64Url(head.signature) });
-export const headFromWire = (wire: HeadWire): SignedHead => ({ bytes: fromBase64Url(wire.bytes), signature: fromBase64Url(wire.signature) });
+const headFromWire = (wire: HeadWire): SignedHead => ({ bytes: fromBase64Url(wire.bytes), signature: fromBase64Url(wire.signature) });
 
-export type CeremonyBody = { prevHead: string; head: HeadWire; wrap: string };
-export type SetupBody = { head: HeadWire; keyring: string; wrap: string; recoveryWrap: string; recoveryBox: string; recoveryAdmissionHash: string };
-export type EnrolmentBody = { id: string; encPub: string; signPub: string; enrolNonce: string; tag: string; commit?: string };
+type CeremonyBody = { prevHead: string; head: HeadWire; wrap: string };
+type SetupBody = { head: HeadWire; keyring: string; wrap: string; recoveryWrap: string; recoveryBox: string; recoveryAdmissionHash: string };
+type EnrolmentBody = { id: string; encPub: string; signPub: string; enrolNonce: string; tag: string; commit?: string };
 export type CutoverCommit = { oid: string; deleted: false; body?: string; blobId?: string; size: number; digest: string };
 export type RotateBody = {
   prevHead: string;

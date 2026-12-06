@@ -7,12 +7,12 @@ import { ecPrivateJwkSchema, type EcPrivateJwk } from './device-keys.ts';
 import { base64UrlBytesSchema, encodeCanonicalJson, parseCanonicalJson, positiveUint32Schema } from './json.ts';
 import { aesGcmDecrypt, aesGcmEncrypt, keyringKey, LABEL } from './kdf.ts';
 
-export const KEYRING_FORMAT = 0x01;
+const KEYRING_FORMAT = 0x01;
 const KEYRING_PREFIX_BYTES = 1 + 4 + 12;
 
 const secretSchema = base64UrlBytesSchema(32);
 
-export const keyringDocumentSchema = z.strictObject({
+const keyringDocumentSchema = z.strictObject({
   v: z.literal(1),
   keyspace: z.string(),
   incarnation: z.string(),
@@ -21,7 +21,7 @@ export const keyringDocumentSchema = z.strictObject({
   keys: z.record(z.string().regex(/^[1-9][0-9]*$/), secretSchema),
   orgKeys: z.record(z.string().regex(/^[1-9][0-9]*$/), ecPrivateJwkSchema).optional(),
 });
-export type KeyringDocument = z.infer<typeof keyringDocumentSchema>;
+type KeyringDocument = z.infer<typeof keyringDocumentSchema>;
 
 export type Keyring = {
   keyspace: string;
@@ -70,7 +70,7 @@ export const sealKeyring = async (keyring: Keyring, nonce: Uint8Array = randomBy
   return concat(prefix, nonce, ciphertext);
 };
 
-export type OpenKeyringInput = {
+type OpenKeyringInput = {
   bytes: Uint8Array;
   currentKey: Uint8Array;
   keyspace: string;
@@ -79,7 +79,7 @@ export type OpenKeyringInput = {
   expectedDigest: string;
 };
 
-export const keyringGeneration = (bytes: Uint8Array): number => {
+const keyringGeneration = (bytes: Uint8Array): number => {
   if (bytes.length < KEYRING_PREFIX_BYTES + 16 || bytes[0] !== KEYRING_FORMAT) return fail('unsupported-format', 'Unknown keyring format');
   return readUint32(bytes, 1);
 };

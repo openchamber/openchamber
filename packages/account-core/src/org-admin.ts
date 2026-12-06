@@ -9,9 +9,9 @@ import { base64UrlBytesSchema, encodeCanonicalJson, parseCanonicalJson } from '.
 import { importAesKey } from './kdf.ts';
 import { openWrap, sealWrap } from './wrap.ts';
 
-export const SEALED_RECORD_FORMAT = 0x01;
+const SEALED_RECORD_FORMAT = 0x01;
 
-export const sealedRecordPayloadSchema = z.strictObject({
+const sealedRecordPayloadSchema = z.strictObject({
   v: z.literal(1),
   contentKey: base64UrlBytesSchema(32),
   org: z.string().regex(/^[A-Za-z0-9_-]+$/),
@@ -26,7 +26,7 @@ const orgIdOf = (keyspace: string): string => {
 
 const recordNamespace = (kind: string): string => assertNamespace(`org-admin-${kind}`);
 
-export type SealRecordInput = {
+type SealRecordInput = {
   keyspace: string;
   incarnation: string;
   generation: number;
@@ -72,7 +72,7 @@ export const sealRecord = async (input: SealRecordInput): Promise<Uint8Array> =>
   return concat(new Uint8Array([SEALED_RECORD_FORMAT]), uint16(wrap.length), wrap, envelope);
 };
 
-export type OpenRecordInput = {
+type OpenRecordInput = {
   record: Uint8Array;
   keyspace: string;
   incarnation: string;
@@ -80,7 +80,7 @@ export type OpenRecordInput = {
   compression?: Compression;
 };
 
-export type OpenedRecord = { kind: string; recordId: string; account: string; header: ObjectHeader; body: Uint8Array };
+type OpenedRecord = { kind: string; recordId: string; account: string; header: ObjectHeader; body: Uint8Array };
 
 export const openRecord = async (input: OpenRecordInput): Promise<OpenedRecord> => {
   const { record } = input;

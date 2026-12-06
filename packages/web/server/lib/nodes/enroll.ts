@@ -143,8 +143,12 @@ const exchangeDeviceToken = async (connection: RouteConnection, deviceToken: str
     timeoutMs: ENROLL_TIMEOUT_MS,
   });
   if (answer.status === 401) throw new NodeError('node_refused', 'The machine no longer accepts the token this computer was paired with; connect it again');
-  if (answer.status === 403 && parseJsonAnswer(answer, refusalSchema)?.code === 'hub_held_by_another_device') throw new NodeError('hub_held_by_another_device', 'Another device of yours already connected this computer as a machine there');
-  if (answer.status === 403) throw new NodeError('refused_by_policy', 'The machine does not accept hubs');
+  if (answer.status === 403) {
+    const refusal = parseJsonAnswer(answer, refusalSchema)?.code;
+    if (refusal === 'account_access_revoked') throw new NodeError(refusal, 'The machine revoked this computer\'s access');
+    if (refusal === 'hub_held_by_another_device') throw new NodeError(refusal, 'Another device of yours already connected this computer as a machine there');
+    throw new NodeError('refused_by_policy', 'The machine does not accept hubs');
+  }
   const result = answer.status === 201 ? parseJsonAnswer(answer, createdClientSchema) : null;
   if (!result) throw new NodeError('needs_update', 'That OpenChamber is too old to show its sessions here; update it first');
   return { clientId: result.client.id, clientKind: result.client.clientKind, token: result.token };

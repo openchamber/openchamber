@@ -37,7 +37,7 @@ const SEEN_KEPT_AFTER_DEADLINE_MS = 8 * 24 * 60 * 60_000;
 const MAX_SOURCE_LENGTH = 200_000;
 const MAX_SUMMARY_LENGTH = 500;
 
-export type PhoneSecretStore = {
+type PhoneSecretStore = {
   read(alias: string): Promise<string | null>;
   write(alias: string, data: string): Promise<void>;
   remove(alias: string): Promise<void>;
@@ -49,7 +49,7 @@ export type PhoneDocumentStore = {
   remove(key: string): Promise<void>;
 };
 
-export type PhonePagesDeps = {
+type PhonePagesDeps = {
   gate: { approve(): Promise<(() => boolean) | null> };
   credentials(): Promise<AccountCredential[]>;
   identity(accountId: string): Promise<PageIdentity | null>;

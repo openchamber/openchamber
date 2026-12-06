@@ -323,6 +323,8 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
 
   const view = (node: NodeRecord): NodeView => {
     const state = states.get(node.id);
+    const linkFailure = state?.reach === 'refused' ? linkFailures.get(node.id) : undefined;
+    const accessRevoked = linkFailure?.code === 'account_access_revoked' ? linkFailure : undefined;
     return {
       id: node.id,
       linked: true,
@@ -337,8 +339,8 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
       last: node.last,
       reach: state?.reach ?? 'checking',
       route: state?.route ? publicKind(state.route) : null,
-      error: state?.error ?? null,
-      errorCode: state?.errorCode ?? null,
+      error: accessRevoked?.message ?? state?.error ?? null,
+      errorCode: accessRevoked?.code ?? state?.errorCode ?? null,
       slots: state?.status?.slots ?? null,
       models: state?.status?.models ?? null,
       projects: state?.projects ?? null,
@@ -435,6 +437,7 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
     if (isBlocked()) throw new NodeError('refused_by_policy', 'The administrator turned off other machines');
     const enrolled = await enrollment.enroll(request);
     const { node, updated } = await registry.add(enrolled);
+    linkFailures.delete(node.id);
     known = { nodes: known.nodes, readAt: -Infinity };
     const state = stateOf(node.id);
     state.projectsReadAt = 0;

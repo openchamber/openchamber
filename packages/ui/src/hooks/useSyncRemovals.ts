@@ -19,8 +19,6 @@ export const keepSyncedExtension = async (id: string): Promise<boolean> => {
   return response.ok;
 };
 
-export type SyncRemoval = { id: string; name: string };
-
 export const useSyncRemovals = (enabled: boolean) => {
   const [pending, setPending] = React.useState<string[]>([]);
   const guests = useGuestsStore((state) => state.guests);

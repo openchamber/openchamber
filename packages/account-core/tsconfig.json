@@ -15,6 +15,7 @@
     "noUncheckedIndexedAccess": true,
     "skipLibCheck": true,
     "noEmit": true,
+    "outDir": "dist",
     "types": [
       "node"
     ]

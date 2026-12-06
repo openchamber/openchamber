@@ -20,7 +20,7 @@ const PROVIDER_ID_PATTERN = /^[a-z0-9][a-z0-9-_]*$/;
 const BASE_URL_PATTERN = /^https?:\/\//;
 const ENV_KEY_PATTERN = /^\{env:([^}]+)\}$/;
 
-export type CustomProviderTranslator = (
+type CustomProviderTranslator = (
   key: I18nKey,
   vars?: I18nParams,
 ) => string;

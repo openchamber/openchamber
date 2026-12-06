@@ -68,6 +68,7 @@ export interface StoredClient extends Omit<RemoteClient, 'lastTransport'> {
   dedupeKey: string | null;
   issuedBy: string | null;
   denyAccountAccess?: boolean;
+  denyAccountAccessScope?: 'hub' | 'window' | undefined;
   lastTransport?: RemoteClient['lastTransport'];
 }
 
@@ -147,6 +148,7 @@ export interface PairingDependencies extends Partial<StoreDependencies> {
 
 export interface StoredInput extends ClientInput, PairingInput {
   denyAccountAccess?: unknown;
+  denyAccountAccessScope?: unknown;
   id?: unknown;
   tokenHash?: unknown;
   secretHash?: unknown;

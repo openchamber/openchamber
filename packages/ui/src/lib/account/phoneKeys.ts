@@ -61,7 +61,7 @@ const deviceKeysFrom = (alias: string, encPublicKey: string, signPublicKey: stri
   sign: async (message) => fromBase64((await AccountKey.sign({ alias, message: toBase64(message) })).signature),
 });
 
-export const phoneKeyStore = (accountId: string, deviceId: string): AccountKeyStore => {
+const phoneKeyStore = (accountId: string, deviceId: string): AccountKeyStore => {
   const alias = aliasOf(accountId, deviceId);
   return {
     async deviceKeys(create) {

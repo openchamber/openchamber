@@ -7,8 +7,8 @@ import { assertKeyspaceId } from './ids.ts';
 import { base64UrlBytesSchema, encodeCanonicalJson, parseCanonicalJson, sequenceSchema } from './json.ts';
 import { aesGcmDecrypt, aesGcmEncrypt, hkdfAesKey, hkdfBytes, LABEL, sha256 } from './kdf.ts';
 
-export const RECOVERY_KIT_PREFIX = 'OCRK1';
-export const RECOVERY_SECRET_BYTES = 18;
+const RECOVERY_KIT_PREFIX = 'OCRK1';
+const RECOVERY_SECRET_BYTES = 18;
 const SECRET_CHARS = 28;
 const CHECK_CHARS = 4;
 const RECOVERY_BOX_FORMAT = 0x01;
@@ -45,7 +45,7 @@ export const parseRecoveryKit = async (input: string): Promise<Uint8Array> => {
   return bitsFromCrockford(secretChars);
 };
 
-export const recoveryBoxKey = (secret: Uint8Array, keyspace: string): Promise<CryptoKey> =>
+const recoveryBoxKey = (secret: Uint8Array, keyspace: string): Promise<CryptoKey> =>
   hkdfAesKey(assertSecret(secret), utf8(assertKeyspaceId(keyspace)), `${LABEL} recovery box`);
 
 export const recoveryAdmission = (secret: Uint8Array, keyspace: string): Promise<Uint8Array> =>
@@ -53,7 +53,7 @@ export const recoveryAdmission = (secret: Uint8Array, keyspace: string): Promise
 
 export const recoveryAdmissionHash = async (admission: Uint8Array): Promise<Uint8Array> => sha256(admission);
 
-export const recoveryBoxSchema = z.strictObject({
+const recoveryBoxSchema = z.strictObject({
   v: z.literal(1),
   keyspace: z.string(),
   incarnation: z.string(),
@@ -62,11 +62,9 @@ export const recoveryBoxSchema = z.strictObject({
   firstHead: base64UrlBytesSchema(32),
   sinceSeq: sequenceSchema,
 });
-export type RecoveryBox = z.infer<typeof recoveryBoxSchema>;
-
 const boxAad = (keyspace: string): Uint8Array => aad(`${LABEL} recovery box`, new Uint8Array([RECOVERY_BOX_FORMAT]), keyspace);
 
-export type RecoveryBoxContents = {
+type RecoveryBoxContents = {
   keyspace: string;
   incarnation: string;
   encPrivateJwk: EcPrivateJwk;

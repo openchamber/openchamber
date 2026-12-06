@@ -3,7 +3,7 @@ import { isReviewSession } from '@/lib/sessionReviewMetadata';
 import { isOperatorChildSession } from '@/lib/sessionOperatorChild';
 
 export const resolveChatPromptReadOnly = (
-    session: Session | null | undefined,
+    session: Pick<Session, 'metadata' | 'parentID'> | null | undefined,
     allowPromptingSubagentSessions: boolean,
     readOnly: boolean,
     ownFolderAdmitted = true,

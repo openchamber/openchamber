@@ -46,9 +46,7 @@ const importAndActivate = async (importHost: (hosts: DesktopHost[]) => Promise<D
 const pairAndActivate = (link: string): Promise<void> =>
   importAndActivate((hosts) => importDesktopHostPairing(link, hosts));
 
-export type DesktopAccountConnectOutcome = MachineConnectOutcome;
-
-export const connectDesktopAccountMachine = async (machine: AccountMachine, granted: MachineGrant): Promise<DesktopAccountConnectOutcome> => {
+export const connectDesktopAccountMachine = async (machine: AccountMachine, granted: MachineGrant): Promise<MachineConnectOutcome> => {
   try {
     await importAndActivate((hosts) => importDesktopHostFromAccount(machine, granted, hosts));
     return 'connected';

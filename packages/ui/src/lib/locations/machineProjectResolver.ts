@@ -14,7 +14,7 @@ const enclosingRoot = (roots: readonly string[], directory: string): string | nu
 
 type WorktreeClaimant = { directory: string; worktrees?: readonly string[]; chosenWorktrees?: readonly string[] };
 
-export type MachineWorktreeIndex = {
+type MachineWorktreeIndex = {
   rootOf: (directory: string) => string | null;
   checkoutOf: (directory: string) => string | null;
 };

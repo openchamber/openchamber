@@ -15,7 +15,7 @@ const readLocalOrigin = (): string => {
   return typeof injected === 'string' ? injected.trim() : '';
 };
 
-export const sameOrigin = (left: string, right: string): boolean => {
+const sameOrigin = (left: string, right: string): boolean => {
   const normalizedLeft = normalizeHostUrl(left);
   const normalizedRight = normalizeHostUrl(right);
   if (!normalizedLeft || !normalizedRight) return false;

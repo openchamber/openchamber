@@ -24,7 +24,7 @@ const ownershipSession = (
 });
 
 describe('createSessionOwnershipIndex', () => {
-  test('puts a machine project under the matching project and its worktrees beside it, and nothing of another machine', () => {
+  test('assigns machine worktrees to their matched checkout and leaves unmatched machine sessions without a project', () => {
     const island = 'a1b2c3d4e5f6';
     const other = '0f0f0f0f0f0f';
     const sessions = [
@@ -34,10 +34,8 @@ describe('createSessionOwnershipIndex', () => {
       ownershipSession('unmatched-root', { directory: `/nodes/${island}/srv/tool`, projectID: 'island-tool' }),
       ownershipSession('unmatched-worktree', { directory: `/nodes/${island}/srv/.wt/tool-x`, projectID: 'island-tool' }),
     ];
-    const projects = [
-      { id: 'app', normalizedPath: '/Users/me/app' },
-      { id: 'tool', normalizedPath: `/nodes/${island}/srv/tool` },
-    ];
+    // Only registered hub projects get sidebar rows; an unmatched remote checkout is not a project.
+    const projects = [{ id: 'app', normalizedPath: '/Users/me/app' }];
     const nodeWorks = [
       { nodeId: island, directory: `/nodes/${island}/home/me/app`, projectDirectory: '/Users/me/app' },
       { nodeId: island, directory: `/nodes/${island}/srv/tool`, projectDirectory: `/nodes/${island}/srv/tool` },
@@ -47,10 +45,13 @@ describe('createSessionOwnershipIndex', () => {
     const ownership = createSessionOwnershipIndex(sessions, projects, new Map(), false, [], sameRepositoryOnThisComputer, [], undefined, nodeWorks);
 
     expect(ownership.bySessionId.get('on-island')).toEqual({ projectId: 'app', projectRoot: '/Users/me/app', scopeDirectory: `/nodes/${island}/home/me/app`, kind: 'node', nodeId: island });
-    expect(ownership.bySessionId.get('island-worktree')).toEqual({ projectId: 'app', projectRoot: '/Users/me/app', scopeDirectory: `/nodes/${island}/home/me/.wt/app-fix`, kind: 'node', nodeId: island });
+    expect(ownership.bySessionId.get('island-worktree')).toEqual({
+      projectId: 'app', projectRoot: '/Users/me/app', scopeDirectory: `/nodes/${island}/home/me/.wt/app-fix`,
+      kind: 'node', nodeId: island, checkoutDirectory: `/nodes/${island}/home/me/app`,
+    });
     expect(ownership.bySessionId.has('other-worktree')).toBe(false);
-    expect(ownership.bySessionId.get('unmatched-root')?.kind).toBe('project');
-    expect(ownership.bySessionId.get('unmatched-worktree')).toEqual({ projectId: 'tool', projectRoot: `/nodes/${island}/srv/tool`, scopeDirectory: `/nodes/${island}/srv/.wt/tool-x`, kind: 'node', nodeId: island });
+    expect(ownership.bySessionId.has('unmatched-root')).toBe(false);
+    expect(ownership.bySessionId.has('unmatched-worktree')).toBe(false);
     expect(createSessionOwnershipIndex(sessions, projects, new Map(), true, [], [], [], undefined, nodeWorks).bySessionId.has('island-worktree')).toBe(false);
   });
 

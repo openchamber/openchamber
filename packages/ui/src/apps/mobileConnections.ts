@@ -133,9 +133,7 @@ type MobileSessionStatus = {
   scope?: string;
 };
 
-export type AccountMachineConnectOutcome = MachineConnectOutcome;
-
-const accountGrantFailureOutcome = (httpStatus: number | null): AccountMachineConnectOutcome =>
+const accountGrantFailureOutcome = (httpStatus: number | null): MachineConnectOutcome =>
   httpStatus === null || httpStatus >= 500 ? 'unreachable' : 'rejected';
 
 
@@ -928,7 +926,7 @@ const adoptIssuedToken = async (
   return next;
 };
 
-export const connectAccountMachineWithGrant = async (machine: AccountMachine, { grant, proof }: MachineGrant): Promise<AccountMachineConnectOutcome> => {
+export const connectAccountMachineWithGrant = async (machine: AccountMachine, { grant, proof }: MachineGrant): Promise<MachineConnectOutcome> => {
   const candidates = accountMachineCandidates(machine);
   let chosen: LiveTransport | null = null;
   let adopted = false;
@@ -1332,7 +1330,7 @@ type UseMobileConnection = {
   pendingConnection: MobilePendingConnection | null;
   connect: (input: MobileConnectInput) => Promise<void>;
   redeemPairingConnection: (payload: PairingConnectionPayload) => Promise<void>;
-  connectAccountMachine: (machine: AccountMachine, granted: MachineGrant) => Promise<AccountMachineConnectOutcome>;
+  connectAccountMachine: (machine: AccountMachine, granted: MachineGrant) => Promise<MachineConnectOutcome>;
   submitPassword: (password: string) => Promise<void>;
   cancelPassword: () => void;
   saveConnection: (input: MobileConnectInput) => Promise<MobileSavedConnection | null>;
@@ -1497,7 +1495,7 @@ export const useMobileConnection = (onConnected: () => void): UseMobileConnectio
     }
   }, [adoptRedeemedToken, beginBusy, endBusy, onConnected, t]);
 
-  const connectAccountMachine = React.useCallback(async (machine: AccountMachine, granted: MachineGrant): Promise<AccountMachineConnectOutcome> => {
+  const connectAccountMachine = React.useCallback(async (machine: AccountMachine, granted: MachineGrant): Promise<MachineConnectOutcome> => {
     setError(null);
     beginBusy('pairing');
     try {

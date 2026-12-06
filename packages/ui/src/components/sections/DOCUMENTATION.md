@@ -4,6 +4,13 @@ One directory per Settings page. `shared/` holds the page chrome and controls
 every page is built from; see `.agents/skills/settings-ui-patterns/SKILL.md` for
 which primitive to reach for.
 
+## Saved machine windows
+
+On desktop, a saved window keeps its usual switch action. Its row can also
+reconnect through the account: the account grant replaces the saved window
+credential and switches the current window to the machine. Retrying the hub
+connection renews a separate credential.
+
 ## Autosave on the OpenCode configuration pages
 
 `agents/`, `commands/`, `skills/`, `mcp/`, `plugins/` and `behavior/` edit files

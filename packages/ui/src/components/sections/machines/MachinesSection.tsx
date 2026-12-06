@@ -180,7 +180,7 @@ export function MachinesSection({ windows, onAdd, webAdding, onWebAddingDone }: 
             onPairAgain={onAdd}
             account={account ?? (accountStatusKnown && serverId ? null : undefined)}
             onSetUpAccount={hasAccount && hubMachine && hubMachine.reach === 'online' ? () => setAccountFor({ machine: hubMachine, autoStart: false }) : undefined}
-            accountWindow={row.hosts.length === 0 ? accountWindowFor(row.machine?.serverId) : null}
+            accountWindow={accountWindowFor(serverId)}
           />
         );
       })}

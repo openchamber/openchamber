@@ -6,7 +6,7 @@ import { base64UrlBytesSchema } from './json.ts';
 import { LABEL, sha256 } from './kdf.ts';
 import type { AccountKeysRuntime, AccountMembers } from './keys/runtime.ts';
 
-export const CONNECT_PROOF_MAX_SKEW_MS = 5 * 60_000;
+const CONNECT_PROOF_MAX_SKEW_MS = 5 * 60_000;
 const CONNECT_NONCE_BYTES = 16;
 
 export const connectProofSchema = z.object({
@@ -18,11 +18,11 @@ export const connectProofSchema = z.object({
 export type ConnectProof = z.infer<typeof connectProofSchema>;
 
 export type MemberSet = Pick<AccountMembers, 'keyspace' | 'incarnation' | 'devices'>;
-export type MessageSigner = (message: Uint8Array) => Promise<Uint8Array | null>;
+type MessageSigner = (message: Uint8Array) => Promise<Uint8Array | null>;
 
-export type ConnectTarget = { grant: string; instanceId: string; machineDeviceId: string };
+type ConnectTarget = { grant: string; instanceId: string; machineDeviceId: string };
 
-export type ConnectProofFields = ConnectTarget & { keyspace: string; incarnation: string; requesterDeviceId: string; nonce: string; at: number };
+type ConnectProofFields = ConnectTarget & { keyspace: string; incarnation: string; requesterDeviceId: string; nonce: string; at: number };
 
 export const connectProofMessage = (fields: ConnectProofFields): Promise<Uint8Array> =>
   sha256(aad(`${LABEL} connect`, fields.keyspace, fields.incarnation, fields.grant, fields.instanceId, fields.machineDeviceId,
@@ -40,7 +40,7 @@ export const buildConnectProof = async (input: ConnectTarget & {
   return sig ? { deviceId: input.members.deviceId, nonce, at: input.now, sig: toBase64Url(sig) } : null;
 };
 
-export type ConnectProofRefusal = 'not_member' | 'revoked' | 'bad_signature' | 'stale' | 'replayed';
+type ConnectProofRefusal = 'not_member' | 'revoked' | 'bad_signature' | 'stale' | 'replayed';
 
 const verifiesWith = async (signPub: string, sig: string, message: Uint8Array): Promise<boolean> => {
   try {
@@ -74,16 +74,16 @@ export const verifyConnectProof = async (input: ConnectTarget & {
   return { ok: true };
 };
 
-export const BROWSER_LOGIN_CHALLENGE_BYTES = 32;
+const BROWSER_LOGIN_CHALLENGE_BYTES = 32;
 
-export type BrowserLoginFields = { keyspace: string; incarnation: string; instanceId: string; browserDeviceId: string; challenge: string; at: number };
+type BrowserLoginFields = { keyspace: string; incarnation: string; instanceId: string; browserDeviceId: string; challenge: string; at: number };
 
 export const browserLoginMessage = (fields: BrowserLoginFields): Promise<Uint8Array> =>
   sha256(aad(`${LABEL} browser login`, fields.keyspace, fields.incarnation, fields.instanceId, fields.browserDeviceId, fields.challenge, String(fields.at)));
 
 export const newBrowserLoginChallenge = (): string => toBase64Url(randomBytes(BROWSER_LOGIN_CHALLENGE_BYTES));
 
-export type BrowserLoginRefusal = 'not_member' | 'revoked' | 'other_key' | 'bad_signature' | 'stale';
+type BrowserLoginRefusal = 'not_member' | 'revoked' | 'other_key' | 'bad_signature' | 'stale';
 
 export const verifyBrowserLogin = async (input: {
   members: MemberSet; instanceId: string; browserDeviceId: string; signPub: string; challenge: string; at: number; sig: string; now: number;
@@ -99,9 +99,9 @@ export const verifyBrowserLogin = async (input: {
   return await verifiesWith(member.signPub, input.sig, message) ? { ok: true } : { ok: false, reason: 'bad_signature' };
 };
 
-export type RelayRouteJwk = { kty: string; crv: string; x: string; y: string };
+type RelayRouteJwk = { kty: string; crv: string; x: string; y: string };
 
-export type RelayRouteFields = {
+type RelayRouteFields = {
   keyspace: string; incarnation: string; instanceId: string; machineDeviceId: string; serverId: string; relayUrl: string; hostEncPubJwk: RelayRouteJwk;
 };
 
@@ -125,9 +125,9 @@ export const verifyRelayRoute = async (input: {
   return verifiesWith(member.signPub, input.sig, message);
 };
 
-export type DirectRouteFields = { keyspace: string; incarnation: string; instanceId: string; machineDeviceId: string; url: string };
+type DirectRouteFields = { keyspace: string; incarnation: string; instanceId: string; machineDeviceId: string; url: string };
 
-export const directRouteMessage = (fields: DirectRouteFields): Promise<Uint8Array> =>
+const directRouteMessage = (fields: DirectRouteFields): Promise<Uint8Array> =>
   sha256(aad(`${LABEL} direct route`, fields.keyspace, fields.incarnation, fields.instanceId, fields.machineDeviceId, fields.url));
 
 export const signDirectRoute = async (sign: MessageSigner, fields: DirectRouteFields): Promise<string | null> => {
@@ -135,7 +135,7 @@ export const signDirectRoute = async (sign: MessageSigner, fields: DirectRouteFi
   return sig ? toBase64Url(sig) : null;
 };
 
-export const verifyDirectRoute = async (input: {
+const verifyDirectRoute = async (input: {
   members: MemberSet; sig: string; route: Omit<DirectRouteFields, 'keyspace' | 'incarnation'>;
 }): Promise<boolean> => {
   const member = liveMember(input.members, input.route.machineDeviceId);
@@ -144,7 +144,7 @@ export const verifyDirectRoute = async (input: {
   return verifiesWith(member.signPub, input.sig, message);
 };
 
-export type ListedRelayRoute = { relayUrl: string; serverId: string; hostEncPubJwk: RelayRouteJwk; sig: string | null };
+type ListedRelayRoute = { relayUrl: string; serverId: string; hostEncPubJwk: RelayRouteJwk; sig: string | null };
 
 const listedRelayRouteHolds = async (members: MemberSet | null, machine: { id: string; instanceId: string | null }, route: ListedRelayRoute): Promise<boolean> => {
   if (!members || !route.sig || !machine.instanceId) return false;
@@ -158,7 +158,7 @@ type ListedDirectRoute = { url: string; sig?: string | null };
 
 type ListedRoute = ({ kind: 'direct' } & ListedDirectRoute) | ({ kind: 'relay' } & ListedRelayRoute);
 
-export type RouteCheck = 'none' | 'unchecked' | 'verified' | 'refused';
+type RouteCheck = 'none' | 'unchecked' | 'verified' | 'refused';
 
 type RouteVerdict = 'holds' | 'unsigned' | 'refused';
 
@@ -189,7 +189,7 @@ export const dialableRoutes = <R>(machine: { routes: R[]; routeCheck: RouteCheck
 
 export type DeviceKeyAccess = Pick<AccountKeysRuntime, 'members' | 'sign' | 'status'>;
 
-export type ConnectReadiness =
+type ConnectReadiness =
   | { status: 'ready'; prove: (grant: string) => Promise<ConnectProof | null> }
   | { status: 'needs_setup' | 'needs_enrolment' };
 

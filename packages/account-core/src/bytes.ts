@@ -93,7 +93,7 @@ export const readUint32 = (bytes: Uint8Array, offset: number): number => {
   return ((bytes[offset]! << 24) >>> 0) + (bytes[offset + 1]! << 16) + (bytes[offset + 2]! << 8) + bytes[offset + 3]!;
 };
 
-export type AadField = string | Uint8Array;
+type AadField = string | Uint8Array;
 
 const fieldBytes = (field: AadField): Uint8Array => (field instanceof Uint8Array ? field : utf8(field));
 
@@ -115,7 +115,7 @@ export const bytesEqual = (left: Uint8Array, right: Uint8Array): boolean => {
 
 export const randomBytes = (length: number): Uint8Array => crypto.getRandomValues(new Uint8Array(length));
 
-export const CROCKFORD = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+const CROCKFORD = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 const CROCKFORD_INDEX = new Map([...CROCKFORD].map((char, index) => [char, index]));
 
 export const normalizeCrockford = (input: string, length: number): string => {

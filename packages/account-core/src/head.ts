@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 import { aad, bytesEqual, fromBase64Url, toBase64Url } from './bytes.ts';
 import { ecdsaVerify, importEcdhPublicKey, importEcdsaPublicKey, PUBLIC_KEY_BYTES, type Signer } from './device-keys.ts';
-import { AccountCoreError, fail } from './errors.ts';
+import { fail } from './errors.ts';
 import { isDeviceId, isKeyspaceId, isOrgAdminKeyspace } from './ids.ts';
 import { base64UrlBytesSchema, encodeCanonicalJson, parseCanonicalJson, positiveUint32Schema, sequenceSchema, timestampSchema } from './json.ts';
 import { keyCommit, LABEL, sha256 } from './kdf.ts';
@@ -10,7 +10,7 @@ import { keyCommit, LABEL, sha256 } from './kdf.ts';
 const publicKeySchema = base64UrlBytesSchema(PUBLIC_KEY_BYTES);
 const digestSchema = base64UrlBytesSchema(32);
 
-export const headDeviceSchema = z.strictObject({
+const headDeviceSchema = z.strictObject({
   id: z.string().refine(isDeviceId, 'Invalid device id'),
   kind: z.enum(['server', 'mobile', 'browser']),
   encPub: publicKeySchema,
@@ -20,12 +20,12 @@ export const headDeviceSchema = z.strictObject({
 });
 export type HeadDevice = z.infer<typeof headDeviceSchema>;
 
-export const headRecoverySchema = z.strictObject({
+const headRecoverySchema = z.strictObject({
   encPub: publicKeySchema,
   signPub: publicKeySchema,
   sinceSeq: sequenceSchema,
 });
-export type HeadRecovery = z.infer<typeof headRecoverySchema>;
+type HeadRecovery = z.infer<typeof headRecoverySchema>;
 
 export const headSchema = z.strictObject({
   v: z.literal(1),
@@ -222,9 +222,3 @@ export const assertKeyCommit = async (head: Head, key: Uint8Array): Promise<void
   const commit = await keyCommit(key, head.keyspace, head.incarnation, head.generation);
   if (!bytesEqual(commit, fromBase64Url(head.keyCommit))) fail('key-commit-mismatch', 'Key does not match the head');
 };
-
-export const isEnrolled = (head: Head, deviceId: string): boolean =>
-  head.devices.some((device) => device.id === deviceId && device.revokedSeq === null);
-
-export const isHeadError = (error: Error): boolean =>
-  error instanceof AccountCoreError && (error.code === 'invalid-head' || error.code === 'fork-detected' || error.code === 'bad-signature');

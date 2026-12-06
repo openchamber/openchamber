@@ -285,7 +285,7 @@ test('shows a saved window and its hub half as one row and removes both without 
   }
 });
 
-test('opens an account machine in this window from its own row, and the window then joins that row', async () => {
+test('opens an account machine in this window and reconnects its saved window from the same row', async () => {
   const browser = new Window({ url: 'http://localhost/' });
   const studio = {
     id: 'node-a', linked: true, name: 'Studio', serverId: 'srv-a', source: 'account',
@@ -320,7 +320,7 @@ test('opens an account machine in this window from its own row, and the window t
       }
       if (path === '/api/openchamber-account/accounts/acc-1/connect-grant' && typeof init?.body === 'string') {
         grants.push(JSON.parse(init.body));
-        return Response.json({ status: 'ok', grant: 'oc_grant_test', expiresIn: 60, proof: { deviceId: 'this-device', nonce: 'A'.repeat(22), at: 1, sig: 'A'.repeat(86) } });
+        return Response.json({ status: 'ok', grant: `oc_grant_test_${grants.length}`, expiresIn: 60, proof: { deviceId: 'this-device', nonce: 'A'.repeat(22), at: 1, sig: 'A'.repeat(86) } });
       }
       return Response.json({}, { status: 404 });
     },
@@ -335,17 +335,19 @@ test('opens an account machine in this window from its own row, and the window t
   useOpenChamberAccountStore.setState({ status: { available: true, apiHost: 'api.example', production: true, accounts: [account], signIn: null, reachable: true, machine: null } });
   const { MachinesSection } = await import('./MachinesSection');
   const connected: string[] = [];
+  const redeemedGrants: string[] = [];
   const switched: string[] = [];
   const windowsWith = (hosts: DesktopHost[]) => ({
     hosts,
     loading: false,
     refresh: async () => undefined,
-    connectAccountMachine: async (machine: { id: string }) => {
+    connectAccountMachine: async (machine: { id: string }, { grant }: { grant: string }) => {
       connected.push(machine.id);
+      redeemedGrants.push(grant);
       return machine.id === 'dev-a' ? 'connected' as const : 'machine_not_enrolled' as const;
     },
     controlsFor: (host: DesktopHost) => ({
-      label: host.label, address: host.url, status: { reach: 'online' as const, text: 'Connected' }, isDefault: false,
+      label: host.label, address: host.url, status: { reach: 'refused' as const, text: 'Authentication failed' }, isDefault: false,
       switchTo: () => switched.push(host.id), openWindow: () => undefined, setDefault: () => undefined, edit: () => undefined, remove: async () => undefined,
     }),
   });
@@ -387,8 +389,19 @@ test('opens an account machine in this window from its own row, and the window t
     expect(switched).toEqual(['host-studio']);
     expect(connected).toEqual(['dev-a', 'dev-b']);
 
+    const reconnect = (await menuItems('Studio')).find((entry) => entry.textContent === 'Reconnect through your account');
+    expect(reconnect).toBeDefined();
+    await act(async () => reconnect?.click());
+    expect(grants).toHaveLength(3);
+    expect(grants[2]).toEqual({ instanceId: 'instance-dev-a', machineDeviceId: 'dev-a' });
+    expect(connected).toEqual(['dev-a', 'dev-b', 'dev-a']);
+    expect(redeemedGrants).toEqual(['oc_grant_test_1', 'oc_grant_test_2', 'oc_grant_test_3']);
+    expect(switched).toEqual(['host-studio']);
+
     await render(null);
-    expect((await menuItems('Studio')).some((entry) => entry.textContent === 'Switch this window to it')).toBe(false);
+    const webItems = (await menuItems('Studio')).map((entry) => entry.textContent);
+    expect(webItems).not.toContain('Switch this window to it');
+    expect(webItems).not.toContain('Reconnect through your account');
     expect(host.querySelector('button[aria-label="Actions for Lab"]')).toBeNull();
   } finally {
     await act(async () => root.unmount());

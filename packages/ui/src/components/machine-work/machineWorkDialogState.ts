@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 
-export type MachineWorkDialog =
+type MachineWorkDialog =
   | { kind: 'use-project'; directory: string; label: string; machineId?: string; next?: ProjectUseNext }
   | { kind: 'move-session'; sessionId: string; title: string; machineId: string };
 

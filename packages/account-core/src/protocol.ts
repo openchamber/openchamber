@@ -20,7 +20,7 @@ export const syncOverviewSchema = z.object({
 });
 export type SyncOverview = z.infer<typeof syncOverviewSchema>;
 
-export const syncItemSchema = z.object({
+const syncItemSchema = z.object({
   oid: oidSchema,
   version: versionSchema,
   deleted: z.boolean(),
@@ -48,7 +48,7 @@ export const snapshotPageSchema = z.object({
 });
 export type SnapshotPage = z.infer<typeof snapshotPageSchema>;
 
-export const commitItemSchema = z.object({
+const commitItemSchema = z.object({
   oid: oidSchema,
   deleted: z.boolean(),
   body: base64UrlSchema.optional(),
@@ -71,7 +71,7 @@ export const commitResponseSchema = z.object({ version: versionSchema });
 
 export const blobUploadResponseSchema = z.object({ blobId: blobIdSchema });
 
-export const syncErrorCodes = [
+const syncErrorCodes = [
   'version_conflict', 'generation_stale', 'rotation_required', 'quota_exceeded', 'item_too_large', 'duplicate_oid',
   'blob_not_staged', 'cursor_expired', 'not_enrolled', 'rate_limited', 'bad_envelope', 'unknown_namespace',
   'incarnation_changed', 'head_changed', 'already_set_up', 'keys_not_set_up', 'already_enrolled', 'enrolment_exists',
@@ -88,8 +88,6 @@ export const syncErrorSchema = z.object({
   limit: versionSchema.optional(),
   retryAfter: versionSchema.optional(),
 });
-export type SyncError = z.infer<typeof syncErrorSchema>;
-
 const headWireSchema = z.object({ bytes: base64UrlSchema, signature: base64UrlSchema });
 export type HeadWire = z.infer<typeof headWireSchema>;
 
@@ -112,62 +110,6 @@ export const keysStatusSchema = z.object({
   })),
   devices: z.array(z.object({ id: deviceIdSchema, kind: z.string(), name: z.string().nullable() })),
 });
-export type KeysStatus = z.infer<typeof keysStatusSchema>;
-
-export const headsResponseSchema = z.object({ heads: z.array(headWireSchema) });
-
-export const setupRequestSchema = z.object({
-  head: headWireSchema,
-  keyring: base64UrlSchema,
-  wrap: base64UrlSchema,
-  recoveryWrap: base64UrlSchema,
-  recoveryBox: base64UrlSchema,
-  recoveryAdmissionHash: digestSchema,
-});
-
-export const enrolmentRequestSchema = z.object({
-  id: deviceIdSchema,
-  encPub: base64UrlBytesSchema(65),
-  signPub: base64UrlBytesSchema(65),
-  enrolNonce: base64UrlBytesSchema(16),
-  tag: digestSchema,
-});
-
-export const enrolmentStatusSchema = z.object({
-  status: z.enum(['pending', 'approved', 'denied', 'expired', 'failed', 'cancelled']),
-  wrap: base64UrlSchema.optional(),
-});
-
-export const approveEnrolmentRequestSchema = z.object({
-  prevHead: digestSchema,
-  head: headWireSchema,
-  wrap: base64UrlSchema,
-});
-
-export const rotateRequestSchema = z.object({
-  prevHead: digestSchema,
-  head: headWireSchema,
-  keyring: base64UrlSchema,
-  wraps: z.array(z.object({ deviceId: deviceIdSchema, wrap: base64UrlSchema })),
-  recoveryWrap: base64UrlSchema,
-  namespaces: z.array(z.object({ namespace: namespaceSchema, baseVersion: versionSchema, cutover: commitItemSchema })),
-  newRecovery: z.object({ recoveryBox: base64UrlSchema, recoveryAdmissionHash: digestSchema }).optional(),
-});
-
-export const recoveryOpenRequestSchema = z.object({ admission: base64UrlBytesSchema(32) });
-
-export const recoveryOpenResponseSchema = z.object({
-  recoveryBox: base64UrlSchema,
-  recoveryWrap: base64UrlSchema,
-  heads: z.array(headWireSchema),
-  keyring: base64UrlSchema,
-});
-
-export const addSelfRequestSchema = approveEnrolmentRequestSchema;
-
-export const CHANNEL_SUBPROTOCOL = 'openchamber.channel';
-export const channelTokenProtocol = (token: string): string => `token.${token}`;
-
 export const channelMessageSchema = z.discriminatedUnion('t', [
   z.object({ t: z.literal('sync'), namespace: namespaceSchema, version: versionSchema }),
   z.object({ t: z.literal('enrolment') }),

@@ -1,4 +1,4 @@
-export type AccountCoreErrorCode =
+type AccountCoreErrorCode =
   | 'unsupported-format'
   | 'bad-ciphertext'
   | 'bad-signature'

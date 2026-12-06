@@ -33,7 +33,7 @@ const redeemAnswerSchema = z.object({
   server: z.object({ label: z.string().catch('') }).nullish().catch(null),
 });
 
-export const ACCOUNT_GRANT_REDEEM_PATH = '/api/client-auth/account-grant/redeem';
+const ACCOUNT_GRANT_REDEEM_PATH = '/api/client-auth/account-grant/redeem';
 
 export const redeemClientToken = async (
   transport: ClientTokenRedeemTransport,

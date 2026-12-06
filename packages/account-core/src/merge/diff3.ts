@@ -1,13 +1,13 @@
 export type ConflictRegion = { base: string[]; local: string[]; remote: string[] };
-export type MergeChunk = { type: 'ok'; lines: string[] } | ({ type: 'conflict' } & ConflictRegion);
-export type Diff3Result = { clean: true; text: string } | { clean: false; chunks: MergeChunk[]; regions: ConflictRegion[] };
+type MergeChunk = { type: 'ok'; lines: string[] } | ({ type: 'conflict' } & ConflictRegion);
+type Diff3Result = { clean: true; text: string } | { clean: false; chunks: MergeChunk[]; regions: ConflictRegion[] };
 
 type Hunk = { oStart: number; oEnd: number; xStart: number; xEnd: number };
 type SideHunk = Hunk & { side: 'local' | 'remote' };
 
 const MAX_EDIT_DISTANCE = 2000;
 
-export const splitLines = (text: string): string[] => {
+const splitLines = (text: string): string[] => {
   const lines = text.match(/[^\n]*\n|[^\n]+$/g);
   return lines ?? [];
 };

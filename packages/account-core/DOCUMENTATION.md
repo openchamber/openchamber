@@ -27,6 +27,13 @@ It also owns the key ceremonies and the key runtime both the server and the phon
 
 ## Decisions
 
+### Why the package entry lists its exports
+
+`src/index.ts` lists the symbols consumers import and the types their generated
+declarations reference. Helpers shared only between modules in this package
+use relative imports, so adding an export to one module does not add it to the
+package contract.
+
 ### Why canonical JSON is checked by re-serializing, not by a custom parser
 
 A hand-written strict parser is more code to keep identical across runtimes. Parsing with `JSON.parse`, validating with the schema and comparing `JSON.stringify` of the result with the input gives the same guarantee (one byte form per document, no duplicate keys) with the engine's own JSON implementation, which behaves the same in V8 and JavaScriptCore.

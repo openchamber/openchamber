@@ -28,7 +28,7 @@ const hostOf = (url: string) => {
   }
 };
 
-export const isPrivateAddress = (url: string) => {
+const isPrivateAddress = (url: string) => {
   const host = hostOf(url);
   return host !== null && (isLoopback(host) || privateIpv4(host) !== null || host.endsWith('.local') || host.endsWith('.lan'));
 };
@@ -64,10 +64,12 @@ export const machineDetails = (machine: Machine, t: Translate) => {
   };
 };
 
-export type MachineNotice = 'offline' | 'revoked' | null;
+type MachineNotice = 'offline' | 'revoked' | 'account-access-revoked' | null;
 
 export const machineNotice = (machine: Machine | null): MachineNotice => {
-  if (!machine?.linked || machine.removal === 'pending') return null;
+  if (!machine || machine.removal === 'pending') return null;
+  if (machine.errorCode === 'account_access_revoked') return 'account-access-revoked';
+  if (!machine.linked) return null;
   if (machine.reach === 'refused' && machine.errorCode === 'node_refused') return 'revoked';
   if (machine.reach === 'unreachable' && machine.errorCode !== 'ssh_not_connected') return 'offline';
   return null;

@@ -2,7 +2,7 @@ import React from 'react';
 
 import type { AccountStorageBackend, PlanConflict } from '@/lib/account/storage';
 
-export type PlanConflictView = { state: 'loading' } | { state: 'gone' } | { state: 'ready'; conflict: PlanConflict };
+type PlanConflictView = { state: 'loading' } | { state: 'gone' } | { state: 'ready'; conflict: PlanConflict };
 
 export const usePlanConflict = (backend: AccountStorageBackend | null, key: string | null): PlanConflictView => {
   const [view, setView] = React.useState<PlanConflictView>({ state: 'loading' });

@@ -13,7 +13,7 @@ const withIdentity = (entry, built) => {
 
 const storedHosts = (entries) => (Array.isArray(entries) ? entries : []).map((entry) => withIdentity(entry, buildStoredHostEntry(entry))).filter(Boolean);
 
-export const machinesDirectory = (settingsFilePath) => path.join(path.dirname(settingsFilePath), 'nodes');
+const machinesDirectory = (settingsFilePath) => path.join(path.dirname(settingsFilePath), 'nodes');
 
 export const createDesktopMachines = ({ settingsFilePath, sanitizeSshInstance, onWindowsChanged = () => {}, onMachinesRemoved = () => {}, log = console }) => {
   const directory = machinesDirectory(settingsFilePath);

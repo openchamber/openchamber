@@ -1,7 +1,7 @@
 import { normalizeEnrolmentCode } from '../enrolment.ts';
 
-export type AddDeviceLink = { type: 'add-device'; accountId: string; enrolmentId: string; code: string };
-export type JoinAccountLink = { type: 'join-account'; accountId: string; code: string };
+type AddDeviceLink = { type: 'add-device'; accountId: string; enrolmentId: string; code: string };
+type JoinAccountLink = { type: 'join-account'; accountId: string; code: string };
 export type AccountLink = AddDeviceLink | JoinAccountLink;
 
 const SCHEME = 'openchamber:';

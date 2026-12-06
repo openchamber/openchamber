@@ -210,7 +210,7 @@ export const accountPagesI18n = {
     'chat.sharedPage.account.keysChangedSincePage': 'Ses clés ont changé depuis cette page. Comparez le code de sa page la plus récente.',
     'chat.sharedPage.draft.summary': 'Résumé que voit l’expéditeur',
     'chat.sharedPage.draft.technical': 'Détails techniques',
-    'chat.sharedPage.draft.action': 'Action',
+    'chat.sharedPage.draft.action': 'Action choisie',
     'chat.sharePage.contact.scan': 'Scanner le code',
     'chat.sharePage.contact.scanMismatch': 'Ces codes ne correspondent pas. N’envoyez rien avant d’en connaître la raison.',
     'chat.sharePage.contact.scanInvalid': 'Ce QR n’est pas un code de sécurité.',

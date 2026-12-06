@@ -231,12 +231,6 @@ export function MachineRow({ machine, controls = [], onChange, onSetUpAccount, o
                 </DropdownMenuSub>
               )
             )}
-            {accountWindow && (
-              <>
-                <DropdownMenuItem disabled={accountWindow.disabled} onClick={accountWindow.open}>{t('settings.machines.window.switch')}</DropdownMenuItem>
-                {machine && <DropdownMenuSeparator />}
-              </>
-            )}
             {controls.map((entry) => (
               <React.Fragment key={entry.address}>
                 {controls.length > 1 && <DropdownMenuLabel dir="ltr" className="truncate typography-micro text-muted-foreground">{entry.address}</DropdownMenuLabel>}
@@ -251,7 +245,12 @@ export function MachineRow({ machine, controls = [], onChange, onSetUpAccount, o
                 <DropdownMenuItem onClick={entry.edit}>{t('settings.machines.window.edit')}</DropdownMenuItem>
               </React.Fragment>
             ))}
-            {machine && primary && <DropdownMenuSeparator />}
+            {accountWindow && (
+              <DropdownMenuItem disabled={accountWindow.disabled} onClick={accountWindow.open}>
+                {t(primary ? 'settings.machines.window.reconnect' : 'settings.machines.window.switch')}
+              </DropdownMenuItem>
+            )}
+            {machine && (primary || accountWindow) && <DropdownMenuSeparator />}
             {machine && <DropdownMenuItem onClick={() => { setName(displayName); setDialog('rename'); }}>{t('settings.machines.rename')}</DropdownMenuItem>}
             {hub && online && hub.slots && (
               <DropdownMenuItem onClick={() => { setSlotCount(hub.slots?.total ?? 1); setDialog('slots'); }}>{t('settings.machines.slotsEdit')}</DropdownMenuItem>
@@ -287,7 +286,9 @@ export function MachineRow({ machine, controls = [], onChange, onSetUpAccount, o
       {notice && (
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 ps-6 pb-1.5">
           <span dir="auto" className="typography-meta text-[var(--status-error-text)]">
-            {t(noticeKey, { name: displayName })}
+            {notice === 'account-access-revoked'
+              ? t('settings.machines.error.account_access_revoked', { machine: displayName })
+              : t(noticeKey, { name: displayName })}
           </span>
           {notice === 'revoked' && !fromAccount && onPairAgain && (
             <Button type="button" size="xs" variant="outline" onClick={onPairAgain}>{t('settings.machines.pairAgain')}</Button>

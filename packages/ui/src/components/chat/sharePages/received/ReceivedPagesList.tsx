@@ -69,11 +69,10 @@ export function ReceivedPageRow({ page, onOpen }: { page: ReceivedPageItem; onOp
               {page.sender.contact === 'unconfirmed' ? <NotComparedBadge /> : null}
             </>
           ) : <span dir="ltr" className="min-w-0 shrink truncate">{page.host}</span>}
-          <span aria-hidden>·</span>
-          <span className="flex min-w-0 items-center gap-1" style={look.color ? { color: look.color } : undefined}>
-            <Icon name={look.icon} className="size-3.5 shrink-0" />
-            <span className="truncate">{t(look.key)}</span>
-          </span>
+        </span>
+        <span className="flex w-full min-w-0 items-start gap-1 text-xs text-muted-foreground" style={look.color ? { color: look.color } : undefined}>
+          <Icon name={look.icon} className="size-3.5 shrink-0" />
+          <span className="min-w-0 wrap-anywhere">{t(look.key)}</span>
         </span>
         {page.sender?.contact === 'keys-changed' ? (
           <span className="flex w-full min-w-0 items-center gap-1 text-xs text-[var(--status-warning)]">

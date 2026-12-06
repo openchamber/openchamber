@@ -1,6 +1,6 @@
 const REPLY_START_GAP_PX = 16;
 
-export interface FollowStop {
+interface FollowStop {
     readonly element: HTMLElement;
     readonly limit: number;
     readonly bottom: number;

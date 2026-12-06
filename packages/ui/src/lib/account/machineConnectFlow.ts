@@ -9,7 +9,7 @@ export type MachineConnector = (machine: AccountMachine, granted: MachineGrant) 
 
 export type MachineConnectProblem = 'failed' | 'route_refused' | MachineRefusal;
 
-export type MachineConnectResult = 'connected' | 'cancelled' | 'approval' | 'stale' | MachineConnectProblem;
+type MachineConnectResult = 'connected' | 'cancelled' | 'approval' | 'stale' | MachineConnectProblem;
 
 export type MachineConnectDeps = {
   grant: (accountId: string, target: MachineTarget) => Promise<AccountActionResult<ConnectGrantResult>>;

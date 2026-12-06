@@ -17,7 +17,7 @@ export type PlanSummaryText = {
   many: (count: number, steps: string, excerpt: string) => string;
 };
 
-export const answerExcerpt = (text: string): string => {
+const answerExcerpt = (text: string): string => {
   const flat = text.replace(/\s+/g, ' ').trim();
   const characters = Array.from(flat);
   return characters.length > EXCERPT_LENGTH ? `${characters.slice(0, EXCERPT_LENGTH - 1).join('').trimEnd()}…` : flat;

@@ -119,7 +119,7 @@ describe('importDesktopHostFromAccount', () => {
     });
     const lanUrl = host.url.toString();
     try {
-      const saved = { id: 'saved-1', label: 'Old label', url: 'http://198.51.100.1:57123/', instanceId: 'instance-1' };
+      const saved = { id: 'saved-1', label: 'Old label', url: 'http://198.51.100.1:57123/', instanceId: 'instance-1', clientToken: 'stale-token', nodeId: 'node-1' };
       const imported = await withDesktopBridge(installIdBridge, () => importDesktopHostFromAccount(machineWith(lanUrl), granted, [saved]));
       expect(lanPaths).toEqual([]);
       expect(bodies).toHaveLength(1);
@@ -128,7 +128,7 @@ describe('importDesktopHostFromAccount', () => {
         body: { grant: 'oc_grant_abc', proof: granted.proof, clientKind: 'desktop', dedupeKey: 'desktop:install-1', usesRelay: true },
       });
       expect(imported.hostId).toBe('saved-1');
-      expect(imported.hosts).toEqual([{ id: 'saved-1', label: 'Studio Mac', url: lanUrl, apiUrl: lanUrl, clientToken: 'issued-token', relay, instanceId: 'instance-1' }]);
+      expect(imported.hosts).toEqual([{ id: 'saved-1', label: 'Studio Mac', url: lanUrl, apiUrl: lanUrl, clientToken: 'issued-token', relay, instanceId: 'instance-1', nodeId: 'node-1' }]);
     } finally {
       host.close();
       nextTunnel = null;

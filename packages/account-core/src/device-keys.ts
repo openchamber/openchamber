@@ -1,9 +1,9 @@
 import { z } from 'zod';
 
-import { aad, toBase64Url } from './bytes.ts';
+import { toBase64Url } from './bytes.ts';
 import { fail } from './errors.ts';
 import { base64UrlBytesSchema } from './json.ts';
-import { LABEL, owned, sha256 } from './kdf.ts';
+import { owned, sha256 } from './kdf.ts';
 
 const coordinateSchema = base64UrlBytesSchema(32);
 
@@ -25,7 +25,7 @@ export const exportEcPrivateJwk = async (key: CryptoKey): Promise<EcPrivateJwk> 
   toEcPrivateJwk(await crypto.subtle.exportKey('jwk', key));
 
 export const PUBLIC_KEY_BYTES = 65;
-export const SIGNATURE_BYTES = 64;
+const SIGNATURE_BYTES = 64;
 
 export interface DeviceKeys {
   encPublicKey: Uint8Array;
@@ -98,9 +98,6 @@ export const publicKeyFromPrivateJwk = async (jwk: EcPrivateJwk, kind: 'ecdh' | 
   const publicJwk = { kty: jwk.kty, crv: jwk.crv, x: jwk.x, y: jwk.y };
   return exportRawPublicKey(await crypto.subtle.importKey('jwk', publicJwk, kind === 'ecdh' ? ECDH : ECDSA, true, kind === 'ecdh' ? [] : ['verify']));
 };
-
-export const signWithAad = (signer: Signer, label: string, bytes: Uint8Array): Promise<Uint8Array> =>
-  signer.sign(aad(`${LABEL} ${label}`, bytes));
 
 export const softwareDeviceKeys = async (encryption: CryptoKeyPair, signing: CryptoKeyPair): Promise<DeviceKeys> => ({
   encPublicKey: await exportRawPublicKey(encryption.publicKey),

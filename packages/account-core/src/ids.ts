@@ -26,5 +26,4 @@ export const isNamespace = (value: string): boolean => NAMESPACE.test(value);
 export const newIncarnation = (): string => toBase64Url(randomBytes(16));
 export const newEnrolmentId = (): string => toBase64Url(randomBytes(18));
 export const accountKeyspace = (accountId: string): string => assertKeyspaceId(`acct:${accountId}`);
-export const orgAdminKeyspace = (orgId: string): string => assertKeyspaceId(`org:${orgId}:admin`);
 export const isOrgAdminKeyspace = (keyspace: string): boolean => /^org:[A-Za-z0-9_-]+:admin$/.test(keyspace);

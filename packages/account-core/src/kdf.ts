@@ -54,7 +54,7 @@ export const aesGcmDecrypt = async (key: CryptoKey, nonce: Uint8Array, ciphertex
   }
 };
 
-export const assertSecretKey = (key: Uint8Array): Uint8Array =>
+const assertSecretKey = (key: Uint8Array): Uint8Array =>
   key.length === 32 ? key : fail('invalid-input', 'Secret keys are 32 bytes');
 
 export const namespaceDataKey = (adk: Uint8Array, keyspace: string, incarnation: string, namespace: string): Promise<CryptoKey> =>

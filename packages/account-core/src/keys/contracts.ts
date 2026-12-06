@@ -1,7 +1,7 @@
 import type { DeviceKeys } from '../device-keys.ts';
 
 
-export type HeadPinRecord = { seq: number; digest: string };
+type HeadPinRecord = { seq: number; digest: string };
 
 export type KeyspaceRecord = {
   incarnation: string;
@@ -31,7 +31,7 @@ export type PendingEnrolment = {
   matchConfirmed?: boolean | undefined;
 };
 
-export type PendingCeremony = PublishedCeremony | PendingEnrolment;
+type PendingCeremony = PublishedCeremony | PendingEnrolment;
 
 export type AccountKeyState = {
   deviceId: string;

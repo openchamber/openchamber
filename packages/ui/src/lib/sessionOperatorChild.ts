@@ -19,7 +19,7 @@ const OPERATOR_CHILD_RULES = new Map([['question', 'deny'], ['openchamber_secret
 
 const openchamberSchema = z.object({ openchamber: z.record(z.string(), z.json()) });
 
-export type RemoteOwner = z.infer<typeof remoteOwnerLinkSchema>['openchamber']['remoteOwner'];
+type RemoteOwner = z.infer<typeof remoteOwnerLinkSchema>['openchamber']['remoteOwner'];
 
 export const operatorChildRemoteOwner = (metadata: Metadata | undefined): RemoteOwner | undefined => (
   parseMetadata(remoteOwnerLinkSchema, metadata).data?.openchamber.remoteOwner
@@ -29,7 +29,7 @@ export const operatorChildParentId = (metadata: Metadata | undefined): string | 
   operatorChildRemoteOwner(metadata) ? undefined : parseMetadata(operatorChildLinkSchema, metadata).data?.openchamber.parentID
 );
 
-export const isOperatorChildSession = (session: Session | null | undefined): boolean => (
+export const isOperatorChildSession = (session: Pick<Session, 'metadata'> | null | undefined): boolean => (
   operatorChildParentId(session?.metadata) !== undefined || operatorChildRemoteOwner(session?.metadata) !== undefined
 );
 

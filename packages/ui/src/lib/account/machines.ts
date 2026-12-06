@@ -8,7 +8,7 @@ const machineRouteSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('relay'), relayUrl: z.string().url(), serverId: z.string().min(1), hostEncPubJwk: publicJwkSchema, sig: z.string().nullable().catch(null) }),
 ]);
 
-export const accountMachineSchema = z.object({
+const accountMachineSchema = z.object({
   source: z.literal('account'),
   id: z.string().min(1),
   instanceId: z.string().nullable(),
@@ -26,7 +26,7 @@ export const accountMachineSchema = z.object({
 });
 
 export type AccountMachine = z.infer<typeof accountMachineSchema>;
-export type AccountMachineRoute = z.infer<typeof machineRouteSchema>;
+type AccountMachineRoute = z.infer<typeof machineRouteSchema>;
 
 export const machinesAnswerSchema = z.object({ machines: z.array(accountMachineSchema) });
 

@@ -175,7 +175,7 @@ export function registerNodesRoutes(app: Application, { express, getHost, blocke
       res.status(404).json({ error: 'There is no such machine', code: 'node_not_found' });
       return;
     }
-    const renewed = node.source === 'account' && node.reach === 'refused' && node.errorCode === 'node_refused'
+    const renewed = node.source === 'account' && node.reach === 'refused' && (node.errorCode === 'node_refused' || node.errorCode === 'account_access_revoked')
       ? await renewAccountNode?.(node.id, node.serverId)
       : null;
     res.json({ node: renewed ?? node });

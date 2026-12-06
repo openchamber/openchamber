@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 import type { BrowserStepProblem } from '@/lib/account/browserLogin';
 
-export const PROBLEM_KEYS = {
+const PROBLEM_KEYS = {
   removed: 'sessionAuth.account.browser.problem.removed',
   refused: 'sessionAuth.account.browser.problem.refused',
   expired: 'sessionAuth.account.browser.problem.expired',

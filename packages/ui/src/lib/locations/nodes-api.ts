@@ -97,10 +97,6 @@ export function updateMachine(id: string, input: { name: string } | { auto: bool
   });
 }
 
-export function linkMachine(id: string) {
-  return request(`${nodesPath}/link`, z.object({ node: machine.nullable() }), { method: 'POST', body: JSON.stringify({ id }) });
-}
-
 export function retryMachine(id: string) {
   return request(`${machinePath(id)}/retry`, z.object({ node: machine }), { method: 'POST' });
 }
@@ -121,8 +117,6 @@ const autoChoice = z.object({
   directory: z.string().nullable().optional(),
   passed: z.array(z.object({ name: z.string(), reason: z.string() })),
 });
-
-export type AutoChoice = z.infer<typeof autoChoice>;
 
 export function chooseAutoTarget(directory: string, model: string | null, signal?: AbortSignal) {
   return request(`${nodesPath}/auto`, autoChoice, { method: 'POST', body: JSON.stringify({ directory, model }), signal });

@@ -1,12 +1,12 @@
 import type { PushSealPublicJwk } from '@/apps/mobilePushSealKey';
 
-export type PushTarget = { token: string; platform: 'ios' | 'android'; apnsEnv?: 'sandbox' | 'production' };
+type PushTarget = { token: string; platform: 'ios' | 'android'; apnsEnv?: 'sandbox' | 'production' };
 
 type PushDeviceBody = { token: string; platform: 'ios' | 'android'; sealPublicJwk: PushSealPublicJwk; apnsEnv?: 'sandbox' | 'production' };
 
 type SignedInDevice = { deviceId: string; token: string };
 
-export type PhonePushDeps = {
+type PhonePushDeps = {
   notificationsEnabled: () => boolean;
   apiUrl: () => Promise<string | null>;
   devices: (apiUrl: string) => Promise<SignedInDevice[]>;

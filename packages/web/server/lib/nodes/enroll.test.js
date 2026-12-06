@@ -89,7 +89,7 @@ describe('enrollment', () => {
     expect(refused.requests).toEqual([]);
   });
 
-  const startTarget = (serverId, { knowsHubs = true } = {}) => {
+  const startTarget = (serverId, { knowsHubs = true, exchangeRefusal = null } = {}) => {
     const seen = [];
     const server = http.createServer((req, res) => {
       req.resume();
@@ -98,6 +98,7 @@ describe('enrollment', () => {
         if (req.url === '/api/client-auth/clients/hub-exchange') {
           if (!knowsHubs) return res.writeHead(404).end('Not Found');
           if (req.headers.authorization !== 'Bearer oc_client_device') return res.writeHead(401).end('{}');
+          if (exchangeRefusal) return res.writeHead(403).end(JSON.stringify({ code: exchangeRefusal }));
           return res.writeHead(201).end(JSON.stringify({ ...hubClient, token: 'oc_client_hub' }));
         }
         return res.writeHead(200).end(JSON.stringify(answerAs(serverId, req.url, [])));
@@ -124,6 +125,12 @@ describe('enrollment', () => {
     const target = await startTarget('srv-old', { knowsHubs: false });
     await expect(enrollment(fakeRelay(false)).link({ name: 'Old', serverId: 'srv-old', windows: [{ window: { hostId: 'host-2', url: target.url }, secrets: { clientToken: 'oc_client_device' } }] }))
       .rejects.toMatchObject({ code: 'needs_update' });
+  });
+
+  it('reports a saved window whose account access to link the machine was revoked', async () => {
+    const target = await startTarget('srv-revoked', { exchangeRefusal: 'account_access_revoked' });
+    await expect(enrollment(fakeRelay(false)).link({ name: 'Studio', serverId: 'srv-revoked', windows: [{ window: { hostId: 'host-3', url: target.url }, secrets: { clientToken: 'oc_client_device' } }] }))
+      .rejects.toMatchObject({ code: 'account_access_revoked' });
   });
 
   it('joins a saved window to the machine the hub already holds for that server, without asking for another hub login', async () => {

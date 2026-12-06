@@ -2,7 +2,7 @@ import type { MultiRunIndex, MultiRunSummary } from '@/lib/multirun/runs';
 import type { SessionGroup, SessionNode } from './types';
 
 export type RunEntry = { run: MultiRunSummary; lanes: SessionNode[] };
-export type SidebarEntry = SessionNode | RunEntry;
+type SidebarEntry = SessionNode | RunEntry;
 
 export const isRunEntry = (entry: SidebarEntry): entry is RunEntry => 'run' in entry;
 

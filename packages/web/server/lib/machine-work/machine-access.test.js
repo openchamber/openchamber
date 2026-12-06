@@ -8,6 +8,7 @@ import request from 'supertest';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { registerAccountGrantRoutes } from '../client-auth/account-grant-routes.js';
+import { registerHubExchangeRoute } from '../client-auth/hub-exchange-route.js';
 import { createClientRevoker } from '../client-auth/client-revoker.js';
 import { createRedeemRateLimiter } from '../client-auth/redeem-rate-limit.js';
 import { createRemoteClientAuthRuntime } from '../client-auth/remote-clients.js';
@@ -56,11 +57,22 @@ const makeComputer = async ({ isServer, dataDir }) => {
     reconcileRelay: async () => undefined,
     getServerLabel: () => 'computer',
   });
+  registerHubExchangeRoute(app, {
+    express,
+    uiAuthController: {
+      resolveAuthContext: async (req) => {
+        const client = await clients.authenticateBearerToken(req.headers.authorization?.slice('Bearer '.length), req);
+        return client ? { type: 'client', clientId: client.clientId, client: client.client } : null;
+      },
+    },
+    remoteClientAuthRuntime: clients,
+    refusesClientKind: () => false,
+  });
   access.registerRoutes(app, express, async (token, req) => (await clients.authenticateBearerToken(token, req))?.client ?? null);
   const redeem = (clientKind, deviceKind = 'desktop') => request(app).post('/api/client-auth/account-grant/redeem').send({ grant: `${GRANT}-${deviceKind}`, clientKind, hubServerId: clientKind === 'hub' ? HUB : undefined });
   const signedIn = async (token) => (await clients.authenticateBearerToken(token)) !== null;
   const legacy = (deviceId) => clients.createClient({ clientKind: 'desktop', authMethod: 'account-grant', accountId: 'account-1', accountDeviceId: deviceId, proofDeviceId: deviceId });
-  return { dir, app, access, clients, redeem, signedIn, legacy, deviceKinds };
+  return { dir, app, access, clients, revoker, redeem, signedIn, legacy, deviceKinds };
 };
 
 describe('letting the account\'s other machines use this computer', () => {
@@ -91,6 +103,53 @@ describe('letting the account\'s other machines use this computer', () => {
 
     expect(hub.status).toBe(200);
     expect(await computer.signedIn(hub.body.clientToken)).toBe(true);
+  });
+
+  it.each([['hub', 'desktop'], ['desktop', 'hub']])('revokes %s account access without blocking %s access from the same device', async (revokedKind, keptKind) => {
+    const computer = await makeComputer({ isServer: true });
+    const { body: revoked } = await computer.redeem(revokedKind).expect(200);
+    const { body: kept } = await computer.redeem(keptKind).expect(200);
+    expect(await computer.signedIn(revoked.clientToken)).toBe(true);
+    expect(await computer.signedIn(kept.clientToken)).toBe(true);
+    const windowId = (revokedKind === 'desktop' ? revoked : kept).client.id;
+    const exchange = { clientKind: 'hub', authMethod: 'account-grant', dedupeKey: `hub:${HUB}other`, issuedBy: windowId };
+    const exchanged = await computer.clients.createClient(exchange);
+    expect(await computer.signedIn(exchanged.token)).toBe(true);
+
+    await computer.revoker.revoke([revoked.client.id], 'client access revoked', true);
+    const restarted = await makeComputer({ isServer: true, dataDir: computer.dir });
+    expect(await restarted.signedIn(revoked.clientToken)).toBe(false);
+    expect(await restarted.signedIn(kept.clientToken)).toBe(true);
+    expect(await restarted.signedIn(exchanged.token)).toBe(false);
+    const denied = await restarted.redeem(revokedKind).expect(403);
+    expect(denied.body.code).toBe('account_access_revoked');
+    if (revokedKind === 'hub') {
+      const refused = await request(restarted.app).post('/api/client-auth/clients/hub-exchange')
+        .set('authorization', `Bearer ${kept.clientToken}`).send({ hubServerId: HUB }).expect(403);
+      expect(refused.body.code).toBe('account_access_revoked');
+    }
+    const renewed = await restarted.redeem(keptKind).expect(200);
+    expect(await restarted.signedIn(renewed.body.clientToken)).toBe(true);
+  });
+
+  it('keeps a legacy account denial blocking both hub and window grants after a rewrite', async () => {
+    const computer = await makeComputer({ isServer: true });
+    const { body: hub } = await computer.redeem('hub').expect(200);
+    const { body: window } = await computer.redeem('desktop').expect(200);
+    await computer.revoker.revoke([hub.client.id], 'client access revoked');
+    const storePath = path.join(computer.dir, 'clients.json');
+    const store = JSON.parse(await fs.readFile(storePath, 'utf8'));
+    store.clients[0].denyAccountAccess = true;
+    await fs.writeFile(storePath, JSON.stringify(store));
+
+    const restarted = await makeComputer({ isServer: true, dataDir: computer.dir });
+    expect(await restarted.signedIn(window.clientToken)).toBe(false);
+    await restarted.clients.createClient({ label: 'Paired device', authMethod: 'pairing' });
+    await restarted.revoker.revoke([hub.client.id], 'client access revoked again', true);
+    for (const kind of ['hub', 'desktop']) {
+      const denied = await restarted.redeem(kind).expect(403);
+      expect(denied.body.code).toBe('account_access_revoked');
+    }
   });
 
   it('turning it off revokes the account hubs already in, and only a person here can change it', async () => {

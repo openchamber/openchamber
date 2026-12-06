@@ -15,7 +15,7 @@ export const accountDevicesOf = (accounts: readonly AccountKeys[]): AccountDevic
   };
 };
 
-export type OtherRunner = { id: string; name: string | null };
+type OtherRunner = { id: string; name: string | null };
 
 export const otherRunnerOf = (task: ScheduledTask, devices: AccountDevices | null): OtherRunner | null => {
   const runsOn = task.runsOn;
