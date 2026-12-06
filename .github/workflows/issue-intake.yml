@@ -203,15 +203,23 @@ jobs:
 
           # The agent posts nothing itself: its last message is the comment.
           # `opencode run` can end without one (a refused tool, an empty
-          # completion), so retry once, then fail the step instead of
-          # reporting a green run that did nothing.
+          # completion), or the comment can lack a type label in its trailer,
+          # so retry once. A comment without a type is still posted, and the
+          # type check at the end marks the issue `needs-triage`.
           final_message() {
             jq -Rrs '[split("\n")[] | fromjson? | select(.type == "text")] as $texts
               | ($texts | last | .part.messageID) as $message
               | [$texts[] | select(.part.messageID == $message) | .part.text] | join("\n\n")' "$1"
           }
 
+          trailer_pattern='^[[:space:]]*<!-- intake (\{.*\}) -->[[:space:]]*$'
+          has_type_label() {
+            grep -E "$trailer_pattern" "$1" | tail -n 1 | sed -E "s/${trailer_pattern}/\\1/" \
+              | jq -e '.duplicate == true or ((.labels // []) | any(.[]; . == "bug" or . == "enhancement" or . == "documentation" or . == "question"))' > /dev/null 2>&1
+          }
+
           output="$RUNNER_TEMP/intake.jsonl"
+          comment="$RUNNER_TEMP/intake-message.md"
           marker='**For the maintainer:**'
           status=0
           for attempt in 1 2; do
@@ -221,12 +229,15 @@ jobs:
 
             message="$(final_message "$output")"
             if [[ "$message" == *"$marker"* ]]; then
-              printf '%s\n' "${marker}${message#*"$marker"}" > "$RUNNER_TEMP/intake-message.md"
-              exit 0
+              printf '%s\n' "${marker}${message#*"$marker"}" > "$comment"
+              has_type_label "$comment" && exit 0
+              echo "::warning::attempt ${attempt} wrote an intake comment without a type label"
+            else
+              echo "::warning::attempt ${attempt} ended without an intake comment (opencode run exit ${status})"
             fi
-
-            echo "::warning::attempt ${attempt} ended without an intake comment (opencode run exit ${status})"
           done
+
+          [ -s "$comment" ] && exit 0
 
           echo "::error::issue-intake finished without a comment for #${ISSUE_NUMBER} (last opencode run exit ${status})"
           exit 1
@@ -272,3 +283,33 @@ jobs:
           if [ "$duplicate" = "true" ]; then
             gh issue close "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --reason "not planned"
           fi
+
+      - name: Mark issue without a type label
+        # Runs even if the model or the label write failed: an issue with no
+        # type is missing from every label filter, so it gets `needs-triage`.
+        if: ${{ !cancelled() && steps.app-token.outcome == 'success' }}
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+        run: |
+          labels="$(gh issue view "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --json state,labels --jq 'select(.state == "OPEN") | .labels[].name, "open"')" || {
+            echo "::error::Could not read the labels of issue #${ISSUE_NUMBER}"
+            exit 1
+          }
+          # A closed issue, such as a duplicate intake just closed, needs no type.
+          grep -qxF open <<< "$labels" || exit 0
+
+          if grep -qxE 'bug|enhancement|documentation|question' <<< "$labels"; then
+            if grep -qxF needs-triage <<< "$labels"; then
+              gh issue edit "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --remove-label needs-triage
+            fi
+            exit 0
+          fi
+
+          if ! gh label list --repo "$GITHUB_REPOSITORY" --search needs-triage --json name --jq '.[].name' | grep -qxF needs-triage; then
+            gh label create needs-triage --repo "$GITHUB_REPOSITORY" --color d93f0b \
+              --description "Intake set no type. Pick bug, enhancement, documentation or question."
+          fi
+          gh issue edit "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --add-label needs-triage
+          echo "::error::Issue #${ISSUE_NUMBER} has no type label; marked needs-triage"
+          exit 1

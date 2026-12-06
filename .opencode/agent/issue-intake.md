@@ -34,7 +34,7 @@ The source is the checkout itself; `changelog/unreleased.md` lists fixes not yet
 
 1. **Read the issue** from `.oc-context/issue.md` and skim the linked items.
 2. **Duplicate check first.** Read the candidates in `linked/`, then search `issues.tsv` for other issues describing the same failure (key error strings, the area's words). An item found only in `issues.tsv` you judge by its title and body excerpt. A duplicate is closed, not investigated: the comment names the original and what, if anything, this report adds, and the trailer sets `"duplicate": true`. Stop there.
-3. **Already fixed check.** If the described behavior matches a fix already merged (search `changelog/unreleased.md` and `commits.txt`), say so with the commit hash, ask the reporter to retry on the next release or current main, and stop after the comment.
+3. **Already fixed check.** If the described behavior matches a fix already merged (search `changelog/unreleased.md` and `commits.txt`), say so with the commit hash, ask the reporter to retry on the next release or current main, and finish with the comment and trailer.
 4. **Classify and label.** Labels are a filter for the maintainer, not a record of your reading. Pick only names that exist in `labels.tsv`:
    - one of `bug` / `enhancement` / `documentation` / `question`;
    - at most one `area:*` and one `platform:*`, only when unambiguous;
@@ -72,7 +72,7 @@ Then, keeping the whole comment under ~2,500 characters:
 
 No thanks-for-the-detailed-report preambles, no restating the reporter's own text back at them, no announcing which labels you set, no boilerplate closing lines. If the reporter's own analysis is correct, say "your analysis is right" and add only what is new.
 
-The last line of the message is the trailer the workflow reads and removes before posting, on a single line:
+End every comment with the trailer below, including duplicates and already-fixed issues. Its `labels` array must include one type from `labels.tsv`: `bug`, `enhancement`, `documentation`, or `question`. The workflow removes the trailer before posting.
 
 ```
 <!-- intake {"labels":["bug","area:chat"],"duplicate":false} -->
