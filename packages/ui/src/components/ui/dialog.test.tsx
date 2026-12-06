@@ -14,6 +14,7 @@ Object.assign(globalThis, {
 // React DOM reads the DOM when imported, so it goes in first.
 const { createRoot } = await import('react-dom/client');
 const { Dialog, DialogContent } = await import('./dialog');
+const { OverlayContainerContext } = await import('./overlay-container');
 const { I18nProvider } = await import('@/lib/i18n');
 
 let reactRoot: Root | null = null;
@@ -48,5 +49,23 @@ describe('DialogContent', () => {
     const full = await popupFor(true);
     expect(full?.classList.contains('pwa-dialog-content')).toBe(false);
     expect(full?.classList.contains('oc-window-corners')).toBe(false);
+  });
+
+  test('a dialog opened by a screen that provides itself as the overlay container renders inside that screen', async () => {
+    // Issue 8217: the instance switcher opened in document.body, under the server unavailable screen that covers it.
+    const screen = document.createElement('div');
+    document.body.appendChild(screen);
+    reactRoot = createRoot(document.body.appendChild(document.createElement('div')));
+    await act(async () => reactRoot?.render(
+      <I18nProvider>
+        <OverlayContainerContext.Provider value={screen}>
+          <Dialog open>
+            <DialogContent aria-label="Window">Body</DialogContent>
+          </Dialog>
+        </OverlayContainerContext.Provider>
+      </I18nProvider>,
+    ));
+    expect(screen.querySelector('[data-slot="dialog-content"]')).not.toBeNull();
+    expect(screen.querySelector('[data-slot="dialog-overlay"]')).not.toBeNull();
   });
 });

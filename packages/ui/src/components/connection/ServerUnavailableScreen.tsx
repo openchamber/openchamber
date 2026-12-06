@@ -3,6 +3,7 @@ import { AuthShell } from '@/components/auth/SessionAuthGate';
 import { DesktopHostSwitcherInline } from '@/components/desktop/DesktopHostSwitcher';
 import { toast } from '@/components/ui';
 import { Button } from '@/components/ui/button';
+import { OverlayContainerContext } from '@/components/ui/overlay-container';
 import { Spinner } from '@/components/ui/spinner';
 import type { RuntimeAPIs } from '@/lib/api/types';
 import { copyTextToClipboard } from '@/lib/clipboard';
@@ -28,8 +29,9 @@ const ServerUnavailableNotice: React.FC<{ unavailable: ServerUnavailability; set
   const { t } = useI18n();
   const checking = useServerAvailabilityStore((state) => state.checking);
   const [busy, setBusy] = React.useState<'restart' | 'logs' | null>(null);
+  const [screen, setScreen] = React.useState<HTMLDivElement | null>(null);
   const restart = restartActionFor(unavailable);
-  const remoteDesktop = isDesktopShell() && !isVSCodeRuntime() && restart === null;
+  const remoteDesktop = isDesktopShell() && !isVSCodeRuntime() && !isDesktopLocalOriginActive();
 
   const runRestart = async () => {
     setBusy('restart');
@@ -61,7 +63,7 @@ const ServerUnavailableNotice: React.FC<{ unavailable: ServerUnavailability; set
       : t('connection.unavailable.server.remoteDescription');
 
   return (
-    <div className="fixed inset-0 z-[9998]" role="alertdialog" aria-modal="true" aria-labelledby="server-unavailable-title">
+    <div ref={setScreen} className="fixed inset-0 z-[9998]" role="alertdialog" aria-modal="true" aria-labelledby="server-unavailable-title">
       <AuthShell>
         <div className="flex w-full max-w-xs flex-col items-center gap-6 text-center">
           <div className="space-y-2">
@@ -87,7 +89,9 @@ const ServerUnavailableNotice: React.FC<{ unavailable: ServerUnavailability; set
           </div>
           {remoteDesktop ? (
             <div className="w-full">
-              <DesktopHostSwitcherInline />
+              <OverlayContainerContext.Provider value={screen}>
+                <DesktopHostSwitcherInline />
+              </OverlayContainerContext.Provider>
             </div>
           ) : null}
         </div>

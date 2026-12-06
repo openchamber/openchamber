@@ -13,13 +13,14 @@
 - A runtime switch while a check is in flight discards that answer and starts the new runtime's grace period.
 - The desktop window on its own local server never shows the screen while main is still starting that server. Main holds the window's requests to the server's address until it listens, so a health request then times out instead of being refused; until the server has answered once in this page, or main reported it already started when the page loaded (`__OPENCHAMBER_LOCAL_SERVER_STARTED__`), that timeout reads as starting. A startup that fails ends the app in main, so only a server that was up and went away shows the screen.
 - The app stays mounted under the screen, cached content included, and the screen leaves on its own once the connection is back. While it shows, the startup recovery screen does not replace the app.
+- A desktop window on a remote host offers the host switcher under either verdict: with that host's OpenCode down, Restart OpenCode may not bring it back from here, and the way out is another host. The switcher's dialogs and tooltips render inside the screen (`OverlayContainerContext`), because the screen sits above everything portalled to `document.body`.
 
 ## Actions per runtime
 
 | Runtime | OpenCode down | OpenChamber down |
 |---|---|---|
 | Desktop, local server | Restart OpenCode (server reload route) | Restart OpenChamber (`desktop_restart`) |
-| Desktop, remote host | Restart OpenCode | Host switcher; nothing to restart from here |
+| Desktop, remote host | Restart OpenCode, host switcher | Host switcher; nothing to restart from here |
 | Web, hosted mobile | Restart OpenCode | Check again only |
 | Capacitor | Restart OpenCode | Check again only |
 | VS Code | Restart through the extension (`settings.restartOpenCode`) | Same |
