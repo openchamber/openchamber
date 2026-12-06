@@ -51,6 +51,16 @@ export const parseRemoteBranchRef = (value: string): { remote: string; branch: s
   };
 };
 
+export const requireValidBranchName = async (
+  raw: (args: string[]) => Promise<string>,
+  branchName: string,
+): Promise<string> => {
+  await raw(['check-ref-format', '--branch', branchName]).catch(() => {
+    throw Object.assign(new Error('Invalid branch name'), { statusCode: 400 });
+  });
+  return branchName;
+};
+
 export const existingBranchLocalRefs = (existingBranch: string) => {
   const requested = String(existingBranch || '').trim();
   if (!requested) return [];
