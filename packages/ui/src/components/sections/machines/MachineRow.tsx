@@ -25,32 +25,50 @@ const reachTone = {
   refused: 'bg-[var(--status-error-background)] text-[var(--status-error-text)]',
 } satisfies Record<Machine['reach'], string>;
 
+export interface MachineWindowControls {
+  label: string;
+  address: string;
+  status: { reach: Machine['reach']; text: string } | null;
+  isDefault: boolean;
+  connection?: { connected: boolean; toggle: () => void };
+  switchTo: () => void;
+  openWindow: () => void;
+  setDefault: () => void;
+  edit: () => void;
+  remove: () => Promise<void>;
+}
+
 interface MachineRowProps {
-  machine: Machine;
+  machine: Machine | null;
+  controls?: MachineWindowControls;
   onChange: (id: string, change: (previous: Machine | undefined) => Machine | null | undefined) => void;
 }
 
-export function MachineRow({ machine, onChange }: MachineRowProps) {
+export function MachineRow({ machine, controls, onChange }: MachineRowProps) {
   const { t } = useI18n();
   const { isMobile } = useDeviceInfo();
   const [dialog, setDialog] = React.useState<'rename' | 'remove' | 'slots' | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [name, setName] = React.useState('');
   const [slotCount, setSlotCount] = React.useState(1);
-  const direct = machine.routes.find((route) => route.kind === 'direct');
-  const openUrl = direct?.url ?? undefined;
-  const online = machine.reach === 'online';
-  const routes = new Set(machine.routes.map((route) => route.kind));
-  const routeLabels = Array.from(routes, (kind) => {
-    const address = machine.routes.filter((route) => route.kind === kind).map((route) => route.label).join(', ');
+  const hub = machine?.linked ? machine : null;
+  const displayName = machine?.name ?? controls?.label ?? '';
+  const direct = machine?.routes.find((route) => route.kind === 'direct');
+  const openUrl = controls ? undefined : direct?.url ?? undefined;
+  const online = hub?.reach === 'online';
+  const routeLabels = hub ? Array.from(new Set(hub.routes.map((route) => route.kind)), (kind) => {
+    const address = hub.routes.filter((route) => route.kind === kind).map((route) => route.label).join(', ');
     const label = t(`settings.machines.route.${kind}`, { address });
-    return kind === machine.route ? t('settings.machines.route.active', { route: label }) : label;
-  });
-  const slots = online && machine.slots ? t('settings.machines.slots.free', machine.slots) : null;
-  const details = [...routeLabels, machine.last?.version, slots].filter(Boolean).join(' · ');
-  const error = online ? null : machineErrorText(t, machine.errorCode, machine.error);
-  const satelliteSummary = satelliteSummaryOf(machine.satellite, Date.now());
-  const expandable = machine.projects !== null || machine.satellite.length > 0 || online;
+    return kind === hub.route ? t('settings.machines.route.active', { route: label }) : label;
+  }) : controls ? [controls.address] : [];
+  const slots = hub && online && hub.slots ? t('settings.machines.slots.free', hub.slots) : null;
+  const details = [...routeLabels, hub?.last?.version, slots].filter(Boolean).join(' · ');
+  const needsUpdate = machine !== null && !hub && machine.reach === 'needs_update';
+  const reach = hub || !controls?.status ? machine?.reach ?? 'checking' : controls.status.reach;
+  const reachText = hub || !controls?.status ? t(`settings.machines.reach.${reach}`) : controls.status.text;
+  const error = online || (machine && !hub && controls) ? null : machineErrorText(t, machine?.errorCode, machine?.error ?? null);
+  const satelliteSummary = hub ? satelliteSummaryOf(hub.satellite, Date.now()) : null;
+  const expandable = hub !== null && (hub.projects !== null || hub.satellite.length > 0 || online);
 
   const run = async (work: () => Promise<(previous: Machine | undefined) => Machine | null | undefined>) => {
     if (busy) return;
@@ -59,7 +77,7 @@ export function MachineRow({ machine, onChange }: MachineRowProps) {
     try {
       const change = await work();
       if (!isCurrentRuntime()) return;
-      onChange(machine.id, change);
+      if (machine) onChange(machine.id, change);
       setDialog(null);
     } catch (failure) {
       if (isCurrentRuntime()) {
@@ -75,18 +93,21 @@ export function MachineRow({ machine, onChange }: MachineRowProps) {
     event.preventDefault();
     if (dialog === 'remove') {
       void run(async () => {
-        const { revoked } = await removeMachine(machine.id);
-        if (!revoked) toast.warning(t('settings.machines.removedWithoutRevocation', { name: machine.name }));
+        if (machine) {
+          const { revoked } = await removeMachine(machine.id);
+          if (!revoked) toast.warning(t('settings.machines.removedWithoutRevocation', { name: displayName }));
+        }
+        await controls?.remove();
         return () => null;
       });
     }
-    if (dialog === 'slots') {
+    if (dialog === 'slots' && machine) {
       void run(async () => {
         await updateMachine(machine.id, { slots: slotCount });
         return (previous) => previous && { ...previous, slots: previous.slots && { ...previous.slots, total: slotCount, free: Math.max(0, slotCount - previous.slots.busy) } };
       });
     }
-    if (dialog === 'rename' && name.trim()) {
+    if (dialog === 'rename' && machine && name.trim()) {
       void run(async () => {
         const next = name.trim();
         await updateMachine(machine.id, { name: next });
@@ -105,10 +126,9 @@ export function MachineRow({ machine, onChange }: MachineRowProps) {
           <Icon name="arrow-right-s" className="size-4 shrink-0 text-muted-foreground group-data-[panel-open]:rotate-90 rtl:group-data-[panel-open]:-rotate-90 group-disabled:invisible" />
           <span className="min-w-0 space-y-0.5">
             <span className="flex items-center gap-2">
-              <span dir="auto" className="truncate typography-ui-label" title={machine.name}>{machine.name}</span>
-              <span className={cn('shrink-0 rounded px-1.5 typography-micro', reachTone[machine.reach])}>
-                {t(`settings.machines.reach.${machine.reach}`)}
-              </span>
+              <span dir="auto" className="truncate typography-ui-label" title={displayName}>{displayName}</span>
+              <span className={cn('shrink-0 rounded px-1.5 typography-micro', reachTone[reach])}>{reachText}</span>
+              {controls?.isDefault && <span className="shrink-0 typography-micro text-muted-foreground">{t('desktopHostSwitcher.header.default')}</span>}
               {satelliteSummary && (
                 <span className={cn('shrink-0 rounded px-1.5 typography-micro', satelliteTone[satelliteSummary])}>
                   {satelliteSummary === 'removing' || satelliteSummary === 'sending_files' || satelliteSummary === 'files_refused'
@@ -117,43 +137,60 @@ export function MachineRow({ machine, onChange }: MachineRowProps) {
                 </span>
               )}
             </span>
-            <span className="block truncate typography-meta text-muted-foreground" title={(online ? null : machine.error) ?? details}>
+            <span className="block truncate typography-meta text-muted-foreground" title={(online ? null : machine?.error) ?? details}>
               {error?.text && <span className="text-[var(--status-error-text)]" dir="auto">{error.text}{details && ' · '}</span>}
               <bdi>{details}</bdi>
             </span>
+            {needsUpdate && <span dir="auto" className="block typography-meta text-[var(--status-warning-text)]">{t('settings.machines.updateForSessions', { name: displayName })}</span>}
             {error?.diagnostic && <span className="block truncate typography-meta text-muted-foreground" dir="ltr" title={error.diagnostic}>{error.diagnostic}</span>}
           </span>
         </CollapsibleTrigger>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button type="button" size={isMobile ? 'icon' : 'xs'} variant="ghost" disabled={busy} aria-label={t('settings.machines.actions', { name: machine.name })}>
+            <Button type="button" size={isMobile ? 'icon' : 'xs'} variant="ghost" disabled={busy} aria-label={t('settings.machines.actions', { name: displayName })}>
               <Icon name="more" className="size-4" />
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
-            <DropdownMenuItem onClick={() => { setName(machine.name); setDialog('rename'); }}>{t('settings.machines.rename')}</DropdownMenuItem>
-            {online && machine.slots && (
-              <DropdownMenuItem onClick={() => { setSlotCount(machine.slots?.total ?? 1); setDialog('slots'); }}>{t('settings.machines.slotsEdit')}</DropdownMenuItem>
+            {controls && (
+              <>
+                <DropdownMenuItem onClick={controls.switchTo}>{t('settings.machines.window.switch')}</DropdownMenuItem>
+                <DropdownMenuItem onClick={controls.openWindow}>{t('settings.machines.open')}</DropdownMenuItem>
+                {controls.connection && (
+                  <DropdownMenuItem onClick={controls.connection.toggle}>
+                    {t(controls.connection.connected ? 'settings.remoteInstances.sidebar.actions.disconnect' : 'settings.remoteInstances.sidebar.actions.connect')}
+                  </DropdownMenuItem>
+                )}
+                <DropdownMenuCheckboxItem checked={controls.isDefault} onCheckedChange={() => controls.setDefault()}>{t('settings.machines.window.startHere')}</DropdownMenuCheckboxItem>
+                <DropdownMenuItem onClick={controls.edit}>{t('settings.machines.window.edit')}</DropdownMenuItem>
+                {machine && <DropdownMenuSeparator />}
+              </>
             )}
-            <DropdownMenuCheckboxItem
-              checked={machine.auto}
-              onCheckedChange={(auto) => void run(async () => {
-                await updateMachine(machine.id, { auto });
-                return (previous) => previous && { ...previous, auto };
-              })}
-            >
-              <span>
-                <span className="block">{t('settings.machines.auto')}</span>
-                <span className="block max-w-48 typography-meta text-muted-foreground">{t('settings.machines.autoInfo')}</span>
-              </span>
-            </DropdownMenuCheckboxItem>
-            {!online && (
+            {machine && <DropdownMenuItem onClick={() => { setName(displayName); setDialog('rename'); }}>{t('settings.machines.rename')}</DropdownMenuItem>}
+            {hub && online && hub.slots && (
+              <DropdownMenuItem onClick={() => { setSlotCount(hub.slots?.total ?? 1); setDialog('slots'); }}>{t('settings.machines.slotsEdit')}</DropdownMenuItem>
+            )}
+            {hub && (
+              <DropdownMenuCheckboxItem
+                checked={hub.auto}
+                onCheckedChange={(auto) => void run(async () => {
+                  await updateMachine(hub.id, { auto });
+                  return (previous) => previous && { ...previous, auto };
+                })}
+              >
+                <span>
+                  <span className="block">{t('settings.machines.auto')}</span>
+                  <span className="block max-w-48 typography-meta text-muted-foreground">{t('settings.machines.autoInfo')}</span>
+                </span>
+              </DropdownMenuCheckboxItem>
+            )}
+            {machine && !online && (
               <DropdownMenuItem onClick={() => void run(async () => {
                 const { node } = await retryMachine(machine.id);
                 return () => node;
               })}>{t('settings.machines.retry')}</DropdownMenuItem>
             )}
-            {openUrl && <DropdownMenuItem onClick={() => void openExternalUrl(openUrl)}>{t('settings.machines.open')}</DropdownMenuItem>}
+            {openUrl && <DropdownMenuItem onClick={() => void openExternalUrl(openUrl)}>{t('settings.machines.openTab')}</DropdownMenuItem>}
             <DropdownMenuSeparator />
             <DropdownMenuItem className="text-destructive focus:text-destructive" onClick={() => setDialog('remove')}>
               {t('settings.machines.remove')}
@@ -161,24 +198,24 @@ export function MachineRow({ machine, onChange }: MachineRowProps) {
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
-      {expandable && (
+      {expandable && hub && (
         <CollapsibleContent className="space-y-1.5 pb-2 ps-6">
-          {machine.projects?.length === 0 && <p className="typography-meta text-muted-foreground">{t('settings.machines.projects.empty')}</p>}
-          {machine.projects?.map((project) => (
+          {hub.projects?.length === 0 && <p className="typography-meta text-muted-foreground">{t('settings.machines.projects.empty')}</p>}
+          {hub.projects?.map((project) => (
             <div key={project.directory} className="flex items-baseline gap-2">
               <span dir="auto" title={project.name} className="truncate typography-ui-label">{project.name}</span>
               {project.identity && <span dir="auto" title={project.identity} className="truncate typography-meta text-muted-foreground">{project.identity}</span>}
             </div>
           ))}
-          <SatelliteProjects machine={machine} onChange={onChange} />
+          <SatelliteProjects machine={hub} onChange={onChange} />
         </CollapsibleContent>
       )}
       <Dialog open={dialog !== null} onOpenChange={(open) => { if (!open && !busy) setDialog(null); }}>
         <DialogContent className="sm:max-w-md" showCloseButton={!busy}>
           <DialogHeader>
-            <DialogTitle>{dialog === 'remove' ? t('settings.machines.removeTitle', { name: machine.name }) : dialog === 'slots' ? t('settings.machines.slotsEditTitle', { name: machine.name }) : t('settings.machines.rename')}</DialogTitle>
-            {dialog === 'remove' && <DialogDescription>{t('settings.machines.removeDescription')}</DialogDescription>}
-            {dialog === 'slots' && <DialogDescription>{t('settings.machines.slotsEditDescription', { name: machine.name })}</DialogDescription>}
+            <DialogTitle>{dialog === 'remove' ? t('settings.machines.removeTitle', { name: displayName }) : dialog === 'slots' ? t('settings.machines.slotsEditTitle', { name: displayName }) : t('settings.machines.rename')}</DialogTitle>
+            {dialog === 'remove' && <DialogDescription>{t(controls ? 'settings.machines.removeDescriptionWindow' : 'settings.machines.removeDescription')}</DialogDescription>}
+            {dialog === 'slots' && <DialogDescription>{t('settings.machines.slotsEditDescription', { name: displayName })}</DialogDescription>}
           </DialogHeader>
           <form className="space-y-4" onSubmit={submit}>
             {dialog === 'slots' && (

@@ -9,7 +9,7 @@ import { parsePairingLink } from './pairing-link.js';
 import { installRemoteOpenChamber, listRemoteOpenChambers, shellQuote, startRemoteOpenChamber } from '../ssh/remote-openchamber.js';
 import type { RemoteOpenChamber, RunRemote } from '../ssh/remote-openchamber.js';
 import { parseRelayRoute } from './registry.js';
-import type { NodeEnrollment, NodeRecord, NodeRoute, RelayRoute } from './registry.js';
+import type { MachineWindow, NodeEnrollment, NodeRecord, NodeRoute, RelayRoute, WindowSecrets } from './registry.js';
 import { isPrivateAddress, openRouteConnection, parseJsonAnswer, sendToNode, sshArgs } from './transport.js';
 import type { RouteConnection, RouteContext } from './transport.js';
 
@@ -110,6 +110,21 @@ const createClientWithPassword = async (connection: RouteConnection, password: s
   if (created.status === 403) throw new NodeError('refused_by_policy', 'The machine does not accept hubs');
   const result = created.status === 201 ? parseJsonAnswer(created, createdClientSchema) : null;
   if (!result) throw new NodeError('enroll_failed', `The machine did not issue a token (status ${created.status})`);
+  return { clientId: result.client.id, clientKind: result.client.clientKind, token: result.token };
+};
+
+const exchangeDeviceToken = async (connection: RouteConnection, deviceToken: string, hub: HubIdentity) => {
+  const answer = await sendToNode(connection, {
+    method: 'POST',
+    path: '/api/client-auth/clients/hub-exchange',
+    headers: { authorization: `Bearer ${deviceToken}` },
+    body: JSON.stringify({ hubServerId: hub.serverId, label: hub.label }),
+    timeoutMs: ENROLL_TIMEOUT_MS,
+  });
+  if (answer.status === 401) throw new NodeError('node_refused', 'The machine no longer accepts the token this computer was paired with; connect it again');
+  if (answer.status === 403) throw new NodeError('refused_by_policy', 'The machine does not accept hubs');
+  const result = answer.status === 201 ? parseJsonAnswer(answer, createdClientSchema) : null;
+  if (!result) throw new NodeError('needs_update', 'That OpenChamber is too old to show its sessions here; update it first');
   return { clientId: result.client.id, clientKind: result.client.clientKind, token: result.token };
 };
 
@@ -299,8 +314,50 @@ export function createNodeEnrollment({ hubIdentity, context, installSpec }: { hu
     }
   };
 
-  return { enroll };
+  const link = async (saved: SavedWindow) => {
+    const hub = await hubIdentity();
+    const deviceToken = saved.secrets?.clientToken;
+    let lastError: Error | null = null;
+    for (const route of windowRoutes(saved).filter((candidate) => candidate.kind !== 'relay' || context.relay.allows(candidate))) {
+      try {
+        return await withConnection(route, async (connection) => {
+          const obtain = () => (deviceToken ? exchangeDeviceToken(connection, deviceToken, hub) : createClientWithPassword(connection, null, hub));
+          return withRelayFallback(await enrollOver(route, connection, hub, obtain, saved.serverId ? [saved.serverId] : [], 'desktop', saved.name), connection, null);
+        });
+      } catch (error) {
+        if (error instanceof NodeError && !SKIPPED_CANDIDATE_CODES.has(error.code)) throw error;
+        lastError = error instanceof Error ? error : new Error(String(error));
+      }
+    }
+    throw lastError ?? new NodeError('node_unreachable', 'This computer has no address it can reach the machine by');
+  };
+
+  return { enroll, link };
 }
+
+export interface SavedWindow {
+  name: string;
+  serverId: string;
+  window: MachineWindow;
+  secrets: WindowSecrets | null;
+}
+
+const RELAY_ONLY = /^relay:\/\//i;
+
+export const windowRoutes = ({ window, secrets }: Pick<SavedWindow, 'window' | 'secrets'>): NodeRoute[] => {
+  if (window.ssh) return [{ kind: 'forward', hostId: window.hostId }];
+  const address = (() => {
+    if (RELAY_ONLY.test(window.url)) return null;
+    try {
+      return new URL(window.apiUrl || window.url).origin;
+    } catch {
+      return null;
+    }
+  })();
+  const headers = secrets?.requestHeaders && Object.keys(secrets.requestHeaders).length > 0 ? { headers: secrets.requestHeaders } : {};
+  const relay = window.relay ? parseRelayRoute(window.relay) : null;
+  return [...(address ? [{ kind: 'direct' as const, url: address, ...headers }] : []), ...(relay ? [relay] : [])];
+};
 
 export const revokeOnNode = async (node: NodeRecord, connection: RouteConnection, token: string) => {
   const answer = await sendToNode(connection, {

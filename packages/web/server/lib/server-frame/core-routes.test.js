@@ -6,6 +6,7 @@ import http from 'node:http';
 import { createGitRepositoryCredentialRuntime } from '../git/repository-credential-runtime.js';
 import { createTunnelAuth } from '../tunnels/tunnel-auth.js';
 import { registerAuthAndAccessRoutes, registerCommonRequestMiddleware, registerHttpResponseDiagnostics, registerServerStatusRoutes, registerSettingsUtilityRoutes } from './core-routes.js';
+import { registerHubExchangeRoute } from '../client-auth/hub-exchange-route.js';
 import { createPluginNotificationEmitter, registerNotificationEmitRoutes } from '../notifications/emit-route.js';
 import { createServerDiagnosticJournal } from '../diagnostics/server-journal.js';
 import { createUiAuth } from '../ui-auth/ui-auth.js';
@@ -1292,6 +1293,45 @@ describe('client auth routes', () => {
       .send({ label: 'Mobile' });
     expect(created.status).toBe(201);
     expect(created.body.client.label).toBe('Mobile');
+  });
+
+  it('exchanges a paired device token for a hub token and refuses everything else', async () => {
+    const app = express();
+    let authContext = { type: 'session' };
+    let refusesHub = false;
+    const dependencies = createDependencies({ resolveAuthContext: async () => authContext });
+    const createClient = vi.spyOn(dependencies.remoteClientAuthRuntime, 'createClient');
+    const refusesClientKind = (kind) => refusesHub && kind === 'hub';
+    registerAuthAndAccessRoutes(app, { ...dependencies, refusesClientKind });
+    registerHubExchangeRoute(app, { express, uiAuthController: dependencies.uiAuthController, remoteClientAuthRuntime: dependencies.remoteClientAuthRuntime, refusesClientKind });
+    const hubServerId = 'hub-server-id-0123456789';
+    const exchange = (body = { hubServerId, label: 'Laptop' }) => request(app).post('/api/client-auth/clients/hub-exchange').send(body);
+
+    const desktop = await request(app).post('/api/client-auth/clients').send({ label: 'OpenChamber Desktop', clientKind: 'desktop' });
+    const hub = await request(app).post('/api/client-auth/clients').send({ label: 'Hub', clientKind: 'hub', hubServerId });
+    createClient.mockClear();
+
+    expect((await exchange()).status).toBe(401);
+    authContext = null;
+    expect((await exchange()).status).toBe(401);
+
+    authContext = { type: 'client', clientId: hub.body.client.id, client: hub.body.client };
+    expect((await exchange()).status).toBe(403);
+
+    authContext = { type: 'client', clientId: desktop.body.client.id, client: desktop.body.client };
+    expect((await exchange({ label: 'Laptop' })).status).toBe(400);
+    refusesHub = true;
+    const refused = await exchange();
+    expect(refused.status).toBe(403);
+    expect(refused.body.code).toBe('enterprise_mode');
+    expect(createClient).not.toHaveBeenCalled();
+
+    refusesHub = false;
+    const exchanged = await exchange();
+    expect(exchanged.status).toBe(201);
+    expect(exchanged.body.client.clientKind).toBe('hub');
+    expect(exchanged.body.token).toEqual(expect.any(String));
+    expect(createClient).toHaveBeenCalledWith({ label: 'Laptop', clientKind: 'hub', dedupeKey: `hub:${hubServerId}` });
   });
 
   it('requires UI-session auth for passkey registration management routes', async () => {

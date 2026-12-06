@@ -4,7 +4,7 @@ import type { NodeRecord, NodeRoute } from './registry.js';
 const AUTO_STATUS_MAX_AGE_MS = 10_000;
 const AUTO_STATUS_ASK_MS = 5_000;
 
-const ROUTE_ORDER = { local: 0, direct: 1, ssh: 2, relay: 3 } satisfies Record<NodeRoute['kind'] | 'local', number>;
+const ROUTE_ORDER = { local: 0, direct: 1, ssh: 2, forward: 2, relay: 3 } satisfies Record<NodeRoute['kind'] | 'local', number>;
 
 type AutoCandidate =
   | { kind: 'local'; free: number }

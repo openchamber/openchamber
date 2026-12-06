@@ -62,7 +62,7 @@ async function runNativeWindowScenario({ bundled, scenario, mainUrl, edgeUrl }) 
   const dir = mkdtempSync(join(tmpdir(), 'startup-ssh-'));
   process.on('exit', () => rmSync(dir, { recursive: true, force: true }));
   const host = { id: 'ssh-1', label: 'SSH', url: 'http://127.0.0.1:43001/', clientToken: 'fixture-ssh', requestHeaders: { 'X-Fixture-Ssh': 'remote' } };
-  const settings = { desktopDefaultHostId: scenario === 'environment' ? 'local' : host.id, desktopHosts: [host], desktopSshInstances: scenario === 'fallback' ? [{ id: host.id }] : [], desktopLocalClientToken: 'fixture-local' };
+  const settings = { desktopDefaultHostId: scenario === 'environment' ? 'local' : host.id, desktopHosts: [host], desktopSshInstances: scenario === 'fallback' ? [{ id: host.id, sshCommand: 'ssh fixture' }] : [], desktopLocalClientToken: 'fixture-local' };
   process.env.OPENCHAMBER_DATA_DIR = dir;
   process.resourcesPath = dir;
   process.env.OPENCHAMBER_ELECTRON_DEV = '1';
@@ -133,7 +133,8 @@ async function runNativeWindowScenario({ bundled, scenario, mainUrl, edgeUrl }) 
       // A different default must remain selectable after the failed SSH boot.
       settings.desktopDefaultHostId = 'another-host';
       const otherHost = { id: 'another-host', label: 'Other', url: 'https://other.example.test/', clientToken: 'fixture-other', requestHeaders: { 'X-Fixture-Other': 'other' } };
-      settings.desktopHosts.push(otherHost);
+      const { createDesktopWindows, readDesktopWindowsSync } = await import('@openchamber/web/server/lib/nodes/windows.js');
+      await createDesktopWindows({ directory: join(dir, 'nodes') }).writeHosts([...readDesktopWindowsSync(join(dir, 'nodes')).hosts, otherHost]);
       writeFileSync(`${dir}/settings.json`, JSON.stringify(settings));
       const remote = await reopen();
       const remoteRuntime = { apiBaseUrl: otherHost.url, clientToken: otherHost.clientToken, requestHeaders: otherHost.requestHeaders };

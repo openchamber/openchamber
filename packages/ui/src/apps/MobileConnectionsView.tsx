@@ -14,6 +14,7 @@ import { cn } from '@/lib/utils';
 import { MobileConnectionDebugPanel } from './MobileConnectionDebugPanel';
 import { MobileConnectionHeaders } from './MobileConnectionHeaders';
 import { MobileConnectionHeartbeat } from './MobileConnectionHeartbeat';
+import { MobileHubMachines } from './MobileHubMachines';
 import { useDebugPanelLongPress } from './mobileConnectionDebug';
 import { mobileConnectionInputClass, mobileInputKeyboardProps } from './mobileConnectionUi';
 import {
@@ -434,7 +435,10 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
     <div className="flex min-h-0 flex-1 flex-col gap-3">
       {noticeBanner}
       {leadCard}
-      <div className="mt-auto">{otherList}</div>
+      <div className="mt-auto">
+        {otherList}
+        {liveConnection ? <MobileHubMachines hubLabel={liveConnection.label} connections={connections} onConnect={openAddForm} /> : null}
+      </div>
     </div>
   ) : firstRun);
 

@@ -19,6 +19,7 @@ const satelliteProject = z.object({
 });
 const machine = z.object({
   id: z.string(),
+  linked: z.boolean().default(true),
   name: z.string(),
   serverId: z.string(),
   source: z.string(),
@@ -92,6 +93,10 @@ export function updateMachine(id: string, input: { name: string } | { auto: bool
     method: 'PATCH',
     body: JSON.stringify(input),
   });
+}
+
+export function linkMachine(id: string) {
+  return request(`${nodesPath}/link`, z.object({ node: machine.nullable() }), { method: 'POST', body: JSON.stringify({ id }) });
 }
 
 export function retryMachine(id: string) {

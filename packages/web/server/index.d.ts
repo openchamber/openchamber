@@ -36,6 +36,8 @@ export interface StartWebUiServerOptions {
   exitOnShutdown?: boolean;
   uiPassword?: string | null;
   desktopUpdater?: DesktopUpdater;
+  /** Opens or reuses the desktop's SSH forward for a saved machine and answers its local port. */
+  desktopSshForward?: (hostId: string) => Promise<number | null>;
   desktopClientToken?: string;
   /** App-owned built-in resources outside Electron's ASAR archive. */
   builtInExtensionsDir?: string;

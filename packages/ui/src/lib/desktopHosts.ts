@@ -40,6 +40,8 @@ export type DesktopHost = {
   requestHeaders?: Record<string, string>;
   relay?: DesktopHostRelay;
   sshForwarded?: boolean;
+  nodeId?: string;
+  serverId?: string;
 };
 
 export const relayHostDisplayUrl = (serverId: string): string => `relay://${serverId}`;

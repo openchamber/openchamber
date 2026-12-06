@@ -6,7 +6,7 @@ import { useEnterprisePolicyStore } from '@/stores/useEnterprisePolicyStore';
 
 type MachineList = { machines: Machine[] | null; error: Error | null };
 
-export function useMachineList() {
+export function useMachineList(enabled = true) {
   const [list, setList] = React.useState<MachineList>({ machines: null, error: null });
   const activeRequest = React.useRef<AbortController | null>(null);
   const mounted = React.useRef(false);
@@ -29,6 +29,7 @@ export function useMachineList() {
   }, []);
 
   React.useEffect(() => {
+    if (!enabled) return undefined;
     mounted.current = true;
     void refresh();
     const stop = everyDelay(5_000, () => {
@@ -39,7 +40,7 @@ export function useMachineList() {
       stop();
       activeRequest.current?.abort();
     };
-  }, [refresh]);
+  }, [enabled, refresh]);
 
   const applyChange = (id: string, change: (machine: Machine | undefined) => Machine | null | undefined) => {
     if (!mounted.current) return;

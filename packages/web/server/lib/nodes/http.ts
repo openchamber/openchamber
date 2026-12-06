@@ -18,6 +18,8 @@ const addSchema = z.discriminatedUnion('method', [
 
 const patchSchema = z.object({ name: z.string().trim().min(1).max(80).optional(), auto: z.boolean().optional(), slots: z.number().int().min(1).max(64).optional() });
 
+const linkSchema = z.object({ id: z.string().regex(NODE_ID).optional() });
+
 const autoSchema = z.object({ directory: z.string().min(1).max(4_096), model: z.string().min(1).max(300).nullable().optional() });
 
 const previewSchema = z.object({ directory: z.string().min(1).max(4_096), port: z.number().int().min(1).max(65_535) });
@@ -99,6 +101,15 @@ export function registerNodesRoutes(app: Application, { express, getHost, blocke
     res.status(result.updated ? 200 : 201).json(result);
   }));
 
+  app.post(`${NODES_ROUTE}/link`, express.json({ limit: '8kb' }), (req, res) => withHost(res, async (host) => {
+    const parsed = linkSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Name a machine', code: 'invalid_request' });
+      return;
+    }
+    res.json({ node: await host.link(parsed.data.id ?? null) });
+  }));
+
   app.post(`${NODES_ROUTE}/preview-listeners`, express.json({ limit: '8kb' }), (req, res) => withHost(res, async (host) => {
     if (!await isHubComputer(req)) {
       res.status(403).json({ error: 'A machine\'s dev server opens in a browser tab only on the computer this OpenChamber runs on', code: 'preview_not_local' });
@@ -155,7 +166,7 @@ export function registerNodesRoutes(app: Application, { express, getHost, blocke
 
   app.post(`${NODES_ROUTE}/:id/retry`, (req, res) => withHost(res, async (host) => {
     const nodeId = nodeIdOf(req.params.id);
-    const node = nodeId ? await host.retry(nodeId) : null;
+    const node = nodeId ? await host.retry(nodeId) ?? await host.link(nodeId) : null;
     if (!node) {
       res.status(404).json({ error: 'There is no such machine', code: 'node_not_found' });
       return;

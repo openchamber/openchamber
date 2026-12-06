@@ -6,6 +6,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 
 import { mutateDesktopSettings, parseJsonFileText } from './settings-writer.mjs';
+import { createDesktopMachines } from './desktop-machines.mjs';
 import {
   installRemoteOpenChamber,
   listRemoteOpenChambers,
@@ -419,6 +420,7 @@ const isLivenessHttpStatus = (status) => (status >= 200 && status <= 299) || isA
 export class ElectronSshManager {
   constructor(options) {
     this.settingsFilePath = options.settingsFilePath;
+    this.store = options.store || createDesktopMachines({ settingsFilePath: options.settingsFilePath, sanitizeSshInstance: (instance) => this.sanitizeInstance(instance) }).sshStore;
     this.appVersion = options.appVersion;
     this.emit = options.emit;
     this.platform = options.platform || process.platform;
@@ -769,46 +771,20 @@ export class ElectronSshManager {
   }
 
   readInstances() {
-    const root = readJsonRoot(this.settingsFilePath);
-    return { instances: Array.isArray(root.desktopSshInstances) ? root.desktopSshInstances : [] };
+    return { instances: this.store.readInstances() };
   }
 
   async setInstances(config) {
-    await mutateDesktopSettings(this.settingsFilePath, (root) => {
-      const previousSshIds = new Set(
-        (Array.isArray(root.desktopSshInstances) ? root.desktopSshInstances : [])
-          .map((entry) => String(entry?.id || '').trim())
-          .filter((id) => id && id !== LOCAL_HOST_ID)
-      );
-      const instances = Array.isArray(config?.instances) ? config.instances.map((instance) => this.sanitizeInstance(instance)) : [];
-      root.desktopSshInstances = instances;
-
-      const hosts = Array.isArray(root.desktopHosts) ? root.desktopHosts.filter(Boolean) : [];
-      const nextIds = new Set(instances.map((instance) => instance.id));
-
-      const filteredHosts = hosts.filter((entry) => {
-        const id = String(entry?.id || '').trim();
-        return id && id !== LOCAL_HOST_ID && !(previousSshIds.has(id) && !nextIds.has(id));
+    const instances = Array.isArray(config?.instances) ? config.instances.map((instance) => this.sanitizeInstance(instance)) : [];
+    const previousSshIds = new Set(this.store.readInstances().map((entry) => entry.id));
+    await this.store.setInstances(instances);
+    const nextIds = new Set(instances.map((instance) => instance.id));
+    const root = readJsonRoot(this.settingsFilePath);
+    if (typeof root.desktopDefaultHostId === 'string' && previousSshIds.has(root.desktopDefaultHostId) && !nextIds.has(root.desktopDefaultHostId)) {
+      await mutateDesktopSettings(this.settingsFilePath, (current) => {
+        current.desktopDefaultHostId = LOCAL_HOST_ID;
       });
-
-      for (const instance of instances) {
-        const label = instance.nickname?.trim() || instance.sshParsed?.destination || instance.id;
-        const existing = filteredHosts.find((entry) => entry?.id === instance.id);
-        if (existing) {
-          existing.label = label;
-          if (!existing.url || !String(existing.url).trim()) {
-            existing.url = 'http://127.0.0.1/';
-          }
-        } else {
-          filteredHosts.push({ id: instance.id, label, url: 'http://127.0.0.1/' });
-        }
-      }
-
-      root.desktopHosts = filteredHosts;
-      if (typeof root.desktopDefaultHostId === 'string' && previousSshIds.has(root.desktopDefaultHostId) && !nextIds.has(root.desktopDefaultHostId)) {
-        root.desktopDefaultHostId = LOCAL_HOST_ID;
-      }
-    });
+    }
   }
 
   sanitizeStoredSecret(secret) {
@@ -898,20 +874,7 @@ export class ElectronSshManager {
   }
 
   async updateHostRuntime(instanceId, label, localUrl, clientToken = '') {
-    await mutateDesktopSettings(this.settingsFilePath, (root) => {
-      const hosts = Array.isArray(root.desktopHosts) ? root.desktopHosts : [];
-      const existing = hosts.find((entry) => entry?.id === instanceId);
-      const token = typeof clientToken === 'string' ? clientToken.trim() : '';
-      if (existing) {
-        existing.label = label;
-        existing.url = localUrl;
-        existing.apiUrl = localUrl;
-        if (token) existing.clientToken = token;
-      } else {
-        hosts.push({ id: instanceId, label, url: localUrl, apiUrl: localUrl, ...(token ? { clientToken: token } : {}) });
-      }
-      root.desktopHosts = hosts;
-    });
+    await this.store.updateHostRuntime(instanceId, label, localUrl, typeof clientToken === 'string' ? clientToken : '');
   }
 
   async issueClientToken(localUrl, openchamberPassword) {
@@ -973,15 +936,7 @@ export class ElectronSshManager {
   }
 
   async persistLocalPort(instanceId, localPort) {
-    await mutateDesktopSettings(this.settingsFilePath, (root) => {
-      const instances = Array.isArray(root.desktopSshInstances) ? root.desktopSshInstances : [];
-      for (const instance of instances) {
-        if (instance?.id !== instanceId) continue;
-        instance.localForward = instance.localForward && typeof instance.localForward === 'object' ? instance.localForward : {};
-        instance.localForward.preferredLocalPort = localPort;
-      }
-      root.desktopSshInstances = instances;
-    });
+    await this.store.persistLocalPort(instanceId, localPort);
   }
 
   async dumpSshConfig(destination, args) {
@@ -1573,6 +1528,19 @@ export class ElectronSshManager {
       });
     this.connecting.set(trimmed, task);
     return task;
+  }
+
+  async forwardPort(id, mayConnect) {
+    const ready = () => {
+      const status = this.statuses.get(id);
+      return status?.phase === 'ready' && Number.isFinite(status.localPort) ? status.localPort : null;
+    };
+    if (ready() !== null || !mayConnect) return ready();
+    const instance = this.readInstances().instances.find((entry) => entry?.id === id);
+    const sshPassword = instance?.auth?.sshPassword;
+    if (!instance || (sshPassword?.enabled && sshPassword.store !== 'settings')) return null;
+    await this.connect(id).catch(() => undefined);
+    return ready();
   }
 
   async disconnect(id) {

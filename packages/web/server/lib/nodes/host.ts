@@ -2,7 +2,8 @@ import { z } from 'zod';
 
 import { createNodeEnrollment, revokeOnNode } from './enroll.js';
 import type { EnrollRequest, HubIdentity } from './enroll.js';
-import { NodeError, failureCode, isRouteRefusal } from './errors.js';
+import { NodeError, failureCode, failureMessage, isRouteRefusal } from './errors.js';
+import { isHubLinked } from './registry.js';
 import type { NodeRecord, NodeRegistry, NodeRoute } from './registry.js';
 import { chooseRoute } from './route-choice.js';
 import { bindingsOf, satelliteStatusSchema, satelliteViewsOf } from './satellites.js';
@@ -11,7 +12,7 @@ import { createRelayTunnels } from './routes/relay.js';
 import type { RelayTunnels } from './routes/relay.js';
 import { nodeRequestSignal, openRouteConnection, parseJsonAnswer, sendToNode } from './transport.js';
 import type { SocketTarget } from './upstream-socket.js';
-import type { RouteConnection, RouteContext, StreamRequest } from './transport.js';
+import type { DesktopForward, RouteConnection, RouteContext, StreamRequest } from './transport.js';
 
 const PROBE_TIMEOUT_MS = 5_000;
 const RELAY_PROBE_TIMEOUT_MS = 15_000;
@@ -77,6 +78,7 @@ interface KnownNodes {
 
 export interface NodeView {
   id: string;
+  linked: boolean;
   name: string;
   serverId: string;
   source: string;
@@ -100,11 +102,13 @@ const routeLabel = (route: NodeRoute) => {
   switch (route.kind) {
     case 'direct': return new URL(route.url).host;
     case 'ssh': return `${route.destination} → 127.0.0.1:${route.port}`;
+    case 'forward': return 'SSH';
     case 'relay': return `relay ${new URL(route.relayUrl).host}`;
   }
 };
 
 const isRelay = (route: NodeRoute) => route.kind === 'relay';
+const publicKind = (kind: NodeRoute['kind']) => (kind === 'forward' ? 'ssh' : kind);
 const nodeTimedOut = () => new NodeError('node_unreachable', 'The machine did not answer in time');
 
 const withinDeadline = async <Result,>(signal: AbortSignal, work: () => Promise<Result>) => {
@@ -121,8 +125,9 @@ const withinDeadline = async <Result,>(signal: AbortSignal, work: () => Promise<
   }
 };
 
-export function createNodesHost({ registry, hubIdentity, controlDirectory, installSpec, relayClient, relay: givenRelay, headstart, now = Date.now, logger = console, isBlocked, satelliteView = (node, status) => satelliteViewsOf(bindingsOf(node), status) }: {
+export function createNodesHost({ registry, hubIdentity, controlDirectory, installSpec, relayClient, relay: givenRelay, forward = null, headstart, now = Date.now, logger = console, isBlocked, satelliteView = (node, status) => satelliteViewsOf(bindingsOf(node), status) }: {
   installSpec: () => string;
+  forward?: DesktopForward | null;
   registry: NodeRegistry;
   hubIdentity: () => Promise<HubIdentity>;
   controlDirectory: string | null;
@@ -150,7 +155,8 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
     return knownRead;
   };
   const relay = givenRelay ?? createRelayTunnels(relayClient);
-  const context: RouteContext = { controlDirectory, relay };
+  const context: RouteContext = { controlDirectory, relay, forward };
+  const linkFailures = new Map<string, NodeError>();
   const enrollment = createNodeEnrollment({ hubIdentity, context, installSpec });
   let closed = false;
   let changes: Promise<unknown> = Promise.resolve();
@@ -316,16 +322,17 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
     const state = states.get(node.id);
     return {
       id: node.id,
+      linked: true,
       name: node.name,
       serverId: node.serverId,
       source: node.source,
-      routes: node.routes.map((route) => ({ kind: route.kind, label: routeLabel(route), url: route.kind === 'direct' ? route.url : null })),
+      routes: node.routes.map((route) => ({ kind: publicKind(route.kind), label: routeLabel(route), url: route.kind === 'direct' ? route.url : null })),
       auto: node.auto,
       addedAt: node.addedAt,
       lastSeenAt: node.lastSeenAt,
       last: node.last,
       reach: state?.reach ?? 'checking',
-      route: state?.route ?? null,
+      route: state?.route ? publicKind(state.route) : null,
       error: state?.error ?? null,
       errorCode: state?.errorCode ?? null,
       slots: state?.status?.slots ?? null,
@@ -336,8 +343,54 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
     };
   };
 
+  const pendingView = (node: NodeRecord): NodeView => {
+    const failure = linkFailures.get(node.id);
+    return {
+      ...view({ ...node, routes: [] }),
+      linked: false,
+      reach: node.hubLink === 'needs_update' ? 'needs_update' : failure ? 'unreachable' : 'checking',
+      error: failure?.message ?? null,
+      errorCode: failure?.code ?? null,
+    };
+  };
+
+  const linkOne = async (node: NodeRecord) => {
+    if (!node.window || isHubLinked(node)) return null;
+    try {
+      const enrolled = await enrollment.link({ name: node.name, serverId: node.serverId, window: node.window, secrets: await registry.windowSecretsOf(node.id) });
+      const { node: linked } = await registry.add(enrolled, { recordId: node.id });
+      linkFailures.delete(node.id);
+      known = { nodes: known.nodes, readAt: -Infinity };
+      void probe(linked.id, true);
+      changed(linked.id);
+      return linked;
+    } catch (error) {
+      const failure = error instanceof NodeError ? error : new NodeError('node_unreachable', failureMessage(error));
+      linkFailures.set(node.id, failure);
+      if ((failure.code === 'needs_update') !== (node.hubLink === 'needs_update')) {
+        await registry.update(node.id, (entry) => {
+          const next = { ...entry };
+          delete next.hubLink;
+          return failure.code === 'needs_update' ? { ...next, hubLink: 'needs_update' } : next;
+        });
+      }
+      changed(node.id);
+      return null;
+    }
+  };
+
+  const link = (nodeId: string | null = null) => oneChangeAtATime(async () => {
+    if (isBlocked()) throw new NodeError('refused_by_policy', 'The administrator turned off other machines');
+    const pending = (await registry.machines()).filter((node) => (nodeId === null || node.id === nodeId) && node.window && !isHubLinked(node));
+    for (const node of pending) await linkOne(node);
+    const hostId = pending[0]?.window?.hostId;
+    const found = nodeId === null ? undefined : (await registry.machines()).find((node) => node.id === nodeId || (hostId !== undefined && node.window?.hostId === hostId));
+    return found ? (isHubLinked(found) ? view(found) : pendingView(found)) : null;
+  });
+
   const start = async () => {
     for (const node of await registry.list()) void probe(node.id, false);
+    if (!isBlocked()) void link().catch((error) => logger.warn?.(`[nodes] linking saved machines failed: ${failureCode(error) ?? 'error'}`));
   };
 
   const needsDemandProbe = (node: NodeRecord) => {
@@ -349,9 +402,10 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
   };
 
   const list = async () => {
-    const nodes = await registry.list();
+    const machines = await registry.machines();
+    const nodes = machines.filter(isHubLinked);
     if (!isBlocked()) for (const node of nodes) if (needsDemandProbe(node)) void probe(node.id, true);
-    return nodes.map(view);
+    return machines.map((node) => (isHubLinked(node) ? view(node) : pendingView(node)));
   };
 
   const add = (request: EnrollRequest) => oneChangeAtATime(async () => {
@@ -399,11 +453,12 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
 
   const remove = (nodeId: string) => oneChangeAtATime(async () => {
     if (isBlocked()) throw new NodeError('refused_by_policy', 'The administrator turned off other machines');
-    const node = (await registry.list()).find((entry) => entry.id === nodeId);
+    const node = (await registry.machines()).find((entry) => entry.id === nodeId);
     if (!node) return null;
     const token = await registry.tokenOf(nodeId);
-    const revoked = token ? await revokeOn(node, token) : false;
+    const revoked = token && isHubLinked(node) ? await revokeOn(node, token) : !isHubLinked(node);
     forget(nodeId, node.routes);
+    linkFailures.delete(nodeId);
     await registry.remove(nodeId);
     return { removed: true, revoked };
   });
@@ -512,7 +567,7 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
   };
 
   return {
-    start, list, add, retry, rename, setAuto, remove, close,
+    start, list, add, link, retry, rename, setAuto, remove, close,
     known: readKnown,
     isKnown: async (nodeId: string) => (await readKnown()).some((entry) => entry.id === nodeId),
     reachOf: (nodeId: string) => states.get(nodeId)?.reach ?? null,

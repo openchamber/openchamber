@@ -13,7 +13,7 @@ const failureOf = (message: string): HostActionFailure => {
   return 'failed';
 };
 
-const activateHost = async (hostId: string, options?: { reconnectActive?: boolean }): Promise<void> => {
+export const activateDesktopHost = async (hostId: string, options?: { reconnectActive?: boolean }): Promise<void> => {
   const host = (await desktopHostsGet()).hosts.find((entry) => entry.id === hostId);
   if (!host) throw new Error('host-not-found');
   if (host.relay) {
@@ -39,7 +39,7 @@ const pairAndActivate = async (link: string): Promise<void> => {
     defaultHostId: config.defaultHostId || imported.hostId,
     initialHostChoiceCompleted: true,
   });
-  await activateHost(imported.hostId, { reconnectActive: true });
+  await activateDesktopHost(imported.hostId, { reconnectActive: true });
 };
 
 export const runPendingDesktopHostActions = async (
@@ -49,7 +49,7 @@ export const runPendingDesktopHostActions = async (
   for (const action of actions) {
     try {
       if (action.type === 'pairing') await pairAndActivate(action.link);
-      else await activateHost(action.hostId);
+      else await activateDesktopHost(action.hostId);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       console.warn('[desktop] host action failed', action.type, message);
