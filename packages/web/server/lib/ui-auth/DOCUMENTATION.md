@@ -11,6 +11,7 @@ Pairing v2 is implemented by `packages/web/server/lib/client-auth/pairing.js`. I
 - `packages/web/server/lib/ui-auth/ui-auth.ts`: UI auth controller runtime, cookie/session issuance, rate limiting, and auth route handlers.
 - `packages/web/server/lib/ui-auth/ui-passkeys.ts`: passkey store and WebAuthn registration/authentication verification helpers. Source imports retain `.js` specifiers.
 - `packages/web/server/lib/ui-auth/session-cookie.ts`: resolves the session cookie name from a request's `Host` port; shared by session issuance and validation in `ui-auth.js` and notification/session identity extraction in `packages/web/server/lib/security/request-security.js`. Source imports retain the `.js` specifier.
+- `packages/web/server/lib/ui-auth/session-status-response.ts`: writes the `/auth/session` status answer without a validator, so a conditional request never becomes a `304`; used by both branches of `handleSessionStatus`.
 - `packages/web/server/lib/client-auth/remote-clients.js`: trusted-device client token storage, bearer authentication, last-used tracking, and revocation. Revoking also stops the device's push notifications (`../notifications/DOCUMENTATION.md`, *Revoked and expired clients*).
 - `packages/web/server/lib/client-auth/pairing.js`: short-lived Pairing v2 sessions and one-time secret redemption into trusted-device client tokens.
 
@@ -112,6 +113,16 @@ null; an invalid scope remains undefined.
 accepts Node's header representation and permits a missing request or headers.
 The string guard preserves the existing rejection of array-valued forwarded
 hosts and the fallback to `Host`. No internal value needs a `typeof` check.
+
+### Why the session status answer has no validator
+
+`/auth/session` answers from the request's cookie or bearer token, not from a
+URL-identified representation. The handler writes the JSON with `res.end`
+instead of `res.json`, so Express neither generates an `ETag` nor evaluates
+`If-None-Match` into a bodyless `304`, and the response carries
+`Cache-Control: no-store`. Some WebViews treat that `304` as a failed session
+check even though the session is valid. A client that still holds an old `ETag`
+gets `200` for the same reason: the conditional path is never entered.
 
 ## Public exports (ui-auth.js)
 - `readSessionTtlMs(raw, unitMs, fallbackMs)`: parses a positive session lifetime from an environment value, else the fallback. Defaults come from `OPENCHAMBER_UI_SESSION_TTL_HOURS` (12) and `OPENCHAMBER_UI_TRUSTED_SESSION_TTL_DAYS` (7, used when the user ticks "trust this device").
