@@ -2,14 +2,12 @@ import React from 'react';
 import { MobileSheetRow, MobileSheetSection } from '@/components/ui/MobileSheetList';
 import { useMachineList } from '@/hooks/useMachineList';
 import { useI18n } from '@/lib/i18n';
-import { useEnterprisePolicyStore } from '@/stores/useEnterprisePolicyStore';
 import type { MobileSavedConnection } from './mobileConnections';
 import { phoneConnectTarget, type PhoneConnectTarget } from './mobileHubMachine';
 
 export const MobileHubMachines: React.FC<{ hubLabel: string; connections: readonly MobileSavedConnection[]; onConnect: (target: PhoneConnectTarget) => void }> = ({ hubLabel, connections, onConnect }) => {
   const { t } = useI18n();
-  const remoteMachines = useEnterprisePolicyStore((state) => state.remoteMachines);
-  const { machines } = useMachineList(remoteMachines);
+  const { machines } = useMachineList();
   const saved = new Set(connections.flatMap((connection) => (connection.serverId ? [connection.serverId] : [])));
   const unsaved = (machines ?? []).filter((machine) => machine.serverId && !saved.has(machine.serverId));
   if (unsaved.length === 0) return null;

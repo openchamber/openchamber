@@ -428,6 +428,27 @@ describe('git batch answers', () => {
       machine.answer = null;
     }
   });
+
+  it('runs a machine\'s integrate on the machine and keys the checkouts it answers', async () => {
+    const state = { repoRoot: '/Users/me/a', tempWorktreePath: '/Users/me/.config/openchamber/tmp/oc-integrate-1', revision: 1 };
+    machine.answer = (req) => ({
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(req.url.startsWith('/api/git/integrate/conflicts')
+        ? [{ kind: 'conflict', state, details: { unmergedFiles: ['a.ts'] } }]
+        : { kind: 'aborted', state, sessionsDirectory: '/Users/me/a' }),
+    });
+    try {
+      const conflicts = await send(`/api/git/integrate/conflicts?${directory}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ directory: key('/Users/me/a') }) });
+      expect(JSON.parse(machine.seen[0].body.toString('utf8')).directory).toBe('/Users/me/a');
+      expect(conflicts.json()[0].state).toMatchObject({ repoRoot: key('/Users/me/a'), tempWorktreePath: key(state.tempWorktreePath) });
+      expect(conflicts.json()[0].details.unmergedFiles).toEqual(['a.ts']);
+      const aborted = await send(`/api/git/integrate/abort?${directory}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ state: { ...state, repoRoot: key(state.repoRoot), tempWorktreePath: key(state.tempWorktreePath) } }) });
+      expect(aborted.json()).toMatchObject({ state: { repoRoot: key('/Users/me/a') }, sessionsDirectory: key('/Users/me/a') });
+    } finally {
+      machine.answer = null;
+    }
+  });
 });
 
 describe('dev server answers', () => {

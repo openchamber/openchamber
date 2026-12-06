@@ -53,8 +53,8 @@ export type IntegrateAbortResult =
   | { kind: 'busy' }
   | IntegrateConflict;
 
-const postIntegrate = async <T>(action: string, body: unknown): Promise<T> => {
-  const response = await runtimeFetch(`/api/git/integrate/${action}`, {
+const postIntegrate = async <T>(action: string, directory: string, body: unknown): Promise<T> => {
+  const response = await runtimeFetch(`/api/git/integrate/${action}?directory=${encodeURIComponent(directory)}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
@@ -71,21 +71,21 @@ export async function computeIntegratePlan(args: {
   sourceBranch: string;
   targetBranch: string;
 }): Promise<IntegratePlan> {
-  return postIntegrate<IntegratePlan>('plan', args);
+  return postIntegrate<IntegratePlan>('plan', args.repoRoot, args);
 }
 
 export async function listIntegrateConflicts(directory: string): Promise<IntegrateConflict[]> {
-  return postIntegrate<IntegrateConflict[]>('conflicts', { directory });
+  return postIntegrate<IntegrateConflict[]>('conflicts', directory, { directory });
 }
 
 export async function integrateWorktreeCommits(plan: IntegratePlan): Promise<IntegrateResult> {
-  return postIntegrate<IntegrateResult>('run', { plan });
+  return postIntegrate<IntegrateResult>('run', plan.repoRoot, { plan });
 }
 
 export async function abortIntegrate(state: IntegrateInProgress): Promise<IntegrateAbortResult> {
-  return postIntegrate<IntegrateAbortResult>('abort', { state });
+  return postIntegrate<IntegrateAbortResult>('abort', state.repoRoot, { state });
 }
 
 export async function continueIntegrate(state: IntegrateInProgress): Promise<IntegrateResult> {
-  return postIntegrate<IntegrateResult>('continue', { state });
+  return postIntegrate<IntegrateResult>('continue', state.repoRoot, { state });
 }

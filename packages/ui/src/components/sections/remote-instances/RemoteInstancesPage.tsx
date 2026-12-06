@@ -38,7 +38,6 @@ import { toast } from '@/components/ui';
 import { Radio } from '@/components/ui/radio';
 import { Icon } from "@/components/icon/Icon";
 import { cn } from '@/lib/utils';
-import { formatDateTimeForPreference } from '@/lib/timeFormat';
 import { copyTextToClipboard } from '@/lib/clipboard';
 import { openExternalUrl } from '@/lib/url';
 import { useI18n, type I18nKey } from '@/lib/i18n';
@@ -83,8 +82,9 @@ import { runtimeKeyForDesktopHost } from '@/lib/desktopCurrentHost';
 import { useDurationTickerNow, useWaitingBlink } from '@/hooks/useDurationTicker';
 import { Spinner } from '@/components/ui/spinner';
 import { useSshConfirmation } from './useSshConfirmation';
+import { ConnectedDevicesList } from './ConnectedDevicesList';
 import { desktopWindowControls } from './desktopWindowControls';
-import { MachinesSection, ThisComputerSection, type DesktopWindows } from '@/components/sections/machines/MachinesSection';
+import { AddMachineButton, MachinesSection, ThisComputerSection, type DesktopWindows } from '@/components/sections/machines/MachinesSection';
 import { activateDesktopHost } from '@/lib/desktopHostActions';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { SettingsInlineLink } from '@/components/sections/classification/JevAccessNote';
@@ -105,19 +105,6 @@ const desktopPlatformName = (): string | undefined => {
   if (ua.includes('win')) return 'windows';
   if (ua.includes('linux')) return 'linux';
   return undefined;
-};
-
-const devicePlatformLabel = (platform?: string | null): string | null => {
-  switch ((platform || '').toLowerCase()) {
-    case 'ios': return 'iOS';
-    case 'android': return 'Android';
-    case 'macos':
-    case 'darwin': return 'macOS';
-    case 'windows':
-    case 'win32': return 'Windows';
-    case 'linux': return 'Linux';
-    default: return null;
-  }
 };
 
 const phaseLabelKey = (phase?: string): I18nKey => {
@@ -442,7 +429,6 @@ const ADD_MACHINE_METHODS: AddMachineMethod[] = ['pairing', 'address', 'ssh'];
 
 export const RemoteInstancesPage: React.FC = () => {
   const { t } = useI18n();
-  const timeFormatPreference = useUIStore((state) => state.timeFormatPreference);
   const { clientAuth } = useRuntimeAPIs();
   const showInstanceManagement = isDesktopShell();
   const runtimeKey = React.useSyncExternalStore(subscribeRuntimeEndpointChanged, getRuntimeKey, getRuntimeKey);
@@ -497,6 +483,12 @@ export const RemoteInstancesPage: React.FC = () => {
   const [directError, setDirectError] = React.useState<string | null>(null);
   const [addMachine, setAddMachine] = React.useState<AddMachineMethod | null>(null);
   const closeAddMachine = () => setAddMachine(null);
+  const [webAdding, setWebAdding] = React.useState(false);
+  const openAddMachine = () => {
+    setDirectError(null);
+    if (showInstanceManagement) setAddMachine('pairing');
+    else setWebAdding(true);
+  };
   const [directImporting, setDirectImporting] = React.useState(false);
   const [directEditingId, setDirectEditingId] = React.useState<string | null>(null);
   const [directEditLabel, setDirectEditLabel] = React.useState('');
@@ -552,7 +544,6 @@ export const RemoteInstancesPage: React.FC = () => {
       </>
     );
   })();
-  const revokedClientCount = React.useMemo(() => remoteClients.filter((client) => Boolean(client.revokedAt)).length, [remoteClients]);
   const [sshAddMode, setSshAddMode] = React.useState<'saved' | 'manual'>('saved');
   const [sshHostSearch, setSshHostSearch] = React.useState('');
   const [sshCommandDraft, setSshCommandDraft] = React.useState('');
@@ -1528,14 +1519,14 @@ export const RemoteInstancesPage: React.FC = () => {
 
   if (!draft) {
     return (
-      <SettingsPageLayout title={t('settings.page.remoteInstances.title')} namedBySidebar>
-        <MachinesSection key={runtimeKey} windows={desktopWindows} onAdd={showInstanceManagement ? () => { setDirectError(null); setAddMachine('pairing'); } : undefined} />
+      <SettingsPageLayout title={t('settings.page.remoteInstances.title')} namedBySidebar headerEnd={showInstanceManagement || remoteMachines ? <AddMachineButton onAdd={openAddMachine} /> : undefined}>
+        <MachinesSection key={runtimeKey} windows={desktopWindows} onAdd={openAddMachine} webAdding={webAdding} onWebAddingDone={() => setWebAdding(false)} />
         {showInstanceManagement ? <AccountMachinesSection /> : null}
         {directError && addMachine === null && !directEditingId ? <p role="alert" className="typography-meta text-[var(--status-error)]">{directError}</p> : null}
         <ThisComputerSection />
         {clientAuth ? (
           <SettingsSection
-            title={t('settings.remoteInstances.clientAuth.title')}
+            title={t('settings.machines.devices.title')}
             info={t('settings.remoteInstances.clientAuth.description')}
             settingsItem="remote-instances.client-auth"
             contentClassName="space-y-3"
@@ -1547,89 +1538,7 @@ export const RemoteInstancesPage: React.FC = () => {
                   {t('settings.remoteInstances.clientAuth.actions.addDevice')}
                 </Button>
               </div>
-              <div className="space-y-2.5">
-                {revokedClientCount > 0 ? (
-                  <div className="flex justify-end">
-                    <Button type="button" variant="ghost" size="xs" className="!font-normal" onClick={() => void purgeRevokedRemoteClients()}>
-                      {t('settings.remoteInstances.clientAuth.actions.clearRevoked')}
-                    </Button>
-                  </div>
-                ) : null}
-                {remoteClientsLoading && remoteClients.length === 0 && pendingPairings.length === 0 ? (
-                  <p className="typography-meta text-muted-foreground">{t('settings.remoteInstances.clientAuth.state.loading')}</p>
-                ) : remoteClients.length === 0 && pendingPairings.length === 0 ? (
-                  <p className="typography-meta text-muted-foreground">{t('settings.remoteInstances.clientAuth.state.empty')}</p>
-                ) : (
-                  <>
-                    {pendingPairings.map((pending) => (
-                      <div key={`pending-${pending.id}`} className="flex items-center justify-between gap-3 py-1.5">
-                        <div className="min-w-0 space-y-0.5">
-                          <div className="flex min-w-0 items-center gap-2">
-                            <StatusDot className="bg-[var(--status-warning)]" waiting />
-                            <p className="typography-ui-label text-foreground truncate">{pending.label || t('settings.remoteInstances.clientAuth.field.labelPlaceholder')}</p>
-                            {pending.usesRelay ? (
-                              <span className="typography-micro text-muted-foreground oc-tile-inset px-1 rounded shrink-0 leading-none pb-px">{t('settings.remoteInstances.clientAuth.state.viaRelay')}</span>
-                            ) : null}
-                          </div>
-                          <p className="typography-micro text-muted-foreground truncate">{t('settings.remoteInstances.clientAuth.state.pending')}</p>
-                        </div>
-                        <Button type="button" variant="ghost" size="xs" className="!font-normal" onClick={() => void cancelPendingPairing(pending.id)}>
-                          {t('settings.common.actions.cancel')}
-                        </Button>
-                      </div>
-                    ))}
-                    {remoteClients.map((client) => {
-                      const isLocalDesktopClient = client.clientKind === 'desktop-local';
-                      const lastUsedMs = client.lastUsedAt ? Date.parse(client.lastUsedAt) : Number.NaN;
-                      const isOnline = !client.revokedAt
-                        && (isLocalDesktopClient || (Number.isFinite(lastUsedMs) && Date.now() - lastUsedMs < 90_000));
-                      const statusText = client.revokedAt
-                        ? t('settings.remoteInstances.clientAuth.state.revoked')
-                        : isOnline
-                          ? (client.lastTransport === 'relay' && !isLocalDesktopClient
-                            ? t('settings.remoteInstances.clientAuth.state.connectedRelay')
-                            : t('settings.remoteInstances.clientAuth.state.connectedDirect'))
-                          : Number.isFinite(lastUsedMs)
-                            ? t('settings.remoteInstances.clientAuth.lastUsed', {
-                                date: formatDateTimeForPreference(lastUsedMs, timeFormatPreference, {
-                                  month: 'short',
-                                  day: 'numeric',
-                                  hour: 'numeric',
-                                  minute: '2-digit',
-                                }),
-                              })
-                            : t('settings.remoteInstances.clientAuth.neverUsed');
-                      return (
-                        <div key={client.id} className="flex items-center justify-between gap-3 py-1.5">
-                          <div className="min-w-0">
-                            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
-                              <span className={cn(
-                                'size-1.5 shrink-0 rounded-full',
-                                client.revokedAt ? 'bg-muted-foreground/20' : isOnline ? 'bg-[var(--status-success)]' : 'bg-muted-foreground/30',
-                              )} />
-                              <p className="typography-ui-label text-foreground truncate">{client.clientKind === 'hub' ? t('settings.remoteInstances.clientAuth.hubLabel', { label: client.label }) : client.label}</p>
-                              {devicePlatformLabel(client.devicePlatform) ? (
-                                <span className="typography-micro text-muted-foreground oc-tile-inset px-1 rounded shrink-0 leading-none pb-px">
-                                  {devicePlatformLabel(client.devicePlatform)}
-                                </span>
-                              ) : null}
-                              {isLocalDesktopClient ? (
-                                <span className="typography-micro text-muted-foreground oc-tile-inset px-1 rounded flex-shrink-0 leading-none pb-px">
-                                  {t('settings.remoteInstances.clientAuth.state.thisDevice')}
-                                </span>
-                              ) : null}
-                              <span className={cn('typography-micro truncate', isOnline && !client.revokedAt ? 'text-[var(--status-success)]' : 'text-muted-foreground')}>{statusText}</span>
-                            </div>
-                          </div>
-                          <Button type="button" variant="ghost" size="xs" className="!font-normal" onClick={() => void revokeRemoteClient(client)} disabled={Boolean(client.revokedAt)}>
-                            {t('settings.remoteInstances.clientAuth.actions.revoke')}
-                          </Button>
-                        </div>
-                      );
-                    })}
-                  </>
-                )}
-              </div>
+              <ConnectedDevicesList clients={remoteClients} pending={pendingPairings} loading={remoteClientsLoading} onRevoke={(client) => void revokeRemoteClient(client)} onCancelPending={(id) => void cancelPendingPairing(id)} onClearRevoked={() => void purgeRevokedRemoteClients()} />
               {remoteClientError ? <p dir="auto" className="typography-meta text-[var(--status-error)]">{remoteClientError}</p> : null}
           </SettingsSection>
         ) : null}
@@ -1819,12 +1728,13 @@ export const RemoteInstancesPage: React.FC = () => {
                   className="h-8"
                   value={remoteClientLabel}
                   onChange={(event) => setRemoteClientLabel(event.target.value)}
-                  placeholder={t('settings.remoteInstances.clientAuth.field.labelPlaceholder')}
+                  placeholder={t(forHub ? 'settings.machines.devices.hubNamePlaceholder' : 'settings.remoteInstances.clientAuth.field.labelPlaceholder')}
+                  aria-label={t(forHub ? 'settings.machines.devices.hubNamePlaceholder' : 'settings.remoteInstances.clientAuth.field.labelPlaceholder')}
                   autoFocus
                 />
                 {remoteMachines && <SettingsCheckboxRow checked={forHub} onChange={setForHub} disabled={addDeviceCreating}
                   label={t('settings.remoteInstances.clientAuth.addDevice.hub')} info={t('settings.remoteInstances.clientAuth.addDevice.hubInfo')} />}
-                {!forHub && <div className="space-y-1.5">
+                <div className={cn('space-y-1.5', forHub && 'invisible')} aria-hidden={forHub || undefined}>
                   <p className="typography-ui-label text-foreground">{t('settings.remoteInstances.clientAuth.addDevice.transportLabel')}</p>
                   <div role="radiogroup" aria-label={t('settings.remoteInstances.clientAuth.addDevice.transportLabel')} className="space-y-1.5">
                     {([
@@ -1861,11 +1771,11 @@ export const RemoteInstancesPage: React.FC = () => {
                     checked={addDeviceFallback}
                     onChange={setAddDeviceFallback}
                   />
-                </div>}
+                </div>
                 {remoteClientError ? <p dir="auto" className="typography-meta text-[var(--status-error)]">{remoteClientError}</p> : null}
                 <div className="flex justify-end gap-2">
                   <Button type="button" variant="outline" size="xs" className="!font-normal" onClick={() => setAddDeviceOpen(false)} disabled={addDeviceCreating}>{t('settings.common.actions.cancel')}</Button>
-                  <Button type="submit" size="xs" className="!font-normal" disabled={addDeviceCreating || !transportOptions}>{t('settings.remoteInstances.clientAuth.addDevice.create')}</Button>
+                  <Button type="submit" size="xs" className="!font-normal" disabled={addDeviceCreating || !transportOptions}>{t(forHub ? 'settings.machines.devices.createLink' : 'settings.remoteInstances.clientAuth.addDevice.create')}</Button>
                 </div>
               </form>
             ) : (
@@ -1880,7 +1790,7 @@ export const RemoteInstancesPage: React.FC = () => {
                     <code dir="ltr" className="min-w-0 flex-1 truncate typography-code text-muted-foreground">{pairingUrl}</code>
                     <Button type="button" variant="outline" size="xs" className="!font-normal shrink-0" onClick={handleCopyPairing}>
                       <Icon name={pairingCopied ? 'check' : 'file-copy'} className={cn('h-3.5 w-3.5', pairingCopied && 'text-[var(--status-success)]')} />
-                      {pairingCopied ? t('settings.remoteInstances.clientAuth.actions.copied') : t('settings.common.actions.copyAll')}
+                      {pairingCopied ? t('settings.remoteInstances.clientAuth.actions.copied') : t('settings.machines.devices.copyLink')}
                     </Button>
                   </div>
                 ) : null}

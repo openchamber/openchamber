@@ -2137,7 +2137,10 @@ Another machine the server forwards to (`lib/locations/nodes-store.ts`, the
   `useWorktreeWork`), never on the header, so Done there cannot finish every
   session of the machine at once. Sessions of that machine in other folders of the
   same OpenCode project (its worktrees) become works of their own, labelled
-  with the folder name and the machine's name beside it. The ownership index
+  with the title of the session they open and the machine's name beside it:
+  this computer keeps no worktree record for them to carry a title, and a
+  folder name read as the place, not the task. The folder name labels such a
+  work only while it has no session. The ownership index
   places such a worktree first by the checkout the machine lists it under
   (the mark's `projects[].worktrees`, plus worktrees this window just made or
   listed there), else learns that OpenCode project id from sessions inside a

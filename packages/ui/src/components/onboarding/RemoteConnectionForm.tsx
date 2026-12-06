@@ -11,7 +11,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { isDesktopShell, restartDesktopApp } from '@/lib/desktop';
-import { useI18n } from '@/lib/i18n';
+import { useI18n, type I18nKey } from '@/lib/i18n';
 
 type ConnectionState = 'idle' | 'testing' | 'success' | 'error';
 
@@ -28,7 +28,7 @@ export interface RemoteConnectionFormProps {
 
 type ProbeStatus = HostProbeResult['status'] | null;
 
-function getProbeStatusMessageKey(status: ProbeStatus): string | null {
+function getProbeStatusMessageKey(status: ProbeStatus): I18nKey | null {
   switch (status) {
     case 'ok':
       return null;
@@ -363,7 +363,7 @@ export function RemoteConnectionForm({
               color: 'var(--status-warning)',
             }}
           >
-            {probeMessageKey ? t(probeMessageKey as Parameters<typeof t>[0]) : null}
+            {probeMessageKey ? t(probeMessageKey) : null}
           </div>
         )}
 
@@ -377,7 +377,7 @@ export function RemoteConnectionForm({
           >
             <div>
               <div className="font-semibold mb-1">{t('onboarding.remoteConnection.status.connectionFailed')}</div>
-              <div className="opacity-90">{probeMessageKey ? t(probeMessageKey as Parameters<typeof t>[0]) : null}</div>
+              <div className="opacity-90">{probeMessageKey ? t(probeMessageKey) : null}</div>
             </div>
             <div className="text-xs opacity-80">
               {probeResult.status === 'unreachable'

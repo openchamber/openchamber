@@ -63,8 +63,9 @@ interface AutoChoice {
   passed: { name: string; reason: string }[];
 }
 
-export function registerNodesRoutes(app: Application, { express, getHost, blockedMessage, previews, setSlots, chooseAuto, isHubComputer }: {
+export function registerNodesRoutes(app: Application, { express, getHost, blockedMessage, previews, setSlots, chooseAuto, isHubComputer, localName }: {
   express: ExpressFactory;
+  localName: () => string;
   getHost: () => NodesHost | null;
   blockedMessage: string;
   previews: PreviewListeners;
@@ -114,7 +115,7 @@ export function registerNodesRoutes(app: Application, { express, getHost, blocke
 
   app.post(`${NODES_ROUTE}/preview-listeners`, express.json({ limit: '8kb' }), (req, res) => withHost(res, async (host) => {
     if (!await isHubComputer(req)) {
-      res.status(403).json({ error: 'A machine\'s dev server opens in a browser tab only on the computer this OpenChamber runs on', code: 'preview_not_local' });
+      res.status(403).json({ error: 'A machine\'s dev server opens in a browser tab only on the computer this OpenChamber runs on', code: 'preview_not_local', hub: localName() });
       return;
     }
     const parsed = previewSchema.safeParse(req.body);

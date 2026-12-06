@@ -76,7 +76,7 @@ export const SessionGoalRow: React.FC<SessionGoalRowProps> = React.memo(({ sessi
         </span>
       ) : (
         <span className="flex-shrink-0 typography-meta text-muted-foreground">
-          {t(sessionGoalStatusLabelKey[goal.status] as never)}
+          {t(sessionGoalStatusLabelKey[goal.status])}
         </span>
       )}
       {usage ? (

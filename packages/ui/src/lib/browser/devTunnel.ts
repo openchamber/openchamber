@@ -163,13 +163,17 @@ const rememberOriginalOrigin = (url: string, localPort: number): void => {
 };
 
 export class DevTunnelUnavailableError extends Error {
-  constructor(message: string) {
+  readonly onlyOnHub: string | null;
+
+  constructor(message: string, onlyOnHub: string | null = null) {
     super(message);
     this.name = 'DevTunnelUnavailableError';
+    this.onlyOnHub = onlyOnHub;
   }
 }
 
 const previewListenerSchema = z.object({ url: z.string().url() });
+const previewRefusalSchema = z.object({ code: z.literal('preview_not_local'), hub: z.string().min(1) });
 
 type PreviewListenerRequest = (directory: string, port: number) => Promise<Response>;
 
@@ -181,7 +185,10 @@ const requestHubPreviewListener: PreviewListenerRequest = (directory, port) => r
 
 const openHubPreviewListener = async (url: string, directory: string, port: number, request: PreviewListenerRequest): Promise<string> => {
   const response = await request(directory, port).catch(() => null);
-  const answer = response?.ok ? previewListenerSchema.safeParse(await response.json().catch(() => null)) : null;
+  const body: unknown = response ? await response.json().catch(() => null) : null;
+  const refusal = response?.status === 403 ? previewRefusalSchema.safeParse(body) : null;
+  if (refusal?.success) throw new DevTunnelUnavailableError(url, refusal.data.hub);
+  const answer = response?.ok ? previewListenerSchema.safeParse(body) : null;
   const localPort = answer?.success ? loopbackPort(answer.data.url) : 0;
   if (!localPort) throw new DevTunnelUnavailableError(url);
   rememberOriginalOrigin(url, localPort);

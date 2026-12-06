@@ -108,9 +108,8 @@ export function removeMachine(id: string) {
   return request(machinePath(id), z.object({ removed: z.literal(true), revoked: z.boolean() }), { method: 'DELETE' });
 }
 
-export async function readAgentSlots(signal: AbortSignal): Promise<number> {
-  const result = await request('/api/openchamber/node/status', z.object({ slots }), { signal });
-  return result.slots.total;
+export function readThisMachine(signal: AbortSignal) {
+  return request('/api/openchamber/node/status', z.object({ name: z.string().optional(), slots }), { signal });
 }
 
 const autoChoice = z.object({

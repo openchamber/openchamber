@@ -40,7 +40,6 @@ import {
   type DiscoveredModel,
   type CustomProviderFormState,
   type CustomProviderPersistPlan,
-  type CustomProviderTranslator,
   type FieldErrors,
   type HeaderFieldErrors,
   type ModelFieldErrors,
@@ -254,7 +253,7 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
 
     const output = validateCustomProvider({
       form,
-      t: ((key, vars) => t(key as Parameters<typeof t>[0], vars)) as CustomProviderTranslator,
+      t,
       existingProviderIDs,
       disabledProviders,
       editingProviderID: isEdit ? form.providerID : undefined,

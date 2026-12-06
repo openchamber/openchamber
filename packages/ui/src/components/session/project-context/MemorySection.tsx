@@ -176,7 +176,7 @@ const MemoryBadgePill: React.FC<{ badge: MemoryBadge }> = ({ badge }) => {
 
 const MemoryMeta: React.FC<{ entry: AgentMemoryEntry; scopeLabel?: string }> = ({ entry, scopeLabel }) => {
   const { t } = useI18n();
-  const typeLabel = t(`rightSidebar.contextNotesTodo.memory.type.${entry.type}` as Parameters<typeof t>[0]);
+  const typeLabel = t(`rightSidebar.contextNotesTodo.memory.type.${entry.type}`);
   return (
     <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 typography-micro text-muted-foreground">
       {scopeLabel ? (

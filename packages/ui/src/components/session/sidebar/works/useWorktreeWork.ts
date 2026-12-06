@@ -101,12 +101,13 @@ export function useWorktreeWork({ group, projectId, collapsed, onNavigate }: Arg
   const spaceName = space ? group.label : null;
   const nameByBranch = useSessionDisplayStore((state) => state.worktreeNameByBranch);
   const ownName = space ? spaceName : branch;
-  const label = machine ? group.label : (nameByBranch ? ownName ?? title : title ?? ownName) ?? group.label;
-  const secondName = machine ? (machine.worktree ? machine.name : null) : [title, ownName].find((name) => name && name !== label) ?? null;
   const latestSession = React.useMemo(() => pickLatestWorkSession(group.sessions), [group.sessions]);
   const leadSession = React.useMemo(() => findWorkLead(group.sessions), [group.sessions]);
   const leadAvatar = getLeadAvatar(leadSession);
   const sessionToOpen = leadSession ?? latestSession;
+  const machineWorkTitle = machine?.worktree ? sessionToOpen?.title?.trim() || null : null;
+  const label = machine ? machineWorkTitle ?? group.label : (nameByBranch ? ownName ?? title : title ?? ownName) ?? group.label;
+  const secondName = machine ? (machine.worktree ? machine.name : null) : [title, ownName].find((name) => name && name !== label) ?? null;
   const canRename = machine === null;
   const canNewChat = !spaceTakesNoNewSession && !machineOffline;
 

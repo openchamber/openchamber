@@ -184,15 +184,16 @@ test('a mark of an extension limited to folders shows only while the row or its 
 test("a machine's own checkout heads its sessions without work actions, while a machine worktree keeps them", async () => {
   const sessionNode = (id: string, directory: string): SessionGroup['sessions'][number] => ({
     // SAFETY: the row reads only ids, folders, times and metadata of its sessions.
-    session: { id, title: id, directory, time: { created: 1, updated: 1 } } as SessionGroup['sessions'][number]['session'],
+    session: { id, title: `Fix login ${id}`, directory, time: { created: 1, updated: 1 } } as SessionGroup['sessions'][number]['session'],
     children: [],
     worktree: null,
   });
+  const openLabel = () => host.querySelector('[aria-label^="Open "]')?.getAttribute('aria-label');
   const machineRow = (directory: string, worktreeFolder: boolean) => (
     <I18nProvider>
       <WorktreeWorkRow
         group={{
-          id: `node:${directory}`, label: 'island', branch: null, description: null, isMain: false, worktree: null, directory,
+          id: `node:${directory}`, label: worktreeFolder ? 'app-fix' : 'island', branch: null, description: null, isMain: false, worktree: null, directory,
           machine: { nodeId: 'f0f00f5875a1', name: 'island', directory, worktree: worktreeFolder },
           sessions: [sessionNode('m1', directory), sessionNode('m2', directory)],
         }}
@@ -208,7 +209,13 @@ test("a machine's own checkout heads its sessions without work actions, while a 
 
   await act(async () => root.render(machineRow('/nodes/f0f00f5875a1/home/me/app', false)));
   expect(workButtons()).toEqual([]);
+  // The checkout holds many sessions, so it is headed by the machine.
+  expect(openLabel()).toBe('Open island');
 
   await act(async () => root.render(machineRow('/nodes/f0f00f5875a1/home/me/app-fix', true)));
   expect(workButtons()).toEqual(['Track as in work']);
+  // A worktree is one work: it reads as its session, with the machine named beside it, not as its folder.
+  expect(openLabel()).toBe('Open Fix login m1');
+  expect(host.textContent).toContain('island');
+  expect(host.textContent).not.toContain('app-fix');
 });

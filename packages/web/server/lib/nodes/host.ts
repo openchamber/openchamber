@@ -527,7 +527,9 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
       const token = await registry.tokenOf(nodeId);
       if (signal?.aborted) throw nodeTimedOut();
       if (!token) throw new NodeError('node_refused', 'The hub holds no token for this machine');
-      return connection.request({ ...rest, signal, headers: { ...headers, authorization: `Bearer ${token}` } });
+      const answer = await connection.request({ ...rest, signal, headers: { ...headers, authorization: `Bearer ${token}` } });
+      if (answer.status === 401) void probe(nodeId, true);
+      return answer;
     };
     return signal ? withinDeadline(signal, send) : send();
   };

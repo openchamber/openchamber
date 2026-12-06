@@ -32,7 +32,7 @@ import { useDeviceInfo, useTabletStandalonePwaRuntime } from '@/lib/device';
 import { cn } from '@/lib/utils';
 import { useKeybinds } from '@/hooks/useKeybind';
 
-import { spaceIdOfLocation } from '@/lib/locations/location';
+import { nodeIdOfLocation, spaceIdOfLocation } from '@/lib/locations/location';
 import { useDraftRemoteTarget } from '@/lib/locations/useDraftRemoteTarget';
 import { panelContentDirectory } from '@/lib/spaces/space-creation-requests';
 import { HeaderPlaceMark } from '@/components/session/spaces/HeaderPlaceMark';
@@ -350,7 +350,7 @@ export const Header: React.FC = () => {
     : isChatDirectoryForHome(sessionDirectory || selectedSessionDirectory, homeDirectory);
 
   const showHeaderMetaRow = !isChatContext && !workStatusPanelVisible
-    && Boolean(activeProjectLabel || currentBranchLabel || spaceIdOfLocation(openDirectory) || (!isNewSessionDraftOpen && worktreeBadgeKind));
+    && Boolean(activeProjectLabel || currentBranchLabel || spaceIdOfLocation(openDirectory) || nodeIdOfLocation(openDirectory) || (!isNewSessionDraftOpen && worktreeBadgeKind));
 
 
 

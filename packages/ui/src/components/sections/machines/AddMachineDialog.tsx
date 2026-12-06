@@ -8,6 +8,7 @@ import { Input } from '@/components/ui/input';
 import { Spinner } from '@/components/ui/spinner';
 import { Textarea } from '@/components/ui/textarea';
 import { Icon } from '@/components/icon/Icon';
+import { useThisMachineName } from '@/hooks/useThisMachineName';
 import { useI18n } from '@/lib/i18n';
 import { addMachine, type AddMachineRequest, type Machine } from '@/lib/locations/nodes-api';
 import { captureRuntimeInstance } from '@/lib/runtime-switch';
@@ -44,6 +45,7 @@ export function AddMachineDialog({ onClose, onAdded }: AddMachineDialogProps) {
   const [error, setError] = React.useState<unknown>(null);
   const failureText = error ? machineRequestErrorText(t, error, 'settings.machines.requestFailed') : null;
   const sshInstallLabel = t('settings.machines.add.sshInstall');
+  const thisMachine = useThisMachineName();
 
   const submit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -130,7 +132,9 @@ export function AddMachineDialog({ onClose, onAdded }: AddMachineDialogProps) {
               )}
             </div>
             <p className="typography-meta text-muted-foreground">
-              {t(method === 'ssh' && install ? 'settings.machines.add.sshInstallHelp' : `settings.machines.add.${method}Help`)}
+              {method === 'password'
+                ? (thisMachine ? t('settings.machines.add.addressHelp', { machine: thisMachine }) : t('settings.machines.add.addressHelpUnnamed'))
+                : t(method === 'ssh' && install ? 'settings.machines.add.sshInstallHelp' : `settings.machines.add.${method}Help`)}
             </p>
           </fieldset>
           <div role="status" className="min-h-lh typography-meta text-destructive">
@@ -140,7 +144,7 @@ export function AddMachineDialog({ onClose, onAdded }: AddMachineDialogProps) {
           <DialogFooter>
             <Button type="button" variant="outline" onClick={onClose} disabled={adding}>{t('settings.machines.cancel')}</Button>
             <Button type="submit" disabled={adding}>
-              <span className="size-4">{adding && <Spinner aria-hidden />}</span>
+              {adding ? <Spinner aria-hidden /> : null}
               {t('settings.machines.add.submit')}
             </Button>
           </DialogFooter>

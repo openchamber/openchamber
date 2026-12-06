@@ -77,9 +77,13 @@ test('shows machine status and enrollment errors, and only requests SSH installa
   const { createRoot } = await import('react-dom/client');
   const { toast } = await import('@/components/ui');
   const { I18nProvider } = await import('@/lib/i18n');
-  const { MachinesSection, ThisComputerSection } = await import('./MachinesSection');
+  const React = await import('react');
+  const { AddMachineButton, MachinesSection, ThisComputerSection } = await import('./MachinesSection');
   (await import('@/stores/useEnterprisePolicyStore')).useEnterprisePolicyStore.setState({ remoteMachines: true });
-  const MachinesPage = () => <><MachinesSection /><ThisComputerSection /></>;
+  const MachinesPage = () => {
+    const [adding, setAdding] = React.useState(false);
+    return <><AddMachineButton onAdd={() => setAdding(true)} /><MachinesSection onAdd={() => setAdding(true)} webAdding={adding} onWebAddingDone={() => setAdding(false)} /><ThisComputerSection /></>;
+  };
   const host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);
@@ -93,7 +97,7 @@ test('shows machine status and enrollment errors, and only requests SSH installa
   try {
     await act(async () => root.render(<I18nProvider><MachinesPage /></I18nProvider>));
     expect(host.textContent).toContain('No machines yet.');
-    expect(host.querySelector<HTMLInputElement>('input[aria-label="Agent slots"]')?.value).toBe('4');
+    expect(host.querySelector<HTMLInputElement>('input[aria-label="Agents other windows may run here"]')?.value).toBe('4');
 
     await click('Add machine');
     const link = document.querySelector<HTMLTextAreaElement>('textarea[name="link"]');
@@ -106,8 +110,8 @@ test('shows machine status and enrollment errors, and only requests SSH installa
     expect(dialogStatus()?.textContent).toBe('The server sent a new error');
     await click('Add');
     expect(host.textContent).toContain('Workshop');
-    expect(host.textContent).toContain('3 of 4 slots free');
-    expect(host.querySelector('[title="The hub token expired"]')?.textContent).toContain('The machine refused access.');
+    expect(host.textContent).toContain('On your network · 2.0.0 · can run 3 more agents');
+    expect(host.textContent).toContain('Lab revoked this connection');
     const row = [...host.querySelectorAll('button')].find((item) => item.textContent?.includes('Workshop'));
     if (!row) throw new Error('Missing project expander');
     await act(async () => row.click());
@@ -177,6 +181,7 @@ test('shows a saved window and its hub half as one row, with what this window ca
   const old = { ...linked, id: 'node-old', linked: false, name: 'Old box', routes: [], reach: 'needs_update', route: null };
   const build = { ...linked, id: 'node-build', name: 'Build', routes: [{ kind: 'ssh', label: 'SSH', url: null }], reach: 'unreachable', route: null, error: 'Connect this machine over SSH', errorCode: 'ssh_not_connected' };
   let listed = 0;
+  let hubOff = false;
   const globals = {
     window: browser, document: browser.document, navigator: browser.navigator, HTMLElement: browser.HTMLElement, Element: browser.Element,
     Node: browser.Node, Event: browser.Event, CustomEvent: browser.CustomEvent, localStorage: browser.localStorage,
@@ -186,6 +191,7 @@ test('shows a saved window and its hub half as one row, with what this window ca
     fetch: async (input: string) => {
       if (new URL(input, browser.location.href).pathname !== '/api/openchamber/nodes') return Response.json({}, { status: 404 });
       listed += 1;
+      if (hubOff) return Response.json({ error: 'Other machines are turned off', code: 'enterprise_mode' }, { status: 403 });
       return Response.json({ nodes: [linked, old, build] });
     },
   };
@@ -194,7 +200,7 @@ test('shows a saved window and its hub half as one row, with what this window ca
   const { createRoot } = await import('react-dom/client');
   const { I18nProvider } = await import('@/lib/i18n');
   const { useEnterprisePolicyStore } = await import('@/stores/useEnterprisePolicyStore');
-  useEnterprisePolicyStore.setState({ remoteMachines: true });
+  useEnterprisePolicyStore.setState({ remoteMachines: false });
   const { MachinesSection } = await import('./MachinesSection');
   const switched: string[] = [];
   const hosts: DesktopHost[] = [
@@ -221,7 +227,7 @@ test('shows a saved window and its hub half as one row, with what this window ca
     return [...document.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemcheckbox"]')];
   };
   try {
-    await act(async () => root.render(<I18nProvider><MachinesSection windows={windows} onAdd={() => undefined} /></I18nProvider>));
+    await act(async () => root.render(<I18nProvider><MachinesSection windows={windows} onAdd={() => undefined} webAdding={false} onWebAddingDone={() => undefined} /></I18nProvider>));
     expect(rowTitles()).toEqual(['Workshop', 'Old box', 'Build']);
     expect(host.textContent).toContain('Update Old box to see its sessions here.');
     expect(host.textContent).toContain('Connect it over SSH to see its sessions here.');
@@ -234,16 +240,15 @@ test('shows a saved window and its hub half as one row, with what this window ca
     expect(switched).toEqual(['host-workshop']);
 
     await act(async () => root.render(<I18nProvider><span /></I18nProvider>));
-    useEnterprisePolicyStore.setState({ remoteMachines: false });
+    hubOff = true;
     const before = listed;
-    await act(async () => root.render(<I18nProvider><MachinesSection windows={windows} onAdd={() => undefined} /></I18nProvider>));
-    expect(listed).toBe(before);
+    await act(async () => root.render(<I18nProvider><MachinesSection windows={windows} onAdd={() => undefined} webAdding={false} onWebAddingDone={() => undefined} /></I18nProvider>));
+    expect(listed).toBe(before + 1);
     expect(rowTitles()).toEqual(['Workshop', 'Old box']);
     const offItems = (await openActions('Old box')).map((item) => item.textContent);
     expect(offItems).toContain('Switch this window to it');
     expect(offItems.some((text) => text?.startsWith('Use for Auto'))).toBe(false);
   } finally {
-    useEnterprisePolicyStore.setState({ remoteMachines: false });
     await act(async () => root.unmount());
     browser.close();
     for (const [name, descriptor] of previous) {
