@@ -110,7 +110,7 @@ test('shows machine status and enrollment errors, and only requests SSH installa
     const localOptIn = host.querySelector<HTMLElement>('[role="checkbox"][aria-label="Include in auto machine selection"]');
     if (!localOptIn) throw new Error('Missing auto machine selection checkbox');
     expect(localOptIn.getAttribute('aria-checked')).toBe('false');
-    expect(localLimit()).toBeNull();
+    expect(localLimit()?.value).toBe('4');
     await act(async () => {
       localOptIn.click();
       await settingSaved.promise;
@@ -288,11 +288,22 @@ test('shows a saved window and its hub half as one row and removes both without 
     expect(items.some((item) => item.textContent === 'Concurrent session limit…')).toBe(true);
     await act(async () => inclusion.click());
     const updatedItems = menuItems();
-    expect(updatedItems.some((item) => item.textContent === 'Concurrent session limit…')).toBe(false);
+    expect(updatedItems.find((item) => item.textContent?.startsWith('Include in auto machine selection'))?.getAttribute('aria-checked')).toBe('false');
+    expect(updatedItems.some((item) => item.textContent === 'Concurrent session limit…')).toBe(true);
     const switchItem = updatedItems.find((item) => item.textContent === 'Switch this window to it');
     if (!switchItem) throw new Error('Missing switch action');
     await act(async () => switchItem.click());
     expect(switched).toEqual(['host-workshop']);
+
+    const slotsItem = (await openActions('Workshop')).find((item) => item.textContent === 'Concurrent session limit…');
+    if (!slotsItem) throw new Error('Missing session limit action');
+    await act(async () => slotsItem.click());
+    const slotsDialog = document.querySelector('[role="dialog"]');
+    expect(slotsDialog?.textContent).toContain('Auto machine selection and workflow agents stop sending work here');
+    expect(slotsDialog?.querySelector<HTMLInputElement>('input[aria-label="Concurrent session limit"]')?.value).toBe('4');
+    const cancelSlots = [...(slotsDialog?.querySelectorAll('button') ?? [])].find((button) => button.textContent === 'Cancel');
+    if (!cancelSlots) throw new Error('Missing cancel action');
+    await act(async () => cancelSlots.click());
 
     const removeItem = (await openActions('Workshop')).find((item) => item.textContent === 'Remove');
     if (!removeItem) throw new Error('Missing remove action');

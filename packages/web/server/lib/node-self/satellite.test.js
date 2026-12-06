@@ -242,6 +242,10 @@ describe('sessions on a satellite project', () => {
     await settle(empty.satellites);
     const directory = path.join(empty.root, 'app');
     await expect(satelliteWorktreeInput(directory, { mode: 'new', name: 'empty' }, empty)).resolves.toBeNull();
+    await expect(satelliteWorktreeInput(directory, { mode: 'new', name: 'empty', branchName: 'feature' }, empty)).rejects.toMatchObject({
+      statusCode: 409,
+      message: `${os.hostname()} hasn't fetched this project yet. Try again in a moment or start without choosing a branch.`,
+    });
     await expect(satelliteSessionDirectory(directory, empty)).resolves.toBeNull();
   });
 

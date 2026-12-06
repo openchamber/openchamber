@@ -39,6 +39,10 @@ const errorKeys = new Map<string, I18nKey>([
   ['consent_declined', 'machineWork.account.error.consentDeclined'],
   ['consent_timeout', 'machineWork.account.error.consentTimeout'],
   ['consent_required', 'machineWork.account.error.consentRequired'],
+  ['session_waiting_shared_page', 'machineWork.move.waitingSharedPage'],
+  ['move_proof_invalid', 'machineWork.move.unverified'],
+  ['move_transcript_too_large', 'machineWork.move.transcriptTooLarge'],
+  ['move_journal_unavailable', 'machineWork.move.journalUnavailable'],
 ]);
 
 export function machineErrorText<T extends string | null>(t: Translate, code: string | null | undefined, fallback: T) {

@@ -15,10 +15,11 @@ export function createOpenCodeMoveAccess(options: SessionActivityOptions & {
     sessionSnapshot: (id: string) => { items: readonly object[]; sendingId: string | null };
   };
   hasPendingRequests: (id: string) => boolean;
+  hasPendingSharedPage: (id: string) => Promise<boolean>;
   readMetadata: (id: string) => Promise<SessionMetadata | null | undefined>;
   ownsOpenCode: () => boolean;
 }): Pick<MoveSessionAccess, 'openCode' | 'assertIdle'> {
-  const { buildOpenCodeUrl, getOpenCodeAuthHeaders, queue, hasPendingRequests, readMetadata, ownsOpenCode } = options;
+  const { buildOpenCodeUrl, getOpenCodeAuthHeaders, queue, hasPendingRequests, hasPendingSharedPage, readMetadata, ownsOpenCode } = options;
   const activity = createSessionActivityProbe(options);
   const openCode = async (method: string, route: string, body?: JsonValue) => {
     if (!ownsOpenCode()) throw new IntakeError('move_needs_managed_opencode', 'Session moves need the OpenCode server managed by OpenChamber', 409);
@@ -39,6 +40,9 @@ export function createOpenCodeMoveAccess(options: SessionActivityOptions & {
   return {
     openCode,
     assertIdle: async (id) => {
+      if (await hasPendingSharedPage(id)) {
+        throw new IntakeError('session_waiting_shared_page', 'This session is waiting for an answer to a shared page. Move it after the answer arrives.', 409);
+      }
       const [active, jobs, inbox, metadata] = await Promise.all([
         activity.fetchActiveSessionStatuses(),
         activity.fetchRunningBackgroundJobs(id),

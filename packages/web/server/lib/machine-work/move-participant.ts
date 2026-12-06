@@ -6,16 +6,18 @@ import { z } from 'zod';
 import { areRemoteMachineFilesBlocked } from '../enterprise-mode.js';
 import { runGitCommand } from '../git/service.js';
 import { isUnderNodesRoot, isSpaceKey } from '../nodes/paths.js';
+import { createMachineFileSeal, verifyMachineFileKey } from '../node-self/file-seal.js';
+import type { RelayIdentity } from '../relay/identity.js';
 import type { RequestHandler } from '../shared/http-contracts.js';
 import type { JsonValue } from '../shared/json-values.js';
 import { requestedDirectories } from '../upstreams/forwarder.js';
-import { IntakeError, moveFilesSchema, prepareCheckout, prepareSchema } from './intake.js';
+import { IntakeError, prepareCheckout, prepareSchema } from './intake.js';
 import { checkoutStateSchema, exportAnswerSchema, exportedSchema, readCheckoutState } from './move-session.js';
 import { movedSchema, moveOperationId, moveSessionId, type MovedSessions } from './moved-sessions.js';
+import { digestMoveData, MOVE_TRANSCRIPT_BYTES, moveDigestSchema, movePurpose, signMoveEnvelope, verifyMoveEnvelope } from './move-security.js';
 import { originOf } from './send-project.js';
 
-export const MOVE_PEER_ROUTE = '/api/openchamber/node/session-move';
-export const MOVE_FILES_PURPOSE = 'session-move-checkout';
+export const MOVE_PEER_ROUTE = '/api/openchamber/node/session-move/v2';
 const session = { sessionId: moveSessionId };
 const transaction = { ...session, operation: moveOperationId };
 export const moveProjectsSchema = z.array(z.object({ directory: z.string(), name: z.string(), identity: z.string() }));
@@ -27,12 +29,21 @@ export const moveSnapshotSchema = z.object({
   exported: exportedSchema, state: checkoutStateSchema, identity: z.string(), relative: z.string(), digest: z.string(),
   origin: z.object({ serverId: z.string().nullable(), label: z.string() }),
 });
+const preparePayloadSchema = z.object({ identity: z.string(), checkout: prepareSchema });
+const stagePayloadSchema = z.object({
+  info: z.record(z.string(), z.json()),
+  messages: z.array(z.json()),
+  location: z.object({ directory: z.string() }),
+});
+const moveMetadata = z.object({
+  openchamber: z.object({ movedFrom: z.object({ operation: moveOperationId, digest: moveDigestSchema.optional() }).catchall(z.json()) }).catchall(z.json()),
+}).catchall(z.json());
 export const movePeerSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('plan'), ...session }),
   z.object({ action: z.literal('projects'), identity: z.string() }),
-  z.object({ action: z.literal('capture'), ...transaction, push: z.boolean(), filesAllowed: z.boolean() }),
-  z.object({ action: z.literal('prepare'), identity: z.string(), checkout: prepareSchema, sealed: z.string().optional() }),
-  z.object({ action: z.literal('stage'), ...transaction, payload: z.object({ info: z.record(z.string(), z.json()), messages: z.array(z.json()), location: z.object({ directory: z.string() }) }) }),
+  z.object({ action: z.literal('capture'), ...transaction, push: z.boolean(), hubProof: z.string().max(4096) }),
+  z.object({ action: z.literal('prepare'), ...transaction, sealed: z.string() }),
+  z.object({ action: z.literal('stage'), ...transaction, sealed: z.string() }),
   z.object({ action: z.literal('validate'), ...transaction, digest: z.string() }),
   z.object({ action: z.literal('delete-source'), ...transaction, destination: movedSchema }),
   z.object({ action: z.enum(['release-source', 'discard-target', 'publish-target']), ...transaction }),
@@ -44,7 +55,17 @@ export interface MoveSessionAccess {
   assertIdle: (sessionId: string) => Promise<void>;
   machine: () => Promise<{ serverId: string | null; label: string }>;
   readProjects: () => Promise<{ path: string }[]>;
+  getRelayIdentity: () => Promise<RelayIdentity>;
   openMachineFilePayload: (sealed: string, purpose: string) => Promise<JsonValue>;
+}
+
+export async function answerMovePeer(
+  identity: RelayIdentity, hub: string, owner: string, wire: JsonValue, participant: ReturnType<typeof createMoveParticipant>,
+) {
+  const raw = verifyMoveEnvelope(wire, hub, identity.serverId, 'request');
+  const input = movePeerSchema.safeParse(raw);
+  if (!input.success) throw new IntakeError('invalid_request', 'The session move step is invalid', 400);
+  return signMoveEnvelope(identity, hub, digestMoveData(raw), await participant(owner, input.data, hub));
 }
 
 const SESSION_WRITE = /^\/api\/(?:experimental\/)?(?:openchamber\/sessions|session|message-queue\/sessions|auto-review\/sessions|goals\/objective)\/([^/]+)(?:\/|$)/i;
@@ -106,12 +127,11 @@ const digestOf = (data: z.infer<typeof exportedSchema>) => crypto.createHash('sh
 const withData = <T>(schema: z.ZodType<T>) => z.object({ data: schema });
 const receiptOf = withData(z.object({
   id: moveSessionId,
-  metadata: z.object({ openchamber: z.object({ movedFrom: z.object({ operation: moveOperationId }) }) }),
+  metadata: moveMetadata,
 }));
 const sessionPath = (id: string) => `/api/session/${encodeURIComponent(id)}`;
 const busy = () => new IntakeError('session_busy', 'The session is working; move it once its turn ends', 409);
 const conflict = () => new IntakeError('session_moving', 'This session is already part of a move', 409);
-const noFiles = () => new IntakeError('insecure_route', 'New files need a private route. Connect over HTTPS, SSH or the relay.', 409);
 const checkFilePolicy = () => {
   if (areRemoteMachineFilesBlocked()) throw new IntakeError('enterprise_mode', 'Policy keeps new project files on this computer', 403);
 };
@@ -129,6 +149,7 @@ export function createMoveParticipant(journal: MovedSessions, { openCode, assert
     const answer = await openCode('GET', `/api/experimental/session/${encodeURIComponent(sessionId)}/export`);
     const parsed = exportAnswerSchema.safeParse(answer.body).data?.data;
     if (!parsed || parsed.info.id !== sessionId || answer.status !== 200) throw new IntakeError('export_failed', 'The session could not be read whole', 409);
+    if (Buffer.byteLength(JSON.stringify(parsed)) > MOVE_TRANSCRIPT_BYTES) throw new IntakeError('move_transcript_too_large', 'The session history exceeds the 32 MiB move limit', 413);
     if (parsed.info.parentID) throw new IntakeError('child_session', 'This session belongs to another session', 409);
     if (!parsed.info.location?.directory) throw new IntakeError('no_directory', 'The session has no folder', 409);
     return { exported: parsed, directory: parsed.info.location.directory };
@@ -162,10 +183,11 @@ export function createMoveParticipant(journal: MovedSessions, { openCode, assert
 
   const receipt = async (sessionId: string, operation: string) => {
     const answer = await openCode('GET', sessionPath(sessionId));
-    if (answer.status === 404) return 'missing';
+    if (answer.status === 404) return { kind: 'missing' as const };
     if (answer.status !== 200) throw new IntakeError('machine_refused', 'The destination session could not be read', 502);
     const data = receiptOf.safeParse(answer.body).data?.data;
-    return data?.id === sessionId && data.metadata.openchamber.movedFrom.operation === operation ? 'ours' : 'other';
+    return data?.id === sessionId && data.metadata.openchamber.movedFrom.operation === operation
+      ? { kind: 'imported' as const, digest: data.metadata.openchamber.movedFrom.digest ?? null } : { kind: 'other' as const };
   };
 
   const remove = async (sessionId: string) => {
@@ -173,24 +195,15 @@ export function createMoveParticipant(journal: MovedSessions, { openCode, assert
     if (answer.status !== 204 && answer.status !== 404) throw new IntakeError('machine_refused', 'The session could not be removed', 502);
   };
 
-  return async (owner: string, input: MovePeerRequest): Promise<JsonValue> => {
+  async function openPayload<T>(action: 'stage' | 'prepare', operation: string, sealed: string, schema: z.ZodType<T>): Promise<T> {
+    const decoded = await openMachineFilePayload(sealed, movePurpose(action, operation)).catch(() => null);
+    const payload = schema.safeParse(decoded);
+    if (!payload.success) throw new IntakeError('invalid_request', 'The session move payload could not be opened', 400);
+    return payload.data;
+  }
+
+  return async (owner: string, input: MovePeerRequest, hubServerId: string): Promise<JsonValue> => {
     if (input.action === 'projects') return projects(input.identity);
-    if (input.action === 'prepare') {
-      let checkout = input.checkout;
-      if (input.sealed !== undefined) {
-        checkFilePolicy();
-        const encoded = await openMachineFilePayload(input.sealed, MOVE_FILES_PURPOSE).catch(() => null);
-        const untracked = moveFilesSchema.safeParse(encoded).data;
-        if (!untracked || checkout.untracked.length > 0) throw new IntakeError('invalid_request', 'The carried files could not be opened', 400);
-        checkout = { ...checkout, untracked };
-      }
-      if (checkout.untracked.length > 0) checkFilePolicy();
-      const registered = (await readProjects()).some((entry) => entry.path === checkout.directory);
-      if (!registered || (await originOf(checkout.directory))?.identity !== input.identity) {
-        throw new IntakeError('not_a_project', 'Choose a registered checkout of this repository', 404);
-      }
-      return prepareCheckout(checkout);
-    }
     const { sessionId } = input;
     if (input.action === 'plan') {
       if (journal.isMoving(sessionId)) throw conflict();
@@ -202,43 +215,77 @@ export function createMoveParticipant(journal: MovedSessions, { openCode, assert
     return exclusive(sessionId, async () => {
       const entry = journal.participant(operation);
       if (entry && (entry.owner !== owner || entry.sessionId !== sessionId)) throw conflict();
-      const set = (phase: NonNullable<typeof entry>['phase']) => journal.saveParticipant(operation, { sessionId, owner, phase });
+      const set = (phase: NonNullable<typeof entry>['phase'], digest?: string) => {
+        const record = { sessionId, owner, phase };
+        journal.saveParticipant(operation, digest === undefined ? record : { ...record, digest });
+      };
       switch (input.action) {
+        case 'prepare': {
+          const payload = await openPayload('prepare', operation, input.sealed, preparePayloadSchema);
+          const digest = digestMoveData(payload);
+          if (entry?.phase === 'checkout-ready' && entry.digest === digest && entry.directory) return { directory: entry.directory };
+          if (entry ? entry.phase !== 'preparing' || entry.digest !== digest : journal.isMoving(sessionId) || journal.getLocal(sessionId)) throw conflict();
+          const { checkout, identity } = payload;
+          if (checkout.untracked.length > 0) checkFilePolicy();
+          const registered = (await readProjects()).some((project) => project.path === checkout.directory);
+          if (!registered || (await originOf(checkout.directory))?.identity !== identity) {
+            throw new IntakeError('not_a_project', 'Choose a registered checkout of this repository', 404);
+          }
+          if (!entry) set('preparing', digest);
+          const prepared = await prepareCheckout(checkout);
+          journal.saveParticipant(operation, { sessionId, owner, phase: 'checkout-ready', digest, directory: prepared.directory });
+          return prepared;
+        }
         case 'capture': {
+          const hubKey = await verifyMachineFileKey(input.hubProof, hubServerId);
+          if (!hubKey) throw new IntakeError('move_proof_invalid', 'The move could not verify the hub’s encryption key', 409);
           if (entry?.phase !== 'source') {
             if (entry || journal.isMoving(sessionId) || journal.getLocal(sessionId)) throw conflict();
             set('source');
           }
           const { exported, directory, state, identity } = await getSource(sessionId);
-          if (state.untracked.length > 0) {
-            checkFilePolicy();
-            if (!input.filesAllowed) throw noFiles();
-          }
+          if (state.untracked.length > 0) checkFilePolicy();
           if (!state.onRemote) {
             if (!state.branch) throw new IntakeError('commit_not_pushed', 'The session runs on a commit that is not on the remote; push it first');
             if (!input.push) throw new IntakeError('push_required', `${state.branch} is not on the remote yet; push it first`);
             const pushed = await runGitCommand(state.checkout, ['push', '-u', 'origin', state.branch]);
             if (!pushed.success) throw new IntakeError('push_failed', `Pushing ${state.branch} failed: ${pushed.stderr.trim()}`);
           }
-          return { exported, state, identity, relative: path.relative(state.checkout, directory).split(path.sep).join('/'), digest: digestOf(exported), origin: await machine() };
+          const seal = await createMachineFileSeal(hubServerId, hubKey);
+          return seal({
+            exported, state: { ...state, patch: Buffer.from(state.patch).toString('base64') }, identity,
+            relative: path.relative(state.checkout, directory).split(path.sep).join('/'), digest: digestOf(exported), origin: await machine(),
+          }, movePurpose('capture', operation));
         }
         case 'stage': {
-          if (entry?.phase === 'prepared') return { ok: true };
-          if (!entry) {
-            if (journal.isMoving(sessionId) || journal.getLocal(sessionId) || await receipt(sessionId, operation) !== 'missing') throw conflict();
-            set('importing');
-          } else if (entry.phase !== 'importing') throw conflict();
-          if (input.payload.info.id !== sessionId) throw new IntakeError('invalid_request', 'The import does not name this session', 400);
+          const payload = await openPayload('stage', operation, input.sealed, stagePayloadSchema);
+          const metadata = moveMetadata.safeParse(payload.info.metadata).data;
+          if (payload.info.id !== sessionId || metadata?.openchamber.movedFrom.operation !== operation) {
+            throw new IntakeError('invalid_request', 'The import does not name this session move', 400);
+          }
+          const digest = digestMoveData(payload);
+          if (entry?.phase === 'prepared') {
+            const imported = await receipt(sessionId, operation);
+            if (entry.digest !== digest || imported.kind !== 'imported' || imported.digest !== digest) throw conflict();
+            return { operation, sessionId, digest };
+          }
+          if (entry?.phase === 'checkout-ready') {
+            if ((await receipt(sessionId, operation)).kind !== 'missing') throw conflict();
+            set('importing', digest);
+          } else if (entry?.phase !== 'importing' || entry.digest !== digest) throw conflict();
           const found = await receipt(sessionId, operation);
-          if (found === 'other') throw conflict();
-          if (found === 'missing') {
-            const answer = await openCode('POST', '/api/experimental/session/import', input.payload);
-            if (answer.status < 200 || answer.status >= 300 || await receipt(sessionId, operation) !== 'ours') {
+          if (found.kind === 'other') throw conflict();
+          if (found.kind === 'missing') {
+            const openchamber = { ...metadata.openchamber, movedFrom: { ...metadata.openchamber.movedFrom, digest } };
+            const info = { ...payload.info, metadata: { ...metadata, openchamber } };
+            const answer = await openCode('POST', '/api/experimental/session/import', { ...payload, info });
+            const imported = await receipt(sessionId, operation);
+            if (answer.status < 200 || answer.status >= 300 || imported.kind !== 'imported' || imported.digest !== digest) {
               throw new IntakeError('import_failed', 'The destination could not import the session', 502);
             }
-          }
-          set('prepared');
-          return { ok: true };
+          } else if (found.digest !== digest) throw conflict();
+          set('prepared', digest);
+          return { operation, sessionId, digest };
         }
         case 'validate': {
           if (entry?.phase !== 'source') throw conflict();
@@ -253,22 +300,29 @@ export function createMoveParticipant(journal: MovedSessions, { openCode, assert
           return { ok: true };
         case 'discard-target':
           if (entry?.phase === 'discarded') return { ok: true };
-          if (entry && entry.phase !== 'importing' && entry.phase !== 'prepared') throw conflict();
-          if (entry && await receipt(sessionId, operation) === 'ours') await remove(sessionId);
+          if (entry?.phase === 'source' || entry?.phase === 'deleting' || entry?.phase === 'deleted' || entry?.phase === 'released') throw conflict();
+          if (entry && entry.phase !== 'preparing' && entry.phase !== 'checkout-ready' && (await receipt(sessionId, operation)).kind === 'imported') {
+            set('discarding');
+            await remove(sessionId);
+          }
           set('discarded');
           return { ok: true };
         case 'delete-source':
           if (entry?.phase === 'deleted') return { ok: true };
-          if (entry?.phase !== 'source') throw conflict();
+          if (entry?.phase !== 'source' && entry?.phase !== 'deleting') throw conflict();
           await assertNoChildren(sessionId);
+          set('deleting');
           await remove(sessionId);
           journal.saveParticipant(operation, { sessionId, owner, phase: 'deleted' }, input.destination);
           return { ok: true };
-        case 'publish-target':
+        case 'publish-target': {
           if (entry?.phase === 'released') return { ok: true };
-          if (entry?.phase !== 'prepared' || await receipt(sessionId, operation) !== 'ours') throw conflict();
+          if (entry?.phase !== 'prepared') throw conflict();
+          const imported = await receipt(sessionId, operation);
+          if (imported.kind !== 'imported' || imported.digest !== entry.digest) throw conflict();
           set('released');
           return { ok: true };
+        }
       }
     });
   };

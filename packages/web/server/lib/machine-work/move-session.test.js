@@ -1,24 +1,42 @@
 import { execFileSync } from 'node:child_process';
+import crypto from 'node:crypto';
+import syncFs from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { createMachineFileSeal, machineFileKeyProof, openMachineFilePayload } from '../node-self/file-seal.js';
+import { exportPublicKeyJwk, generateEcdhKeyPair } from '../relay/e2ee.js';
+import { deriveServerId } from '../relay/signing-key.js';
 import { IntakeError } from './intake.js';
 import { createMoveCoordinator } from './move-coordinator.js';
-import { createMoveParticipant, MOVE_FILES_PURPOSE } from './move-participant.js';
+import { answerMovePeer, createMoveParticipant } from './move-participant.js';
 import { createMovedSessions } from './moved-sessions.js';
+import { digestMoveData, MOVE_WIRE_BYTES, signMoveEnvelope } from './move-security.js';
+import { createOpenCodeMoveAccess } from './opencode-move.js';
 
 const NODE = 'a1b2c3d4e5f6';
-const LOCAL = { id: null, name: 'Laptop', secure: true };
-const REMOTE = { id: NODE, name: 'Island', secure: true };
+const LOCAL = { id: null, name: 'Laptop' };
+const REMOTE = { id: NODE, name: 'Island' };
 const ID = 'ses_00000000original';
 const REMOTE_URL = 'ssh://git@example.invalid/team/app.git';
 const roots = [];
 const coordinators = [];
 const git = (cwd, args) => execFileSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_GLOBAL: '/dev/null', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid' } });
+
+async function identity() {
+  const signing = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+  const signingPublicJwk = signing.publicKey.export({ format: 'jwk' });
+  const encryption = await generateEcdhKeyPair();
+  return {
+    serverId: deriveServerId({ crypto }, signingPublicJwk), signingPublicJwk,
+    hostEncPubJwk: await exportPublicKeyJwk(encryption.publicKey), hostEncPrivateKey: encryption.privateKey,
+    sign: (message) => crypto.sign('sha256', Buffer.from(message), { key: signing.privateKey, dsaEncoding: 'ieee-p1363' }).toString('base64url'),
+  };
+}
 
 afterEach(async () => {
   for (const coordinator of coordinators.splice(0)) coordinator.close();
@@ -46,23 +64,30 @@ async function fixture() {
     git(checkout, ['config', 'ssh.variant', 'simple']);
   }
   const info = { id: ID, title: 'Fix', location: { directory: laptop }, metadata: { openchamber: { work: { state: 'open' } } } };
-  const message = { id: 'msg_test', type: 'user', text: 'keep this' };
+  const message = { id: 'msg_test', type: 'user', text: 'keep this', files: [{ content: 'private-inline-attachment' }] };
   const localSessions = new Map([[ID, { info, messages: [message] }]]);
   const remoteSessions = new Map();
   const failures = new Set();
   const intercepted = [];
+  const responses = [];
   const answer = (status, body) => ({ status, body });
+  const [hubIdentity, islandIdentity] = await Promise.all([identity(), identity()]);
 
-  const machine = (directory, sessions, label) => {
+  const machine = (directory, sessions, label, keys) => {
     const journal = createMovedSessions(path.join(root, `data-${label}`));
     const participant = createMoveParticipant(journal, {
       readProjects: async () => [{ path: directory }],
-      machine: async () => ({ serverId: null, label }),
-      assertIdle: async () => {},
-      openMachineFilePayload: async (value, purpose) => {
-        expect(purpose).toBe(MOVE_FILES_PURPOSE);
-        return JSON.parse(Buffer.from(value, 'base64').toString('utf8'));
+      machine: async () => ({ serverId: keys.serverId, label }),
+      getRelayIdentity: async () => keys,
+      assertIdle: async (id) => {
+        if (failures.has('waiting')) {
+          await createOpenCodeMoveAccess({
+            buildOpenCodeUrl: () => { throw new Error('should refuse before reading from OpenCode'); },
+            hasPendingSharedPage: async (sessionId) => sessionId === id,
+          }).assertIdle(id);
+        }
       },
+      openMachineFilePayload: (value, purpose) => openMachineFilePayload(keys, value, purpose),
       openCode: async (method, route, payload) => {
         if (route.startsWith('/api/session?parentID=')) return answer(200, { data: [] });
         if (route.endsWith('/export')) {
@@ -87,27 +112,38 @@ async function fixture() {
     });
     return { journal, participant, sessions, directory };
   };
-  const remote = machine(island, remoteSessions, 'island');
+  const remote = machine(island, remoteSessions, 'island', islandIdentity);
   const reopen = () => {
-    const local = machine(laptop, localSessions, 'laptop');
+    const local = machine(laptop, localSessions, 'laptop', hubIdentity);
     const coordinator = createMoveCoordinator({
       journal: local.journal,
       logger: { warn: () => {} },
-      prepareMachineFileSeal: async () => async (payload) => ({ sealed: Buffer.from(JSON.stringify(payload)).toString('base64') }),
-      local: async (input) => {
+      prepareMachineFileSeal: async () => createMachineFileSeal(islandIdentity.serverId, islandIdentity.hostEncPubJwk),
+      nodeServerId: async () => islandIdentity.serverId,
+      getRelayIdentity: async () => hubIdentity,
+      openMachineFilePayload: (value, purpose) => openMachineFilePayload(hubIdentity, value, purpose),
+      local: async (wire) => {
+        const input = wire.body;
         if (failures.has(input.action)) throw new IntakeError('test_failure', 'simulated write failure');
-        const result = await local.participant('local', input);
+        const result = await answerMovePeer(hubIdentity, hubIdentity.serverId, 'local', wire, local.participant);
         if (input.action === 'capture' && failures.has('lost_capture_answer')) throw new IntakeError('test_failure', 'lost capture acknowledgement');
         return result;
       },
       requestNode: async (_nodeId, request, options) => {
-        const input = JSON.parse(request.body.toString());
+        const wire = JSON.parse(request.body.toString());
+        const input = wire.body;
         intercepted.push({ input, options });
         try {
           if (failures.has(input.action)) throw new IntakeError('test_failure', 'simulated transport failure');
-          const result = await remote.participant('laptop', input);
+          if (input.action === 'stage' && failures.has('forged_import_answer')) return { status: 200, headers: {}, body: Readable.from(['{"ok":true}']) };
+          const result = await answerMovePeer(islandIdentity, hubIdentity.serverId, hubIdentity.serverId, wire, remote.participant);
           if (input.action === 'stage' && failures.has('lost_import_answer')) throw new IntakeError('test_failure', 'lost import acknowledgement');
-          return { status: 200, headers: {}, body: Readable.from([JSON.stringify(result)]) };
+          const wrongDigest = input.action === 'stage' && failures.has('wrong_digest');
+          const reply = wrongDigest ? signMoveEnvelope(islandIdentity, hubIdentity.serverId, digestMoveData(input), { ...result.body, digest: '0'.repeat(64) }) : result;
+          const text = JSON.stringify(reply);
+          if (input.action === 'capture' && failures.has('oversize_capture')) return { status: 200, headers: {}, body: Readable.from([Buffer.alloc(MOVE_WIRE_BYTES + 1)]) };
+          responses.push({ action: input.action, text });
+          return { status: 200, headers: {}, body: Readable.from([text]) };
         } catch (error) {
           return { status: error.status ?? 500, headers: {}, body: Readable.from([JSON.stringify({ code: error.code, error: error.message })]) };
         }
@@ -116,7 +152,7 @@ async function fixture() {
     coordinators.push(coordinator);
     return { local, coordinator };
   };
-  return { ...reopen(), reopen, remote, failures, intercepted, message };
+  return { ...reopen(), reopen, remote, failures, intercepted, responses, message, hubIdentity, islandIdentity };
 }
 
 const moveOut = ({ coordinator, remote }) => coordinator.move(LOCAL, REMOTE, ID, remote.directory, false);
@@ -135,7 +171,11 @@ describe('session moves', () => {
     expect(stand.remote.sessions.get(out.sessionId).messages).toEqual([stand.message]);
     expect(stand.local.journal.get(ID)).toMatchObject({ sessionId: out.sessionId, key: out.key });
     expect(await fs.readFile(path.join(stand.remote.directory, 'new.txt'), 'utf8')).toBe('new\n');
-    expect(stand.intercepted.find(({ input }) => input.action === 'prepare').input.checkout.untracked).toEqual([]);
+    expect(stand.intercepted.find(({ input }) => input.action === 'prepare').input).toMatchObject({ sealed: expect.any(String) });
+    const outbound = JSON.stringify(stand.intercepted);
+    expect(outbound).not.toContain('changed');
+    expect(outbound).not.toContain('private-inline-attachment');
+    expect(outbound).not.toContain(Buffer.from('new\n').toString('base64'));
 
     const back = await stand.coordinator.move(REMOTE, LOCAL, out.sessionId, stand.local.directory, false);
     expect(stand.remote.sessions.size).toBe(0);
@@ -143,7 +183,91 @@ describe('session moves', () => {
     expect(stand.local.journal.get(out.sessionId)).toMatchObject({ sessionId: back.sessionId, key: stand.local.directory });
     expect(stand.remote.journal.get(out.sessionId)).toMatchObject({ sessionId: back.sessionId, machine: 'Laptop', key: null });
     expect(stand.local.sessions.get(back.sessionId)).toMatchObject({ messages: [stand.message], info: { metadata: { openchamber: { work: { state: 'open' } } } } });
-    expect(stand.intercepted.find(({ input }) => input.action === 'capture').options).toEqual({ requireSecureRoute: true });
+    expect(stand.intercepted.find(({ input }) => input.action === 'capture').options).toBeUndefined();
+    const capture = stand.responses.find(({ action }) => action === 'capture').text;
+    expect(capture).not.toContain('private-inline-attachment');
+    expect(capture).not.toContain('changed');
+    expect(capture).not.toContain(Buffer.from('new\n').toString('base64'));
+  });
+
+  it.each(['forged_import_answer', 'wrong_digest'])('keeps the source when the receipt is refused: %s', async (failure) => {
+    const stand = await fixture();
+    stand.failures.add(failure);
+    await expect(moveOut(stand)).rejects.toMatchObject({ code: 'move_proof_invalid' });
+    expect(stand.local.sessions.has(ID)).toBe(true);
+    expect(stand.local.journal.isMoving(ID)).toBe(false);
+    expect(stand.remote.sessions.size).toBe(0);
+  });
+
+  it('refuses to seal a capture to a key that does not belong to the authenticated hub', async () => {
+    const stand = await fixture();
+    const wire = signMoveEnvelope(stand.hubIdentity, stand.islandIdentity.serverId, 'request', {
+      action: 'capture', operation: crypto.randomUUID(), sessionId: ID, push: false,
+      hubProof: JSON.stringify(machineFileKeyProof(stand.islandIdentity)),
+    });
+    await expect(answerMovePeer(stand.islandIdentity, stand.hubIdentity.serverId, stand.hubIdentity.serverId, wire, stand.remote.participant))
+      .rejects.toMatchObject({ code: 'move_proof_invalid' });
+  });
+
+  it('refuses a session awaiting a shared-page answer without staging or deleting anything', async () => {
+    const stand = await fixture();
+    stand.failures.add('waiting');
+    await expect(moveOut(stand)).rejects.toMatchObject({
+      code: 'session_waiting_shared_page',
+      message: 'This session is waiting for an answer to a shared page. Move it after the answer arrives.',
+    });
+    expect(stand.local.sessions.has(ID)).toBe(true);
+    expect(stand.intercepted).toHaveLength(0);
+  });
+
+  it('returns exactly 8 MiB of new files plus history in a sealed capture beyond the ordinary read limit', async () => {
+    const stand = await fixture();
+    const out = await moveOut(stand);
+    for (let index = 0; index < 8; index++) {
+      await fs.writeFile(path.join(stand.remote.directory, `${index}.txt`), Buffer.alloc(1024 * 1024, index + 1));
+    }
+    stand.remote.sessions.get(out.sessionId).messages.push({ id: 'msg_large', text: 'history'.repeat(163840) });
+    const back = await stand.coordinator.move(REMOTE, LOCAL, out.sessionId, stand.local.directory, false);
+    expect(stand.responses.find(({ action }) => action === 'capture').text.length).toBeGreaterThan(8 * 1024 * 1024);
+    expect(stand.local.sessions.get(back.sessionId).messages[1].text).toHaveLength(7 * 163840);
+    const copied = await fs.readFile(path.join(stand.local.directory, '7.txt'));
+    expect(copied.equals(Buffer.alloc(1024 * 1024, 8))).toBe(true);
+  }, 20_000);
+
+  it('refuses a capture over the dedicated wire limit and releases the source', async () => {
+    const stand = await fixture();
+    const out = await moveOut(stand);
+    stand.failures.add('oversize_capture');
+    await expect(stand.coordinator.move(REMOTE, LOCAL, out.sessionId, stand.local.directory, false)).rejects.toMatchObject({ code: 'node_answer_too_large' });
+    expect(stand.remote.sessions.has(out.sessionId)).toBe(true);
+    expect(stand.remote.journal.isMoving(out.sessionId)).toBe(false);
+    expect(stand.local.sessions.size).toBe(0);
+  });
+
+  it('does not delete or unlock a source if syncing the commit journal directory fails', async () => {
+    const stand = await fixture();
+    const realSync = syncFs.fsyncSync;
+    const sync = vi.spyOn(syncFs, 'fsyncSync').mockImplementation((fd) => {
+      const stat = syncFs.fstatSync(fd);
+      const hubDirectory = path.join(stand.local.directory, '..', 'data-laptop', 'machine-work');
+      if (stat.isDirectory() && stat.ino === syncFs.statSync(hubDirectory, { throwIfNoEntry: false })?.ino) {
+        const job = stand.local.journal.jobs()[0];
+        if (job?.[1].phase === 'staging' && stand.remote.sessions.size === 1) throw new Error('simulated directory flush failure');
+      }
+      realSync(fd);
+    });
+    try {
+      await expect(moveOut(stand)).rejects.toMatchObject({ code: 'move_journal_unavailable' });
+      expect(stand.local.sessions.has(ID)).toBe(true);
+      expect(stand.local.journal.isMoving(ID)).toBe(true);
+    } finally {
+      sync.mockRestore();
+    }
+    stand.coordinator.close();
+    const restarted = stand.reopen();
+    await restarted.coordinator.recover();
+    expect(restarted.local.sessions.size).toBe(0);
+    expect(stand.remote.journal.isMoving(restarted.local.journal.get(ID).sessionId)).toBe(false);
   });
 
   it.each(['export', 'capture', 'lost_capture_answer', 'prepare', 'import', 'lost_import_answer', 'validate'])('keeps the source writable after failure at %s', async (failure) => {

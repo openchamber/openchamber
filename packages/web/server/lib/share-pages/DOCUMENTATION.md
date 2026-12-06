@@ -154,9 +154,11 @@ Every change to a group is broadcast on the OpenChamber control stream as
 - An answer is decrypted and stored with a message id minted before the first
   delivery attempt, so a retry never posts it twice. Delivery is
   `POST /api/session/:id/synthetic` with `delivery: 'steer'`, `resume: true`;
-  409 counts as delivered, 404 (session gone) too. Four attempts with backoff
-  per poll; what is still undelivered goes out on the next poll, after a
-  restart as well.
+  Only an accepted post counts as delivered. A 404 or 409 leaves the answer
+  pending until the next poll. Other failures retry up to four times with
+  backoff. The stored message id stays the same across polls and restarts.
+- A machine move refuses a session that can still receive a shared-page
+  answer, including an answer already on disk that OpenCode has not accepted.
 - Each answer OpenCode admitted (a 2xx, not a 409 replay or a 404) is
   reported once through `onAnswerDelivered`, which `index.js` wires to the
   notifications runtime's `notifyShareAnswer` (toast, desktop, push). A crash

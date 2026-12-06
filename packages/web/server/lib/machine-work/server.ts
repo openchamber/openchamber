@@ -9,8 +9,6 @@ import { NODES_ROUTE } from '../nodes/http.js';
 import { NODE_ID } from '../nodes/registry.js';
 import { identifyHubCaller } from '../nodes/wiring.js';
 import { bindingsOf } from '../nodes/satellites.js';
-import { hasRelayProvenance } from '../relay/provenance.js';
-import { isLoopbackBindHost } from '../security/bind-host.js';
 import type { Application, ExpressFactory, Request, Response } from '../shared/http-contracts.js';
 import { z } from 'zod';
 
@@ -20,15 +18,15 @@ import { callNodeJson, type RequestNode } from './node-call.js';
 import { createProvisionJobs } from './provision-jobs.js';
 import { createProjectSender, listCarryCandidates } from './send-project.js';
 import { createMoveCoordinator } from './move-coordinator.js';
-import { createMoveParticipant, guardSessionMoves, MOVE_PEER_ROUTE, movePeerSchema, type MoveSessionAccess } from './move-participant.js';
-import { createMovedSessions, moveSessionId } from './moved-sessions.js';
+import { answerMovePeer, createMoveParticipant, guardSessionMoves, MOVE_PEER_ROUTE, type MoveSessionAccess } from './move-participant.js';
+import { createMovedSessions, MoveJournalWriteError, moveSessionId } from './moved-sessions.js';
+import { MOVE_WIRE_BYTES } from './move-security.js';
 
 export interface MachineWorkDependencies {
   requestNode: RequestNode;
   prepareMachineFileSeal: PrepareMachineFileSeal;
   isKnownNode: (nodeId: string) => Promise<boolean>;
   knownNodes: () => Promise<NodeRecord[]>;
-  routeIsSecure: (node: NodeRecord) => boolean;
   validateDirectory: (directory: string) => Promise<string | null>;
   dataDir: string;
   sessions: MoveSessionAccess;
@@ -64,7 +62,7 @@ const invitationOf = async (keys: AccountKeysRuntime, accountId: string) => {
   return parsed?.type === 'join-account' && parsed.accountId === accountId ? parsed.code : null;
 };
 
-export function createMachineWork({ requestNode, prepareMachineFileSeal, isKnownNode, knownNodes, routeIsSecure, validateDirectory, dataDir, sessions, accountKeys, accountEmail, logger = console }: MachineWorkDependencies) {
+export function createMachineWork({ requestNode, prepareMachineFileSeal, isKnownNode, knownNodes, validateDirectory, dataDir, sessions, accountKeys, accountEmail, logger = console }: MachineWorkDependencies) {
   const projects = createProjectSender({ requestNode, prepareMachineFileSeal });
   const journal = createMovedSessions(dataDir);
   const writes = guardSessionMoves(journal);
@@ -75,7 +73,16 @@ export function createMachineWork({ requestNode, prepareMachineFileSeal, isKnown
       await sessions.assertIdle(id);
     },
   });
-  const mover = createMoveCoordinator({ journal, local: (input) => participant('local', input), requestNode, prepareMachineFileSeal, logger });
+  const mover = createMoveCoordinator({
+    journal, requestNode, prepareMachineFileSeal, logger,
+    getRelayIdentity: sessions.getRelayIdentity,
+    openMachineFilePayload: sessions.openMachineFilePayload,
+    nodeServerId: async (id) => (await knownNodes()).find((node) => node.id === id)?.serverId ?? null,
+    local: async (wire) => {
+      const identity = await sessions.getRelayIdentity();
+      return answerMovePeer(identity, identity.serverId, 'local', wire, participant);
+    },
+  });
   const provisioning = createProvisionJobs({
     callNode: (nodeId) => async (method, path, body) => callNodeJson(requestNode, nodeId, method, path, body, { timeoutMs: path.endsWith('/sync/now') ? 10 * 60_000 : 30_000 }),
     invitationFor: async (accountId) => {
@@ -127,16 +134,17 @@ export function createMachineWork({ requestNode, prepareMachineFileSeal, isKnown
       if (areRemoteMachinesBlocked()) return res.status(403).json({ error: REMOTE_MACHINES_BLOCKED_ERROR, code: 'enterprise_mode' });
       try { await run(); } catch (error) {
         if (error instanceof IntakeError || error instanceof MachineFileSealError) return res.status(error.status).json({ error: error.message, code: error.code });
+        if (error instanceof MoveJournalWriteError) return res.status(503).json({ error: 'Restart the computer whose move journal could not be saved', code: 'move_journal_unavailable' });
         return res.status(502).json({ error: 'The session move could not reach one of its computers', code: failureCode(error) });
       }
     };
     const places = async (sourceName: string | undefined, targetName: string | undefined) => {
       const nodes = await knownNodes();
       const place = async (value: string | undefined) => {
-        if (value === 'local' || value === undefined) return { id: null, name: (await sessions.machine()).label, secure: true };
+        if (value === 'local' || value === undefined) return { id: null, name: (await sessions.machine()).label };
         const node = nodes.find((entry) => entry.id === value);
         if (!node) throw new IntakeError('node_not_found', 'There is no such machine', 404);
-        return { id: node.id, name: node.name, secure: routeIsSecure(node) };
+        return { id: node.id, name: node.name };
       };
       const [source, target] = await Promise.all([place(sourceName), place(targetName)]);
       if (source.id === target.id) throw new IntakeError('invalid_request', 'Choose a different machine', 400);
@@ -164,17 +172,12 @@ export function createMachineWork({ requestNode, prepareMachineFileSeal, isKnown
       if (areRemoteMachinesBlocked()) return res.status(403).json({ error: REMOTE_MACHINES_BLOCKED_ERROR, code: 'enterprise_mode' });
       if (!await identifyHubCaller(req)) return res.status(403).json({ error: 'Only a connected hub can move sessions', code: 'hub_internal_only' });
       next();
-    }, express.json({ limit: '50mb' }), (req, res) => moveContext(res, async () => {
+    }, express.json({ limit: MOVE_WIRE_BYTES }), (req, res) => moveContext(res, async () => {
       const caller = await identifyHubCaller(req);
       if (!caller) throw new IntakeError('hub_internal_only', 'Only a connected hub can move sessions', 403);
-      const parsed = movePeerSchema.safeParse(req.body);
+      const parsed = z.json().safeParse(req.body);
       if (!parsed.success) throw new IntakeError('invalid_request', 'The session move step is invalid', 400);
-      const input = parsed.data;
-      const privateRoute = req.secure || hasRelayProvenance(req) || isLoopbackBindHost(req.socket.remoteAddress ?? '');
-      if (input.action === 'prepare' && input.checkout.untracked.length > 0 && !privateRoute) {
-        throw new IntakeError('insecure_route', 'New files need a private route. Connect over HTTPS, SSH or the relay.');
-      }
-      res.json(await participant(caller.hub, input.action === 'capture' && !privateRoute ? { ...input, filesAllowed: false } : input));
+      res.json(await answerMovePeer(await sessions.getRelayIdentity(), caller.hub, caller.hub, parsed.data, participant));
     }));
     app.get(`${NODES_ROUTE}/session-moves/:sessionId`, async (req, res) => {
       res.setHeader('Cache-Control', 'no-store');

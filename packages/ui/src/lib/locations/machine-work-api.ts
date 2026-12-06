@@ -94,8 +94,6 @@ const movePlanSchema = z.object({
   canPush: z.boolean(),
   uncommitted: z.boolean(),
   newFiles: z.array(z.string()),
-  routeIsSecure: z.boolean(),
-  sourceRouteIsSecure: z.boolean().default(true),
   checkouts: z.array(checkoutSchema),
 });
 const movedSchema = z.object({

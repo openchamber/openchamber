@@ -15,13 +15,15 @@ const legacyFile = z.object({ version: z.literal(1), sessions: z.record(z.string
 const jobBase = z.object({ sessionId: moveSessionId, source: nodeId, target: nodeId, copyId: moveSessionId });
 const jobSchema = z.discriminatedUnion('phase', [
   jobBase.extend({ phase: z.enum(['locking', 'staging']) }),
-  jobBase.extend({ phase: z.literal('commit'), destination: movedSchema, pushed: z.boolean() }),
+  jobBase.extend({ phase: z.literal('commit'), destination: movedSchema, pushed: z.boolean(), verified: z.literal(true).optional() }),
 ]);
 export type MoveJob = z.infer<typeof jobSchema>;
 const participantSchema = z.object({
   sessionId: moveSessionId,
   owner: z.string(),
-  phase: z.enum(['source', 'importing', 'prepared', 'discarded', 'released', 'deleted']),
+  phase: z.enum(['source', 'deleting', 'preparing', 'checkout-ready', 'importing', 'prepared', 'discarding', 'discarded', 'released', 'deleted']),
+  digest: z.string().optional(),
+  directory: z.string().optional(),
 });
 export type MoveParticipant = z.infer<typeof participantSchema>;
 const stateSchema = z.object({
@@ -42,9 +44,16 @@ const readFile = <T>(file: string, schema: z.ZodType<T>): T | null => {
   }
 };
 
+export class MoveJournalWriteError extends Error {}
+
+function syncDirectory(directory: string) {
+  const handle = fs.openSync(directory, 'r');
+  try { fs.fsyncSync(handle); } finally { fs.closeSync(handle); }
+}
+
 function writeState(file: string, state: MoveState) {
   const directory = path.dirname(file);
-  fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+  if (fs.mkdirSync(directory, { recursive: true, mode: 0o700 })) syncDirectory(path.dirname(directory));
   const temporary = `${file}.${process.pid}.tmp`;
   const handle = fs.openSync(temporary, 'w', 0o600);
   try {
@@ -54,27 +63,43 @@ function writeState(file: string, state: MoveState) {
     fs.closeSync(handle);
   }
   fs.renameSync(temporary, file);
+  syncDirectory(directory);
 }
 
 const holdsSession = (participant: MoveParticipant) =>
-  participant.phase === 'source' || participant.phase === 'importing' || participant.phase === 'prepared' || participant.phase === 'discarded';
+  participant.phase !== 'released' && participant.phase !== 'deleted';
 
 export function createMovedSessions(dataDir: string) {
   const file = path.join(dataDir, 'machine-work', 'session-moves.json');
   const legacy = readFile(path.join(path.dirname(file), 'moved-sessions.json'), legacyFile);
-  let state = readFile(file, stateSchema) ?? { version: 1, redirects: {}, hubRedirects: {}, jobs: {}, participants: {} };
+  const restored = readFile(file, stateSchema);
+  let state = restored ?? { version: 1, redirects: {}, hubRedirects: {}, jobs: {}, participants: {} };
+  let writeFailed = false;
   const locked = new Set(Object.values(state.participants).filter(holdsSession).map(({ sessionId }) => sessionId));
   const getLocal = (sessionId: string): MovedTo | null => state.redirects[sessionId] ?? legacy?.sessions[sessionId] ?? null;
 
   const update = (edit: (next: MoveState) => void) => {
+    if (writeFailed) throw new MoveJournalWriteError('Restart this computer to recover the session move journal');
     const next = structuredClone(state);
     edit(next);
-    writeState(file, next);
+    try {
+      writeState(file, next);
+    } catch (error) {
+      writeFailed = true;
+      throw new MoveJournalWriteError('The session move journal could not be made durable', { cause: error });
+    }
     state = next;
   };
 
   return {
     getLocal,
+    isWritable: () => !writeFailed,
+    confirmDurable() {
+      try { syncDirectory(path.dirname(file)); } catch (error) {
+        writeFailed = true;
+        throw new MoveJournalWriteError('The session move journal could not be made durable', { cause: error });
+      }
+    },
     get: (sessionId: string): MovedTo | null => getLocal(sessionId) ?? state.hubRedirects[sessionId] ?? null,
     isMoving: (sessionId: string) => locked.has(sessionId),
     participant: (operation: string): MoveParticipant | undefined => state.participants[operation],

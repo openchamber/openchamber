@@ -276,8 +276,8 @@ export function MachineRow({ machine, controls = [], onChange, onSetUpAccount, o
                 </span>
               </DropdownMenuCheckboxItem>
             )}
-            {hub?.auto && online && hub.slots && (
-              <DropdownMenuItem onClick={() => { setSlotCount(hub.slots?.total ?? 1); setDialog('slots'); }}>{t('settings.machines.slotsEdit')}</DropdownMenuItem>
+            {hub && (
+              <DropdownMenuItem disabled={!online || !hub.slots} onClick={() => { setSlotCount(hub.slots?.total ?? 1); setDialog('slots'); }}>{t('settings.machines.slotsEdit')}</DropdownMenuItem>
             )}
             {machine && !online && (
               <DropdownMenuItem onClick={retry}>{t('settings.machines.retry')}</DropdownMenuItem>

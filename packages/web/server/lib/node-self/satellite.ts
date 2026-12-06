@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 import { z } from 'zod';
@@ -337,6 +338,7 @@ export const satelliteWorktreeInput = async <Input extends SatelliteWorktreeInpu
   if (!checkout || input?.mode === 'existing') return input;
   if (!checkout.source) {
     if (input?.startRef) throw new OpenChamberControlError(`Start ref is not available locally: ${input.startRef}`, 409);
+    if (input?.branchName) throw new OpenChamberControlError(`${os.hostname()} hasn't fetched this project yet. Try again in a moment or start without choosing a branch.`, 409);
     return null;
   }
   return { ...(input ?? { mode: 'new', name: generatedName(now()) }), ...worktreeStart(checkout.source) };

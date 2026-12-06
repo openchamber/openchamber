@@ -612,17 +612,12 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
     return () => { listeners.delete(listener); };
   };
 
-  const routeIsSecure = (node: NodeRecord) => {
-    const state = states.get(node.id);
-    return Boolean(state && (state.reach === 'online' || state.reach === 'needs_update') && routeCarriesSecrets(verifiedRoute(node, state)));
-  };
-
   return {
     start, list, add, link, retry, rename, setAuto, remove, close,
     known: readKnown,
     isKnown: async (nodeId: string) => (await readKnown()).some((entry) => entry.id === nodeId),
     reachOf: (nodeId: string) => states.get(nodeId)?.reach ?? null,
-    request, openSocket, hostOf, want, isWanted, setControlConnected, acceptStatus, liveOf, routeIsSecure, demandStatus, onChange,
+    request, openSocket, hostOf, want, isWanted, setControlConnected, acceptStatus, liveOf, demandStatus, onChange,
     tokenOf: (nodeId: string) => registry.tokenOf(nodeId),
     isBlocked,
   };

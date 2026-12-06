@@ -212,8 +212,8 @@ export interface MachinesHubAccess {
   isKnownNode: NodesHost['isKnown'];
   knownNodes: NodesHost['known'];
   liveOfNode: NodesHost['liveOf'];
-  routeIsSecure: NodesHost['routeIsSecure'];
   prepareMachineFileSeal: PrepareMachineFileSeal;
+  getRelayIdentity: () => Promise<RelayIdentity>;
   openMachineFilePayload: (sealed: string, purpose: string) => ReturnType<typeof openMachineFilePayload>;
   readSessionStates: () => Readonly<Record<string, { status: string }>>;
   getServerId: () => Promise<string | null>;
@@ -479,8 +479,8 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
     isKnownNode: host.isKnown,
     knownNodes: host.known,
     liveOfNode: host.liveOf,
-    routeIsSecure: host.routeIsSecure,
     prepareMachineFileSeal,
+    getRelayIdentity,
     openMachineFilePayload: async (sealed, purpose) => openMachineFilePayload(await getRelayIdentity(), sealed, purpose),
     readSessionStates,
     getServerId,

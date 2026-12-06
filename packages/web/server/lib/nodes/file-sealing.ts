@@ -38,8 +38,8 @@ const requireFilesAllowed = () => {
 export const createMachineFileSealing = ({ registry, request }: {
   registry: Pick<NodeRegistry, 'list' | 'update'>;
   request: NodesHost['request'];
-}) => async (nodeId: string) => {
-  requireFilesAllowed();
+}) => async (nodeId: string, kind: 'project-files' | 'session-move' = 'project-files') => {
+  if (kind === 'project-files') requireFilesAllowed();
   const node = (await registry.list()).find((entry) => entry.id === nodeId);
   if (!node) throw new MachineFileSealError('node_not_found', 'There is no such machine', 404);
   const answer = await request(nodeId, { method: 'GET', path: MACHINE_FILE_KEY_ROUTE, headers: { accept: 'application/json' }, timeoutMs: 15_000 }).catch((error) => {
@@ -64,7 +64,7 @@ export const createMachineFileSealing = ({ registry, request }: {
   if (!updated) throw new MachineFileSealError('node_not_found', 'There is no such machine', 404);
   const seal = await createMachineFileSeal(updated.serverId, fileKey);
   const sealForMachine: typeof seal = (payload, purpose) => {
-    requireFilesAllowed();
+    if (kind === 'project-files') requireFilesAllowed();
     return seal(payload, purpose);
   };
   return sealForMachine;

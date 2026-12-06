@@ -17,8 +17,11 @@ The Settings actions name the direction of the connection. The outgoing
 dialog keeps the three methods visible beside the selected form. The incoming
 dialog keeps the computer's pairing link separate from the phone's QR code;
 the empty-state phone action opens that same dialog with Phone selected.
-Only the selected form is mounted. The agent session limit is shown alongside
-the opt-in for auto machine selection and keeps its saved value when hidden.
+Only the selected form is mounted.
+
+The concurrent session limit is separate from the opt-in for auto machine
+selection because workflows can send agents to a specific machine. A linked
+machine without live slot data shows the limit action as unavailable.
 
 ## Autosave on the OpenCode configuration pages
 

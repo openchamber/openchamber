@@ -45,7 +45,7 @@ function AgentSlotsField() {
   const { t } = useI18n();
   const { slots, loadFailed, saving, save } = useAgentSlots();
   return (
-    <SettingsFieldRow label={t('settings.machines.slots.labelPlain')} info={t('settings.machines.slots.info')}>
+    <SettingsFieldRow label={t('settings.machines.slots.labelPlain')} info={t('settings.machines.slots.info')} settingsItem="machines.local-slots">
       <NumberInput
         value={slots}
         min={1}
@@ -66,19 +66,16 @@ function AutoIncludesLocalField() {
   const { included, loadFailed, saving, save } = useAutoIncludesLocal();
   const label = t('settings.machines.auto');
   return (
-    <>
-      <SettingsCheckboxRow
-        checked={included ?? true}
-        disabled={included === undefined || saving}
-        onChange={(next) => void save(next)}
-        label={label}
-        ariaLabel={label}
-        info={t('settings.machines.autoInfo')}
-        settingsItem="machines.auto-local"
-        footer={loadFailed ? <p role="status" className="typography-meta text-destructive">{t('settings.machines.autoLocal.loadFailed')}</p> : undefined}
-      />
-      {included && <div className="ps-6"><AgentSlotsField /></div>}
-    </>
+    <SettingsCheckboxRow
+      checked={included ?? true}
+      disabled={included === undefined || saving}
+      onChange={(next) => void save(next)}
+      label={label}
+      ariaLabel={label}
+      info={t('settings.machines.autoInfo')}
+      settingsItem="machines.auto-local"
+      footer={loadFailed ? <p role="status" className="typography-meta text-destructive">{t('settings.machines.autoLocal.loadFailed')}</p> : undefined}
+    />
   );
 }
 
@@ -109,6 +106,7 @@ export function ThisComputerSection({ children }: { children?: React.ReactNode }
       {remoteMachines && (
         <>
           <AutoIncludesLocalField />
+          <AgentSlotsField />
           <ProjectsFolderField />
         </>
       )}

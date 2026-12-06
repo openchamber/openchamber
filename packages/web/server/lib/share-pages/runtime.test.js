@@ -285,24 +285,31 @@ describe('share pages runtime', () => {
     expect((await runtime.getGroup('ses_1', 'call_3')).recipients[0].status).toBe('answered');
   });
 
-  it('delivers an answer it decrypted before a restart', async () => {
+  it.each([404, 409])('keeps an answer pending across a restart and a %s refusal until OpenCode accepts it', async (status) => {
     const failing = vi.fn(async () => { throw Object.assign(new Error('down'), { status: 503 }); });
     const first = await createHarness({ postSynthetic: failing });
     await first.runtime.createGroup({ sessionId: 'ses_1', callId: 'call_4', title: 'T', share: share({ recipients: ['Yulia'] }) });
     const { recipients } = await first.runtime.uploadDocument('ses_1', 'call_4', { html: '<p>A</p>' });
+    expect(await first.runtime.hasPendingAnswer('ses_1')).toBe(true);
+    expect(await first.runtime.hasPendingAnswer('ses_unrelated')).toBe(false);
     await first.relayFake.answer(recipients[0].link, recipients[0].pin, { data: null, summary: 'ok' });
     await first.runtime.poll();
     expect(failing).toHaveBeenCalledTimes(4);
     const messageId = failing.mock.calls[0][1].id;
 
-    // Another process on the same data dir; OpenCode answers now, with 409 for an id it admitted.
-    const postSynthetic = vi.fn(async () => { throw Object.assign(new Error('dup'), { status: 409 }); });
+    const postSynthetic = vi.fn().mockRejectedValueOnce(Object.assign(new Error('refused'), { status })).mockResolvedValue(undefined);
     const second = await createHarness({ dataDir: first.directory, relayFake: first.relayFake, postSynthetic });
     await second.runtime.start();
     expect(postSynthetic).toHaveBeenCalledTimes(1);
     expect(postSynthetic.mock.calls[0][1].id).toBe(messageId);
-    const group = await second.store.get(shareGroupId(crypto, 'ses_1', 'call_4'));
+    const id = shareGroupId(crypto, 'ses_1', 'call_4');
+    expect((await second.store.get(id)).recipients[0]).toMatchObject({ delivery: { delivered: false }, relayClosed: false });
+    expect(await second.runtime.hasPendingAnswer('ses_1')).toBe(true);
+    await second.runtime.poll();
+    expect(postSynthetic.mock.calls[1][1].id).toBe(messageId);
+    const group = await second.store.get(id);
     expect(group.recipients[0]).toMatchObject({ delivery: { delivered: true }, relayClosed: true });
+    expect(await second.runtime.hasPendingAnswer('ses_1')).toBe(false);
   });
 
   it('refuses to share while unavailable, and does not reach a relay it may not use', async () => {

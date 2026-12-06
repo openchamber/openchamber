@@ -12,6 +12,7 @@ import { useSessionMovePlan } from '@/hooks/useSessionMovePlan';
 import { useI18n } from '@/lib/i18n';
 import { useNodeMark } from '@/lib/locations/nodes-store';
 import { moveSessionToMachine } from '@/lib/locations/machine-work-api';
+import { MachineRequestError } from '@/lib/locations/nodes-api';
 import { captureRuntimeInstance } from '@/lib/runtime-switch';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 
@@ -24,8 +25,7 @@ export function MoveSessionToMachineDialog({ sessionId, title, machineId, source
   const { plan, checkout, setCheckout, push, setPush, error, setError } = useSessionMovePlan(machineId, sessionId, source);
   const [busy, setBusy] = React.useState(false);
 
-  const newFilesHeldBack = plan !== null && plan.newFiles.length > 0 && !plan.routeIsSecure;
-  const blocked = !plan || !checkout || newFilesHeldBack || (plan.needsPush && (!plan.canPush || !push));
+  const blocked = !plan || !checkout || (plan.needsPush && (!plan.canPush || !push));
 
   const move = async () => {
     if (!machine || !checkout || blocked || busy) return;
@@ -45,7 +45,9 @@ export function MoveSessionToMachineDialog({ sessionId, title, machineId, source
     }
   };
 
-  const failureText = error ? machineRequestErrorText(t, error, 'machineWork.failed') : null;
+  const failureText = error instanceof MachineRequestError && error.code === 'insecure_route'
+    ? t('machineWork.move.insecureRoute')
+    : error ? machineRequestErrorText(t, error, 'machineWork.failed').text : null;
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open && !busy) onClose(); }}>
@@ -86,9 +88,6 @@ export function MoveSessionToMachineDialog({ sessionId, title, machineId, source
                     <span key={file} className="min-w-0 truncate py-0.5 typography-ui-label" dir="ltr" title={file}>{file}</span>
                   ))}
                 </ScrollableOverlay>
-                {newFilesHeldBack && <p className="typography-meta text-[var(--status-warning-text)]">
-                  {plan.sourceRouteIsSecure ? t('machineWork.send.insecureRoute', { machine }) : t('machineWork.move.insecureRoute')}
-                </p>}
               </section>
             )}
             {plan.needsPush && plan.canPush && (
@@ -101,7 +100,7 @@ export function MoveSessionToMachineDialog({ sessionId, title, machineId, source
           </div>
         )}
         <div role="status" className="min-h-lh typography-meta text-destructive">
-          {failureText && <p dir="auto">{failureText.text}</p>}
+          {failureText && <p dir="auto">{failureText}</p>}
         </div>
         <DialogFooter>
           <Button variant="outline" disabled={busy} onClick={onClose}>

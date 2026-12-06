@@ -44,7 +44,15 @@ export const REMOTE_MACHINE_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     page: 'remote-instances',
     titleKey: 'settings.machines.auto',
     descriptionKey: 'settings.machines.autoInfo',
-    keywords: ['delegation', 'this computer', 'agent slots', 'concurrency', 'capacity', 'session limit'],
+    keywords: ['delegation', 'this computer'],
+    isAvailable: (ctx) => !ctx.isVSCode && ctx.remoteMachines !== false,
+  },
+  {
+    id: 'machines.local-slots',
+    page: 'remote-instances',
+    titleKey: 'settings.machines.slots.labelPlain',
+    descriptionKey: 'settings.machines.slots.info',
+    keywords: ['this computer', 'agent slots', 'concurrency', 'capacity', 'session limit'],
     isAvailable: (ctx) => !ctx.isVSCode && ctx.remoteMachines !== false,
   },
   {

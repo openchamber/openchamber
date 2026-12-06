@@ -195,6 +195,12 @@ export const createSharePagesRuntime = ({
     return recipient.status === 'expired' && now() < deadlineOf(group, recipient) + EXPIRED_LISTED_MS;
   };
 
+  const hasPendingAnswer = async (sessionId: string) => (await store.list()).some((group) =>
+    group.sessionId === sessionId && group.expectAnswer && group.recipients.some((recipient) =>
+      (!recipient.dismissed && WAITING_STATUSES.has(recipient.status))
+      || isMaybePosted(recipient)
+      || (recipient.delivery !== null && !recipient.delivery.delivered)));
+
   const listWaiting = async () => {
     if (!isAvailable()) throw enterpriseRefusal();
     const pages = [];
@@ -455,25 +461,21 @@ export const createSharePagesRuntime = ({
       resume: true,
     };
     for (let attempt = 1; attempt <= DELIVERY_ATTEMPTS; attempt += 1) {
-      let admitted = false;
       try {
         await postSynthetic(group.sessionId, message);
-        admitted = true;
       } catch (error) {
-        if (controlErrorFields(error)?.status !== 409 && controlErrorFields(error)?.status !== 404) {
-          logger.warn(`[share-pages] delivering an answer of ${group.id} failed:`, controlErrorFields(error)?.message ?? error);
-          if (attempt < DELIVERY_ATTEMPTS) await sleep(DELIVERY_BASE_DELAY_MS * 2 ** (attempt - 1));
-          continue;
-        }
+        const fields = controlErrorFields(error);
+        if (fields?.status === 409 || fields?.status === 404) return;
+        logger.warn(`[share-pages] delivering an answer of ${group.id} failed:`, fields?.message ?? error);
+        if (attempt < DELIVERY_ATTEMPTS) await sleep(DELIVERY_BASE_DELAY_MS * 2 ** (attempt - 1));
+        continue;
       }
       await withLock(group.id, async () => {
         delivery.delivered = true;
         await persist(group);
       });
-      if (admitted) {
-        if (recipient.answer === null) throw new TypeError("Cannot read properties of null (reading 'summary')");
-        onAnswerDelivered({ sessionId: group.sessionId, label: recipient.label, title: group.title, summary: recipient.answer.summary });
-      }
+      if (recipient.answer === null) throw new TypeError("Cannot read properties of null (reading 'summary')");
+      onAnswerDelivered({ sessionId: group.sessionId, label: recipient.label, title: group.title, summary: recipient.answer.summary });
       return;
     }
   };
@@ -780,5 +782,5 @@ export const createSharePagesRuntime = ({
     }
   };
 
-  return { isAvailable, parseRequest: parseShareRequest, createGroup, getGroup, listWaiting, uploadDocument, cancelRecipient, dismissRecipient, resendRecipient, chooseContact, sendMessage, preview, poll, handleShareState, start };
+  return { isAvailable, parseRequest: parseShareRequest, createGroup, getGroup, hasPendingAnswer, listWaiting, uploadDocument, cancelRecipient, dismissRecipient, resendRecipient, chooseContact, sendMessage, preview, poll, handleShareState, start };
 };

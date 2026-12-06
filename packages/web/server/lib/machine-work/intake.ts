@@ -266,8 +266,4 @@ export function registerMachineIntakeRoutes(app: Application, { express, registe
     return { written: await writeCarriedFiles(root, input.files) };
   }));
 
-  app.post(`${INTAKE_ROUTE}/checkout/prepare`, json, intakeRoute(prepareSchema, 'Name the project, the branch and the commit', async (input) => {
-    await projectOf(input.directory);
-    return prepareCheckout(input);
-  }));
 }
