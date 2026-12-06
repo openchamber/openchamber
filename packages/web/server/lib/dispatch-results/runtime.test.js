@@ -342,6 +342,23 @@ describe('dispatch results runtime', () => {
     expect(openCode.state.synthetic).toHaveLength(1);
   });
 
+  it('frees the slot of a followed session as soon as it is archived, without waiting for another turn', async () => {
+    const { runtime, openCode, dataDir, emit } = await createRuntime();
+    openCode.state.sessions.ses_child.metadata = { openchamber: { kind: 'operator-child', parentID: 'ses_parent' } };
+    openCode.state.records.ses_child.push(user(11), assistant('First answer', 12), idle('succeeded', 13));
+    await runtime.register({ parentSessionId: 'ses_parent', sessionId: 'ses_child', dispatchedAt: 10, afterIdleId: null });
+    await vi.waitFor(() => expect(openCode.state.synthetic).toHaveLength(1));
+    await settle();
+    expect(runtime.pending()).toHaveLength(1);
+
+    openCode.state.sessions.ses_child.time = { archived: 500 };
+    emit({ type: 'session.archived', properties: { sessionID: 'ses_child' } });
+    await vi.waitFor(() => expect(runtime.pending()).toEqual([]));
+    await runtime.flush();
+    expect(JSON.parse(await fs.readFile(path.join(dataDir, 'dispatch-results.json'), 'utf8')).entries).toEqual([]);
+    expect(openCode.state.synthetic).toHaveLength(1);
+  });
+
   it('sends both answers when two turns of a followed session end before it is read', async () => {
     const { runtime, openCode } = await createRuntime();
     openCode.state.sessions.ses_child.metadata = { openchamber: { kind: 'operator-child', parentID: 'ses_parent' } };
@@ -370,6 +387,22 @@ describe('dispatch results runtime', () => {
     const { runtime } = await createRuntime({ dataDir });
     await expect(runtime.register({ parentSessionId: 'ses_parent', sessionId: 'ses_child', dispatchedAt: 500 })).rejects.toThrow('too many');
     expect(runtime.pending()).toHaveLength(200);
+  });
+
+  it('at the limit still delivers the one-answer entry that was waiting and refuses the new one', async () => {
+    const dataDir = await makeDataDir();
+    const followers = Array.from({ length: 199 }, (_, index) => ({ id: `dispatch-${index}`, parentSessionId: 'ses_lead', sessionId: `ses_worker${index}`, dispatchedAt: 100 + index, afterIdleId: null, follow: true }));
+    const waiting = { id: 'dispatch-waiting', parentSessionId: 'ses_parent', sessionId: 'ses_child', dispatchedAt: 10, afterIdleId: 'msg_i5' };
+    await fs.writeFile(path.join(dataDir, 'dispatch-results.json'), JSON.stringify({ version: 1, entries: [waiting, ...followers] }));
+    const { runtime, openCode, emit } = await createRuntime({ dataDir });
+    openCode.state.records.ses_child.push(idle('succeeded', 5), user(11));
+
+    await expect(runtime.register({ parentSessionId: 'ses_other', sessionId: 'ses_new', dispatchedAt: 500 })).rejects.toThrow('too many');
+    expect(runtime.pending().map((entry) => entry.id)).toContain('dispatch-waiting');
+
+    openCode.state.records.ses_child.push(assistant('Child answer', 12), idle('succeeded', 13));
+    emit({ type: 'session.status', properties: { sessionID: 'ses_child', status: { type: 'idle' } } });
+    await vi.waitFor(() => expect(openCode.state.synthetic).toEqual([expect.objectContaining({ sessionID: 'ses_parent', text: expect.stringContaining('Child answer') })]));
   });
 
   it('keeps following after settling an entry stored before targets existed', async () => {

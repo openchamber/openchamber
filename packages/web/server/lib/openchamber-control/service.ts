@@ -698,7 +698,7 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
     } catch (error) {
       return {
         status: 'not-scheduled',
-        reason: `The session runs, but its result will not be delivered: ${error instanceof Error ? error.message : String(error)}. Read it later with session.messages if the user asks.`,
+        reason: `The session runs, but its result will not be delivered and nothing will wake you for it: ${error instanceof Error ? error.message : String(error)}. Do not wait for it: when you need its answer, read it yourself with session.messages.`,
       };
     }
   };

@@ -83,25 +83,25 @@ export function createDispatchResultStore({ filePath, entries, readFile, version
     return write;
   };
 
-  const register = (entry: DispatchEntry) => enqueue(async () => {
-    const { follower, evicted } = await update((latest, next) => {
-      const follower = Array.from(latest.values()).find((candidate) => candidate.follow && samePair(candidate, entry));
-      if (follower) return { follower, evicted: [] };
-      next.set(entry.id, entry);
-      const evicted = Array.from(next.values())
-        .sort((left, right) => Number(Boolean(left.follow)) - Number(Boolean(right.follow)) || left.dispatchedAt - right.dispatchedAt)
-        .slice(0, Math.max(0, next.size - maxEntries));
-      if (evicted.includes(entry)) throw new Error('too many sessions are reporting back already');
-      for (const stale of evicted) next.delete(stale.id);
-      return { follower: entry, evicted };
+  const register = async (entry: DispatchEntry) => {
+    const registered = await enqueue(async () => {
+      const follower = await update((latest, next) => {
+        const follower = Array.from(latest.values()).find((candidate) => candidate.follow && samePair(candidate, entry));
+        if (follower) return follower;
+        if (latest.size >= maxEntries) return null;
+        next.set(entry.id, entry);
+        return entry;
+      });
+      if (!follower) return null;
+      if (!entries.has(follower.id)) adopt(follower.id, follower);
+      return { id: follower.id };
     });
-    if (!entries.has(follower.id)) adopt(follower.id, follower);
-    for (const stale of evicted) {
-      if (isDeepStrictEqual(entries.get(stale.id), saved.get(stale.id))) adopt(stale.id, undefined);
-      console.warn(`[dispatch-results] too many pending results; no longer waiting on ${stale.sessionId} for ${stale.parentSessionId}`);
+    if (!registered) {
+      console.warn(`[dispatch-results] ${maxEntries} sessions already report back; not registering ${entry.sessionId} for ${entry.parentSessionId}`);
+      throw new Error('too many sessions are reporting back already');
     }
-    return { id: follower.id };
-  });
+    return registered;
+  };
 
   const persist = (ids: string[]) => {
     if (ids.length === 0) return Promise.resolve();
