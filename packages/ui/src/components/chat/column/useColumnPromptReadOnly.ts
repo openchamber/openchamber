@@ -7,6 +7,7 @@ import { isSessionDirectoryAdmitted } from '@/sync/session-admission-rule';
 import { useSelectedNestedSessionFolder } from '@/sync/session-admission';
 import { useSession } from '@/sync/sync-context';
 import { ensureSpaceArchives, useSpaceArchiveOf } from '@/lib/spaces/space-archives';
+import { movedToOf } from '@/lib/locations/machine-work-api';
 import { resolveChatPromptReadOnly } from '../chatPromptReadOnly';
 import { useEndMessageSelectionOnLeave } from '@/hooks/useMessageSelectionLifetime';
 import { useMessageSelecting } from '@/stores/useMessageSelectionStore';
@@ -31,7 +32,8 @@ export const useColumnPromptReadOnly = ({
     const worktrees = useSessionUIStore((state) => state.availableWorktreesByProject);
     const ownDirectory = currentSession ? resolveGlobalSessionDirectory(currentSession) : null;
     const selectedNestedFolder = useSelectedNestedSessionFolder(currentSessionId, ownDirectory);
-    const promptReadOnly = spaceArchive !== null || resolveChatPromptReadOnly(
+    const movedTo = movedToOf(currentSession?.metadata, currentSessionId);
+    const promptReadOnly = spaceArchive !== null || movedTo !== null || resolveChatPromptReadOnly(
         currentSession,
         allowPromptingSubagentSessions,
         readOnly,
@@ -40,5 +42,5 @@ export const useColumnPromptReadOnly = ({
     const messageSelectionActive = useMessageSelecting(currentSessionId);
     useEndMessageSelectionOnLeave(currentSessionId);
 
-    return { spaceArchive, promptReadOnly, messageSelectionActive };
+    return { spaceArchive, movedTo, promptReadOnly, messageSelectionActive };
 };

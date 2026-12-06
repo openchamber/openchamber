@@ -89,6 +89,12 @@ describe('sourceOwnedLinksPatch', () => {
   });
 });
 
+it.each([{}, { sourceSessionId: 'ses_source' }])('clears a copied machine-move pointer from the fork', async (owner) => {
+  const { deps, run } = harness({ openchamber: { movedTo: { ...owner, sessionId: 'ses_remote' } } });
+  await run();
+  expect(deps.writeMetadata).toHaveBeenCalledExactlyOnceWith('ses_fork', { openchamber: { movedTo: null } });
+});
+
 describe('a fork of an agent\'s worker session', () => {
   it('drops the link to the agent and its status, gives the question and secret tools back and takes the report tool away', async () => {
     const writes = [];

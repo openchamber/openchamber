@@ -44,11 +44,10 @@ interface MachineRowProps {
   controls?: MachineWindowControls[];
   onChange: (id: string, change: (previous: Machine | undefined) => Machine | null | undefined) => void;
   onSetUpAccount?: (() => void) | undefined;
-  fromAccount?: boolean;
   onPairAgain?: () => void;
 }
 
-export function MachineRow({ machine, controls = [], onChange, onSetUpAccount, fromAccount = false, onPairAgain }: MachineRowProps) {
+export function MachineRow({ machine, controls = [], onChange, onSetUpAccount, onPairAgain }: MachineRowProps) {
   const { t } = useI18n();
   const { isMobile } = useDeviceInfo();
   const [dialog, setDialog] = React.useState<'rename' | 'remove' | 'slots' | null>(null);
@@ -56,6 +55,7 @@ export function MachineRow({ machine, controls = [], onChange, onSetUpAccount, f
   const [name, setName] = React.useState('');
   const [slotCount, setSlotCount] = React.useState(1);
   const hub = machine?.linked ? machine : null;
+  const fromAccount = machine?.source === 'account';
   const primary = controls[0];
   const displayName = machine?.name ?? primary?.label ?? '';
   const direct = machine?.routes.find((route) => route.kind === 'direct');
@@ -65,12 +65,16 @@ export function MachineRow({ machine, controls = [], onChange, onSetUpAccount, f
   const hubDetails = hub ? machineDetails(hub, t) : null;
   const details = hubDetails?.text ?? controls.map((entry) => entry.address).join(' · ');
   const notice = machineNotice(machine);
+  const noticeKey = notice === 'revoked'
+    ? (fromAccount ? 'machineWork.accountMachines.refused' : 'settings.machines.revoked')
+    : 'settings.machines.offline';
   const projects = hub ? visibleProjects(hub) : [];
   const needsUpdate = machine !== null && !hub && machine.reach === 'needs_update';
   const reach = hub || !primary?.status ? machine?.reach ?? 'checking' : primary.status.reach;
   const reachText = hub || !primary?.status ? t(`settings.machines.reach.${reach}`) : primary.status.text;
   const sshNotConnected = machine?.errorCode === 'ssh_not_connected';
-  const error = online || sshNotConnected || notice !== null || (machine && !hub && primary) ? null : machineErrorText(t, machine?.errorCode, machine?.error ?? null);
+  const error = online || sshNotConnected || notice !== null || (machine && !hub && primary) ? null
+    : machineErrorText(t, machine?.errorCode, machine?.error ?? null);
   const satelliteSummary = hub ? satelliteSummaryOf(hub.satellite, Date.now()) : null;
   const expandable = hub !== null && (hub.projects !== null || hub.satellite.length > 0 || online);
 
@@ -214,7 +218,7 @@ export function MachineRow({ machine, controls = [], onChange, onSetUpAccount, f
       {notice && (
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 ps-6 pb-1.5">
           <span dir="auto" className="typography-meta text-[var(--status-error-text)]">
-            {t(notice === 'revoked' ? 'settings.machines.revoked' : 'settings.machines.offline', { name: displayName })}
+            {t(noticeKey, { name: displayName })}
           </span>
           {notice === 'revoked' && onPairAgain && (
             <Button type="button" size="xs" variant="outline" onClick={onPairAgain}>{t('settings.machines.pairAgain')}</Button>

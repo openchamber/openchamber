@@ -433,7 +433,7 @@ export function SessionActionsMenuItems({
     && canShowSessionWorktreeMenu({ isSubtaskSession, archivedBucket: archived, isVSCode, sessionDirectory: directory });
   const canMoveToProject = !isSubtaskSession && !archived && !isVSCode && Boolean(directory) && !traitsOf(directory).isolated;
   const canMoveToMachine = hasMachines && !isSubtaskSession && !archived && !isVSCode && Boolean(directory) && !traitsOf(directory).ownServer
-    && movedToOf(session.metadata) === null && directoryIsRepo !== false;
+    && movedToOf(session.metadata, session.id) === null && directoryIsRepo !== false;
 
   const openTargets = [
     !isVSCode ? {

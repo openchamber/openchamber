@@ -17,10 +17,10 @@ Machine side, under `/api/openchamber/node/…` (`intake.ts`): register a projec
 ## Invariants
 
 - No server identity is copied. Provisioning signs the machine in and enrols its own keys; nothing of this computer's identity, relay keys or tokens goes to the machine.
-- Files travel only over a route that keeps them private: SSH and the relay always, a direct route only over https or to a loopback address (`routeCarriesSecrets`). The hub refuses to send files otherwise.
+- Files travel only over a route that keeps them private: SSH (including a desktop SSH forward) and the relay always, a direct route only over https or to a loopback address (`routeCarriesSecrets`). The hub refuses to send files otherwise, and refuses a Move whose checkout has new (untracked) files with `insecure_route` before anything is pushed or sent; the Move plan names those files by path and says whether the route keeps them private, so the dialog shows the refusal before the person presses Move. The patch of tracked files and the transcript travel like every other request to the machine.
 - Only files git ignores and does not track travel, checked on both sides: the hub reads them again from disk and refuses a path that left the checkout or is not ignored; the machine refuses a path that is tracked, not ignored, a symbolic link, inside `.git`, or outside the project. Each file is at most 1 MB and all of them together at most 8 MB, on both sides.
 - A moved session gets a new id there (`newSessionId`, OpenCode's shape with a descending time part, so it sorts as the newest). The hub's own session id wins in the merged session list, so reusing the id would hide the moved copy behind the original.
-- The original session stays here as a read-only pointer. Its metadata carries `openchamber.movedTo` for the window, and `<dataDir>/machine-work/moved-sessions.json` is what the server enforces: prompts, commands, shell runs, skills and queued messages for it are refused with `session_moved` before the dispatcher sees the request, and with `session_moving` while a move of it runs; one move of a session runs at a time. Writes of the file are serialized. Work already queued in the message queue or a goal continuation calls OpenCode directly and is not stopped by this guard; a move starts only while the session is idle. The file is read once at start and kept in memory, so the refusal costs no request.
+- The original session stays here as a read-only pointer. Its metadata carries `openchamber.movedTo` for the window, which replaces its composer with the pointer and a button to open the copy and keeps it out of In work; the same write closes its work (`openchamber.work` to `done`) when it was open, since the work continues in the copy, and `<dataDir>/machine-work/moved-sessions.json` is what the server enforces: prompts, commands, shell runs, skills and queued messages for it are refused with `session_moved` before the dispatcher sees the request, and with `session_moving` while a move of it runs; one move of a session runs at a time. Writes of the file are serialized. Work already queued in the message queue or a goal continuation calls OpenCode directly and is not stopped by this guard; a move starts only while the session is idle. The file is read once at start and kept in memory, so the refusal costs no request.
 - The session's paths are rewritten from this computer's checkout and project to the machine's, in any string value and in `file://` sources. Text inside a message is never searched. A file attachment from outside the checkout keeps its bytes inline and loses its path.
 - A machine clones with its own git identity profile, chosen as the UI chooses one: an account profile for that host first, then the machine's default profile, then the machine's system git.
 - The clone URL leaves without any user name or password it carried; the machine uses its own credentials.
@@ -33,6 +33,10 @@ Machine side, under `/api/openchamber/node/…` (`intake.ts`): register a projec
 - Every hub route refuses while policy turns remote machines off, and answers 404 for a machine that is not registered.
 
 ## Decisions
+
+### Why a move pointer names the session left behind
+
+OpenCode copies metadata when it forks a session, before OpenChamber can remove the copied pointer. The UI checks `movedTo.sourceSessionId` against the session it is showing. Pointers written before that field was added still work.
 
 ### Why the hub drives provisioning through the machine's own routes and not a provisioning API of its own
 

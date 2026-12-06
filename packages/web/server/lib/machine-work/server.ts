@@ -113,7 +113,8 @@ export function createMachineWork({ requestNode, isKnownNode, knownNodes, liveOf
       res.json({ ...await projects.match(nodeId, await localDirectory(queryTextSchema.parse(req.query.directory))), routeIsSecure: routeCarriesSecrets(record, liveOfNode(nodeId).route) });
     }));
     app.get(`${NODES_ROUTE}/:id/sessions/:sessionId/move`, withNode(async (req, res, nodeId) => {
-      res.json(await mover.plan(nodeId, sessionIdOf(req.params.sessionId)));
+      const record = (await knownNodes()).find((node) => node.id === nodeId) ?? null;
+      res.json(await mover.plan(nodeId, sessionIdOf(req.params.sessionId), routeCarriesSecrets(record, liveOfNode(nodeId).route)));
     }));
     app.post(`${NODES_ROUTE}/:id/sessions/:sessionId/move`, express.json({ limit: '8kb' }), withNode(async (req, res, nodeId) => {
       const parsed = moveSchema.safeParse(req.body);
@@ -121,8 +122,12 @@ export function createMachineWork({ requestNode, isKnownNode, knownNodes, liveOf
         res.status(400).json({ error: 'Name the project folder there', code: 'invalid_request' });
         return;
       }
-      const record = (await knownNodes()).find((node) => node.id === nodeId);
-      res.json(await mover.move(nodeId, sessionIdOf(req.params.sessionId), { machine: record?.name ?? nodeId, ...parsed.data }));
+      const record = (await knownNodes()).find((node) => node.id === nodeId) ?? null;
+      res.json(await mover.move(nodeId, sessionIdOf(req.params.sessionId), {
+        machine: record?.name ?? nodeId,
+        ...parsed.data,
+        routeIsSecure: routeCarriesSecrets(record, liveOfNode(nodeId).route),
+      }));
     }));
     app.post(`${NODES_ROUTE}/:id/projects/send`, express.json({ limit: '64kb' }), withNode(async (req, res, nodeId) => {
       const parsed = sendSchema.safeParse(req.body);

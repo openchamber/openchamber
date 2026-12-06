@@ -42,10 +42,22 @@ test('the page sums up, lists what waits first, and asks before marking everythi
   const { TooltipProvider } = await import('@/components/ui/tooltip');
   const { useGlobalSessionsStore } = await import('@/stores/useGlobalSessionsStore');
   const { useGlobalBlockingRequestsStore } = await import('@/sync/global-blocking-requests');
+  const { useNodesStore, parseNodeMarks } = await import('@/lib/locations/nodes-store');
   const { OverviewPage } = await import('./OverviewView');
 
+  const ISLAND = 'a1b2c3d4e5f6';
+  const machineRepo = `/nodes/${ISLAND}/home/me/repo`;
+  useNodesStore.getState().applyMarks(parseNodeMarks([{
+    id: ISLAND, name: 'island', state: 'complete', conflicts: 0, reach: 'online', route: 'ssh', slots: null,
+    projects: [{ directory: machineRepo, path: '/home/me/repo', name: 'repo', identity: null, hubProjectDirectory: '/repo' }],
+  }]) ?? []);
+  const read = { idle: NOW - 2 * HOUR, viewed: NOW - HOUR };
+  const movedTo = { nodeId: ISLAND, machine: 'island', sessionId: 'moved-copy', directory: '/home/me/repo', key: machineRepo, at: NOW };
   const hint = inWork({ work: { state: 'open', openedAt: 1, suggestDoneAt: NOW } });
   useGlobalSessionsStore.getState().applySnapshot([
+    // A session moved to a machine stays here as a pointer; only its copy there is in work.
+    session('moved-here', 'Pointer left behind', read, inWork({ movedTo })),
+    { ...session('moved-copy', 'Moved on', read, inWork()), directory: machineRepo },
     session('asking', 'Fix relay reconnect'),
     session('finished', 'Usage stats', { idle: NOW - HOUR, viewed: 0 }, inWork()),
     session('done-a', 'Release notes', { idle: NOW - 2 * HOUR, viewed: NOW - 2 * HOUR }, hint),
@@ -63,6 +75,7 @@ test('the page sums up, lists what waits first, and asks before marking everythi
     act(() => root.unmount());
     globalThis.fetch = originalFetch;
     useGlobalBlockingRequestsStore.setState({ bySession: new Map() });
+    useNodesStore.getState().resetForRuntimeSwitch();
   };
 
   await act(async () => root.render(
@@ -86,6 +99,9 @@ test('the page sums up, lists what waits first, and asks before marking everythi
   // An unread end wears the sidebar's unread mark instead of a word.
   expect(container.querySelectorAll('[data-session-activity-indicator="unread"]').length).toBe(1);
   expect(text).not.toContain('Not in work');
+  expect(text).not.toContain('Pointer left behind');
+  const copyRow = [...container.querySelectorAll('button')].find((button) => button.textContent?.includes('Moved on'))?.parentElement;
+  expect(copyRow?.textContent).toContain('island');
 
   const markAll = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Mark all done');
   expect(markAll).toBeDefined();

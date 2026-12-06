@@ -62,6 +62,16 @@ test('shows one row per project, the offline and revoked states with their actio
     expect(host.textContent).toContain('Workshop revoked this connection');
     await act(async () => button('Pair again')?.click());
     expect(pairedAgain).toBe(1);
+
+    await render(machine({ source: 'account', reach: 'refused', route: null, errorCode: 'node_refused' }));
+    expect(host.textContent).toContain('Workshop no longer lets this computer in through your account.');
+    expect(host.textContent).not.toContain('Workshop revoked this connection');
+    await act(async () => button('Pair again')?.click());
+    expect(pairedAgain).toBe(2);
+
+    await render(machine({ source: 'account', reach: 'refused', route: null, errorCode: 'server_mismatch' }));
+    expect(host.textContent).not.toContain('Workshop no longer lets this computer in through your account.');
+    expect(button('Pair again')).toBeUndefined();
   } finally {
     await act(async () => root.unmount());
     browser.close();

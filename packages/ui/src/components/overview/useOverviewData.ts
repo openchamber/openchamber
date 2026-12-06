@@ -22,6 +22,8 @@ import { useWorktreeChangeRequests } from './useWorktreeChangeRequests';
 import { sessionsInWorktree } from '@/lib/worktrees/worktreeUse';
 import { readOverviewWorktreeGit, type OverviewWorktreeGit, type OverviewWorktreeTarget } from './overviewActions';
 import { normalizePath } from '@/lib/pathNormalization';
+import { nodeIdOfLocation } from '@/lib/locations/location';
+import { useNodesStore, type NodeMark } from '@/lib/locations/nodes-store';
 import { resolveProjectForSessionDirectory } from '@/lib/projectResolution';
 import { spaceProjectDirectoryIn, useSpacesStore } from '@/lib/spaces/spaces-store';
 import { resolveProjectColor } from '@/lib/projectMeta';
@@ -69,6 +71,7 @@ export type OverviewData = {
   sessionsIn: (path: string) => Session[];
   isWorktreeInUse: (path: string) => boolean;
   projectOf: (session: Session) => { label: string; color: string | null };
+  machineOf: (session: Session) => string | null;
   refreshGit: () => void;
 };
 
@@ -80,6 +83,17 @@ const basename = (path: string): string => {
 const projectLabel = (project: ProjectEntry | null, directory: string): string => (
   project ? project.label?.trim() || basename(project.path) : basename(directory)
 );
+
+const hubDirectoryOf = (nodes: ReadonlyMap<string, NodeMark>, directory: string): string => {
+  const nodeId = nodeIdOfLocation(directory);
+  if (!nodeId) return directory;
+  const normalized = normalizePath(directory) ?? directory;
+  const checkout = nodes.get(nodeId)?.projects.find((project) => {
+    const root = normalizePath(project.directory);
+    return root !== null && (normalized === root || normalized.startsWith(`${root}/`));
+  });
+  return checkout?.hubProjectDirectory ?? directory;
+};
 
 function useWorktreeGit(targets: readonly OverviewWorktree[]) {
   const [byPath, setByPath] = React.useState<ReadonlyMap<string, OverviewWorktreeGit>>(new Map());
@@ -398,12 +412,17 @@ export function useOverviewData(): OverviewData {
 
   const spaceMarks = useSpacesStore((state) => state.spaces);
   const spacesJourney = useSpacesStore((state) => state.journey);
+  const machineNodes = useNodesStore((state) => state.nodes);
+  const machineOf = React.useCallback((session: Session): string | null => {
+    const nodeId = nodeIdOfLocation(resolveGlobalSessionDirectory(session) ?? session.directory);
+    return nodeId ? machineNodes.get(nodeId)?.name || null : null;
+  }, [machineNodes]);
   const projectOf = React.useCallback((session: Session) => {
     const directory = resolveGlobalSessionDirectory(session) ?? session.directory;
     const spaceProject = spaceProjectDirectoryIn({ spaces: spaceMarks, journey: spacesJourney }, directory);
-    const project = resolveProjectForSessionDirectory(projects, worktreesByProject, directory, spaceProject);
+    const project = resolveProjectForSessionDirectory(projects, worktreesByProject, hubDirectoryOf(machineNodes, directory), spaceProject);
     return { label: projectLabel(project, directory), color: resolveProjectColor(project?.color) };
-  }, [projects, spaceMarks, spacesJourney, worktreesByProject]);
+  }, [machineNodes, projects, spaceMarks, spacesJourney, worktreesByProject]);
 
   return {
     ready: (hasLoaded || sessionsStatus === 'ready') && childrenHeld === 'ready',
@@ -416,6 +435,7 @@ export function useOverviewData(): OverviewData {
     sessionsIn,
     isWorktreeInUse,
     projectOf,
+    machineOf,
     refreshGit,
   };
 }

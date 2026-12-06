@@ -74,7 +74,7 @@ export const readCarriedFiles = async (directory: string, picked: readonly strin
 const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
 
 export const routeCarriesSecrets = (record: Pick<NodeRecord, 'routes'> | null, routeKind: string | null) => {
-  if (routeKind === 'ssh' || routeKind === 'relay') return true;
+  if (routeKind === 'ssh' || routeKind === 'forward' || routeKind === 'relay') return true;
   if (routeKind !== 'direct' || !record) return false;
   return record.routes.filter((route) => route.kind === 'direct').every((route) => {
     const url = URL.parse(route.kind === 'direct' ? route.url : '');

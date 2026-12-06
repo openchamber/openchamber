@@ -337,9 +337,16 @@ export function OverviewPage({ layout, onLeave }: { layout: Layout; onLeave: () 
   const manyProjects = new Set(listedSessions.map((session) => data.projectOf(session).label)).size > 1;
   const endOf = (session: Session, time: React.ReactNode = formatSessionCompactDateLabel(session.time.updated), project = manyProjects) => {
     const entry = data.projectOf(session);
+    const machine = data.machineOf(session);
     return (
       <>
         {project ? <ProjectLabel label={entry.label} color={entry.color} /> : null}
+        {machine ? (
+          <span className="inline-flex max-w-32 items-center gap-1">
+            <Icon name="computer" className="size-3 shrink-0" aria-hidden="true" />
+            <span dir="auto" className="truncate">{machine}</span>
+          </span>
+        ) : null}
         <span>{time}</span>
       </>
     );

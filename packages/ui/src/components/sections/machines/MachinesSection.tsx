@@ -92,7 +92,6 @@ export function MachinesSection({ windows, onAdd, webAdding, onWebAddingDone }: 
   const hubOff = error instanceof MachineRequestError && error.code === 'enterprise_mode';
   const accountMachines = useAccountMachineSource(hasAccount && !hubOff);
   const listedServerIds = new Set(machines?.map((machine) => machine.serverId) ?? []);
-  const accountServerIds = new Set(accountMachines.machines.flatMap((machine) => (machine.serverId ? [machine.serverId] : [])));
   const accountTargetVerified = accountFor !== null && machines?.find((machine) => machine.id === accountFor.machine.id)?.reach !== 'refused';
   const pendingAccountMachines = accountMachines.machines.filter((machine) => machine.nodeId === null && !listedServerIds.has(machine.serverId ?? ''));
   const failureText = error && !hubOff ? machineRequestErrorText(t, error, 'settings.machines.loadFailed') : null;
@@ -125,7 +124,6 @@ export function MachinesSection({ windows, onAdd, webAdding, onWebAddingDone }: 
             controls={windows ? row.hosts.map(windows.controlsFor) : []}
             onChange={applyChange}
             onPairAgain={onAdd}
-            fromAccount={row.machine ? accountServerIds.has(row.machine.serverId) : false}
             onSetUpAccount={hasAccount && hubMachine ? () => setAccountFor({ machine: hubMachine, autoStart: false }) : undefined}
           />
         );

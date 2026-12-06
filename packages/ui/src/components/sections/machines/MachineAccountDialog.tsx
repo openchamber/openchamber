@@ -134,7 +134,7 @@ export function MachineAccountDialog({ machine, autoStart, onClose }: MachineAcc
               <Button variant="outline" onClick={() => void cancel()}>{running ? t('settings.machines.cancel') : t('machineWork.close')}</Button>
               {!running && (
                 <Button onClick={() => void start()} disabled={starting}>
-                  <span className="size-4">{starting && <Spinner aria-hidden />}</span>
+                  {starting ? <Spinner aria-hidden /> : null}
                   {job ? t('machineWork.account.retry') : t('machineWork.account.start')}
                 </Button>
               )}

@@ -96,6 +96,14 @@ describe('sidebar works', () => {
         .toEqual(['p:wt', 'session:root']);
     });
 
+    test('a session moved to another machine leaves In work here, even if it was in work when it left', () => {
+      const index = buildSidebarWorkIndex([section]);
+      const movedTo = { nodeId: 'f0f00f5875a1', machine: 'island', sessionId: 'copy', directory: '/home/me/repo', key: '/nodes/f0f00f5875a1/home/me/repo', at: 1 };
+      const order = [session('root', { metadata: { openchamber: { work: { state: 'open' }, movedTo } } }), session('lonely', inWork)];
+      const rootIndex = buildSessionRootIndex(order, new Map());
+      expect(orderInWorkWorks(order, index, rootIndex, notChat).map((ref) => ref.key)).toEqual(['session:lonely']);
+    });
+
     test('a nested session cannot admit a root without a registered project', () => {
       const index = buildSidebarWorkIndex([section]);
       const order = [promoted.session, subagent.session, outsideRoot.session];

@@ -31,6 +31,9 @@ const exportedSchema = z.object({
 const exportAnswerSchema = z.object({ data: exportedSchema });
 const fileUriSourceSchema = z.object({ source: z.object({ type: z.literal('uri'), uri: z.string() }) });
 const ownMetadataSchema = z.object({ openchamber: z.record(z.string(), z.json()) }).catchall(z.json());
+const openWorkSchema = z.object({ openchamber: z.object({ work: z.object({ state: z.literal('open') }) }) });
+
+type MovedPointer = { movedTo: MovedTo & { sourceSessionId: string }; work?: { state: 'done'; doneAt: number } };
 
 const ID_CHARS = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
 let lastTimestamp = 0;
@@ -133,7 +136,7 @@ export interface MoveSessionDependencies {
   requestNode: RequestNode;
   exportSession: (sessionId: string) => Promise<JsonValue>;
   sessionBusy: (sessionId: string) => boolean;
-  writeMetadata: (sessionId: string, patch: { openchamber: { movedTo: MovedTo } }) => Promise<void>;
+  writeMetadata: (sessionId: string, patch: { openchamber: MovedPointer }) => Promise<void>;
   movedSessions: { mark: (sessionId: string, movedTo: MovedTo) => Promise<void>; get: (sessionId: string) => MovedTo | null; startMove: (sessionId: string) => boolean; endMove: (sessionId: string) => void };
   hub: () => Promise<{ serverId: string | null; label: string }>;
   now?: () => number;
@@ -161,7 +164,7 @@ export function createSessionMover({ requestNode, exportSession, sessionBusy, wr
   };
 
   return {
-    async plan(nodeId: string, sessionId: string) {
+    async plan(nodeId: string, sessionId: string, routeIsSecure: boolean) {
       const { directory } = await loadSession(sessionId);
       const state = await readCheckoutState(directory);
       const origin = await originOf(state.projectRoot);
@@ -175,11 +178,13 @@ export function createSessionMover({ requestNode, exportSession, sessionBusy, wr
         needsPush: !state.onRemote,
         canPush: !state.onRemote && state.branch !== null,
         uncommitted: state.patch.length > 0 || state.untracked.length > 0,
+        newFiles: state.untracked.map((file) => file.path),
+        routeIsSecure,
         checkouts,
       };
     },
 
-    async move(nodeId: string, sessionId: string, request: { machine: string; projectDirectory: string; push: boolean }) {
+    async move(nodeId: string, sessionId: string, request: { machine: string; projectDirectory: string; push: boolean; routeIsSecure: boolean }) {
       if (!movedSessions.startMove(sessionId)) throw new IntakeError('session_moving', 'This session is moving or already moved', 409);
       try {
         return await moveNow(nodeId, sessionId, request);
@@ -189,9 +194,12 @@ export function createSessionMover({ requestNode, exportSession, sessionBusy, wr
     },
   };
 
-  async function moveNow(nodeId: string, sessionId: string, { machine, projectDirectory, push }: { machine: string; projectDirectory: string; push: boolean }) {
+  async function moveNow(nodeId: string, sessionId: string, { machine, projectDirectory, push, routeIsSecure }: { machine: string; projectDirectory: string; push: boolean; routeIsSecure: boolean }) {
       const { exported, directory } = await loadSession(sessionId);
       const state = await readCheckoutState(directory);
+      if (state.untracked.length > 0 && !routeIsSecure) {
+        throw new IntakeError('insecure_route', 'The machine is reached over plain http right now, and the session has new files to copy; connect to the machine over HTTPS, SSH or the relay', 409);
+      }
       if (!state.onRemote) {
         if (!state.branch) throw new IntakeError('commit_not_pushed', 'The session runs on a commit that is not on the remote; push it first', 409);
         if (!push) throw new IntakeError('push_required', `${state.branch} is not on the remote yet; it has to be pushed for the machine to get it`, 409);
@@ -227,7 +235,9 @@ export function createSessionMover({ requestNode, exportSession, sessionBusy, wr
       await ok(nodeId, 'POST', '/api/experimental/session/import', { info, messages, location }, IMPORT_TIMEOUT_MS);
       const movedTo: MovedTo = { nodeId, machine, sessionId: movedId, directory: machineDirectory, key: nodeKeyOf(nodeId, machineDirectory), at: now() };
       await movedSessions.mark(sessionId, movedTo);
-      await writeMetadata(sessionId, { openchamber: { movedTo } });
+      const pointer: MovedPointer = { movedTo: { ...movedTo, sourceSessionId: sessionId } };
+      if (openWorkSchema.safeParse(storedMetadata).success) pointer.work = { state: 'done', doneAt: now() };
+      await writeMetadata(sessionId, { openchamber: pointer });
       return { ...movedTo, pushed: !state.onRemote };
   }
 }

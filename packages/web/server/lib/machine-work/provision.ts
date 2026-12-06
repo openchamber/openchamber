@@ -178,7 +178,7 @@ export async function provisionWithAccount({ call, onProgress, invitationFor, ac
       const broken = KEYS_BROKEN.get(state);
       if (broken) throw new ProvisionError('keys_broken', broken);
       if (requested && entry?.enrolmentEnded && state === 'needs-enrolment') {
-        throw new ProvisionError('enrolment_ended', entry.enrolmentEnded === 'denied' ? 'The request to join the account storage was declined.' : `The request to join the account storage ended (${entry.enrolmentEnded}).`);
+        throw new ProvisionError('enrolment_ended', entry.enrolmentEnded === 'denied' ? 'The request to join the account storage was declined on the other device. Start the setup again to try once more.' : `The request to join the account storage ended (${entry.enrolmentEnded}).`);
       }
       if (state === 'needs-setup') {
         if (!toldNoStorage) onProgress({ step: 'storage-not-set-up' });

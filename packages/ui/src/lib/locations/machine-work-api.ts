@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { parseMetadata } from '@/lib/metadataParse';
+import type { Metadata } from '@/lib/opencode/model';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 import { MachineRequestError } from './nodes-api';
 
@@ -64,6 +66,8 @@ const movePlanSchema = z.object({
   needsPush: z.boolean(),
   canPush: z.boolean(),
   uncommitted: z.boolean(),
+  newFiles: z.array(z.string()),
+  routeIsSecure: z.boolean(),
   checkouts: z.array(checkoutSchema),
 });
 const movedSchema = z.object({
@@ -86,12 +90,16 @@ export const moveSessionToMachine = (id: string, sessionId: string, body: { proj
   request(`${machinePath(id)}/sessions/${encodeURIComponent(sessionId)}/move`, movedSchema, { method: 'POST', body: JSON.stringify(body) })
 );
 
-const movedToSchema = z.object({ nodeId: z.string(), machine: z.string(), sessionId: z.string(), directory: z.string(), key: z.string(), at: z.number() });
+const movedToSchema = z.object({
+  nodeId: z.string(), machine: z.string(), sessionId: z.string(), directory: z.string(), key: z.string(), at: z.number(),
+  sourceSessionId: z.string().optional(),
+});
+const movedToMetadataSchema = z.object({ openchamber: z.object({ movedTo: movedToSchema }) });
 export type SessionMovedTo = z.infer<typeof movedToSchema>;
 
-export const movedToOf = (metadata: unknown): SessionMovedTo | null => {
-  const parsed = z.object({ openchamber: z.object({ movedTo: movedToSchema }).passthrough() }).passthrough().safeParse(metadata);
-  return parsed.success ? parsed.data.openchamber.movedTo : null;
+export const movedToOf = (metadata: Metadata | undefined, sessionId: string | null): SessionMovedTo | null => {
+  const movedTo = parseMetadata(movedToMetadataSchema, metadata).data?.openchamber.movedTo;
+  return movedTo && (movedTo.sourceSessionId === undefined || movedTo.sourceSessionId === sessionId) ? movedTo : null;
 };
 
 const accountMachineSchema = z.object({

@@ -124,6 +124,7 @@ export function createHostCommand({ serveCommand, startupStatus = getStartupStat
           stopSpinner();
           if (progress.match) {
             logStatus('info', `Pick ${progress.match.slice(0, 3)} ${progress.match.slice(3)} on the other device.`);
+            if (!canPrompt(options)) logStatus('info', `Then confirm it here: open this machine's OpenChamber › Settings › Account and choose "I picked this code there", or run \`openchamber host\` in an interactive terminal to confirm in the terminal.`);
           } else if (invite) {
             logStatus('info', 'Asked to join with the invitation; the device that made it approves on its own.');
           } else {
@@ -196,7 +197,9 @@ export function createHostCommand({ serveCommand, startupStatus = getStartupStat
           `Open this machine's OpenChamber › Settings, or use My machines on another device.`,
         ].join('\n'), 'Sign in here too');
       }
-      clackOutro(`Ready. This machine shows in My machines on your other devices.`);
+      clackOutro(server.startup === 'off' && server.started
+        ? 'Ready. This machine shows in My machines on your other devices. OpenChamber is running now but won\'t start by itself after a restart.'
+        : 'Ready. This machine shows in My machines on your other devices.');
     } catch (error) {
       stopSpinner();
       if (error instanceof ProvisionError) {

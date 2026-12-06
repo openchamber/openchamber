@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { Session } from '@/lib/opencode/model';
+import { movedToOf } from '@/lib/locations/machine-work-api';
 import { getCurrentSessionAssist } from '@/lib/sessionAssistMetadata';
 import { isDoneSuggested, isSessionInWork } from '@/lib/sessionWorkMetadata';
 import type { PrVisualSummary } from '@/stores/useGitHubPrStatusStore';
@@ -69,7 +70,7 @@ export function classifyOverviewSession(
 ): OverviewSessionRow | null {
   const { session } = facts;
   const kind = sessionKind(session);
-  if (session.parentID || session.time.archived !== undefined || kind === 'btw') return null;
+  if (session.parentID || session.time.archived !== undefined || kind === 'btw' || movedToOf(session.metadata, session.id)) return null;
 
   if (facts.blocking) return { section: 'waiting', session, reason: facts.blocking, pr: null };
   if (facts.activity) return { section: 'running', session, activity: facts.activity };

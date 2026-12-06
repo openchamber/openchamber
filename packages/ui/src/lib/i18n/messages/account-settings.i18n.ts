@@ -1,7 +1,7 @@
 export const accountSettingsI18n = {
   en: {
     'settings.account.signOutConfirm.title': "Sign out of {email}?",
-    'settings.account.signOutConfirm.server': "Every window connected to this OpenChamber stops using the account. Settings and files already here stay.",
+    'settings.account.signOutConfirm.server': "Every window connected to this OpenChamber stops using the account. Settings and files already here stay. To sync again later, this computer has to be added to your account's encrypted storage again.",
     'settings.account.signOutConfirm.phone': "This phone stops using the account. Settings already on it stay.",
     'settings.account.signOutConfirm.action': "Sign out",
     'settings.account.notifications.off': "Notifications are off on this phone, so device requests and pages from people won't reach you.",
@@ -41,7 +41,7 @@ export const accountSettingsI18n = {
   },
   uk: {
     'settings.account.signOutConfirm.title': "Вийти з {email}?",
-    'settings.account.signOutConfirm.server': "Усі вікна, підключені до цього OpenChamber, перестануть користуватися акаунтом. Налаштування й файли, які вже тут, лишаться.",
+    'settings.account.signOutConfirm.server': "Усі вікна, підключені до цього OpenChamber, перестануть користуватися акаунтом. Налаштування й файли, які вже тут, лишаться. Щоб знову синхронізувати, цей комп’ютер доведеться ще раз додати до зашифрованого сховища акаунта.",
     'settings.account.signOutConfirm.phone': "Цей телефон перестане користуватися акаунтом. Налаштування, які вже на ньому, лишаться.",
     'settings.account.signOutConfirm.action': "Вийти",
     'settings.account.notifications.off': 'На цьому телефоні сповіщення вимкнено, тож запити пристроїв і сторінки від людей до тебе не дійдуть.',
@@ -81,7 +81,7 @@ export const accountSettingsI18n = {
   },
   de: {
     'settings.account.signOutConfirm.title': "Von {email} abmelden?",
-    'settings.account.signOutConfirm.server': "Alle Fenster, die mit diesem OpenChamber verbunden sind, nutzen das Konto nicht mehr. Einstellungen und Dateien, die schon hier sind, bleiben.",
+    'settings.account.signOutConfirm.server': "Alle Fenster, die mit diesem OpenChamber verbunden sind, nutzen das Konto nicht mehr. Einstellungen und Dateien, die schon hier sind, bleiben. Um später wieder zu synchronisieren, muss dieser Computer erneut zum verschlüsselten Speicher deines Kontos hinzugefügt werden.",
     'settings.account.signOutConfirm.phone': "Dieses Telefon nutzt das Konto nicht mehr. Einstellungen, die schon darauf sind, bleiben.",
     'settings.account.signOutConfirm.action': "Abmelden",
     'settings.account.notifications.off': 'Benachrichtigungen sind auf diesem Telefon aus, daher erreichen dich Geräteanfragen und Seiten von anderen nicht.',
@@ -121,7 +121,7 @@ export const accountSettingsI18n = {
   },
   es: {
     'settings.account.signOutConfirm.title': "¿Cerrar sesión de {email}?",
-    'settings.account.signOutConfirm.server': "Todas las ventanas conectadas a este OpenChamber dejan de usar la cuenta. La configuración y los archivos que ya están aquí se quedan.",
+    'settings.account.signOutConfirm.server': "Todas las ventanas conectadas a este OpenChamber dejan de usar la cuenta. La configuración y los archivos que ya están aquí se quedan. Para volver a sincronizar, habrá que añadir de nuevo este equipo al almacenamiento cifrado de tu cuenta.",
     'settings.account.signOutConfirm.phone': "Este teléfono deja de usar la cuenta. La configuración que ya tiene se queda.",
     'settings.account.signOutConfirm.action': "Cerrar sesión",
     'settings.account.notifications.off': 'Las notificaciones están desactivadas en este teléfono, así que no te llegarán las solicitudes de dispositivos ni las páginas de otras personas.',
@@ -161,7 +161,7 @@ export const accountSettingsI18n = {
   },
   fr: {
     'settings.account.signOutConfirm.title': "Se déconnecter de {email} ?",
-    'settings.account.signOutConfirm.server': "Toutes les fenêtres connectées à cet OpenChamber cessent d’utiliser le compte. Les réglages et fichiers déjà présents ici restent.",
+    'settings.account.signOutConfirm.server': "Toutes les fenêtres connectées à cet OpenChamber cessent d’utiliser le compte. Les réglages et fichiers déjà présents ici restent. Pour synchroniser à nouveau, il faudra rajouter cet ordinateur au stockage chiffré de votre compte.",
     'settings.account.signOutConfirm.phone': "Ce téléphone cesse d’utiliser le compte. Les réglages déjà présents restent.",
     'settings.account.signOutConfirm.action': "Se déconnecter",
     'settings.account.notifications.off': 'Les notifications sont désactivées sur ce téléphone : les demandes d’appareils et les pages envoyées par d’autres ne vous parviendront pas.',
@@ -201,7 +201,7 @@ export const accountSettingsI18n = {
   },
   ar: {
     'settings.account.signOutConfirm.title': "هل تريد تسجيل الخروج من {email}؟",
-    'settings.account.signOutConfirm.server': "تتوقف كل النوافذ المتصلة بـ OpenChamber هذا عن استخدام الحساب. تبقى الإعدادات والملفات الموجودة هنا.",
+    'settings.account.signOutConfirm.server': "تتوقف كل النوافذ المتصلة بـ OpenChamber هذا عن استخدام الحساب. تبقى الإعدادات والملفات الموجودة هنا. لإعادة المزامنة لاحقًا، يجب إضافة هذا الكمبيوتر مجددًا إلى التخزين المشفّر لحسابك.",
     'settings.account.signOutConfirm.phone': "يتوقف هذا الهاتف عن استخدام الحساب. تبقى الإعدادات الموجودة عليه.",
     'settings.account.signOutConfirm.action': "تسجيل الخروج",
     'settings.account.notifications.off': 'الإشعارات متوقفة على هذا الهاتف، لذا لن تصلك طلبات الأجهزة ولا الصفحات من الآخرين.',
@@ -241,7 +241,7 @@ export const accountSettingsI18n = {
   },
   he: {
     'settings.account.signOutConfirm.title': "להתנתק מ-{email}?",
-    'settings.account.signOutConfirm.server': "כל החלונות שמחוברים ל-OpenChamber הזה יפסיקו להשתמש בחשבון. ההגדרות והקבצים שכבר כאן יישארו.",
+    'settings.account.signOutConfirm.server': "כל החלונות שמחוברים ל-OpenChamber הזה יפסיקו להשתמש בחשבון. ההגדרות והקבצים שכבר כאן יישארו. כדי לסנכרן שוב, יהיה צריך להוסיף את המחשב הזה שוב לאחסון המוצפן של החשבון.",
     'settings.account.signOutConfirm.phone': "הטלפון הזה יפסיק להשתמש בחשבון. ההגדרות שכבר עליו יישארו.",
     'settings.account.signOutConfirm.action': "התנתקות",
     'settings.account.notifications.off': 'ההתראות כבויות בטלפון הזה, כך שבקשות מכשירים ודפים מאנשים לא יגיעו אליך.',
@@ -281,7 +281,7 @@ export const accountSettingsI18n = {
   },
   ja: {
     'settings.account.signOutConfirm.title': "{email} からサインアウトしますか？",
-    'settings.account.signOutConfirm.server': "この OpenChamber に接続しているすべてのウィンドウでアカウントが使われなくなります。ここにある設定とファイルは残ります。",
+    'settings.account.signOutConfirm.server': "この OpenChamber に接続しているすべてのウィンドウでアカウントが使われなくなります。ここにある設定とファイルは残ります。 再び同期するには、このコンピューターをアカウントの暗号化ストレージにもう一度追加する必要があります。",
     'settings.account.signOutConfirm.phone': "このスマートフォンでアカウントが使われなくなります。すでにある設定は残ります。",
     'settings.account.signOutConfirm.action': "サインアウト",
     'settings.account.notifications.off': 'このスマートフォンでは通知がオフのため、デバイスのリクエストやほかの人からのページが届きません。',
@@ -321,7 +321,7 @@ export const accountSettingsI18n = {
   },
   ko: {
     'settings.account.signOutConfirm.title': "{email}에서 로그아웃할까요?",
-    'settings.account.signOutConfirm.server': "이 OpenChamber에 연결된 모든 창에서 계정을 더 이상 사용하지 않습니다. 이미 여기에 있는 설정과 파일은 남습니다.",
+    'settings.account.signOutConfirm.server': "이 OpenChamber에 연결된 모든 창에서 계정을 더 이상 사용하지 않습니다. 이미 여기에 있는 설정과 파일은 남습니다. 다시 동기화하려면 이 컴퓨터를 계정의 암호화된 저장소에 다시 추가해야 합니다.",
     'settings.account.signOutConfirm.phone': "이 휴대폰에서 계정을 더 이상 사용하지 않습니다. 이미 있는 설정은 남습니다.",
     'settings.account.signOutConfirm.action': "로그아웃",
     'settings.account.notifications.off': '이 휴대폰에서 알림이 꺼져 있어 기기 요청과 다른 사람이 보낸 페이지를 받을 수 없습니다.',
@@ -361,7 +361,7 @@ export const accountSettingsI18n = {
   },
   nl: {
     'settings.account.signOutConfirm.title': "Afmelden bij {email}?",
-    'settings.account.signOutConfirm.server': "Alle vensters die met deze OpenChamber verbonden zijn, gebruiken het account niet meer. Instellingen en bestanden die hier al staan, blijven.",
+    'settings.account.signOutConfirm.server': "Alle vensters die met deze OpenChamber verbonden zijn, gebruiken het account niet meer. Instellingen en bestanden die hier al staan, blijven. Om later weer te synchroniseren, moet deze computer opnieuw aan de versleutelde opslag van je account worden toegevoegd.",
     'settings.account.signOutConfirm.phone': "Deze telefoon gebruikt het account niet meer. Instellingen die er al op staan, blijven.",
     'settings.account.signOutConfirm.action': "Afmelden",
     'settings.account.notifications.off': "Meldingen staan uit op deze telefoon, dus apparaatverzoeken en pagina's van anderen bereiken je niet.",
@@ -401,7 +401,7 @@ export const accountSettingsI18n = {
   },
   pl: {
     'settings.account.signOutConfirm.title': "Wylogować się z {email}?",
-    'settings.account.signOutConfirm.server': "Wszystkie okna połączone z tym OpenChamber przestaną używać konta. Ustawienia i pliki, które już tu są, zostaną.",
+    'settings.account.signOutConfirm.server': "Wszystkie okna połączone z tym OpenChamber przestaną używać konta. Ustawienia i pliki, które już tu są, zostaną. Aby znów synchronizować, trzeba będzie ponownie dodać ten komputer do zaszyfrowanego magazynu konta.",
     'settings.account.signOutConfirm.phone': "Ten telefon przestanie używać konta. Ustawienia, które już na nim są, zostaną.",
     'settings.account.signOutConfirm.action': "Wyloguj się",
     'settings.account.notifications.off': 'Powiadomienia są wyłączone na tym telefonie, więc prośby urządzeń i strony od innych do ciebie nie dotrą.',
@@ -441,7 +441,7 @@ export const accountSettingsI18n = {
   },
   'pt-BR': {
     'settings.account.signOutConfirm.title': "Sair de {email}?",
-    'settings.account.signOutConfirm.server': "Todas as janelas conectadas a este OpenChamber deixam de usar a conta. As configurações e os arquivos que já estão aqui continuam.",
+    'settings.account.signOutConfirm.server': "Todas as janelas conectadas a este OpenChamber deixam de usar a conta. As configurações e os arquivos que já estão aqui continuam. Para sincronizar de novo, este computador terá que ser adicionado outra vez ao armazenamento criptografado da sua conta.",
     'settings.account.signOutConfirm.phone': "Este telefone deixa de usar a conta. As configurações que já estão nele continuam.",
     'settings.account.signOutConfirm.action': "Sair",
     'settings.account.notifications.off': 'As notificações estão desativadas neste celular, então pedidos de dispositivos e páginas de outras pessoas não chegarão até você.',
@@ -481,7 +481,7 @@ export const accountSettingsI18n = {
   },
   tr: {
     'settings.account.signOutConfirm.title': "{email} hesabından çıkılsın mı?",
-    'settings.account.signOutConfirm.server': "Bu OpenChamber'a bağlı tüm pencereler hesabı kullanmayı bırakır. Burada zaten bulunan ayarlar ve dosyalar kalır.",
+    'settings.account.signOutConfirm.server': "Bu OpenChamber'a bağlı tüm pencereler hesabı kullanmayı bırakır. Burada zaten bulunan ayarlar ve dosyalar kalır. Yeniden eşitlemek için bu bilgisayarın hesabınızın şifreli depolamasına tekrar eklenmesi gerekir.",
     'settings.account.signOutConfirm.phone': "Bu telefon hesabı kullanmayı bırakır. Üzerindeki ayarlar kalır.",
     'settings.account.signOutConfirm.action': "Çıkış yap",
     'settings.account.notifications.off': 'Bu telefonda bildirimler kapalı; bu yüzden cihaz istekleri ve başkalarından gelen sayfalar sana ulaşmaz.',
@@ -521,7 +521,7 @@ export const accountSettingsI18n = {
   },
   'zh-CN': {
     'settings.account.signOutConfirm.title': "退出 {email}？",
-    'settings.account.signOutConfirm.server': "连接到此 OpenChamber 的所有窗口都将停止使用该账户。这里已有的设置和文件会保留。",
+    'settings.account.signOutConfirm.server': "连接到此 OpenChamber 的所有窗口都将停止使用该账户。这里已有的设置和文件会保留。若要再次同步，需要把这台电脑重新加入账户的加密存储。",
     'settings.account.signOutConfirm.phone': "此手机将停止使用该账户。其上已有的设置会保留。",
     'settings.account.signOutConfirm.action': "退出",
     'settings.account.notifications.off': '这部手机的通知已关闭，因此设备请求和别人发来的页面不会送达你。',
@@ -561,7 +561,7 @@ export const accountSettingsI18n = {
   },
   'zh-TW': {
     'settings.account.signOutConfirm.title': "登出 {email}？",
-    'settings.account.signOutConfirm.server': "連線到此 OpenChamber 的所有視窗都會停止使用這個帳戶。這裡已有的設定和檔案會保留。",
+    'settings.account.signOutConfirm.server': "連線到此 OpenChamber 的所有視窗都會停止使用這個帳戶。這裡已有的設定和檔案會保留。若要再次同步，需要把這台電腦重新加入帳戶的加密儲存。",
     'settings.account.signOutConfirm.phone': "這支手機會停止使用這個帳戶。上面已有的設定會保留。",
     'settings.account.signOutConfirm.action': "登出",
     'settings.account.notifications.off': '這支手機的通知已關閉，因此裝置請求和別人傳來的頁面不會送到你這裡。',

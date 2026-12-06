@@ -164,7 +164,7 @@ export function SendProjectDialog({ directory, label, machineId = null, startSes
               </Button>
               {machine && (
                 <Button onClick={() => void send()} disabled={busy || !loaded || machine.reach !== 'online'}>
-                  <span className="size-4">{busy && <Spinner aria-hidden />}</span>
+                  {busy ? <Spinner aria-hidden /> : null}
                   {t('machineWork.send.submit')}
                 </Button>
               )}

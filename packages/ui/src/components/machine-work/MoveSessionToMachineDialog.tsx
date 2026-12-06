@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Radio } from '@/components/ui/radio';
+import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { Spinner } from '@/components/ui/spinner';
 import { useSessionMovePlan } from '@/hooks/useSessionMovePlan';
 import { useI18n } from '@/lib/i18n';
@@ -24,7 +25,8 @@ export function MoveSessionToMachineDialog({ sessionId, title, onClose }: { sess
   const [busy, setBusy] = React.useState(false);
   const [moved, setMoved] = React.useState<{ sessionId: string; key: string } | null>(null);
 
-  const blocked = !plan || !checkout || (plan.needsPush && (!plan.canPush || !push));
+  const newFilesHeldBack = plan !== null && plan.newFiles.length > 0 && !plan.routeIsSecure;
+  const blocked = !plan || !checkout || newFilesHeldBack || (plan.needsPush && (!plan.canPush || !push));
 
   const move = async () => {
     if (!machine || !checkout || blocked || busy) return;
@@ -88,6 +90,17 @@ export function MoveSessionToMachineDialog({ sessionId, title, onClose }: { sess
               {plan.uncommitted && <li>{t('machineWork.move.uncommitted')}</li>}
               <li>{t('machineWork.move.pointer')}</li>
             </ul>
+            {plan.newFiles.length > 0 && (
+              <section className="space-y-1">
+                <h3 className="typography-meta text-muted-foreground">{t('machineWork.move.newFiles', { machine: machine.name })}</h3>
+                <ScrollableOverlay outerClassName="max-h-32" className="flex flex-col" disableHorizontal>
+                  {plan.newFiles.map((file) => (
+                    <span key={file} className="min-w-0 truncate py-0.5 typography-ui-label" dir="ltr" title={file}>{file}</span>
+                  ))}
+                </ScrollableOverlay>
+                {newFilesHeldBack && <p className="typography-meta text-[var(--status-warning-text)]">{t('machineWork.move.insecureRoute')}</p>}
+              </section>
+            )}
             {plan.needsPush && plan.canPush && (
               <label className={CHOICE_ROW}>
                 <Checkbox checked={push} onChange={setPush} disabled={busy} ariaLabel={t('machineWork.move.push', { branch: plan.branch ?? '' })} />
@@ -113,7 +126,7 @@ export function MoveSessionToMachineDialog({ sessionId, title, onClose }: { sess
               </Button>
               {machine && (
                 <Button onClick={() => void move()} disabled={busy || blocked}>
-                  <span className="size-4">{busy && <Spinner aria-hidden />}</span>
+                  {busy ? <Spinner aria-hidden /> : null}
                   {t('machineWork.move.submit')}
                 </Button>
               )}
