@@ -118,8 +118,8 @@ const describeRelayError = (error: NotificationFailure) => {
 
 const postToRelay = async (url: string, body: string, label: string, deadline: PushDeadline = {}) => {
   const attempt = () => {
-    if (!beforePushDeadline(deadline)) throw new Error('the push deadline passed before the request was sent');
-    const timeoutMs = deadline.deadlineAt === undefined ? RELAY_TIMEOUT_MS : Math.min(RELAY_TIMEOUT_MS, Math.max(0, deadline.deadlineAt - Date.now()));
+    const timeoutMs = deadline.deadlineAt === undefined ? RELAY_TIMEOUT_MS : Math.min(RELAY_TIMEOUT_MS, Math.floor(deadline.deadlineAt - Date.now()));
+    if (timeoutMs <= 0) throw new Error('the push deadline passed before the request was sent');
     return fetch(url, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },

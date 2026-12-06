@@ -15,10 +15,12 @@ interface BypassEntry {
 
 const BRACKETED = /^\[([^\]]+)\](?::(\d+))?$/;
 
+const canonicalIPv6 = (address: string) => (isIPv6(address) ? new URL(`http://[${address}]`).hostname.slice(1, -1) : address);
+
 const parseBypassEntry = (entry: string): BypassEntry => {
   const bracketed = BRACKETED.exec(entry);
-  if (bracketed) return { host: bracketed[1] ?? '', port: bracketed[2] ?? null };
-  if (isIPv6(entry)) return { host: entry, port: null };
+  if (bracketed) return { host: canonicalIPv6(bracketed[1] ?? ''), port: bracketed[2] ?? null };
+  if (isIPv6(entry)) return { host: canonicalIPv6(entry), port: null };
   const separator = entry.lastIndexOf(':');
   if (separator === -1 || !/^\d+$/.test(entry.slice(separator + 1))) return { host: entry, port: null };
   return { host: entry.slice(0, separator), port: entry.slice(separator + 1) };

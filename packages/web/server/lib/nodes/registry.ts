@@ -9,7 +9,9 @@ export const NODE_ID = /^[0-9a-f]{12}$/;
 const directRouteSchema = z.object({ kind: z.literal('direct'), url: z.string().url() });
 const sshRouteSchema = z.object({ kind: z.literal('ssh'), destination: z.string().min(1).max(300), port: z.number().int().min(1).max(65_535), command: z.string().min(1).max(300).optional() });
 const relayKeySchema = z.object({ kty: z.literal('EC'), crv: z.literal('P-256'), x: z.string().min(1), y: z.string().min(1) });
-const relayUrlSchema = z.string().url().refine((value) => /^wss?:\/\//i.test(value), 'A relay address starts with ws:// or wss://');
+const relayUrlSchema = z.string().url()
+  .refine((value) => /^wss?:\/\//i.test(value), 'A relay address starts with ws:// or wss://')
+  .refine((value) => !value.includes('#'), 'A relay address has no fragment');
 const relayRouteSchema = z.object({ kind: z.literal('relay'), relayUrl: relayUrlSchema, serverId: z.string().min(1).max(200), hostEncPubJwk: relayKeySchema });
 const routeSchema = z.discriminatedUnion('kind', [directRouteSchema, sshRouteSchema, relayRouteSchema]);
 

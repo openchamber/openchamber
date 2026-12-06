@@ -84,6 +84,8 @@ describe('pairing links', () => {
 
     expect(parseRelayRoute({ type: 'relay', priority: 30, ...relay })).toEqual({ kind: 'relay', ...relay });
     expect(parseRelayRoute({ ...relay, relayUrl: 'https://relay.example' })).toBeNull();
+    expect(parseRelayRoute({ ...relay, relayUrl: 'wss://relay.example/ws#x' })).toBeNull();
+    expect(parseRelayRoute({ ...relay, relayUrl: 'wss://relay.example/ws#' })).toBeNull();
     expect(parseRelayRoute({ ...relay, hostEncPubJwk: { ...key, crv: 'P-384' } })).toBeNull();
   });
 });

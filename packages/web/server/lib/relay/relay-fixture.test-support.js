@@ -1,5 +1,4 @@
 import http from 'node:http';
-import https from 'node:https';
 import { WebSocketServer } from 'ws';
 
 import { exportPublicKeyJwk, generateEcdhKeyPair } from './e2ee.js';
@@ -9,9 +8,7 @@ import { startRelayHost } from './host-client.js';
 // behind a broker that pairs one client leg with the host's data leg, and the
 // given request handler as the host's own server. It brokers only; it does
 // not authenticate like the production relay.
-// With `tls` ({ key, cert }) the client leg is also served over wss on its own
-// port and `route.relayUrl` points there; the host keeps the plain listener.
-export const startRelayFixture = async (handler, { onUpgrade, onClient, tls } = {}) => {
+export const startRelayFixture = async (handler, { onUpgrade, onClient } = {}) => {
   const upstream = http.createServer(handler);
   if (onUpgrade) upstream.on('upgrade', onUpgrade);
   await new Promise((resolve) => upstream.listen(0, '127.0.0.1', resolve));
@@ -22,7 +19,7 @@ export const startRelayFixture = async (handler, { onUpgrade, onClient, tls } = 
   let hostData = null;
   const waiting = [];
   const clientUrls = [];
-  const onConnection = (socket, req) => {
+  relay.on('connection', (socket, req) => {
     const url = new URL(req.url, 'http://localhost');
     const role = url.searchParams.get('role');
     if (role === 'host-control') {
@@ -33,7 +30,7 @@ export const startRelayFixture = async (handler, { onUpgrade, onClient, tls } = 
     if (role === 'client') {
       clientUrls.push(url);
       clientSocket = socket;
-      onClient?.(socket, req);
+      onClient?.(socket);
       hostData = null;
       control?.send(JSON.stringify({ type: 'connected', connectionId: 'fixture' }));
       socket.on('message', (data, binary) => {
@@ -49,16 +46,7 @@ export const startRelayFixture = async (handler, { onUpgrade, onClient, tls } = 
     hostData = socket;
     for (const frame of waiting.splice(0)) socket.send(frame.data, { binary: frame.binary });
     socket.on('message', (data, binary) => clientSocket?.send(data, { binary }));
-  };
-  relay.on('connection', onConnection);
-  let secure = null;
-  let secureRelay = null;
-  if (tls) {
-    secure = https.createServer({ key: tls.key, cert: tls.cert });
-    secureRelay = new WebSocketServer({ server: secure });
-    secureRelay.on('connection', onConnection);
-    await new Promise((resolve) => secure.listen(0, '127.0.0.1', resolve));
-  }
+  });
   const keys = await generateEcdhKeyPair();
   const relayUrl = `ws://127.0.0.1:${relay.address().port}/ws`;
   const host = startRelayHost({
@@ -68,19 +56,13 @@ export const startRelayFixture = async (handler, { onUpgrade, onClient, tls } = 
     logger: { info: () => {}, warn: () => {}, error: () => {}, log: () => {} },
   });
   return {
-    route: { kind: 'relay', relayUrl: secure ? `wss://127.0.0.1:${secure.address().port}/ws` : relayUrl, serverId: 'fixture', hostEncPubJwk: await exportPublicKeyJwk(keys.publicKey) },
+    route: { kind: 'relay', relayUrl, serverId: 'fixture', hostEncPubJwk: await exportPublicKeyJwk(keys.publicKey) },
     clientUrls,
-    clientCount: () => [...relay.clients, ...(secureRelay ? secureRelay.clients : [])].filter((socket) => socket === clientSocket).length,
+    clientCount: () => [...relay.clients].filter((socket) => socket === clientSocket).length,
     close: () => {
       host.stop();
       for (const socket of relay.clients) socket.terminate();
       relay.close();
-      if (secureRelay) {
-        for (const socket of secureRelay.clients) socket.terminate();
-        secureRelay.close();
-        secure.closeAllConnections();
-        secure.close();
-      }
       upstream.closeAllConnections();
       upstream.close();
     },

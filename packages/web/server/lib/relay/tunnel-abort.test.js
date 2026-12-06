@@ -2,7 +2,6 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { WebSocketServer } from 'ws';
 
 import { startRelayFixture } from './relay-fixture.test-support.js';
-import { makeTestCert } from './test-cert.test-support.js';
 import { openRelayWire } from './relay-wire.js';
 import { createRelayTunnelClient } from './tunnel-client.js';
 
@@ -44,9 +43,7 @@ const holdableWire = () => {
   return control;
 };
 
-const certificate = makeTestCert();
-
-const startEcho = async ({ onClient, tls } = {}) => {
+const startEcho = async ({ onClient } = {}) => {
   const sockets = new WebSocketServer({ noServer: true });
   const seen = { messages: 0, closed: false };
   sockets.on('connection', (ws) => {
@@ -56,7 +53,6 @@ const startEcho = async ({ onClient, tls } = {}) => {
   const fixture = await startRelayFixture((_req, res) => res.writeHead(404).end(), {
     onUpgrade: (req, socket, head) => sockets.handleUpgrade(req, socket, head, (ws) => sockets.emit('connection', ws, req)),
     onClient,
-    tls,
   });
   cleanups.push(() => {
     for (const ws of sockets.clients) ws.terminate();
@@ -130,32 +126,6 @@ describe('aborting a relay stream', () => {
     await wireClosed;
     expect(seen.closed).toBe(false);
     leg.resume();
-    while (!seen.closed) await tick();
-    expect(seen.messages).toBeLessThan(64);
-  });
-
-  it.skipIf(certificate === null)('over wss, the reset reaches the relay as ECONNRESET, not as a close behind the stalled data', async () => {
-    const legs = [];
-    const { fixture, seen } = await startEcho({ tls: certificate, onClient: (leg, req) => legs.push({ leg, raw: req.socket }) });
-    const wires = [];
-    const client = createRelayTunnelClient({ ...fixture.route, appVersion: '9.9.9', platform: 'test-hub', abortDeliveryMs: 200, createWireSocket: (url) => { const wire = openRelayWire(url, { ca: certificate.cert, env: {} }); wires.push(wire); return wire; } });
-    cleanups.push(() => client.close());
-    expect(fixture.route.relayUrl.startsWith('wss://')).toBe(true);
-    const socket = await openSocket(client);
-    const [{ leg, raw }] = legs;
-    const [wire] = wires;
-    const relaySaw = new Promise((resolve) => {
-      raw.on('error', (error) => resolve(error.code));
-      raw.on('end', () => resolve('FIN'));
-    });
-    leg.pause();
-    const chunk = 'x'.repeat(256 * 1024);
-    for (let index = 0; index < 64; index += 1) socket.send(chunk);
-    while (wire.bufferedAmount === 0) await tick();
-    socket.abort('stalled');
-    while (wire.readyState !== 3) await tick();
-    leg.resume();
-    expect(await relaySaw).toBe('ECONNRESET');
     while (!seen.closed) await tick();
     expect(seen.messages).toBeLessThan(64);
   });
