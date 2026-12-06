@@ -18,6 +18,7 @@ import { shouldSkipStaleSessionEvent } from "./session-event-freshness"
 import { acknowledgeOptimisticEcho, isPendingInboxMessage, isUnechoedOptimistic } from "./optimistic"
 import {
   findMessageIndex,
+  insertMessageAboveWaiting,
   insertMessageInEventOrder,
   findSettledCompactionTwin,
 } from "./message-ordering"
@@ -490,11 +491,14 @@ export function applyDirectoryEvent(
           return sessionChanged
         }
         const next = [...messages]
-        if (existing.time.created === info.time.created) {
-          next[messageIndex] = info
-        } else {
+        if (existing.time.created !== info.time.created) {
           next.splice(messageIndex, 1)
           insertMessageInEventOrder(next, info)
+        } else if (isPendingInboxMessage(existing) && !isPendingInboxMessage(info)) {
+          next.splice(messageIndex, 1)
+          insertMessageAboveWaiting(next, info)
+        } else {
+          next[messageIndex] = info
         }
         draft.message[info.sessionID] = next
       } else {
@@ -528,11 +532,14 @@ export function applyDirectoryEvent(
       const updated = applyMessagePatch(existing, patch)
       if (updated === existing || areJsonEquivalent(existing, updated)) return false
       const next = [...messages]
-      if (existing.time.created === updated.time.created) {
-        next[messageIndex] = updated
-      } else {
+      if (existing.time.created !== updated.time.created) {
         next.splice(messageIndex, 1)
         insertMessageInEventOrder(next, updated)
+      } else if (isPendingInboxMessage(existing) && !isPendingInboxMessage(updated)) {
+        next.splice(messageIndex, 1)
+        insertMessageAboveWaiting(next, updated)
+      } else {
+        next[messageIndex] = updated
       }
       draft.message[sessionID] = next
       return true

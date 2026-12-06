@@ -207,6 +207,12 @@ export function confirmedOptimisticIDs(
   return confirmed
 }
 
+const pendingSuffixStart = (messages: readonly Message[]): number => {
+  let index = messages.length
+  while (index > 0 && isPendingInboxMessage(messages[index - 1])) index -= 1
+  return index
+}
+
 export function mergeMessages<T extends Message>(
   existingMessages: T[],
   incomingMessages: readonly T[],
@@ -220,7 +226,8 @@ export function mergeMessages<T extends Message>(
     ? 0
     : existingMessages.findIndex((item) => incomingIDs.has(item.id) && !movedIDs.has(item.id))
   const anchor = settledAnchor >= 0 ? settledAnchor : existingMessages.findIndex((item) => incomingIDs.has(item.id))
-  const index = anchor < 0 ? (placement === "head" ? 0 : existingMessages.length) : anchor
+  const admitted = incomingMessages.some((item) => !isPendingInboxMessage(item))
+  const index = anchor < 0 ? (placement === "head" ? 0 : admitted ? pendingSuffixStart(existingMessages) : existingMessages.length) : anchor
   const messages = [
     ...existingMessages.slice(0, index).filter((item) => !incomingIDs.has(item.id)),
     ...incomingMessages.map((item) => existingByID.get(item.id) ?? item),

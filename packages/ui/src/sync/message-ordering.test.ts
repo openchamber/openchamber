@@ -52,6 +52,22 @@ describe("message chronology", () => {
     expect(messages).toEqual([earlierContext, sameMsContext, prompt])
   })
 
+  test("a reply's next step goes above reports still waiting in the inbox, and a delivery keeps their order", () => {
+    const first = context("msg_report_1", 100)
+    const waiting = (id: string): Message => ({ id, sessionID: "session-a", role: "synthetic", time: { created: 101 }, text: "ctx", pending: true })
+    const second = waiting("msg_report_2")
+    const third = waiting("msg_report_3")
+    const step: Message = { id: "msg_step", sessionID: "session-a", role: "assistant", time: { created: 105 }, agent: "build", providerID: "p", modelID: "m" }
+    const messages = [first, second, third]
+    insertMessageInEventOrder(messages, step)
+    expect(messages).toEqual([first, step, second, third])
+
+    const delivered = context("msg_report_2", 110)
+    messages.splice(messages.indexOf(second), 1)
+    insertMessageInEventOrder(messages, delivered)
+    expect(messages).toEqual([first, step, delivered, third])
+  })
+
   test("splits a revert branch by marker position instead of ID value", () => {
     const before = message("msg_ffffBefore", 100)
     const marker = message("msg_0000Marker", 200)

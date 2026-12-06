@@ -153,7 +153,8 @@ export function createNoticeDisclosure(blockId: string) {
                 const child = titleTarget.childNodes[index];
                 return typeof node === 'string' ? child.nodeType !== Node.TEXT_NODE || child.textContent !== node : !child.isEqualNode(node);
             })) titleTarget.replaceChildren(...nodes);
-            syncClass(title, input.streaming ? `flex items-center gap-1 ${REASONING_TITLE_CLASS}` : REASONING_TITLE_CLASS);
+            syncClass(title, input.streaming ? `flex items-center gap-1 ${REASONING_TITLE_CLASS}` : `min-w-0 truncate ${REASONING_TITLE_CLASS}`);
+            syncAttribute(title, 'title', input.streaming ? undefined : title.textContent ?? undefined);
             if (!input.streaming || context.toolRows?.clockPaused) {
                 unsubscribe?.();
                 unsubscribe = undefined;

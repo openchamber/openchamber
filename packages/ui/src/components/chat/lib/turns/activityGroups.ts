@@ -18,6 +18,7 @@ import {
 import { isInvisibleText } from '@/lib/invisibleText';
 import { filterVisibleParts, isEmptyTextPart } from '../../message/partUtils';
 import { isStandaloneTool } from '../../message/parts/toolRenderUtils';
+import { hasShownStreamedText } from '../streamTextCommit';
 import { isToolRowShown } from './activityRows';
 import type { ChatMessageEntry } from './types';
 
@@ -68,9 +69,22 @@ const mergeNeighbours = (runs: readonly Run[]): Run[] => {
     return merged;
 };
 
+const lastWorkIndex = <T,>(items: readonly T[], partsOf: (item: T) => readonly Part[]): number => {
+    let index = items.length - 1;
+    while (index > 0 && partsOf(items[index]).every((part) => isSessionNoticePart(part) || part.type === 'reasoning')) index -= 1;
+    return items.slice(index + 1).some((item) => partsOf(item).some(isSessionNoticePart)) ? index : items.length - 1;
+};
+
+const runParts = (run: Run): Part[] => run.items.map(({ part }) => part);
+
+export const liveSegmentOf = (segments: readonly ActivitySegment[]): ActivitySegment | undefined => (
+    segments[lastWorkIndex(segments, (segment) => segment.parts)]
+);
+
 const absorbLookups = (runs: readonly Run[], live: boolean): Run[] => {
     const absorbed: Run[] = [];
     let carried: SegmentedPart[] = [];
+    const growing = live ? lastWorkIndex(runs, runParts) : -1;
     runs.forEach((run, index) => {
         const previous = absorbed.at(-1);
         const next = runs[index + 1];
@@ -79,7 +93,7 @@ const absorbLookups = (runs: readonly Run[], live: boolean): Run[] => {
             carried = run.items;
             return;
         }
-        const stillGrowing = live && index === runs.length - 1;
+        const stillGrowing = index === growing;
         if (small && !stillGrowing && (previous?.phase === 'edit' || previous?.phase === 'run')) {
             previous.items.push(...run.items);
             return;
@@ -94,6 +108,12 @@ export const visibleMessageParts = (message: ChatMessageEntry, showReasoning: bo
     filterVisibleParts(message.parts, { includeReasoning: showReasoning }).filter((part) => !isEmptyTextPart(part))
 );
 
+export const isUnshownLiveText = (part: Part, message: ChatMessageEntry): boolean => (
+    part.type === 'text' && part.time?.end === undefined
+    && !(message.info.role === 'assistant' && (message.info.time?.completed ?? 0) > 0)
+    && !hasShownStreamedText(part.text)
+);
+
 export const segmentActivity = (messages: readonly ChatMessageEntry[], showReasoning: boolean, live: boolean): ActivitySegment[] => {
     const runs: Run[] = [];
     let thoughts: SegmentedPart[] = [];
@@ -104,8 +124,10 @@ export const segmentActivity = (messages: readonly ChatMessageEntry[], showReaso
         pushAlone(thoughts);
         thoughts = [];
     };
+    const liveMessage = live ? messages.at(-1) : undefined;
     for (const message of messages) {
         for (const part of visibleMessageParts(message, showReasoning)) {
+            if (message === liveMessage && isUnshownLiveText(part, message)) continue;
             const item = { part, messageId: message.info.id };
             if (part.type === 'reasoning') {
                 const open = runs.at(-1);
@@ -130,10 +152,12 @@ export const segmentActivity = (messages: readonly ChatMessageEntry[], showReaso
         }
     }
     releaseThoughts();
-    return mergeNeighbours(absorbLookups(mergeNeighbours(runs), live)).map(({ phase, items }, index, all) => ({
+    const segments = mergeNeighbours(absorbLookups(mergeNeighbours(runs), live));
+    const growing = live ? lastWorkIndex(segments, runParts) : -1;
+    return segments.map(({ phase, items }, index) => ({
         key: `group:${items[0].part.id}`,
         phase,
-        grouped: phase !== null && ((live && index === all.length - 1) || items.filter(({ part }) => isActivityRowDrawn(part, false)).length > 1),
+        grouped: phase !== null && (index === growing || items.filter(({ part }) => isActivityRowDrawn(part, false)).length > 1),
         parts: items.map(({ part }) => part),
         messageIds: [...new Set(items.map(({ messageId }) => messageId))],
     }));

@@ -18,7 +18,9 @@ send preview requests through the message's list overlay.
 
 ## Invariants
 
-- A live part reveals at most once per 400 ms. Its displayed source does not
+- A live part reveals at most once per 400 ms, counted from its first shown
+  block: until a block is on screen nothing is paced, because the turn's work
+  folds when that block exists (`lib/turns`) and the text lands with it. Its displayed source does not
   get shorter before settlement. A part end, message finish, or completed
   phase releases the full text immediately. A slice boundary change resets
   the view to the new range.

@@ -18,6 +18,11 @@ describe('buildSameRows', () => {
         expect(buildSameRows({ m: [text('L')] }, { m: [text('L', 2)] })).toBe(false);
     });
 
+    test('sees the first block of a streaming reply reach the screen', () => {
+        expect(buildSameRows({ m: [text('The first paragraph')] }, { m: [text('The first paragraph.\n\nThe')] })).toBe(false);
+        expect(buildSameRows({ m: [text('One.\n\nTwo')] }, { m: [text('One.\n\nTwo.\n\nThree')] })).toBe(true);
+    });
+
     test('sees a call arrive, start and a step join', () => {
         expect(buildSameRows({ m: [text('L')] }, { m: [text('L'), shell('pending')] })).toBe(false);
         expect(buildSameRows({ m: [shell('pending')] }, { m: [shell('running')] })).toBe(false);

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { createReportFolds } from '@/components/chat/lib/runningStep';
 import type { Message } from '@/lib/opencode/model';
 import { LEAD_ANSWER_METADATA_KEY } from '@/lib/sessionLead';
 
@@ -27,8 +28,11 @@ export const readLeadReturn = (messages: readonly Message[], questions: number, 
   const since = ownIndex === -1 ? null : messages[ownIndex].time.created;
   let turns = 0;
   let triggered = false;
-  for (const message of messages.slice(ownIndex + 1)) {
-    if (isAutonomousTurnTrigger(message)) triggered = true;
+  const foldReport = createReportFolds();
+  for (const [index, message] of messages.entries()) {
+    const folded = foldReport(message) !== null;
+    if (index <= ownIndex) continue;
+    if (isAutonomousTurnTrigger(message) && !folded) triggered = true;
     else if (message.role === 'assistant' && triggered) {
       turns += 1;
       triggered = false;

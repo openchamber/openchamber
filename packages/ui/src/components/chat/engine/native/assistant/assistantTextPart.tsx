@@ -162,7 +162,8 @@ export function createAssistantTextPart(anchor: Comment, onShowPopup: (content: 
                 paint();
                 context.islands.requestCommit?.();
             };
-            const delay = REPLY_REVEAL_INTERVAL_MS - (Date.now() - lastEmitAt);
+            const shown = display !== undefined && !isInvisibleText(display);
+            const delay = shown ? REPLY_REVEAL_INTERVAL_MS - (Date.now() - lastEmitAt) : 0;
             if (delay > 0) cancelReveal = afterDelay(delay, emit);
             else emit();
         },

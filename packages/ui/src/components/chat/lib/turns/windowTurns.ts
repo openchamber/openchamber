@@ -1,4 +1,5 @@
-import { createNoticeTurnSplitter, isSkippedTimelineMessage, isTurnOpeningNotice } from '../timelineRoles';
+import { createReportFolds } from '../runningStep';
+import { createNoticeTurnSplitter, isBackgroundReportEntry, isSkippedTimelineMessage, isTurnOpeningNotice } from '../timelineRoles';
 import type { ChatMessageEntry } from './types';
 
 const resolveMessageRole = (message: ChatMessageEntry): string => {
@@ -68,7 +69,7 @@ export const updateTurnWindowModelIncremental = (
             return previousModel;
         }
 
-        if (changedIndex !== nextMessages.length - 1) {
+        if (changedIndex !== nextMessages.length - 1 || isBackgroundReportEntry(nextMessages[changedIndex].info)) {
             return null;
         }
 
@@ -88,7 +89,7 @@ export const updateTurnWindowModelIncremental = (
     }
 
     const nextMessage = nextMessages[nextMessages.length - 1];
-    if (!nextMessage) {
+    if (!nextMessage || isBackgroundReportEntry(nextMessage.info)) {
         return null;
     }
 
@@ -155,6 +156,7 @@ export const buildTurnWindowModel = (messages: ChatMessageEntry[]): TurnWindowMo
 
     let currentTurnIndex = -1;
     const splitAtNotice = createNoticeTurnSplitter();
+    const foldReport = createReportFolds();
 
     const openTurn = (messageId: string, index: number) => {
         currentTurnIndex = turnIds.length;
@@ -174,7 +176,9 @@ export const buildTurnWindowModel = (messages: ChatMessageEntry[]): TurnWindowMo
             openTurn(messages[noticeIndex].info.id, noticeIndex);
         }
 
-        if (opensTurn(message)) {
+        const foldedReport = foldReport(message.info) !== null;
+
+        if (opensTurn(message) && !foldedReport) {
             openTurn(messageId, index);
             return;
         }

@@ -1,7 +1,8 @@
 import { expect, test } from 'bun:test';
 
 import type { Part, ToolPart } from '@/lib/opencode/model';
-import { countActivityGroup, segmentActivity } from './activityGroups';
+import { sessionReportPart } from '@/lib/opencode/session-notices';
+import { countActivityGroup, liveSegmentOf, segmentActivity } from './activityGroups';
 import type { ChatMessageEntry } from './types';
 
 let next = 0;
@@ -45,6 +46,15 @@ test('notes, subagents, questions and background commands stand alone and split 
         .toEqual(['explore:2', 'alone:1', 'explore:2', 'alone:1', 'alone:1', 'explore:2']);
 });
 
+test('a report row after a live group leaves that group the live one', () => {
+    const report = sessionReportPart({ id: 'r1', sessionID: 's', role: 'synthetic', time: { created: 1 }, text: 'Done' }, 'm', 'after');
+    const segments = segmentActivity([step([tool('shell')]), step([report])], false, true);
+    const live = liveSegmentOf(segments);
+
+    expect(live?.phase).toBe('run');
+    expect(live?.grouped).toBe(true);
+});
+
 test('a call of no phase goes with the work around it', () => {
     expect(lines([tool('execute'), ...reads(3), tool('todowrite'), ...reads(3)])).toEqual(['explore:8']);
 });
@@ -67,13 +77,33 @@ test('a thought joins the work before it as soon as it appears, and stays there'
     const phases = (all: Part[]) => segmentActivity(all.map((part) => step([part])), true, true).map((segment) => `${segment.phase ?? 'alone'}:${segment.parts.length}`);
     expect(phases(parts)).toEqual(['run:4']);
     expect(phases([...parts, tool('shell')])).toEqual(['run:5']);
-    expect(phases([...parts, text('Done')])).toEqual(['run:4', 'alone:1']);
+    expect(phases([...parts, text('Done.\n\n')])).toEqual(['run:4', 'alone:1']);
+});
+
+test('a reply that has put nothing on screen yet does not end the work before it', () => {
+    const live = (reply: Part) => segmentActivity([step([tool('shell')]), step([tool('shell')]), step([reply])], false, true)
+        .map((segment) => `${segment.phase ?? 'alone'}:${segment.parts.length}:${segment.grouped}`);
+    expect(live(text('The first paragraph is still on its w'))).toEqual(['run:2:true']);
+    expect(live(text('The first paragraph is complete.\n\nThe second is on its w'))).toEqual(['run:2:true', 'alone:1:false']);
+    expect(live({ type: 'text', id: 'text-ended', text: 'Short and finished', sessionID: 's', messageID: 'm', time: { start: 1, end: 2 } })).toEqual(['run:2:true', 'alone:1:false']);
+    const settled = segmentActivity([step([tool('shell')]), step([tool('shell')]), step([text('Short, turn over')])], false, false);
+    expect(settled.map((segment) => segment.parts.length)).toEqual([2, 1]);
+});
+
+test('thinking that follows a report does not end the live group before it', () => {
+    const report: Part = {
+        type: 'tool', tool: 'openchamber-session-report', id: 'report-1', callID: 'report-1', sessionID: 's', messageID: 'm',
+        state: { status: 'completed', input: {}, output: '', time: { start: 1, end: 1 } },
+    };
+    const thought: Part = { type: 'reasoning', id: 'thought-after-report', text: 'Reading the report', sessionID: 's', messageID: 'm', time: { start: 1 } };
+    const segments = segmentActivity([step([tool('shell')]), step([tool('shell'), report]), step([thought])], true, true);
+    expect(liveSegmentOf(segments)?.phase).toBe('run');
 });
 
 test('the group at the end of a running turn has its header from the first call', () => {
     const grouped = (parts: Part[], live: boolean) => segmentActivity(parts.map((part) => step([part])), false, live).map((segment) => segment.grouped);
     expect(grouped([tool('shell')], true)).toEqual([true]);
     expect(grouped([tool('shell')], false)).toEqual([false]);
-    expect(grouped([tool('shell'), text('Done')], true)).toEqual([false, false]);
+    expect(grouped([tool('shell'), text('Done.\n\n')], true)).toEqual([false, false]);
     expect(grouped([tool('subagent')], true)).toEqual([false]);
 });

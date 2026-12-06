@@ -75,6 +75,56 @@ describe('windowTurns', () => {
         expect(model.turnIds).toEqual(['u1']);
     });
 
+    test('keeps a session report the run picked up inside its turn and opens one at a report after the answer', () => {
+        const report = (id: string): ChatMessageEntry => entry({
+            id, sessionID: 's', role: 'synthetic', time: { created: 3 }, text: 'Done', description: 'Fix',
+            metadata: { source: 'openchamber-session', sessionID: 'ses_child', state: 'completed', title: 'Fix' },
+        });
+        const messages: ChatMessageEntry[] = [
+            entry({ id: 'u1', sessionID: 's', role: 'user', time: { created: 1 } }),
+            answer('a1', 'tool-calls'),
+            report('r1'),
+            answer('a2', 'stop'),
+            report('r2'),
+            answer('a3', 'stop'),
+        ];
+
+        const model = buildTurnWindowModel(messages);
+
+        expect(model.turnIds).toEqual(['u1', 'r2']);
+        expect(model.messageToTurnId.get('r1')).toBe('u1');
+        expect(model.turnIds).toEqual(projectTurnRecords(attachSyntheticContext(messages)).turns.map((turn) => turn.turnId));
+        expect(updateTurnWindowModelIncremental(buildTurnWindowModel(messages.slice(0, 2)), messages.slice(0, 2), messages.slice(0, 3))).toBeNull();
+    });
+
+    test('keeps a report admitted after a steer in the steer\'s turn and opens one after an idle marker', () => {
+        const report = (id: string, created: number): ChatMessageEntry => entry({
+            id, sessionID: 's', role: 'synthetic', time: { created }, text: 'Done', description: 'Fix',
+            metadata: { source: 'openchamber-session', sessionID: 'ses_child', state: 'completed', title: 'Fix' },
+        });
+        const working = entry({ id: 'a1', sessionID: 's', role: 'assistant', time: { created: 2, completed: 3 }, agent: 'build', providerID: 'p', modelID: 'm', finish: 'tool-calls' });
+        const steered: ChatMessageEntry[] = [
+            entry({ id: 'u1', sessionID: 's', role: 'user', time: { created: 1 } }),
+            working,
+            entry({ id: 'u2', sessionID: 's', role: 'user', time: { created: 4 } }),
+            report('r1', 5),
+            answer('a2', 'stop'),
+        ];
+        const interrupted: ChatMessageEntry[] = [
+            entry({ id: 'u1', sessionID: 's', role: 'user', time: { created: 1 } }),
+            working,
+            entry({ id: 'idle1', sessionID: 's', role: 'idle', time: { created: 4 }, outcome: 'interrupted' }),
+            report('r1', 5),
+            answer('a2', 'stop'),
+        ];
+
+        for (const [messages, turnIds] of [[steered, ['u1', 'u2']], [interrupted, ['u1', 'r1']]] as const) {
+            const model = buildTurnWindowModel([...messages]);
+            expect(model.turnIds).toEqual([...turnIds]);
+            expect(model.turnIds).toEqual(projectTurnRecords(attachSyntheticContext([...messages])).turns.map((turn) => turn.turnId));
+        }
+    });
+
     test('maps assistant messages to their parent user turn', () => {
         const user = message({ id: 'u1', role: 'user' });
         const assistant = message({ id: 'a1', role: 'assistant', parentID: 'u1' });

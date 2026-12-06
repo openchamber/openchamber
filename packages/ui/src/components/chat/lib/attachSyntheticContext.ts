@@ -1,8 +1,9 @@
 
 import type { Part, TextPart } from '@/lib/opencode/model';
 import { readContextPart } from '@/lib/messages/contextParts';
-import { readSessionNotice, sessionNoticePart, type SessionNotice, type SessionNoticePlacement } from '@/lib/opencode/session-notices';
+import { readSessionNotice, sessionNoticePart, sessionReportPart, type SessionNotice, type SessionNoticePlacement } from '@/lib/opencode/session-notices';
 
+import { createRunTracker, reportFoldOf } from './runningStep';
 import { createNoticeTurnSplitter, isSkippedTimelineRole, isBackgroundReportEntry } from './timelineRoles';
 import type { ChatMessageEntry } from './turns/types';
 
@@ -66,22 +67,24 @@ const noticePartFor = (
     return part;
 };
 
-const stepWasRunningAt = (step: ChatMessageEntry, at: number): boolean => {
-    const info = step.info;
-    if (info.role !== 'assistant' || info.finish !== 'stop') return true;
-    return info.time.completed !== undefined && at <= info.time.completed;
+const reportPartByEntry = new WeakMap<ChatMessageEntry, { ownerMessageID: string; placement: SessionNoticePlacement; part: Part }>();
+
+const reportPartFor = (message: ChatMessageEntry, ownerMessageID: string, placement: SessionNoticePlacement): Part => {
+    const cached = reportPartByEntry.get(message);
+    if (cached && cached.ownerMessageID === ownerMessageID && cached.placement === placement) return cached.part;
+    const part = sessionReportPart(message.info, ownerMessageID, placement);
+    reportPartByEntry.set(message, { ownerMessageID, placement, part });
+    return part;
 };
 
-const stepRanAt = (step: ChatMessageEntry, at: number): boolean => {
-    const info = step.info;
-    if (info.role !== 'assistant') return false;
-    if (info.time.completed === undefined) return info.finish === undefined && info.error === undefined;
-    return at <= info.time.completed;
-};
+const heldReports = new WeakSet<ChatMessageEntry>();
+
+export const isReportHeldForStep = (message: ChatMessageEntry): boolean => heldReports.has(message);
 
 const contextPartBySyntheticEntry = new WeakMap<ChatMessageEntry, Part>();
 
 type StepRows = { index: number; source: ChatMessageEntry; before: Part[]; after: Part[]; folded: Map<number, Part> };
+type WaitingRow = { message: ChatMessageEntry; index: number; partFor: (ownerMessageID: string) => Part };
 
 export const attachSyntheticContext = (messages: ChatMessageEntry[]): ChatMessageEntry[] => {
     if (!messages.some((message) => isSkippedTimelineRole(message.info.role))) {
@@ -91,9 +94,9 @@ export const attachSyntheticContext = (messages: ChatMessageEntry[]): ChatMessag
     const result: ChatMessageEntry[] = [];
     let pendingContext: Part[] = [];
     let openUser: { index: number; source: ChatMessageEntry; contextParts: Part[] } | null = null;
-    let lastStep: StepRows | null = null;
-    let queuedOverStep: StepRows | null = null;
-    let pendingNotices: Array<{ message: ChatMessageEntry; notice: SessionNotice; index: number }> = [];
+    const run = createRunTracker((step: StepRows) => step.source.info);
+    const steps: StepRows[] = [];
+    let pendingNotices: WaitingRow[] = [];
     const splitAtNotice = createNoticeTurnSplitter();
 
     const flushPendingNotices = () => {
@@ -102,15 +105,32 @@ export const attachSyntheticContext = (messages: ChatMessageEntry[]): ChatMessag
     };
     const endRun = () => {
         flushPendingNotices();
-        lastStep = null;
-        queuedOverStep = null;
+        run.end();
+    };
+    const foldAfter = (step: StepRows, index: number, part: Part) => {
+        step.after = [...step.after, part];
+        step.folded.set(index, part);
     };
 
     for (const [index, message] of messages.entries()) {
         const role = message.info.role;
         const noticeIndex = splitAtNotice(message.info, index);
 
+        const reportFold = reportFoldOf(run, message.info);
+        if (reportFold) {
+            const step = reportFold === 'step' ? run.reportStepAt(message.info.time.created) : null;
+            if (step) foldAfter(step, index, reportPartFor(message, step.source.info.id, 'after'));
+            else {
+                heldReports.add(message);
+                pendingNotices.push({ message, index, partFor: (owner) => reportPartFor(message, owner, 'before') });
+            }
+            pendingContext = [];
+            openUser = null;
+            continue;
+        }
+
         if (isBackgroundReportEntry(message.info)) {
+            heldReports.delete(message);
             endRun();
             pendingContext = [];
             openUser = null;
@@ -136,27 +156,21 @@ export const attachSyntheticContext = (messages: ChatMessageEntry[]): ChatMessag
 
         const notice = readSessionNotice(message.info);
         if (notice) {
-            const created = message.info.time.created;
-            const step = lastStep && stepWasRunningAt(lastStep.source, created)
-                ? lastStep
-                : queuedOverStep && stepRanAt(queuedOverStep.source, created) ? queuedOverStep : null;
+            const step = run.stepAt(message.info.time.created);
             if (step) {
-                const part = noticePartFor(message, notice, step.source.info.id, 'after');
-                step.after = [...step.after, part];
-                step.folded.set(index, part);
-                result[step.index] = withNoticeParts(step.source, step.before, step.after);
+                foldAfter(step, index, noticePartFor(message, notice, step.source.info.id, 'after'));
             } else {
-                pendingNotices.push({ message, notice, index });
+                pendingNotices.push({ message, index, partFor: (owner) => noticePartFor(message, notice, owner, 'before') });
             }
             continue;
         }
 
+        if (role === 'idle') run.idle();
         if (isSkippedTimelineRole(role)) continue;
 
         if (role === 'user') {
-            const runningStep: StepRows | null = lastStep && stepRanAt(lastStep.source, message.info.time.created) ? lastStep : queuedOverStep;
-            endRun();
-            queuedOverStep = runningStep;
+            flushPendingNotices();
+            run.prompt(message.info.time.created);
             const contextParts = pendingContext;
             pendingContext = [];
             openUser = { index: result.length, source: message, contextParts };
@@ -173,24 +187,26 @@ export const attachSyntheticContext = (messages: ChatMessageEntry[]): ChatMessag
             continue;
         }
 
+        const lastStep = run.last;
         if (noticeIndex >= 0 && lastStep?.folded.has(noticeIndex)) {
             const opener = lastStep.folded.get(noticeIndex);
             lastStep.after = lastStep.after.filter((part) => part !== opener);
-            result[lastStep.index] = withNoticeParts(lastStep.source, lastStep.before, lastStep.after);
         }
         const before: Part[] = [];
         for (const pending of pendingNotices) {
             if (pending.index === noticeIndex) continue;
             if (noticeIndex >= 0) result.push(pending.message);
-            else before.push(noticePartFor(pending.message, pending.notice, message.info.id, 'before'));
+            else before.push(pending.partFor(message.info.id));
         }
         pendingNotices = [];
         if (noticeIndex >= 0) result.push(messages[noticeIndex]);
-        queuedOverStep = null;
-        lastStep = { index: result.length, source: message, before, after: [], folded: new Map() };
-        result.push(withNoticeParts(message, before, []));
+        const step: StepRows = { index: result.length, source: message, before, after: [], folded: new Map() };
+        steps.push(step);
+        run.step(step);
+        result.push(message);
     }
 
     flushPendingNotices();
+    for (const step of steps) result[step.index] = withNoticeParts(step.source, step.before, step.after);
     return result;
 };

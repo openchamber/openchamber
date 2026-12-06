@@ -198,6 +198,8 @@ export function readSessionNotice(message: Message): SessionNotice | undefined {
 
 const SESSION_NOTICE_TOOL = "openchamber-session-notice"
 
+const SESSION_REPORT_TOOL = "openchamber-session-report"
+
 const NOTICE_METADATA_KEY = "openchamberSessionNotice"
 
 const noticeSchema = z.discriminatedUnion("kind", [
@@ -250,7 +252,33 @@ export function readSessionNoticePart(part: ToolPart): SessionNotice | undefined
   return parsed.success ? parsed.data[NOTICE_METADATA_KEY] : undefined
 }
 
-export const isSessionNoticePart = (part: Part): boolean => part.type === "tool" && part.tool === SESSION_NOTICE_TOOL
+const reportByPart = new WeakMap<Part, Message>()
+
+export function sessionReportPart(report: Message, ownerMessageID: string, placement: SessionNoticePlacement): ToolPart {
+  const created = report.time.created
+  const part: ToolPart = {
+    id: `report:${report.id}`,
+    sessionID: report.sessionID,
+    messageID: ownerMessageID,
+    type: "tool",
+    callID: report.id,
+    tool: SESSION_REPORT_TOOL,
+    state: {
+      status: "completed",
+      input: {},
+      output: "",
+      metadata: { [PLACEMENT_METADATA_KEY]: placement } satisfies Metadata,
+      time: { start: created, end: created },
+    },
+  }
+  reportByPart.set(part, report)
+  return part
+}
+
+export const readSessionReportPart = (part: Part): Message | undefined => reportByPart.get(part)
+
+export const isSessionNoticePart = (part: Part): boolean =>
+  part.type === "tool" && (part.tool === SESSION_NOTICE_TOOL || part.tool === SESSION_REPORT_TOOL)
 
 export function sessionNoticePlacement(part: Part): SessionNoticePlacement | undefined {
   if (!isSessionNoticePart(part) || part.type !== "tool" || part.state.status !== "completed") return undefined

@@ -7,6 +7,10 @@ const SETTLE_VELOCITY_PX_S = 20;
 const MAX_STEP_S = 0.05;
 const FOREIGN_WRITE_PX = 1;
 const NATIVE_START_GRACE_MS = 50;
+const PACE_MIN_GAP_MS = 150;
+const PACE_MAX_GAP_MS = 700;
+const PACE_HORIZON_S = 0.3;
+const PACE_EASE_PER_S = 10;
 
 interface GlideScrollNode {
     scrollTop: number;
@@ -76,11 +80,23 @@ export const createFollowGlide = (options: FollowGlideOptions): FollowGlide => {
     let written = 0;
     let lastTime = 0;
     let aimedStateEnd = 0;
+    let paced = false;
+    let pacedAt: number | null = null;
+    let pacedTarget = 0;
 
     const stop = () => {
         frame?.();
         frame = null;
         velocity = 0;
+    };
+
+    const measurePace = (nextTarget: number) => {
+        const at = now();
+        const gap = pacedAt === null ? null : at - pacedAt;
+        if (gap !== null && gap < PACE_MIN_GAP_MS) return;
+        paced = gap !== null && gap <= PACE_MAX_GAP_MS && nextTarget > pacedTarget;
+        pacedAt = at;
+        pacedTarget = nextTarget;
     };
 
     const write = (top: number) => {
@@ -106,6 +122,19 @@ export const createFollowGlide = (options: FollowGlideOptions): FollowGlide => {
         }
         const dt = Math.min(MAX_STEP_S, Math.max(0, (time - lastTime) / 1000));
         lastTime = time;
+        if (paced && now() - (pacedAt ?? 0) > PACE_MAX_GAP_MS) paced = false;
+        if (paced && target > position) {
+            velocity += ((target - position) / PACE_HORIZON_S - velocity) * (1 - Math.exp(-PACE_EASE_PER_S * dt));
+            position = Math.min(target, position + velocity * dt);
+            const arrived = position >= target - SETTLE_DISTANCE_PX;
+            write(arrived ? target : position);
+            if (arrived || written < position - FOREIGN_WRITE_PX) {
+                settle();
+                return;
+            }
+            frame = nextFrame(step);
+            return;
+        }
         const offset = position - target;
         const c = velocity + OMEGA * offset;
         const decay = Math.exp(-OMEGA * dt);
@@ -126,6 +155,7 @@ export const createFollowGlide = (options: FollowGlideOptions): FollowGlide => {
     };
 
     const aim = (nextTarget: number, stateEnd: number, instant: boolean) => {
+        measurePace(nextTarget);
         target = nextTarget;
         aimedStateEnd = stateEnd;
         const actual = node.scrollTop;

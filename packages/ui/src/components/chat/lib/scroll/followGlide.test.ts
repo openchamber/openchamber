@@ -85,6 +85,29 @@ describe('createFollowGlide', () => {
         expect(steps.slice(3).every((step) => step > 0.1)).toBe(true);
     });
 
+    test('keeps a steady pace while a reply lands a block every 400 ms', () => {
+        const stand = createStand();
+        stand.glide.aim(80, 80, false);
+        const steps: number[] = [];
+        for (let block = 1; block <= 8; block++) {
+            for (let i = 0; i < 24; i++) steps.push(stand.frame());
+            stand.glide.aim(80 * (block + 1), 80 * (block + 1), false);
+        }
+        const paced = steps.slice(24 * 4);
+        expect(Math.min(...paced)).toBeGreaterThan(Math.max(...paced) * 0.35);
+    });
+
+    test('finishes the landing once blocks stop arriving', () => {
+        const stand = createStand();
+        stand.glide.aim(80, 80, false);
+        for (let i = 0; i < 24; i++) stand.frame();
+        stand.glide.aim(160, 160, false);
+        let frames = 0;
+        while (stand.running() && frames < 300) { stand.frame(); frames += 1; }
+        expect(stand.node.scrollTop).toBe(160);
+        expect(stand.events.settled).toBeGreaterThan(0);
+    });
+
     test('yields to someone else moving the viewport', () => {
         const stand = createStand();
         stand.glide.aim(400, 400, false);

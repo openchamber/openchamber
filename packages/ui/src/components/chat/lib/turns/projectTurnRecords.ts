@@ -1,5 +1,6 @@
 import { readSessionNotice } from '@/lib/opencode/session-notices';
 import { isHiddenUserMessage } from '../../message/hiddenUserMessage';
+import { isReportHeldForStep } from '../attachSyntheticContext';
 import { createNoticeTurnSplitter, isTurnOpeningNotice } from '../timelineRoles';
 import { projectTurnActivity } from './projectTurnActivity';
 import { projectTurnIndexes } from './projectTurnIndexes';
@@ -245,7 +246,7 @@ export const projectTurnRecords = (
             groupedMessageIds.add(message.info.id);
             return;
         }
-        if (currentTurn && currentTurn.assistantMessages.length === 0 && readSessionNotice(message.info)) {
+        if (currentTurn && currentTurn.assistantMessages.length === 0 && (readSessionNotice(message.info) || isReportHeldForStep(message))) {
             currentTurn.waitingNotices = [...(currentTurn.waitingNotices ?? []), message];
             currentTurn.messages.push(createTurnMessageRecord(message, index));
             groupedMessageIds.add(message.info.id);

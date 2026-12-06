@@ -27,7 +27,7 @@ export const useTimelineRows = (
     },
 ) => {
     const { showTurnChangedFiles, showReasoningTraces, stickyUserHeader, sessionIsWorking, directory, turnExpansion } = options;
-    const { projection, staticTurns, streamingTurn } = useTurnRecords(displayMessages, {
+    const { projection, staticTurns, streamingTurn, waitingTurns } = useTurnRecords(displayMessages, {
         sessionKey,
         showTurnChangedFiles,
     });
@@ -95,9 +95,22 @@ export const useTimelineRows = (
 
     const liveRowEntry = useLiveRowEntry(trailingStreamingEntry, { enabled: true, directory, showTurnChangedFiles });
 
+    const waitingEntries = React.useMemo(() => waitingTurns.map((turn): RenderEntry => (
+        { kind: 'turn', key: `turn:${turn.turnId}`, turn, isLastTurn: false }
+    )), [waitingTurns]);
+
+    const displayMessagesRef = React.useRef(displayMessages);
+    displayMessagesRef.current = displayMessages;
     const allEntries = React.useMemo(() => {
-        return liveRowEntry ? [...historyEntries, liveRowEntry] : historyEntries;
-    }, [historyEntries, liveRowEntry]);
+        if (!liveRowEntry) return historyEntries;
+        if (waitingEntries.length === 0 || liveRowEntry.kind !== 'turn') return [...historyEntries, liveRowEntry];
+        const position = new Map(displayMessagesRef.current.map((message, index) => [message.info.id, index] as const));
+        const at = (entry: RenderEntry) => position.get(entry.kind === 'turn' ? entry.turn.userMessageId : entry.message.info.id) ?? 0;
+        const liveAt = at(liveRowEntry);
+        const isAfterLive = (entry: RenderEntry) => entry.kind === 'ungrouped' && at(entry) > liveAt;
+        const after = [...historyEntries.filter(isAfterLive), ...waitingEntries].sort((a, b) => at(a) - at(b));
+        return [...historyEntries.filter((entry) => !isAfterLive(entry)), liveRowEntry, ...after];
+    }, [historyEntries, liveRowEntry, waitingEntries]);
 
     const superseded = useSupersededTurns(sessionKey, directory, allEntries);
 

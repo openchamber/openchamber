@@ -1,6 +1,7 @@
 import { isInvisibleText } from '@/lib/invisibleText';
 import type { Part } from '@/lib/opencode/model';
 import { executeNamespace } from '@/lib/opencode/tools';
+import { hasShownStreamedText } from '../streamTextCommit';
 import { isStandalonePart } from './activityGroups';
 
 type PartsByMessage = Readonly<Record<string, Part[]>>;
@@ -18,6 +19,7 @@ const isSamePartForRows = (previous: Part, next: Part): boolean => {
     if ((previous.type === 'text' || previous.type === 'reasoning') && (next.type === 'text' || next.type === 'reasoning')) {
         const ended = next.time?.end !== undefined;
         if ((previous.time?.end !== undefined) !== ended) return false;
+        if (!ended && next.type === 'text' && hasShownStreamedText(previous.text) !== hasShownStreamedText(next.text)) return false;
         return isInvisibleText(previous.text) === isInvisibleText(next.text) && (!ended || previous.text === next.text);
     }
     return true;

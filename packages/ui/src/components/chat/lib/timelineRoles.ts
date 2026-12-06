@@ -4,6 +4,7 @@ import { readWorkflowReport } from '@/lib/workflows/report';
 import { readShareAnswer } from '@/lib/share-pages/answer';
 import { readShellCompletion } from '@/lib/opencode/background-shell';
 import { readSubagentRun } from '@/lib/opencode/subagent-run';
+import { isPendingInboxMessage } from '@/sync/optimistic';
 
 const NOTICE_ROLES = new Set<Message['role']>(['compaction', 'shell']);
 
@@ -26,6 +27,10 @@ export const isBackgroundReportEntry = (message: Message): boolean =>
     || readDispatchedSessionResult(message) !== undefined
     || readWorkflowReport(message) !== undefined
     || readShareAnswer(message) !== undefined;
+
+export const isStepReport = (message: Message): boolean =>
+    !isPendingInboxMessage(message)
+    && (readDispatchedSessionResult(message) !== undefined || readWorkflowReport(message) !== undefined);
 
 export const isTurnOpeningNotice = (message: Message): boolean =>
     message.role === 'compaction' || isBackgroundReportEntry(message);

@@ -14,7 +14,7 @@ import { getFullText } from '../../../lib/messagePreview';
 import type { ChatMessageEntry } from '../../../lib/turns/types';
 import { shellCommandOf } from '../../../message/shellCommandOf';
 import { toShellRow, toSubagentToolPart } from '../../../message/timelineNoticeToolParts';
-import { NAME_SLOT, readWake } from '../../../message/wake';
+import { NAME_SLOT, readWake, WORKFLOW_REPORT_ICONS } from '../../../message/wake';
 import { createSessionNotice } from '../assistant/sessionNotice';
 import { el, iconElement, syncAttribute, syncChildren, syncClass, syncText } from '../dom';
 import { createExpandableToolRow } from '../tools';
@@ -23,9 +23,8 @@ import { createNoticeDisclosure } from './noticeDisclosure';
 
 const ACTION_CLASS = 'h-6 w-6 text-muted-foreground bg-transparent hover:text-foreground hover:!bg-transparent active:!bg-transparent focus-visible:!bg-transparent focus-visible:ring-2 focus-visible:ring-ring';
 const QUIET_CLASS = 'inline-flex h-6 items-center gap-1.5 whitespace-nowrap typography-meta text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:text-foreground';
-const WORKFLOW_ICONS = { completed: 'flow-chart', failed: 'error-warning', stopped: 'stop', declined: 'close-circle' } satisfies Record<string, IconName>;
 
-type NoticeInput = { message: ChatMessageEntry; isFirstRow?: boolean; origin?: PromptOrigin };
+type NoticeInput = { message: ChatMessageEntry; isFirstRow?: boolean; origin?: PromptOrigin; inline?: boolean };
 
 export function isNoticeEntry({ info }: ChatMessageEntry): boolean {
     return isTimelineNoticeRole(info.role) || Boolean(readSessionNotice(info) || readShellCompletion(info) || isBackgroundReportEntry(info));
@@ -125,7 +124,9 @@ export class TimelineNoticeView {
         if (!kind) return;
         const mobile = context.notices?.mobile ?? context.device.isMobile;
         const { t } = context.i18n;
-        syncClass(this.element, cn('w-full', kind === 'compaction' ? 'pt-1' : 'pb-2', kind === 'shell' && input.isFirstRow && (mobile ? 'pt-2' : 'pt-4')));
+        syncClass(this.column, input.inline ? '' : 'chat-message-column');
+        syncAttribute(this.element, 'data-folded-message-id', input.inline ? info.id : undefined);
+        syncClass(this.element, input.inline ? 'w-full' : cn('w-full', kind === 'compaction' ? 'pt-1' : 'pb-2', kind === 'shell' && input.isFirstRow && (mobile ? 'pt-2' : 'pt-4')));
 
         if (input.origin) {
             const title = context.notices?.session(input.origin.sessionID)?.title?.trim() || input.origin.title;
@@ -160,7 +161,7 @@ export class TimelineNoticeView {
                 : data.kind === 'workflow' ? data.workflow.output : data.kind === 'share' ? data.share.output
                 : `${data.shell.output}\n\n\`\`\`\`sh\n${data.command}\n\`\`\`\``;
             const disclosure = this.disclosure({
-                text, icon: data.kind === 'workflow' ? WORKFLOW_ICONS[data.workflow.state] : wake.icon, failed: wake.failed,
+                text, icon: data.kind === 'workflow' ? WORKFLOW_REPORT_ICONS[data.workflow.state] : wake.icon, failed: wake.failed,
                 title: () => share ? [summary ? t('chat.sharePage.answer.title', { label: share.label, summary })
                     : t('chat.sharePage.answer.titleUntitled', { label: share.label })] : data.kind === 'wake' ? [wake.title]
                     : wakeTitle(data.kind === 'called' && data.run.state === 'running' ? t('chat.exchange.subagentFinished', { title: NAME_SLOT }) : wake.title, wake.name),
