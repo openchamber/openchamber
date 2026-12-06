@@ -860,6 +860,7 @@ describe('workflow runtime', () => {
     expect(run).toMatchObject({ parentSessionId: null, result: 'done: check cron', trigger: { key: 'nightly' } });
     expect(run.report).toBeUndefined();
     expect(agents.reports).toEqual([]);
+    await waitFor(() => ended.length > 0);
     expect(ended).toEqual(['nightly']);
     expect(await runtime.openTriggeredRuns('nightly')).toBe(0);
   });
@@ -1466,6 +1467,7 @@ describe('reply() from a webhook run', () => {
     });
     const { runId } = await startWebhookRun(runtime, dataDir);
     const failed = await ended(store, runId, 'failed');
+    await waitFor(() => !runtime.hasLiveRun());
     expect(posts).toEqual([{ target: { provider: 'github', host: 'github.com', owner: 'acme', repo: 'app', number: 12 }, text: 'Secret findings' }]);
     expect(failed.logs.some((line) => line.message === 'Replied at https://github.com/acme/app/issues/12#issuecomment-1')).toBe(true);
     expect(failed.logs.some((line) => line.message.includes('Secret findings'))).toBe(false);
