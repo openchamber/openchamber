@@ -98,7 +98,7 @@ const copyImportedSessions = ({ open, dbPath, ids, migrationStateKey }: ImportV1
       }
       const missing = ids.map(() => '?').join(', ');
       copy.run(
-        `UPDATE live.kv SET time_updated = max(time_updated, (SELECT max(time_updated) FROM live.session WHERE id IN (${missing})))
+        `UPDATE live.kv SET time_updated = max(time_updated, coalesce((SELECT max(time_updated) FROM live.session WHERE id IN (${missing})), time_updated))
          WHERE key = ? AND NOT EXISTS (
            SELECT 1 FROM live.session WHERE id IN (${missing}) AND id NOT IN (SELECT id FROM live.session_v2)
          )`,
@@ -147,6 +147,7 @@ const readMigrationStatus = async (url: string, password: string) => {
       headers: { authorization: `Basic ${Buffer.from(`opencode:${password}`).toString('base64')}` },
       signal: AbortSignal.timeout(2_000),
     });
+    if (response.status === 404) return 'unsupported';
     if (!response.ok) return null;
     const parsed = migrationStatusSchema.safeParse(await response.json());
     return parsed.success ? parsed.data.status : null;
@@ -184,7 +185,7 @@ export const runOpenCodeOnCopy =
       const deadline = Date.now() + IMPORT_TIMEOUT_MS;
       while (child.pid !== undefined && !hasChildProcessExited(child) && Date.now() < deadline) {
         const status = url ? await readMigrationStatus(url, password) : null;
-        if (status === 'completed' || status === 'error') break;
+        if (status === 'completed' || status === 'error' || status === 'unsupported') break;
         await new Promise((resolve) => setTimeout(resolve, IMPORT_POLL_MS));
       }
     } finally {

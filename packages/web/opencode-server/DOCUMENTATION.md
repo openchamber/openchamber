@@ -72,7 +72,7 @@ Windows reports an access-time update as a change, so reading `.git/HEAD` can lo
 
 ### Why the bundle carries OpenCode's 1.x import
 
-The Node build OpenCode publishes leaves the 1.x import out, because the import reads `opencode-next.db` through `bun:sqlite`. Bundled that way, the server never imported 1.x sessions: a user coming from 1.x saw an empty session list, and the top-up (`server/lib/opencode/v1-migration-topup.ts`) had no OpenCode that could import missing ones. The import uses only `Database`, `query().all/get`, `run`, `inTransaction` and `close` from `bun:sqlite` and one SHA-256 hash, so a shim of those over `node:sqlite` keeps the import identical without shipping Bun. The bundle step fails when `@opencode/core` stops shipping the file or the rewrite stops matching, so a bump notices.
+The Node build OpenCode publishes leaves the 1.x import out, because the import reads `opencode-next.db` through `bun:sqlite`. Bundled that way, the server never imported 1.x sessions: a user coming from 1.x saw an empty session list, and the top-up (`server/lib/opencode/v1-migration-topup.ts`) had no OpenCode that could import missing ones. The import uses only `Database`, `query().all/get`, `run`, `inTransaction` and `close` from `bun:sqlite` and one SHA-256 hash, so a shim of those over `node:sqlite` keeps the import identical without shipping Bun. The shim turns foreign keys off, as `bun:sqlite` leaves them, so the import behaves as it does on the CLI. The bundle step fails when `@opencode/core` stops shipping the file or the rewrite stops matching, so a bump notices.
 
 ### Why a missing FFF binding allows startup
 

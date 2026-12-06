@@ -520,7 +520,7 @@ migration row to `{"phase":"sessions"}`. It then starts the same OpenCode the
 managed start is about to launch (`resolveManagedOpenCodeLaunchSpec`) with
 `XDG_DATA_HOME` and `OPENCODE_DB` pointing at the copy, on a random port with
 `--stdio` and its own password, polls `GET /api/experimental/migration/v1`
-until it answers `completed` or `error` (60 seconds at most), and stops it by
+until it answers `completed` or `error`, or the route answers 404 on an OpenCode that no longer has it (60 seconds at most), and stops it by
 closing stdin. Every session OpenCode imported on the copy (`session_v2`,
 its `session_message` rows and its `event_sequence` row) is then added to the
 live database in one transaction; a project the transform resolved comes along

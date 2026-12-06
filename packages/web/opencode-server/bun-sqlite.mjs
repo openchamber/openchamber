@@ -4,7 +4,7 @@ export class Database {
   #db;
 
   constructor(filename, options = {}) {
-    this.#db = new DatabaseSync(filename, { readOnly: options.readonly === true });
+    this.#db = new DatabaseSync(filename, { readOnly: options.readonly === true, enableForeignKeyConstraints: false });
   }
 
   get inTransaction() {

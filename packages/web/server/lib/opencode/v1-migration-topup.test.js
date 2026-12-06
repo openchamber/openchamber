@@ -208,6 +208,22 @@ describe.skipIf(!sqlite)('topUpV1Migration', () => {
     expect(query(`SELECT value FROM kv`)).toEqual([{ value: '{"phase":"completed"}' }]);
   });
 
+  it('keeps the migration stamp when 1.x deletes the session while it is being imported', async () => {
+    createDatabase();
+    seed({ v1: ['ses_c'] });
+    const openCode = fakeOpenCode();
+    const result = await run(async (copy) => {
+      const live = openDb();
+      live.prepare(`DELETE FROM session WHERE id = 'ses_c'`).run();
+      live.close();
+      await openCode(copy);
+    });
+
+    expect(result).toEqual({ status: 'imported', missing: 1, imported: 1 });
+    expect(query(`SELECT time_updated FROM kv`)).toEqual([{ time_updated: COMPLETED_AT }]);
+    expect(await run()).toMatchObject({ status: 'skipped', reason: 'nothing-missing' });
+  });
+
   it('keeps the sessions a stopped run finished, and the next start imports the rest', async () => {
     createDatabase();
     seed({ v1: ['ses_c', 'ses_d'] });
