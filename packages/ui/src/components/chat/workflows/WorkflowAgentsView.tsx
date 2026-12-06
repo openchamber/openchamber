@@ -411,7 +411,7 @@ export const WorkflowAgentsView: React.FC<AgentsViewProps> = ({ run, directory, 
                     selected={selectedAgent === agent.key}
                     activity={activity}
                     onToggle={() => (onSelectAgent ? onSelectAgent(agent.key) : flip(setOpenAgents, agent.key))}
-                    onOpenSession={sessionId ? () => openChildSession(sessionId, agent.label, agent.directory) : null}
+                    onOpenSession={sessionId ? () => openChildSession(sessionId, agent.label, agent.directory ?? run.directory) : null}
                   />
                 );
               }) : null}

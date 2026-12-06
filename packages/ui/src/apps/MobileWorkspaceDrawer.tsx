@@ -343,7 +343,7 @@ export const MobileWorkspaceDrawer: React.FC<{
         {(variant === 'panel' ? open : visible) && !covered && tab === 'workflows' ? (
           <div className="h-full">
             <ErrorBoundary>
-              <MobileWorkflowsPanel directory={directory} />
+              <MobileWorkflowsPanel directory={directory} onLeave={onClose} />
             </ErrorBoundary>
           </div>
         ) : null}

@@ -71,7 +71,8 @@ const AgentFocus: React.FC<{ run: WorkflowRun; agent: WorkflowAgent; directory: 
   const openChildSession = useOpenChildSession(directory);
   const agentDirectory = agent.directory ?? run.directory;
   const trail = useWorkflowAgentTrail(agent.sessionId, agentDirectory, DETAIL_CALLS, true);
-  const look = workflowAgentLook(agent.state, useWorkflowAgentWait(agent.sessionId));
+  const wait = useWorkflowAgentWait(agent.sessionId);
+  const look = workflowAgentLook(agent.state, wait);
   const model = useWorkflowAgentModel(agent, run.directory);
   const tokens = workflowAgentTokens(agent);
   const sessionId = agent.sessionId;
@@ -87,7 +88,7 @@ const AgentFocus: React.FC<{ run: WorkflowRun; agent: WorkflowAgent; directory: 
         <div className="flex min-w-0 items-center gap-2">
           <Icon name={look.icon} className="size-3.5 shrink-0" style={look.color ? { color: look.color } : undefined} aria-label={t(look.labelKey)} />
           <span className="min-w-0 flex-1 truncate typography-ui-label font-medium text-foreground" dir="auto">{agent.label}</span>
-          <AgentClock agent={agent} />
+          {wait ? <span className="shrink-0 whitespace-nowrap typography-micro" style={{ color: look.color }}>{t(look.labelKey)}</span> : <AgentClock agent={agent} />}
         </div>
         {facts.length > 0 ? <span className="truncate ps-5.5 typography-micro text-muted-foreground" dir="auto">{facts.join(' · ')}</span> : null}
       </div>
@@ -103,7 +104,7 @@ const AgentFocus: React.FC<{ run: WorkflowRun; agent: WorkflowAgent; directory: 
           <p className="whitespace-pre-wrap break-words typography-meta text-foreground/90" dir="auto">{trail.text}</p>
         </section>
       ) : null}
-      <AgentDetails run={run} agent={agent} inset={false} onOpenSession={sessionId ? () => openChildSession(sessionId, agent.label, agent.directory) : null} />
+      <AgentDetails run={run} agent={agent} inset={false} onOpenSession={sessionId ? () => openChildSession(sessionId, agent.label, agentDirectory) : null} />
     </div>
   );
 };
@@ -137,7 +138,7 @@ export const WorkflowLiveColumn: React.FC<{
                 run={run}
                 agent={agent}
                 onSelect={() => onSelect(agent.key)}
-                onAnswer={sessionId ? () => openChildSession(sessionId, agent.label, agent.directory) : null}
+                onAnswer={sessionId ? () => openChildSession(sessionId, agent.label, agent.directory ?? run.directory) : null}
               />
             );
           })}
