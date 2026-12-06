@@ -13,22 +13,50 @@ export function recordDirectoryRecoveryEvent(source: DirectoryRecoverySource, ev
   if (listeners) for (const listener of listeners) listener(event)
 }
 
-async function withRecoveryObserver<T>(
+function observeDirectoryRecoveryEvents(
   source: DirectoryRecoverySource,
   observer: RecoveryObserver,
-  read: () => Promise<T>,
-): Promise<T> {
+): () => void {
   let listeners = observers.get(source)
   if (!listeners) {
     listeners = new Set()
     observers.set(source, listeners)
   }
   listeners.add(observer)
+  return () => {
+    listeners.delete(observer)
+    if (listeners.size === 0) observers.delete(source)
+  }
+}
+
+async function withRecoveryObserver<T>(
+  source: DirectoryRecoverySource,
+  observer: RecoveryObserver,
+  read: () => Promise<T>,
+): Promise<T> {
+  const stop = observeDirectoryRecoveryEvents(source, observer)
   try {
     return await read()
   } finally {
-    listeners.delete(observer)
-    if (listeners.size === 0) observers.delete(source)
+    stop()
+  }
+}
+
+export function watchDirectoryPermissionReplies(source: DirectoryRecoverySource) {
+  const replied = new Map<string, Set<string>>()
+  const stop = observeDirectoryRecoveryEvents(source, (event) => {
+    if (event.type === "permission.replied") {
+      const { sessionID, requestID } = event.properties
+      const requests = replied.get(sessionID) ?? new Set<string>()
+      requests.add(requestID)
+      replied.set(sessionID, requests)
+    } else if (event.type === "permission.asked") {
+      replied.get(event.properties.sessionID)?.delete(event.properties.id)
+    }
+  })
+  return {
+    has: (permission: PermissionRequest) => replied.get(permission.sessionID)?.has(permission.id) ?? false,
+    stop,
   }
 }
 
