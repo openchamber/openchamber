@@ -81,8 +81,13 @@ export const createExternalSettingsReconciler = ({
     const values = sanitizeSettingsUpdate(Object.fromEntries(selectionKeys
       .filter((key) => Object.hasOwn(instance, key)).map((key) => [key, instance[key]])));
     for (const [key, value] of Object.entries(values)) {
-      fields[key] = { value, updatedAt: Date.now() };
-      changed = true;
+      if (value !== undefined) {
+        fields[key] = { value, updatedAt: Date.now() };
+        changed = true;
+      } else if (Object.hasOwn(fields, key)) {
+        delete fields[key];
+        changed = true;
+      }
     }
     if (fields.themeId && !profileKeys.includes('themeId') && profileKeys.some(isPaletteKey)) {
       delete fields.themeId;

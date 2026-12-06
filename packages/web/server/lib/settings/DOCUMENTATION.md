@@ -70,7 +70,9 @@ from inside the running save, which would wait on itself.
 
 A valid `preferences.json` owns the whole profile. A changed profile key in
 `settings.json` is explicit global intent, so reconciliation promotes that value
-to the preference base and removes overrides for that key only. An explicit
+to the preference base and removes overrides for that key only. A profile key
+whose edited value sanitizes to no value, such as `"defaultModel": ""`, has its
+preference entry and overrides removed. An explicit
 `themeId` with system following off applies that mode globally. Omitted keys
 preserve unrelated preferences. Direct preference edits retain their surface
 scope, including light/dark selection hints.
@@ -142,6 +144,10 @@ remain best-effort operations.
 ### Why a blank settings file is moved aside
 
 A Windows machine that stops before a write reached the disk can leave `settings.json` or `preferences.json` at its new length and full of NUL bytes (#7761). Such a file failed to parse, so it paused writes like a hand-made typo, and every profile save answered "Save failed" until the user found and deleted the file. A file with no characters other than NUL bytes and whitespace holds no settings, so `settings-file-state.ts` renames it to `<name>.damaged-<time>` and reads it as missing: the next read seeds `preferences.json` from the profile copy in `settings.json`, or starts `settings.json` empty, and saves work again. Any other unreadable text still pauses writes, since it may hold settings the user can repair. The first `GET /api/config/settings` afterwards carries the renamed files in `settingsFilesSetAside`, once per server, and the UI shows one toast with their names; the VS Code extension host does the same through its `settings:get` bridge message. The writers now flush before the rename, which removes the usual way such a file appears. A rename racing another process that writes the file in the same instant could move that new file aside; it stays beside the original under the damaged name.
+
+### Why a preference entry with no value is dropped and does not fail the file
+
+Before #8293, emptying a profile key such as `defaultModel` by hand in `settings.json` made reconciliation write a `preferences.json` entry holding only `updatedAt`. The parser rejected that entry, so the whole file became unreadable and every save was refused, also after a restart. Reconciliation now removes the entry instead. For files already written that way, `parsePreferencesDocument` (here and in the VS Code extension host) skips an entry with neither `value` nor `surfaces`, since it holds no setting, and the next save writes the file without it. Rejecting the file and asking the user to repair it was the alternative; it keeps a file that differs from a valid one by one empty entry unusable. An entry with a malformed `surfaces` still fails the file.
 
 ### Why a read of unchanged file text reuses the accepted document
 

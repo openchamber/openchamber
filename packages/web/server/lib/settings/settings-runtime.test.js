@@ -1932,7 +1932,7 @@ describe('settings runtime: notification templates', () => {
 });
 
 describe('settings runtime with the real sanitizer', () => {
-  it('loads projects and allows subsequent saves when settings.json and preferences.json hold empty usage and effort maps', async () => {
+  const createRealSanitizerRuntime = async (settingsFilePath) => {
     const { createSettingsHelpers } = await import('./settings-helpers.js');
     const helpers = createSettingsHelpers({
       normalizePathForPersistence: (value) => value,
@@ -1950,7 +1950,27 @@ describe('settings runtime with the real sanitizer', () => {
       sanitizeSkillCatalogs: () => undefined,
       sanitizeProjects: (projects) => (Array.isArray(projects) ? projects : undefined),
     });
+    return createSettingsRuntime({
+      fsPromises,
+      path,
+      crypto,
+      SETTINGS_FILE_PATH: settingsFilePath,
+      sanitizeProjects: (projects) => (Array.isArray(projects) ? projects : undefined),
+      sanitizeSettingsUpdate: helpers.sanitizeSettingsUpdate,
+      mergePersistedSettings: helpers.mergePersistedSettings,
+      normalizeSettingsPaths: (settings) => ({ settings, changed: false }),
+      normalizeStringArray: (values) => (Array.isArray(values) ? values.filter((v) => typeof v === 'string') : []),
+      formatSettingsResponse: helpers.formatSettingsResponse,
+      resolveDirectoryCandidate: (value) => value,
+      normalizeManagedRemoteTunnelHostname: (value) => value,
+      normalizeManagedRemoteTunnelPresets: (value) => value,
+      normalizeManagedRemoteTunnelPresetTokens: (value) => value,
+      syncManagedRemoteTunnelConfigWithPresets: async () => {},
+      upsertManagedRemoteTunnelToken: async () => {},
+    });
+  };
 
+  it('loads projects and allows subsequent saves when settings.json and preferences.json hold empty usage and effort maps', async () => {
     const tempRoot = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'oc-settings-empty-usage-'));
     try {
       const projectPath = path.join(tempRoot, 'project');
@@ -1977,24 +1997,7 @@ describe('settings runtime with the real sanitizer', () => {
         },
       }));
 
-      const runtime = createSettingsRuntime({
-        fsPromises,
-        path,
-        crypto,
-        SETTINGS_FILE_PATH: settingsFilePath,
-        sanitizeProjects: (projects) => (Array.isArray(projects) ? projects : undefined),
-        sanitizeSettingsUpdate: helpers.sanitizeSettingsUpdate,
-        mergePersistedSettings: helpers.mergePersistedSettings,
-        normalizeSettingsPaths: (settings) => ({ settings, changed: false }),
-        normalizeStringArray: (values) => (Array.isArray(values) ? values.filter((v) => typeof v === 'string') : []),
-        formatSettingsResponse: helpers.formatSettingsResponse,
-        resolveDirectoryCandidate: (value) => value,
-        normalizeManagedRemoteTunnelHostname: (value) => value,
-        normalizeManagedRemoteTunnelPresets: (value) => value,
-        normalizeManagedRemoteTunnelPresetTokens: (value) => value,
-        syncManagedRemoteTunnelConfigWithPresets: async () => {},
-        upsertManagedRemoteTunnelToken: async () => {},
-      });
+      const runtime = await createRealSanitizerRuntime(settingsFilePath);
 
       const initial = await runtime.readSettingsFromDiskMigrated();
       expect(initial.projects).toEqual([expect.objectContaining({ id: projectId, path: projectPath })]);
@@ -2015,6 +2018,61 @@ describe('settings runtime with the real sanitizer', () => {
 
       const storedPreferences = JSON.parse(await fsPromises.readFile(preferencesFilePath, 'utf8'));
       expect(storedPreferences.fields.usageExpandedFamilies.value).toEqual({});
+    } finally {
+      await fsPromises.rm(tempRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('clears a default model emptied by hand in settings.json and keeps saving other settings', async () => {
+    const tempRoot = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'oc-settings-cleared-model-'));
+    try {
+      const settingsFilePath = path.join(tempRoot, 'settings.json');
+      const preferencesFilePath = path.join(tempRoot, 'preferences.json');
+      const runtime = await createRealSanitizerRuntime(settingsFilePath);
+      await runtime.persistSettings({ defaultModel: 'anthropic/claude-sonnet-4', defaultAgent: 'build', themeVariant: 'light' });
+
+      const edited = JSON.parse(await fsPromises.readFile(settingsFilePath, 'utf8'));
+      await fsPromises.writeFile(settingsFilePath, JSON.stringify({ ...edited, defaultModel: '', defaultAgent: '  ' }));
+      await runtime.reconcileExternalSettings({ source: 'settings', changedKeys: ['defaultModel', 'defaultAgent'] });
+
+      const saved = await runtime.persistSettings({ themeVariant: 'dark' });
+      expect(saved.themeVariant).toBe('dark');
+      expect(saved).not.toHaveProperty('defaultModel');
+      expect(saved).not.toHaveProperty('defaultAgent');
+      const preferences = JSON.parse(await fsPromises.readFile(preferencesFilePath, 'utf8'));
+      expect(preferences.fields).not.toHaveProperty('defaultModel');
+      expect(preferences.fields).not.toHaveProperty('defaultAgent');
+      expect(preferences.fields.themeVariant.value).toBe('dark');
+      expect(JSON.parse(await fsPromises.readFile(settingsFilePath, 'utf8'))).not.toHaveProperty('defaultModel');
+    } finally {
+      await fsPromises.rm(tempRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('saves again over a preferences.json entry left without a value by an earlier hand-cleared setting', async () => {
+    const tempRoot = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'oc-settings-valueless-entry-'));
+    try {
+      const settingsFilePath = path.join(tempRoot, 'settings.json');
+      const preferencesFilePath = path.join(tempRoot, 'preferences.json');
+      await fsPromises.writeFile(settingsFilePath, JSON.stringify({ themeVariant: 'light', fallbackModel: 'openai/gpt-5' }));
+      await fsPromises.writeFile(preferencesFilePath, JSON.stringify({
+        version: 1,
+        fields: {
+          themeVariant: { value: 'light', updatedAt: 1 },
+          fallbackModel: { value: 'openai/gpt-5', updatedAt: 1 },
+          defaultModel: { updatedAt: 2 },
+        },
+      }));
+      const runtime = await createRealSanitizerRuntime(settingsFilePath);
+
+      const saved = await runtime.persistSettings({ themeVariant: 'dark' });
+      expect(saved.themeVariant).toBe('dark');
+      expect(saved.fallbackModel).toBe('openai/gpt-5');
+      const preferences = JSON.parse(await fsPromises.readFile(preferencesFilePath, 'utf8'));
+      expect(preferences.fields).toEqual({
+        themeVariant: { value: 'dark', updatedAt: expect.any(Number) },
+        fallbackModel: { value: 'openai/gpt-5', updatedAt: 1 },
+      });
     } finally {
       await fsPromises.rm(tempRoot, { recursive: true, force: true });
     }
