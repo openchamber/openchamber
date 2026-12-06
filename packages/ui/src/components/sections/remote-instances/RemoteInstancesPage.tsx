@@ -46,7 +46,6 @@ import type { PendingPairingRecord, RemoteClientRecord } from '@/lib/api/types';
 import { buildPairingConnectionPayload, encodeCompactPairingConnectionPayload, encodePairingConnectionPayload, parsePairingConnectionPayload, type PairingEndpointCandidate } from '@/lib/connectionPayload';
 import { readPairingResponse } from '@/lib/pairingResponse';
 import { RelayConflictNotice } from './RelayConflictNotice';
-import { AccountMachinesSection } from './AccountMachinesSection';
 import { AddDeviceFallbackOption } from './AddDeviceFallbackOption';
 import { hubPairingUrl, pairingTransportFor } from './pairingTransport';
 import {
@@ -85,7 +84,7 @@ import { useSshConfirmation } from './useSshConfirmation';
 import { ConnectedDevicesList } from './ConnectedDevicesList';
 import { desktopWindowControls } from './desktopWindowControls';
 import { AddMachineButton, MachinesSection, ThisComputerSection, type DesktopWindows } from '@/components/sections/machines/MachinesSection';
-import { activateDesktopHost } from '@/lib/desktopHostActions';
+import { activateDesktopHost, connectDesktopAccountMachine } from '@/lib/desktopHostActions';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { SettingsInlineLink } from '@/components/sections/classification/JevAccessNote';
 import { fetchBypassingRuntimeBridge } from '@/lib/runtime-fetch';
@@ -1233,6 +1232,11 @@ export const RemoteInstancesPage: React.FC = () => {
     hosts: directHosts,
     loading: directLoading || isLoading,
     refresh: loadDirectHosts,
+    connectAccountMachine: async (machine, granted) => {
+      const outcome = await connectDesktopAccountMachine(machine, granted);
+      if (outcome === 'connected') setSettingsDialogOpen(false);
+      return outcome;
+    },
     controlsFor: desktopWindowControls({
       t,
       defaultHostId: directDefaultHostId,
@@ -1521,7 +1525,6 @@ export const RemoteInstancesPage: React.FC = () => {
     return (
       <SettingsPageLayout title={t('settings.page.remoteInstances.title')} namedBySidebar headerEnd={showInstanceManagement || remoteMachines ? <AddMachineButton onAdd={openAddMachine} /> : undefined}>
         <MachinesSection key={runtimeKey} windows={desktopWindows} onAdd={openAddMachine} webAdding={webAdding} onWebAddingDone={() => setWebAdding(false)} />
-        {showInstanceManagement ? <AccountMachinesSection /> : null}
         {directError && addMachine === null && !directEditingId ? <p role="alert" className="typography-meta text-[var(--status-error)]">{directError}</p> : null}
         <ThisComputerSection />
         {clientAuth ? (

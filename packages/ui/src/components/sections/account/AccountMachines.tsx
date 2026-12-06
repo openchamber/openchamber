@@ -115,11 +115,11 @@ export const AccountMachines: React.FC<{
   accountId: string;
   siteUrl: string;
   connector: MachineConnector | null;
-  surfaces?: ReadonlyArray<AccountMachine['surface']>;
-}> = ({ accountId, siteUrl, connector, surfaces }) => {
+}> = ({ accountId, siteUrl, connector }) => {
   const { t } = useI18n();
   const { state, reload } = useAccountMachines(accountId);
-  const { connectState, connect } = useAccountMachineConnect(accountId, connector, reload);
+  const { connectState, connect } = useAccountMachineConnect(connector, reload);
+  const connectHere = React.useCallback((machine: AccountMachine) => connect(accountId, machine), [accountId, connect]);
 
   if (state.status === 'loading') return <p className={SETTINGS_HELPER_CLASS}>{t('settings.account.machines.loading')}</p>;
   if (state.status === 'failed') {
@@ -130,7 +130,7 @@ export const AccountMachines: React.FC<{
       </div>
     );
   }
-  const machines = surfaces ? state.machines.filter((machine) => surfaces.includes(machine.surface)) : state.machines;
+  const { machines } = state;
   return (
     <div className="space-y-3">
       {machines.length === 0 ? (
@@ -138,7 +138,7 @@ export const AccountMachines: React.FC<{
       ) : (
         <div className="divide-y divide-[var(--surface-subtle)]">
           {machines.map((machine) => (
-            <MachineRow key={machine.id} machine={machine} connectState={connectState} onConnect={connector ? connect : null} />
+            <MachineRow key={machine.id} machine={machine} connectState={connectState} onConnect={connector ? connectHere : null} />
           ))}
         </div>
       )}

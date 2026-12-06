@@ -14,6 +14,9 @@ import { useI18n } from '@/lib/i18n';
 import { useEnterprisePolicyStore } from '@/stores/useEnterprisePolicyStore';
 import { useOpenChamberAccountStore } from '@/stores/useOpenChamberAccountStore';
 import { useAccountMachineSource } from '@/hooks/useAccountMachineSource';
+import { AccountKeysDialog } from '@/components/sections/account/AccountKeysDialog';
+import type { MachineConnector } from '@/lib/account/machineConnectFlow';
+import type { AccountSummary } from '@/lib/account/status';
 import type { Machine } from '@/lib/locations/nodes-api';
 import { AccountMachineRow } from './AccountMachineRow';
 import { AddMachineDialog } from './AddMachineDialog';
@@ -22,13 +25,17 @@ import { MachineRow, type MachineWindowControls } from './MachineRow';
 import { ProjectsFolderField } from './ProjectsFolderField';
 import { machineRequestErrorText } from './machine-error';
 import { joinMachineRows } from './machine-rows';
+import { useAccountWindows } from './useAccountWindows';
 
 export interface DesktopWindows {
   hosts: DesktopHost[];
   loading: boolean;
   refresh: () => void;
   controlsFor: (host: DesktopHost) => MachineWindowControls;
+  connectAccountMachine: MachineConnector;
 }
+
+const NO_ACCOUNTS: AccountSummary[] = [];
 
 function AgentSlotsField() {
   const { t } = useI18n();
@@ -87,7 +94,10 @@ export function ThisComputerSection({ children }: { children?: React.ReactNode }
 export function MachinesSection({ windows, onAdd, webAdding, onWebAddingDone }: { windows?: DesktopWindows; onAdd: () => void; webAdding: boolean; onWebAddingDone: () => void }) {
   const { t } = useI18n();
   const [accountFor, setAccountFor] = React.useState<{ machine: Machine; autoStart: boolean } | null>(null);
-  const hasAccount = useOpenChamberAccountStore((state) => state.status?.available === true && state.status.accounts.length > 0);
+  const accounts = useOpenChamberAccountStore((state) => (state.status?.available ? state.status.accounts : NO_ACCOUNTS));
+  const hasAccount = accounts.length > 0;
+  const accountIds = React.useMemo(() => accounts.map((account) => account.id), [accounts]);
+  const accountWindowFor = useAccountWindows(accountIds, windows?.connectAccountMachine ?? null);
   const { machines, error, applyChange } = useMachineList();
   const hubOff = error instanceof MachineRequestError && error.code === 'enterprise_mode';
   const accountMachines = useAccountMachineSource(hasAccount && !hubOff);
@@ -125,6 +135,7 @@ export function MachinesSection({ windows, onAdd, webAdding, onWebAddingDone }: 
             onChange={applyChange}
             onPairAgain={onAdd}
             onSetUpAccount={hasAccount && hubMachine ? () => setAccountFor({ machine: hubMachine, autoStart: false }) : undefined}
+            accountWindow={row.hosts.length === 0 ? accountWindowFor(row.machine?.serverId) : null}
           />
         );
       })}
@@ -134,6 +145,7 @@ export function MachinesSection({ windows, onAdd, webAdding, onWebAddingDone }: 
           machine={machine}
           busy={accountMachines.connecting === machine.serverId}
           onConnect={() => { if (machine.serverId) void accountMachines.connect(machine.serverId); }}
+          accountWindow={accountWindowFor(machine.serverId)}
         />
       ))}
       {webAdding && (
@@ -148,6 +160,7 @@ export function MachinesSection({ windows, onAdd, webAdding, onWebAddingDone }: 
         />
       )}
       {accountFor && accountTargetVerified && <MachineAccountDialog machine={accountFor.machine} autoStart={accountFor.autoStart} onClose={() => setAccountFor(null)} />}
+      {windows && <AccountKeysDialog />}
     </SettingsSection>
   );
 }

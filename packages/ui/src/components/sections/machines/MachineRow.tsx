@@ -17,6 +17,8 @@ import { machineErrorText, machineRequestErrorText } from './machine-error';
 import { browserCanOpen, machineDetails, machineNotice, visibleProjects } from './machine-row-text';
 import { satelliteSummaryOf, satelliteTone } from './satellite-readiness';
 import { SatelliteProjects } from './SatelliteProjects';
+import { AccountWindowNotice } from './AccountWindowNotice';
+import type { AccountWindowAction } from './useAccountWindows';
 
 const reachTone = {
   online: 'bg-[var(--status-success-background)] text-[var(--status-success-text)]',
@@ -45,9 +47,10 @@ interface MachineRowProps {
   onChange: (id: string, change: (previous: Machine | undefined) => Machine | null | undefined) => void;
   onSetUpAccount?: (() => void) | undefined;
   onPairAgain?: () => void;
+  accountWindow?: AccountWindowAction | null;
 }
 
-export function MachineRow({ machine, controls = [], onChange, onSetUpAccount, onPairAgain }: MachineRowProps) {
+export function MachineRow({ machine, controls = [], onChange, onSetUpAccount, onPairAgain, accountWindow }: MachineRowProps) {
   const { t } = useI18n();
   const { isMobile } = useDeviceInfo();
   const [dialog, setDialog] = React.useState<'rename' | 'remove' | 'slots' | null>(null);
@@ -156,6 +159,7 @@ export function MachineRow({ machine, controls = [], onChange, onSetUpAccount, o
             {sshNotConnected && <span dir="auto" className="block typography-meta text-[var(--status-warning-text)]">{t('settings.machines.connectForSessions')}</span>}
             {needsUpdate && <span dir="auto" className="block typography-meta text-[var(--status-warning-text)]">{t('settings.machines.updateForSessions', { name: displayName })}</span>}
             {error?.diagnostic && <span className="block truncate typography-meta text-muted-foreground" dir="ltr" title={error.diagnostic}>{error.diagnostic}</span>}
+            <AccountWindowNotice action={accountWindow} name={displayName} />
           </span>
         </CollapsibleTrigger>
         <DropdownMenu>
@@ -165,6 +169,12 @@ export function MachineRow({ machine, controls = [], onChange, onSetUpAccount, o
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
+            {accountWindow && (
+              <>
+                <DropdownMenuItem disabled={accountWindow.disabled} onClick={accountWindow.open}>{t('settings.machines.window.switch')}</DropdownMenuItem>
+                {machine && <DropdownMenuSeparator />}
+              </>
+            )}
             {controls.map((entry) => (
               <React.Fragment key={entry.address}>
                 {controls.length > 1 && <DropdownMenuLabel dir="ltr" className="truncate typography-micro text-muted-foreground">{entry.address}</DropdownMenuLabel>}

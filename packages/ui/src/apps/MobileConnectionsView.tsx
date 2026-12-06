@@ -12,10 +12,9 @@ import { isRelayModeActive } from '@/lib/relay/runtime-tunnel';
 import { cn } from '@/lib/utils';
 
 import { MobileConnectionDebugPanel } from './MobileConnectionDebugPanel';
-import { MobileAccountMachines } from './MobileAccountMachineList';
+import { MobileMachines } from './MobileMachineList';
 import { MobileConnectionHeaders } from './MobileConnectionHeaders';
 import { MobileConnectionHeartbeat } from './MobileConnectionHeartbeat';
-import { MobileHubMachines } from './MobileHubMachines';
 import type { PhoneConnectTarget } from './mobileHubMachine';
 import { useDebugPanelLongPress } from './mobileConnectionDebug';
 import { mobileConnectionInputClass, mobileInputKeyboardProps } from './mobileConnectionUi';
@@ -58,7 +57,6 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
     connect, submitPassword, cancelPassword, saveConnection, removeConnection, setError, connectAccountMachine,
   } = conn;
   const savedIds = React.useMemo(() => new Set(connections.flatMap((connection) => [connection.instanceId, pushServerIdOf(connection)].filter((id): id is string => Boolean(id)))), [connections]);
-  const accountMachines = <MobileAccountMachines savedIds={savedIds} connector={connectAccountMachine} disabled={isBusy} welcome={mode === 'welcome'} />;
 
   const [formTarget, setFormTarget] = React.useState<FormTarget | null>(null);
   const [url, setUrl] = React.useState('');
@@ -253,6 +251,7 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
   };
 
   const liveConnection = mode === 'instances' ? connections.find(isActiveRuntimeConnection) ?? null : null;
+  const machines = <MobileMachines savedIds={savedIds} connector={connectAccountMachine} disabled={isBusy} welcome={mode === 'welcome'} hub={liveConnection ? openHubMachine : null} />;
   const leadConnection = liveConnection ?? connections[0] ?? null;
   const otherConnections = connections.filter((connection) => connection !== leadConnection);
   const addressOf = (connection: MobileSavedConnection): string =>
@@ -451,15 +450,14 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
       {noticeBanner}
       {leadCard}
       <div className="mt-auto">
-        {accountMachines}
+        {machines}
         {otherList}
-        {liveConnection ? <MobileHubMachines hubLabel={liveConnection.label} connections={connections} onConnect={openHubMachine} /> : null}
       </div>
     </div>
   ) : (
     <>
       {firstRun}
-      <div className="pt-3">{accountMachines}</div>
+      <div className="pt-3">{machines}</div>
     </>
   ));
 

@@ -211,6 +211,7 @@ test('shows a saved window and its hub half as one row, with what this window ca
     hosts,
     loading: false,
     refresh: async () => undefined,
+    connectAccountMachine: async () => 'unreachable' as const,
     controlsFor: (host: DesktopHost) => ({
       label: host.label, address: host.url, status: { reach: 'online' as const, text: 'Connected' }, isDefault: false,
       switchTo: () => switched.push(host.id), openWindow: () => undefined, setDefault: () => undefined, edit: () => undefined, remove: async () => undefined,
@@ -248,6 +249,121 @@ test('shows a saved window and its hub half as one row, with what this window ca
     const offItems = (await openActions('Old box')).map((item) => item.textContent);
     expect(offItems).toContain('Switch this window to it');
     expect(offItems.some((text) => text?.startsWith('Use for Auto'))).toBe(false);
+  } finally {
+    await act(async () => root.unmount());
+    browser.close();
+    for (const [name, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else Reflect.deleteProperty(globalThis, name);
+    }
+  }
+});
+
+test('opens an account machine in this window from its own row, and the window then joins that row', async () => {
+  const browser = new Window({ url: 'http://localhost/' });
+  const studio = {
+    id: 'node-a', linked: true, name: 'Studio', serverId: 'srv-a', source: 'account',
+    routes: [{ kind: 'relay', label: 'relay', url: null }], auto: true,
+    addedAt: '2026-01-01T00:00:00Z', lastSeenAt: null, last: null, reach: 'online', route: 'relay', error: null,
+    slots: null, projects: null, checkedAt: null,
+  };
+  const accountMachine = (id: string, serverId: string, name: string) => ({
+    source: 'account', id, instanceId: `instance-${id}`, serverId, name, surface: 'desktop', platform: null, version: null,
+    online: true, lastSeenAt: null, relay: 'connected', current: false, routeCheck: 'verified',
+    routes: [{ kind: 'relay', relayUrl: 'wss://relay.example/ws', serverId, hostEncPubJwk: { kty: 'EC', crv: 'P-256', x: 'x', y: 'y' }, sig: null }],
+  });
+  const account = {
+    id: 'acc-1', email: 'me@example.com', firstName: null, lastName: null, hasAvatar: false, managedBy: null,
+    siteUrl: 'https://openchamber.example', signedInAt: 1, checkedAt: 1, owner: true,
+  };
+  const grants: unknown[] = [];
+  const globals = {
+    window: browser, document: browser.document, navigator: browser.navigator, HTMLElement: browser.HTMLElement, Element: browser.Element,
+    Node: browser.Node, Event: browser.Event, CustomEvent: browser.CustomEvent, localStorage: browser.localStorage,
+    MutationObserver: browser.MutationObserver, ResizeObserver: browser.ResizeObserver, getComputedStyle: browser.getComputedStyle.bind(browser),
+    requestAnimationFrame: browser.requestAnimationFrame.bind(browser), cancelAnimationFrame: browser.cancelAnimationFrame.bind(browser),
+    IS_REACT_ACT_ENVIRONMENT: true,
+    fetch: async (input: string, init?: RequestInit) => {
+      const path = new URL(input, browser.location.href).pathname;
+      if (path === '/api/openchamber/nodes') return Response.json({ nodes: [studio] });
+      if (path === '/api/openchamber/nodes/account-machines') {
+        return Response.json({ machines: [{ deviceId: 'dev-b', instanceId: 'instance-dev-b', serverId: 'srv-b', name: 'Lab', surface: 'desktop', online: true, nodeId: null, state: 'offline', error: null }] });
+      }
+      if (path === '/api/openchamber-account/accounts/acc-1/machines') {
+        return Response.json({ machines: [accountMachine('dev-a', 'srv-a', 'Studio'), accountMachine('dev-b', 'srv-b', 'Lab')] });
+      }
+      if (path === '/api/openchamber-account/accounts/acc-1/connect-grant' && typeof init?.body === 'string') {
+        grants.push(JSON.parse(init.body));
+        return Response.json({ status: 'ok', grant: 'oc_grant_test', expiresIn: 60, proof: { deviceId: 'this-device', nonce: 'A'.repeat(22), at: 1, sig: 'A'.repeat(86) } });
+      }
+      return Response.json({}, { status: 404 });
+    },
+  };
+  const previous = new Map(Object.keys(globals).map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
+  Object.assign(globalThis, globals);
+  const { createRoot } = await import('react-dom/client');
+  const { I18nProvider } = await import('@/lib/i18n');
+  const { useEnterprisePolicyStore } = await import('@/stores/useEnterprisePolicyStore');
+  useEnterprisePolicyStore.setState({ remoteMachines: true });
+  const { useOpenChamberAccountStore } = await import('@/stores/useOpenChamberAccountStore');
+  useOpenChamberAccountStore.setState({ status: { available: true, apiHost: 'api.example', production: true, accounts: [account], signIn: null, reachable: true, machine: null } });
+  const { MachinesSection } = await import('./MachinesSection');
+  const connected: string[] = [];
+  const switched: string[] = [];
+  const windowsWith = (hosts: DesktopHost[]) => ({
+    hosts,
+    loading: false,
+    refresh: async () => undefined,
+    connectAccountMachine: async (machine: { id: string }) => {
+      connected.push(machine.id);
+      return machine.id === 'dev-a' ? 'connected' as const : 'machine_not_enrolled' as const;
+    },
+    controlsFor: (host: DesktopHost) => ({
+      label: host.label, address: host.url, status: { reach: 'online' as const, text: 'Connected' }, isDefault: false,
+      switchTo: () => switched.push(host.id), openWindow: () => undefined, setDefault: () => undefined, edit: () => undefined, remove: async () => undefined,
+    }),
+  });
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const rowTitles = () => [...host.querySelectorAll('span.typography-ui-label')].map((item) => item.textContent);
+  const menuItems = async (name: string) => {
+    const actions = host.querySelector<HTMLButtonElement>(`button[aria-label="Actions for ${name}"]`);
+    if (!actions) throw new Error(`Missing actions for ${name}`);
+    await act(async () => actions.click());
+    return [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+  };
+  const switchHere = async (name: string) => {
+    const item = (await menuItems(name)).find((entry) => entry.textContent === 'Switch this window to it');
+    if (!item) throw new Error(`Missing switch action for ${name}`);
+    await act(async () => item.click());
+  };
+  const render = (hosts: DesktopHost[] | null) => act(async () => root.render(
+    <I18nProvider><MachinesSection windows={hosts ? windowsWith(hosts) : undefined} onAdd={() => undefined} webAdding={false} onWebAddingDone={() => undefined} /></I18nProvider>,
+  ));
+  try {
+    await render([]);
+    expect(rowTitles()).toEqual(['Studio', 'Lab']);
+
+    await switchHere('Studio');
+    expect(grants[0]).toEqual({ instanceId: 'instance-dev-a', machineDeviceId: 'dev-a' });
+    expect(connected).toEqual(['dev-a']);
+
+    await switchHere('Lab');
+    expect(connected).toEqual(['dev-a', 'dev-b']);
+    expect(host.textContent).toContain("Lab hasn't set up sync for your account yet.");
+
+    await render([{ id: 'host-studio', label: 'Studio', url: 'relay://srv-a', nodeId: 'node-a' }]);
+    expect(rowTitles()).toEqual(['Studio', 'Lab']);
+    const studioItems = (await menuItems('Studio')).filter((entry) => entry.textContent === 'Switch this window to it');
+    expect(studioItems).toHaveLength(1);
+    await act(async () => studioItems[0]!.click());
+    expect(switched).toEqual(['host-studio']);
+    expect(connected).toEqual(['dev-a', 'dev-b']);
+
+    await render(null);
+    expect((await menuItems('Studio')).some((entry) => entry.textContent === 'Switch this window to it')).toBe(false);
+    expect(host.querySelector('button[aria-label="Actions for Lab"]')).toBeNull();
   } finally {
     await act(async () => root.unmount());
     browser.close();

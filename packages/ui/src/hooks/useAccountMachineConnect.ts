@@ -11,12 +11,12 @@ export type MachineConnectState =
   | { machineId: string; phase: 'failed'; problem: MachineConnectProblem }
   | null;
 
-export type AccountMachineConnect = { connectState: MachineConnectState; connect: (machine: AccountMachine) => void };
+export type AccountMachineConnect = { connectState: MachineConnectState; connect: (accountId: string, machine: AccountMachine) => void };
 
-export function useAccountMachineConnect(accountId: string, connector: MachineConnector | null, onStale: () => void): AccountMachineConnect {
+export function useAccountMachineConnect(connector: MachineConnector | null, onStale: () => void): AccountMachineConnect {
   const [connectState, setConnectState] = React.useState<MachineConnectState>(null);
 
-  const connect = React.useCallback((machine: AccountMachine) => {
+  const connect = React.useCallback((accountId: string, machine: AccountMachine) => {
     if (!connector || !machine.instanceId) return;
     setConnectState({ machineId: machine.id, phase: 'connecting' });
     void runMachineConnect(accountId, machine, {
@@ -42,7 +42,7 @@ export function useAccountMachineConnect(accountId: string, connector: MachineCo
           setConnectState({ machineId: machine.id, phase: 'failed', problem: result });
       }
     });
-  }, [accountId, connector, onStale]);
+  }, [connector, onStale]);
 
   return { connectState, connect };
 }

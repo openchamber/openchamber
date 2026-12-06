@@ -1,8 +1,11 @@
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Spinner } from '@/components/ui/spinner';
 import { useI18n } from '@/lib/i18n';
 import type { AccountMachine } from '@/lib/locations/machine-work-api';
+import { AccountWindowNotice } from './AccountWindowNotice';
+import type { AccountWindowAction } from './useAccountWindows';
 
 const STATE_KEY = {
   connecting: 'machineWork.accountMachines.connecting',
@@ -13,7 +16,7 @@ const STATE_KEY = {
   'no-route': 'machineWork.accountMachines.noRoute',
 } as const;
 
-export function AccountMachineRow({ machine, busy, onConnect }: { machine: AccountMachine; busy: boolean; onConnect: () => void }) {
+export function AccountMachineRow({ machine, busy, onConnect, accountWindow }: { machine: AccountMachine; busy: boolean; onConnect: () => void; accountWindow?: AccountWindowAction | null }) {
   const { t } = useI18n();
   if (machine.state === 'connected' || machine.state === 'not-a-server') return null;
   const canConnect = (machine.state === 'failed' || machine.state === 'offline' || machine.state === 'removed') && machine.serverId !== null;
@@ -29,6 +32,7 @@ export function AccountMachineRow({ machine, busy, onConnect }: { machine: Accou
           {t(STATE_KEY[machine.state])}
           {machine.error ? <span dir="auto"> · {machine.error}</span> : null}
         </span>
+        <AccountWindowNotice action={accountWindow} name={machine.name} />
       </span>
       {machine.state === 'connecting' && <Spinner aria-hidden className="size-4" />}
       {canConnect && (
@@ -36,6 +40,18 @@ export function AccountMachineRow({ machine, busy, onConnect }: { machine: Accou
           {busy ? <Spinner aria-hidden className="size-3" /> : null}
           {t('machineWork.accountMachines.connect')}
         </Button>
+      )}
+      {accountWindow && (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button type="button" size="xs" variant="ghost" aria-label={t('settings.machines.actions', { name: machine.name })}>
+              <Icon name="more" className="size-4" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem disabled={accountWindow.disabled} onClick={accountWindow.open}>{t('settings.machines.window.switch')}</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
       )}
     </div>
   );
