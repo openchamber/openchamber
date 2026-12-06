@@ -103,7 +103,7 @@ import { createSessionActivityProbe } from './lib/opencode/session-activity.js';
 import { createDesktopUpdateActiveSessionReadiness, createDesktopWorkReaders } from './lib/desktop-update-idle-status.js';
 import { createSessionAssistRuntime } from './lib/session-assist/runtime.js';
 import { createSessionGoalRuntime } from './lib/session-goal/runtime.js';
-import { createGoalPersistence } from './lib/session-goal/interruption.js';
+import { announceGoalPatch, announcingGoalPatches, createGoalPersistence } from './lib/session-goal/interruption.js';
 import { createContextObligatoryRuntime } from './lib/context-obligatory/runtime.js';
 import { createSessionWarmingRuntime } from './lib/session-warming/runtime.js';
 import { createSessionTodosRuntime } from './lib/session-todos/runtime.js';
@@ -700,10 +700,7 @@ const persistSessionMetadataPatch = async (sessionID: string, patch: SessionMeta
     type: 'openchamber:session-metadata',
     properties: { sessionID, metadata },
   });
-  if (isRecord(patch.openchamber) && 'goal' in patch.openchamber) {
-    void Promise.resolve(sessionGoalRuntime.notifyGoalChanged(sessionID, directory, metadata))
-      .catch((error) => console.warn('[session-goal] could not arm after a goal change:', error?.message ?? error));
-  }
+  announceGoalPatch(patch, () => sessionGoalRuntime.notifyGoalChanged(sessionID, directory, metadata));
   return metadata;
 };
 
@@ -2055,7 +2052,7 @@ const openChamberSessionService = createOpenChamberSessionService({
   dataDir: OPENCHAMBER_DATA_DIR,
   sessionMetadataStore,
   persistSessionMetadata: persistSessionMetadataPatch,
-  updateSessionMetadata: updateSessionMetadataWith,
+  updateSessionMetadata: announcingGoalPatches(updateSessionMetadataWith, (...args) => sessionGoalRuntime.notifyGoalChanged(...args)),
   broadcastGlobalUiEvent: broadcastOpenChamberUiEvent,
   resolveAutoSelection: (input) => routingRuntime.resolveAutoSelection(input),
   isAutoReady: async () => (await routingRuntime.describe()).autoReady,
