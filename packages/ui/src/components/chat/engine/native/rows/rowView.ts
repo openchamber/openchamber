@@ -111,7 +111,8 @@ export class RowView {
             return;
         }
         if (row.kind === 'turn-group') {
-            const input = { turn: entry.turn, parts: row.parts, open: row.open, onToggle: () => this.env.onToggleTurnActivity(row.key, { open: !row.open }) };
+            const shownOpen = row.open || row.liveOpen === true;
+            const input = { turn: entry.turn, parts: row.parts, open: shownOpen, onToggle: () => this.env.onToggleTurnActivity(row.key, { open: !shownOpen }) };
             if (this.content?.kind === 'group') this.content.view.update(input, this.context);
             else this.setContent({ kind: 'group', view: new GroupLineView(input, this.context) });
             return;

@@ -114,7 +114,8 @@ export const useFoldMotion = (
     const toggleWithMotion = React.useCallback<ToggleTurnActivity>((key, options) => {
         const container = listRef.current?.getScrollableNode();
         const lineKey = options?.deep ? undefined : foldLineKey(key);
-        startRef.current = container && lineKey ? captureFoldMotion(container, lineKey, expansionRef.current.get(key) === true ? rowsInFold(rowsRef.current, lineKey) : NO_ROWS) : null;
+        const closing = options?.open === false || (options?.open === undefined && expansionRef.current.get(key) === true);
+        startRef.current = container && lineKey ? captureFoldMotion(container, lineKey, closing ? rowsInFold(rowsRef.current, lineKey) : NO_ROWS) : null;
         toggle(key, options);
     }, [listRef, toggle]);
 

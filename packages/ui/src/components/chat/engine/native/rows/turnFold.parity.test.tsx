@@ -467,3 +467,80 @@ test('the Activity summary keeps its file counts through settlement and reopenin
     await drawRows(rowsOf(entryOf([progress, { ...final, parts: [...final.parts] }]), true), { expansion: true });
     expect(header()?.getAttribute('aria-expanded')).toBe('true');
 });
+
+test('a running command group can be collapsed and reopened while the turn is still live', async () => {
+    const shell = (index: number, running = false): ToolPart => ({
+        type: 'tool',
+        id: `cmd-${index}`,
+        callID: `cmd-${index}`,
+        tool: 'bash',
+        sessionID: sessionId,
+        messageID: `m-${index}`,
+        state: running
+            ? { status: 'running', input: { command: `echo cmd-${index}`, description: `echo cmd-${index}` }, time: { start: created } }
+            : { status: 'completed', input: { command: `echo cmd-${index}`, description: `echo cmd-${index}` }, output: `cmd-${index}`, time: { start: created, end: completed } },
+    });
+    const makeEntry = (count: number) => entryOf(
+        Array.from({ length: count }, (_, index) => assistant(`m-${index}`, [shell(index, index === count - 1)])),
+    );
+    const groupKey = 'group:cmd-0';
+    const build = (entry: TurnEntry, expandedTurns: Map<string, boolean>) => buildTimelineRows([entry], {
+        working: true, expandedTurns, showReasoningTraces: true,
+    }, []).filter((row) => row.kind !== 'turn-head');
+    const groupButton = () => native.querySelector<HTMLButtonElement>(`[data-row-key="${groupKey}"] button`);
+
+    const toggles: Array<{ key: string; open?: boolean }> = [];
+    const onToggle = (key: string, options?: { open?: boolean }) => {
+        toggles.push({ key, open: options?.open });
+    };
+
+    const expansion = new Map<string, boolean>();
+    await drawRows(build(makeEntry(3), expansion), { onToggle });
+    expect(groupButton()?.getAttribute('aria-expanded')).toBe('true');
+    expect(native.textContent).toContain('echo cmd-0');
+    expect(native.textContent).toContain('echo cmd-2');
+
+    groupButton()?.click();
+    expect(toggles.at(-1)).toEqual({ key: groupKey, open: false });
+
+    expansion.set(groupKey, false);
+    await drawRows(build(makeEntry(3), expansion), { onToggle });
+    expect(groupButton()?.getAttribute('aria-expanded')).toBe('false');
+    expect(native.textContent).not.toContain('echo cmd-0');
+    expect(native.textContent).not.toContain('echo cmd-2');
+
+    await drawRows(build(makeEntry(4), expansion), { onToggle });
+    expect(groupButton()?.getAttribute('aria-expanded')).toBe('false');
+    expect(native.textContent).not.toContain('echo cmd-3');
+
+    groupButton()?.click();
+    expect(toggles.at(-1)).toEqual({ key: groupKey, open: true });
+    expansion.set(groupKey, true);
+    await drawRows(build(makeEntry(4), expansion), { onToggle });
+    expect(groupButton()?.getAttribute('aria-expanded')).toBe('true');
+    expect(native.textContent).toContain('echo cmd-0');
+    expect(native.textContent).toContain('echo cmd-3');
+
+    const bigExpansion = new Map<string, boolean>();
+    const bigEntry = makeEntry(9);
+    await drawRows(build(bigEntry, bigExpansion), { onToggle });
+    expect(groupButton()?.getAttribute('aria-expanded')).toBe('false');
+    expect(native.textContent).not.toContain('echo cmd-0');
+    expect(native.textContent).toContain('echo cmd-8');
+
+    groupButton()?.click();
+    expect(toggles.at(-1)).toEqual({ key: groupKey, open: true });
+    bigExpansion.set(groupKey, true);
+    await drawRows(build(bigEntry, bigExpansion), { onToggle });
+    expect(groupButton()?.getAttribute('aria-expanded')).toBe('true');
+    expect(native.textContent).toContain('echo cmd-0');
+    expect(native.textContent).toContain('echo cmd-8');
+
+    groupButton()?.click();
+    expect(toggles.at(-1)).toEqual({ key: groupKey, open: false });
+    bigExpansion.set(groupKey, false);
+    await drawRows(build(bigEntry, bigExpansion), { onToggle });
+    expect(groupButton()?.getAttribute('aria-expanded')).toBe('false');
+    expect(native.textContent).not.toContain('echo cmd-0');
+    expect(native.textContent).not.toContain('echo cmd-8');
+});
