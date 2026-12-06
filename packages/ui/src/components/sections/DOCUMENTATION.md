@@ -453,6 +453,11 @@ unmounting the row then cancelled the attempt: the first Connect did nothing
 visible and only the second one opened the consent page. The Integrations
 catalog keeps its sign-in row the same way.
 
+The redirect paste field stays open if a status check loses its connection.
+The check backs off until it gets a reply: losing a read does not end the
+attempt on the server. A failed or missing attempt still closes the field, as
+does Cancel.
+
 The detail page looks up the integration for a failed server or a configured
 remote server with `oauth !== false`. An absent `oauth` field is included:
 OpenCode can discover OAuth without an explicit config entry. The lookup is
