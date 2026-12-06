@@ -396,7 +396,10 @@ two attempts can fail with the same reason, error, cost and tokens, so a failed
 event or copy also has to belong to that attempt: the record started no later
 than the failure, and the transcript holds no record created between the two.
 A failure this client never saw start, after other records, keeps its own card
-until a page returns its record. A delta replaces the session's message
+until a page returns its record. An older page never folds a failed compaction
+the transcript already holds: there that compaction can be a stored record,
+whose time is the attempt's start, so nothing lies between it and an identical
+attempt that ran right before it, and folding would drop a real card. A delta replaces the session's message
 array, so it clones the `message` slice like `message.updated` does. The
 timeline notice shows the summary as it grows (open while it streams only when
 "Expand reasoning while it streams" is on) and collapses it behind a toggle

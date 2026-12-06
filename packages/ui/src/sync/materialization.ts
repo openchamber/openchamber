@@ -332,7 +332,8 @@ function mergeMaterializedParts(
   return [...mergedParts, ...missingLiveParts]
 }
 
-function settledCompactionTwin(existing: Message, incoming: readonly Message[], current: readonly Message[]): Message | undefined {
+function settledCompactionTwin(existing: Message, incoming: readonly Message[], current: readonly Message[], olderPage: boolean): Message | undefined {
+  if (olderPage && existing.role === "compaction" && existing.status === "failed") return undefined
   const twin = findSettledCompactionTwin(existing, incoming, current)
   return twin && !current.some((message) => message.id === twin.id) ? twin : undefined
 }
@@ -359,7 +360,7 @@ export function materializeSessionSnapshots(
   const movedIDs = new Set<string>()
   for (let index = 0; index < currentMessages.length; index += 1) {
     const existing = currentMessages[index]
-    const incoming = incomingByID.get(existing.id) ?? settledCompactionTwin(existing, nextMessages, currentMessages)
+    const incoming = incomingByID.get(existing.id) ?? settledCompactionTwin(existing, nextMessages, currentMessages, options.mode === "prepend")
     const delivered = incoming?.role === existing.role && isPendingInboxMessage(existing) && !isPendingInboxMessage(incoming)
     const completed = existing.role === "assistant"
       && incoming?.role === "assistant"
