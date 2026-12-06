@@ -172,12 +172,11 @@ export const createSessionLeadRuntime = ({
 
   const lastTurn = async (sessionId: string, directory: string) => {
     const messages = contextSchema.parse(await request(`/api/session/${encodeURIComponent(sessionId)}/context`, directory));
-    const answers = messages.filter((message) => message.type === 'assistant');
-    const latest = answers.at(-1);
-    const measured = answers.findLast((message) => message.tokens)?.tokens;
+    const measured = messages.filter((message) => message.type === 'assistant').findLast((message) => message.tokens)?.tokens;
+    const endedAt = Math.max(...messages.map((message) => message.time?.completed ?? message.time?.created ?? -Infinity));
     return {
       tokens: measured ? measured.input + measured.output + measured.reasoning + measured.cache.read + measured.cache.write : 0,
-      endedAt: latest?.time?.completed ?? latest?.time?.created ?? null,
+      endedAt: Number.isFinite(endedAt) ? endedAt : null,
     };
   };
 
@@ -186,10 +185,29 @@ export const createSessionLeadRuntime = ({
     revertSchema.parse(await request(`/api/session/${encodeURIComponent(sessionId)}`, directory)).revert != null
   );
 
-  const sleep = async (sessionId: string, directory: string, cacheLifetimeMs: number, generation: number) => {
+  const schedule = (sessionId: string, directory: string, deadline: number) => {
+    cancel(sessionId);
+    const generation = generations.get(sessionId) ?? 0;
+    timers.set(sessionId, setTimer(() => {
+      timers.delete(sessionId);
+      if (!isCurrent(sessionId, generation)) return;
+      return sleep(sessionId, directory, generation)
+        .catch((error) => warn('[session-lead] sleep compaction failed:', error instanceof Error ? error.message : String(error)));
+    }, Math.max(0, deadline - now())));
+  };
+
+  const sleep = async (sessionId: string, directory: string, generation: number) => {
     const model = await readModel(sessionId, directory).catch(() => null);
-    if ((await lastTurn(sessionId, directory)).tokens < sleepThreshold(model?.window ?? null)) return;
-    if (!isCurrent(sessionId, generation) || isSessionWarm?.(sessionId, cacheLifetimeMs)) return;
+    const cacheLifetimeMs = sleepLifetime(model);
+    const turn = await lastTurn(sessionId, directory);
+    if (turn.tokens < sleepThreshold(model?.window ?? null)) return;
+    if (!isCurrent(sessionId, generation)) return;
+    const idleAt = Math.max(turn.endedAt ?? -Infinity, idles.get(sessionId) ?? -Infinity);
+    if (Number.isFinite(idleAt) && idleAt + cacheLifetimeMs + AFTER_CACHE_MS > now()) {
+      schedule(sessionId, directory, idleAt + cacheLifetimeMs + AFTER_CACHE_MS);
+      return;
+    }
+    if (isSessionWarm?.(sessionId, cacheLifetimeMs)) return;
     const lead = readLead(await readSessionMetadata(sessionId, { directory }));
     if (!lead) return;
     const hasBrief = await briefs.read(sessionId).then((brief) => brief !== null, (error: Error) => {
@@ -219,14 +237,7 @@ export const createSessionLeadRuntime = ({
     const lifetime = sleepLifetime(await readModel(sessionId, directory).catch(() => null));
     const idleAt = await idleSince();
     if (!isCurrent(sessionId, seen) || !isResumeCurrent()) return;
-    cancel(sessionId);
-    const generation = generations.get(sessionId) ?? 0;
-    timers.set(sessionId, setTimer(() => {
-      timers.delete(sessionId);
-      if (!isCurrent(sessionId, generation)) return;
-      return sleep(sessionId, directory, lifetime, generation)
-        .catch((error) => warn('[session-lead] sleep compaction failed:', error instanceof Error ? error.message : String(error)));
-    }, Math.max(0, idleAt + lifetime + AFTER_CACHE_MS - now())));
+    schedule(sessionId, directory, idleAt + lifetime + AFTER_CACHE_MS);
   };
 
   const pauseResume = () => {
