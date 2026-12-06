@@ -11,6 +11,7 @@ const gitLibraries = {
   isGitRepository: vi.fn(),
   getStatus: vi.fn(),
   createWorktree: vi.fn(),
+  deleteBranch: vi.fn(),
   seedBranchTaskTitle: vi.fn(),
   setLinkedTaskTitle: vi.fn(),
   markGeneratedBranchName: vi.fn(),
@@ -48,6 +49,7 @@ vi.mock('./index.js', () => ({
   isGitRepository: gitLibraries.isGitRepository,
   getStatus: gitLibraries.getStatus,
   createWorktree: gitLibraries.createWorktree,
+  deleteBranch: gitLibraries.deleteBranch,
   seedBranchTaskTitle: gitLibraries.seedBranchTaskTitle,
   setLinkedTaskTitle: gitLibraries.setLinkedTaskTitle,
   markGeneratedBranchName: gitLibraries.markGeneratedBranchName,
@@ -165,6 +167,23 @@ describe('worktree title ownership', () => {
     await getRoute('PUT', '/api/git/worktrees/title')({ query: { directory: '/wt' }, body: { title: 'Task', by: 'unknown' } }, response);
     expect(response.statusCode).toBe(400);
     expect(gitLibraries.setLinkedTaskTitle.mock.calls.length).toBe(calls);
+  });
+});
+
+describe('branch deletion', () => {
+  it('answers an invalid branch name as a client error', async () => {
+    const { app, getRoute } = createRouteRegistry();
+    registerGitRoutes(app);
+    gitLibraries.deleteBranch.mockRejectedValueOnce(Object.assign(new Error('Invalid branch name: -D'), { statusCode: 400 }));
+    const response = createMockResponse();
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      await getRoute('DELETE', '/api/git/branches')({ query: { directory: '/repo' }, body: { branch: '-D' } }, response);
+      expect(response.statusCode).toBe(400);
+      expect(response.body).toEqual({ error: 'Invalid branch name: -D' });
+    } finally {
+      error.mockRestore();
+    }
   });
 });
 

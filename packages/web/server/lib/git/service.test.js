@@ -18,6 +18,7 @@ import {
   configureGitEnvironment,
   getCurrentIdentity,
   checkoutBranch,
+  deleteBranch,
   checkoutCommit,
   cherryPick,
   commit,
@@ -7052,6 +7053,36 @@ describe('checkoutBranch', () => {
     await expect(checkoutBranch(repository, 'remotes/origin/never-pushed')).rejects.toThrow(
       /Failed to fetch never-pushed from origin/
     );
+  });
+});
+
+// ---------------------------------------------------------------------------
+// deleteBranch
+// ---------------------------------------------------------------------------
+
+describe('deleteBranch', () => {
+  it('refuses a name git would read as an option or a revision, and keeps the branch', async () => {
+    if (!canRunGit()) return;
+    const { repository } = createRepositoryWithRemote();
+    runGit(repository, ['branch', 'feature']);
+    runGit(repository, ['checkout', '-q', 'feature']);
+    runGit(repository, ['checkout', '-q', 'next']);
+
+    for (const name of ['-D', 'feature branch', '@{-1}']) {
+      await expect(deleteBranch(repository, name)).rejects.toMatchObject({ statusCode: 400 });
+    }
+
+    expect(runGit(repository, ['branch', '--list', 'feature']).trim()).not.toBe('');
+  });
+
+  it('deletes a valid merged branch', async () => {
+    if (!canRunGit()) return;
+    const { repository } = createRepositoryWithRemote();
+    runGit(repository, ['branch', 'feature']);
+
+    await expect(deleteBranch(repository, 'feature')).resolves.toEqual({ success: true });
+
+    expect(runGit(repository, ['branch', '--list', 'feature']).trim()).toBe('');
   });
 });
 

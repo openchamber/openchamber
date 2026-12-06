@@ -1,3 +1,23 @@
+export interface BranchRefCheck {
+  success: boolean;
+  exitCode: number | null;
+  message?: string;
+}
+
+export type BranchRefProbe = (branchName: string) => Promise<BranchRefCheck>;
+
+const invalidBranchName = (branchName: string) =>
+  Object.assign(new Error(`Invalid branch name: ${branchName}`), { statusCode: 400 });
+
+export const assertValidBranchName = async (branchName: string, check: BranchRefProbe): Promise<void> => {
+  const literal = Boolean(branchName) && !branchName.startsWith('-') && !branchName.includes('\0');
+  if (!literal) throw invalidBranchName(branchName);
+  const result = await check(branchName);
+  if (result.success) return;
+  if (result.exitCode === 1) throw invalidBranchName(branchName);
+  throw new Error(result.message || `Failed to verify branch name: ${branchName}`);
+};
+
 export const cleanBranchName = (branch: string) => {
   if (!branch) {
     return branch;
