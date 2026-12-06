@@ -1577,7 +1577,7 @@ export const dict = {
   'contextPanel.browser.loadFailed': 'Bu sayfa yüklenemedi',
   'contextPanel.browser.waitingForServer': 'Dev server bekleniyor',
   'contextPanel.browser.waitingForServerHint': 'Sunucu henüz hazır değil. Hazır olduğu anda bu sayfa yüklenecek.',
-  'contextPanel.browser.tunnelFailed': 'Bu dev server\'a ulaşılamadı',
+  'contextPanel.browser.tunnelFailed': "Bu geliştirme sunucusuna bağlanılamadı",
   'contextPanel.browser.remoteLoopback.title': '{url} OpenChamber makinesinde çalışıyor',
   'contextPanel.browser.remoteLoopback.hint': 'Tarayıcı sekmesi orada çalışan sayfaları açamaz. OpenChamber masaüstü veya mobil uygulamasında açın.',
   'contextPanel.browser.tunnelFailedHint': '{url}, OpenChamber\'ın çalıştığı makinede çalışıyor ve onunla bağlantı kurulamadı. Kendi makinendeki hiçbir şey burada gösterilmiyor.',

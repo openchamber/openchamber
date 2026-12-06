@@ -45,7 +45,7 @@ test('shows one row per project, the offline and revoked states with their actio
       projects: [{ directory: '/home/me/app', name: 'app', identity: 'github.com/acme/app', defaultBranch: 'main', worktrees: [] }],
       satellite: [{ identity: 'github.com/acme/app', files: [], state: 'ready', directory: '/home/me/app', fetchedAt: recent, error: null }],
     }));
-    expect(host.textContent).toContain('Over SSH · 2.9.0 · can run 4 more agents');
+    expect(host.textContent).toContain('Over SSH · 2.9.0 · room for 4 more agent sessions');
     expect(host.textContent).toContain('1 project ready');
     const expander = [...host.querySelectorAll('button')].find((item) => item.textContent?.includes('Workshop'));
     await act(async () => expander?.click());

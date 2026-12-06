@@ -3,7 +3,9 @@ import { z } from 'zod';
 
 import { readDispatchOutcome } from '../dispatch-results/runtime.js';
 import type { DispatchResultsOptions } from '../dispatch-results/runtime.js';
+import { createMessageId } from '../dispatch-results/message.js';
 import { WORKFLOW_ANSWER_TOOL } from '../openchamber-control/actions.js';
+import { OPERATOR_CHILD_NOTE_SOURCE, remoteChildPlaceNote } from '../openchamber-sessions/create-session.js';
 import { OpenChamberControlError } from '../openchamber-control/error.js';
 import { isSessionNotFound } from '../openchamber-sessions/session-metadata-store.js';
 import { canonicalizeWith } from '../opencode/directory-canonicalization.js';
@@ -174,6 +176,17 @@ export const createWorkflowAgentSessions = ({
     }
   };
 
+  const tellRemotePlace = (sessionId: string, directory: string, hubLabel: string) => postSynthetic(sessionId, {
+    id: createMessageId(Date.now()),
+    text: remoteChildPlaceNote({ directory, hubLabel }),
+    description: "Part of another session's work",
+    metadata: { source: OPERATOR_CHILD_NOTE_SOURCE },
+    delivery: 'steer',
+    resume: false,
+  }).catch((error: Error) => {
+    console.warn(`[workflows] could not tell ${sessionId} where it works:`, error.message);
+  });
+
   const unsubscribe = globalEventHub.subscribeEvent((event) => {
     for (const payload of event?.translated?.() ?? []) {
       const status = statusEventSchema.safeParse(payload);
@@ -301,6 +314,7 @@ export const createWorkflowAgentSessions = ({
       const request = await plainSessionRequest({ createId, title, runId, remoteOwner, directory, agent, modelRef, defaults, allowTools, readOnly, canonical: (path) => canonicalizeWith(getSessionDirectoryCanonicalizer?.(), path) });
       const created = sessionSchema.parse(await client.session.create(request));
       await onSession(created.id);
+      if (remoteOwner) await tellRemotePlace(created.id, request.location?.directory ?? directory, remoteOwner.hubLabel);
       if (readOnly) await keepAgentReadLimits(client, created.id, created.agent, allowTools);
       if (signal.aborted) throw new WorkflowAgentStopped();
       return { sessionId: created.id, outcome: await prompt(client, created.id, text, signal, onPrompt, admission) };

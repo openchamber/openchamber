@@ -42,6 +42,15 @@ describe('createSession', () => {
     expect(input.metadata).toEqual({ openchamber: { kind: 'operator-child', remoteOwner } });
     expect(input.permissions.map((rule) => rule.action)).toEqual(['question', 'openchamber_secret', 'openchamber_report']);
     expect(client.session.synthetic.mock.calls[0][0]).toMatchObject({ resume: false, metadata: { source: OPERATOR_CHILD_NOTE_SOURCE, parentSessionID: 'ses_hubparent' } });
+    const { text } = client.session.synthetic.mock.calls[0][0];
+    expect(text).toContain('Your project folder here is /srv/app');
+    expect(text).toContain('A path that agent names is a path on Laptop');
+  });
+
+  it("does not tell a child on this computer about another computer's paths", async () => {
+    const client = fakeClient();
+    await createSession({ client, directory: '/repo/wt', operatorParentId: 'ses_operator' });
+    expect(client.session.synthetic.mock.calls[0][0].text).not.toContain('Your project folder here');
   });
 
   it('creates a session the user owns with no link, rule or note', async () => {

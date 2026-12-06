@@ -29,11 +29,11 @@ import { registerBrowserController } from '@/lib/browser/controlClient';
 import { suggestFromHistory } from '@/lib/browser/history';
 import { selectBrowserHistory, useBrowserHistoryStore } from '@/stores/useBrowserHistoryStore';
 import {
-  canOpenFrameExternally, DevTunnelUnavailableError, frameExternalUrl, isRemoteWebLoopbackUrl, opensPreviewOutsideTheApp,
+  canOpenFrameExternally, DevTunnelUnavailableError, frameExternalUrl, hubThatRefusedPreview, isRemoteWebLoopbackUrl, opensPreviewOutsideTheApp,
   resolveBrowsableUrl, resolveIframeBrowserUrl, shouldTunnelLoopbackUrl, toDisplayUrl, tunnelsInThisBrowser,
 } from '@/lib/browser/devTunnel';
 import { spaceIdOfLocation } from '@/lib/locations/location';
-import { unreachableTitleKey } from './previewPlaceHints';
+import { unreachableTitleKey, useMachineNameOf } from './previewPlaceHints';
 import { BrowserTunnelFailed } from './BrowserTunnelFailed';
 import { isPreviewFrameGuard, pushPreviewFrameGuard } from '@/lib/router/backGuard';
 import { useSpaceMarkLabel } from '@/lib/spaces/space-mark';
@@ -1013,11 +1013,15 @@ const IframeBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tabs
     isRemoteWebLoopbackUrl(startUrl, directory) && !tunnelsInThisBrowser(startUrl, directory) ? startUrl : '',
   );
   const [tunnelFailedUrl, setTunnelFailedUrl] = React.useState('');
-  const [previewOnlyOnHub, setPreviewOnlyOnHub] = React.useState<string | null>(null);
+  const [tunnelFailure, setTunnelFailure] = React.useState<{ onlyOnHub: string | null; retryable: boolean }>({ onlyOnHub: null, retryable: true });
   const failTunnel = React.useCallback((url: string, error: unknown) => {
     setTunnelFailedUrl(url);
-    setPreviewOnlyOnHub(error instanceof DevTunnelUnavailableError ? error.onlyOnHub : null);
+    setTunnelFailure(error instanceof DevTunnelUnavailableError
+      ? { onlyOnHub: error.onlyOnHub, retryable: error.retryable }
+      : { onlyOnHub: null, retryable: true });
   }, []);
+  const machineName = useMachineNameOf(directory);
+  const refusingHub = machineName !== null ? hubThatRefusedPreview() : null;
   const [resolvingTunnel, setResolvingTunnel] = React.useState(false);
   const navigationId = React.useRef(0);
   const frameGuard = React.useRef<{ id: string; url: string } | null>(null);
@@ -1190,18 +1194,20 @@ const IframeBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tabs
       />
       <div className="relative min-h-0 flex-1 bg-background">
         {tunnelFailedUrl ? (
-          <BrowserTunnelFailed directory={directory} url={tunnelFailedUrl} onlyOnHub={previewOnlyOnHub} onRetry={() => loadAddress(tunnelFailedUrl)} />
+          <BrowserTunnelFailed directory={directory} url={tunnelFailedUrl} onlyOnHub={tunnelFailure.onlyOnHub} onRetry={tunnelFailure.retryable ? () => loadAddress(tunnelFailedUrl) : undefined} />
         ) : resolvingTunnel ? (
           <div className="absolute inset-0 flex items-center justify-center bg-background">
             <Spinner className="size-5 text-muted-foreground" aria-label={t('common.loading')} />
           </div>
+        ) : unreachableUrl && refusingHub ? (
+          <BrowserTunnelFailed directory={directory} url={unreachableUrl} onlyOnHub={refusingHub} />
         ) : unreachableUrl ? (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-background p-6 text-center">
             {insideSpace ? (
               <Icon name="instance" className="size-8 text-muted-foreground opacity-70" aria-hidden="true" />
             ) : null}
             <span className="typography-ui-header text-foreground">
-              {t(unreachableTitleKey(directory), { url: browserUrlLabel(unreachableUrl) })}
+              {t(unreachableTitleKey(directory), { url: browserUrlLabel(unreachableUrl), machine: machineName ?? '' })}
             </span>
             <span className="typography-micro text-muted-foreground">
               {t('contextPanel.browser.remoteLoopback.hint')}

@@ -180,7 +180,7 @@ export function createDelegation({ host, delegations, readIdentity }: {
     const created = createdSchema.safeParse(await control(node.id, 'session.create', forwarded));
     if (!created.success) throw new OpenChamberControlError(`${node.name} answered the new session in a shape this hub does not read`, 502);
     const target: ResolvedTarget = { kind: 'node', nodeId: node.id, name: node.name, chosenBy };
-    const answer = { ...created.data, directory: nodeKeyOf(node.id, created.data.directory), target };
+    const answer = { ...created.data, directory: nodeKeyOf(node.id, created.data.directory), workDirectory: created.data.directory, target };
     if ((!owned && !returnResult) || !parentSessionId) return answer;
     const scheduled = returnResult && created.data.promptDispatched === true;
     if (!owned && !scheduled) return { ...answer, resultDelivery: RESULT_NOT_SCHEDULED };

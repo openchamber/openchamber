@@ -78,6 +78,7 @@ const {
   isPreviewUnreachableFromHere,
   canOpenFrameExternally,
   frameExternalUrl,
+  hubThatRefusedPreview,
   opensPreviewOutsideTheApp,
   tunnelsInThisBrowser,
   toDisplayUrl,
@@ -410,10 +411,13 @@ describe('loopback navigations against a remote instance', () => {
     expect(asked).toEqual([[MACHINE, 4320]]);
 
     expect(resolveBrowsableUrl('http://localhost:4321/', MACHINE, answer(403, '{"code":"preview_not_local"}'))).rejects.toBeInstanceOf(DevTunnelUnavailableError);
-    const refused = await resolveBrowsableUrl('http://localhost:4321/', MACHINE, answer(403, '{"code":"preview_not_local","hub":"studio"}')).catch((error: unknown) => error);
-    expect(refused instanceof DevTunnelUnavailableError ? refused.onlyOnHub : 'not refused').toBe('studio');
-    const offline = await resolveBrowsableUrl('http://localhost:4321/', MACHINE, answer(503, '{"code":"node_unreachable"}')).catch((error: unknown) => error);
-    expect(offline instanceof DevTunnelUnavailableError ? offline.onlyOnHub : 'not refused').toBeNull();
+    const failure = (status: number, body: string) => resolveBrowsableUrl('http://localhost:4321/', MACHINE, answer(status, body)).then(
+      () => 'resolved',
+      (error: unknown) => (error instanceof DevTunnelUnavailableError ? { onlyOnHub: error.onlyOnHub, retryable: error.retryable } : 'other'),
+    );
+    expect(await failure(503, '{"code":"node_unreachable"}')).toEqual({ onlyOnHub: null, retryable: true });
+    expect(await failure(404, '{"code":"node_not_found"}')).toEqual({ onlyOnHub: null, retryable: false });
+    expect(tunnelsInThisBrowser('http://localhost:4320/', MACHINE)).toBe(true);
   });
 
   test('Open in browser waits for a machine\'s listener and opens a fresh one, never the bare loopback address', async () => {
@@ -439,6 +443,20 @@ describe('loopback navigations against a remote instance', () => {
     expect(isPreviewUnreachableFromHere(MACHINE)).toBe(true);
     expect(opensPreviewOutsideTheApp(MACHINE)).toBe(false);
     expect(resolveIframeBrowserUrl('http://localhost:4320/', MACHINE)).toBe('');
+  });
+
+  test('a browser that only looks like the hub\'s own computer stops asking once the hub refuses, with no retry offered', async () => {
+    apiBaseUrl = '';
+    asDesktop(false);
+    expect(tunnelsInThisBrowser('http://localhost:4320/', MACHINE)).toBe(true);
+    const refused = await resolveBrowsableUrl('http://localhost:4320/', MACHINE, async () => new Response('{"code":"preview_not_local","hub":"laptop"}', { status: 403 }))
+      .catch((error: unknown) => error);
+    expect(refused instanceof DevTunnelUnavailableError ? { onlyOnHub: refused.onlyOnHub, retryable: refused.retryable } : 'other')
+      .toEqual({ onlyOnHub: 'laptop', retryable: false });
+    expect(hubThatRefusedPreview()).toBe('laptop');
+    expect(tunnelsInThisBrowser('http://localhost:4320/', MACHINE)).toBe(false);
+    expect(isPreviewUnreachableFromHere(MACHINE)).toBe(true);
+    expect(opensPreviewOutsideTheApp(MACHINE)).toBe(false);
   });
 
   test('public pages are unaffected in a hosted web runtime', () => {

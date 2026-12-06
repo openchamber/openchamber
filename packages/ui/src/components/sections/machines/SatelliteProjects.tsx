@@ -9,6 +9,7 @@ import { openExternalUrl } from '@/lib/url';
 import { cn } from '@/lib/utils';
 import { BindProjectDialog } from './BindProjectDialog';
 import { machineRequestErrorText } from './machine-error';
+import { browserCanOpen } from './machine-row-text';
 import { isSatelliteFresh, satelliteTone, signInHostOf } from './satellite-readiness';
 
 interface SatelliteProjectsProps {
@@ -23,7 +24,8 @@ export function SatelliteProjects({ machine, onChange }: SatelliteProjectsProps)
   const [binding, setBinding] = React.useState(false);
   const [removing, setRemoving] = React.useState<string | null>(null);
   const online = machine.reach === 'online';
-  const openUrl = machine.routes.find((route) => route.kind === 'direct')?.url ?? undefined;
+  const directUrl = machine.routes.find((route) => route.kind === 'direct')?.url ?? undefined;
+  const openUrl = directUrl && browserCanOpen(directUrl, globalThis.location?.hostname ?? '') ? directUrl : undefined;
   const now = Date.now();
 
   const replace = (satellite: SatelliteProject[]) => onChange(machine.id, (previous) => previous && { ...previous, satellite });
@@ -71,7 +73,7 @@ export function SatelliteProjects({ machine, onChange }: SatelliteProjectsProps)
               {project.state === 'needs_sign_in' && (
                 <div className="flex flex-wrap items-center gap-x-2 typography-meta text-[var(--status-warning-text)]">
                   <span dir="auto">{t('settings.machines.satellite.signIn', { host: signInHostOf(project.identity), machine: machine.name })}</span>
-                  {openUrl && <Button type="button" variant="link" size="xs" className="h-auto px-0" onClick={() => void openExternalUrl(openUrl)}>{t('settings.machines.open')}</Button>}
+                  {openUrl && <Button type="button" variant="link" size="xs" className="h-auto px-0" onClick={() => void openExternalUrl(openUrl)}>{t('settings.machines.openTab')}</Button>}
                 </div>
               )}
               {project.state === 'failed' && project.error && (

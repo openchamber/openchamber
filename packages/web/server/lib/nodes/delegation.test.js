@@ -186,6 +186,7 @@ describe('starting a session on a machine', () => {
     expect(result).toMatchObject({
       sessionId: 'ses_island1',
       directory: `/nodes/${ISLAND.id}/srv/app`,
+      workDirectory: '/srv/app',
       target: { kind: 'node', nodeId: ISLAND.id, name: 'island', chosenBy: 'caller' },
       resultDelivery: { status: 'pending' },
     });

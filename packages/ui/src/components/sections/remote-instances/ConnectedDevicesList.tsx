@@ -76,8 +76,9 @@ export function ConnectedDevicesList({ clients, pending, loading, onRevoke, onCa
         const createdMs = Date.parse(client.createdAt);
         const isOnline = !client.revokedAt && (isThisDevice || (Number.isFinite(lastUsedMs) && Date.now() - lastUsedMs < ONLINE_WINDOW_MS));
         const name = names.get(client.id) ?? client.label;
+        const isHub = client.clientKind === 'hub';
         const statusText = client.revokedAt
-          ? t('settings.remoteInstances.clientAuth.state.revoked')
+          ? isHub ? t('settings.machines.devices.hubRevoked', { name }) : t('settings.remoteInstances.clientAuth.state.revoked')
           : isOnline && Number.isFinite(createdMs)
             ? t('settings.machines.devices.usesSince', { time: time(createdMs, Date.now() - createdMs > 86_400_000) })
             : Number.isFinite(lastUsedMs)
@@ -89,6 +90,7 @@ export function ConnectedDevicesList({ clients, pending, loading, onRevoke, onCa
             <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
               <span className={cn('size-1.5 shrink-0 rounded-full', client.revokedAt ? 'bg-muted-foreground/20' : isOnline ? 'bg-[var(--status-success)]' : 'bg-muted-foreground/30')} />
               <p dir="auto" className="typography-ui-label text-foreground truncate">{name}</p>
+              {isHub ? <span className="typography-micro text-muted-foreground shrink-0">· {t('settings.machines.devices.hubAccess')}</span> : null}
               {platform ? <span className="typography-micro text-muted-foreground oc-tile-inset px-1 rounded shrink-0 leading-none pb-px">{platform}</span> : null}
               {isThisDevice ? <span className="typography-micro text-muted-foreground oc-tile-inset px-1 rounded shrink-0 leading-none pb-px">{t('settings.remoteInstances.clientAuth.state.thisDevice')}</span> : null}
               <span className={cn('typography-micro truncate', isOnline ? 'text-[var(--status-success)]' : 'text-muted-foreground')}>{statusText}</span>

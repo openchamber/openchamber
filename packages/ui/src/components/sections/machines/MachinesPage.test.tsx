@@ -97,7 +97,7 @@ test('shows machine status and enrollment errors, and only requests SSH installa
   try {
     await act(async () => root.render(<I18nProvider><MachinesPage /></I18nProvider>));
     expect(host.textContent).toContain('No machines yet.');
-    expect(host.querySelector<HTMLInputElement>('input[aria-label="Agents other windows may run here"]')?.value).toBe('4');
+    expect(host.querySelector<HTMLInputElement>('input[aria-label="Concurrent agent sessions"]')?.value).toBe('4');
 
     await click('Add machine');
     const link = document.querySelector<HTMLTextAreaElement>('textarea[name="link"]');
@@ -110,7 +110,7 @@ test('shows machine status and enrollment errors, and only requests SSH installa
     expect(dialogStatus()?.textContent).toBe('The server sent a new error');
     await click('Add');
     expect(host.textContent).toContain('Workshop');
-    expect(host.textContent).toContain('On your network · 2.0.0 · can run 3 more agents');
+    expect(host.textContent).toContain('On your network · 2.0.0 · room for 3 more agent sessions');
     expect(host.textContent).toContain('Lab revoked this connection');
     const row = [...host.querySelectorAll('button')].find((item) => item.textContent?.includes('Workshop'));
     if (!row) throw new Error('Missing project expander');

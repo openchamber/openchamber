@@ -68,7 +68,7 @@ test('shows each kept project with its state, asks to sign in on the machine, an
     expect(rowOf('github.com/acme/site')?.textContent).toContain('Not fetched for an hour');
     expect(rowOf('gitlab.com/acme/private')?.textContent).toContain('Needs sign-in');
     expect(rowOf('gitlab.com/acme/private')?.textContent).toContain('Sign in to gitlab.com on Workshop');
-    expect(rowOf('gitlab.com/acme/private')?.textContent).toContain('Open in its own window');
+    expect(rowOf('gitlab.com/acme/private')?.textContent).not.toContain('Open in a new tab');
     expect(rowOf('example.com/acme/broken')?.textContent).toContain('Could not resolve host: example.com');
     expect(rowOf('example.com/acme/files')?.textContent).toContain('Files not delivered');
     expect(rowOf('example.com/acme/files')?.textContent).toContain('config/.env: The machine did not confirm writing this file');
