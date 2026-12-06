@@ -2,10 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const credential = vi.fn();
 const context = vi.fn();
+const connected = vi.fn();
 
+vi.mock('../../../opencode/auth.js', () => ({ readOpenCodeCredentials: async () => ({}) }));
 vi.mock('./auth.js', () => ({
   findClaudeCredential: () => credential(),
-  loadClaudeCredential: async () => credential(),
+  isClaudeConnected: () => connected(),
   readClaudeCredentialContext: () => context(),
 }));
 
@@ -51,6 +53,7 @@ beforeEach(() => {
   resetClaudeQuotaCache();
   credential.mockReturnValue(CREDENTIAL);
   context.mockReturnValue({ configDir: null, error: null });
+  connected.mockReturnValue(true);
 });
 
 afterEach(() => {
@@ -66,6 +69,24 @@ describe('Claude quota provider', () => {
     expect(result.configured).toBe(false);
     expect(result.ok).toBe(false);
     expect(result.usage).toBeNull();
+  });
+
+  it('stays hidden while no Claude provider is connected, whatever the Claude home says', async () => {
+    connected.mockReturnValue(false);
+    credential.mockClear();
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    for (const selection of [
+      { configDir: null, error: null },
+      { configDir: '/selected', error: null },
+      { configDir: null, error: 'Cannot read Claude usage environment settings.' },
+    ]) {
+      context.mockReturnValue(selection);
+      expect(isConfigured({})).toBe(false);
+      expect(await fetchQuota()).toMatchObject({ ok: false, configured: false, usage: null });
+    }
+    expect(credential).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('returns windows and the plan label from the credential', async () => {

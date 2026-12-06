@@ -520,10 +520,14 @@ and desktop, not by mobile or VS Code; those use the shared MCP Settings page.
 ### Claude sign-in on Usage
 
 Claude usage reads Claude Code's own login on the server machine, which the
-Providers page cannot add. When Claude reports not configured, the Usage page
-shows `usage/ClaudeCodeSignIn.tsx` in its warning instead of the "go to
-Providers" text. With the opencode-claude plugin installed it mounts the
-plugin's `claude-code` integration sign-in through the shared
+Providers page cannot add. When Claude reports not configured and a Claude
+provider (`anthropic`, `claude`, `claude-agent`, `claude-code`) has a
+connection in OpenCode, the Usage page shows `usage/ClaudeCodeSignIn.tsx` in
+its warning instead of the "go to Providers" text. With no such connection the
+server never reads the Claude Code login, so the page keeps the "go to
+Providers" text: signing in to Claude Code would change nothing. With the
+opencode-claude plugin installed it mounts the plugin's `claude-code`
+integration sign-in through the shared
 `providers/ProviderOAuthMethods.tsx` and re-reads Claude usage once it
 finishes. Without the plugin, or when the integration list cannot be read, it
 shows the `claude auth login` command, which works in both cases.
