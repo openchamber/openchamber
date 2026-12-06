@@ -1,3 +1,5 @@
+import { accountsEnabled } from '../openchamber-account/endpoint.js';
+import { answerAccountsOff } from '../openchamber-account/off-switch.js';
 import crypto from 'crypto';
 import { z } from 'zod';
 import type { Application, Request, Response } from '../shared/http-contracts.js';
@@ -95,6 +97,10 @@ const sameSecret = (left: string, right: string) => {
 };
 
 export const registerAccountLoginRoutes = (app: Application, dependencies: AccountLoginRouteDependencies) => {
+  if (!accountsEnabled()) {
+    answerAccountsOff(app, '/auth/account');
+    return;
+  }
   const { accountLogin, advertisedOrigins, classifyRequestScope, uiSessionsEnabled, issueUiSession, issueTunnelSession, authorizeTunnelAccounts, now = Date.now } = dependencies;
   const tunnelAccountHolds = (account: RequestAccount) => account.browserDeviceId !== undefined
     && accountLogin.isCurrent(account.accountId, account.accessEpoch) && accountLogin.browsers.wasLive(account.accountId, account.browserDeviceId);

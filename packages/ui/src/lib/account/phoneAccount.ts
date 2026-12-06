@@ -1,3 +1,4 @@
+import { phoneAccountApiUrl } from './phoneAccountSwitch';
 import { checkRoutes, connectReadiness, type DeviceKeyAccess } from '@openchamber/account-core';
 import { z } from 'zod';
 
@@ -16,10 +17,9 @@ import { createPhonePush } from './phonePush';
 import { loadStoredPushToken } from '@/apps/mobilePushTokens';
 import { MOBILE_CONNECTIONS_CHANGED_EVENT } from '@/apps/mobileConnections';
 
-const builtUrl = z.string().url().safeParse(import.meta.env.OPENCHAMBER_ACCOUNT_API_URL);
 const builtProductionUrl = z.string().url().safeParse(import.meta.env.OPENCHAMBER_ACCOUNT_PRODUCTION_API_URL);
 const buildConfig = {
-  url: builtUrl.success ? builtUrl.data : null,
+  get url() { return phoneAccountApiUrl(); },
   productionUrl: builtProductionUrl.success ? builtProductionUrl.data : '',
 };
 

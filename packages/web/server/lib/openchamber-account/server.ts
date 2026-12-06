@@ -6,7 +6,8 @@ import { fetchWithOutboundProxy } from '../outbound-proxy.js';
 import type { RelayKeyStore } from '../relay/key-store.js';
 import { deriveServerId, getOrCreateRelaySigningKeypair, signRelayMessage } from '../relay/signing-key.js';
 import { accountDeviceInfo } from './device.js';
-import { PRODUCTION_ACCOUNT_API_URL, resolveAccountApiUrl } from './endpoint.js';
+import { accountsEnabled, PRODUCTION_ACCOUNT_API_URL, resolveAccountApiUrl } from './endpoint.js';
+import { answerAccountsOff } from './off-switch.js';
 import { createOpenChamberAccountRuntime, type AccountAccessEvent, type AccountChangedEvent, type OpenChamberAccountRuntime } from './runtime.js';
 import { createHostEndpoints } from './host-endpoints.js';
 import { createAccountPush, type AccountPush } from './push.js';
@@ -54,7 +55,7 @@ export const startServerAccountRuntime = ({ dataDir, appVersion, broadcast, cryp
     },
     onSignedOut,
   });
-  runtime.start();
+  if (accountsEnabled()) runtime.start();
   return runtime;
 };
 
@@ -125,6 +126,11 @@ export const attachServerAccount = ({ app, account, keys, members, channels, cli
   readSettings: () => Promise<object>;
   localPort: () => number;
 }) => {
+  if (!accountsEnabled()) {
+    answerAccountsOff(app, '/api/openchamber-account');
+    const idleWake = createRelayWake({ relay: relayService, onWake: () => undefined });
+    return { wake: idleWake, dispose: () => idleWake.dispose() };
+  }
   registerOpenChamberAccountRoutes(app, account, keys, mayRequestConnectGrant({ isCurrent: accountIsCurrent(() => account) }));
   void clientRevoker.revokeUnprovenAccountClients().catch((error) => console.warn('[openchamber-account] could not revoke account clients without a device proof:', error instanceof Error ? error.message : error));
   const accountWake = attachAccountWake({ account, relayService, channels });

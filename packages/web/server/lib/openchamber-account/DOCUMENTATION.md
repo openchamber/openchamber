@@ -279,6 +279,18 @@ grant redeem route belong to `client-auth`; push sealing and sending belong to
 
 ## Decisions
 
+### Why accounts are off unless an account API is configured
+
+`accountsEnabled()` (`endpoint.ts`) is true only when `resolveAccountApiUrl` returns an address: `OPENCHAMBER_ACCOUNT_API_URL`, or the production address when `ACCOUNTS_LAUNCHED` is true. When it is false, the server starts none of the account machinery and registers none of its routes, checked where each part starts rather than in `runtime.ts`:
+
+- the account runtime and the account keys runtime are created but never started (no timers, no policy watch, no heartbeat, no announcement broadcast);
+- `/api/openchamber-account`, `/api/client-auth/account-grant` and `/auth/account` answer 404 `{ code: 'not_launched' }` from `answerAccountsOff` (`off-switch.ts`), so no request falls through to the OpenCode proxy, and the UI reads that answer as accounts not available;
+- account sync registers no routes and starts no engine (the separate `OPENCHAMBER_ACCOUNT_SYNC_DEV_CONFIG` still works);
+- the page inbox is not attached, a share recipient written as an email is an ordinary link recipient, and the agent's share tool texts do not mention accounts;
+- the machines hub creates no account machines source and answers its account routes, and a machine's account provisioning routes, 404.
+
+`off-switch.test.js` holds this: no timer, no request and no broadcast from the account runtimes, and every account path answers 404. The web test suite runs with `OPENCHAMBER_ACCOUNT_API_URL=http://127.0.0.1:9` so the other tests exercise the account code without reaching a network.
+
 ### Why connect grants need the desktop window or an account session
 
 A grant lets its holder mint a client token on the owner's other machines.

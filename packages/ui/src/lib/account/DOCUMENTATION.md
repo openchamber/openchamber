@@ -37,3 +37,8 @@ Requests to add a device and pages from people reach a phone only as notificatio
 ### Why the welcome screen shows a signed-in account with no machines
 
 A phone signed in to an account that has no machine to connect to still shows the account under "From your account", with "No machines yet", and the row opens Account in a full-screen surface. Hiding the section left the person no sign that they were signed in and no way to Account without a server.
+
+### Why the phone's account API comes from a link and not only from the build
+
+A phone build has no environment, so `phoneAccountApiUrl()` (`phoneAccountSwitch.ts`) takes the account API from local storage first and from the build (`import.meta.env.OPENCHAMBER_ACCOUNT_API_URL`) second. The link `openchamber://account-api?url=<https URL>` stores an `https` origin on `openchamber.dev` or one of its subdomains and reloads the app; `openchamber://account-api?off` stores `off`, which wins over the build. Any other host is refused, so a link cannot point the phone's sign-in at a foreign service. With no address, the phone backend reports accounts not available, the account keys runtime is not started, and nothing account-related shows; enterprise policy still turns accounts off whatever the switch says.
+

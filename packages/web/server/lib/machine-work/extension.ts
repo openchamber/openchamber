@@ -1,3 +1,5 @@
+import { accountsEnabled } from '../openchamber-account/endpoint.js';
+import { answerAccountsOff } from '../openchamber-account/off-switch.js';
 import { z } from 'zod';
 
 import type { MachinesExtension, MachinesHubAccess } from '../nodes/wiring.js';
@@ -37,12 +39,18 @@ export const machineWorkExtension = ({ accountKeys, validateDirectory, exportSes
     },
     accountKeys,
   });
-  const accountMachines = createAccountMachines({ hub, account: accountRuntime, keys: accountKeys, isBlocked: areRemoteMachinesBlocked });
-  accountMachines.start();
+  const accountMachines = accountsEnabled() ? createAccountMachines({ hub, account: accountRuntime, keys: accountKeys, isBlocked: areRemoteMachinesBlocked }) : null;
+  accountMachines?.start();
   return {
     guard: work.guardMovedSessions,
-    beforeRelayDial: (route) => accountMachines.wake(route.serverId),
+    beforeRelayDial: async (route) => { await accountMachines?.wake(route.serverId); },
     registerRoutes: (app, express) => {
+      if (!accountMachines) {
+        answerAccountsOff(app, `${NODES_ROUTE}/account-machines`);
+        work.registerRoutes(app, express);
+        registerMachineIntakeRoutes(app, { express, registerProject, readProjects: hub.readProjectPaths });
+        return;
+      }
       app.get(`${NODES_ROUTE}/account-machines`, async (_req, res) => {
         res.setHeader('Cache-Control', 'no-store');
         if (areRemoteMachinesBlocked()) return res.status(403).json({ error: REMOTE_MACHINES_BLOCKED_ERROR, code: 'enterprise_mode' });

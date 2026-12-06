@@ -19,7 +19,8 @@ export type DeepLinkIntent =
   | { type: 'changes'; path?: string; staged?: boolean }
   | { type: 'view'; target: ViewTarget }
   | { type: 'pages' }
-  | { type: 'account-link'; link: AccountLink };
+  | { type: 'account-link'; link: AccountLink }
+  | { type: 'account-api'; apiUrl: string | null };
 
 const trimSlashes = (value: string): string => value.replace(/^\/+|\/+$/g, '');
 
@@ -53,6 +54,11 @@ export function parseDeepLink(raw: string | null | undefined): DeepLinkIntent | 
   const query = url.searchParams;
 
   switch (route) {
+    case 'account-api': {
+      if (query.has('off')) return { type: 'account-api', apiUrl: null };
+      const apiUrl = query.get('url')?.trim() ?? '';
+      return apiUrl ? { type: 'account-api', apiUrl } : null;
+    }
     case 'add-device':
     case 'join-account': {
       const link = parseAccountLink(raw);

@@ -20,6 +20,8 @@ export const resolveAccountApiUrl = (env: Record<string, string | undefined>): s
   return ACCOUNTS_LAUNCHED ? PRODUCTION_ACCOUNT_API_URL : null;
 };
 
+export const accountsEnabled = (env: Record<string, string | undefined> = process.env) => resolveAccountApiUrl(env) !== null;
+
 export const ACCOUNT_RELAY_URL_ENV = 'OPENCHAMBER_ACCOUNT_RELAY_URL';
 
 export const resolveAccountRelayUrl = (apiUrl: string, env: Record<string, string | undefined>): string | null => accountRelayOrigin(apiUrl, env[ACCOUNT_RELAY_URL_ENV] ?? null);

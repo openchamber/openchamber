@@ -1,3 +1,4 @@
+import { accountsEnabled } from '../openchamber-account/endpoint.js';
 import { z } from 'zod';
 
 import { OpenChamberControlError } from '../openchamber-control/error.js';
@@ -51,6 +52,7 @@ export type ShareRecipientInput = { label: string; email: string | null };
 export type SharePlanStep = { id: string; title: string; detail: string | null };
 
 const readRecipient = (raw: string): ShareRecipientInput => {
+  if (!accountsEnabled()) return { label: raw, email: null };
   const named = /^(.*?)\s*<([^<>]+)>$/.exec(raw);
   if (named) {
     const email = (named[2] ?? '').trim().toLowerCase();
@@ -129,7 +131,9 @@ export const SHARE_TOOL_PARAMETER = {
       minItems: 1,
       maxItems: SHARE_MAX_RECIPIENTS,
       items: { type: 'string', maxLength: SHARE_MAX_RECIPIENT_LENGTH },
-      description: 'One per person, as the user said it: a name, an email, or "Name <email>". With an email it goes to that person\'s OpenChamber account instead of a link and PIN',
+      description: accountsEnabled()
+        ? 'One per person, as the user said it: a name, an email, or "Name <email>". With an email it goes to that person\'s OpenChamber account instead of a link and PIN'
+        : 'One per person, as the user said it',
     },
     summary: { type: 'string', maxLength: SHARE_MAX_SUMMARY_LENGTH, description: 'html only: one line on what the page asks' },
     expectAnswer: { type: 'boolean', description: 'false: read-only page' },

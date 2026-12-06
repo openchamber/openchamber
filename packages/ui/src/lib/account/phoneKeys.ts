@@ -1,3 +1,4 @@
+import { phoneAccountApiUrl } from './phoneAccountSwitch';
 import {
   createAccountKeysRuntime,
   KeysUnreadableError,
@@ -161,7 +162,7 @@ export const phoneKeysRuntime = (): AccountKeysRuntime => {
       every: (callback, ms) => everyDelay(ms, callback),
     },
   });
-  created.start();
+  if (phoneAccountApiUrl()) created.start();
   runtime = created;
   return created;
 };

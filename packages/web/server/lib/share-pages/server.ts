@@ -1,3 +1,4 @@
+import { accountsEnabled } from '../openchamber-account/endpoint.js';
 import { isEnterpriseMode } from '../enterprise-mode.js';
 import { resolveAccountRelayUrl } from '../openchamber-account/endpoint.js';
 import type { AccountStatus } from '../openchamber-account/runtime.js';
@@ -78,6 +79,7 @@ export const startSharePages = ({ crypto, fsPromises, path, dataDir, relayKeySto
   const attachAccounts = ({ keys: source, account, onSignedOut }: {
     keys: AccountPageKeys; account: { status(): AccountStatus }; onSignedOut: (listener: (accountId: string) => void) => void;
   }) => {
+    if (!accountsEnabled()) return;
     keys = source;
     accountStatus = () => account.status();
     onSignedOut((accountId) => {

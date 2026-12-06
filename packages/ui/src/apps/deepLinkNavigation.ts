@@ -1,3 +1,4 @@
+import { setPhoneAccountSwitch } from '@/lib/account/phoneAccountSwitch';
 import { useAccountLinkStore } from '@/lib/account/accountLinkStore';
 import React from 'react';
 import { z } from 'zod';
@@ -114,6 +115,9 @@ const execute = (intent: NavigationIntent): boolean => {
       void openSession(sessionId, { directory: intent.directory ?? null }).then(() => openWorkflowRunFromLink(sessionId, workflowRunId));
       return true;
     }
+
+    case 'account-api':
+      return true;
 
     case 'tracker-item':
       requestTrackerItemOpen({ url: intent.url, directory: intent.directory ?? null });
@@ -262,6 +266,10 @@ let offlinePages: (() => void) | null = null;
 const isAccountSettings = (intent: NavigationIntent): boolean => intent.type === 'settings' && intent.section === 'account';
 
 const applyDeepLinkIntent = (intent: NavigationIntent): void => {
+  if (intent.type === 'account-api') {
+    if (setPhoneAccountSwitch(intent.apiUrl)) window.location.reload();
+    return;
+  }
   if (openWelcomeAccount && isAccountSettings(intent)) {
     openWelcomeAccount();
     return;

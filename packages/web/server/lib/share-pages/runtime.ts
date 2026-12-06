@@ -1,3 +1,4 @@
+import { accountsEnabled } from '../openchamber-account/endpoint.js';
 import { createMessageId } from '../dispatch-results/runtime.js';
 import { OpenChamberControlError, controlErrorFields } from '../openchamber-control/error.js';
 import type { Request } from '../shared/http-contracts.js';
@@ -256,7 +257,7 @@ export const createSharePagesRuntime = ({
     const existing = await store.get(id);
     if (existing) return { recipients: existing.recipients.map(({ label }) => label), expiresAt: existing.expiresAt };
     if (share.recipients.some(({ email }) => email)) {
-      if (!accounts) throw new OpenChamberControlError('Sending pages to people\'s accounts is not available on this server; name them without an email', 503);
+      if (!accounts || !accountsEnabled()) throw new OpenChamberControlError('Sending pages to people\'s accounts is not available on this server; name them without an email', 503);
       if (!accounts.available()) throw accountEnterpriseRefusal();
     }
     const createdAt = now();

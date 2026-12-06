@@ -1,3 +1,4 @@
+import { accountsEnabled } from '../openchamber-account/endpoint.js';
 import { nodeCompression } from '../account-sync/compression.js';
 import { createCutoverBuilder } from '../account-sync/rotation.js';
 import { createHttpSyncTransport } from '../account-sync/transport.js';
@@ -76,7 +77,7 @@ export const startServerAccountKeys = ({ dataDir, appVersion, credentials, chann
     };
   }
   const runtime = createAccountKeysRuntime(runtimeOptions);
-  runtime.start();
+  if (accountsEnabled()) runtime.start();
   return runtime;
 };
 
@@ -135,7 +136,7 @@ export const startServerAccounts = ({ dataDir, appVersion, broadcast, forgetSync
       return () => signedOutListeners.delete(listener);
     },
     registerRoutes(app: Application) {
-      registerAccountKeysRoutes(app, started);
+      if (accountsEnabled()) registerAccountKeysRoutes(app, started);
     },
     stop() {
       started.stop();

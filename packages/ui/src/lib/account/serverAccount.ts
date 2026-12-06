@@ -27,8 +27,12 @@ const describeFailure = async (response: Response): Promise<AccountRequestError>
   }
 };
 
-const readStatus = async (response: Response): Promise<AccountStatus> => {
-  if (!response.ok) throw new AccountActionError(await describeFailure(response));
+export const readStatus = async (response: Response): Promise<AccountStatus> => {
+  if (!response.ok) {
+    const failure = await describeFailure(response);
+    if (response.status === 404 && failure.kind === 'unavailable') return { available: false, reason: 'not_launched' };
+    throw new AccountActionError(failure);
+  }
   return accountStatusSchema.parse(await response.json());
 };
 

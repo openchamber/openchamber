@@ -1,3 +1,5 @@
+import { accountsEnabled } from '../openchamber-account/endpoint.js';
+import { answerAccountsOff } from '../openchamber-account/off-switch.js';
 import { createAccountGrantRedeemer } from './account-grant.js';
 import { REDEEM_RATE_LIMIT_MAX_ATTEMPTS } from './redeem-rate-limit.js';
 import type { AccountGrantRedemptionInput, VerifyAccountGrant } from './account-grant.js';
@@ -31,6 +33,10 @@ interface AccountGrantRouteDependencies {
 }
 
 export const registerAccountGrantRoutes = (app: Application, dependencies: AccountGrantRouteDependencies) => {
+  if (!accountsEnabled()) {
+    answerAccountsOff(app, '/api/client-auth/account-grant');
+    return;
+  }
   const { express, rateLimiter, requestIp, readBody, requestOrigin, removeClientPushDevices, reconcileRelay, getServerLabel } = dependencies;
   const redeemAccountGrant = createAccountGrantRedeemer({
     createClient: dependencies.createClient,

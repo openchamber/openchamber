@@ -1,3 +1,4 @@
+import { accountsEnabled } from '../openchamber-account/endpoint.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { inspectLocalImage } from '../markdown-image-grants/inspect-image.js';
@@ -171,7 +172,9 @@ export const isAgentPrompt = (metadata: AgentPromptInput['metadata']) => {
   return [fields(fields(record?.openchamber)?.promptedBy)?.sessionID, fields(record?.schedule)?.id].some((value) => isText(value) && value.trim() !== '');
 };
 
-const SHARED_NOTE = "Shown to the user in the chat with a card per recipient. A person named with an email gets it in their OpenChamber account; for anyone else the user copies a link and PIN and sends them; you never get them. Each answer arrives later in this session as an <openchamber-share-answer> message. End your turn or go on with other work; don't wait, poll or ask the user to paste the answer.";
+const SHARED_NOTE_ACCOUNTS = "A person named with an email gets it in their OpenChamber account; for anyone else the user copies a link and PIN and sends them; you never get them.";
+
+const SHARED_NOTE = "Shown to the user in the chat with a card per recipient. " + (accountsEnabled() ? SHARED_NOTE_ACCOUNTS : "The user copies a link and PIN for each and sends them; you never get them.") + " Each answer arrives later in this session as an <openchamber-share-answer> message. End your turn or go on with other work; don't wait, poll or ask the user to paste the answer.";
 
 const SHARED_MESSAGE_NOTE = "Shown to the user in the chat as a draft with a card per recipient; nothing is sent until the user sends it from the card, possibly with edited text. Each reply arrives later in this session as an <openchamber-share-answer> message. End your turn or go on with other work; don't wait, poll or ask the user to paste the reply.";
 

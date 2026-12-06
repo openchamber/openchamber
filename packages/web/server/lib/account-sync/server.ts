@@ -1,3 +1,4 @@
+import { accountsEnabled } from '../openchamber-account/endpoint.js';
 import { createHash, hkdfSync } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -188,7 +189,7 @@ export const createAccountSyncServer = (options: AccountSyncServerOptions) => {
       return;
     }
     const provider = options.keys;
-    if (!provider) return;
+    if (!provider || !accountsEnabled(options.env ?? process.env)) return;
     const offChannel = provider.onChannel((accountId, message) => {
       if (!running || running.accountId !== accountId) return;
       if (message.t === 'sync') running.requestPull(message.namespace);
@@ -227,6 +228,7 @@ export const createAccountSyncServer = (options: AccountSyncServerOptions) => {
   };
 
   const registerRoutes = (app: Application) => {
+    if (!accountsEnabled(options.env ?? process.env) && !readDevSyncConfig(options.env)) return;
     app.post('/api/openchamber-account/sync/export', parseJson, async (req, res) => {
       res.set('Cache-Control', 'no-store');
       const current = running;

@@ -1,3 +1,5 @@
+import { accountsEnabled } from '../openchamber-account/endpoint.js';
+import { ACCOUNTS_OFF_ERROR } from '../openchamber-account/off-switch.js';
 import { parseAccountLink, type AccountKeysRuntime } from '@openchamber/account-core';
 
 import { areRemoteMachinesBlocked, REMOTE_MACHINES_BLOCKED_ERROR } from '../enterprise-mode.js';
@@ -136,6 +138,15 @@ export function createMachineWork({ requestNode, isKnownNode, knownNodes, liveOf
         routeIsSecure: routeCarriesSecrets(record, liveOfNode(nodeId).route),
       }));
     }));
+    if (!accountsEnabled()) {
+      const off = (_req: Request, res: Response) => { res.status(404).json({ error: ACCOUNTS_OFF_ERROR, code: 'not_launched' }); };
+      for (const route of [`${NODES_ROUTE}/:id/account`, `${NODES_ROUTE}/:id/account/match-seen`]) {
+        app.get(route, off);
+        app.post(route, off);
+        app.delete(route, off);
+      }
+      return;
+    }
     app.get(`${NODES_ROUTE}/:id/account`, withNode((_req, res, nodeId) => { res.json({ job: provisioning.get(nodeId) }); }));
     app.post(`${NODES_ROUTE}/:id/account`, withNode((_req, res, nodeId) => { res.json({ job: provisioning.start(nodeId) }); }));
     app.post(`${NODES_ROUTE}/:id/account/match-seen`, withNode((_req, res, nodeId) => { res.json({ job: provisioning.matchSeen(nodeId) }); }));
