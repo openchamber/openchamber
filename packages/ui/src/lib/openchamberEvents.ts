@@ -522,7 +522,7 @@ const dispatchFromEnvelope = (envelope: { type: string; properties: unknown }) =
     return;
   }
 
-  const signal = signalEventFor(envelope.type);
+  const signal = signalEventFor(envelope.type, envelope.properties);
   if (signal) {
     for (const listener of listeners) listener(signal);
     return;

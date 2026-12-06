@@ -2,7 +2,7 @@
 
 import { PassThrough, Readable } from 'node:stream';
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createGlobalMessageStreamHub } from '../event-stream/global-hub.js';
 import { NODE_CONTROL_PATH, NODE_EVENT_PATH, createNodeEventSources } from './events.js';
@@ -39,9 +39,9 @@ const waiter = () => {
 };
 
 let close = () => undefined;
-afterEach(() => close());
+afterEach(() => { close(); vi.useRealTimers(); });
 
-const start = ({ route = 'ssh', pending = undefined } = {}) => {
+const start = ({ route = 'ssh', pending = undefined, readStatus } = {}) => {
   const hub = createGlobalMessageStreamHub({
     buildOpenCodeUrl: (path) => `http://127.0.0.1:1${path}`,
     getOpenCodeAuthHeaders: () => ({}),
@@ -58,6 +58,7 @@ const start = ({ route = 'ssh', pending = undefined } = {}) => {
     request: async (_nodeId, request) => {
       if (request.path === NODE_EVENT_PATH) { const stream = sse(); streams.event = stream.body; return stream.answer; }
       if (request.path === NODE_CONTROL_PATH) { const stream = sse(); streams.control = stream.body; return stream.answer; }
+      if (readStatus) return readStatus();
       return { status: 200, headers: { 'content-type': 'application/json' }, body: Readable.from([JSON.stringify({ sessions: { ses_busy: { status: 'busy' } }, pending })]) };
     },
     setControlConnected: (_nodeId, connected) => control.connected.push(connected),
@@ -106,7 +107,8 @@ describe('createNodeEventSources', () => {
     expect(seed.nodeId).toBe(NODE);
     expect(seed.requests).toEqual({ ses_m: asked('per_1', 'ses_m') });
     expect(seed.readStartedAt).toBeGreaterThanOrEqual(before);
-    await ui.next((event) => event.type === 'openchamber:session-statuses-ready');
+    const ready = await ui.next((event) => event.type === 'openchamber:session-statuses-ready');
+    expect(ready.properties.nodeId).toBe(NODE);
   });
 
   it('drops an event that names a space or another machine', async () => {
@@ -117,6 +119,32 @@ describe('createNodeEventSources', () => {
     send(streams.event, { type: 'session.updated', location: { directory: '/home/me/repo' }, data: { sessionID: 'ses_ok' } });
     await injected.next((event) => event.payload.data?.sessionID === 'ses_ok');
     expect(injected.seen.some((event) => event.payload.data?.sessionID === 'ses_x')).toBe(false);
+  });
+
+  it('retries a failed seed on a healthy stream and ignores a seed from the previous connection', async () => {
+    vi.useFakeTimers();
+    const old = new PassThrough();
+    const answer = (status, body) => ({ status, headers: {}, body });
+    const pending = (sessionID) => JSON.stringify({ pending: { [sessionID]: { forms: [{ id: 'q', sessionID }], permissions: [] } } });
+    const readStatus = vi.fn()
+      .mockReturnValueOnce(answer(503, Readable.from([])))
+      .mockReturnValueOnce(answer(200, Readable.from([JSON.stringify({ pending: {}, complete: false })])))
+      .mockReturnValueOnce(answer(200, old))
+      .mockImplementation(() => answer(200, Readable.from([pending('current')])));
+    const { events, streams, seeded } = start({ readStatus });
+    await events.follow();
+    await vi.advanceTimersByTimeAsync(0);
+    const firstStream = streams.event;
+    expect(readStatus).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(750);
+    expect(readStatus).toHaveBeenCalledTimes(3);
+    expect(streams.event).toBe(firstStream);
+
+    firstStream.end();
+    await vi.advanceTimersByTimeAsync(1_000);
+    old.end(pending('stale'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(seeded.seen.map(({ requests }) => Object.keys(requests))).toEqual([['current']]);
   });
 
   it('passes the accepted control events with keyed directories and takes the machine\'s status', async () => {
