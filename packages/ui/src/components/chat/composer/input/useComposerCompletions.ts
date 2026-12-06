@@ -98,13 +98,13 @@ export function useComposerCompletions({
     const handleExtensionMentionSelect = useStableHandler((mention: GuestMention) => {
         const editor = composerRef.current;
         if (editor) {
+            editor.focus();
             const value = editor.getValue();
             const cursorPosition = editor.getSelection().start;
             const lastAtSymbol = value.substring(0, cursorPosition).lastIndexOf('@');
             if (lastAtSymbol !== -1) editor.replaceRange(lastAtSymbol, cursorPosition, '');
         }
         closeAutocomplete();
-        editor?.focus();
         const pickedIn = JSON.stringify(currentChatDraftIdentityRef.current);
         void resolveGuestMention(mention).then((item) => {
             if (!item) {

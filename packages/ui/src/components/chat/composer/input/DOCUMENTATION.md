@@ -120,9 +120,11 @@ preferences are inputs to these owners.
 - A picked skill, snippet, emoji or session replaces its typed token, places
   the caret and resolves the next trigger in that one editor change. Nothing
   about a pick is left for a later frame, so text typed right after it keeps
-  its place and its own picker. Every pick focuses the editor before it edits:
-  a click on a row blurs the editor, and a blurred editor takes an edit without
-  moving the browser's caret.
+  its place and its own picker. These picks, and agent, file and extension
+  picks, focus the editor before they edit: a click on a row blurs the editor,
+  and a blurred editor takes an edit without moving the browser's caret.
+  Command rows keep the editor focused through the click, so a command pick
+  has no blur to undo.
 - A native first-message request waits for the target project's defaults. Existing
   draft content receives its text without auto-send, and a request for a different
   draft is dropped so a shortcut cannot clear or send user-owned content.
@@ -183,12 +185,12 @@ plays of `chat.prompt-parts.send-and-preview`. `replaceTypedToken` makes the
 same edit as one `replaceRange`, as agent, file and command picks already did,
 and the editor's change callback resolves the trigger from the live text.
 
-The old frame also hid a second fault that agent and file picks had in the
-open: they edited first and focused after. A clicked row had blurred the
+The old frame also hid a second fault that agent, file and extension picks
+had in the open: they edited first and focused after. A clicked row had blurred the
 editor, the browser put its caret at the start of the prompt on focus, and
 text typed before the editor's next update landed there
 (`composer.autocomplete.click-then-type`). Focus now comes before the edit in
-both helpers.
+every pick whose row takes the click.
 
 ### Why stable callbacks are event-only and not render helpers
 
