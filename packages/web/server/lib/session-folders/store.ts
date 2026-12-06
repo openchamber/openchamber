@@ -4,6 +4,7 @@ import type {
   FolderChange,
   FolderSnapshot,
   FolderTombstones,
+  MachineSessionsMap,
   SessionFolder,
   SessionFoldersDependencies,
   SessionFoldersMap,
@@ -165,6 +166,18 @@ export const createSessionFoldersStore = (dependencies: SessionFoldersDependenci
 
   const filePath = path.join(openchamberDataDir, 'sessions-directories.json');
   let saveQueue = Promise.resolve();
+  let cache: { account: string; reports: MachineSessionsMap } | null = null;
+  let cacheRevision = 0;
+  let fileRevision = 0;
+
+  const publishCache = () => {
+    cacheRevision = Math.max(now(), fileRevision + 1, cacheRevision + 1);
+    onChanged(cacheRevision);
+  };
+  const view = (snapshot: StoredFolderSnapshot): StoredFolderSnapshot => cacheRevision === 0 && snapshot.machineSessions === undefined ? snapshot : ({
+    ...snapshot, updatedAt: cacheRevision === 0 ? snapshot.updatedAt : Math.max(cacheRevision, hasFiniteRevision(snapshot.updatedAt) ? snapshot.updatedAt : 0),
+    machineSessions: cache?.reports,
+  });
 
   const ensureDir = async () => {
     await fsPromises.mkdir(path.dirname(filePath), { recursive: true });
@@ -178,7 +191,10 @@ export const createSessionFoldersStore = (dependencies: SessionFoldersDependenci
     if (currentRaw === null) return EMPTY_SNAPSHOT;
     try {
       const parsed: unknown = JSON.parse(currentRaw);
-      return isStoredFolderSnapshot(parsed) ? parsed : null;
+      if (!isStoredFolderSnapshot(parsed)) return null;
+      const { machineSessions: _legacyReports, ...snapshot } = parsed;
+      fileRevision = Math.max(fileRevision, hasFiniteRevision(snapshot.updatedAt) ? snapshot.updatedAt : 0);
+      return snapshot;
     } catch {
       return null;
     }
@@ -191,6 +207,7 @@ export const createSessionFoldersStore = (dependencies: SessionFoldersDependenci
       tmp = `${filePath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
       await fsPromises.writeFile(tmp, JSON.stringify(snapshot, null, 2), 'utf8');
       await fsPromises.rename(tmp, filePath);
+      fileRevision = Math.max(fileRevision, hasFiniteRevision(snapshot.updatedAt) ? snapshot.updatedAt : 0);
     } catch (error) {
       if (tmp) await fsPromises.unlink(tmp).catch(() => {});
       throw error;
@@ -211,7 +228,8 @@ export const createSessionFoldersStore = (dependencies: SessionFoldersDependenci
   const announce = (before: StoredFolderSnapshot, next: FolderSnapshot, origin?: 'user') => {
     notify(origin);
     try {
-      onChanged(next.updatedAt);
+      if (cacheRevision >= next.updatedAt) cacheRevision += 1;
+      onChanged(Math.max(next.updatedAt, cacheRevision));
       if (onRedirectsChanged && redirectState(before) !== redirectState(next)) onRedirectsChanged(next.updatedAt);
     } catch {
       return;
@@ -219,13 +237,16 @@ export const createSessionFoldersStore = (dependencies: SessionFoldersDependenci
   };
 
   const readSnapshot = async (): Promise<(StoredFolderSnapshot & { exists: true }) | { version: 1; exists: false }> => {
-    const raw = await fsPromises.readFile(filePath, 'utf8').catch((error) => {
-      if (isMissingFileError(error)) return null;
-      throw error;
-    });
-    if (raw === null) {
-      return { version: 1, exists: false };
-    }
+    let raw: string | null;
+    let revision: number;
+    do {
+      revision = cacheRevision;
+      raw = await fsPromises.readFile(filePath, 'utf8').catch((error) => {
+        if (isMissingFileError(error)) return null;
+        throw error;
+      });
+    } while (revision !== cacheRevision);
+    if (raw === null) return cacheRevision === 0 ? { version: 1, exists: false } : { ...view(EMPTY_SNAPSHOT), exists: true };
     let parsed: unknown;
     try {
       parsed = JSON.parse(raw);
@@ -235,7 +256,8 @@ export const createSessionFoldersStore = (dependencies: SessionFoldersDependenci
     if (!isStoredFolderSnapshot(parsed) || !isPositiveRevision(parsed.updatedAt)) {
       throw new SessionFoldersError('Stored session folders have an invalid shape', 500);
     }
-    return { ...parsed, exists: true };
+    fileRevision = Math.max(fileRevision, parsed.updatedAt);
+    return { ...view(parsed), exists: true };
   };
 
   const readCurrent = async (): Promise<StoredFolderSnapshot> => {
@@ -268,7 +290,7 @@ export const createSessionFoldersStore = (dependencies: SessionFoldersDependenci
       await writeSnapshot(snapshot);
       announce(current, snapshot, 'user');
     }
-    return { snapshot, changed, exists: changed || current !== EMPTY_SNAPSHOT };
+    return { snapshot: view(snapshot), changed, exists: changed || current !== EMPTY_SNAPSHOT || cacheRevision > 0 };
   });
 
   const mutate = <T,>(
@@ -308,17 +330,22 @@ export const createSessionFoldersStore = (dependencies: SessionFoldersDependenci
   const importSnapshot = <T,>(plan: (current: StoredFolderSnapshot, timestamp: number) => {
     snapshot: StoredFolderSnapshot;
     value: T;
-  } | Promise<{ snapshot: StoredFolderSnapshot; value: T }>) => serialize(async () => {
+    afterCommit?: (() => void) | undefined;
+  } | Promise<{ snapshot: StoredFolderSnapshot; value: T; afterCommit?: (() => void) | undefined }>) => serialize(async () => {
     const current = await readCurrent();
     const timestamp = now();
-    const { snapshot, value } = await plan(current, timestamp);
-    if (snapshot === current) return value;
+    const { snapshot, value, afterCommit } = await plan(current, timestamp);
+    if (snapshot === current) {
+      afterCommit?.();
+      return value;
+    }
     const updatedAt = Math.max(timestamp, (hasFiniteRevision(current.updatedAt) ? current.updatedAt : 0) + 1);
     if (Buffer.byteLength(JSON.stringify(snapshot), 'utf8') > MAX_SESSION_FOLDERS_BODY_BYTES) {
       throw new SessionFoldersError('Session folders too large', 413);
     }
     const next = { ...snapshot, updatedAt };
     await writeSnapshot(next);
+    afterCommit?.();
     announce(current, next);
     return value;
   });
@@ -343,6 +370,25 @@ export const createSessionFoldersStore = (dependencies: SessionFoldersDependenci
     mergeWholeCopy,
     importSnapshot,
     readTargetResolver,
+    openMachineSessionsCache(account: string) {
+      const previous = cache;
+      const owner: NonNullable<typeof cache> = { account, reports: {} };
+      cache = owner;
+      if (previous && Object.keys(previous.reports).length > 0) publishCache();
+      return {
+        read: () => cache === owner ? cache.reports : {},
+        replace(reports: MachineSessionsMap) {
+          if (cache !== owner || cache.reports === reports) return;
+          cache.reports = reports;
+          publishCache();
+        },
+        close() {
+          if (cache !== owner) return;
+          cache = null;
+          if (Object.keys(owner.reports).length > 0) publishCache();
+        },
+      };
+    },
     retainScopes(check: (scope: string) => Promise<boolean>) {
       retainedScopeChecks.add(check);
       return () => { retainedScopeChecks.delete(check); };

@@ -13,6 +13,13 @@ export interface SessionFolder {
 
 export type SessionFoldersMap = Record<string, SessionFolder[]>;
 export type FolderTombstones = Record<string, number>;
+
+export interface MachineSessions {
+  machine: { name: string; serverId: string | null };
+  sessions: Record<string, { title: string; pin: { at: number; list: string | null } | null }>;
+}
+
+export type MachineSessionsMap = Record<string, Record<string, MachineSessions>>;
 export type FolderChange = z.infer<typeof folderChangesBodySchema>['changes'][number];
 
 export interface StoredFolderSnapshot {
@@ -21,6 +28,7 @@ export interface StoredFolderSnapshot {
   collapsedFolderIds: string[];
   deletedFolderIds?: FolderTombstones | undefined;
   folderOrder?: Record<string, string[]> | undefined;
+  machineSessions?: MachineSessionsMap | undefined;
   updatedAt?: unknown;
 }
 

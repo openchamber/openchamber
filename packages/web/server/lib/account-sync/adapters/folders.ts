@@ -2,9 +2,11 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { logicalKey, logicalKeyComponents, mergeFields } from '@openchamber/account-core';
 import { z } from 'zod';
-import type { SessionFolder, StoredFolderSnapshot } from '../../session-folders/contracts.js';
-import { folderAliases, folderSchema, joinSiblingFolders, resolveFolderAlias, siblingName, TOMBSTONE_TTL_MS } from '../../session-folders/folder-changes.js';
+import type { MachineSessions, MachineSessionsMap, SessionFolder, StoredFolderSnapshot } from '../../session-folders/contracts.js';
+import { folderAliases, folderSchema, joinSiblingFolders, machineSessionsSchema, resolveFolderAlias, siblingName, TOMBSTONE_TTL_MS } from '../../session-folders/folder-changes.js';
+import { createProjectIdFromPath } from '../../projects/project-id.js';
 import type { ApplyOp, ApplyResult, ItemBody, SyncAdapter } from '../contracts.js';
+import { MACHINE_SESSIONS_COMPONENT, machineSessionsItem, ownFolderMembers, ownMachineSessions } from './folder-sessions.js';
 import { createProjectScopeBindings, projectScopeOf } from './projects.js';
 import type { AccountSyncServices } from './services.js';
 import { fileStamp, JSON_CONTENT_TYPE, jsonItem, parseJsonItem, revisionOf, watchFolder } from './support.js';
@@ -110,9 +112,80 @@ const normalizeSiblings = (current: StoredFolderSnapshot, directories: Iterable<
   return next;
 };
 
-export const createFoldersAdapter = ({ sessionFoldersStore: store, projectIdentityRuntime, dataDir, deviceId }: Pick<AccountSyncServices, 'sessionFoldersStore' | 'projectIdentityRuntime' | 'dataDir' | 'deviceId'>): SyncAdapter => {
-  const { list: projects, hasCheckout } = createProjectScopeBindings(projectIdentityRuntime, dataDir, 'folders');
+const DEVICE_ID = /^[A-Za-z0-9_-]{1,128}$/;
+
+const storedMachineSessions = (reports: MachineSessionsMap, directory: string, device: string) => {
+  const byDevice = Object.hasOwn(reports, directory) ? reports[directory] : undefined;
+  return byDevice && Object.hasOwn(byDevice, device) ? byDevice[device] ?? null : null;
+};
+
+const withMachineSessions = (reports: MachineSessionsMap, directory: string, device: string, value: MachineSessions | null): MachineSessionsMap => {
+  const { [directory]: current = {}, ...scopes } = reports;
+  const { [device]: _previous, ...devices } = current;
+  const next = value ? { ...devices, [device]: value } : devices;
+  return Object.keys(next).length > 0 ? { ...scopes, [directory]: next } : scopes;
+};
+
+type FoldersAdapterServices = Pick<AccountSyncServices, 'sessionFoldersStore' | 'projectIdentityRuntime' | 'dataDir' | 'deviceId' | 'sessionIndex' | 'machineIdentity' | 'projectWorktrees'>;
+const INDEX_DEBOUNCE_MS = 250;
+
+export const createFoldersAdapter = ({ sessionFoldersStore: store, projectIdentityRuntime, dataDir, deviceId, sessionIndex, machineIdentity, projectWorktrees }: FoldersAdapterServices, keyspace: string): SyncAdapter => {
+  const { list: projects, hasCheckout, boundDirectory } = createProjectScopeBindings(projectIdentityRuntime, dataDir, 'folders');
   const file = path.join(dataDir, 'sessions-directories.json');
+  const cache = store.openMachineSessionsCache(keyspace);
+  let lastReport = '';
+  let awaitingReport = false;
+  let filed = new Set<string>();
+  const ownSessions = async (snapshot: StoredFolderSnapshot, directories: string[]) => {
+    if (sessionIndex.state() !== 'ready') return null;
+    const machine = await machineIdentity();
+    const own = await ownMachineSessions(snapshot, directories, sessionIndex.entries(), deviceId, machine, async (directory) => {
+      const identity = projectIdentityRuntime.identityOf(createProjectIdFromPath(directory));
+      const worktrees = await projectWorktrees(directory);
+      return identity?.kind === 'git' && identity.subpath ? worktrees.map((worktree) => path.join(worktree, identity.subpath)) : worktrees;
+    }).catch(() => null);
+    return sessionIndex.state() === 'ready' ? own : null;
+  };
+  const readOwnMachineItem = async (snapshot: StoredFolderSnapshot, directory: string) => {
+    const value = (await ownSessions(snapshot, [directory]))?.get(directory);
+    return value ? machineSessionsItem(value) : null;
+  };
+  const reportFingerprint = (own: Map<string, MachineSessions>) => [...own]
+    .map(([directory, value]) => [directory, revisionOf(machineSessionsItem(value).body)].join('\0')).sort().join('\0');
+  const replicas = {
+    matches(key: string) {
+      const [, component, device] = logicalKeyComponents(key);
+      return component === MACHINE_SESSIONS_COMPONENT && device !== undefined && device !== deviceId;
+    },
+    async read(key: string) {
+      const [scope, , device] = logicalKeyComponents(key);
+      const directory = scope ? await boundDirectory(scope) : null;
+      const report = directory && device ? storedMachineSessions(cache.read(), directory, device) : null;
+      const item = report ? machineSessionsItem(report) : null;
+      return item ? { item, revision: revisionOf(item.body) } : null;
+    },
+  };
+  const applyMachineSessions = async (reports: MachineSessionsMap, base: StoredFolderSnapshot, directory: string, device: string, op: ApplyOp): Promise<{ reports: MachineSessionsMap; value: ApplyResult }> => {
+    const cached = device === deviceId ? null : storedMachineSessions(reports, directory, device);
+    const item = device === deviceId ? await readOwnMachineItem(base, directory) : cached && machineSessionsItem(cached);
+    if ((item ? revisionOf(item.body) : null) !== op.expectedRevision) return { reports, value: { key: op.key, result: 'changed' } };
+    if (device === deviceId) {
+      return op.type === 'put' && item && Buffer.from(item.body).equals(op.item.body)
+        ? { reports, value: { key: op.key, result: 'applied', revision: revisionOf(item.body) } }
+        : { reports, value: { key: op.key, result: 'deferred', reason: 'kept by this machine' } };
+    }
+    if (op.type === 'delete') return { reports: withMachineSessions(reports, directory, device, null), value: { key: op.key, result: 'applied', revision: null } };
+    try {
+      const parsed = parseJsonItem(op.item, machineSessionsSchema);
+      const canonical = machineSessionsItem(parsed);
+      if (op.item.contentType !== JSON_CONTENT_TYPE || Object.keys(op.item.meta).length !== 0 || !Buffer.from(canonical.body).equals(op.item.body)) {
+        throw new Error('Noncanonical machine sessions item');
+      }
+      return { reports: withMachineSessions(reports, directory, device, parsed), value: { key: op.key, result: 'applied', revision: revisionOf(canonical.body) } };
+    } catch {
+      return { reports, value: { key: op.key, result: 'rejected', reason: 'invalid machine sessions item' } };
+    }
+  };
   const readItem = (snapshot: StoredFolderSnapshot, directory: string, component: string) => {
     if (component === 'order') {
       const ids = orderOf(snapshot, directory);
@@ -160,6 +233,7 @@ export const createFoldersAdapter = ({ sessionFoldersStore: store, projectIdenti
     compress: true,
     pad: false,
     available: () => ({ ok: true }),
+    replicas,
     scopeOf: projectScopeOf,
     async list() {
       const { mapped, snapshot } = await store.importSnapshot(async (current, at) => {
@@ -167,8 +241,18 @@ export const createFoldersAdapter = ({ sessionFoldersStore: store, projectIdenti
         const normalized = normalizeSiblings(current, [...mapped.values()].map(({ directory }) => directory), at, deviceId);
         return { snapshot: normalized, value: { mapped, snapshot: normalized } };
       });
+      const directories = [...mapped.values()].map(({ directory }) => directory);
+      filed = new Set(directories.flatMap((directory) => [...ownFolderMembers(snapshot.foldersMap[directory] ?? [], deviceId)]));
+      const own = await ownSessions(snapshot, directories);
+      awaitingReport = own === null;
+      if (own) lastReport = reportFingerprint(own);
       const items = [];
+      const incompleteKeys = [];
       for (const [scope, { directory }] of mapped) {
+        const key = logicalKey(scope, MACHINE_SESSIONS_COMPONENT, deviceId);
+        const ownValue = own?.get(directory);
+        if (ownValue) items.push({ key, scope, fingerprint: revisionOf(machineSessionsItem(ownValue).body) });
+        if (own === null) incompleteKeys.push(key);
         const components = ['order', ...(snapshot.foldersMap[directory] ?? [])
           .filter(({ id }) => id && !id.includes('\u0000') && Buffer.byteLength(id) <= 1024)
           .map(({ id }) => folderComponent(id))];
@@ -177,29 +261,41 @@ export const createFoldersAdapter = ({ sessionFoldersStore: store, projectIdenti
           if (item) items.push({ key: logicalKey(scope, component), scope, fingerprint: revisionOf(item.body) });
         }
       }
-      return { scopes: [...mapped.keys()].map((id) => ({ id, complete: true })), items };
+      return { scopes: [...mapped.keys()].map((id) => ({ id, complete: true })), items, incompleteKeys };
     },
     async read(key) {
-      const [scope, component] = logicalKeyComponents(key);
+      const [scope, component, device] = logicalKeyComponents(key);
       const project = scope ? (await projects()).get(scope) : undefined;
-      const item = project && component ? readItem(await store.readCurrent(), project.directory, component) : null;
+      const snapshot = project && component ? await store.readCurrent() : null;
+      const item = !project || !component || !snapshot ? null
+        : device === undefined ? readItem(snapshot, project.directory, component)
+          : component === MACHINE_SESSIONS_COMPONENT && device === deviceId ? await readOwnMachineItem(snapshot, project.directory) : null;
       if (!item) throw new Error('Folder item no longer exists');
       return { item, revision: revisionOf(item.body) };
     },
     apply: (ops) => store.importSnapshot(async (current, at) => {
       const mapped = await projects();
       let snapshot = current;
+      const before = cache.read();
+      let reports = before;
       const value: ApplyResult[] = [];
       const byOrder = (op: ApplyOp) => Number(logicalKeyComponents(op.key)[1] === 'order');
       for (const op of [...ops].sort((a, b) => byOrder(a) - byOrder(b))) {
-        const [scope, component, extra] = logicalKeyComponents(op.key);
+        const [scope, component, device, extra] = logicalKeyComponents(op.key);
         const project = scope ? mapped.get(scope) : undefined;
-        if (!component || extra !== undefined || scope !== op.scope) {
+        const machineKey = component === MACHINE_SESSIONS_COMPONENT && device !== undefined && DEVICE_ID.test(device) && extra === undefined;
+        if (!component || (device !== undefined && !machineKey) || scope !== op.scope) {
           value.push({ key: op.key, result: 'rejected', reason: 'invalid folder key' });
           continue;
         }
         if (!project) {
           value.push({ key: op.key, result: 'deferred', reason: 'project unavailable' });
+          continue;
+        }
+        if (machineKey) {
+          const result = await applyMachineSessions(reports, current, project.directory, device, op);
+          reports = result.reports;
+          value.push(result.value);
           continue;
         }
         const item = readItem(current, project.directory, component);
@@ -233,9 +329,13 @@ export const createFoldersAdapter = ({ sessionFoldersStore: store, projectIdenti
           value.push({ key: op.key, result: 'rejected', reason: 'invalid folder item' });
         }
       }
-      return { snapshot, value };
+      return { snapshot, value, afterCommit: reports === before ? undefined : () => cache.replace(reports) };
     }),
     merge({ key, base, local, remote }) {
+      const [, component, device] = logicalKeyComponents(key);
+      if (component === MACHINE_SESSIONS_COMPONENT && device !== undefined) {
+        return device === deviceId && local.item ? { type: 'take-local' } : { type: 'take-remote' };
+      }
       if (!local.item || !remote.item) return { type: 'take-remote' };
       if (logicalKeyComponents(key)[1] === 'order') {
         return local.t > remote.t || (local.t === remote.t && local.device > remote.device)
@@ -267,7 +367,28 @@ export const createFoldersAdapter = ({ sessionFoldersStore: store, projectIdenti
       const stopStore = store.subscribe((origin) => origin ? markDirty({ origin }) : markDirty());
       const stopProjects = projectIdentityRuntime.subscribe(() => markDirty());
       const stopFile = watchFolder(dataDir, markDirty, () => fileStamp(file));
-      return () => { releaseScopes(); stopStore(); stopProjects(); stopFile(); };
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let version = 0;
+      const stopSessions = sessionIndex.subscribe((change) => {
+        const id = change?.after?.id ?? change?.before?.id;
+        if (id && !change?.before?.pin && !change?.after?.pin && !filed.has(id)) return;
+        clearTimeout(timer);
+        const scheduled = ++version;
+        timer = setTimeout(() => {
+          void Promise.all([projects(), store.readCurrent()])
+            .then(([mapped, snapshot]) => ownSessions(snapshot, [...mapped.values()].map(({ directory }) => directory)))
+            .then((own) => {
+              if (!own || version !== scheduled) return;
+              const fingerprint = reportFingerprint(own);
+              if (fingerprint === lastReport && !awaitingReport) return;
+              markDirty();
+              awaitingReport = false;
+              lastReport = fingerprint;
+            }).catch(() => {});
+        }, INDEX_DEBOUNCE_MS);
+        timer.unref();
+      });
+      return () => { version += 1; clearTimeout(timer); releaseScopes(); stopStore(); stopProjects(); stopFile(); stopSessions(); cache.close(); };
     },
     async snapshot(dir) {
       await fs.mkdir(dir, { recursive: true, mode: 0o700 });

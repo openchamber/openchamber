@@ -65,6 +65,7 @@ describe('createNodeSessions', () => {
     expect(merged.nodes[0]).toEqual({
       id: A,
       name: 'island',
+      serverId: 'srv-a1b2c3d4e5f6',
       state: 'complete',
       conflicts: 0,
       reach: 'online',

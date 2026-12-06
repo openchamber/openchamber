@@ -180,8 +180,8 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
   const { alwaysShowActions, projectViewActions, rowActions, ...scrollerActions } = actions;
   const foldersMap = useSessionFoldersStore((state) => state.foldersMap);
   const collapsedFolderIds = useSessionFoldersStore((state) => state.collapsedFolderIds);
-  const createFolder = useSessionFoldersStore((state) => state.createFolder);
-  const addSessionToFolder = useSessionFoldersStore((state) => state.addSessionToFolder);
+  const remoteSessions = useSessionFoldersStore((state) => state.remoteSessions);
+  const { createFolder, addSessionToFolder } = useSessionFoldersStore.getState();
   const projectView = view.projectView;
   const { toggleGroup, toggleWork, toggleProject, setCollapsedActivities } = projectViewActions;
   const collection = useSessionProjectCollection({ knownDirectories: topology.knownDirectories, isVSCode: topology.isVSCode, isVisible: true, searchActive: view.isVisible && view.hasSessionSearchQuery, projectSortOrder: view.projectSortOrder });
@@ -1144,7 +1144,7 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
     movedSessionIds,
     movedGroupKeys,
     detailedZoneRows, showSubagentSessions,
-    foldersMap,
+    foldersMap, remoteSessions,
     contentSearchResults: conversationResults,
     revealedSearchSections,
     searchSectionsWithMore,
@@ -1175,7 +1175,7 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
     sessionBatchSize,
     runIndex,
     blocks: sidebarBlocks,
-  }), { temporary: blockDrag !== null, showSubagentSessions, liveSectionKeys: new Set(visibleSections.flatMap((section) => (section.kind === 'custom' && (sidebarSectionReadsLiveState(section.section.filter) || sidebarSectionReadsPlans(section.section.filter)) ? [sidebarSectionActivityKey(section.section.id)] : []))) }), [visibleSections, blockDrag, sidebarBlocks, runIndex, archivedChatGroup, chatGroup, showChatsSection, rowCollapsedActivities, pinnedItems, pinnedWorktreeEntries, workEntries, timeEntries, timelineTodayStart, draftPlacement, movedSessionIds, movedGroupKeys, detailedZoneRows, showSubagentSessions, collapsedFolderIds, collection.pinnedSessionIds, expandedParents, folderAuthorityByOwner, foldersMap, groupStatusByKey, orderedSectionsForRender, ownership.bySessionId, projectSections, collapsedGroups, rowCollapsedProjects, selectedSingleProjectId, sessionOrderIndex, singleProjectMode, view.activeProjectId, view.hasSessionSearchQuery, view.hideDirectoryControls, view.homeDirectory, view.showOnlyMainWorkspace, sessionBatchSize, visibleCountByContainer, worktreeArchive, liveSpaceIds, conversationResults, revealedSearchSections, searchSectionsWithMore, searchIncomplete, searchLocationById, searchProjectById]);
+  }), { temporary: blockDrag !== null, showSubagentSessions, liveSectionKeys: new Set(visibleSections.flatMap((section) => (section.kind === 'custom' && (sidebarSectionReadsLiveState(section.section.filter) || sidebarSectionReadsPlans(section.section.filter)) ? [sidebarSectionActivityKey(section.section.id)] : []))) }), [visibleSections, blockDrag, sidebarBlocks, runIndex, archivedChatGroup, chatGroup, showChatsSection, rowCollapsedActivities, pinnedItems, pinnedWorktreeEntries, workEntries, timeEntries, timelineTodayStart, draftPlacement, movedSessionIds, movedGroupKeys, detailedZoneRows, showSubagentSessions, collapsedFolderIds, collection.pinnedSessionIds, expandedParents, folderAuthorityByOwner, foldersMap, remoteSessions, groupStatusByKey, orderedSectionsForRender, ownership.bySessionId, projectSections, collapsedGroups, rowCollapsedProjects, selectedSingleProjectId, sessionOrderIndex, singleProjectMode, view.activeProjectId, view.hasSessionSearchQuery, view.hideDirectoryControls, view.homeDirectory, view.showOnlyMainWorkspace, sessionBatchSize, visibleCountByContainer, worktreeArchive, liveSpaceIds, conversationResults, revealedSearchSections, searchSectionsWithMore, searchIncomplete, searchLocationById, searchProjectById]);
   React.useEffect(() => {
     onSearchMatchCountChange(searchTotalCount);
   }, [searchTotalCount, onSearchMatchCountChange]);

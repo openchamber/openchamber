@@ -49,6 +49,7 @@ export type SyncEngine = ReturnType<typeof createSyncEngine>;
 
 export const createSyncEngine = (options: SyncEngineOptions) => {
   const defaultsRetried = new Set<string>();
+  const restoredReplicas = new Set<string>();
   const now = options.now ?? Date.now;
   const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms); }));
   const checkpoint = async (point: Checkpoint, namespace: string) => { await options.checkpoint?.(point, namespace); };
@@ -81,18 +82,22 @@ export const createSyncEngine = (options: SyncEngineOptions) => {
   };
 
   const touchedBases = new Map<string, Set<string>>();
-  const writeItemBase = async (adapter: SyncAdapter, hashKey: string, state: ItemState, item: ItemBody | null) => {
+  const writeItemBase = async (adapter: SyncAdapter, key: string, hashKey: string, state: ItemState, item: ItemBody | null) => {
     const touched = touchedBases.get(adapter.namespace) ?? new Set<string>();
     touchedBases.set(adapter.namespace, touched);
     touched.add(state.oid);
-    if (item && adapter.keepBase === 'body') await store.writeBase(adapter.namespace, state.oid, hashItem(hashKey, item), encodeStoredItem(item));
+    if (item && adapter.keepBase === 'body' && !adapter.replicas?.matches(key)) {
+      await store.writeBase(adapter.namespace, state.oid, hashItem(hashKey, item), encodeStoredItem(item));
+    }
   };
   const saveNamespace = async (adapter: SyncAdapter, state: NamespaceState) => {
     await store.writeNamespace(adapter.namespace, state);
     const touched = touchedBases.get(adapter.namespace);
     touchedBases.delete(adapter.namespace);
     if (!touched || touched.size === 0) return;
-    const keep = new Map(Object.values(state.items).map((item) => [item.oid, adapter.keepBase === 'body' ? item.baseHash : null]));
+    const keep = new Map(Object.entries(state.items).map(([key, item]) => [
+      item.oid, adapter.keepBase === 'body' && !adapter.replicas?.matches(key) ? item.baseHash : null,
+    ]));
     await store.pruneBases(adapter.namespace, touched, keep);
   };
 
@@ -124,10 +129,14 @@ export const createSyncEngine = (options: SyncEngineOptions) => {
     const listing = await adapter.list();
     localSkips.set(namespace, listing.skipped ?? []);
     const scopeComplete = new Map(listing.scopes.map((scope) => [scope.id, scope.complete]));
+    const incompleteKeys = new Set(listing.incompleteKeys);
     const listedKeys = new Set(listing.items.map((entry) => entry.key));
+    const replicas = adapter.replicas;
+    const matchesReplica = (key: string) => replicas?.matches(key) === true;
+    const complete = (key: string, scope: string) => !incompleteKeys.has(key) && scopeComplete.get(scope) === true;
     const isHeld = (key: string) => {
       const item = state.items[key];
-      return !listedKeys.has(key) && !!item && (item.localHash !== null || item.baseHash !== null) && scopeComplete.get(item.scope) !== true;
+      return !matchesReplica(key) && !listedKeys.has(key) && !!item && (item.localHash !== null || item.baseHash !== null) && !complete(key, item.scope);
     };
     const locals = new Map<string, LocalView>();
     const reads = new Map<string, { item: ItemBody; revision: string }>();
@@ -155,18 +164,25 @@ export const createSyncEngine = (options: SyncEngineOptions) => {
       locals.set(key, { key, scope, hash, t: existing && existing.localHash === hash ? existing.localT : now() });
       scanned.set(key, { fingerprint, revision: read.revision });
     };
+    const scanReplica = async (key: string) => {
+      const copy = await replicas?.read(key);
+      if (copy) reads.set(key, copy);
+      else reads.delete(key);
+      locals.set(key, { key, scope: adapter.scopeOf(key), hash: copy ? hashItem(engine.hashKey, copy.item) : null, t: now() });
+    };
     for (const entry of listing.items) {
       if (!isReservedKey(entry.key)) await scanKey(entry.key, entry.scope, entry.fingerprint, fullRead);
     }
     for (const [key, item] of Object.entries(state.items)) {
-      if (locals.has(key) || isReservedKey(key) || item.localHash === null) continue;
-      if (scopeComplete.get(item.scope) === true) locals.set(key, { key, scope: item.scope, hash: null, t: now() });
+      if (locals.has(key) || matchesReplica(key) || isReservedKey(key) || item.localHash === null) continue;
+      if (complete(key, item.scope)) locals.set(key, { key, scope: item.scope, hash: null, t: now() });
     }
     await checkpoint('scanned', namespace);
 
     const cutoverBefore = state.cutover?.generation ?? 0;
     const generationBefore = options.keys.currentGeneration();
-    const pulled = await pullRemote(options.transport, codec, namespace, state, () => options.keys.currentGeneration());
+    const replay = replicas && stored && !restoredReplicas.has(namespace) ? matchesReplica : undefined;
+    const pulled = await pullRemote(options.transport, codec, namespace, state, () => options.keys.currentGeneration(), replay);
     if (options.keys.currentGeneration() !== generationBefore) return 'retry';
     await checkpoint('pulled', namespace);
     const pendingRemovals = new Set<string>();
@@ -200,12 +216,16 @@ export const createSyncEngine = (options: SyncEngineOptions) => {
       });
     }
     if (pulled.snapshotOids) {
-      for (const item of Object.values(state.items)) {
+      for (const [key, item] of Object.entries(state.items)) {
         const replaceable = item.status === 'synced' || item.status === 'dirty';
-        if (replaceable && item.remote && !item.remote.deleted && !pulled.snapshotOids.has(item.oid)) item.status = 'orphaned';
+        if (!matchesReplica(key) && replaceable && item.remote && !item.remote.deleted && !pulled.snapshotOids.has(item.oid)) item.status = 'orphaned';
       }
     }
     for (const key of pulled.objects.keys()) {
+      if (matchesReplica(key)) {
+        await scanReplica(key);
+        continue;
+      }
       const local = locals.get(key);
       if (local && local.hash !== null && !reads.has(key)) await scanKey(key, local.scope, scanned.get(key)?.fingerprint ?? '', true);
     }
@@ -238,8 +258,10 @@ export const createSyncEngine = (options: SyncEngineOptions) => {
     };
     const decide = async (key: string): Promise<Decision> => {
       const remote = pulled.objects.get(key) ?? null;
+      const local = locals.get(key) ?? null;
+      const stateItem = state.items[key];
       return reconcileItem({
-        adapter, state: state.items[key], local: locals.get(key) ?? null, remote,
+        adapter, state: matchesReplica(key) && stateItem ? { ...stateItem, baseHash: local?.hash ?? null } : stateItem, local, remote,
         remoteHash: remote?.item ? hashItem(engine.hashKey, remote.item) : null,
         firstSyncChoice: stored === null ? choice : null,
         deviceId: options.keys.deviceId,
@@ -255,7 +277,7 @@ export const createSyncEngine = (options: SyncEngineOptions) => {
 
     let pendingKeys = new Set([...locals.keys(), ...pulled.objects.keys()].filter((key) => !isReservedKey(key)));
     for (const [key, item] of Object.entries(state.items)) {
-      if (item.status === 'dirty' || item.status === 'orphaned') pendingKeys.add(key);
+      if (!matchesReplica(key) && (item.status === 'dirty' || item.status === 'orphaned')) pendingKeys.add(key);
     }
     for (let pass = 0; pass < MAX_APPLY_PASSES && pendingKeys.size > 0; pass++) {
       const ops: ApplyOp[] = [];
@@ -286,7 +308,7 @@ export const createSyncEngine = (options: SyncEngineOptions) => {
           item.baseHash = item.localHash;
           item.status = 'synced';
           item.reason = null;
-          await writeItemBase(adapter, engine.hashKey, item, remote.item);
+          await writeItemBase(adapter, key, engine.hashKey, item, remote.item);
           pendingRemovals.add(item.oid);
         } else if (decision.type === 'conflict' && remote) {
           item.remote = remote.record;
@@ -309,7 +331,7 @@ export const createSyncEngine = (options: SyncEngineOptions) => {
             item.pendingRemote = null;
             item.baseHash = null;
             item.status = 'synced';
-            await writeItemBase(adapter, engine.hashKey, item, null);
+            await writeItemBase(adapter, key, engine.hashKey, item, null);
             continue;
           }
           const revision = (await readLocal(key))?.revision ?? null;
@@ -348,7 +370,7 @@ export const createSyncEngine = (options: SyncEngineOptions) => {
           item.conflictLocalHash = null;
           reads.delete(result.key);
           if (plan.item) reads.set(result.key, { item: plan.item, revision: result.revision ?? '' });
-          await writeItemBase(adapter, engine.hashKey, item, plan.then === 'dirty' ? plan.remote.item : plan.item);
+          await writeItemBase(adapter, result.key, engine.hashKey, item, plan.then === 'dirty' ? plan.remote.item : plan.item);
           pendingRemovals.add(item.oid);
           if (plan.then === 'dirty') outgoing.add(result.key);
         } else if (result.result === 'changed') {
@@ -363,7 +385,8 @@ export const createSyncEngine = (options: SyncEngineOptions) => {
       }
       for (const key of changed) {
         const local = locals.get(key);
-        await scanKey(key, local?.scope ?? state.items[key]?.scope ?? adapter.scopeOf(key), '', true);
+        if (matchesReplica(key)) await scanReplica(key);
+        else await scanKey(key, local?.scope ?? state.items[key]?.scope ?? adapter.scopeOf(key), '', true);
       }
       pendingKeys = changed;
       if (pass === MAX_APPLY_PASSES - 1) {
@@ -387,7 +410,7 @@ export const createSyncEngine = (options: SyncEngineOptions) => {
       item.revision = scan.revision;
     }
     if (mode === 'full') {
-      for (const key of reencryptCandidates(state, cutoverBefore, options.keys.currentGeneration())) outgoing.add(key);
+      for (const key of reencryptCandidates(state, cutoverBefore, options.keys.currentGeneration())) if (!matchesReplica(key)) outgoing.add(key);
     }
     for (const key of outgoing) {
       const item = state.items[key];
@@ -398,6 +421,7 @@ export const createSyncEngine = (options: SyncEngineOptions) => {
     await saveNamespace(adapter, state);
     for (const oid of pendingRemovals) await store.removePending(namespace, oid);
     await store.clearJournal(namespace);
+    restoredReplicas.add(namespace);
     await checkpoint('pull-saved', namespace);
 
     if (mode === 'pull-only') {
@@ -418,7 +442,7 @@ export const createSyncEngine = (options: SyncEngineOptions) => {
     const candidates: Outgoing[] = [];
     for (const key of keys) {
       const item = state.items[key];
-      if (!item || item.status !== 'dirty') continue;
+      if (!item || item.status !== 'dirty' || adapter.replicas?.matches(key)) continue;
       const local = item.localHash === null ? null : await readLocal(key);
       const hash = local ? hashItem(engine.hashKey, local.item) : null;
       if (hash === null && (!item.remote || item.remote.deleted)) {
@@ -475,7 +499,7 @@ export const createSyncEngine = (options: SyncEngineOptions) => {
         item.status = 'synced';
         item.reason = null;
         item.conflictLocalHash = null;
-        await writeItemBase(adapter, engine.hashKey, item, local?.item ?? null);
+        await writeItemBase(adapter, entry.key, engine.hashKey, item, local?.item ?? null);
       }
       state.cursor = version;
       if (state.confirmedDeletes) state.confirmedDeletes = null;

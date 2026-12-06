@@ -231,6 +231,7 @@ export function createNodeSessions({ host, readHubProjects, hubHolds, claimsStor
       return {
         id: node.id,
         name: node.name,
+        serverId: node.serverId,
         state: list?.state ?? 'unknown',
         conflicts: list?.conflicts ?? 0,
         reach: markReach(live.reach),

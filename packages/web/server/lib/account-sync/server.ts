@@ -100,10 +100,14 @@ export const createAccountSyncServer = (options: AccountSyncServerOptions) => {
 
   type Running = { accountId: string | null; incarnation: string; keys: KeyAccess; transport: SyncTransport; stop: () => void; requestPull: (namespace?: string) => void };
   let running: Running | null = null;
+  let startingAccount: string | null = null;
+  let startRevision = 0;
   let stopKeys: (() => void) | null = null;
 
   let stopping: Promise<void> = Promise.resolve();
   const stopEngine = (): Promise<void> => {
+    startRevision += 1;
+    startingAccount = null;
     running?.stop();
     running = null;
     const stopped = engine;
@@ -124,18 +128,23 @@ export const createAccountSyncServer = (options: AccountSyncServerOptions) => {
   };
 
   const startEngine = async (keys: EngineKeys, transport: SyncTransport, channel: { url: string; token: () => Promise<string> } | null, accountId: string | null) => {
-    await stopEngine();
+    const stopped = stopEngine();
+    const revision = startRevision;
+    startingAccount = accountId;
+    await stopped;
     await loadKinds();
     await retireOldState(keys);
+    const extras = await testAdapters(options.env ?? process.env);
+    if (startRevision !== revision) return;
     const stagingKey = new Uint8Array(hkdfSync('sha256', keys.initialKey(),
       `${keys.keyspace}\0${keys.incarnation}\0${keys.deviceId}`, 'openchamber-account-v1 config staging', 32));
     adapters = [...options.adapters({
-      deviceId: keys.deviceId, incarnation: keys.incarnation, stagingKey,
+      deviceId: keys.deviceId, keyspace: keys.keyspace, incarnation: keys.incarnation, stagingKey,
       canUseSecrets: () => {
         const policy = options.readPolicy();
         return policy.accountSync && policy.accountSyncSecrets && kindEnabled('secrets');
       },
-    }), ...await testAdapters(options.env ?? process.env)];
+    }), ...extras];
     const nextEngine = createSyncEngine({
       dataDir: options.dataDir,
       keys,
@@ -175,6 +184,7 @@ export const createAccountSyncServer = (options: AccountSyncServerOptions) => {
     queueIdleUploads();
     stops.push(() => nextScheduler.stop());
     running = { accountId, incarnation: keys.incarnation, keys, transport, stop: () => { for (const run of stops) run(); }, requestPull: (namespace) => nextScheduler.requestPull(namespace) };
+    startingAccount = null;
     logger.info(`[account-sync] syncing ${adapters.map((adapter) => adapter.namespace).join(', ')}`);
   };
 
@@ -201,7 +211,7 @@ export const createAccountSyncServer = (options: AccountSyncServerOptions) => {
     const offKeys = provider.onKeys((accountId, keys) => {
       const credential = provider.syncCredential();
       if (!credential || credential.accountId !== accountId || !keys) {
-        if (running?.accountId === accountId) void stopEngine();
+        if (running?.accountId === accountId || startingAccount === accountId) void stopEngine();
         return;
       }
       if (running?.accountId === accountId && running.incarnation === keys.incarnation) return;
@@ -222,7 +232,7 @@ export const createAccountSyncServer = (options: AccountSyncServerOptions) => {
   };
 
   const forgetKeyspace = async (keyspace: string) => {
-    if (running?.accountId && `acct:${running.accountId}` === keyspace) await stopEngine();
+    if (running?.keys.keyspace === keyspace || (startingAccount && `acct:${startingAccount}` === keyspace)) await stopEngine();
     else await stopping;
     await fs.rm(createSyncStateStore(options.dataDir, keyspace).root, { recursive: true, force: true });
   };

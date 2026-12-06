@@ -324,8 +324,20 @@ an explicit tombstone API in the engine.
 
 `importSnapshot` checks revisions and exchanges the snapshot under the same
 queue as HTTP edits. `GET /api/session-folders` carries `sessionSources` for
-remote session rows. Clients still need to render unavailable sessions and
-identify their device. Pins and sidebar composition belong to profile sync.
+remote session rows.
+
+`<P>/sessions/<deviceId>` is that device's report on its own sessions in the
+project: the machine's name and server id, and the title and pin of each
+session it holds that is filed in P's folders or pinned in its checkout or a
+linked worktree. The report uses the folders' project binding. The named
+device alone lists and publishes the key. On other devices the sync engine
+applies it to the active account's folder cache and excludes it from uploads,
+including deletes and re-encryption. The engine replays received reports
+when that cache is rebuilt, without replaying already applied folder edits.
+An incomplete index holds only this device's report keys. Folder updates and
+deletes still sync. Index changes wake sync once per burst when they change
+the report or finish a held scan. The pin stays in the session's metadata on
+its machine; pin lists and sidebar composition belong to profile sync.
 
 ### drafts
 

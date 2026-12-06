@@ -12,7 +12,7 @@ const ISLAND = 'a1b2c3d4e5f6';
 const ATTIC = '0f0f0f0f0f0f';
 
 const node = (id: string, name: string, projects: NodeMark['projects']): NodeMark => ({
-  id, name, state: 'complete', conflicts: 0, reach: 'online', route: 'ssh', slots: null, projects,
+  id, name, serverId: null, state: 'complete', conflicts: 0, reach: 'online', route: 'ssh', slots: null, projects,
 });
 const project = (id: string, path: string, hubProjectDirectory: string | null): NodeMark['projects'][number] => ({
   directory: `/nodes/${id}${path}`, path, name: path.split('/').pop() ?? '', identity: null, hubProjectDirectory, hubProjectDirectories: hubProjectDirectory ? [hubProjectDirectory] : [], worktrees: [], chosenWorktrees: [],

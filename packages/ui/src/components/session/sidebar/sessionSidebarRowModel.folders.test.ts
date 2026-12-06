@@ -148,3 +148,44 @@ describe('sidebar folders with subagent sessions hidden', () => {
     expect(ids(filedSubagent(true))).toContain('sub');
   });
 });
+
+describe('sessions that live on another machine', () => {
+  const remote = (id: string, pin: { at: number; list: string | null } | null = null) => ({ id, title: `Remote ${id}`, machineName: 'Laptop', serverId: 'server-laptop', pin });
+  const remoteSessions = new Map([['/repo', new Map([
+    ['away', remote('away')],
+    ['pinned-away', remote('pinned-away', { at: 2, list: null })],
+    ['listed-away', remote('listed-away', { at: 3, list: 'Later' })],
+    ['root', remote('root', { at: 4, list: null })],
+  ])]]);
+  const summary = (model: ReturnType<typeof build>) => model.rows.flatMap((row) => {
+    if (row.kind === 'activity-header') return [row.activityKey];
+    if (row.kind === 'folder-header') return [`folder:${row.displayName}:${row.memberCount}`];
+    if (row.kind === 'remote-session') return [`remote:${row.remote.id}:${row.depth}`];
+    return row.kind === 'session' ? [row.node.session.id] : [];
+  });
+
+  test('a filed session from another machine shows in its folder instead of leaving it empty', () => {
+    const model = build({
+      remoteSessions,
+      foldersMap: { '/repo': [{ id: 'f', name: 'Folder', createdAt: 1, sessionIds: ['root', 'away', 'gone'] }] },
+    });
+    expect(summary(model)).toEqual(['pinned', 'remote:pinned-away:0', 'folder:Folder:2', 'root', 'remote:away:1', 'wt']);
+    expect(build({ remoteSessions, foldersMap: { '/repo': [{ id: 'f', name: 'Only away', createdAt: 1, sessionIds: ['away'] }] } })
+      .rows.find((row) => row.kind === 'folder-header')).toMatchObject({ empty: false, memberCount: 1 });
+  });
+
+  test('Pinned lists the plain pins of another machine that this one does not hold', () => {
+    const model = build({ remoteSessions, foldersMap: {}, blocks: [{ kind: 'pinned' }] });
+    expect(summary(model)).toEqual(['pinned', 'remote:pinned-away:0']);
+    expect(summary(build({ remoteSessions: new Map(), foldersMap: {}, blocks: [{ kind: 'pinned' }] }))).toEqual([]);
+  });
+
+  test('a filed session moved to Pinned keeps one row and one folder member', () => {
+    const model = build({
+      remoteSessions,
+      movedSessionIds: new Set(['root']),
+      pinnedItems: [{ node: node('root'), projectId: 'p', groupDirectory: '/repo', secondaryMeta: null }],
+    });
+    expect(summary(model)).toEqual(['pinned', 'root', 'remote:pinned-away:0', 'folder:Folder:1', 'wt']);
+  });
+});

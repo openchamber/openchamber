@@ -76,7 +76,7 @@ export const createAdapterPair = async () => {
     };
   };
   return {
-    server, machine, host,
+    server, machine, host, keyspace: keyring.keyspace,
     async close() {
       await server.close();
       await fs.rm(root, { force: true, recursive: true });

@@ -4,8 +4,8 @@
 
 The index holds one compact entry for every session OpenCode has, archived and
 hidden ones included: id, parent, link kind (`metadata.openchamber.kind`),
-directory, title, the creation, update, idle and archive times, and whether the
-session is pinned, in work or hidden. Eligible leads also have their directory
+directory, title, the creation, update, idle and archive times, the pin (time and
+list), and whether the session is in work or hidden. Eligible leads also have their directory
 in a lead-only lookup. The index never
 holds a session record. It owns the answers that need the complete set and
 nothing else: every child's parent today, and what the main process used to
@@ -74,6 +74,13 @@ the directory to resolve only the active children in its own scope (`packages/ui
   registry knows, which covers a session hidden after the walk.
 - The activity time is `idle || updated || created`, the sidebar's ordering
   baseline (`getSessionActivityTime` in `packages/ui/src/sync/session-ordering.ts`).
+- `subscribe` tells listeners that the listed fields of a ready index changed:
+  the title, directory, archive time, hidden flag or the pin (`pin`: its time
+  and list). It fires once when a walk completes and then for each entry a
+  by-id read changed or removed; a walk in progress fires nothing per entry. The
+  account-sync folders adapter listens, so a renamed, pinned or unpinned session
+  reaches the other machines of the account (`../session-folders/DOCUMENTATION.md`,
+  `machineSessions`).
 
 ## Decisions
 
