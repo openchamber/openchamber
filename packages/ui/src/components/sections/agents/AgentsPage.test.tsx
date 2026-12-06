@@ -21,10 +21,11 @@ const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(async (input) => 
   return Response.json(url.includes('/config/mcp') ? [] : { home: '/test' });
 });
 
-const { act } = await import('react');
+const { act, StrictMode } = await import('react');
 const { createRoot } = await import('react-dom/client');
 const { I18nProvider } = await import('@/lib/i18n');
 const { useAgentsStore } = await import('@/stores/useAgentsStore');
+type PermissionRule = import('@/stores/useAgentsStore').PermissionRule;
 plugin({
   name: 'agent-settings-provider-logos',
   setup(build) {
@@ -186,6 +187,74 @@ test('coming back from a new-agent draft waits for the agent to be read again be
   await act(async () => { pending.shift()?.(); });
   expect(editable()).toBe(true);
   expect(container.querySelector<HTMLTextAreaElement>('textarea[rows="2"]')?.value).toBe('Kept agent');
+});
+
+const permissionChangeDuringSave = async ({ comeBack, secondChange = false }: { comeBack: boolean; secondChange?: boolean }) => {
+  const files = new Map<string, { description: string; permissions: PermissionRule[] }>([
+    ['first', { description: 'First agent', permissions: [] }],
+    ['second', { description: 'Second agent', permissions: [] }],
+  ]);
+  const writes: Array<{ name: string; description?: string | null; permissions?: unknown }> = [];
+  const held: Array<() => void> = [];
+  const agent = (name: string) => ({ id: name, name, displayName: name, mode: 'subagent' as const,
+    request: { settings: {}, headers: {}, body: {} }, hidden: false, permissions: [] });
+  useAgentsStore.setState({
+    selectedAgentName: 'first', agentDraft: null, agentsByDirectory: { __default__: [agent('first'), agent('second')] },
+    getAgentByName: (name: string) => useAgentsStore.getState().agentsByDirectory.__default__?.find((entry) => entry.name === name),
+    fetchAgentEntity: async (name: string) => ({ source: 'json', scope: 'user', path: `/${name}.md`, legacy: false,
+      config: { description: files.get(name)?.description } }),
+    fetchAgentPermissions: async (name: string) => ({ global: [], agent: files.get(name)?.permissions ?? [], effective: [], source: 'json', path: `/${name}.md` }),
+    updateAgent: async (name, config) => {
+      writes.push({ name, description: config.description, permissions: config.permissions });
+      const file = files.get(name);
+      if (file && config.description !== undefined) file.description = config.description ?? '';
+      if (file && config.permissions) file.permissions = config.permissions;
+      if (held.length === 0 && writes.length === 1) await new Promise<void>((resolve) => held.push(resolve));
+      return { ok: true };
+    },
+  });
+  await act(async () => { root.render(<StrictMode><I18nProvider><AgentsPage /></I18nProvider></StrictMode>); });
+  const description = () => container.querySelector<HTMLTextAreaElement>('textarea[rows="2"]');
+  const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
+  const field = description();
+  if (!field || !setValue) throw new Error('Missing description field');
+  await act(async () => { setValue.call(field, 'Edited first'); field.dispatchEvent(new Event('input', { bubbles: true })); });
+  await act(async () => { field.dispatchEvent(new FocusEvent('focusout', { bubbles: true })); });
+  expect(writes.map((write) => write.name)).toEqual(['first']);
+
+  const defaultDeny = () => [...container.querySelectorAll('button')].find((button) => button.textContent === 'Deny' && button.closest('fieldset') === null);
+  await act(async () => { defaultDeny()?.click(); });
+  await act(async () => { useAgentsStore.setState({ selectedAgentName: 'second' }); });
+  if (comeBack) await act(async () => { useAgentsStore.setState({ selectedAgentName: 'first' }); });
+  const expected = [{ action: '*', resource: '*', effect: 'deny' }];
+  if (secondChange) {
+    const shell = [...container.querySelectorAll('span, div')].find((element) => element.children.length === 0 && element.textContent === 'Shell');
+    let row = shell?.parentElement ?? null;
+    while (row && ![...row.querySelectorAll('button')].some((button) => button.textContent === 'Deny')) row = row.parentElement;
+    const shellDeny = [...(row?.querySelectorAll('button') ?? [])].find((button) => button.textContent === 'Deny');
+    if (!shellDeny) throw new Error('Missing the Shell Deny choice');
+    await act(async () => { shellDeny.click(); });
+    expected.push({ action: 'shell', resource: '*', effect: 'deny' });
+  }
+  await act(async () => { held[0]?.(); });
+
+  expect(writes.filter((write) => write.permissions !== undefined))
+    .toEqual([{ name: 'first', description: undefined, permissions: expected }]);
+  expect(files.get('second')?.permissions).toEqual([]);
+  return { defaultDeny };
+};
+
+test('a permission change made while a save runs is written to its agent after another agent is opened', async () => {
+  await permissionChangeDuringSave({ comeBack: false });
+});
+
+test('a permission change made while a save runs is written to its agent when the user comes back before the save lands', async () => {
+  const { defaultDeny } = await permissionChangeDuringSave({ comeBack: true });
+  expect(defaultDeny()?.getAttribute('aria-pressed')).toBe('true');
+});
+
+test('a second permission change after coming back keeps the first one', async () => {
+  await permissionChangeDuringSave({ comeBack: true, secondChange: true });
 });
 
 test('a permission change saves while the agent config is still being read', async () => {

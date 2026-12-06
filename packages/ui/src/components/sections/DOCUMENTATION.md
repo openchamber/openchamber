@@ -59,9 +59,14 @@ another entity hydrates its form, and an older save completion must not replace
 its baseline. Agents keeps one baseline (the form as last read or written, and
 the stored entity) per selection, so a save of the agent the user left compares
 and writes against that agent's file, never the newly read one. The permission
-editor is keyed by the selection and registers its save routine per selection,
-so a permission change queued on an agent the user has left is written to that
-agent by the editor instance it was made in. When the agent is on screen, a
+editor is keyed by the selection and registers one save handle per instance,
+which carries the instance's unsaved change. An instance that unmounts with an
+unsaved change is kept for its agent; an instance that mounts again
+(StrictMode) takes its handle back. A new instance for that agent takes the
+kept change over when it has read the file, so the change and any later one
+are written together and the change shows at once. A save that runs before
+that writes the kept change itself; when the instance on screen then had
+nothing to write, the editor remounts so it reads the file again. When the agent is on screen, a
 save advances its baseline only if the form still shows what was written. Coming
 back to an agent while its write is held reads the file before the write lands;
 leaving the baseline at that read lets the re-read after the write bring the form

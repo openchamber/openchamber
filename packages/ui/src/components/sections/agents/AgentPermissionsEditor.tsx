@@ -63,15 +63,22 @@ const PATTERN_HINT_ACTIONS: ReadonlySet<string> = new Set([
 
 const EMPTY_KEY: KeyState = { effect: null, patterns: [] };
 
+export interface PermissionsSaveHandle {
+  save: () => Promise<AutosaveResult>;
+  change: PermissionModel | null;
+}
+
 interface AgentPermissionsEditorProps {
   agent: AgentWithExtras;
-  registerSave: (save: (() => Promise<AutosaveResult>) | null) => void;
+  registerSave: (handle: PermissionsSaveHandle, mounted: boolean) => void;
+  takeKeptChange: () => PermissionModel | null;
   requestSave: () => void;
 }
 
 export const AgentPermissionsEditor: React.FC<AgentPermissionsEditorProps> = ({
   agent,
   registerSave,
+  takeKeptChange,
   requestSave,
 }) => {
   const { t } = useI18n();
@@ -112,16 +119,17 @@ export const AgentPermissionsEditor: React.FC<AgentPermissionsEditorProps> = ({
         return;
       }
       const parsed = parseRules(envelope.agent);
+      const kept = takeKeptChange();
       setGlobalRules(envelope.global);
       setBaseline(cloneModel(parsed));
-      setModel(parsed);
+      setModel(kept ? cloneModel(kept) : parsed);
       setExpandedKeys({});
       setIsLoading(false);
     })();
     return () => {
       cancelled = true;
     };
-  }, [agentName, fetchAgentPermissions, reloadToken, settingsDirectory]);
+  }, [agentName, fetchAgentPermissions, reloadToken, settingsDirectory, takeKeptChange]);
 
   const save = React.useCallback(async (): Promise<AutosaveResult> => {
     if (modelsEqual(model, baseline)) return AUTOSAVE_UNCHANGED;
@@ -133,10 +141,13 @@ export const AgentPermissionsEditor: React.FC<AgentPermissionsEditorProps> = ({
     return AUTOSAVE_SAVED;
   }, [agentName, baseline, model, settingsDirectory, t, updateAgent]);
 
+  const saveHandle = React.useRef<PermissionsSaveHandle>({ save, change: null }).current;
+  saveHandle.save = save;
+  saveHandle.change = modelsEqual(model, baseline) ? null : model;
   React.useEffect(() => {
-    registerSave(save);
-    return () => registerSave(null);
-  }, [registerSave, save]);
+    registerSave(saveHandle, true);
+    return () => registerSave(saveHandle, false);
+  }, [registerSave, saveHandle]);
 
   const mcpKeys = React.useMemo(
     () => mcpServers.map((server) => ({ key: `${server.name}_*`, server: server.name })),

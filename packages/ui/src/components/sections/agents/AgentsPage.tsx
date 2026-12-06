@@ -43,7 +43,7 @@ import {
 } from '@/components/ui/select';
 import { Icon } from '@/components/icon/Icon';
 import { AgentConfigLoadFailed } from './AgentConfigLoadFailed';
-import { AgentPermissionsEditor } from './AgentPermissionsEditor';
+import { AgentPermissionsEditor, type PermissionsSaveHandle } from './AgentPermissionsEditor';
 import { sameFields, type Baseline, type FormState } from './agentFormBaseline';
 import { SettingsLegacyFormatNote } from '@/components/sections/shared/SettingsLegacyFormatNote';
 
@@ -116,13 +116,29 @@ export const AgentsPage: React.FC = () => {
 
   const baselinesRef = React.useRef(new Map<string, Baseline>());
   const selectionKey = JSON.stringify([selectedAgentName, settingsDirectory, isNewAgent]);
-  const permissionsSavesRef = React.useRef(new Map<string, () => Promise<AutosaveResult>>());
+  const permissionsSavesRef = React.useRef(new Map<string, PermissionsSaveHandle>());
+  const leftPermissionsSavesRef = React.useRef(new Map<string, PermissionsSaveHandle[]>());
+  const [permissionsRevision, setPermissionsRevision] = React.useState(0);
   const registerPermissionsSave = React.useCallback(
-    (routine: (() => Promise<AutosaveResult>) | null) => {
-      if (routine) permissionsSavesRef.current.set(selectionKey, routine);
+    (handle: PermissionsSaveHandle, mounted: boolean) => {
+      const saves = permissionsSavesRef.current;
+      const left = leftPermissionsSavesRef.current.get(selectionKey) ?? [];
+      if (mounted) {
+        saves.set(selectionKey, handle);
+        leftPermissionsSavesRef.current.set(selectionKey, left.filter((entry) => entry !== handle));
+        return;
+      }
+      if (saves.get(selectionKey) !== handle) return;
+      saves.delete(selectionKey);
+      if (handle.change) leftPermissionsSavesRef.current.set(selectionKey, [...left, handle]);
     },
     [selectionKey],
   );
+  const takeKeptPermissionsChange = React.useCallback(() => {
+    const kept = leftPermissionsSavesRef.current.get(selectionKey) ?? [];
+    leftPermissionsSavesRef.current.delete(selectionKey);
+    return [...kept].reverse().find((handle) => handle.change !== null)?.change ?? null;
+  }, [selectionKey]);
   const selectionRef = React.useRef(selectionKey);
   selectionRef.current = selectionKey;
   const hydratedSelectionRef = React.useRef<string | null>(null);
@@ -293,8 +309,19 @@ export const AgentsPage: React.FC = () => {
     const agentName = selectedAgentName?.trim();
     if (isNewAgent || !agentName) return AUTOSAVE_UNCHANGED;
 
-    const permissionsSave = permissionsSavesRef.current.get(selectionKey);
-    const permissionsResult = permissionsSave ? await permissionsSave() : AUTOSAVE_UNCHANGED;
+    const left = leftPermissionsSavesRef.current.get(selectionKey) ?? [];
+    leftPermissionsSavesRef.current.delete(selectionKey);
+    let permissionsResult = AUTOSAVE_UNCHANGED;
+    for (const handle of left) {
+      const result = await handle.save();
+      if (permissionsResult.ok && (!result.ok || result.changed)) permissionsResult = result;
+    }
+    const mounted = permissionsSavesRef.current.get(selectionKey);
+    const mountedResult = mounted ? await mounted.save() : AUTOSAVE_UNCHANGED;
+    if (mounted && permissionsResult.ok && permissionsResult.changed && mountedResult.ok && !mountedResult.changed) {
+      setPermissionsRevision((revision) => revision + 1);
+    }
+    if (permissionsResult.ok && (!mountedResult.ok || mountedResult.changed)) permissionsResult = mountedResult;
     if (!saved || hydratedSelection !== selectionKey) return permissionsResult;
 
     const fields = { description, mode, model, variant, steps, temperature, topP, system, color };
@@ -730,9 +757,10 @@ export const AgentsPage: React.FC = () => {
       {!isNewAgent && selectedAgent && (
         <div className="contents">
           <AgentPermissionsEditor
-            key={selectionKey}
+            key={`${selectionKey}#${permissionsRevision}`}
             agent={selectedAgent}
             registerSave={registerPermissionsSave}
+            takeKeptChange={takeKeptPermissionsChange}
             requestSave={requestSave}
           />
         </div>
