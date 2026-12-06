@@ -2052,6 +2052,18 @@ describe('batched project reads', () => {
     }
   });
 
+  test('rejects a single status answer without the status shape', async () => {
+    installWindowMock();
+    // An older server answered a folder that stopped being a repository with this body, and the Changes panel crashed reading `current`.
+    // SAFETY: this is a fetch test double; the cast restores the `fetch` signature the test assigns.
+    globalThis.fetch = (async () => Response.json({ isGitRepository: false, files: [], branch: null, ahead: 0, behind: 0 })) as typeof fetch;
+    try {
+      await expect(getGitStatus('/single/no-longer-a-repo')).rejects.toThrow();
+    } finally {
+      restoreMocks();
+    }
+  });
+
   test("rejects with Git's message when Git could not read the directory, and never caches it", async () => {
     installWindowMock();
     const directory = '/batch/unreadable-repo';
