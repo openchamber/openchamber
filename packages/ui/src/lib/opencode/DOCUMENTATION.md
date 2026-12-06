@@ -225,6 +225,11 @@ generic rendering.
   spilled-action recovery so a page the server waits on also appears in chat.
   Other multi-action tools do not recover spilled actions. Shared-page JSON text
   is decoded once, as on the server.
+- A question call's `questions` sent as JSON text or as one object reads as the
+  list OpenCode repairs it to before the tool runs (`askedQuestions`): OpenCode
+  stores the call as the model sent it, so a strict array read left the row of
+  a question the user was really asked without its count and its questions.
+  A call without `questions` stays unread: OpenCode rejects it.
 - Render-page title extraction and secret-run command formatting match their
   server implementations. Waiting pages survive interruption; shared pages
   appear as cards and cannot wait for answers in this chat. User-facing cards
