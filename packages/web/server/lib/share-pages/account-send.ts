@@ -8,6 +8,7 @@ import {
   pageContextDigest,
   pageManifestMessage,
   parsePageContext,
+  safetyCode,
   sealPageDocument,
   toBase64Url,
   verifyPageAnswer,
@@ -65,13 +66,26 @@ export const accountShareIdOf = (recipient: ShareRecipient) => (
 
 export const isMaybePosted = (recipient: ShareRecipient) => isAccountRecipient(recipient) && recipient.account.attempted && !recipient.account.posted;
 
-export const accountViewOf = (recipient: ShareRecipient) => {
+export type ContactCodeView = { accountId: string; root: string; safetyCode: string; status: 'current' | 'superseded' | 'blocked' };
+
+export const sealedContactOf = (recipient: ShareRecipient) => {
+  if (!isAccountRecipient(recipient) || !recipient.account.posted || !recipient.account.context) return null;
+  try {
+    const { to } = parsePageContext(fromBase64Url(recipient.account.context));
+    return { accountId: to.accountId, root: to.root };
+  } catch {
+    return null;
+  }
+};
+
+export const accountViewOf = (recipient: ShareRecipient, contactCode: ContactCodeView | null = null) => {
   const account = isAccountRecipient(recipient) ? recipient.account : null;
   const confirm = account?.confirm ?? null;
   return {
     delivery: account ? 'account' as const : 'link' as const,
     email: recipient.email ?? null,
     contact: account?.contactState ?? null,
+    contactCode,
     confirm: confirm ? { reason: confirm.reason, accountId: confirm.accountId, root: confirm.root, safetyCode: confirm.safetyCode, previousSafetyCode: confirm.previousSafetyCode } : null,
   };
 };
@@ -184,7 +198,7 @@ export const createAccountSender = ({ keys, client, contacts, sealed, ownName, i
       manifest: { context: contextBytes, digest: await pageContextDigest(contextBytes), signature: fromBase64Url(account.signature), deviceId: identity.deviceId },
     });
     account.posted = true;
-    Object.assign(recipient, { status: 'open', error: null });
+    Object.assign(recipient, { status: 'open', error: null, reached: true });
   };
 
   const settleSealed = async (group: ShareGroup) => {
@@ -221,9 +235,10 @@ export const createAccountSender = ({ keys, client, contacts, sealed, ownName, i
     const identity = await requireIdentity(recipient.account);
     const own = identity.credential.accountId;
     if (recipient.status !== 'confirm') {
-      const pinned = recipient.account.contactAccountId ? await contacts.get(own, recipient.account.contactAccountId) : null;
-      if (action !== 'compared' || !pinned) throw new OpenChamberControlError('Nothing waits for that choice', 409);
-      if (pinned.accountId !== accountId || pinned.root !== root) throw safetyCodeChanged();
+      const sealedFor = sealedContactOf(recipient);
+      const pinned = sealedFor ? await contacts.get(own, sealedFor.accountId) : null;
+      if (action !== 'compared' || !sealedFor || !pinned) throw new OpenChamberControlError('Nothing waits for that choice', 409);
+      if (sealedFor.accountId !== accountId || sealedFor.root !== root || pinned.accountId !== accountId || pinned.root !== root) throw safetyCodeChanged();
       await contacts.markConfirmed(own, pinned.accountId, pinned.root);
       recipient.account.contactState = 'confirmed';
       return false;
@@ -312,6 +327,7 @@ export const createAccountSender = ({ keys, client, contacts, sealed, ownName, i
         return;
       }
       recipient.account.posted = true;
+      recipient.reached = true;
       recipient.error = null;
     }
     if (state.status === 'answered' && state.answer) {
@@ -449,7 +465,19 @@ export const createAccountSender = ({ keys, client, contacts, sealed, ownName, i
     recipient.account.sealedOnDisk = false;
   };
 
-  return { available: () => !isEnterpriseMode(), upload, choose, merge, states, close, keepClosed, withdraw, discard, settleSealed, sweepWithdrawing };
+  const codes = new Map<string, string>();
+  const contactCodeOf = async (recipient: ShareRecipient): Promise<ContactCodeView | null> => {
+    const sealedFor = sealedContactOf(recipient);
+    if (!sealedFor || !isAccountRecipient(recipient)) return null;
+    const code = codes.get(sealedFor.root) ?? await safetyCode(sealedFor.root);
+    codes.set(sealedFor.root, code);
+    if (isEnterpriseMode()) return { ...sealedFor, safetyCode: code, status: 'blocked' };
+    const own = recipient.account.ownAccountId;
+    const pinned = own ? await contacts.get(own, sealedFor.accountId).catch(() => null) : null;
+    return { ...sealedFor, safetyCode: code, status: pinned?.root === sealedFor.root ? 'current' : 'superseded' };
+  };
+
+  return { available: () => !isEnterpriseMode(), contactCodeOf, upload, choose, merge, states, close, keepClosed, withdraw, discard, settleSealed, sweepWithdrawing };
 };
 
 export type AccountSender = ReturnType<typeof createAccountSender>;

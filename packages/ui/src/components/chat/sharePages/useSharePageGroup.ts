@@ -9,14 +9,21 @@ export type SharePageGroupState = {
   error: string | null;
   missing: boolean;
   turnedOff: boolean;
+  sentBeforeTurnedOff: boolean;
 };
 
-const INITIAL: SharePageGroupState = { group: null, error: null, missing: false, turnedOff: false };
+const INITIAL: SharePageGroupState = { group: null, error: null, missing: false, turnedOff: false, sentBeforeTurnedOff: false };
+
+const sentBefore = (error: Error | undefined) => error instanceof SharePageRequestError && error.sent;
+
+const turnedOffState = (current: SharePageGroupState, error: Error | undefined): SharePageGroupState => ({
+  group: null, error: null, missing: false, turnedOff: true, sentBeforeTurnedOff: sentBefore(error) || current.sentBeforeTurnedOff,
+});
 
 export const failedReadState = (current: SharePageGroupState, error: Error): SharePageGroupState => {
-  if (isSharingTurnedOff(error)) return { group: null, error: null, missing: false, turnedOff: true };
+  if (isSharingTurnedOff(error)) return turnedOffState(current, error);
   const missing = error instanceof SharePageRequestError && error.status === 404;
-  return { group: missing ? null : current.group, error: error.message, missing, turnedOff: false };
+  return { group: missing ? null : current.group, error: error.message, missing, turnedOff: false, sentBeforeTurnedOff: false };
 };
 
 export function useSharePageGroup(sessionId: string, callId: string, enabled = true) {
@@ -28,7 +35,7 @@ export function useSharePageGroup(sessionId: string, callId: string, enabled = t
     try {
       const group = await fetchSharePageGroup(sessionId, callId);
       if (request !== sequence.current) return;
-      setState({ group, error: null, missing: false, turnedOff: false });
+      setState({ group, error: null, missing: false, turnedOff: false, sentBeforeTurnedOff: false });
     } catch (error) {
       if (request !== sequence.current) return;
       const failure = error instanceof Error ? error : new Error(String(error));
@@ -38,12 +45,12 @@ export function useSharePageGroup(sessionId: string, callId: string, enabled = t
 
   const accept = React.useCallback((group: SharePageGroup) => {
     sequence.current += 1;
-    setState({ group, error: null, missing: false, turnedOff: false });
+    setState({ group, error: null, missing: false, turnedOff: false, sentBeforeTurnedOff: false });
   }, []);
 
-  const turnOff = React.useCallback(() => {
+  const turnOff = React.useCallback((error?: Error) => {
     sequence.current += 1;
-    setState({ group: null, error: null, missing: false, turnedOff: true });
+    setState((current) => turnedOffState(current, error));
   }, []);
 
   const enterpriseMode = useEnterpriseMode();

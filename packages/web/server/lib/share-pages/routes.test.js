@@ -55,7 +55,7 @@ describe('share page routes', () => {
     const before = await request(app).get(BASE).expect(200);
     expect(before.body).toMatchObject({ title: 'Schema', kind: 'questionnaire', expectAnswer: true, summary: 'Pick a schema', documentState: 'preparing' });
     expect(before.body.recipients[0]).toEqual({
-      recipientId: 'r1', label: 'Yulia', delivery: 'link', email: null, contact: null, confirm: null, status: 'preparing', link: null, pin: null, opens: [], answeredAt: null, answerSummary: null, error: null,
+      recipientId: 'r1', label: 'Yulia', delivery: 'link', email: null, contact: null, contactCode: null, confirm: null, status: 'preparing', link: null, pin: null, opens: [], answeredAt: null, answerSummary: null, error: null,
       expiresAt: expect.any(Number),
     });
 

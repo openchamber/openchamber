@@ -311,10 +311,26 @@ describe('share pages runtime', () => {
     const harness = await createHarness({ allowed: () => allowed });
     await harness.runtime.createGroup({ sessionId: 's', callId: 'c', title: 'T', share: share() });
     allowed = false;
-    await expect(harness.runtime.uploadDocument('s', 'c', { html: '<p>A</p>' })).rejects.toMatchObject({ statusCode: 403, code: 'enterprise_mode' });
+    await expect(harness.runtime.uploadDocument('s', 'c', { html: '<p>A</p>' })).rejects.toMatchObject({ statusCode: 403, code: 'enterprise_mode', sent: false });
     await harness.runtime.poll();
     expect(harness.relayFake.relay.create).not.toHaveBeenCalled();
     expect(harness.relayFake.relay.states).not.toHaveBeenCalled();
+  });
+
+  it('tells a page that went out before sharing turned off from one that never did', async () => {
+    let available = true;
+    const harness = await createHarness({ available: () => available });
+    await harness.runtime.createGroup({ sessionId: 's', callId: 'sent', title: 'T', share: share({ recipients: ['A'] }) });
+    await harness.runtime.uploadDocument('s', 'sent', { html: '<p>A</p>' });
+    await harness.runtime.createGroup({ sessionId: 's', callId: 'never', title: 'T', share: share({ recipients: ['A'] }) });
+    await harness.runtime.createGroup({ sessionId: 's', callId: 'failed', title: 'T', share: share({ recipients: ['A'] }) });
+    harness.relayFake.failNext.add('create');
+    await harness.runtime.uploadDocument('s', 'failed', { html: '<p>A</p>' });
+    await harness.runtime.resendRecipient('s', 'sent', 'r1');
+    available = false;
+    await expect(harness.runtime.getGroup('s', 'failed')).rejects.toMatchObject({ statusCode: 403, code: 'enterprise_mode', sent: false });
+    await expect(harness.runtime.getGroup('s', 'sent')).rejects.toMatchObject({ statusCode: 403, code: 'enterprise_mode', sent: true });
+    await expect(harness.runtime.getGroup('s', 'never')).rejects.toMatchObject({ statusCode: 403, code: 'enterprise_mode', sent: false });
   });
 
   it('marks a share the relay reports expired, and an upload too late as expired', async () => {

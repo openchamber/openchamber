@@ -40,7 +40,17 @@ const DELIVERY_BASE_DELAY_MS = 2_000;
 const RELAY_FORGETS_AFTER_MS = 8 * 24 * 60 * 60_000;
 
 const ENTERPRISE_ERROR = 'Sharing pages is not available in enterprise mode without a relay the policy allows.';
-const enterpriseRefusal = () => new OpenChamberControlError(ENTERPRISE_ERROR, 403, { code: 'enterprise_mode' });
+export class SharingOffError extends OpenChamberControlError {
+  readonly sent: boolean;
+
+  constructor(sent: boolean) {
+    super(ENTERPRISE_ERROR, 403, { code: 'enterprise_mode' });
+    this.sent = sent;
+  }
+}
+
+const enterpriseRefusal = () => new SharingOffError(false);
+const groupWasSent = (group: ShareGroup) => group.recipients.some((recipient) => recipient.reached ?? (Boolean(recipient.url) || (isAccountRecipient(recipient) && recipient.account.posted)));
 
 const LIVE_STATUSES = new Set(['open', 'locked']);
 const WAITING_STATUSES = new Set(['draft', 'preparing', 'confirm', 'no-account', 'open', 'locked', 'failed']);
@@ -157,7 +167,15 @@ export const createSharePagesRuntime = ({
     pin: recipient.shareId ? recipient.pin : null,
   });
 
-  const viewOf = (group: ShareGroup) => ({
+  const contactCodes = async (recipients: ShareRecipient[]) => {
+    const codes = new Map<string, Awaited<ReturnType<AccountSender['contactCodeOf']>>>();
+    for (const recipient of recipients) codes.set(recipient.recipientId, accounts ? await accounts.contactCodeOf(recipient) : null);
+    return codes;
+  };
+
+  const viewOf = async (group: ShareGroup) => viewWith(group, await contactCodes(group.recipients));
+
+  const viewWith = (group: ShareGroup, codes: Awaited<ReturnType<typeof contactCodes>>) => ({
     title: group.title,
     kind: group.kind,
     expectAnswer: group.expectAnswer,
@@ -169,7 +187,7 @@ export const createSharePagesRuntime = ({
     recipients: group.recipients.map((recipient) => ({
       recipientId: recipient.recipientId,
       label: recipient.label,
-      ...accountViewOf(recipient),
+      ...accountViewOf(recipient, codes.get(recipient.recipientId) ?? null),
       status: recipient.status,
       ...linkOf(recipient),
       expiresAt: deadlineOf(group, recipient),
@@ -188,17 +206,21 @@ export const createSharePagesRuntime = ({
 
   const listWaiting = async () => {
     if (!isAvailable()) throw enterpriseRefusal();
-    const pages = (await store.list())
-      .filter((group) => group.expectAnswer && isRelayBaseAllowed(group.relayBase))
-      .map((group) => ({
+    const groups = (await store.list()).filter((group) => group.expectAnswer && isRelayBaseAllowed(group.relayBase));
+    const pages = [];
+    for (const group of groups) {
+      const waiting = group.recipients.filter((recipient) => isWaiting(group, recipient));
+      if (waiting.length === 0) continue;
+      const codes = await contactCodes(waiting);
+      pages.push({
         sessionId: group.sessionId,
         callId: group.callId,
         title: group.title,
         documentReady: group.documentState === 'ready',
-        recipients: group.recipients.filter((recipient) => isWaiting(group, recipient)).map((recipient) => ({
+        recipients: waiting.map((recipient) => ({
           recipientId: recipient.recipientId,
           label: recipient.label,
-          ...accountViewOf(recipient),
+          ...accountViewOf(recipient, codes.get(recipient.recipientId) ?? null),
           status: recipient.status,
           ...linkOf(recipient),
           sentAt: sentAtOf(group, recipient),
@@ -206,10 +228,9 @@ export const createSharePagesRuntime = ({
           opens: recipient.opens,
           error: recipient.error,
         })),
-      }))
-      .filter((page) => page.recipients.length > 0)
-      .sort((left, right) => latestSend(right) - latestSend(left));
-    return { pages };
+      });
+    }
+    return { pages: pages.sort((left, right) => latestSend(right) - latestSend(left)) };
   };
 
   const latestSend = (page: { recipients: { sentAt: number }[] }) => Math.max(...page.recipients.map((recipient) => recipient.sentAt));
@@ -218,13 +239,12 @@ export const createSharePagesRuntime = ({
     if (!isString(sessionId) || !isString(callId) || !sessionId || !callId) {
       throw new OpenChamberControlError('sessionId and callId are required', 400);
     }
-    if (!isAvailable()) throw enterpriseRefusal();
     const group = await store.get(shareGroupId(crypto, sessionId, callId));
-    if (!group || group.sessionId !== sessionId || group.callId !== callId) {
-      throw new OpenChamberControlError('No shared page for this call', 404);
-    }
-    if (!isRelayBaseAllowed(group.relayBase)) throw enterpriseRefusal();
-    return group;
+    const found = group && group.sessionId === sessionId && group.callId === callId ? group : null;
+    if (!isAvailable()) throw new SharingOffError(found ? groupWasSent(found) : false);
+    if (!found) throw new OpenChamberControlError('No shared page for this call', 404);
+    if (!isRelayBaseAllowed(found.relayBase)) throw new SharingOffError(groupWasSent(found));
+    return found;
   };
 
   const createGroup = async ({ sessionId, callId, title, share }: CreateShareGroupInput) => {
@@ -309,7 +329,7 @@ export const createSharePagesRuntime = ({
         authHash: keys.authHash,
       });
       if (!isCreatedShare(created)) throw new Error('The relay answered without a share id');
-      Object.assign(recipient, { shareId: created.id, url: created.url, status: 'open', error: null });
+      Object.assign(recipient, { shareId: created.id, url: created.url, status: 'open', error: null, reached: true });
     } catch (error) {
       logger.warn(`[share-pages] upload for ${group.id}/${recipient.recipientId} failed:`, controlErrorFields(error)?.message ?? error);
       Object.assign(recipient, { status: 'failed', error: `Could not upload: ${controlErrorFields(error)?.message ?? 'unknown error'}` });

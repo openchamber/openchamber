@@ -311,6 +311,21 @@ describe('pages to a person in another account', () => {
     const again = await sender.send({ recipients: ['yulia@example.com'] });
     expect(await recipientOf(sender, again)).toMatchObject({ status: 'open', contact: 'unconfirmed' });
     expect(service.client.send).toHaveBeenCalledTimes(2);
+
+    const code = (await recipientOf(sender, again)).contactCode;
+    expect(code).toEqual({ accountId: held.confirm.accountId, root: held.confirm.root, safetyCode: held.confirm.safetyCode, status: 'current' });
+    await expect(sender.choose(again, 'compared', { accountId: code.accountId, root: 'other' })).rejects.toMatchObject({ statusCode: 409, code: 'safety_code_changed' });
+    await sender.choose(again, 'compared', { accountId: code.accountId, root: code.root });
+    expect(await recipientOf(sender, again)).toMatchObject({ contact: 'confirmed' });
+  });
+
+  it('offers comparing only for a page the relay took', async () => {
+    const { service, sender } = await setup();
+    service.client.send.mockImplementationOnce(async () => { throw Object.assign(new Error('busy'), { status: 503 }); });
+    const callId = await sender.send({ recipients: ['Yulia <yulia@example.com>'] });
+    await sender.choose(callId, 'send-anyway');
+    expect(await recipientOf(sender, callId)).toMatchObject({ contactCode: null });
+    expect((await recipientOf(sender, callId)).status).not.toBe('open');
   });
 
   it('holds changed keys for comparing, refuses a rollback, waits on a person without an account, and turns to a link only when asked', async () => {
@@ -328,8 +343,12 @@ describe('pages to a person in another account', () => {
     await expect(sender.choose(changed, 'send-anyway')).rejects.toMatchObject({ statusCode: 409, code: 'compare_required' });
     const sends = service.client.send.mock.calls.length;
     await sender.choose(changed, 'compared');
-    expect(await recipientOf(sender, changed)).toMatchObject({ status: 'open', contact: 'confirmed' });
+    expect(await recipientOf(sender, changed)).toMatchObject({ status: 'open', contact: 'confirmed', contactCode: { status: 'current' } });
     expect(service.client.send).toHaveBeenCalledTimes(sends + 1);
+    const older = await recipientOf(sender, first);
+    expect(older.contactCode).toMatchObject({ root: expect.not.stringMatching(held.confirm.root), status: 'superseded' });
+    await expect(sender.choose(first, 'compared', { accountId: older.contactCode.accountId, root: older.contactCode.root })).rejects.toMatchObject({ statusCode: 409, code: 'safety_code_changed' });
+    await expect(sender.choose(first, 'compared', { accountId: older.contactCode.accountId, root: held.confirm.root })).rejects.toMatchObject({ statusCode: 409, code: 'safety_code_changed' });
 
     service.publish({ ...reset, heads: reset.heads.slice(0, 1) }, 'yulia@example.com');
     const rolledBack = await sender.send({ recipients: ['yulia@example.com'] });

@@ -75,7 +75,7 @@ export function ContactChoice({ sessionId, callId, recipient, onGroup, reload, o
   recipient: ChoiceRecipient;
   onGroup: (group: SharePageGroup) => void;
   reload: () => void | Promise<void>;
-  onTurnedOff: () => void;
+  onTurnedOff: (error?: Error) => void;
 }) {
   const { t } = useI18n();
   const [busy, setBusy] = React.useState<ShareContactAction | null>(null);
@@ -89,7 +89,7 @@ export function ContactChoice({ sessionId, callId, recipient, onGroup, reload, o
       onGroup(await chooseSharePageContact(sessionId, callId, recipient.recipientId, action, confirm));
       setCodeChanged(false);
     } catch (error) {
-      if (error instanceof Error && isSharingTurnedOff(error)) onTurnedOff();
+      if (error instanceof Error && isSharingTurnedOff(error)) onTurnedOff(error);
       else if (error instanceof Error && isSafetyCodeChanged(error)) {
         setCodeChanged(true);
         await reload();

@@ -20,11 +20,12 @@ import {
 
 import { NotComparedBadge, OpenChamberBadge } from './accountBadges';
 import { ContactChoice } from './ContactChoice';
+import { ContactCompare } from './ContactCompare';
 import { formatMoment, formatTimeLeft, useMinuteClock } from './recipientTime';
 
 type Translate = ReturnType<typeof useI18n>['t'];
 
-export type RowRecipient = Pick<ShareRecipient, 'recipientId' | 'label' | 'delivery' | 'email' | 'contact' | 'confirm' | 'status' | 'link' | 'pin' | 'opens' | 'error' | 'expiresAt'>
+export type RowRecipient = Pick<ShareRecipient, 'recipientId' | 'label' | 'delivery' | 'email' | 'contact' | 'contactCode' | 'confirm' | 'status' | 'link' | 'pin' | 'opens' | 'error' | 'expiresAt'>
   & Partial<Pick<ShareRecipient, 'answeredAt' | 'answerSummary'>>;
 
 type StatusLook = { icon: IconName | null; text: string; color?: string };
@@ -74,7 +75,7 @@ export function RecipientRow({ sessionId, callId, recipient, documentReady, dism
   dismissable?: boolean;
   onGroup: (group: SharePageGroup) => void;
   reload: () => void | Promise<void>;
-  onTurnedOff: () => void;
+  onTurnedOff: (error?: Error) => void;
   children?: React.ReactNode;
 }) {
   const { t } = useI18n();
@@ -93,7 +94,7 @@ export function RecipientRow({ sessionId, callId, recipient, documentReady, dism
       else await reload();
       return next;
     } catch (error) {
-      if (error instanceof Error && isSharingTurnedOff(error)) onTurnedOff();
+      if (error instanceof Error && isSharingTurnedOff(error)) onTurnedOff(error);
       else toast.error(failure, { description: error instanceof Error ? error.message : String(error) });
       return null;
     } finally {
@@ -194,6 +195,17 @@ export function RecipientRow({ sessionId, callId, recipient, documentReady, dism
           </DropdownMenu>
         ) : null}
       </div>
+      {account && recipient.contact === 'unconfirmed' && recipient.contactCode && recipient.status !== 'confirm' && recipient.status !== 'no-account' ? (
+        <ContactCompare
+          sessionId={sessionId}
+          callId={callId}
+          recipientId={recipient.recipientId}
+          label={recipient.label}
+          code={recipient.contactCode}
+          onGroup={onGroup}
+          reload={reload}
+        />
+      ) : null}
       {recipient.status === 'answered' && recipient.answerSummary ? (
         <p dir="auto" className="mt-0.5 line-clamp-4 whitespace-pre-line text-[0.8125rem] text-foreground oc-ui-start-align">{recipient.answerSummary}</p>
       ) : null}
