@@ -4,18 +4,14 @@ import { Input } from '@/components/ui/input';
 import { toast } from '@/components/ui';
 import { ModelSelector } from '@/components/sections/agents/ModelSelector';
 import { AgentSelector } from '@/components/sections/commands/AgentSelector';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import {
   SettingsCheckboxRow,
   SettingsFieldRow,
   SettingsSection,
-  SETTINGS_CUSTOM_TRIGGER_CLASS,
   SETTINGS_HELPER_CLASS,
-  SETTINGS_SELECT_ROW_TRIGGER_CLASS,
 } from '@/components/sections/shared/SettingsSection';
-import { selectIsModelMissingFromCatalog, selectProvidersForDirectory, useConfigStore } from '@/stores/useConfigStore';
+import { selectIsModelMissingFromCatalog, useConfigStore } from '@/stores/useConfigStore';
 import { parseModelIdentifier } from '@/lib/modelIdentifier';
-import { modelVariantNames } from '@/lib/modelVariants';
 import { isPrimaryMode } from '@/components/chat/mobileControlsUtils';
 import { updateProjectSetup, updateSharedProjectSetup, type ProjectRef } from '@/lib/openchamberConfig';
 import { isVSCodeRuntime } from '@/lib/desktop';
@@ -30,13 +26,8 @@ import { ProjectRepositorySection } from './ProjectRepositorySection';
 
 type ProjectIdentityFormState = ReturnType<typeof useProjectIdentityForm>;
 
-const NO_VARIANT_VALUE = '__default__';
-
-const formatVariantLabel = (variant: string): string => variant.charAt(0).toUpperCase() + variant.slice(1);
-
 const ChatDefaultsSection: React.FC<{ form: ProjectIdentityFormState }> = ({ form }) => {
   const { t } = useI18n();
-  const providers = useConfigStore((state) => selectProvidersForDirectory(state, form.project?.path));
   const { parsedDefaultModel, defaultVariant } = form;
   const modelUnavailableNote = useConfigStore((state) => {
     const directory = form.project?.path;
@@ -48,15 +39,6 @@ const ChatDefaultsSection: React.FC<{ form: ProjectIdentityFormState }> = ({ for
       ? 'settings.projects.page.field.projectModelUnavailableUsesGlobal' as const
       : 'settings.projects.page.field.projectModelUnavailable' as const;
   });
-
-  const availableVariants = React.useMemo(() => {
-    const { providerId, modelId } = parsedDefaultModel;
-    if (!providerId || !modelId) return [];
-    const model = providers
-      .find((provider) => provider.id === providerId)
-      ?.models.find((entry) => entry.id === modelId);
-    return modelVariantNames(model);
-  }, [parsedDefaultModel, providers]);
 
   if (!form.project) return null;
 
@@ -72,7 +54,6 @@ const ChatDefaultsSection: React.FC<{ form: ProjectIdentityFormState }> = ({ for
           agentName={form.defaultAgent || ''}
           onChange={(agentName) => form.setDefaultAgent(agentName || undefined)}
           filter={(agent) => isPrimaryMode(agent.mode)}
-          className={SETTINGS_CUSTOM_TRIGGER_CLASS}
         />
       </SettingsFieldRow>
 
@@ -88,30 +69,10 @@ const ChatDefaultsSection: React.FC<{ form: ProjectIdentityFormState }> = ({ for
           providerId={parsedDefaultModel.providerId}
           modelId={parsedDefaultModel.modelId}
           onChange={form.handleDefaultModelChange}
-          className={SETTINGS_CUSTOM_TRIGGER_CLASS}
+          variant={defaultVariant}
+          onVariantChange={form.handleDefaultVariantChange}
         />
       </SettingsFieldRow>
-
-      {availableVariants.length > 0 ? (
-        <SettingsFieldRow settingsItem="projects.default-thinking" label={t('settings.projects.page.field.projectThinking')}>
-          <Select
-            value={defaultVariant ?? NO_VARIANT_VALUE}
-            onValueChange={(value) => form.handleDefaultVariantChange(value === NO_VARIANT_VALUE ? undefined : value)}
-          >
-            <SelectTrigger className={SETTINGS_SELECT_ROW_TRIGGER_CLASS} aria-label={t('settings.projects.page.field.projectThinking')}>
-              <SelectValue>
-                {defaultVariant ? formatVariantLabel(defaultVariant) : t('settings.projects.page.option.thinkingDefault')}
-              </SelectValue>
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value={NO_VARIANT_VALUE}>{t('settings.projects.page.option.thinkingDefault')}</SelectItem>
-              {availableVariants.map((variant) => (
-                <SelectItem key={variant} value={variant}>{formatVariantLabel(variant)}</SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </SettingsFieldRow>
-      ) : null}
     </SettingsSection>
   );
 };

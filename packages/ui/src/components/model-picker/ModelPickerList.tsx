@@ -16,6 +16,8 @@ import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } 
 import { CSS as DndCSS } from '@dnd-kit/utilities';
 import { defaultRangeExtractor, observeElementRect, useVirtualizer, type Range, type VirtualItem } from '@tanstack/react-virtual';
 import { createIndexSelectionStore, type IndexSelectionStore } from './indexSelectionStore';
+import { ModelPickerSectionRail } from './ModelPickerSectionRail';
+import { pickRowTooltipPlacement, useModelPickerSectionRail } from './useModelPickerSectionRail';
 import type { SpaceModelPicker } from '@/lib/spaces/useSpaceModelPicker';
 import { Icon } from '@/components/icon/Icon';
 import type { IconName } from '@/components/icon/icons';
@@ -89,18 +91,6 @@ const hasTooltipMetadata = (metadata?: ModelMetadata) => {
   );
 };
 
-const ROW_TOOLTIP_OFFSET = 20;
-
-const ROW_TOOLTIP_ROOM = 320 + ROW_TOOLTIP_OFFSET;
-
-const pickRowTooltipSide = (row: Element | null): 'right' | 'left' | null => {
-  if (!row) return null;
-  const rect = row.getBoundingClientRect();
-  if (window.innerWidth - rect.right >= ROW_TOOLTIP_ROOM) return 'right';
-  if (rect.left >= ROW_TOOLTIP_ROOM) return 'left';
-  return null;
-};
-
 export const ModelPickerCardBody: React.FC<{
   metadata?: ModelMetadata;
   providerName: string | null;
@@ -154,24 +144,25 @@ const ModelPickerRowCard: React.FC<{
   navigation: readonly NavigationItem[];
   itemRefs: React.RefObject<(HTMLDivElement | null)[]>;
   active: boolean;
+  hasStartRail: boolean;
   layoutVersion: string;
   describe: (entry: ModelPickerEntry) => { metadata?: ModelMetadata; providerName: string | null };
   labels: ModelPickerListProps['labels'];
-}> = ({ store, navigation, itemRefs, active, layoutVersion, describe, labels }) => {
+}> = ({ store, navigation, itemRefs, active, hasStartRail, layoutVersion, describe, labels }) => {
   const index = React.useSyncExternalStore(store.subscribe, store.getSnapshot);
   const entry = entryOf(navigation[index]);
-  const [placement, setPlacement] = React.useState<{ anchor: HTMLElement; side: 'right' | 'left' } | null>(null);
+  const [placement, setPlacement] = React.useState<{ anchor: HTMLElement; side: 'right' | 'left'; offset: number } | null>(null);
 
   React.useEffect(() => {
     setPlacement(null);
     if (!active || !entry) return;
     const timeout = window.setTimeout(() => {
       const anchor = itemRefs.current[index];
-      const side = pickRowTooltipSide(anchor ?? null);
-      if (anchor && side) setPlacement({ anchor, side });
+      const next = pickRowTooltipPlacement(anchor ?? null, hasStartRail);
+      if (anchor && next) setPlacement({ anchor, ...next });
     }, 450);
     return () => window.clearTimeout(timeout);
-  }, [active, entry, index, itemRefs]);
+  }, [active, entry, hasStartRail, index, itemRefs]);
 
   React.useLayoutEffect(() => {
     setPlacement((current) => {
@@ -187,7 +178,7 @@ const ModelPickerRowCard: React.FC<{
 
   return (
     <Tooltip open onOpenChange={() => {}}>
-      <TooltipContent surface="card" anchor={placement.anchor} side={placement.side} align="start" sideOffset={ROW_TOOLTIP_OFFSET} className="max-w-xs text-start transition-none data-[starting-style]:opacity-100 data-[starting-style]:scale-100 data-[ending-style]:opacity-100 data-[ending-style]:scale-100">
+      <TooltipContent surface="card" anchor={placement.anchor} side={placement.side} align="start" sideOffset={placement.offset} className="max-w-xs text-start transition-none data-[starting-style]:opacity-100 data-[starting-style]:scale-100 data-[ending-style]:opacity-100 data-[ending-style]:scale-100">
         <ModelPickerCardBody metadata={metadata} providerName={providerName} labels={labels} />
       </TooltipContent>
     </Tooltip>
@@ -338,6 +329,7 @@ interface ModelPickerListProps {
   sheetCaptions?: boolean;
   rowClassName?: string;
   stickyHeaders?: boolean;
+  sectionRail?: boolean;
   autoFocus?: boolean;
   onEscape?: () => void;
   isFavorite?: (entry: ModelPickerEntry) => boolean;
@@ -384,6 +376,7 @@ export const ModelPickerList: React.FC<ModelPickerListProps> = ({
   sheetCaptions = false,
   rowClassName,
   stickyHeaders = true,
+  sectionRail = false,
   autoFocus = true,
   onEscape,
   isFavorite,
@@ -562,6 +555,7 @@ export const ModelPickerList: React.FC<ModelPickerListProps> = ({
   const showLeadingAction = Boolean(leadingAction) && !searchQuery.trim();
   const favoriteSortingEnabled = Boolean(onReorderFavorite) && searchQuery.trim().length === 0 && filteredFavorites.length > 1;
   const providerSortingEnabled = Boolean(onReorderProvider) && searchQuery.trim().length === 0 && !allowedProviderSet && filteredProviders.length > 1;
+  const headerProviderSortingEnabled = providerSortingEnabled && !sectionRail;
   const draggingProvider = draggingId?.startsWith(PROVIDER_SORT_PREFIX) ?? false;
 
   const { rows, navigation, navToRow } = React.useMemo(() => {
@@ -711,6 +705,7 @@ export const ModelPickerList: React.FC<ModelPickerListProps> = ({
     lastMousePositionRef.current = null;
     const currentIndex = selectionStore.getSnapshot();
     const nextIndex = (currentIndex + direction + total) % total;
+    clearRailPinnedRef.current();
     selectionStore.set(nextIndex);
     onActiveEntryChange?.(entryOf(navigation[nextIndex]));
     requestAnimationFrame(() => revealIndex(nextIndex));
@@ -1045,7 +1040,7 @@ export const ModelPickerList: React.FC<ModelPickerListProps> = ({
         return action ? renderAction(action, row.navIndex) : null;
       }
       case 'header':
-        if (row.providerId && providerSortingEnabled) {
+        if (row.providerId && headerProviderSortingEnabled) {
           return (
             <SortableRow id={`${PROVIDER_SORT_PREFIX}${row.providerId}`} disabled={disabled}>
               {(shell) => renderHeader(row, shell)}
@@ -1075,6 +1070,14 @@ export const ModelPickerList: React.FC<ModelPickerListProps> = ({
     window.setTimeout(() => { suppressClickRef.current = false; }, 0);
   };
 
+  const reorderProviderIds = React.useCallback((fromId: string, toId: string) => {
+    if (!onReorderProvider) return;
+    const ids = orderedProviders.map((provider) => provider.id);
+    const from = ids.indexOf(fromId);
+    const to = ids.indexOf(toId);
+    if (from !== -1 && to !== -1) onReorderProvider(arrayMove(ids, from, to));
+  }, [onReorderProvider, orderedProviders]);
+
   const handleDragEnd = (event: DragEndEvent) => {
     finishDrag();
     const { active, over } = event;
@@ -1082,12 +1085,8 @@ export const ModelPickerList: React.FC<ModelPickerListProps> = ({
     const activeId = String(active.id);
     const overId = String(over.id);
     if (activeId.startsWith(PROVIDER_SORT_PREFIX)) {
-      if (!onReorderProvider || !overId.startsWith(PROVIDER_SORT_PREFIX)) return;
-      const ids = orderedProviders.map((provider) => provider.id);
-      const from = ids.indexOf(activeId.slice(PROVIDER_SORT_PREFIX.length));
-      const to = ids.indexOf(overId.slice(PROVIDER_SORT_PREFIX.length));
-      if (from === -1 || to === -1) return;
-      onReorderProvider(arrayMove(ids, from, to));
+      if (!overId.startsWith(PROVIDER_SORT_PREFIX)) return;
+      reorderProviderIds(activeId.slice(PROVIDER_SORT_PREFIX.length), overId.slice(PROVIDER_SORT_PREFIX.length));
       return;
     }
     const activeFavorite = favoriteLookup.get(activeId);
@@ -1096,22 +1095,10 @@ export const ModelPickerList: React.FC<ModelPickerListProps> = ({
     onReorderFavorite(activeFavorite, overFavorite);
   };
 
-  const stuckSectionKey = (() => {
-    if (!stickyHeaders) return null;
-    const offset = (virtualizer.scrollOffset ?? 0) - scrollMargin;
-    const topItem = virtualItems.find((item) => item.end - scrollMargin > offset + 1);
-    let section: string | null = null;
-    if (topItem) {
-      for (let index = topItem.index; index >= 0; index -= 1) {
-        const row = rows[index];
-        if (row?.kind === 'header') { section = row.sectionKey; break; }
-      }
-    }
-    if (section) return section;
-    if (includeNotSelected) return null;
-    const firstHeader = rows.find((row) => row.kind === 'header');
-    return firstHeader?.kind === 'header' ? firstHeader.sectionKey : null;
-  })();
+  const clearRailPinnedRef = React.useRef<() => void>(() => {});
+  const scrollToRow = React.useCallback((rowIndex: number) => virtualizer.scrollToIndex(rowIndex, { align: 'start' }), [virtualizer]);
+  const rail = useModelPickerSectionRail({ rows, virtualItems, scrollOffset: virtualizer.scrollOffset ?? 0, scrollMargin, includeNotSelected, stickyHeaders, sectionRail, searchQuery, isSectionCollapsed, toggleSection, scrollToRow, selectNavIndex: selectIndex });
+  clearRailPinnedRef.current = rail.clearPinned;
 
   const groupedItems: { group: RowGroup | null; items: VirtualItem[] }[] = [];
   for (const item of virtualItems) {
@@ -1139,9 +1126,9 @@ export const ModelPickerList: React.FC<ModelPickerListProps> = ({
   const sortableIds = React.useMemo(() => {
     const ids: string[] = [];
     if (favoriteSortingEnabled) for (const entry of filteredFavorites) ids.push(favoriteSortId(entry));
-    if (providerSortingEnabled) for (const provider of filteredProviders) ids.push(`${PROVIDER_SORT_PREFIX}${provider.id}`);
+    if (headerProviderSortingEnabled) for (const provider of filteredProviders) ids.push(`${PROVIDER_SORT_PREFIX}${provider.id}`);
     return ids;
-  }, [favoriteSortingEnabled, filteredFavorites, filteredProviders, providerSortingEnabled]);
+  }, [favoriteSortingEnabled, filteredFavorites, filteredProviders, headerProviderSortingEnabled]);
 
   const list = (
     <div className="px-1">
@@ -1192,60 +1179,68 @@ export const ModelPickerList: React.FC<ModelPickerListProps> = ({
         ) : null}
       </div>
 
-      <div
-        className="oc-sticky-fade-root relative flex min-h-0 flex-1"
-        // SAFETY: these custom properties configure the viewport-owned edge fade.
-        style={stickyHeaders ? { '--scroll-shadow-top-size': '0px' } as React.CSSProperties : undefined}
-        onPointerDownCapture={stickyHeaders ? blockStickyFadeInteraction : undefined}
-        onClickCapture={stickyHeaders ? blockStickyFadeInteraction : undefined}
-        onContextMenuCapture={stickyHeaders ? blockStickyFadeInteraction : undefined}
-      >
-        <ScrollableOverlay
-          ref={attachScroller}
-          useScrollShadow
-          scrollShadowSize={12}
-          outerClassName={maxHeightClassName}
-          className="oc-sticky-fade-scroller overlay-scrollbar-target--no-gutter"
-          style={maxHeightStyle}
-          onScroll={stickyHeaders ? (event) => syncStickyFade(event.currentTarget) : undefined}
+      <div className={sectionRail ? cn('flex min-h-0', maxHeightClassName) : 'contents'} style={sectionRail ? maxHeightStyle : undefined}>
+        {sectionRail ? <ModelPickerSectionRail sections={rail.sections} activeSectionKey={rail.activeSectionKey} ariaLabel={labels.list} onJump={rail.jumpToSection} onReorderProvider={providerSortingEnabled && !disabled ? reorderProviderIds : undefined} /> : null}
+        <div
+          className="oc-sticky-fade-root relative flex min-h-0 min-w-0 flex-1"
+          // SAFETY: these custom properties configure the viewport-owned edge fade.
+          style={stickyHeaders ? { '--scroll-shadow-top-size': '0px' } as React.CSSProperties : undefined}
+          onPointerDownCapture={(event) => {
+            if (sectionRail && event.target instanceof Element && event.target.closest('[data-overlay-scrollbar-thumb]')) rail.clearPinned();
+            if (stickyHeaders) blockStickyFadeInteraction(event);
+          }}
+          onClickCapture={stickyHeaders ? blockStickyFadeInteraction : undefined}
+          onContextMenuCapture={stickyHeaders ? blockStickyFadeInteraction : undefined}
+          onWheel={sectionRail ? rail.clearPinned : undefined}
+          onTouchMove={sectionRail ? rail.clearPinned : undefined}
         >
-          {sortableIds.length > 0 ? (
-            <DndContext
-              sensors={sortSensors}
-              collisionDetection={closestCenter}
-              measuring={{ droppable: { strategy: MeasuringStrategy.Always } }}
-              onDragStart={handleDragStart}
-              onDragEnd={handleDragEnd}
-              onDragCancel={finishDrag}
-            >
-              <SortableContext items={sortableIds} strategy={verticalListSortingStrategy}>
-                {list}
-              </SortableContext>
-              {createPortal(
-                <DragOverlay>
-                  {draggingProvider && draggingId ? (
-                    <div className={cn(headerClassName, 'oc-glass-popover oc-glass-floating rounded-md')}>
-                      {renderSectionIdentity(`provider:${draggingId.slice(PROVIDER_SORT_PREFIX.length)}`)}
-                    </div>
-                  ) : null}
-                </DragOverlay>,
-                document.body,
-              )}
-            </DndContext>
-          ) : list}
-        </ScrollableOverlay>
-        {stickyHeaders && stuckSectionKey ? (
-          <button
-            type="button"
-            tabIndex={-1}
-            aria-hidden="true"
-            data-model-picker-sticky-header="true"
-            onClick={() => toggleSection(stuckSectionKey)}
-            className={cn('oc-sticky-fade-overlay absolute inset-x-0 top-0 z-30 flex items-center gap-2 px-3 py-1.5 text-start text-muted-foreground', captionClassName)}
+          <ScrollableOverlay
+            ref={attachScroller}
+            useScrollShadow
+            scrollShadowSize={12}
+            outerClassName={sectionRail ? 'min-h-0 flex-1' : maxHeightClassName}
+            className="oc-sticky-fade-scroller overlay-scrollbar-target--no-gutter"
+            style={sectionRail ? undefined : maxHeightStyle}
+            onScroll={stickyHeaders ? (event) => syncStickyFade(event.currentTarget) : undefined}
           >
-            {renderSectionIdentity(stuckSectionKey)}
-          </button>
-        ) : null}
+            {sortableIds.length > 0 ? (
+              <DndContext
+                sensors={sortSensors}
+                collisionDetection={closestCenter}
+                measuring={{ droppable: { strategy: MeasuringStrategy.Always } }}
+                onDragStart={handleDragStart}
+                onDragEnd={handleDragEnd}
+                onDragCancel={finishDrag}
+              >
+                <SortableContext items={sortableIds} strategy={verticalListSortingStrategy}>
+                  {list}
+                </SortableContext>
+                {createPortal(
+                  <DragOverlay>
+                    {draggingProvider && draggingId ? (
+                      <div className={cn(headerClassName, 'oc-glass-popover oc-glass-floating rounded-md')}>
+                        {renderSectionIdentity(`provider:${draggingId.slice(PROVIDER_SORT_PREFIX.length)}`)}
+                      </div>
+                    ) : null}
+                  </DragOverlay>,
+                  document.body,
+                )}
+              </DndContext>
+            ) : list}
+          </ScrollableOverlay>
+          {stickyHeaders && rail.stuckSectionKey ? (
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-hidden="true"
+              data-model-picker-sticky-header="true"
+              onClick={() => rail.stuckSectionKey && toggleSection(rail.stuckSectionKey)}
+              className={cn('oc-sticky-fade-overlay absolute inset-x-0 top-0 z-30 flex items-center gap-2 px-3 py-1.5 text-start text-muted-foreground', captionClassName)}
+            >
+              {renderSectionIdentity(rail.stuckSectionKey)}
+            </button>
+          ) : null}
+        </div>
       </div>
 
       {showKeyboardHints ? (
@@ -1259,6 +1254,7 @@ export const ModelPickerList: React.FC<ModelPickerListProps> = ({
         navigation={navigation}
         itemRefs={itemRefs}
         active={tooltipsEnabled && hasResults}
+        hasStartRail={sectionRail}
         layoutVersion={`${virtualItems[0]?.index ?? 0}:${virtualItems.length}:${rows.length}`}
         describe={describeEntry}
         labels={labels}

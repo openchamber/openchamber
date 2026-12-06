@@ -37,6 +37,13 @@ around it, the footer's text and what a pick does.
 - With `providersStartCollapsed`, search temporarily opens matching providers
   without changing stored collapse choices. Outside search, explicitly opened
   providers and the current model's provider start open unless explicitly closed.
+- With `sectionRail`, a start-side jump rail mirrors the visible sections
+  (Favorites, Recent, providers) as a single continuous scroll rather than
+  filtering tabs: scrolling tracks the active section, clicking a button jumps
+  to that section (expanding it when collapsed) without moving focus out of
+  the search field, and dragging a provider icon reorders providers. Providers
+  whose names share a first word show a short distinguishing micro-label under
+  their logo.
 - Metadata subscriptions cover both models.dev metadata and live provider
   records, because models missing from models.dev use the provider's record.
 - The dragged row stays mounted across scrolling, and releasing a drag must
@@ -66,6 +73,14 @@ after the popup read to the popup's height morph as a content change, and the
 menu opened tall and eased down to its size. Opening a 471-model list went
 from about 300 ms to about 60 ms in the dev build with this and the change
 above.
+
+### Why a start-side jump rail and not provider tabs
+
+Horizontal provider tabs overflow and force horizontal scrolling with many
+providers, and switching tabs turns continuous browsing into repeated clicks.
+A start-side icon rail keeps the list one virtualized scroll while letting a
+click or pointer scrub jump straight to any section, replacing the top sticky
+caption overlay on desktop chat pickers.
 
 ### Why one details card and not a tooltip per row
 
