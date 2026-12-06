@@ -11,9 +11,11 @@ height estimates.
 ## Invariants
 
 - Ordered messages establish turn ownership because assistant records have no
-  parent ID. Replies before an opening message stay ungrouped. Windowed
-  projection follows the full projection's opening rules so turn IDs agree;
-  a skipped notice that opens an earlier turn requires the full pass.
+  parent ID. Replies before an opening message stay ungrouped, while a skipped
+  wake notice after a finished reply still opens its turn even before the first
+  user prompt in a partial window. Windowed projection follows the full
+  projection's opening rules so turn IDs agree; a skipped notice that opens an
+  earlier turn requires the full pass.
 - Re-projecting a single turn preserves its first non-assistant record as its
   opener, even when that record is a notice whose preceding answer lies outside
   the input. Full ordered records retain hidden user prompts merged into the

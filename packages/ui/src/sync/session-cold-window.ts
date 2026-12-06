@@ -24,9 +24,14 @@ const countUserMessages = (messages: Message[]): number => {
 
 export const hasInitialTurns = (messages: Message[]): boolean => countUserMessages(messages) >= INITIAL_USER_TURNS
 
+type WindowGoal = {
+  isSatisfied: (window: FetchedPage) => boolean
+  targetTurns: number
+}
+
 export async function extendWindow(
   firstPage: FetchedPage,
-  goal: { isSatisfied: (window: FetchedPage) => boolean; targetTurns: number },
+  goal: WindowGoal,
   maxRecords: number,
   fetchOlder: (limit: number, cursor: string) => Promise<FetchedPage>,
   isCurrent: () => boolean,
@@ -56,6 +61,27 @@ export async function extendWindow(
     }
   }
   return window
+}
+
+export const refreshWindowGoal = (
+  previousCoverage: { cursor: string | undefined; complete: boolean } | null,
+  joinIDs: ReadonlySet<string>,
+  firstCachedID: string | undefined,
+): WindowGoal => {
+  if (previousCoverage) {
+    return {
+      isSatisfied: (candidate) => candidate.session.some((message) => joinIDs.has(message.id)) || hasInitialTurns(candidate.session),
+      targetTurns: INITIAL_USER_TURNS,
+    }
+  }
+  if (firstCachedID) {
+    return {
+      isSatisfied: (candidate) => hasUserMessage(candidate.session)
+        && (candidate.session.some((message) => message.id === firstCachedID) || hasInitialTurns(candidate.session)),
+      targetTurns: INITIAL_USER_TURNS,
+    }
+  }
+  return { isSatisfied: (candidate) => hasUserMessage(candidate.session), targetTurns: 1 }
 }
 
 export function trimToColdWindow(page: FetchedPage, keepNewest: number): FetchedPage {

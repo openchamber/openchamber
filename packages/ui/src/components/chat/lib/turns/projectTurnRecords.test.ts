@@ -107,6 +107,42 @@ describe('projectTurnRecords', () => {
         expect(projection.indexes.messageToTurnId.has('a1')).toBe(false);
     });
 
+    test('opens wake turns after a finished reply even when no earlier user prompt is in the window', () => {
+        const finished: ChatMessageEntry = {
+            info: { id: 'a0', sessionID: 'ses_1', role: 'assistant', time: { created: 1, completed: 2 }, agent: 'build', providerID: 'p', modelID: 'm', finish: 'stop' },
+            parts: [],
+        };
+        const timer: ChatMessageEntry = {
+            info: {
+                id: 't1', sessionID: 'ses_1', role: 'synthetic', time: { created: 3 }, text: 'Timer finished', description: 'Timer (10 min)',
+                metadata: { source: 'openchamber-wait', subject: 'Timer', outcome: 'fired', summary: '10 min passed', extension: null, type: 'timer', minutes: 10 },
+            },
+            parts: [],
+        };
+        const reply1: ChatMessageEntry = {
+            info: { id: 'a1', sessionID: 'ses_1', role: 'assistant', time: { created: 4, completed: 5 }, agent: 'build', providerID: 'p', modelID: 'm', finish: 'stop' },
+            parts: [],
+        };
+        const shell: ChatMessageEntry = {
+            info: {
+                id: 'sh1', sessionID: 'ses_1', role: 'synthetic', time: { created: 6 }, text: 'failed',
+                metadata: { source: 'shell', shellID: 's1', state: 'completed', exit: 1 },
+            },
+            parts: [],
+        };
+        const reply2: ChatMessageEntry = {
+            info: { id: 'a2', sessionID: 'ses_1', role: 'assistant', time: { created: 7, completed: 8 }, agent: 'build', providerID: 'p', modelID: 'm', finish: 'stop' },
+            parts: [],
+        };
+
+        const projection = projectTurnRecords([finished, timer, reply1, shell, reply2]);
+
+        expect(projection.turns.map((turn) => turn.turnId)).toEqual(['t1', 'sh1']);
+        expect(projection.turns[0]?.assistantMessageIds).toEqual(['a1']);
+        expect(projection.turns[1]?.assistantMessageIds).toEqual(['a2']);
+        expect(projection.ungroupedMessageIds.size).toBe(0);
+    });
+
     test('opens a turn at a subagent run report so the parent reply renders under it', () => {
         const user = createMessageEntry({ id: 'u1', role: 'user', createdAt: 1 });
         const assistant = createMessageEntry({ id: 'a1', role: 'assistant', createdAt: 2 });

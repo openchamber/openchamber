@@ -69,18 +69,19 @@ const lastConversationRole = (messages: readonly Message[]): Message["role"] | u
   return undefined
 }
 
-const tailStart = (messages: readonly Message[], turns: number, records: number): number => {
+const tailStart = (messages: readonly Message[], turns: number, records: number): number | null => {
   const floor = Math.max(0, messages.length - CACHED_MAX_RECORDS)
-  let start = Math.max(floor, messages.length - records)
+  const recordFloor = records > 0 ? Math.max(floor, messages.length - records) : messages.length
+  let promptStart = -1
   let prompts = 0
   for (let index = messages.length - 1; index >= floor; index -= 1) {
     if (messages[index].role !== "user") continue
+    promptStart = index
     prompts += 1
-    if (prompts >= turns) {
-      start = Math.min(start, index)
-      break
-    }
+    if (prompts >= turns && index <= recordFloor) break
   }
+  if (promptStart < 0) return null
+  let start = promptStart
   while (start > 0 && messages[start - 1].role === "synthetic") start -= 1
   return start
 }
@@ -107,7 +108,9 @@ export function buildCachedTranscript(
   if ((status && status !== "idle") || lastConversationRole(messages) !== "assistant" || !messages.every(isSettled)) return "unsettled"
   const firstPage = getInitialPageSize()
   for (let turns = CACHED_USER_TURNS; turns >= 1; turns = turns === 1 ? 0 : Math.ceil(turns / 2)) {
-    const records = messages.slice(tailStart(messages, turns, turns === CACHED_USER_TURNS ? firstPage : 0)).map((info) => ({ info, parts: state.part[info.id] ?? [] }))
+    const start = tailStart(messages, turns, turns === CACHED_USER_TURNS ? firstPage : 0)
+    if (start === null) return "too-large"
+    const records = messages.slice(start).map((info) => ({ info, parts: state.part[info.id] ?? [] }))
     if (fitsTranscriptCache(records)) return records
   }
   return "too-large"
