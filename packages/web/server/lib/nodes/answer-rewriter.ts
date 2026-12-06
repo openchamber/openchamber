@@ -3,7 +3,9 @@ import { Transform } from 'node:stream';
 
 import { isString } from '../event-stream/guards.js';
 
-type Frame = { kind: 'object'; key: string | null; awaitingKey: boolean } | { kind: 'array' };
+type Frame = { kind: 'object'; key: string | null } | { kind: 'array' };
+
+type Expect = 'value' | 'valueOrEnd' | 'key' | 'keyOrEnd' | 'colon' | 'commaOrEnd' | 'done';
 
 export type AnswerPath = readonly string[];
 
@@ -27,8 +29,15 @@ const decodeString = (raw: string): string | null => {
   }
 };
 
+const SCALAR = /^(?:-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null)$/;
+const WHITESPACE = new Set([' ', '\t', '\r', '\n']);
+const VALUE_POSITIONS = new Set<Expect>(['value', 'valueOrEnd']);
+const KEY_POSITIONS = new Set<Expect>(['key', 'keyOrEnd']);
+
 const createFieldRewriter = (paths: readonly AnswerPath[], rewrite: (value: string) => string, maxCaptured: number) => {
   let frames: Frame[] = [];
+  let expect: Expect = 'value';
+  let scalar = '';
   let inString = false;
   let escaped = false;
   let stringRole: 'key' | 'captured' | 'passed' = 'passed';
@@ -38,13 +47,26 @@ const createFieldRewriter = (paths: readonly AnswerPath[], rewrite: (value: stri
 
   const top = () => frames[frames.length - 1];
 
+  const valueDone = () => {
+    expect = frames.length === 0 ? 'done' : 'commaOrEnd';
+  };
+
+  const finishScalar = () => {
+    if (scalar === '') return;
+    if (!SCALAR.test(scalar)) failed = true;
+    scalar = '';
+    valueDone();
+  };
+
   const closeString = () => {
     inString = false;
     const frame = top();
-    if (stringRole === 'key' && frame?.kind === 'object') {
-      frame.key = decodeString(raw);
+    if (stringRole === 'key') {
+      if (frame?.kind === 'object') frame.key = decodeString(raw);
+      expect = 'colon';
       return '"';
     }
+    valueDone();
     if (stringRole === 'captured') {
       const value = decodeString(raw);
       if (value === null) {
@@ -79,40 +101,67 @@ const createFieldRewriter = (paths: readonly AnswerPath[], rewrite: (value: stri
     return stringRole === 'captured' ? '' : char;
   };
 
+  const open = (frame: Frame, next: Expect) => {
+    if (!VALUE_POSITIONS.has(expect)) failed = true;
+    frames.push(frame);
+    expect = next;
+  };
+
+  const close = (kind: Frame['kind'], empty: Expect) => {
+    finishScalar();
+    if (top()?.kind !== kind || (expect !== empty && expect !== 'commaOrEnd')) failed = true;
+    frames.pop();
+    valueDone();
+  };
+
   const step = (char: string): string => {
     if (inString) return inStringStep(char);
-    const frame = top();
+    if (WHITESPACE.has(char)) {
+      finishScalar();
+      return char;
+    }
     switch (char) {
-      case '"': {
+      case '"':
+        finishScalar();
         inString = true;
         raw = '';
-        if (frame?.kind === 'object' && frame.awaitingKey) {
+        if (KEY_POSITIONS.has(expect)) {
           stringRole = 'key';
           return char;
         }
-        stringRole = matches(paths, pathOf(frames)) ? 'captured' : 'passed';
+        if (!VALUE_POSITIONS.has(expect)) failed = true;
+        stringRole = !failed && matches(paths, pathOf(frames)) ? 'captured' : 'passed';
         return stringRole === 'captured' ? '' : char;
-      }
       case '{':
-        frames.push({ kind: 'object', key: null, awaitingKey: true });
+        finishScalar();
+        open({ kind: 'object', key: null }, 'keyOrEnd');
         return char;
       case '[':
-        frames.push({ kind: 'array' });
+        finishScalar();
+        open({ kind: 'array' }, 'valueOrEnd');
         return char;
       case '}':
+        close('object', 'keyOrEnd');
+        return char;
       case ']':
-        if (frames.pop() === undefined) failed = true;
+        close('array', 'valueOrEnd');
         return char;
       case ':':
-        if (frame?.kind === 'object') frame.awaitingKey = false;
+        finishScalar();
+        if (expect !== 'colon') failed = true;
+        expect = 'value';
         return char;
-      case ',':
-        if (frame?.kind === 'object') {
-          frame.awaitingKey = true;
-          frame.key = null;
-        }
+      case ',': {
+        finishScalar();
+        if (expect !== 'commaOrEnd') failed = true;
+        const frame = top();
+        if (frame?.kind === 'object') frame.key = null;
+        expect = frame?.kind === 'object' ? 'key' : 'value';
         return char;
+      }
       default:
+        if (scalar === '' && !VALUE_POSITIONS.has(expect)) failed = true;
+        scalar += char;
         return char;
     }
   };
@@ -138,8 +187,11 @@ const createFieldRewriter = (paths: readonly AnswerPath[], rewrite: (value: stri
 
   const endRecord = () => {
     const tail = pending();
-    const result = { tail, complete: !failed && !inString && frames.length === 0, rewritten };
+    if (!inString) finishScalar();
+    const result = { tail, complete: !failed && !inString && frames.length === 0 && expect === 'done', rewritten };
     frames = [];
+    expect = 'value';
+    scalar = '';
     inString = false;
     escaped = false;
     stringRole = 'passed';

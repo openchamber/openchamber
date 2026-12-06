@@ -35,8 +35,9 @@ export const skipRemotesForHub = (remotes: RequestHandler): RequestHandler => (r
   else remotes(req, res, next);
 };
 
-export function createNoTransitGuard({ hubOfToken, marksHub = () => false }: {
+export function createNoTransitGuard({ hubOfToken, hubOfUrlToken = () => null, marksHub = () => false }: {
   hubOfToken: (token: string, req: HubCandidate) => Promise<{ hubServerId: string | null } | null>;
+  hubOfUrlToken?: (req: IncomingMessage) => { hubServerId: string | null } | null;
   marksHub?: (method: string, pathname: string) => boolean;
 }) {
   const knownHubs = new Map<string, true>();
@@ -85,9 +86,14 @@ export function createNoTransitGuard({ hubOfToken, marksHub = () => false }: {
   };
 
   const guardUpgrade = (inner: UpgradeListener): UpgradeListener => (req, socket, head) => {
-    const token = bearerOf(req);
-    if (token === null || !namesAnotherUpstream(req, new URL(req.url ?? '/', 'http://localhost'))) {
+    if (!namesAnotherUpstream(req, new URL(req.url ?? '/', 'http://localhost'))) {
       inner(req, socket, head);
+      return;
+    }
+    const token = bearerOf(req);
+    if (token === null) {
+      if (hubOfUrlToken(req)) refuseSocket(socket);
+      else inner(req, socket, head);
       return;
     }
     if (knownHubs.has(fingerprint(token))) {

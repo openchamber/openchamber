@@ -55,6 +55,7 @@ const parseRelayRetire = (raw: string) => {
 
 export interface TunnelWireSocket {
   readonly readyState: number;
+  readonly bufferedAmount?: number;
   send(data: string | Uint8Array<ArrayBuffer>): void;
   close(code?: number, reason?: string): void;
   onopen: (() => void) | null;
@@ -69,6 +70,9 @@ export const openGlobalWebSocket = (url: string): TunnelWireSocket => {
   const wire: TunnelWireSocket = {
     get readyState() {
       return ws.readyState;
+    },
+    get bufferedAmount() {
+      return ws.bufferedAmount;
     },
     send(data) {
       ws.send(data);
@@ -332,7 +336,9 @@ export const createRelayTunnelClient = (options: RelayTunnelClientOptions) => {
       helloDeadline = null;
       const allocator = createStreamIdAllocator();
       let sendChain: Promise<void> = Promise.resolve();
+      let encryptingBytes = 0;
       const sendEncryptedPlaintext = (plaintext: Uint8Array<ArrayBuffer>) => {
+        encryptingBytes += plaintext.length;
         sendChain = sendChain
           .then(async () => {
             if (channelObj.dead) return;
@@ -340,6 +346,7 @@ export const createRelayTunnelClient = (options: RelayTunnelClientOptions) => {
             if (channelObj.dead) return;
             wire.send(encrypted);
           })
+          .finally(() => { encryptingBytes -= plaintext.length; })
           .catch(() => {
             failAttemptLocal(new Error('relay encrypt/send failed'));
           });
@@ -353,6 +360,7 @@ export const createRelayTunnelClient = (options: RelayTunnelClientOptions) => {
         assembler: createFragmentAssembler(),
         nextStreamId: () => allocator.next(),
         dead: false,
+        pendingBytes: () => encryptingBytes + (wire.bufferedAmount ?? 0),
         send(frame) {
           if (channelObj.dead) return;
           if (localBatcher) localBatcher.enqueue(frame);

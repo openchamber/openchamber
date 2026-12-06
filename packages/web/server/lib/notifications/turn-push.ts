@@ -2,7 +2,6 @@ import { z } from 'zod';
 
 import type { JsonValue } from './contracts.js';
 
-type JsonField = JsonValue | undefined;
 type AfterPush = () => Promise<void>;
 export type TurnKind = 'ready' | 'error';
 
@@ -12,30 +11,77 @@ export interface RemoteTurnEnd {
   messageId: string;
   turnId: string;
   kind: TurnKind;
+  replyId: string | null;
 }
 
 export interface TurnPushDependencies {
-  gateTurnPush?: ((sessionId: string, remoteKey: string | null, turnStamp: JsonField, kind: TurnKind) => Promise<AfterPush | null>) | null;
+  gateTurnPush?: (<Stamp>(sessionId: string, remoteKey: string | null, turnStamp: Stamp, kind: TurnKind, replyId: string | null) => Promise<AfterPush | null>) | null;
   subscribeRemoteTurnEnds?: ((listener: (turnEnd: RemoteTurnEnd) => void) => () => void) | null;
 }
 
 const pushOnlySchema = z.object({ properties: z.object({ pushOnly: z.literal(true) }) });
+const replySchema = z.object({ properties: z.object({ replyID: z.string().min(1) }) });
+const turnSchema = z.object({ type: z.string(), properties: z.object({ turnMessage: z.unknown().optional(), turnEndedAt: z.number().optional() }).passthrough() });
+
+const DECISION_MEMORY = 500;
 
 export const isPushOnly = <Payload,>(payload: Payload) => pushOnlySchema.safeParse(payload).success;
 
-export const gatedPush = async (
-  gate: TurnPushDependencies['gateTurnPush'],
-  turn: { sessionId: string; remoteKey: string | null; stamp: JsonField; kind: TurnKind },
-  push: () => Promise<boolean>,
-) => {
-  const afterPush = gate ? await gate(turn.sessionId, turn.remoteKey, turn.stamp, turn.kind) : async () => undefined;
-  if (afterPush && await push()) await afterPush();
-};
+export const pushesHere = <Payload,>(remoteKey: string | null, payload: Payload) => !remoteKey?.startsWith('node:') || isPushOnly(payload);
 
-export const remoteTurnTrigger = (turnEnd: RemoteTurnEnd) => ({
-  payload: {
-    type: turnEnd.kind === 'ready' ? 'session.idle' : 'session.error',
-    properties: { sessionID: turnEnd.sessionId, pushOnly: true, turnMessage: { hubTurn: { messageID: turnEnd.messageId, turnID: turnEnd.turnId } } },
-  },
-  spaceId: `node:${turnEnd.nodeId}`,
-});
+const replyOfTurn = <Payload,>(payload: Payload, takeRemembered: () => string | undefined) => (
+  isPushOnly(payload) ? replySchema.safeParse(payload).data?.properties.replyID : takeRemembered()
+);
+
+export function createTurnDecisions(
+  gate: TurnPushDependencies['gateTurnPush'],
+  subscribe: TurnPushDependencies['subscribeRemoteTurnEnds'],
+  pushRemote: (payload: ReturnType<typeof remoteTurnTrigger>['payload'], remoteKey: string) => void,
+  now: () => number = Date.now,
+) {
+  subscribe?.((turnEnd) => {
+    const { payload, spaceId } = remoteTurnTrigger(turnEnd, now());
+    pushRemote(payload, spaceId);
+  });
+  const decisions = new Map<string, Promise<AfterPush | null>>();
+  const keyOf = <Payload,>(payload: Payload, sessionId: string, endedAt: number | undefined) => `${sessionId}\u0000${endedAt ?? ''}\u0000${isPushOnly(payload) ? 'requested' : 'observed'}`;
+  const decide = <Payload,>(payload: Payload, sessionId: string, remoteKey: string | null, replyId: string | undefined) => {
+    const parsed = turnSchema.safeParse(payload);
+    const kind: TurnKind = parsed.data?.type === 'session.error' ? 'error' : 'ready';
+    return gate ? gate(sessionId, remoteKey, parsed.data?.properties.turnMessage, kind, replyId ?? null) : Promise.resolve(async () => undefined);
+  };
+  return {
+    start<Payload>(payload: Payload, sessionId: string, remoteKey: string | null, endedAt: number, takeRemembered: () => string | undefined) {
+      const replyId = replyOfTurn(payload, takeRemembered);
+      const decision = decide(payload, sessionId, remoteKey, replyId);
+      decision.catch(() => null);
+      decisions.set(keyOf(payload, sessionId, endedAt), decision);
+      if (decisions.size > DECISION_MEMORY) decisions.delete(decisions.keys().next().value ?? '');
+      return replyId;
+    },
+    async push<Payload>(payload: Payload, sessionId: string, remoteKey: string | null, send: () => Promise<boolean>) {
+      const key = keyOf(payload, sessionId, turnSchema.safeParse(payload).data?.properties.turnEndedAt);
+      const decision = decisions.get(key) ?? decide(payload, sessionId, remoteKey, undefined);
+      decisions.delete(key);
+      const afterPush = await decision;
+      if (afterPush && await send()) await afterPush();
+    },
+  };
+}
+
+export interface RemoteTurnProperties {
+  sessionID: string;
+  pushOnly: true;
+  replyID?: string;
+  turnMessage: JsonValue;
+}
+
+export function remoteTurnTrigger(turnEnd: RemoteTurnEnd, receivedAt: number) {
+  const properties: RemoteTurnProperties = {
+    sessionID: turnEnd.sessionId,
+    pushOnly: true,
+    turnMessage: { hubTurn: { messageID: turnEnd.messageId, turnID: turnEnd.turnId, receivedAt } },
+  };
+  if (turnEnd.replyId !== null) properties.replyID = turnEnd.replyId;
+  return { payload: { type: turnEnd.kind === 'ready' ? 'session.idle' : 'session.error', properties }, spaceId: `node:${turnEnd.nodeId}` };
+}

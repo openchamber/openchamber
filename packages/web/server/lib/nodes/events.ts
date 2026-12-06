@@ -31,7 +31,7 @@ const typeOf = (payload: JsonValue) => (isJsonObject(payload) && isString(payloa
 const statusEventSchema = z.object({ type: z.literal(NODE_STATUS_EVENT), properties: z.unknown() });
 const turnEndEventSchema = z.object({
   type: z.literal(TURN_END_EVENT),
-  properties: z.object({ sessionID: z.string().min(1), messageID: z.string().min(1), turnID: z.string().min(1), kind: z.enum(['ready', 'error']), hub: z.string().min(1) }),
+  properties: z.object({ sessionID: z.string().min(1), messageID: z.string().min(1), turnID: z.string().min(1), kind: z.enum(['ready', 'error']), hub: z.string().min(1), replyID: z.string().min(1).nullish().catch(null) }),
 });
 
 export interface NodeEventsHost {
@@ -114,9 +114,9 @@ export function createNodeEventSources({ host, sessions, hub, broadcastUiEvent, 
   const forwardTurnEnd = (nodeId: string, payload: JsonValue) => {
     const parsed = turnEndEventSchema.safeParse(payload);
     if (!parsed.success) return;
-    const { sessionID, messageID, turnID, kind, hub: hubServerId } = parsed.data.properties;
+    const { sessionID, messageID, turnID, kind, hub: hubServerId, replyID } = parsed.data.properties;
     if (!speaksFor(nodeId, 'a turn end', sessionID, null)) return;
-    Promise.resolve(onTurnEnd(nodeId, { sessionId: sessionID, messageId: messageID, turnId: turnID, kind, hub: hubServerId }))
+    Promise.resolve(onTurnEnd(nodeId, { sessionId: sessionID, messageId: messageID, turnId: turnID, kind, hub: hubServerId, replyId: replyID ?? null }))
       .catch((error) => logger.warn?.(`[nodes] a turn end of machine ${nodeId} was not handled: ${failureCode(error) ?? 'error'}`));
   };
 

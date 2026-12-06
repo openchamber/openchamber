@@ -45,6 +45,7 @@ export const abortError = () => new DOMException('The operation was aborted.', '
 export interface RelayTunnelSocket {
   readonly readyState: number;
   readonly protocol: string;
+  readonly bufferedAmount: number;
   onopen: (() => void) | null;
   onmessage: ((event: { data: string | ArrayBuffer }) => void) | null;
   onerror: (() => void) | null;
@@ -72,6 +73,7 @@ export type ActiveChannel = {
   assembler: ReturnType<typeof createFragmentAssembler>;
   nextStreamId(): number;
   send(frame: Uint8Array<ArrayBuffer>): void;
+  pendingBytes?: () => number;
   dead: boolean;
 };
 
@@ -389,6 +391,9 @@ export const createTunnelSocketOpener = (waitForChannel: WaitForChannel) => (pat
     },
     get protocol() {
       return protocol;
+    },
+    get bufferedAmount() {
+      return channelRef?.pendingBytes?.() ?? 0;
     },
     onopen: null,
     onmessage: null,

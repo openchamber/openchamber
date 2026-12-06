@@ -16,6 +16,7 @@ export interface UpstreamSocket {
   readonly protocol: string;
   send(message: SocketMessage): Promise<void>;
   close(code: number, reason: string): void;
+  terminate(): void;
   onMessage(listener: (message: SocketMessage) => void): void;
   onClose(listener: (code: number, reason: string) => void): void;
   pause(): void;
@@ -32,6 +33,10 @@ export interface SocketTarget {
 const OPEN_TIMEOUT_MS = 15_000;
 const NORMAL_CLOSE = 1000;
 const RESERVED_CLOSE_CODES = new Set([1004, 1005, 1006, 1015]);
+export const RELAY_HIGH_WATER_BYTES = 1024 * 1024;
+export const SEND_STALL_MS = 30_000;
+export const MAX_QUEUED_BYTES = 8 * 1024 * 1024;
+const DRAIN_POLL_MS = 20;
 
 export const sendableCloseCode = (code: number) => (
   (code >= 1000 && code <= 1014 && !RESERVED_CLOSE_CODES.has(code)) || (code >= 3000 && code <= 4999) ? code : NORMAL_CLOSE
@@ -40,6 +45,34 @@ export const sendableCloseCode = (code: number) => (
 const asMessage = (data: RawData, binary: boolean): SocketMessage => {
   const bytes = Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data instanceof ArrayBuffer ? new Uint8Array(data) : data);
   return binary ? { data: bytes, binary } : { data: bytes.toString('utf8'), binary };
+};
+
+const sizeOf = (message: SocketMessage) => (Buffer.isBuffer(message.data) ? message.data.length : Buffer.byteLength(message.data));
+
+const createInbox = () => {
+  const early: SocketMessage[] = [];
+  let listener: ((message: SocketMessage) => void) | null = null;
+  const closeListeners = new Set<(code: number, reason: string) => void>();
+  let closed: { code: number; reason: string } | null = null;
+  return {
+    message(message: SocketMessage) {
+      if (listener) listener(message);
+      else early.push(message);
+    },
+    close(code: number, reason: string) {
+      if (closed) return;
+      closed = { code, reason };
+      for (const each of closeListeners) each(code, reason);
+    },
+    onMessage(next: (message: SocketMessage) => void) {
+      listener = next;
+      for (const message of early.splice(0)) next(message);
+    },
+    onClose(next: (code: number, reason: string) => void) {
+      closeListeners.add(next);
+      if (closed) next(closed.code, closed.reason);
+    },
+  };
 };
 
 export const openWsUpstream = ({ url, protocols, headers, createConnection, lookup }: {
@@ -53,6 +86,9 @@ export const openWsUpstream = ({ url, protocols, headers, createConnection, look
   if (createConnection) options.createConnection = createConnection;
   if (lookup) options.lookup = lookup;
   const ws = new WebSocket(url, protocols, options);
+  const inbox = createInbox();
+  ws.on('message', (data, binary) => inbox.message(asMessage(data, binary)));
+  ws.on('close', (code, reason) => inbox.close(code, reason.toString('utf8')));
   const failed = (error: Error) => reject(new NodeError('node_unreachable', `The machine refused the socket: ${error.message}`));
   ws.once('unexpected-response', (_request, response) => {
     response.resume();
@@ -70,8 +106,9 @@ export const openWsUpstream = ({ url, protocols, headers, createConnection, look
         ws.send(message.data, { binary: message.binary }, (error) => (error ? fail(error) : done()));
       }),
       close: (code, reason) => ws.close(sendableCloseCode(code), reason),
-      onMessage: (listener) => { ws.on('message', (data, binary) => listener(asMessage(data, binary))); },
-      onClose: (listener) => { ws.once('close', (code, reason) => listener(code, reason.toString('utf8'))); },
+      terminate: () => ws.terminate(),
+      onMessage: inbox.onMessage,
+      onClose: inbox.onClose,
       pause: () => ws.pause(),
       resume: () => ws.resume(),
     });
@@ -82,28 +119,41 @@ const relayMessage = (data: string | ArrayBuffer): SocketMessage => (
   data instanceof ArrayBuffer ? { data: Buffer.from(new Uint8Array(data)), binary: true } : { data, binary: false }
 );
 
-export const openRelayUpstream = (open: () => RelayTunnelSocket) => new Promise<UpstreamSocket>((resolve, reject) => {
+const sleep = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms).unref?.(); });
+
+const drained = async (socket: RelayTunnelSocket, highWater: number, stallMs: number) => {
+  const deadline = Date.now() + stallMs;
+  while (socket.bufferedAmount > highWater) {
+    if (Date.now() >= deadline) throw new Error('The relay tunnel stopped taking data');
+    await sleep(DRAIN_POLL_MS);
+  }
+};
+
+export const openRelayUpstream = (open: () => RelayTunnelSocket, { highWater = RELAY_HIGH_WATER_BYTES, stallMs = SEND_STALL_MS } = {}) => new Promise<UpstreamSocket>((resolve, reject) => {
   const socket = open();
-  const messages = new Set<(message: SocketMessage) => void>();
-  const closes = new Set<(code: number, reason: string) => void>();
+  const inbox = createInbox();
   let opened = false;
-  socket.onmessage = (event) => { for (const listener of messages) listener(relayMessage(event.data)); };
+  socket.onmessage = (event) => inbox.message(relayMessage(event.data));
   socket.onerror = () => undefined;
   socket.onclose = (event) => {
     if (!opened) {
       reject(new NodeError('node_socket_refused', `The machine refused the socket through the relay (${event.code})`, { status: 502 }));
       return;
     }
-    for (const listener of closes) listener(event.code, event.reason);
+    inbox.close(event.code, event.reason);
   };
   socket.onopen = () => {
     opened = true;
     resolve({
       get protocol() { return socket.protocol; },
-      send: async (message) => { socket.send(message.data); },
+      send: async (message) => {
+        socket.send(message.data);
+        await drained(socket, highWater, stallMs);
+      },
       close: (code, reason) => socket.close(sendableCloseCode(code), reason),
-      onMessage: (listener) => { messages.add(listener); },
-      onClose: (listener) => { closes.add(listener); },
+      terminate: () => socket.close(1011, 'The hub dropped the socket'),
+      onMessage: inbox.onMessage,
+      onClose: inbox.onClose,
       pause: () => undefined,
       resume: () => undefined,
     });
@@ -113,37 +163,64 @@ export const openRelayUpstream = (open: () => RelayTunnelSocket) => new Promise<
 export interface ClientSocket {
   send(data: Buffer | string, options: { binary: boolean }, callback: (error?: Error) => void): void;
   close(code: number, reason: string): void;
+  terminate(): void;
   on(event: 'message', listener: (data: RawData, binary: boolean) => void): void;
   once(event: 'close', listener: (code: number, reason: Buffer) => void): void;
   pause(): void;
   resume(): void;
 }
 
-const inOrder = (pause: () => void, resume: () => void, deliver: (message: SocketMessage) => Promise<void>, onFailure: () => void) => {
-  let chain = Promise.resolve();
-  let pending = 0;
-  return (message: SocketMessage) => {
-    pending += 1;
-    pause();
-    chain = chain.then(() => deliver(message)).then(() => {
-      pending -= 1;
-      if (pending === 0) resume();
-    }, onFailure);
-  };
-};
+export interface JoinLimits {
+  maxQueuedBytes?: number;
+  stallMs?: number;
+  setTimer?: (callback: () => void, ms: number) => ReturnType<typeof setTimeout>;
+  clearTimer?: (timer: ReturnType<typeof setTimeout>) => void;
+}
 
-export const joinSockets = (client: ClientSocket, upstream: UpstreamSocket) => {
+export const joinSockets = (client: ClientSocket, upstream: UpstreamSocket, { maxQueuedBytes = MAX_QUEUED_BYTES, stallMs = SEND_STALL_MS, setTimer = setTimeout, clearTimer = clearTimeout }: JoinLimits = {}) => {
   let closed = false;
-  const closeBoth = (code: number, reason: string) => {
+  const teardown = (code: number, reason: string) => {
     if (closed) return;
     closed = true;
     upstream.close(code, reason);
     client.close(sendableCloseCode(code), reason);
+    const hardStop = setTimer(() => {
+      upstream.terminate();
+      client.terminate();
+    }, stallMs);
+    hardStop.unref?.();
   };
-  const toUpstream = inOrder(() => client.pause(), () => client.resume(), (message) => upstream.send(message), () => closeBoth(1011, 'The machine stopped taking messages'));
-  const toClient = inOrder(() => upstream.pause(), () => upstream.resume(), (message) => new Promise<void>((done, fail) => {
+
+  const direction = (pause: () => void, resume: () => void, deliver: (message: SocketMessage) => Promise<void>, side: string) => {
+    let chain = Promise.resolve();
+    let queued = 0;
+    return (message: SocketMessage) => {
+      if (closed) return;
+      const size = sizeOf(message);
+      queued += size;
+      if (queued > maxQueuedBytes) {
+        teardown(1011, `The ${side} fell too far behind`);
+        return;
+      }
+      pause();
+      chain = chain.then(async () => {
+        if (closed) return;
+        const stall = setTimer(() => teardown(1011, `The ${side} stopped taking messages`), stallMs);
+        try {
+          await deliver(message);
+        } finally {
+          clearTimer(stall);
+        }
+        queued -= size;
+        if (queued === 0) resume();
+      }).catch(() => teardown(1011, `The ${side} stopped taking messages`));
+    };
+  };
+
+  const toUpstream = direction(() => client.pause(), () => client.resume(), (message) => upstream.send(message), 'machine');
+  const toClient = direction(() => upstream.pause(), () => upstream.resume(), (message) => new Promise<void>((done, fail) => {
     client.send(message.data, { binary: message.binary }, (error) => (error ? fail(error) : done()));
-  }), () => closeBoth(1011, 'The client stopped taking messages'));
+  }), 'client');
   client.on('message', (data, binary) => toUpstream(asMessage(data, binary)));
   upstream.onMessage(toClient);
   client.once('close', (code, reason) => {

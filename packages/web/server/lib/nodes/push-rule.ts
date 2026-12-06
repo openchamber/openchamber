@@ -19,7 +19,7 @@ const markSchema = z.object({
 const metadataSchema = z.object({
   openchamber: z.object({ via: z.record(z.string(), z.unknown()).nullish().catch(null) }).passthrough().nullish().catch(null),
 }).passthrough();
-const hubTurnSchema = z.object({ hubTurn: z.object({ messageID: z.string().min(1), turnID: z.string().min(1) }) });
+const hubTurnSchema = z.object({ hubTurn: z.object({ messageID: z.string().min(1), turnID: z.string().min(1), receivedAt: z.number() }) });
 
 export type Via = {
   hub: string;
@@ -87,20 +87,25 @@ export interface TurnEnd {
   turnId: string;
   kind: TurnKind;
   hub: string;
+  replyId: string | null;
 }
 
 export const TURN_END_EVENT = 'openchamber:node.turn-end';
 export const ADMISSION_WAIT_MS = 10_000;
+export const HUB_PUSH_DEADLINE_MS = 20_000;
 
 const NODE_KEY_PREFIX = 'node:';
 
 export interface TurnPushGateOptions {
+  ownServerId: () => Promise<string | null>;
   readLocalVia: (sessionId: string, messageId: string) => Promise<Via | null>;
   markLocal: (sessionId: string, messageId: string, turnId: string) => Promise<void>;
+  readNodeVia: (nodeId: string, sessionId: string, messageId: string) => Promise<Via | null>;
   markNode: (nodeId: string, sessionId: string, messageId: string, turnId: string) => Promise<void>;
   whenAdmitted: (sessionId: string) => Promise<void>;
   announce: (turnEnd: TurnEnd) => void;
   wait: (ms: number) => Promise<void>;
+  now?: () => number;
   logger?: { warn?: (message: string) => void };
 }
 
@@ -108,29 +113,33 @@ const quiet = (logger: TurnPushGateOptions['logger'], what: string) => <Failure,
   logger?.warn?.(`[nodes] ${what}: ${error instanceof Error ? error.message : 'error'}`);
 };
 
-export function createTurnPushGate({ readLocalVia, markLocal, markNode, whenAdmitted, announce, wait, logger = console }: TurnPushGateOptions) {
-  const ownTurn = async <Stamp,>(sessionId: string, stamp: Stamp, kind: TurnKind) => {
+export function createTurnPushGate({ ownServerId, readLocalVia, markLocal, readNodeVia, markNode, whenAdmitted, announce, wait, now = Date.now, logger = console }: TurnPushGateOptions) {
+  const ownTurn = async <Stamp,>(sessionId: string, stamp: Stamp, kind: TurnKind, replyId: string | null) => {
     await Promise.race([whenAdmitted(sessionId), wait(ADMISSION_WAIT_MS)]);
     const turn = turnOfStamp(stamp);
     if (turn === null || turn.messageId === null) return async () => undefined;
     const { messageId, turnId } = turn;
     const via = await readLocalVia(sessionId, messageId).catch(() => null);
     if (via === null) return async () => undefined;
-    announce({ sessionId, messageId, turnId, kind, hub: via.hub });
+    announce({ sessionId, messageId, turnId, kind, hub: via.hub, replyId });
     await wait(MACHINE_PUSH_WAIT_MS);
     if (isAcknowledged(await readLocalVia(sessionId, messageId).catch(() => null), turnId)) return null;
     return () => markLocal(sessionId, messageId, turnId).catch(quiet(logger, 'could not mark a push sent here'));
   };
 
-  const hubTurn = <Stamp,>(nodeId: string, sessionId: string, stamp: Stamp) => {
+  const hubTurn = async <Stamp,>(nodeId: string, sessionId: string, stamp: Stamp) => {
     const parsed = hubTurnSchema.safeParse(stamp);
     if (!parsed.success) return null;
-    const { messageID, turnID } = parsed.data.hubTurn;
+    const { messageID, turnID, receivedAt } = parsed.data.hubTurn;
+    if (now() - receivedAt > HUB_PUSH_DEADLINE_MS) return null;
+    const via = await readNodeVia(nodeId, sessionId, messageID).catch(() => null);
+    const own = await ownServerId();
+    if (via === null || own === null || via.hub !== own || via.turn === turnID) return null;
     return () => markNode(nodeId, sessionId, messageID, turnID).catch(quiet(logger, `could not tell machine ${nodeId} that its turn was pushed`));
   };
 
-  return async <Stamp,>(sessionId: string, remoteKey: string | null, stamp: Stamp, kind: TurnKind) => {
-    if (remoteKey === null) return ownTurn(sessionId, stamp, kind);
+  return async <Stamp,>(sessionId: string, remoteKey: string | null, stamp: Stamp, kind: TurnKind, replyId: string | null) => {
+    if (remoteKey === null) return ownTurn(sessionId, stamp, kind, replyId);
     if (remoteKey.startsWith(NODE_KEY_PREFIX)) return hubTurn(remoteKey.slice(NODE_KEY_PREFIX.length), sessionId, stamp);
     return async () => undefined;
   };

@@ -9,14 +9,76 @@ import type { WebSocketServer as TerminalWebSocketServer } from '../shared/webso
 
 const hasErrorFields = (value: unknown): value is { message?: unknown; code?: unknown } => value != null;
 
-export interface TerminalSocketUpgradeOptions {
-  getWebSocketServer: () => TerminalWebSocketServer | null;
+type TunnelAuthController = Pick<ReturnType<typeof createTunnelAuth>, 'classifyRequestScope' | 'getActiveTunnelOrigin' | 'getTunnelSessionFromRequest' | 'bindTunnelSession' | 'hubClientOf' | 'bindHubClient'>;
+
+export interface TerminalAdmissionOptions {
   uiAuthController?: Pick<ReturnType<typeof createUiAuth>, 'enabled' | 'ensureSessionToken'> | null | undefined;
-  tunnelAuthController?: Pick<ReturnType<typeof createTunnelAuth>, 'classifyRequestScope' | 'getActiveTunnelOrigin' | 'getTunnelSessionFromRequest' | 'bindTunnelSession' | 'hubClientOf' | 'bindHubClient'> | undefined;
+  tunnelAuthController?: TunnelAuthController | undefined;
   isRequestOriginAllowed: RequestOriginChecker;
+}
+
+export interface TerminalSocketUpgradeOptions extends TerminalAdmissionOptions {
+  getWebSocketServer: () => TerminalWebSocketServer | null;
   rejectWebSocketUpgrade(socket: Duplex, code: number, reason: string): void;
   logger?: { warn?: typeof console.warn } | undefined;
 }
+
+export interface ClosableSocket {
+  terminate(): void;
+  once(event: 'close', listener: () => void): void;
+}
+
+export type TerminalAdmission =
+  | { ok: true; bind: (socket: ClosableSocket) => boolean }
+  | { ok: false; status: number; reason: string };
+
+const refused = (status: number, reason: string): TerminalAdmission => ({ ok: false, status, reason });
+
+type Lane = 'credential' | 'local' | 'tunnel';
+
+interface LaneChoice {
+  lane: Lane;
+  hubClientId: string | null;
+  denied: TerminalAdmission | null;
+}
+
+export const createTerminalAdmission = ({ uiAuthController, tunnelAuthController, isRequestOriginAllowed }: TerminalAdmissionOptions) => async (req: IncomingMessage): Promise<TerminalAdmission> => {
+  const tunnelScope = () => Boolean(tunnelAuthController && tunnelAuthController.classifyRequestScope(req) !== 'local');
+  if (isOpaqueOriginRequest(req)) return refused(403, 'Invalid origin');
+  const originDenied = async () => (await isRequestOriginAllowed(req) ? null : refused(403, 'Invalid origin'));
+  const tunnelLane = async (): Promise<LaneChoice> => {
+    const hubClientId = await (tunnelAuthController?.hubClientOf(req) ?? Promise.resolve(null));
+    return { lane: hubClientId ? 'credential' : 'tunnel', hubClientId, denied: await originDenied() };
+  };
+  const chooseLane = async (): Promise<LaneChoice> => {
+    if (!uiAuthController?.enabled) {
+      if (tunnelScope()) return tunnelLane();
+      const allowed = await isPasswordlessSocketOriginAllowed(req, isRequestOriginAllowed);
+      return { lane: 'local', hubClientId: null, denied: allowed ? null : refused(403, 'Invalid origin') };
+    }
+    if (await uiAuthController.ensureSessionToken(req, null)) return { lane: 'credential', hubClientId: null, denied: await originDenied() };
+    if (tunnelScope()) return tunnelLane();
+    return { lane: 'credential', hubClientId: null, denied: refused(401, 'UI authentication required') };
+  };
+  const { lane, hubClientId, denied } = await chooseLane();
+  if (denied) return denied;
+  const needsTunnelSession = lane === 'tunnel';
+  if (lane !== 'credential' && needsTunnelSession !== tunnelScope()) return refused(401, 'Authentication changed');
+  if (needsTunnelSession && req.headers.origin !== tunnelAuthController?.getActiveTunnelOrigin()) return refused(403, 'Invalid origin');
+  if (needsTunnelSession && !tunnelAuthController?.getTunnelSessionFromRequest(req)) return refused(401, 'Tunnel authentication required');
+  return {
+    ok: true,
+    bind: (socket) => {
+      if (needsTunnelSession && tunnelAuthController) {
+        const release = tunnelAuthController.bindTunnelSession(req, () => socket.terminate());
+        if (!release) return false;
+        socket.once('close', release);
+      }
+      if (hubClientId && tunnelAuthController) socket.once('close', tunnelAuthController.bindHubClient(hubClientId, () => socket.terminate()));
+      return true;
+    },
+  };
+};
 
 export const createTerminalSocketUpgradeHandler = ({
   getWebSocketServer,
@@ -26,76 +88,34 @@ export const createTerminalSocketUpgradeHandler = ({
   rejectWebSocketUpgrade,
   logger = console,
 }: TerminalSocketUpgradeOptions) => {
+  const admit = createTerminalAdmission({ uiAuthController, tunnelAuthController, isRequestOriginAllowed });
   const upgradeHandler = (req: IncomingMessage, socket: Duplex, head: Buffer) => {
     if (parseRequestPathname(req.url) !== TERMINAL_WS_PATH) return;
-    const tunnelScope = () => Boolean(tunnelAuthController && tunnelAuthController.classifyRequestScope(req) !== 'local');
-    let lane: 'credential' | 'local' | 'tunnel' = 'credential';
-    let hubClientId: string | null = null;
     const logUpgradeFailure = ({ error }: { error: unknown }) => {
       logger.warn?.(`[terminal] websocket upgrade failed: ${(hasErrorFields(error) && error.message) || error}`);
     };
-    const accept = () => {
+    void admit(req).then((admission) => {
+      if (!admission.ok) {
+        rejectWebSocketUpgrade(socket, admission.status, admission.reason);
+        return;
+      }
       const acceptingServer = getWebSocketServer();
       if (!acceptingServer) { rejectWebSocketUpgrade(socket, 500, 'Terminal WebSocket unavailable'); return; }
+      if (socket.destroyed) return;
       try {
-        if (socket.destroyed) return;
-        const needsTunnelSession = lane === 'tunnel';
-        if (lane !== 'credential' && needsTunnelSession !== tunnelScope()) { rejectWebSocketUpgrade(socket, 401, 'Authentication changed'); return; }
-        if (needsTunnelSession && req.headers.origin !== tunnelAuthController?.getActiveTunnelOrigin()) {
-          rejectWebSocketUpgrade(socket, 403, 'Invalid origin'); return;
-        }
-        if (needsTunnelSession && !tunnelAuthController?.getTunnelSessionFromRequest(req)) {
-          rejectWebSocketUpgrade(socket, 401, 'Tunnel authentication required'); return;
-        }
         acceptingServer.handleUpgrade(req, socket, head, (ws) => {
-          if (needsTunnelSession && tunnelAuthController) {
-            const release = tunnelAuthController.bindTunnelSession(req, () => ws.terminate());
-            if (!release) { ws.terminate(); return; }
-            ws.once('close', release);
-          }
-          if (hubClientId && tunnelAuthController) ws.once('close', tunnelAuthController.bindHubClient(hubClientId, () => ws.terminate()));
+          if (!admission.bind(ws)) { ws.terminate(); return; }
           acceptingServer.emit('connection', ws, req);
         });
       } catch (error) {
         logUpgradeFailure({ error });
         socket.destroy();
       }
-    };
-    const checkOrigin = () => {
-      void isRequestOriginAllowed(req).then((allowed) => {
-        if (allowed) accept();
-        else rejectWebSocketUpgrade(socket, 403, 'Invalid origin');
-      }).catch((error) => { logUpgradeFailure({ error }); rejectWebSocketUpgrade(socket, 500, 'Upgrade failed'); });
-    };
-    if (isOpaqueOriginRequest(req)) { rejectWebSocketUpgrade(socket, 403, 'Invalid origin'); return; }
-    const admitTunnelSession = () => {
-      void (tunnelAuthController?.hubClientOf(req) ?? Promise.resolve(null)).then((clientId) => {
-        hubClientId = clientId;
-        lane = clientId ? 'credential' : 'tunnel';
-        checkOrigin();
-      }).catch((error) => { logUpgradeFailure({ error }); rejectWebSocketUpgrade(socket, 500, 'Upgrade failed'); });
-    };
-    if (!uiAuthController?.enabled) {
-      if (tunnelScope()) { admitTunnelSession(); return; }
-      lane = 'local';
-      void isPasswordlessSocketOriginAllowed(req, isRequestOriginAllowed).then((allowed) => {
-        if (allowed) accept();
-        else rejectWebSocketUpgrade(socket, 403, 'Invalid origin');
-      }).catch((error) => { logUpgradeFailure({ error }); rejectWebSocketUpgrade(socket, 500, 'Upgrade failed'); });
-      return;
-    }
-    try {
-      const result = uiAuthController.ensureSessionToken(req, null);
-      const admit = (sessionToken: string | null) => {
-        if (sessionToken) checkOrigin();
-        else if (tunnelScope()) admitTunnelSession();
-        else rejectWebSocketUpgrade(socket, 401, 'UI authentication required');
-      };
-      if (!(result instanceof Promise)) { admit(result); return; }
-      void result.then((sessionToken) => {
-        admit(sessionToken);
-      }).catch((error) => { logUpgradeFailure({ error }); rejectWebSocketUpgrade(socket, 500, 'Upgrade failed'); });
-    } catch (error) { logUpgradeFailure({ error }); rejectWebSocketUpgrade(socket, 500, 'Upgrade failed'); }
+    }).catch((error) => {
+      logUpgradeFailure({ error });
+      if (socket.destroyed) return;
+      rejectWebSocketUpgrade(socket, 500, 'Upgrade failed');
+    });
   };
   return upgradeHandler;
 };

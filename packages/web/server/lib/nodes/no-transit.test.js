@@ -103,4 +103,39 @@ describe('no transit', () => {
     expect(await upgrade(HUB_TOKEN)).toEqual({ refused: true });
     expect(await upgrade(PHONE_TOKEN)).toEqual({ refused: false, url: '/api/terminal/ws?directory=/nodes/a1b2c3d4e5f6/x' });
   });
+
+  it('refuses a socket opened with a URL token the machine minted for a hub, as it does a hub\'s bearer', async () => {
+    const { createUiAuth } = await import('../ui-auth/ui-auth.js');
+    const clients = {
+      [HUB_TOKEN]: { ok: true, clientId: 'hub-record', sessionToken: 'hub-record', client: { id: 'hub-record', clientKind: 'hub' }, hubServerId: 'hub-server-id-0001' },
+      [PHONE_TOKEN]: { ok: true, clientId: 'phone', sessionToken: 'phone', client: { id: 'phone', clientKind: 'mobile' } },
+    };
+    for (const password of ['machine-password', null]) {
+      const auth = createUiAuth({ password, readSettingsFromDiskMigrated: async () => ({}), clientAuthController: { authenticateBearerToken: async (token) => clients[token] ?? null } });
+      const mint = async (token) => {
+        let answer = null;
+        await auth.handleUrlAuthToken(
+          { method: 'POST', url: '/auth/url-token', headers: { authorization: `Bearer ${token}` }, body: {}, query: {} },
+          { setHeader: () => undefined, status() { return this; }, json: (value) => { answer = value; }, cookie: () => undefined, clearCookie: () => undefined },
+        );
+        return answer.token;
+      };
+      const guard = createNoTransitGuard({
+        hubOfToken: async () => null,
+        hubOfUrlToken: (req) => {
+          const issued = auth.urlAuthClientOf(req);
+          return issued?.client?.clientKind === 'hub' ? { hubServerId: issued.hubServerId ?? null } : null;
+        },
+      });
+      const upgrade = (token) => new Promise((resolve) => {
+        const written = [];
+        const socket = Object.assign(new EventEmitter(), { write: (text) => { written.push(text); }, destroy: () => resolve('refused') });
+        const req = { method: 'GET', url: `/api/terminal/ws?directory=/nodes/a1b2c3d4e5f6/x&oc_url_token=${token}`, headers: { upgrade: 'websocket', connection: 'Upgrade' } };
+        guard.guardUpgrade(() => resolve('passed'))(req, socket, Buffer.alloc(0));
+      });
+      expect(await upgrade(await mint(HUB_TOKEN))).toBe('refused');
+      expect(await upgrade(await mint(PHONE_TOKEN))).toBe('passed');
+      auth.dispose?.();
+    }
+  });
 });

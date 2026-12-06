@@ -192,16 +192,18 @@ export function createNodeSessions({ host, readHubProjects, hubHolds, hubProbeMs
   const notOnHub = new Map<string, true>();
   const lookups = new Map<string, Promise<void>>();
   const unknownUntil = new Map<string, number>();
+  let generation = 0;
   const learnOwner = (sessionId: string) => {
     const running = lookups.get(sessionId);
     if (running) return running;
+    const startedIn = generation;
     const abort = new AbortController();
     const deadline = setTimeout(() => abort.abort(), hubLookupMs);
     deadline.unref?.();
     const lookup = Promise.resolve().then(() => hubHolds(sessionId, abort.signal)).catch(() => null).then((onHub) => {
       clearTimeout(deadline);
       if (onHub === true) index.observeHostId(sessionId);
-      if (onHub === null) {
+      if (onHub === null && startedIn === generation) {
         unknownUntil.set(sessionId, now() + UNKNOWN_OWNER_MS);
         if (unknownUntil.size > NOT_ON_HUB_MEMORY) unknownUntil.delete(unknownUntil.keys().next().value ?? '');
       }
@@ -232,7 +234,10 @@ export function createNodeSessions({ host, readHubProjects, hubHolds, hubProbeMs
     readAt.delete(nodeId);
   };
 
-  const forgetInconclusiveOwners = () => { unknownUntil.clear(); };
+  const forgetInconclusiveOwners = () => {
+    generation += 1;
+    unknownUntil.clear();
+  };
 
   return { index, mergeSessionList, holderOf, confirmHolder, forgetInconclusiveOwners, forget };
 }
