@@ -111,7 +111,21 @@ describe('GitLab provider mappers', () => {
       .toMatchObject({ additions: 2, deletions: 1 });
     expect(mapGitLabCI({ id: 9, status: 'running', started_at: '2026-01-01T00:00:00Z' }, [
       { id: 1, name: 'test', status: 'success' }, { id: 2, name: 'lint', status: 'running' },
-    ], identity)).toMatchObject({ summary: { state: 'pending', total: 2, success: 1, failure: 0, pending: 1 }, runs: [{ name: 'test' }, { name: 'lint' }] });
+    ], identity)).toMatchObject({
+      summary: { state: 'pending', total: 2, success: 1, failure: 0, pending: 1 },
+      runs: [{ name: 'test', status: 'completed' }, { name: 'lint', status: 'in_progress' }],
+    });
+  });
+
+  it('gives CI runs the status vocabulary the checks list draws', () => {
+    const ci = mapGitLabCI({ id: 9, status: 'running' }, [
+      { id: 1, name: 'build', status: 'success' },
+      { id: 2, name: 'test', status: 'running' },
+      { id: 3, name: 'deploy', status: 'pending' },
+      { id: 4, name: 'release', status: 'manual' },
+      { id: 5, name: 'lint', status: 'failed' },
+    ], identity);
+    expect(ci.runs.map((run) => run.status)).toEqual(['completed', 'in_progress', 'queued', 'manual', 'completed']);
   });
 
   it('does not fail a passed pipeline over a job allowed to fail', () => {
@@ -136,6 +150,7 @@ describe('GitLab provider mappers', () => {
     // GitLab ignores a manual job with allow_failure: true, so the pipeline itself reports `success`.
     const ci = mapGitLabCI({ id: 9, status: 'success' }, reviewJobs(true), identity);
     expect(ci.summary).toMatchObject({ state: 'success', total: 3, success: 3, failure: 0, pending: 0 });
+    expect(ci.runs.find((run) => run.name === 'stop:review')).toMatchObject({ status: 'manual', conclusion: null });
   });
 
   it('keeps a pipeline blocked on a manual job in progress', () => {
