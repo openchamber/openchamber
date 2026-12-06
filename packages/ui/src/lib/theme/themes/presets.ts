@@ -26,6 +26,8 @@ import jetbrains_dark_Raw from './jetbrains-dark.json';
 import jetbrains_light_Raw from './jetbrains-light.json';
 import kanagawa_dark_Raw from './kanagawa-dark.json';
 import kanagawa_light_Raw from './kanagawa-light.json';
+import linear_dark_Raw from './linear-dark.json';
+import linear_light_Raw from './linear-light.json';
 import material_dark_Raw from './material-dark.json';
 import material_light_Raw from './material-light.json';
 import monokai_dark_Raw from './monokai-dark.json';
@@ -88,6 +90,8 @@ export const presetThemes: Theme[] = [
   jetbrains_light_Raw,
   kanagawa_dark_Raw,
   kanagawa_light_Raw,
+  linear_dark_Raw,
+  linear_light_Raw,
   material_dark_Raw,
   material_light_Raw,
   monokai_dark_Raw,
