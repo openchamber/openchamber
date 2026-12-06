@@ -35,6 +35,15 @@ describe('machines offered as the place of a new session', () => {
     expect(machineTargetOptions(nodes, `/nodes/${ISLAND}/srv/app`, null, 'Unnamed').some((option) => option.missing)).toBe(false);
   });
 
+  test('a machine with a checkout of the repository is there for every local clone of it, never "not there yet"', () => {
+    const marks = parseNodeMarks([{
+      id: ISLAND, name: 'island', state: 'complete', conflicts: 0, reach: 'online', route: 'ssh', slots: null,
+      projects: [{ directory: `/nodes/${ISLAND}/srv/app`, path: '/srv/app', name: 'app', identity: 'github.com/me/app', hubProjectDirectory: '/Users/me/app', hubProjectDirectories: ['/Users/me/app', '/Users/me/app-copy'] }],
+    }]) ?? [];
+    const nodes = new Map(marks.map((mark) => [mark.id, mark]));
+    expect(machineTargetOptions(nodes, '/Users/me/app-copy', '/Users/me/app-copy', 'Unnamed')).toEqual([{ value: `/nodes/${ISLAND}/srv/app`, label: 'island' }]);
+  });
+
   test('a machine project that matches no registered project resolves as the draft project, by the id the sidebar gives it', () => {
     const lone = machine(ISLAND, 'island', 'online', '/srv/tool', null);
     const projects = machineDraftProjects(nodesOf(lone, machine(ATTIC, 'attic', 'online')), [{ path: '/Users/me/app' }]);

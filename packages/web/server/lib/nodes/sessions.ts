@@ -129,9 +129,12 @@ export function createNodeSessions({ host, readHubProjects, hubHolds, hubProbeMs
   };
 
   const hubProjectsByIdentity = async () => {
-    const byIdentity = new Map<string, string>();
+    const byIdentity = new Map<string, string[]>();
     try {
-      for (const project of await readHubProjects()) if (project.identity && !byIdentity.has(project.identity)) byIdentity.set(project.identity, project.directory);
+      for (const project of await readHubProjects()) {
+        if (!project.identity) continue;
+        byIdentity.set(project.identity, [...(byIdentity.get(project.identity) ?? []), project.directory]);
+      }
     } catch {
       return byIdentity;
     }
@@ -159,7 +162,8 @@ export function createNodeSessions({ host, readHubProjects, hubHolds, hubProbeMs
               path: project.directory,
               name: project.name,
               identity: project.identity,
-              hubProjectDirectory: project.identity ? byIdentity.get(project.identity) ?? null : null,
+              hubProjectDirectory: project.identity ? byIdentity.get(project.identity)?.[0] ?? null : null,
+              hubProjectDirectories: project.identity ? byIdentity.get(project.identity) ?? [] : [],
               worktrees: project.worktrees.flatMap((worktree) => {
                 try {
                   return [nodeKeyOf(node.id, worktree.directory)];

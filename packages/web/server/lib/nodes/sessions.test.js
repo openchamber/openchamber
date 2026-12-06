@@ -47,13 +47,23 @@ describe('createNodeSessions', () => {
       reach: 'online',
       route: 'ssh',
       slots: { total: 2, busy: 1, free: 1 },
-      projects: [{ directory: `/nodes/${A}/home/me/repo`, path: '/home/me/repo', name: 'repo', identity: 'github.com/me/repo', hubProjectDirectory: '/Users/me/repo', worktrees: [`/nodes/${A}/home/me/repo-fix`] }],
+      projects: [{ directory: `/nodes/${A}/home/me/repo`, path: '/home/me/repo', name: 'repo', identity: 'github.com/me/repo', hubProjectDirectory: '/Users/me/repo', hubProjectDirectories: ['/Users/me/repo'], worktrees: [`/nodes/${A}/home/me/repo-fix`] }],
     });
     await sessions.mergeSessionList({ data: [] });
     expect(requests).toHaveLength(2);
     now += 2_000;
     await sessions.mergeSessionList({ data: [] });
     expect(requests).toHaveLength(4);
+  });
+
+  it('names every hub project of the same repository on the machine\'s checkout', async () => {
+    const { host } = standIn({ lists: { [A]: [], [B]: [] }, known: [node(A, 'island')] });
+    const sessions = createNodeSessions({ host, hubHolds: async () => false, readHubProjects: async () => [
+      { directory: '/Users/me/repo', identity: 'github.com/me/repo' },
+      { directory: '/Users/me/repo-copy', identity: 'github.com/me/repo' },
+    ], logger: { warn: () => undefined } });
+    const merged = await sessions.mergeSessionList({ data: [] });
+    expect(merged.nodes[0].projects[0]).toMatchObject({ hubProjectDirectory: '/Users/me/repo', hubProjectDirectories: ['/Users/me/repo', '/Users/me/repo-copy'] });
   });
 
   it('lets the hub\'s own id win and the first machine hold an id, counting the other\'s conflict', async () => {

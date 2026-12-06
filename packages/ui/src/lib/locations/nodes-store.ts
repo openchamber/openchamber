@@ -13,6 +13,7 @@ const nodeProjectSchema = z.object({
   name: z.string().default(''),
   identity: z.string().nullable().default(null),
   hubProjectDirectory: z.string().nullable().default(null),
+  hubProjectDirectories: z.array(z.string()).default([]),
   worktrees: z.array(z.string()).default([]),
   chosenWorktrees: z.array(z.string()).default([]),
 });
@@ -148,7 +149,7 @@ export const nodeProjectsOn = (nodes: ReadonlyMap<string, NodeMark>, hubProjectD
   const target = normalizePath(hubProjectDirectory);
   if (!target) return [];
   return Array.from(nodes.values()).flatMap((node) => node.projects
-    .filter((project) => normalizePath(project.hubProjectDirectory) === target)
+    .filter((project) => normalizePath(project.hubProjectDirectory) === target || project.hubProjectDirectories.some((directory) => normalizePath(directory) === target))
     .map((project) => ({ node, project })));
 };
 
