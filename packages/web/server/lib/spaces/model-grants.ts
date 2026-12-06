@@ -89,7 +89,7 @@ export function createModelGrants<HostSecret>({ hostCatalog, readHostSecret }: {
 
   const listCatalogProviders = async (directory: string | null) => ({
     providers: await Promise.all((await hostCatalog.list(directory)).map(async (provider) => (isProviderKnownByName(provider.id)
-      ? { ...provider, supported: true, storedKey: await hasOwnStoredKey(provider.id) }
+      ? { ...provider, supported: true, storedKey: await hasOwnStoredKey(provider.id), storedLogin: false }
       : provider))),
   });
 

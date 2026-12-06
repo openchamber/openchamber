@@ -4,10 +4,12 @@ import React from 'react';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useI18n } from '@/lib/i18n';
+import { useEnterpriseMode } from '@/stores/useEnterprisePolicyStore';
 import type { HostLoginOffer, KeySourceChoice, SpaceModelProviderOption } from './spaceModelKeys';
 
 export const ModelKeySource: React.FC<{ provider: SpaceModelProviderOption; login: HostLoginOffer | null; choice: KeySourceChoice; onChange: (change: Partial<KeySourceChoice>) => void; machine?: string | null }> = ({ provider, login, choice, onChange, machine = null }) => {
   const { t } = useI18n();
+  const keysLocked = useEnterpriseMode();
   if (provider.custom) {
     const { custom } = provider;
     return (
@@ -47,6 +49,7 @@ export const ModelKeySource: React.FC<{ provider: SpaceModelProviderOption; logi
           <SelectItem value="typed">{labelOf('typed')}</SelectItem>
         </SelectContent>
       </Select>
+      {provider.storedLogin ? <p className="typography-meta text-muted-foreground">{t(keysLocked ? 'spaces.create.access.storedIsLoginLocked' : 'spaces.create.access.storedIsLogin', { name: provider.name })}</p> : null}
       {choice.source === 'env' ? (
         <Input value={choice.envName} onChange={(event) => onChange({ envName: event.target.value })} className="w-full font-mono" spellCheck={false} placeholder={t('spaces.create.access.envNamePlaceholder')} aria-label={t('spaces.create.access.envNameAria', { provider: provider.name })} />
       ) : choice.source === 'typed' ? (
