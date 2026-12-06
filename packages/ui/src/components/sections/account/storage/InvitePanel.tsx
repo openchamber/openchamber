@@ -16,7 +16,7 @@ export const InvitePanel: React.FC<{
   const { t, locale } = useI18n();
   const qr = useQrDataUrl(invitation?.link ?? null);
   if (!invitation) {
-    return <Button size="sm" variant="outline" disabled={busy} onClick={onOpen}>{t('settings.account.storage.invite.open')}</Button>;
+    return <Button size="sm" variant="outline" disabled={busy} onClick={onOpen}>{t('settings.account.storage.invite.title')}</Button>;
   }
   const time = new Date(invitation.expiresAt).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' });
   return (

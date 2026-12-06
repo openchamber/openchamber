@@ -1,12 +1,13 @@
 type PairingTransport = 'local' | 'lan' | 'relay';
 
-interface PairingTransportOptions {
+export interface PairingTransportOptions {
   localUrl: string | null;
   lanUrl: string | null;
+  relayAvailable: boolean;
 }
 
 export function pairingTransportFor(
-  options: PairingTransportOptions,
+  options: Pick<PairingTransportOptions, 'localUrl' | 'lanUrl'>,
   transport: PairingTransport,
   fallback: boolean,
   hubUrl: string | null,
@@ -18,7 +19,7 @@ export function pairingTransportFor(
   return { includeRelay: true, includeDirect: false };
 }
 
-export function hubPairingUrl(options: PairingTransportOptions, origin: string): string | null {
+export function hubPairingUrl(options: Pick<PairingTransportOptions, 'lanUrl'>, origin: string): string | null {
   for (const candidate of [options.lanUrl, origin]) {
     if (!candidate) continue;
     try {

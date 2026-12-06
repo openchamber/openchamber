@@ -16,6 +16,7 @@ const satelliteProject = z.object({
   fetchedAt: z.string().nullable(),
   error: z.string().nullable(),
   refusedFiles: z.array(z.object({ path: z.string(), reason: z.string(), code: z.literal('insecure_route').optional() })).optional(),
+  keptFiles: z.array(z.string()).optional(),
 });
 const machine = z.object({
   id: z.string(),

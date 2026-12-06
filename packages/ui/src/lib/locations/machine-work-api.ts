@@ -129,7 +129,6 @@ const accountMachineSchema = z.object({
   serverId: z.string().nullable(),
   name: z.string(),
   surface: z.string(),
-  online: z.boolean(),
   nodeId: z.string().nullable(),
   state: z.enum(['connected', 'connecting', 'not-connected', 'offline', 'needs-keys', 'failed', 'removed', 'no-route', 'not-a-server']),
   error: z.string().nullable(),

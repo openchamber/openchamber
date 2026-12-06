@@ -3,31 +3,27 @@ import QRCode from 'qrcode';
 import { Icon } from '@/components/icon/Icon';
 import { SettingsInlineLink } from '@/components/sections/classification/JevAccessNote';
 import { SettingsGroupTitle, SettingsRadioGroup, SettingsRadioOption, SettingsStackedField } from '@/components/sections/shared/SettingsSection';
-import { toast } from '@/components/ui';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { copyTextToClipboard } from '@/lib/clipboard';
 import { buildPairingConnectionPayload, encodeCompactPairingConnectionPayload, encodePairingConnectionPayload, normalizePairingCandidate } from '@/lib/connectionPayload';
 import { isDesktopLocalOriginActive, isDesktopShell } from '@/lib/desktop';
-import type { ClientAuthAPI, PendingPairingRecord, RemoteClientRecord } from '@/lib/api/types';
+import type { ClientAuthAPI } from '@/lib/api/types';
 import { useI18n } from '@/lib/i18n';
-import { getRuntimeApiBaseUrl } from '@/lib/runtime-switch';
+import { captureRuntimeInstance, getRuntimeApiBaseUrl } from '@/lib/runtime-switch';
 import { useEnterprisePolicyStore } from '@/stores/useEnterprisePolicyStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { AddDeviceFallbackOption } from './AddDeviceFallbackOption';
-import { hubPairingUrl, pairingTransportFor } from './pairingTransport';
+import { hubPairingUrl, pairingTransportFor, type PairingTransportOptions } from './pairingTransport';
 
 type Transport = 'local' | 'lan' | 'relay';
-type TransportOptions = { localUrl: string | null; lanUrl: string | null; relayAvailable: boolean };
-type Result = { id: string; link: string; qr: string | null };
+type Result = { link: string; qr: string | null };
 
-export function ConnectComputerDialog({ clientAuth, resolveTransports, clients, pending, onCreated, onClose }: {
+export function ConnectComputerDialog({ clientAuth, options, onCreated, onClose }: {
   clientAuth: ClientAuthAPI;
-  resolveTransports: () => Promise<TransportOptions>;
-  clients: RemoteClientRecord[];
-  pending: PendingPairingRecord[];
-  onCreated: () => void;
+  options: PairingTransportOptions | null;
+  onCreated: (id: string) => void;
   onClose: () => void;
 }) {
   const { t } = useI18n();
@@ -35,48 +31,19 @@ export function ConnectComputerDialog({ clientAuth, resolveTransports, clients, 
   const lanBlocked = useEnterprisePolicyStore((state) => state.networkAccessBlocked);
   const [phoneMode, setPhoneMode] = React.useState(false);
   const phone = phoneMode || !remoteMachines;
-  const [options, setOptions] = React.useState<TransportOptions | null>(null);
-  const [transport, setTransport] = React.useState<Transport>('relay');
+  const [selectedTransport, setTransport] = React.useState<Transport | null>(null);
+  const transport = selectedTransport ?? (options?.relayAvailable ? 'relay' : options?.lanUrl ? 'lan' : 'local');
   const [fallback, setFallback] = React.useState(true);
   const [name, setName] = React.useState('');
   const [creating, setCreating] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [result, setResult] = React.useState<Result | null>(null);
   const [copied, setCopied] = React.useState(false);
-  const seenPending = React.useRef(false);
-  const mounted = React.useRef(false);
-
-  React.useEffect(() => {
-    mounted.current = true;
-    void Promise.all([resolveTransports(), useEnterprisePolicyStore.getState().load()]).then(([next]) => {
-      if (!mounted.current) return;
-      setOptions(next);
-      setTransport(next.relayAvailable ? 'relay' : next.lanUrl ? 'lan' : 'local');
-    });
-    return () => { mounted.current = false; };
-  }, [resolveTransports]);
-
-  React.useEffect(() => {
-    if (!result) return;
-    if (clients.some((client) => client.pairingId === result.id && !client.revokedAt)) {
-      toast.success(t('settings.remoteInstances.clientAuth.addDevice.connectedToast'));
-      onClose();
-    } else if (pending.some((entry) => entry.id === result.id)) {
-      seenPending.current = true;
-    } else if (seenPending.current) {
-      onClose();
-    }
-  }, [clients, onClose, pending, result, t]);
-
-  React.useEffect(() => {
-    if (!copied) return;
-    const timeout = window.setTimeout(() => setCopied(false), 2_000);
-    return () => window.clearTimeout(timeout);
-  }, [copied]);
 
   const submit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!clientAuth.createPairingSession || !options || creating) return;
+    const isCurrentRuntime = captureRuntimeInstance();
     setCreating(true);
     setError(null);
     try {
@@ -85,8 +52,10 @@ export function ConnectComputerDialog({ clientAuth, resolveTransports, clients, 
         setError(t('settings.remoteInstances.clientAuth.addDevice.hubNeedsAddress'));
         return;
       }
+      const deviceName = name.trim() || undefined;
       const { pairing, server } = await clientAuth.createPairingSession({
-        label: name.trim() || undefined,
+        label: deviceName,
+        clientName: phone ? undefined : deviceName,
         allowedClientKinds: phone ? ['mobile', 'desktop'] : ['hub'],
         ...pairingTransportFor(options, phone ? transport : 'relay', phone ? fallback : false, address),
       });
@@ -100,14 +69,14 @@ export function ConnectComputerDialog({ clientAuth, resolveTransports, clients, 
       });
       const encoded = encodePairingConnectionPayload(payload);
       const qr = phone ? await QRCode.toDataURL(encodeCompactPairingConnectionPayload({ ...payload, fingerprint: undefined }), { width: 1024, margin: 4, errorCorrectionLevel: 'L' }) : null;
-      if (mounted.current) {
-        setResult({ id: pairing.id, link: phone ? encoded : `${encoded}&computer=1`, qr });
-        onCreated();
+      if (isCurrentRuntime()) {
+        setResult({ link: phone ? encoded : `${encoded}&computer=1`, qr });
+        onCreated(pairing.id);
       }
     } catch (failure) {
-      if (mounted.current) setError(failure instanceof Error ? failure.message : String(failure));
+      if (isCurrentRuntime()) setError(failure instanceof Error ? failure.message : String(failure));
     } finally {
-      if (mounted.current) setCreating(false);
+      if (isCurrentRuntime()) setCreating(false);
     }
   };
 
@@ -132,10 +101,10 @@ export function ConnectComputerDialog({ clientAuth, resolveTransports, clients, 
     <Dialog open onOpenChange={(open) => { if (!open && !creating) onClose(); }}>
       <DialogContent className="h-[min(34rem,100%)]" showCloseButton={!creating}>
         <DialogHeader>
-          <DialogTitle>{t(phone ? 'settings.remoteInstances.clientAuth.qrDialogTitle' : 'settings.remoteInstances.clientAuth.actions.addDevice')}</DialogTitle>
+          <DialogTitle>{t(phone ? 'settings.remoteInstances.clientAuth.qrDialogTitle' : 'settings.machines.devices.connectComputer')}</DialogTitle>
           <DialogDescription>{t(phone
             ? result ? 'settings.remoteInstances.clientAuth.qrScanHint' : 'settings.remoteInstances.clientAuth.addDevice.subtitle'
-            : 'settings.remoteInstances.clientAuth.addDevice.hubCopy')}</DialogDescription>
+            : 'settings.machines.devices.computerDirections')}</DialogDescription>
         </DialogHeader>
         {!result ? (
           <form className="flex min-h-0 flex-1 flex-col gap-3" onSubmit={(event) => void submit(event)}>
@@ -165,7 +134,7 @@ export function ConnectComputerDialog({ clientAuth, resolveTransports, clients, 
             <div className="flex flex-wrap items-center justify-between gap-2">
               {remoteMachines && (
                 <Button type="button" variant="ghost" size="xs" disabled={creating} onClick={() => { setError(null); setPhoneMode(!phoneMode); }}>
-                  {t(phone ? 'settings.remoteInstances.clientAuth.actions.addDevice' : 'settings.machines.devices.connectPhone')}
+                  {t(phone ? 'settings.machines.devices.connectComputer' : 'settings.machines.devices.connectPhone')}
                 </Button>
               )}
               <Button type="submit" size="xs" className="ms-auto" disabled={creating || !canCreate}>
@@ -182,7 +151,11 @@ export function ConnectComputerDialog({ clientAuth, resolveTransports, clients, 
             )}
             <div className="oc-tile-inset flex items-center gap-2 rounded-md p-2">
               <code dir="ltr" className="min-w-0 flex-1 truncate typography-code text-muted-foreground">{result.link}</code>
-              <Button type="button" variant="outline" size="xs" className="shrink-0" onClick={() => void copyTextToClipboard(result.link).then(({ ok }) => setCopied(ok))}>
+              <Button type="button" variant="outline" size="xs" className="shrink-0" onClick={async () => {
+                if (!(await copyTextToClipboard(result.link)).ok) return;
+                setCopied(true);
+                window.setTimeout(() => setCopied(false), 2_000);
+              }}>
                 <Icon name={copied ? 'check' : 'file-copy'} className="size-3.5" />
                 {t(copied ? 'settings.remoteInstances.clientAuth.actions.copied' : 'settings.machines.devices.copyLink')}
               </Button>

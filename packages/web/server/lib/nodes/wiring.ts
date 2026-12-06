@@ -223,6 +223,7 @@ export interface MachinesExtension {
   registerRoutes: (app: Application, express: ExpressFactory) => void;
   guard: RequestHandler;
   beforeRelayDial?: (route: RelayRoute) => Promise<void>;
+  renewAccountNode?: ((id: string, serverId: string) => ReturnType<NodesHost['retry']>) | undefined;
   hiddenSources?: readonly string[];
 }
 
@@ -514,6 +515,7 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
       setSlots: async (nodeId, total) => { await delegation.callJson(nodeId, { method: 'PUT', path: '/api/openchamber/node/slots', body: { total }, timeoutMs: METADATA_TIMEOUT_MS }); },
       chooseAuto,
       localName: readServerLabel,
+      renewAccountNode: extension?.renewAccountNode,
       isHubComputer: (req) => isOnHubComputer(req, {
         isLocalScope: () => tunnelScope.classifyRequestScope(req) === 'local',
         isHubCaller: async () => urlTokenClientOf(req)?.client?.clientKind === HUB_CLIENT_KIND || await noTransit.identify(req),

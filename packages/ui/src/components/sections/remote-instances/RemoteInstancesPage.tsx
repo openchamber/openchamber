@@ -72,7 +72,8 @@ import { createRelayTunnelClient } from '@/lib/relay/tunnel-client';
 import { getDesktopLanAddress, isDesktopLocalOriginActive, isDesktopShell } from '@/lib/desktop';
 import { useEnterprisePolicyStore } from '@/stores/useEnterprisePolicyStore';
 import { loadDesktopSettings } from '@/lib/persistence';
-import { getRuntimeApiBaseUrl, getRuntimeKey, subscribeRuntimeEndpointChanged, switchRuntimeEndpoint } from '@/lib/runtime-switch';
+import { captureRuntimeInstance, getRuntimeApiBaseUrl, getRuntimeKey, subscribeRuntimeEndpointChanged, switchRuntimeEndpoint } from '@/lib/runtime-switch';
+import type { PairingTransportOptions } from './pairingTransport';
 import { runtimeKeyForDesktopHost } from '@/lib/desktopCurrentHost';
 import { useDurationTickerNow, useWaitingBlink } from '@/hooks/useDurationTicker';
 import { Spinner } from '@/components/ui/spinner';
@@ -497,8 +498,13 @@ export const RemoteInstancesPage: React.FC = () => {
   const [pendingPairings, setPendingPairings] = React.useState<PendingPairingRecord[]>([]);
   const [remoteClientsLoading, setRemoteClientsLoading] = React.useState(false);
   const [remoteClientError, setRemoteClientError] = React.useState<string | null>(null);
-  const [addDeviceOpen, setAddDeviceOpen] = React.useState(false);
-  const closeAddDevice = React.useCallback(() => setAddDeviceOpen(false), []);
+  const remoteClientRead = React.useRef(0);
+  const [pairingDialog, setPairingDialog] = React.useState<{ runtimeKey: string; options: PairingTransportOptions | null } | null>(null);
+  const openPairing = React.useRef<{ id: string; seen: boolean; isCurrent: () => boolean } | null>(null);
+  const closePairingDialog = React.useCallback(() => {
+    openPairing.current = null;
+    setPairingDialog(null);
+  }, []);
   const [machinesRevision, setMachinesRevision] = React.useState(0);
   const remoteMachines = useEnterprisePolicyStore((state) => state.remoteMachines);
   const [sshAddMode, setSshAddMode] = React.useState<'saved' | 'manual'>('saved');
@@ -584,14 +590,17 @@ export const RemoteInstancesPage: React.FC = () => {
       setDirectError(t('settings.remoteInstances.direct.error.invalidConnectLink'));
       return;
     }
-    if (new URL(directConnectLink.trim()).searchParams.get('computer') === '1') {
+    const parameters = new URLSearchParams(directConnectLink.trim().split('?', 2)[1]);
+    if (parameters.get('computer') === '1') {
+      const isCurrent = captureRuntimeInstance();
       try {
         const { node, updated } = await registerMachine({ method: 'pairing', link: directConnectLink });
+        if (!isCurrent()) return;
         setMachinesRevision((revision) => revision + 1);
         if (updated) toast.success(t('settings.machines.renewed', { name: node.name }));
         setAddMachine(null);
       } catch (error) {
-        setDirectError(machineRequestErrorText(t, error, 'settings.machines.requestFailed').text);
+        if (isCurrent()) setDirectError(machineRequestErrorText(t, error, 'settings.machines.requestFailed').text);
       }
       return;
     }
@@ -845,6 +854,8 @@ export const RemoteInstancesPage: React.FC = () => {
 
   const loadRemoteClients = React.useCallback(async (options?: { silent?: boolean }) => {
     if (!clientAuth) return;
+    const isCurrent = captureRuntimeInstance();
+    const read = ++remoteClientRead.current;
     if (!options?.silent) setRemoteClientsLoading(true);
     if (!options?.silent) setRemoteClientError(null);
     try {
@@ -852,14 +863,26 @@ export const RemoteInstancesPage: React.FC = () => {
         clientAuth.listClients(),
         clientAuth.listPendingPairings().catch(() => null),
       ]);
+      if (!isCurrent() || read !== remoteClientRead.current) return;
       setRemoteClients(clients);
       if (pending) setPendingPairings(pending);
+      const pairing = openPairing.current;
+      if (pairing?.isCurrent()) {
+        if (clients.some((client) => client.pairingId === pairing.id && !client.revokedAt)) {
+          closePairingDialog();
+          toast.success(t('settings.remoteInstances.clientAuth.addDevice.connectedToast'));
+        } else if (pending?.some((entry) => entry.id === pairing.id)) {
+          pairing.seen = true;
+        } else if (pending && pairing.seen) {
+          closePairingDialog();
+        }
+      }
     } catch (err) {
-      if (!options?.silent) setRemoteClientError(err instanceof Error ? err.message : String(err));
+      if (isCurrent() && read === remoteClientRead.current && !options?.silent) setRemoteClientError(err instanceof Error ? err.message : String(err));
     } finally {
-      if (!options?.silent) setRemoteClientsLoading(false);
+      if (isCurrent() && read === remoteClientRead.current) setRemoteClientsLoading(false);
     }
-  }, [clientAuth]);
+  }, [clientAuth, closePairingDialog, t]);
 
   const cancelPendingPairing = React.useCallback(async (id: string) => {
     if (!clientAuth) return;
@@ -880,9 +903,9 @@ export const RemoteInstancesPage: React.FC = () => {
       void loadRemoteClients({ silent: true });
     }, 5_000);
     return () => window.clearInterval(interval);
-  }, [clientAuth, loadRemoteClients]);
+  }, [clientAuth, loadRemoteClients, runtimeKey]);
 
-  const resolveTransportOptions = React.useCallback(async (): Promise<{ localUrl: string | null; lanUrl: string | null; relayAvailable: boolean }> => {
+  const resolveTransportOptions = React.useCallback(async (): Promise<PairingTransportOptions> => {
     if (clientAuth?.getPairingTransports) {
       try {
         const transports = await clientAuth.getPairingTransports();
@@ -903,12 +926,23 @@ export const RemoteInstancesPage: React.FC = () => {
     return { localUrl, lanUrl, relayAvailable: true };
   }, [clientAuth]);
 
+  const showPairingDialog = async () => {
+    const isCurrent = captureRuntimeInstance();
+    const opening = { runtimeKey, options: null };
+    setPairingDialog(opening);
+    const [options] = await Promise.all([resolveTransportOptions(), useEnterprisePolicyStore.getState().load()]);
+    if (isCurrent()) setPairingDialog((current) => current === opening ? { runtimeKey, options } : current);
+  };
+
   const revokeRemoteClient = React.useCallback(async (client: RemoteClientRecord) => {
     if (!clientAuth) return;
+    const isCurrent = captureRuntimeInstance();
     const isLocalDesktopClient = client.clientKind === 'desktop-local';
     setRemoteClientError(null);
     try {
       await clientAuth.revokeClient(client.id);
+      if (!isCurrent()) return;
+      remoteClientRead.current += 1;
       setRemoteClients((clients) => clients.filter((entry) => entry.id !== client.id && entry.issuedBy !== client.id));
       if (isLocalDesktopClient && isDesktopShell()) {
         const config = await desktopHostsGet();
@@ -922,7 +956,7 @@ export const RemoteInstancesPage: React.FC = () => {
       }
       await loadRemoteClients();
     } catch (err) {
-      setRemoteClientError(err instanceof Error ? err.message : String(err));
+      if (isCurrent()) setRemoteClientError(err instanceof Error ? err.message : String(err));
     }
   }, [clientAuth, loadRemoteClients]);
 
@@ -1415,9 +1449,9 @@ export const RemoteInstancesPage: React.FC = () => {
           >
               <RelayConflictNotice clientAuth={clientAuth} />
               <div>
-                <Button type="button" size="xs" className="!font-normal" data-settings-item="machines.connect-computer" onClick={() => setAddDeviceOpen(true)}>
+                <Button type="button" size="xs" className="!font-normal" data-settings-item="machines.connect-computer" onClick={() => void showPairingDialog()}>
                   <Icon name="add" className="h-3.5 w-3.5" />
-                  {t('settings.remoteInstances.clientAuth.actions.addDevice')}
+                  {t('settings.machines.devices.connectComputer')}
                 </Button>
               </div>
               <ConnectedDevicesList clients={remoteClients} pending={pendingPairings} loading={remoteClientsLoading} onRevoke={(client) => void revokeRemoteClient(client)} onCancelPending={(id) => void cancelPendingPairing(id)} />
@@ -1430,7 +1464,9 @@ export const RemoteInstancesPage: React.FC = () => {
           <DialogContent className="sm:max-w-lg">
             <DialogHeader>
               <DialogTitle>{t('settings.machines.add.title')}</DialogTitle>
-              <DialogDescription>{t(`settings.machines.add.desktop.${addMachine ?? 'pairing'}`)}</DialogDescription>
+              <DialogDescription>{t(addMachine === null || addMachine === 'pairing'
+                ? 'settings.machines.devices.pairingHelp'
+                : `settings.machines.add.desktop.${addMachine}`)}</DialogDescription>
             </DialogHeader>
             <SettingsChipGroup
               aria-label={t('settings.machines.add.method')}
@@ -1598,9 +1634,12 @@ export const RemoteInstancesPage: React.FC = () => {
         </Dialog> : null}
 
 
-        {addDeviceOpen && clientAuth && (
-          <ConnectComputerDialog key={runtimeKey} clientAuth={clientAuth} clients={remoteClients} pending={pendingPairings}
-            resolveTransports={resolveTransportOptions} onCreated={() => void loadRemoteClients({ silent: true })} onClose={closeAddDevice} />
+        {pairingDialog?.runtimeKey === runtimeKey && clientAuth && (
+          <ConnectComputerDialog key={runtimeKey} clientAuth={clientAuth} options={pairingDialog.options} onClose={closePairingDialog}
+            onCreated={(id) => {
+              openPairing.current = { id, seen: false, isCurrent: captureRuntimeInstance() };
+              void loadRemoteClients({ silent: true });
+            }} />
         )}
 
 

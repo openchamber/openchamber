@@ -1,6 +1,9 @@
 import { z } from 'zod';
 
 export const HUB_CLIENT_KIND = 'hub';
+
+export const isPersonAccountDeviceKind = (kind: string | null) =>
+  kind === 'desktop' || kind === 'mobile' || kind === 'browser';
 const HUB_DEDUPE_PREFIX = 'hub:';
 const SERVER_ID = /^[A-Za-z0-9_-]{16,128}$/;
 

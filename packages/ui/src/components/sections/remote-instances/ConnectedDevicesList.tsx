@@ -1,4 +1,5 @@
 import { Button } from '@/components/ui/button';
+import { useId } from 'react';
 import type { PendingPairingRecord, RemoteClientRecord } from '@/lib/api/types';
 import { getCurrentIntlLocale, useI18n } from '@/lib/i18n';
 import { formatDateTimeForPreference } from '@/lib/timeFormat';
@@ -24,6 +25,7 @@ export function ConnectedDevicesList({ clients, pending, loading, onRevoke, onCa
   onCancelPending: (id: string) => void;
 }) {
   const { t } = useI18n();
+  const descriptionId = useId();
   const timeFormatPreference = useUIStore((state) => state.timeFormatPreference);
   const now = new Date();
   const active = clients.filter((client) => !client.revokedAt && client.usable !== false
@@ -52,12 +54,12 @@ export function ConnectedDevicesList({ clients, pending, loading, onRevoke, onCa
           <li key={client.id} className="flex min-h-11 flex-wrap items-center justify-between gap-x-3 py-1.5">
             <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
               <span dir="auto" className="truncate typography-ui-label" title={name}>{name}</span>
-              <span className="typography-meta text-muted-foreground">
+              <span id={`${descriptionId}-${client.id}`} className="typography-meta text-muted-foreground">
                 {t(accessMethod(client))}
                 {since && <> · {t('settings.machines.devices.usesSince', { time: since })}</>}
               </span>
             </div>
-            <Button type="button" variant="ghost" size="xs" className="!font-normal" onClick={() => onRevoke(client)}>
+            <Button type="button" variant="ghost" size="xs" className="!font-normal" aria-describedby={`${descriptionId}-${client.id}`} onClick={() => onRevoke(client)}>
               {t('settings.machines.devices.revoke', { name })}
             </Button>
           </li>

@@ -63,7 +63,7 @@ interface AutoChoice {
   passed: { name: string; reason: string }[];
 }
 
-export function registerNodesRoutes(app: Application, { express, getHost, blockedMessage, previews, setSlots, chooseAuto, isHubComputer, localName }: {
+export function registerNodesRoutes(app: Application, { express, getHost, blockedMessage, previews, setSlots, chooseAuto, isHubComputer, localName, renewAccountNode }: {
   express: ExpressFactory;
   localName: () => string;
   getHost: () => NodesHost | null;
@@ -72,6 +72,7 @@ export function registerNodesRoutes(app: Application, { express, getHost, blocke
   setSlots: (nodeId: string, total: number) => Promise<void>;
   chooseAuto: (directory: string, model: string | null) => Promise<AutoChoice>;
   isHubComputer: (req: Request) => Promise<boolean>;
+  renewAccountNode?: ((id: string, serverId: string) => ReturnType<NodesHost['retry']>) | undefined;
 }) {
   const withHost = (res: Response, work: (host: NodesHost) => Promise<void>) => {
     const host = getHost();
@@ -174,7 +175,10 @@ export function registerNodesRoutes(app: Application, { express, getHost, blocke
       res.status(404).json({ error: 'There is no such machine', code: 'node_not_found' });
       return;
     }
-    res.json({ node });
+    const renewed = node.source === 'account' && node.reach === 'refused' && node.errorCode === 'node_refused'
+      ? await renewAccountNode?.(node.id, node.serverId)
+      : null;
+    res.json({ node: renewed ?? node });
   }));
 
   app.delete(`${NODES_ROUTE}/:id`, (req, res) => withHost(res, async (host) => {

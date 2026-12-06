@@ -2,7 +2,7 @@ import { connectProofSchema, type ConnectProof } from '@openchamber/account-core
 
 import type { ClientInput, CreatedClient } from './contracts.js';
 import { isString } from './inputs.js';
-import { HUB_CLIENT_KIND, resolveClientDedupeKey } from './hub-clients.js';
+import { HUB_CLIENT_KIND, isPersonAccountDeviceKind, resolveClientDedupeKey } from './hub-clients.js';
 import { normalizePairingClientKind } from './pairing.js';
 
 const GRANT_PREFIX = 'oc_grant_';
@@ -83,7 +83,7 @@ export const createAccountGrantRedeemer = ({ createClient, verifyAccountGrant = 
     if (verified.access !== 'owner') return { status: 'no_access' };
 
     const { account, device } = verified;
-    if (device.kind === 'server' && !accountHubsAllowed()) return { status: 'machine_access_off' };
+    if (!isPersonAccountDeviceKind(device.kind) && !accountHubsAllowed()) return { status: 'machine_access_off' };
     const created = await createClient({
       fallbackLabel: firstText(input.clientLabel, input.deviceName, device.name) ?? DEFAULT_LABEL,
       clientKind: normalizePairingClientKind(firstText(input.clientKind)) ?? normalizePairingClientKind(device.kind) ?? 'mobile',

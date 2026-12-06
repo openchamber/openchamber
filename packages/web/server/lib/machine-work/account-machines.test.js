@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { Readable } from 'node:stream';
 
 import { generateEcdhPair, generateEcdsaPair, signDirectRoute, softwareDeviceKeys, toBase64Url } from '@openchamber/account-core';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
@@ -16,6 +17,7 @@ let members;
 beforeAll(async () => {
   machineKeys = await softwareDeviceKeys(await generateEcdhPair(false), await generateEcdsaPair(false));
   members = {
+    deviceId: 'this-device',
     keyspace: KEYSPACE,
     incarnation: INCARNATION,
     devices: DEVICE_IDS.map((id) => ({ id, kind: 'desktop', encPub: toBase64Url(machineKeys.encPublicKey), signPub: toBase64Url(machineKeys.signPublicKey), revoked: false })),
@@ -79,7 +81,7 @@ const setup = async ({ machines, nodes = [], reach = {}, dataDir, addNode, conne
     }),
     wake: async () => 'woken',
   });
-  const keys = () => ({ members: async () => members, sign: async () => '', status: () => [] });
+  const keys = () => ({ members: async () => members, sign: (accountId, message) => machineKeys.sign(message), status: () => [] });
   const access = createAccountMachines({
     hub, account, keys, isBlocked: () => false, autoConnect,
     now: clock ? () => state.time : undefined,
@@ -169,6 +171,41 @@ describe('createAccountMachines', () => {
     await refusedSsh.access.connectNow('server-other');
     await refusedSsh.access.connectNow('server-a');
     expect(refusedSsh.state.added).toHaveLength(0);
+  });
+
+  it('on a headless hub renews refused access on Retry under the original registration', async () => {
+    const existing = accountNode({ name: 'My island', auto: false });
+    const reach = { 'node-a': 'refused' };
+    const grants = [];
+    const redemptions = [];
+    const { state, access } = await setup({
+      nodes: [existing], reach, autoConnect: false,
+      connectGrant: async (accountId, instanceId) => {
+        grants.push({ accountId, instanceId });
+        return { status: 'ok', grant: 'oc_grant_fresh', expiresIn: 60 };
+      },
+      addNode: async (request, current) => {
+        const result = await request.obtain({
+          request: async ({ path, body }) => {
+            redemptions.push({ path, body: JSON.parse(body.toString()) });
+            return { status: 200, headers: {}, body: Readable.from([JSON.stringify({ client: { id: 'renewed', clientKind: 'hub' }, clientToken: 'fixture' })]) };
+          },
+        }, request.routes[0], { serverId: 'hub-server', label: 'Hub' });
+        expect(result.clientId).toBe('renewed');
+        expect(current.nodes).toEqual([existing]);
+        reach['node-a'] = 'online';
+        return { node: { ...existing, reach: 'online' }, updated: true };
+      },
+    });
+
+    expect(stateOf(await access.list(), 'server-a')).toBe('connected');
+    expect(grants).toEqual([]);
+    expect(await access.renew('node-a', 'server-a')).toMatchObject({ id: 'node-a', name: 'My island', auto: false, reach: 'online' });
+    expect(grants).toEqual([{ accountId: 'account-1', instanceId: 'instance-a' }]);
+    expect(redemptions).toEqual([{ path: '/api/client-auth/account-grant/redeem', body: expect.objectContaining({ grant: 'oc_grant_fresh', proof: expect.objectContaining({ deviceId: 'this-device' }) }) }]);
+    expect(state.nodes).toEqual([existing]);
+    expect(await access.renew('node-a', 'server-a')).toBeNull();
+    expect(grants).toHaveLength(1);
   });
 
   it('stops with already_added when the machine was added by hand meanwhile and does not mark it failed', async () => {

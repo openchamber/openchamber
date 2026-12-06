@@ -6,7 +6,7 @@ import type { MachinesExtension, MachinesHubAccess } from '../nodes/wiring.js';
 import { areRemoteMachinesBlocked, REMOTE_MACHINES_BLOCKED_ERROR } from '../enterprise-mode.js';
 import { NODES_ROUTE } from '../nodes/http.js';
 import type { OpenChamberAccountRuntime } from '../openchamber-account/runtime.js';
-import { createAccountConsent, hubClientOf, ACCOUNT_CONSENT_ROUTE, type AccountConsentDependencies } from './account-consent.js';
+import { createAccountConsent, ACCOUNT_CONSENT_ROUTE, type AccountConsentDependencies } from './account-consent.js';
 import { createAccountMachines } from './account-machines.js';
 import { MACHINE_ACCESS_ROUTE, type MachineAccess } from './machine-access.js';
 import { registerMachineIntakeRoutes } from './intake.js';
@@ -20,7 +20,7 @@ export interface MachineWorkExtensionDependencies {
   writeMetadata: MoveSessionDependencies['writeMetadata'];
   registerProject: Parameters<typeof registerMachineIntakeRoutes>[1]['registerProject'];
   accountRuntime: () => Pick<OpenChamberAccountRuntime, 'lease' | 'machines' | 'connectGrant' | 'wake' | 'status'>;
-  clientOfToken: AccountConsentDependencies['clientOfToken'];
+  clientOfToken: Parameters<MachineAccess['registerRoutes']>[2];
   broadcast: AccountConsentDependencies['broadcast'];
   machineAccess: Pick<MachineAccess, 'registerRoutes'>;
   personDevice: boolean;
@@ -57,6 +57,7 @@ export const machineWorkExtension = ({ accountKeys, validateDirectory, exportSes
   return {
     guard: consent ? (req, res, next) => consent.guard(req, res, () => work.guardMovedSessions(req, res, next)) : work.guardMovedSessions,
     beforeRelayDial: async (route) => { await accountMachines?.wake(route.serverId); },
+    renewAccountNode: accountMachines?.renew,
     hiddenSources: accountMachines ? [] : ['account'],
     registerRoutes: (app, express) => {
       if (!accountMachines || !consent) {
@@ -88,7 +89,7 @@ export const machineWorkExtension = ({ accountKeys, validateDirectory, exportSes
         }
       });
       consent.registerRoutes(app, express);
-      machineAccess.registerRoutes(app, express, async (req) => await hubClientOf(req, clientOfToken) !== null);
+      machineAccess.registerRoutes(app, express, clientOfToken);
       work.registerRoutes(app, express);
       registerMachineIntakeRoutes(app, { express, registerProject, readProjects: hub.readProjectPaths });
     },

@@ -126,6 +126,7 @@ export function MachinesSection({ windows, onAdd, webAdding, onWebAddingDone }: 
   const hubOff = error instanceof MachineRequestError && error.code === 'enterprise_mode';
   const accountMachines = useAccountMachineSource(hasAccount && !hubOff);
   const accountDevices = new Map<string, { siteUrl: string; hasKeys: boolean }>();
+  const listedAccountComputers = new Map<string, { deviceId: string; name: string }>();
   for (const { accountId, state } of lists) {
     const account = accounts.find((entry) => entry.id === accountId);
     if (!account || state.status !== 'ready') continue;
@@ -134,14 +135,19 @@ export function MachinesSection({ windows, onAdd, webAdding, onWebAddingDone }: 
       if (!device.serverId) continue;
       const first = accountDevices.get(device.serverId);
       accountDevices.set(device.serverId, { siteUrl: first?.siteUrl ?? account.siteUrl, hasKeys: first?.hasKeys === true || keyHolders.has(device.id) });
+      if (!device.current && (device.surface === 'desktop' || device.surface === 'server')) {
+        listedAccountComputers.set(device.serverId, { deviceId: device.id, name: device.name });
+      }
     }
   }
   const accountStatusKnown = accountsAvailable && lists.every(({ state }) => state.status === 'ready');
-  const listedServerIds = new Set(machines?.map((machine) => machine.serverId) ?? []);
-  const accountTargetVerified = accountFor !== null && machines?.find((machine) => machine.id === accountFor.machine.id)?.reach !== 'refused';
-  const pendingAccountMachines = accountMachines.machines.filter((machine) => machine.nodeId === null && !listedServerIds.has(machine.serverId ?? ''));
-  const failureText = error && !hubOff ? machineRequestErrorText(t, error, 'settings.machines.loadFailed') : null;
   const rows = joinMachineRows(hubOff ? [] : machines ?? [], windows?.hosts ?? []);
+  const listedServerIds = new Set(rows.map(({ machine, hosts }) => machine?.serverId || hosts[0]?.relay?.serverId));
+  const accountTargetVerified = accountFor !== null && machines?.find((machine) => machine.id === accountFor.machine.id)?.reach !== 'refused';
+  const pendingAccountMachines = accountMachines.machines.filter((machine) => machine.serverId && machine.nodeId === null && !listedServerIds.has(machine.serverId));
+  const managedServerIds = new Set(accountMachines.machines.map((machine) => machine.serverId));
+  const accountOnlyComputers = [...listedAccountComputers].filter(([serverId]) => !listedServerIds.has(serverId) && !managedServerIds.has(serverId));
+  const failureText = error && !hubOff ? machineRequestErrorText(t, error, 'settings.machines.loadFailed') : null;
   const loading = (machines === null && !error) || windows?.loading === true;
   useRefreshStaleWindows(hubOff ? null : machines, windows?.hosts ?? [], windows?.refresh);
   if (!windows && hubOff) return null;
@@ -155,7 +161,7 @@ export function MachinesSection({ windows, onAdd, webAdding, onWebAddingDone }: 
         </div>
       )}
       {loading && rows.length === 0 && <p className="typography-meta text-muted-foreground">{t('settings.machines.loading')}</p>}
-      {!loading && rows.length === 0 && pendingAccountMachines.length === 0 && (
+      {!loading && rows.length === 0 && pendingAccountMachines.length === 0 && accountOnlyComputers.length === 0 && (
         <div className="space-y-1 typography-meta text-muted-foreground">
           <p>{t('settings.machines.empty')}</p>
           {hasAccount && <p>{t('settings.machines.emptyAccount')}</p>}
@@ -163,7 +169,8 @@ export function MachinesSection({ windows, onAdd, webAdding, onWebAddingDone }: 
       )}
       {rows.map((row) => {
         const hubMachine = row.machine?.linked ? row.machine : null;
-        const account = row.machine?.serverId ? accountDevices.get(row.machine.serverId) : undefined;
+        const serverId = row.machine?.serverId || row.hosts[0]?.relay?.serverId;
+        const account = serverId ? accountDevices.get(serverId) : undefined;
         return (
           <MachineRow
             key={row.key}
@@ -171,7 +178,7 @@ export function MachinesSection({ windows, onAdd, webAdding, onWebAddingDone }: 
             controls={windows ? row.hosts.map(windows.controlsFor) : []}
             onChange={applyChange}
             onPairAgain={onAdd}
-            account={account ?? (accountStatusKnown ? null : undefined)}
+            account={account ?? (accountStatusKnown && serverId ? null : undefined)}
             onSetUpAccount={hasAccount && hubMachine && hubMachine.reach === 'online' ? () => setAccountFor({ machine: hubMachine, autoStart: false }) : undefined}
             accountWindow={row.hosts.length === 0 ? accountWindowFor(row.machine?.serverId) : null}
           />
@@ -185,6 +192,14 @@ export function MachinesSection({ windows, onAdd, webAdding, onWebAddingDone }: 
           onConnect={() => { if (machine.serverId) void accountMachines.connect(machine.serverId); }}
           accountWindow={accountWindowFor(machine.serverId)}
           account={machine.serverId ? accountDevices.get(machine.serverId) : undefined}
+        />
+      ))}
+      {accountOnlyComputers.map(([serverId, device]) => (
+        <AccountMachineRow
+          key={device.deviceId}
+          machine={{ name: device.name, serverId, state: 'not-connected', error: null }}
+          accountWindow={accountWindowFor(serverId)}
+          account={accountDevices.get(serverId)}
         />
       ))}
       {webAdding && (

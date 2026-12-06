@@ -3,7 +3,7 @@ import { hasRelayProvenance } from '../relay/provenance.js';
 import { DESKTOP_LOCAL_CLIENT_ID, desktopLocalClient, isDesktopLocalClientRequest, revokeDesktopLocalClient, trustedDesktopLocalClient } from './desktop-local-token.js';
 import { markAccountAccessPending } from './client-connections.js';
 import { hasChmod, isInputArray, isMissingFile, isStoreInput, isStoredInput, isString } from './inputs.js';
-import { HUB_CLIENT_KIND, hubServerIdOf, isClientKindAllowed } from './hub-clients.js';
+import { HUB_CLIENT_KIND, hubServerIdOf, isClientKindAllowed, isPersonAccountDeviceKind } from './hub-clients.js';
 
 const STORE_VERSION = 1;
 const TOKEN_PREFIX = 'oc_client_';
@@ -77,6 +77,10 @@ const isAuthorized = (client: StoredClient, clients: readonly StoredClient[]) =>
 
 const isAccountHubClient = (client: Pick<RemoteClient, 'clientKind' | 'authMethod'>) => client.clientKind === HUB_CLIENT_KIND && client.authMethod === 'account-grant';
 type AccountMachineIdentity = Pick<RemoteClient, 'clientKind' | 'authMethod' | 'accountDeviceKind' | 'accountId' | 'proofDeviceId'>;
+type ClientAuthentication = { ok: boolean; clientId: string; sessionToken: string; client?: RemoteClient; hubServerId?: string | null };
+
+export const isAccountMachineIdentity = (client: AccountMachineIdentity) => client.authMethod === 'account-grant'
+  && (isAccountHubClient(client) || !isPersonAccountDeviceKind(client.accountDeviceKind ?? null));
 
 export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storePath, accountAccessHolds = () => true, accountAccessPending = () => false, accountHubsAllowed = () => true, readAccountDeviceKinds, refusesClientKind = () => false }: RemoteClientDependencies & { refusesClientKind?: (kind: string) => boolean }) => {
   const pendingDeviceKinds = new Map<string, Promise<ReadonlyMap<string, string>>>();
@@ -90,11 +94,10 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
   const isAccountMachineClient = async (client: AccountMachineIdentity) => {
     if (client.authMethod !== 'account-grant') return false;
     if (isAccountHubClient(client)) return true;
-    const kind = await accountDeviceKindOf(client);
-    return kind === 'server' || kind === null;
+    return !isPersonAccountDeviceKind(await accountDeviceKindOf(client));
   };
-  const refused = async (client: StoredClient) => Boolean(client.clientKind && refusesClientKind(client.clientKind))
-    || (!accountHubsAllowed() && await isAccountMachineClient(client));
+  const violatesKindPolicy = (client: StoredClient) => Boolean(client.clientKind && refusesClientKind(client.clientKind));
+  const refused = async (client: StoredClient) => violatesKindPolicy(client) || (!accountHubsAllowed() && await isAccountMachineClient(client));
   const hashToken = (token: string) => crypto.createHash('sha256').update(token).digest('hex');
   const nowIso = () => new Date().toISOString();
   const generateId = () => crypto.randomBytes(12).toString('hex');
@@ -323,14 +326,14 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
     });
   };
 
-  const authenticateBearerToken = async (token: string | null | undefined, req?: BearerRequest): Promise<{ ok: boolean; clientId: string; sessionToken: string; client?: RemoteClient; hubServerId?: string | null } | null> => {
+  const authenticateBearerToken = async (token: string | null | undefined, req?: BearerRequest): Promise<ClientAuthentication | null> => {
     if (!isString(token) || !token.startsWith(TOKEN_PREFIX)) {
       return null;
     }
     if (isDesktopLocalClientRequest(token, req)) return { ok: true, clientId: DESKTOP_LOCAL_CLIENT_ID, sessionToken: DESKTOP_LOCAL_CLIENT_ID, client: desktopLocalClient() };
     const transport = hasRelayProvenance(req) ? 'relay' : 'direct';
-    return withStoreMutation(async () => {
-      const tokenHash = hashToken(token);
+    const tokenHash = hashToken(token);
+    const authenticate = (verifiedKind?: string | null) => withStoreMutation(async (): Promise<ClientAuthentication | { legacyClient: AccountMachineIdentity } | null> => {
       const store = await readStore();
       const client = store.clients.find((entry) => !entry.revokedAt && constantTimeEqual(entry.tokenHash, tokenHash, crypto));
       if (!client || !isAuthorized(client, store.clients)) return null;
@@ -338,7 +341,17 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
         if (req && client.accountId && accountAccessPending(client.accountId) && !accountAccessDenied(client, store.clients)) markAccountAccessPending(req);
         return null;
       }
-      if (await refused(client)) return null;
+      if (violatesKindPolicy(client)) return null;
+      const legacy = client.authMethod === 'account-grant' && !isAccountHubClient(client) && !client.accountDeviceKind;
+      if (legacy && verifiedKind === undefined && readAccountDeviceKinds && client.accountId && client.proofDeviceId) {
+        return { legacyClient: client };
+      }
+      const learnedKind = Boolean(legacy && verifiedKind);
+      if (legacy && verifiedKind) client.accountDeviceKind = verifiedKind;
+      if (!accountHubsAllowed() && isAccountMachineIdentity(client)) {
+        if (learnedKind) await writeStore(store);
+        return null;
+      }
       const now = Date.now();
       const lastUsedAt = Date.parse(client.lastUsedAt || '');
       const healUsesRelay = transport === 'relay' && (client.usesRelay !== true || client.localOnly === true);
@@ -346,13 +359,18 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
         client.usesRelay = true;
         client.localOnly = false;
       }
-      if (healUsesRelay || !Number.isFinite(lastUsedAt) || now - lastUsedAt >= LAST_USED_WRITE_INTERVAL_MS || client.lastTransport !== transport) {
+      const recordUsage = healUsesRelay || !Number.isFinite(lastUsedAt) || now - lastUsedAt >= LAST_USED_WRITE_INTERVAL_MS || client.lastTransport !== transport;
+      if (recordUsage) {
         client.lastUsedAt = new Date(now).toISOString();
         client.lastTransport = transport;
-        await writeStore(store);
       }
+      if (recordUsage || learnedKind) await writeStore(store);
       return { ok: true, clientId: client.id, sessionToken: client.id, client: publicClient(client), hubServerId: hubServerIdOf(client) };
     });
+    const result = await authenticate();
+    if (!result || !('legacyClient' in result)) return result;
+    const resolved = await authenticate(await accountDeviceKindOf(result.legacyClient));
+    return resolved && !('legacyClient' in resolved) ? resolved : null;
   };
 
   const subscribeRevoked = (listener: (clientId: string) => void) => {

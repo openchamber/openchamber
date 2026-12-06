@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 
 import { z } from 'zod';
 
-import { MAX_PROJECT_FILES, MAX_PROJECT_FILE_BYTES, MAX_PROJECT_FILES_TOTAL_BYTES, relativeProjectPath } from '../node-self/project-files.js';
+import { copiedProjectFilesSchema, MAX_PROJECT_FILES, MAX_PROJECT_FILE_BYTES, MAX_PROJECT_FILES_TOTAL_BYTES, NON_REPLACING_PROJECT_FILES_ROUTE, relativeProjectPath } from '../node-self/project-files.js';
 import { MAX_SATELLITE_PROJECTS, SATELLITE_STATES } from '../node-self/satellite.js';
 import { parseSatelliteUrl, satelliteRemoteOf } from '../node-self/satellite-url.js';
 import type { RepositoryRemote } from '../projects/repository-identity.js';
@@ -34,13 +34,17 @@ export const satelliteStatusSchema = z.object({
 export type SatelliteStatusEntry = z.infer<typeof satelliteStatusSchema>;
 
 type RefusedFile = { path: string; reason: string; code?: 'insecure_route' };
-type FileDelivery = { state: 'pending' | 'delivered'; refused?: never } | { state: 'refused'; refused: RefusedFile[] };
+type FileDelivery =
+  | { state: 'pending'; refused?: never; kept?: never }
+  | { state: 'delivered'; refused?: never; kept: string[] }
+  | { state: 'refused'; refused: RefusedFile[]; kept?: never };
 export type SatelliteView = Pick<SatelliteBinding, 'identity' | 'files'> & {
   state: SatelliteStatusEntry['state'] | 'unknown' | 'sending_files' | 'files_refused' | 'removing';
   directory: string | null;
   fetchedAt: string | null;
   error: string | null;
   refusedFiles: RefusedFile[];
+  keptFiles: string[];
 };
 
 export class SatelliteError extends Error {
@@ -70,7 +74,7 @@ export const satelliteViewsOf = (bindings: readonly SatelliteBinding[], reported
   let state: SatelliteView['state'] = status?.state ?? 'unknown';
   if (state === 'ready' && binding.files.length > 0 && delivery?.state !== 'delivered') state = delivery?.state === 'refused' ? 'files_refused' : 'sending_files';
   if (binding.removing) state = 'removing';
-  return { identity: binding.identity, files: binding.files, state, directory: status?.directory ?? null, fetchedAt: status?.fetchedAt ?? null, error: status?.error ?? null, refusedFiles: delivery?.refused ?? [] };
+  return { identity: binding.identity, files: binding.files, state, directory: status?.directory ?? null, fetchedAt: status?.fetchedAt ?? null, error: status?.error ?? null, refusedFiles: delivery?.refused ?? [], keptFiles: delivery?.kept ?? [] };
 });
 
 export interface SatelliteSources {
@@ -91,7 +95,6 @@ export interface SatelliteSources {
 }
 
 const answerSchema = z.object({ satellite: z.array(satelliteStatusSchema) });
-const writtenSchema = z.object({ written: z.array(z.string()) });
 const bindingKey = (binding: SatelliteBinding) => JSON.stringify(binding);
 
 const pathAtDestination = (relative: string, sourcePrefix: string, destinationPrefix: string) => {
@@ -177,11 +180,14 @@ export function createSatelliteBindings(sources: SatelliteSources) {
     byProject.set(binding.identity, { key, directory, delivery: { state: 'pending' } });
     try {
       if (sources.isFilesBlocked()) return refuseAll(sources.filesBlockedMessage);
-      const answer = writtenSchema.safeParse(await sources.callJson(nodeId, { method: 'POST', path: '/api/openchamber/node/projects/files', body: { directory, files: payload }, timeoutMs: FILES_TIMEOUT_MS }, { requireSecureRoute: true }));
-      if (!answer.success || files.some((file) => !answer.data.written.includes(file.payload.path))) {
-        return refuse(files.filter((file) => !answer.data?.written.includes(file.payload.path)).map((file) => ({ path: file.relative, reason: 'The machine did not confirm writing this file' })));
+      const answer = copiedProjectFilesSchema.safeParse(await sources.callJson(nodeId, { method: 'POST', path: NON_REPLACING_PROJECT_FILES_ROUTE, body: { directory, files: payload }, timeoutMs: FILES_TIMEOUT_MS }, { requireSecureRoute: true }));
+      const written = new Set(answer.data?.written);
+      const kept = new Set(answer.data?.kept);
+      const missing = files.filter((file) => !written.has(file.payload.path) && !kept.has(file.payload.path));
+      if (missing.length > 0) {
+        return refuse(missing.map((file) => ({ path: file.relative, reason: 'The machine did not confirm writing this file' })));
       }
-      byProject.set(binding.identity, { key, directory, digest, delivery: { state: 'delivered' } });
+      byProject.set(binding.identity, { key, directory, digest, delivery: { state: 'delivered', kept: files.filter((file) => kept.has(file.payload.path)).map((file) => file.relative) } });
     } catch (error) {
       if (error instanceof SatelliteError && error.statusCode < 500) return refuseAll(error.message, error.code === 'insecure_route' ? error.code : undefined);
       throw error;

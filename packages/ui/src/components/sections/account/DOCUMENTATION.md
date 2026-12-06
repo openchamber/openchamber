@@ -2,7 +2,7 @@
 
 ## Ownership
 
-The Account page and its dialogs: the signed-in account, My machines, and the sync section (`storage/`) with its key ceremonies as the person sees them. The keys and their states come from the server (`packages/web/server/lib/account-keys`) or the phone (`lib/account/`); sync status comes from the sync engine (`packages/web/server/lib/account-sync`). This module only shows them and sends the person's choices.
+The Account page and its dialogs: the signed-in account and the sync section (`storage/`) with its invitations and approvals. Machine membership and key access are shown with the computers in Settings → Machines. The keys and their states come from the server (`packages/web/server/lib/account-keys`) or the phone (`lib/account/`); sync status comes from the sync engine (`packages/web/server/lib/account-sync`). This module only shows them and sends the person's choices.
 
 ## Invariants
 

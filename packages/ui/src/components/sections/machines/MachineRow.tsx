@@ -142,6 +142,13 @@ export function MachineRow({ machine, controls = [], onChange, onSetUpAccount, o
     }
   };
 
+  const retry = () => {
+    if (machine) void run(async () => {
+      const { node } = await retryMachine(machine.id);
+      return () => node;
+    });
+  };
+
   const submit = (event: React.FormEvent) => {
     event.preventDefault();
     if (dialog === 'remove') {
@@ -264,10 +271,7 @@ export function MachineRow({ machine, controls = [], onChange, onSetUpAccount, o
               </DropdownMenuCheckboxItem>
             )}
             {machine && !online && (
-              <DropdownMenuItem onClick={() => void run(async () => {
-                const { node } = await retryMachine(machine.id);
-                return () => node;
-              })}>{t('settings.machines.retry')}</DropdownMenuItem>
+              <DropdownMenuItem onClick={retry}>{t('settings.machines.retry')}</DropdownMenuItem>
             )}
             {openUrl && (canOpenHere
               ? <DropdownMenuItem onClick={() => void openExternalUrl(openUrl)}>{t('settings.machines.openTab')}</DropdownMenuItem>
@@ -279,20 +283,19 @@ export function MachineRow({ machine, controls = [], onChange, onSetUpAccount, o
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
-      <div className="ps-6"><MachineAccountFacts account={account} onSetUp={onSetUpAccount} /></div>
+      {account !== undefined && <div className="ps-6"><MachineAccountFacts account={account} onSetUp={onSetUpAccount} /></div>}
       {notice && (
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 ps-6 pb-1.5">
           <span dir="auto" className="typography-meta text-[var(--status-error-text)]">
             {t(noticeKey, { name: displayName })}
           </span>
-          {notice === 'revoked' && onPairAgain && (
+          {notice === 'revoked' && !fromAccount && onPairAgain && (
             <Button type="button" size="xs" variant="outline" onClick={onPairAgain}>{t('settings.machines.pairAgain')}</Button>
           )}
-          {notice === 'offline' && machine && (
-            <Button type="button" size="xs" variant="outline" disabled={busy} onClick={() => void run(async () => {
-              const { node } = await retryMachine(machine.id);
-              return () => node;
-            })}>{t('settings.machines.checkAgain')}</Button>
+          {(notice === 'offline' || fromAccount) && (
+            <Button type="button" size="xs" variant="outline" disabled={busy} onClick={retry}>
+              {t(notice === 'offline' ? 'settings.machines.checkAgain' : 'settings.machines.retry')}
+            </Button>
           )}
         </div>
       )}

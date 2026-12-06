@@ -10,6 +10,13 @@ export const REMOTE_MACHINE_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     isAvailable: (ctx) => !ctx.isVSCode,
   },
   {
+    id: 'machines.connect-computer',
+    page: 'remote-instances',
+    titleKey: 'settings.machines.devices.connectComputer',
+    keywords: ['pairing link', 'QR code', 'phone', 'computer'],
+    isAvailable: (ctx) => !ctx.isVSCode,
+  },
+  {
     id: 'machines.list',
     page: 'remote-instances',
     titleKey: 'settings.machines.title',

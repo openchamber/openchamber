@@ -89,6 +89,7 @@ export interface BearerRequest {
 
 export interface PairingInput {
   label?: unknown;
+  clientName?: unknown;
   allowedClientKinds?: unknown;
   createdByClientId?: unknown;
   usesRelay?: unknown;
@@ -127,6 +128,7 @@ export interface PairingSession {
 
 export interface StoredPairingSession extends Omit<PairingSession, 'label'> {
   label: string | null;
+  clientName: string | null;
   secretHash: string;
 }
 

@@ -1,7 +1,7 @@
 import React from 'react';
 
 import { SettingsInfoHint } from '@/components/sections/shared/SettingsInfoHint';
-import { SettingsControlGroup, SettingsGroupTitle, SETTINGS_HELPER_CLASS } from '@/components/sections/shared/SettingsSection';
+import { SettingsControlGroup, SETTINGS_HELPER_CLASS } from '@/components/sections/shared/SettingsSection';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import type { AccountKeys, SyncStatus } from '@/lib/account/storage';
@@ -70,20 +70,6 @@ export const ReadyStorage: React.FC<{
       {withSync ? <SignInsHereToo /> : null}
 
       {withSync ? <ExtensionRemovals enabled={sync?.configured ?? false} /> : null}
-
-      <div className="space-y-1">
-        <SettingsGroupTitle>{t('settings.account.storage.devices.title')}</SettingsGroupTitle>
-        <p className="typography-meta text-muted-foreground">
-          {keys.devices.map((device, index) => (
-            <React.Fragment key={device.id}>
-              {index > 0 ? <span aria-hidden="true"> · </span> : null}
-              <span className={device.current ? 'text-foreground' : undefined}>
-                {device.name ?? device.id}{device.current ? ` (${t('settings.account.storage.devices.current')})` : ''}
-              </span>
-            </React.Fragment>
-          ))}
-        </p>
-      </div>
 
       {keys.safetyCode ? <SafetyCodeSection code={keys.safetyCode} accountId={keys.accountId} root={keys.safetyRoot ?? null} /> : null}
 

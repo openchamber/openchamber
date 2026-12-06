@@ -8,11 +8,6 @@ export type AccountMachinesState =
   | { status: 'ready'; machines: AccountMachine[] }
   | { status: 'failed' };
 
-export function useAccountMachines(accountId: string) {
-  const { lists, reload } = useAccountMachineLists([accountId]);
-  return { state: lists[0]?.state ?? { status: 'loading' as const }, reload };
-}
-
 export type AccountMachineLists = { lists: ReadonlyArray<{ accountId: string; state: AccountMachinesState }>; reload: () => void };
 
 export function useAccountMachineLists(accountIds: readonly string[]): AccountMachineLists {

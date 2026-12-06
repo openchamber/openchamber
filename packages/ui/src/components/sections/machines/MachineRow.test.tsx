@@ -38,7 +38,10 @@ test('shows one row per project, the offline and revoked states with their actio
   const root = createRoot(host);
   const button = (text: string) => [...host.querySelectorAll('button')].find((item) => item.textContent?.trim() === text);
   let pairedAgain = 0;
-  const render = (value: Machine) => act(async () => root.render(<I18nProvider><MachineRow machine={value} onChange={() => undefined} onPairAgain={() => { pairedAgain += 1; }} /></I18nProvider>));
+  let setup = 0;
+  const render = (value: Machine, account?: { siteUrl: string; hasKeys: boolean } | null) => act(async () => root.render(
+    <I18nProvider><MachineRow machine={value} account={account} onSetUpAccount={() => { setup += 1; }} onChange={() => undefined} onPairAgain={() => { pairedAgain += 1; }} /></I18nProvider>,
+  ));
   try {
     const recent = new Date().toISOString();
     await render(machine({
@@ -51,7 +54,7 @@ test('shows one row per project, the offline and revoked states with their actio
     await act(async () => expander?.click());
     expect(host.textContent).not.toContain('No projects on this machine');
     expect(host.querySelectorAll('[title="github.com/acme/app"]')).toHaveLength(1);
-    expect(button('Stop')).toBeDefined();
+    expect(button('Stop keeping')).toBeDefined();
 
     await render(machine({ reach: 'unreachable', route: null, errorCode: 'node_unreachable', error: 'connect ECONNREFUSED' }));
     expect(host.textContent).toContain("Can't reach Workshop. OpenChamber reconnects when it's back.");
@@ -66,12 +69,22 @@ test('shows one row per project, the offline and revoked states with their actio
     await render(machine({ source: 'account', reach: 'refused', route: null, errorCode: 'node_refused' }));
     expect(host.textContent).toContain('Workshop no longer lets this computer in through your account.');
     expect(host.textContent).not.toContain('Workshop revoked this connection');
-    await act(async () => button('Pair again')?.click());
-    expect(pairedAgain).toBe(2);
+    expect(button('Pair again')).toBeUndefined();
+    await act(async () => button('Retry')?.click());
+    expect(retried).toEqual(['/api/openchamber/nodes/0123456789ab/retry', '/api/openchamber/nodes/0123456789ab/retry']);
 
     await render(machine({ source: 'account', reach: 'refused', route: null, errorCode: 'server_mismatch' }));
     expect(host.textContent).not.toContain('Workshop no longer lets this computer in through your account.');
     expect(button('Pair again')).toBeUndefined();
+    await render(machine({}), null);
+    expect(host.textContent).toContain('Not in your account');
+    await act(async () => button('Set up with your account')?.click());
+    expect(setup).toBe(1);
+    await render(machine({ reach: 'unreachable' }), { siteUrl: 'https://account.example', hasKeys: true });
+    expect(host.textContent).toContain('In your account');
+    expect(host.textContent).toContain('Can read your synced data');
+    expect(button('Remove from your account…')).toBeDefined();
+    expect(button('Set up with your account')).toBeUndefined();
   } finally {
     await act(async () => root.unmount());
     browser.close();

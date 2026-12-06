@@ -11,21 +11,27 @@ import type { AccountWindowAction } from './useAccountWindows';
 const STATE_KEY = {
   connecting: 'machineWork.accountMachines.connecting',
   'not-connected': 'machineWork.accountMachines.notConnected',
-  offline: 'machineWork.accountMachines.offline',
+  offline: 'machineWork.accountMachines.notConnected',
   'needs-keys': 'machineWork.accountMachines.needsKeys',
   failed: 'machineWork.accountMachines.failed',
   removed: 'machineWork.accountMachines.removed',
   'no-route': 'machineWork.accountMachines.noRoute',
 } as const;
 
-export function AccountMachineRow({ machine, busy, onConnect, accountWindow, account }: { machine: AccountMachine; busy: boolean; onConnect: () => void; accountWindow?: AccountWindowAction | null; account?: MachineAccount }) {
+export function AccountMachineRow({ machine, busy, onConnect, accountWindow, account }: {
+  machine: Pick<AccountMachine, 'name' | 'serverId' | 'state' | 'error'>;
+  busy?: boolean;
+  onConnect?: () => void;
+  accountWindow?: AccountWindowAction | null;
+  account?: MachineAccount;
+}) {
   const { t } = useI18n();
   if (machine.state === 'connected' || machine.state === 'not-a-server') return null;
   const canConnect = (machine.state === 'not-connected' || machine.state === 'failed' || machine.state === 'offline' || machine.state === 'removed') && machine.serverId !== null;
   return (
     <div className="flex min-h-11 items-center gap-2 py-1.5">
       <Icon name="computer" className="size-4 shrink-0 text-muted-foreground" />
-      <span className="min-w-0 flex-1 space-y-0.5">
+      <div className="min-w-0 flex-1 space-y-0.5">
         <span className="flex items-center gap-2">
           <span dir="auto" className="truncate typography-ui-label" title={machine.name}>{machine.name}</span>
         </span>
@@ -35,9 +41,9 @@ export function AccountMachineRow({ machine, busy, onConnect, accountWindow, acc
         </span>
         <AccountWindowNotice action={accountWindow} name={machine.name} />
         <MachineAccountFacts account={account} />
-      </span>
+      </div>
       {machine.state === 'connecting' && <Spinner aria-hidden className="size-4" />}
-      {canConnect && (
+      {canConnect && onConnect && (
         <Button size="xs" variant="ghost" disabled={busy} onClick={onConnect}>
           {busy ? <Spinner aria-hidden className="size-3" /> : null}
           {t('machineWork.accountMachines.connect')}

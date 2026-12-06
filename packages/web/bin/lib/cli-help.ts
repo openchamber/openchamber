@@ -43,7 +43,7 @@ USAGE:
 
 OPTIONS:
   -p, --port <port>          Port for OpenChamber here (default: ${DEFAULT_PORT})
-  --invite <code|link>       Join with an invitation from "Add a device" on the Account page
+  --invite <code|link>       Join with an invitation from "Add a device to this account" on the Account page
   --first-sync <account|local>  Which copy wins where this machine already has data (default: account)
   --no-startup               Do not set up the startup service
   --json                     One JSON line per step, then the result

@@ -26,11 +26,29 @@ describe('hub clients', () => {
     const { clients, pairing } = await makeServer();
     const first = await redeem(pairing, await pairing.createPairingSession({ allowedClientKinds: ['hub'], label: 'island' }), { clientKind: 'hub', hubServerId: HUB, clientLabel: 'laptop' });
     expect(first.client).toMatchObject({ clientKind: 'hub', label: 'laptop' });
-    const second = await redeem(pairing, await pairing.createPairingSession({ allowedClientKinds: ['hub'] }), { clientKind: 'hub', hubServerId: HUB, clientLabel: 'laptop' });
+    const second = await redeem(pairing, await pairing.createPairingSession({ allowedClientKinds: ['hub'], clientName: 'Work laptop' }), { clientKind: 'hub', hubServerId: HUB, clientLabel: 'laptop' });
     expect(second.replacedClientIds).toEqual([first.client.id]);
     expect(await clients.authenticateBearerToken(first.token)).toBeNull();
-    expect((await clients.authenticateBearerToken(second.token))?.client?.clientKind).toBe('hub');
+    expect((await clients.authenticateBearerToken(second.token))?.client).toMatchObject({ clientKind: 'hub', label: 'Work laptop' });
     expect((await clients.listClients()).filter((client) => client.clientKind === 'hub')).toHaveLength(1);
+  });
+
+  it('keeps the same computer’s account access when its pairing link is revoked', async () => {
+    const { clients, pairing } = await makeServer();
+    const account = await clients.createClient({ label: 'Laptop', clientKind: 'hub', dedupeKey: `hub:${HUB}`, authMethod: 'account-grant', accountId: 'account', proofDeviceId: 'device' });
+    const link = await redeem(pairing, await pairing.createPairingSession({ allowedClientKinds: ['hub'], clientName: 'Laptop' }), { clientKind: 'hub', hubServerId: HUB });
+
+    expect(await clients.listClients(true)).toEqual([
+      expect.objectContaining({ id: account.client.id, usable: true }),
+      expect.objectContaining({ id: link.client.id, usable: true }),
+    ]);
+    await clients.revokeClient(link.client.id, true);
+    expect(await clients.authenticateBearerToken(link.token)).toBeNull();
+    expect(await clients.authenticateBearerToken(account.token)).toMatchObject({ clientId: account.client.id });
+    expect(await clients.listClients(true)).toEqual([
+      expect.objectContaining({ id: account.client.id, usable: true }),
+      expect.objectContaining({ id: link.client.id, usable: false }),
+    ]);
   });
 
   it('refuses a hub on a link made for a phone, and a kind it does not know instead of taking it for a phone', async () => {

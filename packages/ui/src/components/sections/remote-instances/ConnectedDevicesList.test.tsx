@@ -3,7 +3,7 @@ import { Window } from 'happy-dom';
 import { act } from 'react';
 import type { RemoteClientRecord } from '@/lib/api/types';
 
-test('names another OpenChamber by the access it holds, and a revoked one by its revoked pairing link without a Revoke button', async () => {
+test('revokes only the selected way a computer can use this computer', async () => {
   const browser = new Window({ url: 'http://localhost/' });
   const globals = {
     window: browser, document: browser.document, navigator: browser.navigator, HTMLElement: browser.HTMLElement, Element: browser.Element,
@@ -19,18 +19,28 @@ test('names another OpenChamber by the access it holds, and a revoked one by its
   document.body.append(host);
   const root = createRoot(host);
   const hub = (overrides: Partial<RemoteClientRecord>): RemoteClientRecord => ({ id: 'hub-1', label: 'laptop', createdAt: '2026-01-01T17:01:00Z', lastUsedAt: null, revokedAt: null, clientKind: 'hub', ...overrides });
+  const revoked: string[] = [];
   const render = (clients: RemoteClientRecord[]) => act(async () => root.render(
-    <I18nProvider><ConnectedDevicesList clients={clients} pending={[]} loading={false} onRevoke={() => undefined} onCancelPending={() => undefined} /></I18nProvider>,
+    <I18nProvider><ConnectedDevicesList clients={clients} pending={[]} loading={false} onRevoke={(client) => revoked.push(client.id)} onCancelPending={() => undefined} /></I18nProvider>,
   ));
   try {
-    await render([hub({ authMethod: 'pairing' })]);
+    const paired = hub({ id: 'paired', authMethod: 'pairing' });
+    const account = hub({ id: 'account', authMethod: 'account-grant' });
+    await render([paired, account, hub({ id: 'expired', expiresAt: '2026-01-02T00:00:00Z' })]);
     expect(host.textContent).toContain('by pairing link');
+    expect(host.textContent).toContain('through your account');
     expect(host.textContent).not.toContain('(hub)');
-    expect(host.textContent).toContain("Revoke laptop's access");
+    const buttons = [...host.querySelectorAll('button')];
+    expect(buttons.map((button) => button.textContent)).toEqual(["Revoke laptop's access", "Revoke laptop's access"]);
+    await act(async () => buttons[0]?.click());
+    expect(revoked).toEqual(['paired']);
 
-    await render([hub({ revokedAt: '2026-01-02T00:00:00Z' })]);
-    expect(host.textContent).not.toContain('laptop');
-    expect(host.textContent).not.toContain("Revoke laptop's access");
+    await render([{ ...paired, revokedAt: '2026-01-02T00:00:00Z' }, account]);
+    expect(host.textContent).not.toContain('by pairing link');
+    expect(host.textContent).toContain('through your account');
+    expect(host.querySelectorAll('button')).toHaveLength(1);
+    await act(async () => host.querySelector('button')?.click());
+    expect(revoked).toEqual(['paired', 'account']);
   } finally {
     await act(async () => root.unmount());
     browser.close();

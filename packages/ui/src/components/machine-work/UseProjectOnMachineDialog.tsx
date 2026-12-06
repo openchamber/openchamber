@@ -98,7 +98,7 @@ export function UseProjectOnMachineDialog({ directory, label, machineId = null, 
         if (!isCurrentRuntime()) return;
         const project = result.satellite.find((entry) => entry.identity === loaded.identity);
         if (!project) throw new Error('The machine did not return the project it keeps');
-        if (project.state === 'ready' && project.directory && continueThere(machine.id, nodeDirectoryKey(machine.id, project.directory))) return;
+        if (project.state === 'ready' && project.directory && !project.keptFiles?.length && continueThere(machine.id, nodeDirectoryKey(machine.id, project.directory))) return;
         setSatellite(project);
         return;
       }
@@ -126,6 +126,7 @@ export function UseProjectOnMachineDialog({ directory, label, machineId = null, 
   const insecureText = machine ? t('machineWork.send.insecureRoute', { machine: machine.name }) : '';
   const failureText = error && !refusal ? machineRequestErrorText(t, error, 'machineWork.failed').text : null;
   const readyKey = sent?.key ?? (satellite?.state === 'ready' && satellite.directory && machine ? nodeDirectoryKey(machine.id, satellite.directory) : null);
+  const keptFiles = sent?.kept ?? satellite?.keptFiles ?? [];
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open && !busy) onClose(); }}>
@@ -143,10 +144,10 @@ export function UseProjectOnMachineDialog({ directory, label, machineId = null, 
                   ? t('machineWork.send.readyWithFiles', { machine: machine.name })
                   : t('machineWork.send.ready', { machine: machine.name })}
               </p>
-              {sent && sent.kept.length > 0 && (
-                <p className="break-all typography-meta text-muted-foreground">
-                  {t(sent.kept.length === 1 ? 'machineWork.send.keptFile' : 'machineWork.send.keptFiles', {
-                    machine: machine.name, count: sent.kept.length, files: sent.kept.join(', '),
+              {keptFiles.length > 0 && (
+                <p className="wrap-anywhere typography-meta text-muted-foreground">
+                  {t(keptFiles.length === 1 ? 'machineWork.send.keptFile' : 'machineWork.send.keptFiles', {
+                    machine: machine.name, count: keptFiles.length, files: keptFiles.join(', '),
                   })}
                 </p>
               )}
@@ -171,7 +172,10 @@ export function UseProjectOnMachineDialog({ directory, label, machineId = null, 
                 <>
                   <label htmlFor={switchId} className="flex items-center justify-between gap-2 typography-ui-label">
                     {t('machineWork.send.keep')}
-                    <Switch id={switchId} checked={keep} onCheckedChange={setKeep} disabled={busy} />
+                    <Switch id={switchId} checked={keep} onCheckedChange={(on) => {
+                      if (on && target === 'clone' && loaded.checkouts.length > 0) setPicked(new Set());
+                      setKeep(on);
+                    }} disabled={busy} />
                   </label>
                   <p className="typography-meta text-muted-foreground">{t('machineWork.send.keepHint')}</p>
                 </>

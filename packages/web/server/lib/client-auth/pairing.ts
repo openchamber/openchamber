@@ -131,6 +131,7 @@ export const createClientPairingRuntime = ({
           cancelledAt: normalizeTimestamp(isString(session.cancelledAt) ? session.cancelledAt : null),
           clientId: normalizeOptionalString(isString(session.clientId) ? session.clientId : null),
           label: normalizeStoredLabel(isString(session.label) ? session.label : null),
+          clientName: normalizeStoredLabel(isString(session.clientName) ? session.clientName : null),
           fingerprint: normalizeOptionalString(isString(session.fingerprint) ? session.fingerprint : null) || generateFingerprint(),
           allowedClientKinds: normalizeAllowedClientKinds(isInputArray(session.allowedClientKinds) ? session.allowedClientKinds.filter(isString) : null),
           createdByClientId: normalizeOptionalString(isString(session.createdByClientId) ? session.createdByClientId : null),
@@ -172,7 +173,7 @@ export const createClientPairingRuntime = ({
     });
   };
 
-  const createPairingSession = async ({ label, allowedClientKinds, createdByClientId, usesRelay, localOnly }: PairingInput = {}) => {
+  const createPairingSession = async ({ label, clientName, allowedClientKinds, createdByClientId, usesRelay, localOnly }: PairingInput = {}) => {
     return withStoreMutation(async () => {
       const store = await readStore();
       sweepExpiredSessionsFromStore(store);
@@ -186,6 +187,7 @@ export const createClientPairingRuntime = ({
         cancelledAt: null,
         clientId: null,
         label: normalizeStoredLabel(isString(label) ? label : null),
+        clientName: normalizeStoredLabel(isString(clientName) ? clientName : null),
         fingerprint: generateFingerprint(),
         allowedClientKinds: normalizeAllowedClientKinds(isInputArray(allowedClientKinds) ? allowedClientKinds.filter(isString) : null),
         createdByClientId: normalizeOptionalString(isString(createdByClientId) ? createdByClientId : null),
@@ -264,7 +266,9 @@ export const createClientPairingRuntime = ({
       if (!constantTimeEqual(session.secretHash, hashSecret(normalizedSecret), crypto)) throw redeemError();
 
       const result = await remoteClientAuthRuntime.createClient({
-        label: normalizedKind === 'hub' ? normalizeOptionalString(isString(clientLabel) ? clientLabel : null) : normalizeOptionalString(session.label),
+        label: normalizedKind === 'hub'
+          ? session.clientName || normalizeOptionalString(isString(clientLabel) ? clientLabel : null)
+          : normalizeOptionalString(session.label),
         fallbackLabel: normalizeOptionalString(isString(clientLabel) ? clientLabel : null)
           || normalizeOptionalString(isString(deviceName) ? deviceName : null)
           || 'Remote client',

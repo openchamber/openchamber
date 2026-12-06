@@ -134,7 +134,8 @@ export function AddMachineDialog({ onClose, onAdded }: AddMachineDialogProps) {
             <p className="typography-meta text-muted-foreground">
               {method === 'password'
                 ? (thisMachine ? t('settings.machines.add.addressHelp', { machine: thisMachine }) : t('settings.machines.add.addressHelpUnnamed'))
-                : t(method === 'ssh' && install ? 'settings.machines.add.sshInstallHelp' : `settings.machines.add.${method}Help`)}
+                : method === 'pairing' ? t('settings.machines.devices.pairingHelp')
+                  : t(install ? 'settings.machines.add.sshInstallHelp' : 'settings.machines.add.sshHelp')}
             </p>
           </fieldset>
           <div role="status" className="min-h-lh typography-meta text-destructive">

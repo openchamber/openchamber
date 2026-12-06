@@ -9,6 +9,8 @@ export const MAX_PROJECT_FILES = 100;
 export const MAX_PROJECT_FILE_BYTES = 1024 * 1024;
 export const MAX_PROJECT_FILES_TOTAL_BYTES = 8 * 1024 * 1024;
 export const NON_REPLACING_PROJECT_FILES_ROUTE = '/api/openchamber/node/projects/files/copy';
+export const copiedProjectFilesSchema = z.object({ written: z.array(z.string()), kept: z.array(z.string()) });
+type CopiedProjectFiles = z.infer<typeof copiedProjectFilesSchema>;
 
 const CARRIED_LIST = 'openchamber-carried-files.json';
 type Git = typeof runGitCommand;
@@ -104,7 +106,7 @@ export async function writeProjectFiles({ directory, files }: ProjectFilesReques
     const list = Buffer.from(JSON.stringify([...carried].sort()));
     if (list.length > MAX_PROJECT_FILE_BYTES) throw new ProjectFilesError('files_too_large', 'The list of carried files is larger than 1 MB', 413);
     await stageProjectFile(gitDir, CARRIED_LIST, [], list, 0o600, true).catch(asProjectError);
-    const result: { written: string[]; kept: string[] } = { written: [], kept: [] };
+    const result: CopiedProjectFiles = { written: [], kept: [] };
     for (const file of decoded) {
       const outcome = await stageProjectFile(root, file.relative, excluded, file.content, file.mode, false).catch(asProjectError);
       result[outcome].push(file.relative);

@@ -8,15 +8,15 @@ import { Button } from '@/components/ui/button';
 import { toast } from '@/components/ui';
 import { Icon } from '@/components/icon/Icon';
 import type { AccountSummary, SignInState } from '@/lib/account/status';
+import { accountDevicesUrl } from '@/lib/account/accountDevicesUrl';
 import { isCapacitorApp } from '@/lib/platform';
 import { useI18n } from '@/lib/i18n';
 import { openExternalUrl } from '@/lib/url';
 import { cn } from '@/lib/utils';
 import { accountActions, useOpenChamberAccountStore } from '@/stores/useOpenChamberAccountStore';
 import { useAccountAvatar, useAccountRefreshOnOpen } from '@/hooks/useAccountOnOpen';
-import { machineConnector } from '@/lib/account/machineConnector';
-import { AccountKeysDialog } from './AccountKeysDialog';
-import { AccountMachines } from './AccountMachines';
+import { SettingsInlineLink } from '@/components/sections/classification/JevAccessNote';
+import { useUIStore } from '@/stores/useUIStore';
 import { PhoneNotificationsRow } from './PhoneNotificationsRow';
 import { accountFailureMessage } from './accountFailure';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog';
@@ -68,6 +68,10 @@ const AccountRow: React.FC<{ account: AccountSummary; busy: boolean; showOwner: 
       <div className="flex flex-wrap gap-2 ps-10 @xl:ms-auto @xl:ps-0">
         <Button size="sm" variant="ghost" onClick={() => void openExternalUrl(`${account.siteUrl}/account/`)}>
           {t('settings.account.actions.manage')}
+          <Icon name="external-link" className="size-3.5" />
+        </Button>
+        <Button size="sm" variant="ghost" onClick={() => void openExternalUrl(accountDevicesUrl(account.siteUrl))}>
+          {t('settings.account.machines.manageDevices')}
           <Icon name="external-link" className="size-3.5" />
         </Button>
         <Button size="sm" variant="outline" disabled={busy} onClick={onSignOut}>
@@ -231,15 +235,13 @@ export const AccountPage: React.FC = () => {
         </div>
       </SettingsSection>
 
-      {accounts.map((account) => (
-        <SettingsSection
-          key={`machines-${account.id}`}
-          title={accounts.length > 1 ? t('settings.account.section.machinesOf', { email: account.email }) : t('settings.account.section.machines')}
-        >
-          <AccountMachines accountId={account.id} siteUrl={account.siteUrl} connector={machineConnector()} />
-        </SettingsSection>
-      ))}
-      {machineConnector() ? <AccountKeysDialog /> : null}
+      {accounts.length > 0 && (
+        <p className={SETTINGS_HELPER_CLASS}>
+          <SettingsInlineLink onClick={() => useUIStore.getState().setSettingsPage('remote-instances')}>
+            {t('settings.account.machines.settingsLink')}
+          </SettingsInlineLink>
+        </p>
+      )}
 
       {accounts.length > 0 ? <AccountStorageSection accounts={accounts} /> : null}
       {confirmDialog}

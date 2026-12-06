@@ -844,6 +844,7 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
       const usesRelay = candidates.some((candidate) => candidate.type === 'relay');
       const result = await clientPairingRuntime.createPairingSession({
         label: readBody(req)?.label,
+        clientName: readBody(req)?.clientName,
         allowedClientKinds: readBody(req)?.allowedClientKinds,
         createdByClientId: clientIdFromAuthContext(authContext),
         usesRelay,

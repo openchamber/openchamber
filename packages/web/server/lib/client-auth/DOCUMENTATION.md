@@ -10,6 +10,8 @@ This module owns the two stores behind trusted-device access to an OpenChamber s
 
 ## Invariants
 
+- A machine's account grant and its manually issued bearer are independent. They share the `hub:<serverId>` identity for routing, but a mint replaces only a credential from the same access path. The Settings list reflects the authorization checks and hides records that can no longer authenticate. A pairing session with an explicit client name uses it for the receiving computer's row; legacy and CLI links still use the redeeming computer's own name.
+
 - A bearer token, pairing secret or client token is persisted only as its SHA-256 hex digest. The plaintext value leaves the module once, in the creation or redemption answer.
 - Token and secret comparison is constant-time over decoded hex buffers of equal length.
 - Store writes create their directory `0o700` and write the file `0o600`; the mode is applied again after every write.
@@ -24,12 +26,16 @@ This module owns the two stores behind trusted-device access to an OpenChamber s
 - `accountId` and `accountDeviceId` are set only by an account grant redeem, from what `verifyAccountGrant` returned, never from the request body. Records without them read as `null`, and so does every paired or password-minted client.
 - `verifyAccountGrant(grant, proof)` answers `ok` only after it checked the redeem's device proof (`proof` in the body, parsed with account-core's `connectProofSchema`; anything else is passed as `null`). A client minted from it records `proofDeviceId`. An `account-grant` client without `proofDeviceId` was minted before the proof existed: `revokeUnprovenAccountClients` revokes those at server start (`attachServerAccount`).
 - A client with an `accountId` authenticates only while the injected `accountAccessHolds(accountId, proofDeviceId)` says that account holds this server (the account module's lease) and its proving device is still a live member of this machine's pinned key chain (`openchamber-account/live-members.ts`; before the machine has read its members once, the lease alone decides). A runtime created without it, the CLI and tests, accepts them. The verifier, not the redeemer, rechecks the lease after the account service answers (`openchamber-account/server.ts`), so a sign-out during verification leaves no fresh token behind.
-- An account hub client (kind `hub`, `authMethod: 'account-grant'`, `isAccountHubClient`) authenticates only while the injected `accountHubsAllowed()` holds, and an account-grant redeem of kind `hub` answers 403 `machine_access_off` while it does not. It is the switch "Let my other machines use this computer", owned by `machine-work/machine-access.ts`; a runtime created without it allows them. No other client depends on it.
+- When `accountHubsAllowed()` is false, account grants cannot mint hubs or credentials for account devices other than desktop, mobile and browser. Redeem answers 403 `machine_access_off`. Authentication applies the same rule to saved account clients, and switching off revokes them and closes their streams. Paired clients and person-device window credentials do not depend on this setting.
 - Every revocation goes through `createClientRevoker`: mark the record revoked, close the client's open streams, remove its push registrations, then reconcile the relay. The `DELETE /api/client-auth/clients/:id` route and the account module use the same `revoke`, so no path revokes a token and leaves its streams or push registrations alive.
 - A stream is tracked under a client only when that request or upgrade authenticated as a client (a bearer token, or a URL token issued for a client). A stream of a browser or tunnel session with an account claim, or of a URL token issued from one, is tracked under `account:<accountId>:<accessEpoch>` (`rememberRequestAccount`) and closed by `closeAccount` when that account ends or its epoch moves past it. When the session names its browser device, the stream is also tracked under `browser:<accountId>:<browserDeviceId>` and closed by `closeBrowsersExcept` once that browser is no longer a live member of the machine's key chain. Other browser-session streams are never tracked and never closed by a revocation.
 - Relay demand counts any active (not revoked, not expired) client with `usesRelay === true` or `lastTransport === 'relay'`, and any still-redeemable pairing session with `usesRelay === true`.
 
 ## Decisions
+
+### Why an account device's type is recorded separately from its client kind
+
+The account service verifies the device behind the grant and supplies its kind. The caller's requested kind describes the client it wants and cannot identify the device. Old tokens look up the proving device in the account service's device list, and bearer authentication saves the resolved kind for later use. An unclassified account credential is treated as machine access until its device is known. A hub credential always counts as machine access, even when its grant came from a desktop device.
 
 ### Why a hub is a client kind with a dedupe key the machine makes
 

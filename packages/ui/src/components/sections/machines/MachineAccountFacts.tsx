@@ -1,4 +1,5 @@
 import { SettingsInlineLink } from '@/components/sections/classification/JevAccessNote';
+import { accountDevicesUrl } from '@/lib/account/accountDevicesUrl';
 import { useI18n } from '@/lib/i18n';
 import { openExternalUrl } from '@/lib/url';
 
@@ -12,7 +13,7 @@ export function MachineAccountFacts({ account, onSetUp }: { account?: MachineAcc
       <span>{t(account ? 'settings.machines.account.inAccount' : 'settings.machines.account.notInAccount')}</span>
       {account?.hasKeys && <span>· {t('settings.machines.account.hasKeys')}</span>}
       {account ? (
-        <SettingsInlineLink onClick={() => void openExternalUrl(new URL('/account/#devices', account.siteUrl).href)}>
+        <SettingsInlineLink onClick={() => void openExternalUrl(accountDevicesUrl(account.siteUrl))}>
           {t('settings.machines.account.remove')}
         </SettingsInlineLink>
       ) : onSetUp && (

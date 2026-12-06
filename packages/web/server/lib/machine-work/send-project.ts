@@ -7,7 +7,7 @@ import { areRemoteMachineFilesBlocked, REMOTE_MACHINE_FILES_BLOCKED_ERROR } from
 import { getRemotes, runGitCommand } from '../git/service.js';
 import { nodeKeyOf } from '../nodes/paths.js';
 import { INSECURE_FILE_ROUTE } from '../nodes/route-privacy.js';
-import { NON_REPLACING_PROJECT_FILES_ROUTE } from '../node-self/project-files.js';
+import { copiedProjectFilesSchema, NON_REPLACING_PROJECT_FILES_ROUTE } from '../node-self/project-files.js';
 import { repositoryIdentityOfRemotes } from '../projects/repository-identity.js';
 import { IntakeError, insideRoot, MAX_CARRIED_FILE_BYTES, MAX_CARRIED_TOTAL_BYTES } from './intake.js';
 import type { JsonValue } from '../shared/json-values.js';
@@ -94,7 +94,6 @@ export const originOf = async (directory: string) => {
 };
 
 const projectEntrySchema = z.object({ directory: z.string(), name: z.string(), identity: z.string().nullable() }).passthrough();
-const copiedFiles = z.object({ written: z.array(z.string()), kept: z.array(z.string()) });
 const identityProfileSchema = z.object({
   id: z.string(),
   account: z.object({ provider: z.string(), instance: z.string(), accountId: z.string() }).nullable().optional(),
@@ -215,7 +214,7 @@ export function createProjectSender({ requestNode }: SendProjectDependencies) {
       let kept: string[] = [];
       if (carried.length > 0) {
         if (areRemoteMachineFilesBlocked()) throw new IntakeError('enterprise_mode', REMOTE_MACHINE_FILES_BLOCKED_ERROR, 403);
-        const result = copiedFiles.safeParse(await ok(nodeId, 'POST', NON_REPLACING_PROJECT_FILES_ROUTE, { directory: machineDirectory, files: carried }, true));
+        const result = copiedProjectFilesSchema.safeParse(await ok(nodeId, 'POST', NON_REPLACING_PROJECT_FILES_ROUTE, { directory: machineDirectory, files: carried }, true));
         if (!result.success) throw new IntakeError('machine_refused', 'The machine did not confirm writing the files', 409);
         written = result.data.written.length;
         kept = result.data.kept;

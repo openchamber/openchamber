@@ -311,7 +311,7 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
               <Icon name="scan-2" className={cn('size-5 text-muted-foreground', scanBlink)} />
               <span className="flex flex-col">
                 <span className="typography-ui-label font-medium text-foreground">{isBusy ? t('mobile.connect.connecting') : t('mobile.connect.scanQr')}</span>
-                <span className="typography-micro text-muted-foreground">{t('mobile.connect.firstRun.scanHint')}</span>
+                <span className="typography-micro text-muted-foreground">{t('settings.machines.devices.connectPhone')}</span>
               </span>
             </button>
           ) : null}

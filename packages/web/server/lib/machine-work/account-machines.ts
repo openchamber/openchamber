@@ -36,7 +36,6 @@ export interface AccountMachineView {
   serverId: string | null;
   name: string;
   surface: AccountMachine['surface'];
-  online: boolean;
   nodeId: string | null;
   state: AccountMachineState;
   error: string | null;
@@ -84,14 +83,15 @@ export function createAccountMachines({ hub, account, keys, isBlocked, autoConne
 
   const ownerAccountId = () => account().lease()?.accountId ?? null;
 
-  const enrolledOtherwise = async (serverId: string) => {
+  const enrolledOtherwise = async (serverId: string, renewNodeId?: string) => {
     const node = (await hub.knownNodes()).find((entry) => entry.serverId === serverId);
+    if (renewNodeId && node?.id !== renewNodeId) return true;
     return node !== undefined && !(node.source === 'account' && hub.liveOfNode(node.id).reach === 'refused');
   };
 
-  const obtainFor = (accountId: string, machine: AccountMachine, deviceKeys: DeviceKeyAccess) => async (connection: Parameters<ExternalEnrollRequest['obtain']>[0], route: NodeRoute, hubIdentity: Parameters<ExternalEnrollRequest['obtain']>[2]): Promise<ObtainedClient> => {
+  const obtainFor = (accountId: string, machine: AccountMachine, deviceKeys: DeviceKeyAccess, renewNodeId?: string) => async (connection: Parameters<ExternalEnrollRequest['obtain']>[0], route: NodeRoute, hubIdentity: Parameters<ExternalEnrollRequest['obtain']>[2]): Promise<ObtainedClient> => {
     if (!machine.instanceId) throw new NodeError('enroll_failed', 'This machine does not run OpenChamber as a server of the account');
-    if (machine.serverId && await enrolledOtherwise(machine.serverId)) throw new NodeError('already_added', 'This machine is already in the list');
+    if (machine.serverId && await enrolledOtherwise(machine.serverId, renewNodeId)) throw new NodeError('already_added', 'The machine registration changed');
     const connected = await connectAsThisDevice(account(), deviceKeys, accountId, { instanceId: machine.instanceId, machineDeviceId: machine.id });
     if (connected.status !== 'ok') throw new NodeError('enroll_failed', connected.status === 'needs_enrolment' || connected.status === 'needs_setup' ? 'This computer does not hold the account keys yet' : `The account refused a connection (${connected.status})`);
     const answer = await sendToNode(connection, {
@@ -122,26 +122,28 @@ export function createAccountMachines({ hub, account, keys, isBlocked, autoConne
                   : autoConnect ? 'connecting' : 'not-connected';
     return {
       deviceId: machine.id, instanceId: machine.instanceId, serverId: machine.serverId, name: machine.name, surface: machine.surface,
-      online: machine.online, nodeId, state, error: state === 'failed' ? failure?.error ?? null : null,
+      nodeId, state, error: state === 'failed' ? failure?.error ?? null : null,
     };
   };
 
-  const connect = async (accountId: string, machine: AccountMachine, deviceKeys: DeviceKeyAccess) => {
+  const connect = async (accountId: string, machine: AccountMachine, deviceKeys: DeviceKeyAccess, renewNodeId?: string) => {
     if (!machine.serverId) return;
     connecting.add(machine.serverId);
     try {
-      await hub.addNode({
+      const added = await hub.addNode({
         method: 'external', source: 'account', serverId: machine.serverId, label: machine.name,
-        routes: routesOf(machine), obtain: obtainFor(accountId, machine, deviceKeys),
+        routes: routesOf(machine), obtain: obtainFor(accountId, machine, deviceKeys, renewNodeId),
       });
       failures.delete(machine.serverId);
       await rememberSeen([machine.serverId]);
       logger.info(`[machine-work] connected account machine ${machine.name}`);
+      return added.node;
     } catch (error) {
       if (error instanceof NodeError && error.code === 'already_added') return;
       const message = error instanceof Error ? error.message : String(error);
       failures.set(machine.serverId, { at: now(), error: message });
       logger.warn(`[machine-work] could not connect account machine ${machine.name}: ${message}`);
+      if (renewNodeId) throw error;
     } finally {
       connecting.delete(machine.serverId);
     }
@@ -212,6 +214,22 @@ export function createAccountMachines({ hub, account, keys, isBlocked, autoConne
       failures.delete(serverId);
       await syncing?.catch(() => undefined);
       return runSync(true, serverId);
+    },
+    renew: async (nodeId: string, serverId: string) => {
+      await syncing?.catch(() => undefined);
+      const accountId = ownerAccountId();
+      const deviceKeys = keys();
+      if (!accountId || !deviceKeys || isBlocked()) return null;
+      const listed = await account().machines(accountId);
+      if (!listed) return null;
+      const candidates = listed.filter((machine) => machine.serverId === serverId && machine.instanceId
+        && !machine.current && machine.surface !== 'mobile' && machine.surface !== 'browser');
+      const members = await deviceKeys.members(accountId);
+      const [device] = await checkRoutes(members, candidates);
+      if (!device || !members || await enrolledOtherwise(serverId, nodeId)) return null;
+      const routes = dialableRoutes(device);
+      if (routes.length === 0) return null;
+      return (await connect(accountId, { ...device, routes }, deviceKeys, nodeId)) ?? null;
     },
     stop: () => {
       stopped = true;

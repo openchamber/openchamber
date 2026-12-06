@@ -51,7 +51,7 @@ const pathnameOf = (req: Request) => {
 
 const isAccountRoute = (pathname: string) => pathname === ACCOUNT_ROUTE || pathname.startsWith(`${ACCOUNT_ROUTE}/`);
 
-export const hubClientOf = async (req: Request, clientOfToken: AccountConsentDependencies['clientOfToken']) => {
+const hubClientOf = async (req: Request, clientOfToken: AccountConsentDependencies['clientOfToken']) => {
   const token = authorizationSchema.parse(req.headers.authorization);
   const client = token ? await clientOfToken(token, req) : null;
   return client?.clientKind === HUB_CLIENT_KIND ? client : null;

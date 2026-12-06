@@ -9,7 +9,7 @@ Pair another device — the mobile app, the desktop app, or a browser on another
 
 ## Pair a device
 
-1. On the machine running OpenChamber, open **Settings → Remote Instances → Connect to this server** and press **Add a device**.
+1. On the computer running OpenChamber, open **Settings › Machines › Who can use this computer**, press **Connect another computer**, and choose **Connect a phone instead** for a QR code.
 2. Give the device a name (e.g. *My iPhone*) so you can recognize it later.
 3. Pick where you'll use the device:
    - **This computer only** — for apps running on this same machine
@@ -18,25 +18,20 @@ Pair another device — the mobile app, the desktop app, or a browser on another
 4. Press **Create QR code**.
 5. On the other device, scan the code:
    - **mobile app** — tap **Scan QR code** on the connect screen (or in the instances list)
-   - **desktop app** — copy the connection link instead and open it on the machine with the desktop app, which asks before it connects. You can also paste it in **Settings → Remote Instances → Other OpenChamber servers → Import Link**
+   - **desktop app** — open the copied link on the other computer and confirm, or paste it under **Settings › Machines › Add machine › Pairing link**.
 
-The dialog closes on its own as soon as the device connects, and the device appears in the list with a live status. That's it — you're paired.
+The dialog closes when the device connects, and the device appears in the access list. To connect a computer, use **Create link** and paste it under **Settings › Machines › Add machine › Pairing link** on the other computer.
 
 ## How pairing stays safe
 
 - **The QR code is single-use.** It stops working the moment a device redeems it, and it expires on its own if never used.
 - **Each device gets its own token.** Scanning a code never exposes your UI password, and one device's token can't be used to impersonate another.
-- **You stay in control.** Every paired device is listed with its name, platform, and connection status — revoke any of them at any time.
+- **You stay in control.** Each entry shows how the device got access and when. Revoke its access at any time.
 - **Away-from-home traffic is end-to-end encrypted.** With **Anywhere**, traffic outside your network rides the [Private Relay](/private-relay/), which cannot read what passes through it.
 
 ## Manage paired devices
 
-**Settings → Remote Instances → Connect to this server** lists every device that can reach this server, with a green dot when it's online and whether it's connected over the local network or the relay.
-
-- **Revoke** cuts a device off immediately. Pair it again with a new QR code if you change your mind.
-- **Clear revoked** tidies up the list.
-
-The same physical device keeps one entry even if it signs in again later — you won't collect duplicates.
+**Settings › Machines › Who can use this computer** lists active access. If one computer has a pairing link and access through your account, it has two entries. Revoking the link leaves its account access in place.
 
 ## Connect from the command line
 

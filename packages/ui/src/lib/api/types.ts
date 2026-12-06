@@ -9,6 +9,8 @@ export type { GitWorktreeInfo } from './git-worktree-info';
 export type { GitWorktreeValidationResult };
 import type { PushAPI } from './push';
 import type { FilesAPI } from './files-api';
+import type { RemoteClientRecord } from './remote-client-record';
+export type { RemoteClientRecord } from './remote-client-record';
 import type { RepositoryReferenceReviewer } from './repositoryReferenceTypes';
 import type { RepositoryReferenceDetail } from './repository-reference-detail';
 import type { SetAssigneesInput, SetIssueStateInput } from '../source-control/mutation-writes';
@@ -1629,24 +1631,6 @@ export interface SourceControlAPI extends SourceControlBranchWrites, SourceContr
   changeRequestListStatuses(context: SourceControlReadContext, refs: RepositoryItemRef[]): Promise<ChangeRequestListStatusesResult>;
 }
 
-export interface RemoteClientRecord {
-  id: string;
-  label: string;
-  createdAt: string;
-  lastUsedAt: string | null;
-  revokedAt: string | null;
-  expiresAt?: string | null;
-  clientKind?: string | null;
-  authMethod?: string | null;
-  issuedBy?: string | null;
-  usable?: boolean;
-  pairingId?: string | null;
-  deviceName?: string | null;
-  devicePlatform?: string | null;
-  usesRelay?: boolean;
-  lastTransport?: 'relay' | 'direct' | null;
-}
-
 export interface PendingPairingRecord {
   id: string;
   label?: string;
@@ -1663,10 +1647,6 @@ export interface RemoteClientCreateResult {
 export interface RemoteClientRevokeResult {
   revoked: boolean;
   client?: RemoteClientRecord;
-}
-
-export interface RemoteClientPurgeRevokedResult {
-  purged: number;
 }
 
 export interface PairingSessionCreateResult {
@@ -1688,12 +1668,12 @@ export interface ClientAuthAPI {
   createClient(input?: { label?: string }): Promise<RemoteClientCreateResult>;
   createPairingSession(input?: {
     label?: string;
+    clientName?: string;
     allowedClientKinds?: Array<'mobile' | 'desktop' | 'hub'>;
     serverUrl?: string;
     includeRelay?: boolean;
     includeDirect?: boolean;
   }): Promise<PairingSessionCreateResult>;
-  purgeRevokedClients(): Promise<RemoteClientPurgeRevokedResult>;
   revokeClient(id: string): Promise<RemoteClientRevokeResult>;
   listPendingPairings(): Promise<PendingPairingRecord[]>;
   cancelPairing(id: string): Promise<{ cancelled: boolean }>;

@@ -39,7 +39,7 @@ export const inviteCodeOf = (value: string | undefined): string | null => {
   if (raw.startsWith('openchamber://')) {
     const parsed = URL.parse(raw);
     const code = parsed?.host === 'join-account' ? parsed.searchParams.get('c') : null;
-    if (!code) throw new TunnelCliError('The invitation link is not one from "Add a device" on the Account page.', EXIT_CODE.USAGE_ERROR);
+    if (!code) throw new TunnelCliError('Use a link from "Add a device to this account" on the Account page.', EXIT_CODE.USAGE_ERROR);
     return code;
   }
   if (!INVITE_CODE.test(raw)) throw new TunnelCliError('The invitation is 12 letters and digits, or the link shown with it.', EXIT_CODE.USAGE_ERROR);

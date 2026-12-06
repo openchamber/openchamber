@@ -18,7 +18,7 @@ Every machine you saved as a remote instance in an earlier version is already in
 
 Open **Settings → Machines → Add machine** and pick how to reach it:
 
-- **Pairing link**: on the other computer open **Settings → Machines → Add device**, create a link, and paste it here. A link made for **Anywhere** also carries a [Private Relay](/private-relay/) route, so the machine stays reachable away from home.
+- **Pairing link**: on the other computer open **Settings › Machines › Who can use this computer › Connect another computer**, create a link, and paste it here.
 - **Address**: its address, and a token if it has a UI password. Additional request headers, such as a Cloudflare Access service token, go here too.
 - **SSH** (desktop): the SSH command you'd normally use. OpenChamber can install and start itself there (**managed**) or connect to one that already runs (**external**), and saves the SSH and UI passwords only if you want it to.
 
@@ -32,7 +32,7 @@ A machine running an OpenChamber version from before machines existed still work
 
 ## This computer
 
-Below the list, **This computer** holds what other OpenChamber installs and devices see of this one: its agent slots, whether Auto may use it, the folder for projects other machines keep ready here, and **Add device**, the pairing links for phones, other desktops and other OpenChamber servers. See [Connect a Device](/connect-devices/) for the full flow.
+Below the list, **This computer** shows its agent slots, whether Auto may use it, and the folder for projects other machines keep ready here. **Who can use this computer** shows active access and offers **Connect another computer**. See [Connect a Device](/connect-devices/) for pairing a phone.
 
 You can also create a link from a terminal on the other computer:
 

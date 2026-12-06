@@ -21,7 +21,7 @@ const createSources = ({ filesBlocked = false, ignored = () => true, reported = 
     callJson: vi.fn(async (_nodeId, call) => {
       calls.push(call);
       if (call.method === 'PUT') return { satellite: call.body.projects.map(({ identity }) => ({ ...READY, identity })) };
-      return { written: call.body.files.map((file) => file.path) };
+      return { written: call.body.files.map((file) => file.path), kept: [] };
     }),
     readRemotes: async () => [{ name: 'origin', fetchUrl: 'https://github.com/Acme/App.git' }],
     readPrefix: async () => '',
@@ -40,8 +40,8 @@ describe('satellite bindings on the hub', () => {
   it('map what the machine reports onto each bound project, unknown until it reports', () => {
     const bindings = [{ identity: IDENTITY, cloneUrl: 'git@github.com:acme/app.git', sourceDirectory: '/Users/me/app', files: ['.env'] }, { identity: 'github.com/acme/site', cloneUrl: 'git@github.com:acme/site.git', files: [] }];
     expect(satelliteViewsOf(bindings, [{ identity: IDENTITY, directory: '/p/app', state: 'needs_sign_in', fetchedAt: null, error: 'denied' }])).toEqual([
-      { identity: IDENTITY, files: ['.env'], state: 'needs_sign_in', directory: '/p/app', fetchedAt: null, error: 'denied', refusedFiles: [] },
-      { identity: 'github.com/acme/site', files: [], state: 'unknown', directory: null, fetchedAt: null, error: null, refusedFiles: [] },
+      { identity: IDENTITY, files: ['.env'], state: 'needs_sign_in', directory: '/p/app', fetchedAt: null, error: 'denied', refusedFiles: [], keptFiles: [] },
+      { identity: 'github.com/acme/site', files: [], state: 'unknown', directory: null, fetchedAt: null, error: null, refusedFiles: [], keptFiles: [] },
     ]);
     expect(satelliteViewsOf(bindings, null).map((view) => view.state)).toEqual(['unknown', 'unknown']);
   });
@@ -67,7 +67,7 @@ describe('satellite bindings on the hub', () => {
     expect(calls[0]).toMatchObject({ method: 'PUT', path: '/api/openchamber/node/satellite/projects', body: { projects: [{ identity: IDENTITY, cloneUrl: 'https://github.com/Acme/App.git' }] } });
 
     await vi.waitFor(() => expect(calls).toHaveLength(2));
-    expect(calls[1]).toMatchObject({ method: 'POST', path: '/api/openchamber/node/projects/files', body: { directory: '/home/me/projects/app', files: [{ path: '.env', content: Buffer.from('content of .env').toString('base64'), mode: 0o600 }] } });
+    expect(calls[1]).toMatchObject({ method: 'POST', path: '/api/openchamber/node/projects/files/copy', body: { directory: '/home/me/projects/app', files: [{ path: '.env', content: Buffer.from('content of .env').toString('base64'), mode: 0o600 }] } });
 
     await bindings.reconcile(NODE.id, false, [READY]);
     expect(calls).toHaveLength(2);
@@ -143,7 +143,7 @@ describe('satellite bindings on the hub', () => {
     const saving = bindings.bind(NODE.id, { directory: '/work/app', files: ['.env', 'config/.env'] });
     await vi.waitFor(() => expect(answer).toBeDefined());
     expect(bindings.views(node, [READY])[0]?.state).toBe('sending_files');
-    answer({ written: ['.env'] });
+    answer({ written: ['.env'], kept: [] });
     expect((await saving)[0]).toMatchObject({ state: 'files_refused', refusedFiles: [{ path: 'config/.env' }] });
     expect(bindings.stateOf(NODE.id, IDENTITY)).toBe('files_refused');
   });
@@ -151,8 +151,13 @@ describe('satellite bindings on the hub', () => {
   it('preserves the source subfolder when the destination is registered at the root or the same subfolder', async () => {
     const { calls, sources } = createSources();
     sources.readPrefix = async () => 'apps/web';
+    const callJson = sources.callJson;
+    sources.callJson = async (id, call) => {
+      const answer = await callJson(id, call);
+      return call.method === 'POST' ? { written: [], kept: call.body.files.map((file) => file.path) } : answer;
+    };
     const bindings = createSatelliteBindings(sources);
-    expect((await bindings.bind(NODE.id, { directory: '/work/repo/apps/web', files: ['.env'] }))[0]?.state).toBe('ready');
+    expect((await bindings.bind(NODE.id, { directory: '/work/repo/apps/web', files: ['.env'] }))[0]).toMatchObject({ state: 'ready', keptFiles: ['.env'], refusedFiles: [] });
     expect(calls.at(-1)?.body.files[0].path).toBe('apps/web/.env');
     await bindings.reconcile(NODE.id, false, [{ ...READY, directory: '/home/me/projects/app/apps/web', prefix: 'apps/web' }]);
     expect(calls.at(-1)?.body.files[0].path).toBe('.env');
