@@ -30,8 +30,13 @@ The contract, implemented by `shared/SettingsAutosave.tsx`:
   reports through the page: `agents/AgentPermissionsEditor.tsx` hands its save
   routine to `AgentsPage` via `registerSave`, and the page's save runs it, so a
   failure is reported once.
-- Saves run serially. A save request received during a write queues one follow-up
-  using the latest committed form state. Unmounting prevents that follow-up.
+- Saves run serially. A save request received during a write queues one follow-up,
+  which runs the save routine of the latest render that asked, so it writes the
+  values the user had when they asked. Unmounting prevents that follow-up.
+  A page that switches between entities passes the selection as the hook's
+  `scope`: follow-ups are then queued one per scope, so an edit made on an
+  entity the user has since left still lands in that entity's file (#8163).
+  Agents passes it.
 
 Do not route these pages through `reportSettingsSaveState` / `showSaveStatus`.
 That indicator belongs to settings persisted by `updateDesktopSettings`, and it
@@ -51,7 +56,22 @@ Behavior only normalizes the submitted prompt if the user has not changed it.
 
 Scope reconciliation to the selected entity and Settings directory. Selecting
 another entity hydrates its form, and an older save completion must not replace
-its baseline. Until the newly selected agent's config has been read, its
+its baseline. Agents keeps one baseline (the form as last read or written, and
+the stored entity) per selection, so a save of the agent the user left compares
+and writes against that agent's file, never the newly read one. The permission
+editor is keyed by the selection and registers one save handle per instance,
+which carries the instance's unsaved change. An instance that unmounts with an
+unsaved change is kept for its agent; an instance that mounts again
+(StrictMode) takes its handle back. A new instance for that agent takes the
+kept change over when it has read the file, so the change and any later one
+are written together and the change shows at once. A save that runs before
+that writes the kept change itself; when the instance on screen then had
+nothing to write, the editor remounts so it reads the file again. When the agent is on screen, a
+save advances its baseline only if the form still shows what was written. Coming
+back to an agent while its write is held reads the file before the write lands;
+leaving the baseline at that read lets the re-read after the write bring the form
+up to date, where an advanced baseline would mark the stale form dirty and write
+it back on the next blur. Until the newly selected agent's config has been read, its
 form stays disabled: the fields still show the previous agent, a save has no
 baseline to compare against, and the read would overwrite whatever was typed, so
 an edit made then was lost or written next to stale values (the
