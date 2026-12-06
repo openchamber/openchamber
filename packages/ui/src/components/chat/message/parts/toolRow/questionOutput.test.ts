@@ -7,14 +7,12 @@ const answered = (pairs: Array<[string, string]>): string => (
 );
 
 describe('questionAnswersForCall', () => {
-    test('reads the answers the call recorded, quotes included', () => {
-        const input = {
-            questions: [
-                { question: 'What should the site actually do?' },
-                { question: 'Who is it for?' },
-            ],
-        };
-        expect(questionAnswersForCall(
+    test('reads the answers the call recorded, quotes included, also when the model sent the questions as JSON text', () => {
+        const questions = [
+            { question: 'What should the site actually do?' },
+            { question: 'Who is it for?' },
+        ];
+        for (const input of [{ questions }, { questions: JSON.stringify(questions) }]) expect(questionAnswersForCall(
             {
                 answers: [
                     ["im NOT doing any 'personal tasting'"],

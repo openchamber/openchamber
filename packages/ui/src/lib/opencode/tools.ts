@@ -5,6 +5,7 @@ import type { JsonValue, Metadata, ToolInput, ToolState } from "./model"
 import { opencodeNamespaceTool } from "./opencode-namespace-tools"
 import { normalizeToolName, type ToolName } from "./tool-name"
 import { commandPreview, labelPreview } from "./toolRowPreview"
+import { questionList } from "./questionInput"
 import { booleanish, optionalCount, optionalText } from "./toolInputSchemas"
 
 export { normalizeToolName, opencodeNamespaceTool, type ToolName }
@@ -68,7 +69,6 @@ export const isWebTool = (toolName: ToolName): boolean => WEB_TOOLS.has(normaliz
 export const isWebSearchTool = (toolName: ToolName): boolean => normalizeToolName(toolName) === OPENCODE_TOOLS.websearch
 
 
-
 const inputSchema = z
   .object({
     path: optionalText,
@@ -91,7 +91,7 @@ const inputSchema = z
     query: optionalText,
     url: optionalText,
     code: optionalText,
-    questions: z.array(z.unknown()).optional().catch(undefined),
+    questions: questionList.optional().catch(undefined),
     action: optionalText,
     parameters: z
       .object({
