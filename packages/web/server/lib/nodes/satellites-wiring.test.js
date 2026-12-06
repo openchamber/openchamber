@@ -7,10 +7,11 @@ import request from 'supertest';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { createWorktree, runGitCommand, waitForActiveWorktreeBootstrap } from '../git/service.js';
-import { satelliteSessionDirectory } from '../node-self/satellite.js';
+import { createSatellites, satelliteSessionDirectory } from '../node-self/satellite.js';
 import { createSettingsWriteQueue } from '../settings/settings-write-queue.js';
 import { satelliteGit } from './satellites-git.js';
 import { registerSatelliteBindingRoutes } from './satellites-routes.js';
+import { createSatelliteBindings } from './satellites.js';
 import { listIgnoredFiles, satelliteStartDirectory, upsertSatelliteProject } from './satellites-wiring.js';
 
 const directories = [];
@@ -161,4 +162,68 @@ it('offers ignored files in subdirectories and ranks suggestions before the resp
   expect(body.files).toHaveLength(500);
   expect(body.files[0]).toEqual({ path: 'config/.env', suggested: true });
   expect(body.files).not.toContainEqual({ path: 'node_modules/.env', suggested: true });
+});
+
+it.runIf(process.platform !== 'win32')('keeps a hub subfolder project as that subfolder on the machine and starts its sessions there', async () => {
+  const folder = await fixture();
+  const source = path.join(folder, 'source');
+  const transport = path.join(folder, 'transport');
+  await fs.mkdir(path.join(source, 'app'), { recursive: true });
+  await git(source, 'init', '-b', 'main');
+  await fs.writeFile(path.join(source, 'app/README'), 'app');
+  await git(source, 'add', 'app/README');
+  await git(source, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-m', 'Init');
+  await fs.writeFile(transport, '#!/bin/sh\nexec git upload-pack "$SATELLITE_SOURCE"\n', { mode: 0o700 });
+  vi.stubEnv('GIT_SSH_COMMAND', `'${transport}'`);
+  vi.stubEnv('GIT_SSH_VARIANT', 'ssh');
+  vi.stubEnv('SATELLITE_SOURCE', source);
+
+  const projectsRoot = path.join(folder, 'projects');
+  const registered = [];
+  const machine = createSatellites({
+    storeFile: path.join(folder, 'satellites.json'),
+    projectsRoot: async () => projectsRoot,
+    knownProjects: async () => [],
+    registerProject: async (directory) => { registered.push(directory); },
+    git: satelliteGit,
+  });
+  const node = { id: '0123456789ab', name: 'island', satellite: [] };
+  const sent = [];
+  const hub = createSatelliteBindings({
+    known: async () => [node],
+    update: async (_id, change) => Object.assign(node, change(node)),
+    reported: () => null,
+    callJson: async (_id, call) => {
+      sent.push(call.body);
+      return { satellite: await machine.apply('hub-server-id-0000000000', call.body.projects) };
+    },
+    readRemotes: async () => [{ name: 'origin', fetchUrl: 'git@example.invalid:fixtures/repo.git' }],
+    readPrefix: async () => 'app',
+    sourceDirectory: async (directory) => directory,
+    isIgnored: async () => true,
+    readFile: async () => null,
+    isFilesBlocked: () => false,
+    isBlocked: () => false,
+    filesBlockedMessage: '',
+    logger: { warn: () => undefined },
+  });
+  try {
+    await hub.bind(node.id, { directory: '/hub/repo/app', files: [] });
+    expect(sent[0].projects).toEqual([{ identity: 'example.invalid/fixtures/repo', cloneUrl: 'git@example.invalid:fixtures/repo.git', prefix: 'app' }]);
+    const checkout = path.join(projectsRoot, 'repo', 'app');
+    await vi.waitFor(() => expect(machine.status()[0]).toMatchObject({ state: 'ready', directory: checkout, prefix: 'app' }), { timeout: 10_000 });
+    expect(registered).toEqual([checkout]);
+
+    const started = await satelliteSessionDirectory(checkout, {
+      satellites: machine,
+      create: (directory, input) => createWorktree(directory, { ...input, name: 'satellite-subfolder', returnAfterDirectoryCreated: true }),
+      waitReady: waitForActiveWorktreeBootstrap,
+      startIn: satelliteStartDirectory,
+    });
+    const worktree = await git(started, 'rev-parse', '--show-toplevel');
+    expect(started).toBe(path.join(worktree, 'app'));
+    await git(path.join(projectsRoot, 'repo'), 'worktree', 'remove', '--force', worktree);
+  } finally {
+    machine.close();
+  }
 });
