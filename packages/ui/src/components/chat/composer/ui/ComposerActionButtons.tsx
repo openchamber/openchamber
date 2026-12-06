@@ -1,5 +1,6 @@
 
 import React from 'react';
+import { useChatActionUnavailable } from '@/components/connection/connectionRecovery';
 
 import { Icon } from '@/components/icon/Icon';
 import { StopIcon } from '@/components/icons/StopIcon';
@@ -45,6 +46,7 @@ export const ComposerActionButtons = React.memo(function ComposerActionButtons(p
         escapeStops = false,
     } = props;
     const { t } = useI18n();
+    const offline = useChatActionUnavailable();
     const shortcutOverrides = useUIStore((state) => state.shortcutOverrides);
     const queuesFollowUp = useMessageQueueStore((state) => state.followUpBehavior) === 'queue';
     const escapeKey = escapeStops ? formatShortcutForDisplay(getEffectiveShortcutCombo('abort_run', shortcutOverrides), '') : '';
@@ -53,14 +55,17 @@ export const ComposerActionButtons = React.memo(function ComposerActionButtons(p
     const discSized = !isMobile && !isVSCodeRuntime();
     const actionSlotClass = cn(footerIconButtonClass, discSized && 'h-7 w-7', isMobile && 'justify-end');
     const discClass = cn('oc-action-disc', isMobile ? 'size-7' : 'size-full');
-    const stopText = t('chat.chatInput.actions.stopGeneratingAria');
+    const stopText = t(offline ? 'connection.unavailable.reconnectToStop' : 'chat.chatInput.actions.stopGeneratingAria');
 
     if (canAbort && !hasContent) {
         return (
+            <>
+            {offline ? <span className="typography-meta text-muted-foreground">{t('connection.unavailable.reconnectToStop')}</span> : null}
             <Tooltip>
             <TooltipTrigger asChild>
             <button
                 type="button"
+                disabled={offline}
                 onClick={onAbort}
                 className={actionSlotClass}
                 aria-label={stopText}
@@ -72,14 +77,15 @@ export const ComposerActionButtons = React.memo(function ComposerActionButtons(p
             </TooltipTrigger>
             <TooltipContent side="top" sideOffset={8}><TooltipLabelWithShortcut label={stopText} shortcut={abortShortcut} /></TooltipContent>
             </Tooltip>
+            </>
         );
     }
 
     const followUp = canAbort;
-    const sendEnabled = followUp
+    const sendEnabled = !offline && (followUp
         ? Boolean(currentSessionId)
-        : canSend && Boolean(currentSessionId || newSessionDraftOpen);
-    const sendText = followUp
+        : canSend && Boolean(currentSessionId || newSessionDraftOpen));
+    const sendText = offline ? t('connection.unavailable.reconnectToSend') : followUp
         ? t(queuesFollowUp ? 'chat.chatInput.actions.queueMessageAria' : 'chat.chatInput.actions.sendMessageAria')
         : sendLabel ?? t('chat.chatInput.actions.sendMessageAria');
     const sendButton = (
@@ -108,6 +114,7 @@ export const ComposerActionButtons = React.memo(function ComposerActionButtons(p
             <TooltipTrigger asChild>
                 <button
                     type="button"
+                    disabled={offline}
                     onClick={onAbort}
                     className={footerIconButtonClass}
                     aria-label={stopText}
@@ -119,7 +126,8 @@ export const ComposerActionButtons = React.memo(function ComposerActionButtons(p
         </Tooltip>
     ) : null;
 
-    if (isMobile) return visibleStop ? <>{visibleStop}{sendButton}</> : sendButton;
+    const sendReason = offline ? <span className="typography-meta text-muted-foreground">{sendText}</span> : null;
+    if (isMobile) return <>{sendReason}{visibleStop}{sendButton}</>;
     const sendWithTooltip = (
         <Tooltip>
             <TooltipTrigger asChild>
@@ -130,13 +138,13 @@ export const ComposerActionButtons = React.memo(function ComposerActionButtons(p
                     <span className="inline-flex items-center gap-1.5">
                         {sendText}
                         <span aria-hidden="true" className="text-muted-foreground">·</span>
-                        <TooltipLabelWithShortcut label={stopText} shortcut={abortShortcut} />
+                        <TooltipLabelWithShortcut label={t('chat.chatInput.actions.stopGeneratingAria')} shortcut={abortShortcut} />
                     </span>
                 ) : sendText}
             </TooltipContent>
         </Tooltip>
     );
-    return visibleStop ? <>{visibleStop}{sendWithTooltip}</> : sendWithTooltip;
+    return <>{sendReason}{visibleStop}{sendWithTooltip}</>;
 }, (prev, next) => (
     prev.isMobile === next.isMobile
     && prev.footerIconButtonClass === next.footerIconButtonClass

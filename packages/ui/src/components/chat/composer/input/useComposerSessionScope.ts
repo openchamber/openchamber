@@ -1,4 +1,5 @@
 import type { useComposerDraftText } from './useComposerDraftText';
+import { isChatActionUnavailable } from '@/components/connection/connectionRecovery';
 import { stopCurrentOperation } from '@/sync/prompt-take-back';
 import type { useComposerColumn } from './useComposerColumn';
 import React from 'react';
@@ -203,7 +204,7 @@ export function useComposerSessionScope({
     const pendingComposerReferenceCount = usePendingComposerReferences((s) => s.pending.length);
 
     useComposerTextEffect(composerText, (message) => {
-        if (!newSessionDraftOpen || newSessionDraft.target !== 'chat' || message.trim().length === 0) return;
+        if (isChatActionUnavailable() || !newSessionDraftOpen || newSessionDraft.target !== 'chat' || message.trim().length === 0) return;
         void prepareChatDraftDirectory();
     }, [newSessionDraft.target, newSessionDraftOpen, prepareChatDraftDirectory]);
 

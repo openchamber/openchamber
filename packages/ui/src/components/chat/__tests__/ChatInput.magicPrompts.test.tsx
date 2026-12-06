@@ -125,6 +125,7 @@ const { useConfigStore } = await import('@/stores/useConfigStore');
 const { useSessionUIStore } = await import('@/sync/session-ui-store');
 const { useSelectionStore } = await import('@/sync/selection-store');
 const { useInputStore } = await import('@/sync/input-store');
+const { useConnectionRecoveryStore } = await import('@/components/connection/connectionRecovery');
 const { useUIStore } = await import('@/stores/useUIStore');
 const { shortcutRegistry } = await import('@/lib/shortcuts');
 const { getSyncChildStores } = await import('@/sync/sync-refs');
@@ -245,6 +246,26 @@ test("sends the command with the prompts that apply in the session's directory",
   expect(sent).toHaveLength(1);
   expect(sent[0].content).toBe('Project review');
   expect(sent[0].synthetic).toContain('Project review rules');
+});
+
+test('a notice blocks the attachment save before submitting', async () => {
+  const attachment: AttachedFile = {
+    id: 'local-image', file: new File(['image'], 'fixture.png', { type: 'image/png' }),
+    filename: 'fixture.png', mimeType: 'image/png', size: 5, dataUrl: 'data:image/png;base64,aW1hZ2U=', source: 'local', saveOnSend: true,
+  };
+  const upload = spyOn(useInputStore.getState(), 'saveAttachmentsHeldForSend').mockResolvedValue(['fixture.png']);
+  const draft = 'Do not lose this draft [fixture.png]';
+  try {
+    const remaining = await submitInComposer(draft, { attachment, queue: false }, undefined, () => {
+      useConfigStore.setState({ isConnected: false });
+      useConnectionRecoveryStore.setState({ actionsUnavailable: true });
+    });
+    expect({ sent, uploads: upload.mock.calls.length, remaining }).toEqual({ sent: [], uploads: 0, remaining: draft });
+  } finally {
+    upload.mockRestore();
+    useConnectionRecoveryStore.setState({ actionsUnavailable: false });
+    useConfigStore.setState({ isConnected: true });
+  }
 });
 
 test('a failed prompt read sends nothing and gives the text back', async () => {

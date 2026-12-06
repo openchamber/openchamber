@@ -2,6 +2,7 @@ import { afterAll, describe, expect, mock, test } from 'bun:test';
 import { Window } from 'happy-dom';
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
+import { useConnectionRecoveryStore } from '@/components/connection/connectionRecovery';
 
 const realFetch = globalThis.fetch;
 globalThis.fetch = async () => new Response('[]', { status: 200, headers: { 'content-type': 'application/json' } });
@@ -102,6 +103,16 @@ describe('a note on a frame that answers', () => {
     await writeNote('none of these');
     const send = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Send');
     if (!send) throw new Error('Expected a Send button');
+    await act(async () => useConnectionRecoveryStore.setState({ actionsUnavailable: true }));
+    try {
+      expect(send.disabled).toBe(true);
+      await act(async () => send.click());
+      expect(sent).toEqual([]);
+    } finally {
+      await act(async () => useConnectionRecoveryStore.setState({ actionsUnavailable: false }));
+    }
+    expect(sent).toEqual([]);
+    expect(send.disabled).toBe(false);
     await act(async () => send.click());
     expect(sent[0].picks).toEqual([{ value: 'DeskChart', note: 'none of these' }]);
     expect(frameAnswered).toBe('none of these');
