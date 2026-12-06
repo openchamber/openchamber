@@ -1,54 +1,46 @@
 ---
 title: Machines
-description: Connect OpenChamber on your other computers once, then use their sessions here, switch a window to them, or open them in their own window.
+description: Connect another computer to OpenChamber and manage its access and agent capacity.
 ---
 
 # Machines
 
-A machine is another computer running OpenChamber: a work server, a cloud box, a homelab. You connect it once at **Settings → Machines**, and then use it however suits the moment:
+Use **Settings → Machines** to connect another computer running OpenChamber. Once it appears in the list, you can [open its sessions](/sidebar/#sessions-on-other-machines) in your current window or use OpenChamber on that machine in a window of its own.
 
-- its sessions show in this window next to your own, and agents can start sessions there;
-- on the desktop, **Switch this window to it** turns the whole window into that machine's OpenChamber;
-- on the desktop, **Open in its own window** keeps it side by side;
-- on the web, **Open in a new tab** opens its address when it has one.
+## Add by pairing link
 
-Every machine you saved as a remote instance in an earlier version is already in the list after the update, with its address, token and SSH settings as they were. Nothing needs to be added again.
+1. On the computer you want to add, open **Settings → Machines → Who can use this computer** and select **Connect another computer**.
+2. Enter the name of the computer you'll connect from, select **Create link**, then **Copy link**.
+3. On the computer you're connecting from, open **Settings → Machines → Add machine → Pairing link**, paste the link, and add the machine.
 
-## Add a machine
+The machine appears in **Machines**. The link works once and expires if unused. To give a phone access, choose **Connect a phone instead** and [scan the QR code](/connect-devices/).
 
-Open **Settings → Machines → Add machine** and pick how to reach it:
+## Add by address or SSH
 
-- **Pairing link**: on the other computer open **Settings › Machines › Who can use this computer › Connect another computer**, create a link, and paste it here.
-- **Address**: its address, and a token if it has a UI password. Additional request headers, such as a Cloudflare Access service token, go here too.
-- **SSH** (desktop): the SSH command you'd normally use. OpenChamber can install and start itself there (**managed**) or connect to one that already runs (**external**), and saves the SSH and UI passwords only if you want it to.
+Open **Settings → Machines → Add machine** and choose a connection:
 
-The desktop app sets up both ways of using the machine in one go: the connection a window uses, and the one this computer uses to show the machine's sessions here. On the web only the second exists.
+- **Address**. Enter an address your OpenChamber server can reach. On the web, enter the machine's UI password if it has one. The desktop app's address form accepts a connection token and extra request headers. For a computer across the internet, use a pairing link.
+- **SSH**. On the web, enter an SSH destination such as `user@host` and the OpenChamber port on that machine. The server uses its SSH keys or agent. If OpenChamber isn't running there yet, select **Install OpenChamber there if needed**. In the desktop app, choose a saved SSH host or enter the SSH command you normally use. See [SSH Hosts & Proxying](/ssh-hosts-proxying/).
 
-## What a row shows
+If the machine doesn't connect, see [Remote Access troubleshooting](/troubleshooting/remote-access/).
 
-Each machine is one row: whether it answers, by which route, and its free agent slots. Open the row's menu for what applies on this device: switch this window to it, open it in its own window, connect or disconnect SSH, open at start, edit the connection, rename, change its slots, use it for Auto, and remove it. Removing a machine forgets both connections and revokes this computer's access there when the machine answers.
+## Machine status and actions
 
-A machine running an OpenChamber version from before machines existed still works as before: you can switch a window to it. Its row says **Update it to see its sessions here**, and its sessions appear on their own after it is updated.
+A machine's row shows its name and connection status, how it's reached, its OpenChamber version and how many more agent sessions it can run, when available. Expand the row to see its projects and any [projects it keeps up to date](/projects-on-machines/).
+
+Open the row's menu to open or add a project, rename the machine, change its **Agent session limit**, turn on **Use for Auto**, or retry an offline connection. The available actions depend on the connection:
+
+- **Desktop**. Choose **Switch this window to it** to change the whole window, or **Open in its own window** to keep both open. **Open at start** makes it the startup connection. Use **Edit connection** to change its settings. SSH connections also offer **Connect** or **Disconnect**.
+- **Web**. Choose **Open in a new tab** when the browser can open the machine's address directly.
+
+**Remove** takes the machine out of the list and leaves its sessions and files there. If access couldn't be revoked because the machine was offline, follow the message on the row or revoke the access on the other machine.
 
 ## This computer
 
-Below the list, **This computer** shows its agent slots, whether Auto may use it, and the folder for projects other machines keep ready here. **Who can use this computer** shows active access and offers **Connect another computer**. See [Connect a Device](/connect-devices/) for pairing a phone.
+- **Concurrent agent sessions** sets how many agent sessions can run here at once when other OpenChamber windows send work here.
+- **Let Auto send work here** lets automatic placement choose this computer. See [Agent Control Tool](/agent-control-tool/#start-a-session-on-another-machine).
+- **Folder for projects kept ready** sets where this computer clones projects that another computer asks it to keep up to date.
 
-You can also create a link from a terminal on the other computer:
+## Who can use this computer
 
-```bash
-openchamber connect-url --port 3000 --server http://your-host:3000 --qr
-```
-
-`connect-url` starts the server first if nothing is running on that port. Add `--api-only` for a headless server, `--lan` to bind to the LAN when starting, `--ui-password` to protect browser access, `--name` to label the saved connection, and `--relay` for a link that also works away from the local network. The link holds a single-use pairing secret; once used, the device keeps its own token until you revoke it on that computer.
-
-## On a phone
-
-The phone keeps its own list of servers it can connect to. When it is connected to a computer that has machines, the list also shows those machines; tap one to connect the phone to it as well.
-
-## Related
-
-- [Connect a Device](/connect-devices/): pairing links, QR codes, and managing devices
-- [Private Relay](/private-relay/): how "Anywhere" connections work
-- [OpenCode Server](/opencode-server/): connect to a remote server on web or VS Code
-- [Remote access](/troubleshooting/remote-access/): when a connection won't complete
+**Who can use this computer** lists the connections this computer has granted, how each got access, and when. Use **Revoke** on an entry to end its access. To connect again after revocation, create a new pairing link on this computer.

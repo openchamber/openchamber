@@ -1,11 +1,11 @@
 ---
 title: Connect a Device
-description: Pair your phone, desktop, or another browser with your OpenChamber server using a one-time QR code.
+description: Pair the OpenChamber phone app with your computer using a one-time QR code.
 ---
 
 # Connect a Device
 
-Pair another device — the mobile app, the desktop app, or a browser on another machine — with your OpenChamber server by scanning a one-time QR code. This is the recommended way to connect devices; there are no ports to open and no addresses to type.
+Scan a one-time QR code to give the [OpenChamber phone app](/mobile/) access to your computer. To connect another OpenChamber computer, [use a pairing link](/remote-instances/#add-by-pairing-link).
 
 ## Pair a device
 
@@ -16,11 +16,9 @@ Pair another device — the mobile app, the desktop app, or a browser on another
    - **Home network only** — connects directly over your Wi-Fi. With **Also allow the encrypted relay when away from home** unchecked, the device does not work away from this network and gets no notifications, because notifications reach a phone through the internet
    - **Anywhere** — works at home and away; away traffic goes through the [Private Relay](/private-relay/), an end-to-end encrypted tunnel with no setup needed
 4. Press **Create QR code**.
-5. On the other device, scan the code:
-   - **mobile app** — tap **Scan QR code** on the connect screen (or in the instances list)
-   - **desktop app** — open the copied link on the other computer and confirm, or paste it under **Settings › Machines › Add machine › Pairing link**.
+5. In the phone app, tap **Scan QR code** on the connect screen or in the list of connections, then scan the code.
 
-The dialog closes when the device connects, and the device appears in the access list. To connect a computer, use **Create link** and paste it under **Settings › Machines › Add machine › Pairing link** on the other computer.
+The dialog closes when the phone connects, and the phone appears in **Who can use this computer**. If it won't connect, see [Remote Access troubleshooting](/troubleshooting/remote-access/).
 
 ## How pairing stays safe
 
@@ -31,7 +29,9 @@ The dialog closes when the device connects, and the device appears in the access
 
 ## Manage paired devices
 
-**Settings › Machines › Who can use this computer** lists active access. If one computer has a pairing link and access through your account, it has two entries. Revoking the link leaves its account access in place.
+Open **Settings → Machines → Who can use this computer**. Select **Revoke** on the phone's entry to end its access.
+
+The phone keeps its own list of connections. While connected, open that list to see **Your machines**. Tap a machine to connect the phone to it. If the phone can't reach its address, scan or paste a pairing link made on that machine.
 
 ## Connect from the command line
 
@@ -55,15 +55,9 @@ A `--relay` link carries both routes, just like the dialog: the device connects 
 
 The printed link and QR code work exactly like the ones from the settings dialog — single-use, expiring, revocable.
 
-To pair a desktop app, open the printed link on the machine where that app runs. The app asks you to confirm, then connects. On macOS:
-
-```bash
-open 'openchamber://connect?v=2&p=...'
-```
-
 ## Related
 
 - [Private Relay](/private-relay/) — how "Anywhere" connections work and what the relay can and cannot see
 - [Mobile Apps](/mobile/) — install the iOS or Android app
-- [Remote Instances](/remote-instances/) — connect the desktop app to servers over SSH or links
+- [Machines](/remote-instances/): connect another computer over a pairing link, its address or SSH
 - [Remote access](/troubleshooting/remote-access/) — when a device won't connect

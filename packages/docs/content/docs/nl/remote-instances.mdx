@@ -1,54 +1,26 @@
 ---
 title: Machines
-description: Verbind OpenChamber op je andere computers één keer. Daarna kun je hun sessies hier gebruiken, een venster naar een machine overschakelen of haar in een eigen venster openen.
+description: Verbind een andere computer met OpenChamber en beheer toegang en agentcapaciteit.
 ---
 
 # Machines
 
-Een machine is een andere computer waarop OpenChamber draait, bijvoorbeeld een werkserver, cloudserver of computer thuis. Verbind haar één keer via **Instellingen → Machines**:
+Open **Instellingen → Machines** om een andere computer met OpenChamber te verbinden. De [sessies ervan verschijnen in de zijbalk](/nl/sidebar/).
 
-- Haar sessies verschijnen in dit venster naast die van jou. Agenten kunnen daar ook sessies starten.
-- In de desktopapp opent **Dit venster ernaar overschakelen** OpenChamber van die machine in het huidige venster.
-- In de desktopapp houdt **In eigen venster openen** de machines naast elkaar beschikbaar.
-- In de webapp opent **In nieuw tabblad openen** het adres van de machine als ze er een heeft.
+1. Open op de computer die je wilt toevoegen **Instellingen → Machines → Wie deze computer kan gebruiken → Een andere computer verbinden**.
+2. Geef de naam op van de computer waarmee je verbinding maakt. Maak en kopieer de link.
+3. Open op je computer **Instellingen → Machines → Machine toevoegen → Koppellink**, plak de link en voeg de machine toe.
 
-Machines die je eerder bij 'Remote-instanties' hebt opgeslagen, staan na de update al in de lijst. Hun adressen, tokens en SSH-instellingen blijven bewaard.
+De machine verschijnt in de lijst. Een link werkt één keer en verloopt als je hem niet gebruikt. Kies voor een telefoon **In plaats daarvan een telefoon verbinden** en [scan de QR-code](/nl/connect-devices/).
 
-## Een machine toevoegen
+Je kunt ook **Adres** en **SSH** kiezen onder **Machine toevoegen**. Gebruik een adres dat je OpenChamber-server kan bereiken. In de webapp vul je het wachtwoord van de interface in als dat nodig is. De desktopapp accepteert een token en extra aanvraagheaders. Gebruik voor een machine op internet een koppellink.
 
-Open **Instellingen → Machines → Machine toevoegen** en kies hoe je verbinding wilt maken:
+Geef voor SSH in de webapp een bestemming zoals `user@host` en de OpenChamber-poort op die machine op. De server gebruikt zijn eigen SSH-sleutels of agent en kan OpenChamber installeren. Kies in de desktopapp een [opgeslagen SSH-host](/nl/ssh-hosts-proxying/) of voer je gebruikelijke opdracht in. Zie [Toegang op afstand](/nl/troubleshooting/remote-access/) als de verbinding niet lukt.
 
-- **Koppellink**: open op de andere computer **Instellingen → Machines → Apparaat toevoegen**, maak een link en plak die hier. Met **Overal** bevat de link ook een verbinding via de [privérelay](/nl/private-relay/), zodat de machine buitenshuis bereikbaar blijft.
-- **Adres**: vul het adres in en een token als de interface een wachtwoord heeft. Extra aanvraagheaders, zoals een Cloudflare Access-servicetoken, kun je hier ook opgeven.
-- **SSH** (desktop): voer je gebruikelijke SSH-opdracht in. OpenChamber kan zichzelf daar installeren en starten of verbinding maken met OpenChamber dat al draait. Je kiest zelf of de SSH- en interfacewachtwoorden worden opgeslagen.
+De rij toont status, verbinding, versie en het aantal vrije plaatsen voor agentsessies. Klap de rij open voor projecten, waaronder [projecten die worden bijgehouden](/nl/projects-on-machines/). Gebruik het menu om een project te openen of toe te voegen, de naam of sessielimiet te wijzigen, Auto toe te staan, opnieuw te verbinden of de machine te verwijderen.
 
-De desktopapp stelt beide verbindingen tegelijk in: die voor het venster en die om de sessies van de machine hier te tonen. In de webapp is alleen de verbinding voor sessies beschikbaar.
+In de desktopapp kun je dit venster overschakelen, een eigen venster openen, de verbinding bij het starten openen, instellingen wijzigen of SSH verbinden en verbreken. In de webapp kun je **Openen in een nieuw tabblad** kiezen wanneer de browser het adres rechtstreeks kan bereiken.
 
-## Wat je in een rij ziet
+Als je de machine verwijdert, blijven de sessies en bestanden daarop staan. Kon de toegang niet worden ingetrokken, volg dan de melding in de rij of trek de toegang op de andere machine in.
 
-Elke machine heeft één rij. Daar zie je of ze antwoordt, langs welke route ze bereikbaar is en hoeveel agentplaatsen vrij zijn. Het menu toont de acties voor dit apparaat: het venster overschakelen, een eigen venster openen, SSH verbinden of verbreken, openen bij starten, de verbinding bewerken, de naam of het aantal plaatsen wijzigen, gebruiken voor Auto of verwijderen. Verwijderen wist beide verbindingen. Als de machine antwoordt, trekt ze ook de toegang van deze computer in.
-
-Je kunt een venster nog steeds overschakelen naar een machine met een OpenChamber-versie van vóór deze functie. In de rij staat dat je de machine moet bijwerken om haar sessies hier te zien. Na de update verschijnen ze vanzelf.
-
-## Deze computer
-
-Onder de lijst stel je bij **Deze computer** het aantal agentplaatsen in, bepaal je of Auto ze mag gebruiken en kies je de map voor projecten die andere machines hier klaarhouden. Met **Apparaat toevoegen** maak je koppellinks voor telefoons, andere computers en OpenChamber-servers. Zie [Een apparaat verbinden](/nl/connect-devices/).
-
-Je kunt ook via de terminal op de andere computer een link maken:
-
-```bash
-openchamber connect-url --port 3000 --server http://your-host:3000 --qr
-```
-
-`connect-url` start eerst de server als op die poort niets draait. Gebruik `--api-only` voor een server zonder interface, `--lan` voor toegang vanaf het lokale netwerk bij het starten, `--ui-password` om toegang via de browser te beveiligen, `--name` om de opgeslagen verbinding een naam te geven en `--relay` voor een link die ook buiten het lokale netwerk werkt. De link bevat een eenmalig koppelgeheim. Na gebruik behoudt het apparaat zijn eigen token tot je het op die computer intrekt.
-
-## Op een telefoon
-
-De telefoon heeft een eigen lijst met servers. Zodra hij verbonden is met een computer die machines heeft, toont de lijst ook die machines. Tik op een machine om de telefoon er ook mee te verbinden.
-
-## Zie ook
-
-- [Een apparaat verbinden](/nl/connect-devices/) voor koppellinks, QR-codes en apparaatbeheer.
-- [Privérelay](/nl/private-relay/) voor verbindingen via **Overal**.
-- [OpenCode-server](/nl/opencode-server/) voor verbindingen met een externe server in de webapp of VS Code.
-- [Toegang op afstand](/nl/troubleshooting/remote-access/) voor hulp als de verbinding niet lukt.
+Stel onder **Deze computer** het aantal gelijktijdige agentsessies in, laat [Auto](/nl/agent-control-tool/) hier werk naartoe sturen en kies de map voor projecten die actueel blijven. **Wie deze computer kan gebruiken** laat zien hoe en wanneer toegang is verleend. Trek de toegang daar in. Maak een nieuwe link om weer verbinding te maken.

@@ -27,6 +27,12 @@ La herramienta de control lista proyectos y preferencias de modelos, busca en el
 - Cuando el checkout parece ocupado, por ejemplo porque otra sesión trabaja en la misma rama, el agente puede ofrecer mover su propia sesión a un worktree nuevo. La mueve cuando aceptas y solo se lleva los archivos que cambió.
 - Las herramientas no pueden borrar sesiones ni worktrees, registrar rutas de proyectos, ejecutar comandos de shell arbitrarios ni llamar a URL arbitrarias.
 
+## Iniciar una sesión en otra máquina
+
+[Añade la máquina](/es/remote-instances/) y [prepara el proyecto allí](/es/projects-on-machines/). Pide al agente que abra una sesión en una máquina, por ejemplo `studio`. Indica rutas relativas al proyecto. **Auto** elige la máquina apta con más plazas libres para agentes y puede elegir este equipo. El resultado indica cuál eligió.
+
+`session.create` usa `target: { kind: 'node', node: 'studio' }` o `target: { kind: 'auto' }`. Los [workflows](/es/workflows/) también pueden repartir agentes entre máquinas.
+
 ## Activar o desactivar las herramientas
 
 Abre **Configuración → General → Herramientas de OpenChamber** y cambia **Herramienta de control para agentes** o **Herramienta de programación para agentes**; cada una se activa por separado. Si habías desactivado la herramienta de control antes de que la programación fuera una herramienta propia, la herramienta de programación también empieza desactivada. El cambio llega a las sesiones en curso en su siguiente turno, sin reiniciar. Si tu propio entorno ya define `OPENCODE_CONFIG`, se aplica cuando se reinicia el servidor OpenCode gestionado.

@@ -16,7 +16,7 @@ OpenChamber'a telefonunuzdan ya da başka bir makineden ulaşamıyorsanız, çö
 
 - QR kodu veya eşleştirme bağlantısı **tek kullanımlıktır**. Kullanıldıysa ya da süresi dolduysa, **Başka bir bilgisayar bağla** üzerinden yenisini oluşturun. QR kodu için **Bunun yerine telefon bağla** seçeneğini seçin.
 - cihaz **Home network only** ile eşleştirildiyse o ağın dışından bağlanamaz. Tekrar **Anywhere** ile eşleştirin
-- **Anywhere** eşleştirmesi için sunucudaki **Settings → Remote Instances → OpenChamber Relay** ayarını kontrol edin. **Connected** yazmalı. Değilse devre dışı bırakıp yeniden etkinleştirin
+- **Her yerden** seçilemiyorsa **Ayarlar → Makineler → Bu bilgisayarı kimler kullanabilir** bölümündeki relay uyarılarına bakın
 - bir cihaz **revoked** edildiyse token kalıcı olarak silinmiştir. Yeni bir QR kod ile tekrar eşleştirin
 
 Bu bağlantıların nasıl çalıştığı için [Connect a Device](/connect-devices/) ve [Private Relay](/private-relay/) bölümlerine bakın.
@@ -29,9 +29,9 @@ Bu bağlantıların nasıl çalıştığı için [Connect a Device](/connect-dev
 
 Tam kurulum için [Tunnels](/tunnels/) bölümüne bakın.
 
-## Uzak instance bağlanmıyor (desktop)
+## Makineye bağlanılamıyor
 
-Bir [remote instance](/remote-instances/) takılırsa, OpenChamber hangi adımın başarısız olduğunu söyler:
+**Ayarlar → Makineler** bölümünden yeniden deneyin. Erişim iptal edildiyse makineyi yeniden eşleştirin. Masaüstü uygulamasındaki [SSH bağlantısında](/tr/ssh-hosts-proxying/) hangi adımın başarısız olduğu gösterilir:
 
 - **auth** — SSH ya da UI parolanız reddedildi. Tekrar girin
 - **install / start** — OpenChamber uzak makinede sunucuyu kuramadı ya da başlatamadı. O makinenin gereksinimlerini kontrol edin
@@ -43,5 +43,5 @@ OpenChamber'ı bir reverse proxy arkasına koyduysanız ve garip açılıyorsa y
 
 ## İlgili
 
-- [Connect a Device](/connect-devices/) · [Private Relay](/private-relay/) · [Tunnels](/tunnels/) · [Remote Instances](/remote-instances/) · [Reverse Proxy](/reverse-proxy/)
+- [Cihaz bağlama](/tr/connect-devices/) · [Private Relay](/tr/private-relay/) · [Tüneller](/tr/tunnels/) · [Makineler](/tr/remote-instances/) · [Reverse Proxy](/tr/reverse-proxy/)
 - [Security](/security/) — UI'ı dışarı açmadan önce koruyun

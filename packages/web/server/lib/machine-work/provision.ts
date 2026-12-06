@@ -147,7 +147,11 @@ export async function provisionWithAccount({ call, onProgress, consent, invitati
   return { accountId: account.id, email: account.email, logins, syncOff };
 
   async function obtainConsent(email: string | null) {
-    let answer = await read(consentSchema, 'POST', CONSENT, { email }, new ProvisionError('needs_update', 'OpenChamber on that computer is too old to ask for permission there. Update it and start again.'));
+    const needsUpdate = new ProvisionError('needs_update', 'OpenChamber on that computer is too old to ask for permission there. Update it and start again.');
+    let answer = await read(consentSchema, 'GET', CONSENT, undefined, needsUpdate);
+    if (!answer.consent || answer.consent.state === 'declined' || answer.consent.state === 'expired') {
+      answer = await read(consentSchema, 'POST', CONSENT, { email }, needsUpdate);
+    }
     let asked = false;
     for (;;) {
       const state = answer.consent?.state ?? null;

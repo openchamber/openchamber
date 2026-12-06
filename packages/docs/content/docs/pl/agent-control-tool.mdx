@@ -27,6 +27,12 @@ Narzędzie sterowania wyświetla projekty i preferencje modeli, przeszukuje kata
 - Gdy checkout wygląda na zajęty, na przykład inna sesja pracuje na tym samym branchu, agent może zaproponować przeniesienie swojej sesji do nowego worktree. Przenosi ją po Twojej zgodzie i zabiera tylko pliki, które sam zmienił.
 - Narzędzia nie mogą usuwać sesji ani worktree, rejestrować ścieżek projektów, uruchamiać dowolnych poleceń shella ani wywoływać dowolnych adresów URL.
 
+## Rozpoczynanie sesji na innej maszynie
+
+[Dodaj maszynę](/pl/remote-instances/) i [przygotuj na niej projekt](/pl/projects-on-machines/). Poproś agenta o rozpoczęcie sesji na maszynie o podanej nazwie, np. `studio`. Ścieżki podawaj względem projektu. **Auto** wybiera dostępną maszynę z największą liczbą wolnych miejsc dla agentów. Może wybrać też ten komputer. Wynik podaje nazwę wybranej maszyny.
+
+`session.create` używa `target: { kind: 'node', node: 'studio' }` lub `target: { kind: 'auto' }`. [Workflowy](/pl/workflows/) także mogą uruchamiać agentów na innych maszynach.
+
 ## Włączanie i wyłączanie narzędzi
 
 Otwórz **Ustawienia → Ogólne → Narzędzia OpenChamber** i zmień **Narzędzie sterowania dla agentów** lub **Narzędzie harmonogramu dla agentów**; każde włącza się osobno. Jeśli narzędzie sterowania było wyłączone, zanim harmonogram stał się osobnym narzędziem, narzędzie harmonogramu też startuje wyłączone. Zmiana dociera do działających sesji przy ich następnym kroku, bez restartu. Jeśli Twoje środowisko już ustawia `OPENCODE_CONFIG`, zmiana zadziała po restarcie zarządzanego serwera OpenCode.

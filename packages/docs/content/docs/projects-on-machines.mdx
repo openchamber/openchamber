@@ -1,0 +1,23 @@
+---
+title: Use a Project on Another Machine
+description: Prepare a Git project on another machine once or keep it up to date for future sessions.
+---
+
+# Use a Project on Another Machine
+
+Use a project's sidebar menu to prepare it on a [machine you've added](/remote-instances/).
+
+1. Select **Use on a machine…** and pick the machine.
+2. Use a checkout that's already there, or let OpenChamber clone the Git repository using the machine's own Git credentials.
+3. Leave **Keep it up to date** off for a one-time setup. Turn it on to have the machine fetch from the Git remote regularly and before each new session. New sessions on a kept project start in their own [worktree](/worktrees/) based on the latest default branch.
+4. Under **Files git ignores**, select any files the machine needs, such as `.env` if Git ignores it. Select **Use on** followed by the machine's name.
+
+When the dialog says **Ready on** the machine, you can start a session there, [move a session there](/move-session-to-machine/), or [ask an agent to start one](/agent-control-tool/#start-a-session-on-another-machine).
+
+## Which files can go along
+
+The Git checkout comes from the repository. The extra files you select must be untracked files that Git ignores. OpenChamber sends those files over HTTPS, SSH or the [Private Relay](/private-relay/), never over plain HTTP across the network. A file that already exists at the destination stays as it is. **Keep it up to date** fetches Git updates; it doesn't keep copying your local ignored files.
+
+## Stop keeping a project up to date
+
+Open **Settings → Machines**, expand the machine's row, and select **Stop keeping** on the project. The checkout and its sessions stay on the machine.

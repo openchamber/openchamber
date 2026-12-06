@@ -1,0 +1,17 @@
+---
+title: Projekt na innej maszynie
+description: Przygotuj projekt Git na innej maszynie raz lub aktualizuj go na bieżąco.
+---
+
+# Projekt na innej maszynie
+
+1. W menu projektu wybierz **Użyj na innym komputerze…**, a następnie [maszynę](/pl/remote-instances/).
+2. Użyj istniejącej kopii roboczej lub pozwól OpenChamber sklonować repozytorium za pomocą danych dostępu do Git na tej maszynie.
+3. Aby przygotować projekt raz, pozostaw opcję **Aktualizuj na bieżąco** wyłączoną. Po jej włączeniu maszyna pobiera aktualizacje z Git okresowo i przed każdą nową sesją. Nowa sesja zaczyna się w osobnym [worktree](/pl/worktrees/) na aktualnej gałęzi domyślnej.
+4. Wybierz potrzebne pliki ignorowane przez Git, takie jak `.env`, i zatwierdź przyciskiem z nazwą maszyny.
+
+Gdy projekt będzie gotowy, możesz rozpocząć na tej maszynie sesję lub [przenieść istniejącą sesję](/pl/move-session-to-machine/).
+
+Jako dodatkowe pliki kopiowane są tylko wybrane pliki, które Git ignoruje i których nie śledzi. Są przesyłane przez HTTPS, SSH lub [Private Relay](/pl/private-relay/), nigdy przez zwykły HTTP w sieci. Istniejące pliki pozostają bez zmian. Aktualizacja z Git nie kopiuje ponownie ignorowanych plików.
+
+Aby wstrzymać aktualizacje, otwórz **Ustawienia → Maszyny**, rozwiń wiersz maszyny i wybierz przy projekcie **Przestań aktualizować**. Kopia robocza i sesje zostają na maszynie.

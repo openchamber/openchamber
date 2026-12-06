@@ -16,7 +16,7 @@ Quand vous ne pouvez pas joindre OpenChamber depuis votre téléphone ou une aut
 
 - le QR code / lien d’association est **à usage unique** — s’il a déjà été scanné (ou a expiré), créez-en un nouveau depuis **Ajouter un appareil**
 - si l’appareil a été associé avec **Réseau domestique uniquement**, il ne peut pas se connecter depuis l’extérieur de ce réseau — associez-le à nouveau avec **Partout**
-- pour une association **Partout**, vérifiez **Paramètres → Instances distantes → OpenChamber Relay** sur le serveur : le statut doit être **Connecté** ; sinon, désactivez puis réactivez le relais
+- si **Partout** n'est pas disponible, vérifiez les messages sur le relais sous **Paramètres → Machines → Qui peut utiliser cet ordinateur**
 - si un appareil a été **révoqué**, son token est perdu définitivement — associez-le à nouveau avec un nouveau QR code
 
 Voir [Connecter un appareil](/connect-devices/) et [Relais privé](/private-relay/) pour comprendre comment ces connexions fonctionnent.
@@ -29,9 +29,9 @@ Voir [Connecter un appareil](/connect-devices/) et [Relais privé](/private-rela
 
 Voir [Tunnels](/tunnels/) pour la configuration complète.
 
-## L’instance distante ne se connecte pas (desktop)
+## Une machine ne se connecte pas
 
-Quand une [instance distante](/remote-instances/) bloque, OpenChamber nomme l’étape qui a échoué :
+Réessayez dans **Paramètres → Machines**. Si l'accès a été révoqué, associez de nouveau la machine. Pour une [connexion SSH](/fr/ssh-hosts-proxying/) dans l'application de bureau, OpenChamber indique l'étape qui a échoué :
 
 - **auth** — votre mot de passe SSH ou UI a été refusé ; saisissez-le à nouveau
 - **install / start** — OpenChamber n’a pas pu configurer ou démarrer le serveur sur la machine distante ; vérifiez les prérequis de cette machine
@@ -43,5 +43,5 @@ Si vous placez OpenChamber derrière un reverse proxy et qu’il se charge bizar
 
 ## Pages liées
 
-- [Connecter un appareil](/connect-devices/) · [Relais privé](/private-relay/) · [Tunnels](/tunnels/) · [Instances distantes](/remote-instances/) · [Reverse proxy](/reverse-proxy/)
+- [Connecter un appareil](/fr/connect-devices/) · [Relais privé](/fr/private-relay/) · [Tunnels](/fr/tunnels/) · [Machines](/fr/remote-instances/) · [Reverse proxy](/fr/reverse-proxy/)
 - [Sécurité](/security/) — protéger l’UI avant de l’exposer

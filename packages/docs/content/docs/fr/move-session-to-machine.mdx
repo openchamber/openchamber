@@ -1,0 +1,14 @@
+---
+title: Déplacer une session vers une autre machine
+description: Reprendre une session et ses modifications non validées sur un autre ordinateur.
+---
+
+# Déplacer une session vers une autre machine
+
+1. Dans le menu d'une session de projet inactive, choisissez **Déplacer vers ›**, puis la [machine](/fr/remote-instances/) sous **Autres machines**. Si le projet manque, [préparez-le sur cette machine](/fr/projects-on-machines/).
+2. Vérifiez la copie de travail de destination et les fichiers qui seront copiés. Si OpenChamber demande d'envoyer d'abord la branche vers `origin`, vérifiez cette option.
+3. Choisissez **Déplacer**, puis ouvrez la session sur la machine de destination.
+
+L'historique et les modifications non validées des fichiers suivis sont transférés. Les nouveaux fichiers non suivis passent uniquement par HTTPS, SSH ou [Private Relay](/fr/private-relay/). Si la connexion ne le permet pas, la boîte de dialogue liste ces fichiers et bloque le déplacement. Les fichiers et les modifications restent aussi sur la machine de départ.
+
+La conversation d'origine quitte **En cours** et reste lisible. Le champ de message est remplacé par un bouton qui ouvre la session sur la machine de destination.

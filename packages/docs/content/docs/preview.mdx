@@ -25,7 +25,11 @@ When OpenChamber runs on another machine, its dev server is on *that* machine â€
 
 The OpenChamber app for iOS and Android does the same: open the **Browser** tab in the workspace drawer, pick a running dev server, and the page loads on the phone with hot reload, also over a Relay connection. Back steps through the page's own history first, then returns to the list of servers. On the phone the page is for viewing: pointing at elements and drawing on it stay on desktop.
 
-In a web browser tab, only dev servers on your own machine can be opened. OpenChamber opened in a phone's browser has no Browser tab in the workspace drawer.
+## Preview a session on a connected machine
+
+Open the session from its [machine's group in the sidebar](/sidebar/#sessions-on-other-machines), open the **Browser** panel, and pick the running dev server. The desktop and native phone apps can show the preview through the connection to the machine.
+
+A web browser can open the preview only on the computer running the OpenChamber server that the machine was added to. Open that server at its local address, such as `http://localhost:3000`. From another computer or through a forwarded address, the browser can't show the preview. If you try to open its address, the panel names both computers. For example, **studio's dev server can't open in this browser** and **A machine's dev server opens only in a browser on Work laptop. Open this session there to preview it.** OpenChamber in a phone's browser has no Browser tab in the workspace drawer.
 
 ## Annotate the page
 

@@ -1,54 +1,26 @@
 ---
 title: Machines
-description: Connectez OpenChamber sur vos autres ordinateurs une seule fois. Vous pouvez ensuite utiliser leurs sessions ici, y basculer une fenêtre ou les ouvrir dans leur propre fenêtre.
+description: Connectez un autre ordinateur à OpenChamber et gérez ses accès et sa capacité pour les agents.
 ---
 
 # Machines
 
-Une machine est un autre ordinateur où OpenChamber tourne, par exemple un serveur de travail, un serveur cloud ou un ordinateur à la maison. Connectez-la dans **Paramètres → Machines** :
+Ouvrez **Paramètres → Machines** pour connecter un autre ordinateur qui exécute OpenChamber. Ses [sessions s'affichent dans la barre latérale](/fr/sidebar/).
 
-- Ses sessions s’affichent dans cette fenêtre à côté des vôtres et les agents peuvent y démarrer des sessions.
-- Dans l’application de bureau, **Basculer cette fenêtre dessus** ouvre l’OpenChamber de cette machine dans la fenêtre actuelle.
-- Dans l’application de bureau, **Ouvrir dans sa propre fenêtre** garde les deux machines dans des fenêtres séparées.
-- Sur le web, **Ouvrir dans un nouvel onglet** ouvre l’adresse de la machine si elle en a une.
+1. Sur l'ordinateur à ajouter, ouvrez **Paramètres → Machines → Qui peut utiliser cet ordinateur → Connecter un autre ordinateur**.
+2. Saisissez le nom de l'ordinateur depuis lequel vous vous connectez. Créez le lien et copiez-le.
+3. Sur votre ordinateur, ouvrez **Paramètres → Machines → Ajouter une machine → Lien d'association**, collez le lien et ajoutez la machine.
 
-Les machines que vous aviez enregistrées dans « Instances distantes » figurent déjà dans la liste après la mise à jour. Leurs adresses, jetons et paramètres SSH sont conservés.
+La machine apparaît dans la liste. Le lien est à usage unique et expire s'il reste inutilisé. Pour un téléphone, choisissez **Connecter plutôt un téléphone** et [scannez le code QR](/fr/connect-devices/).
 
-## Ajouter une machine
+**Ajouter une machine** propose aussi **Adresse** et **SSH**. Saisissez une adresse que votre serveur OpenChamber peut joindre. Sur le web, saisissez le mot de passe de l'interface si nécessaire. L'application de bureau accepte un jeton et des en-têtes de requête supplémentaires. Sur Internet, utilisez un lien d'association.
 
-Ouvrez **Paramètres → Machines → Ajouter une machine** et choisissez comment vous connecter :
+Pour SSH sur le web, indiquez une destination comme `user@host` et le port d'OpenChamber sur la machine. Le serveur utilise ses clés ou son agent SSH et peut installer OpenChamber si nécessaire. Dans l'application de bureau, sélectionnez un [hôte SSH enregistré](/fr/ssh-hosts-proxying/) ou saisissez votre commande habituelle. En cas de problème, consultez [Accès distant](/fr/troubleshooting/remote-access/).
 
-- **Lien d’association** : sur l’autre ordinateur, ouvrez **Paramètres → Machines → Ajouter un appareil**, créez un lien et collez-le ici. L’option **Partout** inclut aussi une connexion par le [relais privé](/private-relay/), utilisable hors de chez vous.
-- **Adresse** : indiquez l’adresse et un jeton si l’interface est protégée par un mot de passe. Vous pouvez aussi indiquer des en-têtes supplémentaires, comme un jeton de service Cloudflare Access.
-- **SSH** (bureau) : saisissez votre commande SSH habituelle. OpenChamber peut s’installer et démarrer sur la machine ou se connecter à un OpenChamber déjà en cours d’exécution. Il conserve les mots de passe SSH et de l’interface seulement si vous le souhaitez.
+La ligne indique l'état, le type de connexion, la version et le nombre de sessions d'agents encore possibles. Développez-la pour voir les projets, y compris ceux [tenus à jour](/fr/projects-on-machines/). Son menu permet d'ouvrir ou d'ajouter un projet, de renommer la machine, de changer la limite des agents, d'autoriser Auto, de réessayer la connexion ou de retirer la machine.
 
-L’application de bureau configure les deux connexions ensemble : celle qui sert à basculer la fenêtre et celle qui affiche ici les sessions de la machine. Sur le web, seule la connexion pour les sessions est disponible.
+Sur ordinateur, vous pouvez basculer cette fenêtre, ouvrir une autre fenêtre, ouvrir la connexion au démarrage, la modifier ou connecter et déconnecter SSH. Sur le web, **Ouvrir dans un nouvel onglet** est proposé si le navigateur peut accéder directement à l'adresse.
 
-## Le contenu d’une ligne
+Retirer une machine laisse ses sessions et fichiers en place. Si l'accès n'a pas pu être révoqué, suivez l'indication ou révoquez-le sur l'autre machine.
 
-Chaque machine a sa propre ligne. Elle indique si la machine répond, par quel moyen elle est joignable et combien de places sont libres pour les agents. Le menu propose les actions disponibles sur votre appareil : basculer la fenêtre, ouvrir la machine dans sa propre fenêtre, connecter ou déconnecter SSH, ouvrir au démarrage, modifier la connexion, renommer, changer le nombre de places, utiliser pour Auto ou supprimer. La suppression efface les deux connexions. Si la machine répond, elle révoque aussi l’accès de cet ordinateur.
-
-Vous pouvez toujours basculer une fenêtre vers une machine qui utilise une version d’OpenChamber antérieure à cette fonction. Sa ligne vous invite à la mettre à jour pour voir ses sessions ici. Elles s’affichent automatiquement après la mise à jour.
-
-## Cet ordinateur
-
-Sous la liste, dans **Cet ordinateur**, réglez le nombre de places pour les agents, choisissez si Auto peut les utiliser et indiquez le dossier des projets que d’autres machines maintiennent prêts ici. **Ajouter un appareil** crée des liens d’association pour les téléphones, les autres ordinateurs et les serveurs OpenChamber. Consultez [Connecter un appareil](/connect-devices/).
-
-Vous pouvez aussi créer un lien dans le terminal de l’autre ordinateur :
-
-```bash
-openchamber connect-url --port 3000 --server http://your-host:3000 --qr
-```
-
-`connect-url` démarre le serveur si aucun ne tourne sur ce port. Ajoutez `--api-only` pour un serveur sans interface, `--lan` pour ouvrir l’accès au réseau local au démarrage, `--ui-password` pour protéger l’accès par navigateur, `--name` pour nommer la connexion enregistrée et `--relay` pour que le lien fonctionne aussi hors du réseau local. Le lien contient un secret d’association à usage unique. Une fois le lien utilisé, l’appareil conserve son propre jeton jusqu’à sa révocation sur cet ordinateur.
-
-## Sur un téléphone
-
-Le téléphone a sa propre liste de serveurs. Lorsqu’il se connecte à un ordinateur auquel d’autres machines sont associées, la liste affiche aussi ces machines. Touchez une machine pour y connecter le téléphone.
-
-## Pages liées
-
-- [Connecter un appareil](/connect-devices/) : liens d’association, QR codes et gestion des appareils.
-- [Relais privé](/private-relay/) : fonctionnement des connexions **Partout**.
-- [Serveur OpenCode](/opencode-server/) : connexion à un serveur distant sur le web ou dans VS Code.
-- [Accès distant](/troubleshooting/remote-access/) : aide en cas d’échec de la connexion.
+Sous **Cet ordinateur**, réglez le nombre de sessions d'agents simultanées, autorisez [Auto](/fr/agent-control-tool/) à envoyer du travail et choisissez le dossier des projets tenus à jour. **Qui peut utiliser cet ordinateur** indique comment et quand chaque connexion a obtenu l'accès. Vous pouvez le révoquer ici. Pour rétablir l'accès, créez un nouveau lien.

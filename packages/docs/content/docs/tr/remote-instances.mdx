@@ -1,54 +1,26 @@
 ---
 title: Makineler
-description: Diğer bilgisayarlarınızdaki OpenChamber'a bir kez bağlanın. Ardından oturumlarını burada kullanabilir, bir pencereyi o makineye geçirebilir veya makineyi kendi penceresinde açabilirsiniz.
+description: Başka bir bilgisayarı OpenChamber'a bağlayın, erişimi ve ajan kapasitesini yönetin.
 ---
 
 # Makineler
 
-Makine, OpenChamber çalıştıran başka bir bilgisayardır. İş sunucusu, bulut sunucusu veya evdeki bir bilgisayar olabilir. **Ayarlar → Makineler** bölümünden bir kez bağlanın:
+OpenChamber çalıştıran başka bir bilgisayarı bağlamak için **Ayarlar → Makineler** bölümünü açın. Makinenin [oturumları kenar çubuğunda görünür](/tr/sidebar/).
 
-- Makinenin oturumları bu pencerede kendi oturumlarınızın yanında görünür. Ajanlar orada oturum başlatabilir.
-- Masaüstü uygulamasında **Bu pencereyi ona geçir** seçeneği, makinenin OpenChamber arayüzünü mevcut pencerede açar.
-- Masaüstü uygulamasında **Kendi penceresinde aç** seçeneği iki makineyi yan yana kullanmanızı sağlar.
-- Web'de **Yeni sekmede aç** seçeneği, makinenin adresi varsa onu açar.
+1. Ekleyeceğiniz bilgisayarda **Ayarlar → Makineler → Bu bilgisayarı kimler kullanabilir → Başka bir bilgisayar bağla** seçeneğini açın.
+2. Bağlandığınız bilgisayarın adını girin, bağlantıyı oluşturun ve kopyalayın.
+3. Kendi bilgisayarınızda **Ayarlar → Makineler → Makine ekle → Eşleştirme bağlantısı** yolunu izleyin, bağlantıyı yapıştırın ve makineyi ekleyin.
 
-Daha önce "Uzak örnekler" bölümünde kaydettiğiniz makineler güncellemeden sonra listede yer alır. Adresleri, erişim belirteçleri ve SSH ayarları korunur.
+Makine listede görünür. Bağlantı bir kez kullanılabilir ve kullanılmazsa süresi dolar. Telefon için **Bunun yerine telefon bağla** seçeneğini seçip [QR kodunu tarayın](/tr/connect-devices/).
 
-## Makine ekleme
+**Makine ekle** bölümünde **Adres** veya **SSH** de seçebilirsiniz. OpenChamber sunucunuzun erişebileceği bir adres girin. Web'de varsa arayüz parolasını girin. Masaüstü uygulaması bir erişim belirteci ve ek istek üstbilgileri kabul eder. İnternet üzerinden bağlanmak için eşleştirme bağlantısı kullanın.
 
-**Ayarlar → Makineler → Makine ekle** yolunu açın ve bağlantı yöntemini seçin:
+Web üzerinden SSH kullanıyorsanız `user@host` gibi bir hedef ve o makinedeki OpenChamber bağlantı noktasını girin. Sunucu kendi SSH anahtarlarını veya ajanını kullanır. Gerekirse OpenChamber'ı kurabilir. Masaüstünde [kayıtlı bir SSH sunucusu](/tr/ssh-hosts-proxying/) seçin veya her zamanki SSH komutunuzu girin. Bağlanamıyorsanız [Uzaktan erişim](/tr/troubleshooting/remote-access/) sayfasına bakın.
 
-- **Eşleştirme bağlantısı**: diğer bilgisayarda **Ayarlar → Makineler → Cihaz ekle** bölümünü açın. Bağlantı oluşturup buraya yapıştırın. **Her yerden** seçeneği [Private Relay](/private-relay/) üzerinden de bağlantı kurmanızı sağlar. Böylece evden uzaktayken de makineye erişebilirsiniz.
-- **Adres**: makinenin adresini ve arayüz bir parolayla korunuyorsa erişim belirtecini girin. Cloudflare Access hizmet belirteci gibi ek istek üstbilgilerini de burada girebilirsiniz.
-- **SSH** (masaüstü): normalde kullandığınız SSH komutunu girin. OpenChamber kendini orada kurup başlatabilir veya orada zaten çalışan OpenChamber'a bağlanabilir. SSH ve arayüz parolaları yalnızca isterseniz kaydedilir.
+Makinenin satırı durumu, bağlantı türünü, sürümü ve kaç ajan oturumu daha çalıştırabileceğini gösterir. [Güncel tutulan projeler](/tr/projects-on-machines/) dahil projeleri görmek için satırı açın. Menüden proje açabilir veya ekleyebilir, adı ya da ajan sınırını değiştirebilir, Auto'ya izin verebilir, yeniden bağlanabilir veya makineyi kaldırabilirsiniz.
 
-Masaüstü uygulaması, pencerenin kullandığı bağlantıyı ve makinenin oturumlarını burada gösteren bağlantıyı birlikte kurar. Web'de yalnızca oturumları gösteren bağlantı kullanılabilir.
+Masaüstünde mevcut pencereyi geçirebilir, ayrı bir pencere açabilir, başlangıçta açabilir, bağlantıyı düzenleyebilir ve SSH bağlantısını kurup kesebilirsiniz. Web'de tarayıcı adrese doğrudan erişebiliyorsa **Yeni sekmede aç** seçeneğini kullanın.
 
-## Satırda neler görünür?
+Bir makineyi listeden kaldırdığınızda dosyalar ve oturumlar orada kalır. Erişim iptal edilemediyse satırdaki uyarıyı izleyin veya erişimi diğer makinede iptal edin.
 
-Her makine için bir satır vardır. Makinenin yanıt verip vermediğini, bağlantı yolunu ve boş ajan yuvası sayısını gösterir. Menüde cihazınıza uygun işlemler yer alır: pencereyi makineye geçirme, ayrı pencerede açma, SSH bağlantısını kurma veya kesme, başlangıçta açma, bağlantıyı düzenleme, yeniden adlandırma, yuva sayısını değiştirme, Auto için kullanma ve kaldırma. Bir makineyi kaldırdığınızda iki bağlantı da silinir. Makine yanıt veriyorsa bu bilgisayarın erişimi de orada iptal edilir.
-
-OpenChamber'ın bu özellikten önceki bir sürümünü çalıştıran makineye pencereyi eskisi gibi geçirebilirsiniz. Satırda, oturumları burada görmek için makineyi güncellemeniz gerektiği yazılıdır. Güncellemeden sonra oturumlar kendiliğinden görünür.
-
-## Bu bilgisayar
-
-Listenin altındaki **Bu bilgisayar** bölümünden ajan yuvası sayısını, Auto'nun bu yuvaları kullanıp kullanamayacağını ve diğer makinelerin burada hazır tuttuğu projelerin klasörünü ayarlayın. **Cihaz ekle** ile telefonlar, diğer masaüstü bilgisayarlar ve OpenChamber sunucuları için eşleştirme bağlantıları oluşturun. Bkz. [Cihaz bağlama](/connect-devices/).
-
-Diğer bilgisayarın terminalinde de bağlantı oluşturabilirsiniz:
-
-```bash
-openchamber connect-url --port 3000 --server http://your-host:3000 --qr
-```
-
-`connect-url`, belirtilen bağlantı noktasında çalışan sunucu yoksa önce sunucuyu başlatır. Arayüzsüz sunucu için `--api-only`, başlangıçta yerel ağ erişimi için `--lan`, tarayıcı erişimini korumak için `--ui-password`, kayıtlı bağlantıyı adlandırmak için `--name`, yerel ağ dışında da çalışan bir bağlantı için `--relay` ekleyin. Bağlantı tek kullanımlık bir eşleştirme sırrı içerir. Kullanıldıktan sonra cihaz, o bilgisayardan iptal edene kadar kendi belirtecini saklar.
-
-## Telefonda
-
-Telefonun kendi sunucu listesi vardır. Kayıtlı makineleri olan bir bilgisayara bağlandığında liste o makineleri de gösterir. Telefonu bir makineye bağlamak için makineye dokunun.
-
-## İlgili sayfalar
-
-- [Cihaz bağlama](/connect-devices/): eşleştirme bağlantıları, QR kodları ve cihaz yönetimi.
-- [Private Relay](/private-relay/): **Her yerden** bağlantılarının çalışma biçimi.
-- [OpenCode sunucusu](/opencode-server/): web'de veya VS Code'da uzak sunucuya bağlanma.
-- [Uzaktan erişim](/troubleshooting/remote-access/): bağlantı kurulamazsa yapabilecekleriniz.
+**Bu bilgisayar** bölümünde eşzamanlı ajan oturumu sınırını, [Auto'nun](/tr/agent-control-tool/) buraya iş gönderip gönderemeyeceğini ve güncel tutulan projelerin klasörünü belirleyin. **Bu bilgisayarı kimler kullanabilir** bölümünde erişimin nasıl ve ne zaman verildiğini görebilir ve iptal edebilirsiniz. Tekrar bağlanmak için yeni bağlantı oluşturun.

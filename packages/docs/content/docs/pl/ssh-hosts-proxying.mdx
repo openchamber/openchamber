@@ -5,7 +5,7 @@ description: Importuj zapisane hosty SSH i dodawaj dodatkowe przekierowania port
 
 # Hosty SSH i proxy
 
-Użyj **Settings → Remote Instances** w aplikacji desktopowej, aby importować zapisane hosty SSH, łączyć się ze zdalną maszyną i udostępniać dodatkowe porty przez to samo połączenie SSH.
+Użyj **Ustawienia → Maszyny** w aplikacji desktopowej, aby importować zapisane hosty SSH i przekierowywać porty.
 
 > Hosty SSH i proxy przez SSH to funkcje **tylko dla desktopu**. Używają klienta SSH na Twoim komputerze.
 
@@ -13,16 +13,16 @@ Użyj **Settings → Remote Instances** w aplikacji desktopowej, aby importować
 
 OpenChamber może czytać hosty z lokalnego SSH config, czyli z tego samego miejsca, którego używają polecenia takie jak `ssh work-server`.
 
-1. Otwórz **Settings → Remote Instances**.
+1. Otwórz **Ustawienia → Maszyny → Dodaj maszynę → SSH**.
 2. Wybierz host z **Saved SSH hosts**.
 3. Jeśli host jest wzorcem, wpisz prawdziwy cel, na przykład `deploy@app.example.com`.
 4. Zapisz i połącz.
 
-OpenChamber tworzy remote instance z tym poleceniem SSH. Gdy osiągnie stan **ready**, zdalny UI OpenChamber otworzy się w aplikacji desktopowej.
+Gdy maszyna będzie dostępna, otwórz ją w tym oknie lub nowym oknie z menu jej wiersza.
 
 ## Dodaj dodatkowe przekierowania portów
 
-Każda remote instance ma sekcję **Port Forwards**. Użyj jej, gdy coś po jednej stronie połączenia SSH musi dotrzeć do portu po drugiej stronie.
+W menu wiersza otwórz **Edytuj połączenie → Ustawienia zaawansowane → Przekierowania portów** i dodaj przekierowanie.
 
 OpenChamber obsługuje trzy typy przekierowań:
 
@@ -44,5 +44,5 @@ Używaj `127.0.0.1` albo `localhost` jako local bind host, chyba że celowo chce
 
 ## Powiązane
 
-- [Zdalne instancje](/pl/remote-instances/) — połącz aplikację desktopową z OpenChamber na innej maszynie
+- [Maszyny](/pl/remote-instances/): połączenie przez SSH, adres lub łącze
 - [Dostęp zdalny](/pl/troubleshooting/remote-access/) — gdy SSH lub zdalny dostęp się nie łączy

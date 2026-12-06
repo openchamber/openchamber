@@ -34,6 +34,8 @@ Uma sessão que você marcou como concluída volta quando você envia uma nova m
 
 Conversas, sessões arquivadas, sessões de revisão e execuções de [tarefas agendadas](/pt-br/scheduled-tasks/) nunca entram; se você fizer um fork de uma execução para continuar trabalhando nela, o fork entra. Um subagente nunca coloca a sessão principal em andamento.
 
+Ao [mover uma sessão para outra máquina](/pt-br/move-session-to-machine/), a original sai de **Em andamento**. Abra a sessão no projeto para encontrar o link para o destino.
+
 ## Nomes das tarefas
 
 O agente dá a cada trabalho o nome da sua tarefa assim que a tarefa fica clara, em poucas palavras, como "Correção do timeout de login". Um worktree guarda o nome na descrição da branch, então você o vê em qualquer lugar onde abrir o repositório; uma sessão na pasta do projeto usa o nome como título. Se você renomear, o seu nome fica: o agente nunca renomeia uma tarefa que você nomeou.

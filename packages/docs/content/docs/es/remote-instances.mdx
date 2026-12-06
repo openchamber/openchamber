@@ -1,54 +1,26 @@
 ---
 title: Máquinas
-description: Conecta OpenChamber en tus otros equipos una sola vez. Después podrás usar sus sesiones aquí, cambiar una ventana a esos equipos o abrirlos en su propia ventana.
+description: Conecta otro equipo a OpenChamber y administra el acceso y la capacidad para agentes.
 ---
 
 # Máquinas
 
-Una máquina es otro equipo que ejecuta OpenChamber, como un servidor de trabajo, una máquina en la nube o un equipo de casa. Conéctala una vez en **Ajustes → Máquinas**:
+Abre **Ajustes → Máquinas** para conectar otro equipo con OpenChamber. Sus [sesiones aparecen en la barra lateral](/es/sidebar/).
 
-- Sus sesiones aparecen en esta ventana junto a las tuyas y los agentes pueden iniciar sesiones allí.
-- En la app de escritorio, **Cambiar esta ventana a ella** abre el OpenChamber de esa máquina en la ventana actual.
-- En la app de escritorio, **Abrir en su propia ventana** deja ambas máquinas en ventanas separadas.
-- En la web, **Abrir en una pestaña nueva** abre la dirección de la máquina si tiene una.
+1. En el equipo que quieres añadir, abre **Ajustes → Máquinas → Quién puede usar este equipo → Conectar otro equipo**.
+2. Escribe el nombre del equipo desde el que te conectarás. Crea el enlace y cópialo.
+3. En tu equipo, abre **Ajustes → Máquinas → Añadir máquina → Enlace de vinculación**, pega el enlace y añade la máquina.
 
-Las máquinas que guardaste en «Instancias remotas» ya aparecen en la lista después de actualizar. Conservan sus direcciones, tokens y ajustes de SSH.
+La máquina aparece en la lista. El enlace se usa una sola vez y caduca si no lo usas. Para conectar un teléfono, elige **Conectar un teléfono** y [escanea el código QR](/es/connect-devices/).
 
-## Añadir una máquina
+**Añadir máquina** también ofrece **Dirección** y **SSH**. Introduce una dirección a la que pueda llegar tu servidor de OpenChamber. En la web, introduce la contraseña de la interfaz si existe. En la app de escritorio puedes indicar un token y cabeceras adicionales. Para un equipo por internet, usa un enlace de vinculación.
 
-Abre **Ajustes → Máquinas → Añadir máquina** y elige cómo conectarte:
+Para SSH desde la web, indica un destino como `user@host` y el puerto de OpenChamber en esa máquina. El servidor usa sus claves o su agente SSH. Puedes pedir que instale OpenChamber si hace falta. En la app de escritorio, elige un [host SSH guardado](/es/ssh-hosts-proxying/) o escribe tu comando habitual. Si falla, consulta [Acceso remoto](/es/troubleshooting/remote-access/).
 
-- **Enlace de vinculación**: en el otro equipo, abre **Ajustes → Máquinas → Añadir un dispositivo**, crea un enlace y pégalo aquí. Si eliges **En cualquier lugar**, el enlace también permite conectarse mediante [Private Relay](/es/private-relay/) fuera de casa.
-- **Dirección**: introduce la dirección y un token si la interfaz tiene contraseña. Aquí también puedes añadir cabeceras, como un token de servicio de Cloudflare Access.
-- **SSH** (escritorio): introduce el comando SSH que usarías normalmente. OpenChamber puede instalarse e iniciarse allí o conectarse a otro OpenChamber que ya esté en marcha. Solo guarda las contraseñas de SSH y de la interfaz si tú lo eliges.
+La fila indica el estado, cómo se conecta, la versión y cuántas sesiones de agentes más puede ejecutar. Despliégala para ver sus proyectos y los que [mantiene al día](/es/projects-on-machines/). Su menú permite abrir o añadir proyectos, cambiar el nombre, ajustar el límite de agentes, permitir Auto, reintentar la conexión o quitar la máquina.
 
-La app de escritorio configura las dos conexiones a la vez: la que usa una ventana y la que muestra aquí las sesiones de la máquina. En la web solo está disponible la conexión para ver las sesiones.
+En escritorio puedes cambiar esta ventana a la máquina, abrirla en su propia ventana, abrirla al iniciar, editar la conexión y conectar o desconectar SSH. En la web, elige **Abrir en una pestaña nueva** cuando el navegador pueda acceder a la dirección directamente.
 
-## Qué muestra cada fila
+Quitar una máquina deja sus sesiones y archivos allí. Si no se pudo revocar el acceso, sigue el aviso o revócalo en la otra máquina.
 
-Hay una fila por máquina. Indica si responde, por qué vía se conecta y cuántos puestos de agente tiene libres. El menú muestra las acciones disponibles en tu dispositivo: cambiar esta ventana a la máquina, abrirla en su propia ventana, conectar o desconectar SSH, abrirla al iniciar, editar la conexión, cambiar el nombre o los puestos, usarla para Auto o eliminarla. Al eliminarla se olvidan ambas conexiones. Si la máquina responde, también se revoca el acceso de este equipo allí.
-
-Si una máquina ejecuta una versión de OpenChamber anterior a esta función, puedes seguir cambiando una ventana a ella. La fila indica que debes actualizarla para ver sus sesiones aquí. En cuanto la actualices, sus sesiones aparecerán automáticamente.
-
-## Este equipo
-
-Debajo de la lista, en **Este equipo**, puedes configurar los puestos de agente, permitir que Auto los use y elegir la carpeta para los proyectos que otras máquinas mantienen listos en este equipo. **Añadir un dispositivo** crea enlaces de vinculación para móviles, otros equipos de escritorio y servidores de OpenChamber. Consulta [Conectar un dispositivo](/es/connect-devices/).
-
-También puedes crear un enlace en el terminal del otro equipo:
-
-```bash
-openchamber connect-url --port 3000 --server http://your-host:3000 --qr
-```
-
-`connect-url` inicia primero el servidor si no hay nada en ese puerto. Añade `--api-only` para un servidor sin interfaz, `--lan` para permitir acceso desde la red local al arrancar, `--ui-password` para proteger el acceso desde el navegador, `--name` para dar un nombre a la conexión guardada y `--relay` para que el enlace funcione fuera de la red local. El enlace contiene un secreto de un solo uso. Después de usarlo, el dispositivo conserva su propio token hasta que lo revoques en ese equipo.
-
-## En el móvil
-
-El móvil tiene su propia lista de servidores. Cuando se conecta a un equipo que tiene máquinas guardadas, la lista muestra también esas máquinas. Toca una para conectar el móvil a ella.
-
-## Páginas relacionadas
-
-- [Conectar un dispositivo](/es/connect-devices/): enlaces de vinculación, códigos QR y gestión de dispositivos.
-- [Private Relay](/es/private-relay/): cómo funcionan las conexiones **En cualquier lugar**.
-- [Servidor OpenCode](/es/opencode-server/): conéctate a un servidor remoto en la web o en VS Code.
-- [Acceso remoto](/es/troubleshooting/remote-access/): qué hacer si falla la conexión.
+En **Este equipo**, ajusta cuántas sesiones de agentes puede ejecutar a la vez, permite que [Auto](/es/agent-control-tool/) envíe trabajo y elige la carpeta para los proyectos que el equipo mantiene al día. **Quién puede usar este equipo** muestra cómo y cuándo se concedió acceso a cada conexión. Revoca el acceso allí. Para volver a conectar tras revocarlo, crea otro enlace.

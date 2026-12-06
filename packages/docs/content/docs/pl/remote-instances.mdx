@@ -1,54 +1,26 @@
 ---
 title: Maszyny
-description: Połącz raz OpenChamber na innych komputerach. Potem możesz korzystać tu z ich sesji, przełączyć na nie okno lub otworzyć je w osobnych oknach.
+description: Połącz inny komputer z OpenChamber i zarządzaj dostępem i limitami agentów.
 ---
 
 # Maszyny
 
-Maszyna to inny komputer z uruchomionym OpenChamber, na przykład serwer firmowy, serwer w chmurze lub komputer w domu. Połącz ją raz w **Ustawienia → Maszyny**:
+Otwórz **Ustawienia → Maszyny**, aby połączyć inny komputer, na którym działa OpenChamber. Jego [sesje pojawią się na pasku bocznym](/pl/sidebar/).
 
-- Jej sesje pojawią się w tym oknie obok twoich. Agenci mogą tam uruchamiać sesje.
-- W aplikacji komputerowej **Przełącz to okno na nią** otwiera OpenChamber tej maszyny w bieżącym oknie.
-- W aplikacji komputerowej **Otwórz w osobnym oknie** pozwala korzystać z obu maszyn obok siebie.
-- W przeglądarce **Otwórz w nowej karcie** otwiera adres maszyny, jeśli jest dostępny.
+1. Na komputerze, który dodajesz, otwórz **Ustawienia → Maszyny → Kto może korzystać z tego komputera → Połącz inny komputer**.
+2. Wpisz nazwę komputera, z którego się łączysz. Utwórz i skopiuj łącze.
+3. Na swoim komputerze otwórz **Ustawienia → Maszyny → Dodaj maszynę → Link parowania**, wklej łącze i dodaj maszynę.
 
-Maszyny zapisane wcześniej w sekcji „Zdalne instancje” są już na liście po aktualizacji. Zachowują adresy, tokeny i ustawienia SSH.
+Maszyna pojawi się na liście. Łącze jest jednorazowe i wygasa, jeśli go nie użyjesz. W przypadku telefonu wybierz **Zamiast tego połącz telefon** i [zeskanuj kod QR](/pl/connect-devices/).
 
-## Dodaj maszynę
+W oknie **Dodaj maszynę** dostępne są też opcje **Adres** i **SSH**. Podaj adres osiągalny dla serwera OpenChamber. W przeglądarce wpisz hasło interfejsu, jeśli jest wymagane. Aplikacja desktopowa przyjmuje token i dodatkowe nagłówki. Przez internet użyj łącza parowania.
 
-Otwórz **Ustawienia → Maszyny → Dodaj maszynę** i wybierz sposób połączenia:
+W przypadku SSH w przeglądarce wpisz adres, np. `user@host`, oraz port OpenChamber na tamtej maszynie. Serwer użyje własnych kluczy lub agenta SSH. W razie potrzeby może zainstalować OpenChamber. W aplikacji desktopowej wybierz [zapisany host SSH](/pl/ssh-hosts-proxying/) lub wpisz zwykłe polecenie SSH. Zobacz [Dostęp zdalny](/pl/troubleshooting/remote-access/), jeśli nie możesz się połączyć.
 
-- **Link do parowania**: na drugim komputerze otwórz **Ustawienia → Maszyny → Dodaj urządzenie**, utwórz link i wklej go tutaj. Link z opcją **Wszędzie** zawiera też trasę przez [Private Relay](/pl/private-relay/), dzięki czemu maszyna jest dostępna poza domem.
-- **Adres**: podaj adres i token, jeśli interfejs jest chroniony hasłem. Tu możesz podać także dodatkowe nagłówki, na przykład token usługi Cloudflare Access.
-- **SSH** (aplikacja komputerowa): wpisz polecenie SSH, którego zwykle używasz. OpenChamber może zainstalować się i uruchomić na maszynie lub połączyć się z już działającym OpenChamber. Hasła SSH i interfejsu zapisuje tylko za twoją zgodą.
+Wiersz pokazuje stan połączenia, jego sposób, wersję i liczbę wolnych miejsc dla agentów. Rozwiń go, żeby zobaczyć projekty, w tym [projekty aktualizowane na bieżąco](/pl/projects-on-machines/). Menu pozwala otworzyć lub dodać projekt, zmienić nazwę lub limit agentów, zezwolić na Auto, ponowić połączenie i usunąć maszynę.
 
-Aplikacja komputerowa ustawia oba połączenia naraz: połączenie do przełączania okna i połączenie do wyświetlania tu sesji maszyny. W przeglądarce działa tylko połączenie do wyświetlania sesji.
+Aplikacja desktopowa pozwala przełączyć bieżące okno, otworzyć osobne okno, otwierać połączenie przy starcie, zmienić ustawienia i łączyć lub rozłączać SSH. W przeglądarce wybierz **Otwórz w nowej karcie**, jeśli można bezpośrednio otworzyć adres.
 
-## Co pokazuje wiersz
+Usunięcie maszyny z listy pozostawia na niej pliki i sesje. Jeśli nie udało się odebrać dostępu, postępuj zgodnie z komunikatem lub odbierz dostęp na drugiej maszynie.
 
-Każda maszyna zajmuje jeden wiersz. Widać w nim, czy odpowiada, jak przebiega połączenie i ile ma wolnych miejsc dla agentów. Menu pokazuje dostępne działania: przełącz okno, otwórz maszynę w osobnym oknie, połącz lub rozłącz SSH, otwieraj przy starcie, edytuj połączenie, zmień nazwę lub liczbę miejsc, użyj dla Auto albo usuń. Usunięcie kasuje oba połączenia. Jeśli maszyna odpowiada, cofa też dostęp tego komputera.
-
-Na maszynę ze starszą wersją OpenChamber nadal można przełączyć okno. Wiersz podpowie, że trzeba ją zaktualizować, aby zobaczyć tutaj jej sesje. Po aktualizacji pojawią się automatycznie.
-
-## Ten komputer
-
-Pod listą, w sekcji **Ten komputer**, ustaw liczbę miejsc dla agentów, wybierz, czy Auto może z nich korzystać, i wskaż folder projektów, które inne maszyny utrzymują tu w gotowości. **Dodaj urządzenie** tworzy linki parowania dla telefonów, innych komputerów i serwerów OpenChamber. Zobacz [Połącz urządzenie](/pl/connect-devices/).
-
-Link możesz też utworzyć w terminalu na drugim komputerze:
-
-```bash
-openchamber connect-url --port 3000 --server http://your-host:3000 --qr
-```
-
-`connect-url` uruchamia najpierw serwer, jeśli nic nie działa na tym porcie. Użyj `--api-only` dla serwera bez interfejsu, `--lan` dla dostępu z sieci lokalnej po uruchomieniu, `--ui-password` do ochrony dostępu z przeglądarki, `--name` do nazwania zapisanego połączenia i `--relay`, aby link działał także poza siecią lokalną. Link zawiera jednorazowy sekret parowania. Po jego użyciu urządzenie zachowuje własny token, dopóki nie cofniesz go na tym komputerze.
-
-## Na telefonie
-
-Telefon ma własną listę serwerów. Po połączeniu z komputerem, który ma zapisane maszyny, lista pokazuje również te maszyny. Dotknij jednej z nich, aby połączyć z nią telefon.
-
-## Powiązane strony
-
-- [Połącz urządzenie](/pl/connect-devices/): linki parowania, kody QR i zarządzanie urządzeniami.
-- [Private Relay](/pl/private-relay/): jak działają połączenia **Wszędzie**.
-- [Serwer OpenCode](/pl/opencode-server/): połączenie ze zdalnym serwerem w przeglądarce lub VS Code.
-- [Dostęp zdalny](/pl/troubleshooting/remote-access/): pomoc w razie problemów z połączeniem.
+W sekcji **Ten komputer** ustaw liczbę jednoczesnych sesji agentów, zezwól, by [Auto](/pl/agent-control-tool/) wysyłało tu pracę, i wybierz katalog aktualizowanych projektów. **Kto może korzystać z tego komputera** pokazuje, jak i kiedy przyznano dostęp. Można go tu odebrać. Aby połączyć się ponownie, utwórz nowe łącze.

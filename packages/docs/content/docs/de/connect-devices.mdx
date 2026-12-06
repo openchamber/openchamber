@@ -1,73 +1,17 @@
 ---
 title: Ein Gerät verbinden
-description: Kopple dein Telefon, deinen Desktop oder einen anderen Browser mit deinem OpenChamber-Server über einen einmaligen QR-Code.
+description: Verbinde die OpenChamber-Handy-App über einen einmaligen QR-Code.
 ---
 
 # Ein Gerät verbinden
 
-Kopple ein weiteres Gerät — die Mobile App, die Desktop-App oder einen Browser auf einem anderen Rechner — mit deinem OpenChamber-Server, indem du einen einmaligen QR-Code scannst. Das ist der empfohlene Weg, Geräte zu verbinden; du musst keine Ports öffnen und keine Adressen eintippen.
+1. Öffne auf dem Rechner mit OpenChamber **Einstellungen → Maschinen → Wer diesen Computer nutzen darf**.
+2. Wähle **Anderen Computer verbinden → Stattdessen ein Handy verbinden** und gib dem Handy einen Namen.
+3. Wähle **Überall** für WLAN und [Private Relay](/de/private-relay/) unterwegs, **Nur im Heimnetz** für dein WLAN oder **Nur dieser Computer** für Apps auf demselben Rechner.
+4. Erstelle den QR-Code. Tippe in der Handy-App auf **QR-Code scannen** und scanne ihn.
 
-## Gerät koppeln
+Das Handy erscheint unter **Wer diesen Computer nutzen darf**. Dort kannst du seinen Zugriff widerrufen. Der QR-Code funktioniert einmal und läuft ungenutzt ab. Das Handy erhält ein eigenes Token.
 
-1. Öffne am Computer **Einstellungen › Geräte › Wer diesen Computer nutzen darf**, klicke auf **Anderen Computer verbinden** und wähle **Stattdessen ein Handy verbinden**.
-2. Gib dem Gerät einen Namen (z. B. *Mein iPhone*), damit du es später wiedererkennst.
-3. Wähle, wo du das Gerät nutzen wirst:
-   - **This computer only** — für Apps, die auf genau diesem Rechner laufen
-   - **Home network only** — verbindet sich direkt über dein WLAN. Ist **Verschlüsselte Relay-Verbindung auch außerhalb des Heimnetzwerks erlauben** nicht angehakt, funktioniert das Gerät außerhalb dieses Netzwerks nicht und bekommt keine Benachrichtigungen, weil Benachrichtigungen ein Telefon über das Internet erreichen
-   - **Anywhere** — funktioniert zu Hause und unterwegs; Daten außerhalb deines Netzwerks laufen über das [Private Relay](/private-relay/), ein Ende-zu-Ende-verschlüsselter Tunnel ohne zusätzliche Einrichtung
-4. Drücke **Create QR code**.
-5. Scanne den Code auf dem anderen Gerät:
-   - **mobile app** — tippe auf dem Verbindungsbildschirm (oder in der Instanzliste) auf **Scan QR code**
-   - **Desktop-App**: Öffne den kopierten Link am anderen Computer und bestätige die Verbindung. Du kannst den Link auch unter **Einstellungen › Geräte › Gerät hinzufügen › Kopplungslink** einfügen.
+Für einen weiteren Computer verwende einen [Kopplungslink](/de/remote-instances/). In der Handy-App zeigt **Deine Maschinen** die Rechner des verbundenen Servers. Tippe auf einen Rechner, um das Handy damit zu verbinden. Wenn seine Adresse nicht erreichbar ist, scanne oder füge einen dort erstellten Link ein.
 
-Der Dialog schließt sich von selbst, sobald das Gerät verbunden ist, und das Gerät erscheint mit Live-Status in der Liste. Das war’s — die Kopplung ist abgeschlossen.
-
-## So bleibt die Kopplung sicher
-
-- **Der QR-Code ist nur einmal verwendbar.** Er funktioniert in dem Moment nicht mehr, in dem ein Gerät ihn einlöst, und läuft von selbst ab, wenn er nie benutzt wird.
-- **Jedes Gerät erhält sein eigenes Token.** Beim Scannen wird niemals dein UI-Passwort offengelegt, und das Token eines Geräts kann nicht verwendet werden, um sich als ein anderes auszugeben.
-- **Du behältst die Kontrolle.** Jedes gekoppelte Gerät wird mit Name, Plattform und Verbindungsstatus angezeigt — du kannst jedes davon jederzeit widerrufen.
-- **Verkehr von unterwegs ist Ende-zu-Ende verschlüsselt.** Bei **Anywhere** läuft Verkehr außerhalb deines Netzwerks über das [Private Relay](/private-relay/), das nicht lesen kann, was hindurchläuft.
-
-## Gekoppelte Geräte verwalten
-
-**Einstellungen › Geräte › Wer diesen Computer nutzen darf** zeigt, seit wann und auf welchem Weg ein Gerät Zugriff hat. Ein Kopplungslink und der Kontozugriff stehen in getrennten Einträgen.
-
-- **Revoke** trennt ein Gerät sofort. Kopple es mit einem neuen QR-Code erneut, wenn du es dir anders überlegst.
-
-Dasselbe physische Gerät bleibt nur in einem Eintrag, auch wenn es sich später erneut anmeldet — du sammelst keine Duplikate an.
-
-## Über die Kommandozeile verbinden
-
-Wenn der Server ohne UI läuft (also headless), erstelle einen Verbindungslink in einem Terminal auf diesem Rechner.
-
-Für ein Gerät im selben Netzwerk:
-
-```bash
-openchamber connect-url --port 3000 --qr
-```
-
-Für ein Gerät, das sich von **überall** verbinden soll — das entspricht der Wahl von **Anywhere** im Dialog:
-
-```bash
-openchamber connect-url --relay --qr
-```
-
-Ein `--relay`-Link enthält beide Routen, genau wie der Dialog: Das Gerät verbindet sich direkt über dein lokales Netzwerk, wenn es den Server erreichen kann, und fällt auf das [Private Relay](/private-relay/) zurück, wenn es unterwegs ist. Das Relay startet von selbst: Eine laufende Instanz übernimmt den Link innerhalb einer Minute, eine gestoppte Instanz beim nächsten Start.
-
-> Die direkte Route funktioniert nur, wenn der Server tatsächlich im Netzwerk lauscht. Standardmäßig lauscht OpenChamber nur auf dem Rechner selbst — starte es mit `--lan`, damit es über WLAN erreichbar ist. Der Befehl warnt dich (`[LAN_UNREACHABLE]`), wenn die direkte Route des Links von anderen Geräten nicht nutzbar ist; ein `--relay`-Link funktioniert dann trotzdem, nur immer über das Relay.
-
-Der ausgegebene Link und QR-Code funktionieren genau wie die aus dem Einstellungsdialog — nur einmal verwendbar, mit Ablaufzeit und widerrufbar.
-
-Um eine Desktop-App zu koppeln, öffne den ausgegebenen Link auf dem Rechner, auf dem sie läuft. Die App fragt nach und verbindet sich dann. Auf macOS:
-
-```bash
-open 'openchamber://connect?v=2&p=...'
-```
-
-## Verwandt
-
-- [Private Relay](/private-relay/) — wie "Anywhere"-Verbindungen funktionieren
-- [Mobile Apps](/mobile/) — die iOS- oder Android-App installieren
-- [Remote Instances](/remote-instances/) — die Desktop-App per SSH oder Link mit Servern verbinden
-- [Remote access](/troubleshooting/remote-access/) — wenn sich ein Gerät nicht verbinden kann
+Auf einem Server ohne Oberfläche erzeugt `openchamber connect-url --port 3000 --qr` einen QR-Code. Nutze `--relay` für Zugriff von unterwegs oder starte den Server mit `--lan` für Zugriff aus dem Heimnetz. Siehe [Hilfe beim Zugriff von außen](/de/troubleshooting/remote-access/).

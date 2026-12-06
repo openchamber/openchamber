@@ -27,6 +27,14 @@ The control tool can list projects and model preferences, search the model catal
 - When the checkout looks busy, for example another session works on the same branch, the agent may offer to move its own session into a new worktree. It moves after you agree, and takes along only the files it changed.
 - The tools cannot delete sessions or worktrees, register project paths, run arbitrary shell commands, or call arbitrary URLs.
 
+## Start a session on another machine
+
+[Add the machine](/remote-instances/) and [prepare the project there](/projects-on-machines/) first. Ask the agent to start a session on a named machine, for example, "Start a session on studio and ask it to review the README." Give file paths relative to the project so the session can find them in its own checkout.
+
+Ask for **Auto** to pick the eligible machine with the most free agent slots. This computer can also be eligible. The result says **Auto chose** followed by the machine's name, or **Auto chose this computer**.
+
+The control tool uses `session.create` with `target: { kind: 'node', node: 'studio' }` for a named machine or `target: { kind: 'auto' }` for Auto. A [workflow can place its agents on machines too](/workflows/#run-agents-on-other-machines).
+
 ## Turn the tools on or off
 
 Open **Settings → General → OpenChamber Tools** and change **Agent control tool** or **Agent schedule tool**; each switches on its own. If you had turned the control tool off before scheduling became its own tool, the schedule tool starts off too. The change reaches running sessions on their next turn, without a restart. If your own environment already sets `OPENCODE_CONFIG`, it applies once the managed OpenCode server restarts.
