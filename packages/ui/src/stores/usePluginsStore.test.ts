@@ -97,6 +97,10 @@ const resetStore = () => {
 
 const registryCalls = (): FetchCall[] => fetchCalls.filter((call) => String(call.input).includes('/api/config/plugins/registry'));
 
+const registryParams = (callIndex = 0): URLSearchParams => (
+  new URL(String(registryCalls()[callIndex]?.input), 'http://localhost').searchParams
+);
+
 const requestBody = (callIndex: number): unknown => {
   const init = fetchCalls[callIndex]?.init;
   return init?.body ? JSON.parse(String(init.body)) : undefined;
@@ -315,9 +319,45 @@ describe('usePluginsStore', () => {
 
     await usePluginsStore.getState().loadRegistryInfo();
 
-    expect(String(fetchCalls[0]?.input)).toContain('specs=foo%401');
+    expect(registryParams().getAll('spec')).toEqual(['foo@1']);
     expect(usePluginsStore.getState().registryInfo['foo@1']?.kind).toBe('npm-ok');
     expect(usePluginsStore.getState().isLoadingRegistry).toBe(false);
+  });
+
+  test('loadRegistryInfo asks for a path entry by its resolved path', async () => {
+    const pathEntry: PluginEntry = {
+      ...entry,
+      id: 'config:user:relative',
+      spec: '../plugins/memory',
+      parsedKind: 'path',
+      resolvedPath: '/workspace/plugins/memory',
+    };
+    usePluginsStore.setState({ entries: [pathEntry] });
+    queueFetchResponses([
+      jsonResponse({
+        results: [{ kind: 'path-ok', spec: '/workspace/plugins/memory', absolutePath: '/workspace/plugins/memory' }],
+      }),
+    ]);
+
+    await usePluginsStore.getState().loadRegistryInfo();
+
+    expect(registryParams().getAll('spec')).toEqual(['/workspace/plugins/memory']);
+    expect(usePluginsStore.getState().registryInfo['/workspace/plugins/memory']?.kind).toBe('path-ok');
+  });
+
+  test('loadRegistryInfo keeps a resolved path with punctuation in one parameter', async () => {
+    const pathKey = '/workspace/plugins/name, with space';
+    usePluginsStore.setState({
+      entries: [{ ...entry, id: 'config:user:punctuated', spec: '../plugins/name, with space', parsedKind: 'path', resolvedPath: pathKey }],
+    });
+    queueFetchResponses([
+      jsonResponse({ results: [{ kind: 'path-ok', spec: pathKey, absolutePath: pathKey }] }),
+    ]);
+
+    await usePluginsStore.getState().loadRegistryInfo();
+
+    expect(registryParams().getAll('spec')).toEqual([pathKey]);
+    expect(usePluginsStore.getState().registryInfo[pathKey]?.kind).toBe('path-ok');
   });
 
   test('loadRegistryInfo force adds refresh flag', async () => {
@@ -328,12 +368,12 @@ describe('usePluginsStore', () => {
     expect(String(fetchCalls[0]?.input)).toContain('refresh=true');
   });
 
-  test('loadRegistryInfo accepts explicit comma-joined specs', async () => {
+  test('loadRegistryInfo sends each explicit spec as its own parameter', async () => {
     queueFetchResponses([jsonResponse({ results: [] })]);
 
     await usePluginsStore.getState().loadRegistryInfo({ specs: ['x@1', 'y@2'] });
 
-    expect(String(fetchCalls[0]?.input)).toContain('specs=x%401,y%402');
+    expect(registryParams().getAll('spec')).toEqual(['x@1', 'y@2']);
   });
 
   test('loadRegistryInfo skips empty specs and clears loading flag', async () => {
@@ -376,8 +416,40 @@ describe('usePluginsStore', () => {
 
     expect(result.ok).toBe(true);
     expect(registryCalls()).toHaveLength(1);
-    expect(String(registryCalls()[0]?.input)).toContain('specs=new-plugin%401');
-    expect(String(registryCalls()[0]?.input)).toContain('refresh=true');
+    expect(registryParams().getAll('spec')).toEqual(['new-plugin@1']);
+    expect(registryParams().get('refresh')).toBe('true');
+  });
+
+  test('createEntry refreshes the new entry in its own scope', async () => {
+    const spec = '../plugins/shared';
+    const userEntry: PluginEntry = {
+      ...entry,
+      id: 'config:user:shared',
+      spec,
+      parsedKind: 'path',
+      resolvedPath: '/config/plugins/shared',
+      scope: 'user',
+    };
+    const projectEntry: PluginEntry = {
+      ...entry,
+      id: 'config:project:shared',
+      spec,
+      parsedKind: 'path',
+      resolvedPath: '/project/.opencode/plugins/shared',
+      scope: 'project',
+    };
+    usePluginsStore.setState({ entries: [userEntry] });
+    queueFetchResponses([
+      jsonResponse(okMutationPayload),
+      jsonResponse({ entries: [userEntry, projectEntry], files: [] }),
+      jsonResponse({ results: [{ kind: 'path-ok', spec: projectEntry.resolvedPath, absolutePath: projectEntry.resolvedPath }] }),
+    ]);
+
+    const result = await usePluginsStore.getState().createEntry({ spec, scope: 'project' });
+    await flushPluginFollowUps();
+
+    expect(result.ok).toBe(true);
+    expect(registryParams().getAll('spec')).toEqual([projectEntry.resolvedPath]);
   });
 
   test('updateEntry success refreshes changed spec with force', async () => {
@@ -389,8 +461,45 @@ describe('usePluginsStore', () => {
 
     expect(result.ok).toBe(true);
     expect(registryCalls()).toHaveLength(1);
-    expect(String(registryCalls()[0]?.input)).toContain('specs=plugin-b%402');
-    expect(String(registryCalls()[0]?.input)).toContain('refresh=true');
+    expect(registryParams().getAll('spec')).toEqual(['plugin-b@2']);
+    expect(registryParams().get('refresh')).toBe('true');
+  });
+
+  test('updateEntry refreshes the updated entry in its own scope', async () => {
+    const nextSpec = './plugins/next';
+    const projectEntry: PluginEntry = {
+      ...entry,
+      id: 'config:project:shared',
+      spec: './plugins/shared',
+      parsedKind: 'path',
+      resolvedPath: '/project/.opencode/plugins/shared',
+      scope: 'project',
+    };
+    const userEntry: PluginEntry = {
+      ...entry,
+      id: 'config:user:next',
+      spec: nextSpec,
+      parsedKind: 'path',
+      resolvedPath: '/config/plugins/next',
+      scope: 'user',
+    };
+    const updatedProjectEntry: PluginEntry = {
+      ...projectEntry,
+      spec: nextSpec,
+      resolvedPath: '/project/.opencode/plugins/next',
+    };
+    usePluginsStore.setState({ entries: [projectEntry, userEntry] });
+    queueFetchResponses([
+      jsonResponse(okMutationPayload),
+      jsonResponse({ entries: [userEntry, updatedProjectEntry], files: [] }),
+      jsonResponse({ results: [{ kind: 'path-ok', spec: updatedProjectEntry.resolvedPath, absolutePath: updatedProjectEntry.resolvedPath }] }),
+    ]);
+
+    const result = await usePluginsStore.getState().updateEntry(projectEntry.id, { spec: nextSpec });
+    await flushPluginFollowUps();
+
+    expect(result.ok).toBe(true);
+    expect(registryParams().getAll('spec')).toEqual([updatedProjectEntry.resolvedPath]);
   });
 
   test('updateEntry success refreshes existing spec when spec unchanged', async () => {
@@ -401,7 +510,7 @@ describe('usePluginsStore', () => {
     await flushPluginFollowUps();
 
     expect(result.ok).toBe(true);
-    expect(String(registryCalls()[0]?.input)).toContain('specs=plugin-a');
+    expect(registryParams().getAll('spec')).toEqual(['plugin-a']);
   });
 
   test('deleteEntry success removes deleted spec from registryInfo', async () => {
@@ -412,6 +521,38 @@ describe('usePluginsStore', () => {
 
     expect(result.ok).toBe(true);
     expect(usePluginsStore.getState().registryInfo[entry.spec]).toBe(undefined);
+  });
+
+  test('deleteEntry keeps a registry key a remaining entry still uses', async () => {
+    const sharedPath = '/config/plugins/shared';
+    const userEntry: PluginEntry = {
+      ...entry,
+      id: 'config:user:shared',
+      spec: '../plugins/shared',
+      parsedKind: 'path',
+      resolvedPath: sharedPath,
+      scope: 'user',
+    };
+    const projectEntry: PluginEntry = {
+      ...entry,
+      id: 'config:project:shared',
+      spec: sharedPath,
+      parsedKind: 'path',
+      resolvedPath: sharedPath,
+      scope: 'project',
+    };
+    usePluginsStore.setState({
+      entries: [userEntry, projectEntry],
+      registryInfo: {
+        [sharedPath]: { kind: 'path-missing', spec: sharedPath, absolutePath: sharedPath },
+      },
+    });
+    queueFetchResponses([jsonResponse(okMutationPayload), jsonResponse({ entries: [projectEntry], files: [] })]);
+
+    const result = await usePluginsStore.getState().deleteEntry(userEntry.id);
+
+    expect(result.ok).toBe(true);
+    expect(usePluginsStore.getState().registryInfo[sharedPath]?.kind).toBe('path-missing');
   });
 
   test('updateToLatest updates npm-ok entry to latest version', async () => {

@@ -7,12 +7,12 @@ import { usePluginsStore } from '@/stores/usePluginsStore';
 
 interface RegistryBannerProps {
   entryId: string;
-  spec: string;
+  registryKey: string;
 }
 
-export const RegistryBanner: React.FC<RegistryBannerProps> = ({ entryId, spec }) => {
+export const RegistryBanner: React.FC<RegistryBannerProps> = ({ entryId, registryKey }) => {
   const { t } = useI18n();
-  const info = usePluginsStore((s) => s.registryInfo[spec]);
+  const info = usePluginsStore((s) => s.registryInfo[registryKey]);
   const updateToLatest = usePluginsStore((s) => s.updateToLatest);
 
   const [isUpdating, setIsUpdating] = React.useState(false);
