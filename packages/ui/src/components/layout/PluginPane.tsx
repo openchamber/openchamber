@@ -236,7 +236,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
   const typography = useHostTypography();
   const device = useHostDevice();
   const ready = React.useMemo<HostReadyContext>(() => {
-    const features: NonNullable<HostReadyContext['features']> = { openSessionAnchor: true };
+    const features: NonNullable<HostReadyContext['features']> = { openSessionAnchor: true, urlSchemes: true };
     if (guest?.storageId && globalThis.indexedDB) features.deviceStorage = true;
     if (surface === 'status' && onStatusControls) features.statusControls = true;
     if (!popoverHost && !popover && !headless && !isVSCodeRuntime()
@@ -719,7 +719,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
         openUrl: (url) => openGuestUrl(
           url,
           directoryRef.current || effectiveDirectoryRef.current || null,
-          !isVSCodeRuntime() && !isMobileSurfaceRuntime(),
+          !isVSCodeRuntime() && !isMobileSurfaceRuntime(), activeGuest,
         ),
         openSurface: (mode, options) => openGuestFrameSurface(mode, directoryRef.current || effectiveDirectoryRef.current || null, activeGuest, options),
         writeClipboard: async (text) => {

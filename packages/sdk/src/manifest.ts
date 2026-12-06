@@ -3,6 +3,8 @@ import type { DeclaredGuestCapability } from './capabilities.ts';
 import type { SourceControlCapabilities } from './source-control-capabilities.ts';
 import type { TrackerCapabilities } from './tracker-capabilities.ts';
 export type { TrackerCapabilities } from './tracker-capabilities.ts';
+import type { ParseManifestErrorCode } from './parse-errors.ts';
+export type { ParseManifestErrorCode } from './parse-errors.ts';
 import type { FileEditorContribution } from './file-editor.ts';
 import { GUEST_STATUS_SOURCE_INTERVAL_DEFAULT, type StatusSectionSource } from './status-view.ts';
 import type { PublicSessionEvents, SessionEventsContribution } from './session-events.ts';
@@ -513,6 +515,7 @@ export {
 } from './capabilities.ts';
 
 export const GUEST_ORIGINS_MAX = 8;
+export { GUEST_URL_SCHEMES_MAX, isAppUrlScheme } from './external-addresses.ts';
 
 export const GUEST_FILESYSTEM_PATTERNS_MAX = 16;
 export const GUEST_FILESYSTEM_PATTERN_MAX = 256;
@@ -587,6 +590,7 @@ export type OpenChamberContributes = {
   service?: ServiceContribution;
   filesystem?: string[];
   origins?: string[];
+  urlSchemes?: string[];
   actions?: GuestActionContribution[];
   commands?: GuestCommandContribution[];
   tools?: GuestToolContribution[];
@@ -677,44 +681,6 @@ export type OpenChamberManifest = {
   engines?: OpenChamberEngines;
   contributes: OpenChamberContributes;
 };
-
-export type ParseManifestErrorCode =
-  | 'not-object'
-  | 'missing-openchamber'
-  | 'unsupported-api-version'
-  | 'invalid-engines'
-  | 'invalid-version'
-  | 'missing-panel'
-  | 'invalid-panel'
-  | 'invalid-panel-id'
-  | 'invalid-panel-name'
-  | 'invalid-panel-icon'
-  | 'invalid-panel-entry'
-  | 'invalid-background'
-  | 'invalid-attach'
-  | 'invalid-page'
-  | 'invalid-status-section'
-  | 'invalid-session-events'
-  | 'invalid-session-control'
-  | 'invalid-instructions'
-  | 'invalid-marks'
-  | 'invalid-provider-accounts'
-  | 'invalid-skills'
-  | 'invalid-opencode-plugin'
-  | 'invalid-mentions'
-  | 'invalid-blocks'
-  | 'invalid-links'
-  | 'invalid-waits'
-  | 'invalid-capabilities'
-  | 'invalid-integration'
-  | 'invalid-service'
-  | 'invalid-filesystem'
-  | 'invalid-origins'
-  | 'invalid-actions'
-  | 'invalid-commands'
-  | 'invalid-tools'
-  | 'invalid-provider-logos'
-  | 'invalid-file-editors';
 
 export type ParseManifestFailure = {
   ok: false;

@@ -56,6 +56,14 @@ describe('effectiveGrants', () => {
     expect(effectiveGrants(['origins'], undefined, approved)).toEqual([]);
   });
 
+  test('a URL scheme added in an update is not approved until the user approves the new list', () => {
+    const approved = guestGrantScope({ urlSchemes: ['slack'] });
+    expect(approved).toEqual({ urlSchemes: ['slack'] });
+    expect(effectiveGrants(['urlSchemes'], approved, guestGrantScope({ urlSchemes: ['slack'] }))).toEqual(['urlSchemes']);
+    expect(effectiveGrants(['urlSchemes'], approved, guestGrantScope({ urlSchemes: ['slack', 'zoommtg'] }))).toEqual([]);
+    expect(effectiveGrants(['urlSchemes'], undefined, approved)).toEqual([]);
+  });
+
   test('never counts a scoped grant without a recorded scope', () => {
     expect(effectiveGrants(granted, undefined, guestGrantScope(guest))).toEqual(['prompt']);
   });
