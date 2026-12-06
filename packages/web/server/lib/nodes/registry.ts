@@ -64,7 +64,7 @@ export const mergeRoutes = (fresh: NodeRoute[], existing: NodeRoute[]) => {
   return [...merged.filter((route) => route.kind !== 'relay'), ...merged.filter((route) => route.kind === 'relay')];
 };
 
-type StoredFile = { version: 1; nodes: NodeRecord[] } | { version: 1; claims: Record<string, string> } | Record<string, { token: string }>;
+type StoredFile = { version: 1; nodes: NodeRecord[] } | { version: 1; claims: Record<string, string> } | { version: 1; delegations: object[] } | Record<string, { token: string }>;
 
 export const writePrivate = async (filePath: string, value: StoredFile) => {
   await fs.promises.mkdir(path.dirname(filePath), { recursive: true, mode: 0o700 });

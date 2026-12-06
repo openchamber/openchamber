@@ -120,12 +120,13 @@ export interface UpstreamSessionIndexOptions {
   ownsDirectory: (directory: string, key: string) => boolean;
   codes: SessionDropCodes;
   keepClaimsUntilForgotten?: boolean;
-  onClaimsChange?: () => void;
+  onClaimsChange?: (change: 'added' | 'released') => void;
+  onDeleted?: ((key: string, sessionId: string) => void) | null;
   quietDrop?: <Payload>(code: string, payload: Payload) => boolean;
   logger?: { warn?: (message: string) => void };
 }
 
-export function createUpstreamSessionIndex({ logTag, describe, ownsDirectory, codes, keepClaimsUntilForgotten = false, onClaimsChange = () => undefined, quietDrop = () => false, logger = console }: UpstreamSessionIndexOptions) {
+export function createUpstreamSessionIndex({ logTag, describe, ownsDirectory, codes, keepClaimsUntilForgotten = false, onClaimsChange = () => undefined, onDeleted = null, quietDrop = () => false, logger = console }: UpstreamSessionIndexOptions) {
   const hostIds = new Map<unknown, boolean>();
   const lists = new Map<string, UpstreamSessionList>();
   const claims = new Map<unknown, string>();
@@ -133,10 +134,10 @@ export function createUpstreamSessionIndex({ logTag, describe, ownsDirectory, co
   const claim = <Id>(id: Id, key: string) => {
     if (claims.get(id) === key) return;
     claims.set(id, key);
-    onClaimsChange();
+    onClaimsChange('added');
   };
   const unclaim = <Id>(id: Id) => {
-    if (claims.delete(id)) onClaimsChange();
+    if (claims.delete(id)) onClaimsChange('released');
   };
 
   const dropClaimedRecord = <Id>(id: Id) => {
@@ -176,6 +177,22 @@ export function createUpstreamSessionIndex({ logTag, describe, ownsDirectory, co
     for (const [id, owner] of claims) if (owner === key) unclaim(id);
   };
 
+  const claimEntries = () => {
+    const entries: Array<[string, string]> = [];
+    for (const [id, key] of claims) {
+      const parsed = idSchema.safeParse(id);
+      if (parsed.success) entries.push([parsed.data, key]);
+    }
+    return entries;
+  };
+
+  const release = (key: string, sessionId: string) => {
+    if (claims.get(sessionId) !== key) return;
+    unclaim(sessionId);
+    const entry = lists.get(key);
+    if (entry) entry.records = entry.records.filter((record) => optionalSessionField(record, 'id') !== sessionId);
+  };
+
   const ownership = (key: string): UpstreamOwnership => ({ key, ownsDirectory, isHostSessionId, codes });
 
   return {
@@ -194,10 +211,6 @@ export function createUpstreamSessionIndex({ logTag, describe, ownsDirectory, co
       const filtered = filterUpstreamSessionRecords({ ...ownership(key), records, claimedBy, adapt });
       logDropped(key, filtered.dropped);
       if (!keepClaimsUntilForgotten) releaseClaims(key);
-      else if (complete) {
-        const listed = new Set(records.map((record) => optionalSessionField(record, 'id')));
-        for (const [id, owner] of claims) if (owner === key && !listed.has(id)) unclaim(id);
-      }
       for (const record of filtered.records) claim(requiredSessionFields(record, 'id').id, key);
       const entry = entryOf(key);
       entry.records = filtered.records;
@@ -227,7 +240,12 @@ export function createUpstreamSessionIndex({ logTag, describe, ownsDirectory, co
         logger.warn?.(`${logTag} dropped an event of ${describe(key)}: ${codes.claimed}`);
         return false;
       }
-      if (idSchema.safeParse(sessionID).success && fields.type === 'session.created') claim(sessionID, key);
+      const id = idSchema.safeParse(sessionID);
+      if (id.success && fields.type === 'session.created') claim(id.data, key);
+      if (id.success && fields.type === 'session.deleted' && claimedBy(id.data) === key) {
+        if (onDeleted) onDeleted(key, id.data);
+        else release(key, id.data);
+      }
       return true;
     },
     sessionDropCode<Id, Directory = null>(key: string, sessionId: Id, directory: Directory | null = null) {
@@ -237,20 +255,17 @@ export function createUpstreamSessionIndex({ logTag, describe, ownsDirectory, co
       if ((claimedBy(sessionId) ?? key) !== key) return codes.claimed;
       return null;
     },
-    claimEntries() {
-      const entries: Array<[string, string]> = [];
-      for (const [id, key] of claims) {
-        const parsed = idSchema.safeParse(id);
-        if (parsed.success) entries.push([parsed.data, key]);
-      }
-      return entries;
-    },
+    claimEntries,
     restoreClaims(entries: Array<[string, string]>) {
       for (const [id, key] of entries) if (!claims.has(id) && !hostIds.has(id)) claims.set(id, key);
     },
     claimKeys() {
       return new Set(claims.values());
     },
+    claimedIdsOf(key: string) {
+      return claimEntries().filter(([, owner]) => owner === key).map(([id]) => id);
+    },
+    release,
     snapshot() {
       return Array.from(lists.values(), (entry) => ({ key: entry.key, state: entry.state, records: entry.records, conflicts: entry.conflicts }));
     },

@@ -24,6 +24,14 @@ export const REFUSED_ACROSS_BOUNDARY_ROUTES = Object.freeze(['/api/fs/preview', 
 
 export const LOCAL_DESKTOP_ROUTES = Object.freeze(['/api/fs/reveal']);
 
+const INTERNAL_NODE_ROUTES = [
+  '/api/openchamber/node/workflow-agent',
+  '/api/openchamber/node/outbox',
+  '/api/openchamber/node/slots',
+  '/api/openchamber/node/satellite',
+  '/api/openchamber/node/projects/files',
+];
+
 const READ_METHODS = new Set(['GET', 'HEAD']);
 
 export interface NodeRouteRefusal {
@@ -32,10 +40,17 @@ export interface NodeRouteRefusal {
   message: string;
 }
 
+export const INTERNAL_NODE_REFUSAL: NodeRouteRefusal = {
+  status: 403,
+  code: 'hub_internal_only',
+  message: 'Only the hub itself can send this request to a machine.',
+};
+
 const matchesRoute = (pathname: string, route: string) => pathname === route || pathname.startsWith(`${route}/`);
 
 export const classifyNodeRoute = (method: string, pathname: string): NodeRouteRefusal | null => {
   const lower = pathname.toLowerCase();
+  if (INTERNAL_NODE_ROUTES.some((route) => matchesRoute(lower, route))) return INTERNAL_NODE_REFUSAL;
   if (HOST_ONLY_ROUTES.some((route) => matchesRoute(lower, route))) {
     return { status: 403, code: 'host_only_route', message: 'This route exists on the hub only and is not forwarded to a machine.' };
   }

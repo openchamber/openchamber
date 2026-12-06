@@ -1,5 +1,6 @@
 import { OpenChamberControlError } from '../openchamber-control/error.js';
 import { asNonEmptyString } from '../shared/guards.js';
+import { satelliteWorktreeInput } from '../node-self/satellite.js';
 
 interface PullRequestInput {
   number: number;
@@ -70,7 +71,7 @@ export const assertExistingBranchAvailable = async (
   );
 };
 
-export const resolveWorktreeInput = (payload: WorktreeRequestPayload): WorktreeInput | null => {
+const resolveWorktreeInput = (payload: WorktreeRequestPayload): WorktreeInput | null => {
   if (!isWorktreeFields(payload?.worktree)) return null;
   const fields = payload.worktree;
   const existingBranch = asNonEmptyString(fields.existingBranch);
@@ -97,3 +98,5 @@ export const resolveWorktreeInput = (payload: WorktreeRequestPayload): WorktreeI
   if (isBoolean(payload.setUpstream)) input.setUpstream = payload.setUpstream;
   return input;
 };
+
+export const resolveWorktreeInputIn = async (payload: WorktreeRequestPayload, directory: string) => satelliteWorktreeInput(directory, resolveWorktreeInput(payload));

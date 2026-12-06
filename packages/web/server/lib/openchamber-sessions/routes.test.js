@@ -8,6 +8,7 @@ import { createSessionKnowledgeRuntime, KNOWLEDGE_ENTRY_KEYS } from '../session-
 import { findInstalledGuest } from '../guests/catalog.js';
 import { extensionsPersistPath, writeExtensionPaths } from '../guests/persist.js';
 import { withSessionLocation } from './session-location-gate.js';
+import { createRemoteChildren } from '../openchamber-control/remote-children.js';
 
 const createWorktreeMock = vi.fn(async () => ({
   head: 'abc123',
@@ -1625,6 +1626,48 @@ describe('openchamber session routes', () => {
     expect(response.body.sessionId).toBe('ses_123');
     expect(response.body.promptDispatched).toBe(true);
     expect(sessionPromptMock).toHaveBeenCalledWith({ sessionID: 'ses_123', text: 'Run this' });
+  });
+
+  it.each(['rejected', 'after admission', 'unknown admission'])('keeps the created delegation address when the prompt fails: %s', async (failure) => {
+    const service = createOpenChamberSessionService({
+      archiveStore: createMemoryArchiveStore(),
+      sessionMetadataStore: createMemorySessionMetadataStore(),
+      readSettingsFromDiskMigrated: async () => ({ projects: [{ id: 'proj_1', path: '/repo/app' }] }),
+      sanitizeProjects: (projects) => projects,
+      validateDirectoryPath: async (directory) => ({ ok: true, directory }),
+      buildOpenCodeUrl: (route) => `http://opencode.test${route}`,
+      getOpenCodeAuthHeaders: () => ({}),
+      waitForOpenCodeReady: vi.fn(async () => undefined),
+      createSessionGoal: async () => undefined,
+    });
+    const released = vi.fn();
+    const detach = vi.fn(async () => undefined);
+    const unregister = vi.fn(async () => undefined);
+    const children = createRemoteChildren({
+      reserveSlot: async () => ({ bind: () => {}, release: released }),
+      register: async () => ({ id: 'dispatch-test' }),
+      unregister,
+      detach,
+    });
+    if (failure === 'after admission') {
+      sessionSyntheticMock.mockImplementation(async (input) => {
+        if (input.metadata?.source !== 'openchamber-operator-child') throw new Error('could not add goal reminder');
+        return { id: 'msg_synthetic' };
+      });
+    } else if (failure === 'rejected') {
+      sessionPromptMock.mockRejectedValue(Object.assign(new Error('Invalid prompt'), { _tag: 'InvalidRequestError' }));
+    } else {
+      sessionPromptMock.mockRejectedValue(new Error('response lost'));
+    }
+    const payload = { directory: '/repo/app', prompt: 'Run this', model: 'openai/gpt-5.5', goal: failure === 'after admission' };
+    const answer = await children.run('session.create', {
+      ...payload, requireSlot: true, remoteOwner: { sessionId: 'ses_parent' },
+    }, { hub: 'paired-hub', hubLabel: 'Laptop' }, (options) => service.create(payload, options));
+    expect(answer).toMatchObject({
+      sessionId: 'ses_123', directory: '/repo/app', promptDispatched: failure === 'after admission', promptError: expect.any(String),
+    });
+    if (failure === 'unknown admission') expect(answer.promptAdmission).toBe('unknown');
+    for (const undo of [released, detach, unregister]) expect(undo).toHaveBeenCalledTimes(failure === 'rejected' ? 1 : 0);
   });
 
   it('rejects a successful HTML response instead of reporting the prompt as dispatched', async () => {

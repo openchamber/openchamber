@@ -1,7 +1,8 @@
 import express from 'express';
 import { OPENCHAMBER_PROJECT_ACTIONS_ACTIONS, OPENCHAMBER_TERMINAL_ACTIONS } from './actions.js';
 import { asControlError } from './error.js';
-import type { Application } from '../shared/http-contracts.js';
+import type { Application, Request } from '../shared/http-contracts.js';
+import type { HubCaller } from '../node-self/routes.js';
 import type { ControlInput } from './contracts.js';
 import type { createLaterPages } from './later-pages.js';
 import type { createOpenChamberControlService } from './service.js';
@@ -10,6 +11,7 @@ import type { ControlErrorDetails } from './error.js';
 export interface ControlRoutesOptions {
   controlService: Pick<ReturnType<typeof createOpenChamberControlService>, 'execute' | 'answerPage' | 'secretFields' | 'answerSecret' | 'forgetSavedSecret'>;
   laterPages?: Pick<ReturnType<typeof createLaterPages>, 'load' | 'snapshot'> | null;
+  hubCallerOf?: (req: Request) => Promise<HubCaller | null>;
 }
 
 interface ControlRequestFields {
@@ -26,7 +28,7 @@ const AGENT_TOOL_ONLY_ACTIONS = new Map<string, string>([
   ...OPENCHAMBER_PROJECT_ACTIONS_ACTIONS.map((action): [string, string] => [action, 'openchamber_actions']),
 ]);
 
-export const registerOpenChamberControlRoutes = (app: Application, { controlService, laterPages = null }: ControlRoutesOptions) => {
+export const registerOpenChamberControlRoutes = (app: Application, { controlService, laterPages = null, hubCallerOf = async () => null }: ControlRoutesOptions) => {
   app.post('/api/openchamber/control', express.json({ limit: '1mb' }), async (req, res) => {
     const controller = new AbortController();
     const abortOnDisconnect = () => {
@@ -45,11 +47,13 @@ export const registerOpenChamberControlRoutes = (app: Application, { controlServ
       const input = isControlInput(requestInput)
         ? requestInput
         : {};
-      const data = await controlService.execute(action, input, body?.contextDirectory, { signal: controller.signal });
+      const hubCaller = await hubCallerOf(req);
+      const data = await controlService.execute(action, input, body?.contextDirectory, hubCaller ? { signal: controller.signal, hubCaller } : { signal: controller.signal });
       return res.json(data);
     } catch (error) {
       const controlError = asControlError(error, 'OpenChamber control action failed');
       const failure: ControlErrorDetails & { error: string } = { error: controlError.message };
+      if (controlError.code !== undefined) failure.code = controlError.code;
       if (controlError.partial === true) {
         failure.partial = true;
         failure.partialAction = controlError.partialAction;

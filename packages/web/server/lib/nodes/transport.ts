@@ -44,6 +44,7 @@ export interface StreamRequest {
   headers?: OutgoingHttpHeaders;
   body?: Readable | Buffer | null;
   timeoutMs?: number;
+  signal?: AbortSignal | undefined;
 }
 
 export interface StreamAnswer {
@@ -133,21 +134,17 @@ const privateOnlyLookup = (hostname: string, options: dns.LookupOptions, callbac
 };
 
 const agentRequest = ({ agent, host, hostname, port, secure, privateOnly }: { agent: http.Agent; host: string; hostname: string; port: number; secure: boolean; privateOnly: boolean }) => (
-  { method = 'GET', path: requestPath, headers = {}, body = null, timeoutMs = 0 }: StreamRequest,
+  { method = 'GET', path: requestPath, headers = {}, body = null, timeoutMs, signal }: StreamRequest,
 ) => new Promise<StreamAnswer>((resolve, reject) => {
   const transport = secure ? https : http;
   const requestHeaders: OutgoingHttpHeaders = { ...headers, host, 'accept-encoding': 'identity' };
   if (Buffer.isBuffer(body)) requestHeaders['content-length'] = String(body.length);
-  const options: http.RequestOptions = { agent, hostname, port, method, path: requestPath, headers: requestHeaders };
+  const options: http.RequestOptions = { agent, hostname, port, method, path: requestPath, headers: requestHeaders, signal: nodeRequestSignal(timeoutMs, signal) };
   if (privateOnly) options.lookup = privateOnlyLookup;
   const request = transport.request(options, (response) => {
     resolve({ status: response.statusCode ?? 0, headers: response.headers, body: response });
   });
-  if (timeoutMs > 0) {
-    request.setTimeout(timeoutMs, () => request.destroy(new NodeError('node_unreachable', 'The machine did not answer in time')));
-  } else {
-    request.setTimeout(0);
-  }
+  request.setTimeout(0);
   request.on('error', (error) => reject(error instanceof NodeError ? error : new NodeError('node_unreachable', `The machine could not be reached: ${failureMessage(error)}`, { cause: failureCode(error) })));
   if (body instanceof Readable) {
     body.pipe(request);
@@ -156,6 +153,12 @@ const agentRequest = ({ agent, host, hostname, port, secure, privateOnly }: { ag
     request.end(body ?? undefined);
   }
 });
+
+export const nodeRequestSignal = (timeoutMs: number | undefined, signal?: AbortSignal) => {
+  if (!timeoutMs || timeoutMs < 0) return signal;
+  const deadline = AbortSignal.timeout(timeoutMs);
+  return signal ? AbortSignal.any([signal, deadline]) : deadline;
+};
 
 const directConnection = (url: string): RouteConnection => {
   const parsed = new URL(url);
@@ -210,20 +213,17 @@ export const openRouteConnection = (route: NodeRoute, context: RouteContext): Ro
   }
 };
 
-export const readAnswerText = (body: Readable, limit = MAX_ANSWER_BYTES) => new Promise<string>((resolve, reject) => {
+export const readAnswerText = async (body: Readable, limit = MAX_ANSWER_BYTES) => {
   const chunks: Buffer[] = [];
   let received = 0;
-  body.on('data', (chunk: Buffer) => {
-    received += chunk.length;
-    if (received > limit) {
-      body.destroy(new NodeError('node_answer_too_large', 'The machine sent more than the hub reads'));
-      return;
-    }
-    chunks.push(chunk);
-  });
-  body.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
-  body.on('error', reject);
-});
+  for await (const chunk of body) {
+    const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    received += bytes.length;
+    if (received > limit) throw new NodeError('node_answer_too_large', 'The machine sent more than the hub reads');
+    chunks.push(bytes);
+  }
+  return Buffer.concat(chunks).toString('utf8');
+};
 
 export const sendToNode = async (connection: RouteConnection, { method = 'GET', path: requestPath, headers = {}, body = null, timeoutMs }: NodeRequest): Promise<NodeAnswer> => {
   const payload = body === null ? null : Buffer.from(body, 'utf8');

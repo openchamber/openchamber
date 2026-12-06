@@ -38,7 +38,8 @@ const TrailCalls: React.FC<{ calls: { text: string; running: boolean }[] }> = ({
 );
 
 const AgentLane: React.FC<{ run: WorkflowRun; agent: WorkflowAgent; onSelect: () => void }> = ({ run, agent, onSelect }) => {
-  const trail = useWorkflowAgentTrail(agent.sessionId, run.directory, BOARD_CALLS, false);
+  const agentDirectory = agent.directory ?? run.directory;
+  const trail = useWorkflowAgentTrail(agent.sessionId, agentDirectory, BOARD_CALLS, false);
   const look = workflowAgentLook(agent.state);
   return (
     <button type="button" onClick={onSelect} className="oc-tile oc-tile-hover flex w-full min-w-0 flex-col gap-1 rounded-lg px-3 py-2 text-start">
@@ -49,7 +50,7 @@ const AgentLane: React.FC<{ run: WorkflowRun; agent: WorkflowAgent; onSelect: ()
       </span>
       {agent.sessionId ? (
         <span className="w-full truncate typography-micro text-muted-foreground" dir="auto">
-          <SubagentActivityText childId={agent.sessionId} directory={run.directory} identity="" />
+          <SubagentActivityText childId={agent.sessionId} directory={agentDirectory} identity="" />
         </span>
       ) : null}
       {trail.calls.length > 0 ? <span className="w-full"><TrailCalls calls={trail.calls} /></span> : null}
@@ -60,11 +61,12 @@ const AgentLane: React.FC<{ run: WorkflowRun; agent: WorkflowAgent; onSelect: ()
 const AgentFocus: React.FC<{ run: WorkflowRun; agent: WorkflowAgent; directory: string | null; onBack: () => void }> = ({ run, agent, directory, onBack }) => {
   const { t } = useI18n();
   const openChildSession = useOpenChildSession(directory);
-  const trail = useWorkflowAgentTrail(agent.sessionId, run.directory, DETAIL_CALLS, true);
+  const agentDirectory = agent.directory ?? run.directory;
+  const trail = useWorkflowAgentTrail(agent.sessionId, agentDirectory, DETAIL_CALLS, true);
   const look = workflowAgentLook(agent.state);
   const tokens = workflowAgentTokens(agent);
   const sessionId = agent.sessionId;
-  useAgentSessionHistory(sessionId, run.directory);
+  useAgentSessionHistory(sessionId, agentDirectory);
   const facts = [agent.phase, agent.model?.slice(agent.model.indexOf('/') + 1), tokens !== null && !agent.replayed ? t('workflows.panel.summary.tokens', { tokens: formatTelemetryTokens(tokens) }) : null].filter(Boolean);
   return (
     <div className="flex flex-col gap-3">
@@ -92,7 +94,7 @@ const AgentFocus: React.FC<{ run: WorkflowRun; agent: WorkflowAgent; directory: 
           <p className="whitespace-pre-wrap break-words typography-meta text-foreground/90" dir="auto">{trail.text}</p>
         </section>
       ) : null}
-      <AgentDetails run={run} agent={agent} inset={false} onOpenSession={sessionId ? () => openChildSession(sessionId, agent.label) : null} />
+      <AgentDetails run={run} agent={agent} inset={false} onOpenSession={sessionId ? () => openChildSession(sessionId, agent.label, agent.directory) : null} />
     </div>
   );
 };

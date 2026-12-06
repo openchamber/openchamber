@@ -38,4 +38,18 @@ export const REMOTE_MACHINE_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     descriptionKey: 'settings.machines.slots.info',
     keywords: ['agent slots', 'concurrency', 'capacity', 'simultaneous sessions'],
   },
+  {
+    id: 'machines.auto-local',
+    page: 'machines',
+    titleKey: 'settings.machines.autoLocal.label',
+    descriptionKey: 'settings.machines.autoLocal.info',
+    keywords: ['auto', 'delegation', 'this computer', 'agent slots'],
+  },
+  {
+    id: 'machines.projects-folder',
+    page: 'machines',
+    titleKey: 'settings.machines.projectsFolder.label',
+    descriptionKey: 'settings.machines.projectsFolder.info',
+    keywords: ['satellite', 'clone', 'projects folder', 'kept ready'],
+  },
 ];

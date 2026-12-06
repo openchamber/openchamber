@@ -1,4 +1,8 @@
-export const NODE_CAPABILITIES = Object.freeze(['node.hub.v1']);
+import { createSlotReservations } from './slots.js';
+import type { SlotReservations } from './slots.js';
+import type { SatelliteStatus } from './satellite.js';
+
+export const NODE_CAPABILITIES = Object.freeze(['node.hub.v1', 'node.delegation.v1', 'node.satellite.v1']);
 
 const GIB = 1024 ** 3;
 
@@ -17,7 +21,7 @@ export interface NodeStatus {
   capabilities: string[];
   slots: NodeSlots;
   models: string[];
-  satellite: [];
+  satellite: SatelliteStatus[];
 }
 
 const MAX_SLOTS = 64;
@@ -39,6 +43,8 @@ export interface NodeStatusDependencies {
   readSessionStates: () => Readonly<Record<string, { status: string }>>;
   readSessionParent: (sessionId: string) => Promise<string | null>;
   readModels: () => Promise<string[]>;
+  readSatellite?: () => SatelliteStatus[];
+  reservations?: SlotReservations;
 }
 
 export function createNodeStatusReader(dependencies: NodeStatusDependencies) {
@@ -55,17 +61,24 @@ export function createNodeStatusReader(dependencies: NodeStatusDependencies) {
     }
   };
 
-  const countBusyRoots = async () => {
-    const busy = Object.entries(dependencies.readSessionStates())
+  const reservations = dependencies.reservations ?? createSlotReservations();
+
+  const busyIds = () => Object.entries(dependencies.readSessionStates())
       .filter(([, state]) => BUSY_STATES.has(state.status))
       .map(([sessionId]) => sessionId);
-    const roots = await Promise.all(busy.map(async (sessionId) => (await parentOf(sessionId)) === null));
-    return roots.filter(Boolean).length;
-  };
 
   const readSlots = async (): Promise<NodeSlots> => {
     const total = (await dependencies.readSlotSetting()) ?? defaultSlotCount(dependencies.machine());
-    const busy = await countBusyRoots();
+    const resolved = new Map<string, string | null>();
+    let busySessions = busyIds();
+    for (;;) {
+      const unknown = busySessions.filter((id) => !resolved.has(id));
+      if (unknown.length === 0) break;
+      await Promise.all(unknown.map(async (id) => { resolved.set(id, await parentOf(id)); }));
+      busySessions = busyIds();
+    }
+    const roots = new Set(busySessions.filter((id) => resolved.get(id) === null));
+    const busy = roots.size + reservations.outstanding(roots);
     return { total, busy, free: Math.max(0, total - busy) };
   };
 
@@ -78,8 +91,17 @@ export function createNodeStatusReader(dependencies: NodeStatusDependencies) {
     capabilities: [...NODE_CAPABILITIES],
     slots: await readSlots(),
     models: await dependencies.readModels().catch(() => []),
-    satellite: [],
+    satellite: dependencies.readSatellite?.() ?? [],
   });
 
-  return { read, readSlots };
+  const claimSlot = async (owner: string, sessionId: string) => {
+    const reservation = await reservations.reserve(readSlots, `${owner}/${sessionId}`);
+    reservation.bind(sessionId);
+  };
+
+  return {
+    read, readSlots, claimSlot,
+    releaseSlot: (owner: string, sessionId: string) => reservations.release(`${owner}/${sessionId}`),
+    reserveSlot: () => reservations.reserve(readSlots),
+  };
 }

@@ -2,6 +2,7 @@ import type { Server } from 'node:http';
 import type { Socket } from 'node:net';
 import { isBoolean } from '../shared/object-guards.js';
 import { stopActiveCommands } from '../fs/exec-command.js';
+import { finalWritesSettled } from '../nodes/final-writes.js';
 
 type Cleanup = () => void | Promise<void | object>;
 type Stop = { stop: Cleanup };
@@ -165,6 +166,7 @@ export const createGracefulShutdownRuntime = (dependencies: ShutdownDependencies
       () => getGuestSurfaceRuntime()?.stop(),
       () => getRealtimeProxyRuntime()?.stop(),
       () => getSpacesHost()?.close(),
+      finalWritesSettled,
       () => getRelayService()?.stop(),
       () => getDictationRuntime()?.stop(),
       stopFolderWatches,

@@ -13,6 +13,7 @@ export type SessionClaims = Array<[sessionId: string, nodeId: string]>;
 export interface ClaimsStore {
   load(): Promise<SessionClaims>;
   save(claims: SessionClaims): void;
+  saveNow(claims: SessionClaims): Promise<void>;
   flush(): Promise<void>;
 }
 
@@ -48,6 +49,10 @@ export function createClaimsStore({ directory, debounceMs = CLAIMS_WRITE_DEBOUNC
       if (parsed.success) return Object.entries(parsed.data.claims);
       logger.warn?.('[nodes] the saved session claims could not be read and are left out');
       return [];
+    },
+    saveNow(claims) {
+      pending = claims;
+      return flush();
     },
     save(claims) {
       pending = claims;

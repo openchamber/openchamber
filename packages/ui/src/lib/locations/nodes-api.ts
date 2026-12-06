@@ -2,11 +2,20 @@ import { z } from 'zod';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 
 const nodesPath = '/api/openchamber/nodes';
-const routeKind = z.enum(['direct', 'ssh']);
+const routeKind = z.enum(['direct', 'ssh', 'relay']);
 const slots = z.object({
   total: z.number().int().positive(),
   busy: z.number().int().nonnegative(),
   free: z.number().int().nonnegative(),
+});
+const satelliteProject = z.object({
+  identity: z.string(),
+  files: z.array(z.string()),
+  state: z.enum(['cloning', 'ready', 'needs_sign_in', 'failed', 'unknown', 'sending_files', 'files_refused', 'removing']),
+  directory: z.string().nullable(),
+  fetchedAt: z.string().nullable(),
+  error: z.string().nullable(),
+  refusedFiles: z.array(z.object({ path: z.string(), reason: z.string() })).optional(),
 });
 const machine = z.object({
   id: z.string(),
@@ -30,11 +39,13 @@ const machine = z.object({
     defaultBranch: z.string().nullable(),
     worktrees: z.array(z.object({ directory: z.string(), branch: z.string().nullable() })),
   })).nullable(),
+  satellite: z.array(satelliteProject).default([]),
   checkedAt: z.string().nullable(),
 });
 const serverError = z.object({ error: z.string(), code: z.string().optional() });
 
 export type Machine = z.infer<typeof machine>;
+export type SatelliteProject = z.infer<typeof satelliteProject>;
 export type AddMachineRequest =
   | { method: 'pairing'; link: string }
   | { method: 'password'; url: string; password?: string }
@@ -76,7 +87,7 @@ export function addMachine(input: AddMachineRequest) {
   });
 }
 
-export function updateMachine(id: string, input: { name: string } | { auto: boolean }) {
+export function updateMachine(id: string, input: { name: string } | { auto: boolean } | { slots: number }) {
   return request(machinePath(id), z.object({ ok: z.literal(true) }), {
     method: 'PATCH',
     body: JSON.stringify(input),
@@ -94,4 +105,38 @@ export function removeMachine(id: string) {
 export async function readAgentSlots(signal: AbortSignal): Promise<number> {
   const result = await request('/api/openchamber/node/status', z.object({ slots }), { signal });
   return result.slots.total;
+}
+
+const autoChoice = z.object({
+  target: z.discriminatedUnion('kind', [
+    z.object({ kind: z.literal('local') }),
+    z.object({ kind: z.literal('node'), nodeId: z.string(), name: z.string() }),
+  ]).nullable(),
+  directory: z.string().nullable().optional(),
+  passed: z.array(z.object({ name: z.string(), reason: z.string() })),
+});
+
+export type AutoChoice = z.infer<typeof autoChoice>;
+
+export function chooseAutoTarget(directory: string, model: string | null, signal?: AbortSignal) {
+  return request(`${nodesPath}/auto`, autoChoice, { method: 'POST', body: JSON.stringify({ directory, model }), signal });
+}
+
+export function changeAutoSlotClaim(claim: { project: string; directory: string; model: string | null; sessionId: string; release?: boolean }) {
+  return request(`${nodesPath}/auto/claim`, z.object({ ok: z.literal(true) }), { method: 'POST', body: JSON.stringify(claim) });
+}
+
+const satelliteAnswer = z.object({ satellite: z.array(satelliteProject) });
+
+export function bindSatelliteProject(id: string, input: { directory: string; files: string[] }) {
+  return request(`${machinePath(id)}/satellite`, satelliteAnswer, { method: 'PUT', body: JSON.stringify(input) });
+}
+
+export function unbindSatelliteProject(id: string, identity: string) {
+  return request(`${machinePath(id)}/satellite?identity=${encodeURIComponent(identity)}`, satelliteAnswer, { method: 'DELETE' });
+}
+
+export async function listSatelliteFiles(directory: string, signal: AbortSignal) {
+  const result = await request(`${nodesPath}/satellite/files?directory=${encodeURIComponent(directory)}`, z.object({ files: z.array(z.object({ path: z.string(), suggested: z.boolean() })) }), { signal });
+  return result.files;
 }

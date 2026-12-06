@@ -8,6 +8,8 @@ import { isAutoModel } from '../routing/defaults.js';
 import { resolveSessionDefaults } from '../scheduled-tasks/session-defaults.js';
 import type { SessionDefaultSettings } from '../scheduled-tasks/session-defaults.js';
 import type { AgentModelRef, WorkflowQuestionChange, WorkflowRuntimeOptions } from './contracts.js';
+import { createWorkflowAgentRouter } from './machine-agents.js';
+import type { MachineAgentPort } from './machine-agents.js';
 import { createWorkflowRuntime, lightenWorkflowRun } from './runtime.js';
 import { createWorkflowRunStore } from './store.js';
 import { PR_EVENT } from './triggers/meta.js';
@@ -38,11 +40,12 @@ interface WorkflowServicesOptions extends Pick<WorkflowRuntimeOptions, 'agentSes
   prWatch: ReturnType<typeof createPrWatchRuntime>;
   webhooks: ReturnType<typeof createWebhookServerOptions>;
   openCodeHub: { subscribeStatus: (subscriber: (status: GlobalStreamStatus) => void) => () => void };
+  machines?: () => MachineAgentPort | null;
 }
 
 const projectsSchema = z.array(z.object({ path: z.string(), defaultModel: z.unknown().optional(), defaultVariant: z.unknown().optional(), defaultAgent: z.unknown().optional() })).catch([]);
 
-export const createWorkflowServices = ({ dataDir, fsPromises, path, agentSessions, readSettings, extensionWaits, prWatch, pushQuestion, onQuestionChange, webhooks: webhookOptions, openCodeHub, ...options }: WorkflowServicesOptions) => {
+export const createWorkflowServices = ({ dataDir, fsPromises, path, agentSessions: localAgentSessions, machines, readSettings, extensionWaits, prWatch, pushQuestion, onQuestionChange, webhooks: webhookOptions, openCodeHub, ...options }: WorkflowServicesOptions) => {
   const defaultsOf = async (directory: string) => {
     const settings = await readSettings().catch(() => null);
     const project = projectsSchema.parse(settings?.projects).find((entry) => entry.path === directory) ?? null;
@@ -53,6 +56,7 @@ export const createWorkflowServices = ({ dataDir, fsPromises, path, agentSession
     return { model, agent };
   };
 
+  const agentSessions = machines ? createWorkflowAgentRouter({ local: localAgentSessions, machines }) : localAgentSessions;
   const runtime = createWorkflowRuntime({
     ...options,
     webhooksForcedReadOnly: webhookOptions.forcesReadOnly,

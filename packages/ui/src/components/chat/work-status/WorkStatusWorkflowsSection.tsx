@@ -125,7 +125,7 @@ export const WorkStatusWorkflowsSection: React.FC<Props> = ({ sessionId, directo
         label={agent.label}
         labelDir="auto"
         tooltip={agent.error ?? agent.preview}
-        onClick={sessionOf ? () => openChildSession(sessionOf, agent.label) : undefined}
+        onClick={sessionOf ? () => openChildSession(sessionOf, agent.label, agent.directory) : undefined}
         ariaLabel={[t('chat.workStatus.workflow.openAgent', { name: agent.label }), t(look.labelKey)].join('. ')}
         value={agent.state === 'failed' || agent.replayed ? (
           <WorkStatusValue tone={agent.state === 'failed' ? 'error' : 'muted'}>

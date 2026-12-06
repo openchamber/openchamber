@@ -25,3 +25,6 @@ export const failureCode = <Failure,>(error: Failure): string | null => {
 const ERROR_TEXT_CHARACTERS = 300;
 
 export const shortText = (text: string) => text.replace(/\s+/g, ' ').trim().slice(0, ERROR_TEXT_CHARACTERS);
+
+const ROUTE_REFUSALS = new Set(['node_refused', 'server_mismatch', 'https_required', 'relay_not_allowed']);
+export const isRouteRefusal = (code: string | null) => code !== null && ROUTE_REFUSALS.has(code);

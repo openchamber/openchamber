@@ -46,12 +46,13 @@ import { registerRoutingPromptRewrite, registerRoutingRoutes } from '../routing/
 import { registerConfigEntityRoutes } from '../opencode/config-entity-routes.js';
 import { createFeatureFolderWatches } from './feature-folder-watches.js';
 import { registerSettingsUtilityRoutes } from './core-routes.js';
-import { registerThemeRoutes } from '../appearance/theme-routes.js';
-import type { ThemeRoutesRuntime } from '../appearance/theme-routes.js';
+import { registerThemeRoutes, type ThemeRoutesRuntime } from '../appearance/theme-routes.js';
+import { identifyHubCaller } from '../nodes/wiring.js';
 import { registerProjectIconRoutes } from '../appearance/project-icon-routes.js';
 import { registerProviderLogoRoutes } from '../appearance/provider-logo-routes.js';
 import { registerScheduledTaskRoutes } from '../scheduled-tasks/routes.js';
 import { fillScheduledWorktreeBridge } from '../scheduled-tasks/worktree-bridge.js';
+import { shareWorktreeCreation } from '../node-self/satellite.js';
 import { createTrackedItemsService } from '../tracked-items/service.js';
 import { createProviderReadCache } from '../provider-read-cache/index.js';
 import { createTrackedItemReaders } from '../tracked-items/readers.js';
@@ -466,7 +467,7 @@ export const createFeatureRoutesRuntime = (dependencies: FeatureRuntimeDependenc
       sessionService: openChamberSessionService,
     });
 
-    registerOpenChamberControlRoutes(app, { controlService: openChamberControlService, laterPages: laterPagesRuntime });
+    registerOpenChamberControlRoutes(app, { controlService: openChamberControlService, laterPages: laterPagesRuntime, hubCallerOf: identifyHubCaller });
     if (workflowRuntime) registerWorkflowRoutes(app, workflowRuntime);
 
     registerMarkdownImageGrantRoutes(app, {
@@ -887,7 +888,7 @@ export const createFeatureRoutesRuntime = (dependencies: FeatureRuntimeDependenc
         console.warn('Failed to load extension notification channels:', error?.message ?? error);
       });
     }
-    gitWorktreeCreation = registerGitRoutes(app, {
+    gitWorktreeCreation = shareWorktreeCreation(registerGitRoutes(app, {
       backfillIdentities: walkthroughBindingService.backfillConnectedIdentities,
       managedSshInventory,
       networkOperations,
@@ -904,7 +905,7 @@ export const createFeatureRoutesRuntime = (dependencies: FeatureRuntimeDependenc
       emitWorktreeChanged: ({ directories, at }) => {
         broadcastToEventClients({ type: 'openchamber:worktree-changed', properties: { directories, at } });
       },
-    });
+    }));
     registerTrackerRoutes(app, { registry: trackers });
     registerLinearRoutes(app);
     fillScheduledWorktreeBridge(routeDependencies.scheduledWorktreeBridge, {

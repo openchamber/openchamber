@@ -10,6 +10,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MAX_TRANSLATED_BODY_BYTES, createNodeDispatcher } from './dispatcher.js';
 import { BODY_PATH_FIELDS } from './path-fields.js';
 import { createProjectIdFromKey, nodeKeyOf } from './paths.js';
+import { sendToNode } from './transport.js';
+import { projectDelegatedParent } from './projection.js';
 
 const NODE = 'a1b2c3d4e5f6';
 const OTHER = '0f0f0f0f0f0f';
@@ -65,6 +67,7 @@ const requester = {
 beforeAll(async () => {
   machineServer = await listen(machineHandler);
   const dispatcher = createNodeDispatcher({
+    project: (_nodeId, record) => projectDelegatedParent(record, (id) => id === 'ses_delegated' ? 'ses_parent' : null),
     nodes: {
       isKnown: async (nodeId) => nodeId === NODE,
       reachOf: () => reach,
@@ -158,6 +161,29 @@ describe('routing', () => {
     expect((await send('/api/openchamber/sessions/ses_local/metadata')).status).toBe(299);
   });
 
+  it('returns the projected parent on a single session read and raw metadata to compare and set', async () => {
+    const id = 'ses_delegated';
+    const rawMetadata = { openchamber: { kind: 'operator-child', remoteOwner: { hub: 'hub-id', hubLabel: 'Hub', sessionId: 'ses_untrusted' } } };
+    const viewMetadata = { openchamber: { kind: 'operator-child', parentID: 'ses_parent' } };
+    holders.set(id, NODE);
+    machine.answer = (req) => ({
+      status: 200, headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(req.url.includes('/metadata') ? { metadata: rawMetadata } : { id, metadata: rawMetadata }),
+    });
+    try {
+      expect((await send(`/api/session/${id}`)).json()).toMatchObject({ metadata: viewMetadata });
+      const metadataPath = `/api/openchamber/sessions/${id}/metadata`;
+      expect((await send(metadataPath)).json()).toEqual({ metadata: rawMetadata });
+      const written = await send(`${metadataPath}/compare-and-set`, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ expected: rawMetadata, patch: {} }),
+      });
+      expect(written.json()).toEqual({ metadata: rawMetadata, viewMetadata });
+      expect(JSON.parse(machine.seen[0].body.toString()).expected).toEqual(rawMetadata);
+    } finally {
+      machine.answer = null;
+    }
+  });
+
   it('sends a request by id to the owner confirmed after the wait, not the one first guessed', async () => {
     holders.set('ses_moved', OTHER);
     confirmed.set('ses_moved', NODE);
@@ -197,6 +223,37 @@ describe('routing', () => {
 });
 
 describe('policy', () => {
+  it.each([
+    ['POST', '/api/openchamber/node/workflow-agent', {}],
+    ['GET', '/api/openchamber/node/outbox'],
+    ['POST', '/api/openchamber/node/outbox/ack', {}],
+    ['PUT', '/api/openchamber/node/slots', { total: 2 }],
+    ['PUT', '/api/openchamber/node/satellite/projects', { projects: [] }],
+    ['PUT', '/api/openchamber/node/satellite/files', { files: [] }],
+    ['POST', '/api/openchamber/node/projects/files', { files: [] }],
+    ['POST', '/api/openchamber/control', { action: 'session.create', input: { remoteOwner: { sessionId: 'ses_parent' } } }],
+    ['POST', '/api/OpenChamber/Control/', { action: 'session.create', input: { requireSlot: false } }],
+  ])('reserves %s %s for the internal port', async (method, pathname, payload) => {
+    const body = payload === undefined ? undefined : JSON.stringify(payload);
+    const headers = { 'content-type': 'application/json' };
+    const answer = await send(`${pathname}?directory=${encodeURIComponent(key('/repo'))}`, { method, headers, body });
+    expect(answer.status).toBe(403);
+    expect(answer.json().code).toBe('hub_internal_only');
+    expect(machine.seen).toHaveLength(0);
+
+    const internal = await sendToNode({ request: (call) => requester.request(NODE, call) }, { method, path: pathname, headers: { authorization: `Bearer ${TOKEN}` }, body });
+    expect(internal.status).toBe(200);
+    expect(machine.seen[0].headers.authorization).toBe(`Bearer ${TOKEN}`);
+  });
+
+  it('still forwards a regular control request', async () => {
+    const body = { action: 'session.status', input: { sessionId: 'ses_machine' } };
+    const answer = await send(`/api/openchamber/control?directory=${encodeURIComponent(key('/repo'))}`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+    });
+    expect(answer.status).toBe(200);
+    expect(JSON.parse(machine.seen[0].body.toString('utf8'))).toEqual(body);
+  });
   const directory = `directory=${encodeURIComponent(key('/a'))}`;
 
   it('keeps hub-only routes on the hub', async () => {

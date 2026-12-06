@@ -982,6 +982,15 @@ describe('OpenChamber control service', () => {
         .rejects.toMatchObject({ statusCode: 404, message: 'Session not found: abc' });
     });
 
+    it('confirms deletion to a hub even when the deleted session no longer supplies a directory', async () => {
+      const { service, client } = createService();
+      client.session.get.mockRejectedValue(tagged('SessionNotFoundError', 'gone'));
+      client.session.list.mockResolvedValue({ data: [] });
+      await expect(service.execute('session.status', { sessionId: 'ses_deleted' }, undefined, {
+        hubCaller: { hub: 'hub-id', hubLabel: 'Laptop' },
+      })).rejects.toMatchObject({ statusCode: 404, code: 'session_not_found' });
+    });
+
     it.each(reads)('%s %j keeps a failed lookup apart from not found', async (action, extra) => {
       const { service, client } = createService();
       client.session.get.mockRejectedValue(new Error('connection refused'));

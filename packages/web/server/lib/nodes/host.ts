@@ -2,12 +2,14 @@ import { z } from 'zod';
 
 import { createNodeEnrollment, revokeOnNode } from './enroll.js';
 import type { EnrollRequest, HubIdentity } from './enroll.js';
-import { NodeError, failureCode } from './errors.js';
+import { NodeError, failureCode, isRouteRefusal } from './errors.js';
 import type { NodeRecord, NodeRegistry, NodeRoute } from './registry.js';
 import { chooseRoute } from './route-choice.js';
+import { bindingsOf, satelliteStatusSchema, satelliteViewsOf } from './satellites.js';
+import type { SatelliteView } from './satellites.js';
 import { createRelayTunnels } from './routes/relay.js';
 import type { RelayTunnels } from './routes/relay.js';
-import { openRouteConnection, parseJsonAnswer, sendToNode } from './transport.js';
+import { nodeRequestSignal, openRouteConnection, parseJsonAnswer, sendToNode } from './transport.js';
 import type { SocketTarget } from './upstream-socket.js';
 import type { RouteConnection, RouteContext, StreamRequest } from './transport.js';
 
@@ -36,6 +38,7 @@ const statusSchema = z.object({
   capabilities: z.array(z.string()),
   slots: slotsSchema,
   models: z.array(z.string()).optional().catch(undefined),
+  satellite: z.array(satelliteStatusSchema).optional().catch(undefined),
 });
 const projectSchema = z.object({
   directory: z.string(),
@@ -61,7 +64,7 @@ interface NodeState {
   failures: number;
   checkedAt: number | null;
   timer: ReturnType<typeof setTimeout> | null;
-  probing: Promise<void> | null;
+  probing: { complete: Promise<void>; route: Promise<void> } | null;
   connections: Map<string, RouteConnection>;
   controlConnected: boolean;
   wantedAt: number;
@@ -89,6 +92,7 @@ export interface NodeView {
   slots: NodeLiveStatus['slots'] | null;
   models: string[] | null;
   projects: NodeProjectEntry[] | null;
+  satellite: SatelliteView[];
   checkedAt: string | null;
 }
 
@@ -101,8 +105,23 @@ const routeLabel = (route: NodeRoute) => {
 };
 
 const isRelay = (route: NodeRoute) => route.kind === 'relay';
+const nodeTimedOut = () => new NodeError('node_unreachable', 'The machine did not answer in time');
 
-export function createNodesHost({ registry, hubIdentity, controlDirectory, installSpec, relayClient, relay: givenRelay, headstart, now = Date.now, logger = console, isBlocked }: {
+const withinDeadline = async <Result,>(signal: AbortSignal, work: () => Promise<Result>) => {
+  if (signal.aborted) throw nodeTimedOut();
+  let abort = () => {};
+  const expiry = new Promise<never>((_, reject) => {
+    abort = () => reject(nodeTimedOut());
+    signal.addEventListener('abort', abort, { once: true });
+  });
+  try {
+    return await Promise.race([work(), expiry]);
+  } finally {
+    signal.removeEventListener('abort', abort);
+  }
+};
+
+export function createNodesHost({ registry, hubIdentity, controlDirectory, installSpec, relayClient, relay: givenRelay, headstart, now = Date.now, logger = console, isBlocked, satelliteView = (node, status) => satelliteViewsOf(bindingsOf(node), status) }: {
   installSpec: () => string;
   registry: NodeRegistry;
   hubIdentity: () => Promise<HubIdentity>;
@@ -113,6 +132,7 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
   now?: () => number;
   logger?: Pick<Console, 'warn'>;
   isBlocked: () => boolean;
+  satelliteView?: (node: NodeRecord, status: NodeLiveStatus['satellite'] | null | undefined) => SatelliteView[];
 }) {
   const states = new Map<string, NodeState>();
   const listeners = new Set<(nodeId: string) => void>();
@@ -213,7 +233,7 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
 
   const isLive = (nodeId: string, state: NodeState) => !closed && states.get(nodeId) === state;
 
-  const probeOnce = async (nodeId: string, demand: boolean) => {
+  const probeOnce = async (nodeId: string, demand: boolean, routeFound: () => void) => {
     const node = (await registry.list()).find((entry) => entry.id === nodeId);
     if (!node || closed) {
       forget(nodeId);
@@ -249,6 +269,7 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
       state.errorCode = null;
       state.failures = 0;
       state.checkedAt = now();
+      routeFound();
       if (result.status && token && now() - state.projectsReadAt >= PROJECTS_MAX_AGE_MS) {
         state.projects = (await readProjects(result.connection, token).catch(() => null)) ?? state.projects;
         state.projectsReadAt = now();
@@ -264,8 +285,9 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
       schedule(nodeId, RELAY_RECHECK_MS);
       return;
     }
-    const last = choice.failures.at(-1) ?? null;
-    state.reach = choice.failures.some(({ error }) => ['node_refused', 'server_mismatch'].includes(failureCode(error) ?? '')) ? 'refused' : 'unreachable';
+    const refusal = choice.failures.find(({ error }) => isRouteRefusal(failureCode(error)));
+    const last = refusal ?? choice.failures.at(-1) ?? null;
+    state.reach = refusal ? 'refused' : 'unreachable';
     state.route = null;
     state.routeIndex = null;
     state.status = null;
@@ -277,14 +299,17 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
     if (`${state.reach}:${state.route}` !== before) changed(nodeId);
   };
 
-  const probe = (nodeId: string, demand: boolean) => {
+  const probe = (nodeId: string, demand: boolean, routeOnly = false) => {
     const state = stateOf(nodeId);
     if (!state.probing) {
-      state.probing = probeOnce(nodeId, demand).catch((error) => {
+      let routeFound = () => {};
+      const route = new Promise<void>((resolve) => { routeFound = resolve; });
+      const complete = probeOnce(nodeId, demand, routeFound).catch((error) => {
         logger.warn?.(`[nodes] probing machine ${nodeId} failed: ${failureCode(error) ?? 'error'}`);
-      }).finally(() => { state.probing = null; });
+      }).finally(() => { state.probing = null; routeFound(); });
+      state.probing = { complete, route };
     }
-    return state.probing;
+    return routeOnly ? state.probing.route : state.probing.complete;
   };
 
   const view = (node: NodeRecord): NodeView => {
@@ -306,6 +331,7 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
       slots: state?.status?.slots ?? null,
       models: state?.status?.models ?? null,
       projects: state?.projects ?? null,
+      satellite: satelliteView(node, state?.status?.satellite),
       checkedAt: state?.checkedAt ? new Date(state.checkedAt).toISOString() : null,
     };
   };
@@ -396,12 +422,25 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
     return connectionFor(state, route);
   };
 
-  const request = async (nodeId: string, { headers = {}, ...rest }: StreamRequest) => {
-    const connection = await currentConnection(nodeId);
-    if (!connection) throw new NodeError('node_unreachable', 'The machine cannot be reached right now');
-    const token = await registry.tokenOf(nodeId);
-    if (!token) throw new NodeError('node_refused', 'The hub holds no token for this machine');
-    return connection.request({ ...rest, headers: { ...headers, authorization: `Bearer ${token}` } });
+  const request = (nodeId: string, { headers = {}, timeoutMs, signal: parentSignal, ...rest }: StreamRequest) => {
+    const signal = nodeRequestSignal(timeoutMs, parentSignal);
+    const send = async () => {
+      let connection = await currentConnection(nodeId);
+      if (!connection && signal && !signal.aborted && !isBlocked() && (await readKnown()).some((node) => node.id === nodeId && (states.get(nodeId)?.probing || needsDemandProbe(node)))) {
+        await probeForDemand(nodeId, signal, true);
+        connection = await currentConnection(nodeId);
+      }
+      if (signal?.aborted) throw nodeTimedOut();
+      if (!connection) {
+        const state = states.get(nodeId);
+        throw new NodeError(state?.errorCode ?? 'node_unreachable', state?.error ?? 'The machine cannot be reached right now');
+      }
+      const token = await registry.tokenOf(nodeId);
+      if (signal?.aborted) throw nodeTimedOut();
+      if (!token) throw new NodeError('node_refused', 'The hub holds no token for this machine');
+      return connection.request({ ...rest, signal, headers: { ...headers, authorization: `Bearer ${token}` } });
+    };
+    return signal ? withinDeadline(signal, send) : send();
   };
 
   const openSocket = async (nodeId: string, target: Omit<SocketTarget, 'headers'>) => {
@@ -451,7 +490,20 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
 
   const liveOf = (nodeId: string) => {
     const state = states.get(nodeId);
-    return { reach: state?.reach ?? 'checking', route: state?.route ?? null, status: state?.status ?? null, projects: state?.projects ?? null };
+    return { reach: state?.reach ?? 'checking', route: state?.route ?? null, status: state?.status ?? null, projects: state?.projects ?? null, checkedAt: state?.checkedAt ?? null };
+  };
+
+  const probeForDemand = async (nodeId: string, signal: AbortSignal, routeOnly: boolean) => {
+    const probeAlreadyRunning = states.get(nodeId)?.probing;
+    if (signal.aborted) return;
+    await probe(nodeId, true, routeOnly);
+    const live = liveOf(nodeId);
+    if (probeAlreadyRunning && !signal.aborted && live.reach !== 'refused' && live.route === null) await probe(nodeId, true, routeOnly);
+  };
+  const demandStatus = async (nodeId: string, timeoutMs: number) => {
+    const signal = AbortSignal.timeout(timeoutMs);
+    await withinDeadline(signal, () => probeForDemand(nodeId, signal, false)).catch(() => undefined);
+    return signal.aborted ? null : liveOf(nodeId).status;
   };
 
   const onChange = (listener: (nodeId: string) => void) => {
@@ -464,7 +516,7 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
     known: readKnown,
     isKnown: async (nodeId: string) => (await readKnown()).some((entry) => entry.id === nodeId),
     reachOf: (nodeId: string) => states.get(nodeId)?.reach ?? null,
-    request, openSocket, hostOf, want, isWanted, setControlConnected, acceptStatus, liveOf, onChange,
+    request, openSocket, hostOf, want, isWanted, setControlConnected, acceptStatus, liveOf, demandStatus, onChange,
     tokenOf: (nodeId: string) => registry.tokenOf(nodeId),
     isBlocked,
   };

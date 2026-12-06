@@ -18,7 +18,7 @@ interface Change {
 }
 
 const samePair = (left: DispatchEntry, right: DispatchEntry) =>
-  left.sessionId === right.sessionId && left.parentSessionId === right.parentSessionId;
+  left.sessionId === right.sessionId && left.parentSessionId === right.parentSessionId && left.remoteOwner?.hub === right.remoteOwner?.hub;
 
 export function createDispatchResultStore({ filePath, entries, readFile, version, maxEntries }: StoreOptions) {
   const saved = new Map<string, DispatchEntry>();

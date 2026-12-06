@@ -10,7 +10,7 @@ import { bodyRouteOf, machinePathFor, translateBody, translateQuery } from './pa
 import { createAnswerRewriter, createLineRewriter } from './answer-rewriter.js';
 import type { AnswerPath } from './answer-rewriter.js';
 import { adaptSessionRecord, isUnderNodesRoot, keyOnNode, parseNodeKey, SESSION_ID_ROUTE } from './paths.js';
-import { classifyNodeRoute } from './policy.js';
+import { classifyNodeRoute, INTERNAL_NODE_REFUSAL } from './policy.js';
 import { admittedSessionOf, promptMessageIdOf, VIA_MESSAGE_HEADER } from './push-rule.js';
 import { NODE_ID } from './registry.js';
 
@@ -93,14 +93,16 @@ const REWRITTEN_ANSWERS: readonly { pattern: RegExp; paths: readonly AnswerPath[
 ]);
 
 const adaptsAnswer = (method: string, pathname: string) => ADAPTED_ROUTES.some((route) => route.method === method && route.pattern.test(pathname));
+const METADATA_WRITE = /^\/api\/openchamber\/sessions\/([^/]+)\/(?:metadata(?:\/compare-and-set)?|links)$/;
 
-export const adaptSessionAnswer = (nodeId: string) => (payload: JsonValue): JsonValue => {
-  if (Array.isArray(payload)) return payload.map((record) => adaptSessionRecord(nodeId, record));
+export const adaptSessionAnswer = (nodeId: string, project: (record: JsonValue) => JsonValue = (record) => record) => (payload: JsonValue): JsonValue => {
+  const adapt = (record: JsonValue) => project(adaptSessionRecord(nodeId, record));
+  if (Array.isArray(payload)) return payload.map(adapt);
   if (isJsonObject(payload) && Array.isArray(payload.data)) {
-    return { ...payload, data: payload.data.map((record) => adaptSessionRecord(nodeId, record)) };
+    return { ...payload, data: payload.data.map(adapt) };
   }
-  if (isJsonObject(payload) && isJsonObject(payload.data)) return { ...payload, data: adaptSessionRecord(nodeId, payload.data) };
-  return adaptSessionRecord(nodeId, payload);
+  if (isJsonObject(payload) && isJsonObject(payload.data)) return { ...payload, data: adapt(payload.data) };
+  return adapt(payload);
 };
 
 const answerRewriter = (nodeId: string, pathname: string, logger: { warn?: (message: string) => void }) => {
@@ -147,9 +149,10 @@ const translateDirectoryHeader = (req: DirectoryRequest, nodeId: string) => {
   return true;
 };
 
-export function createNodeDispatcher({ nodes, sessions, maxBodyBytes = MAX_TRANSLATED_BODY_BYTES, logger = console }: {
+export function createNodeDispatcher({ nodes, sessions, project = (_, record) => record, maxBodyBytes = MAX_TRANSLATED_BODY_BYTES, logger = console }: {
   nodes: NodeDispatcherNodes;
   sessions: NodeDispatcherSessions;
+  project?: (nodeId: string, record: JsonValue) => JsonValue;
   maxBodyBytes?: number;
   logger?: { warn?: (message: string) => void };
 }) {
@@ -234,8 +237,13 @@ export function createNodeDispatcher({ nodes, sessions, maxBodyBytes = MAX_TRANS
       stripCredentialQuery(url);
       delete req.headers[VIA_MESSAGE_HEADER];
       const bodyRoute = bodyRouteOf(method, url.pathname);
+      const control = method === 'POST' && /^\/api\/openchamber\/control\/?$/i.test(url.pathname);
+      if (control && req.headers['content-encoding'] && req.headers['content-encoding'] !== 'identity') {
+        answerFailure(res, 415, 'unsupported_encoding', 'Send machine control requests as uncompressed JSON.');
+        return;
+      }
       let body: Buffer | null = null;
-      if (bodyRoute && !req.readableEnded) {
+      if ((bodyRoute || control) && !req.readableEnded) {
         const raw = await readBody(req, maxBodyBytes);
         if (raw === null) {
           answerFailure(res, 413, 'body_too_large', 'This request body is larger than the hub reads for a machine.');
@@ -249,11 +257,16 @@ export function createNodeDispatcher({ nodes, sessions, maxBodyBytes = MAX_TRANS
             answerFailure(res, 400, 'invalid_body', 'This request body is not JSON.');
             return;
           }
+          if (control && isJsonObject(parsed) && isJsonObject(parsed.input)
+              && (Object.hasOwn(parsed.input, 'remoteOwner') || Object.hasOwn(parsed.input, 'requireSlot'))) {
+            answerFailure(res, INTERNAL_NODE_REFUSAL.status, INTERNAL_NODE_REFUSAL.code, INTERNAL_NODE_REFUSAL.message);
+            return;
+          }
           if (admittedSessionOf(method, url.pathname) !== null) {
             const messageId = promptMessageIdOf(parsed);
             if (messageId) req.headers[VIA_MESSAGE_HEADER] = messageId;
           }
-          const translated = translateBody(nodeId, bodyRoute, parsed);
+          const translated = bodyRoute ? translateBody(nodeId, bodyRoute, parsed) : { ok: true as const, body: parsed };
           if (!translated.ok) {
             answerFailure(res, outsideNode.status, outsideNode.code, outsideNode.message);
             return;
@@ -263,9 +276,17 @@ export function createNodeDispatcher({ nodes, sessions, maxBodyBytes = MAX_TRANS
           body = raw;
         }
       }
+      const projectRecord = (record: JsonValue) => project(nodeId, record);
+      const metadataSessionId = method === 'POST' ? METADATA_WRITE.exec(url.pathname)?.[1] : undefined;
+      const adaptMetadata = (payload: JsonValue): JsonValue => {
+        if (!isJsonObject(payload) || payload.metadata === undefined) return payload;
+        const projected = projectRecord({ id: metadataSessionId, metadata: payload.metadata });
+        if (!isJsonObject(projected) || projected.metadata === undefined || projected.metadata === payload.metadata) return payload;
+        return { ...payload, viewMetadata: projected.metadata };
+      };
       await forwarder.forward(req, res, nodeId, url.pathname, url.search, {
         body,
-        adaptJson: adaptsAnswer(method, url.pathname) ? adaptSessionAnswer(nodeId) : null,
+        adaptJson: metadataSessionId ? adaptMetadata : adaptsAnswer(method, url.pathname) ? adaptSessionAnswer(nodeId, projectRecord) : null,
         rewriteAnswer: answerRewriter(nodeId, url.pathname, logger),
       });
     })().catch((error) => {

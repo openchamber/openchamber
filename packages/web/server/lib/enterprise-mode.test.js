@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   allowedPermissionMode,
   areRemoteMachinesBlocked,
+  areRemoteMachineFilesBlocked,
   areWebhooksBlocked,
   isCredentialListRequest,
   isEnterpriseMode,
@@ -66,6 +67,7 @@ describe('enterprise policy', () => {
       allowNetworkAccess: false,
       allowWebhooks: false,
       remoteMachines: true,
+      remoteMachineFiles: true,
       allowedExtensions: [],
       allowLocalExtensions: false,
       opencodeBinary: null,
@@ -102,6 +104,7 @@ describe('enterprise policy', () => {
       allowNetworkAccess: false,
       allowWebhooks: false,
       remoteMachines: false,
+      remoteMachineFiles: false,
       allowedExtensions: [],
       allowLocalExtensions: false,
       opencodeBinary: null,
@@ -264,6 +267,17 @@ describe('enterprise policy', () => {
     it('stay off when the policy file is broken', () => {
       expect(areRemoteMachinesBlocked(machine({ [LINUX_POLICY]: '{"remoteMachines": true' }))).toBe(true);
     });
+
+    it('take project files only where the machines are allowed and the policy does not forbid files', () => {
+      expect(areRemoteMachineFilesBlocked(machine({}))).toBe(false);
+      expect(areRemoteMachineFilesBlocked(machine({ [LINUX_POLICY]: '{"remoteMachineFiles": false}' }))).toBe(true);
+      expect(areRemoteMachineFilesBlocked(machine({ [LINUX_POLICY]: '{"remoteMachines": false, "remoteMachineFiles": true}' }))).toBe(true);
+      expect(areRemoteMachineFilesBlocked(machine({ [LINUX_POLICY]: '{"enterpriseMode": true, "remoteMachines": true}' }))).toBe(true);
+      expect(areRemoteMachineFilesBlocked(machine({ [LINUX_POLICY]: '{"enterpriseMode": true, "remoteMachines": true, "remoteMachineFiles": true}' }))).toBe(false);
+      expect(areRemoteMachineFilesBlocked(machine({}, { env: { OPENCHAMBER_ENTERPRISE_MODE: '1', OPENCHAMBER_ALLOW_REMOTE_MACHINES: '1' } }))).toBe(true);
+      expect(areRemoteMachineFilesBlocked(machine({}, { env: { OPENCHAMBER_ENTERPRISE_MODE: '1', OPENCHAMBER_ALLOW_REMOTE_MACHINES: '1', OPENCHAMBER_ALLOW_REMOTE_MACHINE_FILES: '1' } }))).toBe(false);
+      expect(areRemoteMachineFilesBlocked(machine({ [LINUX_POLICY]: '{"remoteMachineFiles": true' }))).toBe(true);
+    });
   });
 
   describe('webhooks', () => {
@@ -370,7 +384,7 @@ describe('enterprise policy', () => {
     }));
     expect(policy).toEqual({
       enterpriseMode: true, source: 'policy-file', organization: 'Acme', policyError: null, networkAccessBlocked: true, opencodeBinary: null,
-      permissionModes: null, permissionDefaultMode: null, workflows: { enabled: true, autoApprove: null, webhooksReadOnly: false }, remoteMachines: false,
+      permissionModes: null, permissionDefaultMode: null, workflows: { enabled: true, autoApprove: null, webhooksReadOnly: false }, remoteMachines: false, remoteMachineFiles: false,
     });
   });
 

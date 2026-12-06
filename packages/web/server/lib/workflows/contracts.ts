@@ -2,7 +2,9 @@ import type fs from 'node:fs/promises';
 import type pathModule from 'node:path';
 
 import type { DispatchOutcome } from '../dispatch-results/runtime.js';
+import type { WorkTarget } from '../nodes/delegation.js';
 import { isPlainObject, isString } from '../shared/guards.js';
+import type { JsonValue } from '../shared/json-values.js';
 import type { summarizeRun } from './engine/report.js';
 import type { createLimiter } from './limiter.js';
 import type { runWorkflowSandbox } from './sandbox.js';
@@ -15,8 +17,46 @@ export interface AgentModelRef {
   variant?: string;
 }
 
-interface WorkflowAgentSessions {
-  start: (input: {
+export interface AgentPlacement {
+  nodeId: string;
+  name: string;
+  directory: string;
+}
+
+export type WorkflowTurnOutcome = DispatchOutcome & { answer?: { value: unknown } | undefined };
+
+export interface TurnUsage {
+  model: string | null;
+  usage: NonNullable<WorkflowAgent['usage']>;
+}
+
+export interface DeliveredTurn {
+  entryId: string;
+  nodeId: string;
+  requestId?: string | undefined;
+  runId: string;
+  agentKey: string;
+  turn: string;
+  outcome: WorkflowTurnOutcome;
+  usage: TurnUsage | null;
+}
+
+interface TurnAddress {
+  runId?: string | undefined;
+  agentKey?: string | undefined;
+  schema?: WorkflowSchema | undefined;
+  requestId?: string | undefined;
+  readDelivered?: (sessionId: string, afterIdleId: string | null) => WorkflowTurnOutcome | undefined;
+}
+
+export interface PromptAdmission {
+  id: string;
+  afterIdleId?: string | null | undefined;
+  beforePrompt: (afterIdleId: string | null) => Promise<void>;
+}
+
+export interface WorkflowAgentSessions {
+  start: (input: TurnAddress & {
     directory: string;
     parentSessionId: string | null;
     runId?: string;
@@ -27,20 +67,31 @@ interface WorkflowAgentSessions {
     model?: string | undefined;
     allowTools?: string[];
     readOnly?: boolean;
+    remoteOwner?: { hub: string; hubLabel: string } | undefined;
+    target?: WorkTarget | undefined;
     text: string;
     signal: AbortSignal;
     onSession: (id: string) => void | Promise<void>;
     onPrompt?: (afterIdleId: string | null) => void | Promise<void>;
-  }) => Promise<{ sessionId: string; outcome: DispatchOutcome }>;
-  followUp: (input: { directory: string; sessionId: string; text: string; signal: AbortSignal; onPrompt?: (afterIdleId: string | null) => void | Promise<void> }) => Promise<DispatchOutcome>;
-  attach: (input: { directory: string; sessionId: string; afterIdleId: string | null; signal: AbortSignal }) => Promise<DispatchOutcome>;
-  interrupt: (directory: string, sessionId: string) => Promise<void>;
-  readUsage: (input: { directory: string; sessionId: string }) => Promise<{
-    model: string | null;
-    usage: NonNullable<WorkflowAgent['usage']>;
-  } | null>;
+    onPlaced?: (placement: AgentPlacement | null) => void | Promise<void>;
+    beforeStart?: (nodeId: string | null) => Promise<void>;
+    onSlotRefused?: () => Promise<void>;
+    placement?: AgentPlacement | undefined;
+    acquireTarget?: (nodeId: string | null) => Promise<() => void>;
+    createId?: string | undefined;
+    existingForkId?: string | undefined;
+    beforeFork?: () => Promise<void>;
+    admission?: PromptAdmission;
+  }) => Promise<{ sessionId: string; outcome: WorkflowTurnOutcome }>;
+  followUp: (input: TurnAddress & { directory: string; sessionId: string; text: string; signal: AbortSignal; onPrompt?: (afterIdleId: string | null) => void | Promise<void>; admission?: PromptAdmission }) => Promise<WorkflowTurnOutcome>;
+  attach: (input: TurnAddress & { directory: string; sessionId: string; afterIdleId: string | null; signal: AbortSignal }) => Promise<WorkflowTurnOutcome>;
+  interrupt: (directory: string, sessionId: string) => Promise<boolean>;
+  cancelAdmission?: (directory: string, requestId: string) => Promise<void>;
+  admissionMachineKnown?: (directory: string) => Promise<boolean>;
+  readUsage: (input: { directory: string; sessionId: string }) => Promise<TurnUsage | null>;
   createSession: (input: { directory: string; title: string }) => Promise<string>;
   sessionGone: (input: { directory: string; sessionId: string; signal: AbortSignal }) => Promise<boolean>;
+  takeTurn?: (nodeId: string, turn: string, outcome: WorkflowTurnOutcome) => void;
 }
 
 export type WorkflowText = Pick<string, 'length' | 'slice'>;
@@ -56,9 +107,10 @@ interface AgentOptionsInput {
   agent?: unknown;
   model?: unknown;
   schema?: unknown;
+  target?: unknown;
 }
 
-export type AgentOptions = Pick<WorkflowAgent, 'agent' | 'model'> & { id?: string; forkFrom?: string; label?: string; schema?: WorkflowSchema };
+export type AgentOptions = Pick<WorkflowAgent, 'agent' | 'model'> & { id?: string; forkFrom?: string; label?: string; schema?: WorkflowSchema; target?: WorkTarget };
 export type RunInput = { runId?: unknown };
 
 export interface WorkflowInput extends RunInput {
@@ -107,6 +159,7 @@ export interface AnswerSlot {
   submitted: boolean;
   value: unknown;
   onSubmit?: () => void;
+  saveAnswer?: (value: JsonValue) => Promise<void>;
 }
 
 export interface WorkflowAnswerValue {
@@ -128,6 +181,8 @@ export interface Execution {
   named: Map<string, NamedCall>;
   askWaiters: Map<string, (answer: WorkflowAnswerValue) => void>;
   stopReason: string | null;
+  stopCheckpoint?: Promise<void>;
+  stoppingAgents?: WorkflowAgent[];
   parkAs: 'waiting' | 'running' | null;
   parkedOn: Set<string>;
   parkTimer: ReturnType<typeof setTimeout> | null;
@@ -181,6 +236,7 @@ export interface WorkflowRuntimeOptions {
   sleep?: (duration: number) => Promise<void>;
   maxConcurrentAgents?: number;
   maxAgentsPerRun?: number;
+  cancellationRetryMs?: number;
   pid?: number;
   isProcessAlive?: (pid: number) => boolean;
   readProcessStart?: (pid: number) => Promise<string | null>;

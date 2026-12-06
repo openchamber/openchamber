@@ -6,14 +6,21 @@ import { Readable } from 'node:stream';
 import { describe, expect, it } from 'vitest';
 
 import { createClaimsStore } from './claims-store.js';
+import { finalWritesSettled, trackFinalWrite } from './final-writes.js';
 import { createNodeSessions, upstreamKeyOfNode } from './sessions.js';
+
+const until = async (done) => {
+  const deadline = Date.now() + 5_000;
+  while (!done() && Date.now() < deadline) await new Promise((resolve) => { setImmediate(resolve); });
+  expect(done()).toBe(true);
+};
 
 const A = 'a1b2c3d4e5f6';
 const B = '0f0f0f0f0f0f';
 const node = (id, name) => ({ id, name, serverId: `srv-${id}`, source: 'ssh', routes: [], clientId: 'c', auto: true, satellite: [], addedAt: '', lastSeenAt: null, last: null });
 const record = (id, directory) => ({ id, title: id, location: { directory, project: { id: 'x', directory } }, secret: 'dropped' });
 
-const standIn = ({ lists, reach = {}, known = [node(A, 'island'), node(B, 'box')], blocked = false }) => {
+const standIn = ({ lists, reach = {}, known = [node(A, 'island'), node(B, 'box')], blocked = false, holds = {}, paged = false }) => {
   const requests = [];
   const host = {
     known: async () => known,
@@ -25,7 +32,19 @@ const standIn = ({ lists, reach = {}, known = [node(A, 'island'), node(B, 'box')
     }),
     request: async (nodeId, request) => {
       requests.push({ nodeId, path: request.path });
-      return { status: 200, headers: { 'content-type': 'application/json' }, body: Readable.from([JSON.stringify({ data: lists[nodeId] ?? [] })]) };
+      const url = new URL(request.path, 'http://machine');
+      const all = lists[nodeId] ?? [];
+      const answer = (status, body) => ({ status, headers: { 'content-type': 'application/json' }, body: Readable.from([JSON.stringify(body)]) });
+      if (url.pathname.startsWith('/api/session/')) {
+        const sessionId = decodeURIComponent(url.pathname.slice('/api/session/'.length));
+        const found = all.find((entry) => entry.id === sessionId) ?? (holds[nodeId] ?? []).find((id) => id === sessionId);
+        return found ? answer(200, { id: sessionId }) : answer(404, { error: 'not found' });
+      }
+      if (!paged) return answer(200, { data: all });
+      const limit = Number(url.searchParams.get('limit'));
+      const start = Number(url.searchParams.get('cursor') ?? 0);
+      const data = all.slice(start, start + limit);
+      return answer(200, { data, cursor: { next: data.length > 0 ? String(start + data.length) : undefined } });
     },
     want: () => undefined,
     isBlocked: () => blocked,
@@ -77,22 +96,88 @@ describe('createNodeSessions', () => {
     lists[A] = [];
     now += 2_000;
     await sessions.mergeSessionList({ data: [] });
+    await until(() => sessions.holderOf('shared') === null);
+    now += 2_000;
+    await sessions.mergeSessionList({ data: [] });
     expect(sessions.holderOf('shared')).toBe(B);
     sessions.forget(B);
     expect(sessions.holderOf('shared')).toBeNull();
   });
 
   describe('claims across a hub restart', () => {
+    const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-claims-'));
+
+    it('keeps a claim missing from a complete scan while its holder still answers for it, as when an update moved it between pages', async () => {
+      const lists = { [A]: [], [B]: [record('ses_moved', '/b')] };
+      const clock = { now: 0 };
+      const again = hub(tmp(), { lists, holds: { [A]: ['ses_moved'] }, clock });
+      again.sessions.index.restoreClaims([['ses_moved', upstreamKeyOfNode(A)]]);
+      await again.sessions.mergeSessionList({ data: [] });
+      await until(() => again.requests.some((entry) => entry.path === '/api/session/ses_moved'));
+      clock.now += 2_000;
+      const merged = await again.sessions.mergeSessionList({ data: [] });
+      expect(again.sessions.holderOf('ses_moved')).toBe(A);
+      expect(merged.nodes.find((entry) => entry.id === B).conflicts).toBe(1);
+    });
+
+    it('releases a claim on the holder\'s own session.deleted, writing that down before anyone sees the change', async () => {
+      const directory = tmp();
+      const running = hub(directory, { lists: { [A]: [record('ses_deleted', '/a')], [B]: [] } });
+      await running.sessions.mergeSessionList({ data: [] });
+      await running.store.flush();
+      const holderWhenWritten = [];
+      const saveNow = running.store.saveNow;
+      running.store.saveNow = async (claims) => {
+        holderWhenWritten.push(running.sessions.holderOf('ses_deleted'));
+        await saveNow(claims);
+      };
+      expect(running.sessions.index.acceptEvent(upstreamKeyOfNode(B), { type: 'session.deleted', data: { sessionID: 'ses_deleted' } })).toBe(false);
+      expect(running.sessions.holderOf('ses_deleted')).toBe(A);
+      running.sessions.index.acceptEvent(upstreamKeyOfNode(A), { type: 'session.deleted', data: { sessionID: 'ses_deleted' } });
+      await until(() => running.sessions.holderOf('ses_deleted') === null);
+      expect(holderWhenWritten[0]).toBe(A);
+      expect(claimsAt(directory)).toEqual({});
+    });
+
+    it('finishes a scan on a short last page, though OpenCode always sends a next cursor', async () => {
+      const many = Array.from({ length: 250 }, (_, index) => record(`ses_${String(index).padStart(4, '0')}`, '/a'));
+      const running = hub(tmp(), { lists: { [A]: many, [B]: [] }, paged: true });
+      const merged = await running.sessions.mergeSessionList({ data: [] });
+      expect(merged.nodes.find((entry) => entry.id === A).state).toBe('complete');
+      expect(running.requests.filter((entry) => entry.nodeId === A)).toHaveLength(3);
+    });
+
+    it('checks a claim beyond a capped scan with its holder: kept while it answers, released only on 404', async () => {
+      const directory = tmp();
+      const many = Array.from({ length: 1_050 }, (_, index) => record(`ses_${String(index).padStart(4, '0')}`, '/a'));
+      const running = hub(directory, { lists: { [A]: many, [B]: [] }, paged: true });
+      running.sessions.index.restoreClaims([['ses_1040', upstreamKeyOfNode(A)], ['ses_gone', upstreamKeyOfNode(A)]]);
+      const merged = await running.sessions.mergeSessionList({ data: [] });
+      expect(merged.nodes.find((entry) => entry.id === A).state).toBe('partial');
+      await until(() => running.sessions.holderOf('ses_gone') === null);
+      expect(running.sessions.holderOf('ses_1040')).toBe(A);
+    });
+
+    it('writes the last claims down before shutdown finishes, also when the debounce has not fired', async () => {
+      const directory = tmp();
+      const running = hub(directory, { lists: { [A]: [record('ses_new', '/a')], [B]: [] }, debounceMs: 60_000 });
+      await running.sessions.mergeSessionList({ data: [] });
+      expect(claimsAt(directory)).toBeNull();
+      trackFinalWrite(running.sessions.flushClaims());
+      await finalWritesSettled();
+      expect(claimsAt(directory)).toEqual({ ses_new: A });
+    });
+
     const SESSION = 'ses_db842eb58ffej4xtizSBo0L7UR';
     const claimsAt = (directory) => {
       const file = path.join(directory, 'claims.json');
       return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')).claims : null;
     };
-    const hub = (directory, { lists, reach = {}, known } = {}) => {
-      const { host } = standIn({ lists, reach, known });
-      const store = createClaimsStore({ directory, debounceMs: 0, logger: { warn: () => undefined } });
-      const sessions = createNodeSessions({ host, hubHolds: async () => false, readHubProjects: async () => [], claimsStore: store, logger: { warn: () => undefined } });
-      return { sessions, store };
+    const hub = (directory, { lists, reach = {}, known, holds = {}, paged = false, debounceMs = 0, clock = { now: 0 } } = {}) => {
+      const { host, requests } = standIn({ lists, reach, known, holds, paged });
+      const store = createClaimsStore({ directory, debounceMs, logger: { warn: () => undefined } });
+      const sessions = createNodeSessions({ host, hubHolds: async () => false, readHubProjects: async () => [], claimsStore: store, logger: { warn: () => undefined }, now: () => clock.now });
+      return { sessions, store, requests };
     };
 
     it('keeps the machine that first listed an id as its holder after the hub restarts, even when the other machine is read first', async () => {
@@ -121,7 +206,7 @@ describe('createNodeSessions', () => {
       const restarted = hub(directory, { lists: { [B]: [record('ses_b', '/b')] }, known: [node(B, 'box')] });
       await restarted.sessions.mergeSessionList({ data: [] });
       expect(restarted.sessions.holderOf('ses_a')).toBeNull();
-      expect(restarted.sessions.holderOf('ses_gone')).toBeNull();
+      await until(() => restarted.sessions.holderOf('ses_gone') === null);
       await restarted.store.flush();
       expect(claimsAt(directory)).toEqual({ ses_b: B });
     });

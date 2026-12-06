@@ -1,8 +1,11 @@
 import { REPORT_TOOL } from '../openchamber-control/actions.js';
-import { OPERATOR_CHILD_KIND } from '../session-lineage.js';
+import { childOwnerOf, OPERATOR_CHILD_KIND } from '../session-lineage.js';
+import type { RemoteOwner } from '../session-lineage.js';
 import { asNonEmptyString } from '../shared/guards.js';
 import { hasMessage } from './contracts.js';
 import type { OpenCodeClient, SessionCreateInput } from '@opencode/client';
+import type { SessionClient } from './opencode-client-contract.js';
+import type { MetadataDecider } from './session-metadata-store.js';
 
 export const OPERATOR_CHILD_NOTE_SOURCE = 'openchamber-operator-child';
 
@@ -38,6 +41,39 @@ export const withoutOperatorChildRules = (permissions: SessionCreateInput['permi
 
 export const operatorChildMetadata = (parentSessionId: string) => ({ kind: OPERATOR_CHILD_KIND, parentID: parentSessionId });
 
+export const remoteChildMetadata = (remoteOwner: RemoteOwner) => ({ kind: OPERATOR_CHILD_KIND, remoteOwner: { ...remoteOwner } });
+
+export async function detachRemoteSessionOwner(
+  client: SessionClient,
+  sessionID: string,
+  owner: RemoteOwner,
+  update: (decide: MetadataDecider) => Promise<{ changed: boolean }>,
+) {
+  const isSameOwner = (metadata: Parameters<MetadataDecider>[0]) => {
+    const current = childOwnerOf({ metadata });
+    return current?.kind === 'remote' && current.hub === owner.hub && current.sessionId === owner.sessionId;
+  };
+  const session = await client.session.get({ sessionID });
+  if (!isSameOwner(session.metadata)) return;
+  const inbox = await client.session.inbox.list({ sessionID });
+  for (const item of inbox) {
+    if (item.type === 'synthetic' && item.payload.metadata?.source === OPERATOR_CHILD_NOTE_SOURCE
+      && item.payload.metadata?.parentSessionID === owner.sessionId) {
+      await client.session.inbox.cancel({ sessionID, inboxID: item.id });
+    }
+  }
+  await client.session.update({ sessionID, permissions: withoutOperatorChildRules(session.permissions) });
+  const result = await update((current) => isSameOwner(current)
+    ? { openchamber: { kind: null, remoteOwner: null, report: null } }
+    : null).catch(async (error: Error) => {
+    await client.session.update({ sessionID, permissions: session.permissions ?? [] });
+    throw error;
+  });
+  if (!result.changed && isSameOwner((await client.session.get({ sessionID })).metadata)) {
+    throw new Error('The failed launch still has its remote owner');
+  }
+}
+
 export interface CreateSessionOptions {
   client: OpenCodeClient;
   directory: string;
@@ -45,6 +81,7 @@ export interface CreateSessionOptions {
   titleByUser?: boolean;
   startedByExtension?: string | null;
   operatorParentId?: string | null;
+  remoteOwner?: RemoteOwner | null;
   lead?: boolean;
   model?: { providerID: string; modelID: string } | null;
   variant?: string | null;
@@ -53,13 +90,16 @@ export interface CreateSessionOptions {
 type MutableCreateInput = { -readonly [Key in keyof SessionCreateInput]: SessionCreateInput[Key] };
 type SessionMetadata = NonNullable<SessionCreateInput['metadata']>;
 
-export const createSession = async ({ client, directory, title, titleByUser = false, startedByExtension = null, operatorParentId = null, lead = false, model, variant }: CreateSessionOptions) => {
+export const createSession = async ({ client, directory, title, titleByUser = false, startedByExtension = null, operatorParentId = null, remoteOwner = null, lead = false, model, variant }: CreateSessionOptions) => {
   const input: MutableCreateInput = { location: { directory } };
   if (model) {
     const selectedModel = { providerID: model.providerID, id: model.modelID };
     input.model = variant ? { ...selectedModel, variant } : selectedModel;
   }
-  const openchamberMetadata: { -readonly [Key in keyof SessionMetadata]: SessionMetadata[Key] } = operatorParentId ? operatorChildMetadata(operatorParentId) : {};
+  const ownerId = operatorParentId ?? remoteOwner?.sessionId ?? null;
+  const openchamberMetadata: { -readonly [Key in keyof SessionMetadata]: SessionMetadata[Key] } = operatorParentId
+    ? operatorChildMetadata(operatorParentId)
+    : remoteOwner ? remoteChildMetadata(remoteOwner) : {};
   if (title) {
     input.title = title;
     if (titleByUser) openchamberMetadata.workTitle = { title, by: 'user' };
@@ -67,11 +107,11 @@ export const createSession = async ({ client, directory, title, titleByUser = fa
   if (startedByExtension) openchamberMetadata.startedByExtension = startedByExtension;
   if (lead) openchamberMetadata.lead = { at: Date.now() };
   if (Object.keys(openchamberMetadata).length > 0) input.metadata = { openchamber: openchamberMetadata };
-  if (operatorParentId) input.permissions = OPERATOR_CHILD_RULES;
+  if (ownerId) input.permissions = OPERATOR_CHILD_RULES;
   const session = await client.session.create(input);
   const sessionID = asNonEmptyString(session?.id);
   if (!sessionID) throw new Error('failed to create session');
-  if (operatorParentId) await admitOperatorChildNote(client, sessionID, operatorParentId);
+  if (ownerId) await admitOperatorChildNote(client, sessionID, ownerId);
   return sessionID;
 };
 

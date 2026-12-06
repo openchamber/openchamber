@@ -711,6 +711,26 @@ describe('workflow runtime', () => {
     expect((await store.get(runId)).agentsStarted).toBe(1);
   });
 
+  it('keeps the local start charged when stopped while making its session', async () => {
+    const agents = fakeAgentSessions();
+    const entered = deferred();
+    agents.start = async ({ signal }) => {
+      entered.resolve();
+      await new Promise((_, reject) => signal.addEventListener('abort', () => reject(new WorkflowAgentStopped()), { once: true }));
+    };
+    const { runtime, act, finished, store } = await setup(agents);
+    const { runId } = await act('workflow.run', { script: script("return agent('local')") });
+    await runtime.approve({ runId });
+    await entered.promise;
+    const running = await store.get(runId);
+    expect(running).toMatchObject({ agentsStarted: 1, agents: [{ state: 'running' }] });
+    expect(running.agents[0].sessionId).toBeUndefined();
+    await runtime.stop({ runId });
+    await finished(runId);
+    expect(await store.get(runId)).toMatchObject({ agentsStarted: 1, agents: [{ state: 'stopped' }] });
+    expect(agents.interrupted).toEqual([]);
+  });
+
   it('deletes a finished run and announces it, and refuses one that is still waiting', async () => {
     const agents = fakeAgentSessions();
     const { runtime, act, finished, store, events } = await setup(agents);

@@ -60,6 +60,13 @@ describe('workflow routes', () => {
     expect(perform).toHaveBeenCalledExactlyOnceWith(input);
   });
 
+  it('lets an explicit force delete abandon pending cancellations', async () => {
+    const remove = vi.fn().mockResolvedValue({ removed: true });
+    const response = await setup({ remove }).delete('/api/openchamber/workflows/wf_test?force=true');
+    expect(response.status).toBe(200);
+    expect(remove).toHaveBeenCalledExactlyOnceWith({ runId: 'wf_test', force: true });
+  });
+
   it('lists saved workflows with their trigger state and switches triggers', async () => {
     const listSaved = vi.fn().mockResolvedValue({ workflows: [{ name: 'nightly', description: 'd' }, { name: 'broken', error: 'bad' }] });
     const triggers = {

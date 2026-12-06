@@ -5,6 +5,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/component
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
+import { NumberInput } from '@/components/ui/number-input';
 import { toast } from '@/components/ui';
 import { useDeviceInfo } from '@/lib/device';
 import { useI18n } from '@/lib/i18n';
@@ -13,6 +14,8 @@ import { captureRuntimeInstance } from '@/lib/runtime-switch';
 import { openExternalUrl } from '@/lib/url';
 import { cn } from '@/lib/utils';
 import { machineErrorText, machineRequestErrorText } from './machine-error';
+import { satelliteSummaryOf, satelliteTone } from './satellite-readiness';
+import { SatelliteProjects } from './SatelliteProjects';
 
 const reachTone = {
   online: 'bg-[var(--status-success-background)] text-[var(--status-success-text)]',
@@ -30,9 +33,10 @@ interface MachineRowProps {
 export function MachineRow({ machine, onChange }: MachineRowProps) {
   const { t } = useI18n();
   const { isMobile } = useDeviceInfo();
-  const [dialog, setDialog] = React.useState<'rename' | 'remove' | null>(null);
+  const [dialog, setDialog] = React.useState<'rename' | 'remove' | 'slots' | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [name, setName] = React.useState('');
+  const [slotCount, setSlotCount] = React.useState(1);
   const direct = machine.routes.find((route) => route.kind === 'direct');
   const openUrl = direct?.url ?? undefined;
   const online = machine.reach === 'online';
@@ -45,6 +49,8 @@ export function MachineRow({ machine, onChange }: MachineRowProps) {
   const slots = online && machine.slots ? t('settings.machines.slots.free', machine.slots) : null;
   const details = [...routeLabels, machine.last?.version, slots].filter(Boolean).join(' · ');
   const error = online ? null : machineErrorText(t, machine.errorCode, machine.error);
+  const satelliteSummary = satelliteSummaryOf(machine.satellite, Date.now());
+  const expandable = machine.projects !== null || machine.satellite.length > 0 || online;
 
   const run = async (work: () => Promise<(previous: Machine | undefined) => Machine | null | undefined>) => {
     if (busy) return;
@@ -74,6 +80,12 @@ export function MachineRow({ machine, onChange }: MachineRowProps) {
         return () => null;
       });
     }
+    if (dialog === 'slots') {
+      void run(async () => {
+        await updateMachine(machine.id, { slots: slotCount });
+        return (previous) => previous && { ...previous, slots: previous.slots && { ...previous.slots, total: slotCount, free: Math.max(0, slotCount - previous.slots.busy) } };
+      });
+    }
     if (dialog === 'rename' && name.trim()) {
       void run(async () => {
         const next = name.trim();
@@ -87,7 +99,7 @@ export function MachineRow({ machine, onChange }: MachineRowProps) {
     <Collapsible>
       <div className="flex items-center gap-2 py-1.5">
         <CollapsibleTrigger
-          disabled={machine.projects === null}
+          disabled={!expandable}
           className="group min-h-11 min-w-0 flex-1 justify-start gap-2 px-0 hover:bg-transparent"
         >
           <Icon name="arrow-right-s" className="size-4 shrink-0 text-muted-foreground group-data-[panel-open]:rotate-90 rtl:group-data-[panel-open]:-rotate-90 group-disabled:invisible" />
@@ -97,6 +109,13 @@ export function MachineRow({ machine, onChange }: MachineRowProps) {
               <span className={cn('shrink-0 rounded px-1.5 typography-micro', reachTone[machine.reach])}>
                 {t(`settings.machines.reach.${machine.reach}`)}
               </span>
+              {satelliteSummary && (
+                <span className={cn('shrink-0 rounded px-1.5 typography-micro', satelliteTone[satelliteSummary])}>
+                  {satelliteSummary === 'removing' || satelliteSummary === 'sending_files' || satelliteSummary === 'files_refused'
+                    ? t(`settings.machines.satellite.state.${satelliteSummary}`)
+                    : t(`settings.machines.satellite.summary.${satelliteSummary}`)}
+                </span>
+              )}
             </span>
             <span className="block truncate typography-meta text-muted-foreground" title={(online ? null : machine.error) ?? details}>
               {error?.text && <span className="text-[var(--status-error-text)]" dir="auto">{error.text}{details && ' · '}</span>}
@@ -113,6 +132,9 @@ export function MachineRow({ machine, onChange }: MachineRowProps) {
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
             <DropdownMenuItem onClick={() => { setName(machine.name); setDialog('rename'); }}>{t('settings.machines.rename')}</DropdownMenuItem>
+            {online && machine.slots && (
+              <DropdownMenuItem onClick={() => { setSlotCount(machine.slots?.total ?? 1); setDialog('slots'); }}>{t('settings.machines.slotsEdit')}</DropdownMenuItem>
+            )}
             <DropdownMenuCheckboxItem
               checked={machine.auto}
               onCheckedChange={(auto) => void run(async () => {
@@ -139,24 +161,29 @@ export function MachineRow({ machine, onChange }: MachineRowProps) {
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
-      {machine.projects && (
+      {expandable && (
         <CollapsibleContent className="space-y-1.5 pb-2 ps-6">
-          {machine.projects.length === 0 && <p className="typography-meta text-muted-foreground">{t('settings.machines.projects.empty')}</p>}
-          {machine.projects.map((project) => (
+          {machine.projects?.length === 0 && <p className="typography-meta text-muted-foreground">{t('settings.machines.projects.empty')}</p>}
+          {machine.projects?.map((project) => (
             <div key={project.directory} className="flex items-baseline gap-2">
               <span dir="auto" title={project.name} className="truncate typography-ui-label">{project.name}</span>
               {project.identity && <span dir="auto" title={project.identity} className="truncate typography-meta text-muted-foreground">{project.identity}</span>}
             </div>
           ))}
+          <SatelliteProjects machine={machine} onChange={onChange} />
         </CollapsibleContent>
       )}
       <Dialog open={dialog !== null} onOpenChange={(open) => { if (!open && !busy) setDialog(null); }}>
         <DialogContent className="sm:max-w-md" showCloseButton={!busy}>
           <DialogHeader>
-            <DialogTitle>{dialog === 'remove' ? t('settings.machines.removeTitle', { name: machine.name }) : t('settings.machines.rename')}</DialogTitle>
+            <DialogTitle>{dialog === 'remove' ? t('settings.machines.removeTitle', { name: machine.name }) : dialog === 'slots' ? t('settings.machines.slotsEditTitle', { name: machine.name }) : t('settings.machines.rename')}</DialogTitle>
             {dialog === 'remove' && <DialogDescription>{t('settings.machines.removeDescription')}</DialogDescription>}
+            {dialog === 'slots' && <DialogDescription>{t('settings.machines.slotsEditDescription', { name: machine.name })}</DialogDescription>}
           </DialogHeader>
           <form className="space-y-4" onSubmit={submit}>
+            {dialog === 'slots' && (
+              <NumberInput value={slotCount} min={1} max={64} disabled={busy} aria-label={t('settings.machines.slots.label')} onValueChange={(value) => setSlotCount(Math.round(value))} />
+            )}
             {dialog === 'rename' && (
               <Input value={name} onChange={(event) => setName(event.target.value)} aria-label={t('settings.machines.name')} maxLength={80} required disabled={busy} />
             )}

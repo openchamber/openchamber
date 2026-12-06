@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { admitOperatorChildNote, OPERATOR_CHILD_RULES, operatorChildMetadata, withoutOperatorChildRules } from '../openchamber-sessions/create-session.js';
 import { readLead } from './metadata.js';
+import { childOwnerOf } from '../session-lineage.js';
 import { createOneAtATime } from './one-at-a-time.js';
 import type { MetadataDecider, SessionMetadata } from '../openchamber-sessions/session-metadata-store.js';
 import type { SessionClient } from '../openchamber-sessions/opencode-client-contract.js';
@@ -62,7 +63,7 @@ export const createLeadHandover = ({
     const restorePermissions = () => client.session.update({ sessionID: sessionId, permissions: info.permissions ?? [] })
       .catch((error: Error) => warn('[session-lead] could not restore the permissions of', sessionId, error.message));
     await client.session.update({ sessionID: sessionId, permissions: [...permissions, ...OPERATOR_CHILD_RULES] });
-    const link: MetadataDecider = (current) => (readLead(current) || linkSchema.safeParse(current).success ? null : { openchamber: operatorChildMetadata(leadId) });
+    const link: MetadataDecider = (current) => (readLead(current) || linkSchema.safeParse(current).success || childOwnerOf({ metadata: current }) ? null : { openchamber: operatorChildMetadata(leadId) });
     const linked = await updateMetadata(sessionId, link, directory).catch(async (error: Error) => {
       await restorePermissions();
       throw error;
@@ -93,7 +94,9 @@ export const createLeadHandover = ({
     }
     const session = await readSession(sessionId);
     if (readLead(session.metadata)) throw createError('A lead cannot be handed to another lead. Make it an ordinary session first.', 409);
-    if (linkSchema.safeParse(session.metadata).success) throw createError('Another session runs this one. Take it over first.', 409);
+    const owner = childOwnerOf({ metadata: session.metadata });
+    if (owner?.kind === 'remote') throw createError(`A session on ${owner.hubLabel || 'another OpenChamber'} runs this one. Take it over first.`, 409);
+    if (owner || linkSchema.safeParse(session.metadata).success) throw createError('Another session runs this one. Take it over first.', 409);
 
     const client = openCode(session.directory);
     const handedAt = now();
