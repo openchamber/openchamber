@@ -227,6 +227,8 @@ outbox every minute, so a machine restart or a lost hint costs a minute.
 Every machine agent starts with `requireSlot`. A machine with no free slot
 answers `no_free_slot`; the router then tries the next Auto candidate, and
 when none is free waits ten seconds and asks again, until the run stops.
+Before falling back to this computer, the router clears the saved machine
+placement so later calls still go to the local session.
 The run's concurrency limit applies separately to each machine and to this
 computer. A refused start releases its permit before waiting for a machine
 slot, so a full machine cannot stall agents placed elsewhere.

@@ -83,7 +83,20 @@ it.runIf(process.platform !== 'win32')('fetches and verifies a sole non-origin r
   }
 
   await git(checkout, 'config', 'remote.upstream.fetch', '+refs/heads/main:refs/remotes/upstream/main');
+  const gitWrapper = path.join(folder, 'git-wrapper');
+  await fs.writeFile(gitWrapper, `#!/bin/sh
+git "$@" || exit "$?"
+for arg do
+  case "$arg" in
+    refs/heads/next|+refs/heads/next:*) git -C "$SATELLITE_CHECKOUT" fetch upstream refs/heads/main ;;
+  esac
+done
+`, { mode: 0o700 });
+  vi.stubEnv('GIT_BINARY', gitWrapper);
+  vi.stubEnv('SATELLITE_CHECKOUT', checkout);
   await expect(satelliteGit.fetch(checkout, 'example.invalid/fixtures/repo', signal, true)).resolves.toEqual({ ok: true, prefix: '', start: { commit: next, ref: 'refs/remotes/upstream/next' } });
+  expect(await git(checkout, 'rev-parse', 'FETCH_HEAD')).toBe(main);
+  expect(await git(checkout, 'for-each-ref', 'refs/openchamber/satellite-base')).toBe('');
 
   await git(checkout, 'config', 'remote.upstream.fetch', '+refs/heads/*:refs/remotes/upstream/*');
   await git(checkout, 'update-ref', 'refs/remotes/upstream/gone', main);

@@ -10,6 +10,7 @@ import { createWorkflowAgentSessions } from '../workflows/agent-session.js';
 import { MACHINE_AGENT_PATH, machineAgentRequestSchema } from '../workflows/machine-agents.js';
 import { createWorkflowRuntime } from '../workflows/runtime.js';
 import { createWorkflowRunStore } from '../workflows/store.js';
+import { createDispatchOutboxStore } from './outbox.js';
 import { createSlotReservations } from './slots.js';
 import { createNodeWorkflowAgents, registerNodeWorkflowAgents, turnEntryId } from './workflow-agents.js';
 
@@ -80,6 +81,24 @@ const setup = async ({ dataDir, reserveSlot, schemaEnabled = async () => true, r
 const startRequest = machineAgentRequestSchema.parse({ action: 'workflow-agent.start', input: { runId: 'wf_run0000000001', agentKey: 'key1', requestId: 'request1', directory: '/home/u/project', title: 'Check', text: 'go', schema: { type: 'object' }, requireSlot: true } });
 
 describe('workflow agents run for a hub', () => {
+  it('keeps a large workflow answer and later results deliverable on the same outbox page', async () => {
+    const { options, dataDir, turnEnds } = await setup();
+    const wrote = deferred();
+    const outbox = createDispatchOutboxStore({ dataDir, now: options.now, onWrite: wrote.resolve });
+    const agents = createNodeWorkflowAgents({ ...options, outbox: () => outbox });
+    await agents.execute(startRequest, HUB);
+    turnEnds.resolve({ state: 'completed', text: 'x'.repeat(8 * 1024 * 1024), errorMessage: '' });
+    await wrote.promise;
+    const [large] = await outbox.list(HUB.hub);
+    await outbox.write({ ...large, id: turnEntryId(HUB.hub, 'ses_2:'), text: 'next' });
+
+    const page = await outbox.page(HUB.hub, null);
+    expect(page.entries).toHaveLength(2);
+    expect(page.entries[0].text.indexOf('\n\n[Cut at 50000 characters')).toBe(50_000);
+    expect(page.entries[1].text).toBe('next');
+    agents.close();
+  });
+
   it('answers once the prompt is in, and writes the turn with its schema answer to the outbox', async () => {
     const { agents, workflow, turnEnds, wrote, written, held, bound, calls } = await setup();
     await expect(agents.execute(startRequest, HUB)).resolves.toEqual({ sessionId: 'ses_1', afterIdleId: null });

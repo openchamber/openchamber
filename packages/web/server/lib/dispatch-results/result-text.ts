@@ -25,10 +25,14 @@ export const joinBodies = (bodies: readonly string[], sessionId: string) => {
   return (omitted > 0 ? [`[${omitted} earlier answers are left out; read them with session.messages for ${sessionId}.]`, ...cut] : cut).join('\n\n');
 };
 
-export const outcomeBody = ({ state, text, errorMessage }: DispatchOutcome, sessionId: string) => {
-  const answer = text.length > ANSWER_CHAR_LIMIT
+export const capAnswerText = (text: string, sessionId: string) => (
+  text.length > ANSWER_CHAR_LIMIT
     ? `${text.slice(0, ANSWER_CHAR_LIMIT)}\n\n[Cut at ${ANSWER_CHAR_LIMIT} characters; read the rest with session.messages for ${sessionId}.]`
-    : text;
+    : text
+);
+
+export const outcomeBody = ({ state, text, errorMessage }: DispatchOutcome, sessionId: string) => {
+  const answer = capAnswerText(text, sessionId);
   if (state === 'completed') return answer || 'The session finished without a text reply.';
   if (state === 'error') {
     const failure = errorMessage ? `The session failed: ${errorMessage}` : 'The session failed.';

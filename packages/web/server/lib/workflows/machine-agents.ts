@@ -224,18 +224,23 @@ export function createWorkflowAgentRouter({ local, machines, rearmMs = REARM_MS,
 
   const placeAndStart = async (target: WorkTarget, input: StartInput) => {
     let previous = input.placement;
+    let hasPlacement = previous !== undefined;
     for (;;) {
       if (input.signal.aborted) throw new WorkflowAgentStopped();
       const candidates = previous ? [previous] : await portOf().candidates({ target, directory: input.directory, model: input.model ?? null });
       const retryPlacement = previous !== undefined;
       previous = undefined;
       for (const placement of candidates) {
-        if (!placement) return withPermit(input, null, () => local.start(input));
+        if (!placement) return withPermit(input, null, async () => {
+          if (hasPlacement) await input.onPlaced?.(undefined);
+          return local.start(input);
+        });
         const machine = onMachine(placement.directory);
         if (!machine) continue;
         try {
           return await withPermit(input, machine.nodeId, async () => {
             await input.onPlaced?.(placement);
+            hasPlacement = true;
             return startOn(machine.nodeId, machine.path, input);
           });
         } catch (error) {

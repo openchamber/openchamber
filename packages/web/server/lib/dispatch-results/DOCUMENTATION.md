@@ -39,6 +39,10 @@ events, so Take over can send its final cancellation during the user's next
 turn. The follower persists the cancellation ID and payload before writing
 the outbox. Deletion and a standalone one-turn result also mark the outbox
 entry final so the hub can stop collecting.
+When no follower exists, the metadata write detects the removed remote owner
+and writes the same final cancellation after OpenCode accepts the change.
+This lets the hub close its delegation without waking the parent that opted
+out of results.
 - `report.ts` — the status a child states (`metadata.openchamber.report`): its
   schema and limits. The tool that writes it is
   `../openchamber-control/session-report.ts`.

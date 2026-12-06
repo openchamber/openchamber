@@ -958,13 +958,6 @@ export const createOpenChamberSessionService = (dependencies: SessionServiceDepe
         }
         const sent = await client.session.prompt(promptInput);
         landedMessageID = asNonEmptyString(sent?.id);
-        if (goalInput.enabled) {
-          await client.session.synthetic({
-            sessionID,
-            text: buildGoalIntroText(goalInput.tokenBudget),
-            resume: false,
-          });
-        }
       } catch (error) {
         throw markGoalPartial(error);
       }
@@ -977,6 +970,17 @@ export const createOpenChamberSessionService = (dependencies: SessionServiceDepe
           dispatchedAsCommand: false,
           promptError: 'OpenCode accepted the prompt but returned no queued message',
         };
+      }
+      if (goalInput.enabled) {
+        try {
+          await client.session.synthetic({
+            sessionID,
+            text: buildGoalIntroText(goalInput.tokenBudget),
+            resume: false,
+          });
+        } catch (error) {
+          console.warn('[OpenChamberSessions] Failed to write goal intro:', (hasMessage(error) ? error.message : undefined) || error);
+        }
       }
     }
 
