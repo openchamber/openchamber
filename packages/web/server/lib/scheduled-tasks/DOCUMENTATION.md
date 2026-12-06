@@ -120,8 +120,52 @@ so it runs once across restarts, two servers and a folder that comes and goes. A
 manual run takes the waiting occurrence. Moving, pausing, deleting or making the
 task recurring drops it, and the field is never taken from a client's save, so an
 old copy cannot bring it back. A folder that drops after the claim but before a
-session exists also returns to waiting. Any other failure uses the task up, and
-recurring tasks run at their next time.
+session exists also returns to waiting. Any other failure uses a new-session
+task up (an existing-session task tries again, see below), and recurring tasks
+run at their next time.
+
+### Why a one-time task into a session stays on until its prompt is sent
+
+A one-time task with `targetSessionId` used to turn off after its first
+admission attempt, failed or not. A task due while OpenCode was still starting
+after a server restart then ended as failed and paused with nothing in the
+session, and the person found out only by opening Scheduled tasks. Now it turns
+off when the queue reports the prompt `sent`, `failed` or `cancelled`
+(`once-delivery.ts`, `settle`), which is when its one occurrence is over.
+
+Until the prompt is in the queue, a failed admission (the target does not
+answer, is archived or missing, the check errors, the queue is full) keeps the
+task on and tries again. `once-delivery.ts` counts each attempt in
+`state.sendRetry` (`due`, `attempts`) when it claims the occurrence. A failure
+releases the claim and sets `lastStatus: 'queued'`, the reason followed by
+"Trying again." in `lastError`, and the time of the next attempt in
+`nextRunAt`, which is what the task's card shows. Attempts come 5, 10, 20, 40
+and then 60 seconds apart; the tenth failure, about six minutes after the due
+time, records `failed` with the reason and turns the task off. A missing
+target is retried like any other failure: the wait is short, and one rule for
+every cause is simpler than deciding which refusals are final.
+
+The wait survives a restart and a project sync, which re-arm it from
+`nextRunAt`. Each attempt claims the occurrence again through the same
+conditional write, so two servers do not both queue it. The claim is a lease:
+while an attempt runs, `nextRunAt` holds a time two minutes ahead, longer than
+an admission can take with its 60-second check. A server that finds the claim
+still held at that time, because the attempt's server stopped mid-attempt,
+counts the attempt as failed and goes on; without the lease that task stayed
+on, claimed and never tried again. A sync during a running attempt arms the
+same lease time, so reading the task list does not start a second attempt.
+Run now takes the waiting occurrence. Pausing, deleting or retargeting the task ends the wait
+through `cancelWaitingPrompt`; a retargeted task also turns off, since its time
+has passed. A new time makes the stored wait stale and the next sync drops it.
+`sendRetry` is never taken from a client's save.
+
+Once the prompt is in the queue the scheduler does not admit it again, because
+a send that failed may still have reached the session and a second admission
+could send the prompt twice. The queue retries that one item up to its own
+limit (`../message-queue/DOCUMENTATION.md`, *Scheduled items*) and then reports
+`failed`. A prompt that Run now queued before the due time does not turn the
+task off: only a claimed occurrence (`lastScheduledFor` equal to the due time)
+does. A check that finds nothing to do still uses the task up at once.
 
 ### Why target discovery caches directory membership and not each session
 
@@ -317,16 +361,18 @@ on an already queued prompt records `skipped` and returns 409 with
 and retarget cancel waiting prompts, but cannot recall a send already in flight.
 Saving an already-paused task with the same target keeps a prompt admitted by
 Run now. Cancellation on disable applies only to an enabled-to-disabled change.
-Scheduled once tasks are disabled after an admission attempt, including a
-failed attempt. An admitted prompt stays queued. Run now can still admit a
-paused task.
+A scheduled once task stays enabled until the queue reports its prompt sent,
+failed or cancelled, and tries a failed admission again a limited number of
+times (*Why a one-time task into a session stays on until its prompt is
+sent*). Run now can still admit a paused task.
 
 An overlapping admission attempt records `skipped` before the active admission
 records `queued`. A later duplicate enqueue records `skipped` while the earlier
 prompt remains waiting. The card shows the last attempt's status in that case.
 
 Reuse status ends at queue send: `queued` becomes `sent`, `failed` or
-`cancelled`. The existing task state fields hold the result. There is no
+`cancelled`. While the queue retries a send it reports `queued` again with the
+reason, which the card shows. The existing task state fields hold the result. There is no
 per-run history or assistant-completion tracking. `execution.useDefaults`
 leaves the target model and agent unchanged. A pinned selection switches the
 requested model and agent before sending. Tasks without a target keep the
@@ -334,10 +380,10 @@ new-session execution path below.
 
 Reuse preserves the target's goal and permission auto-accept policy. Task
 creation options for these policies are hidden in Existing mode and ignored
-by the reuse runtime. Transient queue send failures use the ordinary retry
-policy. Only definitive before-send target or task 404 or 409 refusals are
-terminal, including removed or retargeted tasks and moved targets. Model or
-prompt send errors use the ordinary retry path.
+by the reuse runtime. Transient queue send failures use the queue's retry
+backoff up to its limit for scheduled items. Definitive before-send target or
+task 404 or 409 refusals are terminal at once, including removed or retargeted
+tasks and moved targets.
 
 ## Slash-command prompts
 

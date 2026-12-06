@@ -17,6 +17,7 @@ import { parseAttachment, toPublicAttachment, type PublicQueuedAttachment, type 
 import { awaitCatalog, catalogScope, createQueuedSkills, parseQueuedSkills, parseSkillInstructions, type SkillInstruction } from './skills.js';
 import { parseSendConfig, switchesQueuedModel, type QueueSendConfig } from './send-config.js';
 import { createEnqueueCancels, isClientKey, parseClientKey } from './enqueue-cancels.js';
+import { createSendFailures, failureMessage } from './send-failures.js';
 
 const QUEUE_FILE_NAME = 'message-queue.json';
 const QUEUE_FILE_VERSION = 1;
@@ -27,8 +28,6 @@ const CONTENT_CHAR_LIMIT = 200_000;
 
 const DISPATCH_QUIET_MS = 500;
 const ABORT_HOLD_MS = 2_000;
-const RETRY_BASE_DELAY_MS = 2_000;
-const RETRY_MAX_DELAY_MS = 60_000;
 const FETCH_TIMEOUT_MS = 15_000;
 const MESSAGE_TAIL_LIMIT = 2;
 
@@ -95,6 +94,7 @@ export interface MessageQueueOptions {
   dispatchQuietMs?: number;
   abortHoldMs?: number;
   retryDelayMs?: (failures: number) => number;
+  scheduledMaxAttempts?: number;
 }
 
 export interface MessageQueueSessionSnapshot {
@@ -103,9 +103,6 @@ export interface MessageQueueSessionSnapshot {
   items: PublicQueuedItem[];
   sendingId: string | null;
 }
-
-const getQueuedSendRetryDelayMs = (failures: number) =>
-  Math.min(RETRY_BASE_DELAY_MS * 2 ** Math.max(failures - 1, 0), RETRY_MAX_DELAY_MS);
 
 const textSchema = z.unknown().transform((value) => isString(value) ? value : '');
 const asNonEmptyString = z.unknown().transform((value) => isString(value) && value.trim() ? value.trim() : '').parse;
@@ -319,7 +316,8 @@ export function createMessageQueueRuntime({
   now = Date.now,
   dispatchQuietMs = DISPATCH_QUIET_MS,
   abortHoldMs = ABORT_HOLD_MS,
-  retryDelayMs = getQueuedSendRetryDelayMs,
+  retryDelayMs,
+  scheduledMaxAttempts,
 }: MessageQueueOptions) {
   const filePath = path.join(dataDir, QUEUE_FILE_NAME);
 
@@ -333,7 +331,7 @@ export function createMessageQueueRuntime({
 
   const sending = new Map<string, string>();
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
-  const failures = new Map<string, { itemId: string; failures: number; nextAttemptAt: number }>();
+  const failures = createSendFailures({ now, retryDelayMs, scheduledMaxAttempts });
   const abortedAt = new Map<string, number>();
   const directories = new Map<string, string | undefined>();
   const enqueueCancels = createEnqueueCancels();
@@ -645,6 +643,22 @@ export function createMessageQueueRuntime({
     timers.set(sessionId, timer);
   };
 
+  const dropScheduledItem = (sessionId: string, item: QueuedItem, message: string) => {
+    const after = queues.get(sessionId);
+    if (after) setQueueItems(sessionId, after.directory, after.items.filter((entry) => entry.id !== item.id), 'failed', message);
+    failures.clear(sessionId);
+    commit(sessionId);
+    armDispatch(sessionId);
+  };
+
+  const retryAfterFailure = (sessionId: string, item: QueuedItem, message: string) => {
+    const delayMs = failures.record(sessionId, item, message);
+    if (delayMs === null) return dropScheduledItem(sessionId, item, message);
+    reportScheduledResult(item, 'queued', message);
+    broadcast(sessionId);
+    armDispatch(sessionId, delayMs);
+  };
+
   async function tick(sessionId: string) {
     if (stopped) return;
     const queue = queues.get(sessionId);
@@ -658,29 +672,23 @@ export function createMessageQueueRuntime({
 
     const head = queue.items[0];
     if (!head) throw new Error('Message queue head is missing');
-    const failure = failures.get(sessionId);
-    if (failure && failure.itemId !== head.id) failures.delete(sessionId);
-    else if (failure && failure.nextAttemptAt > now()) {
-      armDispatch(sessionId, failure.nextAttemptAt - now());
+    const backoffMs = failures.backoffMs(sessionId, head.id);
+    if (backoffMs > 0) {
+      armDispatch(sessionId, backoffMs);
       return;
     }
 
     const idle = await isSessionIdle(sessionId, queue.directory);
     if (idle === null) {
-      if (head.scheduledTask && validateScheduledTaskTarget) {
-        try {
-          await validateScheduledTaskTarget(head.scheduledTask.projectId, sessionId);
-        } catch (error) {
-          if (hasReadableFields(error) && (error.statusCode === 404 || error.statusCode === 409)) {
-            const after = queues.get(sessionId);
-            if (after) setQueueItems(sessionId, after.directory, after.items.filter((entry) => entry.id !== head.id), 'failed', error.message);
-            commit(sessionId);
-            armDispatch(sessionId);
-            return;
-          }
-        }
+      if (!head.scheduledTask) return armDispatch(sessionId, failures.firstDelayMs());
+      let cause = 'OpenCode did not report the session state';
+      try {
+        await validateScheduledTaskTarget?.(head.scheduledTask.projectId, sessionId);
+      } catch (error) {
+        cause = failureMessage(error);
+        if (hasReadableFields(error) && (error.statusCode === 404 || error.statusCode === 409)) return dropScheduledItem(sessionId, head, cause);
       }
-      armDispatch(sessionId, retryDelayMs(1));
+      if (queues.get(sessionId)?.items[0]?.id === head.id) retryAfterFailure(sessionId, head, cause);
       return;
     }
     if (!idle) return;
@@ -698,19 +706,14 @@ export function createMessageQueueRuntime({
         } catch (error) {
           if (!hasReadableFields(error) || (error.statusCode !== 404 && error.statusCode !== 409)) throw error;
           sending.delete(sessionId);
-          const after = queues.get(sessionId);
-          if (after) setQueueItems(sessionId, after.directory, after.items.filter((entry) => entry.id !== item.id), 'failed', error.message);
-          failures.delete(sessionId);
-          commit(sessionId);
-          armDispatch(sessionId);
-          return;
+          return dropScheduledItem(sessionId, item, failureMessage(error));
         }
       }
       await sendItem(sessionId, current.directory, item);
       const after = queues.get(sessionId);
       if (after) setQueueItems(sessionId, after.directory, after.items.filter((entry) => entry.id !== item.id), 'sent');
       enqueueCancels.delivered(sessionId, item);
-      failures.delete(sessionId);
+      failures.clear(sessionId);
       sending.delete(sessionId);
       commit(sessionId);
       try {
@@ -721,12 +724,7 @@ export function createMessageQueueRuntime({
       console.log(`[message-queue] sent queued message to ${sessionId}`);
     } catch (error) {
       sending.delete(sessionId);
-      const count = (failure?.itemId === item.id ? failure.failures : 0) + 1;
-      const nextAttemptAt = now() + retryDelayMs(count);
-      failures.set(sessionId, { itemId: item.id, failures: count, nextAttemptAt });
-      console.warn(`[message-queue] send to ${sessionId} failed (attempt ${count}):`, (hasReadableFields(error) ? error.message : undefined) ?? error);
-      broadcast(sessionId);
-      armDispatch(sessionId, nextAttemptAt - now());
+      retryAfterFailure(sessionId, item, failureMessage(error));
     }
   }
 
@@ -879,7 +877,7 @@ export function createMessageQueueRuntime({
       if (!queues.has(deletedSessionId)) return;
       setQueueItems(deletedSessionId, directories.get(deletedSessionId), []);
       clearTimer(deletedSessionId);
-      failures.delete(deletedSessionId);
+      failures.clear(deletedSessionId);
       commit(deletedSessionId);
       directories.delete(deletedSessionId);
       return;
