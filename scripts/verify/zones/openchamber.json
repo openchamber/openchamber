@@ -96,7 +96,7 @@
         "packages/ui/src/components/sections/openchamber/ThemeCatalogDialog.tsx"
       ],
       "what": "An unavailable theme catalog leaves local import available. An invalid local theme is rejected with an explanation, and the picker remains open for another file.",
-      "reach": "Settings > Appearance > Browse themes > Choose JSON file.",
+      "reach": "Settings > Appearance > Browse themes > Choose theme file.",
       "proof": "The invalid-file toast shows, the picker stays open, and closing it returns to the unchanged theme selection.",
       "scenarios": [
         {
@@ -114,9 +114,9 @@
             {"do": "click", "on": "settings.rowButton", "item": "appearance.import-theme", "text": "Browse themes"},
             {"do": "see", "on": "dialog", "text": "Could not load themes from Open VSX. Try searching again."},
             {"do": "chooseFiles", "files": [{"name": "broken-theme.json", "content": "not json"}]},
-            {"do": "click", "on": "dialog.button", "text": "Choose JSON file", "exact": true},
+            {"do": "click", "on": "dialog.button", "text": "Choose theme file", "exact": true},
             {"do": "see", "on": "toast", "text": "This file is not a supported VS Code color theme."},
-            {"do": "see", "on": "dialog.button", "text": "Choose JSON file", "exact": true},
+            {"do": "see", "on": "dialog.button", "text": "Choose theme file", "exact": true},
             {"do": "press", "key": "Escape"},
             {"do": "see", "on": "settings.themeOn"},
             {"do": "see", "on": "settings.themeById", "theme": "theme"}
