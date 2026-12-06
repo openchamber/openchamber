@@ -27,6 +27,7 @@ export interface DispatchResultMessage {
     status?: SessionReport['state'] | undefined;
     title?: string | undefined;
     origin?: ResultOrigin | undefined;
+    chosenByAuto?: true | undefined;
   };
 }
 
@@ -47,13 +48,14 @@ const ENVELOPE = /^<openchamber-session\b[^>]*>\n([\s\S]*)\n<\/openchamber-sessi
 
 export const dispatchResultBody = (text: string) => ENVELOPE.exec(text)?.[1] ?? text;
 
-export const buildDispatchResultMessage = ({ sessionId, title, outcome, body = outcomeBody(outcome, sessionId), status, origin }: {
+export const buildDispatchResultMessage = ({ sessionId, title, outcome, body = outcomeBody(outcome, sessionId), status, origin, chosenByAuto }: {
   sessionId: string;
   title: string;
   outcome: DispatchOutcome;
   body?: string;
   status?: SessionReport['state'] | undefined;
   origin?: ResultOrigin | undefined;
+  chosenByAuto?: true | undefined;
 }): DispatchResultMessage => {
   const label = title || 'Dispatched session';
   const machine = origin ? ` machine="${escapeAttribute(origin.name)}"` : '';
@@ -62,6 +64,7 @@ export const buildDispatchResultMessage = ({ sessionId, title, outcome, body = o
   if (status) metadata.status = status;
   if (title) metadata.title = title;
   if (origin) metadata.origin = origin;
+  if (chosenByAuto) metadata.chosenByAuto = true;
   return {
     text: `<openchamber-session ${attributes}>\n${body}\n</openchamber-session>`,
     description: label,

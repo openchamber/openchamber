@@ -59,7 +59,7 @@ interface MachineWorkDependencies {
   reread: (nodeId: string) => void;
 }
 
-type Here<Answer> = (input?: ControlInput) => Promise<Answer>;
+type Here<Answer> = (input?: ControlInput, chosenByAuto?: true) => Promise<Answer>;
 
 const withoutFields = (input: ControlInput, fields: readonly (keyof ControlInput)[]) => {
   const copy: ControlInput = { ...input };
@@ -125,7 +125,7 @@ export function createMachineWork(dependencies: MachineWorkDependencies) {
 
   const createLocally = async <Answer,>(here: Here<Answer>, input: ControlInput, reservation: SlotReservation | null) => {
     try {
-      const result = await here(withoutFields(input, ['target']));
+      const result = await here(withoutFields(input, ['target']), reservation ? true : undefined);
       const created = createdSchema.safeParse(result);
       if (created.success && created.data.promptDispatched === true) reservation?.bind(created.data.sessionId);
       else reservation?.release();

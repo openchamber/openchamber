@@ -2183,13 +2183,14 @@ describe('returning a dispatched session result', () => {
     expect(client.session.active).not.toHaveBeenCalled();
   });
 
-  it('hands the end-of-run baseline to the delivery and keeps it from the agent', async () => {
-    const { service, dispatchResults, sessionService } = createReturningService();
-    sessionService.send.mockResolvedValue({ sessionId: 'ses_child', directory: '/repo', promptDispatched: true, baselineIdleRecordId: 'msg_idle_old' });
+  it('hands the end-of-run baseline and the original Auto choice to a later result delivery', async () => {
+    const { service, dispatchResults, sessionService, client } = createReturningService();
+    client.session.get.mockResolvedValue({ id: 'ses_child', metadata: { openchamber: { chosenByAuto: true } } });
+    sessionService.send.mockResolvedValue({ action: 'send', sessionId: 'ses_child', directory: '/repo', promptDispatched: true, baselineIdleRecordId: 'msg_idle_old' });
     const result = await service.execute('session.send', { sessionId: 'ses_child', prompt: 'Again', returnResult: true }, '/repo', { contextSessionId: 'ses_parent' });
 
     expect(dispatchResults.register).toHaveBeenCalledWith({
-      parentSessionId: 'ses_parent', sessionId: 'ses_child', dispatchedAt: 1_000, afterIdleId: 'msg_idle_old',
+      parentSessionId: 'ses_parent', sessionId: 'ses_child', dispatchedAt: 1_000, afterIdleId: 'msg_idle_old', chosenByAuto: true,
     });
     expect(result).not.toHaveProperty('baselineIdleRecordId');
   });

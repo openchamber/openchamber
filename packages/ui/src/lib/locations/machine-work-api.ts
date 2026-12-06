@@ -29,6 +29,7 @@ const loginSchema = z.object({ provider: z.string(), account: z.string(), label:
 const provisionJobSchema = z.object({
   nodeId: z.string(),
   state: z.enum(['running', 'done', 'failed', 'cancelled']),
+  awaitingConsent: z.boolean().default(false),
   signIn: z.object({ userCode: z.string(), verificationUri: z.string(), verificationUriComplete: z.string().nullable(), expiresAt: z.number() }).passthrough().nullable(),
   account: z.object({ accountId: z.string(), email: z.string() }).nullable(),
   storageNotSetUp: z.boolean(),
@@ -51,6 +52,18 @@ export const readMachineAccountJob = (id: string, signal?: AbortSignal) => reque
 export const startMachineAccountJob = (id: string) => request(`${machinePath(id)}/account`, jobAnswer, { method: 'POST' });
 export const confirmMachineAccountMatch = (id: string) => request(`${machinePath(id)}/account/match-seen`, jobAnswer, { method: 'POST' });
 export const cancelMachineAccountJob = (id: string) => request(`${machinePath(id)}/account`, jobAnswer, { method: 'DELETE' });
+
+const consentPath = '/api/openchamber/node/account-consent';
+const consentRequestSchema = z.object({ id: z.string(), hub: z.string(), email: z.string().nullable(), expiresAt: z.number() });
+
+export type AccountConsentRequest = z.infer<typeof consentRequestSchema>;
+
+export const readAccountConsentRequests = async (signal?: AbortSignal) => (
+  await request(consentPath, z.object({ requests: z.array(consentRequestSchema) }), { signal })
+).requests;
+export const answerAccountConsent = (id: string, allow: boolean) => (
+  request(`${consentPath}/${encodeURIComponent(id)}`, z.object({ ok: z.literal(true) }), { method: 'POST', body: JSON.stringify({ allow }) })
+);
 
 const carryCandidatesSchema = z.object({
   files: z.array(z.object({ path: z.string(), size: z.number(), suggested: z.boolean() })),

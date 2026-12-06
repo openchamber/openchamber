@@ -31,6 +31,7 @@ export const registerHubExchangeRoute = (app: Application, { express, uiAuthCont
         dedupeKey: creation.dedupeKey,
         issuedBy: owner ? null : client.id,
         expiresAt: owner ? null : client.expiresAt,
+        authMethod: owner ? 'desktop' : client.authMethod,
       }).catch((error: Error & { statusCode?: number }) => {
         if (error.statusCode === 403) return null;
         throw error;

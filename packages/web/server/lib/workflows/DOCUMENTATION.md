@@ -191,6 +191,8 @@ saved in the agent record as `node: { nodeId, name, directory }`, where
 (`followUp`, `attach`, `interrupt`, `readUsage`, `sessionGone`) is routed by
 that key, and a local agent's calls never leave this server. An agent that
 names `forkFrom` runs where the agent it forks ran, and refuses a `target`.
+The run records whether Auto chose the placement separately from the machine
+key, so the agent's status can also name an Auto placement on this computer.
 
 On the machine, `../node-self/workflow-agents.ts` runs the machine's own
 `createWorkflowAgentSessions` with the hub as remote owner
@@ -202,6 +204,10 @@ took and the usage included, as an outbox entry with
 `recipient: { kind: 'workflow-agent', runId, agentKey }`. The entry id is a
 hash of the hub and the turn key (`<sessionId>:<afterIdleId>`), so following a
 turn again writes nothing new.
+
+Before its first prompt, a machine agent or fork gets a note naming the
+directory from its OpenCode session, with the machine's requested directory
+as a fallback. Directory keys in the hub's run file are for routing.
 
 The hub checkpoints the machine placement before dispatch. The prompt
 request id derives from the saved run, run attempt, agent key and turn

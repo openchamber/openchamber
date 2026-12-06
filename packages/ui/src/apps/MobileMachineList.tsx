@@ -102,7 +102,7 @@ export const MobileMachines: React.FC<{
   const [accountOpen, setAccountOpen] = React.useState(false);
 
   const loaded = lists.flatMap(({ accountId, state }) => (state.status === 'ready' ? [{ accountId, machines: state.machines }] : []));
-  const rows = phoneMachineRows(loaded, hubMachines ?? [], savedIds);
+  const rows = phoneMachineRows(loaded, hubMachines ?? [], savedIds, connectState?.phase === 'failed' ? connectState.machineId : null);
   const settled = lists.every(({ state }) => state.status !== 'loading');
   const anyListed = loaded.some(({ machines }) => machines.some(isListedAccountMachine));
   const accountRows = welcome && settled

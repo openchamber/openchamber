@@ -3,6 +3,8 @@ export const machineDelegationI18n = {
   en: {
     "chat.dispatchedSession.onMachine": "on {machine}",
     "chat.dispatchedSession.onThisComputer": "on this computer",
+    "chat.dispatchedSession.autoChoseMachine": "Auto chose {machine}",
+    "chat.dispatchedSession.autoChoseThisComputer": "Auto chose this computer",
     "sessions.sidebar.session.fromHub": "Started from {hub}. Its answers go to an agent there.",
     "settings.machines.route.relay": "Relay · {address}",
     "settings.machines.slotsEdit": "Agent session limit…",
@@ -20,6 +22,8 @@ export const machineDelegationI18n = {
   de: {
     "chat.dispatchedSession.onMachine": "auf {machine}",
     "chat.dispatchedSession.onThisComputer": "auf diesem Computer",
+    "chat.dispatchedSession.autoChoseMachine": "Auto hat {machine} gewählt",
+    "chat.dispatchedSession.autoChoseThisComputer": "Auto hat diesen Computer gewählt",
     "sessions.sidebar.session.fromHub": "Gestartet von {hub}. Ihre Antworten gehen an einen Agenten dort.",
     "settings.machines.route.relay": "Relay · {address}",
     "settings.machines.slotsEdit": "Limit für Agentensitzungen…",
@@ -37,6 +41,8 @@ export const machineDelegationI18n = {
   es: {
     "chat.dispatchedSession.onMachine": "en {machine}",
     "chat.dispatchedSession.onThisComputer": "en este ordenador",
+    "chat.dispatchedSession.autoChoseMachine": "El modo automático eligió {machine}",
+    "chat.dispatchedSession.autoChoseThisComputer": "El modo automático eligió este ordenador",
     "sessions.sidebar.session.fromHub": "Iniciada desde {hub}. Sus respuestas van a un agente de allí.",
     "settings.machines.route.relay": "Relé · {address}",
     "settings.machines.slotsEdit": "Límite de sesiones de agentes…",
@@ -54,6 +60,8 @@ export const machineDelegationI18n = {
   fr: {
     "chat.dispatchedSession.onMachine": "sur {machine}",
     "chat.dispatchedSession.onThisComputer": "sur cet ordinateur",
+    "chat.dispatchedSession.autoChoseMachine": "Le mode auto a choisi {machine}",
+    "chat.dispatchedSession.autoChoseThisComputer": "Le mode auto a choisi cet ordinateur",
     "sessions.sidebar.session.fromHub": "Lancée depuis {hub}. Ses réponses vont à un agent là-bas.",
     "settings.machines.route.relay": "Relais · {address}",
     "settings.machines.slotsEdit": "Limite de sessions d’agents…",
@@ -71,6 +79,8 @@ export const machineDelegationI18n = {
   ja: {
     "chat.dispatchedSession.onMachine": "{machine} 上",
     "chat.dispatchedSession.onThisComputer": "このコンピューター上",
+    "chat.dispatchedSession.autoChoseMachine": "{machine} を自動で選択",
+    "chat.dispatchedSession.autoChoseThisComputer": "このコンピューターを自動で選択",
     "sessions.sidebar.session.fromHub": "{hub} から開始されました。回答はそちらのエージェントに届きます。",
     "settings.machines.route.relay": "リレー · {address}",
     "settings.machines.slotsEdit": "エージェントセッションの上限…",
@@ -88,6 +98,8 @@ export const machineDelegationI18n = {
   ko: {
     "chat.dispatchedSession.onMachine": "{machine}에서",
     "chat.dispatchedSession.onThisComputer": "이 컴퓨터에서",
+    "chat.dispatchedSession.autoChoseMachine": "{machine} 자동 선택",
+    "chat.dispatchedSession.autoChoseThisComputer": "이 컴퓨터 자동 선택",
     "sessions.sidebar.session.fromHub": "{hub}에서 시작됨. 답변은 그곳의 에이전트에게 갑니다.",
     "settings.machines.route.relay": "릴레이 · {address}",
     "settings.machines.slotsEdit": "에이전트 세션 한도…",
@@ -105,6 +117,8 @@ export const machineDelegationI18n = {
   nl: {
     "chat.dispatchedSession.onMachine": "op {machine}",
     "chat.dispatchedSession.onThisComputer": "op deze computer",
+    "chat.dispatchedSession.autoChoseMachine": "Auto koos {machine}",
+    "chat.dispatchedSession.autoChoseThisComputer": "Auto koos deze computer",
     "sessions.sidebar.session.fromHub": "Gestart vanaf {hub}. De antwoorden gaan naar een agent daar.",
     "settings.machines.route.relay": "Relay · {address}",
     "settings.machines.slotsEdit": "Limiet voor agentsessies…",
@@ -122,6 +136,8 @@ export const machineDelegationI18n = {
   pl: {
     "chat.dispatchedSession.onMachine": "na {machine}",
     "chat.dispatchedSession.onThisComputer": "na tym komputerze",
+    "chat.dispatchedSession.autoChoseMachine": "Tryb automatyczny wybrał {machine}",
+    "chat.dispatchedSession.autoChoseThisComputer": "Tryb automatyczny wybrał ten komputer",
     "sessions.sidebar.session.fromHub": "Uruchomiona z {hub}. Jej odpowiedzi trafiają do tamtejszego agenta.",
     "settings.machines.route.relay": "Przekaźnik · {address}",
     "settings.machines.slotsEdit": "Limit sesji agentów…",
@@ -139,6 +155,8 @@ export const machineDelegationI18n = {
   'pt-BR': {
     "chat.dispatchedSession.onMachine": "em {machine}",
     "chat.dispatchedSession.onThisComputer": "neste computador",
+    "chat.dispatchedSession.autoChoseMachine": "O modo automático escolheu {machine}",
+    "chat.dispatchedSession.autoChoseThisComputer": "O modo automático escolheu este computador",
     "sessions.sidebar.session.fromHub": "Iniciada a partir de {hub}. As respostas vão para um agente de lá.",
     "settings.machines.route.relay": "Relay · {address}",
     "settings.machines.slotsEdit": "Limite de sessões de agentes…",
@@ -156,6 +174,8 @@ export const machineDelegationI18n = {
   tr: {
     "chat.dispatchedSession.onMachine": "{machine} üzerinde",
     "chat.dispatchedSession.onThisComputer": "bu bilgisayarda",
+    "chat.dispatchedSession.autoChoseMachine": "{machine} otomatik seçildi",
+    "chat.dispatchedSession.autoChoseThisComputer": "Bu bilgisayar otomatik seçildi",
     "sessions.sidebar.session.fromHub": "{hub} üzerinden başlatıldı. Yanıtları oradaki bir ajana gider.",
     "settings.machines.route.relay": "Röle · {address}",
     "settings.machines.slotsEdit": "Ajan oturumu sınırı…",
@@ -173,6 +193,8 @@ export const machineDelegationI18n = {
   uk: {
     "chat.dispatchedSession.onMachine": "на {machine}",
     "chat.dispatchedSession.onThisComputer": "на цьому комп'ютері",
+    "chat.dispatchedSession.autoChoseMachine": "Автовибір: {machine}",
+    "chat.dispatchedSession.autoChoseThisComputer": "Автовибір: цей комп'ютер",
     "sessions.sidebar.session.fromHub": "Запущено з {hub}. Її відповіді йдуть агентові там.",
     "settings.machines.route.relay": "Ретранслятор · {address}",
     "settings.machines.slotsEdit": "Ліміт сесій агентів…",
@@ -190,6 +212,8 @@ export const machineDelegationI18n = {
   'zh-CN': {
     "chat.dispatchedSession.onMachine": "在 {machine} 上",
     "chat.dispatchedSession.onThisComputer": "在这台电脑上",
+    "chat.dispatchedSession.autoChoseMachine": "自动选择了 {machine}",
+    "chat.dispatchedSession.autoChoseThisComputer": "自动选择了这台电脑",
     "sessions.sidebar.session.fromHub": "从 {hub} 启动。它的回答会发给那里的智能体。",
     "settings.machines.route.relay": "中继 · {address}",
     "settings.machines.slotsEdit": "智能体会话上限…",
@@ -207,6 +231,8 @@ export const machineDelegationI18n = {
   'zh-TW': {
     "chat.dispatchedSession.onMachine": "在 {machine} 上",
     "chat.dispatchedSession.onThisComputer": "在這台電腦上",
+    "chat.dispatchedSession.autoChoseMachine": "自動選擇了 {machine}",
+    "chat.dispatchedSession.autoChoseThisComputer": "自動選擇了這台電腦",
     "sessions.sidebar.session.fromHub": "從 {hub} 啟動。它的回答會送給那裡的代理。",
     "settings.machines.route.relay": "中繼 · {address}",
     "settings.machines.slotsEdit": "代理工作階段上限…",
@@ -224,6 +250,8 @@ export const machineDelegationI18n = {
   ar: {
     "chat.dispatchedSession.onMachine": "على {machine}",
     "chat.dispatchedSession.onThisComputer": "على هذا الحاسوب",
+    "chat.dispatchedSession.autoChoseMachine": "اختار الوضع التلقائي {machine}",
+    "chat.dispatchedSession.autoChoseThisComputer": "اختار الوضع التلقائي هذا الحاسوب",
     "sessions.sidebar.session.fromHub": "بدأت من {hub}. تذهب إجاباتها إلى وكيل هناك.",
     "settings.machines.route.relay": "مرحّل · {address}",
     "settings.machines.slotsEdit": "حد جلسات الوكلاء…",
@@ -241,6 +269,8 @@ export const machineDelegationI18n = {
   he: {
     "chat.dispatchedSession.onMachine": "ב-{machine}",
     "chat.dispatchedSession.onThisComputer": "במחשב הזה",
+    "chat.dispatchedSession.autoChoseMachine": "המצב האוטומטי בחר ב-{machine}",
+    "chat.dispatchedSession.autoChoseThisComputer": "המצב האוטומטי בחר במחשב הזה",
     "sessions.sidebar.session.fromHub": "הופעל מ-{hub}. התשובות שלו נשלחות לסוכן שם.",
     "settings.machines.route.relay": "ממסר · {address}",
     "settings.machines.slotsEdit": "מגבלת הפעלות סוכנים…",

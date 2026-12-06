@@ -5,6 +5,7 @@ export type ProvisionJobState = 'running' | 'done' | 'failed' | 'cancelled';
 export interface ProvisionJob {
   nodeId: string;
   state: ProvisionJobState;
+  awaitingConsent: boolean;
   signIn: Extract<ProvisionProgress, { step: 'sign-in' }> | null;
   account: { accountId: string; email: string } | null;
   storageNotSetUp: boolean;
@@ -24,6 +25,7 @@ export interface ProvisionJobsDependencies {
   callNode: (nodeId: string) => ProvisionCall;
   invitationFor: (accountId: string) => Promise<string | null>;
   ownAccountIds: () => string[];
+  accountEmail: () => string | null;
   now?: () => number;
   logger?: Pick<Console, 'warn'>;
 }
@@ -35,8 +37,9 @@ interface JobEntry {
 }
 
 const FINISHED_KEEP_MS = 10 * 60_000;
+const CONSENT_REQUEST = '/api/openchamber/node/account-consent/request';
 
-export function createProvisionJobs({ callNode, invitationFor, ownAccountIds, now = Date.now, logger = console }: ProvisionJobsDependencies) {
+export function createProvisionJobs({ callNode, invitationFor, ownAccountIds, accountEmail, now = Date.now, logger = console }: ProvisionJobsDependencies) {
   const jobs = new Map<string, JobEntry>();
 
   const prune = () => {
@@ -50,7 +53,7 @@ export function createProvisionJobs({ callNode, invitationFor, ownAccountIds, no
     const existing = jobs.get(nodeId);
     if (existing?.job.state === 'running') return existing.job;
     const job: ProvisionJob = {
-      nodeId, state: 'running', signIn: null, account: null, storageNotSetUp: false, enrolment: null, invited: false, awaitingMatch: false,
+      nodeId, state: 'running', awaitingConsent: false, signIn: null, account: null, storageNotSetUp: false, enrolment: null, invited: false, awaitingMatch: false,
       keysReady: false, syncing: null, synced: null, logins: [], syncOff: false, error: null, startedAt: now(),
     };
     const controller = new AbortController();
@@ -58,6 +61,8 @@ export function createProvisionJobs({ callNode, invitationFor, ownAccountIds, no
     jobs.set(nodeId, entry);
     const apply = (progress: ProvisionProgress) => {
       switch (progress.step) {
+        case 'consent': job.awaitingConsent = true; break;
+        case 'consented': job.awaitingConsent = false; break;
         case 'sign-in': job.signIn = progress; break;
         case 'signed-in':
           job.signIn = null;
@@ -84,6 +89,7 @@ export function createProvisionJobs({ callNode, invitationFor, ownAccountIds, no
     void provisionWithAccount({
       call: callNode(nodeId),
       onProgress: apply,
+      consent: { email: accountEmail() },
       acceptAccount: (accountId) => ownAccountIds().length === 0 || ownAccountIds().includes(accountId),
       invitationFor: async (accountId) => {
         const code = await invitationFor(accountId).catch((error) => {
@@ -112,6 +118,7 @@ export function createProvisionJobs({ callNode, invitationFor, ownAccountIds, no
       job.state = 'done';
     }, (error) => {
       job.state = controller.signal.aborted ? 'cancelled' : 'failed';
+      job.awaitingConsent = false;
       job.error = error instanceof ProvisionError
         ? { code: error.code, message: error.message }
         : { code: 'request_failed', message: error instanceof Error ? error.message : String(error) };
@@ -123,6 +130,10 @@ export function createProvisionJobs({ callNode, invitationFor, ownAccountIds, no
     const entry = jobs.get(nodeId);
     if (!entry || entry.job.state !== 'running') return entry?.job ?? null;
     entry.controller.abort();
+    if (entry.job.awaitingConsent) {
+      void callNode(nodeId)('DELETE', CONSENT_REQUEST).catch(() => undefined);
+      return entry.job;
+    }
     void callNode(nodeId)('DELETE', '/api/openchamber-account/sign-in').catch(() => undefined);
     const accountId = entry.job.account?.accountId;
     if (accountId && entry.job.enrolment) {

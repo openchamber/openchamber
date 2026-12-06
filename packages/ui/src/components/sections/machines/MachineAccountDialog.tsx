@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Spinner } from '@/components/ui/spinner';
 import { useMachineAccountJob } from '@/hooks/useMachineAccountJob';
+import { kindLabel } from '@/lib/account/syncKinds';
 import { useI18n } from '@/lib/i18n';
 import { cancelMachineAccountJob } from '@/lib/locations/machine-work-api';
 import type { Machine } from '@/lib/locations/nodes-api';
@@ -67,6 +68,7 @@ export function MachineAccountDialog({ machine, autoStart, onClose }: MachineAcc
         {job ? (
           <ol className="space-y-3">
             <Step state={signInState} title={job.account ? t('machineWork.account.signedIn', { email: job.account.email }) : t('machineWork.account.signIn')}>
+              {running && job.awaitingConsent && <p>{t('machineWork.account.confirmThere', { name: machine.name })}</p>}
               {job.signIn && !job.account && (
                 <>
                   <p>{t('machineWork.account.signInHint')}</p>
@@ -105,7 +107,7 @@ export function MachineAccountDialog({ machine, autoStart, onClose }: MachineAcc
                 : job.synced ? t('machineWork.account.syncOff')
                 : job.state === 'done' && job.syncOff ? t('machineWork.account.syncOff') : t('machineWork.account.sync')}
             >
-              {job.syncing && job.syncing.length > 0 && <p dir="ltr" className="truncate" title={job.syncing.join(', ')}>{job.syncing.join(', ')}</p>}
+              {job.syncing && job.syncing.length > 0 && <p dir="auto" className="truncate" title={job.syncing.map((kind) => kindLabel(t, kind)).join(', ')}>{job.syncing.map((kind) => kindLabel(t, kind)).join(', ')}</p>}
               {job.synced && job.synced.held > 0 && <p>{t('machineWork.account.held', { count: job.synced.held })}</p>}
             </Step>
             {job.state === 'done' && job.logins.length > 0 && (

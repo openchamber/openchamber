@@ -295,6 +295,7 @@ export const createAgentRunner = ({ agentSessions, answerSlots, persist, announc
       callName: options.id,
       state: 'queued',
     };
+    if (options.target?.kind === 'auto') record.chosenByAuto = true;
     run.agents.push(record);
     const contradiction = options.schema ? findSchemaContradiction(options.schema) : null;
     if (contradiction) {

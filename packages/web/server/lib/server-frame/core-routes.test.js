@@ -1387,6 +1387,24 @@ describe('client auth routes', () => {
     expect(created.body.client.label).toBe('Mobile');
   });
 
+  it('records how the creator of a client got in: this computer\'s window, the UI password, or nothing', async () => {
+    const app = express();
+    let authContext = { type: 'session' };
+    const dependencies = createDependencies({ resolveAuthContext: async () => authContext });
+    const createClient = vi.spyOn(dependencies.remoteClientAuthRuntime, 'createClient');
+    registerAuthAndAccessRoutes(app, dependencies);
+    const hub = { label: 'Hub', clientKind: 'hub', hubServerId: 'hub-server-id-0123456789' };
+
+    await request(app).post('/api/client-auth/clients').send(hub).expect(201);
+    expect(createClient).toHaveBeenLastCalledWith(expect.objectContaining({ authMethod: 'open' }));
+    dependencies.uiAuthController.enabled = true;
+    await request(app).post('/api/client-auth/clients').send(hub).expect(201);
+    expect(createClient).toHaveBeenLastCalledWith(expect.objectContaining({ authMethod: 'password' }));
+    authContext = { type: 'client', clientId: 'desktop', client: { id: 'desktop', clientKind: 'desktop-local' } };
+    await request(app).post('/api/client-auth/clients').send(hub).expect(201);
+    expect(createClient).toHaveBeenLastCalledWith(expect.objectContaining({ authMethod: 'desktop' }));
+  });
+
   it('exchanges a paired device token for a hub token and refuses everything else', async () => {
     const app = express();
     let authContext = { type: 'session' };
@@ -1423,7 +1441,7 @@ describe('client auth routes', () => {
     expect(exchanged.status).toBe(201);
     expect(exchanged.body.client.clientKind).toBe('hub');
     expect(exchanged.body.token).toEqual(expect.any(String));
-    expect(createClient).toHaveBeenCalledWith({ label: 'Laptop', clientKind: 'hub', dedupeKey: `hub:${hubServerId}`, issuedBy: desktop.body.client.id, expiresAt: desktop.body.client.expiresAt });
+    expect(createClient).toHaveBeenCalledWith({ label: 'Laptop', clientKind: 'hub', dedupeKey: `hub:${hubServerId}`, issuedBy: desktop.body.client.id, expiresAt: desktop.body.client.expiresAt, authMethod: desktop.body.client.authMethod });
 
     createClient.mockRejectedValueOnce(Object.assign(new Error('held'), { statusCode: 403 }));
     const held = await exchange();

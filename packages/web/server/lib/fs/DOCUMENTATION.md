@@ -66,6 +66,7 @@ On Windows the tree kill is best effort. When `taskkill.exe` cannot start, or ex
       a file created in between can still be replaced. Moving a folder into
       itself or into one of its subfolders returns `400`; a missing source
       returns `404` with `reason: 'not-found'`.
+     - `GET /api/fs/reveal` reports the host's file manager for the project menu, or `null` when it cannot launch one. On macOS the server must be owned by the console user, on Windows it needs an interactive session, and on XDG desktops it needs a display and `xdg-open`.
      - `POST /api/fs/reveal`
      - `POST /api/fs/clone`
      - `POST /api/fs/exec`

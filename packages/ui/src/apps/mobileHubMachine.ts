@@ -33,21 +33,26 @@ export const phoneMachineRows = (
   accounts: ReadonlyArray<{ accountId: string; machines: readonly AccountMachine[] }>,
   hubMachines: readonly Machine[],
   savedIds: ReadonlySet<string>,
+  failedAccountMachineId: string | null = null,
 ): PhoneMachineRow[] => {
   const rows = new Map<string, PhoneMachineRow>();
   for (const { accountId, machines } of accounts) {
     for (const machine of machines) {
       if (!isListedAccountMachine(machine) || savedIds.has(machine.instanceId ?? '') || savedIds.has(machine.serverId ?? '')) continue;
       const key = machine.serverId ?? `device:${machine.id}`;
-      if (rows.has(key)) continue;
       const entry = { accountId, machine };
-      rows.set(key, { key, name: machine.name, account: entry, connect: isConnectable(machine) ? { via: 'account', entry } : null });
+      const connect = isConnectable(machine) && machine.routes.some((route) => route.kind === 'relay')
+        ? { via: 'account', entry } as const
+        : null;
+      const listed = rows.get(key);
+      if (listed && (listed.connect || !connect)) continue;
+      rows.set(key, { key, name: machine.name, account: entry, connect });
     }
   }
   for (const machine of hubMachines) {
     if (!machine.serverId || savedIds.has(machine.serverId)) continue;
     const listed = rows.get(machine.serverId);
-    if (listed?.connect) continue;
+    if (listed?.connect && listed.account?.machine.id !== failedAccountMachineId) continue;
     const connect = { via: 'hub', target: phoneConnectTarget(machine) } as const;
     rows.set(machine.serverId, listed ? { ...listed, connect } : { key: machine.serverId, name: machine.name, account: null, connect });
   }

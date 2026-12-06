@@ -239,8 +239,8 @@ describe('workflow agents run for a hub', () => {
     const { agents } = await setup({ realSessions });
     await agents.execute(startRequest, HUB);
     expect(order.map(([kind]) => kind)).toEqual(['note', 'prompt']);
-    expect(order[0][1]).toContain('Your project folder here is /home/u/project');
-    expect(order[0][1]).toContain('a path on laptop');
+    expect(order[0][1]).toContain('Your working directory on this computer is "/home/u/project"');
+    expect(order[0][1]).toContain('The agent that started you runs on laptop');
     agents.close();
     realSessions.stop();
   });

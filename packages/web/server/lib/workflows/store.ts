@@ -44,6 +44,7 @@ const agentSchema = z.object({
   turnAttempt: z.number().int().min(1).optional(),
   submitted: z.object({ value: z.unknown() }).optional(),
   node: z.object({ nodeId: z.string().min(1), name: z.string(), directory: z.string().min(1) }).optional(),
+  chosenByAuto: z.literal(true).optional(),
   delivered: deliveredTurnSchema.optional(),
   modelUsed: z.string().optional(),
   usage: usageSchema.optional(),

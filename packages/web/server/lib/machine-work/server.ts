@@ -25,6 +25,7 @@ export interface MachineWorkDependencies {
   dataDir: string;
   sessions: Pick<MoveSessionDependencies, 'exportSession' | 'sessionBusy' | 'writeMetadata' | 'hub'>;
   accountKeys: () => AccountKeysRuntime | null;
+  accountEmail: () => string | null;
   logger?: Pick<Console, 'warn' | 'info'>;
 }
 
@@ -53,7 +54,7 @@ const invitationOf = async (keys: AccountKeysRuntime, accountId: string) => {
   return parsed?.type === 'join-account' && parsed.accountId === accountId ? parsed.code : null;
 };
 
-export function createMachineWork({ requestNode, isKnownNode, knownNodes, liveOfNode, validateDirectory, dataDir, sessions, accountKeys, logger = console }: MachineWorkDependencies) {
+export function createMachineWork({ requestNode, isKnownNode, knownNodes, liveOfNode, validateDirectory, dataDir, sessions, accountKeys, accountEmail, logger = console }: MachineWorkDependencies) {
   const projects = createProjectSender({ requestNode });
   const movedSessions = createMovedSessions(dataDir, logger);
   const mover = createSessionMover({ requestNode, movedSessions, ...sessions });
@@ -64,6 +65,7 @@ export function createMachineWork({ requestNode, isKnownNode, knownNodes, liveOf
       return keys ? invitationOf(keys, accountId) : null;
     },
     ownAccountIds: () => accountKeys()?.status().map((entry) => entry.accountId) ?? [],
+    accountEmail,
     logger,
   });
 

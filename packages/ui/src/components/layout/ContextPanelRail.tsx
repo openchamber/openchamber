@@ -2,6 +2,8 @@ import React from 'react';
 import { useStableCallback } from '@/hooks/useStableCallback';
 import { ScrollShadow, ScrollShadowBands } from '@/components/ui/ScrollShadow';
 import { useSharedPagesSurfaceShown } from '@/components/chat/sharePages/sharedPagesShown';
+import { countWaitingReceivedPages, useReceivedPagesStore } from '@/components/chat/sharePages/received/receivedPagesStore';
+import { WaitingReceivedPagesBadge } from '@/components/chat/sharePages/received/WaitingReceivedPagesBadge';
 import { TooltipLabelWithShortcut } from '@/components/ui/action-toolbar';
 import {
   DndContext,
@@ -163,6 +165,8 @@ const ContextPanelRailItem = React.memo<RailItemProps>(({
                 aria-hidden="true"
                 className="absolute inset-e-1 top-1 h-1.5 w-1.5 rounded-full bg-[var(--status-error)]"
               />
+            ) : hasBadge && surface.id === 'pages' ? (
+              <WaitingReceivedPagesBadge count={badgeCount} className="inset-e-0 top-0" />
             ) : hasBadge ? (
               <span
                 aria-hidden="true"
@@ -315,6 +319,7 @@ export const ContextPanelRail: React.FC = () => {
   const tabs = panelState?.tabs ?? EMPTY_TABS;
   const workflowsShown = useWorkflowsSurfaceShown(effectiveDirectory || null);
   const receivedPagesShown = useSharedPagesSurfaceShown();
+  const waitingPagesCount = useReceivedPagesStore(countWaitingReceivedPages);
   const subagentsShown = useSubagentsSurfaceShown();
   const shownModes = React.useMemo(
     () => shownContextModes(panelState, contextSurfaceZones),
@@ -470,8 +475,11 @@ export const ContextPanelRail: React.FC = () => {
             const guestBadgeCount = isPluginContextPanelMode(surface.mode) && !shownModes.has(surface.mode)
               ? guestBadges[pluginIdFromMode(surface.mode)] ?? 0
               : 0;
-            const badgeCount = gitChangedCount > 0 ? gitChangedCount : guestBadgeCount > 0 ? guestBadgeCount : null;
-            const isGuestBadge = badgeCount !== null && gitChangedCount === 0;
+            const pagesBadgeCount = surface.id === 'pages' ? waitingPagesCount : 0;
+            const badgeCount = (gitChangedCount || guestBadgeCount || pagesBadgeCount) || null;
+            const pagesBadgeDescription = pagesBadgeCount > 0
+              ? t('chat.sharedPage.list.waitingCount', { count: pagesBadgeCount })
+              : null;
             const listening = isPluginContextPanelMode(surface.mode) && (guestListening[pluginIdFromMode(surface.mode)] ?? 0) > 0;
             return (
               <ContextPanelRailItem
@@ -485,9 +493,11 @@ export const ContextPanelRail: React.FC = () => {
                 listening={listening}
                 badgeAriaLabel={listening
                   ? t('contextRail.surface.plugin.listeningAria', { label })
+                  : pagesBadgeDescription
+                  ? `${label} · ${pagesBadgeDescription}`
                   : badgeCount !== null
                   ? t(
-                      isGuestBadge
+                      guestBadgeCount > 0
                         ? (badgeCount === 1 ? 'contextRail.surface.plugin.badgeAriaSingle' : 'contextRail.surface.plugin.badgeAriaPlural')
                         : (badgeCount === 1 ? 'contextRail.surface.git.changesCountAriaSingle' : 'contextRail.surface.git.changesCountAriaPlural'),
                       { label, count: badgeCount },
@@ -495,9 +505,11 @@ export const ContextPanelRail: React.FC = () => {
                   : null}
                 badgeDescription={listening
                   ? t('contextRail.surface.plugin.listeningTooltip')
+                  : pagesBadgeDescription
+                  ? pagesBadgeDescription
                   : badgeCount !== null
                   ? t(
-                      isGuestBadge
+                      guestBadgeCount > 0
                         ? (badgeCount === 1 ? 'contextRail.surface.plugin.badgeTooltipSingle' : 'contextRail.surface.plugin.badgeTooltipPlural')
                         : (badgeCount === 1 ? 'contextRail.surface.git.changesCountTooltipSingle' : 'contextRail.surface.git.changesCountTooltipPlural'),
                       { count: badgeCount },

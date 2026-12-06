@@ -170,7 +170,7 @@ export const AccountPage: React.FC = () => {
     <SettingsPageLayout title={t('settings.page.account.title')} namedBySidebar>
       <SettingsSection
         title={t('settings.account.section.account')}
-        titleAccessory={status.production ? null : <SettingsBadge>{status.apiHost.split(".")[0]}</SettingsBadge>}
+        titleAccessory={status.production ? null : <SettingsBadge>{t('settings.account.testServer', { host: status.apiHost })}</SettingsBadge>}
         info={isCapacitorApp() ? t('settings.account.info.phone') : t('settings.account.info.server')}
         settingsItem="account.signin"
       >

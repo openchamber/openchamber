@@ -47,7 +47,7 @@ const forwardedCreateSchema = z.object({
   goalTokenBudget: z.number().optional().catch(undefined),
 });
 
-type MachineCreateInput = z.infer<typeof forwardedCreateSchema> & { directory: string; requireSlot?: true; remoteOwner?: { sessionId: string; ownWork?: false; returnResult?: false } };
+type MachineCreateInput = z.infer<typeof forwardedCreateSchema> & { directory: string; requireSlot?: true; remoteOwner?: { sessionId: string; ownWork?: false; returnResult?: false; chosenByAuto?: true } };
 
 export const RESULT_PENDING_NOTE = 'The session runs on that machine in the background. Its answer will be delivered to you automatically as a message when its turn ends, and you will continue from there; every later answer of it comes the same way until it is archived. Do not poll, sleep, or call session.messages to wait for it; carry on with other work or end your turn.';
 export const RESULT_NOT_SCHEDULED = { status: 'not-scheduled', note: 'The machine did not dispatch the prompt, so no answer is scheduled for this request.' } as const;
@@ -152,8 +152,7 @@ export function createDelegation({ host, delegations, readIdentity }: {
     if (folders.length > 1) {
       throw new OpenChamberControlError(`${node.name} has this project in several folders: ${folders.map((folder) => nodeKeyOf(node.id, folder.directory)).join(', ')}. Pass one as directory`, 400);
     }
-    const others = (await host.known()).filter((other) => other.id !== node.id && matchingFolders(host.liveOf(other.id).projects ?? [], identity).length > 0);
-    throw new OpenChamberControlError(`${node.name} does not have this project${others.length > 0 ? `; ${others.map((other) => other.name).join(', ')} ${others.length === 1 ? 'has' : 'have'} it` : ''}`, 400);
+    throw new OpenChamberControlError(`${node.name} doesn't have this project yet. Send it there first: project menu → Send to a machine…`, 400);
   };
 
   const start = async ({ node, chosenBy, parentSessionId, input, contextDirectory, owned, requireSlot }: {
@@ -176,6 +175,7 @@ export function createDelegation({ host, delegations, readIdentity }: {
       forwarded.remoteOwner = { sessionId: parentSessionId };
       if (!owned) forwarded.remoteOwner.ownWork = false;
       if (!returnResult) forwarded.remoteOwner.returnResult = false;
+      if (chosenBy === 'auto') forwarded.remoteOwner.chosenByAuto = true;
     }
     const created = createdSchema.safeParse(await control(node.id, 'session.create', forwarded));
     if (!created.success) throw new OpenChamberControlError(`${node.name} answered the new session in a shape this hub does not read`, 502);

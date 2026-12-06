@@ -1665,6 +1665,31 @@ describe('openchamber session routes', () => {
     expect(unregister).toHaveBeenCalledTimes(promptDispatched ? 0 : 1);
   });
 
+  it('tells a one-turn machine agent its own directory before delivering the hub prompt', async () => {
+    const service = createOpenChamberSessionService({
+      archiveStore: createMemoryArchiveStore(),
+      sessionMetadataStore: createMemorySessionMetadataStore(),
+      readSettingsFromDiskMigrated: async () => ({ projects: [{ id: 'proj_1', path: '/repo/app' }] }),
+      sanitizeProjects: (projects) => projects,
+      validateDirectoryPath: async (directory) => ({ ok: true, directory }),
+      buildOpenCodeUrl: (route) => `http://opencode.test${route}`,
+      getOpenCodeAuthHeaders: () => ({}),
+      waitForOpenCodeReady: async () => undefined,
+    });
+    const children = createRemoteChildren({ register: async () => ({ id: 'dispatch-test' }) });
+    const payload = { directory: '/repo/app', prompt: 'Read /data/work/app/README.md', model: 'openai/gpt-5.5' };
+    const answer = await children.run('session.create', {
+      ...payload, remoteOwner: { sessionId: 'ses_parent', ownWork: false },
+    }, { hub: 'paired-hub', hubLabel: 'Laptop' }, (options) => service.create(payload, options));
+
+    expect(answer).toMatchObject({ directory: '/repo/app', promptDispatched: true });
+    expect(sessionSyntheticMock).toHaveBeenCalledWith(expect.objectContaining({
+      sessionID: 'ses_123', text: expect.stringContaining('Your working directory on this computer is "/repo/app"'), resume: false,
+    }));
+    expect(sessionSyntheticMock.mock.invocationCallOrder[0]).toBeLessThan(sessionPromptMock.mock.invocationCallOrder[0]);
+    expect(sessionPromptMock).toHaveBeenCalledWith({ sessionID: 'ses_123', text: payload.prompt });
+  });
+
   it('rejects a successful HTML response instead of reporting the prompt as dispatched', async () => {
     const originalFetch = globalThis.fetch;
     globalThis.fetch = vi.fn(async (url) => {

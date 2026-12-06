@@ -362,15 +362,15 @@ export const createSharePagesRuntime = ({
       html = isString(input.html) ? input.html : '';
       if (!html.trim()) throw new OpenChamberControlError('html is required', 400);
     }
-    const title = (isString(input.title) && input.title.trim()) || group.title;
-    if (firstDocument) group.documentSource = authoredSource(group) ?? readDocumentSource(input.source);
+    const title = (firstDocument && isString(input.title) && input.title.trim()) || group.title;
+    if (firstDocument) group.documentSource = authoredSource(group, title) ?? readDocumentSource(input.source);
     const document = documentOf(group, title, html);
     if (Buffer.byteLength(JSON.stringify(document)) + SEAL_OVERHEAD_BYTES > MAX_SEALED_BYTES) {
       throw new OpenChamberControlError('The page is larger than the 32 MB a shared page can be', 413);
     }
     if (firstDocument) {
       await store.saveDocument(group.id, html);
-      group.documentState = 'ready';
+      Object.assign(group, { title, documentState: 'ready' });
       await persist(group);
     }
     for (const recipient of pending) {

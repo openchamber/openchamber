@@ -9,6 +9,7 @@ import { useDurationTickerNow } from '@/hooks/useDurationTicker';
 import { useI18n } from '@/lib/i18n';
 import { workflowAgentTokens, type WorkflowAgent, type WorkflowRun } from '@/lib/workflows/model';
 import { useAgentSessionHistory } from '@/lib/workflows/runDetail';
+import { WorkflowAgentPlace } from './WorkflowAgentPlace';
 import { AgentDetails } from './WorkflowAgentsView';
 import { useWorkflowAgentTrail } from './workflowAgentTrail';
 import { useWorkflowAgentModel, useWorkflowAgentWait, workflowAgentLook } from './workflowRunPresentation';
@@ -54,6 +55,7 @@ const AgentLane: React.FC<{ run: WorkflowRun; agent: WorkflowAgent; onSelect: ()
       <span className="flex w-full min-w-0 items-center gap-2">
         <Icon name={look.icon} className="size-3.5 shrink-0" style={look.color ? { color: look.color } : undefined} />
         <span className="min-w-0 flex-1 truncate typography-meta font-medium text-foreground" dir="auto">{agent.label}</span>
+        <WorkflowAgentPlace agent={agent} />
         {wait ? <span className="shrink-0 whitespace-nowrap typography-micro" style={{ color: look.color }}>{t(look.labelKey)}</span> : <AgentClock agent={agent} />}
       </span>
       {agent.sessionId ? (
@@ -88,6 +90,7 @@ const AgentFocus: React.FC<{ run: WorkflowRun; agent: WorkflowAgent; directory: 
         <div className="flex min-w-0 items-center gap-2">
           <Icon name={look.icon} className="size-3.5 shrink-0" style={look.color ? { color: look.color } : undefined} aria-label={t(look.labelKey)} />
           <span className="min-w-0 flex-1 truncate typography-ui-label font-medium text-foreground" dir="auto">{agent.label}</span>
+          <WorkflowAgentPlace agent={agent} />
           {wait ? <span className="shrink-0 whitespace-nowrap typography-micro" style={{ color: look.color }}>{t(look.labelKey)}</span> : <AgentClock agent={agent} />}
         </div>
         {facts.length > 0 ? <span className="truncate ps-5.5 typography-micro text-muted-foreground" dir="auto">{facts.join(' · ')}</span> : null}

@@ -38,3 +38,20 @@ test('lists each machine the phone has not saved once, through the account when 
   expect(phoneMachineRows([{ accountId: 'work', machines: [accountMachine('lab', 'srv-d', { routeCheck: 'refused', routes: [] })] }], [], new Set()))
     .toMatchObject([{ key: 'srv-d', connect: null, account: { machine: { id: 'lab' } } }]);
 });
+
+test('offers the hub path for a LAN-only account machine or after an account connection fails', () => {
+  const target = { via: 'hub', target: { kind: 'address', url: 'https://studio.example', label: 'Studio' } };
+  const viaHub = machine([{ kind: 'direct', label: 'Studio', url: 'https://studio.example' }]);
+  const lanOnly = accountMachine('studio', 'srv', {
+    routes: [{ kind: 'direct', label: 'lan', url: 'http://studio.local:3000', sig: null }],
+  });
+  const relay = accountMachine('studio', 'srv');
+  const rows = (entry: AccountMachine, hubs: Machine[], failed?: string) =>
+    phoneMachineRows([{ accountId: 'work', machines: [entry] }], hubs, new Set(), failed);
+
+  expect(rows(lanOnly, [viaHub])).toMatchObject([{ key: 'srv', connect: target }]);
+  expect(rows(lanOnly, [])).toMatchObject([{ key: 'srv', connect: null }]);
+  expect(rows(relay, [viaHub])).toMatchObject([{ key: 'srv', connect: { via: 'account' } }]);
+  expect(rows(relay, [viaHub], 'studio')).toMatchObject([{ key: 'srv', connect: target }]);
+  expect(rows(relay, [], 'studio')).toMatchObject([{ key: 'srv', connect: { via: 'account' } }]);
+});

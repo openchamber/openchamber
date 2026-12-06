@@ -229,27 +229,24 @@ for (const { label, status, output, truncated, shown, hidden } of [
     });
 }
 
-const { useNodesStore } = await import('@/lib/locations/nodes-store');
-const STUDIO = { id: 'f0f00f5875a1', name: 'studio' };
-const dispatchedResult = (origin?: { kind: 'node'; id: string; name: string }) => synthetic('dispatched', {
-    source: 'openchamber-session', sessionID: 'child', state: 'completed', title: 'README heading', ...(origin ? { origin } : {}),
+const STUDIO = { kind: 'node', id: 'f0f00f5875a1', name: 'studio' };
+const dispatchedResult = (origin: typeof STUDIO | undefined, chosenByAuto: boolean) => synthetic('dispatched', {
+    source: 'openchamber-session', sessionID: 'child', state: 'completed', title: 'README heading',
+    ...(origin ? { origin } : {}), ...(chosenByAuto ? { chosenByAuto } : {}),
 });
-const noticeHeading = () => harness.native.querySelector('[role="button"]')?.textContent ?? '';
 
-for (const { label, origin, machines, shown } of [
-    { label: 'names the machine it ran on, apart from its title', origin: { kind: 'node' as const, ...STUDIO }, machines: true, shown: 'Session finished: README heading on studio' },
-    { label: 'says this computer when it stayed here in a window with machines', origin: undefined, machines: true, shown: 'Session finished: README heading on this computer' },
-    { label: 'names no place in a window without machines', origin: undefined, machines: false, shown: 'Session finished: README heading' },
+for (const { origin, auto, place } of [
+    { origin: STUDIO, auto: false, place: 'on studio' },
+    { origin: undefined, auto: false, place: 'on this computer' },
+    { origin: STUDIO, auto: true, place: 'Auto chose studio' },
+    { origin: undefined, auto: true, place: 'Auto chose this computer' },
 ]) {
-    test(`a dispatched result ${label}`, async () => {
-        if (machines) useNodesStore.getState().applyMarks([{ ...STUDIO, serverId: 'server-studio', state: 'complete', conflicts: 0, reach: 'online', route: 'direct', slots: null, projects: [] }]);
-        try {
-            await draw(firstRow(dispatchedResult(origin), true));
-            expect(noticeHeading()).toContain(shown);
-            if (!machines) expect(noticeHeading()).not.toContain(' on ');
-        } finally {
-            useNodesStore.getState().resetForRuntimeSwitch();
-        }
+    test(`a dispatched result shows "${place}" beside its title`, async () => {
+        await draw(firstRow(dispatchedResult(origin, auto), true));
+        const row = harness.native.querySelector('[role="button"]');
+        const title = Array.from(row?.querySelectorAll('span') ?? []).find((element) =>
+            element.textContent === 'Session finished: README heading');
+        expect(title?.nextElementSibling?.textContent).toBe(place);
     });
 }
 

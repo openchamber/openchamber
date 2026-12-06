@@ -13,6 +13,7 @@ import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } 
 import { Tooltip, TooltipTrigger, TooltipContent } from '@/components/ui/tooltip';
 import { Icon } from '@/components/icon/Icon';
 import { cn, getRevealLabelKey } from '@/lib/utils';
+import type { FileManager } from '@/lib/api/files-api';
 import { copyTextToClipboard } from '@/lib/clipboard';
 import { toast } from '@/components/ui';
 import { PROJECT_ICON_MAP, resolveProjectColor, ProjectIconImage } from '@/lib/projectMeta';
@@ -134,6 +135,7 @@ interface SortableProjectItemProps extends ProjectIdentityProps {
   onOpenSourceBoard?: () => void;
   onNewFolder?: () => void;
   onOpenFolder?: () => void;
+  fileManager?: FileManager;
   onRenameStart?: () => void;
   onArchiveAll?: () => void;
   onClose?: () => void;
@@ -194,6 +196,7 @@ export const SortableProjectItem: React.FC<SortableProjectItemProps> = ({
   onOpenSourceBoard,
   onNewFolder,
   onOpenFolder,
+  fileManager,
   onRenameStart,
   onArchiveAll,
   onClose,
@@ -293,7 +296,10 @@ export const SortableProjectItem: React.FC<SortableProjectItemProps> = ({
       {onOpenFolder && (
         <Item onClick={onOpenFolder}>
           <Icon name="folder-received" className="me-1.5 h-4 w-4" />
-          {t(getRevealLabelKey())}
+          {t(fileManager === 'finder' ? 'common.revealPath.finder'
+            : fileManager === 'explorer' ? 'sessions.sidebar.project.actions.showInExplorer'
+            : fileManager === 'other' ? 'sessions.sidebar.project.actions.showInFileManager'
+            : getRevealLabelKey())}
         </Item>
       )}
       {projectDirectory && (

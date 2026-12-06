@@ -81,9 +81,11 @@ const createReader = async ({ machine, openCode, archived = () => false, directo
 };
 
 describe('collecting the results a machine holds for this hub', () => {
-  it('delivers a result once into the parent with the machine named, and acknowledges it', async () => {
+  it('delivers a result once into the parent with the machine and Auto choice, and acknowledges it', async () => {
     const machine = await createMachine();
-    await machine.store.write(entry('msg_0000000000000000000001'));
+    const result = entry('msg_0000000000000000000001');
+    result.metadata.chosenByAuto = true;
+    await machine.store.write(result);
     const openCode = createHubOpenCode();
     const { reader } = await createReader({ machine, openCode });
 
@@ -92,7 +94,10 @@ describe('collecting the results a machine holds for this hub', () => {
     expect([...openCode.stored.values()]).toHaveLength(1);
     const [message] = openCode.stored.values();
     expect(openCode.posts[0].url).toBe('http://opencode.test/api/session/ses_parent/synthetic');
-    expect(message).toMatchObject({ id: 'msg_0000000000000000000001', delivery: 'steer', resume: true, metadata: { origin: { kind: 'node', id: NODE.id, name: 'island' } } });
+    expect(message).toMatchObject({
+      id: 'msg_0000000000000000000001', delivery: 'steer', resume: true,
+      metadata: { origin: { kind: 'node', id: NODE.id, name: 'island' }, chosenByAuto: true },
+    });
     expect(message.text).toBe('<openchamber-session sessionID="ses_child" state="completed" status="done" title="Fix it" machine="island">\nToolbar fixed\n</openchamber-session>');
     expect(await machine.store.list(HUB)).toEqual([]);
   });

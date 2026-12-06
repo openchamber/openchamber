@@ -52,6 +52,7 @@ export const summarizeRun = (run: WorkflowRun) => ({
     state: agent.state,
     sessionId: agent.sessionId,
     machine: agent.node ? { id: agent.node.nodeId, name: agent.node.name } : undefined,
+    chosenByAuto: agent.chosenByAuto,
     directory: agent.node?.directory,
     replayed: agent.replayed,
     startedAt: agent.startedAt,

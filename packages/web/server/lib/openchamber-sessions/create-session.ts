@@ -39,7 +39,11 @@ export const withoutOperatorChildRules = (permissions: SessionCreateInput['permi
 
 export const operatorChildMetadata = (parentSessionId: string) => ({ kind: OPERATOR_CHILD_KIND, parentID: parentSessionId });
 
-const remoteChildMetadata = (remoteOwner: RemoteOwner) => ({ kind: OPERATOR_CHILD_KIND, remoteOwner: { ...remoteOwner } });
+const remoteChildMetadata = ({ chosenByAuto, ...owner }: RemoteOwner) => {
+  const remoteOwner: Omit<RemoteOwner, 'chosenByAuto'> & { chosenByAuto?: true } = { ...owner };
+  if (chosenByAuto) remoteOwner.chosenByAuto = true;
+  return { kind: OPERATOR_CHILD_KIND, remoteOwner };
+};
 
 export interface CreateSessionOptions {
   client: OpenCodeClient;
@@ -49,6 +53,8 @@ export interface CreateSessionOptions {
   startedByExtension?: string | null;
   operatorParentId?: string | null;
   remoteOwner?: RemoteOwner | null;
+  remoteHubLabel?: string | null;
+  chosenByAuto?: true;
   lead?: boolean;
   model?: { providerID: string; modelID: string } | null;
   variant?: string | null;
@@ -57,7 +63,7 @@ export interface CreateSessionOptions {
 type MutableCreateInput = { -readonly [Key in keyof SessionCreateInput]: SessionCreateInput[Key] };
 type SessionMetadata = NonNullable<SessionCreateInput['metadata']>;
 
-export const createSession = async ({ client, directory, title, titleByUser = false, startedByExtension = null, operatorParentId = null, remoteOwner = null, lead = false, model, variant }: CreateSessionOptions) => {
+export const createSession = async ({ client, directory, title, titleByUser = false, startedByExtension = null, operatorParentId = null, remoteOwner = null, remoteHubLabel = null, chosenByAuto, lead = false, model, variant }: CreateSessionOptions) => {
   const input: MutableCreateInput = { location: { directory } };
   if (model) {
     const selectedModel = { providerID: model.providerID, id: model.modelID };
@@ -72,6 +78,7 @@ export const createSession = async ({ client, directory, title, titleByUser = fa
     if (titleByUser) openchamberMetadata.workTitle = { title, by: 'user' };
   }
   if (startedByExtension) openchamberMetadata.startedByExtension = startedByExtension;
+  if (chosenByAuto) openchamberMetadata.chosenByAuto = true;
   if (lead) openchamberMetadata.lead = { at: Date.now() };
   if (Object.keys(openchamberMetadata).length > 0) input.metadata = { openchamber: openchamberMetadata };
   if (ownerId) input.permissions = OPERATOR_CHILD_RULES;
@@ -79,15 +86,16 @@ export const createSession = async ({ client, directory, title, titleByUser = fa
   const sessionID = asNonEmptyString(session?.id);
   if (!sessionID) throw new Error('failed to create session');
   if (ownerId) await admitOperatorChildNote(client, sessionID, ownerId, remoteOwner && !operatorParentId ? { directory, hubLabel: remoteOwner.hubLabel } : null);
+  else if (remoteHubLabel !== null) await admitRemotePlaceNote(client, sessionID, { directory, hubLabel: remoteHubLabel });
   return sessionID;
 };
 
 export const remoteChildPlaceNote = ({ directory, hubLabel }: { directory: string; hubLabel: string }) => {
   const owner = hubLabel.trim() || 'another computer';
-  return `You run on a different computer from the agent that started you, which works on ${owner}. Your project folder here is ${directory}: work there. A path that agent names is a path on ${owner} and does not exist here; find the same file under your folder instead.`;
+  return `Your working directory on this computer is ${JSON.stringify(directory)}. Work there and resolve relative paths from that directory. The agent that started you runs on ${owner}. Hub paths, including /nodes/ directory keys, are not local paths here; find the corresponding files under your working directory.`;
 };
 
-export const admitRemotePlaceNote = async (client: OpenCodeClient, sessionID: string, place: { directory: string; hubLabel: string }) => {
+const admitRemotePlaceNote = async (client: OpenCodeClient, sessionID: string, place: { directory: string; hubLabel: string }) => {
   try {
     await client.session.synthetic({
       sessionID,

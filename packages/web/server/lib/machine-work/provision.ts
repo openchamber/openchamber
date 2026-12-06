@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { JsonObject } from '../shared/json-values.js';
 
 const ACCOUNT = '/api/openchamber-account';
+const CONSENT = '/api/openchamber/node/account-consent/request';
 
 export type ProvisionCall = (method: 'GET' | 'POST' | 'DELETE', path: string, body?: JsonObject) => Promise<{ status: number; body: unknown }>;
 
@@ -41,6 +42,9 @@ const syncSchema = z.object({
 });
 const loginSchema = z.object({ provider: z.string(), account: z.string(), label: z.string(), instance: z.string().nullable() });
 const signInsSchema = z.object({ logins: z.array(loginSchema) });
+const consentSchema = z.object({
+  consent: z.object({ state: z.enum(['not-needed', 'pending', 'allowed', 'declined', 'expired']), expiresAt: z.number().nullable() }).nullable(),
+});
 const errorFieldsSchema = z.object({
   code: z.string().optional().catch(undefined),
   error: z.string().optional().catch(undefined),
@@ -52,6 +56,8 @@ type ErrorFields = z.infer<typeof errorFieldsSchema>;
 export type ProvisionLogin = z.infer<typeof loginSchema>;
 
 export type ProvisionProgress =
+  | { step: 'consent' }
+  | { step: 'consented' }
   | { step: 'sign-in'; userCode: string; verificationUri: string; verificationUriComplete: string | null; expiresAt: number }
   | { step: 'signed-in'; accountId: string; email: string }
   | { step: 'storage-not-set-up' }
@@ -63,7 +69,8 @@ export type ProvisionProgress =
 
 export type ProvisionErrorCode =
   | 'accounts_unavailable' | 'enterprise_mode' | 'unreachable' | 'sign_in_ended' | 'other_account_syncs' | 'other_account'
-  | 'enrolment_ended' | 'keys_broken' | 'sync_failed' | 'cancelled' | 'request_failed';
+  | 'enrolment_ended' | 'keys_broken' | 'sync_failed' | 'cancelled' | 'request_failed'
+  | 'consent_declined' | 'consent_timeout' | 'consent_required' | 'needs_update';
 
 export class ProvisionError extends Error {
   readonly code: ProvisionErrorCode;
@@ -87,6 +94,7 @@ const SYNC_NOT_HERE = new Set(['disabled', 'blocked-by-policy', 'retired', 'need
 export interface ProvisionOptions {
   call: ProvisionCall;
   onProgress: (progress: ProvisionProgress) => void;
+  consent?: { email: string | null };
   invitationFor?: (accountId: string) => Promise<string | null>;
   acceptAccount?: (accountId: string) => boolean;
   confirmMatch?: (match: string) => Promise<void>;
@@ -98,17 +106,19 @@ export interface ProvisionOptions {
 
 const defaultSleep = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms); });
 
-export async function provisionWithAccount({ call, onProgress, invitationFor, acceptAccount, confirmMatch, firstSync = 'account', signal, pollMs = 1500, sleep = defaultSleep }: ProvisionOptions) {
+export async function provisionWithAccount({ call, onProgress, consent, invitationFor, acceptAccount, confirmMatch, firstSync = 'account', signal, pollMs = 1500, sleep = defaultSleep }: ProvisionOptions) {
   const checkCancelled = () => {
     if (signal?.aborted) throw new ProvisionError('cancelled', 'Cancelled');
   };
-  const read = async <Parsed,>(schema: z.ZodType<Parsed>, method: 'GET' | 'POST' | 'DELETE', path: string, body?: JsonObject): Promise<Parsed> => {
+  const read = async <Parsed,>(schema: z.ZodType<Parsed>, method: 'GET' | 'POST' | 'DELETE', path: string, body?: JsonObject, whenMissing?: ProvisionError): Promise<Parsed> => {
     checkCancelled();
     const answer = await call(method, path, body);
     const fields = errorFieldsSchema.safeParse(answer.body).data;
     if (answer.status === 403 && fields?.code === 'enterprise_mode') throw new ProvisionError('enterprise_mode', 'Enterprise mode turns accounts off on this machine.');
     if (answer.status === 404 && fields?.code === 'not_launched') throw new ProvisionError('accounts_unavailable', 'This OpenChamber has no account service. Start it with OPENCHAMBER_ACCOUNT_API_URL set.');
+    if (answer.status === 404 && whenMissing) throw whenMissing;
     if (answer.status === 502 && fields?.code === 'unreachable') throw new ProvisionError('unreachable', 'The account service could not be reached from this machine.');
+    if (answer.status === 403 && fields?.code === 'consent_required') throw new ProvisionError('consent_required', 'Nobody on that computer allowed setting it up with this account. Start again and choose Allow there.');
     if (answer.status < 200 || answer.status >= 300) throw new ProvisionError('request_failed', `${method} ${path} answered ${answer.status}${errorText(fields)}`);
     const parsed = schema.safeParse(answer.body);
     if (!parsed.success) throw new ProvisionError('request_failed', `${method} ${path} gave an answer this version does not read`);
@@ -119,6 +129,7 @@ export async function provisionWithAccount({ call, onProgress, invitationFor, ac
     await sleep(pollMs);
   };
 
+  if (consent) await obtainConsent(consent.email);
   const account = await signIn();
   if (acceptAccount && !acceptAccount(account.id)) {
     throw new ProvisionError('other_account', `This machine is signed in to ${account.email}, another account than this computer's.`);
@@ -134,6 +145,25 @@ export async function provisionWithAccount({ call, onProgress, invitationFor, ac
   const logins = syncOff ? [] : (await read(signInsSchema, 'GET', `${ACCOUNT}/sign-ins`)).logins;
   onProgress({ step: 'done', accountId: account.id, email: account.email, logins, syncOff });
   return { accountId: account.id, email: account.email, logins, syncOff };
+
+  async function obtainConsent(email: string | null) {
+    let answer = await read(consentSchema, 'POST', CONSENT, { email }, new ProvisionError('needs_update', 'OpenChamber on that computer is too old to ask for permission there. Update it and start again.'));
+    let asked = false;
+    for (;;) {
+      const state = answer.consent?.state ?? null;
+      if (state === 'not-needed' || state === 'allowed') {
+        if (asked) onProgress({ step: 'consented' });
+        return;
+      }
+      if (state === 'declined') throw new ProvisionError('consent_declined', 'The setup was declined on that computer.');
+      if (state === 'expired') throw new ProvisionError('consent_timeout', 'Nobody answered on that computer within 10 minutes.');
+      if (state === null) throw new ProvisionError('consent_required', 'That computer no longer has this request. Start again and choose Allow there.');
+      if (!asked) onProgress({ step: 'consent' });
+      asked = true;
+      await wait();
+      answer = await read(consentSchema, 'GET', CONSENT);
+    }
+  }
 
   async function signIn() {
     let started = false;

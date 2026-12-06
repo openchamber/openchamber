@@ -785,10 +785,11 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
   });
 
   app.post('/api/client-auth/clients', express.json({ limit: '64kb' }), async (req, res, next) => {
-    await runWithClientCreateAuth(req, res, next, async () => {
+    await runWithClientCreateAuth(req, res, next, async (authContext) => {
       const creation = resolveClientCreation(readBody(req), refusesClientKind);
       if (!creation.ok) return res.status(creation.status).json(creation.answer);
-      const result = await remoteClientAuthRuntime.createClient({ label: readBody(req)?.label, clientKind: creation.clientKind, dedupeKey: creation.dedupeKey });
+      const authMethod = authContext.type === 'client' ? 'desktop' : uiAuthController.enabled ? 'password' : 'open';
+      const result = await remoteClientAuthRuntime.createClient({ label: readBody(req)?.label, clientKind: creation.clientKind, dedupeKey: creation.dedupeKey, authMethod });
       res.setHeader('Cache-Control', 'no-store');
       res.status(201).json(result);
     }, { issuesCredential: true });

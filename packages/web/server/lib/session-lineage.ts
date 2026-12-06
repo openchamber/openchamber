@@ -31,7 +31,7 @@ const linkKind = (record: SessionRecord | readonly unknown[] | null | undefined)
   return record.metadata.openchamber.kind;
 };
 
-export const remoteOwnerSchema = z.object({ hub: z.string().min(1), hubLabel: z.string(), sessionId: z.string().min(1) });
+export const remoteOwnerSchema = z.object({ hub: z.string().min(1), hubLabel: z.string(), sessionId: z.string().min(1), chosenByAuto: z.literal(true).optional() });
 export type RemoteOwner = z.infer<typeof remoteOwnerSchema>;
 export type ChildOwner = { kind: 'local'; sessionId: string } | ({ kind: 'remote' } & RemoteOwner);
 

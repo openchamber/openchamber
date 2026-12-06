@@ -12,6 +12,7 @@ import { useDurationTickerNow } from '@/hooks/useDurationTicker';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { fetchWorkflowAgentDetail } from '@/lib/workflows/api';
+import { WorkflowAgentPlace } from './WorkflowAgentPlace';
 import {
   groupWorkflowAgentsByPhase,
   workflowAgentTokens,
@@ -190,18 +191,13 @@ const AgentRow: React.FC<{
       >
         <Icon name={look.icon} className="size-3.5 shrink-0" style={look.color ? { color: look.color } : undefined} aria-label={t(look.labelKey)} />
         <span className={cn('min-w-0 truncate', !(live && activity === 'inline') && 'flex-1')} dir="auto">{agent.label}</span>
+        <WorkflowAgentPlace agent={agent} />
         {live && activity === 'inline' ? (
           <span className="min-w-0 flex-1 truncate typography-micro text-muted-foreground" dir="auto">
             <SubagentActivityText childId={live} directory={agent.directory ?? run.directory} identity="" />
           </span>
         ) : null}
         {agent.replayed ? <span className="shrink-0 typography-micro text-muted-foreground">{t('chat.workflow.agent.reused')}</span> : null}
-        {agent.machine ? (
-          <span className="flex max-w-[8rem] shrink-0 items-center gap-1 typography-micro text-muted-foreground" title={t('chat.workflow.agent.onMachine', { machine: agent.machine.name })}>
-            <Icon name="computer" className="size-3 shrink-0" aria-hidden />
-            <span className="min-w-0 truncate" dir="auto">{agent.machine.name}</span>
-          </span>
-        ) : null}
         {showModel && model ? (
           <span className="oc-tile-inset max-w-[9rem] shrink-0 truncate rounded-full px-1.5 typography-micro text-muted-foreground" title={model} dir="ltr">
             {shortModel(model)}

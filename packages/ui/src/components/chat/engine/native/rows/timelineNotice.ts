@@ -6,7 +6,6 @@ import type { Message } from '@/lib/opencode/model';
 import type { PromptOrigin } from '@/lib/opencode/prompt-origin';
 import { readSessionNotice, sessionNoticePart } from '@/lib/opencode/session-notices';
 import { isRunningSubagentRunMessage, readSubagentRun } from '@/lib/opencode/subagent-run';
-import { useNodesStore } from '@/lib/locations/nodes-store';
 import { readShareAnswer } from '@/lib/share-pages/answer';
 import { cn } from '@/lib/utils';
 import { readWorkflowReport } from '@/lib/workflows/report';
@@ -16,6 +15,7 @@ import type { ChatMessageEntry } from '../../../lib/turns/types';
 import { shellCommandOf } from '../../../message/shellCommandOf';
 import { toShellRow, toSubagentToolPart } from '../../../message/timelineNoticeToolParts';
 import { NAME_SLOT, readWake } from '../../../message/wake';
+import { machinePlaceLabel } from '../../../machinePlaceLabel';
 import { createSessionNotice } from '../assistant/sessionNotice';
 import { el, iconElement, syncAttribute, syncChildren, syncClass, syncText } from '../dom';
 import { createExpandableToolRow } from '../tools';
@@ -57,18 +57,6 @@ function wakeTitle(title: string, name: string): (Node | string)[] {
     label.style.color = 'var(--tools-title)';
     label.textContent = name;
     return [before, label, after];
-}
-
-function machineLabel(text: string | null): (Node | string)[] {
-    if (!text) return [];
-    const label = el('bdi', 'font-normal text-muted-foreground');
-    label.textContent = text;
-    return [' ', label];
-}
-
-export function dispatchedPlaceLabel(machine: string | undefined, machinesInWindow: boolean, t: NativeContext['i18n']['t']): string | null {
-    if (machine) return t('chat.dispatchedSession.onMachine', { machine });
-    return machinesInWindow ? t('chat.dispatchedSession.onThisComputer') : null;
 }
 
 function noticeAction(icon: IconName, listener: () => void, external = false) {
@@ -166,7 +154,7 @@ export class TimelineNoticeView {
             const wake = readWake(info, t);
             if (!wake) return;
             const answer = data.kind === 'dispatched' || data.kind === 'called';
-            const place = data.kind === 'dispatched' ? dispatchedPlaceLabel(data.dispatched.machine?.name, useNodesStore.getState().nodes.size > 0, t) : null;
+            const place = data.kind === 'dispatched' ? machinePlaceLabel(t, data.dispatched.machine?.name, data.dispatched.chosenByAuto) : undefined;
             const workflow = data.kind === 'workflow';
             const share = data.kind === 'share' ? data.share : undefined;
             const summary = share && (share.summary?.replace(/\s+/g, ' ') ?? share.title.trim());
@@ -177,7 +165,8 @@ export class TimelineNoticeView {
                 text, icon: data.kind === 'workflow' ? WORKFLOW_ICONS[data.workflow.state] : wake.icon, failed: wake.failed,
                 title: () => share ? [summary ? t('chat.sharePage.answer.title', { label: share.label, summary })
                     : t('chat.sharePage.answer.titleUntitled', { label: share.label })] : data.kind === 'wake' ? [wake.title]
-                    : [...wakeTitle(data.kind === 'called' && data.run.state === 'running' ? t('chat.exchange.subagentFinished', { title: NAME_SLOT }) : wake.title, wake.name), ...machineLabel(place)],
+                    : wakeTitle(data.kind === 'called' && data.run.state === 'running' ? t('chat.exchange.subagentFinished', { title: NAME_SLOT }) : wake.title, wake.name),
+                place,
                 expand: t(answer ? 'chat.dispatchedSession.showAnswer' : workflow ? 'chat.workflow.report.show' : share ? 'chat.sharePage.answer.show' : 'chat.sessionNotice.showDetails'),
                 collapse: t(answer ? 'chat.dispatchedSession.hideAnswer' : workflow ? 'chat.workflow.report.hide' : share ? 'chat.sharePage.answer.hide' : 'chat.sessionNotice.hideDetails'),
                 action: answer ? this.openAction() : undefined,

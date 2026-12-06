@@ -30,8 +30,8 @@ export const documentOf = (group: ShareGroup, title: string, html: string): Json
   return steps ? { v: 1, title, html, source: { ...source, steps }, steps } : { v: 1, title, html, source };
 };
 
-export const authoredSource = (group: ShareGroup) => {
+export const authoredSource = (group: ShareGroup, title: string) => {
   if (group.kind === 'message' && group.message) return { format: 'message' as const, text: group.message, summary: null };
-  if (group.kind === 'plan' && group.plan) return { format: 'plan' as const, text: group.title, summary: group.summary, steps: group.plan };
+  if (group.kind === 'plan' && group.plan) return { format: 'plan' as const, text: title, summary: group.summary, steps: group.plan };
   return null;
 };

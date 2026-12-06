@@ -1,6 +1,7 @@
 /** Pages other people shared by link and PIN, opened in the app: the composer chip, the card under the message and the panel tab, merged into each locale's main dictionary. */
 export const receivedPagesI18n = {
   en: {
+    'chat.sharedPage.list.waitingCount': 'Waiting for your answer: {count}',
     'chat.sharedPage.chip.label': 'Shared page · {host}',
     'chat.sharedPage.chip.loading': 'Reading the link',
     'chat.sharedPage.chip.failed': 'Couldn\'t read this link.',
@@ -41,6 +42,7 @@ export const receivedPagesI18n = {
     'contextRail.surface.pages.description': 'Pages you shared that wait for answers, and pages shared with you',
   },
   de: {
+    'chat.sharedPage.list.waitingCount': 'Warten auf deine Antwort: {count}',
     'chat.sharedPage.chip.label': 'Geteilte Seite · {host}',
     'chat.sharedPage.chip.loading': 'Link wird gelesen',
     'chat.sharedPage.chip.failed': 'Dieser Link konnte nicht gelesen werden.',
@@ -81,6 +83,7 @@ export const receivedPagesI18n = {
     'contextRail.surface.pages.description': 'Von dir geteilte Seiten, die auf Antworten warten, und Seiten, die mit dir geteilt wurden',
   },
   fr: {
+    'chat.sharedPage.list.waitingCount': 'En attente de votre réponse : {count}',
     'chat.sharedPage.chip.label': 'Page partagée · {host}',
     'chat.sharedPage.chip.loading': 'Lecture du lien',
     'chat.sharedPage.chip.failed': 'Impossible de lire ce lien.',
@@ -121,6 +124,7 @@ export const receivedPagesI18n = {
     'contextRail.surface.pages.description': 'Pages que vous avez partagées en attente de réponse, et pages partagées avec vous',
   },
   nl: {
+    'chat.sharedPage.list.waitingCount': 'Wachten op je antwoord: {count}',
     'chat.sharedPage.chip.label': 'Gedeelde pagina · {host}',
     'chat.sharedPage.chip.loading': 'Link wordt gelezen',
     'chat.sharedPage.chip.failed': 'Deze link kon niet worden gelezen.',
@@ -161,6 +165,7 @@ export const receivedPagesI18n = {
     'contextRail.surface.pages.description': 'Pagina\'s die je deelde en die op antwoord wachten, en pagina\'s die met je gedeeld zijn',
   },
   es: {
+    'chat.sharedPage.list.waitingCount': 'A la espera de tu respuesta: {count}',
     'chat.sharedPage.chip.label': 'Página compartida · {host}',
     'chat.sharedPage.chip.loading': 'Leyendo el enlace',
     'chat.sharedPage.chip.failed': 'No se pudo leer este enlace.',
@@ -201,6 +206,7 @@ export const receivedPagesI18n = {
     'contextRail.surface.pages.description': 'Páginas que compartiste y esperan respuesta, y páginas compartidas contigo',
   },
   ja: {
+    'chat.sharedPage.list.waitingCount': '回答待ち：{count}件',
     'chat.sharedPage.chip.label': '共有ページ · {host}',
     'chat.sharedPage.chip.loading': 'リンクを読み込み中',
     'chat.sharedPage.chip.failed': 'このリンクを読み込めませんでした。',
@@ -241,6 +247,7 @@ export const receivedPagesI18n = {
     'contextRail.surface.pages.description': '回答待ちの共有したページと、あなたに共有されたページ',
   },
   'pt-BR': {
+    'chat.sharedPage.list.waitingCount': 'Aguardando sua resposta: {count}',
     'chat.sharedPage.chip.label': 'Página compartilhada · {host}',
     'chat.sharedPage.chip.loading': 'Lendo o link',
     'chat.sharedPage.chip.failed': 'Não foi possível ler este link.',
@@ -281,6 +288,7 @@ export const receivedPagesI18n = {
     'contextRail.surface.pages.description': 'Páginas que você compartilhou e aguardam resposta, e páginas compartilhadas com você',
   },
   uk: {
+    'chat.sharedPage.list.waitingCount': 'Чекають на вашу відповідь: {count}',
     'chat.sharedPage.chip.label': 'Спільна сторінка · {host}',
     'chat.sharedPage.chip.loading': 'Читаю посилання',
     'chat.sharedPage.chip.failed': 'Не вдалося прочитати це посилання.',
@@ -321,6 +329,7 @@ export const receivedPagesI18n = {
     'contextRail.surface.pages.description': 'Сторінки, якими ви поділилися й чекаєте відповіді, і сторінки, якими поділилися з вами',
   },
   ko: {
+    'chat.sharedPage.list.waitingCount': '내 답변 대기 중: {count}개',
     'chat.sharedPage.chip.label': '공유 페이지 · {host}',
     'chat.sharedPage.chip.loading': '링크를 읽는 중',
     'chat.sharedPage.chip.failed': '이 링크를 읽지 못했습니다.',
@@ -361,6 +370,7 @@ export const receivedPagesI18n = {
     'contextRail.surface.pages.description': '답변을 기다리는 내가 공유한 페이지와 나에게 공유된 페이지',
   },
   pl: {
+    'chat.sharedPage.list.waitingCount': 'Czekają na Twoją odpowiedź: {count}',
     'chat.sharedPage.chip.label': 'Udostępniona strona · {host}',
     'chat.sharedPage.chip.loading': 'Odczytywanie linku',
     'chat.sharedPage.chip.failed': 'Nie udało się odczytać tego linku.',
@@ -401,6 +411,7 @@ export const receivedPagesI18n = {
     'contextRail.surface.pages.description': 'Strony, które udostępniłeś i czekają na odpowiedź, oraz strony udostępnione Tobie',
   },
   'zh-CN': {
+    'chat.sharedPage.list.waitingCount': '等待你的回复：{count} 项',
     'chat.sharedPage.chip.label': '共享页面 · {host}',
     'chat.sharedPage.chip.loading': '正在读取链接',
     'chat.sharedPage.chip.failed': '无法读取此链接。',
@@ -441,6 +452,7 @@ export const receivedPagesI18n = {
     'contextRail.surface.pages.description': '你共享且正在等待回复的页面，以及他人与你共享的页面',
   },
   'zh-TW': {
+    'chat.sharedPage.list.waitingCount': '等待你的回覆：{count} 項',
     'chat.sharedPage.chip.label': '共享頁面 · {host}',
     'chat.sharedPage.chip.loading': '正在讀取連結',
     'chat.sharedPage.chip.failed': '無法讀取此連結。',
@@ -481,6 +493,7 @@ export const receivedPagesI18n = {
     'contextRail.surface.pages.description': '你共享且正在等待回覆的頁面，以及他人與你共享的頁面',
   },
   tr: {
+    'chat.sharedPage.list.waitingCount': 'Yanıtınızı bekleyen: {count}',
     'chat.sharedPage.chip.label': 'Paylaşılan sayfa · {host}',
     'chat.sharedPage.chip.loading': 'Bağlantı okunuyor',
     'chat.sharedPage.chip.failed': 'Bu bağlantı okunamadı.',
@@ -521,6 +534,7 @@ export const receivedPagesI18n = {
     'contextRail.surface.pages.description': 'Paylaştığınız ve yanıt bekleyen sayfalar ile sizinle paylaşılan sayfalar',
   },
   ar: {
+    'chat.sharedPage.list.waitingCount': 'بانتظار ردك: {count}',
     'chat.sharedPage.chip.label': 'صفحة مشتركة · {host}',
     'chat.sharedPage.chip.loading': 'جارٍ قراءة الرابط',
     'chat.sharedPage.chip.failed': 'تعذّرت قراءة هذا الرابط.',
@@ -561,6 +575,7 @@ export const receivedPagesI18n = {
     'contextRail.surface.pages.description': 'صفحات شاركتها وتنتظر الإجابة، وصفحات شاركها معك آخرون',
   },
   he: {
+    'chat.sharedPage.list.waitingCount': 'ממתינים לתשובה שלך: {count}',
     'chat.sharedPage.chip.label': 'דף משותף · {host}',
     'chat.sharedPage.chip.loading': 'קורא את הקישור',
     'chat.sharedPage.chip.failed': 'לא ניתן לקרוא את הקישור הזה.',

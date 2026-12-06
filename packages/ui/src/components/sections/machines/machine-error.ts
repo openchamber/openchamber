@@ -36,6 +36,9 @@ const errorKeys = new Map<string, I18nKey>([
   ['path_not_ignored', 'settings.machines.error.path_not_ignored'],
   ['invalid_path', 'settings.machines.error.invalid_path'],
   ['invalid_clone_url', 'settings.machines.error.invalid_clone_url'],
+  ['consent_declined', 'machineWork.account.error.consentDeclined'],
+  ['consent_timeout', 'machineWork.account.error.consentTimeout'],
+  ['consent_required', 'machineWork.account.error.consentRequired'],
 ]);
 
 export function machineErrorText<T extends string | null>(t: Translate, code: string | null | undefined, fallback: T) {

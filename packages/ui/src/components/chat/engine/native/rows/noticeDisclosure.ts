@@ -18,6 +18,7 @@ const EXCERPT_CLASS = `min-w-0 truncate ${REASONING_DESCRIPTION_CLASS}`;
 type Presentation = {
     text: string;
     title: () => (Node | string)[];
+    place?: string | undefined;
     icon: IconName;
     failed?: boolean;
     streaming?: boolean;
@@ -40,6 +41,7 @@ export function createNoticeDisclosure(blockId: string) {
     iconBox.append(icon, arrow);
     const title = el('span');
     title.style.color = 'var(--tools-description)';
+    const place = el('span', 'max-w-[45%] truncate typography-meta text-muted-foreground');
     const description = el('div', `flex items-center gap-1 flex-1 min-w-0 ${REASONING_DESCRIPTION_CLASS}`);
     description.style.color = 'var(--tools-description)';
     const excerpt = el('span', EXCERPT_CLASS);
@@ -153,7 +155,12 @@ export function createNoticeDisclosure(blockId: string) {
                 const child = titleTarget.childNodes[index];
                 return typeof node === 'string' ? child.nodeType !== Node.TEXT_NODE || child.textContent !== node : !child.isEqualNode(node);
             })) titleTarget.replaceChildren(...nodes);
-            syncClass(title, input.streaming ? `flex items-center gap-1 ${REASONING_TITLE_CLASS}` : REASONING_TITLE_CLASS);
+            syncClass(title, input.streaming ? `flex items-center gap-1 ${REASONING_TITLE_CLASS}` : input.place ? `min-w-0 truncate ${REASONING_TITLE_CLASS}` : REASONING_TITLE_CLASS);
+            if (input.place) {
+                syncText(place, input.place);
+                syncAttribute(place, 'title', input.place);
+            }
+            syncChildren(leading, input.place ? [iconBox, title, place] : [iconBox, title]);
             if (!input.streaming || context.toolRows?.clockPaused) {
                 unsubscribe?.();
                 unsubscribe = undefined;

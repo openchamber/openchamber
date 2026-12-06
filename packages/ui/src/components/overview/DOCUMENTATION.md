@@ -33,8 +33,12 @@ sidebar's one repository-thread path (`getLinkedSidebarChanges`,
   (`OPENCHAMBER_OVERVIEW_ENABLED`, `packages/web/server/lib/overview/feature-flag.js`).
   Without it there is no entry anywhere and `setOverviewOpen` does not open it.
 
-- Rows are top-level sessions. A subagent's running and its requests roll up
+- Session rows are top-level. A subagent's running and its requests roll up
   to the session the user opens; `/btw` side questions have no row.
+- Needs you also lists account pages still expecting the recipient's answer,
+  using the same received-pages feed as the Shared pages badge. Each row
+  names the sender and the time since receipt and opens the page. Pages can
+  appear before the session list finishes loading.
 - The empty state waits for the session list to load, so an unfinished read
   cannot claim there is nothing to show.
 - Subagent ancestry traversal uses the status index's 8-level bound.

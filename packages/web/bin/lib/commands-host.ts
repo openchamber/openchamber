@@ -113,12 +113,12 @@ export function createHostCommand({ serveCommand, startupStatus = getStartupStat
         case 'signed-in':
           stopSpinner();
           logStatus('success', `Signed in as ${progress.email}`);
-          startSpinner('Checking the account storage');
+          startSpinner("Checking your account's synced data");
           break;
         case 'storage-not-set-up':
           stopSpinner();
-          logStatus('warning', '[STORAGE]', 'The account has no encrypted storage yet. Set it up on the Account page of a computer you use; this waits.');
-          startSpinner('Waiting for the account storage');
+          logStatus('warning', '[STORAGE]', 'Sync is not set up for this account yet. Set it up in Settings › Account on a computer you use. This command will wait.');
+          startSpinner("Waiting for your account's synced data");
           break;
         case 'enrolment':
           stopSpinner();
@@ -131,23 +131,22 @@ export function createHostCommand({ serveCommand, startupStatus = getStartupStat
             note([
               'On a device already in your account, open Settings › Account and approve this machine,',
               `typing the code ${progress.code}, or scan the code below with the OpenChamber app.`,
-            ].join('\n'), 'Add this machine to your account storage');
+            ].join('\n'), "Give this machine access to your account's synced data");
             void showQr(progress.link);
           }
           startSpinner('Waiting for approval');
           break;
         case 'keys-ready':
           stopSpinner();
-          logStatus('success', 'This machine holds the account keys');
+          logStatus('success', 'This machine can read your synced data');
           startSpinner('Syncing settings, library and keys');
           break;
-        case 'syncing':
-          if (spinning) spin?.message(`Syncing ${progress.waiting.join(', ')}`);
-          break;
-        case 'synced':
+        case 'synced': {
           stopSpinner();
-          logStatus('success', `Synced ${progress.kinds.length} kinds from the account${progress.held > 0 ? `; ${progress.held} items wait for a project or a sign-in here` : ''}`);
+          const summary = progress.kinds.length > 0 ? 'Synced your settings, library and keys' : 'Nothing was synced to this machine';
+          logStatus('success', `${summary}${progress.held > 0 ? `; ${progress.held} items wait for a project or a sign-in here` : ''}`);
           break;
+        }
         case 'done':
           stopSpinner();
           break;

@@ -411,7 +411,7 @@ describe('placement in a workflow run', () => {
     ({ runId } = await runtime.executeAction('workflow.run', { script }, { sessionId: 'ses_parent', directory: dataDir }));
     await runtime.approve({ runId });
     await reported;
-    expect(await store.get(runId)).toMatchObject({ state: 'completed', result: 'local answer' });
+    expect(await store.get(runId)).toMatchObject({ state: 'completed', result: 'local answer', agents: [{ chosenByAuto: true }] });
     expect(machine.calls.map(({ action }) => action)).toEqual(['workflow-agent.start']);
     expect(savedPlacement).toBeUndefined();
     await runtime.shutdown();

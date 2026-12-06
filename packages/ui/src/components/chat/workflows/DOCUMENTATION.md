@@ -26,6 +26,8 @@ server owns run state and report delivery in `packages/web/server/lib/workflows`
   part updates during streaming; reading only that snapshot duplicates cards.
 - A run card reads its state from the server's run, never from the proposing
   call, so it is current after a reload and on every device.
+- An agent's row shows where it runs beside its title. The same place wording
+  as a dispatched result distinguishes an Auto choice from an explicit one.
 - The panel offers both approve and decline while waiting. Both actions use the
   chat card's action hook and server routes, with both buttons held during a request.
 - An action never sets a run's state locally. Buttons hold for the run whose

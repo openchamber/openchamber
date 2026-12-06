@@ -307,6 +307,7 @@ export const createWorkflowAgentSessions = ({
         await client.session.switchModel({ sessionID: created.id, model: variant === undefined ? ref : { ...ref, variant } });
       }
       if (readOnly) await keepAgentReadLimits(client, created.id, useAgent ?? created.agent, allowTools);
+      if (remoteOwner) await tellRemotePlace(created.id, created.location?.directory || directory, remoteOwner.hubLabel);
       const outcome = await prompt(client, created.id, text, signal, onPrompt, admission);
       return { sessionId: created.id, outcome };
     }
@@ -314,7 +315,7 @@ export const createWorkflowAgentSessions = ({
       const request = await plainSessionRequest({ createId, title, runId, remoteOwner, directory, agent, modelRef, defaults, allowTools, readOnly, canonical: (path) => canonicalizeWith(getSessionDirectoryCanonicalizer?.(), path) });
       const created = sessionSchema.parse(await client.session.create(request));
       await onSession(created.id);
-      if (remoteOwner) await tellRemotePlace(created.id, request.location?.directory ?? directory, remoteOwner.hubLabel);
+      if (remoteOwner) await tellRemotePlace(created.id, created.location?.directory || request.location?.directory || directory, remoteOwner.hubLabel);
       if (readOnly) await keepAgentReadLimits(client, created.id, created.agent, allowTools);
       if (signal.aborted) throw new WorkflowAgentStopped();
       return { sessionId: created.id, outcome: await prompt(client, created.id, text, signal, onPrompt, admission) };

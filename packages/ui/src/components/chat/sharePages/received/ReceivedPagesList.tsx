@@ -59,7 +59,7 @@ export function ReceivedPageRow({ page, onOpen }: { page: ReceivedPageItem; onOp
       >
         <span className="flex w-full min-w-0 items-center gap-1.5">
           <Icon name="pages" className="size-3.5 shrink-0 text-muted-foreground" />
-          <span dir="auto" className="min-w-0 truncate text-sm text-foreground">{title}</span>
+          <span dir="auto" title={title} className="min-w-0 truncate oc-ui-start-align text-sm text-foreground">{title}</span>
         </span>
         <span className="flex w-full min-w-0 items-center gap-1 text-xs text-muted-foreground">
           {page.via === 'account' && page.sender ? (

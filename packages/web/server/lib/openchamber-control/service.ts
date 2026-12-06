@@ -168,7 +168,7 @@ export interface SessionActionResult {
 }
 type PermissionReply = Mutable<PermissionReplyInput>;
 type FormCancellation = Mutable<SessionFormCancelInput>;
-interface SessionCreateOptions extends Partial<RemoteCreateOptions> { startedByExtension?: string; operatorParentId?: string | null; lead?: boolean }
+type SessionCreateOptions = NonNullable<Parameters<ControlDependencies['sessionService']['create']>[1]>;
 interface MoveWorktree { name: string | undefined; branchName?: string; startRef?: string; existingBranch?: string }
 interface MovePayload { worktree: MoveWorktree; directory?: string; carry?: unknown }
 
@@ -624,19 +624,24 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
 
   const RESULT_PENDING_NOTE = 'The session runs in the background. Its answer will be delivered to you automatically as a message when its turn ends, and you will continue from there; a session you run with ownWork keeps sending each later answer the same way until it is archived. Do not poll, sleep, or call session.messages to wait for it; carry on with other work or end your turn.';
 
-  const scheduleResultDelivery = async (result: SessionActionResult, delivery: ReturnType<typeof assertReturnResult>, dispatchedAt: number) => {
+  const scheduleResultDelivery = async (result: SessionActionResult, delivery: ReturnType<typeof assertReturnResult>, dispatchedAt: number, chosenByAuto?: true) => {
     const { dispatchResults, parentSessionID } = delivery;
     const afterIdleId = result.baselineIdleRecordId;
     if (result.promptDispatched !== true) {
       return { status: 'not-scheduled', reason: 'The prompt was not dispatched, so there is no result to return.' };
     }
     try {
+      const sentSession = 'action' in result && result.action === 'send'
+        ? await readSession(result.sessionId).catch(() => null)
+        : null;
+      const placement = sentSession?.metadata?.openchamber;
       const registration: Parameters<typeof dispatchResults.register>[0] = {
         parentSessionId: parentSessionID,
         sessionId: result.sessionId,
         dispatchedAt,
       };
       if (afterIdleId !== undefined) registration.afterIdleId = afterIdleId;
+      if (chosenByAuto || (isRecord(placement) && placement.chosenByAuto === true)) registration.chosenByAuto = true;
       await dispatchResults.register(registration);
       return { status: 'pending', note: RESULT_PENDING_NOTE };
     } catch (error) {
@@ -647,7 +652,7 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
     }
   };
 
-  const executeSessionAction = async (action: string, input: ControlInput, contextDirectory: ControlInput['directory'], signal: AbortSignal | undefined, contextSessionId: string | undefined, startedByExtension: string | undefined, remoteCreate: RemoteCreateOptions | null = null) => {
+  const executeSessionAction = async (action: string, input: ControlInput, contextDirectory: ControlInput['directory'], signal: AbortSignal | undefined, contextSessionId: string | undefined, startedByExtension: string | undefined, remoteCreate: RemoteCreateOptions | null = null, chosenByAuto?: true) => {
     const lead = checkDispatchFlags(action, input);
     if (input.timeout !== undefined && input.wait !== true) throw new OpenChamberControlError('timeout requires wait', 400);
     if (input.lastAssistant === true && input.wait !== true) throw new OpenChamberControlError('lastAssistant requires wait', 400);
@@ -703,6 +708,7 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
         throw new OpenChamberControlError('Sidebar folders are not available on this server', 503);
       }
       const createOptions: SessionCreateOptions = { ...remoteCreate };
+      if (chosenByAuto) createOptions.chosenByAuto = true;
       if (startedByExtension) createOptions.startedByExtension = startedByExtension;
       if (ownWork) createOptions.operatorParentId = parentSessionID;
       if (lead) createOptions.lead = true;
@@ -719,7 +725,7 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
       }
     }
     if (delivery) {
-      const publicResult = { ...result, resultDelivery: await scheduleResultDelivery(result, delivery, startedAt) };
+      const publicResult = { ...result, resultDelivery: await scheduleResultDelivery(result, delivery, startedAt, chosenByAuto) };
       delete publicResult.baselineAssistantMessageId;
       delete publicResult.baselineIdleRecordId;
       return publicResult;
@@ -949,10 +955,10 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
   });
 
   const execute = async (action: string, input: ControlInput = {}, contextDirectory?: ControlInput['directory'], options: ControlOptions = {}) => (machineWork && !options.hubCaller
-    ? machineWork.route(action, input, contextDirectory, options, (next = input) => executeHere(action, next, contextDirectory, options))
+    ? machineWork.route(action, input, contextDirectory, options, (next = input, chosenByAuto) => executeHere(action, next, contextDirectory, options, chosenByAuto))
     : executeHere(action, input, contextDirectory, options));
 
-  const executeHere = async (action: string, input: ControlInput, contextDirectory: ControlInput['directory'], options: ControlOptions) => {
+  const executeHere = async (action: string, input: ControlInput, contextDirectory: ControlInput['directory'], options: ControlOptions, chosenByAuto?: true) => {
     try {
       if (!CONTROL_ACTIONS.has(action)) {
         throw new OpenChamberControlError(`Unsupported OpenChamber action: ${action || 'missing'}`, 400);
@@ -1081,7 +1087,7 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
         }
       }
       if (action === 'session.create' || action === 'session.send' || action === 'session.fork') {
-        return executeSessionAction(action, input, contextDirectory, options.signal, options.contextSessionId, options.startedByExtension);
+        return executeSessionAction(action, input, contextDirectory, options.signal, options.contextSessionId, options.startedByExtension, null, chosenByAuto);
       }
       if (action === 'session.link' || action === 'session.unlink') {
         if (!sessionLinks) throw new OpenChamberControlError('Linking is not available on this server', 503);

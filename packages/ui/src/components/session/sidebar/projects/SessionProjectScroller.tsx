@@ -21,6 +21,7 @@ import { useSessionFoldersStore } from '@/stores/useSessionFoldersStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { useChildStoreManager } from '@/sync/sync-context';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
+import { useProjectFileManager } from '@/hooks/useProjectFileManager';
 import type { ProjectSortOrder } from '@/stores/useSessionDisplayStore';
 import { streamPerfCount } from '@/stores/utils/streamDebug';
 import { Spinner } from '@/components/ui/spinner';
@@ -165,6 +166,7 @@ function SessionProjectScrollerComponent({ model, view, actions }: SessionProjec
   const removalPending = usePendingSessionRemovalStore((state) => state.ids.size > 0);
   const resumeFolder = useResumeOpenCodeFolder();
   const { files } = useRuntimeAPIs();
+  const fileManager = useProjectFileManager(files.getFileManager);
   const toggleFolderCollapse = useSessionFoldersStore((state) => state.toggleFolderCollapse);
   const renameFolder = useSessionFoldersStore((state) => state.renameFolder);
   const deleteFolder = useSessionFoldersStore((state) => state.deleteFolder);
@@ -437,7 +439,10 @@ function SessionProjectScrollerComponent({ model, view, actions }: SessionProjec
           const folder = useSessionFoldersStore.getState().createFolder(project.normalizedPath, t('sessions.sidebar.folders.newFolderTitle'));
           model.groupProps.startFolderRename(project.normalizedPath, folder);
         }}
-        onOpenFolder={project.normalizedPath && files.revealPath && !project.machine ? () => openProjectFolder(project.normalizedPath) : undefined}
+        fileManager={fileManager ?? undefined}
+        onOpenFolder={project.normalizedPath && files.revealPath && !project.machine && (!files.getFileManager || fileManager)
+          ? () => openProjectFolder(project.normalizedPath)
+          : undefined}
         onRenameStart={project.machine ? undefined : () => actions.openProjectEditDialog(project.id)}
         onArchiveAll={() => void requestArchiveAll(label, row.section.groups)}
         onClose={project.machine ? undefined : () => actions.removeProject(project.id)}
@@ -599,7 +604,7 @@ function SessionProjectScrollerComponent({ model, view, actions }: SessionProjec
     return <div className="py-1 text-start typography-micro text-muted-foreground" style={{ paddingInlineStart: rowTextInset }}>
       {row.emptyKind === 'section' ? t('sessions.sidebar.sections.empty') : row.emptyKind === 'section-loading' ? t('sessions.sidebar.group.empty.loadingSessions') : row.emptyKind === 'section-failed' ? t('sessions.sidebar.group.empty.loadFailed') : t('sessions.sidebar.group.empty.noArchivedSessions')}
     </div>;
-  }, [actions, deleteFolder, files, model, openProjectFolder, openProjectOnBoard, pageById, projectPickerOptions, projectSortGroupById, renameFolder, renderStatus, requestArchiveAll, showDeletionDialog, sortableSection, spacesPageAvailable, t, toggleFolderCollapse, view]);
+  }, [actions, deleteFolder, fileManager, files, model, openProjectFolder, openProjectOnBoard, pageById, projectPickerOptions, projectSortGroupById, renameFolder, renderStatus, requestArchiveAll, showDeletionDialog, sortableSection, spacesPageAvailable, t, toggleFolderCollapse, view]);
 
   const sortableIds = React.useMemo(() => {
     const projects: string[] = [];

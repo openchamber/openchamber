@@ -26,6 +26,7 @@ const outboxMetadataSchema = z.object({
   status: z.enum(['done', 'waiting', 'needs-decision', 'failed']).optional(),
   title: z.string().optional(),
   origin: originSchema.optional(),
+  chosenByAuto: z.literal(true).optional(),
   outcome: z.unknown().optional(),
 });
 

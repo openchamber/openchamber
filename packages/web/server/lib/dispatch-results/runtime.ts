@@ -52,6 +52,7 @@ const entrySchema = z.object({
   watching: z.literal(true).optional(),
   remoteOwner: remoteEntryOwnerSchema.optional(),
   closing: z.literal(true).optional(),
+  chosenByAuto: z.literal(true).optional(),
   outgoing: z.object({
     text: z.string(),
     description: z.string(),
@@ -117,6 +118,7 @@ export interface DispatchRegistration {
   afterIdleId?: string | null;
   remoteOwner?: RemoteEntryOwner;
   follow?: boolean;
+  chosenByAuto?: true;
 }
 
 export interface DispatchResultsOptions {
@@ -337,6 +339,7 @@ export function createDispatchResultsRuntime({
   };
 
   const deliver = async (entry: DispatchEntry, message: DispatchResultMessage) => {
+    if (entry.chosenByAuto) message = { ...message, metadata: { ...message.metadata, chosenByAuto: true } };
     if (entry.remoteOwner) return writeToOutbox(outbox(), entry, message, now()).then(() => 'delivered' as const);
     const archived = await Promise.resolve(isSessionArchived(entry.parentSessionId)).catch(() => false);
     const resume = archived !== true && !entry.silent;
@@ -672,7 +675,7 @@ export function createDispatchResultsRuntime({
     }
   };
 
-  const register = async ({ parentSessionId, sessionId, dispatchedAt, afterIdleId, remoteOwner, follow }: DispatchRegistration) => {
+  const register = async ({ parentSessionId, sessionId, dispatchedAt, afterIdleId, remoteOwner, follow, chosenByAuto }: DispatchRegistration) => {
     const parent = parsedData(sessionIdSchema.safeParse(parentSessionId));
     const watched = parsedData(sessionIdSchema.safeParse(sessionId));
     if (!parent || !watched) throw new TypeError('parentSessionId and sessionId must be session ids');
@@ -683,6 +686,7 @@ export function createDispatchResultsRuntime({
     const entry: DispatchEntry = { id: `dispatch-${now()}-${Math.random().toString(36).slice(2, 9)}`, parentSessionId: parent, sessionId: watched, dispatchedAt: at };
     if (remoteOwner) entry.remoteOwner = remoteEntryOwnerSchema.parse(remoteOwner);
     if (follow) entry.follow = true;
+    if (chosenByAuto) entry.chosenByAuto = true;
     const baseline = afterIdleSchema.safeParse(afterIdleId);
     if (afterIdleId !== undefined && baseline.success) entry.afterIdleId = baseline.data;
     const registration = await saveRegistration(entry);

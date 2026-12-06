@@ -69,7 +69,9 @@ export const createTakeoverReporter = ({ outbox, machineLabel, now, hasFollower 
   return async () => {
     const at = now();
     try {
-      await writeToOutbox(outbox(), { ...entry, messageId: createMessageId(at), closing: true, silent: true }, takeoverMessage(entry, '', machineLabel()), at);
+      const message = takeoverMessage(entry, '', machineLabel());
+      if (owner.chosenByAuto) message.metadata.chosenByAuto = true;
+      await writeToOutbox(outbox(), { ...entry, messageId: createMessageId(at), closing: true, silent: true }, message, at);
     } catch (error) {
       console.warn('[dispatch-results] could not report a takeover:', error);
     }

@@ -26,6 +26,10 @@
 
 ## Decisions
 
+### Why the project menu asks which file manager the server can open
+
+Browsers and desktop windows can connect to a server on a different operating system. `files.getFileManager` reports the server's launcher, with `null` for a headless host. The menu hides the action until it has an answer after a server switch. The VS Code bridge reveals paths through VS Code's client and uses that client's platform label.
+
 ### Why runtimes omit a member and not answer a sentinel
 
 A sentinel would have to mean both "unsupported" and "empty" in every caller, and the two callers that need to tell them apart are exactly the ones that break. Omitting the member makes the capability question a type question, and the UI hides the feature instead of showing an action that fails.

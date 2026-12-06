@@ -424,11 +424,10 @@ function DraftTargetSelectorsView(props: DraftTargetProps) {
                                     {selectedBranchLabel ?? t('chat.chatInput.branch')}
                                 </SelectValue>
                                 {hasUncommittedChanges ? (
-                                    <Icon
-                                        name="alert"
-                                        className="size-3.5 shrink-0 text-[var(--status-warning)]"
-                                        aria-label={t('chat.draftDirtyNotice.indicatorAria')}
-                                    />
+                                    <span className="shrink-0 text-[var(--status-warning)]">
+                                        <span aria-hidden="true">· </span>
+                                        {t('chat.draftDirtyNotice.label')}
+                                    </span>
                                 ) : null}
                             </SelectTrigger>
                         </TooltipTrigger>

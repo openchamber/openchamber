@@ -11,6 +11,7 @@ const workflowAgentSchema = z.object({
   state: agentStateSchema,
   sessionId: z.string().min(1).optional(),
   machine: z.object({ id: z.string().min(1), name: z.string() }).optional(),
+  chosenByAuto: z.literal(true).optional(),
   directory: z.string().min(1).optional(),
   replayed: z.boolean().optional(),
   startedAt: z.number().optional(),

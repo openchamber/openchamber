@@ -81,7 +81,8 @@ Routes under UI auth, `/api/openchamber/sessions/:sessionId/share-pages/:callId`
   from, for a recipient's own agent: `{ format: 'ui', text: <program> }` or
   `{ format: 'html', text: <the agent's HTML before theming>, summary }`; one
   that does not have that shape is left out, and the relay's viewer ignores
-  it. It is kept with the group, so a retry seals the same one; answers the group. 409 when nobody is left to upload
+  it. The first document's title and source are kept with the group, so
+  a retry seals the same title and source. Answers the group. 409 when nobody is left to upload
   or the share expired first, 413 past the relay's 32 MiB, 403
   `code: 'enterprise_mode'` while sharing is unavailable.
 - `POST .../recipients/:recipientId/cancel`: withdraws that link. 409 when

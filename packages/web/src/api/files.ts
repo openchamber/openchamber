@@ -15,7 +15,7 @@ import {
   parseFilesystemErrorReason,
   type FilesystemErrorReason,
 } from '@openchamber/ui/lib/api/files-errors';
-import { parseFileTextEncoding } from '@openchamber/ui/lib/api/files-api';
+import { parseFileTextEncoding, type FileManager } from '@openchamber/ui/lib/api/files-api';
 import { runtimeFetch } from '@openchamber/ui/lib/runtime-fetch';
 import { directoryKeyOn, isSameUpstream, locationOf, remoteDirectoryHeaders } from '@openchamber/ui/lib/locations/location';
 import { spaceRootDirectory } from '@openchamber/ui/lib/spaces/space-route';
@@ -454,6 +454,14 @@ export const createWebFilesAPI = ({ getDirectory, searchFiles = defaultSearchFil
         success: Boolean(result.success),
         path: result.path ? keyedOn(newPath, result.path) : newPath,
       };
+    },
+
+    async getFileManager(signal): Promise<FileManager | null> {
+      const response = await runtimeFetch('/api/fs/reveal', { signal });
+      if (response.status === 404 || response.status === 405) return null;
+      if (!response.ok) throw new Error('Could not read the server file manager');
+      const answer: unknown = await response.json();
+      return z.object({ fileManager: z.enum(['finder', 'explorer', 'other']).nullable() }).parse(answer).fileManager;
     },
 
     async revealPath(targetPath: string): Promise<{ success: boolean }> {

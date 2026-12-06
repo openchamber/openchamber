@@ -196,10 +196,10 @@ describe('starting a session on a machine', () => {
     expect(hub.here).not.toHaveBeenCalled();
   });
 
-  it('names the machines that have the project when the chosen one does not, and asks for directory when it has several', async () => {
+  it('explains how to send a missing project, and asks for directory when the machine has several copies', async () => {
     const none = await createHub({ nodes: [ISLAND, DESK], machines: { [ISLAND.id]: createFakeMachine({ projects: [] }), [DESK.id]: createFakeMachine() } });
     await expect(none.work.route('session.create', { prompt: 'x', ownWork: true, target: { kind: 'node', node: 'island' } }, none.context, none.here))
-      .rejects.toMatchObject({ statusCode: 400, message: 'island does not have this project; desk has it' });
+      .rejects.toMatchObject({ statusCode: 400, message: "island doesn't have this project yet. Send it there first: project menu → Send to a machine…" });
 
     const twoFolders = [{ directory: '/srv/app', name: 'app', identity: IDENTITY, defaultBranch: null, worktrees: [] }, { directory: '/srv/app-2', name: 'app', identity: IDENTITY, defaultBranch: null, worktrees: [] }];
     const several = await createHub({ machines: { [ISLAND.id]: createFakeMachine({ projects: twoFolders }) } });
@@ -225,6 +225,7 @@ describe('starting a session on a machine', () => {
     expect(refusal.message).toContain('laptop: left out of Auto in Settings');
     expect(hub.machines[ISLAND.id].sessions).toHaveLength(1);
     expect(hub.machines[ISLAND.id].controlCalls.every((call) => call.input.requireSlot === true)).toBe(true);
+    expect(hub.machines[ISLAND.id].controlCalls[0].input.remoteOwner.chosenByAuto).toBe(true);
   });
 
   it('keeps an owned child whose prompt was not submitted, without promising a result on create or send', async () => {
@@ -242,6 +243,7 @@ describe('starting a session on a machine', () => {
     const result = await hub.work.route('session.create', { prompt: 'x', ownWork: true, target: { kind: 'auto' } }, hub.context, hub.here);
     expect(result).toMatchObject({ sessionId: 'ses_local', target: { kind: 'local' } });
     expect(hub.here.mock.calls[0][0]).not.toHaveProperty('target');
+    expect(hub.here.mock.calls[0][1]).toBe(true);
   });
 
   it('answers unreachable for a delegated child whose machine is off, and lists it with the caller\'s own children', async () => {

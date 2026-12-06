@@ -178,12 +178,14 @@ parent runs says itself whether it is done or waiting (*Delivery by status*).
   A failure or stop says so ("The session failed: …", "stopped before it
   finished") and keeps any last reply; an empty completed answer says it had
   no text, never silence.
-- `metadata`: `{ source: 'openchamber-session', sessionID, state, status?, title? }`,
+- `metadata`: `{ source: 'openchamber-session', sessionID, state, status?, title?, origin?, chosenByAuto? }`,
   `state` one of `completed`, `error`, `cancelled`: how the turn ended.
   `status` is what the child reported (`done`, `waiting`, `needs-decision`,
   `failed`) and is absent when it reported nothing. The UI reads it in
   `packages/ui/src/lib/opencode/dispatched-session.ts` and renders a compact
-  "Session finished: <title>" row that opens to the answer.
+  "Session finished: <title>" row that opens to the answer. Its separate
+  place label uses `origin` for a named machine and `chosenByAuto` to show
+  how the placement was picked.
 - `delivery: 'steer'`: a parent that is busy reads it at its next step, the
   way OpenCode delivers a subagent report; an idle one is woken by `resume`.
   A parent waiting on a page or a secret card reads it right after the user's

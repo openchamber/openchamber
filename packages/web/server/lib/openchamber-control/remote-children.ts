@@ -10,17 +10,18 @@ import type { ControlOptions } from './service.js';
 
 export const NOT_REMOTE = Symbol('not-remote');
 
-const ownerInputSchema = z.object({ sessionId: z.string().regex(/^[A-Za-z0-9_-]{4,128}$/), ownWork: z.boolean().optional(), returnResult: z.boolean().optional() });
+const ownerInputSchema = z.object({ sessionId: z.string().regex(/^[A-Za-z0-9_-]{4,128}$/), ownWork: z.boolean().optional(), returnResult: z.boolean().optional(), chosenByAuto: z.literal(true).optional() });
 
 export interface RemoteCreateOptions {
   remoteOwner?: RemoteOwner;
+  remoteHubLabel: string;
   beforePrompt: (sessionId: string) => Promise<void>;
 }
 
 export type MachineAnswer = object;
 
 export interface MachineWork {
-  route: <Answer>(action: string, input: ControlInput, contextDirectory: ControlInput['directory'], options: ControlOptions, here: (input?: ControlInput) => Promise<Answer>) => Promise<Answer | MachineAnswer>;
+  route: <Answer>(action: string, input: ControlInput, contextDirectory: ControlInput['directory'], options: ControlOptions, here: (input?: ControlInput, chosenByAuto?: true) => Promise<Answer>) => Promise<Answer | MachineAnswer>;
   reserveSlot: () => Promise<SlotReservation>;
   prepareDirectory: (directory: string) => Promise<void>;
 }
@@ -28,7 +29,7 @@ export interface MachineWork {
 interface RemoteChildrenDependencies {
   reserveSlot: () => Promise<SlotReservation>;
   prepareDirectory?: (directory: string) => Promise<void>;
-  register: (entry: { parentSessionId: string; sessionId: string; dispatchedAt: number; afterIdleId?: string | null; remoteOwner: { hub: string; hubLabel: string }; follow: boolean }) => Promise<{ id: string }>;
+  register: (entry: { parentSessionId: string; sessionId: string; dispatchedAt: number; afterIdleId?: string | null; remoteOwner: { hub: string; hubLabel: string }; follow: boolean; chosenByAuto?: true }) => Promise<{ id: string }>;
   unregister: (id: string) => Promise<void>;
   readSession: (sessionId: string) => Promise<{ metadata?: unknown }>;
   archive: (sessionId: string) => Promise<{ failedIds: string[] }>;
@@ -55,7 +56,8 @@ export const createRemoteChildren = ({ reserveSlot, prepareDirectory = async () 
     const owned = input.remoteOwner === undefined ? null : ownerInputSchema.safeParse(input.remoteOwner);
     if (owned && !owned.success) throw new OpenChamberControlError('remoteOwner names the hub session that owns the new one: { sessionId }', 400);
     const request = owned?.data;
-    const remoteOwner = request && request.ownWork !== false ? { ...caller, sessionId: request.sessionId } : undefined;
+    const auto = request?.chosenByAuto ? { chosenByAuto: true as const } : {};
+    const remoteOwner = request && request.ownWork !== false ? { ...caller, sessionId: request.sessionId, ...auto } : undefined;
     const returnResult = request !== undefined && request.returnResult !== false;
     const directory = z.string().min(1).safeParse(input.directory).data;
     if (remoteOwner && directory) await prepareDirectory(directory);
@@ -65,10 +67,11 @@ export const createRemoteChildren = ({ reserveSlot, prepareDirectory = async () 
     }) : null;
     let registration: { id: string } | undefined;
     const options: RemoteCreateOptions = {
+      remoteHubLabel: caller.hubLabel,
       beforePrompt: async (sessionId) => {
         reservation?.bind(sessionId);
         if (!request || !returnResult) return;
-        registration = await register({ parentSessionId: request.sessionId, sessionId, dispatchedAt: now(), afterIdleId: null, remoteOwner: caller, follow: remoteOwner !== undefined });
+        registration = await register({ parentSessionId: request.sessionId, sessionId, dispatchedAt: now(), afterIdleId: null, remoteOwner: caller, follow: remoteOwner !== undefined, ...auto });
       },
     };
     if (remoteOwner) options.remoteOwner = remoteOwner;
@@ -94,6 +97,7 @@ export const createRemoteChildren = ({ reserveSlot, prepareDirectory = async () 
     if (!('promptDispatched' in answer) || answer.promptDispatched !== true) return answer;
     const baseline = 'baselineIdleRecordId' in answer ? z.string().nullable().safeParse(answer.baselineIdleRecordId).data : undefined;
     const registration: Parameters<typeof register>[0] = { parentSessionId: owner.sessionId, sessionId, dispatchedAt, remoteOwner: caller, follow: true };
+    if (owner.chosenByAuto) registration.chosenByAuto = true;
     if (baseline !== undefined) registration.afterIdleId = baseline;
     try {
       await register(registration);

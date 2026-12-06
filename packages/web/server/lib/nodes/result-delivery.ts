@@ -27,6 +27,7 @@ export function createResultDelivery({ buildOpenCodeUrl, getOpenCodeAuthHeaders,
       body: dispatchResultBody(entry.text),
       status: entry.metadata.status,
       origin: { kind: 'node', id: node.id, name: node.name },
+      chosenByAuto: entry.metadata.chosenByAuto,
     });
     const response = await fetchImpl(String(buildOpenCodeUrl(`/api/session/${encodeURIComponent(parentId)}/synthetic`, '')), {
       method: 'POST',

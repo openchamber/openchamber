@@ -12,6 +12,8 @@ Hub side, under `/api/openchamber/nodes/:id/…` and built by `createMachineWork
 
 Machine side, under `/api/openchamber/node/…` (`intake.ts`): register a project the hub cloned, take carried files, and prepare the checkout a moved session continues in. These routes sit behind the server's normal authentication; a hub calls them with its token for this machine.
 
+Machine side, the consent to account setup (`account-consent.ts`): the guard in front of `/api/openchamber-account/*` for hub clients, the hub's request under `/api/openchamber/node/account-consent/request`, and the person's list and answer under `/api/openchamber/node/account-consent`. The window shows the request in `AccountConsentPrompt` (`packages/ui/src/components/sections/machines/`), reloaded on `openchamber:account-consent.changed`.
+
 `node-call.ts` is one JSON request to a machine through the hub's route and token for it. The registry, routes, tokens and transport belong to `../nodes/`; `extension.ts` plugs it into the hub through `createMachinesRuntime`'s `extend` hook: the hub hands over its route and token access (`MachinesHubAccess`), and this module brings the account keys and session access from `runtime.ts`, so nothing account-related enters `../nodes/` and the hub ships without accounts.
 
 ## Invariants
@@ -29,6 +31,7 @@ Machine side, under `/api/openchamber/node/…` (`intake.ts`): register a projec
 - A sync kind that is turned off, blocked by policy, retired by the account or newer than this build does not keep provisioning waiting.
 - When enrolment shows a match code instead of being approved by the invitation, the hub job waits until the person confirms in the window that they picked the code on the other device (`POST .../account/match-seen`).
 - An existing checkout on the machine is moved forward only when it is clean and the move is a fast-forward. A checkout with changes of its own, or a branch whose history went elsewhere, is left as it is and the move fails with that reason.
+- A hub client reaches this machine's `/api/openchamber-account/*` only when the way it was let in shows consent here (its client record's `authMethod`: `pairing`, which SSH enrolment uses too, `password`, `passkey`, `desktop`, `account-grant`), or a person on this machine answered Allow to its request. Anything else, `open` (created with no UI password) and a record with no method alike, gets 403 `consent_required`, checked on the lowercased path before any account route. A hub client can neither list nor answer requests (403 `hub_not_allowed`). A request ends after 10 minutes unanswered, Decline ends it, and an Allow holds for that client id until this server restarts. The hub job asks first, before any sign-in step, and ends with `consent_declined`, `consent_timeout`, or `needs_update` for a machine without the route; cancelling while it waits takes the request back. `openchamber host` calls its own server with the UI password, not a hub token, so it asks nothing. With accounts off none of these routes exist (404 `not_launched`) and the guard is not installed.
 - A provisioning job lives in memory while it runs and for ten minutes after. Nothing survives a restart, and every step is read again from the machine, so starting again continues where the machine is.
 - Every hub route refuses while policy turns remote machines off, and answers 404 for a machine that is not registered.
 
@@ -41,6 +44,10 @@ OpenCode copies metadata when it forks a session, before OpenChamber can remove 
 ### Why the hub drives provisioning through the machine's own routes and not a provisioning API of its own
 
 The machine already has account routes for its own sign-in, enrolment and sync, used by its own Settings page. Driving those routes over the hub's connection keeps one implementation of each step, lets the same code serve the CLI on the machine itself, and leaves the machine's account state where the machine's own UI reads it.
+
+### Why consent to account setup is given on the receiving machine and not in the hub's dialog
+
+Setting a machine up sends the account's settings, library, API keys and sign-ins to it, and a machine with no UI password can be added by anyone who knows its address. A confirmation in the hub's own window would only ask the person who started the setup, who may not own the machine. So the machine decides from what it recorded when it let the hub in (`authMethod` on its client record, never the hub's own record of how it enrolled): a pairing link made there, its password, its own window or its account already showed that a person there let the hub in; otherwise a person there must press Allow, and the machine's server refuses the account routes to that hub until then. The rule binds hub clients only: on a machine with no UI password an anonymous request from its network still reaches every route, as it did before.
 
 ### Why the machine's keys are approved through an invitation from the hub and not a code the person types
 

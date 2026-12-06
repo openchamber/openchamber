@@ -214,6 +214,7 @@ type OpenChamberEvent =
   | AgentMemoryChangedEvent
   | ({ type: 'account-changed' } & AccountChanged)
   | { type: 'account-keys-changed'; accounts: AccountKeys[] }
+  | { type: 'account-consent-changed' }
   | { type: 'account-sync-changed'; status: SyncSnapshot };
 type Listener = (event: OpenChamberEvent) => void;
 
@@ -416,6 +417,11 @@ const dispatchFromEnvelope = (envelope: { type: string; properties: unknown }) =
   if (envelope.type === 'openchamber:account-keys.changed') {
     const parsed = accountKeysListSchema.safeParse(envelope.properties);
     if (parsed.success) for (const listener of listeners) listener({ type: 'account-keys-changed', accounts: parsed.data.accounts });
+    return;
+  }
+
+  if (envelope.type === 'openchamber:account-consent.changed') {
+    for (const listener of listeners) listener({ type: 'account-consent-changed' });
     return;
   }
 

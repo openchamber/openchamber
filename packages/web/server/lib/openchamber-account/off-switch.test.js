@@ -37,6 +37,8 @@ const ACCOUNT_PATHS = [
   ['get', '/auth/account/start'],
   ['get', '/auth/account/callback'],
   ['get', '/api/openchamber/nodes/account-machines'],
+  ['get', '/api/openchamber/node/account-consent'],
+  ['post', '/api/openchamber/node/account-consent/request'],
 ];
 
 describe('with accounts off (no OPENCHAMBER_ACCOUNT_API_URL and not launched)', () => {
