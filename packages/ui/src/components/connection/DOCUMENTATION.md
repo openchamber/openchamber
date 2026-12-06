@@ -13,13 +13,15 @@
 - A runtime switch while a check is in flight discards that answer and starts the new runtime's grace period.
 - The desktop window on its own local server never shows the screen while main is still starting that server. Main holds the window's requests to the server's address until it listens, so a health request then times out instead of being refused; until the server has answered once in this page, or main reported it already started when the page loaded (`__OPENCHAMBER_LOCAL_SERVER_STARTED__`), that timeout reads as starting. A startup that fails ends the app in main, so only a server that was up and went away shows the screen.
 - The app stays mounted under the screen, cached content included, and the screen leaves on its own once the connection is back. While it shows, the startup recovery screen does not replace the app.
+- A desktop window on a remote host offers the host switcher under either verdict: with that host's OpenCode down, Restart OpenCode may not bring it back from here, and the way out is another host.
+- The screen sits above everything portalled to `document.body`, so what it opens renders into an overlay layer right after it at the same level (`OverlayContainerContext`): the switcher's dialogs, and Settings when the switcher's Add instance asks for it. The layer stays mounted while the screen is away, so Settings opened from the screen stays open and keeps its state when the connection comes back.
 
 ## Actions per runtime
 
 | Runtime | OpenCode down | OpenChamber down |
 |---|---|---|
 | Desktop, local server | Restart OpenCode (server reload route) | Restart OpenChamber (`desktop_restart`) |
-| Desktop, remote host | Restart OpenCode | Host switcher; nothing to restart from here |
+| Desktop, remote host | Restart OpenCode, host switcher | Host switcher; nothing to restart from here |
 | Web, hosted mobile | Restart OpenCode | Check again only |
 | Capacitor | Restart OpenCode | Check again only |
 | VS Code | Restart through the extension (`settings.restartOpenCode`) | Same |
@@ -35,3 +37,7 @@ A stream drop happens on every network blip and sleep, and its reconnect pacing 
 ### Why the screen renders beside the sign-in gate and not inside the app
 
 `App.tsx`, `MobileApp.tsx` and `VSCodeApp` render different roots, and the screen must stay up when the app shows its startup recovery or when `SessionAuthGate` cannot reach the server at launch and shows its own network error. The entry files (`main.tsx`, `apps/renderMobileApp.tsx`, `apps/renderVSCodeApp.tsx`) render it beside the gate with the same runtime APIs and start the watcher before the first render. A locked or rate-limited gate still answers, so the screen stays away there.
+
+### Why an overlay layer beside the screen and not the screen element itself
+
+Dialogs rendered into the screen's own element are removed with it. The screen leaves by itself as soon as the server answers, which would take down a Settings window the user is typing in. A layer that outlives the screen keeps that window; a dialog the screen itself owns still closes with it, because React unmounts it.
