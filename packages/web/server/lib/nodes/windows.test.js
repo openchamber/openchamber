@@ -1,0 +1,103 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+import { describe, expect, it } from 'vitest';
+
+import { createNodeRegistry } from './registry.js';
+import { createDesktopWindows, readDesktopWindowsSync } from './windows.js';
+
+const relayKey = () => {
+  const { publicKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
+  const { kty, crv, x, y } = publicKey.export({ format: 'jwk' });
+  return { kty, crv, x, y };
+};
+
+const directHost = { id: 'host-direct', label: 'Studio', url: 'https://studio.example/', apiUrl: 'https://studio.example/', clientToken: 'oc_client_studio', requestHeaders: { 'CF-Access-Client-Id': 'access' } };
+const relayHost = (key) => ({ id: 'host-relay', label: 'Phone server', url: 'relay://srv-relay', clientToken: 'oc_client_relay', relay: { relayUrl: 'wss://relay.example/ws', serverId: 'srv-relay', hostEncPubJwk: key } });
+const sshHost = { id: 'ssh-1', label: 'build', url: 'http://127.0.0.1:41234/', apiUrl: 'http://127.0.0.1:41234/', clientToken: 'oc_client_ssh' };
+const sshInstance = {
+  id: 'ssh-1',
+  nickname: 'build',
+  sshCommand: 'ssh -J jump build',
+  sshParsed: { destination: 'build', args: ['-J', 'jump'] },
+  connectionTimeoutSec: 60,
+  remoteOpenchamber: { mode: 'managed', keepRunning: true, installMethod: 'auto', bindHost: '127.0.0.1', uploadBundleOverSsh: false },
+  localForward: { bindHost: '127.0.0.1', preferredLocalPort: 41234 },
+  auth: { sshPassword: { enabled: true, store: 'settings', value: 'hunter2' } },
+  portForwards: [],
+};
+
+const enrollment = (overrides = {}) => ({
+  name: 'studio', serverId: 'srv-studio', source: 'desktop', routes: [{ kind: 'direct', url: 'https://studio.example' }],
+  clientId: 'hub-client', token: 'oc_client_hub', last: null, ...overrides,
+});
+
+const setup = () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-windows-'));
+  return { directory, windows: createDesktopWindows({ directory }), registry: createNodeRegistry({ directory }) };
+};
+
+describe('machines as the desktop list', () => {
+  it('brings saved remote instances of v2.9.0 over once, with every field, and never twice', async () => {
+    const { directory, windows, registry } = setup();
+    const key = relayKey();
+    const saved = { hosts: [directHost, relayHost(key), sshHost], sshInstances: [sshInstance] };
+    await windows.importDesktopSettings(saved);
+    await windows.importDesktopSettings(saved);
+
+    const { hosts, sshInstances } = readDesktopWindowsSync(directory);
+    expect(hosts.map(({ nodeId: _nodeId, ...host }) => host)).toEqual([directHost, { ...relayHost(key), serverId: 'srv-relay' }, sshHost]);
+    expect(sshInstances).toEqual([sshInstance]);
+    expect(await registry.machines()).toHaveLength(3);
+    expect(await registry.list()).toEqual([]);
+    expect(fs.readFileSync(path.join(directory, 'nodes.json'), 'utf8')).not.toContain('oc_client_');
+    expect(fs.readFileSync(path.join(directory, 'nodes.json'), 'utf8')).not.toContain('hunter2');
+
+    await windows.writeHosts([relayHost(key), sshHost]);
+    await windows.importDesktopSettings(saved);
+    expect(readDesktopWindowsSync(directory).hosts.map((host) => host.id)).toEqual(['host-relay', 'ssh-1']);
+  });
+
+  it('gives a saved window the hub half on the same row and keeps it when the window is removed', async () => {
+    const { directory, windows, registry } = setup();
+    await windows.writeHosts([directHost]);
+    const [pending] = await registry.machines();
+    const { node, updated } = await registry.add(enrollment(), { recordId: pending.id });
+    expect(updated).toBe(false);
+    expect(node).toMatchObject({ id: pending.id, name: 'Studio', serverId: 'srv-studio', window: { hostId: 'host-direct' } });
+    expect(await registry.tokenOf(node.id)).toBe('oc_client_hub');
+    expect(readDesktopWindowsSync(directory).hosts[0]).toMatchObject({ nodeId: node.id, serverId: 'srv-studio', clientToken: 'oc_client_studio' });
+
+    await windows.writeHosts([]);
+    expect(await registry.list()).toMatchObject([{ id: node.id, serverId: 'srv-studio' }]);
+    expect((await registry.list())[0].window).toBeUndefined();
+    expect(readDesktopWindowsSync(directory).hosts).toEqual([]);
+  });
+
+  it('joins a window and a machine the hub already had into one row under the hub\'s id', async () => {
+    const { directory, windows, registry } = setup();
+    const { node: hubOnly } = await registry.add(enrollment({ routes: [{ kind: 'ssh', destination: 'studio', port: 3000 }] }));
+    await windows.writeHosts([directHost]);
+    const pending = (await registry.machines()).find((entry) => entry.window);
+    await registry.add(enrollment({ clientId: 'hub-client-2', token: 'oc_client_hub_2' }), { recordId: pending.id });
+
+    const machines = await registry.machines();
+    expect(machines).toHaveLength(1);
+    expect(machines[0]).toMatchObject({ id: hubOnly.id, clientId: 'hub-client-2', window: { hostId: 'host-direct' } });
+    expect(machines[0].routes.map((route) => route.kind)).toEqual(['direct', 'ssh']);
+    expect(readDesktopWindowsSync(directory).hosts).toMatchObject([{ id: 'host-direct', nodeId: hubOnly.id, clientToken: 'oc_client_studio' }]);
+  });
+
+  it('removes a machine with both halves', async () => {
+    const { directory, windows, registry } = setup();
+    await windows.writeHosts([directHost]);
+    const [pending] = await registry.machines();
+    await registry.add(enrollment(), { recordId: pending.id });
+    expect(await registry.remove(pending.id)).toBe(true);
+    expect(await registry.machines()).toEqual([]);
+    expect(readDesktopWindowsSync(directory).hosts).toEqual([]);
+    expect(await registry.tokenOf(pending.id)).toBeNull();
+  });
+});

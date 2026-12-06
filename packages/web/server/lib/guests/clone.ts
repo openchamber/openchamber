@@ -3,7 +3,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnGit, type GitProcess, type StartGit } from '../git-process/index.js';
-import { managedEnvironment } from '../git/network-operations.js';
+import { managedEnvironment } from '../git/managed-transport.js';
 import { leaseAccountHttpsCredential, type ManagedGitAccounts } from '../git/remote-credential.js';
 import type { GitIdentityAccount } from '../git/identity-storage.js';
 import { isString } from './input-guards.js';

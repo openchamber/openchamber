@@ -69,6 +69,7 @@ import { createNodeSessions, nodeIdOfUpstreamKey } from './sessions.js';
 import { createSatelliteRuntime } from './satellites-wiring.js';
 import { createTurnMessages } from './turn-messages.js';
 import { attachMachineAgentPort, createMachineAgentPort } from './workflow-agents.js';
+import type { DesktopForward } from './transport.js';
 
 export const readServerLabel = () => {
   try {
@@ -224,8 +225,9 @@ export interface MachinesExtension {
   hiddenSources?: readonly string[];
 }
 
-export function createMachinesRuntime<Settings>({ dataDir, version, readSettings, readSessionStates, openCodeClient, getServerId, authenticateClientToken, readSessionMetadata, updateSessionMetadata, globalEventHub, broadcastUiEvent, seedPendingRequests = () => undefined, isSpaceSessionId = () => false, buildOpenCodeUrl, getOpenCodeAuthHeaders, isSessionArchived = () => false, writeSlotSetting = async () => { throw new Error('This server cannot change its agent slots'); }, updateSettings = async () => { throw new Error('This server cannot register projects'); }, extend }: {
+export function createMachinesRuntime<Settings>({ dataDir, version, readSettings, readSessionStates, openCodeClient, getServerId, authenticateClientToken, readSessionMetadata, updateSessionMetadata, globalEventHub, broadcastUiEvent, seedPendingRequests = () => undefined, isSpaceSessionId = () => false, buildOpenCodeUrl, getOpenCodeAuthHeaders, isSessionArchived = () => false, writeSlotSetting = async () => { throw new Error('This server cannot change its agent slots'); }, updateSettings = async () => { throw new Error('This server cannot register projects'); }, desktopForward = null, extend }: {
   updateSettings?: UpdateSettingsFromDisk;
+  desktopForward?: DesktopForward | null;
   isSpaceSessionId?: (sessionId: string) => boolean;
   extend?: (hub: MachinesHubAccess) => MachinesExtension;
   buildOpenCodeUrl: (route: string, query: string) => string | URL;
@@ -255,7 +257,7 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
   };
   const installSpec = () => process.env.OPENCHAMBER_NODE_INSTALL_SPEC?.trim() || `@openchamber/web@${version}`;
   const relayClient = { appVersion: version, platform: process.env.OPENCHAMBER_RUNTIME || 'web', beforeDial: (route: RelayRoute) => extension?.beforeRelayDial?.(route) ?? Promise.resolve() };
-  const host = createNodesHost({ registry, hubIdentity, controlDirectory: path.join(directory, 'ssh'), installSpec, relayClient, isBlocked: areRemoteMachinesBlocked, satelliteView: (node, status) => satelliteRuntime.views(node, status) });
+  const host = createNodesHost({ registry, hubIdentity, controlDirectory: path.join(directory, 'ssh'), installSpec, relayClient, forward: desktopForward, isBlocked: areRemoteMachinesBlocked, satelliteView: (node, status) => satelliteRuntime.views(node, status) });
 
   const readModels = cached(MODELS_TTL_MS, async () => {
     const [catalog, settings] = await Promise.all([readOpenCodeCatalog(null), readMachineSettings(readSettings)]);

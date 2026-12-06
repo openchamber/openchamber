@@ -88,4 +88,42 @@ describe('enrollment', () => {
     expect((await enrollment(refused).enroll({ method: 'password', url, password: null })).routes.map((route) => route.kind)).toEqual(['direct']);
     expect(refused.requests).toEqual([]);
   });
+
+  const startTarget = (serverId, { knowsHubs = true } = {}) => {
+    const seen = [];
+    const server = http.createServer((req, res) => {
+      req.resume();
+      req.on('end', () => {
+        seen.push({ path: req.url, authorization: req.headers.authorization ?? null, access: req.headers['cf-access-client-id'] ?? null });
+        if (req.url === '/api/client-auth/clients/hub-exchange') {
+          if (!knowsHubs) return res.writeHead(404).end('Not Found');
+          if (req.headers.authorization !== 'Bearer oc_client_device') return res.writeHead(401).end('{}');
+          return res.writeHead(201).end(JSON.stringify({ ...hubClient, token: 'oc_client_hub' }));
+        }
+        return res.writeHead(200).end(JSON.stringify(answerAs(serverId, req.url, [])));
+      });
+    });
+    return new Promise((resolve) => server.listen(0, '127.0.0.1', () => {
+      opened.push(() => new Promise((done) => { server.closeAllConnections(); server.close(done); }));
+      resolve({ url: `http://127.0.0.1:${server.address().port}`, seen });
+    }));
+  };
+
+  it('links a saved window by exchanging its device token, with the window\'s request headers', async () => {
+    const target = await startTarget('srv-window');
+    const enrolled = await enrollment(fakeRelay(false)).link({
+      name: 'Studio',
+      serverId: '',
+      window: { hostId: 'host-1', url: `${target.url}/`, apiUrl: `${target.url}/` },
+      secrets: { clientToken: 'oc_client_device', requestHeaders: { 'CF-Access-Client-Id': 'access' } },
+    });
+    expect(enrolled).toMatchObject({ serverId: 'srv-window', token: 'oc_client_hub', routes: [{ kind: 'direct', url: target.url, headers: { 'CF-Access-Client-Id': 'access' } }] });
+    expect(target.seen.find((entry) => entry.path === '/api/client-auth/clients/hub-exchange')).toEqual({ path: '/api/client-auth/clients/hub-exchange', authorization: 'Bearer oc_client_device', access: 'access' });
+  });
+
+  it('reports a saved window whose OpenChamber is too old to exchange as needing an update', async () => {
+    const target = await startTarget('srv-old', { knowsHubs: false });
+    await expect(enrollment(fakeRelay(false)).link({ name: 'Old', serverId: 'srv-old', window: { hostId: 'host-2', url: target.url }, secrets: { clientToken: 'oc_client_device' } }))
+      .rejects.toMatchObject({ code: 'needs_update' });
+  });
 });

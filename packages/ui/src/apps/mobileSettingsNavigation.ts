@@ -13,7 +13,7 @@ export const MOBILE_SETTINGS_PAGES: readonly SettingsPageSlug[] = [
   'sessions',
   'routing',
   'projects',
-  'machines',
+  'remote-instances',
   'git',
   'magic-prompts',
   'snippets',

@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { Window } from 'happy-dom';
 import { act } from 'react';
 import '@/stores/useDirectoryStore';
+import type { DesktopHost } from '@/lib/desktopHosts';
 
 test('shows machine status and enrollment errors, and only requests SSH installation when selected', async () => {
   const browser = new Window({ url: 'http://localhost/' });
@@ -76,7 +77,9 @@ test('shows machine status and enrollment errors, and only requests SSH installa
   const { createRoot } = await import('react-dom/client');
   const { toast } = await import('@/components/ui');
   const { I18nProvider } = await import('@/lib/i18n');
-  const { MachinesPage } = await import('./MachinesPage');
+  const { MachinesSection, ThisComputerSection } = await import('./MachinesSection');
+  (await import('@/stores/useEnterprisePolicyStore')).useEnterprisePolicyStore.setState({ remoteMachines: true });
+  const MachinesPage = () => <><MachinesSection /><ThisComputerSection /></>;
   const host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);
@@ -151,9 +154,93 @@ test('shows machine status and enrollment errors, and only requests SSH installa
     expect(retryToast.title).toBe('This machine is no longer listed. Add it again if you still need it.');
 
     canLoadMachines = false;
-    await act(async () => root.render(<I18nProvider><MachinesPage key="load-failure" /></I18nProvider>));
+    await act(async () => root.render(<I18nProvider><div key="load-failure"><MachinesPage /></div></I18nProvider>));
     expect(host.querySelector('[role="status"]')?.textContent).toBe("Couldn't complete the machine request. Try again.");
   } finally {
+    await act(async () => root.unmount());
+    browser.close();
+    for (const [name, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else Reflect.deleteProperty(globalThis, name);
+    }
+  }
+});
+
+test('shows a saved window and its hub half as one row, with what this window can do', async () => {
+  const browser = new Window({ url: 'http://localhost/' });
+  const linked = {
+    id: 'node-linked', linked: true, name: 'Workshop', serverId: 'server-a', source: 'desktop',
+    routes: [{ kind: 'direct', label: 'workshop.example', url: 'https://workshop.example' }], auto: true,
+    addedAt: '2026-01-01T00:00:00Z', lastSeenAt: null, last: null, reach: 'online', route: 'direct', error: null,
+    slots: null, projects: null, checkedAt: null,
+  };
+  const old = { ...linked, id: 'node-old', linked: false, name: 'Old box', routes: [], reach: 'needs_update', route: null };
+  let listed = 0;
+  const globals = {
+    window: browser, document: browser.document, navigator: browser.navigator, HTMLElement: browser.HTMLElement, Element: browser.Element,
+    Node: browser.Node, Event: browser.Event, CustomEvent: browser.CustomEvent, localStorage: browser.localStorage,
+    MutationObserver: browser.MutationObserver, ResizeObserver: browser.ResizeObserver, getComputedStyle: browser.getComputedStyle.bind(browser),
+    requestAnimationFrame: browser.requestAnimationFrame.bind(browser), cancelAnimationFrame: browser.cancelAnimationFrame.bind(browser),
+    IS_REACT_ACT_ENVIRONMENT: true,
+    fetch: async (input: string) => {
+      if (new URL(input, browser.location.href).pathname !== '/api/openchamber/nodes') return Response.json({}, { status: 404 });
+      listed += 1;
+      return Response.json({ nodes: [linked, old] });
+    },
+  };
+  const previous = new Map(Object.keys(globals).map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
+  Object.assign(globalThis, globals);
+  const { createRoot } = await import('react-dom/client');
+  const { I18nProvider } = await import('@/lib/i18n');
+  const { useEnterprisePolicyStore } = await import('@/stores/useEnterprisePolicyStore');
+  useEnterprisePolicyStore.setState({ remoteMachines: true });
+  const { MachinesSection } = await import('./MachinesSection');
+  const switched: string[] = [];
+  const hosts: DesktopHost[] = [
+    { id: 'host-workshop', label: 'Workshop', url: 'https://workshop.example/', nodeId: 'node-linked' },
+    { id: 'host-old', label: 'Old box', url: 'http://192.168.1.9:3000/', nodeId: 'node-old' },
+  ];
+  const windows = {
+    hosts,
+    loading: false,
+    refresh: async () => undefined,
+    controlsFor: (host: DesktopHost) => ({
+      label: host.label, address: host.url, status: { reach: 'online' as const, text: 'Connected' }, isDefault: false,
+      switchTo: () => switched.push(host.id), openWindow: () => undefined, setDefault: () => undefined, edit: () => undefined, remove: async () => undefined,
+    }),
+  };
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const rowTitles = () => [...host.querySelectorAll('span.typography-ui-label')].map((item) => item.textContent);
+  const openActions = async (name: string) => {
+    const actions = host.querySelector<HTMLButtonElement>(`button[aria-label="Actions for ${name}"]`);
+    if (!actions) throw new Error(`Missing actions for ${name}`);
+    await act(async () => actions.click());
+    return [...document.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemcheckbox"]')];
+  };
+  try {
+    await act(async () => root.render(<I18nProvider><MachinesSection windows={windows} onAdd={() => undefined} /></I18nProvider>));
+    expect(rowTitles()).toEqual(['Workshop', 'Old box']);
+    expect(host.textContent).toContain('Update Old box to see its sessions here.');
+    const items = await openActions('Workshop');
+    expect(items.some((item) => item.textContent?.startsWith('Use for Auto'))).toBe(true);
+    const switchItem = items.find((item) => item.textContent === 'Switch this window to it');
+    if (!switchItem) throw new Error('Missing switch action');
+    await act(async () => switchItem.click());
+    expect(switched).toEqual(['host-workshop']);
+
+    await act(async () => root.render(<I18nProvider><span /></I18nProvider>));
+    useEnterprisePolicyStore.setState({ remoteMachines: false });
+    const before = listed;
+    await act(async () => root.render(<I18nProvider><MachinesSection windows={windows} onAdd={() => undefined} /></I18nProvider>));
+    expect(listed).toBe(before);
+    expect(rowTitles()).toEqual(['Workshop', 'Old box']);
+    const offItems = (await openActions('Old box')).map((item) => item.textContent);
+    expect(offItems).toContain('Switch this window to it');
+    expect(offItems.some((text) => text?.startsWith('Use for Auto'))).toBe(false);
+  } finally {
+    useEnterprisePolicyStore.setState({ remoteMachines: false });
     await act(async () => root.unmount());
     browser.close();
     for (const [name, descriptor] of previous) {

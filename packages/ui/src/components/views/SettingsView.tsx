@@ -38,7 +38,6 @@ import { SkillsPage } from '@/components/sections/skills/SkillsPage';
 import { ProjectsSidebar } from '@/components/sections/projects/ProjectsSidebar';
 import { ProjectsPage } from '@/components/sections/projects/ProjectsPage';
 import { RemoteInstancesPage } from '@/components/sections/remote-instances/RemoteInstancesPage';
-import { MachinesPage } from '@/components/sections/machines/MachinesPage';
 import { ProvidersPage } from '@/components/sections/providers/ProvidersPage';
 import { UsageSidebar } from '@/components/sections/usage/UsageSidebar';
 import { UsagePage } from '@/components/sections/usage/UsagePage';
@@ -136,7 +135,6 @@ const pageOrder: SettingsPageSlug[] = [
   'about',
   'projects',
   'remote-instances',
-  'machines',
   'tunnel',
   'git',
   'isolated-spaces',
@@ -632,8 +630,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
         return <ProjectsPage />;
       case 'remote-instances':
         return <RemoteInstancesPage />;
-      case 'machines':
-        return <MachinesPage />;
       case 'agents':
         return <AgentsPage />;
       case 'behavior':

@@ -16,6 +16,7 @@ import { createDesktopIdleUpdate } from './idle-update-window.mjs';
 import { installDownloadedDesktopUpdate } from './update-install.mjs';
 import { z } from 'zod';
 import { ElectronSshManager } from './ssh-manager.mjs';
+import { createDesktopMachines } from './desktop-machines.mjs';
 import { collectLocalFileDiagnostics, collectSshBufferDiagnostics } from '@openchamber/web/server/lib/diagnostics/local-files.js';
 import { mutateDesktopSettings } from './settings-writer.mjs';
 import { captureQuakeRestoreState, clearQuakeState, persistMainWindowState, quakeCloseSnapshot } from './window-state.mjs';
@@ -89,7 +90,6 @@ import {
 import { sanitizeRuntimeRequestHeaders } from './runtime-request-headers.mjs';
 import {
   LOCAL_HOST_ID,
-  buildStoredHostEntry,
   normalizeHostUrl,
   sanitizeClientTokenForStorage,
   sanitizeHostRelayForStorage,
@@ -587,11 +587,15 @@ const requestQuitWithConfirmation = async ({ stopServer = false } = {}) => {
   }
 };
 
-const sshManager = new ElectronSshManager({
-  settingsFilePath: settingsFilePath(),
-  appVersion: APP_VERSION,
-  emit: (event, detail) => emitToAllWindows(event, detail),
-});
+const linkSavedMachines = () => {
+  const localUrl = state.sidecarUrl || state.localOrigin;
+  if (!localUrl) return;
+  void fetch(new URL('/api/openchamber/nodes/link', localUrl), { method: 'POST', headers: { authorization: `Bearer ${readDesktopLocalClientToken()}`, 'content-type': 'application/json' }, body: '{}' }).catch(() => undefined);
+};
+const desktopMachines = createDesktopMachines({ settingsFilePath: settingsFilePath(), sanitizeSshInstance: (instance) => sshManager.sanitizeInstance(instance), onWindowsChanged: linkSavedMachines, log });
+const sshManager = new ElectronSshManager({ settingsFilePath: settingsFilePath(), appVersion: APP_VERSION, emit: (event, detail) => emitToAllWindows(event, detail), store: desktopMachines.sshStore });
+const sshDisconnectedByUser = new Set();
+const openSshForwardForHub = (hostId) => sshManager.forwardPort(hostId, !sshDisconnectedByUser.has(hostId));
 
 let settingsMutationChain = Promise.resolve();
 const mutateSettingsRoot = (mutator) => {
@@ -691,27 +695,16 @@ const isLocalRuntimeUrl = (targetUrl) => {
 
 const readDesktopHostsConfig = () => {
   const root = readSettingsRoot();
-  const hostsRaw = Array.isArray(root.desktopHosts) ? root.desktopHosts : [];
-  const hosts = hostsRaw
-    .map(buildStoredHostEntry)
-    .filter(Boolean);
-
   return {
-    hosts,
-    defaultHostId: typeof root.desktopDefaultHostId === 'string' && root.desktopDefaultHostId.trim()
-      ? root.desktopDefaultHostId.trim()
-      : null,
+    hosts: desktopMachines.readHosts(),
+    defaultHostId: typeof root.desktopDefaultHostId === 'string' && root.desktopDefaultHostId.trim() ? root.desktopDefaultHostId.trim() : null,
     initialHostChoiceCompleted: root.desktopInitialHostChoiceCompleted === true,
   };
 };
 
 const writeDesktopHostsConfig = async (config) => {
+  if (Array.isArray(config?.hosts)) await desktopMachines.writeHosts(config.hosts);
   await mutateSettingsRoot((root) => {
-    root.desktopHosts = Array.isArray(config?.hosts)
-      ? config.hosts
-          .map(buildStoredHostEntry)
-          .filter(Boolean)
-      : [];
     root.desktopDefaultHostId = typeof config?.defaultHostId === 'string' && config.defaultHostId.trim()
       ? config.defaultHostId.trim()
       : null;
@@ -1318,6 +1311,7 @@ const startEmbeddedServer = async (config) => {
     getIsWindowFocused: isAnyWindowFocused,
     getDesktopRuntimeConfig: localRuntimeConfig,
     desktopUpdater: localDesktopUpdater,
+    desktopSshForward: openSshForwardForHub,
   });
   await mutateSettingsRoot((root) => {
     root.desktopLocalPort = handle.getPort();
@@ -1354,6 +1348,7 @@ const startServerService = async (serverConfig) => {
       if (macNotifier?.available) for (const sessionId of sessionIds) sessionsWithHelperNotifications.add(sessionId);
     },
     updater: localDesktopUpdater,
+    openSshForward: openSshForwardForHub,
     onPortChanged: () => void handleInvoke(null, 'desktop_restart'),
     onInstallChanged: () => void performConfirmedQuit({ relaunch: true, installOnQuit: false }),
     onGaveUp: () => log.warn('[service] the OpenChamber server could not be restarted'),
@@ -2913,6 +2908,7 @@ const resolveInitialUrl = async ({ onPlainLocalBoot = null } = {}) => {
   const hmrApiUrl = `http://127.0.0.1:${hmrApiPort}`;
   const hmrUiUrl = `http://127.0.0.1:${hmrUiPort}`;
   const usePackagedUi = shouldUsePackagedUi();
+  await desktopMachines.importFromSettings(readSettingsRoot()).catch((error) => log.warn('[machines] saved remote instances were not brought over:', error));
   if (onPlainLocalBoot && usePackagedUi && process.env.OPENCHAMBER_SKIP_LOCAL_SERVER !== '1' && isPlainLocalBoot()) {
     onPlainLocalBoot(buildPackagedUiUrl('/index.html'));
   }
@@ -3289,26 +3285,6 @@ const parseSshConfigImports = () => {
     }
   }
   return results;
-};
-
-const readDesktopSshInstances = () => {
-  const root = readSettingsRoot();
-  return { instances: Array.isArray(root.desktopSshInstances) ? root.desktopSshInstances : [] };
-};
-
-const writeDesktopSshInstances = async (config) => {
-  const nextInstances = Array.isArray(config?.instances) ? config.instances : [];
-  await mutateSettingsRoot((root) => {
-    root.desktopSshInstances = nextInstances;
-  });
-  return { instances: nextInstances };
-};
-
-const updateHostUrlForSshInstance = async (id, label, localUrl) => {
-  const config = readDesktopHostsConfig();
-  const nextHosts = config.hosts.filter((entry) => entry.id !== id);
-  nextHosts.push({ id, label, url: localUrl });
-  await writeDesktopHostsConfig({ hosts: nextHosts, defaultHostId: config.defaultHostId });
 };
 
 const JETBRAINS_APP_IDS = new Set([
@@ -4643,12 +4619,14 @@ const handleInvoke = async (browserWindow, command, args = {}) => {
 
     case 'desktop_ssh_connect': {
       const id = String(args.id || '').trim();
+      sshDisconnectedByUser.delete(id);
       await sshManager.connect(id);
       return null;
     }
 
     case 'desktop_ssh_disconnect': {
       const id = String(args.id || '').trim();
+      sshDisconnectedByUser.add(id);
       await sshManager.disconnect(id);
       return null;
     }

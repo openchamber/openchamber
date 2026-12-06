@@ -7,7 +7,6 @@ export type SettingsPageSlug =
   | 'general'
   | 'projects'
   | 'remote-instances'
-  | 'machines'
   | 'providers'
   | 'web-search'
   | 'usage'
@@ -88,19 +87,11 @@ export const SETTINGS_PAGE_METADATA: readonly SettingsPageMeta[] = [
   },
   {
     slug: 'remote-instances',
-    title: 'Remote Instances',
-    group: 'projects',
-    kind: 'single',
-    keywords: ['ssh', 'remote', 'instances', 'tunnels', 'forwarding', 'connection'],
-    isAvailable: (ctx) => !ctx.isVSCode,
-  },
-  {
-    slug: 'machines',
     title: 'Machines',
     group: 'projects',
     kind: 'single',
-    keywords: ['machine', 'computer', 'remote', 'hub', 'ssh'],
-    isAvailable: (ctx) => !ctx.isVSCode && ctx.remoteMachines !== false,
+    keywords: ['machine', 'machines', 'computer', 'ssh', 'remote', 'instance', 'instances', 'tunnel', 'tunnels', 'forwarding', 'connection', 'hub'],
+    isAvailable: (ctx) => !ctx.isVSCode,
   },
   {
     slug: 'providers',
@@ -281,6 +272,7 @@ export function resolveSettingsSlug(value: string | null | undefined): SettingsP
     return 'home';
   }
 
+  if (normalized === 'machines') return 'remote-instances';
   const legacy = (LEGACY_SIDEBAR_SECTION_TO_SETTINGS_SLUG as Record<string, SettingsPageSlug>)[normalized];
   if (legacy) {
     return legacy;
@@ -301,7 +293,6 @@ export function getSettingsNavIcon(slug: SettingsPageSlug): IconName | null {
     case 'projects':
       return 'folders';
     case 'remote-instances':
-    case 'machines':
       return 'computer';
     case 'appearance':
       return 'palette';

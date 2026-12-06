@@ -62,6 +62,7 @@ import {
   desktopHostsGet,
   desktopHostsSet,
   desktopInstallIdGet,
+  desktopOpenNewWindowForHost,
   getDesktopHostApiUrl,
   normalizeHostUrl,
   probeRelayDesktopHost,
@@ -76,11 +77,14 @@ import { createRelayTunnelClient } from '@/lib/relay/tunnel-client';
 import { getDesktopLanAddress, isDesktopLocalOriginActive, isDesktopShell } from '@/lib/desktop';
 import { useEnterprisePolicyStore } from '@/stores/useEnterprisePolicyStore';
 import { loadDesktopSettings } from '@/lib/persistence';
-import { getRuntimeApiBaseUrl, switchRuntimeEndpoint } from '@/lib/runtime-switch';
+import { getRuntimeApiBaseUrl, getRuntimeKey, subscribeRuntimeEndpointChanged, switchRuntimeEndpoint } from '@/lib/runtime-switch';
 import { runtimeKeyForDesktopHost } from '@/lib/desktopCurrentHost';
 import { useDurationTickerNow, useWaitingBlink } from '@/hooks/useDurationTicker';
 import { Spinner } from '@/components/ui/spinner';
 import { useSshConfirmation } from './useSshConfirmation';
+import { desktopWindowControls } from './desktopWindowControls';
+import { MachinesSection, ThisComputerSection, type DesktopWindows } from '@/components/sections/machines/MachinesSection';
+import { activateDesktopHost } from '@/lib/desktopHostActions';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { SettingsInlineLink } from '@/components/sections/classification/JevAccessNote';
 import { fetchBypassingRuntimeBridge } from '@/lib/runtime-fetch';
@@ -432,11 +436,15 @@ const normalizeForSave = (instance: DesktopSshInstance): DesktopSshInstance => {
   };
 };
 
+type AddMachineMethod = 'pairing' | 'address' | 'ssh';
+const ADD_MACHINE_METHODS: AddMachineMethod[] = ['pairing', 'address', 'ssh'];
+
 export const RemoteInstancesPage: React.FC = () => {
   const { t } = useI18n();
   const timeFormatPreference = useUIStore((state) => state.timeFormatPreference);
   const { clientAuth } = useRuntimeAPIs();
   const showInstanceManagement = isDesktopShell();
+  const runtimeKey = React.useSyncExternalStore(subscribeRuntimeEndpointChanged, getRuntimeKey, getRuntimeKey);
   const instances = useDesktopSshStore((state) => state.instances);
   const statusesById = useDesktopSshStore((state) => state.statusesById);
   const importCandidates = useDesktopSshStore((state) => state.importCandidates);
@@ -486,8 +494,8 @@ export const RemoteInstancesPage: React.FC = () => {
   const [directHeaders, setDirectHeaders] = React.useState<HeaderDraft[]>([]);
   const [directConnectLink, setDirectConnectLink] = React.useState('');
   const [directError, setDirectError] = React.useState<string | null>(null);
-  const [directAddDialogOpen, setDirectAddDialogOpen] = React.useState(false);
-  const [directImportDialogOpen, setDirectImportDialogOpen] = React.useState(false);
+  const [addMachine, setAddMachine] = React.useState<AddMachineMethod | null>(null);
+  const closeAddMachine = () => setAddMachine(null);
   const [directImporting, setDirectImporting] = React.useState(false);
   const [directEditingId, setDirectEditingId] = React.useState<string | null>(null);
   const [directEditLabel, setDirectEditLabel] = React.useState('');
@@ -544,7 +552,6 @@ export const RemoteInstancesPage: React.FC = () => {
     );
   })();
   const revokedClientCount = React.useMemo(() => remoteClients.filter((client) => Boolean(client.revokedAt)).length, [remoteClients]);
-  const [sshAddDialogOpen, setSshAddDialogOpen] = React.useState(false);
   const [sshAddMode, setSshAddMode] = React.useState<'saved' | 'manual'>('saved');
   const [sshHostSearch, setSshHostSearch] = React.useState('');
   const [sshCommandDraft, setSshCommandDraft] = React.useState('');
@@ -613,7 +620,7 @@ export const RemoteInstancesPage: React.FC = () => {
     setDirectUrl('');
     setDirectToken('');
     setDirectHeaders([]);
-    setDirectAddDialogOpen(false);
+    closeAddMachine();
     if (resolved.redeemUrl) {
       navigateToUrl(resolved.redeemUrl);
     }
@@ -757,7 +764,7 @@ export const RemoteInstancesPage: React.FC = () => {
     }
     setDirectConnectLink('');
     setDirectError(null);
-    setDirectImportDialogOpen(false);
+    closeAddMachine();
   }, [directConnectLink, directDefaultHostId, directHosts, persistDirectHosts, t]);
 
   const handleRemoveDirectHost = React.useCallback(async (id: string) => {
@@ -820,7 +827,7 @@ export const RemoteInstancesPage: React.FC = () => {
     try {
       await createFromCommand(id, command, sshNameDraft.trim() || t('settings.remoteInstances.sidebar.newSshInstanceName'));
       setSelectedId(id);
-      setSshAddDialogOpen(false);
+      closeAddMachine();
       setSshCommandDraft('');
       setSshNameDraft('');
       toast.success(t('settings.remoteInstances.page.toast.instanceCreated'));
@@ -834,7 +841,7 @@ export const RemoteInstancesPage: React.FC = () => {
   const openSshAddDialog = React.useCallback(() => {
     setSshHostSearch('');
     setSshAddMode(importCandidates.length > 0 ? 'saved' : 'manual');
-    setSshAddDialogOpen(true);
+    setAddMachine('ssh');
   }, [importCandidates.length]);
 
   const setDefaultDirectHost = React.useCallback(async (id: string) => {
@@ -1192,7 +1199,7 @@ export const RemoteInstancesPage: React.FC = () => {
 
   const handleImportCandidate = React.useCallback(
     (host: string, pattern: boolean) => {
-      setSshAddDialogOpen(false);
+      closeAddMachine();
       if (pattern) {
         setPatternHost(host);
         setPatternDestination(suggestConcreteHost(host));
@@ -1225,6 +1232,36 @@ export const RemoteInstancesPage: React.FC = () => {
     });
     setSettingsDialogOpen(false);
   }, [setSettingsDialogOpen, t]);
+
+  const desktopWindows: DesktopWindows | undefined = showInstanceManagement ? {
+    hosts: directHosts,
+    loading: directLoading || isLoading,
+    refresh: loadDirectHosts,
+    controlsFor: desktopWindowControls({
+      t,
+      defaultHostId: directDefaultHostId,
+      probes: directHostStatus,
+      sshInstances: instances,
+      sshStatuses: statusesById,
+      sshStateText: (phase) => t(instanceStateLabelKey(instanceState(phase))),
+    }, {
+      switchTo: (host, ssh) => {
+        const work = ssh
+          ? (statusesById[ssh.id]?.phase === 'ready' ? Promise.resolve() : connect(ssh.id)).then(() => openInstance(ssh.id))
+          : activateDesktopHost(host.id).then(() => setSettingsDialogOpen(false));
+        void work.catch((error) => toast.error(t('settings.remoteInstances.sidebar.toast.connectFailed'), { description: error instanceof Error ? error.message : String(error) }));
+      },
+      openWindow: (host) => void desktopOpenNewWindowForHost(host.id).catch((error) => toast.error(t('settings.remoteInstances.sidebar.toast.connectFailed'), { description: error instanceof Error ? error.message : String(error) })),
+      setDefault: (hostId) => void setDefaultDirectHost(hostId),
+      edit: (host, ssh) => (ssh ? setSelectedId(ssh.id) : beginEditDirectHost(host)),
+      toggleSsh: (id, connected) => void (connected ? disconnect(id) : connect(id)).catch((error) => toast.error(t(connected ? 'settings.remoteInstances.sidebar.toast.disconnectFailed' : 'settings.remoteInstances.sidebar.toast.connectFailed'), { description: error instanceof Error ? error.message : String(error) })),
+      remove: async (host, ssh) => {
+        if (ssh) await removeInstance(ssh.id);
+        else await handleRemoveDirectHost(host.id);
+        await loadDirectHosts();
+      },
+    }),
+  } : undefined;
 
   const handlePatternCreate = React.useCallback(async () => {
     const host = patternHost;
@@ -1490,6 +1527,10 @@ export const RemoteInstancesPage: React.FC = () => {
   if (!draft) {
     return (
       <SettingsPageLayout title={t('settings.page.remoteInstances.title')} namedBySidebar>
+        <MachinesSection key={runtimeKey} windows={desktopWindows} onAdd={showInstanceManagement ? () => { setDirectError(null); setAddMachine('pairing'); } : undefined} />
+        {showInstanceManagement ? <AccountMachinesSection /> : null}
+        {directError && addMachine === null && !directEditingId ? <p role="alert" className="typography-meta text-[var(--status-error)]">{directError}</p> : null}
+        <ThisComputerSection />
         {clientAuth ? (
           <SettingsSection
             title={t('settings.remoteInstances.clientAuth.title')}
@@ -1590,100 +1631,42 @@ export const RemoteInstancesPage: React.FC = () => {
               {remoteClientError ? <p dir="auto" className="typography-meta text-[var(--status-error)]">{remoteClientError}</p> : null}
           </SettingsSection>
         ) : null}
-        {showInstanceManagement ? <AccountMachinesSection /> : null}
-        {showInstanceManagement ? <SettingsSection
-          title={t('settings.remoteInstances.direct.title')}
-          info={t('settings.remoteInstances.direct.description')}
-          settingsItem="remote-instances.direct-hosts"
-          contentClassName="space-y-4"
-          headerAction={(
-            <div className="flex shrink-0 items-center gap-2">
-              <Button type="button" size="xs" className="!font-normal" onClick={() => { setDirectError(null); setDirectImportDialogOpen(true); }} disabled={directSaving}>
-                {t('settings.remoteInstances.direct.import.action')}
-              </Button>
-              <Button type="button" variant="outline" size="xs" className="!font-normal" onClick={() => { setDirectError(null); setDirectAddDialogOpen(true); }} disabled={directSaving}>
-                <Icon name="add" className="h-3.5 w-3.5" />
-                {t('settings.remoteInstances.direct.actions.add')}
-              </Button>
-            </div>
-          )}
-        >
-            <div className="space-y-2.5">
-              {directLoading ? (
-                <p className="typography-meta text-muted-foreground">{t('settings.remoteInstances.direct.state.loading')}</p>
-              ) : directHosts.length === 0 ? (
-                <p className="typography-meta text-muted-foreground">{t('settings.remoteInstances.direct.state.empty')}</p>
-              ) : directHosts.map((host) => {
-                const probe = directHostStatus[host.id];
-                const statusKey: I18nKey = !probe
-                  ? 'desktopHostSwitcher.status.checking'
-                  : probe.status === 'ok'
-                    ? 'desktopHostSwitcher.status.connected'
-                    : probe.status === 'auth'
-                      ? 'desktopHostSwitcher.status.authRequired'
-                      : probe.status === 'update-recommended'
-                        ? 'desktopHostSwitcher.status.updateRecommended'
-                        : probe.status === 'incompatible'
-                          ? 'desktopHostSwitcher.status.incompatible'
-                          : probe.status === 'wrong-service'
-                            ? 'desktopHostSwitcher.status.wrongService'
-                            : probe.status === 'relay-limit'
-                              ? 'desktopHostSwitcher.status.relayLimit'
-                              : 'desktopHostSwitcher.status.unreachable';
-                const isOnline = probe?.status === 'ok';
-                return (
-                <div key={host.id} className="py-1.5">
-                  <div className="flex items-center justify-between gap-3">
-                      <div className="min-w-0 space-y-0.5">
-                        <div className="flex min-w-0 items-center gap-2">
-                          <StatusDot
-                            className={cn(
-                              !probe ? 'bg-muted-foreground/30' : isOnline ? 'bg-[var(--status-success)]' : 'bg-[var(--status-error)]',
-                            )}
-                            waiting={!probe}
-                          />
-                          <p className="typography-ui-label text-foreground truncate">{redactSensitiveUrl(host.label)}</p>
-                          {directDefaultHostId === host.id ? <span className="typography-micro text-muted-foreground shrink-0">{t('desktopHostSwitcher.header.default')}</span> : null}
-                          <span className={cn('typography-micro shrink-0', isOnline ? 'text-[var(--status-success)]' : 'text-muted-foreground')}>
-                            {t(statusKey)}
-                            {isOnline && typeof probe?.latencyMs === 'number'
-                              ? t('desktopHostSwitcher.status.ping', { ms: Math.max(0, Math.round(probe.latencyMs)) })
-                              : ''}
-                          </span>
-                        </div>
-                        <p className={cn('typography-micro text-muted-foreground truncate', host.apiUrl && 'font-mono')}>
-                          {isRelayOnlyHost(host) ? t('mobile.connect.relay.badge') : redactSensitiveUrl(host.apiUrl || host.url)}
-                        </p>
-                      </div>
-                      <div className="flex shrink-0 items-center gap-1">
-                        <Button type="button" variant="ghost" size="xs" className="!font-normal" onClick={() => void setDefaultDirectHost(host.id)} disabled={directSaving || directDefaultHostId === host.id} aria-label={t('desktopHostSwitcher.actions.setAsDefaultAria')}>
-                          {directDefaultHostId === host.id ? <Icon name="star-fill" className="h-3.5 w-3.5" /> : <Icon name="star" className="h-3.5 w-3.5" />}
-                        </Button>
-                        <Button type="button" variant="ghost" size="xs" className="!font-normal" onClick={() => beginEditDirectHost(host)} disabled={directSaving}>
-                          <Icon name="pencil" className="h-3.5 w-3.5" />
-                          {t('desktopHostSwitcher.actions.edit')}
-                        </Button>
-                        <Button type="button" variant="ghost" size="xs" className="!font-normal" onClick={() => void handleRemoveDirectHost(host.id)} disabled={directSaving}>
-                          <Icon name="delete-bin" className="h-3.5 w-3.5" />
-                          {t('settings.common.actions.delete')}
-                        </Button>
-                      </div>
-                  </div>
-                </div>
-                );
-              })}
-            </div>
 
-            {directError && !directImportDialogOpen && !directAddDialogOpen && !directEditingId ? <p className="typography-meta text-[var(--status-error)]">{directError}</p> : null}
-        </SettingsSection> : null}
 
-        {showInstanceManagement ? <Dialog open={directAddDialogOpen} onOpenChange={setDirectAddDialogOpen}>
+        {showInstanceManagement ? <Dialog open={addMachine !== null} onOpenChange={(open) => { if (!open && !directImporting) closeAddMachine(); }}>
           <DialogContent className="sm:max-w-lg">
             <DialogHeader>
-              <DialogTitle>{t('settings.remoteInstances.direct.actions.add')}</DialogTitle>
-              <DialogDescription>{t('settings.remoteInstances.direct.addDialog.description')}</DialogDescription>
+              <DialogTitle>{t('settings.machines.add.title')}</DialogTitle>
+              <DialogDescription>{t(`settings.machines.add.desktop.${addMachine ?? 'pairing'}`)}</DialogDescription>
             </DialogHeader>
-            <form className="space-y-3" onSubmit={(event) => { event.preventDefault(); void handleAddDirectHost(); }}>
+            <SettingsChipGroup
+              aria-label={t('settings.machines.add.method')}
+              value={addMachine ?? 'pairing'}
+              options={ADD_MACHINE_METHODS.map((value) => ({ value, label: t(`settings.machines.add.${value === 'address' ? 'password' : value}`), disabled: directImporting || directSaving }))}
+              onChange={(value) => { setDirectError(null); if (value === 'ssh') openSshAddDialog(); else setAddMachine(value); }}
+            />
+            {addMachine === 'pairing' ? (
+              <form className="space-y-3" aria-busy={directImporting} onSubmit={async (event) => {
+              event.preventDefault();
+              if (directImporting || directSaving) return;
+              setDirectImporting(true);
+              try {
+                await importDirectConnectLink();
+              } catch {
+                setDirectError(t('mobile.connect.error.unreachable'));
+              } finally {
+                setDirectImporting(false);
+              }
+            }}>
+              <Input className="h-8" value={directConnectLink} onChange={(event) => { setDirectConnectLink(event.target.value); setDirectError(null); }} placeholder={t('settings.remoteInstances.direct.import.placeholder')} disabled={directSaving || directImporting} aria-describedby={directError ? 'direct-import-error' : undefined} autoFocus />
+              {directError ? <p id="direct-import-error" role="alert" className="typography-meta text-[var(--status-error)]">{directError}</p> : null}
+              <div className="flex justify-end gap-2">
+                <Button type="button" variant="outline" size="xs" className="!font-normal" onClick={closeAddMachine} disabled={directSaving || directImporting}>{t('settings.common.actions.cancel')}</Button>
+                <Button type="submit" size="xs" className="!font-normal" disabled={directSaving || directImporting || !directConnectLink.trim()}>{t('settings.remoteInstances.direct.import.action')}</Button>
+              </div>
+            </form>
+            ) : addMachine === 'address' ? (
+              <form className="space-y-3" onSubmit={(event) => { event.preventDefault(); void handleAddDirectHost(); }}>
               <Input className="h-8" value={directLabel} onChange={(event) => setDirectLabel(event.target.value)} placeholder={t('settings.remoteInstances.direct.field.labelPlaceholder')} disabled={directSaving} />
               <Input className="h-8" value={directUrl} onChange={(event) => setDirectUrl(event.target.value)} placeholder={t('settings.remoteInstances.direct.field.urlPlaceholder')} disabled={directSaving} autoFocus />
               <div className="space-y-1">
@@ -1710,11 +1693,74 @@ export const RemoteInstancesPage: React.FC = () => {
                 </Button>
               </div>
               <div className="flex justify-end gap-2">
-                <Button type="button" variant="outline" size="xs" className="!font-normal" onClick={() => setDirectAddDialogOpen(false)} disabled={directSaving}>{t('settings.common.actions.cancel')}</Button>
+                <Button type="button" variant="outline" size="xs" className="!font-normal" onClick={closeAddMachine} disabled={directSaving}>{t('settings.common.actions.cancel')}</Button>
                 <Button type="submit" size="xs" className="!font-normal" disabled={directSaving || !directUrl.trim()}>{t('settings.remoteInstances.direct.actions.add')}</Button>
               </div>
               {directError ? <p role="alert" className="typography-meta text-[var(--status-error)]">{directError}</p> : null}
             </form>
+            ) : (
+              <div className="space-y-3">
+            <SettingsChipGroup
+              value={sshAddMode}
+              onChange={setSshAddMode}
+              aria-label={t('settings.remoteInstances.page.addDialog.sourceLabel')}
+              options={[
+                { value: 'saved', label: t('settings.remoteInstances.page.addDialog.tab.saved') },
+                { value: 'manual', label: t('settings.remoteInstances.page.addDialog.tab.manual') },
+              ]}
+            />
+            {sshAddMode === 'saved' ? (
+              <div className="space-y-2">
+                <Input
+                  className="h-8"
+                  value={sshHostSearch}
+                  onChange={(event) => setSshHostSearch(event.target.value)}
+                  placeholder={t('settings.remoteInstances.page.addDialog.searchPlaceholder')}
+                  autoFocus
+                />
+                {isImportsLoading ? (
+                  <p className="typography-meta text-muted-foreground">{t('settings.remoteInstances.page.import.loading')}</p>
+                ) : importCandidates.length === 0 ? (
+                  <p className="typography-meta text-muted-foreground">{t('settings.remoteInstances.page.addDialog.emptySaved')}</p>
+                ) : filteredImportCandidates.length === 0 ? (
+                  <p className="typography-meta text-muted-foreground">{t('settings.remoteInstances.page.addDialog.searchEmpty')}</p>
+                ) : (
+                  <ScrollableOverlay outerClassName="max-h-[45vh]">
+                    {filteredImportCandidates.map((candidate) => (
+                      <div key={`${candidate.source}:${candidate.host}`} className="flex items-center justify-between gap-3 border-b border-[var(--surface-subtle)] py-2.5 last:border-b-0">
+                        <div className="min-w-0">
+                          <div className="typography-ui-label font-medium text-foreground truncate">
+                            {candidate.host}
+                            {candidate.pattern ? ` ${t('settings.remoteInstances.page.import.patternSuffix')}` : ''}
+                          </div>
+                          <div className="typography-meta text-muted-foreground truncate">{candidate.sshCommand}</div>
+                        </div>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="xs"
+                          className="!font-normal"
+                          onClick={() => void handleImportCandidate(candidate.host, candidate.pattern)}
+                        >
+                          {t('settings.remoteInstances.page.addDialog.use')}
+                        </Button>
+                      </div>
+                    ))}
+                  </ScrollableOverlay>
+                )}
+              </div>
+            ) : (
+              <form className="space-y-3" onSubmit={(event) => { event.preventDefault(); void createSshInstanceFromDialog(); }}>
+                <Input className="h-8" value={sshNameDraft} onChange={(event) => setSshNameDraft(event.target.value)} placeholder={t('settings.remoteInstances.page.field.nicknamePlaceholder')} disabled={isSaving} />
+                <Input className="h-8" value={sshCommandDraft} onChange={(event) => setSshCommandDraft(event.target.value)} placeholder={t('settings.remoteInstances.page.field.sshCommandPlaceholder')} disabled={isSaving} autoFocus />
+                <div className="flex justify-end gap-2">
+                  <Button type="button" variant="outline" size="xs" className="!font-normal" onClick={closeAddMachine} disabled={isSaving}>{t('settings.common.actions.cancel')}</Button>
+                  <Button type="submit" size="xs" className="!font-normal" disabled={isSaving || !sshCommandDraft.trim()}>{t('settings.common.actions.create')}</Button>
+                </div>
+              </form>
+            )}
+              </div>
+            )}
           </DialogContent>
         </Dialog> : null}
 
@@ -1758,33 +1804,6 @@ export const RemoteInstancesPage: React.FC = () => {
           </DialogContent>
         </Dialog> : null}
 
-        {showInstanceManagement ? <Dialog open={directImportDialogOpen} onOpenChange={(open) => { if (!directImporting) setDirectImportDialogOpen(open); }}>
-          <DialogContent className="sm:max-w-lg">
-            <DialogHeader>
-              <DialogTitle>{t('settings.remoteInstances.direct.import.action')}</DialogTitle>
-              <DialogDescription>{t('settings.remoteInstances.direct.import.description')}</DialogDescription>
-            </DialogHeader>
-            <form className="space-y-3" aria-busy={directImporting} onSubmit={async (event) => {
-              event.preventDefault();
-              if (directImporting || directSaving) return;
-              setDirectImporting(true);
-              try {
-                await importDirectConnectLink();
-              } catch {
-                setDirectError(t('mobile.connect.error.unreachable'));
-              } finally {
-                setDirectImporting(false);
-              }
-            }}>
-              <Input className="h-8" value={directConnectLink} onChange={(event) => { setDirectConnectLink(event.target.value); setDirectError(null); }} placeholder={t('settings.remoteInstances.direct.import.placeholder')} disabled={directSaving || directImporting} aria-describedby={directError ? 'direct-import-error' : undefined} autoFocus />
-              {directError ? <p id="direct-import-error" role="alert" className="typography-meta text-[var(--status-error)]">{directError}</p> : null}
-              <div className="flex justify-end gap-2">
-                <Button type="button" variant="outline" size="xs" className="!font-normal" onClick={() => setDirectImportDialogOpen(false)} disabled={directSaving || directImporting}>{t('settings.common.actions.cancel')}</Button>
-                <Button type="submit" size="xs" className="!font-normal" disabled={directSaving || directImporting || !directConnectLink.trim()}>{t('settings.remoteInstances.direct.import.action')}</Button>
-              </div>
-            </form>
-          </DialogContent>
-        </Dialog> : null}
 
         <Dialog open={addDeviceOpen} onOpenChange={setAddDeviceOpen}>
           <DialogContent className={addDevicePhase === 'result' ? 'sm:max-w-lg' : 'sm:max-w-md'}>
@@ -1870,155 +1889,8 @@ export const RemoteInstancesPage: React.FC = () => {
             )}
           </DialogContent>
         </Dialog>
-        {showInstanceManagement ? <SettingsSection
-          title={t('settings.remoteInstances.sidebar.title')}
-          description={t('settings.remoteInstances.sidebar.total', { count: instances.length })}
-          headerAction={(
-            <Button type="button" size="xs" className="!font-normal" onClick={openSshAddDialog}>
-              <Icon name="add" className="h-3.5 w-3.5" />
-              {t('settings.remoteInstances.sidebar.actions.addSshInstance')}
-            </Button>
-          )}
-          contentClassName="space-y-2.5"
-        >
-            {isLoading ? (
-              <p className="typography-meta text-muted-foreground">{t('settings.remoteInstances.page.state.loadingInstances')}</p>
-            ) : instances.length === 0 ? (
-              <p className="typography-meta text-muted-foreground">
-                {importCandidates.length === 1
-                  ? t('settings.remoteInstances.page.empty.noInstancesWithOneImport')
-                  : importCandidates.length > 1
-                    ? t('settings.remoteInstances.page.empty.noInstancesWithImports', { count: importCandidates.length })
-                    : t('settings.remoteInstances.page.empty.noInstances')}
-              </p>
-            ) : instances.map((instance) => {
-              const instanceStatus = statusesById[instance.id];
-              const title = instance.nickname?.trim() || instance.sshParsed?.destination || instance.id;
-              const phase = instanceStatus?.phase;
-              const ready = phase === 'ready';
-              const state = instanceState(phase);
-              const failureDetail = state === 'error' ? instanceStatus?.detail : undefined;
-              return (
-                <div key={instance.id} className="space-y-1.5 py-1.5">
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="min-w-0 space-y-0.5">
-                      <div className="flex min-w-0 items-center gap-2">
-                        <StatusDot className={phaseDotClass(phase)} waiting={isConnectingPhase(phase)} />
-                        <p className="typography-ui-label text-foreground truncate">{title}</p>
-                      </div>
-                      <p className="typography-micro text-muted-foreground truncate">
-                        {t(instanceStateLabelKey(state))}
-                        {state === 'connecting' ? ` · ${t(phaseLabelKey(phase))}` : ''}
-                        {ready && instanceStatus?.localUrl ? ` · ${instanceStatus.localUrl}` : ''}
-                      </p>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-1">
-                      {ready ? (
-                        <Button type="button" variant="ghost" size="xs" className="!font-normal" onClick={() => void openInstance(instance.id)}>
-                          <Icon name="external-link" className="h-3.5 w-3.5" />
-                          {t('settings.remoteInstances.page.actions.open')}
-                        </Button>
-                      ) : null}
-                      <Button type="button" variant="ghost" size="xs" className="!font-normal" onClick={() => {
-                        const op = ready ? disconnect(instance.id) : connect(instance.id);
-                        void op.catch((err) => toast.error(ready ? t('settings.remoteInstances.sidebar.toast.disconnectFailed') : t('settings.remoteInstances.sidebar.toast.connectFailed'), {
-                          description: err instanceof Error ? err.message : String(err),
-                        }));
-                      }}>
-                        {ready ? <Icon name="stop" className="h-3.5 w-3.5" /> : <Icon name="plug-2" className="h-3.5 w-3.5" />}
-                        {ready ? t('settings.remoteInstances.sidebar.actions.disconnect') : t('settings.remoteInstances.sidebar.actions.connect')}
-                      </Button>
-                      <Button type="button" variant="ghost" size="xs" className="!font-normal" onClick={() => setSelectedId(instance.id)}>
-                        <Icon name="pencil" className="h-3.5 w-3.5" />
-                        {t('desktopHostSwitcher.actions.edit')}
-                      </Button>
-                      <Button type="button" variant="ghost" size="xs" className="!font-normal" onClick={() => {
-                        const ok = window.confirm(t('settings.remoteInstances.page.confirm.removeInstance'));
-                        if (!ok) return;
-                        void removeInstance(instance.id).catch((err) => toast.error(t('settings.remoteInstances.page.toast.removeInstanceFailed'), {
-                          description: err instanceof Error ? err.message : String(err),
-                        }));
-                      }}>
-                        <Icon name="delete-bin" className="h-3.5 w-3.5" />
-                        {t('settings.common.actions.delete')}
-                      </Button>
-                    </div>
-                  </div>
-                  {failureDetail ? (
-                    <p dir="auto" className="typography-micro text-[var(--status-error)] break-words">{failureDetail}</p>
-                  ) : null}
-                </div>
-              );
-            })}
-        </SettingsSection> : null}
 
-        {showInstanceManagement ? <Dialog open={sshAddDialogOpen} onOpenChange={setSshAddDialogOpen}>
-          <DialogContent className="sm:max-w-lg">
-            <DialogHeader>
-              <DialogTitle>{t('settings.remoteInstances.sidebar.actions.addSshInstance')}</DialogTitle>
-              <DialogDescription>{t('settings.remoteInstances.page.addDialog.description')}</DialogDescription>
-            </DialogHeader>
-            <SettingsChipGroup
-              value={sshAddMode}
-              onChange={setSshAddMode}
-              aria-label={t('settings.remoteInstances.page.addDialog.sourceLabel')}
-              options={[
-                { value: 'saved', label: t('settings.remoteInstances.page.addDialog.tab.saved') },
-                { value: 'manual', label: t('settings.remoteInstances.page.addDialog.tab.manual') },
-              ]}
-            />
-            {sshAddMode === 'saved' ? (
-              <div className="space-y-2">
-                <Input
-                  className="h-8"
-                  value={sshHostSearch}
-                  onChange={(event) => setSshHostSearch(event.target.value)}
-                  placeholder={t('settings.remoteInstances.page.addDialog.searchPlaceholder')}
-                  autoFocus
-                />
-                {isImportsLoading ? (
-                  <p className="typography-meta text-muted-foreground">{t('settings.remoteInstances.page.import.loading')}</p>
-                ) : importCandidates.length === 0 ? (
-                  <p className="typography-meta text-muted-foreground">{t('settings.remoteInstances.page.addDialog.emptySaved')}</p>
-                ) : filteredImportCandidates.length === 0 ? (
-                  <p className="typography-meta text-muted-foreground">{t('settings.remoteInstances.page.addDialog.searchEmpty')}</p>
-                ) : (
-                  <ScrollableOverlay outerClassName="max-h-[45vh]">
-                    {filteredImportCandidates.map((candidate) => (
-                      <div key={`${candidate.source}:${candidate.host}`} className="flex items-center justify-between gap-3 border-b border-[var(--surface-subtle)] py-2.5 last:border-b-0">
-                        <div className="min-w-0">
-                          <div className="typography-ui-label font-medium text-foreground truncate">
-                            {candidate.host}
-                            {candidate.pattern ? ` ${t('settings.remoteInstances.page.import.patternSuffix')}` : ''}
-                          </div>
-                          <div className="typography-meta text-muted-foreground truncate">{candidate.sshCommand}</div>
-                        </div>
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="xs"
-                          className="!font-normal"
-                          onClick={() => void handleImportCandidate(candidate.host, candidate.pattern)}
-                        >
-                          {t('settings.remoteInstances.page.addDialog.use')}
-                        </Button>
-                      </div>
-                    ))}
-                  </ScrollableOverlay>
-                )}
-              </div>
-            ) : (
-              <form className="space-y-3" onSubmit={(event) => { event.preventDefault(); void createSshInstanceFromDialog(); }}>
-                <Input className="h-8" value={sshNameDraft} onChange={(event) => setSshNameDraft(event.target.value)} placeholder={t('settings.remoteInstances.page.field.nicknamePlaceholder')} disabled={isSaving} />
-                <Input className="h-8" value={sshCommandDraft} onChange={(event) => setSshCommandDraft(event.target.value)} placeholder={t('settings.remoteInstances.page.field.sshCommandPlaceholder')} disabled={isSaving} autoFocus />
-                <div className="flex justify-end gap-2">
-                  <Button type="button" variant="outline" size="xs" className="!font-normal" onClick={() => setSshAddDialogOpen(false)} disabled={isSaving}>{t('settings.common.actions.cancel')}</Button>
-                  <Button type="submit" size="xs" className="!font-normal" disabled={isSaving || !sshCommandDraft.trim()}>{t('settings.common.actions.create')}</Button>
-                </div>
-              </form>
-            )}
-          </DialogContent>
-        </Dialog> : null}
+
 
         <Dialog
           open={Boolean(patternHost)}

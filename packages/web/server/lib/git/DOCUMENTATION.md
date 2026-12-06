@@ -15,6 +15,7 @@ This module provides Git repository operations for the web server runtime, inclu
   - `network-operation-plan.js`: strict, immutable plans for push, fetch, pull, clone, and checkout hydration.
   - `network-operation-registry.js`: bounded process-local operation state, execution joining, progress steps, cancellation, and terminal retention.
   - `network-operations.js`: transport resolution, Git process ownership, redaction, deadlines, clone checkout copying, cleanup, and execution.
+  - `managed-transport.ts`: the environment, config resets and SSH key wiring of a managed transfer, shared by planned operations and `remote-credential.ts`.
    - `transport-config.js`: bounded effective Git transport and checkout-hydration configuration hashing for repository authority.
    - `submodule-discovery.js`, `lfs-discovery.js`, and `discovery-endpoint.js`: bounded pure parsers for committed checkout metadata and endpoint resolution.
   - `contributor-provenance-storage.js`: strict bounded persistence for contributor-fork worktree identity and push-safety authority.
@@ -1165,12 +1166,29 @@ one whose account is on the URL's host, else the default identity
 (`defaultGitIdentityId`), counting only identities whose transport fits the URL
 (an account needs HTTPS, a managed key needs SSH). It does not read an
 instance's separate SSH address, so an account on a self-hosted instance whose
-SSH host differs is matched only as the default identity. A managed key runs
-SSH through `ssh-wrapper.js` with a snapshot of the key, an account gets a
-one-use broker lease; each is resolved through the same credential resolver
-as planned operations, so the endpoint checks are the same, and released after
-the run. No identity, or the System one, leaves the run to the person's own Git
-setup.
+SSH host differs is matched only as the default identity. No identity, or the
+System one, leaves the run to the person's own Git setup.
+
+A leased run is prepared the way a planned managed transfer is, from
+`managed-transport.ts`: the managed environment (no system or global config,
+no ambient askpass, SSH, proxy, TLS or trace variables), hooks, askpass and
+credential helpers off, no recursive submodule transfer, and for an account
+the isolated home and the reset of every `http.*` and `credential.*` key the
+working directory configures, URL-scoped ones included, so a repository's
+`http.<url>.sslVerify=false` cannot release the token over an unverified
+connection. A managed key runs SSH through `ssh-wrapper.js` with a snapshot of
+the key; an account gets a one-use broker lease. Both are resolved through the
+same credential resolver as planned operations and released after the run.
+These resets travel as `GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_n`/`GIT_CONFIG_VALUE_n`
+rather than `-c key=value`, because Git splits `-c` at the first `=` and a URL
+with `=` in its path would abort the run; planned operations keep their `-c`
+form (`managedHttpsConfigArgs`). A working directory that configures a `url.*`
+rewrite gets no managed credential at all, since the rewrite could send it to
+another host; the run falls back to the person's own Git setup. A satellite
+also refuses the lease when the person's Git (global or system config) rewrites
+the address, and transfers to the remote's configured URL rather than its name. The lease returns its secrets (the
+token, key paths, a stored passphrase, the broker nonce and URL), and the
+caller redacts the run's output with them before it reaches status or logs.
 
 ## Internal Helpers
 

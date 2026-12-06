@@ -33,6 +33,10 @@ This module owns the two stores behind trusted-device access to an OpenChamber s
 
 Another OpenChamber that adds this server as one of its machines holds an `oc_client_` token of kind `hub` (`hub-clients.ts`). Its dedupe key is `hub:<hub serverId>`, made here from the `hubServerId` the hub names, so adding the same hub again replaces its record instead of piling up tokens. No other kind may use a key starting with `hub:`, because a caller-supplied dedupe key replaces any record holding it, and a phone could otherwise revoke a hub. A redeem that names a kind this server does not know, or one the pairing session does not allow, is refused; only a redeem that names no kind is still taken as a phone, for apps that predate kinds. A hub's record takes the hub's own label, since the pairing session's label names this server. The policy's `remoteMachines` off refuses hub pairing, hub client creation, and every request with a hub token (`refusesClientKind`).
 
+### Why a device token may be exchanged for a hub token
+
+A computer that already has a desktop or phone client of this server can ask for a `hub` client with that bearer (`POST /api/client-auth/clients/hub-exchange`, `hub-exchange-route.ts`), so a machine saved for switching a window gains the hub's functions without pairing again. A hub client is weaker than the device client that asks for it: no transit, and it authenticates nothing while the policy's `remoteMachines` is off, so the exchange grants nothing the bearer did not already have. The route accepts only a client bearer, never a session cookie or a URL token; a `hub` bearer is refused (a hub cannot mint itself more hubs); the new record gets the dedupe key `hub:<hubServerId>` and the hub's label like any other hub client; and `remoteMachines` off refuses it with `enterprise_mode`.
+
 ### Why the desktop window's token is not a trusted device
 
 The desktop main process starts this server and opens a window on it. Main mints

@@ -4,21 +4,34 @@ import path from 'node:path';
 
 import { z } from 'zod';
 
+import { withSourceControlFileLock } from '../source-control/file-lock.js';
+
 export const NODE_ID = /^[0-9a-f]{12}$/;
 
-const directRouteSchema = z.object({ kind: z.literal('direct'), url: z.string().url() });
+const headersSchema = z.record(z.string(), z.string());
+const directRouteSchema = z.object({ kind: z.literal('direct'), url: z.string().url(), headers: headersSchema.optional() });
 const sshRouteSchema = z.object({ kind: z.literal('ssh'), destination: z.string().min(1).max(300), port: z.number().int().min(1).max(65_535), command: z.string().min(1).max(300).optional() });
+const forwardRouteSchema = z.object({ kind: z.literal('forward'), hostId: z.string().min(1).max(200) });
 const relayKeySchema = z.object({ kty: z.literal('EC'), crv: z.literal('P-256'), x: z.string().min(1), y: z.string().min(1) });
 const relayUrlSchema = z.string().url()
   .refine((value) => /^wss?:\/\//i.test(value), 'A relay address starts with ws:// or wss://')
   .refine((value) => !value.includes('#'), 'A relay address has no fragment');
 const relayRouteSchema = z.object({ kind: z.literal('relay'), relayUrl: relayUrlSchema, serverId: z.string().min(1).max(200), hostEncPubJwk: relayKeySchema });
-const routeSchema = z.discriminatedUnion('kind', [directRouteSchema, sshRouteSchema, relayRouteSchema]);
+const routeSchema = z.discriminatedUnion('kind', [directRouteSchema, sshRouteSchema, forwardRouteSchema, relayRouteSchema]);
+
+const jsonRecordSchema = z.record(z.string(), z.json());
+const windowSchema = z.object({
+  hostId: z.string().min(1).max(200),
+  url: z.string().max(2_000),
+  apiUrl: z.string().max(2_000).optional(),
+  relay: jsonRecordSchema.optional(),
+  ssh: jsonRecordSchema.optional(),
+});
 
 const recordFields = {
   id: z.string().regex(NODE_ID),
   name: z.string().min(1).max(80),
-  serverId: z.string().min(1),
+  serverId: z.string(),
   source: z.string().min(1),
   routes: z.array(routeSchema),
   clientId: z.string(),
@@ -27,17 +40,29 @@ const recordFields = {
   addedAt: z.string(),
   lastSeenAt: z.string().nullable(),
   last: z.object({ version: z.string(), platform: z.string(), capabilities: z.array(z.string()) }).nullable(),
+  window: windowSchema.optional(),
+  hubLink: z.literal('needs_update').optional(),
 };
 const recordSchema = z.object(recordFields);
 const storedRecordSchema = z.object({ ...recordFields, routes: z.array(z.unknown()) });
 
-const storeSchema = z.object({ version: z.literal(1), nodes: z.array(z.unknown()) });
-const credentialsSchema = z.record(z.string(), z.object({ token: z.string().startsWith('oc_client_') }));
+const storeSchema = z.object({ version: z.literal(1), nodes: z.array(z.unknown()), importedDesktopHosts: z.array(z.string()).optional() });
+const windowSecretsSchema = z.object({
+  clientToken: z.string().optional(),
+  requestHeaders: headersSchema.optional(),
+  sshAuth: jsonRecordSchema.optional(),
+});
+const credentialsSchema = z.record(z.string(), z.object({ token: z.string().startsWith('oc_client_').optional(), window: windowSecretsSchema.optional() }));
 
 export type NodeRoute = z.infer<typeof routeSchema>;
 export type DirectRoute = z.infer<typeof directRouteSchema>;
 export type SshRoute = z.infer<typeof sshRouteSchema>;
+export type ForwardRoute = z.infer<typeof forwardRouteSchema>;
 export type RelayRoute = z.infer<typeof relayRouteSchema>;
+export type MachineWindow = z.infer<typeof windowSchema>;
+export type JsonRecord = z.infer<typeof jsonRecordSchema>;
+export type WindowSecrets = z.infer<typeof windowSecretsSchema>;
+export type NodeCredentials = z.infer<typeof credentialsSchema>;
 
 export const parseRelayRoute = <Candidate,>(candidate: Candidate): RelayRoute | null => {
   const parsed = relayRouteSchema.safeParse({ ...candidate, kind: 'relay' });
@@ -55,6 +80,14 @@ export interface NodeEnrollment {
   last: NodeRecord['last'];
 }
 
+export interface RegistryState {
+  nodes: NodeRecord[];
+  credentials: NodeCredentials;
+  importedDesktopHosts: string[];
+}
+
+export const isHubLinked = (node: NodeRecord) => node.clientId !== '' && node.serverId !== '';
+
 const sameRoute = (a: NodeRoute, b: NodeRoute) => JSON.stringify(a) === JSON.stringify(b);
 
 const replacedBy = (fresh: NodeRoute[]) => (route: NodeRoute) => fresh.some((entry) => sameRoute(entry, route) || (entry.kind === 'relay' && route.kind === 'relay'));
@@ -64,7 +97,23 @@ export const mergeRoutes = (fresh: NodeRoute[], existing: NodeRoute[]) => {
   return [...merged.filter((route) => route.kind !== 'relay'), ...merged.filter((route) => route.kind === 'relay')];
 };
 
-type StoredFile = { version: 1; nodes: NodeRecord[] } | { version: 1; claims: Record<string, string> } | { version: 1; delegations: object[] } | Record<string, { token: string }>;
+const RELAY_ONLY_URL = /^relay:\/\//i;
+
+const mergeWindows = (kept: MachineWindow | undefined, absorbed: MachineWindow | undefined): MachineWindow | undefined => {
+  if (!kept || !absorbed) return kept ?? absorbed;
+  const merged = { ...kept };
+  if (RELAY_ONLY_URL.test(kept.url) && !RELAY_ONLY_URL.test(absorbed.url)) {
+    merged.url = absorbed.url;
+    delete merged.apiUrl;
+    if (absorbed.apiUrl) merged.apiUrl = absorbed.apiUrl;
+  }
+  if (!merged.relay && absorbed.relay) merged.relay = absorbed.relay;
+  return merged;
+};
+
+interface StoredNodes { version: 1; nodes: NodeRecord[]; importedDesktopHosts?: string[] }
+
+type StoredFile = StoredNodes | { version: 1; claims: Record<string, string> } | { version: 1; delegations: object[] } | NodeCredentials;
 
 export const writePrivate = async (filePath: string, value: StoredFile) => {
   await fs.promises.mkdir(path.dirname(filePath), { recursive: true, mode: 0o700 });
@@ -83,122 +132,158 @@ export const readJson = async (filePath: string) => {
   }
 };
 
+const readJsonSync = (filePath: string) => {
+  try {
+    return JSON.parse(fs.readFileSync(filePath, 'utf8'));
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return null;
+    throw error;
+  }
+};
+
+const filesOf = (directory: string) => ({
+  nodesFile: path.join(directory, 'nodes.json'),
+  credentialsFile: path.join(directory, 'credentials.json'),
+  lockFile: path.join(directory, 'registry.lock'),
+});
+
+const parseFiles = (rawNodes: z.ZodSafeParseResult<z.infer<typeof storeSchema>> | null, rawCredentials: z.ZodSafeParseResult<NodeCredentials> | null, files: ReturnType<typeof filesOf>) => {
+  if (rawNodes && !rawNodes.success) throw new Error(`${files.nodesFile} is not a machines registry`);
+  if (rawCredentials && !rawCredentials.success) throw new Error(`${files.credentialsFile} could not be read`);
+  return { store: rawNodes?.data ?? { version: 1 as const, nodes: [] }, credentials: rawCredentials?.data ?? {} };
+};
+
+const parseState = ({ store, credentials }: ReturnType<typeof parseFiles>, logger: Pick<Console, 'warn'>): RegistryState => {
+  const nodes = store.nodes.flatMap((entry) => {
+    const parsed = storedRecordSchema.safeParse(entry);
+    if (!parsed.success) {
+      logger.warn?.('[nodes] a registry entry could not be read and is left out');
+      return [];
+    }
+    const routes = parsed.data.routes.flatMap((route) => {
+      const checked = routeSchema.safeParse(route);
+      if (checked.success) return [checked.data];
+      logger.warn?.(`[nodes] a saved route of machine ${parsed.data.id} could not be read and is left out`);
+      return [];
+    });
+    return [{ ...parsed.data, routes }];
+  });
+  return { nodes, credentials, importedDesktopHosts: store.importedDesktopHosts ?? [] };
+};
+
+const parsedOrNull = <Parsed,>(schema: z.ZodType<Parsed>, raw: Awaited<ReturnType<typeof readJson>>) => (raw === null ? null : schema.safeParse(raw));
+
+export const readRegistrySync = (directory: string, logger: Pick<Console, 'warn'> = console) => {
+  const files = filesOf(directory);
+  return parseState(parseFiles(parsedOrNull(storeSchema, readJsonSync(files.nodesFile)), parsedOrNull(credentialsSchema, readJsonSync(files.credentialsFile)), files), logger);
+};
+
+export const newNodeId = (taken: Set<string>) => {
+  for (;;) {
+    const id = crypto.randomBytes(6).toString('hex');
+    if (!taken.has(id)) return id;
+  }
+};
+
+const queues = new Map<string, Promise<unknown>>();
+
 const NO_HIDDEN_SOURCES: ReadonlySet<string> = new Set();
 
 export function createNodeRegistry({ directory, now = () => new Date().toISOString(), logger = console, hiddenSources = () => NO_HIDDEN_SOURCES }: {
   directory: string;
   now?: () => string;
-  hiddenSources?: () => ReadonlySet<string>;
   logger?: Pick<Console, 'warn'>;
+  hiddenSources?: () => ReadonlySet<string>;
 }) {
-  const nodesFile = path.join(directory, 'nodes.json');
-  const credentialsFile = path.join(directory, 'credentials.json');
-  let queue: Promise<unknown> = Promise.resolve();
+  const files = filesOf(directory);
 
   const serialized = <Result,>(work: () => Promise<Result>) => {
-    const run = queue.then(work, work);
-    queue = run.catch(() => undefined);
+    const locked = async () => {
+      await fs.promises.mkdir(directory, { recursive: true, mode: 0o700 });
+      return withSourceControlFileLock(files.lockFile, work, { waitMs: 10_000 });
+    };
+    const run = (queues.get(files.lockFile) ?? Promise.resolve()).then(locked, locked);
+    queues.set(files.lockFile, run.catch(() => undefined));
     return run;
   };
 
-  const readNodes = async (): Promise<NodeRecord[]> => {
-    const raw = await readJson(nodesFile);
-    if (raw === null) return [];
-    const store = storeSchema.safeParse(raw);
-    if (!store.success) throw new Error(`${nodesFile} is not a machines registry`);
-    return store.data.nodes.flatMap((entry) => {
-      const parsed = storedRecordSchema.safeParse(entry);
-      if (!parsed.success) {
-        logger.warn?.('[nodes] a registry entry could not be read and is left out');
-        return [];
-      }
-      const routes = parsed.data.routes.flatMap((route) => {
-        const checked = routeSchema.safeParse(route);
-        if (checked.success) return [checked.data];
-        logger.warn?.(`[nodes] a saved route of machine ${parsed.data.id} could not be read and is left out`);
-        return [];
-      });
-      return [{ ...parsed.data, routes }];
-    });
+  const readState = async () => parseState(parseFiles(parsedOrNull(storeSchema, await readJson(files.nodesFile)), parsedOrNull(credentialsSchema, await readJson(files.credentialsFile)), files), logger);
+
+  const writeState = async (state: RegistryState, previous: RegistryState) => {
+    if (JSON.stringify(state.credentials) !== JSON.stringify(previous.credentials)) await writePrivate(files.credentialsFile, state.credentials);
+    const stored: StoredNodes = { version: 1, nodes: state.nodes };
+    if (state.importedDesktopHosts.length > 0) stored.importedDesktopHosts = state.importedDesktopHosts;
+    await writePrivate(files.nodesFile, stored);
   };
 
-  const readCredentials = async () => {
-    const raw = await readJson(credentialsFile);
-    if (raw === null) return {};
-    const parsed = credentialsSchema.safeParse(raw);
-    if (!parsed.success) throw new Error(`${credentialsFile} could not be read`);
-    return parsed.data;
-  };
+  const mutate = <Result,>(change: (state: RegistryState) => { state: RegistryState; result: Result }) => serialized(async () => {
+    const previous = await readState();
+    const { state, result } = change(structuredClone(previous));
+    for (const node of state.nodes) {
+      if (!recordSchema.safeParse(node).success) throw new Error('The machine record is not valid, so it was not saved');
+    }
+    if (JSON.stringify(state) !== JSON.stringify(previous)) await writeState(state, previous);
+    return result;
+  });
 
-  const writeNodes = (nodes: NodeRecord[]) => writePrivate(nodesFile, { version: 1, nodes });
-
-  const list = () => serialized(async () => {
+  const machines = () => serialized(async () => {
     const hidden = hiddenSources();
-    const nodes = await readNodes();
+    const { nodes } = await readState();
     return hidden.size === 0 ? nodes : nodes.filter((node) => !hidden.has(node.source));
   });
 
-  const tokenOf = async (nodeId: string) => (await serialized(readCredentials))[nodeId]?.token ?? null;
+  const list = async () => (await machines()).filter(isHubLinked);
 
-  const newId = (taken: Set<string>) => {
-    for (;;) {
-      const id = crypto.randomBytes(6).toString('hex');
-      if (!taken.has(id)) return id;
-    }
-  };
+  const tokenOf = async (nodeId: string) => (await serialized(readState)).credentials[nodeId]?.token ?? null;
 
-  const add = (enrollment: NodeEnrollment) => serialized(async () => {
-    if (!z.array(routeSchema).safeParse(enrollment.routes).success) throw new Error('A machine route is not valid, so the machine was not saved');
-    const nodes = await readNodes();
-    const credentials = await readCredentials();
-    const existing = nodes.find((node) => node.serverId === enrollment.serverId);
-    const record: NodeRecord = existing
-      ? {
-        ...existing,
-        routes: mergeRoutes(enrollment.routes, existing.routes),
-        clientId: enrollment.clientId,
-        source: enrollment.source,
-        lastSeenAt: now(),
-        last: enrollment.last,
-      }
-      : {
-        id: newId(new Set(nodes.map((node) => node.id))),
-        name: enrollment.name.slice(0, 80) || 'Machine',
+  const windowSecretsOf = async (nodeId: string) => (await serialized(readState)).credentials[nodeId]?.window ?? null;
+
+  const add = (enrollment: NodeEnrollment, { recordId }: { recordId?: string } = {}) => {
+    if (!z.array(routeSchema).safeParse(enrollment.routes).success) return Promise.reject(new Error('A machine route is not valid, so the machine was not saved'));
+    return mutate((state) => {
+      const target = recordId ? state.nodes.find((node) => node.id === recordId) : undefined;
+      const sameServer = state.nodes.find((node) => node.serverId === enrollment.serverId && node.id !== target?.id);
+      const [existing, absorbed] = sameServer && (!target || isHubLinked(sameServer)) ? [sameServer, target] : [target ?? sameServer, target ? sameServer : undefined];
+      const hub = {
         serverId: enrollment.serverId,
-        source: enrollment.source,
-        routes: mergeRoutes(enrollment.routes, []),
+        routes: mergeRoutes(enrollment.routes, existing?.routes ?? []),
         clientId: enrollment.clientId,
-        auto: true,
-        satellite: [],
-        addedAt: now(),
+        source: enrollment.source,
         lastSeenAt: now(),
         last: enrollment.last,
       };
-    await writePrivate(credentialsFile, { ...credentials, [record.id]: { token: enrollment.token } });
-    await writeNodes(existing ? nodes.map((node) => (node.id === record.id ? record : node)) : [...nodes, record]);
-    return { node: record, updated: existing !== undefined };
-  });
+      const record: NodeRecord = {
+        ...(existing ?? { id: newNodeId(new Set(state.nodes.map((node) => node.id))), name: enrollment.name.slice(0, 80) || 'Machine', auto: true, satellite: [], addedAt: now() }),
+        ...hub,
+      };
+      const window = mergeWindows(existing?.window, absorbed?.window);
+      if (window) record.window = window;
+      delete record.hubLink;
+      const secrets = state.credentials[record.id]?.window ?? (absorbed ? state.credentials[absorbed.id]?.window : undefined);
+      const credentials = Object.fromEntries(Object.entries(state.credentials).filter(([id]) => id !== absorbed?.id));
+      const entry: NodeCredentials[string] = { token: enrollment.token };
+      if (secrets) entry.window = secrets;
+      credentials[record.id] = entry;
+      const others = state.nodes.filter((node) => node.id !== absorbed?.id);
+      const nodes = existing ? others.map((node) => (node.id === record.id ? record : node)) : [...others, record];
+      return { state: { ...state, nodes, credentials }, result: { node: record, updated: existing !== undefined && isHubLinked(existing) } };
+    });
+  };
 
-  const update = (nodeId: string, change: (node: NodeRecord) => NodeRecord) => serialized(async () => {
-    const nodes = await readNodes();
-    const node = nodes.find((entry) => entry.id === nodeId);
-    if (!node || hiddenSources().has(node.source)) return null;
+  const update = (nodeId: string, change: (node: NodeRecord) => NodeRecord) => mutate((state) => {
+    const node = state.nodes.find((entry) => entry.id === nodeId);
+    if (!node || hiddenSources().has(node.source)) return { state, result: null };
     const next = change(node);
-    if (!recordSchema.safeParse(next).success) throw new Error('The machine record is not valid, so it was not saved');
-    await writeNodes(nodes.map((entry) => (entry.id === nodeId ? next : entry)));
-    return next;
+    return { state: { ...state, nodes: state.nodes.map((entry) => (entry.id === nodeId ? next : entry)) }, result: next };
   });
 
-  const remove = (nodeId: string) => serialized(async () => {
-    const nodes = await readNodes();
-    if (!nodes.some((node) => node.id === nodeId)) return false;
-    const credentials = Object.fromEntries(Object.entries(await readCredentials()).filter(([id]) => id !== nodeId));
-    await writeNodes(nodes.filter((node) => node.id !== nodeId));
-    await writePrivate(credentialsFile, credentials);
-    return true;
+  const remove = (nodeId: string) => mutate((state) => {
+    if (!state.nodes.some((node) => node.id === nodeId)) return { state, result: false };
+    const credentials = Object.fromEntries(Object.entries(state.credentials).filter(([id]) => id !== nodeId));
+    return { state: { ...state, nodes: state.nodes.filter((node) => node.id !== nodeId), credentials }, result: true };
   });
 
-  return { list, tokenOf, add, update, remove };
+  return { list, machines, tokenOf, windowSecretsOf, add, update, remove, mutate };
 }
 
 export type NodeRegistry = ReturnType<typeof createNodeRegistry>;

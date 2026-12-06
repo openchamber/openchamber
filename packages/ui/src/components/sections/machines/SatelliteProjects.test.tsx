@@ -17,7 +17,7 @@ test('shows each kept project with its state, asks to sign in on the machine, an
     { identity: 'example.com/acme/files', files: ['config/.env'], state: 'files_refused', directory: '/home/me/projects/files', fetchedAt: recent, error: null, refusedFiles: [{ path: 'config/.env', reason: 'The machine did not confirm writing this file' }] },
   ];
   const machine: Machine = {
-    id: '0123456789ab', name: 'Workshop', serverId: 'server-test', source: 'pairing',
+    id: '0123456789ab', linked: true, name: 'Workshop', serverId: 'server-test', source: 'pairing',
     routes: [{ kind: 'direct', label: '192.168.1.20:3002', url: 'http://192.168.1.20:3002' }],
     auto: true, addedAt: '2026-01-01T00:00:00Z', lastSeenAt: null, last: null, reach: 'online', route: 'direct',
     error: null, errorCode: null, slots: null, projects: [], satellite, checkedAt: null,

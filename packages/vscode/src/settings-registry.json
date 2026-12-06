@@ -264,6 +264,9 @@
     "autoIncludesLocal": {
       "scope": "instance"
     },
+    "nodeProjectsRoot": {
+      "scope": "instance"
+    },
     "sessionRetentionOnlyArchived": {
       "scope": "instance"
     },

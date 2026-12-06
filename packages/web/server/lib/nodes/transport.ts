@@ -12,7 +12,7 @@ import type { z } from 'zod';
 
 import { openCommandStream } from '../spaces/run-command.js';
 import { NodeError, failureCode, failureMessage } from './errors.js';
-import type { NodeRoute, SshRoute } from './registry.js';
+import type { DirectRoute, ForwardRoute, NodeRoute, SshRoute } from './registry.js';
 import type { RelayTunnels } from './routes/relay.js';
 import { openWsUpstream } from './upstream-socket.js';
 import type { SocketTarget, UpstreamSocket } from './upstream-socket.js';
@@ -133,11 +133,11 @@ const privateOnlyLookup = (hostname: string, options: dns.LookupOptions, callbac
   });
 };
 
-const agentRequest = ({ agent, host, hostname, port, secure, privateOnly }: { agent: http.Agent; host: string; hostname: string; port: number; secure: boolean; privateOnly: boolean }) => (
+const agentRequest = ({ agent, host, hostname, port, secure, privateOnly, routeHeaders = {} }: { agent: http.Agent; host: string; hostname: string; port: number; secure: boolean; privateOnly: boolean; routeHeaders?: OutgoingHttpHeaders }) => (
   { method = 'GET', path: requestPath, headers = {}, body = null, timeoutMs, signal }: StreamRequest,
 ) => new Promise<StreamAnswer>((resolve, reject) => {
   const transport = secure ? https : http;
-  const requestHeaders: OutgoingHttpHeaders = { ...headers, host, 'accept-encoding': 'identity' };
+  const requestHeaders: OutgoingHttpHeaders = { ...routeHeaders, ...headers, host, 'accept-encoding': 'identity' };
   if (Buffer.isBuffer(body)) requestHeaders['content-length'] = String(body.length);
   const options: http.RequestOptions = { agent, hostname, port, method, path: requestPath, headers: requestHeaders, signal: nodeRequestSignal(timeoutMs, signal) };
   if (privateOnly) options.lookup = privateOnlyLookup;
@@ -160,7 +160,7 @@ export const nodeRequestSignal = (timeoutMs: number | undefined, signal?: AbortS
   return signal ? AbortSignal.any([signal, deadline]) : deadline;
 };
 
-const directConnection = (url: string): RouteConnection => {
+const directConnection = ({ url, headers: routeHeaders = {} }: DirectRoute): RouteConnection => {
   const parsed = new URL(url);
   const secure = parsed.protocol === 'https:';
   const Agent = secure ? https.Agent : http.Agent;
@@ -172,10 +172,31 @@ const directConnection = (url: string): RouteConnection => {
   const openSocket = (target: SocketTarget) => openWsUpstream({
     url: `${secure ? 'wss' : 'ws'}://${parsed.host}${target.pathWithQuery}`,
     protocols: target.protocols,
-    headers: socketHeaders(target, origin),
+    headers: { ...routeHeaders, ...socketHeaders(target, origin) },
     lookup: secure ? undefined : privateOnlyLookup,
   });
-  return { host: parsed.host, request: agentRequest({ agent, host: parsed.host, hostname: literal, port, secure, privateOnly: !secure }), openSocket, close: () => agent.destroy() };
+  return { host: parsed.host, request: agentRequest({ agent, host: parsed.host, hostname: literal, port, secure, privateOnly: !secure, routeHeaders }), openSocket, close: () => agent.destroy() };
+};
+
+const forwardConnection = (route: ForwardRoute, open: DesktopForward | null): RouteConnection => {
+  const portOf = async () => {
+    const port = open ? await open(route.hostId) : null;
+    if (port === null) throw new NodeError('node_unreachable', 'The desktop app does not hold the SSH connection to this machine right now');
+    return port;
+  };
+  const agent = new http.Agent({ keepAlive: true, maxSockets: MAX_SOCKETS_PER_NODE, timeout: FREE_SOCKET_TIMEOUT_MS });
+  Object.assign(agent, {
+    createConnection(_options: http.ClientRequestArgs, callback: ConnectionCallback) {
+      portOf().then((port) => callback(null, net.connect(port, '127.0.0.1')), (error: Error) => callback(error));
+    },
+  });
+  const host = 'openchamber-ssh-forward';
+  const openSocket = async (target: SocketTarget) => {
+    const port = await portOf();
+    return openWsUpstream({ url: `ws://127.0.0.1:${port}${target.pathWithQuery}`, protocols: target.protocols, headers: socketHeaders(target, `http://127.0.0.1:${port}`) });
+  };
+  const request = agentRequest({ agent, host: '127.0.0.1', hostname: '127.0.0.1', port: 0, secure: false, privateOnly: false });
+  return { host, request, openSocket, close: () => agent.destroy() };
 };
 
 const sshConnection = (route: SshRoute, controlDirectory: string | null): RouteConnection => {
@@ -200,15 +221,19 @@ const sshConnection = (route: SshRoute, controlDirectory: string | null): RouteC
   return { host, request: agentRequest({ agent, host, hostname: '127.0.0.1', port: route.port, secure: false, privateOnly: false }), openSocket, close: () => agent.destroy() };
 };
 
+export type DesktopForward = (hostId: string) => Promise<number | null>;
+
 export interface RouteContext {
   controlDirectory: string | null;
   relay: RelayTunnels;
+  forward?: DesktopForward | null;
 }
 
 export const openRouteConnection = (route: NodeRoute, context: RouteContext): RouteConnection => {
   switch (route.kind) {
-    case 'direct': return directConnection(route.url);
+    case 'direct': return directConnection(route);
     case 'ssh': return sshConnection(route, context.controlDirectory);
+    case 'forward': return forwardConnection(route, context.forward ?? null);
     case 'relay': return context.relay.connection(route);
   }
 };

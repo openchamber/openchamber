@@ -3,7 +3,7 @@ import { configuredOutboundProxy } from '../outbound-proxy.js';
 import { execGit } from '../git-process/index.js';
 import { createGitCredentialBroker, GIT_CREDENTIAL_NONCE_ENV } from '../git/credential-broker.js';
 import { normalizeGitRemoteEndpoint } from '../git/credential-resolver.js';
-import { managedSshCommand } from '../git/network-operations.js';
+import { managedSshCommand } from '../git/managed-transport.js';
 import type { createGitCredentialResolver } from '../git/credential-resolver.js';
 
 export interface CatalogGitIdentity {

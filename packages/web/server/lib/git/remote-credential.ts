@@ -4,16 +4,17 @@ import { createHttpsCredentialReference, createSshCredentialReference, normalize
 import type { createGitCredentialResolver } from './credential-resolver.js';
 import { getProfiles, toPublicGitIdentityProfile } from './identity-storage.js';
 import type { GitIdentityAccount, PublicGitIdentityProfile } from './identity-storage.js';
-import { managedSshCommand } from './network-operations.js';
+import { applyManagedSshKey, isUrlRewriteKey, isolateManagedHome, managedBaseConfigArgs, managedConfigKeysArgs, managedEnvironment, managedHttpsConfigEnv } from './managed-transport.js';
+import { runGitCommand } from './service.js';
 
 export type ManagedGitAccounts = {
   readAccount: (account: GitIdentityAccount) => Promise<{ credentialId: string; credentialRevision: number; providerUserId: string } | null>;
   credentialResolver: Pick<ReturnType<typeof createGitCredentialResolver>, 'resolve'>;
 };
 
-export type RemoteCredential = { args: string[]; env: NodeJS.ProcessEnv; sshCommand?: string; release: () => Promise<void> };
+export type RemoteCredential = { args: string[]; env: NodeJS.ProcessEnv; secrets: string[]; release: () => Promise<void> };
 
-export const leaseAccountHttpsCredential = async (remoteUrl: string, account: GitIdentityAccount, accounts: ManagedGitAccounts, timeoutMs: number): Promise<RemoteCredential | null> => {
+export const leaseAccountHttpsCredential = async (remoteUrl: string, account: GitIdentityAccount, accounts: ManagedGitAccounts, timeoutMs: number, configuredKeys: readonly string[] = []): Promise<RemoteCredential | null> => {
   const stored = await accounts.readAccount(account);
   if (!stored || stored.credentialId !== account.accountId) return null;
   const operationId = randomUUID();
@@ -41,37 +42,13 @@ export const leaseAccountHttpsCredential = async (remoteUrl: string, account: Gi
     throw error;
   }
   return {
-    args: [
-      '-c', 'http.proxy=',
-      '-c', 'http.sslVerify=true',
-      '-c', 'http.extraHeader=',
-      '-c', 'http.cookieFile=',
-      '-c', 'credential.interactive=false',
-      ...lease.gitConfigArgs,
-    ],
-    env: lease.env,
+    args: [...lease.gitConfigArgs],
+    env: { ...lease.env, ...managedHttpsConfigEnv(remoteUrl, configuredKeys) },
+    secrets: [credential.password, ...lease.redactionSecrets ?? []],
     release: async () => {
       lease.revoke();
       await broker.close().catch(() => {});
     },
-  };
-};
-
-const leaseSshKeyCredential = async (remoteUrl: string, keyId: string, accounts: ManagedGitAccounts, timeoutMs: number): Promise<RemoteCredential | null> => {
-  const credential = await accounts.credentialResolver.resolve({
-    mode: 'managed',
-    credentialId: createSshCredentialReference(keyId),
-    endpoint: normalizeGitRemoteEndpoint(remoteUrl),
-    operationId: randomUUID(),
-    deadline: Date.now() + timeoutMs,
-  });
-  if (!('transport' in credential) || credential.transport !== 'ssh') return null;
-  const { key } = credential;
-  return {
-    args: [],
-    env: { ...key.askpassEnv },
-    sshCommand: managedSshCommand(key.privateKeyPath),
-    release: async () => { await key.cleanup?.(); },
   };
 };
 
@@ -90,9 +67,41 @@ export const proposeRemoteIdentity = (profiles: PublicGitIdentityProfile[], remo
   return applicable.find((profile) => profile.account) ?? applicable.find((profile) => profile.id === defaultIdentityId) ?? null;
 };
 
-export const createRemoteCredentials = ({ accounts, readDefaultIdentityId }: { accounts: ManagedGitAccounts; readDefaultIdentityId: () => Promise<string | null> }) => async (remoteUrl: string, timeoutMs: number) => {
+const configuredTransportKeys = async (cwd: string, env: NodeJS.ProcessEnv) => {
+  const result = await runGitCommand(cwd, managedConfigKeysArgs(true), { env, timeoutMs: 5_000 });
+  if (!result.success && result.exitCode !== 1) throw new Error('Git transport configuration is unavailable');
+  return result.stdout.split(/\r?\n/).filter(Boolean);
+};
+
+export const createRemoteCredentials = ({ accounts, readDefaultIdentityId, platform = process.platform }: { accounts: ManagedGitAccounts; readDefaultIdentityId: () => Promise<string | null>; platform?: NodeJS.Platform }) => async (remoteUrl: string, cwd: string, base: NodeJS.ProcessEnv, timeoutMs: number): Promise<RemoteCredential | null> => {
   const identity = proposeRemoteIdentity(getProfiles().map(toPublicGitIdentityProfile), remoteUrl, await readDefaultIdentityId());
-  if (identity?.transport === 'ssh' && identity.sshCredentialId) return leaseSshKeyCredential(remoteUrl, identity.sshCredentialId, accounts, timeoutMs);
-  if (identity?.transport === 'account' && identity.account) return leaseAccountHttpsCredential(remoteUrl, identity.account, accounts, timeoutMs);
-  return null;
+  const keyId = identity?.transport === 'ssh' ? identity.sshCredentialId : undefined;
+  const account = identity?.transport === 'account' ? identity.account : null;
+  if (!keyId && !account) return null;
+  const env = managedEnvironment(base, platform);
+  const configuredKeys = await configuredTransportKeys(cwd, env);
+  if (configuredKeys.some(isUrlRewriteKey)) return null;
+  if (keyId) {
+    const credential = await accounts.credentialResolver.resolve({
+      mode: 'managed',
+      credentialId: createSshCredentialReference(keyId),
+      endpoint: normalizeGitRemoteEndpoint(remoteUrl),
+      operationId: randomUUID(),
+      deadline: Date.now() + timeoutMs,
+    });
+    if (!('transport' in credential) || credential.transport !== 'ssh') return null;
+    const { key } = credential;
+    const secrets = applyManagedSshKey(env, key).filter((secret): secret is string => Boolean(secret));
+    return {
+      args: [...managedBaseConfigArgs(platform), '-c', 'submodule.recurse=false', '-c', 'fetch.recurseSubmodules=false'],
+      env,
+      secrets,
+      release: async () => { await key.cleanup?.(); },
+    };
+  }
+  if (!account) return null;
+  isolateManagedHome(env, platform);
+  const lease = await leaseAccountHttpsCredential(remoteUrl, account, accounts, timeoutMs, configuredKeys);
+  if (!lease) return null;
+  return { args: [...managedBaseConfigArgs(platform), ...lease.args], env: Object.assign(env, lease.env), secrets: lease.secrets, release: lease.release };
 };

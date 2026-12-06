@@ -28,7 +28,7 @@ const runtimeCtx = {
 };
 
 describe('settings search', () => {
-  test('finds Machines and Agent slots only where the server allows remote machines', () => {
+  test('finds the one Machines list outside VS Code, and Agent slots only where the server allows remote machines', () => {
     for (const context of [
       runtimeCtx,
       { ...runtimeCtx, isMobile: true },
@@ -36,10 +36,16 @@ describe('settings search', () => {
       { ...runtimeCtx, remoteMachines: false },
       { ...runtimeCtx, isVSCode: true, remoteMachines: true },
     ]) {
-      const available = !context.isVSCode && (!('remoteMachines' in context) || context.remoteMachines);
-      for (const [query, id] of [['machines', 'machines.list'], ['add machine', 'machines.add'], ['agent slots', 'machines.agent-slots']]) {
+      const hubAvailable = !context.isVSCode && (!('remoteMachines' in context) || context.remoteMachines);
+      for (const [query, id, available] of [
+        ['machines', 'machines.list', !context.isVSCode],
+        ['ssh', 'machines.list', !context.isVSCode],
+        ['instance', 'machines.list', !context.isVSCode],
+        ['add machine', 'machines.add', !context.isVSCode],
+        ['agent slots', 'machines.agent-slots', hubAvailable],
+      ] as const) {
         const results = buildSettingsSearchResults({ query, runtimeCtx: context, t, getPageTitle: (page) => page });
-        expect(results.some((result) => result.id === id)).toBe(available);
+        expect(results.some((result) => result.id === id && result.page === 'remote-instances')).toBe(available);
       }
     }
   });

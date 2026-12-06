@@ -6,7 +6,6 @@ const SETTINGS_PAGE_TITLE_KEYS = {
   general: 'settings.page.general.title',
   projects: 'settings.page.projects.title',
   'remote-instances': 'settings.page.remoteInstances.title',
-  machines: 'settings.machines.title',
   providers: 'settings.page.providers.title',
   'web-search': 'settings.page.webSearch.title',
   usage: 'settings.page.usage.title',
