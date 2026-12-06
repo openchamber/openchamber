@@ -143,6 +143,44 @@ describe('profile adapter', () => {
     }
   });
 
+  it('adopts the account over seeded startup defaults, but asks before replacing a local preference', async () => {
+    const a = await machine('a');
+    const fresh = await machine('fresh');
+    const configured = await machine('configured');
+    await a.settingsRuntime.persistSettings({ responseStyleCustomInstructions: 'from the account' });
+    await a.sync();
+
+    await fresh.settingsRuntime.readSettingsFromDiskMigrated();
+    await fresh.sync();
+    expect(fresh.engine.status().namespaces.profile.state).toBe('idle');
+    expect((await fresh.settingsRuntime.readSettingsFromDisk()).responseStyleCustomInstructions).toBe('from the account');
+
+    await configured.settingsRuntime.readSettingsFromDiskMigrated();
+    await configured.settingsRuntime.persistSettings({ notifyOnCompletion: false });
+    await configured.sync();
+    expect(configured.engine.status().namespaces.profile.state).toBe('needs-choice');
+    expect((await configured.settingsRuntime.readSettingsFromDisk()).notifyOnCompletion).toBe(false);
+    await configured.engine.chooseFirstSync('account');
+    await configured.sync();
+    expect((await configured.settingsRuntime.readSettingsFromDisk()).responseStyleCustomInstructions).toBe('from the account');
+  });
+
+  it('asks if the user saves a preference while replacing the startup defaults', async () => {
+    const a = await machine('a');
+    let typed = false;
+    const b = await machine('b', async (point) => {
+      if (point !== 'apply-journaled' || typed) return;
+      typed = true;
+      await b.settingsRuntime.persistSettings({ fontSize: 21 });
+    });
+    await a.settingsRuntime.persistSettings({ responseStyleCustomInstructions: 'from the account' });
+    await a.sync();
+    await b.settingsRuntime.readSettingsFromDiskMigrated();
+    await b.sync();
+    expect(b.engine.status().namespaces.profile.state).toBe('needs-choice');
+    expect((await b.settingsRuntime.readSettingsFromDisk()).fontSize).toBe(21);
+  });
+
   it('keeps instance, machine-bound and derived keys on their machine', async () => {
     const a = await machine('a');
     const b = await machine('b');

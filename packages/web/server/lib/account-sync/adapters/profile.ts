@@ -4,7 +4,7 @@ import path from 'node:path';
 import { jsonObjectSchema, mergeFields } from '@openchamber/account-core';
 
 import type { ProfileUnits } from '../../settings/settings-profile-sync.js';
-import { isSyncableProfileKey } from '../../settings/settings-profile-sync.js';
+import { hasOnlyStartupProfileDefaults, isSyncableProfileKey } from '../../settings/settings-profile-sync.js';
 import type { ApplyResult, SyncAdapter } from '../contracts.js';
 import type { AccountSyncServices } from './services.js';
 import { jsonItem, parseJsonItem } from './support.js';
@@ -32,6 +32,7 @@ export const createProfileAdapter = (services: Pick<AccountSyncServices, 'settin
     available: () => ({ ok: true }),
     scopeOf: () => SCOPE,
     titleOf: () => 'Profile settings',
+    isFirstSyncDefault: (item) => hasOnlyStartupProfileDefaults(parseJsonItem(item, jsonObjectSchema)),
     async list() {
       const { units, revision } = await settingsRuntime.readProfile();
       const items = Object.keys(units).length > 0 ? [{ key: PROFILE_KEY, scope: SCOPE, fingerprint: revision }] : [];
