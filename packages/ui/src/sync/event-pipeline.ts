@@ -7,7 +7,7 @@ import { GLOBAL_EVENT_DIRECTORY, hostTurnStart, routeWireEvent, syncEventSession
 import { createTurnBoundaryOrder, wireEventSchema, type StaleWireEventCheck } from "@/lib/opencode/wire-admission"
 import type { Metadata } from "@/lib/opencode/model"
 import { getRuntimeUrlResolver } from "@/lib/runtime-url"
-import { clearRuntimeUrlAuthToken, refreshRuntimeUrlAuthToken } from "@/lib/runtime-auth"
+import { clearRuntimeUrlAuthToken } from "@/lib/runtime-auth"
 import { useAuthSessionStore, waitForAuthSession } from "@/lib/runtime-auth-expiry"
 import { type RelayTunnelWebSocket } from "@/lib/relay/tunnel-client"
 import { openRuntimeWebSocket } from "@/lib/relay/runtime-socket"
@@ -18,6 +18,7 @@ import { workflowRunSchema } from "@/lib/workflows/model"
 import { syncDebug } from "./debug"
 import { countSyncPerformance } from "./performance-diagnostics"
 import { globalEventWsQuery, messageStreamHeartbeatIntervalMs } from "./message-stream-heartbeat"
+import { acquireEventStreamWsAuthToken } from "./ws-auth-token"
 
 const FLUSH_FRAME_MS = 100
 const BACKPRESSURE_FLUSH_FRAME_MS = 200
@@ -651,33 +652,12 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
   }
 
   const runWsAttempt = async (signal: AbortSignal) => {
-    try {
-      await refreshRuntimeUrlAuthToken(undefined, { signal })
-    } catch (error) {
-      if (signal.aborted) {
-        throw new DOMException("Aborted", "AbortError")
-      }
-      const message = error instanceof Error && error.message
-        ? error.message
-        : "Message stream WebSocket auth token unavailable"
-      const wrapped: Error & { status?: number; code?: string; reason?: string } = new Error(
-        message,
-        error instanceof Error ? { cause: error } : undefined,
-      )
-      const status = extractStatus(error)
-      if (status !== undefined) {
-        wrapped.status = status
-      }
-      if (transport === "auto" && wsOpenFailureFallsBack()) {
-        wsFallbackUntil = Date.now() + WS_FALLBACK_WINDOW_MS
-        wrapped.code = "WS_FALLBACK"
-      }
-      wrapped.reason = "ws_auth_token_unavailable"
-      throw wrapped
-    }
-    if (signal.aborted) {
-      throw new DOMException("Aborted", "AbortError")
-    }
+    await acquireEventStreamWsAuthToken({
+      signal,
+      shouldFallbackToSse: () => transport === "auto" && wsOpenFailureFallsBack(),
+      onFallbackToSse: () => { wsFallbackUntil = Date.now() + WS_FALLBACK_WINDOW_MS },
+      extractStatus,
+    })
     await new Promise<void>((resolve, reject) => {
       let settled = false
       let opened = false
