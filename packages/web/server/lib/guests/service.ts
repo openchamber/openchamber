@@ -32,7 +32,7 @@ import { hasErrorMessage, isString } from './input-guards.js';
 import { PROCESS_TITLES, processTitleArgs, titledExecutable } from '../process-title.js';
 
 const METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']);
-const SERVICE_READY_TIMEOUT_MS = 15_000;
+export const SERVICE_READY_TIMEOUT_MS = 15_000;
 const SERVICE_KILL_TIMEOUT_MS = 5_000;
 const SERVICE_HEALTH_PATH = '/health';
 const OPENCHAMBER_SERVICE_AUTH_HEADER = 'authorization';
