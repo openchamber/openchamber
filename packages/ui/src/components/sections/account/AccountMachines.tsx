@@ -98,6 +98,7 @@ const MachineRow: React.FC<{
         </div>
         {own?.phase === 'approval' ? <p className="ps-6 typography-meta text-[var(--status-warning)]">{t('settings.account.machines.approvalNeeded')}</p> : null}
         {own?.phase === 'failed' ? <p className="ps-6 typography-meta text-[var(--status-warning)]">{machineConnectProblemText(t, own.problem, machine.name)}</p> : null}
+        {machine.routeCheck === 'refused' && own?.phase !== 'failed' ? <p className="ps-6 typography-meta text-[var(--status-warning)]">{t('settings.account.machines.routeRefused', { machine: machine.name })}</p> : null}
       </div>
       {onConnect && isConnectable(machine) ? (
         <div className="ps-6 @xl:ps-0">

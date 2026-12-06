@@ -1,6 +1,7 @@
 import type { BearerRequest, ClientInput, ClientStore, CreatedClient, RemoteClient, RemoteClientDependencies, StoredClient, StoredInput } from './contracts.js';
 import { hasRelayProvenance } from '../relay/provenance.js';
 import { DESKTOP_LOCAL_CLIENT_ID, desktopLocalClient, isDesktopLocalClientRequest } from './desktop-local-token.js';
+import { markAccountAccessPending } from './client-connections.js';
 import { hasChmod, isInputArray, isMissingFile, isStoreInput, isStoredInput, isString } from './inputs.js';
 import { HUB_CLIENT_KIND, hubServerIdOf, isClientKindAllowed } from './hub-clients.js';
 
@@ -65,7 +66,7 @@ export const isActiveClient = (client: Pick<RemoteClient, 'revokedAt' | 'expires
   return !Number.isFinite(expires) || expires > now;
 };
 
-export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storePath, accountAccessHolds = () => true, refusesClientKind = () => false }: RemoteClientDependencies & { refusesClientKind?: (kind: string) => boolean }) => {
+export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storePath, accountAccessHolds = () => true, accountAccessPending = () => false, refusesClientKind = () => false }: RemoteClientDependencies & { refusesClientKind?: (kind: string) => boolean }) => {
   const hashToken = (token: string) => crypto.createHash('sha256').update(token).digest('hex');
   const nowIso = () => new Date().toISOString();
   const generateId = () => crypto.randomBytes(12).toString('hex');
@@ -266,7 +267,10 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
       if (!client) return null;
       if (client.expiresAt && Date.parse(client.expiresAt) <= Date.now()) return null;
       if (client.clientKind && refusesClientKind(client.clientKind)) return null;
-      if (client.accountId && !accountAccessHolds(client.accountId)) return null;
+      if (client.accountId && !accountAccessHolds(client.accountId, client.proofDeviceId)) {
+        if (req && accountAccessPending(client.accountId)) markAccountAccessPending(req);
+        return null;
+      }
       const now = Date.now();
       const lastUsedAt = Date.parse(client.lastUsedAt || '');
       const healUsesRelay = transport === 'relay' && (client.usesRelay !== true || client.localOnly === true);
@@ -294,7 +298,7 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
     if (id === DESKTOP_LOCAL_CLIENT_ID) return true;
     return withStoreMutation(async () => {
       const client = (await readStore()).clients.find((entry) => entry.id === id);
-      return client !== undefined && isActiveClient(client) && !(client.clientKind && refusesClientKind(client.clientKind)) && (!client.accountId || accountAccessHolds(client.accountId));
+      return client !== undefined && isActiveClient(client) && !(client.clientKind && refusesClientKind(client.clientKind)) && (!client.accountId || accountAccessHolds(client.accountId, client.proofDeviceId));
     });
   };
 

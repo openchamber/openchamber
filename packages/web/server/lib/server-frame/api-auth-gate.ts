@@ -38,8 +38,10 @@ const isFreePortRouteRequest = (req: Request, pathname: string) => (
 
 const CLIENT_STREAM_PATHS = new Set(['/api/event', '/api/global/event', '/api/openchamber/events', '/api/notifications/stream']);
 
+const isRoutedClientStreamPath = (pathname: string) => CLIENT_STREAM_PATHS.has(pathname.toLowerCase().replace(/\/+$/, ''));
+
 const trackingClientStream = (req: Request, res: Response, pathname: string, next: NextFunction): NextFunction => {
-  if (req.method !== 'GET' || !CLIENT_STREAM_PATHS.has(pathname)) return next;
+  if ((req.method !== 'GET' && req.method !== 'HEAD') || !isRoutedClientStreamPath(pathname)) return next;
   return (cause) => {
     if (cause === undefined) {
       const untrack = trackRequestClientConnection(req, () => res.destroy());

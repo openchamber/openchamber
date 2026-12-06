@@ -7,7 +7,9 @@ import {
   fromBase64Url,
   generateEcdhPair,
   generateEcdsaPair,
-  keepSignedRelayRoutes,
+  checkRoutes,
+  signDirectRoute,
+  dialableRoutes,
   relayRouteMessage,
   sha256,
   signRelayRoute,
@@ -132,19 +134,39 @@ describe('relay route signature', () => {
     expect(await verifyRelayRoute({ members: f.members, sig: 'not-a-signature', route })).toBe(false);
   });
 
-  test('a machine list keeps only relay routes its machine signed', async () => {
+  test('a machine list keeps only the routes its machine signed and marks a machine whose signed route failed', async () => {
     const f = await fixture();
-    const sig = await signRelayRoute((message) => f.machine.sign(message), routeFields);
+    const sign = (message: Uint8Array) => f.machine.sign(message);
+    const sig = await signRelayRoute(sign, routeFields);
+    const lanUrl = 'http://192.168.1.10:2606';
+    const lanSig = await signDirectRoute(sign, { keyspace: routeFields.keyspace, incarnation: routeFields.incarnation, instanceId: 'ins_1', machineDeviceId: 'dev_machine', url: lanUrl });
     const relay = { kind: 'relay' as const, relayUrl: routeFields.relayUrl, serverId: routeFields.serverId, hostEncPubJwk: jwk };
-    const direct = { kind: 'direct' as const, url: 'http://192.168.1.10:2606' };
+    const direct = { kind: 'direct' as const, url: lanUrl, sig: lanSig };
     const machines = [
       { id: 'dev_machine', instanceId: 'ins_1', routes: [direct, { ...relay, sig }] },
       { id: 'dev_machine', instanceId: 'ins_1', routes: [{ ...relay, sig: null }] },
       { id: 'dev_machine', instanceId: 'ins_1', routes: [{ ...relay, relayUrl: 'wss://evil.example', sig }] },
       { id: 'dev_machine', instanceId: null, routes: [{ ...relay, sig }] },
+      { id: 'dev_machine', instanceId: 'ins_1', routes: [{ ...direct, url: 'http://203.0.113.7:2606' }, { ...relay, sig }] },
+      { id: 'dev_machine', instanceId: 'ins_1', routes: [{ kind: 'direct' as const, url: lanUrl }, { ...relay, sig }] },
+      { id: 'dev_machine', instanceId: 'ins_1', routes: [{ kind: 'direct' as const, url: lanUrl, sig: null }] },
+      { id: 'dev_machine', instanceId: 'ins_1', routes: [] },
     ];
-    expect((await keepSignedRelayRoutes(f.members, machines)).map((machine) => machine.routes.length)).toEqual([2, 0, 0, 0]);
-    expect((await keepSignedRelayRoutes(null, machines))[0]?.routes).toEqual([direct]);
+    const checked = await checkRoutes(f.members, machines);
+    expect(checked.map((machine) => machine.routes.map((route) => route.kind))).toEqual([['direct', 'relay'], [], [], [], ['relay'], ['relay'], [], []]);
+    expect(checked.map((machine) => machine.routeCheck)).toEqual(['verified', 'refused', 'refused', 'refused', 'refused', 'verified', 'none', 'none']);
+  });
+
+  test('a device without keys still lists routes but dials none it could not check', async () => {
+    const f = await fixture();
+    const sig = await signRelayRoute((message) => f.machine.sign(message), routeFields);
+    const relay = { kind: 'relay' as const, relayUrl: routeFields.relayUrl, serverId: routeFields.serverId, hostEncPubJwk: jwk, sig };
+    const [listed] = await checkRoutes(null, [{ id: 'dev_machine', instanceId: 'ins_1', routes: [relay] }]);
+    expect(listed?.routeCheck).toBe('unchecked');
+    expect(listed?.routes).toEqual([relay]);
+    expect(listed ? dialableRoutes(listed) : null).toEqual([]);
+    const [verified] = await checkRoutes(f.members, [{ id: 'dev_machine', instanceId: 'ins_1', routes: [relay] }]);
+    expect(verified ? dialableRoutes(verified) : null).toEqual([relay]);
   });
 
   test('a device without keys signs nothing', async () => {

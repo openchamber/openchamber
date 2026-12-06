@@ -24,7 +24,9 @@ const machineHint = (t: T, machine: AccountMachine, own: MachineConnectState) =>
     case 'connecting': return t('settings.account.machines.connecting');
     case 'approval': return t('settings.account.machines.approvalNeeded');
     case 'failed': return machineConnectProblemText(t, own.problem, machine.name);
-    default: return machine.online ? t('settings.account.machines.online') : t('mobile.connect.account.offline');
+    default:
+      if (machine.routeCheck === 'refused') return t('settings.account.machines.routeRefused', { machine: machine.name });
+      return machine.online ? t('settings.account.machines.online') : t('mobile.connect.account.offline');
   }
 };
 
@@ -39,7 +41,7 @@ const AccountMachineRows: React.FC<{
   const { state, reload } = useAccountMachines(account.id);
   const { connectState, connect } = useAccountMachineConnect(account.id, connector, reload);
   if (state.status !== 'ready') return null;
-  const machines = state.machines.filter((machine) => isConnectable(machine) && !savedIds.has(machine.instanceId ?? '') && !savedIds.has(machine.serverId ?? ''));
+  const machines = state.machines.filter((machine) => (isConnectable(machine) || machine.routeCheck === 'refused') && !machine.current && !savedIds.has(machine.instanceId ?? '') && !savedIds.has(machine.serverId ?? ''));
   if (machines.length === 0) return null;
   return (
     <MobileSheetSection title={showEmail ? t('settings.account.section.machinesOf', { email: account.email }) : t('mobile.connect.account.title')}>
@@ -51,11 +53,11 @@ const AccountMachineRows: React.FC<{
             icon={machine.surface === 'desktop' ? 'macbook' : 'server'}
             disabled={disabled || connectState?.phase === 'connecting'}
             meta={own?.phase === 'connecting' ? <Icon name="loader-4" className="size-4 animate-spin" /> : undefined}
-            onClick={() => connect(machine)}
+            onClick={isConnectable(machine) ? () => connect(machine) : undefined}
           >
             <span className="block py-1.5">
               <span dir="auto" className="oc-ui-start-align block truncate">{machine.name}</span>
-              <span className={own?.phase === 'failed' ? 'block typography-micro font-normal text-[var(--status-warning)]' : 'block truncate typography-micro font-normal text-muted-foreground'}>{machineHint(t, machine, own)}</span>
+              <span className={own?.phase === 'failed' || (!own && machine.routeCheck === 'refused') ? 'block whitespace-normal typography-micro font-normal text-[var(--status-warning)]' : 'block truncate typography-micro font-normal text-muted-foreground'}>{machineHint(t, machine, own)}</span>
             </span>
           </MobileSheetRow>
         );
@@ -101,7 +103,7 @@ const MobileAccountSignIn: React.FC = () => {
       <MobileSheetRow icon="user" disabled={busy} onClick={() => void start()}>
         <span className="block py-1.5">
           <span className="block truncate">{t('mobile.connect.account.signIn')}</span>
-          <span className={failure ? 'block typography-micro font-normal text-[var(--status-warning)]' : 'block truncate typography-micro font-normal text-muted-foreground'}>{failure ?? t('mobile.connect.account.signInHint')}</span>
+          <span className={failure ? 'block whitespace-normal typography-micro font-normal text-[var(--status-warning)]' : 'block truncate typography-micro font-normal text-muted-foreground'}>{failure ?? t('mobile.connect.account.signInHint')}</span>
         </span>
       </MobileSheetRow>
     </MobileSheetSection>

@@ -14,7 +14,17 @@ const DATABASE = 'openchamber-account-browser-keys';
 const DATABASE_VERSION = 1;
 const STORE = 'keys';
 
-const pairSchema = z.object({ privateKey: z.instanceof(CryptoKey), publicKey: z.instanceof(CryptoKey) });
+export const browserKeysSupported = () => typeof globalThis.CryptoKey === 'function' && globalThis.crypto?.subtle !== undefined;
+
+export class BrowserKeyStorageError extends Error {
+  constructor() {
+    super('This browser cannot keep its sign-in keys');
+    this.name = 'BrowserKeyStorageError';
+  }
+}
+
+const cryptoKey = z.custom<CryptoKey>((value) => browserKeysSupported() && value instanceof CryptoKey);
+const pairSchema = z.object({ privateKey: cryptoKey, publicKey: cryptoKey });
 const recordSchema = z.object({ id: z.string(), origin: z.string(), accountId: z.string(), keyId: z.string(), encryption: pairSchema, signing: pairSchema });
 
 type KeyPairs = { encryption: CryptoKeyPair; signing: CryptoKeyPair };
@@ -98,7 +108,8 @@ const readOrCreate = async (accountId: string): Promise<BrowserKeys> => {
   if (stored.success) return browserKeysOf(stored.data);
   const pairs = await generateBrowserKeyPairs();
   const keys = await browserKeysOf(pairs);
-  await run('readwrite', (store) => store.put({ id: recordId(accountId), origin: currentOrigin(), accountId, keyId: keys.keyId, ...pairs }));
+  const written = await run('readwrite', (store) => store.put({ id: recordId(accountId), origin: currentOrigin(), accountId, keyId: keys.keyId, ...pairs }));
+  if (written === null) throw new BrowserKeyStorageError();
   return keys;
 };
 

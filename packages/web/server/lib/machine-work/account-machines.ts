@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-import { keepSignedRelayRoutes, type DeviceKeyAccess } from '@openchamber/account-core';
+import { checkRoutes, dialableRoutes, type DeviceKeyAccess } from '@openchamber/account-core';
 import { z } from 'zod';
 
 import type { ExternalEnrollRequest, ObtainedClient } from '../nodes/enroll.js';
@@ -155,8 +155,9 @@ export function createAccountMachines({ hub, account, keys, isBlocked, now = Dat
     const listed = await account().machines(accountId);
     if (!listed) return [];
     const members = deviceKeys ? await deviceKeys.members(accountId) : null;
-    const machines = (await keepSignedRelayRoutes(members, listed))
-      .filter((machine) => !machine.current && machine.surface !== 'mobile' && machine.surface !== 'browser');
+    const machines = (await checkRoutes(members, listed))
+      .filter((machine) => !machine.current && machine.surface !== 'mobile' && machine.surface !== 'browser')
+      .map((machine) => ({ ...machine, routes: dialableRoutes(machine) }));
     for (const machine of machines) if (machine.serverId && machine.instanceId) instanceByServer.set(machine.serverId, machine.instanceId);
     const nodes = await registryByServer();
     await rememberSeen(machines.flatMap((machine) => (machine.serverId && nodes.has(machine.serverId) ? [machine.serverId] : [])));

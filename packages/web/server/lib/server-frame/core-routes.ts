@@ -19,6 +19,7 @@ import { registerAccountGrantRoutes } from '../client-auth/account-grant-routes.
 import { createRedeemRateLimiter, REDEEM_RATE_LIMIT_MAX_ATTEMPTS } from '../client-auth/redeem-rate-limit.js';
 import { createClientRevoker } from '../client-auth/client-revoker.js';
 import type { ClientRevoker } from '../client-auth/client-revoker.js';
+import { requestAccountOf } from '../client-auth/client-connections.js';
 import type { RelayPairingCandidate } from '../relay/service.js';
 import type { TunnelRoutesDependencies } from '../tunnels/routes.js';
 import type { createClientPushAccess } from '../notifications/client-push-access.js';
@@ -517,15 +518,16 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
         }
       }
 
-      await runWithUiAuth(req, res, next, async () => {
-        await handler({ type: 'session' });
-      }, { sessionOnly: true });
+      await runWithUiAuth(req, res, next, () => handler({ type: 'session' }), { sessionOnly: true });
     } catch (error) {
       next(error);
     }
   };
 
-  const runWithClientCreateAuth = async (req: Request, res: Response, next: NextFunction, handler: (context: ManagementAuthContext) => Promise<void | Response>) => {
+  const runWithClientCreateAuth = async (req: Request, res: Response, next: NextFunction, handler: (context: ManagementAuthContext) => Promise<void | Response>, { issuesCredential = false } = {}) => {
+    const run = async (context: ManagementAuthContext) => issuesCredential && context.type === 'session' && requestAccountOf(req)
+      ? res.status(403).json({ error: 'A paired device is a local way in; add it after signing in with the password', code: 'account_session' })
+      : handler(context);
     try {
       if (uiAuthController.resolveAuthContext) {
         const context = await uiAuthController.resolveAuthContext(req, res, {
@@ -533,22 +535,20 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
           allowUrlToken: false,
         });
         if (context?.type === 'session') {
-          await handler(context);
+          await run(context);
           return;
         }
         if (context?.type === 'client') {
           const client = await clientRecordFromAuthContext(context);
           if (client?.clientKind === 'desktop-local') {
-            await handler({ ...context, client });
+            await run({ ...context, client });
             return;
           }
           return res.status(403).json({ error: 'Client tokens cannot create remote clients' });
         }
       }
 
-      await runWithUiAuth(req, res, next, async () => {
-        await handler({ type: 'session' });
-      }, { sessionOnly: true });
+      await runWithUiAuth(req, res, next, () => run({ type: 'session' }), { sessionOnly: true });
     } catch (error) {
       next(error);
     }
@@ -791,7 +791,7 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
       const result = await remoteClientAuthRuntime.createClient({ label: readBody(req)?.label, clientKind: creation.clientKind, dedupeKey: creation.dedupeKey });
       res.setHeader('Cache-Control', 'no-store');
       res.status(201).json(result);
-    });
+    }, { issuesCredential: true });
   });
 
   app.delete<unknown, { id: string }>('/api/client-auth/clients/:id', async (req, res, next) => {
@@ -851,7 +851,7 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
         ...result,
         server: { label: getServerLabel(), candidates },
       });
-    });
+    }, { issuesCredential: true });
   });
 
   app.get('/api/client-auth/connection/candidates', async (req, res, next) => {

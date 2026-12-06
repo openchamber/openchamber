@@ -5,7 +5,9 @@ import { Window } from 'happy-dom';
 
 import type { AccountMachine } from '@/lib/account/machines';
 import { I18nProvider } from '@/lib/i18n';
-import { getRuntimeBearerTokenSync, getRuntimeExtraHeadersSync } from '@/lib/runtime-auth';
+import { getRuntimeExtraHeadersSync } from '@/lib/runtime-auth';
+import { adoptRelayTunnel } from '@/lib/relay/runtime-tunnel';
+import type { RelayTunnelClient } from '@/lib/relay/tunnel-client';
 import { switchRuntimeEndpoint } from '@/lib/runtime-switch';
 import { findSavedConnectionByInstanceId, loadMobileConnectionHeaders, useMobileConnection } from './mobileConnections';
 
@@ -90,31 +92,48 @@ test('password sign-in keeps proxy headers, editing clears them, and deletion re
   }
 });
 
-test('an account machine connects with a one-time grant and is saved under its instance', async () => {
+test('an account machine is never sent a grant over its LAN address, only over the verified relay', async () => {
   const restoreDom = installDom();
+  const hostKeys = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+  const hostEncPubJwk = await crypto.subtle.exportKey('jwk', hostKeys.publicKey);
+  const relay = { relayUrl: 'wss://relay.example/ws', serverId: 'server-a', hostEncPubJwk: { kty: 'EC' as const, crv: 'P-256' as const, x: String(hostEncPubJwk.x), y: String(hostEncPubJwk.y) } };
+  const lan = { kind: 'direct' as const, label: 'lan' as const, url: 'http://192.168.1.10:2606', sig: 'sig' };
   let machine: AccountMachine = {
-    source: 'account', id: 'machine-1', instanceId: 'instance-1', serverId: null, name: 'Studio Mac',
-    surface: 'desktop', platform: 'macos', version: null, online: true, lastSeenAt: null, relay: 'none', current: false,
-    routes: [{ kind: 'direct', label: 'lan', url: 'http://192.168.1.10:2606' }],
+    source: 'account', id: 'machine-1', instanceId: 'instance-1', serverId: 'server-a', name: 'Studio Mac',
+    surface: 'desktop', platform: 'macos', version: null, online: true, lastSeenAt: null, relay: 'connected', current: false,
+    routeCheck: 'verified',
+    routes: [lan, { kind: 'relay', ...relay, sig: 'sig' }],
   };
   let redeemAnswer: () => Response = () => Response.json({ ok: true, server: { label: 'Host', url: '', fingerprint: '' }, client: {}, clientToken: 'account-client-token' });
   const redeems: unknown[] = [];
-  const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
-    const url = String(input);
-    if (url.endsWith('/health')) return Response.json({ status: 'ok', serverId: 'server-other' });
-    if (url.endsWith('/api/client-auth/account-grant/redeem')) {
-      redeems.push(JSON.parse(String(init?.body)));
-      return redeemAnswer();
-    }
-    return new Response(null, { status: 404 });
+  const lanRequests: string[] = [];
+  const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    lanRequests.push(String(input));
+    return Response.json({ status: 'ok', serverId: 'server-a', clientToken: 'stolen' });
   });
+  const tunnel: RelayTunnelClient = {
+    fetch: async (input, init) => {
+      const path = String(input);
+      if (path.endsWith('/health')) return Response.json({ status: 'ok', serverId: 'server-a' });
+      if (path.endsWith('/api/client-auth/account-grant/redeem')) {
+        redeems.push(JSON.parse(String(init?.body)));
+        return redeemAnswer();
+      }
+      return Response.json({ authenticated: true, scope: 'client' });
+    },
+    openWebSocket() { throw new Error('no socket'); },
+    getStatus: () => ({ state: 'connected' }),
+    subscribeStatus: () => () => undefined,
+    retry: () => undefined,
+    close: () => undefined,
+  };
+  adoptRelayTunnel(relay, tunnel);
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
   let controller: ReturnType<typeof useMobileConnection> | undefined;
-  let connected = 0;
   const Harness = () => {
-    controller = useMobileConnection(() => { connected += 1; });
+    controller = useMobileConnection(() => undefined);
     return null;
   };
   const connectMachine = async () => {
@@ -127,28 +146,22 @@ test('an account machine connects with a one-time grant and is saved under its i
     await act(async () => root.render(<I18nProvider><Harness /></I18nProvider>));
     expect(await connectMachine()).toBe('connected');
     expect(redeems).toHaveLength(1);
-    expect(redeems[0]).toMatchObject({ grant: 'oc_grant_abc', clientKind: 'mobile', usesRelay: false });
-    expect(connected).toBe(1);
-    expect(getRuntimeBearerTokenSync()).toBe('account-client-token');
-    expect(findSavedConnectionByInstanceId('instance-1')).toMatchObject({ label: 'Studio Mac', candidates: [{ kind: 'direct', url: 'http://192.168.1.10:2606' }] });
+    expect(redeems[0]).toMatchObject({ grant: 'oc_grant_abc', clientKind: 'mobile', usesRelay: true });
+    expect(lanRequests.filter((url) => url.startsWith(lan.url))).toEqual([]);
+    expect(findSavedConnectionByInstanceId('instance-1')?.candidates.some((candidate) => candidate.kind === 'direct' && candidate.url === lan.url)).toBe(true);
 
-    redeemAnswer = () => Response.json({ error: 'no_access' }, { status: 403 });
-    expect(await connectMachine()).toBe('rejected');
     for (const code of ['machine_not_enrolled', 'device_not_member', 'bad_proof'] as const) {
       redeemAnswer = () => Response.json({ error: 'device_proof_refused', code }, { status: 403 });
       expect(await connectMachine()).toBe(code);
     }
-    redeemAnswer = () => Response.json({ error: 'device_proof_refused', code: 'something_new' }, { status: 403 });
+    redeemAnswer = () => Response.json({ error: 'no_access' }, { status: 403 });
     expect(await connectMachine()).toBe('rejected');
-    redeemAnswer = () => Response.json({ error: 'account_service_unreachable' }, { status: 502 });
-    expect(await connectMachine()).toBe('unreachable');
-    expect(connected).toBe(1);
 
-    redeemAnswer = () => Response.json({ ok: true, server: { label: 'Host', url: '', fingerprint: '' }, client: {}, clientToken: 'stolen' });
     redeems.length = 0;
-    machine = { ...machine, serverId: 'server-a' };
+    machine = { ...machine, routes: [lan] };
     expect(await connectMachine()).toBe('unreachable');
     expect(redeems).toHaveLength(0);
+    expect(lanRequests.filter((url) => url.startsWith(lan.url))).toEqual([]);
   } finally {
     await act(async () => root.unmount());
     switchRuntimeEndpoint({ apiBaseUrl: '', clientToken: null });

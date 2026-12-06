@@ -63,6 +63,23 @@ describe('tunnel authentication lifecycle', () => {
     });
   });
 
+  it('ends a session opened through a connect link from an account browser once that browser is removed', () => {
+    vi.spyOn(Date, 'now').mockReturnValue(1_000);
+    const auth = activeAuth();
+    const live = new Set(['dev_browser']);
+    auth.setAccountAuthorizer((account) => live.has(account.browserDeviceId));
+    const account = { accountId: 'acc_1', accessEpoch: 1, browserDeviceId: 'dev_browser' };
+    const bootstrap = auth.issueBootstrapToken({ ttlMs: null, account });
+    const res = response();
+    expect(auth.exchangeBootstrapToken({ req: request(), res, token: bootstrap.token, sessionTtlMs: 60_000 })).toMatchObject({ ok: true });
+    const sessionRequest = request(res.setHeader.mock.calls[0][1].split(';')[0]);
+    expect(auth.getTunnelSessionFromRequest(sessionRequest)).toMatchObject({ tunnelId: 'tunnel-1' });
+    live.delete('dev_browser');
+    expect(auth.getTunnelSessionFromRequest(sessionRequest)).toBeNull();
+    const second = auth.issueBootstrapToken({ ttlMs: null, account });
+    expect(auth.exchangeBootstrapToken({ req: request(undefined, '203.0.113.11'), res: response(), token: second.token, sessionTtlMs: 60_000 })).toEqual({ ok: false, reason: 'expired' });
+  });
+
   it('keeps an unlimited bootstrap token usable and expires sessions at the exact deadline', () => {
     const now = vi.spyOn(Date, 'now').mockReturnValue(1_000);
     const auth = activeAuth();

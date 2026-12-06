@@ -41,6 +41,7 @@ type StepAnswer =
 
 export type AccountBrowserDependencies = {
   browsers: BrowserDevices;
+  isCurrent: (account: PasskeyAccount) => boolean;
   issueUiSession: (req: Request, res: Response, account: BrowserSessionAccount) => Promise<boolean>;
   issueTunnelSession: (req: Request, res: Response, account: BrowserSessionAccount) => Promise<boolean>;
   isSecureRequest: (req: Request) => boolean;
@@ -81,7 +82,7 @@ const readCookie = (req: Request) => {
   return '';
 };
 
-export const createAccountBrowserStep = ({ browsers, issueUiSession, issueTunnelSession, isSecureRequest, now }: AccountBrowserDependencies) => {
+export const createAccountBrowserStep = ({ browsers, isCurrent, issueUiSession, issueTunnelSession, isSecureRequest, now }: AccountBrowserDependencies) => {
   const steps = new Map<string, Step>();
 
   const cookie = (req: Request, value: string, maxAgeSeconds: number) => [
@@ -96,6 +97,8 @@ export const createAccountBrowserStep = ({ browsers, issueUiSession, issueTunnel
       steps.delete(oldest);
     }
   };
+
+  const stepOpen = (id: string, step: Step) => steps.get(id) === step && step.createdAt > now() - STEP_TTL_MS;
 
   const current = (req: Request) => {
     const id = readCookie(req);
@@ -168,6 +171,10 @@ export const createAccountBrowserStep = ({ browsers, issueUiSession, issueTunnel
     res.setHeader('Cache-Control', 'no-store');
     const found = current(req);
     if (!found) return res.status(404).json({ state: 'ended', reason: 'expired' });
+    if (!isCurrent(found.step.account)) {
+      end(req, res, found.id);
+      return res.json({ state: 'ended', reason: 'signed_out' });
+    }
     try {
       return await run(req, res, found.id, found.step);
     } catch (error) {
@@ -208,6 +215,13 @@ export const createAccountBrowserStep = ({ browsers, issueUiSession, issueTunnel
       const body = enrolmentBody.safeParse(req.body);
       if (!body.success || !step.keys) return res.status(400).json({ error: 'bad_enrolment' });
       const created = await keysApi(step).createEnrolment({ ...body.data, encPub: step.keys.encPub, signPub: step.keys.signPub });
+      if (!stepOpen(id, step) || !isCurrent(step.account)) {
+        const present = steps.get(id) === step;
+        const expired = present && !stepOpen(id, step);
+        if (present) end(req, res, id);
+        await keysApi(step).cancelEnrolment(body.data.id).catch(() => 'ended');
+        return res.json({ state: 'ended', reason: present ? (expired ? 'expired' : 'signed_out') : 'cancelled' });
+      }
       step.enrolment = { id: body.data.id, expiresAt: created.expiresAt * 1000 };
       return respond(req, res, id, step);
     }));
@@ -224,6 +238,7 @@ export const createAccountBrowserStep = ({ browsers, issueUiSession, issueTunnel
       const challenge = step.challenge;
       if (!body.success || !challenge || !step.keys || step.device.keyId === null) return res.status(400).json({ error: 'bad_proof' });
       step.challenge = null;
+      const revision = browsers.revision(step.account.accountId);
       const result = await browsers.membership(step.account.accountId, step.device.id, step.keys.signPub, true);
       if (!('members' in result)) return res.json({ state: 'unavailable', reason: result.reason });
       const checked = await verifyBrowserLogin({
@@ -234,8 +249,20 @@ export const createAccountBrowserStep = ({ browsers, issueUiSession, issueTunnel
         end(req, res, id);
         return res.json({ state: 'ended', reason: checked.reason === 'revoked' || checked.reason === 'other_key' ? 'removed' : 'refused' });
       }
+      if (steps.get(id) !== step) return res.json({ state: 'ended', reason: 'cancelled' });
+      if (!stepOpen(id, step)) {
+        end(req, res, id);
+        return res.json({ state: 'ended', reason: 'expired' });
+      }
+      if (!isCurrent(step.account)) {
+        end(req, res, id);
+        return res.json({ state: 'ended', reason: 'signed_out' });
+      }
       const account = { ...step.account, browserDeviceId: step.device.id };
-      browsers.vouch(account.accountId, account.browserDeviceId);
+      if (!browsers.vouch(account.accountId, account.browserDeviceId, revision)) {
+        end(req, res, id);
+        return res.json({ state: 'ended', reason: 'removed' });
+      }
       const issued = step.tunnel ? await issueTunnelSession(req, res, account) : await issueUiSession(req, res, account);
       end(req, res, id);
       return issued ? res.json({ state: 'done', returnPath: step.returnPath }) : res.json({ state: 'unavailable', reason: 'unknown' });

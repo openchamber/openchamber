@@ -11,6 +11,8 @@ import { registerAccountLoginRoutes, safeReturnPath } from './account-login.js';
 import { createApiAuthGate } from '../server-frame/api-auth-gate.js';
 import { clientConnections } from '../client-auth/client-connections.js';
 import { createBrowserDevices } from '../openchamber-account/browser-devices.js';
+import { createLiveMembers } from '../openchamber-account/live-members.js';
+import { endRemovedMembers } from '../openchamber-account/server.js';
 import { browserLoginMessage, keyId, toBase64Url } from '@openchamber/account-core';
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-account-login-test-'));
@@ -43,13 +45,21 @@ const createStand = ({ access = 'owner', password = 'secret' } = {}) => {
   };
   const apiCalls = [];
   const enrolments = new Map();
+  const api = { hold: null };
   const fetchImpl = vi.fn(async (url, init) => {
     const { pathname } = new URL(url);
     const body = init.body ? JSON.parse(init.body) : null;
     apiCalls.push({ method: init.method, pathname, auth: init.headers.get('authorization'), body });
     if (init.method === 'POST' && pathname === '/v1/keys/enrolments') {
+      const held = api.hold;
+      api.hold = null;
+      await held?.();
       enrolments.set(body.id, { status: 'pending' });
       return new Response(JSON.stringify({ expiresAt: 1_700_000_600 }), { status: 200 });
+    }
+    if (init.method === 'DELETE' && enrolments.has(pathname.split('/').pop())) {
+      enrolments.set(pathname.split('/').pop(), { status: 'cancelled' });
+      return new Response(JSON.stringify({ status: 'cancelled' }), { status: 200 });
     }
     const enrolment = enrolments.get(pathname.split('/').pop());
     if (init.method === 'GET' && enrolment) return new Response(JSON.stringify(enrolment), { status: 200 });
@@ -57,7 +67,15 @@ const createStand = ({ access = 'owner', password = 'secret' } = {}) => {
   });
   const browsers = createBrowserDevices({
     dataDir: fs.mkdtempSync(path.join(dataDir, 'stand-')),
-    keys: { members: async () => (keys.state === 'ready' ? keys.members : null), status: () => [{ accountId: 'acc-1', keys: keys.state }] },
+    keys: {
+      members: async () => {
+        const held = keys.hold;
+        keys.hold = null;
+        await held?.();
+        return keys.state === 'ready' ? keys.members : null;
+      },
+      status: () => [{ accountId: 'acc-1', keys: keys.state }],
+    },
     now: () => clock.now,
     fetchImpl,
   });
@@ -112,7 +130,7 @@ const createStand = ({ access = 'owner', password = 'secret' } = {}) => {
     keys.members = { ...keys.members, devices: [...keys.members.devices.filter((device) => device.id !== id), { id, kind: 'browser', encPub: browser.encPub, signPub: browser.signPub, revoked }] };
   };
 
-  return { app, lease, clock, keys, accountLogin, uiAuth, tunnelAuth, start, callback, streams, member, apiCalls, enrolments };
+  return { app, lease, clock, keys, accountLogin, uiAuth, tunnelAuth, start, callback, streams, member, apiCalls, enrolments, api };
 };
 
 const createBrowser = async () => {
@@ -282,6 +300,107 @@ describe('account login callback', () => {
     expect(stand.accountLogin.redeem.mock.calls[2][2]).not.toBeNull();
   });
 
+  const proveWhileHeld = async (stand, during) => {
+    const browser = await createBrowser();
+    stand.member(browser);
+    const { call } = await openStep(stand);
+    const answer = (await call('post', '/keys', { encPub: browser.encPub, signPub: browser.signPub })).body;
+    let reached;
+    let release;
+    const holding = new Promise((resolve) => { reached = resolve; });
+    stand.keys.hold = () => {
+      reached();
+      return new Promise((resolve) => { release = resolve; });
+    };
+    const proving = prove(stand, browser, call, answer);
+    await holding;
+    await during(call);
+    release();
+    return proving;
+  };
+
+  it('does not sign the browser in when Cancel lands while its proof is being checked', async () => {
+    const stand = createStand();
+    const done = await proveWhileHeld(stand, (call) => call('delete', ''));
+    expect(done.body).toEqual({ state: 'ended', reason: 'cancelled' });
+    expect(sessionCookieOf(done)).toBeUndefined();
+  });
+
+  it('does not sign the browser in when the server leaves the account while its proof is being checked', async () => {
+    const stand = createStand();
+    const done = await proveWhileHeld(stand, () => { stand.lease.valid = false; });
+    expect(done.body).toEqual({ state: 'ended', reason: 'signed_out' });
+    expect(sessionCookieOf(done)).toBeUndefined();
+  });
+
+  it('does not sign the browser in when a newer key chain removes it while its proof is being checked', async () => {
+    const stand = createStand();
+    const done = await proveWhileHeld(stand, () => { stand.accountLogin.browsers.settle('acc-1', new Set([HOST_DEVICE])); });
+    expect(done.body).toEqual({ state: 'ended', reason: 'removed' });
+    expect(sessionCookieOf(done)).toBeUndefined();
+  });
+
+  it('signs the browser in when a newer key chain that still lists it lands while its proof is being checked', async () => {
+    const stand = createStand();
+    const done = await proveWhileHeld(stand, () => { stand.accountLogin.browsers.settle('acc-1', new Set([HOST_DEVICE, BROWSER_DEVICE])); });
+    expect(done.body.state).toBe('done');
+  });
+
+  it('withdraws the approval request when Cancel lands while it is being sent', async () => {
+    const stand = createStand();
+    const browser = await createBrowser();
+    const { call } = await openStep(stand);
+    await call('post', '/keys', { encPub: browser.encPub, signPub: browser.signPub });
+    let reached;
+    let release;
+    const holding = new Promise((resolve) => { reached = resolve; });
+    stand.api.hold = () => {
+      reached();
+      return new Promise((resolve) => { release = resolve; });
+    };
+    const enrolment = { id: 'enrolment-id-000002', enrolNonce: 'bm9uY2U', tag: 'dGFn', commit: 'Y29tbWl0' };
+    const posting = call('post', '/enrolment', enrolment).then((response) => response);
+    await holding;
+    expect((await call('delete', '')).body).toEqual({ state: 'ended', reason: 'cancelled' });
+    release();
+    expect((await posting).body).toEqual({ state: 'ended', reason: 'cancelled' });
+    expect(stand.enrolments.get(enrolment.id)).toEqual({ status: 'cancelled' });
+  });
+
+  it('cancels an enrolment whose answer arrives after the step expired', async () => {
+    const stand = createStand();
+    const browser = await createBrowser();
+    const { call } = await openStep(stand);
+    await call('post', '/keys', { encPub: browser.encPub, signPub: browser.signPub });
+    let reached;
+    let release;
+    const holding = new Promise((resolve) => { reached = resolve; });
+    stand.api.hold = () => {
+      reached();
+      return new Promise((resolve) => { release = resolve; });
+    };
+    const enrolment = { id: 'enrolment-id-000003', enrolNonce: 'bm9uY2U', tag: 'dGFn', commit: 'Y29tbWl0' };
+    const posting = call('post', '/enrolment', enrolment).then((response) => response);
+    await holding;
+    stand.clock.now += 16 * 60_000;
+    release();
+    expect((await posting).body).toEqual({ state: 'ended', reason: 'expired' });
+    expect(stand.enrolments.get(enrolment.id)).toEqual({ status: 'cancelled' });
+  });
+
+  it('stops using the browser device token once the server left the account', async () => {
+    const stand = createStand();
+    const browser = await createBrowser();
+    const { call } = await openStep(stand);
+    await call('post', '/keys', { encPub: browser.encPub, signPub: browser.signPub });
+    stand.lease.valid = false;
+    const refused = await call('post', '/enrolment', { id: 'enrolment-id-000001', enrolNonce: 'bm9uY2U', tag: 'dGFn', commit: 'Y29tbWl0' });
+    expect(refused.body).toEqual({ state: 'ended', reason: 'signed_out' });
+    expect(stand.apiCalls).toEqual([]);
+    stand.lease.valid = true;
+    expect((await call('get', '')).status).toBe(404);
+  });
+
   it('says so when this server is not part of the account storage', async () => {
     const stand = createStand();
     stand.keys.state = 'needs-setup';
@@ -427,11 +546,44 @@ describe('account-bound sessions', () => {
     expect(await probe()).not.toBe('passed');
   });
 
-  const openStream = async (stand, host, cookie, headers = {}) => {
+  it('ends a URL token from an account session once its browser leaves the account', async () => {
+    const stand = createStand();
+    const browser = await createBrowser();
+    const session = await signIn(stand, browser);
+    const minted = await request(stand.app).post('/auth/url-token').set('Host', HOST).set('Cookie', session);
+    const probe = () => stand.uiAuth.requireAuth(
+      { method: 'GET', path: '/api/fs/raw', url: `/api/fs/raw?oc_url_token=${minted.body.token}`, headers: { host: HOST } },
+      { setHeader() {}, status() { return this; }, json() { return this; } },
+      () => 'passed',
+    );
+    expect(await probe()).toBe('passed');
+    stand.member(browser, { revoked: true });
+    stand.clock.now += 3 * 60_000;
+    expect(await probe()).not.toBe('passed');
+  });
+
+  it('closes the streams of a browser and refuses its session as soon as the machine sees it left the key chain', async () => {
+    const stand = createStand();
+    const browser = await createBrowser();
+    const session = await signIn(stand, browser);
+    const members = createLiveMembers();
+    const keys = { members: async () => stand.keys.members };
+    members.onChange((accountId, live) => stand.accountLogin.browsers.settle(accountId, live));
+    members.onChange(endRemovedMembers({ clientRevoker: { revokeRemovedMemberClients: async () => [] }, connections: clientConnections }));
+    await members.observe(keys, ['acc-1']);
+    const { closed } = await openStream(stand, HOST, session);
+    stand.member(browser, { revoked: true });
+    stand.keys.members = { ...stand.keys.members, head: { seq: 3, digest: 'e' } };
+    await members.observe(keys, ['acc-1']);
+    expect(await closed).toBe('closed');
+    expect((await request(stand.app).get('/probe').set('Host', HOST).set('Cookie', session)).status).toBe(401);
+  });
+
+  const openStream = async (stand, host, cookie, headers = {}, streamPath = '/api/event') => {
     const server = stand.app.listen(0);
     await new Promise((resolve) => server.once('listening', resolve));
     const closed = new Promise((resolve) => {
-      const req = http.get({ port: server.address().port, path: '/api/event', headers: { Host: host, Cookie: cookie, ...headers } }, (res) => {
+      const req = http.get({ port: server.address().port, path: streamPath, headers: { Host: host, Cookie: cookie, ...headers } }, (res) => {
         res.on('data', () => {});
         res.once('close', () => resolve('closed'));
       });
@@ -449,6 +601,32 @@ describe('account-bound sessions', () => {
     expect(clientConnections.closeAccount('acc-1', 4)).toBe(1);
     expect(await closed).toBe('closed');
     expect(stand.streams[0].destroyed).toBe(true);
+  });
+
+  it.each(['/api/event/', '/API/Event'])('closes a stream opened through the routed variant %s when the account ends', async (streamPath) => {
+    const stand = createStand();
+    const session = await signIn(stand);
+    const { closed } = await openStream(stand, HOST, session, {}, streamPath);
+    expect(clientConnections.closeAccount('acc-1')).toBe(1);
+    expect(await closed).toBe('closed');
+  });
+
+  it('tracks a HEAD request to a stream so the account ending closes it', async () => {
+    const stand = createStand();
+    const session = await signIn(stand);
+    const server = stand.app.listen(0);
+    await new Promise((resolve) => server.once('listening', resolve));
+    const closed = new Promise((resolve) => {
+      const req = http.request({ port: server.address().port, path: '/api/event', method: 'HEAD', headers: { Host: HOST, Cookie: session } }, (res) => {
+        res.on('data', () => {});
+        res.once('close', () => resolve('closed'));
+      });
+      req.once('error', () => resolve('closed'));
+      req.end();
+    }).finally(() => server.close());
+    await vi.waitFor(() => expect(stand.streams).toHaveLength(1));
+    expect(clientConnections.closeAccount('acc-1')).toBe(1);
+    expect(await closed).toBe('closed');
   });
 
   it('closes open streams of an account tunnel session when the account ends', async () => {

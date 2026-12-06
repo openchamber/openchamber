@@ -8,7 +8,8 @@ import { getRuntimeExtraHeadersSync } from '@/lib/runtime-auth';
 import { serveTestHttp } from '@/lib/test-http-server';
 
 import { accountMachineCandidates } from './mobileAccountMachines';
-import { autoConnectLastInstance, createMobilePasswordOperationTracker, findSavedConnectionByInstanceId, isActiveRuntimeConnection, loadMobileConnectionHeaders, loadMobileConnections, migrateLegacyInlineTokenRecords, reprobeActiveConnection, switchToSavedInstance, upsertMobileConnection, validateMobileConnectionSession, type MobileRelayConfig } from './mobileConnections';
+import { resumeAutoConnect } from './mobileAutoConnectGate';
+import { autoConnectLastInstance, createMobilePasswordOperationTracker, findSavedConnectionByInstanceId, isActiveRuntimeConnection, loadMobileConnectionHeaders, loadMobileConnections, migrateLegacyInlineTokenRecords, reprobeActiveConnection, suppressAutoConnectUntilManualConnect, switchToSavedInstance, upsertMobileConnection, validateMobileConnectionSession, type MobileRelayConfig } from './mobileConnections';
 import { forgetPushTokenForConnection, nativePushHasTarget, syncPushTokenToSavedConnections } from './mobilePushTokens';
 import { buildMobileHeaderValues } from './mobileRequestHeaders';
 
@@ -86,6 +87,76 @@ describe('mobile HTTP headers', () => {
     } finally {
       source.close();
       target.close();
+      restoreGlobals();
+    }
+  });
+
+  test('a machine still reading its key chain after a restart is waited for quietly, not treated as a signed-out session', async () => {
+    installTestWindow();
+    let sessionAsks = 0;
+    const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const requestUrl = input instanceof Request ? input.url : String(input);
+      if (requestUrl.endsWith('/health')) return Response.json({ status: 'ok' });
+      if (requestUrl.endsWith('/auth/session')) {
+        sessionAsks += 1;
+        if (sessionAsks === 1) return Response.json({ error: 'not_ready', code: 'account_access_loading', retryable: true }, { status: 503 });
+        return Response.json({ authenticated: true, scope: 'client' });
+      }
+      return Response.json({ ok: true });
+    });
+    try {
+      await upsertMobileConnection({ label: 'Studio', candidates: [{ kind: 'direct', url: 'https://studio.example' }], clientToken: 'client-token', instanceId: 'instance-1' });
+      expect(await autoConnectLastInstance({ fast: false })).toEqual({ status: 'connected' });
+      expect(sessionAsks).toBe(2);
+      expect(getRuntimeApiBaseUrl()).toBe('https://studio.example');
+    } finally {
+      switchRuntimeEndpoint({ apiBaseUrl: '', clientToken: null });
+      fetchSpy.mockRestore();
+      restoreGlobals();
+    }
+  });
+
+  test('a launch keeps waiting for a loading machine only briefly and never reads it as a sign-out', async () => {
+    installTestWindow();
+    const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const requestUrl = input instanceof Request ? input.url : String(input);
+      if (requestUrl.endsWith('/health')) return Response.json({ status: 'ok' });
+      if (requestUrl.endsWith('/auth/session')) return Response.json({ error: 'not_ready', code: 'account_access_loading', retryable: true }, { status: 503 });
+      return Response.json({ ok: true });
+    });
+    try {
+      await upsertMobileConnection({ label: 'Studio', candidates: [{ kind: 'direct', url: 'https://studio.example' }], clientToken: 'client-token' });
+      const startedAt = Date.now();
+      expect(await autoConnectLastInstance({ fast: true })).toEqual({ status: 'unreachable', label: 'Studio' });
+      expect(Date.now() - startedAt).toBeLessThan(9_000);
+    } finally {
+      switchRuntimeEndpoint({ apiBaseUrl: '', clientToken: null });
+      fetchSpy.mockRestore();
+      restoreGlobals();
+    }
+  }, 15_000);
+
+  test('leaving for the server list while a reconnect is saving its result keeps the phone off that server', async () => {
+    installTestWindow();
+    const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const requestUrl = input instanceof Request ? input.url : String(input);
+      if (requestUrl.endsWith('/health')) return Response.json({ status: 'ok' });
+      return Response.json({ authenticated: true });
+    });
+    try {
+      await upsertMobileConnection({ label: 'Studio', candidates: [{ kind: 'direct', url: 'https://studio.example' }], clientToken: 'client-token' });
+      const store = window.localStorage;
+      const setItem = store.setItem;
+      store.setItem = (key: string, value: string) => {
+        setItem(key, value);
+        if (key === STORAGE_KEY) suppressAutoConnectUntilManualConnect();
+      };
+      expect(await autoConnectLastInstance({ fast: false })).toEqual({ status: 'no-candidate' });
+      expect(getRuntimeApiBaseUrl()).toBe('');
+    } finally {
+      resumeAutoConnect();
+      switchRuntimeEndpoint({ apiBaseUrl: '', clientToken: null });
+      fetchSpy.mockRestore();
       restoreGlobals();
     }
   });
@@ -527,11 +598,12 @@ describe('mobile connection storage', () => {
     const candidates = accountMachineCandidates({
       source: 'account', id: 'm', instanceId: 'instance-1', serverId: testRelay.serverId, name: 'Studio Mac',
       surface: 'desktop', platform: null, version: null, online: true, lastSeenAt: null, relay: 'connected', current: false,
+      routeCheck: 'verified',
       routes: [
         { kind: 'relay', relayUrl: testRelay.relayUrl, serverId: testRelay.serverId, hostEncPubJwk: { kty: 'EC', crv: 'P-256', x: 'eHhY', y: 'eVlZ' }, sig: null },
-        { kind: 'direct', label: 'lan', url: 'http://192.168.1.10:2606/' },
-        { kind: 'direct', label: 'lan', url: 'ftp://files.example' },
-        { kind: 'direct', label: 'lan', url: 'https://studio.example/' },
+        { kind: 'direct', label: 'lan', url: 'http://192.168.1.10:2606/', sig: 'sig' },
+        { kind: 'direct', label: 'lan', url: 'ftp://files.example', sig: 'sig' },
+        { kind: 'direct', label: 'lan', url: 'https://studio.example/', sig: 'sig' },
       ],
     });
     expect(candidates).toEqual([

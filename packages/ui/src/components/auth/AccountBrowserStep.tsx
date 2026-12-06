@@ -5,7 +5,7 @@ import { Icon } from '@/components/icon/Icon';
 import type { AccountBrowserStep as Step } from '@/hooks/useAccountBrowserStep';
 import { useQrDataUrl } from '@/hooks/useQrDataUrl';
 import type { BrowserStepProblem, BrowserStepView } from '@/lib/account/browserLogin';
-import { PROBLEM_KEYS } from './accountSignInText';
+import { problemKey } from './accountSignInText';
 import { useI18n } from '@/lib/i18n';
 
 const NEW_CODE: ReadonlySet<BrowserStepProblem> = new Set(['denied', 'enrolment_expired', 'enrolment_failed']);
@@ -41,7 +41,7 @@ const CodePanel: React.FC<{ view: Extract<BrowserStepView, { kind: 'code' }> }> 
   );
 };
 
-export const AccountBrowserStep: React.FC<{ step: Step }> = ({ step }) => {
+export const AccountBrowserStep: React.FC<{ step: Step; tunnel: boolean }> = ({ step, tunnel }) => {
   const { t } = useI18n();
   const { view } = step;
   if (!view || view.kind === 'done') return null;
@@ -55,7 +55,7 @@ export const AccountBrowserStep: React.FC<{ step: Step }> = ({ step }) => {
       ) : null}
       {view.kind === 'code' ? <CodePanel view={view} /> : null}
       {view.kind === 'problem' ? (
-        <p role="alert" className="typography-meta text-center text-destructive">{t(PROBLEM_KEYS[view.reason])}</p>
+        <p role="alert" className="typography-meta text-center text-destructive">{t(problemKey(view.reason, tunnel))}</p>
       ) : null}
       <div className="flex gap-2">
         {view.kind === 'problem' ? (

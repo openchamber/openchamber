@@ -3,7 +3,7 @@ import type { AccountDevice, AccountInstance, PublicJwk } from './api-client.js'
 const ONLINE_WINDOW_SEC = 15 * 60;
 
 export type MachineRoute =
-  | { kind: 'direct'; label: 'lan'; url: string }
+  | { kind: 'direct'; label: 'lan'; url: string; sig: string | null }
   | { kind: 'relay'; relayUrl: string; serverId: string; hostEncPubJwk: PublicJwk; sig: string | null };
 
 export type AccountMachine = {
@@ -29,7 +29,7 @@ const surfaceOf = (kind: string): AccountMachine['surface'] => {
 
 const routesOf = (instance: AccountInstance): MachineRoute[] => {
   const routes: MachineRoute[] = [];
-  if (instance.endpoints.lanUrl) routes.push({ kind: 'direct', label: 'lan', url: instance.endpoints.lanUrl });
+  if (instance.endpoints.lanUrl) routes.push({ kind: 'direct', label: 'lan', url: instance.endpoints.lanUrl, sig: instance.endpoints.lanSig ?? null });
   const relay = instance.endpoints.relayRoute;
   if (relay && instance.relayServerId) routes.push({ kind: 'relay', relayUrl: relay.relayUrl, serverId: instance.relayServerId, hostEncPubJwk: relay.hostEncPubJwk, sig: relay.sig });
   return routes;

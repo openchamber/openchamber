@@ -15,6 +15,7 @@ interface BootstrapRecord {
   expiresAt: number | null;
   usedAt: number | null;
   revokedAt: number | null;
+  account: RequestAccount | null;
 }
 
 export interface TunnelSession {
@@ -278,6 +279,7 @@ export const createTunnelAuth = ({ authenticateHubBearer, subscribeClientRevoked
   let activeTunnelMode: string | null = null;
   let activeTunnelPublicUrl: string | null = null;
   let bootstrapRecord: BootstrapRecord | null = null;
+  let accountAuthorizer: (account: RequestAccount) => boolean = () => false;
 
   const tunnelSessions = new Map<string, TunnelSession>();
   const activeSessionBindings = new Set<() => void>();
@@ -406,7 +408,7 @@ export const createTunnelAuth = ({ authenticateHubBearer, subscribeClientRevoked
     return true;
   };
 
-  const issueBootstrapToken = ({ ttlMs }: { ttlMs: number | null }) => {
+  const issueBootstrapToken = ({ ttlMs, account = null }: { ttlMs: number | null; account?: RequestAccount | null }) => {
     if (!activeTunnelId) {
       throw new Error('Tunnel is not active');
     }
@@ -425,6 +427,7 @@ export const createTunnelAuth = ({ authenticateHubBearer, subscribeClientRevoked
       expiresAt,
       usedAt: null,
       revokedAt: null,
+      account,
     };
 
     return {
@@ -638,12 +641,18 @@ export const createTunnelAuth = ({ authenticateHubBearer, subscribeClientRevoked
       return { ok: false, reason: 'invalid-token' };
     }
 
+    const { account } = bootstrapRecord;
+    if (account && !accountAuthorizer(account)) {
+      recordConnectFailedAttempt(req);
+      return { ok: false, reason: 'expired' };
+    }
+
     bootstrapRecord.usedAt = nowTs();
     clearConnectRateLimit(req);
 
     return {
       ok: true,
-      sessionExpiresAt: startTunnelSession(req, res, activeTunnelId, sessionTtlMs, null, null),
+      sessionExpiresAt: startTunnelSession(req, res, activeTunnelId, sessionTtlMs, account ? () => accountAuthorizer(account) : null, account),
     };
   };
 
@@ -719,6 +728,7 @@ export const createTunnelAuth = ({ authenticateHubBearer, subscribeClientRevoked
     clearActiveTunnel,
     revokeTunnelArtifacts,
     issueBootstrapToken,
+    setAccountAuthorizer: (authorize: (account: RequestAccount) => boolean) => { accountAuthorizer = authorize; },
     getBootstrapStatus,
     requireTunnelSession,
     getTunnelSessionFromRequest,

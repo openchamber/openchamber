@@ -21,7 +21,7 @@ export type AccountSessionVerdict = { valid: false; browserRemoved: boolean } | 
 const removedRequests = new WeakSet<SessionRequest>();
 
 export const checkAccountClaims = async (
-  payload: JWTPayload, accountLogin: Pick<AccountLogin, 'isCurrent' | 'browserLive'> | null,
+  payload: JWTPayload | SessionAccount, accountLogin: Pick<AccountLogin, 'isCurrent' | 'browserLive'> | null,
 ): Promise<AccountSessionVerdict> => {
   const claims = accountClaimsSchema.safeParse(payload);
   if (!claims.success || !accountLogin?.isCurrent(claims.data.accountId, claims.data.accessEpoch)) return { valid: false, browserRemoved: false };

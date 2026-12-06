@@ -6,6 +6,8 @@ import { z } from 'zod';
 import type { AccountMachine, MachineConnectOutcome, MachineGrant } from '@/lib/account/machines';
 import { accountRelayWake, type RelayWake } from '@/lib/account/relayWake';
 import { useI18n } from '@/lib/i18n';
+import { delay } from '@/lib/timing/delay';
+import { withDeadline } from '@/lib/timing/withDeadline';
 import type { PairingConnectionPayload, PairingEndpointCandidate } from '@/lib/connectionPayload';
 import { isCapacitorApp } from '@/lib/platform';
 import { adoptRelayTunnel, getActiveRelayDescriptor, getActiveRelayTunnel, isRelayModeActive } from '@/lib/relay/runtime-tunnel';
@@ -21,6 +23,7 @@ import { redeemClientToken, type ClientTokenRedeemBody } from './mobileClientTok
 import { KEYCHAIN_ACCESS_WHEN_UNLOCKED, MOBILE_SECURE_STORAGE_PREFIX, deleteSecureHeaders, deleteSecureToken, logStorage, nativeSecure, readSecureToken, withTimeout, writeSecureToken } from './mobileSecureStorage';
 import { fetchThroughRelayOnce, fetchThroughRelayWithRetry } from './mobileRelayFetch';
 import { mobileHeadersForUrl, mobileRequestHeadersSchema, type MobileRequestHeaders } from './mobileRequestHeaders';
+import { isAutoConnectSuppressed, resumeAutoConnect, suppressAutoConnect } from './mobileAutoConnectGate';
 
 const MOBILE_CONNECTIONS_STORAGE_KEY = 'openchamber.mobile.connections.v1';
 export const MOBILE_CONNECTIONS_CHANGED_EVENT = 'openchamber:mobile-connections-changed';
@@ -274,8 +277,31 @@ type RelayProbeResult = {
   tunnel?: HeldRelayTunnel;
 };
 
+const ACCESS_READY_BUDGET_MS = 40_000;
+const ACCESS_READY_FAST_BUDGET_MS = 6_000;
+const ACCESS_READY_RETRY_MS = 2_000;
+const ACCESS_READY_BODY_MS = 2_000;
+
+type SessionAnswer = Pick<Response, 'status' | 'json'>;
+
+const accessStillLoading = async (response: SessionAnswer | null): Promise<boolean> => {
+  if (response?.status !== 503) return false;
+  const body = await withDeadline(ACCESS_READY_BODY_MS, response.json(), 'session answer').catch(() => null);
+  return z.object({ code: z.literal('account_access_loading') }).safeParse(body).success;
+};
+
+const untilAccessReady = async <T extends { response: SessionAnswer | null }>(fast: boolean | undefined, attempt: () => Promise<T>): Promise<T> => {
+  const deadline = Date.now() + (fast ? ACCESS_READY_FAST_BUDGET_MS : ACCESS_READY_BUDGET_MS);
+  for (;;) {
+    const result = await attempt();
+    if (Date.now() + ACCESS_READY_RETRY_MS > deadline || !await accessStillLoading(result.response)) return result;
+    await delay(ACCESS_READY_RETRY_MS);
+  }
+};
+
 const relaySessionOutcome = async (session: Response, token: string | undefined): Promise<RelayProbeOutcome> => {
   if (session.status === 401) return token ? 'auth-failed' : 'needs-login';
+  if (session.status === 503) return 'unreachable';
   if (!session.ok && session.status !== 404) return 'auth-failed';
   const status = await readSessionStatus(session);
   if (status && status.disabled !== true && status.authenticated === false) {
@@ -294,7 +320,7 @@ const probeRelaySession = async (
   const headers = token ? { Authorization: `Bearer ${token}` } : undefined;
   const runtimeTunnel = connectedRuntimeTunnelFor(relay);
   if (runtimeTunnel) {
-    const { response: session, failure } = await fetchThroughRelayOnce(runtimeTunnel, '/auth/session', { headers }, timeoutMs);
+    const { response: session, failure } = await untilAccessReady(timeoutMs <= MOBILE_FAST_PROBE_TIMEOUT_MS, () => fetchThroughRelayOnce(runtimeTunnel, '/auth/session', { headers }, timeoutMs));
     logConnect('relay:session', { shared: true, ok: session?.ok === true, status: session?.status ?? null, hasToken: Boolean(token), error: failure });
     if (session) {
       const outcome = await relaySessionOutcome(session, token);
@@ -308,7 +334,7 @@ const probeRelaySession = async (
     ...(grant ? { grant } : {}),
   });
   try {
-    const { response: session, failure } = await fetchThroughRelayWithRetry(tunnel, '/auth/session', { headers }, timeoutMs);
+    const { response: session, failure } = await untilAccessReady(timeoutMs <= MOBILE_FAST_PROBE_TIMEOUT_MS, () => fetchThroughRelayWithRetry(tunnel, '/auth/session', { headers }, timeoutMs));
     logConnect('relay:session', { shared: false, ok: session?.ok === true, status: session?.status ?? null, hasToken: Boolean(token), error: failure });
     const outcome = session
       ? await relaySessionOutcome(session, token)
@@ -691,7 +717,7 @@ const probeConnectionCandidates = async (
         logConnect('probe:server-id-mismatch', { url });
         continue;
       }
-      const session = await requestWithTimeout(`${url}/auth/session`, { method: 'GET', credentials: token ? 'omit' : 'include', headers, redirect }, requestOptions);
+      const { response: session } = await untilAccessReady(options?.fast, async () => ({ response: await requestWithTimeout(`${url}/auth/session`, { method: 'GET', credentials: token ? 'omit' : 'include', headers, redirect }, requestOptions) }));
       logConnect('probe:direct:session', { url, ok: session?.ok === true, status: session?.status ?? null, source: session?.source ?? null, hasToken: Boolean(token) });
       if (session?.status === 401) return { status: 'needs-login' };
       if (!session || (!session.ok && session.status !== 404)) continue;
@@ -786,7 +812,7 @@ const switchToTransport = (
   token: string | null,
   options?: { runtimeKey?: string; grant?: string; requestHeaders?: MobileRequestHeaders },
 ): void => {
-  autoConnectSuppressed = false;
+  resumeAutoConnect();
   if (options?.runtimeKey) writeLastTransport(options.runtimeKey, transport.kind);
   if (transport.kind === 'relay') {
     switchToRelayRuntime(transport.relay, token, options?.grant, options?.runtimeKey, transport.tunnel?.client);
@@ -808,13 +834,15 @@ export type AutoConnectOutcome =
   | { status: 'relay-limit'; label: string }
   | { status: 'needs-login'; label: string };
 
-let autoConnectSuppressed = false;
+let connectionSelectionGeneration = 0;
+
+const selectionSuperseded = (generation: number | undefined, allowDuringNotificationSwitch = false): boolean =>
+  (generation !== undefined && generation !== connectionSelectionGeneration) || (!allowDuringNotificationSwitch && notificationSwitchCount > 0);
 
 export const suppressAutoConnectUntilManualConnect = (): void => {
-  autoConnectSuppressed = true;
+  suppressAutoConnect();
+  connectionSelectionGeneration += 1;
 };
-
-let connectionSelectionGeneration = 0;
 let notificationSwitchCount = 0;
 
 const connectSavedConnection = async (
@@ -846,10 +874,7 @@ const connectSavedConnection = async (
   if (result.status === 'needs-login') return { status: 'needs-login', label: candidate.label };
   if (result.status === 'relay-limit') return { status: 'relay-limit', label: candidate.label };
   if (result.status !== 'ok') return { status: 'unreachable', label: candidate.label };
-  const isSuperseded = (options.selectionGeneration !== undefined
-    && options.selectionGeneration !== connectionSelectionGeneration)
-    || (!options.allowDuringNotificationSwitch && notificationSwitchCount > 0);
-  if (isSuperseded || (options.skipIfConnected && getRuntimeApiBaseUrl())) {
+  if (selectionSuperseded(options.selectionGeneration, options.allowDuringNotificationSwitch) || (options.skipIfConnected && getRuntimeApiBaseUrl())) {
     if (result.transport.kind === 'relay') releaseHeldRelayTunnel(result.transport.tunnel);
     logConnect('auto-connect:superseded', {});
     return { status: 'no-candidate' };
@@ -860,13 +885,17 @@ const connectSavedConnection = async (
     if (result.transport.kind === 'relay') releaseHeldRelayTunnel(result.transport.tunnel);
     return { status: 'unreachable', label: candidate.label };
   }
+  if (selectionSuperseded(options.selectionGeneration, options.allowDuringNotificationSwitch)) {
+    if (result.transport.kind === 'relay') releaseHeldRelayTunnel(result.transport.tunnel);
+    return { status: 'no-candidate' };
+  }
   switchToTransport(result.transport, token ?? null, { runtimeKey: secureTokenKeyOf(candidate), requestHeaders });
   return { status: 'connected' };
 };
 
 export const autoConnectLastInstance = async (options?: { fast?: boolean; skipIfConnected?: boolean }): Promise<AutoConnectOutcome> => {
   const selectionGeneration = connectionSelectionGeneration;
-  if (autoConnectSuppressed || notificationSwitchCount > 0) {
+  if (isAutoConnectSuppressed() || notificationSwitchCount > 0) {
     logConnect('auto-connect:suppressed', {});
     return { status: 'no-candidate' };
   }
@@ -904,7 +933,7 @@ export const connectAccountMachineWithGrant = async (machine: AccountMachine, { 
   let chosen: LiveTransport | null = null;
   let adopted = false;
   try {
-    const established = await establishLiveTransport(candidates, undefined, machine.serverId);
+    const established = await establishLiveTransport(candidates.filter((candidate) => candidate.kind === 'relay'), undefined, machine.serverId);
     if (!established || established === 'relay-limit') return 'unreachable';
     chosen = established;
     const usesRelay = candidates.some((candidate) => candidate.kind === 'relay');
@@ -1002,7 +1031,7 @@ export const validateMobileConnectionSession = async (input: {
   const health = await requestWithTimeout(`${url}/health`, { method: 'GET', headers, redirect }, requestOptions);
   if (!health?.ok) return false;
 
-  const session = await requestWithTimeout(`${url}/auth/session`, { method: 'GET', credentials: token ? 'omit' : 'include', headers, redirect }, requestOptions);
+  const { response: session } = await untilAccessReady(options?.fast, async () => ({ response: await requestWithTimeout(`${url}/auth/session`, { method: 'GET', credentials: token ? 'omit' : 'include', headers, redirect }, requestOptions) }));
   if (!session || (!session.ok && session.status !== 404)) return false;
 
   const status = await readSessionStatus(session);
@@ -1092,10 +1121,10 @@ const validateActiveRuntimeSession = async (input: {
   requestHeaders?: MobileRequestHeaders;
 }, options?: { fast?: boolean }): Promise<ActiveSessionCheck> => {
   if (!isRelayModeActive()) return await validateMobileConnectionSession(input, options) ? 'valid' : 'invalid';
-  const session = await raceWithTimeout(
+  const { response: session } = await untilAccessReady(options?.fast, async () => ({ response: await raceWithTimeout(
     options?.fast ? MOBILE_FAST_PROBE_TIMEOUT_MS : RELAY_CONNECT_TIMEOUT_MS,
     runtimeFetch('/auth/session').then((response): Response | null => response).catch(() => null),
-  );
+  ) }));
   if (!session) return isRelayLimitReached(getActiveRelayTunnel()?.getStatus()) ? 'relay-limit' : 'valid';
   if (session.status === 401) return 'invalid';
   if (!session.ok && session.status !== 404) return 'valid';
@@ -1158,7 +1187,7 @@ export const reprobeActiveConnection = async (options?: { fast?: boolean }): Pro
   const better = await probeConnectionCandidates(higher, token, { fast, requestHeaders, beforeRelay });
   logConnect('reprobe:better', { status: better.status, probed: higher.length });
   if (better.status === 'ok') {
-    if (selectionGeneration !== connectionSelectionGeneration || notificationSwitchCount > 0) {
+    if (selectionSuperseded(selectionGeneration)) {
       if (better.transport.kind === 'relay') releaseHeldRelayTunnel(better.transport.tunnel);
       return 'unchanged';
     }
@@ -1167,6 +1196,10 @@ export const reprobeActiveConnection = async (options?: { fast?: boolean }): Pro
     } catch {
       if (better.transport.kind === 'relay') releaseHeldRelayTunnel(better.transport.tunnel);
       return 'unreachable';
+    }
+    if (selectionSuperseded(selectionGeneration)) {
+      if (better.transport.kind === 'relay') releaseHeldRelayTunnel(better.transport.tunnel);
+      return 'unchanged';
     }
     switchToTransport(better.transport, token ?? null, { runtimeKey: secureTokenKeyOf(active), requestHeaders });
     return 'switched';
@@ -1188,7 +1221,7 @@ export const reprobeActiveConnection = async (options?: { fast?: boolean }): Pro
   const fallback = await probeConnectionCandidates(lower, token, { fast, requestHeaders, beforeRelay });
   logConnect('reprobe:fallback', { status: fallback.status, probed: lower.length });
   if (fallback.status === 'ok') {
-    if (selectionGeneration !== connectionSelectionGeneration || notificationSwitchCount > 0) {
+    if (selectionSuperseded(selectionGeneration)) {
       if (fallback.transport.kind === 'relay') releaseHeldRelayTunnel(fallback.transport.tunnel);
       return 'unchanged';
     }
@@ -1197,6 +1230,10 @@ export const reprobeActiveConnection = async (options?: { fast?: boolean }): Pro
     } catch {
       if (fallback.transport.kind === 'relay') releaseHeldRelayTunnel(fallback.transport.tunnel);
       return 'unreachable';
+    }
+    if (selectionSuperseded(selectionGeneration)) {
+      if (fallback.transport.kind === 'relay') releaseHeldRelayTunnel(fallback.transport.tunnel);
+      return 'unchanged';
     }
     switchToTransport(fallback.transport, token ?? null, { runtimeKey: secureTokenKeyOf(active), requestHeaders });
     return 'switched';

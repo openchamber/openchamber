@@ -2,21 +2,46 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { generateEcdhPair, generateEcdsaPair, signDirectRoute, softwareDeviceKeys, toBase64Url } from '@openchamber/account-core';
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 
 import { createAccountMachines } from './account-machines.js';
 
-const machine = (overrides = {}) => ({
-  id: 'device-a',
-  instanceId: 'instance-a',
-  serverId: 'server-a',
-  name: 'island',
-  surface: 'desktop',
-  online: true,
-  current: false,
-  routes: [{ kind: 'direct', url: 'https://island.example' }],
-  ...overrides,
+const KEYSPACE = 'acct:account-1';
+const INCARNATION = 'inc_1';
+const DEVICE_IDS = ['device-a', 'phone', 'browser', 'self'];
+
+let machineKeys;
+let members;
+beforeAll(async () => {
+  machineKeys = await softwareDeviceKeys(await generateEcdhPair(false), await generateEcdsaPair(false));
+  members = {
+    keyspace: KEYSPACE,
+    incarnation: INCARNATION,
+    devices: DEVICE_IDS.map((id) => ({ id, kind: 'desktop', encPub: toBase64Url(machineKeys.encPublicKey), signPub: toBase64Url(machineKeys.signPublicKey), revoked: false })),
+  };
 });
+
+const signedRoute = async (machine, url, signedUrl = url) => {
+  const sig = await signDirectRoute((message) => machineKeys.sign(message), {
+    keyspace: KEYSPACE, incarnation: INCARNATION, instanceId: machine.instanceId, machineDeviceId: machine.id, url: signedUrl,
+  });
+  return { kind: 'direct', url, sig };
+};
+
+const machine = async (overrides = {}, signedUrl) => {
+  const base = {
+    id: 'device-a',
+    instanceId: 'instance-a',
+    serverId: 'server-a',
+    name: 'island',
+    surface: 'desktop',
+    online: true,
+    current: false,
+    ...overrides,
+  };
+  return { ...base, routes: [await signedRoute(base, 'https://island.example', signedUrl)] };
+};
 
 const accountNode = (overrides = {}) => ({ id: 'node-a', serverId: 'server-a', source: 'account', ...overrides });
 
@@ -31,7 +56,8 @@ const freshDir = async () => {
   return dir;
 };
 
-const setup = async ({ machines = [machine()], nodes = [], reach = {}, dataDir, addNode, connectGrant, clock } = {}) => {
+const setup = async ({ machines, nodes = [], reach = {}, dataDir, addNode, connectGrant, clock } = {}) => {
+  const listed = machines ?? [await machine()];
   const state = { nodes, added: [], warnings: [], grants: 0, time: 1_000_000 };
   const hub = {
     dataDir: dataDir ?? await freshDir(),
@@ -46,14 +72,14 @@ const setup = async ({ machines = [machine()], nodes = [], reach = {}, dataDir, 
   };
   const account = () => ({
     lease: () => ({ accountId: 'account-1' }),
-    machines: async () => machines,
+    machines: async () => listed,
     connectGrant: connectGrant ?? (async () => {
       state.grants += 1;
       throw new Error('connectGrant should not be called');
     }),
     wake: async () => 'woken',
   });
-  const keys = () => ({ members: async () => ({}), sign: async () => '', status: () => [] });
+  const keys = () => ({ members: async () => members, sign: async () => '', status: () => [] });
   const access = createAccountMachines({
     hub, account, keys, isBlocked: () => false,
     now: clock ? () => state.time : undefined,
@@ -76,6 +102,7 @@ describe('createAccountMachines', () => {
       method: 'external', source: 'account', serverId: 'server-a', label: 'island',
       routes: [{ kind: 'direct', url: 'https://island.example' }],
     });
+    expect(state.added[0].routes[0]).not.toHaveProperty('sig');
     const views = await access.list();
     expect(views).toEqual([expect.objectContaining({ serverId: 'server-a', nodeId: 'node-server-a', state: 'connected' })]);
   });
@@ -83,9 +110,9 @@ describe('createAccountMachines', () => {
   it('never adds phones, browsers or the current device', async () => {
     const { state, access } = await setup({
       machines: [
-        machine({ id: 'phone', serverId: 'server-phone', instanceId: 'instance-phone', surface: 'mobile' }),
-        machine({ id: 'browser', serverId: 'server-browser', instanceId: 'instance-browser', surface: 'browser' }),
-        machine({ id: 'self', serverId: 'server-self', instanceId: 'instance-self', current: true }),
+        await machine({ id: 'phone', serverId: 'server-phone', instanceId: 'instance-phone', surface: 'mobile' }),
+        await machine({ id: 'browser', serverId: 'server-browser', instanceId: 'instance-browser', surface: 'browser' }),
+        await machine({ id: 'self', serverId: 'server-self', instanceId: 'instance-self', current: true }),
       ],
     });
 
@@ -170,5 +197,14 @@ describe('createAccountMachines', () => {
     state.time += 10 * 60_000;
     await access.connectNow('server-other');
     expect(state.added).toHaveLength(3);
+  });
+
+  it('never adds a machine whose direct route carries a bad signature', async () => {
+    const { state, access } = await setup({ machines: [await machine({}, 'https://evil.example')] });
+
+    await access.connectNow('server-other');
+    await access.connectNow('server-a');
+
+    expect(state.added).toHaveLength(0);
   });
 });

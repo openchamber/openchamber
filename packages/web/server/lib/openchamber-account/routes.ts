@@ -1,7 +1,7 @@
 import express from 'express';
 import { z } from 'zod';
 
-import { connectReadiness, keepSignedRelayRoutes, type DeviceKeyAccess } from '@openchamber/account-core';
+import { checkRoutes, connectReadiness, type DeviceKeyAccess } from '@openchamber/account-core';
 
 import type { Application, Request, Response } from '../shared/http-contracts.js';
 import { AccountUnavailableError, type OpenChamberAccountRuntime } from './runtime.js';
@@ -92,7 +92,7 @@ export const registerOpenChamberAccountRoutes = (
       const machines = await runtime.machines(accountId);
       if (!machines) return res.status(404).json({ error: 'Not signed in to this account', code: 'not_signed_in' });
       res.setHeader('Cache-Control', 'no-store');
-      return res.json({ machines: await keepSignedRelayRoutes(await keys.members(accountId), machines) });
+      return res.json({ machines: await checkRoutes(await keys.members(accountId), machines) });
     } catch (error) {
       return refusal(res, error instanceof Error ? error : new Error(String(error)), 'Could not read the machines of this account');
     }
