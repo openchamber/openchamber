@@ -205,7 +205,12 @@ the user can want independently:
   `needs-decision`, `failed`) with `summary`, plus `waitingFor`, `minutes`
   and `waitingOn` (the ids the wait is bound to) for a wait and `question` for
   a decision
-  (`../openchamber-control/session-report.ts`). Registered with the control
+  (`../openchamber-control/session-report.ts`). A report that cannot reach
+  the server (no connection at all) is sent again every half second for up
+  to a minute: after a restart OpenCode wakes sessions before the server
+  listens, and a lost report left the parent without the child's status.
+  Only this tool repeats, since a report written twice changes nothing and
+  another action that may have run must not run twice. Registered with the control
   tool, because `ownWork` exists only there, and gated like the workflow
   answer tool: the managed config denies it in every session and only a
   session created with `ownWork` or handed to a lead allows it

@@ -21,6 +21,19 @@ export const REPORT_PARAMETER_PROPERTIES = {
 
 export const REPORT_TOOL_DESCRIPTION = 'Report where this session stands, as the last call of every turn: the agent that runs this session acts on the state you give, so it is woken for a result or a question and left alone while you wait. It is checked on the spot: a mismatch says what to fix, so call again until it is accepted, then end your turn.';
 
+export const FETCH_WHEN_SERVER_ANSWERS = `const fetchWhenServerAnswers = async (endpoint, init) => {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await fetch(endpoint, init)
+    } catch (error) {
+      if (init.signal?.aborted || attempt >= 120) throw error
+      await new Promise((resolve) => setTimeout(resolve, 500))
+    }
+  }
+}
+
+`;
+
 export const REPORT_SUBAGENT_HOOK = `
     await ctx.session.hook("context", async (draft) => {
       if (!draft.tools || !Object.hasOwn(draft.tools, ${JSON.stringify(REPORT_TOOL)})) return

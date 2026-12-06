@@ -28,7 +28,7 @@ import {
   CONTROL_ONLY_PARAMETER_PROPERTIES,
 } from '../openchamber-control/actions.js';
 import { WORKFLOW_PARAMETER_PROPERTIES } from './workflow-guide.js';
-import { REPORT_PARAMETER_PROPERTIES, REPORT_SUBAGENT_HOOK, REPORT_TOOL_DESCRIPTION, WORKFLOW_ANSWER_PARAMETER_PROPERTIES, WORKFLOW_ANSWER_TOOL_DESCRIPTION } from './gated-tools.js';
+import { FETCH_WHEN_SERVER_ANSWERS, REPORT_PARAMETER_PROPERTIES, REPORT_SUBAGENT_HOOK, REPORT_TOOL_DESCRIPTION, WORKFLOW_ANSWER_PARAMETER_PROPERTIES, WORKFLOW_ANSWER_TOOL_DESCRIPTION } from './gated-tools.js';
 import { SCHEDULE_ONLY_PARAMETER_NAMES, SCHEDULE_PARAMETER_NAMES, SCHEDULE_PARAMETER_OVERRIDES, SCHEDULE_FIELD_PROPERTIES } from './schedule-parameters.js';
 import {
   isAgentPrompt,
@@ -591,7 +591,7 @@ ${name === 'openchamber' ? refusalThrownInScript : ''}        const failure = (p
         }
 ${secretRun ? SECRET_RUN_PERMISSION : ''}${answers ? answerWaitSetup(answers.waitsWhen) : ''}
         try {
-          const response = await fetch(endpoint, {
+          const response = await ${name === REPORT_TOOL ? 'fetchWhenServerAnswers' : 'fetch'}(endpoint, {
             method: "POST",
             headers: {
               authorization: "Bearer " + token,
@@ -695,7 +695,7 @@ const createPluginSource = (options: Required<PluginOptions>) => {
 const secretRunCommandLine = ${secretRunCommandLine.toString()}
 
 ` : '';
-  return `${secretRunHelpers}const resolveConnection = () => {
+  return `${secretRunHelpers}${FETCH_WHEN_SERVER_ANSWERS}const resolveConnection = () => {
   const url = process.env.OPENCHAMBER_AGENT_TOOL_URL
   const token = process.env.OPENCHAMBER_AGENT_TOOL_TOKEN
   return url && token ? { url, token } : null
