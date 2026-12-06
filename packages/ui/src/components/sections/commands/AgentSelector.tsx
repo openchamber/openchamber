@@ -49,7 +49,7 @@ export const AgentSelector: React.FC<AgentSelectorProps> = ({
         return Array.isArray(agentsStoreAgents) ? agentsStoreAgents : [];
     }, [configAgents, agentsStoreAgents, directory]);
     const selectedAgent = rawAgents.find((agent) => agent.name === agentName);
-    const selectedAgentLabel = selectedAgent ? agentLabel(selectedAgent) : agentName;
+    const selectedAgentLabel = selectedAgent ? agentLabel(selectedAgent, t) : agentName;
     const agents = React.useMemo(() => {
         const visible = filterVisibleAgents(rawAgents);
         return filter ? visible.filter(filter) : visible;
@@ -103,7 +103,7 @@ export const AgentSelector: React.FC<AgentSelectorProps> = ({
                             closeMobilePanel();
                         }}
                     >
-                        {agentLabel(agent)}
+                        {agentLabel(agent, t)}
                     </MobileSheetRow>
                 ))}
             </MobileOverlayPanel>
@@ -185,7 +185,7 @@ export const AgentSelector: React.FC<AgentSelectorProps> = ({
                                 className="typography-meta"
                                 onSelect={() => handleAgentChange(agent.name)}
                             >
-                                <span className="font-medium">{agentLabel(agent)}</span>
+                                <span className="font-medium">{agentLabel(agent, t)}</span>
                             </DropdownMenuItem>
                         ))}
                     </DropdownMenuContent>

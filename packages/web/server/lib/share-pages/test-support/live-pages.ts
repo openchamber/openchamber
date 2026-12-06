@@ -301,7 +301,7 @@ try {
   const call1 = newCallId();
   const html1 = '<!doctype html><html><head><title>Pick a colour</title></head><body><h1>Pick a colour</h1><p>Blue or green?</p></body></html>';
   const rendered1 = await render(call1, { title: 'Pick a colour', html: html1, share: { recipients: [bee], summary: 'Pick a colour' } });
-  check(rendered1.ok === true && JSON.stringify(rendered1.data?.shared?.recipients) === JSON.stringify(['Bee']), `the render call shares to Bee (${JSON.stringify(rendered1).slice(0, 300)})`);
+  check(rendered1.ok === true && JSON.stringify(rendered1.data?.shared?.recipients) === JSON.stringify([{ label: 'Bee', status: 'preparing' }]), `the render call starts preparing a share for Bee (${JSON.stringify(rendered1).slice(0, 300)})`);
   const posted1 = await postDocument(call1, html1, 'Pick a colour');
   check(posted1.status === 200, `A posts the document (${posted1.status} ${JSON.stringify(posted1.json).slice(0, 200)})`);
   const held = await eventually(async () => {

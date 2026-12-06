@@ -153,6 +153,23 @@ export async function chooseSharePageContact(
   return sharePageGroupSchema.parse(await response.json());
 }
 
+const bundledChoiceSchema = z.object({ pages: z.array(z.object({ callId: z.string().min(1), page: sharePageGroupSchema })) });
+
+type BundledSharePage = { callId: string; recipientId: string };
+
+export async function chooseSharePageContactBundle(
+  sessionId: string,
+  pages: readonly [BundledSharePage, ...BundledSharePage[]],
+  action: Exclude<ShareContactAction, 'use-link'>,
+  shown: Pick<ShareContactConfirm, 'accountId' | 'root'>,
+): Promise<z.infer<typeof bundledChoiceSchema>['pages']> {
+  const [first, ...also] = pages;
+  const body = postJson({ action, accountId: shown.accountId, root: shown.root, also: also.map(({ callId, recipientId }) => ({ callId, recipientId })) });
+  const response = await runtimeFetch(`${groupPath(sessionId, first.callId)}/recipients/${encodeURIComponent(first.recipientId)}/contact`, body);
+  if (!response.ok) throw await shareRequestFailure(response, 'Could not record the choice');
+  return bundledChoiceSchema.parse(await response.json()).pages;
+}
+
 export async function sendSharePageMessage(sessionId: string, callId: string, message: string): Promise<SharePageGroup> {
   const response = await runtimeFetch(`${groupPath(sessionId, callId)}/send`, postJson({ message }));
   if (!response.ok) throw await shareRequestFailure(response, 'Could not send the message');

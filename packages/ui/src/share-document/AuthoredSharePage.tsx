@@ -2,6 +2,7 @@ import React from 'react';
 
 import { MarkdownContent } from '@/components/chat/MarkdownRenderer';
 import { Icon } from '@/components/icon/Icon';
+import type { IconName } from '@/components/icon/icons';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { useI18n } from '@/lib/i18n';
@@ -34,13 +35,19 @@ function useSending(send: ShareSend) {
   return { busy, error, run };
 }
 
-function SendRow({ disabled, busy, error, onSend }: { disabled: boolean; busy: boolean; error: string | null; onSend: () => void }) {
-  const { t } = useI18n();
+function SendRow({ disabled, busy, error, onSend, label, icon = 'send-plane' }: {
+  disabled: boolean;
+  busy: boolean;
+  error: string | null;
+  onSend: () => void;
+  label: string;
+  icon?: IconName;
+}) {
   return (
     <div className="flex flex-col items-start gap-1.5">
       <Button type="button" disabled={disabled || busy} onClick={onSend}>
-        <Icon name="send-plane" className="size-4" />
-        {t('chat.uiBlock.send')}
+        <Icon name={icon} className="size-4" />
+        {label}
       </Button>
       <p role="status" className="min-h-5 text-sm text-[var(--status-error)]">{error}</p>
     </div>
@@ -85,7 +92,7 @@ export function MessageSharePage({ title, text, sent, send }: { title: string; t
               onChange={(event) => setReply(event.target.value)}
             />
           </label>
-          <SendRow disabled={!answer} busy={sending.busy} error={sending.error} onSend={() => { if (answer) void sending.run(answer); }} />
+          <SendRow disabled={!answer} busy={sending.busy} error={sending.error} label={t('chat.uiBlock.send')} onSend={() => { if (answer) void sending.run(answer); }} />
         </section>
       ) : null}
     </article>
@@ -99,6 +106,8 @@ export function PlanSharePage({ title, steps, sent, send }: { title: string; ste
   const sentComments = planAnswerSchema.safeParse(sent).data?.comments ?? null;
   const shown: PlanComments = sentComments ? Object.fromEntries(sentComments.map(({ stepId, text }) => [stepId, text])) : comments;
   const editable = sentComments === null && send !== null;
+  const answer = planAnswer(steps, comments, planSummaryText(t));
+  const approves = answer.data.comments.length === 0;
   return (
     <article className="flex flex-col gap-4">
       <PageTitle title={title} />
@@ -115,13 +124,16 @@ export function PlanSharePage({ title, steps, sent, send }: { title: string; ste
           />
         ))}
       </ol>
+      {sentComments?.length === 0 ? <p className="text-sm text-foreground">{t('shareDocument.plan.looksGood')}</p> : null}
       {sentComments !== null ? <SentLine />
         : editable ? (
           <SendRow
             disabled={false}
             busy={sending.busy}
             error={sending.error}
-            onSend={() => { void sending.run(planAnswer(steps, comments, planSummaryText(t))); }}
+            label={approves ? t('shareDocument.plan.looksGood') : t('shareDocument.plan.sendFeedback')}
+            icon={approves ? 'check' : 'send-plane'}
+            onSend={() => { void sending.run(answer); }}
           />
         ) : null}
     </article>

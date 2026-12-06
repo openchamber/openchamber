@@ -1,4 +1,3 @@
-import { accountsEnabled } from '../openchamber-account/endpoint.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { inspectLocalImage } from '../markdown-image-grants/inspect-image.js';
@@ -9,6 +8,7 @@ import type { LocalImageInspection } from '../markdown-image-grants/inspect-imag
 import type { ControlInput, ActionContext } from './contracts.js';
 import type { createLaterPages } from './later-pages.js';
 import type { createSharePagesRuntime } from '../share-pages/runtime.js';
+import { renderShareResult } from '../share-pages/tool-result.js';
 
 export type PageImageInspection = { source: string } & (LocalImageInspection | { status: 'too-heavy'; size: number });
 export interface PageAnswerInput {
@@ -172,12 +172,6 @@ export const isAgentPrompt = (metadata: AgentPromptInput['metadata']) => {
   return [fields(fields(record?.openchamber)?.promptedBy)?.sessionID, fields(record?.schedule)?.id].some((value) => isText(value) && value.trim() !== '');
 };
 
-const SHARED_NOTE_ACCOUNTS = "A person named with an email gets it in their OpenChamber account; for anyone else the user copies a link and PIN and sends them; you never get them.";
-
-const SHARED_NOTE = "Shown to the user in the chat with a card per recipient. " + (accountsEnabled() ? SHARED_NOTE_ACCOUNTS : "The user copies a link and PIN for each and sends them; you never get them.") + " Each answer arrives later in this session as an <openchamber-share-answer> message. End your turn or go on with other work; don't wait, poll or ask the user to paste the answer.";
-
-const SHARED_MESSAGE_NOTE = "Shown to the user in the chat as a draft with a card per recipient; nothing is sent until the user sends it from the card, possibly with edited text. Each reply arrives later in this session as an <openchamber-share-answer> message. End your turn or go on with other work; don't wait, poll or ask the user to paste the reply.";
-
 const SHARED_REMOTE_IMAGES_NOTE = "The page names https images: they show here but not on the shared page, which loads only data: and the local images the chat inlines.";
 
 const REMOTE_IMAGE_RE = /(?:src\s*=\s*["']?|url\(\s*["']?)https?:\/\//i;
@@ -310,8 +304,7 @@ export const createRenderPageAction = ({ isEnabled, pageAnswers, hasUnreadChat, 
     if (html.trim() || ui.trim()) throw new OpenChamberControlError('share.message and share.plan replace ui and html: send one of them', 400);
     const title = (isText(input.title) ? input.title.trim() : '') || (share.plan ? 'Plan' : 'Message');
     if (title.length > RENDER_PAGE_MAX_TITLE_LENGTH) throw new OpenChamberControlError(`title is ${title.length} characters; the limit is ${RENDER_PAGE_MAX_TITLE_LENGTH}`, 400);
-    const shared = await sharing.createGroup({ sessionId, callId, title, share });
-    return { title, shared: { recipients: shared.recipients, expiresAt: new Date(shared.expiresAt).toISOString() }, note: share.message !== null ? SHARED_MESSAGE_NOTE : SHARED_NOTE };
+    return renderShareResult(title, await sharing.createGroup({ sessionId, callId, title, share }));
   }
   if (html.trim() && ui.trim()) {
     throw new OpenChamberControlError('Send html or ui, not both', 400);
@@ -334,9 +327,8 @@ export const createRenderPageAction = ({ isEnabled, pageAnswers, hasUnreadChat, 
     ? { ...result, note: `${note} ${hidden.note}`, images: hidden.images }
     : { ...result, note });
   if (sharing && share) {
-    const shared = await sharing.createGroup({ sessionId, callId, title, share });
-    const note = REMOTE_IMAGE_RE.test(html) ? `${SHARED_NOTE} ${SHARED_REMOTE_IMAGES_NOTE}` : SHARED_NOTE;
-    return withHidden({ title, shared: { recipients: shared.recipients, expiresAt: new Date(shared.expiresAt).toISOString() } }, note);
+    const { note, ...result } = renderShareResult(title, await sharing.createGroup({ sessionId, callId, title, share }));
+    return withHidden(result, REMOTE_IMAGE_RE.test(html) ? `${note}\n${SHARED_REMOTE_IMAGES_NOTE}` : note);
   }
   if (input.answerLater === true) {
     if (input.awaitAnswer === true) {

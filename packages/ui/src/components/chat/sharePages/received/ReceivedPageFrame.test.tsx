@@ -144,6 +144,25 @@ describe('a received page in the app', () => {
     expect(document.body.textContent).not.toContain('Pick B');
   });
 
+  test('an account form shows each question with its answer, and the payload only under technical details', async () => {
+    const program = 'root = Stack([c])\nc = Card("Pick", [q])\nq = Choice("color", ["Blue", "Green"], "Which color?")';
+    await load(await render(null, true, { format: 'ui', text: program, summary: null }));
+    const data = { button: 'Send', values: { color: 'Blue' } };
+    await fromShell({ source: 'openchamber-share-document', type: 'submit', data, summary: 'Which color? Blue', verified: true });
+    for (let tick = 0; tick < 50 && !document.querySelector('details'); tick += 1) {
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
+    }
+    const details = document.querySelector('details');
+    expect(details?.open).toBe(false);
+    expect(details?.textContent).toContain('values');
+    const shown = (document.body.textContent ?? '').replace(details?.textContent ?? '', '');
+    expect(shown).toContain('Which color?Blue');
+    expect(shown).not.toContain('values');
+    expect(shown).not.toContain('color"');
+    await press('chat.sharedPage.draft.send');
+    expect(answers).toEqual([{ receivedId: 'rp_1', data, summary: 'Which color? Blue' }]);
+  });
+
   test('an account message signs the reply shown under the page, whatever summary the page claimed', async () => {
     await load(await render(null, true, { format: 'message', text: 'Lunch?', summary: null }));
     await fromShell({ source: 'openchamber-share-document', type: 'submit', data: { reply: 'Sushi, and book for six', note: 'x' }, summary: 'Pizza', verified: true });

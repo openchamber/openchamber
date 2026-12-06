@@ -60,6 +60,7 @@ import { sidebarPendingWidth } from './sidebarPendingWidth';
 import { changeRequestCopy } from '@/lib/source-control/changeRequestCopy';
 import { useChangeRequestTerm } from '@/lib/source-control/providers/registry';
 import { ContextPanelHeaderSlotProvider } from './contextPanelHeaderSlot';
+import { ContextPagesHeader } from './ContextPagesHeader';
 import { CLOSED_ZONE_VIEW, CONTEXT_ZONE_DEFAULT_WIDTH, getZoneView, isZoneShown, resolveZoneActiveTab, sideZoneWidth, type ContextZone } from '@/lib/workspace/zones';
 import { registerCloseTabTarget } from '@/lib/closeTabTarget';
 import { useClosingZoneTab } from './useClosingZoneTab';
@@ -871,22 +872,13 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
       className="group/panel-header flex min-h-10 select-none items-stretch border-b border-border"
     >
       {isMultiInstanceMode ? (
+        <ContextPagesHeader tab={activeTab ?? null} directoryKey={directoryKey}>
         <SortableTabsStrip
           items={tabItems}
           activeId={activeTab?.id ?? null}
-          onSelect={(tabID) => {
-            if (!directoryKey) {
-              return;
-            }
-            setActiveContextPanelTab(directoryKey, tabID);
-          }}
+          onSelect={(tabID) => { if (directoryKey) setActiveContextPanelTab(directoryKey, tabID); }}
           onClose={(tabID) => closeTabsKeepingDrafts([tabID])}
-          onReorder={(activeTabID, overTabID) => {
-            if (!directoryKey) {
-              return;
-            }
-            reorderContextPanelTabs(directoryKey, activeTabID, overTabID);
-          }}
+          onReorder={(activeTabID, overTabID) => { if (directoryKey) reorderContextPanelTabs(directoryKey, activeTabID, overTabID); }}
           onDoubleClickTab={(tabID) => {
             if (directoryKey) pinContextPanelTab(directoryKey, tabID);
           }}
@@ -896,6 +888,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
           tabContextMenu={renderTabContextMenu}
           onTabDragOut={handleTabDragOut}
         />
+        </ContextPagesHeader>
       ) : (
         <>
         <div className="flex min-w-0 flex-1 items-center gap-1.5 px-3 group-has-[[data-context-panel-toolbar]]/panel-header:hidden">

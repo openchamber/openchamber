@@ -194,7 +194,10 @@ describe('share pages runtime', () => {
 
     const created = await runtime.createGroup({ sessionId: 'ses_1', callId: 'call_1', title: 'Schema', share: share() });
     // Fri 17:00 + two working days.
-    expect(created).toEqual({ recipients: ['Юля', 'Denis'], expiresAt: new Date(2026, 10, 17, 17, 0).getTime() });
+    expect(created).toEqual({
+      recipients: [{ label: 'Юля', status: 'preparing' }, { label: 'Denis', status: 'preparing' }],
+      expiresAt: new Date(2026, 10, 17, 17, 0).getTime(),
+    });
     const preparing = await runtime.getGroup('ses_1', 'call_1');
     expect(preparing.documentState).toBe('preparing');
     expect(preparing.recipients.map(({ status, link, pin }) => ({ status, link, pin }))).toEqual([

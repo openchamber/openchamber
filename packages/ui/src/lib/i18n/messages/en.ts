@@ -102,6 +102,12 @@ import { tooltipsPanelI18n } from './tooltips-panel.i18n';
 import { tooltipsChatI18n } from './tooltips-chat.i18n';
 
 export const dict = {
+  'agents.builtin.build': 'Build',
+  'agents.builtin.plan': 'Plan',
+  'agents.builtin.general': 'General',
+  'agents.builtin.explore': 'Explore',
+  'settings.appearance.font.system': 'System',
+  'settings.appearance.font.systemMono': 'System Mono',
   'quota.family.zen': 'Zen Models',
   'quota.value.requests': 'Requests: {count}',
   'quota.value.spent': '{spent} spent',
@@ -3248,7 +3254,7 @@ export const dict = {
   'projects.opencodeTrust.skip': 'Not this time',
   'projects.opencodeTrust.trust': 'Trust and open',
   'projects.opencodeTrust.saveFailed': 'Couldn\'t save your answer. Try again.',
-  'projectActions.actions.autoDiscoverTooltip': 'Automatically discover and run the development server',
+  'projectActions.actions.autoDiscoverTooltip': 'Run Auto-discover dev server',
   'projectActions.actions.chooseActionAria': 'Choose project action',
   'projectActions.actions.openPreview': 'Open Preview',
   'projectActions.actions.runNamedAria': 'Run {name}',

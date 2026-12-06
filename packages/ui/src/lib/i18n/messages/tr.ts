@@ -102,6 +102,12 @@ import { tooltipsPanelI18n } from './tooltips-panel.i18n';
 import { tooltipsChatI18n } from './tooltips-chat.i18n';
 
 export const dict = {
+  'agents.builtin.build': 'Geliştirme',
+  'agents.builtin.plan': 'Planlama',
+  'agents.builtin.general': 'Genel',
+  'agents.builtin.explore': 'Keşif',
+  'settings.appearance.font.system': 'Sistem yazı tipi',
+  'settings.appearance.font.systemMono': 'Eş genişlikli sistem yazı tipi',
   'quota.family.zen': 'Zen Modelleri',
   'quota.value.requests': 'İstekler: {count}',
   'quota.value.spent': '{spent} harcandı',

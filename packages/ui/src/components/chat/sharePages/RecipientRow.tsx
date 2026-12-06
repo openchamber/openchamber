@@ -19,6 +19,8 @@ import {
 } from '@/lib/share-pages/api';
 
 import { NotComparedBadge, OpenChamberBadge } from './accountBadges';
+import { ContactBundleChoice, WaitingOnBundle } from './ContactBundle';
+import type { ContactBundleRole } from './contactBundleRole';
 import { ContactChoice } from './ContactChoice';
 import { ContactCompare } from './ContactCompare';
 import { formatMoment, formatTimeLeft, useMinuteClock } from './recipientTime';
@@ -67,12 +69,13 @@ function recipientLook(recipient: RowRecipient, now: number, t: Translate): Stat
 const RESENDABLE = new Set<RowRecipient['status']>(['open', 'locked', 'expired', 'failed']);
 const CANCELLABLE = new Set<RowRecipient['status']>(['open', 'locked', 'failed', 'confirm', 'no-account']);
 
-export function RecipientRow({ sessionId, callId, recipient, documentReady, dismissable = false, onGroup, reload, onTurnedOff, children }: {
+export function RecipientRow({ sessionId, callId, recipient, documentReady, dismissable = false, bundle = null, onGroup, reload, onTurnedOff, children }: {
   sessionId: string;
   callId: string;
   recipient: RowRecipient;
   documentReady: boolean;
   dismissable?: boolean;
+  bundle?: ContactBundleRole;
   onGroup: (group: SharePageGroup) => void;
   reload: () => void | Promise<void>;
   onTurnedOff: (error?: Error) => void;
@@ -218,9 +221,12 @@ export function RecipientRow({ sessionId, callId, recipient, documentReady, dism
           <CopyButton icon="key" label={t('chat.sharePage.copyPin')} value={recipient.pin} />
         </div>
       ) : null}
-      {recipient.status === 'confirm' || recipient.status === 'no-account' ? (
-        <ContactChoice sessionId={sessionId} callId={callId} recipient={recipient} onGroup={onGroup} reload={reload} onTurnedOff={onTurnedOff} />
-      ) : null}
+      {bundle?.role === 'leader' && recipient.confirm ? (
+        <ContactBundleChoice sessionId={sessionId} callId={callId} label={recipient.label} confirm={recipient.confirm} pages={bundle.pages} onGroup={onGroup} reload={reload} onTurnedOff={onTurnedOff} />
+      ) : bundle?.role === 'follower' ? <WaitingOnBundle leader={bundle.leader} />
+        : recipient.status === 'confirm' || recipient.status === 'no-account' ? (
+          <ContactChoice sessionId={sessionId} callId={callId} recipient={recipient} onGroup={onGroup} reload={reload} onTurnedOff={onTurnedOff} />
+        ) : null}
       {children}
       {dialog}
     </li>

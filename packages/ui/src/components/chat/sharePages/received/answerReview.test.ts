@@ -1,10 +1,13 @@
 import { describe, expect, test } from 'bun:test';
 
+import { sharePageForm } from '../questions';
 import { reviewAnswer } from './answerReview';
 
-const text = { none: 'No comments', one: (step: number, excerpt: string) => `${step}. ${excerpt}`, many: (count: number, numbers: string, excerpt: string) => `${count} on ${numbers}: ${excerpt}` };
+const text = { none: 'Plan looks good', one: (step: number, excerpt: string) => `${step}. ${excerpt}`, many: (count: number, numbers: string, excerpt: string) => `${count} on ${numbers}: ${excerpt}` };
 
 const plan = { format: 'plan' as const, text: 'Plan', summary: null, steps: [{ id: 's1', title: 'Move the index', detail: null }, { id: 'db', title: 'Migrate', detail: null }] };
+
+const ui = (program: string) => ({ format: 'ui' as const, text: program, summary: null });
 
 describe('an account answer shown before it is signed', () => {
   test('a message shows and signs the whole reply, never the page\'s own summary', () => {
@@ -16,7 +19,7 @@ describe('an account answer shown before it is signed', () => {
   });
 
   test('a plan shows each commented step by number and title, and signs only those comments', () => {
-    expect(reviewAnswer(plan, { comments: [{ stepId: 'db', text: 'Not before Friday' }], approve: true }, 'Looks fine', text)).toEqual({
+    expect(reviewAnswer(plan, { comments: [{ stepId: 'db', text: 'Not before Friday' }], approve: true }, 'Looks fine', text)).toMatchObject({
       kind: 'plan',
       comments: [{ number: 2, title: 'Migrate', text: 'Not before Friday' }],
       data: { comments: [{ stepId: 'db', text: 'Not before Friday' }] },
@@ -25,14 +28,38 @@ describe('an account answer shown before it is signed', () => {
     });
   });
 
+  test('a plan sent without comments is signed as approved', () => {
+    expect(reviewAnswer(plan, { comments: [] }, 'No comments', text)).toMatchObject({ kind: 'plan', comments: [], data: { comments: [] }, summary: 'Plan looks good' });
+  });
+
   test('a plan answer naming a step the plan lacks is shown as raw data', () => {
     const data = { comments: [{ stepId: 'ghost', text: 'Approve' }] };
     expect(reviewAnswer(plan, data, 'Approve', text)).toMatchObject({ kind: 'data', data, summary: 'Approve' });
   });
 
-  test('any other page shows every field it signs, nested ones as JSON', () => {
+  test('a form shows each question with its answer and the note once, never the Send it added', () => {
+    const form = sharePageForm('root = Stack([c])\nc = Card("Pick", [q, n])\nq = Choice("color", ["Blue", "Green"], "Which color?")\nn = Input("why", "Why")');
+    const data = { button: 'Send', values: { color: 'Blue', why: '' }, notes: { color: 'darker is fine' }, note: 'thanks' };
+    const review = reviewAnswer(ui('program'), data, 'Which color? Blue', text, form);
+    expect(review).toMatchObject({
+      kind: 'form',
+      rows: [{ label: 'Which color?', value: 'Blue', note: 'darker is fine' }],
+      note: 'thanks',
+      data,
+      summary: 'Which color? Blue',
+    });
+  });
+
+  test('a form answered by one of its own buttons shows that button as the choice', () => {
+    const form = sharePageForm('root = Stack([c])\nc = Card("Review", [q, a, b])\nq = Input("why", "Why")\na = Button("Approve")\nb = Button("Reject")');
+    const review = reviewAnswer(ui('program'), { button: 'Approve', values: { why: 'ok' } }, 'Approve', text, form);
+    expect(review).toMatchObject({ kind: 'form', rows: [{ label: null, value: 'Approve' }, { label: 'Why', value: 'ok' }] });
+  });
+
+  test('the technical details hold exactly what is signed, nested values as JSON', () => {
     const data = { button: 'Approve', flag: 'true', on: true, values: { pick: ['a', 'b'] }, count: 2 };
-    expect(reviewAnswer({ format: 'ui', text: 'root = Card([])', summary: null }, data, ' Approve ', text)).toEqual({
+    const review = reviewAnswer(ui('root = Card([])'), data, ' Approve ', text);
+    expect(review).toEqual({
       kind: 'data',
       fields: [
         { key: 'button', value: 'Approve', type: 'string' },

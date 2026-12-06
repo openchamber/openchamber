@@ -40,10 +40,10 @@ export function planAnswer(steps: readonly SharePlanStep[], comments: PlanCommen
   return { data: { comments: commented.map(({ stepId, text: comment }) => ({ stepId, text: comment })) }, summary };
 }
 
-type Translate = (key: 'shareDocument.plan.noComments' | 'shareDocument.plan.summaryOne' | 'shareDocument.plan.summaryMany', params?: Record<string, string | number>) => string;
+type Translate = (key: 'shareDocument.plan.looksGood' | 'shareDocument.plan.summaryOne' | 'shareDocument.plan.summaryMany', params?: Record<string, string | number>) => string;
 
 export const planSummaryText = (t: Translate): PlanSummaryText => ({
-  none: t('shareDocument.plan.noComments'),
+  none: t('shareDocument.plan.looksGood'),
   one: (step, excerpt) => t('shareDocument.plan.summaryOne', { step, excerpt }),
   many: (count, steps, excerpt) => t('shareDocument.plan.summaryMany', { count, steps, excerpt }),
 });

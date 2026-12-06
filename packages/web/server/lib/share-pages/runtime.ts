@@ -12,6 +12,7 @@ import { accountShareIdOf, accountViewOf, emptyAccountFields, isAccountRecipient
 import { buildShareAnswerText, readAnswer } from './answer-message.js';
 import { parseShareRequest, SHARE_MAX_MESSAGE_LENGTH, type ShareRequest } from './share-input.js';
 import { authoredSource, documentOf, readDocumentSource, type ShareDocumentInput } from './group-document.js';
+import { shareToolSnapshot } from './tool-result.js';
 
 import { isString } from '../shared/guards.js';
 import {
@@ -201,15 +202,15 @@ export const createSharePagesRuntime = ({
 
   const isWaiting = (group: ShareGroup, recipient: ShareRecipient) => {
     if (recipient.dismissed) return false;
+    if (!group.expectAnswer) return recipient.status === 'confirm' || recipient.status === 'no-account';
     if (WAITING_STATUSES.has(recipient.status)) return true;
     return recipient.status === 'expired' && now() < deadlineOf(group, recipient) + EXPIRED_LISTED_MS;
   };
 
   const listWaiting = async () => {
     if (!isAvailable()) throw enterpriseRefusal();
-    const groups = (await store.list()).filter((group) => group.expectAnswer && isRelayBaseAllowed(group.relayBase));
     const pages = [];
-    for (const group of groups) {
+    for (const group of (await store.list()).filter((entry) => isRelayBaseAllowed(entry.relayBase))) {
       const waiting = group.recipients.filter((recipient) => isWaiting(group, recipient));
       if (waiting.length === 0) continue;
       const codes = await contactCodes(waiting);
@@ -255,7 +256,7 @@ export const createSharePagesRuntime = ({
     }
     const id = shareGroupId(crypto, sessionId, callId);
     const existing = await store.get(id);
-    if (existing) return { recipients: existing.recipients.map(({ label }) => label), expiresAt: existing.expiresAt };
+    if (existing) return shareToolSnapshot(existing);
     if (share.recipients.some(({ email }) => email)) {
       if (!accounts || !accountsEnabled()) throw new OpenChamberControlError('Sending pages to people\'s accounts is not available on this server; name them without an email', 503);
       if (!accounts.available()) throw accountEnterpriseRefusal();
@@ -302,7 +303,7 @@ export const createSharePagesRuntime = ({
       logger.warn(`[share-pages] could not save group ${id}:`, controlErrorFields(error)?.message ?? error);
       throw new OpenChamberControlError('Could not save the shared page', 500);
     }
-    return { recipients: share.recipients.map(({ label }) => label), expiresAt: group.expiresAt };
+    return shareToolSnapshot(group);
   };
 
   const getGroup = async (sessionId: string | undefined, callId: string | undefined) => viewOf(await findGroup(sessionId, callId));

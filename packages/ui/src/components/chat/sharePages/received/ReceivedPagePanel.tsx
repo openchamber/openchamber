@@ -3,6 +3,7 @@ import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { BusyDots } from '@/components/ui/busy-dots';
 import { Button } from '@/components/ui/button';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { useI18n } from '@/lib/i18n';
 import { fetchReceivedPageDocument, refreshReceivedPage } from '@/lib/received-pages/api';
 
@@ -74,28 +75,39 @@ export function ReceivedPagePanel({ receivedId, onAddedToChat, canAddToChat = tr
   }
 
   const title = page.title || t('chat.sharedPage.untitled');
+  const status = page.answer ? t('chat.sharedPage.panel.answered', { summary: page.answer.summary }) : t(look.key);
+  const addToChat = () => {
+    addReceivedPageToChat(page);
+    onAddedToChat?.();
+  };
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <div className="@container flex h-full min-h-0 flex-col">
       {page.via === 'account' && page.sender ? <ReceivedPageSender receivedId={receivedId} sender={page.sender} onPage={accept} reload={reload} /> : null}
-      <div className="flex min-w-0 shrink-0 items-center gap-1.5 px-3 py-1.5 text-[0.8125rem]" style={look.color ? { color: look.color } : undefined}>
-        <Icon name={look.icon} className="size-3.5 shrink-0" />
-        <span className="min-w-0 truncate" dir="auto">
-          {page.answer ? t('chat.sharedPage.panel.answered', { summary: page.answer.summary }) : t(look.key)}
+      <div className="flex min-w-0 shrink-0 items-center gap-1.5 px-3 py-1.5 text-[0.8125rem]">
+        <span className="flex min-w-0 flex-1 items-center gap-1.5" style={look.color ? { color: look.color } : undefined}>
+          <Icon name={look.icon} className="size-3.5 shrink-0" />
+          <span className="min-w-0 truncate" dir="auto" title={status}>{status}</span>
         </span>
         {canAddToChat ? (
-          <Button
-            type="button"
-            size="xs"
-            variant="ghost"
-            className="ms-auto shrink-0 text-muted-foreground pointer-coarse:h-9"
-            onClick={() => {
-              addReceivedPageToChat(page);
-              onAddedToChat?.();
-            }}
-          >
-            <Icon name="attachment-2" className="size-3.5" />
-            {t('chat.sharedPage.panel.addToChat')}
-          </Button>
+          <>
+            <Button type="button" size="xs" variant="ghost" className="hidden shrink-0 text-muted-foreground @[26rem]:inline-flex pointer-coarse:h-9" onClick={addToChat}>
+              <Icon name="attachment-2" className="size-3.5" />
+              {t('chat.sharedPage.panel.addToChat')}
+            </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button type="button" size="xs" variant="ghost" className="shrink-0 text-muted-foreground @[26rem]:hidden pointer-coarse:size-9" aria-label={t('chat.sharedPage.panel.moreActions')}>
+                  <Icon name="more" className="size-3.5" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onSelect={addToChat}>
+                  <Icon name="attachment-2" className="size-3.5 shrink-0" />
+                  {t('chat.sharedPage.panel.addToChat')}
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </>
         ) : null}
       </div>
       <div className="min-h-0 flex-1">

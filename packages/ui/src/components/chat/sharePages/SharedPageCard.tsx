@@ -24,7 +24,9 @@ import {
 import { useThemeSystem } from '@/contexts/useThemeSystem';
 import { SHARE_VIEWER_SOURCE, shareSubmitMessageSchema, type ViewerMessage } from '@/share-document/protocol';
 import { useRenderPageHtml } from '../message/parts/renderPageImages';
+import { contactBundleRole } from './contactBundleRole';
 import { RecipientRow } from './RecipientRow';
+import { useWaitingAnswersStore } from './waitingAnswersStore';
 import { buildSharePageDocument, sharePageContent, type SharedPage } from './shareDocument';
 import { useSharePageGroup } from './useSharePageGroup';
 
@@ -297,12 +299,15 @@ function CardRecipientRow({ part, page, group, recipient, onGroup, reload, onTur
 }) {
   const { t } = useI18n();
   const [retrying, setRetrying] = React.useState(false);
+  const waiting = useWaitingAnswersStore((state) => state.pages);
+  const bundle = contactBundleRole(waiting, part.sessionID, { callId: part.callID, recipientId: recipient.recipientId, status: recipient.status, confirm: recipient.confirm });
   return (
     <RecipientRow
       sessionId={part.sessionID}
       callId={part.callID}
       recipient={{ ...recipient, expiresAt: recipient.expiresAt ?? group.expiresAt }}
       documentReady={group.documentState === 'ready'}
+      bundle={bundle}
       onGroup={onGroup}
       reload={reload}
       onTurnedOff={onTurnedOff}

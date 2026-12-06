@@ -112,7 +112,8 @@ export const useEnrolmentFlows = (storage: AccountStorageView, keys: AccountKeys
       const name = request.deviceName ?? t('settings.account.storage.requests.unnamed');
       void run(async () => {
         const answer = await target.confirmMatch(keys.accountId, request.id, code);
-        if (answer.approved) toast.success(t('settings.account.storage.requests.approved', { device: name }));
+        const finish = { description: t('settings.account.storage.requests.finishThereHint', { device: name }), duration: Infinity };
+        if (answer.approved) toast.info(t('settings.account.storage.requests.finishThere', { device: name }), finish);
         else toast.error(t('settings.account.storage.requests.matchWrong'));
         await storage.reload();
       });
