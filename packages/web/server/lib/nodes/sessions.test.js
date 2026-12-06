@@ -17,7 +17,7 @@ const standIn = ({ lists, reach = {}, known = [node(A, 'island'), node(B, 'box')
       reach: reach[nodeId] ?? 'online',
       route: 'ssh',
       status: { slots: { total: 2, busy: 1, free: 1 } },
-      projects: [{ directory: '/home/me/repo', name: 'repo', identity: 'github.com/me/repo', defaultBranch: 'main', worktrees: [] }],
+      projects: [{ directory: '/home/me/repo', name: 'repo', identity: 'github.com/me/repo', defaultBranch: 'main', worktrees: [{ directory: '/home/me/repo-fix', branch: 'fix' }] }],
     }),
     request: async (nodeId, request) => {
       requests.push({ nodeId, path: request.path });
@@ -47,7 +47,7 @@ describe('createNodeSessions', () => {
       reach: 'online',
       route: 'ssh',
       slots: { total: 2, busy: 1, free: 1 },
-      projects: [{ directory: `/nodes/${A}/home/me/repo`, path: '/home/me/repo', name: 'repo', identity: 'github.com/me/repo', hubProjectDirectory: '/Users/me/repo' }],
+      projects: [{ directory: `/nodes/${A}/home/me/repo`, path: '/home/me/repo', name: 'repo', identity: 'github.com/me/repo', hubProjectDirectory: '/Users/me/repo', worktrees: [`/nodes/${A}/home/me/repo-fix`] }],
     });
     await sessions.mergeSessionList({ data: [] });
     expect(requests).toHaveLength(2);

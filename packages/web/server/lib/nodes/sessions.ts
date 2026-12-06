@@ -156,6 +156,13 @@ export function createNodeSessions({ host, readHubProjects, hubHolds, hubProbeMs
               name: project.name,
               identity: project.identity,
               hubProjectDirectory: project.identity ? byIdentity.get(project.identity) ?? null : null,
+              worktrees: project.worktrees.flatMap((worktree) => {
+                try {
+                  return [nodeKeyOf(node.id, worktree.directory)];
+                } catch {
+                  return [];
+                }
+              }),
             }];
           } catch {
             return [];

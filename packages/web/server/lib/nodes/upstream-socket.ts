@@ -180,68 +180,176 @@ export interface JoinLimits {
   clearTimer?: (timer: ReturnType<typeof setTimeout>) => void;
 }
 
+type Side = 'machine' | 'client';
+type Timer = ReturnType<typeof setTimeout>;
+
+export type EndpointState = 'open' | 'closing' | 'closed';
+export type DirectionState = 'open' | 'draining' | 'closed';
+
+interface Ending {
+  code: number;
+  reason: string;
+}
+
+interface Endpoint {
+  side: Side;
+  state: EndpointState;
+  paused: boolean;
+  deadline: Timer | null;
+  failure: Ending | null;
+  close(code: number, reason: string): void;
+  terminate(): void;
+  pause(): void;
+  resume(): void;
+}
+
+interface Direction {
+  from: Endpoint;
+  to: Endpoint;
+  state: DirectionState;
+  queue: SocketMessage[];
+  queuedBytes: number;
+  pumping: boolean;
+  stall: Timer | null;
+  ending: Ending | null;
+  deliver(message: SocketMessage): Promise<void>;
+}
+
+export interface JoinState {
+  endpoints: Record<Side, EndpointState>;
+  directions: Record<'toMachine' | 'toClient', DirectionState>;
+}
+
 export const joinSockets = (client: ClientSocket, upstream: UpstreamSocket, { maxQueuedBytes = MAX_QUEUED_BYTES, stallMs = SEND_STALL_MS, setTimer = setTimeout, clearTimer = clearTimeout }: JoinLimits = {}) => {
-  let closed = false;
-  const teardown = (code: number, reason: string, stalled: 'machine' | 'client' | null = null) => {
-    if (closed) return;
-    closed = true;
-    if (stalled === 'machine') upstream.terminate();
-    else upstream.close(code, reason);
-    if (stalled === 'client') client.terminate();
-    else client.close(sendableCloseCode(code), reason);
-    const hardStop = setTimer(() => {
-      upstream.terminate();
-      client.terminate();
-    }, stallMs);
-    hardStop.unref?.();
+  const arm = (callback: () => void) => {
+    const timer = setTimer(callback, stallMs);
+    timer.unref?.();
+    return timer;
   };
-
-  const direction = (pause: () => void, resume: () => void, deliver: (message: SocketMessage) => Promise<void>, side: 'machine' | 'client') => {
-    let chain = Promise.resolve();
-    let queued = 0;
-    let stopped = false;
-    const stall = () => {
-      if (!stopped) teardown(1011, `The ${side} stopped taking messages`, side);
-    };
-    const push = (message: SocketMessage) => {
-      if (closed || stopped) return;
-      const size = sizeOf(message);
-      queued += size;
-      if (queued > maxQueuedBytes) {
-        teardown(1011, `The ${side} fell too far behind`, side);
-        return;
-      }
-      pause();
-      chain = chain.then(async () => {
-        if (closed || stopped) return;
-        const timer = setTimer(stall, stallMs);
-        try {
-          await deliver(message);
-        } finally {
-          clearTimer(timer);
-        }
-        queued -= size;
-        if (queued === 0) resume();
-      }).catch(stall);
-    };
-    return { push, stop: () => { stopped = true; }, drained: () => chain };
+  const disarm = (timer: Timer | null) => {
+    if (timer !== null) clearTimer(timer);
+    return null;
   };
-
-  const toUpstream = direction(() => client.pause(), () => client.resume(), (message) => upstream.send(message), 'machine');
-  const toClient = direction(() => upstream.pause(), () => upstream.resume(), (message) => new Promise<void>((done, fail) => {
+  const endpointOf = (side: Side, socket: Pick<Endpoint, 'close' | 'terminate' | 'pause' | 'resume'>): Endpoint => ({
+    side, state: 'open', paused: false, deadline: null, failure: null,
+    close: (code, reason) => socket.close(code, reason),
+    terminate: () => socket.terminate(),
+    pause() {
+      if (this.paused || this.state === 'closed') return;
+      this.paused = true;
+      socket.pause();
+    },
+    resume() {
+      if (!this.paused || this.state === 'closed') return;
+      this.paused = false;
+      socket.resume();
+    },
+  });
+  const clientEnd = endpointOf('client', client);
+  const machineEnd = endpointOf('machine', upstream);
+  const directionOf = (from: Endpoint, to: Endpoint, deliver: Direction['deliver']): Direction => ({
+    from, to, state: 'open', queue: [], queuedBytes: 0, pumping: false, stall: null, ending: null, deliver,
+  });
+  const toMachine = directionOf(clientEnd, machineEnd, (message) => upstream.send(message));
+  const toClient = directionOf(machineEnd, clientEnd, (message) => new Promise<void>((done, fail) => {
     client.send(message.data, { binary: message.binary }, (error) => (error ? fail(error) : done()));
-  }), 'client');
-  const closeAfter = (pending: ReturnType<typeof direction>, towardClosed: ReturnType<typeof direction>, closeOther: () => void) => {
-    if (closed) return;
-    towardClosed.stop();
-    void pending.drained().then(() => {
-      if (closed) return;
-      closed = true;
-      closeOther();
-    });
+  }));
+  const toward = (endpoint: Endpoint) => (endpoint === machineEnd ? toMachine : toClient);
+  const from = (endpoint: Endpoint) => (endpoint === machineEnd ? toClient : toMachine);
+
+  const isStopped = (direction: Direction) => direction.state === 'closed';
+
+  const stop = (direction: Direction) => {
+    if (direction.state === 'closed') return;
+    direction.state = 'closed';
+    direction.queue = [];
+    direction.queuedBytes = 0;
+    direction.stall = disarm(direction.stall);
+    direction.from.resume();
   };
-  client.on('message', (data, binary) => toUpstream.push(asMessage(data, binary)));
-  upstream.onMessage(toClient.push);
-  client.once('close', (code, reason) => closeAfter(toUpstream, toClient, () => upstream.close(code, reason.toString('utf8'))));
-  upstream.onClose((code, reason) => closeAfter(toClient, toUpstream, () => client.close(sendableCloseCode(code), reason)));
+
+  const ended = (endpoint: Endpoint, code: number, reason: string) => {
+    if (endpoint.state === 'closed') return;
+    endpoint.state = 'closed';
+    endpoint.deadline = disarm(endpoint.deadline);
+    stop(toward(endpoint));
+    drain(from(endpoint), endpoint.failure ?? { code, reason });
+  };
+
+  const drop = (endpoint: Endpoint, failure: Ending) => {
+    if (endpoint.state === 'closed') return;
+    endpoint.failure ??= failure;
+    endpoint.deadline = disarm(endpoint.deadline);
+    endpoint.terminate();
+    ended(endpoint, failure.code, failure.reason);
+  };
+
+  const requestClose = (endpoint: Endpoint, { code, reason }: Ending) => {
+    if (endpoint.state !== 'open') return;
+    endpoint.state = 'closing';
+    endpoint.resume();
+    endpoint.close(sendableCloseCode(code), reason);
+    if (endpoint.state === 'closing') endpoint.deadline = arm(() => drop(endpoint, { code: 1011, reason: `The ${endpoint.side} did not finish closing` }));
+  };
+
+  const finish = (direction: Direction) => {
+    const ending = direction.ending ?? { code: NORMAL_CLOSE, reason: '' };
+    stop(direction);
+    requestClose(direction.to, ending);
+  };
+
+  const drain = (direction: Direction, ending: Ending) => {
+    if (direction.state !== 'open') return;
+    direction.state = 'draining';
+    direction.ending = ending;
+    if (!direction.pumping) finish(direction);
+  };
+
+  const pump = async (direction: Direction) => {
+    if (direction.pumping) return;
+    direction.pumping = true;
+    while (direction.state !== 'closed' && direction.queue.length > 0) {
+      const [message] = direction.queue;
+      if (message === undefined) break;
+      direction.stall = arm(() => drop(direction.to, { code: 1011, reason: `The ${direction.to.side} stopped taking messages` }));
+      const delivered = await direction.deliver(message).then(() => true, () => false);
+      direction.stall = disarm(direction.stall);
+      if (isStopped(direction)) break;
+      if (!delivered) {
+        stop(direction);
+        requestClose(direction.to, { code: 1011, reason: `The ${direction.to.side} stopped taking messages` });
+        break;
+      }
+      direction.queue.shift();
+      direction.queuedBytes -= sizeOf(message);
+    }
+    direction.pumping = false;
+    if (isStopped(direction)) return;
+    direction.from.resume();
+    if (direction.state === 'draining') finish(direction);
+  };
+
+  const push = (direction: Direction, message: SocketMessage) => {
+    if (direction.state !== 'open') return;
+    direction.queuedBytes += sizeOf(message);
+    if (direction.queuedBytes > maxQueuedBytes) {
+      drop(direction.to, { code: 1011, reason: `The ${direction.to.side} fell too far behind` });
+      return;
+    }
+    direction.queue.push(message);
+    direction.from.pause();
+    void pump(direction);
+  };
+
+  client.on('message', (data, binary) => push(toMachine, asMessage(data, binary)));
+  upstream.onMessage((message) => push(toClient, message));
+  client.once('close', (code, reason) => ended(clientEnd, code, reason.toString('utf8')));
+  upstream.onClose((code, reason) => ended(machineEnd, code, reason));
+
+  return {
+    state: (): JoinState => ({
+      endpoints: { client: clientEnd.state, machine: machineEnd.state },
+      directions: { toMachine: toMachine.state, toClient: toClient.state },
+    }),
+  };
 };

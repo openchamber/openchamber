@@ -26,6 +26,7 @@ import {
   chunkPayload,
   createOutboundFrameBatcher,
   decodeTunnelFrame,
+  encodeFrameBatch,
   encodeJsonPayload,
   encodeTunnelFrame,
   MAX_TUNNEL_PAYLOAD_BYTES,
@@ -338,7 +339,7 @@ describe('relay host-client dropped message', () => {
     // Default batcher: a full-size body chunk travels alone, so the client
     // sends [head] [A] [B] [CCCC + StreamEnd] as four encrypted messages.
     const plaintexts = [];
-    const batcher = createOutboundFrameBatcher({ sendBatch: (p) => plaintexts.push(p) });
+    const batcher = createOutboundFrameBatcher({ sendBatch: (frames) => plaintexts.push(encodeFrameBatch(frames)) });
     batcher.enqueue(encodeTunnelFrame(TunnelFrameType.HttpRequest, 1, encodeJsonPayload({
       method: 'POST',
       path: '/api/submit',

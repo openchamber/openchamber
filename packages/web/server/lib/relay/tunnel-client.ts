@@ -13,7 +13,9 @@ import {
   decodeFrameBatch,
   decodeTunnelFrame,
   encodeDeliveryAck,
+  encodeFrameBatch,
   encodeTunnelFrame,
+  frameStreamId,
 } from './tunnel-codec.js';
 import type { TunnelFrame } from './tunnel-codec.js';
 import { abortError, createTunnelFetch, createTunnelSocketOpener, isText, toError } from './tunnel-streams.js';
@@ -39,6 +41,8 @@ const CLOSE_MESSAGES = new Map<number, string>([
 
 const ACK_THRESHOLD_BYTES = 16 * 1024;
 const ACK_DELAY_MS = 10;
+const ABORT_DELIVERY_MS = 30_000;
+const ABORT_POLL_MS = 20;
 const RETIRE_CLOSE_CODE = 1000;
 const WS_CONNECTING = 0;
 const WS_OPEN = 1;
@@ -117,6 +121,7 @@ export interface RelayTunnelClientOptions {
   pingIntervalMs?: number;
   pingTimeoutMs?: number;
   batchWindowMs?: number;
+  abortDeliveryMs?: number;
   batch?: boolean;
   flowControl?: boolean;
   reconnectBaseDelayMs?: number;
@@ -133,6 +138,7 @@ export const createRelayTunnelClient = (options: RelayTunnelClientOptions) => {
   const helloTimeoutMs = options.helloTimeoutMs ?? 30_000;
   const pingIntervalMs = options.pingIntervalMs ?? 30_000;
   const pingTimeoutMs = options.pingTimeoutMs ?? 15_000;
+  const abortDeliveryMs = options.abortDeliveryMs ?? ABORT_DELIVERY_MS;
   const advertiseBatch = options.batch !== false;
   const reconnectBaseDelayMs = options.reconnectBaseDelayMs ?? 1_000;
   const reconnectMaxDelayMs = options.reconnectMaxDelayMs ?? 30_000;
@@ -335,36 +341,82 @@ export const createRelayTunnelClient = (options: RelayTunnelClientOptions) => {
       if (helloDeadline !== null) clearTimeout(helloDeadline);
       helloDeadline = null;
       const allocator = createStreamIdAllocator();
-      let sendChain: Promise<void> = Promise.resolve();
-      let encryptingBytes = 0;
-      const sendEncryptedPlaintext = (plaintext: Uint8Array<ArrayBuffer>) => {
-        encryptingBytes += plaintext.length;
-        sendChain = sendChain
-          .then(async () => {
-            if (channelObj.dead) return;
-            const encrypted = await established.encryptor.encrypt(plaintext);
-            if (channelObj.dead) return;
-            wire.send(encrypted);
-          })
-          .finally(() => { encryptingBytes -= plaintext.length; })
-          .catch(() => {
-            failAttemptLocal(new Error('relay encrypt/send failed'));
-          });
+      const outbox: Array<{ frames: Uint8Array<ArrayBuffer>[]; batched: boolean }> = [];
+      const delivered = new WeakMap<Uint8Array, () => void>();
+      let outboxBytes = 0;
+      let pumping = false;
+      let wireWritten = 0;
+      const sizeOfFrames = (frames: Uint8Array[]) => frames.reduce((total, frame) => total + frame.length, 0);
+      const pumpOutbox = async () => {
+        if (pumping) return;
+        pumping = true;
+        try {
+          for (let entry = outbox.shift(); entry && !channelObj.dead; entry = outbox.shift()) {
+            const [first] = entry.frames;
+            if (first === undefined) continue;
+            const plaintext = entry.batched ? encodeFrameBatch(entry.frames) : first;
+            try {
+              const encrypted = await established.encryptor.encrypt(plaintext);
+              if (channelObj.dead) return;
+              wire.send(encrypted);
+              wireWritten += encrypted.length;
+            } finally {
+              outboxBytes -= sizeOfFrames(entry.frames);
+            }
+            for (const frame of entry.frames) delivered.get(frame)?.();
+          }
+        } catch {
+          failAttemptLocal(new Error('relay encrypt/send failed'));
+        } finally {
+          pumping = false;
+        }
+      };
+      const sendFrames = (frames: Uint8Array<ArrayBuffer>[], batched: boolean) => {
+        outbox.push({ frames, batched });
+        outboxBytes += sizeOfFrames(frames);
+        void pumpOutbox();
       };
       const localBatcher = batch
-        ? createOutboundFrameBatcher({ windowMs: options.batchWindowMs ?? DEFAULT_BATCH_WINDOW_MS, sendBatch: sendEncryptedPlaintext })
+        ? createOutboundFrameBatcher({ windowMs: options.batchWindowMs ?? DEFAULT_BATCH_WINDOW_MS, sendBatch: (frames) => sendFrames(frames, true) })
         : null;
       batcher = localBatcher;
+      const wireFlushed = () => wireWritten - (wire.bufferedAmount ?? 0);
+      const watchAbort = (frame: Uint8Array) => {
+        const deadline = Date.now() + abortDeliveryMs;
+        let leftAt: number | null = null;
+        delivered.set(frame, () => { leftAt = wireWritten; });
+        const check = () => {
+          if (channelObj.dead) return;
+          if (leftAt !== null && wireFlushed() >= leftAt) return;
+          if (Date.now() >= deadline) {
+            failAttemptLocal(new Error('relay could not deliver a stream abort'));
+            return;
+          }
+          setTimeout(check, ABORT_POLL_MS).unref?.();
+        };
+        check();
+      };
       const channelObj: ActiveChannel = {
         streams: new Map(),
         assembler: createFragmentAssembler(),
         nextStreamId: () => allocator.next(),
         dead: false,
-        pendingBytes: () => encryptingBytes + (wire.bufferedAmount ?? 0),
+        pendingBytes: () => outboxBytes + (wire.bufferedAmount ?? 0),
         send(frame) {
           if (channelObj.dead) return;
           if (localBatcher) localBatcher.enqueue(frame);
-          else sendEncryptedPlaintext(frame);
+          else sendFrames([frame], false);
+        },
+        abortStream(streamId, frame) {
+          if (channelObj.dead) return;
+          localBatcher?.dropStream(streamId);
+          for (const entry of outbox) {
+            const kept = entry.frames.filter((queued) => frameStreamId(queued) !== streamId);
+            outboxBytes -= sizeOfFrames(entry.frames) - sizeOfFrames(kept);
+            entry.frames = kept;
+          }
+          watchAbort(frame);
+          channelObj.send(frame);
         },
       };
       channel = channelObj;

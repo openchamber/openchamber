@@ -3,6 +3,7 @@ import { z } from 'zod';
 export interface TurnPush {
   confirm(): Promise<boolean>;
   settled(): Promise<void>;
+  deadlineAt?: number;
 }
 
 const pushNow: TurnPush = { confirm: async () => true, settled: async () => undefined };
@@ -63,13 +64,13 @@ export function createTurnDecisions(
       if (decisions.size > DECISION_MEMORY) decisions.delete(decisions.keys().next().value ?? '');
       return replyId;
     },
-    async push<Payload>(payload: Payload, sessionId: string, remoteKey: string | null, send: () => Promise<boolean>) {
+    async push<Payload>(payload: Payload, sessionId: string, remoteKey: string | null, send: (deadlineAt: number | undefined) => Promise<boolean>) {
       const key = keyOf(payload, sessionId, turnSchema.safeParse(payload).data?.properties.turnEndedAt);
       const decision = decisions.get(key) ?? decide(payload, sessionId, remoteKey, undefined);
       decisions.delete(key);
       const turnPush = await decision;
       if (!turnPush || !await turnPush.confirm()) return;
-      if (await send()) await turnPush.settled();
+      if (await send(turnPush.deadlineAt)) await turnPush.settled();
     },
   };
 }

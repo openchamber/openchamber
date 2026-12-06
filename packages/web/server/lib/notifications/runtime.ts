@@ -718,7 +718,7 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
           showInOpenClients(notificationPayload);
         }
 
-        await turnDecisions.push(payload, sessionId, spaceId, () => fanoutPush(
+        await turnDecisions.push(payload, sessionId, spaceId, (deadlineAt) => fanoutPush(
           {
             title,
             body,
@@ -733,7 +733,7 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
               type: 'ready',
             },
           },
-          { requireNoSse: true },
+          { requireNoSse: true, deadlineAt },
         ));
         if (!isPushOnly(payload)) sendToChannels({ kind: 'ready', title, body, tag: `ready-${sessionId}`, sessionId, directory: notificationDirectory, sessionName }, settings);
       }
@@ -811,7 +811,7 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
           showInOpenClients(notificationPayload);
         }
 
-        await turnDecisions.push(payload, sessionId, spaceId, () => fanoutPush(
+        await turnDecisions.push(payload, sessionId, spaceId, (deadlineAt) => fanoutPush(
           {
             title,
             body,
@@ -826,7 +826,7 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
               type: 'error',
             },
           },
-          { requireNoSse: true },
+          { requireNoSse: true, deadlineAt },
         ));
         if (!isPushOnly(payload)) sendToChannels({ kind: 'error', title, body, tag: `error-${sessionId}`, sessionId, directory: notificationDirectory, sessionName }, settings);
       }

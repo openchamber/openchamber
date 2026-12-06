@@ -305,7 +305,7 @@ export const startRelayHost = ({ relayUrl, identity, localPort, getLocalPort, on
             onError: () => failChannel(RelayCloseCode.ChannelFailure, 'downstream queue failed'),
           }) : null;
           entry.batcher = batchNegotiated && !entry.scheduler
-            ? createOutboundFrameBatcher({ windowMs: resolvedBatchWindowMs, sendBatch: sendEncryptedPlaintext })
+            ? createOutboundFrameBatcher({ windowMs: resolvedBatchWindowMs, sendBatch: (frames) => sendEncryptedPlaintext(encodeFrameBatch(frames)) })
             : null;
           entry.tunnel = createTunnelHost({
             connectionId,

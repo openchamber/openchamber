@@ -12,6 +12,7 @@ import {
   createOutboundFrameBatcher,
   decodeFrameBatch,
   decodeTunnelFrame,
+  encodeFrameBatch,
   encodeTunnelFrame,
   encodeJsonPayload,
   MAX_TUNNEL_PAYLOAD_BYTES,
@@ -214,7 +215,7 @@ describe('tunnel-host HTTP body forwarding', () => {
     // Default batcher: a full-size body chunk travels alone, so the client
     // sends [head] [A] [B] [CCCC + StreamEnd] as four encrypted messages.
     const plaintexts = [];
-    const batcher = createOutboundFrameBatcher({ sendBatch: (p) => plaintexts.push(p) });
+    const batcher = createOutboundFrameBatcher({ sendBatch: (frames) => plaintexts.push(encodeFrameBatch(frames)) });
     batcher.enqueue(httpHead({ hasBody: true }));
     const body = Buffer.concat([
       Buffer.alloc(MAX_TUNNEL_PAYLOAD_BYTES, 'A'),

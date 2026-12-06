@@ -1,0 +1,104 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { WebSocketServer } from 'ws';
+
+import { startRelayFixture } from './relay-fixture.test-support.js';
+import { createRelayTunnelClient, openGlobalWebSocket } from './tunnel-client.js';
+
+const cleanups = [];
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+});
+
+const tick = () => new Promise((resolve) => { setImmediate(resolve); });
+
+const holdableWire = () => {
+  const control = { holding: false, held: [] };
+  control.create = (url) => {
+    const inner = openGlobalWebSocket(url);
+    const wire = {
+      get readyState() { return inner.readyState; },
+      get bufferedAmount() { return control.held.reduce((total, data) => total + data.length, 0) + (inner.bufferedAmount ?? 0); },
+      send(data) {
+        if (control.holding && typeof data !== 'string') control.held.push(data);
+        else inner.send(data);
+      },
+      close: (code, reason) => inner.close(code, reason),
+      onopen: null,
+      onmessage: null,
+      onclose: null,
+      onerror: null,
+    };
+    inner.onopen = () => wire.onopen?.();
+    inner.onmessage = (event) => wire.onmessage?.(event);
+    inner.onclose = (event) => wire.onclose?.(event);
+    inner.onerror = () => wire.onerror?.();
+    control.release = () => {
+      control.holding = false;
+      for (const data of control.held.splice(0)) inner.send(data);
+    };
+    return wire;
+  };
+  return control;
+};
+
+const startEcho = async () => {
+  const sockets = new WebSocketServer({ noServer: true });
+  const seen = { messages: 0, closed: false };
+  sockets.on('connection', (ws) => {
+    ws.on('message', () => { seen.messages += 1; });
+    ws.on('close', () => { seen.closed = true; });
+  });
+  const fixture = await startRelayFixture((_req, res) => res.writeHead(404).end(), {
+    onUpgrade: (req, socket, head) => sockets.handleUpgrade(req, socket, head, (ws) => sockets.emit('connection', ws, req)),
+  });
+  cleanups.push(() => {
+    for (const ws of sockets.clients) ws.terminate();
+    sockets.close();
+    return fixture.close();
+  });
+  return { fixture, seen };
+};
+
+const openSocket = async (client) => {
+  const socket = client.openWebSocket('/api/terminal/ws?oc_url_token=t');
+  await new Promise((resolve, reject) => {
+    socket.onopen = resolve;
+    socket.onclose = (event) => reject(new Error(`closed ${event.code}`));
+  });
+  socket.onclose = null;
+  return socket;
+};
+
+describe('aborting a relay stream', () => {
+  it('drops the stream\'s frames that were not encrypted yet, so the abort is not queued behind them', async () => {
+    const { fixture, seen } = await startEcho();
+    const wire = holdableWire();
+    const client = createRelayTunnelClient({ ...fixture.route, appVersion: '9.9.9', platform: 'test-hub', createWireSocket: wire.create });
+    cleanups.push(() => client.close());
+    const socket = await openSocket(client);
+    wire.holding = true;
+    const chunk = 'x'.repeat(32 * 1024);
+    for (let index = 0; index < 200; index += 1) socket.send(chunk);
+    socket.abort('stalled');
+    for (let index = 0; index < 50; index += 1) await tick();
+    expect(wire.held.length).toBeLessThan(10);
+    wire.release();
+    while (!seen.closed) await tick();
+    expect(seen.messages).toBeLessThan(10);
+  });
+
+  it('resets the tunnel when the abort cannot leave the wire in time', async () => {
+    const { fixture } = await startEcho();
+    const wire = holdableWire();
+    const client = createRelayTunnelClient({ ...fixture.route, appVersion: '9.9.9', platform: 'test-hub', createWireSocket: wire.create, abortDeliveryMs: 50 });
+    cleanups.push(() => client.close());
+    const socket = await openSocket(client);
+    wire.holding = true;
+    socket.send('x'.repeat(1024));
+    const reset = new Promise((resolve) => {
+      client.subscribeStatus((status) => { if (status.state !== 'connected') resolve(status); });
+    });
+    socket.abort('stalled');
+    expect((await reset).lastError).toContain('stream abort');
+  });
+});

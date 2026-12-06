@@ -619,3 +619,26 @@ describe('clearing handled notifications from the phones', () => {
     expect(JSON.parse(requests[0].body)).toEqual({ aps: { 'content-available': 1 }, clear: 'ready-ses_1', badge: 0 });
   });
 });
+
+describe('an APNs push the hub must send before a deadline', () => {
+  it('is not posted to the relay once the deadline passed while the request was prepared', async () => {
+    const fetchMock = vi.fn(async (url) => (isRegister([url]) ? jsonResponse({ ok: true }) : jsonResponse({ results: [{ token: 'tokenA', ok: true }] })));
+    vi.stubGlobal('fetch', fetchMock);
+    process.env.OPENCHAMBER_PUSH_RELAY_URL = 'https://relay.test/v1/push/send';
+    const fsPromises = createMemoryFs();
+    const runtime = createApnsRuntime(makeDeps({ fsPromises }));
+    await runtime.addOrUpdateApnsToken('s1', 'tokenA');
+    const clock = { now: Date.now() };
+    vi.spyOn(Date, 'now').mockImplementation(() => clock.now);
+    const readFile = fsPromises.readFile.getMockImplementation();
+    fsPromises.readFile.mockImplementation(async (...args) => { clock.now += 5_000; return readFile(...args); });
+    try {
+      expect(await runtime.sendApnsToAllUiSessions({ title: 't', body: 'b', tag: 'x' }, { deadlineAt: clock.now + 1_000 })).toBe(false);
+      expect(fetchMock.mock.calls.filter(isSend)).toHaveLength(0);
+      expect(await runtime.sendApnsToAllUiSessions({ title: 't', body: 'b', tag: 'x' }, { deadlineAt: clock.now + 60_000 })).toBe(true);
+      expect(fetchMock.mock.calls.filter(isSend)).toHaveLength(1);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+});

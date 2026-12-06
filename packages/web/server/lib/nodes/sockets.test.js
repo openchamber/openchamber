@@ -458,44 +458,162 @@ describe('terminating a relay socket', () => {
   });
 });
 
-describe('joinSockets', () => {
-  it('sends the next message only after the previous one drained, pausing the side it reads from', async () => {
-    const client = fakeClient();
-    const releases = [];
-    const delivered = [];
-    const upstream = fakeUpstream({ send: (message) => new Promise((resolve) => { delivered.push(message.data); releases.push(resolve); }) });
-    joinSockets(client, upstream);
-    for (const text of ['one', 'two', 'three']) client.emit('message', Buffer.from(text), false);
-    await tick();
-    expect(delivered).toEqual(['one']);
-    expect(client.paused).toBe(3);
-    expect(client.resumed).toBe(0);
-    releases[0]();
-    await tick();
-    expect(delivered).toEqual(['one', 'two']);
-    releases[1]();
-    await tick();
-    releases[2]();
-    await tick();
-    expect(delivered).toEqual(['one', 'two', 'three']);
-    expect(client.resumed).toBe(1);
-  });
-
-  it('tears both sides down when sends stall in both directions, and drops them for good if the close is not read', async () => {
+describe('joinSockets as a state machine', () => {
+  const harness = ({ maxQueuedBytes } = {}) => {
+    const log = [];
     const timers = manualTimers();
-    const client = fakeClient({ sendHangs: true });
-    const upstream = fakeUpstream({ send: () => new Promise(() => undefined) });
-    joinSockets(client, upstream, timers);
-    client.emit('message', Buffer.from('to the machine'), false);
-    upstream.emit({ data: 'to the client', binary: false });
-    await tick();
-    timers.fire();
-    await tick();
-    expect(upstream.terminated).toBe(1);
-    expect(upstream.closes).toEqual([]);
-    expect(client.closes).toEqual([1011]);
-    timers.fire();
-    expect(client.terminated).toBe(1);
+    const clientSends = [];
+    const machineSends = [];
+    const client = Object.assign(new EventEmitter(), {
+      got: [],
+      pause() { log.push('client.pause'); },
+      resume() { log.push('client.resume'); },
+      send(data, _options, callback) { this.got.push(String(data)); clientSends.push(callback); },
+      close(code) { log.push(`client.close ${code}`); },
+      terminate() { log.push('client.terminate'); },
+    });
+    const listeners = { message: null, close: null };
+    const upstream = {
+      protocol: '',
+      got: [],
+      send(message) { this.got.push(String(message.data)); return new Promise((resolve, reject) => { machineSends.push({ resolve, reject }); }); },
+      close(code) { log.push(`machine.close ${code}`); },
+      terminate() { log.push('machine.terminate'); },
+      onMessage: (listener) => { listeners.message = listener; },
+      onClose: (listener) => { listeners.close = listener; },
+      pause() { log.push('machine.pause'); },
+      resume() { log.push('machine.resume'); },
+    };
+    const limits = { ...timers };
+    if (maxQueuedBytes !== undefined) limits.maxQueuedBytes = maxQueuedBytes;
+    const join = joinSockets(client, upstream, limits);
+    const actions = {
+      clientSays: (text) => client.emit('message', Buffer.from(text), false),
+      machineSays: (text) => listeners.message({ data: text, binary: false }),
+      clientCloses: (code) => client.emit('close', code, Buffer.from('')),
+      machineCloses: (code) => listeners.close(code, ''),
+      clientTakes: () => clientSends.shift()(),
+      clientRefuses: () => clientSends.shift()(new Error('closing')),
+      machineTakes: () => machineSends.shift().resolve(),
+      machineRefuses: () => machineSends.shift().reject(new Error('The machine\'s socket is closed')),
+      deadlines: () => timers.fire(),
+    };
+    return { log, client, upstream, join, actions };
+  };
+
+  const open = { client: 'open', machine: 'open' };
+  const cases = [
+    {
+      name: 'the machine closes after its output: the output, then its close code, reach the client',
+      steps: [['machineSays', 'out'], ['machineCloses', 1000], ['clientTakes']],
+      client: ['out'], machine: [],
+      calls: ['machine.pause', 'client.close 1000'],
+      state: { endpoints: { client: 'closing', machine: 'closed' }, directions: { toMachine: 'closed', toClient: 'closed' } },
+    },
+    {
+      name: 'the machine in CLOSING refuses browser input: a one-way stop, its last output still drains, then its own close code',
+      steps: [['machineSays', 'last'], ['clientSays', 'typed'], ['machineRefuses'], ['machineCloses', 1000], ['clientTakes']],
+      client: ['last'], machine: ['typed'],
+      calls: ['machine.pause', 'client.pause', 'client.resume', 'machine.resume', 'machine.close 1011', 'client.close 1000'],
+      state: { endpoints: { client: 'closing', machine: 'closed' }, directions: { toMachine: 'closed', toClient: 'closed' } },
+    },
+    {
+      name: 'the client closes: input already queued reaches the machine before the close',
+      steps: [['clientSays', 'a'], ['clientCloses', 1001], ['machineTakes']],
+      client: [], machine: ['a'],
+      calls: ['client.pause', 'machine.close 1001'],
+      state: { endpoints: { client: 'closed', machine: 'closing' }, directions: { toMachine: 'closed', toClient: 'closed' } },
+    },
+    {
+      name: 'a stalled machine is terminated at once and the client gets 1011',
+      steps: [['clientSays', 'a'], ['deadlines']],
+      client: [], machine: ['a'],
+      calls: ['client.pause', 'machine.terminate', 'client.resume', 'client.close 1011'],
+      state: { endpoints: { client: 'closing', machine: 'closed' }, directions: { toMachine: 'closed', toClient: 'closed' } },
+    },
+    {
+      name: 'a stalled client is terminated at once and the machine gets 1011',
+      steps: [['machineSays', 'a'], ['deadlines']],
+      client: ['a'], machine: [],
+      calls: ['machine.pause', 'client.terminate', 'machine.resume', 'machine.close 1011'],
+      state: { endpoints: { client: 'closed', machine: 'closing' }, directions: { toMachine: 'closed', toClient: 'closed' } },
+    },
+    {
+      name: 'a queue toward the client past its bound terminates the client',
+      limits: { maxQueuedBytes: 4 },
+      steps: [['machineSays', 'abc'], ['machineSays', 'def']],
+      client: ['abc'], machine: [],
+      calls: ['machine.pause', 'client.terminate', 'machine.resume', 'machine.close 1011'],
+      state: { endpoints: { client: 'closed', machine: 'closing' }, directions: { toMachine: 'closed', toClient: 'closed' } },
+    },
+    {
+      name: 'a survivor that never finishes closing is terminated once, and never again',
+      steps: [['machineCloses', 1000], ['deadlines'], ['deadlines']],
+      client: [], machine: [],
+      calls: ['client.close 1000', 'client.terminate'],
+      state: { endpoints: { client: 'closed', machine: 'closed' }, directions: { toMachine: 'closed', toClient: 'closed' } },
+    },
+    {
+      name: 'a survivor that finishes closing has its deadline cleared',
+      steps: [['machineCloses', 1000], ['clientCloses', 1000], ['deadlines']],
+      client: [], machine: [],
+      calls: ['client.close 1000'],
+      state: { endpoints: { client: 'closed', machine: 'closed' }, directions: { toMachine: 'closed', toClient: 'closed' } },
+    },
+    {
+      name: 'a stalled endpoint dropped by its stall is not terminated again by any later deadline',
+      steps: [['clientSays', 'a'], ['deadlines'], ['clientCloses', 1000], ['deadlines'], ['machineTakes']],
+      client: [], machine: ['a'],
+      calls: ['client.pause', 'machine.terminate', 'client.resume', 'client.close 1011'],
+      state: { endpoints: { client: 'closed', machine: 'closed' }, directions: { toMachine: 'closed', toClient: 'closed' } },
+    },
+    {
+      name: 'a client paused behind a machine that died is resumed before it is asked to close',
+      steps: [['clientSays', 'a'], ['machineCloses', 1006]],
+      client: [], machine: ['a'],
+      calls: ['client.pause', 'client.resume', 'client.close 1000'],
+      state: { endpoints: { client: 'closing', machine: 'closed' }, directions: { toMachine: 'closed', toClient: 'closed' } },
+    },
+    {
+      name: 'a client refusing a write is asked to close; the machine stays open until the client\'s close arrives',
+      steps: [['machineSays', 'a'], ['clientRefuses']],
+      client: ['a'], machine: [],
+      calls: ['machine.pause', 'machine.resume', 'client.close 1011'],
+      state: { endpoints: { client: 'closing', machine: 'open' }, directions: { toMachine: 'open', toClient: 'closed' } },
+    },
+    {
+      name: 'then the client\'s close reaches the machine with a code it may send',
+      steps: [['machineSays', 'a'], ['clientRefuses'], ['clientCloses', 1006]],
+      client: ['a'], machine: [],
+      calls: ['machine.pause', 'machine.resume', 'client.close 1011', 'machine.close 1000'],
+      state: { endpoints: { client: 'closed', machine: 'closing' }, directions: { toMachine: 'closed', toClient: 'closed' } },
+    },
+    {
+      name: 'nothing is written toward a peer that closed, or from a source that closed',
+      steps: [['machineCloses', 1000], ['machineSays', 'late'], ['clientSays', 'late']],
+      client: [], machine: [],
+      calls: ['client.close 1000'],
+      state: { endpoints: { client: 'closing', machine: 'closed' }, directions: { toMachine: 'closed', toClient: 'closed' } },
+    },
+    {
+      name: 'both open: messages pass in order, one at a time, and nothing closes',
+      steps: [['clientSays', 'a'], ['clientSays', 'b'], ['machineTakes'], ['machineTakes']],
+      client: [], machine: ['a', 'b'],
+      calls: ['client.pause', 'client.resume'],
+      state: { endpoints: open, directions: { toMachine: 'open', toClient: 'open' } },
+    },
+  ];
+
+  it.each(cases)('$name', async ({ steps, limits, client: toClient, machine: toMachine, calls, state }) => {
+    const { log, client, upstream, join, actions } = harness(limits);
+    for (const [action, argument] of steps) {
+      actions[action](argument);
+      await tick();
+    }
+    expect(client.got).toEqual(toClient);
+    expect(upstream.got).toEqual(toMachine);
+    expect(log).toEqual(calls);
+    expect(join.state()).toEqual(state);
   });
 
   it('drops a stalled relay stream at once with an abort, not a close queued behind the stalled data', async () => {
@@ -512,41 +630,6 @@ describe('joinSockets', () => {
     expect(socket.aborted).toHaveLength(1);
     expect(socket.closed).toEqual([]);
     expect(client.closes).toEqual([1011]);
-  });
-
-  it('lets the machine\'s last output reach the client after the machine closed, even when a write toward the machine then fails', async () => {
-    const client = fakeClient({ sendHangs: true });
-    const toMachine = [];
-    const upstream = fakeUpstream({ send: () => new Promise((_resolve, reject) => { toMachine.push(reject); }) });
-    const releases = [];
-    client.send = (data, _options, callback) => { client.sent.push(data); releases.push(callback); };
-    joinSockets(client, upstream);
-    client.emit('message', Buffer.from('typed'), false);
-    await tick();
-    expect(toMachine).toHaveLength(1);
-    upstream.emit({ data: 'last output', binary: false });
-    upstream.end(1000, 'exited');
-    await tick();
-    toMachine.shift()(new Error('the machine is gone'));
-    await tick();
-    expect(client.closes).toEqual([]);
-    releases.shift()();
-    await tick();
-    expect(client.sent).toEqual(['last output']);
-    expect(client.closes).toEqual([1000]);
-    expect(upstream.closes).toEqual([]);
-  });
-
-  it('closes a side that cannot be paused once its queue passes the bound', async () => {
-    const client = fakeClient({ sendHangs: true });
-    const upstream = fakeUpstream({ send: async () => undefined });
-    joinSockets(client, upstream, { maxQueuedBytes: 10 });
-    upstream.emit({ data: Buffer.alloc(6), binary: true });
-    upstream.emit({ data: Buffer.alloc(6), binary: true });
-    await tick();
-    expect(client.terminated).toBe(1);
-    expect(client.closes).toEqual([]);
-    expect(upstream.closes).toEqual([1011]);
   });
 });
 

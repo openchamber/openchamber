@@ -106,3 +106,27 @@ describe('push subscription persistence', () => {
     expect(Object.values(stored.subscriptionsBySession).flat().map((entry) => entry.endpoint)).toEqual(['https://push.test/b']);
   });
 });
+
+describe('a push the hub must send before a deadline', () => {
+  it('is not dispatched once the deadline passed while the recipients were looked up', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+    const sendNotification = vi.fn(async () => {});
+    const store = { version: 1, subscriptionsBySession: { s1: [{ endpoint: 'https://push.test/1', p256dh: 'p', auth: 'a' }] } };
+    const runtime = createPushRuntime({
+      fsPromises: { mkdir: vi.fn(async () => {}), readFile: vi.fn(async () => JSON.stringify(store)), writeFile: vi.fn(async () => {}) },
+      path: { dirname: () => '/tmp' },
+      loadWebPush: async () => {
+        vi.setSystemTime(Date.now() + 5_000);
+        return { generateVAPIDKeys: vi.fn(() => ({ publicKey: 'public', privateKey: 'private' })), sendNotification, setVapidDetails: vi.fn() };
+      },
+      PUSH_SUBSCRIPTIONS_FILE_PATH: '/tmp/push-subscriptions.json',
+      readSettingsFromDiskMigrated: vi.fn(async () => ({ vapidKeys: { publicKey: 'public', privateKey: 'private' } })),
+      updateSettingsFromDisk: vi.fn(async (mutate) => mutate({})),
+    });
+    expect(await runtime.sendPushToAllUiSessions({ title: 't' }, { deadlineAt: Date.now() + 1_000 })).toBe(false);
+    expect(sendNotification).not.toHaveBeenCalled();
+    expect(await runtime.sendPushToAllUiSessions({ title: 't' }, { deadlineAt: Date.now() + 60_000 })).toBe(true);
+    expect(sendNotification).toHaveBeenCalledTimes(1);
+  });
+});
