@@ -1064,7 +1064,7 @@ export function DesktopHostSwitcherDialog({
             onClick={openRemoteInstancesSettings}
           >
             <Icon name="add" className="h-4 w-4" />
-            <span className="typography-ui-label">{t('desktopHostSwitcher.actions.addInstance')}</span>
+            <span className="typography-ui-label">{t('settings.machines.add.title')}</span>
           </button>
         </div>
 

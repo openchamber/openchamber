@@ -13,6 +13,8 @@ export interface RelayIdentity {
   serverId: string;
   hostEncPubJwk: RelayPublicJwk;
   hostEncPrivateKey: CryptoKey;
+  signingPublicJwk: RelayPublicJwk;
+  sign: (message: string) => string;
   signRelayAuth: (role: string, connectionId?: string | null) => { ts: number; sig: string; pk: string };
 }
 
@@ -49,6 +51,8 @@ export const createRelayIdentityRuntime = (deps: RelaySigningDependencies) => {
       serverId,
       hostEncPubJwk: encryption.publicJwk,
       hostEncPrivateKey,
+      signingPublicJwk: signing.publicJwk,
+      sign: (message) => signRelayMessage({ crypto }, signing.privateKey, message),
       signRelayAuth,
     };
     cachedGeneration = generation;

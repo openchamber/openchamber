@@ -946,7 +946,6 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
 
   const remoteChildren = createRemoteChildren({
     reserveSlot: () => (machineWork ? machineWork.reserveSlot() : Promise.reject(new OpenChamberControlError('Agent slots are not kept on this server', 503))),
-    prepareDirectory: (directory) => machineWork?.prepareDirectory(directory) ?? Promise.resolve(),
     register: (entry) => (dispatchResults ? dispatchResults.register(entry) : Promise.reject(new OpenChamberControlError('Returning a session result is not available on this server', 503))),
     unregister: (id) => dispatchResults?.unregister(id) ?? Promise.resolve(),
     readSession: async (sessionID) => assertSessionExists(await getClient(), sessionID),

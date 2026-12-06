@@ -78,7 +78,13 @@ const carryCandidatesSchema = z.object({
   truncated: z.boolean(),
 });
 const checkoutSchema = z.object({ directory: z.string(), name: z.string() });
-const projectMatchSchema = z.object({ identity: z.string(), checkouts: z.array(checkoutSchema), routeIsSecure: z.boolean(), kept: z.boolean().default(false) });
+const projectMatchSchema = z.object({
+  identity: z.string(),
+  checkouts: z.array(checkoutSchema),
+  routeIsSecure: z.boolean(),
+  kept: z.boolean().default(false),
+  fileSealError: z.enum(['machine_key_changed', 'unavailable']).optional(),
+});
 const sentProjectSchema = z.object({ directory: z.string(), key: z.string(), identity: z.string(), cloned: z.boolean(), written: z.number(), kept: z.array(z.string()).default([]) });
 const movePlanSchema = z.object({
   identity: z.string(),
@@ -89,10 +95,11 @@ const movePlanSchema = z.object({
   uncommitted: z.boolean(),
   newFiles: z.array(z.string()),
   routeIsSecure: z.boolean(),
+  sourceRouteIsSecure: z.boolean().default(true),
   checkouts: z.array(checkoutSchema),
 });
 const movedSchema = z.object({
-  nodeId: z.string(), machine: z.string(), sessionId: z.string(), directory: z.string(), key: z.string(), at: z.number(), pushed: z.boolean(),
+  nodeId: z.string().nullable(), machine: z.string(), sessionId: z.string(), directory: z.string(), key: z.string(), at: z.number(), pushed: z.boolean(),
 });
 
 export type CarryCandidate = z.infer<typeof carryCandidatesSchema>['files'][number];
@@ -106,10 +113,16 @@ export const matchProjectOnMachine = (id: string, directory: string, signal?: Ab
 export const sendProjectToMachine = (id: string, body: { directory: string; files: string[]; target: { kind: 'existing'; directory: string } | { kind: 'clone' } }) => (
   request(`${machinePath(id)}/projects/send`, sentProjectSchema, { method: 'POST', body: JSON.stringify(body) })
 );
-export const planSessionMove = (id: string, sessionId: string, signal?: AbortSignal) => request(`${machinePath(id)}/sessions/${encodeURIComponent(sessionId)}/move`, movePlanSchema, { signal });
-export const moveSessionToMachine = (id: string, sessionId: string, body: { projectDirectory: string; push: boolean }) => (
-  request(`${machinePath(id)}/sessions/${encodeURIComponent(sessionId)}/move`, movedSchema, { method: 'POST', body: JSON.stringify(body) })
+const sessionMovePath = (target: string, sessionId: string, source: string | null) =>
+  `${machinePath(target)}/sessions/${encodeURIComponent(sessionId)}/move${source ? `?source=${encodeURIComponent(source)}` : ''}`;
+
+export const planSessionMove = (id: string, sessionId: string, source: string | null, signal?: AbortSignal) => request(sessionMovePath(id, sessionId, source), movePlanSchema, { signal });
+export const moveSessionToMachine = (id: string, sessionId: string, source: string | null, body: { projectDirectory: string; push: boolean }) => (
+  request(sessionMovePath(id, sessionId, source), movedSchema, { method: 'POST', body: JSON.stringify(body) })
 );
+const redirectSchema = z.object({ redirect: z.object({ sessionId: z.string(), machine: z.string(), key: z.string().nullable() }).nullable() });
+export const readSessionMoveRedirect = async (id: string) =>
+  (await request(`${nodesPath}/session-moves/${encodeURIComponent(id)}`, redirectSchema)).redirect;
 
 const movedToSchema = z.object({
   nodeId: z.string(), machine: z.string(), sessionId: z.string(), directory: z.string(), key: z.string(), at: z.number(),

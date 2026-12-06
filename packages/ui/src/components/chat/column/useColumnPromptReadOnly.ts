@@ -57,5 +57,5 @@ export const useColumnPromptReadOnly = ({
     const messageSelectionActive = useMessageSelecting(currentSessionId);
     useEndMessageSelectionOnLeave(currentSessionId);
 
-    return { spaceArchive, movedTo, promptReadOnly, messageSelectionActive };
+    return { spaceArchive, promptReadOnly, messageSelectionActive };
 };

@@ -1,8 +1,8 @@
 import React from 'react';
 
-import { matchProjectOnMachine, readCarryCandidates, type CarryCandidate, type MachineCheckout } from '@/lib/locations/machine-work-api';
+import { matchProjectOnMachine, readCarryCandidates, type CarryCandidate } from '@/lib/locations/machine-work-api';
 
-type SendProjectChoices = { identity: string; checkouts: MachineCheckout[]; routeIsSecure: boolean; kept: boolean; files: CarryCandidate[]; truncated: boolean };
+type SendProjectChoices = Awaited<ReturnType<typeof matchProjectOnMachine>> & { files: CarryCandidate[]; truncated: boolean };
 
 const defaultPicks = (target: string, files: CarryCandidate[]) =>
   new Set(target === 'clone' ? files.filter((file) => file.suggested).map((file) => file.path) : []);

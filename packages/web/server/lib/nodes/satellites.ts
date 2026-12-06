@@ -2,13 +2,14 @@ import crypto from 'node:crypto';
 
 import { z } from 'zod';
 
-import { copiedProjectFilesSchema, MAX_PROJECT_FILES, MAX_PROJECT_FILE_BYTES, MAX_PROJECT_FILES_TOTAL_BYTES, NON_REPLACING_PROJECT_FILES_ROUTE, relativeProjectPath } from '../node-self/project-files.js';
+import { PROJECT_FILES_SEAL_PURPOSE, SEALED_PROJECT_FILES_ROUTE } from '../node-self/file-seal.js';
+import { copiedProjectFilesSchema, MAX_PROJECT_FILES, MAX_PROJECT_FILE_BYTES, MAX_PROJECT_FILES_TOTAL_BYTES, relativeProjectPath } from '../node-self/project-files.js';
 import { MAX_SATELLITE_PROJECTS, SATELLITE_STATES } from '../node-self/satellite.js';
 import { parseSatelliteUrl, satelliteRemoteOf } from '../node-self/satellite-url.js';
 import type { RepositoryRemote } from '../projects/repository-identity.js';
 import type { JsonValue } from '../event-stream/contracts.js';
 import type { NodeRecord } from './registry.js';
-import { INSECURE_FILE_ROUTE } from './route-privacy.js';
+import { MachineFileSealError, type PrepareMachineFileSeal } from './file-sealing.js';
 
 const CALL_TIMEOUT_MS = 30_000;
 const FILES_TIMEOUT_MS = 60_000;
@@ -81,8 +82,8 @@ export interface SatelliteSources {
   known: () => Promise<NodeRecord[]>;
   update: (nodeId: string, change: (node: NodeRecord) => NodeRecord) => Promise<NodeRecord | null>;
   reported: (nodeId: string) => SatelliteStatusEntry[] | null;
-  routeIsSecure: (node: NodeRecord) => boolean;
-  callJson: (nodeId: string, request: { method: string; path: string; body?: object; timeoutMs: number }, options?: { requireSecureRoute?: boolean }) => Promise<JsonValue | null>;
+  prepareMachineFileSeal: PrepareMachineFileSeal;
+  callJson: (nodeId: string, request: { method: string; path: string; body?: object; timeoutMs: number }) => Promise<JsonValue | null>;
   readRemotes: (directory: string) => Promise<RepositoryRemote[]>;
   readPrefix: (directory: string) => Promise<string | null>;
   sourceDirectory: (directory: string) => Promise<string | null>;
@@ -180,7 +181,9 @@ export function createSatelliteBindings(sources: SatelliteSources) {
     byProject.set(binding.identity, { key, directory, delivery: { state: 'pending' } });
     try {
       if (sources.isFilesBlocked()) return refuseAll(sources.filesBlockedMessage);
-      const answer = copiedProjectFilesSchema.safeParse(await sources.callJson(nodeId, { method: 'POST', path: NON_REPLACING_PROJECT_FILES_ROUTE, body: { directory, files: payload }, timeoutMs: FILES_TIMEOUT_MS }, { requireSecureRoute: true }));
+      const seal = await sources.prepareMachineFileSeal(nodeId);
+      const body = await seal({ directory, files: payload }, PROJECT_FILES_SEAL_PURPOSE);
+      const answer = copiedProjectFilesSchema.safeParse(await sources.callJson(nodeId, { method: 'POST', path: SEALED_PROJECT_FILES_ROUTE, body, timeoutMs: FILES_TIMEOUT_MS }));
       const written = new Set(answer.data?.written);
       const kept = new Set(answer.data?.kept);
       const missing = files.filter((file) => !written.has(file.payload.path) && !kept.has(file.payload.path));
@@ -189,7 +192,8 @@ export function createSatelliteBindings(sources: SatelliteSources) {
       }
       byProject.set(binding.identity, { key, directory, digest, delivery: { state: 'delivered', kept: files.filter((file) => kept.has(file.payload.path)).map((file) => file.relative) } });
     } catch (error) {
-      if (error instanceof SatelliteError && error.statusCode < 500) return refuseAll(error.message, error.code === 'insecure_route' ? error.code : undefined);
+      if (error instanceof MachineFileSealError) return refuseAll(error.message, error.code === 'insecure_route' ? error.code : undefined);
+      if (error instanceof SatelliteError && error.statusCode < 500) return refuseAll(error.message);
       throw error;
     }
   };
@@ -261,7 +265,12 @@ export function createSatelliteBindings(sources: SatelliteSources) {
     const binding: SatelliteBinding = { ...remote, sourceDirectory, sourcePrefix, files: await checkFiles(sourceDirectory, files) };
     const node = await nodeOf(nodeId);
     if (!node) throw new SatelliteError('node_not_found', 'There is no such machine', 404);
-    if (binding.files.length && !sources.routeIsSecure(node)) throw new SatelliteError('insecure_route', INSECURE_FILE_ROUTE, 409);
+    if (binding.files.length) {
+      await sources.prepareMachineFileSeal(nodeId).catch((error) => {
+        if (error instanceof MachineFileSealError) throw new SatelliteError(error.code, error.message, error.status);
+        throw error;
+      });
+    }
     const updated = await sources.update(nodeId, (node) => {
       const satellite = [...bindingsOf(node).filter((entry) => entry.identity !== identity), binding];
       if (satellite.filter((binding) => !binding.removing).length > MAX_SATELLITE_PROJECTS) throw new SatelliteError('too_many_satellites', 'This machine already keeps 50 projects ready');

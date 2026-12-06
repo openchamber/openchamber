@@ -15,13 +15,14 @@ export const MAX_CARRIED_TOTAL_BYTES = 8 * 1024 * 1024;
 
 const registerSchema = z.object({ directory: z.string().min(1).max(4096), label: z.string().trim().max(200).optional() });
 const fileSchema = z.object({ path: z.string().min(1).max(1024), content: z.string(), mode: z.number().int().min(0).max(0o777).optional() });
+export const moveFilesSchema = z.array(fileSchema).max(500);
 const filesSchema = z.object({ directory: z.string().min(1).max(4096), files: z.array(fileSchema).max(500) });
-const prepareSchema = z.object({
+export const prepareSchema = z.object({
   directory: z.string().min(1).max(4096),
   branch: z.string().trim().min(1).max(250).nullable(),
   commit: z.string().regex(/^[0-9a-f]{40}$/),
   patch: z.string().nullable(),
-  untracked: z.array(fileSchema).max(500),
+  untracked: moveFilesSchema,
 });
 
 export class IntakeError extends Error {
@@ -136,6 +137,14 @@ const fetchFailureText = async (project: string, stderr: string) => {
 };
 
 export const prepareCheckout = async (input: z.infer<typeof prepareSchema>) => {
+  const patch = input.patch ? Buffer.from(input.patch, 'base64') : null;
+  const files = input.untracked.map((file) => ({ ...file, bytes: Buffer.from(file.content, 'base64') }));
+  let bytes = patch?.length ?? 0;
+  for (const file of files) {
+    if (file.bytes.length > MAX_CARRIED_FILE_BYTES) throw new IntakeError('file_too_large', `${file.path} is larger than 1 MB`, 413);
+    bytes += file.bytes.length;
+  }
+  if (bytes > MAX_CARRIED_TOTAL_BYTES) throw new IntakeError('files_too_large', 'The uncommitted changes add up to more than 8 MB', 413);
   const project = path.resolve(input.directory);
   if (!await isGitRoot(project)) throw new IntakeError('not_a_repository', `${project} is not a repository root there`, 400);
   const fetched = await git(project, ['fetch', '--quiet', 'origin']);
@@ -169,6 +178,20 @@ export const prepareCheckout = async (input: z.infer<typeof prepareSchema>) => {
   }
   const carriesWork = Boolean(input.patch) || input.untracked.length > 0;
   if (carriesWork && !await isClean(directory)) {
+    const patch = await git(directory, ['diff', '--binary', 'HEAD']);
+    const untracked = await git(directory, ['ls-files', '--others', '--exclude-standard', '-z']);
+    const names = untracked.stdout.split('\0').filter(Boolean);
+    if (patch.success && untracked.success && Buffer.from(patch.stdout).toString('base64') === (input.patch ?? '')
+      && names.length === input.untracked.length && names.every((name) => input.untracked.some((file) => file.path === name))) {
+      const matches = await Promise.all(files.map(async (file) => {
+        const target = insideRoot(directory, file.path);
+        await assertRealPathInside(directory, target, file.path);
+        const stats = await fs.lstat(target);
+        return stats.isFile() && (file.mode === undefined || (stats.mode & 0o777) === file.mode)
+          && (await fs.readFile(target)).equals(file.bytes);
+      }));
+      if (matches.every(Boolean)) return { directory: directory.replace(/\\/g, '/') };
+    }
     throw new IntakeError('checkout_dirty', `The checkout at ${directory} has changes of its own; commit or stash them there first`);
   }
   for (const file of input.untracked) {
@@ -176,18 +199,24 @@ export const prepareCheckout = async (input: z.infer<typeof prepareSchema>) => {
     if (await fs.lstat(target).catch(() => null)) throw new IntakeError('file_exists', `${file.path} already exists there`);
     await assertRealPathInside(directory, target, file.path);
   }
-  if (input.patch) {
-    const check = await git(directory, ['apply', '--check', '--binary', '--whitespace=nowarn', '-'], Buffer.from(input.patch, 'base64').toString('utf8'));
+  if (patch) {
+    const check = await git(directory, ['apply', '--check', '--binary', '--whitespace=nowarn', '-'], patch.toString('utf8'));
     if (!check.success) throw new IntakeError('patch_failed', `The uncommitted changes do not apply there: ${check.stderr.trim()}`);
-    const applied = await git(directory, ['apply', '--binary', '--whitespace=nowarn', '-'], Buffer.from(input.patch, 'base64').toString('utf8'));
+    const applied = await git(directory, ['apply', '--binary', '--whitespace=nowarn', '-'], patch.toString('utf8'));
     if (!applied.success) throw new IntakeError('patch_failed', `The uncommitted changes did not apply there: ${applied.stderr.trim()}`);
   }
-  for (const file of input.untracked) {
+  for (const file of files) {
     const target = insideRoot(directory, file.path);
     await assertRealPathInside(directory, target, file.path);
     await fs.mkdir(path.dirname(target), { recursive: true });
     await assertRealPathInside(directory, target, file.path);
-    await fs.writeFile(target, Buffer.from(file.content, 'base64'), { mode: file.mode ?? 0o644, flag: 'wx' });
+    const handle = await fs.open(target, 'wx', file.mode ?? 0o644);
+    try {
+      await handle.writeFile(file.bytes);
+      if (file.mode !== undefined) await handle.chmod(file.mode);
+    } finally {
+      await handle.close();
+    }
   }
   return { directory: directory.replace(/\\/g, '/') };
 };

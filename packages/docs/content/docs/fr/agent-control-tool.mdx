@@ -29,7 +29,7 @@ L’outil de contrôle liste les projets et les préférences de modèles, cherc
 
 ## Démarrer une session sur une autre machine
 
-[Ajoutez la machine](/fr/remote-instances/) et [préparez le projet dessus](/fr/projects-on-machines/). Demandez à l'agent de démarrer une session sur une machine nommée, par exemple `studio`. Donnez des chemins relatifs au projet. **Auto** choisit la machine admissible disposant du plus de places pour les agents et peut choisir cet ordinateur. Le résultat indique la machine choisie.
+[Ajoutez la machine](/fr/remote-instances/) et [préparez le projet dessus](/fr/projects-on-machines/). Demandez à l'agent de démarrer une session sur une machine nommée, par exemple `studio`. Donnez des chemins relatifs au projet. **Sélection automatique de machine** choisit la machine admissible disposant du plus de places pour les agents et peut choisir cet ordinateur. Le résultat indique la machine choisie.
 
 `session.create` utilise `target: { kind: 'node', node: 'studio' }` ou `target: { kind: 'auto' }`. Les [workflows](/fr/workflows/) peuvent aussi lancer des agents sur d'autres machines.
 

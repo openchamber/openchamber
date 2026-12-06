@@ -400,6 +400,7 @@ export const createRelayService = ({
     },
     getStatus,
     getServerId,
+    getRelayIdentity: identityRuntime.getRelayIdentity,
     resetIdentity,
     getPairingCandidate,
     getRouteCandidate,

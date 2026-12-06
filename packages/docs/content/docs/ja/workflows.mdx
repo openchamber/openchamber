@@ -98,7 +98,7 @@ return `Fixed the flaky tests found at ${checkedAt}.`
 
 ## 別のマシン上でエージェントを実行する
 
-[マシンを追加](/ja/remote-instances/)し、[プロジェクトを用意](/ja/projects-on-machines/)します。`agent(prompt, { target: { kind: 'node', node: 'studio' } })` の `studio` には **マシン** に表示される名前を指定します。`target: { kind: 'auto' }` は空き枠が最も多い対象マシンを選びます。このコンピューターも対象になります。
+[マシンを追加](/ja/remote-instances/)し、[プロジェクトを用意](/ja/projects-on-machines/)します。`agent(prompt, { target: { kind: 'node', node: 'studio' } })` の `studio` には **マシン** に表示される名前を指定します。`target: { kind: 'auto' }` は空き枠が最も多い対象マシンを選びます。このコンピューターも対象になります。 これは **マシンの自動選択** です。
 
 ファイルはプロジェクトからの相対パスで指定します。**進捗** には実行先が表示されます。`forkFrom` を使うときは `target` を省略します。フォークは元のエージェントと同じマシンで実行されます。
 

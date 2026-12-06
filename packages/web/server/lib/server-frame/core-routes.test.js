@@ -747,6 +747,14 @@ describe('core-routes', () => {
     });
   });
 
+  it('provides the signing identity for a pairing link with no relay candidate', async () => {
+    const serverId = 'a'.repeat(43);
+    const { app } = createPairingRouteApp({ getServerId: async () => serverId });
+    const response = await request(app).post('/api/client-auth/pairing/sessions')
+      .set('Host', 'runtime.example').send({ allowedClientKinds: ['hub'], includeRelay: false }).expect(201);
+    expect(response.body.server).toMatchObject({ serverId, candidates: [{ type: 'lan' }] });
+  });
+
   it('advertises the caller-supplied serverUrl first and keeps the request origin as a fallback candidate', async () => {
     const { app } = createPairingRouteApp();
 

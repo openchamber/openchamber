@@ -52,7 +52,8 @@ export function UseProjectOnMachineDialog({ directory, label, machineId = null, 
   const switchId = React.useId();
   const projectId = useProjectsStore((state) => state.projects.find((project) => normalizePath(project.path) === normalizePath(directory))?.id ?? null);
   const refusal = error instanceof MachineRequestError && error.code === 'insecure_route';
-  const routeIsSecure = loaded?.routeIsSecure === true && !refusal;
+  const keyChanged = loaded?.fileSealError === 'machine_key_changed' || error instanceof MachineRequestError && error.code === 'machine_key_changed';
+  const routeIsSecure = loaded?.routeIsSecure === true && !refusal && !keyChanged;
   const canSendFiles = filesAllowed && routeIsSecure;
   const noCheckoutYet = loaded?.kept && loaded.checkouts.length === 0;
   const setMachine = (entry: NodeMark | null) => {
@@ -124,7 +125,12 @@ export function UseProjectOnMachineDialog({ directory, label, machineId = null, 
   });
 
   const insecureText = machine ? t('machineWork.send.insecureRoute', { machine: machine.name }) : '';
-  const failureText = error && !refusal ? machineRequestErrorText(t, error, 'machineWork.failed').text : null;
+  let unavailableText = insecureText;
+  if (loaded?.fileSealError === 'unavailable') unavailableText = t('machineWork.failed');
+  if (keyChanged && machine) unavailableText = t('machineWork.send.keyChanged', { machine: machine.name });
+  const failureText = error && !refusal
+    ? keyChanged ? (loaded ? null : unavailableText) : machineRequestErrorText(t, error, 'machineWork.failed').text
+    : null;
   const readyKey = sent?.key ?? (satellite?.state === 'ready' && satellite.directory && machine ? nodeDirectoryKey(machine.id, satellite.directory) : null);
   const keptFiles = sent?.kept ?? satellite?.keptFiles ?? [];
 
@@ -214,8 +220,8 @@ export function UseProjectOnMachineDialog({ directory, label, machineId = null, 
                 </ScrollableOverlay>
               )}
               {loaded.truncated && <p className="typography-meta text-muted-foreground">{t('machineWork.send.filesTruncated')}</p>}
-              {!routeIsSecure ? <p className="typography-meta text-[var(--status-warning-text)]">{insecureText}</p>
-                : !filesAllowed ? <p className="typography-meta text-muted-foreground">{t('settings.machines.satellite.filesBlocked')}</p>
+              {!filesAllowed ? <p className="typography-meta text-muted-foreground">{t('settings.machines.satellite.filesBlocked')}</p>
+                : !routeIsSecure ? <p className="typography-meta text-[var(--status-warning-text)]">{unavailableText}</p>
                   : picked.size > 0 && <p className="typography-meta text-muted-foreground">{t('machineWork.send.filesNote')}</p>}
             </section>}
           </div>

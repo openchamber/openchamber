@@ -163,7 +163,7 @@ export function createMachineWork(dependencies: MachineWorkDependencies) {
         passed.push({ name: candidate.node.name, reason: 'its last slot was taken meanwhile' });
       }
     }
-    throw new OpenChamberControlError(`No machine can take this session now. ${passedOverText(passed) || 'No machine is registered and this computer is left out of Auto'}`, 503, { code: 'no_machine_free' });
+    throw new OpenChamberControlError(`No machine can take this session now. ${passedOverText(passed) || 'No machine is registered and this computer is left out of auto machine selection'}`, 503, { code: 'no_machine_free' });
   };
 
   const sessionCreate = async <Answer,>(input: ControlInput, context: MachineWorkContext, here: Here<Answer>) => {

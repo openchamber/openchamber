@@ -6,6 +6,8 @@ import { z } from 'zod';
 
 import { NodeError, failureCode, failureMessage, shortText } from './errors.js';
 import { parsePairingLink } from './pairing-link.js';
+import { verifyFileKeyAnswer } from './file-sealing.js';
+import { MACHINE_FILE_KEY_ROUTE, SEALED_PROJECT_FILES_CAPABILITY } from '../node-self/file-seal.js';
 import { installRemoteOpenChamber, listRemoteOpenChambers, shellQuote, startRemoteOpenChamber } from '../ssh/remote-openchamber.js';
 import type { RemoteOpenChamber, RunRemote } from '../ssh/remote-openchamber.js';
 import { ACCOUNT_API_URL_ENV, resolveAccountApiUrl } from '../openchamber-account/endpoint.js';
@@ -212,6 +214,10 @@ const enrollOver = async (route: NodeRoute, connection: RouteConnection, hub: Hu
     token: client.token,
     last: status ? { version: status.version, platform: status.platform, capabilities: status.capabilities } : { version: health.version ?? '', platform: '', capabilities: [] },
   };
+  if (status?.capabilities.includes(SEALED_PROJECT_FILES_CAPABILITY)) {
+    const proof = await sendToNode(connection, { path: MACHINE_FILE_KEY_ROUTE, headers: { authorization: `Bearer ${client.token}` }, timeoutMs: ENROLL_TIMEOUT_MS }).catch(() => null);
+    if (proof?.status === 200) enrollment.fileKey = await verifyFileKeyAnswer(proof.text, enrollment);
+  }
   return enrollment;
 };
 
@@ -271,7 +277,7 @@ export function createNodeEnrollment({ hubIdentity, context, installSpec }: { hu
       throw new NodeError('invalid_link', 'This link names no address or relay the hub can use');
     }
     const redeemOver = (route: NodeRoute) => withConnection(route, async (connection) => {
-      const enrollment = await enrollOver(route, connection, hub, () => redeemPairing(connection, pairing, hub), pairing.relayServerIds, 'pairing', pairing.label);
+      const enrollment = await enrollOver(route, connection, hub, () => redeemPairing(connection, pairing, hub), pairing.serverId ? [pairing.serverId] : pairing.relayServerIds, 'pairing', pairing.label);
       return withRelayFallback(enrollment, connection, relays[0] ?? null);
     });
     let lastError: Error | null = null;
@@ -328,7 +334,7 @@ export function createNodeEnrollment({ hubIdentity, context, installSpec }: { hu
     if (!pairing) throw new NodeError('enroll_failed', 'The machine handed out a link the hub cannot read');
     const route: NodeRoute = { kind: 'ssh', destination: destination.trim(), port };
     if (command) route.command = remoteCommand;
-    return withConnection(route, async (connection) => withRelayFallback(await enrollOver(route, connection, hub, () => redeemPairing(connection, pairing, hub), pairing.relayServerIds, 'ssh'), connection, pairing.relays.map(parseRelayRoute).find((route) => route !== null && context.relay.allows(route)) ?? null));
+    return withConnection(route, async (connection) => withRelayFallback(await enrollOver(route, connection, hub, () => redeemPairing(connection, pairing, hub), pairing.serverId ? [pairing.serverId] : pairing.relayServerIds, 'ssh'), connection, pairing.relays.map(parseRelayRoute).find((route) => route !== null && context.relay.allows(route)) ?? null));
   };
 
   const byExternal = async (request: ExternalEnrollRequest, hub: HubIdentity) => {

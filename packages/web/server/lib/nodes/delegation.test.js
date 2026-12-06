@@ -222,7 +222,7 @@ describe('starting a session on a machine', () => {
     const refusal = results.find((result) => result.status === 'rejected').reason;
     expect(refusal).toMatchObject({ statusCode: 503 });
     expect(refusal.message).toContain('island: its last slot was taken meanwhile');
-    expect(refusal.message).toContain('laptop: left out of Auto in Settings');
+    expect(refusal.message).toContain('laptop: excluded from auto machine selection in Settings');
     expect(hub.machines[ISLAND.id].sessions).toHaveLength(1);
     expect(hub.machines[ISLAND.id].controlCalls.every((call) => call.input.requireSlot === true)).toBe(true);
     expect(hub.machines[ISLAND.id].controlCalls[0].input.remoteOwner.chosenByAuto).toBe(true);
@@ -308,7 +308,7 @@ describe('Auto candidates', () => {
       { name: 'full', reason: 'all 2 slots are taken' },
       { name: 'quiet', reason: 'did not answer within 5 seconds' },
       { name: 'other-models', reason: 'does not offer a/b' },
-      { name: 'manual', reason: 'not used for Auto' },
+      { name: 'manual', reason: 'excluded from auto machine selection' },
     ]);
   });
 });

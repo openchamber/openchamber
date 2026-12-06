@@ -176,40 +176,50 @@ export function MachineRow({ machine, controls = [], onChange, onSetUpAccount, o
     }
   };
 
+  const summary = (
+    <span className="min-w-0 flex-1 space-y-0.5">
+      <span className="flex items-center gap-2">
+        <span dir="auto" className="truncate typography-ui-label" title={displayName}>{displayName}</span>
+        <span className={cn('shrink-0 rounded px-1.5 typography-micro', reachTone[reach])}>{reachText}</span>
+        {controls.some((entry) => entry.isDefault) && <span className="shrink-0 typography-micro text-muted-foreground">{t('desktopHostSwitcher.header.default')}</span>}
+        {satelliteSummary && (
+          <span className={cn('shrink-0 rounded px-1.5 typography-micro', satelliteTone[satelliteSummary])}>
+            {satelliteSummary === 'ready'
+              ? t(hub?.satellite.length === 1 ? 'settings.machines.satellite.readyOne' : 'settings.machines.satellite.readyMany', { count: hub?.satellite.length ?? 0 })
+              : satelliteSummary === 'removing' || satelliteSummary === 'sending_files' || satelliteSummary === 'files_refused'
+                ? t(`settings.machines.satellite.state.${satelliteSummary}`)
+                : t(`settings.machines.satellite.summary.${satelliteSummary}`)}
+          </span>
+        )}
+      </span>
+      {(details || error?.text) && (
+        <span className="block truncate typography-meta text-muted-foreground" title={hubDetails?.title || details}>
+          {error?.text && <span className="text-[var(--status-error-text)]" dir="auto">{error.text}{details && ' · '}</span>}
+          <bdi>{details}</bdi>
+        </span>
+      )}
+      {machine?.removal === 'pending' && <span dir="auto" className="block typography-meta text-[var(--status-warning-text)]">{t('settings.machines.removalPending', { name: displayName })}</span>}
+      {sshNotConnected && <span dir="auto" className="block typography-meta text-[var(--status-warning-text)]">{t('settings.machines.connectForSessions')}</span>}
+      {needsUpdate && <span dir="auto" className="block typography-meta text-[var(--status-warning-text)]">{t('settings.machines.updateForSessions', { name: displayName })}</span>}
+      {error?.diagnostic && <span className="block truncate typography-meta text-muted-foreground" dir="ltr" title={error.diagnostic}>{error.diagnostic}</span>}
+      <AccountWindowNotice action={accountWindow} name={displayName} />
+    </span>
+  );
+
   return (
     <Collapsible>
-      <div className="flex items-center gap-2 py-1.5">
-        <CollapsibleTrigger
-          disabled={!expandable}
-          className="group min-h-11 min-w-0 flex-1 justify-start gap-2 px-0 hover:bg-transparent"
-        >
-          <Icon name="arrow-right-s" className="size-4 shrink-0 text-muted-foreground group-data-[panel-open]:rotate-90 rtl:group-data-[panel-open]:-rotate-90 group-disabled:invisible" />
-          <span className="min-w-0 space-y-0.5">
-            <span className="flex items-center gap-2">
-              <span dir="auto" className="truncate typography-ui-label" title={displayName}>{displayName}</span>
-              <span className={cn('shrink-0 rounded px-1.5 typography-micro', reachTone[reach])}>{reachText}</span>
-              {controls.some((entry) => entry.isDefault) && <span className="shrink-0 typography-micro text-muted-foreground">{t('desktopHostSwitcher.header.default')}</span>}
-              {satelliteSummary && (
-                <span className={cn('shrink-0 rounded px-1.5 typography-micro', satelliteTone[satelliteSummary])}>
-                  {satelliteSummary === 'ready'
-                    ? t(hub?.satellite.length === 1 ? 'settings.machines.satellite.readyOne' : 'settings.machines.satellite.readyMany', { count: hub?.satellite.length ?? 0 })
-                    : satelliteSummary === 'removing' || satelliteSummary === 'sending_files' || satelliteSummary === 'files_refused'
-                      ? t(`settings.machines.satellite.state.${satelliteSummary}`)
-                      : t(`settings.machines.satellite.summary.${satelliteSummary}`)}
-                </span>
-              )}
-            </span>
-            <span className="block truncate typography-meta text-muted-foreground" title={hubDetails?.title || details}>
-              {error?.text && <span className="text-[var(--status-error-text)]" dir="auto">{error.text}{details && ' · '}</span>}
-              <bdi>{details}</bdi>
-            </span>
-            {machine?.removal === 'pending' && <span dir="auto" className="block typography-meta text-[var(--status-warning-text)]">{t('settings.machines.removalPending', { name: displayName })}</span>}
-            {sshNotConnected && <span dir="auto" className="block typography-meta text-[var(--status-warning-text)]">{t('settings.machines.connectForSessions')}</span>}
-            {needsUpdate && <span dir="auto" className="block typography-meta text-[var(--status-warning-text)]">{t('settings.machines.updateForSessions', { name: displayName })}</span>}
-            {error?.diagnostic && <span className="block truncate typography-meta text-muted-foreground" dir="ltr" title={error.diagnostic}>{error.diagnostic}</span>}
-            <AccountWindowNotice action={accountWindow} name={displayName} />
-          </span>
-        </CollapsibleTrigger>
+      <div className="flex min-h-11 items-center gap-2 py-1.5">
+        {expandable ? (
+          <CollapsibleTrigger className="group min-w-0 flex-1 justify-start gap-2 px-0 py-0 text-start hover:bg-transparent">
+            <Icon name="arrow-right-s" className="size-4 shrink-0 text-muted-foreground group-data-[panel-open]:rotate-90 rtl:group-data-[panel-open]:-rotate-90" />
+            {summary}
+          </CollapsibleTrigger>
+        ) : (
+          <>
+            <Icon name="computer" className="size-4 shrink-0 text-muted-foreground" />
+            {summary}
+          </>
+        )}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button type="button" size={isMobile ? 'icon' : 'xs'} variant="ghost" disabled={busy} aria-label={t('settings.machines.actions', { name: displayName })}>
@@ -252,9 +262,6 @@ export function MachineRow({ machine, controls = [], onChange, onSetUpAccount, o
             )}
             {machine && (primary || accountWindow) && <DropdownMenuSeparator />}
             {machine && <DropdownMenuItem onClick={() => { setName(displayName); setDialog('rename'); }}>{t('settings.machines.rename')}</DropdownMenuItem>}
-            {hub && online && hub.slots && (
-              <DropdownMenuItem onClick={() => { setSlotCount(hub.slots?.total ?? 1); setDialog('slots'); }}>{t('settings.machines.slotsEdit')}</DropdownMenuItem>
-            )}
             {hub && (
               <DropdownMenuCheckboxItem
                 checked={hub.auto}
@@ -268,6 +275,9 @@ export function MachineRow({ machine, controls = [], onChange, onSetUpAccount, o
                   <span className="block max-w-48 typography-meta text-muted-foreground">{t('settings.machines.autoInfo')}</span>
                 </span>
               </DropdownMenuCheckboxItem>
+            )}
+            {hub?.auto && online && hub.slots && (
+              <DropdownMenuItem onClick={() => { setSlotCount(hub.slots?.total ?? 1); setDialog('slots'); }}>{t('settings.machines.slotsEdit')}</DropdownMenuItem>
             )}
             {machine && !online && (
               <DropdownMenuItem onClick={retry}>{t('settings.machines.retry')}</DropdownMenuItem>
@@ -323,7 +333,7 @@ export function MachineRow({ machine, controls = [], onChange, onSetUpAccount, o
           <DialogHeader>
             <DialogTitle>{dialog === 'remove' ? t('settings.machines.removeTitle', { name: displayName }) : dialog === 'slots' ? t('settings.machines.slotsEditTitle', { name: displayName }) : t('settings.machines.rename')}</DialogTitle>
             {dialog === 'remove' && <DialogDescription>{t(primary ? 'settings.machines.removeDescriptionWindow' : 'settings.machines.removeDescription')}</DialogDescription>}
-            {dialog === 'slots' && <DialogDescription>{t('settings.machines.slotsEditDescription', { name: displayName })}</DialogDescription>}
+            {dialog === 'slots' && <DialogDescription>{t('settings.machines.slots.info')}</DialogDescription>}
           </DialogHeader>
           <form className="space-y-4" onSubmit={submit}>
             {dialog === 'slots' && (

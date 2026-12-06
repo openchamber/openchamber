@@ -29,7 +29,7 @@ description: 让智能体在聊天中管理 OpenChamber 的会话、worktree 和
 
 ## 在其他机器上启动会话
 
-先[添加机器](/zh-cn/remote-instances/)并[在机器上准备项目](/zh-cn/projects-on-machines/)。让智能体在指定的机器上启动会话，例如 `studio`。文件路径应相对于项目。**Auto** 选择符合条件且空闲智能体名额最多的机器，也可以选本机。结果会显示选中的机器。
+先[添加机器](/zh-cn/remote-instances/)并[在机器上准备项目](/zh-cn/projects-on-machines/)。让智能体在指定的机器上启动会话，例如 `studio`。文件路径应相对于项目。**自动选择机器** 选择符合条件且空闲智能体名额最多的机器，也可以选本机。结果会显示选中的机器。
 
 `session.create` 使用 `target: { kind: 'node', node: 'studio' }` 或 `target: { kind: 'auto' }`。[工作流](/zh-cn/workflows/)也可以在其他机器上运行智能体。
 

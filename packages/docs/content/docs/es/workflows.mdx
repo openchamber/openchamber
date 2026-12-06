@@ -98,7 +98,7 @@ Como máximo trabajan 8 agentes a la vez, y una ejecución inicia como máximo 2
 
 ## Ejecutar agentes en otras máquinas
 
-[Añade la máquina](/es/remote-instances/) y [prepara el proyecto allí](/es/projects-on-machines/). Usa `agent(prompt, { target: { kind: 'node', node: 'studio' } })` con el nombre de **Máquinas**. Con `target: { kind: 'auto' }`, OpenChamber elige la máquina apta con más plazas libres para agentes. Puede elegir este equipo.
+[Añade la máquina](/es/remote-instances/) y [prepara el proyecto allí](/es/projects-on-machines/). Usa `agent(prompt, { target: { kind: 'node', node: 'studio' } })` con el nombre de **Máquinas**. Con `target: { kind: 'auto' }`, OpenChamber elige la máquina apta con más plazas libres para agentes. Puede elegir este equipo. Esta es la **Selección automática de máquina**.
 
 Escribe las rutas relativas al proyecto. **Progreso** indica dónde se ejecutó el agente. Omite `target` si usas `forkFrom`: la sesión derivada se ejecuta en la máquina del agente original.
 

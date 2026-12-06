@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { cloneUrlOf, createSatelliteBindings, satelliteViewsOf, SatelliteError } from './satellites.js';
+import { SEALED_PROJECT_FILES_ROUTE } from '../node-self/file-seal.js';
+import { machineFilesNeedUpdate } from './file-sealing.js';
+import { cloneUrlOf, createSatelliteBindings, satelliteViewsOf } from './satellites.js';
 
 const IDENTITY = 'github.com/acme/app';
 const NODE = { id: '0123456789ab', name: 'island', satellite: [] };
@@ -17,11 +19,11 @@ const createSources = ({ filesBlocked = false, ignored = () => true, reported = 
       return node;
     }),
     reported: () => reported,
-    routeIsSecure: () => true,
+    prepareMachineFileSeal: async () => async (payload) => ({ sealed: JSON.stringify(payload) }),
     callJson: vi.fn(async (_nodeId, call) => {
       calls.push(call);
       if (call.method === 'PUT') return { satellite: call.body.projects.map(({ identity }) => ({ ...READY, identity })) };
-      return { written: call.body.files.map((file) => file.path), kept: [] };
+      return { written: JSON.parse(call.body.sealed).files.map((file) => file.path), kept: [] };
     }),
     readRemotes: async () => [{ name: 'origin', fetchUrl: 'https://github.com/Acme/App.git' }],
     readPrefix: async () => '',
@@ -67,7 +69,8 @@ describe('satellite bindings on the hub', () => {
     expect(calls[0]).toMatchObject({ method: 'PUT', path: '/api/openchamber/node/satellite/projects', body: { projects: [{ identity: IDENTITY, cloneUrl: 'https://github.com/Acme/App.git' }] } });
 
     await vi.waitFor(() => expect(calls).toHaveLength(2));
-    expect(calls[1]).toMatchObject({ method: 'POST', path: '/api/openchamber/node/projects/files/copy', body: { directory: '/home/me/projects/app', files: [{ path: '.env', content: Buffer.from('content of .env').toString('base64'), mode: 0o600 }] } });
+    expect(calls[1]).toMatchObject({ method: 'POST', path: SEALED_PROJECT_FILES_ROUTE });
+    expect(JSON.parse(calls[1].body.sealed)).toEqual({ directory: '/home/me/projects/app', files: [{ path: '.env', content: Buffer.from('content of .env').toString('base64'), mode: 0o600 }] });
 
     await bindings.reconcile(NODE.id, false, [READY]);
     expect(calls).toHaveLength(2);
@@ -86,35 +89,32 @@ describe('satellite bindings on the hub', () => {
     await expect(createSatelliteBindings(tracked.sources).bind(NODE.id, { directory: '/Users/me/app', files: ['package.json'] })).rejects.toMatchObject({ code: 'path_not_ignored' });
   });
 
-  it('refuses an insecure file binding and never sends updated file bytes on a downgraded route', async () => {
+  it('refuses a file binding to an old machine and never sends later updates without a seal', async () => {
     const { node, calls, sources } = createSources({ reported: [READY] });
     const bindings = createSatelliteBindings(sources);
     const input = { directory: '/Users/me/app', files: ['.env'] };
-    let secure = false;
-    sources.routeIsSecure = () => secure;
+    let canSeal = false;
+    const prepare = sources.prepareMachineFileSeal;
+    sources.prepareMachineFileSeal = async () => {
+      if (!canSeal) throw machineFilesNeedUpdate(node.name);
+      return prepare();
+    };
     await expect(bindings.bind(NODE.id, input)).rejects.toMatchObject({ code: 'insecure_route', statusCode: 409 });
     expect(node.satellite).toEqual([]);
     expect(calls).toEqual([]);
 
-    secure = true;
+    canSeal = true;
     await bindings.bind(NODE.id, input);
     expect(calls.map((call) => call.method)).toEqual(['PUT', 'POST']);
-    const send = sources.callJson;
-    sources.callJson = (id, call, options) => {
-      if (call.method === 'POST' && options?.requireSecureRoute && !secure) {
-        throw new SatelliteError('insecure_route', 'Plain HTTP', 409);
-      }
-      return send(id, call);
-    };
     sources.readFile = async () => ({ content: Buffer.from('updated'), mode: 0o600 });
-    secure = false;
+    canSeal = false;
     await bindings.reconcile(NODE.id, false, [READY]);
     expect(calls.map((call) => call.method)).toEqual(['PUT', 'POST']);
     expect(bindings.views(node, [READY])[0]).toMatchObject({ state: 'files_refused', refusedFiles: [{ path: '.env', code: 'insecure_route' }] });
 
-    secure = true;
+    canSeal = true;
     await bindings.reconcile(NODE.id, false, [READY]);
-    expect(calls.at(-1).body.files[0].content).toBe(Buffer.from('updated').toString('base64'));
+    expect(JSON.parse(calls.at(-1).body.sealed).files[0].content).toBe(Buffer.from('updated').toString('base64'));
     expect(bindings.views(node, [READY])[0].state).toBe('ready');
   });
 
@@ -125,7 +125,7 @@ describe('satellite bindings on the hub', () => {
     const bindings = createSatelliteBindings(sources);
     const [view] = await bindings.bind(NODE.id, { directory: '/work/second-checkout', files: ['.env'] });
     expect(view).not.toHaveProperty('cloneUrl');
-    expect(calls[1]?.body.files[0]?.content).toBe(Buffer.from('/work/second-checkout').toString('base64'));
+    expect(JSON.parse(calls[1].body.sealed).files[0].content).toBe(Buffer.from('/work/second-checkout').toString('base64'));
     ignored = false;
     await bindings.reconcile(NODE.id);
     expect(calls).toHaveLength(2);
@@ -154,13 +154,13 @@ describe('satellite bindings on the hub', () => {
     const callJson = sources.callJson;
     sources.callJson = async (id, call) => {
       const answer = await callJson(id, call);
-      return call.method === 'POST' ? { written: [], kept: call.body.files.map((file) => file.path) } : answer;
+      return call.method === 'POST' ? { written: [], kept: JSON.parse(call.body.sealed).files.map((file) => file.path) } : answer;
     };
     const bindings = createSatelliteBindings(sources);
     expect((await bindings.bind(NODE.id, { directory: '/work/repo/apps/web', files: ['.env'] }))[0]).toMatchObject({ state: 'ready', keptFiles: ['.env'], refusedFiles: [] });
-    expect(calls.at(-1)?.body.files[0].path).toBe('apps/web/.env');
+    expect(JSON.parse(calls.at(-1).body.sealed).files[0].path).toBe('apps/web/.env');
     await bindings.reconcile(NODE.id, false, [{ ...READY, directory: '/home/me/projects/app/apps/web', prefix: 'apps/web' }]);
-    expect(calls.at(-1)?.body.files[0].path).toBe('.env');
+    expect(JSON.parse(calls.at(-1).body.sealed).files[0].path).toBe('.env');
     await bindings.reconcile(NODE.id, false, [{ ...READY, directory: '/home/me/projects/app/apps/api', prefix: 'apps/api' }]);
     expect(calls).toHaveLength(3);
   });
@@ -178,7 +178,7 @@ describe('satellite bindings on the hub', () => {
     answer({ satellite: [{ ...READY, state: 'cloning', directory: null }] });
     expect((await saving)[0]?.state).toBe('ready');
     expect(calls).toHaveLength(1);
-    expect(calls[0]?.body.directory).toBe(READY.directory);
+    expect(JSON.parse(calls[0].body.sealed).directory).toBe(READY.directory);
   });
 
   it('persists offline removals, retries the full list after restart and clears only acknowledged removals', async () => {

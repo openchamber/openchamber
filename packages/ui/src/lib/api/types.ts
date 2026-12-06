@@ -1657,10 +1657,7 @@ export interface PairingSessionCreateResult {
     expiresAt?: string;
     secret: string;
   };
-  server: {
-    label: string;
-    candidates: Array<Record<string, unknown>>;
-  };
+  server: { label: string; serverId?: string; candidates: Array<Record<string, unknown>> };
 }
 
 export interface ClientAuthAPI {

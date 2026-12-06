@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
@@ -35,6 +35,13 @@ const noninteractiveGitEnv = async (cwd: string) => {
 
 const configValues = (result: { success: boolean; stdout: string }) => (result.success ? result.stdout.split(/\r?\n/).filter(Boolean) : []);
 
+const baseRef = (identity: string) => `refs/openchamber/satellite-start/${createHash('sha256').update(identity).digest('hex')}`;
+
+const localCommit = async (directory: string, ref: string) => {
+  const result = await runGitCommand(directory, ['rev-parse', '--verify', '--quiet', '--end-of-options', `${ref}^{commit}`], { timeoutMs: 2_000 });
+  return result.success ? result.stdout.trim() : null;
+};
+
 async function runSatelliteGit(cwd: string, args: string[], signal: AbortSignal, remoteUrl: string | null) {
   await directoryReachability.assertReachable(cwd);
   const env = await noninteractiveGitEnv(cwd);
@@ -68,32 +75,41 @@ export const satelliteGit: SatelliteGit = {
       await fs.rm(staging, { recursive: true, force: true });
     }
   },
-  fetch: async (directory, identity, signal, pinStart) => {
+  fetch: async (directory, identity, signal) => {
     const remote = satelliteRemoteOf(await getRemotes(directory));
     if (!remote || parseSatelliteUrl(remote.fetchUrl, remote.name === 'origin')?.identity !== identity) return { ok: false, message: 'The checkout no longer has the expected remote' };
     const { prefix } = await resolveWorktreeTopLevel(directory);
     if (prefix === undefined) return { ok: false, message: 'Could not locate the checkout in its repository' };
     const url = configValues(await runGitCommand(directory, ['config', '--get-all', `remote.${remote.name}.url`], { timeoutMs: 2_000 }))[0];
     if (!url) return { ok: false, message: 'The checkout no longer has the expected remote' };
-    const refspecs = configValues(await runGitCommand(directory, ['config', '--get-all', `remote.${remote.name}.fetch`], { timeoutMs: 2_000 }));
-    if (!pinStart) {
-      const fetched = await runSatelliteGit(directory, ['fetch', '--prune', '--', url, ...refspecs], signal, url);
-      return fetched.code === 0 ? { ok: true, prefix, start: null } : { ok: false, message: redactGitText(fetched.stderr).trim() || 'Git fetch failed' };
-    }
+    const configured = configValues(await runGitCommand(directory, ['config', '--get-all', `remote.${remote.name}.fetch`], { timeoutMs: 2_000 }));
+    const tracking = configured.filter((refspec) => refspec.split(':')[1]?.startsWith('refs/remotes/'));
+    const exclusions = configured.filter((refspec) => refspec.startsWith('^'));
     const remoteHead = await runSatelliteGit(directory, ['ls-remote', '--symref', '--', url, 'HEAD'], signal, url);
     if (remoteHead.code !== 0) return { ok: false, message: redactGitText(remoteHead.stderr).trim() || 'Could not read the remote default branch' };
     const branch = /^ref: refs\/heads\/([^\t\r\n]+)\tHEAD\r?$/m.exec(remoteHead.stdout)?.[1];
-    if (!branch) return { ok: false, message: 'The remote has no default branch' };
-    const ref = `refs/openchamber/satellite-base/${randomUUID()}`;
-    try {
-      const fetched = await runSatelliteGit(directory, ['fetch', '--no-write-fetch-head', ...refspecs.map((refspec) => `--refmap=${refspec}`), '--', url, `+refs/heads/${branch}:${ref}`], signal, url);
+    const ref = baseRef(identity);
+    const defaultRefspec = branch ? [`+refs/heads/${branch}:${ref}`] : [];
+    const fetch = (refspecs: string[]) => runSatelliteGit(directory, ['fetch', '--prune', '--no-write-fetch-head', '--no-recurse-submodules', '--refmap=', '--', url, ...refspecs], signal, url);
+    const separateDefault = tracking.length > 0 && exclusions.length > 0;
+    const refspecs = separateDefault ? [...tracking, ...exclusions] : [...tracking, ...defaultRefspec];
+    if (refspecs.length > 0) {
+      const fetched = await fetch(refspecs);
       if (fetched.code !== 0) return { ok: false, message: redactGitText(fetched.stderr).trim() || 'Git fetch failed' };
-      const verified = await runGitCommand(directory, ['rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`], { timeoutMs: 2_000 });
-      if (!verified.success) return { ok: false, message: 'The remote default branch was not fetched' };
-      return { ok: true, prefix, start: { commit: verified.stdout.trim(), ref: `refs/remotes/${remote.name}/${branch}` } };
-    } finally {
-      await runGitCommand(directory, ['update-ref', '-d', ref], { timeoutMs: 2_000 });
     }
+    if (!branch) return { ok: true, prefix, start: null };
+    if (separateDefault) {
+      const fetched = await fetch(defaultRefspec);
+      if (fetched.code !== 0) return { ok: false, message: redactGitText(fetched.stderr).trim() || 'Git fetch failed' };
+    }
+    const commit = await localCommit(directory, ref);
+    return commit ? { ok: true, prefix, start: { commit, ref: `refs/remotes/${remote.name}/${branch}` } } : { ok: false, message: 'The remote default branch was not fetched' };
+  },
+  localStart: async (directory, identity, startRef) => {
+    const ref = startRef ?? 'HEAD';
+    const base = startRef ? null : await localCommit(directory, baseRef(identity));
+    const commit = base ?? await localCommit(directory, ref);
+    return commit ? { commit, ref } : null;
   },
   identityOf: async (directory) => repositoryIdentityOfRemotes(await getRemotes(directory)),
   topLevel: async (directory) => {

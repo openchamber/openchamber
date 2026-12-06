@@ -14,7 +14,14 @@ export const REMOTE_MACHINE_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     page: 'remote-instances',
     titleKey: 'settings.machines.devices.connectComputer',
     keywords: ['pairing link', 'QR code', 'phone', 'computer'],
-    isAvailable: (ctx) => !ctx.isVSCode,
+    isAvailable: (ctx) => !ctx.isVSCode && ctx.remoteMachines !== false,
+  },
+  {
+    id: 'machines.connect-phone',
+    page: 'remote-instances',
+    titleKey: 'settings.machines.devices.connectPhoneAction',
+    keywords: ['pairing', 'QR code', 'phone', 'computer'],
+    isAvailable: (ctx) => !ctx.isVSCode && ctx.remoteMachines === false,
   },
   {
     id: 'machines.list',
@@ -33,19 +40,11 @@ export const REMOTE_MACHINE_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     isAvailable: (ctx) => !ctx.isVSCode && (ctx.isDesktop || ctx.remoteMachines !== false),
   },
   {
-    id: 'machines.agent-slots',
-    page: 'remote-instances',
-    titleKey: 'settings.machines.slots.labelPlain',
-    descriptionKey: 'settings.machines.slots.info',
-    keywords: ['agent slots', 'concurrency', 'capacity', 'simultaneous sessions'],
-    isAvailable: (ctx) => !ctx.isVSCode && ctx.remoteMachines !== false,
-  },
-  {
     id: 'machines.auto-local',
     page: 'remote-instances',
-    titleKey: 'settings.machines.autoLocal.labelPlain',
-    descriptionKey: 'settings.machines.autoLocal.info',
-    keywords: ['auto', 'delegation', 'this computer', 'agent slots'],
+    titleKey: 'settings.machines.auto',
+    descriptionKey: 'settings.machines.autoInfo',
+    keywords: ['delegation', 'this computer', 'agent slots', 'concurrency', 'capacity', 'session limit'],
     isAvailable: (ctx) => !ctx.isVSCode && ctx.remoteMachines !== false,
   },
   {

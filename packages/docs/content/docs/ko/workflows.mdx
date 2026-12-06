@@ -98,7 +98,7 @@ return `Fixed the flaky tests found at ${checkedAt}.`
 
 ## 다른 머신에서 에이전트 실행
 
-[머신을 추가](/ko/remote-instances/)하고 [프로젝트를 준비합니다](/ko/projects-on-machines/). `agent(prompt, { target: { kind: 'node', node: 'studio' } })`에서 **머신**에 표시된 이름을 사용합니다. `target: { kind: 'auto' }`는 빈 에이전트 슬롯이 가장 많은 대상 머신을 선택하며 이 컴퓨터도 포함할 수 있습니다.
+[머신을 추가](/ko/remote-instances/)하고 [프로젝트를 준비합니다](/ko/projects-on-machines/). `agent(prompt, { target: { kind: 'node', node: 'studio' } })`에서 **머신**에 표시된 이름을 사용합니다. `target: { kind: 'auto' }`는 빈 에이전트 슬롯이 가장 많은 대상 머신을 선택하며 이 컴퓨터도 포함할 수 있습니다. 이 방식이 **머신 자동 선택**입니다.
 
 프로젝트 기준 상대 경로를 사용합니다. **진행 상황**에서 에이전트가 실행된 위치를 볼 수 있습니다. `forkFrom`에는 `target`을 생략합니다. 포크는 원래 에이전트와 같은 머신에서 실행됩니다.
 

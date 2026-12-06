@@ -2,18 +2,18 @@ import React from 'react';
 
 import { planSessionMove, type SessionMovePlan } from '@/lib/locations/machine-work-api';
 
-export function useSessionMovePlan(machineId: string | null, sessionId: string) {
+export function useSessionMovePlan(machineId: string, sessionId: string, source: string | null) {
   const [plan, setPlan] = React.useState<SessionMovePlan | null>(null);
   const [checkout, setCheckout] = React.useState<string | null>(null);
   const [push, setPush] = React.useState(false);
   const [error, setError] = React.useState<unknown>(null);
 
   React.useEffect(() => {
-    if (!machineId) return;
     const controller = new AbortController();
     setPlan(null);
     setError(null);
-    void planSessionMove(machineId, sessionId, controller.signal).then((next) => {
+    void planSessionMove(machineId, sessionId, source, controller.signal).then((next) => {
+      if (controller.signal.aborted) return;
       setPlan(next);
       setCheckout(next.checkouts[0]?.directory ?? null);
       setPush(false);
@@ -21,7 +21,7 @@ export function useSessionMovePlan(machineId: string | null, sessionId: string) 
       if (!controller.signal.aborted) setError(failure);
     });
     return () => controller.abort();
-  }, [machineId, sessionId]);
+  }, [machineId, sessionId, source]);
 
   return { plan, checkout, setCheckout, push, setPush, error, setError };
 }

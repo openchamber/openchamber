@@ -17,7 +17,7 @@ const HUB = 'hub-server-id-0000000000';
 
 const COMMIT = '1234567890abcdef1234567890abcdef12345678';
 const SOURCE = { ref: 'refs/remotes/origin/main', commit: COMMIT };
-const setup = async ({ clone = async () => ({ ok: true }), fetch = async (_directory, _identity, _signal, pinStart) => ({ ok: true, prefix: '', start: pinStart ? SOURCE : null }), known = [], isBlocked } = {}) => {
+const setup = async ({ clone = async () => ({ ok: true }), fetch = async () => ({ ok: true, prefix: '', start: SOURCE }), localStart = async (_directory, _identity, startRef) => startRef ? { ...SOURCE, ref: startRef } : SOURCE, known = [], isBlocked } = {}) => {
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'openchamber-satellite-'));
   directories.push(dataDir);
   const root = path.join(dataDir, 'projects');
@@ -30,6 +30,7 @@ const setup = async ({ clone = async () => ({ ok: true }), fetch = async (_direc
       return outcome;
     }),
     fetch: vi.fn(fetch),
+    localStart: vi.fn(localStart),
     identityOf: vi.fn(async () => null),
     topLevel: vi.fn(async (directory) => [...present].find((checkout) => directory === checkout || directory.startsWith(`${checkout}${path.sep}`)) ?? null),
   };
@@ -70,7 +71,7 @@ describe('satellite projects on a machine', () => {
     expect(registerProject).toHaveBeenCalledWith(path.join(root, 'app'), 'app');
     expect(entry).toMatchObject({ identity: IDENTITY, state: 'ready', directory: path.join(root, 'app').replace(/\\/g, '/'), error: null });
     expect(entry.fetchedAt).toBe(new Date(1_000_000).toISOString());
-    expect(git.fetch.mock.calls.map((call) => call[3])).toEqual([false]);
+    expect(git.fetch).toHaveBeenCalledTimes(1);
 
     const next = timers.at(-1);
     expect(next.milliseconds).toBe(SATELLITE_FETCH_INTERVAL_MS);
@@ -195,7 +196,7 @@ describe('satellite projects on a machine', () => {
 });
 
 describe('sessions on a satellite project', () => {
-  it('start in a new worktree from origin/<default branch> after a fetch, and other folders are untouched', async () => {
+  it('starts in a new worktree from the local base and leaves existing checkout choices alone', async () => {
     const { root, git, satellites } = await setup();
     await satellites.apply(HUB, [{ identity: IDENTITY, cloneUrl: CLONE_URL }]);
     await settle(satellites);
@@ -204,10 +205,10 @@ describe('sessions on a satellite project', () => {
 
     await expect(satelliteWorktreeInput(checkout, null, { satellites, now: () => 36 ** 4 })).resolves.toEqual({ mode: 'new', name: 'work-10000', startRef: SOURCE.ref, [RESOLVED_WORKTREE_START_COMMIT]: COMMIT });
     await expect(satelliteWorktreeInput(path.join(checkout, 'src'), { mode: 'new', name: 'fix' }, { satellites })).resolves.toEqual({ mode: 'new', name: 'fix', startRef: SOURCE.ref, [RESOLVED_WORKTREE_START_COMMIT]: COMMIT });
-    await expect(satelliteWorktreeInput(checkout, { mode: 'new', name: 'fix', startRef: 'origin/release' }, { satellites })).resolves.toEqual({ mode: 'new', name: 'fix', startRef: 'origin/release' });
+    await expect(satelliteWorktreeInput(checkout, { mode: 'new', name: 'fix', startRef: 'origin/release' }, { satellites })).resolves.toEqual({ mode: 'new', name: 'fix', startRef: 'origin/release', [RESOLVED_WORKTREE_START_COMMIT]: COMMIT });
     await expect(satelliteWorktreeInput(checkout, { mode: 'existing', name: 'pr', existingBranch: 'origin/pr' }, { satellites })).resolves.toEqual({ mode: 'existing', name: 'pr', existingBranch: 'origin/pr' });
     await expect(satelliteWorktreeInput('/work/other', null, { satellites })).resolves.toBeNull();
-    expect(git.fetch.mock.calls.map((call) => call[3])).toEqual([true]);
+    expect(git.fetch).not.toHaveBeenCalled();
   });
 
   it('get a new worktree from origin/<default branch>, made by the machine and ready, when a plain session starts in the main folder', async () => {
@@ -230,14 +231,21 @@ describe('sessions on a satellite project', () => {
     expect(git.topLevel).toHaveBeenCalled();
   });
 
-  it('does not fall back to an unverified default branch when it cannot fetch one', async () => {
+  it('uses the local checkout when the remote fetch fails, even with no local commit', async () => {
     const { root, satellites } = await setup({ fetch: async () => ({ ok: false, message: 'The remote has no default branch' }) });
     await satellites.apply(HUB, [{ identity: IDENTITY, cloneUrl: CLONE_URL }]);
     expect((await settle(satellites)).state).toBe('failed');
-    await expect(satelliteWorktreeInput(path.join(root, 'app'), null, { satellites })).rejects.toMatchObject({ statusCode: 409 });
+    await expect(satelliteWorktreeInput(path.join(root, 'app'), null, { satellites })).resolves.toMatchObject({ [RESOLVED_WORKTREE_START_COMMIT]: COMMIT });
+
+    const empty = await setup({ localStart: async () => null });
+    await empty.satellites.apply(HUB, [{ identity: IDENTITY, cloneUrl: CLONE_URL }]);
+    await settle(empty.satellites);
+    const directory = path.join(empty.root, 'app');
+    await expect(satelliteWorktreeInput(directory, { mode: 'new', name: 'empty' }, empty)).resolves.toBeNull();
+    await expect(satelliteSessionDirectory(directory, empty)).resolves.toBeNull();
   });
 
-  it('fetch the project first when its last fetch is older than half a minute', async () => {
+  it('refreshes in the background when the last fetch is older than half a minute', async () => {
     let clock = 1_000_000;
     const { root, git, present } = await setup();
     const dataDir = path.dirname(root);
@@ -258,6 +266,6 @@ describe('sessions on a satellite project', () => {
     git.fetch.mockClear();
     clock += 31_000;
     await satelliteWorktreeInput(path.join(root, 'app'), null, { satellites });
-    expect(git.fetch).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(git.fetch).toHaveBeenCalledTimes(1));
   });
 });

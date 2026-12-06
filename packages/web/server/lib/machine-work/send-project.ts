@@ -5,11 +5,13 @@ import { z } from 'zod';
 
 import { areRemoteMachineFilesBlocked, REMOTE_MACHINE_FILES_BLOCKED_ERROR } from '../enterprise-mode.js';
 import { getRemotes, runGitCommand } from '../git/service.js';
+import { machineFilesNeedUpdate, type PrepareMachineFileSeal } from '../nodes/file-sealing.js';
 import { nodeKeyOf } from '../nodes/paths.js';
-import { INSECURE_FILE_ROUTE } from '../nodes/route-privacy.js';
-import { copiedProjectFilesSchema, NON_REPLACING_PROJECT_FILES_ROUTE } from '../node-self/project-files.js';
+import { PROJECT_FILES_SEAL_PURPOSE, SEALED_PROJECT_FILES_ROUTE } from '../node-self/file-seal.js';
+import { copiedProjectFilesSchema, MAX_PROJECT_FILES, readIgnoredProjectFile, relativeProjectPath } from '../node-self/project-files.js';
+import { ProjectFilePathError } from '../node-self/project-files-disk.js';
 import { repositoryIdentityOfRemotes } from '../projects/repository-identity.js';
-import { IntakeError, insideRoot, MAX_CARRIED_FILE_BYTES, MAX_CARRIED_TOTAL_BYTES } from './intake.js';
+import { IntakeError, MAX_CARRIED_FILE_BYTES, MAX_CARRIED_TOTAL_BYTES } from './intake.js';
 import type { JsonValue } from '../shared/json-values.js';
 import { answerCode, answerError, callNodeJson, type RequestNode } from './node-call.js';
 
@@ -56,21 +58,26 @@ export const listCarryCandidates = async (directory: string): Promise<{ files: C
 };
 
 export const readCarriedFiles = async (directory: string, picked: readonly string[]) => {
+  if (picked.length === 0) return [];
+  if (picked.length > MAX_PROJECT_FILES) throw new IntakeError('files_too_large', `Pick up to ${MAX_PROJECT_FILES} files`, 413);
   const root = await fs.realpath(directory);
   let total = 0;
   const files = [];
-  for (const relative of picked) {
-    const target = insideRoot(root, relative);
-    const real = await fs.realpath(target).catch(() => null);
-    if (!real || path.relative(root, real).startsWith('..')) throw new IntakeError('invalid_path', `${relative} is not a file inside the project`, 400);
+  for (const selection of picked) {
+    const relative = relativeProjectPath(selection);
+    if (!relative) throw new IntakeError('invalid_path', `${selection} is not a path inside the project`, 400);
     const ignored = await runGitCommand(root, ['check-ignore', '-q', '--', relative]);
     if (!ignored.success) throw new IntakeError('file_not_ignored', `${relative} is not ignored by git; send it with a commit instead`, 400);
-    const bytes = await fs.readFile(real);
-    if (bytes.length > MAX_CARRIED_FILE_BYTES) throw new IntakeError('file_too_large', `${relative} is larger than 1 MB`, 413);
-    total += bytes.length;
+    const file = await readIgnoredProjectFile(root, relative, runGitCommand).catch((error) => {
+      if (error instanceof ProjectFilePathError || error instanceof Error && 'code' in error && error.code === 'ELOOP') {
+        throw new IntakeError('invalid_path', `${relative} is not a regular file inside the project`, 400);
+      }
+      throw error;
+    });
+    if (!file) throw new IntakeError('invalid_path', `${relative} is missing, unsafe to read, or larger than 1 MB`, 400);
+    total += file.content.length;
     if (total > MAX_CARRIED_TOTAL_BYTES) throw new IntakeError('files_too_large', 'The files add up to more than 8 MB', 413);
-    const stats = await fs.stat(real);
-    files.push({ path: relative.replace(/\\/g, '/'), content: bytes.toString('base64'), mode: stats.mode & 0o777 });
+    files.push({ path: relative, content: file.content.toString('base64'), mode: file.mode & 0o777 });
   }
   return files;
 };
@@ -131,12 +138,13 @@ const repoNameOf = (identity: string) => identity.split('/').filter(Boolean).pop
 
 export interface SendProjectDependencies {
   requestNode: RequestNode;
+  prepareMachineFileSeal: PrepareMachineFileSeal;
 }
 
-export function createProjectSender({ requestNode }: SendProjectDependencies) {
+export function createProjectSender({ requestNode, prepareMachineFileSeal }: SendProjectDependencies) {
   const call = (nodeId: string, method: string, route: string, body?: JsonValue, timeoutMs?: number) => callNodeJson(requestNode, nodeId, method, route, body, timeoutMs ? { timeoutMs } : {});
-  const ok = async (nodeId: string, method: string, route: string, body?: JsonValue, requireSecureRoute = false) => {
-    const answer = await callNodeJson(requestNode, nodeId, method, route, body, { requireSecureRoute });
+  const ok = async (nodeId: string, method: string, route: string, body?: JsonValue) => {
+    const answer = await call(nodeId, method, route, body);
     if (answer.status < 200 || answer.status >= 300) {
       throw new IntakeError(answerCode(answer), answerError(answer), answer.status === 404 ? 404 : 409);
     }
@@ -186,19 +194,19 @@ export function createProjectSender({ requestNode }: SendProjectDependencies) {
       return { identity: origin.identity, checkouts: await machineCheckouts(nodeId, origin.identity) };
     },
 
-    async send(nodeId: string, { directory, files, target, routeIsSecure }: {
+    async send(nodeId: string, { directory, files, target, machine }: {
       directory: string;
       files: string[];
       target: { kind: 'existing'; directory: string } | { kind: 'clone' };
-      routeIsSecure: boolean;
+      machine: string;
     }) {
       const origin = await originOf(directory);
       if (!origin) throw new IntakeError('no_remote', 'This project has no remote to clone from; push it somewhere first', 400);
       if (files.length > 0) {
         if (areRemoteMachineFilesBlocked()) throw new IntakeError('enterprise_mode', REMOTE_MACHINE_FILES_BLOCKED_ERROR, 403);
-        if (!routeIsSecure) throw new IntakeError('insecure_route', INSECURE_FILE_ROUTE, 409);
       }
       const carried = await readCarriedFiles(directory, files);
+      const preparedSeal = carried.length > 0 ? await prepareMachineFileSeal(nodeId) : null;
       let machineDirectory: string;
       let cloned = false;
       if (target.kind === 'existing') {
@@ -212,9 +220,14 @@ export function createProjectSender({ requestNode }: SendProjectDependencies) {
       }
       let written = 0;
       let kept: string[] = [];
-      if (carried.length > 0) {
+      if (preparedSeal) {
         if (areRemoteMachineFilesBlocked()) throw new IntakeError('enterprise_mode', REMOTE_MACHINE_FILES_BLOCKED_ERROR, 403);
-        const result = copiedProjectFilesSchema.safeParse(await ok(nodeId, 'POST', NON_REPLACING_PROJECT_FILES_ROUTE, { directory: machineDirectory, files: carried }, true));
+        const seal = cloned ? await prepareMachineFileSeal(nodeId) : preparedSeal;
+        const body = await seal({ directory: machineDirectory, files: carried }, PROJECT_FILES_SEAL_PURPOSE);
+        const answer = await call(nodeId, 'POST', SEALED_PROJECT_FILES_ROUTE, body, 60_000);
+        if (answer.status === 404 && answerCode(answer) !== 'project_not_found' || answer.status === 405) throw machineFilesNeedUpdate(machine);
+        if (answer.status < 200 || answer.status >= 300) throw new IntakeError(answerCode(answer), answerError(answer), answer.status);
+        const result = copiedProjectFilesSchema.safeParse(answer.body);
         if (!result.success) throw new IntakeError('machine_refused', 'The machine did not confirm writing the files', 409);
         written = result.data.written.length;
         kept = result.data.kept;

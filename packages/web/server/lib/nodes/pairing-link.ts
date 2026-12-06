@@ -13,6 +13,7 @@ export interface PairingLink {
   pairingId: string;
   secret: string;
   label: string | null;
+  serverId?: string;
   directUrls: string[];
   relayServerIds: string[];
   relays: PairingRelay[];
@@ -105,6 +106,7 @@ const payloadSchema = z.object({
   pairingId: z.string().trim().min(1),
   secret: z.string().trim().min(1),
   label: z.string().optional(),
+  serverId: z.string().regex(/^[A-Za-z0-9_-]{43}$/).optional(),
   expiresAt: z.string().optional(),
   candidates: z.array(candidateSchema),
 });
@@ -118,7 +120,7 @@ const relayOf = (serverId: string, relayUrl: string, key: PairingRelay['hostEncP
 
 const stripNoise = (value: string) => value.replace(/[\s\p{Cc}\p{Cf}]+/gu, '');
 
-const assemble = (pairingId: string, secret: string, label: string | null, expiresAt: number | null, candidates: Candidate[]): PairingLink | null => {
+const assemble = (pairingId: string, secret: string, label: string | null, expiresAt: number | null, candidates: Candidate[], serverId?: string): PairingLink | null => {
   if (!pairingId || !secret) return null;
   if (expiresAt !== null && expiresAt <= Date.now()) return null;
   const ordered = candidates.map((candidate, index) => ({ candidate, index })).sort((a, b) => a.candidate.priority - b.candidate.priority || a.index - b.index).map(({ candidate }) => candidate);
@@ -126,6 +128,7 @@ const assemble = (pairingId: string, secret: string, label: string | null, expir
     pairingId,
     secret,
     label,
+    ...(serverId && { serverId }),
     directUrls: [...new Set(ordered.flatMap((candidate) => (candidate.kind === 'direct' ? [candidate.url] : [])))],
     relayServerIds: [...new Set(ordered.flatMap((candidate) => (candidate.kind === 'relay' ? [candidate.serverId] : [])))],
     relays: ordered.flatMap((candidate) => (candidate.kind === 'relay' && candidate.relay ? [candidate.relay] : [])).slice(0, 1),
@@ -149,7 +152,7 @@ const fromJson = (encoded: string) => {
     return [];
   });
   const expiresAt = parsed.data.expiresAt ? Date.parse(parsed.data.expiresAt) : null;
-  return assemble(parsed.data.pairingId, parsed.data.secret, parsed.data.label?.trim() || null, Number.isFinite(expiresAt) ? expiresAt : null, candidates);
+  return assemble(parsed.data.pairingId, parsed.data.secret, parsed.data.label?.trim() || null, Number.isFinite(expiresAt) ? expiresAt : null, candidates, parsed.data.serverId);
 };
 
 const directEntry = (raw: string, fallbackPriority: number): Candidate | null => {

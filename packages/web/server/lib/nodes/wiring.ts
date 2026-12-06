@@ -25,6 +25,8 @@ import { repositoryIdentityOfRemotes } from '../projects/repository-identity.js'
 import { getBearerTokenFromRequest } from '../ui-auth/ui-auth.js';
 import { createNodeStatusPublisher } from '../node-self/status-publisher.js';
 import { createNodeStatusReader } from '../node-self/status.js';
+import { openMachineFilePayload } from '../node-self/file-seal.js';
+import type { RelayIdentity } from '../relay/identity.js';
 import { readOpenCodeCatalog } from '../small-model/client.js';
 import { isSessionNotFound } from '../openchamber-sessions/session-metadata-store.js';
 import type { SessionMetadata } from '../openchamber-sessions/session-metadata-store.js';
@@ -42,6 +44,7 @@ import { createDelegation } from './delegation.js';
 import { createDelegations } from './delegations.js';
 import { createNodeDispatcher } from './dispatcher.js';
 import { NodeError } from './errors.js';
+import { createMachineFileSealing, type PrepareMachineFileSeal } from './file-sealing.js';
 import { createNodeEventSources } from './events.js';
 import type { NodeUiEvent } from './events.js';
 import { createNodesHost } from './host.js';
@@ -166,14 +169,13 @@ export const reserveAgentSlot = () => machineWork.reserveSlot();
 let workflowAgentResults: WorkflowAgentResults | null = null;
 export const setWorkflowAgentResultHandler = (handler: WorkflowAgentResults | null) => { workflowAgentResults = handler; };
 
-let satellites: SatelliteHooks = { stateOf: () => null, fetchBeforeStart: async () => undefined };
+let satellites: SatelliteHooks = { stateOf: () => null };
 export const setSatelliteHooks = (hooks: SatelliteHooks) => { satellites = hooks; };
 
 const NO_MACHINES = 'Other machines are not available on this server';
 
 export interface SatelliteHooks {
   stateOf: (nodeId: string, identity: string) => string | null;
-  fetchBeforeStart: (directory: string) => Promise<void>;
 }
 export const machineWork: MachineWork = {
   route: (action, input, contextDirectory, options, here) => {
@@ -183,7 +185,6 @@ export const machineWork: MachineWork = {
     return here();
   },
   reserveSlot: () => (active ? active.machineWork.reserveSlot() : Promise.reject(new OpenChamberControlError(NO_MACHINES, 503))),
-  prepareDirectory: (directory) => satellites.fetchBeforeStart(directory),
 };
 
 export interface MachineTurnEnd {
@@ -212,6 +213,8 @@ export interface MachinesHubAccess {
   knownNodes: NodesHost['known'];
   liveOfNode: NodesHost['liveOf'];
   routeIsSecure: NodesHost['routeIsSecure'];
+  prepareMachineFileSeal: PrepareMachineFileSeal;
+  openMachineFilePayload: (sealed: string, purpose: string) => ReturnType<typeof openMachineFilePayload>;
   readSessionStates: () => Readonly<Record<string, { status: string }>>;
   getServerId: () => Promise<string | null>;
   readServerLabel: () => string;
@@ -222,12 +225,13 @@ export interface MachinesHubAccess {
 export interface MachinesExtension {
   registerRoutes: (app: Application, express: ExpressFactory) => void;
   guard: RequestHandler;
+  close?: () => void;
   beforeRelayDial?: (route: RelayRoute) => Promise<void>;
   renewAccountNode?: ((id: string, serverId: string) => ReturnType<NodesHost['retry']>) | undefined;
   hiddenSources?: readonly string[];
 }
 
-export function createMachinesRuntime<Settings>({ dataDir, version, readSettings, readSessionStates, openCodeClient, getServerId, authenticateClientToken, readSessionMetadata, updateSessionMetadata, globalEventHub, broadcastUiEvent, seedPendingRequests = () => undefined, isSpaceSessionId = () => false, buildOpenCodeUrl, getOpenCodeAuthHeaders, isSessionArchived = () => false, writeSlotSetting = async () => { throw new Error('This server cannot change its agent slots'); }, updateSettings = async () => { throw new Error('This server cannot register projects'); }, desktopForward = null, extend }: {
+export function createMachinesRuntime<Settings>({ dataDir, version, readSettings, readSessionStates, openCodeClient, getServerId, getRelayIdentity, authenticateClientToken, readSessionMetadata, updateSessionMetadata, globalEventHub, broadcastUiEvent, seedPendingRequests = () => undefined, isSpaceSessionId = () => false, buildOpenCodeUrl, getOpenCodeAuthHeaders, isSessionArchived = () => false, writeSlotSetting = async () => { throw new Error('This server cannot change its agent slots'); }, updateSettings = async () => { throw new Error('This server cannot register projects'); }, desktopForward = null, extend }: {
   updateSettings?: UpdateSettingsFromDisk;
   desktopForward?: DesktopForward | null;
   isSpaceSessionId?: (sessionId: string) => boolean;
@@ -243,6 +247,7 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
   readSessionStates: () => Readonly<Record<string, { status: string }>>;
   openCodeClient: () => SessionClient;
   getServerId: () => Promise<string | null>;
+  getRelayIdentity: () => Promise<RelayIdentity>;
   readSessionMetadata: (sessionId: string) => Promise<Metadata>;
   updateSessionMetadata: (sessionId: string, decide: (current: Metadata) => ViaPatch | null) => Promise<{ changed: boolean }>;
   globalEventHub: GlobalEventHub;
@@ -390,7 +395,8 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
   };
 
   const publisher = createNodeStatusPublisher({ readStatus: status.read, publish: (event) => broadcastUiEvent({ type: event.type, properties: JSON.parse(JSON.stringify(event.properties)) }, { remote: false }) });
-  const satelliteRuntime = createSatelliteRuntime({ dataDir, readSettings, updateSettings, readOwnProjects: projects, known: registry.list, update: registry.update, liveOf: host.liveOf, routeIsSecure: host.routeIsSecure, request: host.request, want: host.want, hubOf: hubCallerOf, onChange: () => publisher.notify() });
+  const prepareMachineFileSeal = createMachineFileSealing({ registry, request: host.request });
+  const satelliteRuntime = createSatelliteRuntime({ dataDir, readSettings, updateSettings, readOwnProjects: projects, known: registry.list, update: registry.update, liveOf: host.liveOf, prepareMachineFileSeal, getRelayIdentity, request: host.request, want: host.want, hubOf: hubCallerOf, onChange: () => publisher.notify() });
   const unsubscribeSatellite = host.onChange((nodeId) => {
     if (host.reachOf(nodeId) === 'online') satelliteRuntime.observe(nodeId, true);
     else satelliteRuntime.forget(nodeId);
@@ -474,6 +480,8 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
     knownNodes: host.known,
     liveOfNode: host.liveOf,
     routeIsSecure: host.routeIsSecure,
+    prepareMachineFileSeal,
+    openMachineFilePayload: async (sealed, purpose) => openMachineFilePayload(await getRelayIdentity(), sealed, purpose),
     readSessionStates,
     getServerId,
     readServerLabel,
@@ -527,6 +535,7 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
 
   let closeSockets: () => void = () => undefined;
   const close = () => {
+    extension?.close?.();
     setHubIdentifier(null);
     attachMachineAgentPort(null);
     outboxReader.close();
@@ -540,7 +549,7 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
     unsubscribeSatellite();
     host.close();
     satelliteRuntime.close();
-    setSatelliteHooks({ stateOf: () => null, fetchBeforeStart: async () => undefined });
+    setSatelliteHooks({ stateOf: () => null });
     trackFinalWrite(sessions.flushClaims());
     active = null;
   };
@@ -552,7 +561,7 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
       return nodeId ? nodeFetch(nodeId) : null;
     },
     gatePush,
-    machineWork: { route: (action, input, contextDirectory, options, here) => machineWorkRouter.route(action, input, { contextSessionId: options.contextSessionId ?? null, contextDirectory: z.string().min(1).safeParse(contextDirectory).data ?? null }, here), reserveSlot, prepareDirectory: (directory) => satellites.fetchBeforeStart(directory) },
+    machineWork: { route: (action, input, contextDirectory, options, here) => machineWorkRouter.route(action, input, { contextSessionId: options.contextSessionId ?? null, contextDirectory: z.string().min(1).safeParse(contextDirectory).data ?? null }, here), reserveSlot },
     hubCallerOf,
     outbox,
   };

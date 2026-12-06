@@ -48,6 +48,7 @@ type ConnectCandidate = { type: 'lan' | 'tunnel'; url: string; priority: number 
 type PairingPayloadInput = {
   pairing: Pick<PairingSession, 'id' | 'fingerprint' | 'expiresAt'> & { secret: string };
   label: string;
+  serverId?: string;
   candidates: ConnectCandidate[];
 };
 type PairingPayloadFields = {
@@ -55,6 +56,7 @@ type PairingPayloadFields = {
   pairingId: string;
   secret: string;
   label?: string;
+  serverId?: string;
   fingerprint?: string;
   expiresAt?: string;
 };
@@ -144,13 +146,14 @@ function encodePairingConnectUrl(payload: ReturnType<typeof buildPairingPayload>
   return `openchamber://connect?v=2&p=${encoded}`;
 }
 
-function buildPairingPayload({ pairing, label, candidates }: PairingPayloadInput) {
+function buildPairingPayload({ pairing, label, serverId, candidates }: PairingPayloadInput) {
   const payload: PairingPayloadFields = {
     v: 2,
     pairingId: pairing.id,
     secret: pairing.secret,
   };
   if (label) payload.label = label;
+  if (serverId) payload.serverId = serverId;
   if (pairing.fingerprint) payload.fingerprint = pairing.fingerprint;
   if (pairing.expiresAt) payload.expiresAt = pairing.expiresAt;
   return { ...payload, candidates };
@@ -296,7 +299,7 @@ function createConnectUrlCommand({ serveCommand }: ConnectUrlDependencies) {
     const pairingInput: PairingInput = { label, usesRelay };
     if (options.kind === 'hub') pairingInput.allowedClientKinds = ['hub'];
     const { pairing } = await pairingRuntime.createPairingSession(pairingInput);
-    const connectUrl = encodePairingConnectUrl(buildPairingPayload({ pairing, label, candidates }));
+    const connectUrl = encodePairingConnectUrl(buildPairingPayload({ pairing, label, candidates, ...(options.kind === 'hub' && { serverId: relay.serverId }) }));
 
     if (isJsonMode(options)) {
       printJson({

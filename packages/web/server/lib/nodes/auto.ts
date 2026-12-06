@@ -40,7 +40,7 @@ export async function autoCandidates(sources: AutoSources, { identity, model, lo
   const passed: PassedOver[] = [];
 
   const judge = async (node: NodeRecord): Promise<AutoCandidate | PassedOver> => {
-    if (!node.auto) return { name: node.name, reason: 'not used for Auto' };
+    if (!node.auto) return { name: node.name, reason: 'excluded from auto machine selection' };
     if (!identity) return { name: node.name, reason: 'this project has no git origin to find it by' };
     const live = sources.liveOf(node.id);
     const online = live.reach === 'online' && live.route !== null;
@@ -63,7 +63,7 @@ export async function autoCandidates(sources: AutoSources, { identity, model, lo
   };
 
   const [local, remote] = await Promise.all([sources.local(), sources.nodes().then((nodes) => Promise.all(nodes.map(judge)))]);
-  if (!local.included) passed.push({ name: localName, reason: 'left out of Auto in Settings' });
+  if (!local.included) passed.push({ name: localName, reason: 'excluded from auto machine selection in Settings' });
   else if (!hasModel(local.models, model)) passed.push({ name: localName, reason: `does not offer ${model}` });
   else if (local.free <= 0) passed.push({ name: localName, reason: `all ${local.total} slots are taken` });
   else candidates.push({ kind: 'local', free: local.free });

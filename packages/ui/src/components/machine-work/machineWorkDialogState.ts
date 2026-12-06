@@ -2,7 +2,7 @@ import { create } from 'zustand';
 
 type MachineWorkDialog =
   | { kind: 'use-project'; directory: string; label: string; machineId?: string; next?: ProjectUseNext }
-  | { kind: 'move-session'; sessionId: string; title: string; machineId: string };
+  | { kind: 'move-session'; sessionId: string; title: string; machineId: string; source?: string | null };
 
 export type ProjectUseNext =
   | { kind: 'draft'; projectId: string; draftId: number }

@@ -14,6 +14,7 @@ import { runGuestSessionAction } from '@/lib/guests/session-action';
 import { getChatsRootFromDirectory } from '@/lib/chatDirectories';
 import { useI18n } from '@/lib/i18n';
 import { traitsOf } from '@/lib/locations/traits';
+import { nodeIdOfLocation } from '@/lib/locations/location';
 import { movedToOf } from '@/lib/locations/machine-work-api';
 import { useIsGitRepo } from '@/stores/useGitStore';
 import { useNodesStore } from '@/lib/locations/nodes-store';
@@ -330,7 +331,7 @@ export function SessionActionsMenuItems({
               {t('sessions.sidebar.session.menu.newWorktree')}
             </Item>
           ) : null}
-          {machineSource && <SessionMachineMoveItems Item={Item} directory={machineSource} projectLabel={project?.label?.trim() || formatDirectoryName(machineSource, null) || machineSource} sessionId={session.id} title={sessionTitle} />}
+          {machineSource && <SessionMachineMoveItems Item={Item} directory={machineSource} source={nodeIdOfLocation(directory)} projectLabel={project?.label?.trim() || formatDirectoryName(machineSource, null) || machineSource} sessionId={session.id} title={sessionTitle} />}
         </SubContent>
       </Sub>
     );
@@ -434,7 +435,7 @@ export function SessionActionsMenuItems({
   const canMoveToWorktree = Boolean(startWorktreeLoad)
     && canShowSessionWorktreeMenu({ isSubtaskSession, archivedBucket: archived, isVSCode, sessionDirectory: directory });
   const canMoveToProject = !isSubtaskSession && !archived && !isVSCode && Boolean(directory) && !traitsOf(directory).isolated;
-  const canMoveToMachine = hasMachines && !isSubtaskSession && !archived && !isVSCode && Boolean(directory) && !traitsOf(directory).ownServer
+  const canMoveToMachine = hasMachines && !isSubtaskSession && !archived && !isVSCode && Boolean(directory) && !traitsOf(directory).isolated
     && movedToOf(session.metadata, session.id) === null && directoryIsRepo !== false;
   const machineSource = canMoveToMachine ? projectPath ?? currentWorktree?.projectDirectory ?? directory : null;
 

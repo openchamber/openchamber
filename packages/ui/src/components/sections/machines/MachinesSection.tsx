@@ -1,5 +1,6 @@
 import React from 'react';
 import { SettingsCheckboxRow, SettingsFieldRow, SettingsSection, SETTINGS_NUMBER_INPUT_CLASS } from '@/components/sections/shared/SettingsSection';
+import { SettingsInlineLink } from '@/components/sections/classification/JevAccessNote';
 import { Button } from '@/components/ui/button';
 import { NumberInput } from '@/components/ui/number-input';
 import { toast } from '@/components/ui';
@@ -44,7 +45,7 @@ function AgentSlotsField() {
   const { t } = useI18n();
   const { slots, loadFailed, saving, save } = useAgentSlots();
   return (
-    <SettingsFieldRow label={t('settings.machines.slots.labelPlain')} info={t('settings.machines.slots.info')} settingsItem="machines.agent-slots">
+    <SettingsFieldRow label={t('settings.machines.slots.labelPlain')} info={t('settings.machines.slots.info')}>
       <NumberInput
         value={slots}
         min={1}
@@ -63,16 +64,21 @@ function AgentSlotsField() {
 function AutoIncludesLocalField() {
   const { t } = useI18n();
   const { included, loadFailed, saving, save } = useAutoIncludesLocal();
+  const label = t('settings.machines.auto');
   return (
-    <SettingsCheckboxRow
-      checked={included ?? true}
-      disabled={included === undefined || saving}
-      onChange={(next) => void save(next)}
-      label={t('settings.machines.autoLocal.labelPlain')}
-      info={t('settings.machines.autoLocal.info')}
-      settingsItem="machines.auto-local"
-      footer={loadFailed ? <p role="status" className="typography-meta text-destructive">{t('settings.machines.autoLocal.loadFailed')}</p> : undefined}
-    />
+    <>
+      <SettingsCheckboxRow
+        checked={included ?? true}
+        disabled={included === undefined || saving}
+        onChange={(next) => void save(next)}
+        label={label}
+        ariaLabel={label}
+        info={t('settings.machines.autoInfo')}
+        settingsItem="machines.auto-local"
+        footer={loadFailed ? <p role="status" className="typography-meta text-destructive">{t('settings.machines.autoLocal.loadFailed')}</p> : undefined}
+      />
+      {included && <div className="ps-6"><AgentSlotsField /></div>}
+    </>
   );
 }
 
@@ -102,7 +108,6 @@ export function ThisComputerSection({ children }: { children?: React.ReactNode }
     <SettingsSection title={t('settings.machines.thisComputer')}>
       {remoteMachines && (
         <>
-          <AgentSlotsField />
           <AutoIncludesLocalField />
           <ProjectsFolderField />
         </>
@@ -112,7 +117,13 @@ export function ThisComputerSection({ children }: { children?: React.ReactNode }
   );
 }
 
-export function MachinesSection({ windows, onAdd, webAdding, onWebAddingDone }: { windows?: DesktopWindows; onAdd: () => void; webAdding: boolean; onWebAddingDone: () => void }) {
+export function MachinesSection({ windows, onAdd, onConnectPhone, webAdding, onWebAddingDone }: {
+  windows?: DesktopWindows;
+  onAdd: () => void;
+  onConnectPhone?: () => void;
+  webAdding: boolean;
+  onWebAddingDone: () => void;
+}) {
   const { t } = useI18n();
   const [accountFor, setAccountFor] = React.useState<{ machine: Machine; autoStart: boolean } | null>(null);
   const accountsAvailable = useOpenChamberAccountStore((state) => state.status?.available === true);
@@ -165,6 +176,7 @@ export function MachinesSection({ windows, onAdd, webAdding, onWebAddingDone }: 
         <div className="space-y-1 typography-meta text-muted-foreground">
           <p>{t('settings.machines.empty')}</p>
           {hasAccount && <p>{t('settings.machines.emptyAccount')}</p>}
+          {onConnectPhone && <SettingsInlineLink onClick={onConnectPhone}>{t('settings.machines.devices.connectPhoneAction')}</SettingsInlineLink>}
         </div>
       )}
       {rows.map((row) => {

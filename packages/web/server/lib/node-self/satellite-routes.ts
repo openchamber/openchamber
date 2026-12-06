@@ -2,7 +2,9 @@ import express from 'express';
 import { z } from 'zod';
 
 import { OpenChamberControlError } from '../openchamber-control/error.js';
+import type { RelayIdentity } from '../relay/identity.js';
 import type { Application, Request, Response } from '../shared/http-contracts.js';
+import { MACHINE_FILE_KEY_ROUTE, machineFileKeyProof, openMachineFilePayload, PROJECT_FILES_SEAL_PURPOSE, SEALED_PROJECT_FILES_ROUTE } from './file-seal.js';
 import { NON_REPLACING_PROJECT_FILES_ROUTE, ProjectFilesError, projectFilesSchema, writeProjectFiles } from './project-files.js';
 import type { HubCaller } from './routes.js';
 import { NODE_SELF_ROUTE } from './routes.js';
@@ -11,6 +13,7 @@ import type { Satellites } from './satellite.js';
 import type { runGitCommand } from '../git/service.js';
 
 const projectsSchema = z.object({ projects: z.array(satelliteProjectSchema).max(MAX_SATELLITE_PROJECTS) });
+const sealedProjectFilesSchema = z.object({ sealed: z.string().min(1) }).strict();
 const TRANSIT_DIRECTORY = /^[/\\]+(?:nodes|spaces)(?:[/\\]|$)/i;
 
 const withDirectory = (url: string, directory: string) => {
@@ -47,7 +50,7 @@ const directoryOfRequest = (req: Request) => {
   }
 };
 
-export function registerSatelliteRoutes(app: Application, { satellites, hubOf, isFilesBlocked, filesBlockedMessage, isIgnored, isProjectRoot, git, startSessionWorktree }: {
+export function registerSatelliteRoutes(app: Application, { satellites, hubOf, isFilesBlocked, filesBlockedMessage, isIgnored, isProjectRoot, git, startSessionWorktree, getRelayIdentity }: {
   satellites: Satellites;
   hubOf: (req: Request) => Promise<HubCaller | null>;
   isFilesBlocked: () => boolean;
@@ -56,6 +59,7 @@ export function registerSatelliteRoutes(app: Application, { satellites, hubOf, i
   isProjectRoot: (directory: string) => Promise<boolean>;
   git: typeof runGitCommand;
   startSessionWorktree: (directory: string) => Promise<string | null>;
+  getRelayIdentity: () => Promise<RelayIdentity>;
 }) {
   const asHub = (req: Request, res: Response, work: (caller: HubCaller) => Promise<void>) => {
     void hubOf(req).then(async (caller) => {
@@ -86,12 +90,27 @@ export function registerSatelliteRoutes(app: Application, { satellites, hubOf, i
     res.json({ satellite: await satellites.apply(hub, parsed.data.projects) });
   }));
 
-  app.post([`${NODE_SELF_ROUTE}/projects/files`, NON_REPLACING_PROJECT_FILES_ROUTE], express.json({ limit: '12mb' }), (req, res) => asHub(req, res, async () => {
+  app.get(MACHINE_FILE_KEY_ROUTE, (req, res) => asHub(req, res, async () => {
+    res.json(machineFileKeyProof(await getRelayIdentity()));
+  }));
+
+  const receiveFiles = (sealed: boolean) => (req: Request, res: Response) => asHub(req, res, async () => {
     if (isFilesBlocked()) {
       res.status(403).json({ error: filesBlockedMessage, code: 'enterprise_mode' });
       return;
     }
-    const parsed = projectFilesSchema.safeParse(req.body);
+    let payload: unknown = req.body;
+    if (sealed) {
+      const envelope = sealedProjectFilesSchema.safeParse(payload);
+      if (!envelope.success) throw new ProjectFilesError('invalid_sealed_files', 'The sealed files could not be read');
+      const identity = await getRelayIdentity();
+      try {
+        payload = await openMachineFilePayload(identity, envelope.data.sealed, PROJECT_FILES_SEAL_PURPOSE);
+      } catch {
+        throw new ProjectFilesError('invalid_sealed_files', 'The sealed files could not be read');
+      }
+    }
+    const parsed = projectFilesSchema.safeParse(payload);
     if (!parsed.success) {
       res.status(400).json({ error: 'Name the project folder and the files, each with a relative path and base64 content', code: 'invalid_request' });
       return;
@@ -105,7 +124,9 @@ export function registerSatelliteRoutes(app: Application, { satellites, hubOf, i
       return;
     }
     res.json(await writeProjectFiles(parsed.data, { isIgnored, git }));
-  }));
+  });
+  app.post([`${NODE_SELF_ROUTE}/projects/files`, NON_REPLACING_PROJECT_FILES_ROUTE], express.json({ limit: '12mb' }), receiveFiles(false));
+  app.post(SEALED_PROJECT_FILES_ROUTE, express.json({ limit: '16mb' }), receiveFiles(true));
 
   app.post('/api/session', express.json({ limit: '64kb' }), (req, res, next) => {
     const named = createLocationSchema.safeParse(req.body).data?.location.directory ?? null;

@@ -26,6 +26,7 @@ export type PairingConnectionPayload = {
   pairingId: string;
   secret: string;
   label?: string;
+  serverId?: string;
   fingerprint?: string;
   expiresAt?: string;
   candidates: PairingEndpointCandidate[];
@@ -148,33 +149,37 @@ const normalizePairingPayload = (value: unknown): PairingConnectionPayload | nul
     ? record.candidates.map(normalizePairingCandidate).filter((candidate): candidate is PairingEndpointCandidate => Boolean(candidate))
     : [];
   if (candidates.length === 0) return null;
-  const expiresAt = typeof record.expiresAt === 'string' && record.expiresAt.trim() ? record.expiresAt.trim() : undefined;
+  const field = (key: 'expiresAt' | 'label' | 'fingerprint' | 'serverId') => {
+    const value = record[key];
+    return typeof value === 'string' ? value.trim() || undefined : undefined;
+  };
+  const expiresAt = field('expiresAt');
   if (expiresAt) {
     const expiresTime = Date.parse(expiresAt);
     if (!Number.isFinite(expiresTime) || expiresTime <= Date.now()) return null;
   }
-  const label = typeof record.label === 'string' && record.label.trim() ? record.label.trim() : undefined;
-  const fingerprint = typeof record.fingerprint === 'string' && record.fingerprint.trim() ? record.fingerprint.trim() : undefined;
-  return {
-    v: 2,
-    pairingId,
-    secret,
-    ...(label ? { label } : {}),
-    ...(fingerprint ? { fingerprint } : {}),
-    ...(expiresAt ? { expiresAt } : {}),
-    candidates,
-  };
+  const payload: PairingConnectionPayload = { v: 2, pairingId, secret, candidates };
+  const label = field('label');
+  const serverId = field('serverId');
+  const fingerprint = field('fingerprint');
+  if (label) payload.label = label;
+  if (serverId && /^[A-Za-z0-9_-]{43}$/.test(serverId)) payload.serverId = serverId;
+  if (fingerprint) payload.fingerprint = fingerprint;
+  if (expiresAt) payload.expiresAt = expiresAt;
+  return payload;
 };
 
-export const buildPairingConnectionPayload = (input: Omit<PairingConnectionPayload, 'v'>): PairingConnectionPayload => ({
-  v: 2,
-  pairingId: input.pairingId.trim(),
-  secret: input.secret.trim(),
-  ...(input.label?.trim() ? { label: input.label.trim() } : {}),
-  ...(input.fingerprint?.trim() ? { fingerprint: input.fingerprint.trim() } : {}),
-  ...(input.expiresAt?.trim() ? { expiresAt: input.expiresAt.trim() } : {}),
-  candidates: input.candidates,
-});
+export const buildPairingConnectionPayload = (input: Omit<PairingConnectionPayload, 'v'>): PairingConnectionPayload => {
+  const payload: PairingConnectionPayload = { v: 2, pairingId: input.pairingId.trim(), secret: input.secret.trim(), candidates: input.candidates };
+  const label = input.label?.trim();
+  const fingerprint = input.fingerprint?.trim();
+  const expiresAt = input.expiresAt?.trim();
+  if (label) payload.label = label;
+  if (input.serverId) payload.serverId = input.serverId;
+  if (fingerprint) payload.fingerprint = fingerprint;
+  if (expiresAt) payload.expiresAt = expiresAt;
+  return payload;
+};
 
 const encodeCompactValue = (value: string): string => (
   encodeURIComponent(value).replace(/%3A/gi, ':').replace(/%2F/gi, '/').replace(/%7E/gi, '~').replace(/%21/gi, '!')
@@ -211,6 +216,7 @@ export const encodePairingConnectionPayload = (payload: PairingConnectionPayload
 export const encodeCompactPairingConnectionPayload = (payload: PairingConnectionPayload): string => {
   const normalized = normalizePairingPayload(payload);
   if (!normalized) throw new Error('Invalid pairing connection payload');
+  if (normalized.serverId) return encodePairingConnectionPayload(normalized);
   const entries: Array<[string, string]> = [
     ['v', '3'],
     ['i', normalized.pairingId],

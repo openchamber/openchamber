@@ -2,7 +2,9 @@ import { createSlotReservations } from './slots.js';
 import type { SlotReservations } from './slots.js';
 import type { SatelliteStatus } from './satellite.js';
 
-export const NODE_CAPABILITIES = Object.freeze(['node.hub.v1', 'node.delegation.v1', 'node.satellite.v1']);
+import { SEALED_PROJECT_FILES_CAPABILITY } from './file-seal.js';
+
+export const NODE_CAPABILITIES = Object.freeze(['node.hub.v1', 'node.delegation.v1', 'node.satellite.v1', SEALED_PROJECT_FILES_CAPABILITY]);
 
 const GIB = 1024 ** 3;
 

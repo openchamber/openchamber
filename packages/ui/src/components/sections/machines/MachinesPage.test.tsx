@@ -26,10 +26,19 @@ test('shows machine status and enrollment errors, and only requests SSH installa
   const offlineNode = { ...node, id: 'node-offline', name: 'Lab', reach: 'refused', error: 'The hub token expired', errorCode: 'node_refused' };
   let additions = 0;
   let canLoadMachines = true;
+  let autoIncludesLocal = false;
+  let markSettingSaved = () => {};
+  const settingSaved = { promise: new Promise<void>((resolve) => { markSettingSaved = resolve; }) };
   const sshRequests: unknown[] = [];
   const fetchSettings = async (input: string, init?: RequestInit) => {
     const path = new URL(input, browser.location.href).pathname;
-    if (path === '/api/config/settings') return Response.json({});
+    if (path === '/api/config/settings') {
+      if (init?.method === 'PUT' && typeof init.body === 'string') {
+        autoIncludesLocal = JSON.parse(init.body).autoIncludesLocal ?? autoIncludesLocal;
+        markSettingSaved();
+      }
+      return Response.json({ autoIncludesLocal });
+    }
     if (path === '/api/openchamber/node/status') return Response.json({ slots: { total: 4, busy: 1, free: 3 } });
     if (path === '/api/openchamber/nodes' && init?.method === 'POST') {
       if (additions >= 3 && typeof init.body === 'string') {
@@ -88,7 +97,7 @@ test('shows machine status and enrollment errors, and only requests SSH installa
   document.body.append(host);
   const root = createRoot(host);
   const click = async (label: string) => {
-    const button = [...document.querySelectorAll('button')].find((item) => item.textContent?.trim() === label);
+    const button = [...document.querySelectorAll<HTMLElement>('button, [role="button"][aria-pressed] .typography-settings-field-label')].find((item) => item.textContent?.trim() === label);
     if (!button) throw new Error(`Missing button: ${label}`);
     await act(async () => button.click());
   };
@@ -97,9 +106,18 @@ test('shows machine status and enrollment errors, and only requests SSH installa
   try {
     await act(async () => root.render(<I18nProvider><MachinesPage /></I18nProvider>));
     expect(host.textContent).toContain('No machines yet.');
-    expect(host.querySelector<HTMLInputElement>('input[aria-label="Concurrent agent sessions"]')?.value).toBe('4');
+    const localLimit = () => host.querySelector<HTMLInputElement>('input[aria-label="Concurrent session limit"]');
+    const localOptIn = host.querySelector<HTMLElement>('[role="checkbox"][aria-label="Include in auto machine selection"]');
+    if (!localOptIn) throw new Error('Missing auto machine selection checkbox');
+    expect(localOptIn.getAttribute('aria-checked')).toBe('false');
+    expect(localLimit()).toBeNull();
+    await act(async () => {
+      localOptIn.click();
+      await settingSaved.promise;
+    });
+    expect(localLimit()?.value).toBe('4');
 
-    await click('Add machine');
+    await click('Use another machine from here');
     const link = document.querySelector<HTMLTextAreaElement>('textarea[name="link"]');
     if (!link) throw new Error('Missing pairing link field');
     link.value = 'workshop-link';
@@ -110,15 +128,24 @@ test('shows machine status and enrollment errors, and only requests SSH installa
     expect(dialogStatus()?.textContent).toBe('The server sent a new error');
     await click('Add');
     expect(host.textContent).toContain('Workshop');
-    expect(host.textContent).toContain('On your network · 2.0.0 · room for 3 more agent sessions');
+    expect(host.textContent).toContain('On your network · 2.0.0');
+    expect(host.textContent).not.toContain('room for 3 more agent sessions');
     expect(host.textContent).toContain('Lab revoked this connection');
     const row = [...host.querySelectorAll('button')].find((item) => item.textContent?.includes('Workshop'));
     if (!row) throw new Error('Missing project expander');
     await act(async () => row.click());
     expect(host.textContent).toContain('example.com/team/tools');
 
-    await click('Add machine');
+    await click('Use another machine from here');
+    const fields = () => [...(dialog()?.querySelectorAll<HTMLInputElement>('input[name], textarea[name]') ?? [])]
+      .filter((field) => !field.closest('[hidden]')).map((field) => field.name);
+    expect(fields()).toEqual(['link']);
+    await click('Address');
+    expect(fields()).toEqual(['url', 'password']);
     await click('SSH');
+    expect(fields().slice(0, 2)).toEqual(['destination', 'port']);
+    expect(fields()).not.toContain('url');
+    expect(fields()).not.toContain('link');
     const destination = dialog()?.querySelector<HTMLInputElement>('input[name="destination"]');
     const install = dialog()?.querySelector<HTMLElement>('[role="checkbox"][aria-label="Install OpenChamber there if needed"]');
     const installHint = browser.document.querySelector('[role="dialog"] button[aria-label="More information"]');
@@ -139,7 +166,6 @@ test('shows machine status and enrollment errors, and only requests SSH installa
     await click('SSH');
     expect(install.getAttribute('aria-checked')).toBe('true');
     expect(command.closest('[hidden]')).not.toBeNull();
-    expect(dialog()?.textContent).not.toContain('OpenChamber must already run there.');
     await click('Add');
     expect(sshRequests[1]).toEqual({ method: 'ssh', destination: 'user@workshop', port: 3000, install: true });
     expect(dialogStatus()?.textContent).toContain('The SSH command failed.');
@@ -176,7 +202,7 @@ test('shows a saved window and its hub half as one row and removes both without 
     id: 'node-linked', linked: true, name: 'Workshop', serverId: 'server-a', source: 'desktop',
     routes: [{ kind: 'direct', label: 'workshop.example', url: 'https://workshop.example' }], auto: true,
     addedAt: '2026-01-01T00:00:00Z', lastSeenAt: null, last: null, reach: 'online', route: 'direct', error: null,
-    slots: null, projects: null, checkedAt: null,
+    slots: { total: 4, busy: 1, free: 3 }, projects: null, checkedAt: null,
   };
   const old = { ...linked, id: 'node-old', linked: false, name: 'Old box', routes: [], reach: 'needs_update', route: null };
   const build = { ...linked, id: 'node-build', name: 'Build', routes: [{ kind: 'ssh', label: 'SSH', url: null }], reach: 'unreachable', route: null, error: 'Connect this machine over SSH', errorCode: 'ssh_not_connected' };
@@ -202,6 +228,10 @@ test('shows a saved window and its hub half as one row and removes both without 
         machines = machines.filter(({ id }) => id !== linked.id);
         storedHosts = storedHosts.filter(({ nodeId }) => nodeId !== linked.id);
         return Response.json({ removed: true, revoked: true });
+      }
+      if (pathname === '/api/openchamber/nodes/node-linked' && init?.method === 'PATCH') {
+        machines = machines.map((machine) => machine.id === linked.id ? { ...machine, auto: false } : machine);
+        return Response.json({ ok: true });
       }
       if (pathname !== '/api/openchamber/nodes') return Response.json({}, { status: 404 });
       listed += 1;
@@ -239,11 +269,12 @@ test('shows a saved window and its hub half as one row and removes both without 
   document.body.append(host);
   const root = createRoot(host);
   const rowTitles = () => [...host.querySelectorAll('span.typography-ui-label')].map((item) => item.textContent);
+  const menuItems = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemcheckbox"]')];
   const openActions = async (name: string) => {
     const actions = host.querySelector<HTMLButtonElement>(`button[aria-label="Actions for ${name}"]`);
     if (!actions) throw new Error(`Missing actions for ${name}`);
     await act(async () => actions.click());
-    return [...document.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemcheckbox"]')];
+    return menuItems();
   };
   try {
     await act(async () => root.render(<I18nProvider><Settings /></I18nProvider>));
@@ -252,8 +283,13 @@ test('shows a saved window and its hub half as one row and removes both without 
     expect(host.textContent).toContain('Connect it over SSH to see its sessions here.');
     expect(host.textContent).not.toContain("Couldn't reach the machine");
     const items = await openActions('Workshop');
-    expect(items.some((item) => item.textContent?.startsWith('Use for Auto'))).toBe(true);
-    const switchItem = items.find((item) => item.textContent === 'Switch this window to it');
+    const inclusion = items.find((item) => item.textContent?.startsWith('Include in auto machine selection'));
+    if (!inclusion) throw new Error('Missing auto machine selection control');
+    expect(items.some((item) => item.textContent === 'Concurrent session limit…')).toBe(true);
+    await act(async () => inclusion.click());
+    const updatedItems = menuItems();
+    expect(updatedItems.some((item) => item.textContent === 'Concurrent session limit…')).toBe(false);
+    const switchItem = updatedItems.find((item) => item.textContent === 'Switch this window to it');
     if (!switchItem) throw new Error('Missing switch action');
     await act(async () => switchItem.click());
     expect(switched).toEqual(['host-workshop']);
@@ -274,7 +310,7 @@ test('shows a saved window and its hub half as one row and removes both without 
     expect(rowTitles()).toEqual(['Old box']);
     const offItems = (await openActions('Old box')).map((item) => item.textContent);
     expect(offItems).toContain('Switch this window to it');
-    expect(offItems.some((text) => text?.startsWith('Use for Auto'))).toBe(false);
+    expect(offItems.some((text) => text?.startsWith('Include in auto machine selection'))).toBe(false);
   } finally {
     await act(async () => root.unmount());
     browser.close();

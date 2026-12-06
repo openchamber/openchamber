@@ -10,14 +10,16 @@ import { createAccountConsent, ACCOUNT_CONSENT_ROUTE, type AccountConsentDepende
 import { createAccountMachines } from './account-machines.js';
 import { MACHINE_ACCESS_ROUTE, type MachineAccess } from './machine-access.js';
 import { registerMachineIntakeRoutes } from './intake.js';
-import type { MoveSessionDependencies } from './move-session.js';
+import type { MoveSessionAccess } from './move-participant.js';
 import { createMachineWork, type MachineWorkDependencies } from './server.js';
+
+export { createOpenCodeMoveAccess } from './opencode-move.js';
+export { assertSessionMoveWriteAllowed, guardMoveWriteUrl } from './move-participant.js';
 
 export interface MachineWorkExtensionDependencies {
   accountKeys: MachineWorkDependencies['accountKeys'];
   validateDirectory: MachineWorkDependencies['validateDirectory'];
-  exportSession: MoveSessionDependencies['exportSession'];
-  writeMetadata: MoveSessionDependencies['writeMetadata'];
+  sessions: Pick<MoveSessionAccess, 'openCode' | 'assertIdle'>;
   registerProject: Parameters<typeof registerMachineIntakeRoutes>[1]['registerProject'];
   accountRuntime: () => Pick<OpenChamberAccountRuntime, 'lease' | 'machines' | 'connectGrant' | 'wake' | 'status'>;
   clientOfToken: Parameters<MachineAccess['registerRoutes']>[2];
@@ -31,22 +33,20 @@ const accountEmailOf = (account: Pick<OpenChamberAccountRuntime, 'status'>) => {
   return status.available ? status.accounts[0]?.email ?? null : null;
 };
 
-export const machineWorkExtension = ({ accountKeys, validateDirectory, exportSession, writeMetadata, registerProject, accountRuntime, clientOfToken, broadcast, machineAccess, personDevice }: MachineWorkExtensionDependencies) => (hub: MachinesHubAccess): MachinesExtension => {
+export const machineWorkExtension = ({ accountKeys, validateDirectory, sessions, registerProject, accountRuntime, clientOfToken, broadcast, machineAccess, personDevice }: MachineWorkExtensionDependencies) => (hub: MachinesHubAccess): MachinesExtension => {
   const work = createMachineWork({
     requestNode: hub.requestNode,
+    prepareMachineFileSeal: hub.prepareMachineFileSeal,
     isKnownNode: hub.isKnownNode,
     knownNodes: hub.knownNodes,
     routeIsSecure: hub.routeIsSecure,
     validateDirectory,
     dataDir: hub.dataDir,
     sessions: {
-      exportSession,
-      sessionBusy: (sessionId) => {
-        const sessionStatus = hub.readSessionStates()[sessionId]?.status;
-        return sessionStatus === 'busy' || sessionStatus === 'retry';
-      },
-      writeMetadata,
-      hub: async () => ({ serverId: await hub.getServerId(), label: hub.readServerLabel() }),
+      ...sessions,
+      readProjects: hub.readProjectPaths,
+      openMachineFilePayload: hub.openMachineFilePayload,
+      machine: async () => ({ serverId: await hub.getServerId(), label: hub.readServerLabel() }),
     },
     accountKeys,
     accountEmail: () => accountEmailOf(accountRuntime()),
@@ -55,6 +55,7 @@ export const machineWorkExtension = ({ accountKeys, validateDirectory, exportSes
   accountMachines?.start();
   const consent = accountMachines ? createAccountConsent({ clientOfToken, broadcast }) : null;
   return {
+    close: () => { work.close(); accountMachines?.stop(); },
     guard: consent ? (req, res, next) => consent.guard(req, res, () => work.guardMovedSessions(req, res, next)) : work.guardMovedSessions,
     beforeRelayDial: async (route) => { await accountMachines?.wake(route.serverId); },
     renewAccountNode: accountMachines?.renew,

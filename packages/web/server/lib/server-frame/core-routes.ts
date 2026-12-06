@@ -119,6 +119,14 @@ const readBody = (req: Request) => hasRouteInput(req.body) ? req.body : undefine
 const hasErrorDetails = (value: unknown): value is { message?: unknown; statusCode?: unknown } => value != null;
 const isNumber = (value: unknown): value is number => typeof value === 'number';
 
+const readServerId = async (getServerId: () => Promise<string | null>) => {
+  try {
+    return (await getServerId())?.trim() || null;
+  } catch {
+    return null;
+  }
+};
+
 export const registerHttpResponseDiagnostics = (app: Application, journal: DiagnosticJournal = serverDiagnosticJournal) => {
   app.use((req, res, next) => {
     res.once('finish', () => {
@@ -178,17 +186,7 @@ export const registerServerStatusRoutes = (app: Application, dependencies: Serve
     readOpenCodeLoad = null,
   } = dependencies;
 
-  let cachedServerId: string | null = null;
-  const resolveServerId = async () => {
-    if (cachedServerId) return cachedServerId;
-    try {
-      const value = await getServerId();
-      cachedServerId = value && value.trim() ? value.trim() : null;
-    } catch {
-      cachedServerId = null;
-    }
-    return cachedServerId;
-  };
+  const resolveServerId = () => readServerId(getServerId);
 
   const compatibility = {
     apiVersion: 1,
@@ -840,9 +838,10 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
       });
       void reconcileRelay();
       res.setHeader('Cache-Control', 'no-store');
+      const serverId = await readServerId(getServerId);
       res.status(201).json({
         ...result,
-        server: { label: getServerLabel(), candidates },
+        server: { label: getServerLabel(), ...(serverId && { serverId }), candidates },
       });
     }, { issuesCredential: true });
   });
@@ -873,13 +872,7 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
           void 0;
         }
       }
-      let serverId = null;
-      try {
-        const value = await getServerId();
-        serverId = value && value.trim() ? value.trim() : null;
-      } catch {
-        serverId = null;
-      }
+      const serverId = await readServerId(getServerId);
       res.setHeader('Cache-Control', 'no-store');
       const identity: ServerIdentity = {};
       if (serverId) identity.serverId = serverId;

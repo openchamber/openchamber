@@ -98,7 +98,7 @@ return `Fixed the flaky tests found at ${checkedAt}.`
 
 ## 在其他机器上运行智能体
 
-先[添加机器](/zh-cn/remote-instances/)并[准备项目](/zh-cn/projects-on-machines/)。在 `agent(prompt, { target: { kind: 'node', node: 'studio' } })` 中填写 **机器** 列表里的名称。`target: { kind: 'auto' }` 会选择符合条件且空闲智能体名额最多的机器，也可能选本机。
+先[添加机器](/zh-cn/remote-instances/)并[准备项目](/zh-cn/projects-on-machines/)。在 `agent(prompt, { target: { kind: 'node', node: 'studio' } })` 中填写 **机器** 列表里的名称。使用 `target: { kind: 'auto' }` 可**自动选择机器**：选择符合条件且空闲智能体名额最多的机器，也可能选本机。
 
 文件路径应相对于项目。**进度** 会显示智能体在哪里运行。使用 `forkFrom` 时省略 `target`，因为派生会话与原智能体在同一台机器上运行。
 

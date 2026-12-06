@@ -4,7 +4,9 @@ import path from 'node:path';
 
 import { z } from 'zod';
 
+import { machineFileKeySchema } from '../node-self/file-seal.js';
 import { withSourceControlFileLock } from '../source-control/file-lock.js';
+import { machineKeyChanged, sameMachineFileKey } from './file-sealing.js';
 
 export const NODE_ID = /^[0-9a-f]{12}$/;
 
@@ -32,6 +34,7 @@ const recordFields = {
   id: z.string().regex(NODE_ID),
   name: z.string().min(1).max(80),
   serverId: z.string(),
+  fileKey: machineFileKeySchema.optional(),
   source: z.string().min(1),
   routes: z.array(routeSchema),
   clientId: z.string(),
@@ -78,6 +81,7 @@ export type NodeRecord = z.infer<typeof recordSchema>;
 export interface NodeEnrollment {
   name: string;
   serverId: string;
+  fileKey?: NonNullable<NodeRecord['fileKey']>;
   source: string;
   routes: NodeRoute[];
   clientId: string;
@@ -246,6 +250,12 @@ export function createNodeRegistry({ directory, now = () => new Date().toISOStri
       const target = recordId ? state.nodes.find((node) => node.id === recordId) : undefined;
       const sameServer = state.nodes.find((node) => node.serverId === enrollment.serverId && node.id !== target?.id);
       const [existing, absorbed] = sameServer && (!target || isHubLinked(sameServer)) ? [sameServer, target] : [target ?? sameServer, target ? sameServer : undefined];
+      for (const saved of [existing, absorbed]) {
+        if (saved?.fileKey && (saved.serverId !== enrollment.serverId || enrollment.fileKey && !sameMachineFileKey(saved.fileKey, enrollment.fileKey))) {
+          throw machineKeyChanged(saved.name);
+        }
+      }
+      const fileKey = enrollment.fileKey ?? existing?.fileKey ?? absorbed?.fileKey;
       const hub = {
         serverId: enrollment.serverId,
         routes: mergeRoutes(enrollment.routes, existing?.routes ?? []),
@@ -257,6 +267,7 @@ export function createNodeRegistry({ directory, now = () => new Date().toISOStri
       const record: NodeRecord = {
         ...(existing ?? { id: newNodeId(new Set(state.nodes.map((node) => node.id))), name: enrollment.name.slice(0, 80) || 'Machine', auto: true, satellite: [], addedAt: now() }),
         ...hub,
+        ...(fileKey && { fileKey }),
       };
       const windows = joinWindows(existing?.windows, absorbed?.windows);
       if (windows.length > 0) record.windows = windows;

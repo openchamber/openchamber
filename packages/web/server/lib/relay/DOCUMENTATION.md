@@ -283,6 +283,10 @@ A URL the browser loads itself (`<img src>`, `<video src>`, an iframe) never ent
 
 ## Decisions
 
+### Why machine files and webhooks share the sealed envelope
+
+Both deliver a payload to a host without starting a relay tunnel. They use ephemeral P-256 agreement, HKDF-SHA-256 and AES-GCM from `sealed-box.ts`, with separate key derivation labels. The file envelope also binds the receiving `serverId` and operation, so another machine or route cannot use it as a different request. The webhook wire format is unchanged.
+
 ### Host conversion contracts
 
 `host-client.js` and `tunnel-host.js` use the constructors, lifecycle events,

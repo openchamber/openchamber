@@ -7,20 +7,22 @@ description: Conecta otro equipo a OpenChamber y administra el acceso y la capac
 
 Abre **Ajustes → Máquinas** para conectar otro equipo con OpenChamber. Sus [sesiones aparecen en la barra lateral](/es/sidebar/).
 
-1. En el equipo que quieres añadir, abre **Ajustes → Máquinas → Quién puede usar este equipo → Conectar otro equipo**.
+1. En el equipo que quieres añadir, abre **Ajustes → Máquinas → Quién puede usar este equipo → Usar este equipo desde un teléfono u otro equipo → Otro equipo**.
 2. Escribe el nombre del equipo desde el que te conectarás. Crea el enlace y cópialo.
-3. En tu equipo, abre **Ajustes → Máquinas → Añadir máquina → Enlace de vinculación**, pega el enlace y añade la máquina.
+3. En tu equipo, abre **Ajustes → Máquinas → Usar otra máquina desde aquí → Enlace de vinculación**, pega el enlace y añade la máquina.
 
-La máquina aparece en la lista. El enlace se usa una sola vez y caduca si no lo usas. Para conectar un teléfono, elige **Conectar un teléfono** y [escanea el código QR](/es/connect-devices/).
+La máquina aparece en la lista. El enlace se usa una sola vez y caduca si no lo usas. Para conectar un teléfono, elige **Teléfono (código QR)** y [escanea el código QR](/es/connect-devices/).
 
-**Añadir máquina** también ofrece **Dirección** y **SSH**. Introduce una dirección a la que pueda llegar tu servidor de OpenChamber. En la web, introduce la contraseña de la interfaz si existe. En la app de escritorio puedes indicar un token y cabeceras adicionales. Para un equipo por internet, usa un enlace de vinculación.
+**Usar otra máquina desde aquí** también ofrece **Dirección** y **SSH**. Introduce una dirección a la que pueda llegar tu servidor de OpenChamber. En la web, introduce la contraseña de la interfaz si existe. En la app de escritorio puedes indicar un token y cabeceras adicionales. Para un equipo por internet, usa un enlace de vinculación.
 
 Para SSH desde la web, indica un destino como `user@host` y el puerto de OpenChamber en esa máquina. El servidor usa sus claves o su agente SSH. Puedes pedir que instale OpenChamber si hace falta. En la app de escritorio, elige un [host SSH guardado](/es/ssh-hosts-proxying/) o escribe tu comando habitual. Si falla, consulta [Acceso remoto](/es/troubleshooting/remote-access/).
 
-La fila indica el estado, cómo se conecta, la versión y cuántas sesiones de agentes más puede ejecutar. Despliégala para ver sus proyectos y los que [mantiene al día](/es/projects-on-machines/). Su menú permite abrir o añadir proyectos, cambiar el nombre, ajustar el límite de agentes, permitir Auto, reintentar la conexión o quitar la máquina.
+La fila indica el estado, cómo se conecta, la versión y cuántas sesiones de agentes más puede ejecutar. Despliégala para ver sus proyectos y los que [mantiene al día](/es/projects-on-machines/). Su menú permite abrir o añadir proyectos, cambiar el nombre, ajustar el límite de agentes, **Incluir en la selección automática de máquina**, reintentar la conexión o quitar la máquina.
 
 En escritorio puedes cambiar esta ventana a la máquina, abrirla en su propia ventana, abrirla al iniciar, editar la conexión y conectar o desconectar SSH. En la web, elige **Abrir en una pestaña nueva** cuando el navegador pueda acceder a la dirección directamente.
 
 Quitar una máquina deja sus sesiones y archivos allí. Si no se pudo revocar el acceso, sigue el aviso o revócalo en la otra máquina.
 
-En **Este equipo**, ajusta cuántas sesiones de agentes puede ejecutar a la vez, permite que [Auto](/es/agent-control-tool/) envíe trabajo y elige la carpeta para los proyectos que el equipo mantiene al día. **Quién puede usar este equipo** muestra cómo y cuándo se concedió acceso a cada conexión. Revoca el acceso allí. Para volver a conectar tras revocarlo, crea otro enlace.
+En **Este equipo**, usa **Incluir en la selección automática de máquina**. **Límite de sesiones simultáneas** aparece solo si activas esa opción. La selección automática de máquina y los agentes de flujos de trabajo dejan de enviar trabajo aquí al alcanzar este número de sesiones activas. Usa **Carpeta para proyectos de otras máquinas en este equipo** para elegir dónde se guardan aquí los proyectos.
+
+**Quién puede usar este equipo** muestra cómo y cuándo se concedió acceso a cada conexión. Revoca el acceso allí. Para volver a conectar tras revocarlo, crea otro enlace.

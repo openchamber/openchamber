@@ -6,128 +6,188 @@ import { Readable } from 'node:stream';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { NodeError } from '../nodes/errors.js';
-import { createSessionMover } from './move-session.js';
+import { IntakeError } from './intake.js';
+import { createMoveCoordinator } from './move-coordinator.js';
+import { createMoveParticipant, MOVE_FILES_PURPOSE } from './move-participant.js';
+import { createMovedSessions } from './moved-sessions.js';
 
 const NODE = 'a1b2c3d4e5f6';
+const LOCAL = { id: null, name: 'Laptop', secure: true };
+const REMOTE = { id: NODE, name: 'Island', secure: true };
+const ID = 'ses_00000000original';
+const REMOTE_URL = 'ssh://git@example.invalid/team/app.git';
 const roots = [];
-const tempDir = async () => {
-  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'oc-move-')));
-  roots.push(root);
-  return root;
-};
+const coordinators = [];
 const git = (cwd, args) => execFileSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_GLOBAL: '/dev/null', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid' } });
 
 afterEach(async () => {
+  for (const coordinator of coordinators.splice(0)) coordinator.close();
   for (const root of roots.splice(0)) await fs.rm(root, { recursive: true, force: true });
 });
 
-const pushedCheckout = async () => {
-  const origin = await tempDir();
-  git(origin, ['init', '-q', '--bare', '-b', 'main']);
-  const checkout = await tempDir();
-  git(checkout, ['init', '-q', '-b', 'main']);
-  await fs.writeFile(path.join(checkout, 'a.txt'), 'a\n');
-  git(checkout, ['add', '.']);
-  git(checkout, ['commit', '-qm', 'a']);
-  git(checkout, ['remote', 'add', 'origin', origin]);
-  git(checkout, ['push', '-q', '-u', 'origin', 'main']);
-  // The commit is on the remote now; a hosted URL gives the repository its identity.
-  git(checkout, ['remote', 'set-url', 'origin', 'https://github.com/team/app.git']);
-  return checkout;
-};
+async function fixture() {
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'oc-move-')));
+  roots.push(root);
+  const origin = path.join(root, 'origin');
+  const laptop = path.join(root, 'laptop');
+  const island = path.join(root, 'island');
+  git(root, ['init', '-q', '--bare', '-b', 'main', origin]);
+  git(root, ['clone', '-q', origin, laptop]);
+  await fs.writeFile(path.join(laptop, 'a.txt'), 'a\n');
+  git(laptop, ['add', '.']);
+  git(laptop, ['commit', '-qm', 'a']);
+  git(laptop, ['push', '-q', '-u', 'origin', 'main']);
+  git(root, ['clone', '-q', origin, island]);
+  const transport = path.join(root, 'fixture-ssh');
+  await fs.writeFile(transport, `#!/bin/sh\nexec git upload-pack '${origin}'\n`, { mode: 0o700 });
+  for (const checkout of [laptop, island]) {
+    git(checkout, ['remote', 'set-url', 'origin', REMOTE_URL]);
+    git(checkout, ['config', 'core.sshCommand', transport]);
+    git(checkout, ['config', 'ssh.variant', 'simple']);
+  }
+  const info = { id: ID, title: 'Fix', location: { directory: laptop }, metadata: { openchamber: { work: { state: 'open' } } } };
+  const message = { id: 'msg_test', type: 'user', text: 'keep this' };
+  const localSessions = new Map([[ID, { info, messages: [message] }]]);
+  const remoteSessions = new Map();
+  const failures = new Set();
+  const intercepted = [];
+  const answer = (status, body) => ({ status, body });
 
-const answer = (status, body) => ({ status, headers: {}, body: Readable.from([Buffer.from(JSON.stringify(body))]) });
-
-const createMover = (checkout, metadata, { secureRoute = true } = {}) => {
-  const writes = [];
-  const marked = new Map();
-  const requests = [];
-  const mover = createSessionMover({
-    requestNode: async (_nodeId, request, options) => {
-      if (options?.requireSecureRoute && !secureRoute) throw new NodeError('insecure_route', 'Plain HTTP');
-      requests.push({ path: request.path, body: request.body ? JSON.parse(request.body.toString('utf8')) : null });
-      if (request.path === '/api/openchamber/node/projects') return answer(200, { projects: [] });
-      if (request.path === '/api/openchamber/node/checkout/prepare') return answer(200, { directory: '/home/me/app' });
-      if (request.path === '/api/experimental/session/import') return answer(200, { ok: true });
-      return answer(404, { error: 'unexpected' });
-    },
-    exportSession: async () => ({ data: { info: { id: 'ses_here', title: 'Fix', location: { directory: checkout }, metadata }, messages: [] } }),
-    sessionBusy: () => false,
-    writeMetadata: async (sessionId, patch) => { writes.push([sessionId, patch]); },
-    movedSessions: {
-      mark: async (sessionId, movedTo) => { marked.set(sessionId, movedTo); },
-      get: (sessionId) => marked.get(sessionId) ?? null,
-      startMove: () => true,
-      endMove: () => {},
-    },
-    hub: async () => ({ serverId: null, label: 'laptop' }),
-    now: () => 1_000,
-  });
-  return { mover, writes, marked, requests };
-};
-
-const move = (mover, routeIsSecure = true) => mover.move(NODE, 'ses_here', { machine: 'island', projectDirectory: '/home/me/app', push: false, routeIsSecure });
-
-const moveWith = async (metadata) => {
-  const { mover, writes, marked } = createMover(await pushedCheckout(), metadata);
-  const result = await move(mover);
-  return { result, writes, marked };
-};
-
-describe('the session left behind by a move', () => {
-  it('leaves In work, since the work continues in the copy', async () => {
-    const { result, writes, marked } = await moveWith({ openchamber: { work: { state: 'open', openedAt: 5, openedBy: 'user' } } });
-    expect(marked.get('ses_here')).toMatchObject({ machine: 'island', sessionId: result.sessionId });
-    expect(writes).toEqual([['ses_here', { openchamber: { movedTo: { ...marked.get('ses_here'), sourceSessionId: 'ses_here' }, work: { state: 'done', doneAt: 1_000 } } }]]);
-  });
-
-  it('gets only the pointer when it was not in work', async () => {
-    const { writes, marked } = await moveWith({ openchamber: { work: { state: 'done', doneAt: 3 } } });
-    expect(writes).toEqual([['ses_here', { openchamber: { movedTo: { ...marked.get('ses_here'), sourceSessionId: 'ses_here' } } }]]);
-  });
-});
-
-describe('new files of a moving session', () => {
-  const withNewFile = async () => {
-    const checkout = await pushedCheckout();
-    await fs.writeFile(path.join(checkout, '.env'), 'TOKEN=secret\n');
-    return checkout;
+  const machine = (directory, sessions, label) => {
+    const journal = createMovedSessions(path.join(root, `data-${label}`));
+    const participant = createMoveParticipant(journal, {
+      readProjects: async () => [{ path: directory }],
+      machine: async () => ({ serverId: null, label }),
+      assertIdle: async () => {},
+      openMachineFilePayload: async (value, purpose) => {
+        expect(purpose).toBe(MOVE_FILES_PURPOSE);
+        return JSON.parse(Buffer.from(value, 'base64').toString('utf8'));
+      },
+      openCode: async (method, route, payload) => {
+        if (route.startsWith('/api/session?parentID=')) return answer(200, { data: [] });
+        if (route.endsWith('/export')) {
+          const id = route.split('/').at(-2);
+          const exported = sessions.get(id);
+          return failures.has('export') || !exported ? answer(404, null) : answer(200, { data: exported });
+        }
+        if (method === 'POST') {
+          if (failures.has('import')) return answer(500, null);
+          const { info: record, messages, location } = payload;
+          sessions.set(record.id, { info: { ...record, location }, messages });
+          return answer(200, { data: record });
+        }
+        const id = route.split('/').at(-1);
+        if (method === 'DELETE') {
+          if (failures.has('delete') && id === ID) return answer(502, null);
+          return answer(sessions.delete(id) ? 204 : 404, null);
+        }
+        const record = sessions.get(id);
+        return record ? answer(200, { data: record.info }) : answer(404, null);
+      },
+    });
+    return { journal, participant, sessions, directory };
   };
+  const remote = machine(island, remoteSessions, 'island');
+  const reopen = () => {
+    const local = machine(laptop, localSessions, 'laptop');
+    const coordinator = createMoveCoordinator({
+      journal: local.journal,
+      logger: { warn: () => {} },
+      prepareMachineFileSeal: async () => async (payload) => ({ sealed: Buffer.from(JSON.stringify(payload)).toString('base64') }),
+      local: async (input) => {
+        if (failures.has(input.action)) throw new IntakeError('test_failure', 'simulated write failure');
+        const result = await local.participant('local', input);
+        if (input.action === 'capture' && failures.has('lost_capture_answer')) throw new IntakeError('test_failure', 'lost capture acknowledgement');
+        return result;
+      },
+      requestNode: async (_nodeId, request, options) => {
+        const input = JSON.parse(request.body.toString());
+        intercepted.push({ input, options });
+        try {
+          if (failures.has(input.action)) throw new IntakeError('test_failure', 'simulated transport failure');
+          const result = await remote.participant('laptop', input);
+          if (input.action === 'stage' && failures.has('lost_import_answer')) throw new IntakeError('test_failure', 'lost import acknowledgement');
+          return { status: 200, headers: {}, body: Readable.from([JSON.stringify(result)]) };
+        } catch (error) {
+          return { status: error.status ?? 500, headers: {}, body: Readable.from([JSON.stringify({ code: error.code, error: error.message })]) };
+        }
+      },
+    });
+    coordinators.push(coordinator);
+    return { local, coordinator };
+  };
+  return { ...reopen(), reopen, remote, failures, intercepted, message };
+}
 
-  it('are named in the plan, by path only, with whether the route keeps them private', async () => {
-    const { mover } = createMover(await withNewFile(), undefined);
-    const plan = await mover.plan(NODE, 'ses_here', false);
-    expect(plan).toMatchObject({ newFiles: ['.env'], routeIsSecure: false, uncommitted: true });
-    expect(JSON.stringify(plan)).not.toContain('secret');
+const moveOut = ({ coordinator, remote }) => coordinator.move(LOCAL, REMOTE, ID, remote.directory, false);
+
+describe('session moves', () => {
+  it('moves there and back with the same transcript, files and work state, and redirects both old IDs', async () => {
+    const stand = await fixture();
+    await fs.writeFile(path.join(stand.local.directory, 'a.txt'), 'changed\n');
+    await fs.writeFile(path.join(stand.local.directory, 'new.txt'), 'new\n');
+    const plan = await stand.coordinator.plan(LOCAL, REMOTE, ID);
+    expect(plan.newFiles).toEqual(['new.txt']);
+    expect(JSON.stringify(plan)).not.toContain('changed');
+    const out = await moveOut(stand);
+    expect(stand.local.sessions.size).toBe(0);
+    expect(stand.remote.journal.isMoving(out.sessionId)).toBe(false);
+    expect(stand.remote.sessions.get(out.sessionId).messages).toEqual([stand.message]);
+    expect(stand.local.journal.get(ID)).toMatchObject({ sessionId: out.sessionId, key: out.key });
+    expect(await fs.readFile(path.join(stand.remote.directory, 'new.txt'), 'utf8')).toBe('new\n');
+    expect(stand.intercepted.find(({ input }) => input.action === 'prepare').input.checkout.untracked).toEqual([]);
+
+    const back = await stand.coordinator.move(REMOTE, LOCAL, out.sessionId, stand.local.directory, false);
+    expect(stand.remote.sessions.size).toBe(0);
+    expect(stand.local.journal.isMoving(back.sessionId)).toBe(false);
+    expect(stand.local.journal.get(out.sessionId)).toMatchObject({ sessionId: back.sessionId, key: stand.local.directory });
+    expect(stand.remote.journal.get(out.sessionId)).toMatchObject({ sessionId: back.sessionId, machine: 'Laptop', key: null });
+    expect(stand.local.sessions.get(back.sessionId)).toMatchObject({ messages: [stand.message], info: { metadata: { openchamber: { work: { state: 'open' } } } } });
+    expect(stand.intercepted.find(({ input }) => input.action === 'capture').options).toEqual({ requireSecureRoute: true });
   });
 
-  it('stop the move before anything leaves when the machine is reached over plain http', async () => {
-    const { mover, requests, writes, marked } = createMover(await withNewFile(), undefined);
-    await expect(move(mover, false)).rejects.toMatchObject({ code: 'insecure_route', message: expect.stringContaining('HTTPS, SSH or the relay') });
-    expect(requests).toEqual([]);
-    expect(writes).toEqual([]);
-    expect(marked.size).toBe(0);
+  it.each(['export', 'capture', 'lost_capture_answer', 'prepare', 'import', 'lost_import_answer', 'validate'])('keeps the source writable after failure at %s', async (failure) => {
+    const stand = await fixture();
+    stand.failures.add(failure);
+    await expect(moveOut(stand)).rejects.toThrow();
+    expect(stand.local.sessions.has(ID)).toBe(true);
+    expect(stand.local.journal.isMoving(ID)).toBe(false);
+    expect(stand.local.journal.get(ID)).toBeNull();
+    expect(stand.remote.sessions.size).toBe(0);
   });
 
-  it('travel with the move over a route that keeps them private', async () => {
-    const { mover, requests } = createMover(await withNewFile(), undefined);
-    await move(mover, true);
-    const prepare = requests.find((request) => request.path === '/api/openchamber/node/checkout/prepare');
-    expect(prepare?.body.untracked).toEqual([expect.objectContaining({ path: '.env', content: Buffer.from('TOKEN=secret\n').toString('base64') })]);
+  it('restarts before the commit decision, unlocks the original and discards the import', async () => {
+    const stand = await fixture();
+    stand.failures.add('validate');
+    stand.failures.add('release-source');
+    await expect(moveOut(stand)).rejects.toMatchObject({ code: 'session_moving' });
+    const [copyId] = stand.remote.sessions.keys();
+    expect(stand.local.journal.isMoving(ID)).toBe(true);
+    expect(stand.remote.journal.isMoving(copyId)).toBe(true);
+    stand.coordinator.close();
+    const restarted = stand.reopen();
+    stand.failures.clear();
+    await restarted.coordinator.recover();
+    expect(restarted.local.sessions.has(ID)).toBe(true);
+    expect(restarted.local.journal.isMoving(ID)).toBe(false);
+    expect(restarted.local.journal.get(ID)).toBeNull();
+    expect(stand.remote.sessions.size).toBe(0);
   });
 
-  it('leaves the session in place when the new files would travel on a route that changed to plain HTTP', async () => {
-    const { mover, requests, writes, marked } = createMover(await withNewFile(), undefined, { secureRoute: false });
-    await expect(move(mover, true)).rejects.toMatchObject({ code: 'insecure_route' });
-    expect(requests).toEqual([]);
-    expect(writes).toEqual([]);
-    expect(marked.size).toBe(0);
-  });
-
-  it('do not stop a move without new files over plain http', async () => {
-    const { mover, marked } = createMover(await pushedCheckout(), undefined);
-    await move(mover, false);
-    expect(marked.has('ses_here')).toBe(true);
+  it.each(['delete', 'publish-target'])('restarts safely after import when %s did not finish', async (failure) => {
+    const stand = await fixture();
+    stand.failures.add(failure);
+    await expect(moveOut(stand)).rejects.toMatchObject({ code: 'session_moving' });
+    const [copyId] = stand.remote.sessions.keys();
+    expect(stand.remote.journal.isMoving(copyId)).toBe(true);
+    expect(stand.local.sessions.has(ID) && !stand.local.journal.isMoving(ID)).toBe(false);
+    stand.coordinator.close();
+    const restarted = stand.reopen();
+    stand.failures.clear();
+    await restarted.coordinator.recover();
+    expect(restarted.local.sessions.size).toBe(0);
+    expect(restarted.local.journal.get(ID)).toMatchObject({ sessionId: copyId });
+    expect(stand.remote.journal.isMoving(copyId)).toBe(false);
+    expect(stand.remote.sessions.size).toBe(1);
   });
 });

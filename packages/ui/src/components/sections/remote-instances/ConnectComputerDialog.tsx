@@ -2,10 +2,11 @@ import React from 'react';
 import QRCode from 'qrcode';
 import { Icon } from '@/components/icon/Icon';
 import { SettingsInlineLink } from '@/components/sections/classification/JevAccessNote';
-import { SettingsGroupTitle, SettingsRadioGroup, SettingsRadioOption, SettingsStackedField } from '@/components/sections/shared/SettingsSection';
+import { SettingsRadioGroup, SettingsRadioOption, SettingsStackedField } from '@/components/sections/shared/SettingsSection';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { copyTextToClipboard } from '@/lib/clipboard';
 import { buildPairingConnectionPayload, encodeCompactPairingConnectionPayload, encodePairingConnectionPayload, normalizePairingCandidate } from '@/lib/connectionPayload';
 import { isDesktopLocalOriginActive, isDesktopShell } from '@/lib/desktop';
@@ -20,21 +21,23 @@ import { hubPairingUrl, pairingTransportFor, type PairingTransportOptions } from
 type Transport = 'local' | 'lan' | 'relay';
 type Result = { link: string; qr: string | null };
 
-export function ConnectComputerDialog({ clientAuth, options, onCreated, onClose }: {
+export function ConnectComputerDialog({ clientAuth, options, startWithPhone, onCreated, onClose }: {
   clientAuth: ClientAuthAPI;
   options: PairingTransportOptions | null;
+  startWithPhone?: boolean;
   onCreated: (id: string) => void;
   onClose: () => void;
 }) {
   const { t } = useI18n();
   const remoteMachines = useEnterprisePolicyStore((state) => state.remoteMachines);
   const lanBlocked = useEnterprisePolicyStore((state) => state.networkAccessBlocked);
-  const [phoneMode, setPhoneMode] = React.useState(false);
+  const [phoneMode, setPhoneMode] = React.useState(startWithPhone ?? false);
   const phone = phoneMode || !remoteMachines;
   const [selectedTransport, setTransport] = React.useState<Transport | null>(null);
   const transport = selectedTransport ?? (options?.relayAvailable ? 'relay' : options?.lanUrl ? 'lan' : 'local');
   const [fallback, setFallback] = React.useState(true);
-  const [name, setName] = React.useState('');
+  const [computerName, setComputerName] = React.useState('');
+  const [phoneName, setPhoneName] = React.useState('');
   const [creating, setCreating] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [result, setResult] = React.useState<Result | null>(null);
@@ -52,7 +55,7 @@ export function ConnectComputerDialog({ clientAuth, options, onCreated, onClose 
         setError(t('settings.remoteInstances.clientAuth.addDevice.hubNeedsAddress'));
         return;
       }
-      const deviceName = name.trim() || undefined;
+      const deviceName = (phone ? phoneName : computerName).trim() || undefined;
       const { pairing, server } = await clientAuth.createPairingSession({
         label: deviceName,
         clientName: phone ? undefined : deviceName,
@@ -63,6 +66,7 @@ export function ConnectComputerDialog({ clientAuth, options, onCreated, onClose 
         pairingId: pairing.id,
         secret: pairing.secret,
         label: server.label,
+        ...(!phone && server.serverId && { serverId: server.serverId }),
         fingerprint: pairing.fingerprint ?? undefined,
         expiresAt: pairing.expiresAt,
         candidates: server.candidates.flatMap((candidate) => normalizePairingCandidate(candidate) ?? []),
@@ -96,57 +100,88 @@ export function ConnectComputerDialog({ clientAuth, options, onCreated, onClose 
   })();
 
   const transportLabel = t('settings.remoteInstances.clientAuth.addDevice.transportLabel');
+  const transports: Array<{ key: Transport; available: boolean; hint: React.ReactNode }> = [
+    { key: 'relay', available: Boolean(options?.relayAvailable), hint: t('settings.remoteInstances.clientAuth.addDevice.transport.relayHint') },
+    { key: 'lan', available: Boolean(options?.lanUrl), hint: t('settings.remoteInstances.clientAuth.addDevice.transport.lanHint') },
+    { key: 'local', available: Boolean(options?.localUrl), hint: t('settings.remoteInstances.clientAuth.addDevice.transport.localHint') },
+  ];
+  const nameLabel = t(phone ? 'settings.remoteInstances.clientAuth.field.labelPlaceholder' : 'settings.machines.devices.computerName');
+  const phoneDirections = t('settings.remoteInstances.clientAuth.addDevice.subtitle');
+  const computerDirections = t('settings.machines.devices.computerDirections');
   const canCreate = options && (!phone || (transport === 'local' ? options.localUrl : transport === 'lan' ? options.lanUrl : options.relayAvailable));
   return (
     <Dialog open onOpenChange={(open) => { if (!open && !creating) onClose(); }}>
-      <DialogContent className="h-[min(34rem,100%)]" showCloseButton={!creating}>
-        <DialogHeader>
-          <DialogTitle>{t(phone ? 'settings.remoteInstances.clientAuth.qrDialogTitle' : 'settings.machines.devices.connectComputer')}</DialogTitle>
-          <DialogDescription>{t(phone
-            ? result ? 'settings.remoteInstances.clientAuth.qrScanHint' : 'settings.remoteInstances.clientAuth.addDevice.subtitle'
-            : 'settings.machines.devices.computerDirections')}</DialogDescription>
+      <DialogContent className="sm:max-w-3xl" showCloseButton={!creating}>
+        <DialogHeader className="pe-6">
+          <DialogTitle>{t(remoteMachines ? 'settings.machines.devices.connectComputer' : 'settings.machines.devices.connectPhoneAction')}</DialogTitle>
+          <DialogDescription className={!result && remoteMachines ? 'sr-only' : undefined}>
+            {phone ? result ? t('settings.remoteInstances.clientAuth.qrScanHint') : phoneDirections : computerDirections}
+          </DialogDescription>
         </DialogHeader>
         {!result ? (
-          <form className="flex min-h-0 flex-1 flex-col gap-3" onSubmit={(event) => void submit(event)}>
-            <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-1">
-              <SettingsStackedField label={<label htmlFor="pairing-device-name">{t(phone ? 'settings.remoteInstances.clientAuth.field.labelPlaceholder' : 'settings.machines.devices.computerName')}</label>}>
-                <Input id="pairing-device-name" value={name} onChange={(event) => setName(event.target.value)} disabled={creating}
-                  placeholder={t(phone ? 'settings.remoteInstances.clientAuth.field.labelPlaceholder' : 'settings.machines.devices.hubNamePlaceholder')} />
-              </SettingsStackedField>
-              {phone && (
-                <>
-                  <SettingsGroupTitle>{transportLabel}</SettingsGroupTitle>
-                  <SettingsRadioGroup aria-label={transportLabel}>
-                    {([
-                      { key: 'relay', available: options?.relayAvailable, description: t('settings.remoteInstances.clientAuth.addDevice.transport.relayHint') },
-                      { key: 'lan', available: options?.lanUrl, description: lanHint },
-                      { key: 'local', available: options?.localUrl, description: t('settings.remoteInstances.clientAuth.addDevice.transport.localHint') },
-                    ] as const).map(({ key, available, description }) => (
-                      <SettingsRadioOption key={key} selected={transport === key} onSelect={() => setTransport(key)} disabled={!available || creating}
-                        label={t(`settings.remoteInstances.clientAuth.addDevice.transport.${key}`)} description={description} />
-                    ))}
-                  </SettingsRadioGroup>
-                  <AddDeviceFallbackOption transport={transport} hasLanUrl={Boolean(options?.lanUrl)} checked={fallback} onChange={setFallback} />
-                </>
-              )}
-            </div>
-            <div className="min-h-4 typography-meta text-destructive" role="status" dir="auto">{error}</div>
-            <div className="flex flex-wrap items-center justify-between gap-2">
+          <form className="space-y-4" onSubmit={(event) => void submit(event)}>
+            <div className={remoteMachines ? 'grid grid-cols-2 items-start gap-3 sm:gap-8' : undefined}>
               {remoteMachines && (
-                <Button type="button" variant="ghost" size="xs" disabled={creating} onClick={() => { setError(null); setPhoneMode(!phoneMode); }}>
-                  {t(phone ? 'settings.machines.devices.connectComputer' : 'settings.machines.devices.connectPhone')}
-                </Button>
+                <SettingsRadioGroup aria-label={t('settings.machines.devices.connectComputer')}>
+                  <SettingsRadioOption
+                    selected={!phone}
+                    onSelect={() => { setError(null); setPhoneMode(false); }}
+                    label={t('settings.machines.devices.computerOption')}
+                    description={computerDirections}
+                    disabled={creating}
+                  />
+                  <SettingsRadioOption
+                    selected={phone}
+                    onSelect={() => { setError(null); setPhoneMode(true); }}
+                    label={t('settings.machines.devices.connectPhone')}
+                    description={phoneDirections}
+                    disabled={creating}
+                  />
+                </SettingsRadioGroup>
               )}
-              <Button type="submit" size="xs" className="ms-auto" disabled={creating || !canCreate}>
+              <div className="grid min-w-0 gap-x-3 gap-y-2 sm:grid-cols-2">
+                <SettingsStackedField className={phone ? undefined : 'sm:col-span-2'} label={<label htmlFor="pairing-device-name">{nameLabel}</label>}>
+                  <Input id="pairing-device-name" value={phone ? phoneName : computerName} onChange={(event) => (phone ? setPhoneName : setComputerName)(event.target.value)} disabled={creating}
+                    placeholder={phone ? undefined : t('settings.machines.devices.hubNamePlaceholder')} />
+                </SettingsStackedField>
+                {phone && (
+                  <>
+                    <SettingsStackedField label={transportLabel} info={options && !options.lanUrl ? lanHint : undefined}>
+                      <Select value={transport} onValueChange={(value) => { if (value !== null) setTransport(value); }}>
+                        <SelectTrigger className="max-w-full" aria-label={transportLabel} disabled={creating || !options}>
+                          <SelectValue>{t(`settings.remoteInstances.clientAuth.addDevice.transport.${transport}`)}</SelectValue>
+                        </SelectTrigger>
+                        <SelectContent>
+                          {transports.map(({ key, available, hint }) => (
+                            <SelectItem value={key} key={key} disabled={!available}>
+                              <span className="block">{t(`settings.remoteInstances.clientAuth.addDevice.transport.${key}`)}</span>
+                              <span className="block max-w-56 whitespace-normal typography-meta text-muted-foreground">{hint}</span>
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </SettingsStackedField>
+                    {options?.lanUrl && (
+                      <div className="sm:col-span-2">
+                        <AddDeviceFallbackOption transport={transport} hasLanUrl checked={fallback} onChange={setFallback} />
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            </div>
+            <DialogFooter className="flex-row items-center justify-end">
+              <div className="min-w-0 flex-1 typography-meta text-destructive" role="status" dir="auto">{error}</div>
+              <Button type="submit" className="shrink-0" disabled={creating || !canCreate}>
                 {t(phone ? 'settings.remoteInstances.clientAuth.addDevice.create' : 'settings.machines.devices.createLink')}
               </Button>
-            </div>
+            </DialogFooter>
           </form>
         ) : (
           <div className="flex min-h-0 flex-1 flex-col gap-3">
             {result.qr && (
               <div className="flex min-h-0 flex-1 justify-center">
-                <img src={result.qr} alt={t('settings.remoteInstances.clientAuth.qrAlt')} className="max-w-full rounded-md bg-white object-contain" />
+                <img src={result.qr} alt={t('settings.remoteInstances.clientAuth.qrAlt')} className="w-64 max-w-full rounded-md bg-white object-contain" />
               </div>
             )}
             <div className="oc-tile-inset flex items-center gap-2 rounded-md p-2">

@@ -1,6 +1,6 @@
 ---
 title: Machines
-description: Connect another computer to OpenChamber and manage its access and agent capacity.
+description: Connect computers and phones to OpenChamber and manage access and agent capacity.
 ---
 
 # Machines
@@ -9,15 +9,15 @@ Use **Settings → Machines** to connect another computer running OpenChamber. O
 
 ## Add by pairing link
 
-1. On the computer you want to add, open **Settings → Machines → Who can use this computer** and select **Connect another computer**.
+1. On the computer you want to add, open **Settings → Machines → Who can use this computer** and select **Use this computer from a phone or another computer → Another computer**.
 2. Enter the name of the computer you'll connect from, select **Create link**, then **Copy link**.
-3. On the computer you're connecting from, open **Settings → Machines → Add machine → Pairing link**, paste the link, and add the machine.
+3. On the computer you're connecting from, open **Settings → Machines → Use another machine from here → Pairing link**, paste the link, and add the machine.
 
-The machine appears in **Machines**. The link works once and expires if unused. To give a phone access, choose **Connect a phone instead** and [scan the QR code](/connect-devices/).
+The machine appears in **Machines**. The link works once and expires if unused. To give a phone access, choose **Phone (QR code)** and [scan the QR code](/connect-devices/).
 
 ## Add by address or SSH
 
-Open **Settings → Machines → Add machine** and choose a connection:
+Open **Settings → Machines → Use another machine from here** and choose a connection:
 
 - **Address**. Enter an address your OpenChamber server can reach. On the web, enter the machine's UI password if it has one. The desktop app's address form accepts a connection token and extra request headers. For a computer across the internet, use a pairing link.
 - **SSH**. On the web, enter an SSH destination such as `user@host` and the OpenChamber port on that machine. The server uses its SSH keys or agent. If OpenChamber isn't running there yet, select **Install OpenChamber there if needed**. In the desktop app, choose a saved SSH host or enter the SSH command you normally use. See [SSH Hosts & Proxying](/ssh-hosts-proxying/).
@@ -26,9 +26,9 @@ If the machine doesn't connect, see [Remote Access troubleshooting](/troubleshoo
 
 ## Machine status and actions
 
-A machine's row shows its name and connection status, how it's reached, its OpenChamber version and how many more agent sessions it can run, when available. Expand the row to see its projects and any [projects it keeps up to date](/projects-on-machines/).
+A machine's row shows its name, connection status, route and OpenChamber version. For machines included in auto machine selection, the row also shows any free agent slots. Expand the row to see its projects and any [projects it keeps up to date](/projects-on-machines/).
 
-Open the row's menu to open or add a project, rename the machine, change its **Agent session limit**, turn on **Use for Auto**, or retry an offline connection. The available actions depend on the connection:
+Open the row's menu to open or add a project, rename the machine, turn on **Include in auto machine selection**, change its **Concurrent session limit** when included, or retry an offline connection. The available actions depend on the connection:
 
 - **Desktop**. Choose **Switch this window to it** to change the whole window, or **Open in its own window** to keep both open. **Open at start** makes it the startup connection. Use **Edit connection** to change its settings. SSH connections also offer **Connect** or **Disconnect**.
 - **Web**. Choose **Open in a new tab** when the browser can open the machine's address directly.
@@ -37,9 +37,9 @@ Open the row's menu to open or add a project, rename the machine, change its **A
 
 ## This computer
 
-- **Concurrent agent sessions** sets how many agent sessions can run here at once when other OpenChamber windows send work here.
-- **Let Auto send work here** lets automatic placement choose this computer. See [Agent Control Tool](/agent-control-tool/#start-a-session-on-another-machine).
-- **Folder for projects kept ready** sets where this computer clones projects that another computer asks it to keep up to date.
+- **Include in auto machine selection** lets [auto machine selection](/agent-control-tool/#start-a-session-on-another-machine) choose this computer.
+- **Concurrent session limit** appears when this computer is included. Auto machine selection and workflow agents stop sending work here once this many sessions are running.
+- **Folder for projects from other machines on this computer** sets where this computer clones projects from other machines.
 
 ## Who can use this computer
 

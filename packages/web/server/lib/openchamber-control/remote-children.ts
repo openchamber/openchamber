@@ -23,12 +23,10 @@ export type MachineAnswer = object;
 export interface MachineWork {
   route: <Answer>(action: string, input: ControlInput, contextDirectory: ControlInput['directory'], options: ControlOptions, here: (input?: ControlInput, chosenByAuto?: true) => Promise<Answer>) => Promise<Answer | MachineAnswer>;
   reserveSlot: () => Promise<SlotReservation>;
-  prepareDirectory: (directory: string) => Promise<void>;
 }
 
 interface RemoteChildrenDependencies {
   reserveSlot: () => Promise<SlotReservation>;
-  prepareDirectory?: (directory: string) => Promise<void>;
   register: (entry: { parentSessionId: string; sessionId: string; dispatchedAt: number; afterIdleId?: string | null; remoteOwner: { hub: string; hubLabel: string }; follow: boolean; chosenByAuto?: true }) => Promise<{ id: string }>;
   unregister: (id: string) => Promise<void>;
   readSession: (sessionId: string) => Promise<{ metadata?: unknown }>;
@@ -36,7 +34,7 @@ interface RemoteChildrenDependencies {
   now?: () => number;
 }
 
-export const createRemoteChildren = ({ reserveSlot, prepareDirectory = async () => undefined, register, unregister, readSession, archive, now = Date.now }: RemoteChildrenDependencies) => {
+export const createRemoteChildren = ({ reserveSlot, register, unregister, readSession, archive, now = Date.now }: RemoteChildrenDependencies) => {
   const archiveForHub = async (input: ControlInput, caller: HubCaller) => {
     const sessionId = z.string().min(1).safeParse(input.sessionId).data;
     if (!sessionId) throw new OpenChamberControlError('sessionId is required', 400);
@@ -59,8 +57,6 @@ export const createRemoteChildren = ({ reserveSlot, prepareDirectory = async () 
     const auto = request?.chosenByAuto ? { chosenByAuto: true as const } : {};
     const remoteOwner = request && request.ownWork !== false ? { ...caller, sessionId: request.sessionId, ...auto } : undefined;
     const returnResult = request !== undefined && request.returnResult !== false;
-    const directory = z.string().min(1).safeParse(input.directory).data;
-    if (remoteOwner && directory) await prepareDirectory(directory);
     const reservation = input.requireSlot === true ? await reserveSlot().catch((error: Error) => {
       const fields = controlErrorFields(error);
       throw new OpenChamberControlError(error.message, Number(fields?.statusCode) || 503, { code: fields?.code ?? 'no_free_slot' });

@@ -1,26 +1,28 @@
 ---
 title: Maszyny
-description: Połącz inny komputer z OpenChamber i zarządzaj dostępem i limitami agentów.
+description: Połącz komputery i telefony z OpenChamber oraz zarządzaj dostępem i limitami agentów.
 ---
 
 # Maszyny
 
 Otwórz **Ustawienia → Maszyny**, aby połączyć inny komputer, na którym działa OpenChamber. Jego [sesje pojawią się na pasku bocznym](/pl/sidebar/).
 
-1. Na komputerze, który dodajesz, otwórz **Ustawienia → Maszyny → Kto może korzystać z tego komputera → Połącz inny komputer**.
+1. Na komputerze, który dodajesz, otwórz **Ustawienia → Maszyny → Kto może korzystać z tego komputera → Używaj tego komputera z telefonu lub innego komputera → Inny komputer**.
 2. Wpisz nazwę komputera, z którego się łączysz. Utwórz i skopiuj łącze.
-3. Na swoim komputerze otwórz **Ustawienia → Maszyny → Dodaj maszynę → Link parowania**, wklej łącze i dodaj maszynę.
+3. Na swoim komputerze otwórz **Ustawienia → Maszyny → Używaj innej maszyny z tego miejsca → Link parowania**, wklej łącze i dodaj maszynę.
 
-Maszyna pojawi się na liście. Łącze jest jednorazowe i wygasa, jeśli go nie użyjesz. W przypadku telefonu wybierz **Zamiast tego połącz telefon** i [zeskanuj kod QR](/pl/connect-devices/).
+Maszyna pojawi się na liście. Łącze jest jednorazowe i wygasa, jeśli go nie użyjesz. W przypadku telefonu wybierz **Telefon (kod QR)** i [zeskanuj kod QR](/pl/connect-devices/).
 
-W oknie **Dodaj maszynę** dostępne są też opcje **Adres** i **SSH**. Podaj adres osiągalny dla serwera OpenChamber. W przeglądarce wpisz hasło interfejsu, jeśli jest wymagane. Aplikacja desktopowa przyjmuje token i dodatkowe nagłówki. Przez internet użyj łącza parowania.
+W oknie **Używaj innej maszyny z tego miejsca** dostępne są też opcje **Adres** i **SSH**. Podaj adres osiągalny dla serwera OpenChamber. W przeglądarce wpisz hasło interfejsu, jeśli jest wymagane. Aplikacja desktopowa przyjmuje token i dodatkowe nagłówki. Przez internet użyj łącza parowania.
 
 W przypadku SSH w przeglądarce wpisz adres, np. `user@host`, oraz port OpenChamber na tamtej maszynie. Serwer użyje własnych kluczy lub agenta SSH. W razie potrzeby może zainstalować OpenChamber. W aplikacji desktopowej wybierz [zapisany host SSH](/pl/ssh-hosts-proxying/) lub wpisz zwykłe polecenie SSH. Zobacz [Dostęp zdalny](/pl/troubleshooting/remote-access/), jeśli nie możesz się połączyć.
 
-Wiersz pokazuje stan połączenia, jego sposób, wersję i liczbę wolnych miejsc dla agentów. Rozwiń go, żeby zobaczyć projekty, w tym [projekty aktualizowane na bieżąco](/pl/projects-on-machines/). Menu pozwala otworzyć lub dodać projekt, zmienić nazwę lub limit agentów, zezwolić na Auto, ponowić połączenie i usunąć maszynę.
+Wiersz pokazuje stan połączenia, jego sposób, wersję i liczbę wolnych miejsc dla agentów. Rozwiń go, żeby zobaczyć projekty, w tym [projekty aktualizowane na bieżąco](/pl/projects-on-machines/). Menu pozwala otworzyć lub dodać projekt, zmienić nazwę lub limit agentów, **Uwzględnij w automatycznym wyborze maszyny**, ponowić połączenie i usunąć maszynę.
 
 Aplikacja desktopowa pozwala przełączyć bieżące okno, otworzyć osobne okno, otwierać połączenie przy starcie, zmienić ustawienia i łączyć lub rozłączać SSH. W przeglądarce wybierz **Otwórz w nowej karcie**, jeśli można bezpośrednio otworzyć adres.
 
 Usunięcie maszyny z listy pozostawia na niej pliki i sesje. Jeśli nie udało się odebrać dostępu, postępuj zgodnie z komunikatem lub odbierz dostęp na drugiej maszynie.
 
-W sekcji **Ten komputer** ustaw liczbę jednoczesnych sesji agentów, zezwól, by [Auto](/pl/agent-control-tool/) wysyłało tu pracę, i wybierz katalog aktualizowanych projektów. **Kto może korzystać z tego komputera** pokazuje, jak i kiedy przyznano dostęp. Można go tu odebrać. Aby połączyć się ponownie, utwórz nowe łącze.
+W sekcji **Ten komputer** włącz **Uwzględnij w automatycznym wyborze maszyny**, aby zobaczyć **Limit jednoczesnych sesji**. Automatyczny wybór maszyny i agenci przepływów pracy przestają wysyłać tu pracę po osiągnięciu tej liczby aktywnych sesji. W ustawieniu **Folder na tym komputerze na projekty z innych maszyn** wybierz miejsce zapisu projektów.
+
+**Kto może korzystać z tego komputera** pokazuje, jak i kiedy przyznano dostęp. Można go tu odebrać. Aby połączyć się ponownie, utwórz nowe łącze.

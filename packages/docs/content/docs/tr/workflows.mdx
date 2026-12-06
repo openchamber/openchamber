@@ -98,7 +98,7 @@ Aynı anda en fazla 8 agent çalışır ve bir çalıştırma tüm denemeleri bo
 
 ## Ajanları başka makinelerde çalıştırma
 
-[Makineyi ekleyin](/tr/remote-instances/) ve [projeyi orada hazırlayın](/tr/projects-on-machines/). `agent(prompt, { target: { kind: 'node', node: 'studio' } })` çağrısında **Makineler** bölümündeki adı kullanın. `target: { kind: 'auto' }`, ajanlar için en çok boş yeri olan uygun makineyi seçer. Bu bilgisayar da seçilebilir.
+[Makineyi ekleyin](/tr/remote-instances/) ve [projeyi orada hazırlayın](/tr/projects-on-machines/). `agent(prompt, { target: { kind: 'node', node: 'studio' } })` çağrısında **Makineler** bölümündeki adı kullanın. `target: { kind: 'auto' }`, ajanlar için en çok boş yeri olan uygun makineyi seçer. Bu bilgisayar da seçilebilir. Bu yöntem **Otomatik makine seçimi** olarak adlandırılır.
 
 Dosya yollarını projeye göre yazın. **İlerleme** bölümünde ajanın nerede çalıştığı görünür. `forkFrom` ile `target` kullanmayın; çatallanan oturum ilk ajanın makinesinde çalışır.
 

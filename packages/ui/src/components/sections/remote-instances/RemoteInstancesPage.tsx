@@ -44,6 +44,7 @@ import { parsePairingConnectionPayload, type PairingEndpointCandidate } from '@/
 import { readPairingResponse } from '@/lib/pairingResponse';
 import { RelayConflictNotice } from './RelayConflictNotice';
 import { ConnectComputerDialog } from './ConnectComputerDialog';
+import { DesktopMachineConnectionDialog, type DesktopConnectionMethod } from './DesktopMachineConnectionDialog';
 import {
   desktopSshLogsClear,
   desktopSshLogs,
@@ -421,8 +422,6 @@ const normalizeForSave = (instance: DesktopSshInstance): DesktopSshInstance => {
   };
 };
 
-type AddMachineMethod = 'pairing' | 'address' | 'ssh';
-const ADD_MACHINE_METHODS: AddMachineMethod[] = ['pairing', 'address', 'ssh'];
 
 export const RemoteInstancesPage: React.FC = () => {
   const { t } = useI18n();
@@ -478,7 +477,7 @@ export const RemoteInstancesPage: React.FC = () => {
   const [directHeaders, setDirectHeaders] = React.useState<HeaderDraft[]>([]);
   const [directConnectLink, setDirectConnectLink] = React.useState('');
   const [directError, setDirectError] = React.useState<string | null>(null);
-  const [addMachine, setAddMachine] = React.useState<AddMachineMethod | null>(null);
+  const [addMachine, setAddMachine] = React.useState<DesktopConnectionMethod | null>(null);
   const closeAddMachine = () => setAddMachine(null);
   const [webAdding, setWebAdding] = React.useState(false);
   const openAddMachine = () => {
@@ -499,7 +498,7 @@ export const RemoteInstancesPage: React.FC = () => {
   const [remoteClientsLoading, setRemoteClientsLoading] = React.useState(false);
   const [remoteClientError, setRemoteClientError] = React.useState<string | null>(null);
   const remoteClientRead = React.useRef(0);
-  const [pairingDialog, setPairingDialog] = React.useState<{ runtimeKey: string; options: PairingTransportOptions | null } | null>(null);
+  const [pairingDialog, setPairingDialog] = React.useState<{ runtimeKey: string; options: PairingTransportOptions | null; startWithPhone: boolean } | null>(null);
   const openPairing = React.useRef<{ id: string; seen: boolean; isCurrent: () => boolean } | null>(null);
   const closePairingDialog = React.useCallback(() => {
     openPairing.current = null;
@@ -926,12 +925,12 @@ export const RemoteInstancesPage: React.FC = () => {
     return { localUrl, lanUrl, relayAvailable: true };
   }, [clientAuth]);
 
-  const showPairingDialog = async () => {
+  const showPairingDialog = async (startWithPhone = false) => {
     const isCurrent = captureRuntimeInstance();
-    const opening = { runtimeKey, options: null };
+    const opening = { runtimeKey, options: null, startWithPhone };
     setPairingDialog(opening);
     const [options] = await Promise.all([resolveTransportOptions(), useEnterprisePolicyStore.getState().load()]);
-    if (isCurrent()) setPairingDialog((current) => current === opening ? { runtimeKey, options } : current);
+    if (isCurrent()) setPairingDialog((current) => current === opening ? { ...opening, options } : current);
   };
 
   const revokeRemoteClient = React.useCallback(async (client: RemoteClientRecord) => {
@@ -1436,7 +1435,8 @@ export const RemoteInstancesPage: React.FC = () => {
   if (!draft) {
     return (
       <SettingsPageLayout title={t('settings.page.remoteInstances.title')} namedBySidebar headerEnd={showInstanceManagement || remoteMachines ? <AddMachineButton onAdd={openAddMachine} /> : undefined}>
-        <MachinesSection key={`${runtimeKey}:${machinesRevision}`} windows={desktopWindows} onAdd={openAddMachine} webAdding={webAdding} onWebAddingDone={() => setWebAdding(false)} />
+        <MachinesSection key={`${runtimeKey}:${machinesRevision}`} windows={desktopWindows} onAdd={openAddMachine}
+          onConnectPhone={clientAuth ? () => void showPairingDialog(true) : undefined} webAdding={webAdding} onWebAddingDone={() => setWebAdding(false)} />
         {directError && addMachine === null && !directEditingId ? <p role="alert" className="typography-meta text-[var(--status-error)]">{directError}</p> : null}
         <ThisComputerSection />
         {clientAuth ? (
@@ -1449,9 +1449,9 @@ export const RemoteInstancesPage: React.FC = () => {
           >
               <RelayConflictNotice clientAuth={clientAuth} />
               <div>
-                <Button type="button" size="xs" className="!font-normal" data-settings-item="machines.connect-computer" onClick={() => void showPairingDialog()}>
+                <Button type="button" size="xs" className="!font-normal" data-settings-item={remoteMachines ? 'machines.connect-computer' : 'machines.connect-phone'} onClick={() => void showPairingDialog()}>
                   <Icon name="add" className="h-3.5 w-3.5" />
-                  {t('settings.machines.devices.connectComputer')}
+                  {t(remoteMachines ? 'settings.machines.devices.connectComputer' : 'settings.machines.devices.connectPhoneAction')}
                 </Button>
               </div>
               <ConnectedDevicesList clients={remoteClients} pending={pendingPairings} loading={remoteClientsLoading} onRevoke={(client) => void revokeRemoteClient(client)} onCancelPending={(id) => void cancelPendingPairing(id)} />
@@ -1460,20 +1460,9 @@ export const RemoteInstancesPage: React.FC = () => {
         ) : null}
 
 
-        {showInstanceManagement ? <Dialog open={addMachine !== null} onOpenChange={(open) => { if (!open && !directImporting) closeAddMachine(); }}>
-          <DialogContent className="sm:max-w-lg">
-            <DialogHeader>
-              <DialogTitle>{t('settings.machines.add.title')}</DialogTitle>
-              <DialogDescription>{t(addMachine === null || addMachine === 'pairing'
-                ? 'settings.machines.devices.pairingHelp'
-                : `settings.machines.add.desktop.${addMachine}`)}</DialogDescription>
-            </DialogHeader>
-            <SettingsChipGroup
-              aria-label={t('settings.machines.add.method')}
-              value={addMachine ?? 'pairing'}
-              options={ADD_MACHINE_METHODS.map((value) => ({ value, label: t(`settings.machines.add.${value === 'address' ? 'password' : value}`), disabled: directImporting || directSaving }))}
-              onChange={(value) => { setDirectError(null); if (value === 'ssh') openSshAddDialog(); else setAddMachine(value); }}
-            />
+        {showInstanceManagement ? <DesktopMachineConnectionDialog method={addMachine} onClose={closeAddMachine}
+          importing={directImporting} saving={directSaving}
+          onSelect={(value) => { setDirectError(null); if (value === 'ssh') openSshAddDialog(); else setAddMachine(value); }}>
             {addMachine === 'pairing' ? (
               <form className="space-y-3" aria-busy={directImporting} onSubmit={async (event) => {
               event.preventDefault();
@@ -1590,8 +1579,7 @@ export const RemoteInstancesPage: React.FC = () => {
             )}
               </div>
             )}
-          </DialogContent>
-        </Dialog> : null}
+        </DesktopMachineConnectionDialog> : null}
 
         {showInstanceManagement ? <Dialog open={Boolean(directEditingId)} onOpenChange={(open) => { if (!open) setDirectEditingId(null); }}>
           <DialogContent className="sm:max-w-lg">
@@ -1635,7 +1623,7 @@ export const RemoteInstancesPage: React.FC = () => {
 
 
         {pairingDialog?.runtimeKey === runtimeKey && clientAuth && (
-          <ConnectComputerDialog key={runtimeKey} clientAuth={clientAuth} options={pairingDialog.options} onClose={closePairingDialog}
+          <ConnectComputerDialog key={runtimeKey} clientAuth={clientAuth} options={pairingDialog.options} startWithPhone={pairingDialog.startWithPhone} onClose={closePairingDialog}
             onCreated={(id) => {
               openPairing.current = { id, seen: false, isCurrent: captureRuntimeInstance() };
               void loadRemoteClients({ silent: true });

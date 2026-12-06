@@ -98,7 +98,7 @@ Höchstens 8 Agenten arbeiten gleichzeitig, und ein Lauf startet über alle sein
 
 ## Agenten auf anderen Rechnern starten
 
-[Füge den Rechner hinzu](/de/remote-instances/) und [richte das Projekt dort ein](/de/projects-on-machines/). Gib im Skript `agent(prompt, { target: { kind: 'node', node: 'studio' } })` mit dem Namen aus **Maschinen** an. Mit `target: { kind: 'auto' }` wählt OpenChamber den geeigneten Rechner mit den meisten freien Agentenplätzen. Auch dieser Computer kommt infrage.
+[Füge den Rechner hinzu](/de/remote-instances/) und [richte das Projekt dort ein](/de/projects-on-machines/). Gib im Skript `agent(prompt, { target: { kind: 'node', node: 'studio' } })` mit dem Namen aus **Maschinen** an. Mit `target: { kind: 'auto' }` wählt OpenChamber den geeigneten Rechner mit den meisten freien Agentenplätzen. Auch dieser Computer kommt infrage. Das ist die **Automatische Maschinenwahl**.
 
 Gib Pfade relativ zum Projekt an. Unter **Fortschritt** steht, wo der Agent lief. Lass `target` bei `forkFrom` weg: Der Fork läuft auf dem Rechner des ursprünglichen Agenten.
 

@@ -7,20 +7,22 @@ description: Başka bir bilgisayarı OpenChamber'a bağlayın, erişimi ve ajan 
 
 OpenChamber çalıştıran başka bir bilgisayarı bağlamak için **Ayarlar → Makineler** bölümünü açın. Makinenin [oturumları kenar çubuğunda görünür](/tr/sidebar/).
 
-1. Ekleyeceğiniz bilgisayarda **Ayarlar → Makineler → Bu bilgisayarı kimler kullanabilir → Başka bir bilgisayar bağla** seçeneğini açın.
+1. Ekleyeceğiniz bilgisayarda **Ayarlar → Makineler → Bu bilgisayarı kimler kullanabilir → Bu bilgisayarı telefondan veya başka bir bilgisayardan kullan → Başka bir bilgisayar** seçeneğini açın.
 2. Bağlandığınız bilgisayarın adını girin, bağlantıyı oluşturun ve kopyalayın.
-3. Kendi bilgisayarınızda **Ayarlar → Makineler → Makine ekle → Eşleştirme bağlantısı** yolunu izleyin, bağlantıyı yapıştırın ve makineyi ekleyin.
+3. Kendi bilgisayarınızda **Ayarlar → Makineler → Buradan başka bir makine kullan → Eşleştirme bağlantısı** yolunu izleyin, bağlantıyı yapıştırın ve makineyi ekleyin.
 
-Makine listede görünür. Bağlantı bir kez kullanılabilir ve kullanılmazsa süresi dolar. Telefon için **Bunun yerine telefon bağla** seçeneğini seçip [QR kodunu tarayın](/tr/connect-devices/).
+Makine listede görünür. Bağlantı bir kez kullanılabilir ve kullanılmazsa süresi dolar. Telefon için **Telefon (QR kodu)** seçeneğini seçip [QR kodunu tarayın](/tr/connect-devices/).
 
-**Makine ekle** bölümünde **Adres** veya **SSH** de seçebilirsiniz. OpenChamber sunucunuzun erişebileceği bir adres girin. Web'de varsa arayüz parolasını girin. Masaüstü uygulaması bir erişim belirteci ve ek istek üstbilgileri kabul eder. İnternet üzerinden bağlanmak için eşleştirme bağlantısı kullanın.
+**Buradan başka bir makine kullan** bölümünde **Adres** veya **SSH** de seçebilirsiniz. OpenChamber sunucunuzun erişebileceği bir adres girin. Web'de varsa arayüz parolasını girin. Masaüstü uygulaması bir erişim belirteci ve ek istek üstbilgileri kabul eder. İnternet üzerinden bağlanmak için eşleştirme bağlantısı kullanın.
 
 Web üzerinden SSH kullanıyorsanız `user@host` gibi bir hedef ve o makinedeki OpenChamber bağlantı noktasını girin. Sunucu kendi SSH anahtarlarını veya ajanını kullanır. Gerekirse OpenChamber'ı kurabilir. Masaüstünde [kayıtlı bir SSH sunucusu](/tr/ssh-hosts-proxying/) seçin veya her zamanki SSH komutunuzu girin. Bağlanamıyorsanız [Uzaktan erişim](/tr/troubleshooting/remote-access/) sayfasına bakın.
 
-Makinenin satırı durumu, bağlantı türünü, sürümü ve kaç ajan oturumu daha çalıştırabileceğini gösterir. [Güncel tutulan projeler](/tr/projects-on-machines/) dahil projeleri görmek için satırı açın. Menüden proje açabilir veya ekleyebilir, adı ya da ajan sınırını değiştirebilir, Auto'ya izin verebilir, yeniden bağlanabilir veya makineyi kaldırabilirsiniz.
+Makinenin satırı durumu, bağlantı türünü, sürümü ve kaç ajan oturumu daha çalıştırabileceğini gösterir. [Güncel tutulan projeler](/tr/projects-on-machines/) dahil projeleri görmek için satırı açın. Menüden proje açabilir veya ekleyebilir, adı ya da ajan sınırını değiştirebilir, **Otomatik makine seçimine dahil et**, yeniden bağlanabilir veya makineyi kaldırabilirsiniz.
 
 Masaüstünde mevcut pencereyi geçirebilir, ayrı bir pencere açabilir, başlangıçta açabilir, bağlantıyı düzenleyebilir ve SSH bağlantısını kurup kesebilirsiniz. Web'de tarayıcı adrese doğrudan erişebiliyorsa **Yeni sekmede aç** seçeneğini kullanın.
 
 Bir makineyi listeden kaldırdığınızda dosyalar ve oturumlar orada kalır. Erişim iptal edilemediyse satırdaki uyarıyı izleyin veya erişimi diğer makinede iptal edin.
 
-**Bu bilgisayar** bölümünde eşzamanlı ajan oturumu sınırını, [Auto'nun](/tr/agent-control-tool/) buraya iş gönderip gönderemeyeceğini ve güncel tutulan projelerin klasörünü belirleyin. **Bu bilgisayarı kimler kullanabilir** bölümünde erişimin nasıl ve ne zaman verildiğini görebilir ve iptal edebilirsiniz. Tekrar bağlanmak için yeni bağlantı oluşturun.
+**Bu bilgisayar** bölümünde **Otomatik makine seçimine dahil et** seçeneğini açınca **Eşzamanlı oturum sınırı** görünür. Çalışan oturumlar bu sayıya ulaştığında otomatik makine seçimi ve iş akışı ajanları buraya iş göndermeyi durdurur. Projelerin buradaki konumunu **Diğer makinelerin projeleri için bu bilgisayardaki klasör** ayarıyla belirleyin.
+
+**Bu bilgisayarı kimler kullanabilir** bölümünde erişimin nasıl ve ne zaman verildiğini görebilir ve iptal edebilirsiniz. Tekrar bağlanmak için yeni bağlantı oluşturun.

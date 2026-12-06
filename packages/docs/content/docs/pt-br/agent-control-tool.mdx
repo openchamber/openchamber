@@ -29,7 +29,7 @@ A ferramenta de controle lista projetos e preferências de modelo, busca no cat�
 
 ## Iniciar uma sessão em outra máquina
 
-[Adicione a máquina](/pt-br/remote-instances/) e [prepare o projeto nela](/pt-br/projects-on-machines/). Peça ao agente para iniciar uma sessão numa máquina pelo nome, por exemplo `studio`. Informe caminhos relativos ao projeto. **Auto** escolhe a máquina elegível com mais vagas para agentes e pode escolher este computador. O resultado indica a máquina escolhida.
+[Adicione a máquina](/pt-br/remote-instances/) e [prepare o projeto nela](/pt-br/projects-on-machines/). Peça ao agente para iniciar uma sessão numa máquina pelo nome, por exemplo `studio`. Informe caminhos relativos ao projeto. **Seleção automática de máquina** escolhe a máquina elegível com mais vagas para agentes e pode escolher este computador. O resultado indica a máquina escolhida.
 
 `session.create` usa `target: { kind: 'node', node: 'studio' }` ou `target: { kind: 'auto' }`. [Workflows](/pt-br/workflows/) também podem iniciar agentes em outras máquinas.
 

@@ -88,7 +88,7 @@ export function createMachineAgentPort({ host, delegation, autoSources, localNam
       const sources: AutoSources = { ...autoSources, nodes: host.known, liveOf: host.liveOf };
       const { candidates, passed } = await autoCandidates(sources, { identity, model, localName: localName() });
       if (candidates.length === 0 && (await autoCandidates(withFreeSlots(sources), { identity, model, localName: localName() })).candidates.length > 0) return [];
-      if (candidates.length === 0) throw new OpenChamberControlError(`No machine can take this agent now. ${passedOverText(passed) || 'No machine is registered and this computer is left out of Auto'}`, 503, { code: 'no_machine_free' });
+      if (candidates.length === 0) throw new OpenChamberControlError(`No machine can take this agent now. ${passedOverText(passed) || 'No machine is registered and this computer is left out of auto machine selection'}`, 503, { code: 'no_machine_free' });
       return Promise.all(candidates.map((candidate) => (candidate.kind === 'local' ? null : placementOn(candidate.node, identity ?? ''))));
     },
     call: async (nodeId, request) => z.json().parse(await delegation.callJson(nodeId, { method: 'POST', path: MACHINE_AGENT_PATH, body: request, timeoutMs: CALL_TIMEOUT_MS })),

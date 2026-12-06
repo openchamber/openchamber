@@ -1,6 +1,6 @@
 import React from 'react';
 import { SettingsInfoHint } from '@/components/sections/shared/SettingsInfoHint';
-import { SettingsCheckboxRow, SettingsChipGroup, SettingsStackedField } from '@/components/sections/shared/SettingsSection';
+import { SettingsCheckboxRow, SettingsRadioGroup, SettingsRadioOption, SettingsStackedField } from '@/components/sections/shared/SettingsSection';
 import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -8,7 +8,6 @@ import { Input } from '@/components/ui/input';
 import { Spinner } from '@/components/ui/spinner';
 import { Textarea } from '@/components/ui/textarea';
 import { Icon } from '@/components/icon/Icon';
-import { useThisMachineName } from '@/hooks/useThisMachineName';
 import { useI18n } from '@/lib/i18n';
 import { addMachine, type AddMachineRequest, type Machine } from '@/lib/locations/nodes-api';
 import { captureRuntimeInstance } from '@/lib/runtime-switch';
@@ -45,7 +44,11 @@ export function AddMachineDialog({ onClose, onAdded }: AddMachineDialogProps) {
   const [error, setError] = React.useState<unknown>(null);
   const failureText = error ? machineRequestErrorText(t, error, 'settings.machines.requestFailed') : null;
   const sshInstallLabel = t('settings.machines.add.sshInstall');
-  const thisMachine = useThisMachineName();
+  const descriptions = {
+    pairing: t('settings.machines.devices.pairingHelp'),
+    password: t('settings.machines.add.addressHelpUnnamed'),
+    ssh: t('settings.machines.add.sshInstallHelp'),
+  };
 
   const submit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -66,27 +69,34 @@ export function AddMachineDialog({ onClose, onAdded }: AddMachineDialogProps) {
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open && !adding) onClose(); }}>
-      <DialogContent className="sm:max-w-lg" showCloseButton={!adding}>
+      <DialogContent className="sm:max-w-3xl" showCloseButton={!adding}>
         <DialogHeader>
           <DialogTitle>{t('settings.machines.add.title')}</DialogTitle>
           <DialogDescription className="sr-only">{t('settings.machines.description')}</DialogDescription>
         </DialogHeader>
         <form className="space-y-4" onSubmit={(event) => void submit(event)}>
-          <SettingsChipGroup
-            aria-label={t('settings.machines.add.method')}
-            value={method}
-            options={methods.map((value) => ({ value, label: t(`settings.machines.add.${value}`), disabled: adding }))}
-            onChange={(value) => {
-              if (value !== method) setInstall(false);
-              setMethod(value);
-              setError(null);
-            }}
-          />
-          <fieldset key={method} disabled={adding} className="min-w-0 space-y-3">
-            <div className="min-h-36 space-y-3">
+          <div className="grid grid-cols-2 items-start gap-3 sm:gap-8">
+            <SettingsRadioGroup aria-label={t('settings.machines.add.method')}>
+              {methods.map((value) => (
+                <SettingsRadioOption
+                  key={value}
+                  selected={value === method}
+                  onSelect={() => {
+                    if (value === method) return;
+                    setInstall(false);
+                    setMethod(value);
+                    setError(null);
+                  }}
+                  label={t(`settings.machines.add.${value}`)}
+                  description={descriptions[value]}
+                  disabled={adding}
+                />
+              ))}
+            </SettingsRadioGroup>
+            <fieldset key={method} disabled={adding} className="min-w-0 space-y-3">
               {method === 'pairing' && (
                 <SettingsStackedField label={<label htmlFor="machine-link">{t('settings.machines.add.pairing')}</label>}>
-                  <Textarea id="machine-link" name="link" rows={3} maxLength={16_384} required autoComplete="off" />
+                  <Textarea id="machine-link" name="link" rows={2} maxLength={16_384} required autoComplete="off" />
                 </SettingsStackedField>
               )}
               {method === 'password' && (
@@ -101,12 +111,14 @@ export function AddMachineDialog({ onClose, onAdded }: AddMachineDialogProps) {
               )}
               {method === 'ssh' && (
                 <>
-                  <SettingsStackedField label={<label htmlFor="machine-destination">{t('settings.machines.add.destination')}</label>}>
-                    <Input id="machine-destination" name="destination" placeholder={t('settings.machines.add.destinationPlaceholder')} maxLength={300} required />
-                  </SettingsStackedField>
-                  <SettingsStackedField label={<label htmlFor="machine-port">{t('settings.machines.add.port')}</label>}>
-                    <Input id="machine-port" name="port" type="number" defaultValue={3000} min={1} max={65_535} required />
-                  </SettingsStackedField>
+                  <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,0.65fr)] gap-2">
+                    <SettingsStackedField label={<label htmlFor="machine-destination">{t('settings.machines.add.destination')}</label>}>
+                      <Input id="machine-destination" name="destination" placeholder={t('settings.machines.add.destinationPlaceholder')} maxLength={300} required />
+                    </SettingsStackedField>
+                    <SettingsStackedField label={<label htmlFor="machine-port">{t('settings.machines.add.port')}</label>}>
+                      <Input id="machine-port" name="port" type="number" defaultValue={3000} min={1} max={65_535} required />
+                    </SettingsStackedField>
+                  </div>
                   <div className="flex items-center gap-1.5">
                     <SettingsCheckboxRow
                       checked={install}
@@ -130,19 +142,13 @@ export function AddMachineDialog({ onClose, onAdded }: AddMachineDialogProps) {
                   </Collapsible>
                 </>
               )}
-            </div>
-            <p className="typography-meta text-muted-foreground">
-              {method === 'password'
-                ? (thisMachine ? t('settings.machines.add.addressHelp', { machine: thisMachine }) : t('settings.machines.add.addressHelpUnnamed'))
-                : method === 'pairing' ? t('settings.machines.devices.pairingHelp')
-                  : t(install ? 'settings.machines.add.sshInstallHelp' : 'settings.machines.add.sshHelp')}
-            </p>
-          </fieldset>
-          <div role="status" className="min-h-lh typography-meta text-destructive">
-            <p dir="auto">{failureText?.text}</p>
-            {failureText?.diagnostic && <p className="whitespace-pre-wrap break-words text-muted-foreground" dir="ltr">{failureText.diagnostic}</p>}
+            </fieldset>
           </div>
-          <DialogFooter>
+          <DialogFooter className="items-center">
+            <div role="status" className="w-full min-w-0 typography-meta text-destructive sm:flex-1">
+              <p dir="auto">{failureText?.text}</p>
+              {failureText?.diagnostic && <p className="whitespace-pre-wrap break-words text-muted-foreground" dir="ltr">{failureText.diagnostic}</p>}
+            </div>
             <Button type="button" variant="outline" onClick={onClose} disabled={adding}>{t('settings.machines.cancel')}</Button>
             <Button type="submit" disabled={adding}>
               {adding ? <Spinner aria-hidden /> : null}

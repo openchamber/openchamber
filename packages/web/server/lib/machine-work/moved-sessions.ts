@@ -3,46 +3,100 @@ import path from 'node:path';
 
 import { z } from 'zod';
 
-import type { MovedTo } from './move-session.js';
-
-const movedSchema = z.object({
-  nodeId: z.string(), machine: z.string(), sessionId: z.string(), directory: z.string(), key: z.string(), at: z.number(),
+const nodeId = z.string().regex(/^[0-9a-f]{12}$/).nullable();
+export const moveSessionId = z.string().regex(/^ses_[A-Za-z0-9]{8,64}$/);
+export const moveOperationId = z.uuid();
+export const movedSchema = z.object({
+  nodeId, machine: z.string(), sessionId: moveSessionId, directory: z.string(), key: z.string().nullable(), at: z.number(),
 });
-const fileSchema = z.object({ version: z.literal(1), sessions: z.record(z.string(), movedSchema) });
+export type MovedTo = z.infer<typeof movedSchema>;
+const legacyFile = z.object({ version: z.literal(1), sessions: z.record(z.string(), movedSchema) });
 
-export function createMovedSessions(dataDir: string, logger: Pick<Console, 'warn'> = console) {
-  const file = path.join(dataDir, 'machine-work', 'moved-sessions.json');
-  let sessions = new Map<string, MovedTo>();
+const jobBase = z.object({ sessionId: moveSessionId, source: nodeId, target: nodeId, copyId: moveSessionId });
+const jobSchema = z.discriminatedUnion('phase', [
+  jobBase.extend({ phase: z.enum(['locking', 'staging']) }),
+  jobBase.extend({ phase: z.literal('commit'), destination: movedSchema, pushed: z.boolean() }),
+]);
+export type MoveJob = z.infer<typeof jobSchema>;
+const participantSchema = z.object({
+  sessionId: moveSessionId,
+  owner: z.string(),
+  phase: z.enum(['source', 'importing', 'prepared', 'discarded', 'released', 'deleted']),
+});
+export type MoveParticipant = z.infer<typeof participantSchema>;
+const stateSchema = z.object({
+  version: z.literal(1),
+  redirects: z.record(z.string(), movedSchema),
+  hubRedirects: z.record(z.string(), movedSchema).default({}),
+  jobs: z.record(moveOperationId, jobSchema),
+  participants: z.record(moveOperationId, participantSchema),
+});
+type MoveState = z.infer<typeof stateSchema>;
+
+const readFile = <T>(file: string, schema: z.ZodType<T>): T | null => {
   try {
-    const parsed = fileSchema.safeParse(JSON.parse(fs.readFileSync(file, 'utf8')));
-    if (parsed.success) sessions = new Map(Object.entries(parsed.data.sessions));
-    else logger.warn('[machine-work] moved-sessions.json is not readable; moved sessions accept prompts until it is fixed');
+    return schema.parse(JSON.parse(fs.readFileSync(file, 'utf8')));
   } catch (error) {
-    if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) logger.warn(`[machine-work] moved-sessions.json: ${error instanceof Error ? error.message : error}`);
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return null;
+    throw new Error(`Cannot read the session move journal at ${file}`, { cause: error });
   }
+};
 
-  const moving = new Set<string>();
-  let writes: Promise<void> = Promise.resolve();
+function writeState(file: string, state: MoveState) {
+  const directory = path.dirname(file);
+  fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const temporary = `${file}.${process.pid}.tmp`;
+  const handle = fs.openSync(temporary, 'w', 0o600);
+  try {
+    fs.writeFileSync(handle, JSON.stringify(state));
+    fs.fsyncSync(handle);
+  } finally {
+    fs.closeSync(handle);
+  }
+  fs.renameSync(temporary, file);
+}
+
+const holdsSession = (participant: MoveParticipant) =>
+  participant.phase === 'source' || participant.phase === 'importing' || participant.phase === 'prepared' || participant.phase === 'discarded';
+
+export function createMovedSessions(dataDir: string) {
+  const file = path.join(dataDir, 'machine-work', 'session-moves.json');
+  const legacy = readFile(path.join(path.dirname(file), 'moved-sessions.json'), legacyFile);
+  let state = readFile(file, stateSchema) ?? { version: 1, redirects: {}, hubRedirects: {}, jobs: {}, participants: {} };
+  const locked = new Set(Object.values(state.participants).filter(holdsSession).map(({ sessionId }) => sessionId));
+  const getLocal = (sessionId: string): MovedTo | null => state.redirects[sessionId] ?? legacy?.sessions[sessionId] ?? null;
+
+  const update = (edit: (next: MoveState) => void) => {
+    const next = structuredClone(state);
+    edit(next);
+    writeState(file, next);
+    state = next;
+  };
+
   return {
-    get: (sessionId: string): MovedTo | null => sessions.get(sessionId) ?? null,
-    isMoving: (sessionId: string) => moving.has(sessionId),
-    startMove(sessionId: string) {
-      if (moving.has(sessionId) || sessions.has(sessionId)) return false;
-      moving.add(sessionId);
-      return true;
-    },
-    endMove: (sessionId: string) => { moving.delete(sessionId); },
-    mark(sessionId: string, movedTo: MovedTo) {
-      const write = writes.then(async () => {
-        const next = new Map(sessions).set(sessionId, movedTo);
-        await fs.promises.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
-        const temporary = `${file}.${process.pid}.tmp`;
-        await fs.promises.writeFile(temporary, JSON.stringify({ version: 1, sessions: Object.fromEntries(next) }), { mode: 0o600 });
-        await fs.promises.rename(temporary, file);
-        sessions = next;
+    getLocal,
+    get: (sessionId: string): MovedTo | null => getLocal(sessionId) ?? state.hubRedirects[sessionId] ?? null,
+    isMoving: (sessionId: string) => locked.has(sessionId),
+    participant: (operation: string): MoveParticipant | undefined => state.participants[operation],
+    job: (operation: string): MoveJob | undefined => state.jobs[operation],
+    jobs: () => Object.entries(state.jobs),
+    saveJob: (operation: string, job: MoveJob) => update((next) => { next.jobs[operation] = job; }),
+    finishJob(operation: string, redirect?: MovedTo) {
+      update((next) => {
+        const job = next.jobs[operation];
+        if (job && redirect && job.source !== null) next.hubRedirects[job.sessionId] = redirect;
+        delete next.jobs[operation];
       });
-      writes = write.catch(() => undefined);
-      return write;
+    },
+    saveParticipant(operation: string, participant: MoveParticipant, redirect?: MovedTo) {
+      update((next) => {
+        next.participants[operation] = participant;
+        if (redirect) next.redirects[participant.sessionId] = redirect;
+      });
+      if (holdsSession(participant)) locked.add(participant.sessionId);
+      else if (![...Object.values(state.participants)].some((entry) => entry.sessionId === participant.sessionId && holdsSession(entry))) locked.delete(participant.sessionId);
     },
   };
 }
+
+export type MovedSessions = ReturnType<typeof createMovedSessions>;

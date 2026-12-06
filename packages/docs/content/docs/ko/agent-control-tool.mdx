@@ -29,7 +29,7 @@ description: 에이전트가 채팅에서 OpenChamber 세션, worktree, 예약 �
 
 ## 다른 머신에서 세션 시작
 
-[머신을 추가](/ko/remote-instances/)하고 [프로젝트를 준비합니다](/ko/projects-on-machines/). 에이전트에게 `studio`와 같은 이름의 머신에서 세션을 시작해 달라고 요청합니다. 파일은 프로젝트 기준 상대 경로로 지정합니다. **Auto**는 빈 에이전트 슬롯이 가장 많은 대상 머신을 선택합니다. 이 컴퓨터도 대상이 될 수 있으며, 결과에 선택된 머신이 표시됩니다.
+[머신을 추가](/ko/remote-instances/)하고 [프로젝트를 준비합니다](/ko/projects-on-machines/). 에이전트에게 `studio`와 같은 이름의 머신에서 세션을 시작해 달라고 요청합니다. 파일은 프로젝트 기준 상대 경로로 지정합니다. **머신 자동 선택**는 빈 에이전트 슬롯이 가장 많은 대상 머신을 선택합니다. 이 컴퓨터도 대상이 될 수 있으며, 결과에 선택된 머신이 표시됩니다.
 
 `session.create`는 `target: { kind: 'node', node: 'studio' }` 또는 `target: { kind: 'auto' }`를 사용합니다. [워크플로](/ko/workflows/)도 다른 머신에 에이전트를 실행할 수 있습니다.
 

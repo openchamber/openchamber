@@ -391,7 +391,7 @@ test('a streaming session updating its record does not re-render the composer', 
   expect(run.rendersByComponent.get('ComposerEditor') ?? 0).toBe(0);
 });
 
-test('the column ignores streaming timestamps but notices when its session moves', async () => {
+test('the column ignores streaming timestamps and respects a legacy move pointer', async () => {
   const { useColumnPromptReadOnly } = await import('../column/useColumnPromptReadOnly');
   let observed: ReturnType<typeof useColumnPromptReadOnly> | undefined;
   let renders = 0;
@@ -407,7 +407,7 @@ test('the column ignores streaming timestamps but notices when its session moves
   await countComposerRenders('session', async () => {
     const store = getSyncChildStores().ensureChild('/workspace', { bootstrap: false });
     await act(async () => { store.setState({ session: [streamedSession(1)] }); });
-    expect(observed?.movedTo).toBeNull();
+    expect(observed?.promptReadOnly).toBe(false);
     renders = 0;
     for (let step = 2; step <= STREAMED_STEPS + 1; step += 1) {
       await act(async () => { store.setState({ session: [streamedSession(step)] }); });
@@ -424,7 +424,6 @@ test('the column ignores streaming timestamps but notices when its session moves
         } } },
       }] });
     });
-    expect(observed?.movedTo?.sessionId).toBe('ses_moved');
     expect(observed?.promptReadOnly).toBe(true);
     expect(renders).toBe(1);
   }, <PromptOwnershipProbe />);

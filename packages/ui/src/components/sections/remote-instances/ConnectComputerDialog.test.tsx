@@ -42,13 +42,13 @@ test('a computer gets a copyable link and a phone gets a QR code in the same dia
   const render = (key: string, onCreated: () => void = () => undefined) => act(async () => root.render(
     <I18nProvider><ConnectComputerDialog key={key} clientAuth={clientAuth} options={settings} onCreated={onCreated} onClose={() => undefined} /></I18nProvider>,
   ));
-  const button = (text: string) => [...document.querySelectorAll('button')].find((item) => item.textContent === text);
+  const button = (text: string) => [...document.querySelectorAll<HTMLElement>('button, [role="button"][aria-pressed] .typography-settings-field-label')].find((item) => item.textContent === text);
   const dialog = () => document.querySelector('[role="dialog"]');
   try {
     await render('computer');
     expect(dialog()?.textContent).toContain('Name of the other computer');
     expect(dialog()?.querySelector('input')?.getAttribute('placeholder')).toBe('e.g. Work laptop');
-    const size = dialog()?.className;
+    expect(dialog()?.querySelector('[role="combobox"]')).toBeNull();
     await act(async () => button('Create link')?.click());
     expect(button('Copy link')).toBeDefined();
     expect(dialog()?.querySelector('code')?.textContent).toContain('&computer=1');
@@ -57,14 +57,15 @@ test('a computer gets a copyable link and a phone gets a QR code in the same dia
     let reportPhoneCreated = () => {};
     const phoneCreated = new Promise<void>((resolve) => { reportPhoneCreated = resolve; });
     await render('phone', reportPhoneCreated);
-    await act(async () => button('Connect a phone instead')?.click());
-    expect(dialog()?.className).toBe(size);
+    await act(async () => button('Phone (QR code)')?.click());
+    expect(dialog()?.textContent).not.toContain('Name of the other computer');
+    expect(dialog()?.querySelector('[role="combobox"]')).not.toBeNull();
+    expect(button('Create link')).toBeUndefined();
     await act(async () => {
       button('Create QR code')?.click();
       await phoneCreated;
     });
     expect(dialog()?.querySelector('img')?.getAttribute('src')?.startsWith('data:image/png;')).toBe(true);
-    expect(dialog()?.className).toBe(size);
     expect(calls[1]).toMatchObject({ allowedClientKinds: ['mobile', 'desktop'] });
   } finally {
     await act(async () => root.unmount());

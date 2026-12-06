@@ -2,10 +2,13 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
+import express from 'express';
+import request from 'supertest';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { createWorktree, runGitCommand, waitForActiveWorktreeBootstrap } from '../git/service.js';
 import { createSatellites, isSignInFailure, satelliteSessionDirectory } from '../node-self/satellite.js';
+import { registerSatelliteRoutes } from '../node-self/satellite-routes.js';
 import { createSettingsWriteQueue } from '../settings/settings-write-queue.js';
 import { createSshCredentialReference } from '../git/credential-resolver.js';
 import { createRemoteCredentials } from '../git/remote-credential.js';
@@ -58,19 +61,20 @@ it.runIf(process.platform !== 'win32')('fetches and verifies a sole non-origin r
 
   const signal = new AbortController().signal;
   const main = await git(source, 'rev-parse', 'HEAD');
-  await expect(satelliteGit.fetch(checkout, 'example.invalid/fixtures/repo', signal, true)).resolves.toEqual({ ok: true, prefix: '', start: { commit: main, ref: 'refs/remotes/upstream/main' } });
+  const identity = 'example.invalid/fixtures/repo';
+  await expect(satelliteGit.fetch(checkout, identity, signal)).resolves.toEqual({ ok: true, prefix: '', start: { commit: main, ref: 'refs/remotes/upstream/main' } });
   expect((await fs.readFile(log, 'utf8')).split('\n')).toEqual(expect.arrayContaining(['0', 'false', 'never', '--existing-option', '-oBatchMode=yes']));
 
   await git(checkout, 'checkout', '-b', 'local', 'refs/remotes/upstream/main');
   await git(source, 'checkout', '-b', 'next');
   await git(source, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '--allow-empty', '-m', 'Next');
   const next = await git(source, 'rev-parse', 'HEAD');
-  const { start: fetched } = await satelliteGit.fetch(checkout, 'example.invalid/fixtures/repo', signal, true);
+  const { start: fetched } = await satelliteGit.fetch(checkout, identity, signal);
   expect(fetched).toEqual({ commit: next, ref: 'refs/remotes/upstream/next' });
   await git(checkout, 'update-ref', 'refs/remotes/upstream/next', main);
   const networkBeforeWorktree = await fs.readFile(log, 'utf8');
   const started = await satelliteSessionDirectory(path.join(checkout, 'apps/web'), {
-    satellites: { checkoutOf: async () => ({ root: checkout, source: fetched }), fetchBeforeStart: async () => null },
+    satellites: { startSessionIn: async () => ({ root: checkout, source: await satelliteGit.localStart(checkout, identity) }) },
     create: (directory, input) => createWorktree(directory, { ...input, name: 'satellite-start', returnAfterDirectoryCreated: true }),
     waitReady: waitForActiveWorktreeBootstrap,
     startIn: satelliteStartDirectory,
@@ -84,27 +88,15 @@ it.runIf(process.platform !== 'win32')('fetches and verifies a sole non-origin r
     await git(checkout, 'worktree', 'remove', '--force', worktree);
   }
 
-  await git(checkout, 'config', 'remote.upstream.fetch', '+refs/heads/main:refs/remotes/upstream/main');
-  const gitWrapper = path.join(folder, 'git-wrapper');
-  await fs.writeFile(gitWrapper, `#!/bin/sh
-git "$@" || exit "$?"
-for arg do
-  case "$arg" in
-    refs/heads/next|+refs/heads/next:*) git -C "$SATELLITE_CHECKOUT" fetch upstream refs/heads/main ;;
-  esac
-done
-`, { mode: 0o700 });
-  vi.stubEnv('GIT_BINARY', gitWrapper);
-  vi.stubEnv('SATELLITE_CHECKOUT', checkout);
-  await expect(satelliteGit.fetch(checkout, 'example.invalid/fixtures/repo', signal, true)).resolves.toEqual({ ok: true, prefix: '', start: { commit: next, ref: 'refs/remotes/upstream/next' } });
-  expect(await git(checkout, 'rev-parse', 'FETCH_HEAD')).toBe(main);
-  expect(await git(checkout, 'for-each-ref', 'refs/openchamber/satellite-base')).toBe('');
-
-  await git(checkout, 'config', 'remote.upstream.fetch', '+refs/heads/*:refs/remotes/upstream/*');
+  await git(checkout, 'config', '--add', 'remote.upstream.fetch', '^refs/heads/next');
+  await git(checkout, 'config', '--add', 'remote.upstream.fetch', '+refs/heads/main:refs/heads/shared');
+  await git(checkout, 'branch', 'shared', next);
   await git(checkout, 'update-ref', 'refs/remotes/upstream/gone', main);
-  await expect(satelliteGit.fetch(checkout, 'example.invalid/fixtures/repo', signal, false)).resolves.toEqual({ ok: true, prefix: '', start: null });
+  await expect(satelliteGit.fetch(checkout, identity, signal)).resolves.toEqual({ ok: true, prefix: '', start: { commit: next, ref: 'refs/remotes/upstream/next' } });
   expect((await runGitCommand(checkout, ['rev-parse', '--verify', '--quiet', 'refs/remotes/upstream/gone'])).success).toBe(false);
-  expect(await git(checkout, 'rev-parse', 'refs/remotes/upstream/next')).toBe(next);
+  expect(await git(checkout, 'rev-parse', 'refs/remotes/upstream/next')).toBe(main);
+  expect(await git(checkout, 'rev-parse', 'refs/heads/shared')).toBe(next);
+  expect((await runGitCommand(checkout, ['rev-parse', '--verify', '--quiet', 'FETCH_HEAD'])).success).toBe(false);
 });
 
 it('keeps both projects when two satellite registrations complete together', async () => {
@@ -278,7 +270,7 @@ it('offers ignored files in subdirectories and ranks suggestions before the resp
   expect(files.some((file) => file.path === 'node_modules/.env')).toBe(false);
 });
 
-it.runIf(process.platform !== 'win32')('keeps a hub subfolder project as that subfolder on the machine and starts its sessions there', async () => {
+it.runIf(process.platform !== 'win32')('starts a session in the satellite subfolder before a slow fetch and leaves its worktree untouched', async () => {
   const folder = await fixture();
   const source = path.join(folder, 'source');
   const transport = path.join(folder, 'transport');
@@ -287,19 +279,28 @@ it.runIf(process.platform !== 'win32')('keeps a hub subfolder project as that su
   await fs.writeFile(path.join(source, 'app/README'), 'app');
   await git(source, 'add', 'app/README');
   await git(source, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-m', 'Init');
-  await fs.writeFile(transport, '#!/bin/sh\nexec git upload-pack "$SATELLITE_SOURCE"\n', { mode: 0o700 });
+  await fs.writeFile(transport, `#!/bin/sh
+if test -f "$SATELLITE_GATE/hold"; then
+  touch "$SATELLITE_GATE/waiting"
+  while test -f "$SATELLITE_GATE/hold"; do sleep 0.05; done
+fi
+exec git upload-pack "$SATELLITE_SOURCE"
+`, { mode: 0o700 });
   vi.stubEnv('GIT_SSH_COMMAND', `'${transport}'`);
   vi.stubEnv('GIT_SSH_VARIANT', 'ssh');
   vi.stubEnv('SATELLITE_SOURCE', source);
+  vi.stubEnv('SATELLITE_GATE', folder);
 
   const projectsRoot = path.join(folder, 'projects');
   const registered = [];
+  let clock = Date.now();
   const machine = createSatellites({
     storeFile: path.join(folder, 'satellites.json'),
     projectsRoot: async () => projectsRoot,
     knownProjects: async () => [],
     registerProject: async (directory) => { registered.push(directory); },
     git: satelliteGit,
+    now: () => clock,
   });
   const node = { id: '0123456789ab', name: 'island', satellite: [] };
   const sent = [];
@@ -307,7 +308,7 @@ it.runIf(process.platform !== 'win32')('keeps a hub subfolder project as that su
     known: async () => [node],
     update: async (_id, change) => Object.assign(node, change(node)),
     reported: () => null,
-    routeIsSecure: () => true,
+    prepareMachineFileSeal: async () => { throw new Error('no files selected'); },
     callJson: async (_id, call) => {
       sent.push(call.body);
       return { satellite: await machine.apply('hub-server-id-0000000000', call.body.projects) };
@@ -329,15 +330,58 @@ it.runIf(process.platform !== 'win32')('keeps a hub subfolder project as that su
     await vi.waitFor(() => expect(machine.status()[0]).toMatchObject({ state: 'ready', directory: checkout, prefix: 'app' }), { timeout: 10_000 });
     expect(registered).toEqual([checkout]);
 
-    const started = await satelliteSessionDirectory(checkout, {
+    const app = express();
+    registerSatelliteRoutes(app, {
       satellites: machine,
-      create: (directory, input) => createWorktree(directory, { ...input, name: 'satellite-subfolder', returnAfterDirectoryCreated: true }),
-      waitReady: waitForActiveWorktreeBootstrap,
-      startIn: satelliteStartDirectory,
+      hubOf: async () => null,
+      isFilesBlocked: () => false,
+      filesBlockedMessage: '',
+      isIgnored: async () => false,
+      isProjectRoot: async () => false,
+      git: runGitCommand,
+      getRelayIdentity: async () => { throw new Error('no files selected'); },
+      startSessionWorktree: (directory) => satelliteSessionDirectory(directory, {
+        satellites: machine,
+        create: (root, input) => createWorktree(root, { ...input, name: 'satellite-subfolder', returnAfterDirectoryCreated: true }),
+        waitReady: waitForActiveWorktreeBootstrap,
+        startIn: satelliteStartDirectory,
+      }),
     });
-    const worktree = await git(started, 'rev-parse', '--show-toplevel');
-    expect(started).toBe(path.join(worktree, 'app'));
-    await git(path.join(projectsRoot, 'repo'), 'worktree', 'remove', '--force', worktree);
+    app.post('/api/session', (req, res) => res.json({ location: req.body.location }));
+
+    const base = await git(checkout, 'rev-parse', 'HEAD');
+    await fs.writeFile(path.join(source, 'app/README'), 'updated');
+    await git(source, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-am', 'Update');
+    const updated = await git(source, 'rev-parse', 'HEAD');
+    clock += 31_000;
+    await fs.writeFile(path.join(folder, 'hold'), '');
+
+    let created;
+    const creation = request(app).post('/api/session').send({ location: { directory: checkout } }).then((response) => { created = response; });
+    try {
+      await vi.waitFor(() => fs.access(path.join(folder, 'waiting')));
+      await vi.waitFor(() => expect(created?.status, 'Session creation must finish while Git is blocked').toBe(200), { timeout: 3_000 });
+      const started = created.body.location.directory;
+      const worktree = await git(started, 'rev-parse', '--show-toplevel');
+      expect(started).toBe(path.join(worktree, 'app'));
+      expect(await git(started, 'rev-parse', 'HEAD')).toBe(base);
+      const file = path.join(started, 'README');
+      await fs.writeFile(file, 'agent edit');
+      await fs.unlink(path.join(folder, 'hold'));
+      await vi.waitFor(() => expect(machine.status()[0].fetchedAt).toBe(new Date(clock).toISOString()));
+      expect(await git(checkout, 'rev-parse', 'refs/remotes/origin/main')).toBe(updated);
+      expect(await git(checkout, 'rev-parse', 'HEAD')).toBe(base);
+      expect(await git(started, 'rev-parse', 'HEAD')).toBe(base);
+      expect(await fs.readFile(file, 'utf8')).toBe('agent edit');
+      expect(await satelliteGit.localStart(checkout, 'example.invalid/fixtures/repo')).toMatchObject({ commit: updated });
+    } finally {
+      await fs.rm(path.join(folder, 'hold'), { force: true });
+      await creation;
+      if (created?.body.location?.directory) {
+        const root = await runGitCommand(created.body.location.directory, ['rev-parse', '--show-toplevel']);
+        if (root.success) await git(checkout, 'worktree', 'remove', '--force', root.stdout.trim());
+      }
+    }
   } finally {
     machine.close();
   }

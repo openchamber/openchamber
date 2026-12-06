@@ -494,7 +494,7 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
         open={formTarget !== null && !pendingConnection}
         title={formTarget?.kind === 'edit'
           ? t('mobile.instances.editTitle')
-          : t(mode === 'welcome' ? 'mobile.connect.manual.toggle' : 'mobile.instances.addTitle')}
+          : t(mode === 'welcome' ? 'mobile.connect.manual.toggle' : 'settings.machines.add.title')}
         onClose={closeForm}
       >
         <form className="flex flex-col gap-3 px-1 pb-1" onSubmit={submitForm}>

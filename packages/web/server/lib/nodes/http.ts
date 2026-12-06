@@ -39,6 +39,7 @@ const STATUS_OF = new Map(Object.entries({
   pairing_refused: 403,
   pairing_rate_limited: 429,
   server_mismatch: 409,
+  machine_key_changed: 409,
   needs_update: 409,
   ssh_not_connected: 503,
   hub_held_by_another_device: 409,

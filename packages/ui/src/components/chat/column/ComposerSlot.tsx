@@ -17,8 +17,6 @@ import { FormDock } from '../FormDock';
 import { MessageSelectionBar } from '../messageSelection/MessageSelectionBar';
 import { ReadOnlyPromptBanner } from './ReadOnlyPromptBanner';
 import { usePromptSession } from './useColumnPromptReadOnly';
-import { SessionMovedComposer } from '@/components/machine-work/SessionMovedComposer';
-import type { SessionMovedTo } from '@/lib/locations/machine-work-api';
 import { DictationStatusControls } from '@/components/dictation/DictationStatusControls';
 import { buttonVariants } from '@/components/ui/button-variants';
 import { ComposerPromptReadOnlyContext, ComposerRecordingSlotContext, useSlotComposerRecording, useSlotHasComposerRecording } from '@/lib/dictation/composerRecording';
@@ -133,7 +131,6 @@ export const ComposerSlot: React.FC<{
     isMobile: boolean;
     permissionCount: number;
     spaceArchiveName: string | null;
-    movedTo: SessionMovedTo | null;
     sessionStatusType: string;
     active: boolean;
     scrollToBottomOnSend: () => void;
@@ -158,7 +155,6 @@ export const ComposerSlot: React.FC<{
     isMobile,
     permissionCount,
     spaceArchiveName,
-    movedTo,
     sessionStatusType,
     active,
     scrollToBottomOnSend,
@@ -200,8 +196,6 @@ export const ComposerSlot: React.FC<{
                         />
                     </ComposerRecordingSlotContext.Provider>
                 </div>
-            ) : movedTo ? (
-                <SessionMovedComposer movedTo={movedTo} />
             ) : promptReadOnly ? (
                 <ReadOnlyComposer
                     sessionId={currentSessionId}

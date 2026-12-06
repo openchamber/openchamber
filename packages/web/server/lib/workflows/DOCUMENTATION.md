@@ -184,15 +184,16 @@ takes, parsed by the same `parseWorkTarget` (`../nodes/delegation.ts`):
 `{ kind: 'local' }`, which is the default. The router
 (`createWorkflowAgentRouter`) resolves it when the agent starts, through the
 hub's port (`../nodes/workflow-agents.ts`): the folder is the machine's
-project with the run folder's repository identity, and Auto tries the same
+project with the run folder's repository identity, and auto machine selection tries the same
 candidates as `session.create` does, this computer included. The placement is
 saved in the agent record as `node: { nodeId, name, directory }`, where
 `directory` is the machine's directory key; every later call for that agent
 (`followUp`, `attach`, `interrupt`, `readUsage`, `sessionGone`) is routed by
 that key, and a local agent's calls never leave this server. An agent that
 names `forkFrom` runs where the agent it forks ran, and refuses a `target`.
-The run records whether Auto chose the placement separately from the machine
-key, so the agent's status can also name an Auto placement on this computer.
+The run records whether auto machine selection chose the placement separately
+from the machine key, so the agent's status can also report automatic placement
+on this computer.
 
 On the machine, `../node-self/workflow-agents.ts` runs the machine's own
 `createWorkflowAgentSessions` with the hub as remote owner

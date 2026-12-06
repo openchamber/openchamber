@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { REMOTE_MACHINE_FILES_BLOCKED_ERROR, REMOTE_MACHINES_BLOCKED_ERROR, areRemoteMachineFilesBlocked, areRemoteMachinesBlocked, watchEnterprisePolicy } from '../enterprise-mode.js';
 import { getRemotes, resolveWorktreeTopLevel, runGitCommand, validateWorktreeDirectory, waitForActiveWorktreeBootstrap } from '../git/service.js';
 import type { NodeProject } from '../node-self/projects.js';
+import { SEALED_PROJECT_FILES_ROUTE } from '../node-self/file-seal.js';
 import { readIgnoredProjectFile } from '../node-self/project-files.js';
 import type { HubCaller } from '../node-self/routes.js';
 import { registerSatelliteRoutes } from '../node-self/satellite-routes.js';
@@ -14,10 +15,12 @@ import { createSatellites, satelliteSessionDirectory, setActiveSatellites } from
 import { createStartDirectoryResolver } from '../openchamber-sessions/worktree-start-directory.js';
 import { createProjectIdFromPath } from '../projects/project-id.js';
 import type { Application, ExpressFactory, Request } from '../shared/http-contracts.js';
+import type { RelayIdentity } from '../relay/identity.js';
 import type { JsonValue } from '../event-stream/contracts.js';
 import type { UpdateSettingsFromDisk } from '../settings/settings-write-queue.js';
 import { readCappedText } from '../upstreams/event-sources.js';
 import { failureCode } from './errors.js';
+import { machineFilesNeedUpdate, type PrepareMachineFileSeal } from './file-sealing.js';
 import type { NodesHost, NodeLiveStatus } from './host.js';
 import type { NodeRecord } from './registry.js';
 import type { StreamAnswer } from './transport.js';
@@ -58,19 +61,22 @@ const parseAnswer = (text: string): JsonValue | null => {
   }
 };
 
-const callerOf = (request: NodesHost['request'], want: (nodeId: string) => void) => async (nodeId: string, call: { method: string; path: string; body?: object; timeoutMs: number }, options?: { requireSecureRoute?: boolean }) => {
+const callerOf = (request: NodesHost['request'], want: (nodeId: string) => void, known: () => Promise<NodeRecord[]>) => async (nodeId: string, call: { method: string; path: string; body?: object; timeoutMs: number }) => {
   want(nodeId);
   let answer: StreamAnswer;
   try {
-    answer = await request(nodeId, { method: call.method, path: call.path, headers: { accept: 'application/json', 'content-type': 'application/json' }, body: call.body ? Buffer.from(JSON.stringify(call.body), 'utf8') : null, timeoutMs: call.timeoutMs }, options);
+    answer = await request(nodeId, { method: call.method, path: call.path, headers: { accept: 'application/json', 'content-type': 'application/json' }, body: call.body ? Buffer.from(JSON.stringify(call.body), 'utf8') : null, timeoutMs: call.timeoutMs });
   } catch (error) {
     const code = failureCode(error) ?? 'node_unreachable';
-    throw new SatelliteError(code, error instanceof Error ? error.message : 'The machine cannot be reached right now', code === 'insecure_route' ? 409 : 503);
+    throw new SatelliteError(code, error instanceof Error ? error.message : 'The machine cannot be reached right now', 503);
   }
   const text = await readCappedText(answer.body, MAX_ANSWER_BYTES);
   const payload = parseAnswer(text);
   if (answer.status >= 200 && answer.status < 300) return payload;
   const failure = answerSchema.safeParse(payload);
+  if (call.path === SEALED_PROJECT_FILES_ROUTE && (answer.status === 404 && failure.data?.code !== 'project_not_found' || answer.status === 405)) {
+    throw machineFilesNeedUpdate((await known()).find((node) => node.id === nodeId)?.name ?? nodeId);
+  }
   if (answer.status === 404 && !failure.success) throw new SatelliteError('needs_update', 'The machine runs an OpenChamber that cannot keep projects ready yet; update it', 409);
   throw new SatelliteError(failure.data?.code ?? 'node_failed', failure.data?.error ?? `The machine answered with ${answer.status}`, answer.status >= 500 ? 503 : answer.status);
 };
@@ -90,7 +96,7 @@ const waitForSetup = (worktree: string) => new Promise<void>((resolve) => {
   });
 });
 
-export function createSatelliteRuntime<Settings>({ dataDir, readSettings, updateSettings, readOwnProjects, known, update, liveOf, routeIsSecure, request, want, hubOf, onChange }: {
+export function createSatelliteRuntime<Settings>({ dataDir, readSettings, updateSettings, readOwnProjects, known, update, liveOf, prepareMachineFileSeal, getRelayIdentity, request, want, hubOf, onChange }: {
   dataDir: string;
   readSettings: () => Promise<Settings>;
   updateSettings: UpdateSettingsFromDisk;
@@ -98,7 +104,8 @@ export function createSatelliteRuntime<Settings>({ dataDir, readSettings, update
   known: () => Promise<NodeRecord[]>;
   update: (nodeId: string, change: (node: NodeRecord) => NodeRecord) => Promise<NodeRecord | null>;
   liveOf: (nodeId: string) => { status: NodeLiveStatus | null };
-  routeIsSecure: NodesHost['routeIsSecure'];
+  prepareMachineFileSeal: PrepareMachineFileSeal;
+  getRelayIdentity: () => Promise<RelayIdentity>;
   request: NodesHost['request'];
   want: (nodeId: string) => void;
   hubOf: (req: Request) => Promise<HubCaller | null>;
@@ -134,8 +141,8 @@ export function createSatelliteRuntime<Settings>({ dataDir, readSettings, update
     known,
     update,
     reported,
-    routeIsSecure,
-    callJson: callerOf(request, want),
+    prepareMachineFileSeal,
+    callJson: callerOf(request, want, known),
     readRemotes: async (directory) => (await getRemotes(directory)).map((remote) => ({ name: remote.name, fetchUrl: remote.fetchUrl })),
     readPrefix: async (directory) => (await resolveWorktreeTopLevel(directory)).prefix ?? null,
     sourceDirectory,
@@ -158,10 +165,9 @@ export function createSatelliteRuntime<Settings>({ dataDir, readSettings, update
     views: bindings.views,
     hooks: {
       stateOf: bindings.stateOf,
-      fetchBeforeStart: async (directory: string) => { await machine.fetchBeforeStart(directory); },
     },
     registerRoutes: (app: Application, express: ExpressFactory) => {
-      registerSatelliteRoutes(app, { satellites: machine, hubOf, isFilesBlocked: areRemoteMachineFilesBlocked, filesBlockedMessage: REMOTE_MACHINE_FILES_BLOCKED_ERROR, isIgnored, isProjectRoot: isProjectDirectory, git: runGitCommand, startSessionWorktree: (directory) => satelliteSessionDirectory(directory, { satellites: machine, waitReady: waitForSetup, startIn: satelliteStartDirectory }) });
+      registerSatelliteRoutes(app, { satellites: machine, hubOf, isFilesBlocked: areRemoteMachineFilesBlocked, filesBlockedMessage: REMOTE_MACHINE_FILES_BLOCKED_ERROR, isIgnored, isProjectRoot: isProjectDirectory, git: runGitCommand, getRelayIdentity, startSessionWorktree: (directory) => satelliteSessionDirectory(directory, { satellites: machine, waitReady: waitForSetup, startIn: satelliteStartDirectory }) });
       registerSatelliteBindingRoutes(app, { express, getBindings: () => (areRemoteMachinesBlocked() ? null : bindings), blockedMessage: REMOTE_MACHINES_BLOCKED_ERROR, isProjectDirectory });
     },
     start: async () => {
