@@ -356,6 +356,7 @@ operation contracts belong to the runtime APIs and source-control modules.
   for with their files, operation and branch. The conflict dialog shows that
   repository's conflict, and its abort, the stash, the retried merge or rebase
   and the refresh afterwards go to it, whichever repository is active by then.
+- The stash-and-retry restores the stash it pushed, named by its commit hash: the entry the push added to the list with its message. Every worktree of a repository shares one stash list, so `stash@{0}` can be another worktree's stash by the time the merge or rebase ends (#8090). A list that cannot be read before the push stops the retry before anything is stashed. When the stash it pushed is not restored, because the list after the push could not be read, the merge or rebase stopped on a conflict, or the pop failed, the toast asks to restore the stash by hand, whether the merge or rebase ended or failed. A push that fails ends the retry, and when the list then shows the stash, or cannot be read, the same toast follows the error: the reply can be lost after the server stashed. With the restore box unchecked, the list is still read before the push, because that warning compares against it, and it is not read after a successful push.
 - The header names the active repository as text when more than one is listed,
   and whenever the active repository is not the project root itself (a folder
   with one repository inside). A project that is one repository at its root
