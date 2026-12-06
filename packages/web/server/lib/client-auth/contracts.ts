@@ -24,6 +24,7 @@ export interface ClientInput {
   appVersion?: unknown;
   usesRelay?: unknown;
   localOnly?: unknown;
+  issuedBy?: unknown;
 }
 
 export interface RemoteClient {
@@ -48,6 +49,7 @@ export interface RemoteClient {
 export interface StoredClient extends Omit<RemoteClient, 'lastTransport'> {
   tokenHash: string;
   dedupeKey: string | null;
+  issuedBy: string | null;
   lastTransport?: RemoteClient['lastTransport'];
 }
 

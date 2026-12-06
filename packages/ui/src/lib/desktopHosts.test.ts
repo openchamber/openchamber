@@ -18,7 +18,7 @@ mock.module('@/lib/relay/tunnel-client', () => ({
   },
 }));
 
-const { desktopHostProbe, desktopHostsGet, desktopHostsSet, desktopHostUpdateServer, importDesktopHostPairing, probeRelayDesktopHost, redactSensitiveUrl, resolveDesktopHostUrl, waitForDesktopHostUpdated } = await import('./desktopHosts');
+const { desktopHostProbe, desktopHostsGet, desktopHostsPatch, desktopHostsSet, desktopHostUpdateServer, importDesktopHostPairing, probeRelayDesktopHost, redactSensitiveUrl, resolveDesktopHostUrl, waitForDesktopHostUpdated } = await import('./desktopHosts');
 
 const withDesktopBridge = async <T>(handler: (cmd: string, args: Record<string, unknown>) => unknown | Promise<unknown>, run: () => Promise<T>): Promise<T> => {
   const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
@@ -305,3 +305,24 @@ describe('probeRelayDesktopHost', () => {
     expect(tunnel.calls).toEqual(['/health', '/auth/session']);
   });
 });
+
+describe('desktopHostsPatch', () => {
+  test('changes only the hosts it names, so a list read before another save cannot drop that save', async () => {
+    const saved: unknown[] = [];
+    const ssh = { id: 'ssh-1', label: 'build', url: 'http://127.0.0.1:41234/' };
+    const studio = { id: 'studio', label: 'Studio', url: 'https://studio.example/' };
+    await withDesktopBridge(async (cmd, args) => {
+      if (cmd === 'desktop_hosts_get') return { hosts: [ssh, studio], defaultHostId: 'ssh-1' };
+      if (cmd === 'desktop_hosts_set') saved.push(args.input);
+      return null;
+    }, async () => {
+      await desktopHostsPatch({ upsert: [{ id: 'new', label: 'New', url: 'https://new.example/' }] });
+      await desktopHostsPatch({ remove: ['studio'] });
+    });
+    expect(saved).toMatchObject([
+      { hosts: [{ id: 'new' }, { id: 'ssh-1' }, { id: 'studio' }], defaultHostId: 'ssh-1' },
+      { hosts: [{ id: 'ssh-1' }], defaultHostId: 'ssh-1' },
+    ]);
+  });
+});
+

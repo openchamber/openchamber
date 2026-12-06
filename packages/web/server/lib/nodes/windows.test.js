@@ -66,13 +66,13 @@ describe('machines as the desktop list', () => {
     const [pending] = await registry.machines();
     const { node, updated } = await registry.add(enrollment(), { recordId: pending.id });
     expect(updated).toBe(false);
-    expect(node).toMatchObject({ id: pending.id, name: 'Studio', serverId: 'srv-studio', window: { hostId: 'host-direct' } });
+    expect(node).toMatchObject({ id: pending.id, name: 'Studio', serverId: 'srv-studio', windows: [{ hostId: 'host-direct' }] });
     expect(await registry.tokenOf(node.id)).toBe('oc_client_hub');
     expect(readDesktopWindowsSync(directory).hosts[0]).toMatchObject({ nodeId: node.id, serverId: 'srv-studio', clientToken: 'oc_client_studio' });
 
-    await windows.writeHosts([]);
+    expect(await windows.writeHosts([])).toEqual([node.id]);
     expect(await registry.list()).toMatchObject([{ id: node.id, serverId: 'srv-studio' }]);
-    expect((await registry.list())[0].window).toBeUndefined();
+    expect((await registry.list())[0].windows).toBeUndefined();
     expect(readDesktopWindowsSync(directory).hosts).toEqual([]);
   });
 
@@ -80,12 +80,12 @@ describe('machines as the desktop list', () => {
     const { directory, windows, registry } = setup();
     const { node: hubOnly } = await registry.add(enrollment({ routes: [{ kind: 'ssh', destination: 'studio', port: 3000 }] }));
     await windows.writeHosts([directHost]);
-    const pending = (await registry.machines()).find((entry) => entry.window);
+    const pending = (await registry.machines()).find((entry) => entry.windows);
     await registry.add(enrollment({ clientId: 'hub-client-2', token: 'oc_client_hub_2' }), { recordId: pending.id });
 
     const machines = await registry.machines();
     expect(machines).toHaveLength(1);
-    expect(machines[0]).toMatchObject({ id: hubOnly.id, clientId: 'hub-client-2', window: { hostId: 'host-direct' } });
+    expect(machines[0]).toMatchObject({ id: hubOnly.id, clientId: 'hub-client-2', windows: [{ hostId: 'host-direct' }] });
     expect(machines[0].routes.map((route) => route.kind)).toEqual(['direct', 'ssh']);
     expect(readDesktopWindowsSync(directory).hosts).toMatchObject([{ id: 'host-direct', nodeId: hubOnly.id, clientToken: 'oc_client_studio' }]);
   });
@@ -99,5 +99,45 @@ describe('machines as the desktop list', () => {
     expect(await registry.machines()).toEqual([]);
     expect(readDesktopWindowsSync(directory).hosts).toEqual([]);
     expect(await registry.tokenOf(pending.id)).toBeNull();
+  });
+
+  it('keeps every way to the same server when linking joins them: a direct entry and an SSH entry stay with their tokens and SSH settings', async () => {
+    const { directory, windows, registry } = setup();
+    await windows.importDesktopSettings({ hosts: [directHost, sshHost], sshInstances: [sshInstance] });
+    const [direct, ssh] = await registry.machines();
+    await registry.add(enrollment(), { recordId: direct.id });
+    await registry.add(enrollment({ routes: [{ kind: 'forward', hostId: 'ssh-1' }] }), { recordId: ssh.id });
+
+    const machines = await registry.machines();
+    expect(machines).toHaveLength(1);
+    expect(machines[0].windows.map((window) => window.hostId)).toEqual(['host-direct', 'ssh-1']);
+    const read = readDesktopWindowsSync(directory);
+    expect(read.hosts).toMatchObject([{ id: 'host-direct', nodeId: direct.id, clientToken: 'oc_client_studio' }, { id: 'ssh-1', nodeId: direct.id, clientToken: 'oc_client_ssh' }]);
+    expect(read.sshInstances).toEqual([sshInstance]);
+  });
+
+  it('keeps an SSH machine when the address list it is saved with does not know it yet', async () => {
+    const { directory, windows } = setup();
+    await windows.setSshInstances([sshInstance]);
+    await windows.writeHosts([directHost]);
+    expect(readDesktopWindowsSync(directory).sshInstances).toEqual([sshInstance]);
+    expect(readDesktopWindowsSync(directory).hosts.map((host) => host.id).sort()).toEqual(['host-direct', 'ssh-1']);
+  });
+
+  it('imports a long address the old list accepted, and leaves out only an entry that cannot be saved', async () => {
+    const { directory, windows } = setup();
+    const long = { ...directHost, id: 'host-long', url: `https://long.example/${'a'.repeat(2_500)}`, apiUrl: undefined };
+    await windows.importDesktopSettings({ hosts: [long, { ...directHost, id: '' }, relayHost(relayKey())], sshInstances: [] });
+    expect(readDesktopWindowsSync(directory).hosts.map((host) => host.id)).toEqual(['host-long', 'host-relay']);
+  });
+
+  it('moves the hub to the edited address and headers of a linked machine', async () => {
+    const { windows, registry } = setup();
+    await windows.writeHosts([directHost]);
+    const [pending] = await registry.machines();
+    await registry.add(enrollment({ routes: [{ kind: 'direct', url: 'https://studio.example', headers: { 'CF-Access-Client-Id': 'access' } }] }), { recordId: pending.id });
+
+    await windows.writeHosts([{ ...directHost, url: 'https://studio2.example/', apiUrl: 'https://studio2.example/', requestHeaders: { 'CF-Access-Client-Id': 'new' } }]);
+    expect((await registry.list())[0].routes).toEqual([{ kind: 'direct', url: 'https://studio2.example', headers: { 'CF-Access-Client-Id': 'new' } }]);
   });
 });

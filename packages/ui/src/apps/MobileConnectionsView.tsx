@@ -15,6 +15,7 @@ import { MobileConnectionDebugPanel } from './MobileConnectionDebugPanel';
 import { MobileConnectionHeaders } from './MobileConnectionHeaders';
 import { MobileConnectionHeartbeat } from './MobileConnectionHeartbeat';
 import { MobileHubMachines } from './MobileHubMachines';
+import type { PhoneConnectTarget } from './mobileHubMachine';
 import { useDebugPanelLongPress } from './mobileConnectionDebug';
 import { mobileConnectionInputClass, mobileInputKeyboardProps } from './mobileConnectionUi';
 import {
@@ -97,6 +98,16 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
     editRequestRef.current += 1;
     setError(null);
     setFormTarget({ kind: 'add' });
+  };
+
+  const openHubMachine = (target: PhoneConnectTarget) => {
+    if (target.kind === 'pairing') {
+      setError(t('mobile.instances.hub.pairing'));
+      return;
+    }
+    openAddForm();
+    setUrl(target.url);
+    setLabel(target.label);
   };
 
   const openEditForm = (connection: MobileSavedConnection) => {
@@ -437,7 +448,7 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
       {leadCard}
       <div className="mt-auto">
         {otherList}
-        {liveConnection ? <MobileHubMachines hubLabel={liveConnection.label} connections={connections} onConnect={openAddForm} /> : null}
+        {liveConnection ? <MobileHubMachines hubLabel={liveConnection.label} connections={connections} onConnect={openHubMachine} /> : null}
       </div>
     </div>
   ) : firstRun);

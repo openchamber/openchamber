@@ -1331,7 +1331,12 @@ describe('client auth routes', () => {
     expect(exchanged.status).toBe(201);
     expect(exchanged.body.client.clientKind).toBe('hub');
     expect(exchanged.body.token).toEqual(expect.any(String));
-    expect(createClient).toHaveBeenCalledWith({ label: 'Laptop', clientKind: 'hub', dedupeKey: `hub:${hubServerId}` });
+    expect(createClient).toHaveBeenCalledWith({ label: 'Laptop', clientKind: 'hub', dedupeKey: `hub:${hubServerId}`, issuedBy: desktop.body.client.id, expiresAt: desktop.body.client.expiresAt });
+
+    createClient.mockRejectedValueOnce(Object.assign(new Error('held'), { statusCode: 403 }));
+    const held = await exchange();
+    expect(held.status).toBe(403);
+    expect(held.body.code).toBe('hub_held_by_another_device');
   });
 
   it('requires UI-session auth for passkey registration management routes', async () => {

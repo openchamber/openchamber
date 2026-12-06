@@ -1530,17 +1530,9 @@ export class ElectronSshManager {
     return task;
   }
 
-  async forwardPort(id, mayConnect) {
-    const ready = () => {
-      const status = this.statuses.get(id);
-      return status?.phase === 'ready' && Number.isFinite(status.localPort) ? status.localPort : null;
-    };
-    if (ready() !== null || !mayConnect) return ready();
-    const instance = this.readInstances().instances.find((entry) => entry?.id === id);
-    const sshPassword = instance?.auth?.sshPassword;
-    if (!instance || (sshPassword?.enabled && sshPassword.store !== 'settings')) return null;
-    await this.connect(id).catch(() => undefined);
-    return ready();
+  readyForwardPort(id) {
+    const status = this.statuses.get(id);
+    return status?.phase === 'ready' && Number.isFinite(status.localPort) ? status.localPort : null;
   }
 
   async disconnect(id) {

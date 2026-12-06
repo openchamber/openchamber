@@ -587,15 +587,14 @@ const requestQuitWithConfirmation = async ({ stopServer = false } = {}) => {
   }
 };
 
-const linkSavedMachines = () => {
+const askLocalMachines = (method, pathname) => {
   const localUrl = state.sidecarUrl || state.localOrigin;
   if (!localUrl) return;
-  void fetch(new URL('/api/openchamber/nodes/link', localUrl), { method: 'POST', headers: { authorization: `Bearer ${readDesktopLocalClientToken()}`, 'content-type': 'application/json' }, body: '{}' }).catch(() => undefined);
+  void fetch(new URL(pathname, localUrl), { method, headers: { authorization: `Bearer ${readDesktopLocalClientToken()}`, 'content-type': 'application/json' }, body: method === 'POST' ? '{}' : undefined }).catch(() => undefined);
 };
-const desktopMachines = createDesktopMachines({ settingsFilePath: settingsFilePath(), sanitizeSshInstance: (instance) => sshManager.sanitizeInstance(instance), onWindowsChanged: linkSavedMachines, log });
+const desktopMachines = createDesktopMachines({ settingsFilePath: settingsFilePath(), sanitizeSshInstance: (instance) => sshManager.sanitizeInstance(instance), onWindowsChanged: () => askLocalMachines('POST', '/api/openchamber/nodes/link'), onMachinesRemoved: (ids) => ids.forEach((id) => askLocalMachines('DELETE', `/api/openchamber/nodes/${id}`)), log });
 const sshManager = new ElectronSshManager({ settingsFilePath: settingsFilePath(), appVersion: APP_VERSION, emit: (event, detail) => emitToAllWindows(event, detail), store: desktopMachines.sshStore });
-const sshDisconnectedByUser = new Set();
-const openSshForwardForHub = (hostId) => sshManager.forwardPort(hostId, !sshDisconnectedByUser.has(hostId));
+const openSshForwardForHub = (hostId) => sshManager.readyForwardPort(hostId);
 
 let settingsMutationChain = Promise.resolve();
 const mutateSettingsRoot = (mutator) => {
@@ -4619,14 +4618,12 @@ const handleInvoke = async (browserWindow, command, args = {}) => {
 
     case 'desktop_ssh_connect': {
       const id = String(args.id || '').trim();
-      sshDisconnectedByUser.delete(id);
       await sshManager.connect(id);
       return null;
     }
 
     case 'desktop_ssh_disconnect': {
       const id = String(args.id || '').trim();
-      sshDisconnectedByUser.add(id);
       await sshManager.disconnect(id);
       return null;
     }

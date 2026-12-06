@@ -1,6 +1,9 @@
 /** One list of machines: what a row offers for this window, and the add dialog's guidance per method. */
 export const machinesUnifiedI18n = {
   en: {
+    "settings.machines.connectForSessions": "Connect it over SSH to see its sessions here.",
+    "settings.machines.error.hub_held_by_another_device": "Another device of yours already connected this computer to that machine. Add it from that device, or remove the old connection on that machine.",
+    "mobile.instances.hub.pairing": "This phone can't reach it by address. Scan or paste a pairing link made on that machine.",
     "mobile.instances.hub.title": "Machines of {label}",
     "mobile.instances.hub.connect": "Its sessions show here. Connect this phone to switch to it.",
     "settings.machines.window.switch": "Switch this window to it",
@@ -14,6 +17,9 @@ export const machinesUnifiedI18n = {
     "settings.machines.add.desktop.ssh": "Connects over SSH and starts OpenChamber there if needed. Its sessions then show here, and you can switch a window to it.",
   },
   ar: {
+    "settings.machines.connectForSessions": "اتصل به عبر SSH لترى جلساته هنا.",
+    "settings.machines.error.hub_held_by_another_device": "جهاز آخر لديك ربط هذا الكمبيوتر بذلك الجهاز بالفعل. أضفه من ذلك الجهاز، أو أزل الاتصال القديم على ذلك الجهاز.",
+    "mobile.instances.hub.pairing": "لا يستطيع هذا الهاتف الوصول إليه عبر العنوان. امسح أو الصق رابط اقتران أُنشئ على ذلك الجهاز.",
     "mobile.instances.hub.title": "أجهزة {label}",
     "mobile.instances.hub.connect": "تظهر جلساته هنا. اربط هذا الهاتف للتبديل إليه.",
     "settings.machines.window.switch": "تبديل هذه النافذة إليه",
@@ -27,6 +33,9 @@ export const machinesUnifiedI18n = {
     "settings.machines.add.desktop.ssh": "يتصل عبر SSH ويشغّل OpenChamber هناك عند الحاجة. ستظهر جلساته هنا بعد ذلك، ويمكنك تبديل نافذة إليه.",
   },
   de: {
+    "settings.machines.connectForSessions": "Verbinde sie per SSH, um ihre Sitzungen hier zu sehen.",
+    "settings.machines.error.hub_held_by_another_device": "Ein anderes Gerät von dir hat diesen Computer schon mit dieser Maschine verbunden. Füge sie von dort hinzu oder entferne die alte Verbindung auf der Maschine.",
+    "mobile.instances.hub.pairing": "Dieses Telefon erreicht sie nicht über die Adresse. Scanne oder füge einen Kopplungslink ein, der auf dieser Maschine erstellt wurde.",
     "mobile.instances.hub.title": "Maschinen von {label}",
     "mobile.instances.hub.connect": "Seine Sitzungen erscheinen hier. Verbinde dieses Telefon, um darauf umzuschalten.",
     "settings.machines.window.switch": "Dieses Fenster darauf umschalten",
@@ -40,6 +49,9 @@ export const machinesUnifiedI18n = {
     "settings.machines.add.desktop.ssh": "Verbindet sich per SSH und startet dort bei Bedarf OpenChamber. Danach erscheinen seine Sitzungen hier, und du kannst ein Fenster darauf umschalten.",
   },
   es: {
+    "settings.machines.connectForSessions": "Conéctala por SSH para ver sus sesiones aquí.",
+    "settings.machines.error.hub_held_by_another_device": "Otro de tus dispositivos ya conectó este equipo a esa máquina. Añádela desde ese dispositivo o quita la conexión antigua en esa máquina.",
+    "mobile.instances.hub.pairing": "Este teléfono no puede llegar a ella por su dirección. Escanea o pega un enlace de vinculación creado en esa máquina.",
     "mobile.instances.hub.title": "Máquinas de {label}",
     "mobile.instances.hub.connect": "Sus sesiones aparecen aquí. Conecta este teléfono para cambiar a ella.",
     "settings.machines.window.switch": "Cambiar esta ventana a ella",
@@ -53,6 +65,9 @@ export const machinesUnifiedI18n = {
     "settings.machines.add.desktop.ssh": "Se conecta por SSH e inicia OpenChamber allí si hace falta. Después sus sesiones aparecen aquí y puedes cambiar una ventana a ella.",
   },
   fr: {
+    "settings.machines.connectForSessions": "Connectez-la en SSH pour voir ses sessions ici.",
+    "settings.machines.error.hub_held_by_another_device": "Un autre de vos appareils a déjà connecté cet ordinateur à cette machine. Ajoutez-la depuis cet appareil ou retirez l’ancienne connexion sur la machine.",
+    "mobile.instances.hub.pairing": "Ce téléphone ne peut pas la joindre par son adresse. Scannez ou collez un lien d’association créé sur cette machine.",
     "mobile.instances.hub.title": "Machines de {label}",
     "mobile.instances.hub.connect": "Ses sessions s’affichent ici. Connectez ce téléphone pour y basculer.",
     "settings.machines.window.switch": "Basculer cette fenêtre dessus",
@@ -66,6 +81,9 @@ export const machinesUnifiedI18n = {
     "settings.machines.add.desktop.ssh": "Se connecte en SSH et y démarre OpenChamber si besoin. Ses sessions s’affichent ensuite ici, et vous pouvez y basculer une fenêtre.",
   },
   he: {
+    "settings.machines.connectForSessions": "יש להתחבר אליו ב-SSH כדי לראות כאן את הסשנים שלו.",
+    "settings.machines.error.hub_held_by_another_device": "מכשיר אחר שלך כבר חיבר את המחשב הזה למחשב ההוא. יש להוסיף אותו מאותו מכשיר, או להסיר את החיבור הישן במחשב ההוא.",
+    "mobile.instances.hub.pairing": "הטלפון הזה לא מגיע אליו לפי כתובת. יש לסרוק או להדביק קישור צימוד שנוצר במחשב ההוא.",
     "mobile.instances.hub.title": "המחשבים של {label}",
     "mobile.instances.hub.connect": "הסשנים שלו מופיעים כאן. יש לחבר את הטלפון הזה כדי לעבור אליו.",
     "settings.machines.window.switch": "העברת החלון הזה אליו",
@@ -79,6 +97,9 @@ export const machinesUnifiedI18n = {
     "settings.machines.add.desktop.ssh": "מתחבר ב-SSH ומפעיל שם את OpenChamber לפי הצורך. אחר כך הסשנים שלו יופיעו כאן, ואפשר להעביר אליו חלון.",
   },
   ja: {
+    "settings.machines.connectForSessions": "SSH で接続すると、そのセッションがここに表示されます。",
+    "settings.machines.error.hub_held_by_another_device": "別のデバイスがすでにこのコンピューターをそのマシンに接続しています。そのデバイスから追加するか、マシン側で古い接続を削除してください。",
+    "mobile.instances.hub.pairing": "このスマートフォンはアドレスで接続できません。そのマシンで作成したペアリングリンクをスキャンまたは貼り付けてください。",
     "mobile.instances.hub.title": "{label} のマシン",
     "mobile.instances.hub.connect": "セッションはここに表示されます。切り替えるには、このスマートフォンを接続してください。",
     "settings.machines.window.switch": "このウィンドウを切り替える",
@@ -92,6 +113,9 @@ export const machinesUnifiedI18n = {
     "settings.machines.add.desktop.ssh": "SSH で接続し、必要なら OpenChamber を起動します。その後、セッションがここに表示され、ウィンドウを切り替えられます。",
   },
   ko: {
+    "settings.machines.connectForSessions": "SSH로 연결하면 세션이 여기에 표시됩니다.",
+    "settings.machines.error.hub_held_by_another_device": "다른 기기가 이미 이 컴퓨터를 그 머신에 연결했습니다. 그 기기에서 추가하거나 머신에서 이전 연결을 제거하세요.",
+    "mobile.instances.hub.pairing": "이 휴대폰은 주소로 연결할 수 없습니다. 그 머신에서 만든 페어링 링크를 스캔하거나 붙여 넣으세요.",
     "mobile.instances.hub.title": "{label}의 머신",
     "mobile.instances.hub.connect": "세션이 여기에 표시됩니다. 전환하려면 이 휴대폰을 연결하세요.",
     "settings.machines.window.switch": "이 창을 여기로 전환",
@@ -105,6 +129,9 @@ export const machinesUnifiedI18n = {
     "settings.machines.add.desktop.ssh": "SSH로 연결하고 필요하면 그곳에서 OpenChamber를 시작합니다. 그러면 세션이 여기에 표시되고 창을 전환할 수 있습니다.",
   },
   nl: {
+    "settings.machines.connectForSessions": "Verbind via SSH om de sessies hier te zien.",
+    "settings.machines.error.hub_held_by_another_device": "Een ander apparaat van je heeft deze computer al met die machine verbonden. Voeg haar vanaf dat apparaat toe of verwijder de oude verbinding op de machine.",
+    "mobile.instances.hub.pairing": "Deze telefoon kan haar niet via het adres bereiken. Scan of plak een koppellink die op die machine is gemaakt.",
     "mobile.instances.hub.title": "Machines van {label}",
     "mobile.instances.hub.connect": "De sessies verschijnen hier. Verbind deze telefoon om ernaar over te schakelen.",
     "settings.machines.window.switch": "Dit venster ernaar overschakelen",
@@ -118,6 +145,9 @@ export const machinesUnifiedI18n = {
     "settings.machines.add.desktop.ssh": "Maakt verbinding via SSH en start daar zo nodig OpenChamber. Daarna verschijnen de sessies hier en kun je een venster ernaar overschakelen.",
   },
   pl: {
+    "settings.machines.connectForSessions": "Połącz się przez SSH, aby zobaczyć tu jej sesje.",
+    "settings.machines.error.hub_held_by_another_device": "Inne Twoje urządzenie już połączyło ten komputer z tą maszyną. Dodaj ją z tamtego urządzenia albo usuń stare połączenie na maszynie.",
+    "mobile.instances.hub.pairing": "Ten telefon nie dociera do niej po adresie. Zeskanuj lub wklej link do parowania utworzony na tej maszynie.",
     "mobile.instances.hub.title": "Maszyny {label}",
     "mobile.instances.hub.connect": "Jej sesje są widoczne tutaj. Połącz ten telefon, aby się na nią przełączyć.",
     "settings.machines.window.switch": "Przełącz to okno na nią",
@@ -131,6 +161,9 @@ export const machinesUnifiedI18n = {
     "settings.machines.add.desktop.ssh": "Łączy się przez SSH i w razie potrzeby uruchamia tam OpenChamber. Potem jej sesje pojawią się tutaj i możesz przełączyć na nią okno.",
   },
   "pt-BR": {
+    "settings.machines.connectForSessions": "Conecte-a por SSH para ver as sessões dela aqui.",
+    "settings.machines.error.hub_held_by_another_device": "Outro dispositivo seu já conectou este computador a essa máquina. Adicione-a por esse dispositivo ou remova a conexão antiga na máquina.",
+    "mobile.instances.hub.pairing": "Este celular não alcança a máquina pelo endereço. Escaneie ou cole um link de pareamento criado nela.",
     "mobile.instances.hub.title": "Máquinas de {label}",
     "mobile.instances.hub.connect": "As sessões dela aparecem aqui. Conecte este celular para trocar para ela.",
     "settings.machines.window.switch": "Trocar esta janela para ela",
@@ -144,6 +177,9 @@ export const machinesUnifiedI18n = {
     "settings.machines.add.desktop.ssh": "Conecta por SSH e inicia o OpenChamber lá se precisar. Depois as sessões dela aparecem aqui e você pode trocar uma janela para ela.",
   },
   tr: {
+    "settings.machines.connectForSessions": "Oturumlarını burada görmek için SSH ile bağlanın.",
+    "settings.machines.error.hub_held_by_another_device": "Başka bir cihazınız bu bilgisayarı o makineye zaten bağladı. Onu o cihazdan ekleyin veya makinedeki eski bağlantıyı kaldırın.",
+    "mobile.instances.hub.pairing": "Bu telefon ona adresle ulaşamıyor. O makinede oluşturulan bir eşleştirme bağlantısını tarayın veya yapıştırın.",
     "mobile.instances.hub.title": "{label} makineleri",
     "mobile.instances.hub.connect": "Oturumları burada görünür. Ona geçmek için bu telefonu bağlayın.",
     "settings.machines.window.switch": "Bu pencereyi ona geçir",
@@ -157,6 +193,9 @@ export const machinesUnifiedI18n = {
     "settings.machines.add.desktop.ssh": "SSH ile bağlanır ve gerekirse orada OpenChamber'ı başlatır. Ardından oturumları burada görünür ve bir pencereyi ona geçirebilirsiniz.",
   },
   uk: {
+    "settings.machines.connectForSessions": "Підключіть її через SSH, щоб бачити тут її сесії.",
+    "settings.machines.error.hub_held_by_another_device": "Інший ваш пристрій уже підключив цей комп’ютер до тієї машини. Додайте її з того пристрою або приберіть старе підключення на самій машині.",
+    "mobile.instances.hub.pairing": "Цей телефон не дістається до неї за адресою. Відскануйте або вставте посилання для з’єднання, створене на тій машині.",
     "mobile.instances.hub.title": "Машини {label}",
     "mobile.instances.hub.connect": "Її сесії видно тут. Підключіть цей телефон, щоб перемкнутися на неї.",
     "settings.machines.window.switch": "Перемкнути це вікно на неї",
@@ -170,6 +209,9 @@ export const machinesUnifiedI18n = {
     "settings.machines.add.desktop.ssh": "Підключається через SSH і за потреби запускає там OpenChamber. Після цього її сесії з’являться тут, і на неї можна буде перемкнути вікно.",
   },
   "zh-CN": {
+    "settings.machines.connectForSessions": "通过 SSH 连接后即可在此看到它的会话。",
+    "settings.machines.error.hub_held_by_another_device": "你的另一台设备已将这台电脑连接到该机器。请从那台设备添加，或在该机器上移除旧连接。",
+    "mobile.instances.hub.pairing": "这部手机无法通过地址访问它。请扫描或粘贴在该机器上生成的配对链接。",
     "mobile.instances.hub.title": "{label} 的机器",
     "mobile.instances.hub.connect": "它的会话会显示在这里。连接这部手机即可切换到它。",
     "settings.machines.window.switch": "将此窗口切换到它",
@@ -183,6 +225,9 @@ export const machinesUnifiedI18n = {
     "settings.machines.add.desktop.ssh": "通过 SSH 连接，并在需要时在那里启动 OpenChamber。之后它的会话会显示在这里，你也可以将窗口切换到它。",
   },
   "zh-TW": {
+    "settings.machines.connectForSessions": "透過 SSH 連線後即可在此看到它的工作階段。",
+    "settings.machines.error.hub_held_by_another_device": "你的另一台裝置已將這台電腦連線到該機器。請從那台裝置新增，或在該機器上移除舊連線。",
+    "mobile.instances.hub.pairing": "這支手機無法透過位址連線到它。請掃描或貼上在該機器上產生的配對連結。",
     "mobile.instances.hub.title": "{label} 的機器",
     "mobile.instances.hub.connect": "它的工作階段會顯示在這裡。連線這支手機即可切換到它。",
     "settings.machines.window.switch": "將此視窗切換到它",

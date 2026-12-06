@@ -110,7 +110,7 @@ export function MachinesSection({ windows, onAdd }: { windows?: DesktopWindows; 
       {loading && rows.length === 0 && <p className="typography-meta text-muted-foreground">{t('settings.machines.loading')}</p>}
       {!loading && rows.length === 0 && <p className="typography-meta text-muted-foreground">{t('settings.machines.empty')}</p>}
       {rows.map((row) => (
-        <MachineRow key={row.key} machine={row.machine} controls={row.host && windows ? windows.controlsFor(row.host) : undefined} onChange={applyChange} />
+        <MachineRow key={row.key} machine={row.machine} controls={windows ? row.hosts.map(windows.controlsFor) : []} onChange={applyChange} />
       ))}
       {adding && (
         <AddMachineDialog

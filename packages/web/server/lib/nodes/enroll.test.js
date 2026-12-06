@@ -114,8 +114,7 @@ describe('enrollment', () => {
     const enrolled = await enrollment(fakeRelay(false)).link({
       name: 'Studio',
       serverId: '',
-      window: { hostId: 'host-1', url: `${target.url}/`, apiUrl: `${target.url}/` },
-      secrets: { clientToken: 'oc_client_device', requestHeaders: { 'CF-Access-Client-Id': 'access' } },
+      windows: [{ window: { hostId: 'host-1', url: `${target.url}/`, apiUrl: `${target.url}/` }, secrets: { clientToken: 'oc_client_device', requestHeaders: { 'CF-Access-Client-Id': 'access' } } }],
     });
     expect(enrolled).toMatchObject({ serverId: 'srv-window', token: 'oc_client_hub', routes: [{ kind: 'direct', url: target.url, headers: { 'CF-Access-Client-Id': 'access' } }] });
     expect(target.seen.find((entry) => entry.path === '/api/client-auth/clients/hub-exchange')).toEqual({ path: '/api/client-auth/clients/hub-exchange', authorization: 'Bearer oc_client_device', access: 'access' });
@@ -123,7 +122,7 @@ describe('enrollment', () => {
 
   it('reports a saved window whose OpenChamber is too old to exchange as needing an update', async () => {
     const target = await startTarget('srv-old', { knowsHubs: false });
-    await expect(enrollment(fakeRelay(false)).link({ name: 'Old', serverId: 'srv-old', window: { hostId: 'host-2', url: target.url }, secrets: { clientToken: 'oc_client_device' } }))
+    await expect(enrollment(fakeRelay(false)).link({ name: 'Old', serverId: 'srv-old', windows: [{ window: { hostId: 'host-2', url: target.url }, secrets: { clientToken: 'oc_client_device' } }] }))
       .rejects.toMatchObject({ code: 'needs_update' });
   });
 });

@@ -15,7 +15,7 @@ const storedHosts = (entries) => (Array.isArray(entries) ? entries : []).map((en
 
 export const machinesDirectory = (settingsFilePath) => path.join(path.dirname(settingsFilePath), 'nodes');
 
-export const createDesktopMachines = ({ settingsFilePath, sanitizeSshInstance, onWindowsChanged = () => {}, log = console }) => {
+export const createDesktopMachines = ({ settingsFilePath, sanitizeSshInstance, onWindowsChanged = () => {}, onMachinesRemoved = () => {}, log = console }) => {
   const directory = machinesDirectory(settingsFilePath);
   const windows = createDesktopWindows({ directory });
   const read = () => {
@@ -40,7 +40,8 @@ export const createDesktopMachines = ({ settingsFilePath, sanitizeSshInstance, o
   };
 
   const changed = (write) => async (...args) => {
-    await write(...args);
+    const removed = await write(...args);
+    if (Array.isArray(removed) && removed.length > 0) onMachinesRemoved(removed);
     onWindowsChanged();
   };
 

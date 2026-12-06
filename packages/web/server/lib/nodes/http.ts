@@ -40,6 +40,8 @@ const STATUS_OF = new Map(Object.entries({
   pairing_rate_limited: 429,
   server_mismatch: 409,
   needs_update: 409,
+  ssh_not_connected: 503,
+  hub_held_by_another_device: 409,
   not_openchamber: 502,
   openchamber_missing: 502,
   enroll_failed: 502,
