@@ -213,10 +213,10 @@ describe('sockets to a machine behind the hub\'s real UI auth', () => {
   const sameHostOrigin = async (req) => !req.headers.origin || new URL(req.headers.origin).host === req.headers.host;
   const CLIENT_TOKEN = `oc_client_${'c'.repeat(40)}`;
 
-  const startProtectedHub = async ({ tunnelAuthController, clients = null, hold = null } = {}) => {
+  const startProtectedHub = async ({ tunnelAuthController, clients = null, hold = null, password = PASSWORD } = {}) => {
     const { createUiAuth } = await import('../ui-auth/ui-auth.js');
     const auth = createUiAuth({
-      password: PASSWORD,
+      password,
       readSettingsFromDiskMigrated: async () => ({}),
       clientAuthController: clients ?? { authenticateBearerToken: async (token) => (token === CLIENT_TOKEN ? { ok: true, clientId: 'phone', sessionToken: 'phone' } : null) },
     });
@@ -315,11 +315,11 @@ describe('sockets to a machine behind the hub\'s real UI auth', () => {
     };
   };
 
-  const withRevocation = async ({ hold = null } = {}) => {
+  const withRevocation = async ({ hold = null, password = PASSWORD } = {}) => {
     const { createTunnelAuth } = await import('../tunnels/tunnel-auth.js');
     const clients = pairedClients();
     const tunnelAuthController = createTunnelAuth({ subscribeClientRevoked: clients.subscribeRevoked });
-    const hub = await startProtectedHub({ tunnelAuthController, clients, hold });
+    const hub = await startProtectedHub({ tunnelAuthController, clients, hold, password });
     const mint = async () => (await (await fetch(`http://127.0.0.1:${hub.hubPort}/auth/url-token`, { method: 'POST', headers: { authorization: `Bearer ${CLIENT_TOKEN}`, 'content-type': 'application/json' }, body: '{}' })).json()).token;
     return { ...hub, clients, mint };
   };
@@ -335,6 +335,20 @@ describe('sockets to a machine behind the hub\'s real UI auth', () => {
     while (seen.closes.length < 2) await new Promise((resolve) => { setImmediate(resolve); });
     expect(seen.closes).toHaveLength(2);
     await expect(open(hubPort, terminalPath(`&oc_url_token=${unused}`), {})).rejects.toMatchObject({ status: 401 });
+  });
+
+  it('without a password, still lets a local browser in and closes a paired client\'s terminal when that client is revoked', async () => {
+    const { hubPort, seen, clients, mint } = await withRevocation({ password: null });
+    const anonymous = await open(hubPort, terminalPath(), {});
+    const byBearer = await open(hubPort, terminalPath(), { authorization: `Bearer ${CLIENT_TOKEN}` });
+    const byUrlToken = await open(hubPort, terminalPath(`&oc_url_token=${await mint()}`), {});
+    const closed = Promise.all([byBearer.ws, byUrlToken.ws].map((ws) => new Promise((resolve) => ws.once('close', resolve))));
+    clients.revoke('phone');
+    await closed;
+    while (seen.closes.length < 2) await new Promise((resolve) => { setImmediate(resolve); });
+    expect(seen.closes).toHaveLength(2);
+    expect(anonymous.ws.readyState).toBe(WebSocket.OPEN);
+    await expect(open(hubPort, terminalPath(), { origin: 'https://elsewhere.example' })).rejects.toMatchObject({ status: 403 });
   });
 
   it('does not join a terminal whose client is revoked while the hub dials the machine', async () => {
@@ -415,6 +429,7 @@ const fakeUpstream = ({ send }) => {
     pause: () => undefined,
     resume: () => undefined,
     emit: (message) => listeners.message(message),
+    end: (code, reason = '') => listeners.close(code, reason),
   };
 };
 
@@ -476,11 +491,50 @@ describe('joinSockets', () => {
     await tick();
     timers.fire();
     await tick();
-    expect(upstream.closes).toEqual([1011]);
+    expect(upstream.terminated).toBe(1);
+    expect(upstream.closes).toEqual([]);
     expect(client.closes).toEqual([1011]);
     timers.fire();
-    expect(upstream.terminated).toBe(1);
     expect(client.terminated).toBe(1);
+  });
+
+  it('drops a stalled relay stream at once with an abort, not a close queued behind the stalled data', async () => {
+    const timers = manualTimers();
+    const socket = { readyState: 1, protocol: '', bufferedAmount: 0, closed: [], aborted: [], onopen: null, onmessage: null, onclose: null, onerror: null, send() { this.bufferedAmount = 500; }, close(code) { this.closed.push(code); }, abort(reason) { this.aborted.push(reason); } };
+    const opening = openRelayUpstream(() => socket, { highWater: 100, stallMs: 60_000 });
+    socket.onopen();
+    const upstream = await opening;
+    const client = fakeClient();
+    joinSockets(client, upstream, timers);
+    client.emit('message', Buffer.from('typed'), false);
+    await tick();
+    timers.fire();
+    expect(socket.aborted).toHaveLength(1);
+    expect(socket.closed).toEqual([]);
+    expect(client.closes).toEqual([1011]);
+  });
+
+  it('lets the machine\'s last output reach the client after the machine closed, even when a write toward the machine then fails', async () => {
+    const client = fakeClient({ sendHangs: true });
+    const toMachine = [];
+    const upstream = fakeUpstream({ send: () => new Promise((_resolve, reject) => { toMachine.push(reject); }) });
+    const releases = [];
+    client.send = (data, _options, callback) => { client.sent.push(data); releases.push(callback); };
+    joinSockets(client, upstream);
+    client.emit('message', Buffer.from('typed'), false);
+    await tick();
+    expect(toMachine).toHaveLength(1);
+    upstream.emit({ data: 'last output', binary: false });
+    upstream.end(1000, 'exited');
+    await tick();
+    toMachine.shift()(new Error('the machine is gone'));
+    await tick();
+    expect(client.closes).toEqual([]);
+    releases.shift()();
+    await tick();
+    expect(client.sent).toEqual(['last output']);
+    expect(client.closes).toEqual([1000]);
+    expect(upstream.closes).toEqual([]);
   });
 
   it('closes a side that cannot be paused once its queue passes the bound', async () => {
@@ -490,7 +544,8 @@ describe('joinSockets', () => {
     upstream.emit({ data: Buffer.alloc(6), binary: true });
     upstream.emit({ data: Buffer.alloc(6), binary: true });
     await tick();
-    expect(client.closes).toEqual([1011]);
+    expect(client.terminated).toBe(1);
+    expect(client.closes).toEqual([]);
     expect(upstream.closes).toEqual([1011]);
   });
 });

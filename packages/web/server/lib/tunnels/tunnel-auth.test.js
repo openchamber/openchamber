@@ -215,7 +215,7 @@ const upgradeGate = (auth, token, ws = null) => new Promise((resolve) => {
       },
       emit: () => undefined,
     }),
-    uiAuthController: { enabled: false },
+    uiAuthController: { enabled: false, socketCredentialOf: async () => ({ clientId: null }) },
     tunnelAuthController: auth,
     isRequestOriginAllowed: async () => true,
     rejectWebSocketUpgrade: (_socket, code) => resolve(code),

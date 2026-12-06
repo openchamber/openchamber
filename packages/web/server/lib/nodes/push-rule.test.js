@@ -200,6 +200,13 @@ describe('the hub pushes a machine\'s turn only when the machine asks it to', ()
     late.time.now = 1_000 + HUB_PUSH_DEADLINE_MS + 1;
     expect(await lateTurn.confirm()).toBe(false);
 
+    const slowRead = hubGate();
+    const slowTurn = await slowRead.gate(asked());
+    const read = slowRead.machine.read;
+    slowRead.machine.read = () => { slowRead.time.now = 1_000 + HUB_PUSH_DEADLINE_MS + 1; return read(); };
+    slowRead.time.now = 1_000 + HUB_PUSH_DEADLINE_MS - 1;
+    expect(await slowTurn.confirm()).toBe(false);
+
     const overtaken = hubGate();
     const overtakenTurn = await overtaken.gate(asked());
     overtaken.machine.write(deliveryPatch('msg_1', 'machine', 'turn_1'));

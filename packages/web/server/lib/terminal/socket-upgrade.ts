@@ -68,8 +68,9 @@ export const createTerminalAdmission = ({ uiAuthController, tunnelAuthController
   const chooseLane = async (): Promise<LaneChoice> => {
     if (!uiAuthController?.enabled) {
       if (tunnelScope()) return tunnelLane();
-      const allowed = await isPasswordlessSocketOriginAllowed(req, isRequestOriginAllowed);
-      return { lane: 'local', clientId: null, denied: allowed ? null : refused(403, 'Invalid origin') };
+      if (!await isPasswordlessSocketOriginAllowed(req, isRequestOriginAllowed)) return { lane: 'local', clientId: null, denied: refused(403, 'Invalid origin') };
+      const credential = await uiAuthController?.socketCredentialOf(req);
+      return { lane: 'local', clientId: credential?.clientId ?? null, denied: null };
     }
     const credential = await uiAuthController.socketCredentialOf(req);
     if (credential) return { lane: 'credential', clientId: credential.clientId, denied: null };

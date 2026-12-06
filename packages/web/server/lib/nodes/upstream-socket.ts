@@ -182,11 +182,13 @@ export interface JoinLimits {
 
 export const joinSockets = (client: ClientSocket, upstream: UpstreamSocket, { maxQueuedBytes = MAX_QUEUED_BYTES, stallMs = SEND_STALL_MS, setTimer = setTimeout, clearTimer = clearTimeout }: JoinLimits = {}) => {
   let closed = false;
-  const teardown = (code: number, reason: string) => {
+  const teardown = (code: number, reason: string, stalled: 'machine' | 'client' | null = null) => {
     if (closed) return;
     closed = true;
-    upstream.close(code, reason);
-    client.close(sendableCloseCode(code), reason);
+    if (stalled === 'machine') upstream.terminate();
+    else upstream.close(code, reason);
+    if (stalled === 'client') client.terminate();
+    else client.close(sendableCloseCode(code), reason);
     const hardStop = setTimer(() => {
       upstream.terminate();
       client.terminate();
@@ -194,30 +196,33 @@ export const joinSockets = (client: ClientSocket, upstream: UpstreamSocket, { ma
     hardStop.unref?.();
   };
 
-  const direction = (pause: () => void, resume: () => void, deliver: (message: SocketMessage) => Promise<void>, side: string) => {
+  const direction = (pause: () => void, resume: () => void, deliver: (message: SocketMessage) => Promise<void>, side: 'machine' | 'client') => {
     let chain = Promise.resolve();
     let queued = 0;
     let stopped = false;
+    const stall = () => {
+      if (!stopped) teardown(1011, `The ${side} stopped taking messages`, side);
+    };
     const push = (message: SocketMessage) => {
       if (closed || stopped) return;
       const size = sizeOf(message);
       queued += size;
       if (queued > maxQueuedBytes) {
-        teardown(1011, `The ${side} fell too far behind`);
+        teardown(1011, `The ${side} fell too far behind`, side);
         return;
       }
       pause();
       chain = chain.then(async () => {
-        if (closed) return;
-        const stall = setTimer(() => teardown(1011, `The ${side} stopped taking messages`), stallMs);
+        if (closed || stopped) return;
+        const timer = setTimer(stall, stallMs);
         try {
           await deliver(message);
         } finally {
-          clearTimer(stall);
+          clearTimer(timer);
         }
         queued -= size;
         if (queued === 0) resume();
-      }).catch(() => teardown(1011, `The ${side} stopped taking messages`));
+      }).catch(stall);
     };
     return { push, stop: () => { stopped = true; }, drained: () => chain };
   };
@@ -226,9 +231,9 @@ export const joinSockets = (client: ClientSocket, upstream: UpstreamSocket, { ma
   const toClient = direction(() => upstream.pause(), () => upstream.resume(), (message) => new Promise<void>((done, fail) => {
     client.send(message.data, { binary: message.binary }, (error) => (error ? fail(error) : done()));
   }), 'client');
-  const closeAfter = (pending: ReturnType<typeof direction>, opposite: ReturnType<typeof direction>, closeOther: () => void) => {
+  const closeAfter = (pending: ReturnType<typeof direction>, towardClosed: ReturnType<typeof direction>, closeOther: () => void) => {
     if (closed) return;
-    opposite.stop();
+    towardClosed.stop();
     void pending.drained().then(() => {
       if (closed) return;
       closed = true;

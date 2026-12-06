@@ -344,7 +344,7 @@ describe('terminal runtime', () => {
           stat: async () => ({ isDirectory: () => false }),
         },
       },
-      uiAuthController: { enabled: false },
+      uiAuthController: { enabled: false, socketCredentialOf: async () => ({ clientId: null }) },
       buildAugmentedPath: () => '',
       TERMINAL_INPUT_WS_HEARTBEAT_INTERVAL_MS: 1000,
       TERMINAL_INPUT_WS_REBIND_WINDOW_MS: 1000,
