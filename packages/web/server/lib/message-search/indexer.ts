@@ -409,12 +409,21 @@ export const createMessageSearchIndexer = ({
       return;
     }
     if (run !== backfillRun || stopped) return;
+    let deletedCount = 0;
     for (const id of await store.sessionIds()) {
       if (run !== backfillRun || stopped) return;
       if (listed.has(id)) continue;
       if (id === undefined) throw new TypeError('Missing id column in search index');
       await store.deleteSession(id);
       recordSessionDeletion(id);
+      deletedCount += 1;
+    }
+    if (deletedCount > 0) {
+      try {
+        await store.optimizeFts?.();
+      } catch (error) {
+        logger.warn?.('[message-search] FTS optimize failed:', (hasMessage(error) ? error.message : undefined) ?? error);
+      }
     }
     let queued = 0;
     for (const rawSession of listed.values()) {
