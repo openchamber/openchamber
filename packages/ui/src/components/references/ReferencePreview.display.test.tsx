@@ -236,6 +236,23 @@ describe('preview display menu', () => {
     });
 });
 
+describe('metadata rows', () => {
+    test('the branch row is one metadata row like the others, not a loose label and value', async () => {
+        await show({ reference: pull() });
+        const lists = [...host.querySelectorAll('dl')];
+        const branchLabel = [...host.querySelectorAll('dt')].find((node) => node.textContent?.trim() === 'Branch');
+        expect(branchLabel).toBeDefined();
+        const row = branchLabel?.parentElement;
+        expect(row?.className).toContain('grid-cols-subgrid');
+        expect(row?.className).toContain('min-h-6');
+        for (const list of lists) {
+            for (const child of [...list.children]) {
+                if (child.tagName === 'DT' || child.tagName === 'DD') throw new Error(`${child.tagName} sits directly under the dl`);
+            }
+        }
+    });
+});
+
 describe('newest first', () => {
     test('reverses the activity rows and the commits inside a group', async () => {
         await show({

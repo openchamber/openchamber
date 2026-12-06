@@ -6,11 +6,11 @@ import { cn } from '@/lib/utils';
 import { REFERENCE_META_TEXT } from './referencePickerItems';
 import { RowPerson } from './ReferencePickerRow';
 
-export const MetaRow: React.FC<{ label: string; children: React.ReactNode }> = ({ label, children }) => (
-    <>
-        <dt className={cn('typography-meta', REFERENCE_META_TEXT)}>{label}</dt>
-        <dd className="min-w-0 typography-meta text-muted-foreground">{children}</dd>
-    </>
+export const MetaRow: React.FC<{ label: string; children: React.ReactNode; autoDirection?: boolean; wrapAnywhere?: boolean }> = ({ label, children, autoDirection = false, wrapAnywhere = false }) => (
+    <div className="col-span-2 grid min-h-6 grid-cols-subgrid items-center">
+        <dt dir={autoDirection ? 'auto' : undefined} className={cn('typography-meta', REFERENCE_META_TEXT, autoDirection && 'oc-ui-start-align', wrapAnywhere && '[overflow-wrap:anywhere]')}>{label}</dt>
+        <dd dir={autoDirection ? 'auto' : undefined} className={cn('min-w-0 typography-meta text-muted-foreground', autoDirection && 'oc-ui-start-align', wrapAnywhere && '[overflow-wrap:anywhere]')}>{children}</dd>
+    </div>
 );
 
 export const ReferenceAssigneesRow: React.FC<{

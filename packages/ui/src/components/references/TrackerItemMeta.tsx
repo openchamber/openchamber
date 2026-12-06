@@ -66,10 +66,7 @@ export const TrackerItemMeta: React.FC<{
                 <MetaRow label={t('references.picker.preview.priority')}>{t(TRACKER_PRIORITY_KEYS[issue.priority])}</MetaRow>
             ) : null}
             {fields.map((field) => (
-                <React.Fragment key={field.id}>
-                    <dt dir="auto" className={cn('min-w-0 oc-ui-start-align typography-meta [overflow-wrap:anywhere]', REFERENCE_META_TEXT)}>{field.label}</dt>
-                    <dd dir="auto" className="min-w-0 oc-ui-start-align typography-meta text-muted-foreground [overflow-wrap:anywhere]">{field.value}</dd>
-                </React.Fragment>
+                <MetaRow key={field.id} label={field.label} autoDirection wrapAnywhere>{field.value}</MetaRow>
             ))}
             {updated ? <MetaRow label={t('references.picker.preview.updated')}>{updated}</MetaRow> : null}
             {labels.length > 0 ? (
