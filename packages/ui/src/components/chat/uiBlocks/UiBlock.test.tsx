@@ -2,6 +2,7 @@ import { afterAll, describe, expect, mock, test } from 'bun:test';
 import { Window } from 'happy-dom';
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
+import { useConnectionRecoveryStore } from '@/components/connection/connectionRecovery';
 
 // A block reads the directory itself, so a block's text needs the sync
 // runtime; these tests are about the block's structure, not where it lives.
@@ -92,6 +93,16 @@ describe('a form in a reply without buttons', () => {
     await drawReply(form, async (answer, text) => { answers.push({ answer, text }); });
     expect(buttonNamed('Send')?.disabled).toBe(true);
     await act(async () => host.querySelector<HTMLElement>('[role="radio"], [role="checkbox"]')?.click());
+    expect(buttonNamed('Send')?.disabled).toBe(false);
+    await act(async () => useConnectionRecoveryStore.setState({ actionsUnavailable: true }));
+    try {
+      expect(buttonNamed('Send')?.disabled).toBe(true);
+      await act(async () => buttonNamed('Send')?.click());
+      expect(answers).toEqual([]);
+    } finally {
+      await act(async () => useConnectionRecoveryStore.setState({ actionsUnavailable: false }));
+    }
+    expect(answers).toEqual([]);
     expect(buttonNamed('Send')?.disabled).toBe(false);
     await act(async () => buttonNamed('Send')?.click());
     expect(answers).toEqual([{

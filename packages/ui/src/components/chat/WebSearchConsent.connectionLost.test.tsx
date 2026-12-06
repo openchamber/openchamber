@@ -44,6 +44,7 @@ mock.module('@/components/ui', () => ({
 mock.module('@/components/icon/Icon', () => ({ Icon: () => null }));
 
 const { WebSearchConsentCard } = await import('./WebSearchConsent');
+const { useConnectionRecoveryStore } = await import('@/components/connection/connectionRecovery');
 const { I18nProvider, useI18nStore } = await import('@/lib/i18n');
 const { dict: ukDict } = await import('@/lib/i18n/messages/uk');
 
@@ -110,8 +111,21 @@ describe('WebSearchConsentCard when the connection is down', () => {
 
   afterEach(async () => {
     await act(async () => root.unmount());
+    useConnectionRecoveryStore.setState({ actionsUnavailable: false });
     dom.restore();
     useI18nStore.setState({ locale: previousI18n.locale, dictionary: previousI18n.dictionary });
+  });
+
+  test('an outage disables consent and dismissal, and reconnect does not answer', async () => {
+    await act(async () => useConnectionRecoveryStore.setState({ actionsUnavailable: true }));
+    const buttons = [...dom.container.querySelectorAll('button')];
+    expect(buttons.map(({ disabled }) => disabled)).toEqual([true, true]);
+    for (const button of buttons) await act(async () => button.click());
+    expect(calls).toEqual([]);
+    await act(async () => useConnectionRecoveryStore.setState({ actionsUnavailable: false }));
+    expect(calls).toEqual([]);
+    await click(dom.container, ukDict['chat.webSearchConsent.allow']);
+    expect(calls).toEqual([{ kind: 'reply', answer: { choice: 'allow' } }]);
   });
 
   test('a refused answer names the disconnect reason in the user language and the same click retries it', async () => {

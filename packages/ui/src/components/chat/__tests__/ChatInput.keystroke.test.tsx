@@ -186,6 +186,12 @@ const { dispatchPromptHistorySearch } = await import('../composer/state/promptHi
 const { createInputHistoryIdentity, useInputHistoryStore } = await import('@/stores/useInputHistoryStore');
 const { getRuntimeKey } = await import('@/lib/runtime-switch');
 const { useConfigStore } = await import('@/stores/useConfigStore');
+const { useConnectionRecoveryStore } = await import('@/components/connection/connectionRecovery');
+const { startConnectionRecoveryWatch } = await import('@/components/connection/watchConnectionRecovery');
+const { useServerAvailabilityStore } = await import('@/lib/serverAvailability');
+const { waitForConnectionOrThrow } = await import('@/sync/session-actions');
+const { opencodeClient } = await import('@/lib/opencode/client');
+const { stopCurrentOperation } = await import('@/sync/prompt-take-back');
 
 // Stands in for the window keydown listener that useKeyboardShortcuts installs
 // for search_prompt_history: the combo match is the dispatcher's job, and the
@@ -559,5 +565,71 @@ test('Enter pressed right after the last key sends the whole text', async () => 
     await unmountComposer(composer);
     useSessionUIStore.setState({ sendMessage });
     useConfigStore.setState({ currentProviderId: config.currentProviderId, currentModelId: config.currentModelId });
+  }
+});
+
+test('a stream blip without a health verdict still probes and sends the draft', async () => {
+  const sent: string[] = [];
+  const sendMessage = useSessionUIStore.getState().sendMessage;
+  const config = useConfigStore.getState();
+  let probes = 0;
+  useSessionUIStore.setState({ sendMessage: async (content: string) => {
+    await waitForConnectionOrThrow();
+    sent.push(content);
+  } });
+  useConfigStore.setState({ currentProviderId: 'provider', currentModelId: 'model', isConnected: true, hasEverConnected: true, probeConnection: async () => { probes += 1; return true; } });
+  const composer = await mountComposer('');
+  const stopWatch = startConnectionRecoveryWatch();
+  try {
+    await act(async () => {
+      useConfigStore.setState({ isConnected: false, connectionPhase: 'reconnecting' });
+      typeKeys(composer.view, 'stream blip');
+      composer.view.contentDOM.dispatchEvent(keyEvent('Enter'));
+    });
+    await flushFrames();
+    expect(useServerAvailabilityStore.getState().unavailable).toBeNull();
+    expect({ sent, probes }).toEqual({ sent: ['stream blip'], probes: 1 });
+  } finally {
+    stopWatch();
+    await unmountComposer(composer);
+    useSessionUIStore.setState({ sendMessage });
+    useConfigStore.setState({ isConnected: config.isConnected, connectionPhase: config.connectionPhase, hasEverConnected: config.hasEverConnected, currentProviderId: config.currentProviderId, currentModelId: config.currentModelId, probeConnection: config.probeConnection });
+  }
+});
+
+test('an outage blocks Enter and preserves the draft but the shared Stop path still aborts', async () => {
+  const sent: string[] = [];
+  const sendMessage = useSessionUIStore.getState().sendMessage;
+  const config = useConfigStore.getState();
+  const abort = spyOn(opencodeClient, 'abortSession').mockResolvedValue(true);
+  useSessionUIStore.setState({ sendMessage: async (content: string) => { sent.push(content); } });
+  useConfigStore.setState({ currentProviderId: 'provider', currentModelId: 'model' });
+  const composer = await mountComposer('');
+  try {
+    await act(async () => {
+      useConfigStore.setState({ isConnected: false, connectionPhase: 'reconnecting' });
+      useConnectionRecoveryStore.setState({ actionsUnavailable: true });
+      typeKeys(composer.view, 'still here');
+      composer.view.contentDOM.dispatchEvent(keyEvent('Enter'));
+      await stopCurrentOperation(SEARCH_SESSION_ID);
+    });
+    await flushFrames();
+    expect({ sent, aborts: abort.mock.calls.length }).toEqual({ sent: [], aborts: 1 });
+    expect(composer.view.state.doc.toString()).toBe('still here');
+    await act(async () => {
+      useConfigStore.setState({ isConnected: true, connectionPhase: 'connected' });
+      useConnectionRecoveryStore.setState({ actionsUnavailable: false });
+    });
+    await flushFrames();
+    expect(sent).toEqual([]);
+    await act(async () => { composer.view.contentDOM.dispatchEvent(keyEvent('Enter')); });
+    await flushFrames();
+    expect(sent).toEqual(['still here']);
+  } finally {
+    await unmountComposer(composer);
+    abort.mockRestore();
+    useConnectionRecoveryStore.setState({ actionsUnavailable: false });
+    useSessionUIStore.setState({ sendMessage });
+    useConfigStore.setState({ isConnected: config.isConnected, connectionPhase: config.connectionPhase, currentProviderId: config.currentProviderId, currentModelId: config.currentModelId });
   }
 });

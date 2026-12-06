@@ -1,4 +1,6 @@
 import React from 'react';
+import { ConnectionNoticeHost } from '@/components/connection/ConnectionNoticeHost';
+import { useChatActionUnavailable } from '@/components/connection/connectionRecovery';
 import { cn, formatDirectoryName } from '@/lib/utils';
 import { useI18n } from '@/lib/i18n';
 import { isOperatorChildSession } from '@/lib/sessionOperatorChild';
@@ -17,6 +19,7 @@ import { ChatInput } from '../ChatInput';
 import { PermissionDock } from '../PermissionDock';
 import { FormDock } from '../FormDock';
 import { MessageSelectionBar } from '../messageSelection/MessageSelectionBar';
+import { useChatColumnActions } from '../chatColumnSession';
 import { ReadOnlyPromptBanner } from './ReadOnlyPromptBanner';
 import { DictationStatusControls } from '@/components/dictation/DictationStatusControls';
 import { buttonVariants } from '@/components/ui/button-variants';
@@ -163,6 +166,8 @@ export const ComposerSlot: React.FC<{
     resumeToLatestInstant,
 }) => {
     const recordingSlot = React.useId();
+    const { pinned } = useChatColumnActions();
+    const showConnectionNotice = useChatActionUnavailable() && active && !pinned;
     const keepComposerMounted = useSlotHasComposerRecording(recordingSlot);
     return (
         <div
@@ -170,6 +175,7 @@ export const ComposerSlot: React.FC<{
             data-composer-slot={floatingComposer ? 'floating' : 'flow'}
             className={cn(
                 'z-10 flex min-h-0',
+                showConnectionNotice && 'flex-col',
                 floatingComposer
                     ? 'absolute inset-x-0 bottom-0'
                     : 'relative',
@@ -187,6 +193,7 @@ export const ComposerSlot: React.FC<{
                     onStatusOverlayNode={onStatusOverlayNode}
                 />
             )}
+            {active && !pinned ? <ConnectionNoticeHost /> : null}
             {promptReadOnly && messageSelectionActive && currentSessionId ? (
                 <div className="chat-input-column w-full pb-4">
                     <ComposerRecordingSlotContext.Provider value={recordingSlot}>
