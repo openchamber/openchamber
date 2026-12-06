@@ -211,6 +211,7 @@ export interface MachinesHubAccess {
   isKnownNode: NodesHost['isKnown'];
   knownNodes: NodesHost['known'];
   liveOfNode: NodesHost['liveOf'];
+  routeIsSecure: NodesHost['routeIsSecure'];
   readSessionStates: () => Readonly<Record<string, { status: string }>>;
   getServerId: () => Promise<string | null>;
   readServerLabel: () => string;
@@ -388,7 +389,7 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
   };
 
   const publisher = createNodeStatusPublisher({ readStatus: status.read, publish: (event) => broadcastUiEvent({ type: event.type, properties: JSON.parse(JSON.stringify(event.properties)) }, { remote: false }) });
-  const satelliteRuntime = createSatelliteRuntime({ dataDir, readSettings, updateSettings, readOwnProjects: projects, known: registry.list, update: registry.update, liveOf: host.liveOf, request: host.request, want: host.want, hubOf: hubCallerOf, onChange: () => publisher.notify() });
+  const satelliteRuntime = createSatelliteRuntime({ dataDir, readSettings, updateSettings, readOwnProjects: projects, known: registry.list, update: registry.update, liveOf: host.liveOf, routeIsSecure: host.routeIsSecure, request: host.request, want: host.want, hubOf: hubCallerOf, onChange: () => publisher.notify() });
   const unsubscribeSatellite = host.onChange((nodeId) => {
     if (host.reachOf(nodeId) === 'online') satelliteRuntime.observe(nodeId, true);
     else satelliteRuntime.forget(nodeId);
@@ -471,6 +472,7 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
     isKnownNode: host.isKnown,
     knownNodes: host.known,
     liveOfNode: host.liveOf,
+    routeIsSecure: host.routeIsSecure,
     readSessionStates,
     getServerId,
     readServerLabel,

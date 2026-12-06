@@ -229,6 +229,7 @@ export function createNodeSessions({ host, readHubProjects, hubHolds, claimsStor
     return nodes.map((node) => {
       const live = host.liveOf(node.id);
       const list = lists.get(upstreamKeyOfNode(node.id));
+      const kept = new Set(live.status?.satellite?.map((project) => project.directory));
       return {
         id: node.id,
         name: node.name,
@@ -247,6 +248,7 @@ export function createNodeSessions({ host, readHubProjects, hubHolds, claimsStor
               identity: project.identity,
               hubProjectDirectory: project.identity ? byIdentity.get(project.identity)?.[0] ?? null : null,
               hubProjectDirectories: project.identity ? byIdentity.get(project.identity) ?? [] : [],
+              ...(kept.has(project.directory) && { startsInWorktree: true }),
               worktrees: project.worktrees.flatMap((worktree) => {
                 try {
                   return [nodeKeyOf(node.id, worktree.directory)];

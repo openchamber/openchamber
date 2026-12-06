@@ -184,6 +184,7 @@ import { createAgentMemoryActions } from './lib/agent-memory/actions.js';
 import { createMemoryProjectResolver } from './lib/agent-memory/project-resolution.js';
 import { createSpacesHost } from './lib/spaces/host.js';
 import { machineWorkExtension } from './lib/machine-work/extension.js';
+import { createMachineAccess } from './lib/machine-work/machine-access.js';
 import { closeMachinesRuntimes, createMachinesRuntime, gateMachinePush, identifyHubCaller, machineOutbox, machineWork, mergeMachineSessions, openMachineFetch, readServerLabel, refusesHubClients, reserveAgentSlot, setWorkflowAgentResultHandler, stampOwnTurn, subscribeMachineTurnEnds } from './lib/nodes/wiring.js';
 import { machineAgentPort, workflowAgentResults } from './lib/nodes/workflow-agents.js';
 import { registerNodeWorkflowAgents } from './lib/node-self/workflow-agents.js';
@@ -491,6 +492,7 @@ globalThis.fetch = guardOpenCodeFetch({
   getOpenCodeAuthHeaders: (...args) => getOpenCodeAuthHeaders(...args),
 });
 const REMOTE_CLIENTS_FILE_PATH = path.join(OPENCHAMBER_DATA_DIR, 'remote-clients.json');
+const RUNS_IN_DESKTOP_APP = process.env.OPENCHAMBER_RUNTIME === 'desktop';
 const CLIENT_PAIRING_SESSIONS_FILE_PATH = path.join(OPENCHAMBER_DATA_DIR, 'client-pairing-sessions.json');
 const CLOUDFLARE_MANAGED_REMOTE_TUNNELS_FILE_PATH = path.join(OPENCHAMBER_DATA_DIR, 'cloudflare-managed-remote-tunnels.json');
 const CLOUDFLARE_LEGACY_NAMED_TUNNELS_FILE_PATH = path.join(OPENCHAMBER_DATA_DIR, 'cloudflare-named-tunnels.json');
@@ -1639,10 +1641,12 @@ const staticRoutesRuntime = createStaticRoutesRuntime({
   normalizePwaOrientation,
   isRequestAuthorized: (req, res) => isRequestAuthorized(req, res, { tunnelAuthController, uiAuthController }),
 });
+const machineAccess = createMachineAccess({ dataDir: OPENCHAMBER_DATA_DIR, isServer: !RUNS_IN_DESKTOP_APP });
 const remoteClientAuthRuntime = createRemoteClientAuthRuntime({
   fsPromises,
   path,
   crypto,
+  accountHubsAllowed: machineAccess.allowsAccountHubs,
   storePath: REMOTE_CLIENTS_FILE_PATH, accountAccessHolds: (accountId, deviceId) => openChamberAccountRuntime.lease()?.accountId === accountId && accounts.members.holds(accountId, deviceId), accountAccessPending: (accountId) => (openChamberAccountRuntime.lease() ?? openChamberAccountRuntime.ownerApi())?.accountId === accountId && accounts.members.pending(accountId),
   refusesClientKind: refusesHubClients,
 });
@@ -1655,6 +1659,7 @@ const clientPushAccess = createClientPushAccess({
   removeDevicesOfSessions: [apnsRuntime.removeApnsDevicesOfSessions, pushRuntime.removePushDevicesOfSessions],
 });
 const clientRevoker = createClientRevoker({ remoteClients: remoteClientAuthRuntime, removeClientPushDevices: clientPushAccess.removeDevicesOfClients, reconcileRelay: () => relayServiceInstance?.reconcile() ?? Promise.resolve() });
+machineAccess.onClosed(async () => { await clientRevoker.revokeAccountHubClients(); });
 const clientPairingRuntime = createClientPairingRuntime({
   fsPromises,
   path,
@@ -2577,7 +2582,7 @@ async function main(options: WebUiServerOptions = {}) {
   }
   let tunnelRuntimeContextHolder: ReturnType<typeof tunnelWiringRuntime.initialize> | null = null;
 
-  const machines = createMachinesRuntime({ dataDir: OPENCHAMBER_DATA_DIR, version: OPENCHAMBER_VERSION, readSettings: readSettingsFromDiskMigrated, readSessionStates: () => sessionRuntime.getSessionStateSnapshot(true), openCodeClient: () => openCodeSessionClient(), getServerId: () => (relayServiceInstance ? relayServiceInstance.getServerId() : Promise.resolve(null)), authenticateClientToken: (token, req) => remoteClientAuthRuntime.authenticateBearerToken(token, req), readSessionMetadata: (sessionID) => readStoredSessionMetadata(sessionID), updateSessionMetadata: (sessionID, decide) => updateSessionMetadataWith(sessionID, decide), globalEventHub: globalMessageStreamHub, broadcastUiEvent: broadcastOpenChamberUiEvent, seedPendingRequests: sessionRuntime.replaceRemotePendingRequests, isSpaceSessionId: (sessionID) => spacesHost?.index.claimedBy(sessionID) != null, buildOpenCodeUrl, getOpenCodeAuthHeaders, isSessionArchived: (sessionID) => openChamberSessionService.sessionArchive.isArchived(sessionID), writeSlotSetting: async (total) => { await persistSettings({ nodeAgentSlots: total }); }, updateSettings: settingsRuntime.updateSettingsFromDisk, desktopForward: desktopSshForward, extend: machineWorkExtension({ accountKeys: () => accounts.keys, validateDirectory: async (directory) => { const validated = await validateDirectoryPath(directory); return validated.ok ? validated.directory : null; }, exportSession: async (sessionID) => { const response = await fetch(buildOpenCodeUrl(`/api/experimental/session/${encodeURIComponent(sessionID)}/export`, ''), { headers: { accept: 'application/json', ...getOpenCodeAuthHeaders() } }); if (!response.ok) throw new Error(`OpenCode answered ${response.status} to the export`); const body: JsonValue = await response.json(); return body; }, writeMetadata: async (sessionID, patch) => { await persistSessionMetadataPatch(sessionID, patch); }, registerProject: settingsRuntime.registerSessionProject, accountRuntime: () => openChamberAccountRuntime, clientOfToken: async (token, req) => { const authenticated = await remoteClientAuthRuntime.authenticateBearerToken(token, req); return authenticated?.client ? { id: authenticated.client.id, label: authenticated.client.label, clientKind: authenticated.client.clientKind, authMethod: authenticated.client.authMethod } : null; }, broadcast: (event) => broadcastOpenChamberUiEvent(event) }) });
+  const machines = createMachinesRuntime({ dataDir: OPENCHAMBER_DATA_DIR, version: OPENCHAMBER_VERSION, readSettings: readSettingsFromDiskMigrated, readSessionStates: () => sessionRuntime.getSessionStateSnapshot(true), openCodeClient: () => openCodeSessionClient(), getServerId: () => (relayServiceInstance ? relayServiceInstance.getServerId() : Promise.resolve(null)), authenticateClientToken: (token, req) => remoteClientAuthRuntime.authenticateBearerToken(token, req), readSessionMetadata: (sessionID) => readStoredSessionMetadata(sessionID), updateSessionMetadata: (sessionID, decide) => updateSessionMetadataWith(sessionID, decide), globalEventHub: globalMessageStreamHub, broadcastUiEvent: broadcastOpenChamberUiEvent, seedPendingRequests: sessionRuntime.replaceRemotePendingRequests, isSpaceSessionId: (sessionID) => spacesHost?.index.claimedBy(sessionID) != null, buildOpenCodeUrl, getOpenCodeAuthHeaders, isSessionArchived: (sessionID) => openChamberSessionService.sessionArchive.isArchived(sessionID), writeSlotSetting: async (total) => { await persistSettings({ nodeAgentSlots: total }); }, updateSettings: settingsRuntime.updateSettingsFromDisk, desktopForward: desktopSshForward, extend: machineWorkExtension({ accountKeys: () => accounts.keys, validateDirectory: async (directory) => { const validated = await validateDirectoryPath(directory); return validated.ok ? validated.directory : null; }, exportSession: async (sessionID) => { const response = await fetch(buildOpenCodeUrl(`/api/experimental/session/${encodeURIComponent(sessionID)}/export`, ''), { headers: { accept: 'application/json', ...getOpenCodeAuthHeaders() } }); if (!response.ok) throw new Error(`OpenCode answered ${response.status} to the export`); const body: JsonValue = await response.json(); return body; }, writeMetadata: async (sessionID, patch) => { await persistSessionMetadataPatch(sessionID, patch); }, registerProject: settingsRuntime.registerSessionProject, accountRuntime: () => openChamberAccountRuntime, clientOfToken: async (token, req) => { const authenticated = await remoteClientAuthRuntime.authenticateBearerToken(token, req); return authenticated?.client ? { id: authenticated.client.id, label: authenticated.client.label, clientKind: authenticated.client.clientKind, authMethod: authenticated.client.authMethod } : null; }, broadcast: (event) => broadcastOpenChamberUiEvent(event), machineAccess, personDevice: RUNS_IN_DESKTOP_APP }) });
   const bootstrapResult = bootstrapRuntime.setupBaseRoutes(app, {
     process, clientRevoker, verifyAccountGrant: accountGrantVerifier(() => openChamberAccountRuntime, accounts.keys), accountLogin: accountLoginFor(() => openChamberAccountRuntime, accounts.browsers),
     openchamberVersion: OPENCHAMBER_VERSION,

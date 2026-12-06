@@ -136,7 +136,11 @@ describe('draft machine targets', () => {
                 <MobileDraftTargetSheets
                     projects={[project]} selectedProject={project} selectedDirectory="/repo" selectedBranchLabel="main" selectedBranchIsKnown
                     hasUncommittedChanges={false} projectRootBranchOption={{ value: '/repo', label: 'main' }} worktreeBranchOptions={[]} spaceBranchOptions={[]}
-                    machineBranchOptions={[{ value: machineRoot, label: 'island' }, { value: '/nodes/0123456789ab/home/me/app', label: 'attic', unavailable: true }]}
+                    machineBranchOptions={[
+                        { value: machineRoot, label: 'island', startsInWorktree: true },
+                        { value: '/nodes/0123456789ab/home/me/app', label: 'attic', unavailable: true },
+                        { value: '/nodes/abcdef012345/home/me/app', label: 'workshop' },
+                    ]}
                     machineWorktreeOptions={[{ value: `${machineRoot}-fix`, label: 'fix-login', root: machineRoot }]}
                     onCreateMachineWorktree={(target, kind) => { created.push(`${kind}:${target}`); }}
                     branchItems={[{ value: '/repo', label: 'main' }]} showBranchSelector
@@ -147,6 +151,8 @@ describe('draft machine targets', () => {
         ));
         const button = (label: string) => [...document.body.querySelectorAll('button')].find((node) => node.textContent?.trim() === label) ?? null;
         try {
+            expect(document.body.textContent).toContain('Starts in a new worktree on island');
+            expect(document.body.textContent).not.toContain('Starts in a new worktree on workshop');
             expect(button('Quick worktree on attic')).toBeNull();
             await act(async () => { button('fix-login')?.click(); });
             await act(async () => { button('Quick worktree on island')?.click(); });

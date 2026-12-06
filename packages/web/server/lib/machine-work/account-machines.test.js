@@ -9,7 +9,7 @@ import { createAccountMachines } from './account-machines.js';
 
 const KEYSPACE = 'acct:account-1';
 const INCARNATION = 'inc_1';
-const DEVICE_IDS = ['device-a', 'phone', 'browser', 'self'];
+const DEVICE_IDS = ['device-a', 'device-b', 'phone', 'browser', 'self'];
 
 let machineKeys;
 let members;
@@ -56,7 +56,7 @@ const freshDir = async () => {
   return dir;
 };
 
-const setup = async ({ machines, nodes = [], reach = {}, dataDir, addNode, connectGrant, clock } = {}) => {
+const setup = async ({ machines, nodes = [], reach = {}, dataDir, addNode, connectGrant, clock, autoConnect = true } = {}) => {
   const listed = machines ?? [await machine()];
   const state = { nodes, added: [], warnings: [], grants: 0, time: 1_000_000 };
   const hub = {
@@ -81,7 +81,7 @@ const setup = async ({ machines, nodes = [], reach = {}, dataDir, addNode, conne
   });
   const keys = () => ({ members: async () => members, sign: async () => '', status: () => [] });
   const access = createAccountMachines({
-    hub, account, keys, isBlocked: () => false,
+    hub, account, keys, isBlocked: () => false, autoConnect,
     now: clock ? () => state.time : undefined,
     logger: { info: () => undefined, warn: (message) => state.warnings.push(message) },
   });
@@ -105,6 +105,22 @@ describe('createAccountMachines', () => {
     expect(state.added[0].routes[0]).not.toHaveProperty('sig');
     const views = await access.list();
     expect(views).toEqual([expect.objectContaining({ serverId: 'server-a', nodeId: 'node-server-a', state: 'connected' })]);
+  });
+
+  it('on a server adds no machine by itself and connects only the one a person asks for', async () => {
+    const { state, access } = await setup({
+      autoConnect: false,
+      machines: [await machine(), await machine({ id: 'device-b', serverId: 'server-b', instanceId: 'instance-b', name: 'studio' })],
+    });
+
+    access.start();
+    expect(stateOf(await access.list(), 'server-a')).toBe('not-connected');
+    await access.connectNow('server-other');
+    expect(state.added).toHaveLength(0);
+
+    await access.connectNow('server-b');
+    expect(state.added.map((added) => added.serverId)).toEqual(['server-b']);
+    access.stop();
   });
 
   it('never adds phones, browsers or the current device', async () => {

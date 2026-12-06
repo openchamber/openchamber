@@ -5,7 +5,7 @@ import { nodeProjectsOn, type NodeMark } from '@/lib/locations/nodes-store';
 import { normalizePath } from '@/lib/pathNormalization';
 import { unmatchedMachineProjects } from '@/components/session/sidebar/list/machineProjects';
 
-export type MachineTargetOption = { value: string; label: string; unavailable?: true; missing?: true };
+export type MachineTargetOption = { value: string; label: string; unavailable?: true; missing?: true; startsInWorktree?: true };
 
 const SEND_FIRST_PREFIX = 'machine-send:';
 
@@ -34,7 +34,7 @@ export const machineTargetOptions = (
     const value = normalizePath(project.directory);
     if (!value) return [];
     const label = node.name || unnamed;
-    if (node.reach === 'online') return [{ value, label }];
+    if (node.reach === 'online') return [{ value, label, ...(project.startsInWorktree && { startsInWorktree: true }) }];
     return value === selectedDirectory ? [{ value, label, unavailable: true }] : [];
   });
   if (!projectDirectory || traitsOf(projectDirectory).foreignDisk) return there;

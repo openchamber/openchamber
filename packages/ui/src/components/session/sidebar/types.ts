@@ -20,6 +20,7 @@ export type SidebarMachineWork = {
   name: string;
   directory: string;
   worktree: boolean;
+  checkoutDirectory?: string;
 };
 
 export type SessionGroup = {

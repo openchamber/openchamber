@@ -15,6 +15,7 @@ import { SettingsView } from '@/components/views/SettingsView';
 import { AppLinkConfirmDialog } from '@/components/chat/AppLinkConfirmDialog';
 import { SnippetQuickCreateDialog } from '@/components/snippets/SnippetQuickCreateDialog';
 import { GlobalQuestionDialogs } from '@/components/layout/GlobalQuestionDialogs';
+import { useOnMachineCheckoutReveal } from '@/hooks/useMachineCheckoutNavigation';
 import { OpenCodeTrustDialog } from '@/components/projects/OpenCodeTrustDialog';
 import { SpaceAccessDialog } from '@/components/session/spaces/SpaceAccessDialog';
 import { SpaceActionsSheet, SpaceDeleteDialog } from '@/components/session/spaces/SpaceActions';
@@ -217,6 +218,11 @@ const MobileShell: React.FC<{
   const [sidebarOpen, setSidebarOpen] = React.useState(() => {
     const layout = readTabletLayout();
     return layout.roomyForPanels || layout.roomyForOnePanel;
+  });
+  useOnMachineCheckoutReveal(() => {
+    closeSurface();
+    if (isTabletLayout) setSidebarOpen(true);
+    else setSessionsSheetOpen(true);
   });
 
   const toggleSidebar = React.useCallback(() => {

@@ -6,6 +6,7 @@ import { Readable } from 'node:stream';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { NodeError } from '../nodes/errors.js';
 import { createSessionMover } from './move-session.js';
 
 const NODE = 'a1b2c3d4e5f6';
@@ -38,12 +39,13 @@ const pushedCheckout = async () => {
 
 const answer = (status, body) => ({ status, headers: {}, body: Readable.from([Buffer.from(JSON.stringify(body))]) });
 
-const createMover = (checkout, metadata) => {
+const createMover = (checkout, metadata, { secureRoute = true } = {}) => {
   const writes = [];
   const marked = new Map();
   const requests = [];
   const mover = createSessionMover({
-    requestNode: async (_nodeId, request) => {
+    requestNode: async (_nodeId, request, options) => {
+      if (options?.requireSecureRoute && !secureRoute) throw new NodeError('insecure_route', 'Plain HTTP');
       requests.push({ path: request.path, body: request.body ? JSON.parse(request.body.toString('utf8')) : null });
       if (request.path === '/api/openchamber/node/projects') return answer(200, { projects: [] });
       if (request.path === '/api/openchamber/node/checkout/prepare') return answer(200, { directory: '/home/me/app' });
@@ -113,6 +115,14 @@ describe('new files of a moving session', () => {
     await move(mover, true);
     const prepare = requests.find((request) => request.path === '/api/openchamber/node/checkout/prepare');
     expect(prepare?.body.untracked).toEqual([expect.objectContaining({ path: '.env', content: Buffer.from('TOKEN=secret\n').toString('base64') })]);
+  });
+
+  it('leaves the session in place when the new files would travel on a route that changed to plain HTTP', async () => {
+    const { mover, requests, writes, marked } = createMover(await withNewFile(), undefined, { secureRoute: false });
+    await expect(move(mover, true)).rejects.toMatchObject({ code: 'insecure_route' });
+    expect(requests).toEqual([]);
+    expect(writes).toEqual([]);
+    expect(marked.size).toBe(0);
   });
 
   it('do not stop a move without new files over plain http', async () => {

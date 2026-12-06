@@ -6,6 +6,7 @@ import { toast } from '@/components/ui';
 import { Icon } from '@/components/icon/Icon';
 import { useAgentSlots } from '@/hooks/useAgentSlots';
 import { useAutoIncludesLocal } from '@/hooks/useAutoIncludesLocal';
+import { useMachineAccess } from '@/hooks/useMachineAccess';
 import { useMachineList } from '@/hooks/useMachineList';
 import { useRefreshStaleWindows } from '@/hooks/useRefreshStaleWindows';
 import type { DesktopHost } from '@/lib/desktopHosts';
@@ -73,6 +74,23 @@ function AutoIncludesLocalField() {
   );
 }
 
+function MachineAccessField() {
+  const { t } = useI18n();
+  const accountsOn = useOpenChamberAccountStore((state) => state.status?.available === true);
+  const { allowed, saving, save } = useMachineAccess(accountsOn);
+  if (!accountsOn || allowed === undefined) return null;
+  return (
+    <SettingsCheckboxRow
+      checked={allowed}
+      disabled={saving}
+      onChange={(next) => void save(next)}
+      label={t('settings.machines.accountHubs.label')}
+      description={t('settings.machines.accountHubs.description')}
+      settingsItem="machines.account-hubs"
+    />
+  );
+}
+
 export function ThisComputerSection({ children }: { children?: React.ReactNode }) {
   const { t } = useI18n();
   const remoteMachines = useEnterprisePolicyStore((state) => state.remoteMachines);
@@ -83,6 +101,7 @@ export function ThisComputerSection({ children }: { children?: React.ReactNode }
         <>
           <AgentSlotsField />
           <AutoIncludesLocalField />
+          <MachineAccessField />
           <ProjectsFolderField />
         </>
       )}

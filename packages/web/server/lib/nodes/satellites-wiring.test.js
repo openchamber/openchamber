@@ -2,8 +2,6 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
-import express from 'express';
-import request from 'supertest';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { createWorktree, runGitCommand, waitForActiveWorktreeBootstrap } from '../git/service.js';
@@ -12,9 +10,9 @@ import { createSettingsWriteQueue } from '../settings/settings-write-queue.js';
 import { createSshCredentialReference } from '../git/credential-resolver.js';
 import { createRemoteCredentials } from '../git/remote-credential.js';
 import { satelliteGit, shareSatelliteCredentials } from './satellites-git.js';
-import { registerSatelliteBindingRoutes } from './satellites-routes.js';
+import { listCarryCandidates } from '../machine-work/send-project.js';
 import { createSatelliteBindings } from './satellites.js';
-import { listIgnoredFiles, satelliteStartDirectory, upsertSatelliteProject } from './satellites-wiring.js';
+import { satelliteStartDirectory, upsertSatelliteProject } from './satellites-wiring.js';
 
 const directories = [];
 afterEach(async () => {
@@ -273,12 +271,11 @@ it('offers ignored files in subdirectories and ranks suggestions before the resp
     fs.writeFile(path.join(directory, 'config/.env'), ''),
     fs.writeFile(path.join(directory, 'node_modules/.env'), ''),
   ]);
-  const app = express();
-  registerSatelliteBindingRoutes(app, { express, getBindings: () => ({}), blockedMessage: '', listIgnoredFiles, isProjectDirectory: async () => true });
-  const { body } = await request(app).get('/api/openchamber/nodes/satellite/files').query({ directory }).expect(200);
-  expect(body.files).toHaveLength(500);
-  expect(body.files[0]).toEqual({ path: 'config/.env', suggested: true });
-  expect(body.files).not.toContainEqual({ path: 'node_modules/.env', suggested: true });
+  const { files, truncated } = await listCarryCandidates(directory);
+  expect(files).toHaveLength(400);
+  expect(truncated).toBe(true);
+  expect(files[0]).toEqual({ path: 'config/.env', size: 0, suggested: true });
+  expect(files.some((file) => file.path === 'node_modules/.env')).toBe(false);
 });
 
 it.runIf(process.platform !== 'win32')('keeps a hub subfolder project as that subfolder on the machine and starts its sessions there', async () => {
@@ -310,6 +307,7 @@ it.runIf(process.platform !== 'win32')('keeps a hub subfolder project as that su
     known: async () => [node],
     update: async (_id, change) => Object.assign(node, change(node)),
     reported: () => null,
+    routeIsSecure: () => true,
     callJson: async (_id, call) => {
       sent.push(call.body);
       return { satellite: await machine.apply('hub-server-id-0000000000', call.body.projects) };

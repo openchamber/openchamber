@@ -478,7 +478,7 @@ export function useDraftTarget(enabled: boolean) {
         }
         const sendFirst = sendFirstMachineOf(directory);
         if (sendFirst !== null) {
-            if (selectedDraftProject && draft) openMachineWorkDialog({ kind: 'send-project', directory: selectedDraftProject.path, label: draftProjectLabel ?? selectedDraftProject.path, machineId: sendFirst, startSession: { projectId: selectedDraftProject.id, draftId: draft.draftId } });
+            if (selectedDraftProject && draft) openMachineWorkDialog({ kind: 'use-project', directory: selectedDraftProject.path, label: draftProjectLabel ?? selectedDraftProject.path, machineId: sendFirst, next: { kind: 'draft', projectId: selectedDraftProject.id, draftId: draft.draftId } });
             return;
         }
         if (!selectedDraftProject) {

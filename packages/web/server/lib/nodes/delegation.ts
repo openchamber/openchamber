@@ -152,7 +152,7 @@ export function createDelegation({ host, delegations, readIdentity }: {
     if (folders.length > 1) {
       throw new OpenChamberControlError(`${node.name} has this project in several folders: ${folders.map((folder) => nodeKeyOf(node.id, folder.directory)).join(', ')}. Pass one as directory`, 400);
     }
-    throw new OpenChamberControlError(`${node.name} doesn't have this project yet. Send it there first: project menu → Send to a machine…`, 400);
+    throw new OpenChamberControlError(`${node.name} doesn't have this project yet. Use the project menu → Use on a machine…`, 400);
   };
 
   const start = async ({ node, chosenBy, parentSessionId, input, contextDirectory, owned, requireSlot }: {

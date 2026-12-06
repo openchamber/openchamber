@@ -24,10 +24,11 @@ const redeemAnswerSchema = z.object({
   client: z.object({ id: z.string(), clientKind: z.string().nullable() }).passthrough(),
   clientToken: z.string().min(1),
 });
+const refusalSchema = z.object({ code: z.string() });
 
 type AccountMachine = NonNullable<Awaited<ReturnType<OpenChamberAccountRuntime['machines']>>>[number];
 
-export type AccountMachineState = 'connected' | 'connecting' | 'offline' | 'needs-keys' | 'failed' | 'removed' | 'no-route' | 'not-a-server';
+export type AccountMachineState = 'connected' | 'connecting' | 'not-connected' | 'offline' | 'needs-keys' | 'failed' | 'removed' | 'no-route' | 'not-a-server';
 
 export interface AccountMachineView {
   deviceId: string;
@@ -46,6 +47,7 @@ export interface AccountMachinesDependencies {
   account: () => Pick<OpenChamberAccountRuntime, 'lease' | 'machines' | 'connectGrant' | 'wake'>;
   keys: () => DeviceKeyAccess | null;
   isBlocked: () => boolean;
+  autoConnect: boolean;
   now?: () => number;
   logger?: Pick<Console, 'warn' | 'info'>;
 }
@@ -55,7 +57,7 @@ const routesOf = (machine: AccountMachine): NodeRoute[] => machine.routes.flatMa
   return [{ kind: 'relay', relayUrl: route.relayUrl, serverId: route.serverId, hostEncPubJwk: route.hostEncPubJwk }];
 });
 
-export function createAccountMachines({ hub, account, keys, isBlocked, now = Date.now, logger = console }: AccountMachinesDependencies) {
+export function createAccountMachines({ hub, account, keys, isBlocked, autoConnect, now = Date.now, logger = console }: AccountMachinesDependencies) {
   const failures = new Map<string, { at: number; error: string }>();
   const connecting = new Set<string>();
   const instanceByServer = new Map<string, string>();
@@ -99,6 +101,9 @@ export function createAccountMachines({ hub, account, keys, isBlocked, now = Dat
       timeoutMs: REDEEM_TIMEOUT_MS,
     });
     const redeemed = answer.status === 200 ? parseJsonAnswer(answer, redeemAnswerSchema) : null;
+    if (!redeemed && answer.status === 403 && parseJsonAnswer(answer, refusalSchema)?.code === 'machine_access_off') {
+      throw new NodeError('enroll_failed', 'This machine does not let your other machines use it. Turn it on there in Settings › Machines.');
+    }
     if (!redeemed) throw new NodeError('enroll_failed', `The machine refused the account connection (${answer.status})`);
     return { clientId: redeemed.client.id, clientKind: redeemed.client.clientKind, token: redeemed.clientToken };
   };
@@ -113,7 +118,8 @@ export function createAccountMachines({ hub, account, keys, isBlocked, now = Dat
             : !deviceKeysReady ? 'needs-keys'
               : machine.routes.length === 0 ? 'no-route'
               : failure ? 'failed'
-                : machine.online ? 'connecting' : 'offline';
+                : !machine.online ? 'offline'
+                  : autoConnect ? 'connecting' : 'not-connected';
     return {
       deviceId: machine.id, instanceId: machine.instanceId, serverId: machine.serverId, name: machine.name, surface: machine.surface,
       online: machine.online, nodeId, state, error: state === 'failed' ? failure?.error ?? null : null,
@@ -168,6 +174,7 @@ export function createAccountMachines({ hub, account, keys, isBlocked, now = Dat
         if (!machine.serverId || !machine.instanceId || machine.routes.length === 0 || connecting.has(machine.serverId)) continue;
         const node = nodes.get(machine.serverId);
         const forced = force === machine.serverId;
+        if (!autoConnect && !forced) continue;
         const refusedAccountNode = node?.source === 'account' && hub.liveOfNode(node.id).reach === 'refused';
         if (node && !refusedAccountNode) continue;
         if (!node && seenIds.has(machine.serverId) && !forced) continue;
@@ -194,7 +201,7 @@ export function createAccountMachines({ hub, account, keys, isBlocked, now = Dat
   };
 
   return {
-    start: () => schedule(FIRST_SYNC_AFTER_MS),
+    start: () => { if (autoConnect) schedule(FIRST_SYNC_AFTER_MS); },
     wake: wakeIfAccountMachine,
     list: async () => {
       const views = await runSync(false, null);

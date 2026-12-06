@@ -21,6 +21,7 @@ import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/icon/Icon';
 import { NewWorktreeDialog } from './NewWorktreeDialog';
 import { useSessionSearchEffects } from './sidebar/shell/useSessionSearchEffects';
+import { useOnMachineCheckoutReveal } from '@/hooks/useMachineCheckoutNavigation';
 import { useNestedSessionDiscovery } from '@/hooks/useNestedSessionDiscovery';
 import { useSessionMultiSelectStore } from '@/stores/useSessionMultiSelectStore';
 import { updateDesktopSettings } from '@/lib/persistence';
@@ -69,10 +70,7 @@ import { resolveProjectRef } from '@/lib/worktreeSessionCreator';
 import type { SearchScope } from '@/lib/search/omniQuery';
 import { effectiveSearchScope, useSearchScopes } from '@/components/search/searchScopes';
 import type { ContentSearchStatus } from '@/hooks/useConversationSearch';
-import { useNodesStore, type NodeMark } from '@/lib/locations/nodes-store';
-import { unmatchedMachineProjects } from './sidebar/list/machineProjects';
 
-const NO_MACHINES: ReadonlyMap<string, NodeMark> = new Map();
 
 const PROJECT_ACTIVE_SESSION_STORAGE_KEY = 'oc.sessions.activeSessionByProject';
 const activeSessionByProjectSchema = z.record(z.string(), z.string().min(1).catch(''));
@@ -162,6 +160,7 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
     setSessionSearchScope('everything');
     clearPhoneSearch?.();
   }, [clearPhoneSearch]);
+  useOnMachineCheckoutReveal(resetSessionSearch);
   const applySessionSearchText = React.useCallback((text: string) => {
     setSessionSearchText(text);
     if (text === '') setSessionSearchScope('everything');
@@ -514,14 +513,9 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
   }
   previousSidebarRenderSourcesRef.current = sidebarRenderSources;
 
-  const machineNodes = useNodesStore((state) => (isVSCode ? NO_MACHINES : state.nodes));
-  const sidebarProjects = React.useMemo(() => {
-    const machineProjects = unmatchedMachineProjects(machineNodes, new Set(normalizedProjectPaths));
-    return machineProjects.length > 0 ? [...normalizedProjects, ...machineProjects] : normalizedProjects;
-  }, [machineNodes, normalizedProjectPaths, normalizedProjects]);
   const sortedProjects = React.useMemo(
-    () => sortProjectsByOrder(sidebarProjects, projectSortOrder, manualProjectOrder),
-    [sidebarProjects, projectSortOrder, manualProjectOrder],
+    () => sortProjectsByOrder(normalizedProjects, projectSortOrder, manualProjectOrder),
+    [normalizedProjects, projectSortOrder, manualProjectOrder],
   );
   const projectView = useSessionProjectViewState({ isVSCode, projects: sortedProjects });
 

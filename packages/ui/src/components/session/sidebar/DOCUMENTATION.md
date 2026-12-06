@@ -246,8 +246,7 @@ session of an isolated space has the space's name where the branch goes and
 mark it with the container icon the space's group carries, never with the
 branch icon. A session on another machine has the machine's name there and
 `place: 'machine'`, marked with the computer icon; the place comes from the
-session's own folder, so a session in a machine project that matches no
-project of this computer is marked too. A one-line zone row has no second line
+session's own folder. A one-line zone row has no second line
 for the name, so the place icon sits in the row's lead slot (where a chevron or
 a lead's avatar would sit, which win over it), named in its tooltip ("Machine:
 <name>"). The phone lists the same rows (see The phone). VS Code excludes
@@ -2121,70 +2120,30 @@ group order reads those ranks too.
 
 ## Machines
 
-Another machine the server forwards to (`lib/locations/nodes-store.ts`, the
-`nodes` mark of the global list) shows its projects in two ways, decided by
-`list/machineProjects.ts`:
+The Projects tree lists only registered projects. A matching machine checkout has
+an "On <machine>" group under its project, even before it has sessions. If the
+preferred hub checkout is gone, the first registered match in the machine mark
+owns the group. A checkout without a registered match has no project or group
+row. It remains visible in Settings → Machines.
 
-- A machine project whose repository matches a registered project of this
-  computer (`hubProjectDirectory` names one) is a work under that project, as a
-  space is: one group per machine project, labelled with the machine's name,
-  with its sessions under it. That group is a place, not a task: each of its
-  root sessions is a work of its own (`buildSidebarWorkIndex`), as a session in
-  the project root is, so In work lists the session under its own title with
-  the machine mark and the group stays under the project with the rest of its
-  sessions. Its header is for navigation only: Track and Done sit on each root
-  session under it (`isOneWork` is false for it, in the row model and in
-  `useWorktreeWork`), never on the header, so Done there cannot finish every
-  session of the machine at once. Sessions of that machine in other folders of the
-  same OpenCode project (its worktrees) become works of their own, labelled
-  with the title of the session they open and the machine's name beside it:
-  this computer keeps no worktree record for them to carry a title, and a
-  folder name read as the place, not the task. The folder name labels such a
-  work only while it has no session. The ownership index
-  places such a worktree first by the checkout the machine lists it under
-  (the mark's `projects[].worktrees`, plus worktrees this window just made or
-  listed there), else learns that OpenCode project id from sessions inside a
-  marked project folder of that machine
-  (`lib/locations/machineProjectResolver.ts`, shared with Work Status), so
-  only a worktree neither listed nor tied by a sibling stays out of the tree,
-  and so does one whose project id two marked folders share. Sessions in a
-  known worktree and in its subfolders form one work keyed by the worktree's
-  root; each session keeps its own folder for requests.
-  It never falls back to this computer's own OpenCode project of the same id
-  (the same repository has the same id on both), which would list a machine
-  session as a session of this computer.
-- A machine project with no match becomes a project of its own, id
-  `createProjectIdFromPath(key)`, its name with the machine's name as a badge.
-  `SessionSidebar.tsx` appends these after the registered projects. They sit in
-  one section per machine, "On <machine>", folded by default. The projects
-  block carries the sections (`groups`), and the row model places them: with
-  project grouping right after the project list, with time grouping right
-  under the Projects header, before the timeline rows, because there the
-  projects block is the whole timeline and a section after it ends up past
-  hundreds of rows. There the row before the first timeline row carries the
-  same hairline divider as the gap before a project header, so the timeline
-  rows read as the list's own and not as the last machine section's; a project leaves the section for the normal
-  project list while one of its sessions is pinned or in work. The section's
-  fold is stored inverted in the same set as other folds (present means open),
-  so a new machine starts folded without a write. A section lists its projects
-  even with no sessions yet, so the first session can start there. With time
-  grouping the timeline leaves out the sessions of sectioned projects, as it
-  does for a project group, so they are listed once, under the section.
+The group is a disclosure, so using its header keeps the current conversation
+and draft. Its root sessions still count as individual works in In work and the
+time list. Linked worktree works keep their identity and display inside the
+checkout group in the project tree. Ownership prefers the checkout the machine
+lists the worktree under and then uses an unambiguous project id learned from
+sessions on that machine. Each session retains its own directory for requests.
 
 A session of another server (a space or a machine) is always a known session
 of the sidebar list (`list/sessionCollection.ts` asks `upstreamKeyOf`): its
 folder is never a registered project of this computer, so the registered-folder
 filter would otherwise drop every machine session before ownership sees it.
 
-A machine project has no Edit, Close or reveal action (it is not in the
-projects store and its folder is not on this disk), no folder probe, and its
-works have no rename or archive; Done marks the sessions done like any other
-work. A machine that is not online shows a warning on its works with the reason
-from the mark, and offers no new chat there. VS Code shows none of this.
+A machine that is offline keeps the checkout label with an offline suffix and
+uses the existing read-only session behavior. VS Code shows no machine groups.
 
-### Why a section per machine and not every machine project in the list
+### Why Settings opens the group in the project tree
 
-A machine can hold many repositories this computer never opened. Listing them
-all would bury the user's own projects; the section keeps them one click away
-and moves a project out as soon as it carries work.
+The action locates a checkout rather than choosing a session. It shows the
+project tree, unfolds the checkout and its ancestors, and scrolls the shared
+sidebar list to the header without selecting a session or opening a draft.
 

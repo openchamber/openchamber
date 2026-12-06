@@ -3,7 +3,7 @@ import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { NumberInput } from '@/components/ui/number-input';
 import { toast } from '@/components/ui';
@@ -13,6 +13,14 @@ import { removeMachine, retryMachine, updateMachine, type Machine } from '@/lib/
 import { captureRuntimeInstance } from '@/lib/runtime-switch';
 import { openExternalUrl } from '@/lib/url';
 import { cn } from '@/lib/utils';
+import { locationOf, machinePathOf } from '@/lib/locations/location';
+import { useNodesStore } from '@/lib/locations/nodes-store';
+import { normalizePath } from '@/lib/pathNormalization';
+import { useProjectsStore } from '@/stores/useProjectsStore';
+import { matchSidebarHubProject } from '@/components/session/sidebar/list/machineProjects';
+import { revealMachineCheckout } from '@/hooks/useMachineCheckoutNavigation';
+import { getProjectLabel } from '@/components/session/sidebar/projects/sessionProjectListActions';
+import { openMachineWorkDialog } from '@/components/machine-work/machineWorkDialogState';
 import { machineErrorText, machineRequestErrorText } from './machine-error';
 import { browserCanOpen, machineDetails, machineNotice, visibleProjects } from './machine-row-text';
 import { satelliteSummaryOf, satelliteTone } from './satellite-readiness';
@@ -58,6 +66,23 @@ export function MachineRow({ machine, controls = [], onChange, onSetUpAccount, o
   const [name, setName] = React.useState('');
   const [slotCount, setSlotCount] = React.useState(1);
   const hub = machine?.linked ? machine : null;
+  const node = useNodesStore((state) => hub ? state.nodes.get(hub.id) : undefined);
+  const registeredProjects = useProjectsStore((state) => state.projects);
+  const activeProjectId = useProjectsStore((state) => state.activeProjectId);
+  const localProjects = React.useMemo(() => registeredProjects.flatMap((project) => {
+    const normalizedPath = normalizePath(project.path);
+    return normalizedPath && locationOf(normalizedPath).kind === 'local' ? [{ id: project.id, label: project.label, normalizedPath }] : [];
+  }), [registeredProjects]);
+  const checkoutByDirectory = React.useMemo(() => {
+    const localByPath = new Map(localProjects.map((project) => [project.normalizedPath, project]));
+    const roots = new Set(localByPath.keys());
+    return new Map((node?.projects ?? []).flatMap((checkout) => {
+      const root = matchSidebarHubProject(checkout, roots);
+      const project = root && localByPath.get(root);
+      const directory = normalizePath(checkout.directory);
+      return project && directory ? [[directory, project] as const] : [];
+    }));
+  }, [localProjects, node?.projects]);
   const fromAccount = machine?.source === 'account';
   const primary = controls[0];
   const displayName = machine?.name ?? primary?.label ?? '';
@@ -72,6 +97,13 @@ export function MachineRow({ machine, controls = [], onChange, onSetUpAccount, o
     ? (fromAccount ? 'machineWork.accountMachines.refused' : 'settings.machines.revoked')
     : 'settings.machines.offline';
   const projects = hub ? visibleProjects(hub) : [];
+  const keptIdentities = new Set(hub?.satellite.map((project) => project.identity));
+  const keptDirectories = new Set([
+    ...(hub?.satellite.map((project) => normalizePath(project.directory)) ?? []),
+    ...(hub?.projects?.filter((project) => project.identity && keptIdentities.has(project.identity)).map((project) => normalizePath(project.directory)) ?? []),
+    ...(node?.projects.filter((project) => project.identity && keptIdentities.has(project.identity)).map((project) => normalizePath(project.path)) ?? []),
+  ]);
+  const linkedProjectPaths = new Set([...checkoutByDirectory.keys()].map((directory) => normalizePath(machinePathOf(directory))));
   const needsUpdate = machine !== null && !hub && machine.reach === 'needs_update';
   const reach = hub || !primary?.status ? machine?.reach ?? 'checking' : primary.status.reach;
   const reachText = hub || !primary?.status ? t(`settings.machines.reach.${reach}`) : primary.status.text;
@@ -80,6 +112,14 @@ export function MachineRow({ machine, controls = [], onChange, onSetUpAccount, o
     : machineErrorText(t, machine?.errorCode, machine?.error ?? null);
   const satelliteSummary = hub ? satelliteSummaryOf(hub.satellite, Date.now()) : null;
   const expandable = hub !== null && (hub.projects !== null || hub.satellite.length > 0 || online);
+  const firstCheckout = [...checkoutByDirectory].find(([, project]) => project.id === activeProjectId) ?? checkoutByDirectory.entries().next().value;
+  const canOfferAddProject = hub !== null && (node !== undefined || hub.projects?.length === 0);
+  const openLabel = t('sessions.sidebar.machines.remoteOpen', { machine: displayName });
+  const addLabel = t('settings.machines.addProject', { machine: displayName });
+  const addProject = (project: typeof localProjects[number]) => {
+    if (!hub) return;
+    openMachineWorkDialog({ kind: 'use-project', directory: project.normalizedPath, label: getProjectLabel(project, null), machineId: hub.id });
+  };
 
   const run = async (work: () => Promise<(previous: Machine | undefined) => Machine | null | undefined>) => {
     if (busy) return;
@@ -169,6 +209,20 @@ export function MachineRow({ machine, controls = [], onChange, onSetUpAccount, o
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
+            {firstCheckout ? (
+              <DropdownMenuItem onClick={() => revealMachineCheckout(firstCheckout[1].id, firstCheckout[0])}>{openLabel}</DropdownMenuItem>
+            ) : canOfferAddProject && (
+              localProjects.length <= 1 ? (
+                <DropdownMenuItem disabled={localProjects.length === 0} onClick={() => { if (localProjects[0]) addProject(localProjects[0]); }}>{addLabel}</DropdownMenuItem>
+              ) : (
+                <DropdownMenuSub>
+                  <DropdownMenuSubTrigger>{addLabel}</DropdownMenuSubTrigger>
+                  <DropdownMenuSubContent>
+                    {localProjects.map((project) => <DropdownMenuItem key={project.id} onClick={() => addProject(project)}>{getProjectLabel(project, null)}</DropdownMenuItem>)}
+                  </DropdownMenuSubContent>
+                </DropdownMenuSub>
+              )
+            )}
             {accountWindow && (
               <>
                 <DropdownMenuItem disabled={accountWindow.disabled} onClick={accountWindow.open}>{t('settings.machines.window.switch')}</DropdownMenuItem>
@@ -243,8 +297,14 @@ export function MachineRow({ machine, controls = [], onChange, onSetUpAccount, o
       )}
       {expandable && hub && (
         <CollapsibleContent className="space-y-1.5 pb-2 ps-6">
-          {hub.projects !== null && projects.length === 0 && hub.satellite.length === 0 && <p className="typography-meta text-muted-foreground">{t('settings.machines.projects.empty')}</p>}
-          {projects.map((project) => (
+          {hub.projects !== null && projects.length === 0 && checkoutByDirectory.size === 0 && hub.satellite.length === 0 && <p className="typography-meta text-muted-foreground">{t('settings.machines.projects.empty')}</p>}
+          {Array.from(checkoutByDirectory, ([directory, project]) => !keptDirectories.has(normalizePath(machinePathOf(directory))) && (
+            <Button key={directory} type="button" size="xs" variant="ghost" className="max-w-full justify-start gap-1.5" onClick={() => revealMachineCheckout(project.id, directory)}>
+              <Icon name="folders" className="size-3 shrink-0" />
+              <span dir="auto" className="truncate">{getProjectLabel(project, null)}</span>
+            </Button>
+          ))}
+          {projects.filter((project) => !linkedProjectPaths.has(normalizePath(project.directory))).map((project) => (
             <div key={project.directory} className="flex items-baseline gap-2">
               <span dir="auto" title={project.name} className="truncate typography-ui-label">{project.name}</span>
               {project.identity && <span dir="auto" title={project.identity} className="truncate typography-meta text-muted-foreground">{project.identity}</span>}

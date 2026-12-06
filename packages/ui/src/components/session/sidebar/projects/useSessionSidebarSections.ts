@@ -14,7 +14,6 @@ type ProjectItem = {
   color?: string;
   iconImage?: { mime: string; updatedAt: number; source: 'custom' | 'auto' };
   iconBackground?: string;
-  machine?: { nodeId: string; name: string };
 };
 
 type ProjectSection = {

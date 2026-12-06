@@ -8,6 +8,7 @@ import { parseSatelliteUrl, satelliteRemoteOf } from '../node-self/satellite-url
 import type { RepositoryRemote } from '../projects/repository-identity.js';
 import type { JsonValue } from '../event-stream/contracts.js';
 import type { NodeRecord } from './registry.js';
+import { INSECURE_FILE_ROUTE } from './route-privacy.js';
 
 const CALL_TIMEOUT_MS = 30_000;
 const FILES_TIMEOUT_MS = 60_000;
@@ -32,7 +33,7 @@ export const satelliteStatusSchema = z.object({
 });
 export type SatelliteStatusEntry = z.infer<typeof satelliteStatusSchema>;
 
-type RefusedFile = { path: string; reason: string };
+type RefusedFile = { path: string; reason: string; code?: 'insecure_route' };
 type FileDelivery = { state: 'pending' | 'delivered'; refused?: never } | { state: 'refused'; refused: RefusedFile[] };
 export type SatelliteView = Pick<SatelliteBinding, 'identity' | 'files'> & {
   state: SatelliteStatusEntry['state'] | 'unknown' | 'sending_files' | 'files_refused' | 'removing';
@@ -76,7 +77,8 @@ export interface SatelliteSources {
   known: () => Promise<NodeRecord[]>;
   update: (nodeId: string, change: (node: NodeRecord) => NodeRecord) => Promise<NodeRecord | null>;
   reported: (nodeId: string) => SatelliteStatusEntry[] | null;
-  callJson: (nodeId: string, request: { method: string; path: string; body?: object; timeoutMs: number }) => Promise<JsonValue | null>;
+  routeIsSecure: (node: NodeRecord) => boolean;
+  callJson: (nodeId: string, request: { method: string; path: string; body?: object; timeoutMs: number }, options?: { requireSecureRoute?: boolean }) => Promise<JsonValue | null>;
   readRemotes: (directory: string) => Promise<RepositoryRemote[]>;
   readPrefix: (directory: string) => Promise<string | null>;
   sourceDirectory: (directory: string) => Promise<string | null>;
@@ -140,7 +142,7 @@ export function createSatelliteBindings(sources: SatelliteSources) {
     const key = bindingKey(binding);
     const previous = byProject.get(binding.identity);
     const refuse = (refused: RefusedFile[]) => byProject.set(binding.identity, { key, directory, delivery: { state: 'refused', refused } });
-    const refuseAll = (reason: string) => refuse(binding.files.map((path) => ({ path, reason })));
+    const refuseAll = (reason: string, code?: RefusedFile['code']) => refuse(binding.files.map((path) => ({ path, reason, ...(code && { code }) })));
     if (sources.isFilesBlocked()) return refuseAll(sources.filesBlockedMessage);
     const root = await sources.sourceDirectory(binding.sourceDirectory);
     if (!root || cloneUrlOf(await sources.readRemotes(root))?.identity !== binding.identity) return refuseAll('The selected checkout no longer has this repository');
@@ -174,13 +176,14 @@ export function createSatelliteBindings(sources: SatelliteSources) {
     if (previous?.key === key && previous.directory === directory && previous.digest === digest) return;
     byProject.set(binding.identity, { key, directory, delivery: { state: 'pending' } });
     try {
-      const answer = writtenSchema.safeParse(await sources.callJson(nodeId, { method: 'POST', path: '/api/openchamber/node/projects/files', body: { directory, files: payload }, timeoutMs: FILES_TIMEOUT_MS }));
+      if (sources.isFilesBlocked()) return refuseAll(sources.filesBlockedMessage);
+      const answer = writtenSchema.safeParse(await sources.callJson(nodeId, { method: 'POST', path: '/api/openchamber/node/projects/files', body: { directory, files: payload }, timeoutMs: FILES_TIMEOUT_MS }, { requireSecureRoute: true }));
       if (!answer.success || files.some((file) => !answer.data.written.includes(file.payload.path))) {
         return refuse(files.filter((file) => !answer.data?.written.includes(file.payload.path)).map((file) => ({ path: file.relative, reason: 'The machine did not confirm writing this file' })));
       }
       byProject.set(binding.identity, { key, directory, digest, delivery: { state: 'delivered' } });
     } catch (error) {
-      if (error instanceof SatelliteError && error.statusCode < 500) return refuseAll(error.message);
+      if (error instanceof SatelliteError && error.statusCode < 500) return refuseAll(error.message, error.code === 'insecure_route' ? error.code : undefined);
       throw error;
     }
   };
@@ -250,6 +253,9 @@ export function createSatelliteBindings(sources: SatelliteSources) {
     if (sourcePrefix === null) throw new SatelliteError('invalid_path', 'Could not locate the project folder inside its repository');
     const { identity } = remote;
     const binding: SatelliteBinding = { ...remote, sourceDirectory, sourcePrefix, files: await checkFiles(sourceDirectory, files) };
+    const node = await nodeOf(nodeId);
+    if (!node) throw new SatelliteError('node_not_found', 'There is no such machine', 404);
+    if (binding.files.length && !sources.routeIsSecure(node)) throw new SatelliteError('insecure_route', INSECURE_FILE_ROUTE, 409);
     const updated = await sources.update(nodeId, (node) => {
       const satellite = [...bindingsOf(node).filter((entry) => entry.identity !== identity), binding];
       if (satellite.filter((binding) => !binding.removing).length > MAX_SATELLITE_PROJECTS) throw new SatelliteError('too_many_satellites', 'This machine already keeps 50 projects ready');

@@ -3,9 +3,10 @@ import path from 'node:path';
 
 import { z } from 'zod';
 
+import { areRemoteMachineFilesBlocked, REMOTE_MACHINE_FILES_BLOCKED_ERROR } from '../enterprise-mode.js';
 import { getRemotes, runGitCommand } from '../git/service.js';
 import { nodeKeyOf } from '../nodes/paths.js';
-import type { NodeRecord } from '../nodes/registry.js';
+import { INSECURE_FILE_ROUTE } from '../nodes/route-privacy.js';
 import { repositoryIdentityOfRemotes } from '../projects/repository-identity.js';
 import { IntakeError, insideRoot, MAX_CARRIED_FILE_BYTES, MAX_CARRIED_TOTAL_BYTES } from './intake.js';
 import type { JsonValue } from '../shared/json-values.js';
@@ -37,17 +38,19 @@ const NOT_GIT = 'This project is not a git repository; a project needs a git rem
 
 export const listCarryCandidates = async (directory: string): Promise<{ files: CarryCandidate[]; truncated: boolean }> => {
   if (!await isWorkTree(directory)) return { files: [], truncated: false };
-  const listed = (await gitText(directory, ['ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z']))
-    .split('\0').filter((entry) => entry && !entry.endsWith('/'));
+  const listed = (await gitText(directory, ['ls-files', '--others', '--ignored', '--exclude-standard', '-z', '--', '.', ':(exclude,glob)**/node_modules/**', ':(exclude,glob)**/.venv/**', ':(exclude,glob)**/target/**']))
+    .split('\0').filter(Boolean).map((relative) => {
+      const base = path.posix.basename(relative);
+      return { relative, suggested: SUGGESTED.test(base) && !NOT_SUGGESTED.test(base) };
+    })
+    .sort((left, right) => Number(right.suggested) - Number(left.suggested) || left.relative.localeCompare(right.relative));
   const files: CarryCandidate[] = [];
-  for (const relative of listed) {
-    if (files.length >= MAX_CANDIDATES) return { files, truncated: true };
+  for (const { relative, suggested } of listed) {
     const stats = await fs.lstat(path.join(directory, relative)).catch(() => null);
     if (!stats?.isFile() || stats.size > MAX_CARRIED_FILE_BYTES) continue;
-    const base = path.posix.basename(relative);
-    files.push({ path: relative, size: stats.size, suggested: SUGGESTED.test(base) && !NOT_SUGGESTED.test(base) });
+    if (files.length >= MAX_CANDIDATES) return { files, truncated: true };
+    files.push({ path: relative, size: stats.size, suggested });
   }
-  files.sort((left, right) => Number(right.suggested) - Number(left.suggested) || left.path.localeCompare(right.path));
   return { files, truncated: false };
 };
 
@@ -71,17 +74,6 @@ export const readCarriedFiles = async (directory: string, picked: readonly strin
   return files;
 };
 
-const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
-
-export const routeCarriesSecrets = (record: Pick<NodeRecord, 'routes'> | null, routeKind: string | null) => {
-  if (routeKind === 'ssh' || routeKind === 'forward' || routeKind === 'relay') return true;
-  if (routeKind !== 'direct' || !record) return false;
-  return record.routes.filter((route) => route.kind === 'direct').every((route) => {
-    const url = URL.parse(route.kind === 'direct' ? route.url : '');
-    return Boolean(url && (url.protocol === 'https:' || LOOPBACK.has(url.hostname)));
-  });
-};
-
 export const withoutCredentials = (url: string) => {
   const parsed = /^https?:\/\//i.test(url) ? URL.parse(url) : null;
   if (!parsed) return url;
@@ -101,6 +93,7 @@ export const originOf = async (directory: string) => {
 };
 
 const projectEntrySchema = z.object({ directory: z.string(), name: z.string(), identity: z.string().nullable() }).passthrough();
+const writtenFilesCount = z.object({ written: z.union([z.number(), z.array(z.string()).transform((paths) => paths.length)]) });
 const identityProfileSchema = z.object({
   id: z.string(),
   account: z.object({ provider: z.string(), instance: z.string(), accountId: z.string() }).nullable().optional(),
@@ -142,8 +135,8 @@ export interface SendProjectDependencies {
 
 export function createProjectSender({ requestNode }: SendProjectDependencies) {
   const call = (nodeId: string, method: string, route: string, body?: JsonValue, timeoutMs?: number) => callNodeJson(requestNode, nodeId, method, route, body, timeoutMs ? { timeoutMs } : {});
-  const ok = async (nodeId: string, method: string, route: string, body?: JsonValue, timeoutMs?: number) => {
-    const answer = await call(nodeId, method, route, body, timeoutMs);
+  const ok = async (nodeId: string, method: string, route: string, body?: JsonValue, requireSecureRoute = false) => {
+    const answer = await callNodeJson(requestNode, nodeId, method, route, body, { requireSecureRoute });
     if (answer.status < 200 || answer.status >= 300) {
       throw new IntakeError(answerCode(answer), answerError(answer), answer.status === 404 ? 404 : 409);
     }
@@ -201,8 +194,9 @@ export function createProjectSender({ requestNode }: SendProjectDependencies) {
     }) {
       const origin = await originOf(directory);
       if (!origin) throw new IntakeError('no_remote', 'This project has no remote to clone from; push it somewhere first', 400);
-      if (files.length > 0 && !routeIsSecure) {
-        throw new IntakeError('insecure_route', 'The machine is reached over plain http right now; files go only over SSH, the relay or https', 409);
+      if (files.length > 0) {
+        if (areRemoteMachineFilesBlocked()) throw new IntakeError('enterprise_mode', REMOTE_MACHINE_FILES_BLOCKED_ERROR, 403);
+        if (!routeIsSecure) throw new IntakeError('insecure_route', INSECURE_FILE_ROUTE, 409);
       }
       const carried = await readCarriedFiles(directory, files);
       let machineDirectory: string;
@@ -216,9 +210,13 @@ export function createProjectSender({ requestNode }: SendProjectDependencies) {
         machineDirectory = await clone(nodeId, origin);
         cloned = true;
       }
-      const written = carried.length > 0
-        ? z.object({ written: z.number() }).safeParse(await ok(nodeId, 'POST', '/api/openchamber/node/projects/files', { directory: machineDirectory, files: carried })).data?.written ?? 0
-        : 0;
+      let written = 0;
+      if (carried.length > 0) {
+        if (areRemoteMachineFilesBlocked()) throw new IntakeError('enterprise_mode', REMOTE_MACHINE_FILES_BLOCKED_ERROR, 403);
+        const result = writtenFilesCount.safeParse(await ok(nodeId, 'POST', '/api/openchamber/node/projects/files', { directory: machineDirectory, files: carried }, true));
+        if (!result.success) throw new IntakeError('machine_refused', 'The machine did not confirm writing the files', 409);
+        written = result.data.written;
+      }
       return { directory: machineDirectory, key: nodeKeyOf(nodeId, machineDirectory), identity: origin.identity, cloned, written };
     },
   };

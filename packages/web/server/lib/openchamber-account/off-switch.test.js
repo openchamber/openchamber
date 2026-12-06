@@ -39,6 +39,8 @@ const ACCOUNT_PATHS = [
   ['get', '/api/openchamber/nodes/account-machines'],
   ['get', '/api/openchamber/node/account-consent'],
   ['post', '/api/openchamber/node/account-consent/request'],
+  ['get', '/api/openchamber/node/machine-access'],
+  ['put', '/api/openchamber/node/machine-access'],
 ];
 
 describe('with accounts off (no OPENCHAMBER_ACCOUNT_API_URL and not launched)', () => {
@@ -72,7 +74,7 @@ describe('with accounts off (no OPENCHAMBER_ACCOUNT_API_URL and not launched)', 
     registerAccountGrantRoutes(app, {});
     attachServerAccount({ app, account: {}, keys: {}, members: {}, channels: {}, clientRevoker: {}, relayService, lanUrls: () => [], tunnelUrl: () => null, readSettings: async () => ({}), localPort: () => 0 });
     const hub = { dataDir: await tempDir(), readProjectPaths: async () => [], getServerId: async () => 'srv', readServerLabel: () => 'hub', requestNode: vi.fn(), isKnownNode: async () => false, knownNodes: async () => [], liveOfNode: () => ({ reach: 'online' }), readSessionStates: () => [], addNode: vi.fn() };
-    const extension = machineWorkExtension({ accountKeys: () => null, validateDirectory: async () => null, exportSession: vi.fn(), writeMetadata: vi.fn(), registerProject: vi.fn(), accountRuntime: () => ({}) })(hub);
+    const extension = machineWorkExtension({ accountKeys: () => null, validateDirectory: async () => null, exportSession: vi.fn(), writeMetadata: vi.fn(), registerProject: vi.fn(), accountRuntime: () => ({}), machineAccess: { registerRoutes: vi.fn() }, personDevice: true })(hub);
     extension.registerRoutes(app, express);
     app.use((_req, res) => res.status(299).json({ fellThrough: true }));
     for (const [method, route] of ACCOUNT_PATHS) {

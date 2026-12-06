@@ -292,7 +292,7 @@ grant redeem route belong to `client-auth`; push sealing and sending belong to
 - `/api/openchamber-account`, `/api/client-auth/account-grant` and `/auth/account` answer 404 `{ code: 'not_launched' }` from `answerAccountsOff` (`off-switch.ts`), so no request falls through to the OpenCode proxy, and the UI reads that answer as accounts not available;
 - account sync registers no routes and starts no engine (the separate `OPENCHAMBER_ACCOUNT_SYNC_DEV_CONFIG` still works);
 - the page inbox is not attached, a share recipient written as an email is an ordinary link recipient, and the agent's share tool texts do not mention accounts;
-- the machines hub creates no account machines source and answers its account routes, and a machine's account provisioning routes, 404.
+- the machines hub creates no account machines source and answers its account routes, a machine's account provisioning routes and the "Let my other machines use this computer" route, 404, and Settings shows no such switch.
 - machines the account added earlier (`source: 'account'` in the hub's registry) stay on disk but are left out of the hub's list, probes and routing (`hiddenSources` of the machines extension), so they return when accounts are turned on again;
 - the page sender for accounts is not created, so saved account recipients start no background work, and the account-only contact routes of shared and received pages answer 404 like the rest;
 - push notifications go only to clients the server would still authenticate (`isClientUsable` in `client-push-access.ts`), so a phone whose account access lapsed gets none through an old account grant;

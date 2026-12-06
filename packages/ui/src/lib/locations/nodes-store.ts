@@ -14,6 +14,7 @@ const nodeProjectSchema = z.object({
   identity: z.string().nullable().default(null),
   hubProjectDirectory: z.string().nullable().default(null),
   hubProjectDirectories: z.array(z.string()).default([]),
+  startsInWorktree: z.literal(true).optional(),
   worktrees: z.array(z.string()).default([]),
   chosenWorktrees: z.array(z.string()).default([]),
 });

@@ -1,10 +1,13 @@
 import { z } from 'zod';
 
-import type { StreamAnswer, StreamRequest } from '../nodes/transport.js';
+import { failureCode } from '../nodes/errors.js';
+import type { NodesHost } from '../nodes/host.js';
+import { INSECURE_FILE_ROUTE } from '../nodes/route-privacy.js';
 import { readAnswerText } from '../nodes/transport.js';
 import type { JsonValue } from '../shared/json-values.js';
+import { IntakeError } from './intake.js';
 
-export type RequestNode = (nodeId: string, request: StreamRequest) => Promise<StreamAnswer>;
+export type RequestNode = NodesHost['request'];
 
 export interface NodeJsonAnswer {
   status: number;
@@ -23,7 +26,7 @@ const parseJson = (text: string): JsonValue => {
 const errorBodySchema = z.object({ error: z.string() });
 const codeBodySchema = z.object({ code: z.string() });
 
-export const callNodeJson = async (requestNode: RequestNode, nodeId: string, method: string, path: string, body?: JsonValue, { timeoutMs = 30_000 }: { timeoutMs?: number } = {}): Promise<NodeJsonAnswer> => {
+export const callNodeJson = async (requestNode: RequestNode, nodeId: string, method: string, path: string, body?: JsonValue, { timeoutMs = 30_000, requireSecureRoute = false }: { timeoutMs?: number; requireSecureRoute?: boolean } = {}): Promise<NodeJsonAnswer> => {
   const payload = body === undefined ? null : Buffer.from(JSON.stringify(body), 'utf8');
   const requestHeaders = payload ? { accept: 'application/json', 'content-type': 'application/json' } : { accept: 'application/json' };
   const answer = await requestNode(nodeId, {
@@ -32,6 +35,9 @@ export const callNodeJson = async (requestNode: RequestNode, nodeId: string, met
     headers: requestHeaders,
     body: payload,
     timeoutMs,
+  }, requireSecureRoute ? { requireSecureRoute } : undefined).catch((error) => {
+    if (failureCode(error) === 'insecure_route') throw new IntakeError('insecure_route', INSECURE_FILE_ROUTE, 409);
+    throw error;
   });
   return { status: answer.status, body: parseJson(await readAnswerText(answer.body)) };
 };

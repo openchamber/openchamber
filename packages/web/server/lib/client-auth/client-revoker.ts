@@ -1,5 +1,6 @@
 import type { RemoteClient } from './contracts.js';
 import { clientConnections } from './client-connections.js';
+import { isAccountHubClient } from './remote-clients.js';
 
 interface ClientRevokerDependencies {
   remoteClients: {
@@ -69,6 +70,13 @@ export const createClientRevoker = ({
     return revoked.map((client) => client.id);
   };
 
+  const revokeAccountHubClients = async (): Promise<string[]> => {
+    const clients = await remoteClients.listClients();
+    const ids = clients.filter((client) => isAccountHubClient(client) && !client.revokedAt).map((client) => client.id);
+    const revoked = await revoke(ids, 'other machines may no longer use this computer');
+    return revoked.map((client) => client.id);
+  };
+
   const closeAccountClientStreams = async (accountId: string) => {
     const clients = await remoteClients.listClients();
     for (const client of clients) {
@@ -76,7 +84,7 @@ export const createClientRevoker = ({
     }
   };
 
-  return { revoke, revokeAccountClients, revokeAllAccountClients, revokeUnprovenAccountClients, revokeRemovedMemberClients, closeAccountClientStreams };
+  return { revoke, revokeAccountClients, revokeAllAccountClients, revokeUnprovenAccountClients, revokeRemovedMemberClients, revokeAccountHubClients, closeAccountClientStreams };
 };
 
 export type ClientRevoker = ReturnType<typeof createClientRevoker>;

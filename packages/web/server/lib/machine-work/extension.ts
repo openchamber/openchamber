@@ -6,8 +6,9 @@ import type { MachinesExtension, MachinesHubAccess } from '../nodes/wiring.js';
 import { areRemoteMachinesBlocked, REMOTE_MACHINES_BLOCKED_ERROR } from '../enterprise-mode.js';
 import { NODES_ROUTE } from '../nodes/http.js';
 import type { OpenChamberAccountRuntime } from '../openchamber-account/runtime.js';
-import { createAccountConsent, ACCOUNT_CONSENT_ROUTE, type AccountConsentDependencies } from './account-consent.js';
+import { createAccountConsent, hubClientOf, ACCOUNT_CONSENT_ROUTE, type AccountConsentDependencies } from './account-consent.js';
 import { createAccountMachines } from './account-machines.js';
+import { MACHINE_ACCESS_ROUTE, type MachineAccess } from './machine-access.js';
 import { registerMachineIntakeRoutes } from './intake.js';
 import type { MoveSessionDependencies } from './move-session.js';
 import { createMachineWork, type MachineWorkDependencies } from './server.js';
@@ -21,6 +22,8 @@ export interface MachineWorkExtensionDependencies {
   accountRuntime: () => Pick<OpenChamberAccountRuntime, 'lease' | 'machines' | 'connectGrant' | 'wake' | 'status'>;
   clientOfToken: AccountConsentDependencies['clientOfToken'];
   broadcast: AccountConsentDependencies['broadcast'];
+  machineAccess: Pick<MachineAccess, 'registerRoutes'>;
+  personDevice: boolean;
 }
 
 const accountEmailOf = (account: Pick<OpenChamberAccountRuntime, 'status'>) => {
@@ -28,12 +31,12 @@ const accountEmailOf = (account: Pick<OpenChamberAccountRuntime, 'status'>) => {
   return status.available ? status.accounts[0]?.email ?? null : null;
 };
 
-export const machineWorkExtension = ({ accountKeys, validateDirectory, exportSession, writeMetadata, registerProject, accountRuntime, clientOfToken, broadcast }: MachineWorkExtensionDependencies) => (hub: MachinesHubAccess): MachinesExtension => {
+export const machineWorkExtension = ({ accountKeys, validateDirectory, exportSession, writeMetadata, registerProject, accountRuntime, clientOfToken, broadcast, machineAccess, personDevice }: MachineWorkExtensionDependencies) => (hub: MachinesHubAccess): MachinesExtension => {
   const work = createMachineWork({
     requestNode: hub.requestNode,
     isKnownNode: hub.isKnownNode,
     knownNodes: hub.knownNodes,
-    liveOfNode: hub.liveOfNode,
+    routeIsSecure: hub.routeIsSecure,
     validateDirectory,
     dataDir: hub.dataDir,
     sessions: {
@@ -48,7 +51,7 @@ export const machineWorkExtension = ({ accountKeys, validateDirectory, exportSes
     accountKeys,
     accountEmail: () => accountEmailOf(accountRuntime()),
   });
-  const accountMachines = accountsEnabled() ? createAccountMachines({ hub, account: accountRuntime, keys: accountKeys, isBlocked: areRemoteMachinesBlocked }) : null;
+  const accountMachines = accountsEnabled() ? createAccountMachines({ hub, account: accountRuntime, keys: accountKeys, isBlocked: areRemoteMachinesBlocked, autoConnect: personDevice }) : null;
   accountMachines?.start();
   const consent = accountMachines ? createAccountConsent({ clientOfToken, broadcast }) : null;
   return {
@@ -59,6 +62,7 @@ export const machineWorkExtension = ({ accountKeys, validateDirectory, exportSes
       if (!accountMachines || !consent) {
         answerAccountsOff(app, `${NODES_ROUTE}/account-machines`);
         answerAccountsOff(app, ACCOUNT_CONSENT_ROUTE);
+        answerAccountsOff(app, MACHINE_ACCESS_ROUTE);
         work.registerRoutes(app, express);
         registerMachineIntakeRoutes(app, { express, registerProject, readProjects: hub.readProjectPaths });
         return;
@@ -84,6 +88,7 @@ export const machineWorkExtension = ({ accountKeys, validateDirectory, exportSes
         }
       });
       consent.registerRoutes(app, express);
+      machineAccess.registerRoutes(app, express, async (req) => await hubClientOf(req, clientOfToken) !== null);
       work.registerRoutes(app, express);
       registerMachineIntakeRoutes(app, { express, registerProject, readProjects: hub.readProjectPaths });
     },

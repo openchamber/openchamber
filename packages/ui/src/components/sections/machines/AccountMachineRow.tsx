@@ -9,6 +9,7 @@ import type { AccountWindowAction } from './useAccountWindows';
 
 const STATE_KEY = {
   connecting: 'machineWork.accountMachines.connecting',
+  'not-connected': 'machineWork.accountMachines.notConnected',
   offline: 'machineWork.accountMachines.offline',
   'needs-keys': 'machineWork.accountMachines.needsKeys',
   failed: 'machineWork.accountMachines.failed',
@@ -19,7 +20,7 @@ const STATE_KEY = {
 export function AccountMachineRow({ machine, busy, onConnect, accountWindow }: { machine: AccountMachine; busy: boolean; onConnect: () => void; accountWindow?: AccountWindowAction | null }) {
   const { t } = useI18n();
   if (machine.state === 'connected' || machine.state === 'not-a-server') return null;
-  const canConnect = (machine.state === 'failed' || machine.state === 'offline' || machine.state === 'removed') && machine.serverId !== null;
+  const canConnect = (machine.state === 'not-connected' || machine.state === 'failed' || machine.state === 'offline' || machine.state === 'removed') && machine.serverId !== null;
   return (
     <div className="flex min-h-11 items-center gap-2 py-1.5">
       <Icon name="computer" className="size-4 shrink-0 text-muted-foreground" />

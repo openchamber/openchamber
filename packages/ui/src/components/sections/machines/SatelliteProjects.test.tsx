@@ -61,7 +61,7 @@ test('shows each kept project with its state, asks to sign in on the machine, an
     current = change(current) ?? current;
   };
   try {
-    await act(async () => root.render(<I18nProvider><SatelliteProjects machine={machine} onChange={onChange} /></I18nProvider>));
+    await act(async () => root.render(<I18nProvider><SatelliteProjects machine={{ ...machine, satellite: [...satellite, ...satellite.slice(0, 1)] }} onChange={onChange} /></I18nProvider>));
     const rowOf = (identity: string) => host.querySelector(`[title="${identity}"]`)?.closest('.flex.items-start');
     expect(rowOf('github.com/acme/app')?.textContent).toContain('Ready');
     expect(rowOf('github.com/acme/app')?.textContent).toContain('.env');
@@ -72,10 +72,13 @@ test('shows each kept project with its state, asks to sign in on the machine, an
     expect(rowOf('example.com/acme/broken')?.textContent).toContain('Could not resolve host: example.com');
     expect(rowOf('example.com/acme/files')?.textContent).toContain('Files not delivered');
     expect(rowOf('example.com/acme/files')?.textContent).toContain('config/.env: The machine did not confirm writing this file');
-    expect(host.textContent).toContain('Keep a project ready');
+    expect(host.textContent).not.toContain('Keep a project ready');
+    expect(host.querySelectorAll('[title="github.com/acme/app"]')).toHaveLength(1);
+    expect(host.querySelector('input,select,[role="switch"]')).toBeNull();
 
     const remove = host.querySelector<HTMLButtonElement>('button[aria-label="Stop keeping github.com/acme/app ready"]');
     if (!remove) throw new Error('Missing remove button');
+    expect(remove.textContent).toBe('Stop keeping');
     await act(async () => remove.click());
     expect(deletions).toEqual(['github.com/acme/app']);
     expect(current.satellite[0]?.state).toBe('removing');

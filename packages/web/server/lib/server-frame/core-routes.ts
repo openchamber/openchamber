@@ -972,6 +972,7 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
     createClient: (input) => remoteClientAuthRuntime.createClient(input),
     verifyAccountGrant,
     refusesClientKind,
+    accountHubsAllowed: () => remoteClientAuthRuntime.accountHubsAllowed(),
     rateLimiter: redeemRateLimiter,
     requestIp,
     readBody,

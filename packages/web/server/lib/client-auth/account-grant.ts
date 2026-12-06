@@ -2,7 +2,7 @@ import { connectProofSchema, type ConnectProof } from '@openchamber/account-core
 
 import type { ClientInput, CreatedClient } from './contracts.js';
 import { isString } from './inputs.js';
-import { resolveClientDedupeKey } from './hub-clients.js';
+import { HUB_CLIENT_KIND, resolveClientDedupeKey } from './hub-clients.js';
 import { normalizePairingClientKind } from './pairing.js';
 
 const GRANT_PREFIX = 'oc_grant_';
@@ -44,12 +44,13 @@ export interface AccountGrantRedemptionInput {
 type AccountGrantRedemption =
   | { status: 'ok'; created: CreatedClient }
   | { status: 'refused'; code: ProofRefusal }
-  | { status: 'invalid_grant' | 'not_signed_in' | 'rejected' | 'unreachable' | 'no_access' };
+  | { status: 'invalid_grant' | 'not_signed_in' | 'rejected' | 'unreachable' | 'no_access' | 'machine_access_off' };
 
 interface AccountGrantRedeemerDependencies {
   createClient: (input: ClientInput) => Promise<CreatedClient>;
   verifyAccountGrant?: VerifyAccountGrant | undefined;
   refusesClientKind?: ((kind: string) => boolean) | undefined;
+  accountHubsAllowed?: (() => boolean) | undefined;
 }
 
 const isAccountGrant = (value: unknown): value is string => isString(value)
@@ -66,11 +67,12 @@ const firstText = (...values: unknown[]) => {
 
 const notSignedIn: VerifyAccountGrant = async () => ({ status: 'not_signed_in' });
 
-export const createAccountGrantRedeemer = ({ createClient, verifyAccountGrant = notSignedIn, refusesClientKind = () => false }: AccountGrantRedeemerDependencies) =>
+export const createAccountGrantRedeemer = ({ createClient, verifyAccountGrant = notSignedIn, refusesClientKind = () => false, accountHubsAllowed = () => true }: AccountGrantRedeemerDependencies) =>
   async (input: AccountGrantRedemptionInput): Promise<AccountGrantRedemption> => {
     if (!isAccountGrant(input.grant)) return { status: 'invalid_grant' };
     const askedKind = firstText(input.clientKind);
     if (askedKind && refusesClientKind(askedKind)) return { status: 'no_access' };
+    if (askedKind === HUB_CLIENT_KIND && !accountHubsAllowed()) return { status: 'machine_access_off' };
     const dedupe = resolveClientDedupeKey({ clientKind: askedKind, dedupeKey: firstText(input.dedupeKey), hubServerId: firstText(input.hubServerId) });
     if (!dedupe.ok) return { status: 'invalid_grant' };
     const proof = connectProofSchema.safeParse(input.proof);

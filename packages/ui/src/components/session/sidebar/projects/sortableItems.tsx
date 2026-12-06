@@ -21,7 +21,6 @@ import { useThemeSystem } from '@/contexts/useThemeSystem';
 import { useI18n } from '@/lib/i18n';
 import { CrossfadeZoneHeader } from './CrossfadeZoneHeaders';
 import { useProjectFolderMissing } from './useProjectFolderMissing';
-import { MachineStatusMark } from '../works/MachineStatus';
 import { openMachineWorkDialog } from '@/components/machine-work/machineWorkDialogState';
 import { useNodesStore } from '@/lib/locations/nodes-store';
 import { traitsOf } from '@/lib/locations/traits';
@@ -139,7 +138,6 @@ interface SortableProjectItemProps extends ProjectIdentityProps {
   onRenameStart?: () => void;
   onArchiveAll?: () => void;
   onClose?: () => void;
-  machine?: { nodeId: string; name: string } | null;
   children?: React.ReactNode;
   showCreateButtons?: boolean;
   hideHeader?: boolean;
@@ -200,7 +198,6 @@ export const SortableProjectItem: React.FC<SortableProjectItemProps> = ({
   onRenameStart,
   onArchiveAll,
   onClose,
-  machine = null,
   children,
   showCreateButtons = true,
   hideHeader = false,
@@ -248,7 +245,7 @@ export const SortableProjectItem: React.FC<SortableProjectItemProps> = ({
   }, [projectDirectory, t]);
 
   const hasMachines = useNodesStore((state) => state.nodes.size > 0);
-  const canSendToMachine = hasMachines && !hideDirectoryControls && !machine && Boolean(projectDirectory) && !traitsOf(projectDirectory).ownServer;
+  const canSendToMachine = hasMachines && !hideDirectoryControls && Boolean(projectDirectory) && !traitsOf(projectDirectory).ownServer;
   const renderProjectMenuItems = (Item: React.ElementType) => (
     <>
       {showCreateButtons && !isRepo && !hideDirectoryControls && onNewSession && (
@@ -282,8 +279,8 @@ export const SortableProjectItem: React.FC<SortableProjectItemProps> = ({
         </Item>
       )}
       {canSendToMachine && projectDirectory && (
-        <Item onClick={() => openMachineWorkDialog({ kind: 'send-project', directory: projectDirectory, label: projectLabel })}>
-          <Icon name="send-plane" className="me-1.5 h-4 w-4" />
+        <Item onClick={() => openMachineWorkDialog({ kind: 'use-project', directory: projectDirectory, label: projectLabel })}>
+          <Icon name="computer" className="me-1.5 h-4 w-4" />
           {t('machineWork.send.menu')}
         </Item>
       )}
@@ -453,13 +450,6 @@ export const SortableProjectItem: React.FC<SortableProjectItemProps> = ({
                       keepIconWithCollapse={mobileVariant}
                       labelClassName={cn('[--oc-actions-inset:1.25rem]', headerLabelMaskClass)}
                     />
-                    {machine ? (
-                      <span className={cn('inline-flex min-w-0 flex-shrink items-center gap-1 typography-micro text-muted-foreground', headerCoveredFadeClass)}>
-                        <Icon name="computer" className="h-3 w-3 flex-shrink-0" aria-hidden={false} role="img" aria-label={t('sessions.sidebar.group.machine')} />
-                        <span dir="auto" className="min-w-0 truncate">{machine.name || t('sessions.sidebar.grouping.machineUnnamed')}</span>
-                        <MachineStatusMark nodeId={machine.nodeId} />
-                      </span>
-                    ) : null}
                     {folderMissing ? (
                       <span
                         className={cn('inline-flex flex-shrink-0 items-center text-status-warning', headerCoveredFadeClass)}

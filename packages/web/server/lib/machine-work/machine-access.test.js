@@ -1,0 +1,107 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+
+import express from 'express';
+import request from 'supertest';
+import { afterEach, describe, expect, it } from 'vitest';
+
+import { registerAccountGrantRoutes } from '../client-auth/account-grant-routes.js';
+import { createClientRevoker } from '../client-auth/client-revoker.js';
+import { createRedeemRateLimiter } from '../client-auth/redeem-rate-limit.js';
+import { createRemoteClientAuthRuntime } from '../client-auth/remote-clients.js';
+import { hubClientOf } from './account-consent.js';
+import { createMachineAccess, MACHINE_ACCESS_ROUTE } from './machine-access.js';
+
+const HUB = 'hubServerIdAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+const GRANT = 'oc_grant_abcdefghijklmnop';
+const roots = [];
+
+afterEach(async () => {
+  for (const root of roots.splice(0)) await fs.rm(root, { recursive: true, force: true });
+});
+
+const verified = async () => ({
+  status: 'ok',
+  account: { id: 'account-1', email: 'me@example.com', name: 'Me' },
+  device: { id: 'laptop-device', name: 'laptop', kind: 'desktop', platform: 'macos' },
+  access: 'owner',
+});
+
+const makeComputer = async ({ isServer, dataDir }) => {
+  const dir = dataDir ?? await fs.mkdtemp(path.join(os.tmpdir(), 'oc-machine-access-'));
+  if (!dataDir) roots.push(dir);
+  const access = createMachineAccess({ dataDir: dir, isServer });
+  const clients = createRemoteClientAuthRuntime({ fsPromises: fs, path, crypto, storePath: path.join(dir, 'clients.json'), accountHubsAllowed: access.allowsAccountHubs });
+  const revoker = createClientRevoker({ remoteClients: clients, closeClientConnections: () => 0 });
+  access.onClosed(async () => { await revoker.revokeAccountHubClients(); });
+  const app = express();
+  registerAccountGrantRoutes(app, {
+    express,
+    createClient: (input) => clients.createClient(input),
+    verifyAccountGrant: verified,
+    accountHubsAllowed: clients.accountHubsAllowed,
+    rateLimiter: createRedeemRateLimiter(),
+    requestIp: () => '127.0.0.1',
+    readBody: (req) => req.body,
+    requestOrigin: () => null,
+    removeClientPushDevices: async () => undefined,
+    reconcileRelay: async () => undefined,
+    getServerLabel: () => 'computer',
+  });
+  const clientOfToken = async (token, req) => {
+    const authenticated = await clients.authenticateBearerToken(token, req);
+    return authenticated?.client ? { id: authenticated.client.id, label: authenticated.client.label, clientKind: authenticated.client.clientKind, authMethod: authenticated.client.authMethod } : null;
+  };
+  access.registerRoutes(app, express, async (req) => await hubClientOf(req, clientOfToken) !== null);
+  const redeem = (clientKind) => request(app).post('/api/client-auth/account-grant/redeem').send({ grant: GRANT, clientKind, hubServerId: clientKind === 'hub' ? HUB : undefined });
+  const signedIn = async (token) => (await clients.authenticateBearerToken(token)) !== null;
+  return { dir, app, access, clients, redeem, signedIn };
+};
+
+describe('letting the account\'s other machines use this computer', () => {
+  it('on a desktop refuses a hub let in by the account and keeps phones, windows and paired hubs working', async () => {
+    const computer = await makeComputer({ isServer: false });
+    const pairedHub = await computer.clients.createClient({ clientKind: 'hub', dedupeKey: `hub:${HUB}x`, authMethod: 'pairing' });
+    const earlierAccountHub = await computer.clients.createClient({ clientKind: 'hub', dedupeKey: 'hub:earlier', authMethod: 'account-grant', accountId: 'account-1' });
+
+    const hub = await computer.redeem('hub');
+    expect({ status: hub.status, code: hub.body.code }).toEqual({ status: 403, code: 'machine_access_off' });
+    const phone = await computer.redeem('mobile');
+    expect(phone.status).toBe(200);
+
+    expect(await computer.signedIn(phone.body.clientToken)).toBe(true);
+    expect(await computer.signedIn(pairedHub.token)).toBe(true);
+    expect(await computer.signedIn(earlierAccountHub.token)).toBe(false);
+    expect((await request(computer.app).get(MACHINE_ACCESS_ROUTE)).body).toEqual({ allowAccountHubs: false });
+  });
+
+  it('on a server set up with openchamber host lets a hub of the account in by default', async () => {
+    const computer = await makeComputer({ isServer: true });
+
+    const hub = await computer.redeem('hub');
+
+    expect(hub.status).toBe(200);
+    expect(await computer.signedIn(hub.body.clientToken)).toBe(true);
+  });
+
+  it('turning it off revokes the account hubs already in, and only a person here can change it', async () => {
+    const computer = await makeComputer({ isServer: true });
+    const hub = (await computer.redeem('hub')).body.clientToken;
+    const phone = (await computer.redeem('mobile')).body.clientToken;
+
+    const byHub = await request(computer.app).put(MACHINE_ACCESS_ROUTE).set('authorization', `Bearer ${hub}`).send({ allowAccountHubs: false });
+    expect({ status: byHub.status, code: byHub.body.code }).toEqual({ status: 403, code: 'hub_not_allowed' });
+
+    const byPerson = await request(computer.app).put(MACHINE_ACCESS_ROUTE).send({ allowAccountHubs: false });
+    expect(byPerson.body).toEqual({ allowAccountHubs: false });
+    expect(await computer.signedIn(hub)).toBe(false);
+    expect(await computer.signedIn(phone)).toBe(true);
+    expect((await computer.clients.listClients()).find((client) => client.clientKind === 'hub')?.revokedAt).not.toBeNull();
+
+    const restarted = await makeComputer({ isServer: true, dataDir: computer.dir });
+    expect(restarted.access.allowsAccountHubs()).toBe(false);
+    expect((await restarted.redeem('hub')).status).toBe(403);
+  });
+});

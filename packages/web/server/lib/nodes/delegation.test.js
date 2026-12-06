@@ -199,7 +199,7 @@ describe('starting a session on a machine', () => {
   it('explains how to send a missing project, and asks for directory when the machine has several copies', async () => {
     const none = await createHub({ nodes: [ISLAND, DESK], machines: { [ISLAND.id]: createFakeMachine({ projects: [] }), [DESK.id]: createFakeMachine() } });
     await expect(none.work.route('session.create', { prompt: 'x', ownWork: true, target: { kind: 'node', node: 'island' } }, none.context, none.here))
-      .rejects.toMatchObject({ statusCode: 400, message: "island doesn't have this project yet. Send it there first: project menu → Send to a machine…" });
+      .rejects.toMatchObject({ statusCode: 400, message: "island doesn't have this project yet. Use the project menu → Use on a machine…" });
 
     const twoFolders = [{ directory: '/srv/app', name: 'app', identity: IDENTITY, defaultBranch: null, worktrees: [] }, { directory: '/srv/app-2', name: 'app', identity: IDENTITY, defaultBranch: null, worktrees: [] }];
     const several = await createHub({ machines: { [ISLAND.id]: createFakeMachine({ projects: twoFolders }) } });

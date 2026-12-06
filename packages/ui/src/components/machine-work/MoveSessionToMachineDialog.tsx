@@ -10,18 +10,17 @@ import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { Spinner } from '@/components/ui/spinner';
 import { useSessionMovePlan } from '@/hooks/useSessionMovePlan';
 import { useI18n } from '@/lib/i18n';
-import type { NodeMark } from '@/lib/locations/nodes-store';
+import { useNodeMark } from '@/lib/locations/nodes-store';
 import { moveSessionToMachine } from '@/lib/locations/machine-work-api';
 import { captureRuntimeInstance } from '@/lib/runtime-switch';
 import { useSessionUIStore } from '@/sync/session-ui-store';
-import { MachinePicker } from './MachinePicker';
 
 const CHOICE_ROW = 'flex min-w-0 items-center gap-2 py-1';
 
-export function MoveSessionToMachineDialog({ sessionId, title, onClose }: { sessionId: string; title: string; onClose: () => void }) {
+export function MoveSessionToMachineDialog({ sessionId, title, machineId, onClose }: { sessionId: string; title: string; machineId: string; onClose: () => void }) {
   const { t } = useI18n();
-  const [machine, setMachine] = React.useState<NodeMark | null>(null);
-  const { plan, checkout, setCheckout, push, setPush, error, setError } = useSessionMovePlan(machine?.id ?? null, sessionId);
+  const machine = useNodeMark(machineId);
+  const { plan, checkout, setCheckout, push, setPush, error, setError } = useSessionMovePlan(machineId, sessionId);
   const [busy, setBusy] = React.useState(false);
   const [moved, setMoved] = React.useState<{ sessionId: string; key: string } | null>(null);
 
@@ -63,9 +62,7 @@ export function MoveSessionToMachineDialog({ sessionId, title, onClose }: { sess
             <Icon name="check" className="mt-0.5 size-4 shrink-0 text-[var(--status-success-text)]" />
             <p className="typography-ui-label">{t('machineWork.move.done', { machine: machine.name })}</p>
           </div>
-        ) : !machine ? (
-          <MachinePicker onPick={setMachine} />
-        ) : !plan ? (
+        ) : !plan || !machine ? (
           <div className="flex min-h-24 items-center justify-center">{!error && <Spinner aria-label={t('machineWork.loading')} />}</div>
         ) : (
           <div className="space-y-3">
@@ -121,8 +118,8 @@ export function MoveSessionToMachineDialog({ sessionId, title, onClose }: { sess
             </>
           ) : (
             <>
-              <Button variant="outline" disabled={busy} onClick={() => (machine ? setMachine(null) : onClose())}>
-                {machine ? t('machineWork.back') : t('machineWork.close')}
+              <Button variant="outline" disabled={busy} onClick={onClose}>
+                {t('machineWork.close')}
               </Button>
               {machine && (
                 <Button onClick={() => void move()} disabled={busy || blocked}>

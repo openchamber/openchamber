@@ -100,23 +100,6 @@ describe('SessionSidebarRows section spacing', () => {
     expect(sectionWrapperClass(previous, projectHeader, false)).toBe('pb-3');
   });
 
-  test('with the list by time, a divider closes the machine sections before the timeline rows go on', () => {
-    const machine: ProjectSection = {
-      project: { id: 'machine', normalizedPath: '/nodes/f0f00f5875a1/srv/tool' },
-      groups: [{ id: 'main', label: 'main', branch: null, description: null, isMain: true, worktree: null, directory: '/nodes/f0f00f5875a1/srv/tool', folderScopeKey: '/nodes/f0f00f5875a1/srv/tool', sessions: [] }],
-    };
-    const base = input(false);
-    const rows = buildSessionSidebarRowModel({
-      ...base, sections: [...base.sections, machine], authoritativeSections: [...base.sections, machine], workEntries: [],
-      timeEntries: [{ kind: 'session', item: item('working'), activity: { kind: 'lead' } }],
-      blocks: [{ kind: 'projects', excludedProjectIds: new Set(['machine']), groups: [{ kind: 'project-group', id: 'node:f0f00f5875a1', name: 'On island', projectIds: ['machine'], hideWhenEmpty: true, preview: false }] }],
-    }).rows;
-    const wrapperOf = (index: number) => sectionWrapperClass(rows[index], rows[index + 1]);
-    expect(rows.map((row) => row.kind)).toEqual(['activity-header', 'caption', 'project-header', 'session']);
-    expect(wrapperOf(2)).toContain('after:h-px');
-    expect(estimateSessionSidebarRowSize(rows[2], rows[3])).toBe(rows[2].estimateSize + 12);
-  });
-
   test('the first day sits close under the list by time, and every later day is set apart', () => {
     const day = (id: string, at?: number) => ({ kind: 'session' as const, item: item(id), activity: at === undefined ? { kind: 'lead' as const } : { kind: 'active' as const, at } });
     const today = new Date(2026, 10, 25).getTime();

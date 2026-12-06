@@ -7,6 +7,8 @@ import type { WorktreeMetadata } from '@/types/worktree';
 import { I18nProvider } from '@/lib/i18n';
 import { createSessionOwnershipIndex } from '../sessions/sessionOwnership';
 import { buildSidebarSessionProjection } from '../list/sessionCollection';
+import { machineWorksOf } from '../list/machineProjects';
+import { buildSessionSidebarRowModel, type SessionSidebarRowModelArgs } from '../sessionSidebarRowModel';
 import { useSessionGrouping } from './useSessionGrouping';
 import type { SessionNode } from '../types';
 
@@ -422,17 +424,26 @@ describe('useSessionGrouping malformed hierarchy fallbacks', () => {
     expect(grandchildGroups.find((group) => group.worktree)?.sessions).toEqual([]);
   });
 
-  test("a machine's checkout of a project of this computer is a work under it, named by the machine, and its worktree beside it with the machine's name", () => {
+  test('lists a machine checkout and its linked worktree under the registered project, without machine-only rows', () => {
     const island = 'a1b2c3d4e5f6';
     const machineRoot = `/nodes/${island}/home/me/app`;
     const machineWorktree = `/nodes/${island}/home/me/.wt/app-fix`;
+    const unmatchedCheckout = `/nodes/${island}/home/me/other`;
     const records = [
       { ...session('local'), directory: '/workspace' },
       { ...session('on-island'), directory: machineRoot, projectID: 'oc-app' },
       { ...session('island-fix'), directory: machineWorktree, projectID: 'oc-app' },
+      { ...session('other-project'), directory: unmatchedCheckout, projectID: 'oc-other' },
     ];
-    const nodeWorks = [{ nodeId: island, directory: machineRoot, projectDirectory: '/workspace' }];
-    const ownership = createSessionOwnershipIndex(records, [{ id: 'workspace', normalizedPath: '/workspace' }], new Map(), false, [], [], [], undefined, nodeWorks);
+    const project = { id: 'workspace', normalizedPath: '/workspace' };
+    const machineWorks = machineWorksOf(new Map([[island, {
+      id: island, name: 'island', state: 'complete', reach: 'online', route: 'ssh', serverId: null, slots: null, conflicts: 0,
+      projects: [
+        { directory: machineRoot, path: '/home/me/app', name: 'app', identity: null, hubProjectDirectory: '/closed-clone', hubProjectDirectories: ['/workspace'], worktrees: [machineWorktree], chosenWorktrees: [] },
+        { directory: unmatchedCheckout, path: '/home/me/other', name: 'other', identity: null, hubProjectDirectory: null, hubProjectDirectories: [], worktrees: [], chosenWorktrees: [] },
+      ],
+    }]]), new Set([project.normalizedPath]));
+    const ownership = createSessionOwnershipIndex(records, [project], new Map(), false, [], [], [], undefined, machineWorks.ownership);
     const state: GroupingCapture = {};
     const Harness = () => {
       state.buildGroupedSessions = useSessionGrouping({
@@ -443,7 +454,7 @@ describe('useSessionGrouping malformed hierarchy fallbacks', () => {
         gitBranches: new Map(),
         isVSCode: false,
         sessionOwners: ownership.bySessionId,
-        machineWorksByProject: new Map([['/workspace', [{ nodeId: island, name: 'island', directory: machineRoot, worktree: false }]]]),
+        machineWorksByProject: machineWorks.worksByProject,
         machineNames: new Map([[island, 'island']]),
         sessionById: new Map(records.map((record) => [record.id, record])),
         childrenMap: new Map(),
@@ -452,12 +463,28 @@ describe('useSessionGrouping malformed hierarchy fallbacks', () => {
       return null;
     };
     renderToStaticMarkup(React.createElement(I18nProvider, null, React.createElement(Harness)));
-    const groups = state.buildGroupedSessions?.(records, '/workspace', [], null, true) ?? [];
+    const groups = state.buildGroupedSessions?.(ownership.sessionsByProject.get(project.id) ?? [], project.normalizedPath, [], null, true) ?? [];
     expect(groups.map((group) => [group.label, group.machine?.name ?? null, collectIds(group.sessions)])).toEqual([
       ['project root', null, ['local']],
       ['island', 'island', ['on-island']],
       ['app-fix', 'island', ['island-fix']],
     ]);
+    const sections = [{ project, groups }];
+    const rowArgs = {
+      mode: 'normal', sections, authoritativeSections: sections, chatGroup: null, foldersMap: {},
+      collapsedProjects: new Set<string>(), collapsedFolders: new Set<string>(), collapsedActivities: new Set<string>(),
+      expandedParents: new Set<string>(), visibleCountByContainer: new Map(), pinnedSessionIds: new Set<string>(), sessionOrderIndex: new Map(),
+      groupStatusByKey: new Map(), folderAuthorityByOwner: new Map(), sessionOwnerById: ownership.bySessionId,
+      activeProjectId: project.id, singleProjectMode: false, singleProjectId: null, showOnlyMainWorkspace: false, hideDirectoryControls: false,
+      projectsCaption: true,
+    } satisfies Omit<SessionSidebarRowModelArgs, 'collapsedGroups'>;
+    const open = buildSessionSidebarRowModel({ ...rowArgs, collapsedGroups: new Set() }).rows;
+    expect(open.flatMap((row) => row.kind === 'project-header' ? [row.section.project.id] : [])).toEqual([project.id]);
+    expect(open.flatMap((row) => row.kind === 'group-header' ? [[row.group.label, row.depth]] : [])).toEqual([['island', 0], ['app-fix', 1]]);
+    expect(open.flatMap((row) => row.kind === 'session' ? [[row.node.session.id, row.depth]] : [])).toEqual([['local', 0], ['on-island', 1], ['island-fix', 2]]);
+    const folded = buildSessionSidebarRowModel({ ...rowArgs, collapsedGroups: new Set([`${project.id}:node:${machineRoot}`]) }).rows;
+    expect(folded.flatMap((row) => row.kind === 'group-header' ? [[row.group.label, row.collapsed]] : [])).toEqual([['island', true]]);
+    expect(folded.flatMap((row) => row.kind === 'session' ? [row.node.session.id] : [])).toEqual(['local']);
   });
 });
 

@@ -1,4 +1,5 @@
 import React from 'react';
+import { MachineCheckoutHeader } from '@/components/session/sidebar/works/MachineCheckoutHeader';
 import type { SessionProjectListProps } from '@/components/session/sidebar/projects/SessionProjectScroller';
 import {
   applyShowControl,
@@ -89,10 +90,13 @@ export const MobileSessionList: React.FC<SessionProjectListProps> = ({ model, vi
             actions.openNewSessionDraft({ selectedProjectId: project.id, directoryOverride: project.normalizedPath, lead: true });
             phone.close();
           }}
-          onRemove={project.machine ? undefined : () => actions.removeProject(project.id)}
+          onRemove={() => actions.removeProject(project.id)}
         />;
       }
       case 'group-header':
+        if (row.group.machine?.worktree === false) {
+          return <MachineCheckoutHeader row={row} onToggle={actions.group.onToggleCollapsedGroup} mobile indent={geometry.slotLeft(row.depth)} />;
+        }
         return isGroupWork(row.group)
           ? <MobileWorktreeRow row={row} geometry={geometry} onToggle={actions.group.onToggleCollapsedGroup} />
           : <MobileGroupHeader row={row} geometry={geometry} onToggle={actions.group.onToggleCollapsedGroup} />;

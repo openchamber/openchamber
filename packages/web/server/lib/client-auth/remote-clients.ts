@@ -73,7 +73,10 @@ const isAuthorized = (client: StoredClient, clients: readonly StoredClient[]) =>
   return issuer !== undefined && isActiveClient(issuer);
 };
 
-export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storePath, accountAccessHolds = () => true, accountAccessPending = () => false, refusesClientKind = () => false }: RemoteClientDependencies & { refusesClientKind?: (kind: string) => boolean }) => {
+export const isAccountHubClient = (client: Pick<RemoteClient, 'clientKind' | 'authMethod'>) => client.clientKind === HUB_CLIENT_KIND && client.authMethod === 'account-grant';
+
+export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storePath, accountAccessHolds = () => true, accountAccessPending = () => false, accountHubsAllowed = () => true, refusesClientKind = () => false }: RemoteClientDependencies & { refusesClientKind?: (kind: string) => boolean }) => {
+  const refused = (client: StoredClient) => Boolean(client.clientKind && refusesClientKind(client.clientKind)) || (isAccountHubClient(client) && !accountHubsAllowed());
   const hashToken = (token: string) => crypto.createHash('sha256').update(token).digest('hex');
   const nowIso = () => new Date().toISOString();
   const generateId = () => crypto.randomBytes(12).toString('hex');
@@ -283,7 +286,7 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
       const store = await readStore();
       const client = store.clients.find((entry) => !entry.revokedAt && constantTimeEqual(entry.tokenHash, tokenHash, crypto));
       if (!client || !isAuthorized(client, store.clients)) return null;
-      if (client.clientKind && refusesClientKind(client.clientKind)) return null;
+      if (refused(client)) return null;
       if (client.accountId && !accountAccessHolds(client.accountId, client.proofDeviceId)) {
         if (req && accountAccessPending(client.accountId)) markAccountAccessPending(req);
         return null;
@@ -315,11 +318,12 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
     if (id === DESKTOP_LOCAL_CLIENT_ID) return true;
     return withStoreMutation(async () => {
       const client = (await readStore()).clients.find((entry) => entry.id === id);
-      return client !== undefined && isActiveClient(client) && !(client.clientKind && refusesClientKind(client.clientKind)) && (!client.accountId || accountAccessHolds(client.accountId, client.proofDeviceId));
+      return client !== undefined && isActiveClient(client) && !refused(client) && (!client.accountId || accountAccessHolds(client.accountId, client.proofDeviceId));
     });
   };
 
   return {
+    accountHubsAllowed,
     authenticateBearerToken,
     subscribeRevoked,
     isClientUsable,

@@ -15,7 +15,7 @@ const satelliteProject = z.object({
   directory: z.string().nullable(),
   fetchedAt: z.string().nullable(),
   error: z.string().nullable(),
-  refusedFiles: z.array(z.object({ path: z.string(), reason: z.string() })).optional(),
+  refusedFiles: z.array(z.object({ path: z.string(), reason: z.string(), code: z.literal('insecure_route').optional() })).optional(),
 });
 const machine = z.object({
   id: z.string(),
@@ -137,7 +137,3 @@ export function unbindSatelliteProject(id: string, identity: string) {
   return request(`${machinePath(id)}/satellite?identity=${encodeURIComponent(identity)}`, satelliteAnswer, { method: 'DELETE' });
 }
 
-export async function listSatelliteFiles(directory: string, signal: AbortSignal) {
-  const result = await request(`${nodesPath}/satellite/files?directory=${encodeURIComponent(directory)}`, z.object({ files: z.array(z.object({ path: z.string(), suggested: z.boolean() })) }), { signal });
-  return result.files;
-}

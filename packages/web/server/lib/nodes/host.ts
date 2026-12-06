@@ -7,6 +7,7 @@ import { isHubLinked } from './registry.js';
 import { absorbWindows } from './windows.js';
 import type { NodeRecord, NodeRegistry, NodeRoute } from './registry.js';
 import { chooseRoute } from './route-choice.js';
+import { INSECURE_FILE_ROUTE, routeCarriesSecrets } from './route-privacy.js';
 import { bindingsOf, satelliteStatusSchema, satelliteViewsOf } from './satellites.js';
 import type { SatelliteView } from './satellites.js';
 import { createRelayTunnels } from './routes/relay.js';
@@ -508,26 +509,27 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
       return null;
     }
     if (!state || !route || (state.reach !== 'online' && state.reach !== 'needs_update')) return null;
-    return connectionFor(state, route);
+    return { connection: connectionFor(state, route), route };
   };
 
-  const request = (nodeId: string, { headers = {}, timeoutMs, signal: parentSignal, ...rest }: StreamRequest) => {
+  const request = (nodeId: string, { headers = {}, timeoutMs, signal: parentSignal, ...rest }: StreamRequest, { requireSecureRoute = false }: { requireSecureRoute?: boolean } = {}) => {
     const signal = nodeRequestSignal(timeoutMs, parentSignal);
     const send = async () => {
-      let connection = await currentConnection(nodeId);
-      if (!connection && signal && !signal.aborted && !isBlocked() && (await readKnown()).some((node) => node.id === nodeId && (states.get(nodeId)?.probing || needsDemandProbe(node)))) {
+      let selected = await currentConnection(nodeId);
+      if (!selected && signal && !signal.aborted && !isBlocked() && (await readKnown()).some((node) => node.id === nodeId && (states.get(nodeId)?.probing || needsDemandProbe(node)))) {
         await probeForDemand(nodeId, signal, true);
-        connection = await currentConnection(nodeId);
+        selected = await currentConnection(nodeId);
       }
       if (signal?.aborted) throw nodeTimedOut();
-      if (!connection) {
+      if (!selected) {
         const state = states.get(nodeId);
         throw new NodeError(state?.errorCode ?? 'node_unreachable', state?.error ?? 'The machine cannot be reached right now');
       }
+      if (requireSecureRoute && !routeCarriesSecrets(selected.route)) throw new NodeError('insecure_route', INSECURE_FILE_ROUTE);
       const token = await registry.tokenOf(nodeId);
       if (signal?.aborted) throw nodeTimedOut();
       if (!token) throw new NodeError('node_refused', 'The hub holds no token for this machine');
-      const answer = await connection.request({ ...rest, signal, headers: { ...headers, authorization: `Bearer ${token}` } });
+      const answer = await selected.connection.request({ ...rest, signal, headers: { ...headers, authorization: `Bearer ${token}` } });
       if (answer.status === 401) void probe(nodeId, true);
       return answer;
     };
@@ -535,11 +537,11 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
   };
 
   const openSocket = async (nodeId: string, target: Omit<SocketTarget, 'headers'>) => {
-    const connection = await currentConnection(nodeId);
-    if (!connection) throw new NodeError('node_unreachable', 'The machine cannot be reached right now');
+    const selected = await currentConnection(nodeId);
+    if (!selected) throw new NodeError('node_unreachable', 'The machine cannot be reached right now');
     const token = await registry.tokenOf(nodeId);
     if (!token) throw new NodeError('node_refused', 'The hub holds no token for this machine');
-    return connection.openSocket({ ...target, headers: { authorization: `Bearer ${token}` } });
+    return selected.connection.openSocket({ ...target, headers: { authorization: `Bearer ${token}` } });
   };
 
   const hostOf = (nodeId: string) => {
@@ -602,12 +604,17 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
     return () => { listeners.delete(listener); };
   };
 
+  const routeIsSecure = (node: NodeRecord) => {
+    const state = states.get(node.id);
+    return Boolean(state && (state.reach === 'online' || state.reach === 'needs_update') && routeCarriesSecrets(verifiedRoute(node, state)));
+  };
+
   return {
     start, list, add, link, retry, rename, setAuto, remove, close,
     known: readKnown,
     isKnown: async (nodeId: string) => (await readKnown()).some((entry) => entry.id === nodeId),
     reachOf: (nodeId: string) => states.get(nodeId)?.reach ?? null,
-    request, openSocket, hostOf, want, isWanted, setControlConnected, acceptStatus, liveOf, demandStatus, onChange,
+    request, openSocket, hostOf, want, isWanted, setControlConnected, acceptStatus, liveOf, routeIsSecure, demandStatus, onChange,
     tokenOf: (nodeId: string) => registry.tokenOf(nodeId),
     isBlocked,
   };

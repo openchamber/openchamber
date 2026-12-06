@@ -67,11 +67,14 @@ export function MachineTargetGroup({ machines, worktrees, onCreate, onAuto, onCl
                 {machines.map((option) => (
                     <React.Fragment key={option.value}>
                         <SelectItem value={option.value} className="max-w-[24rem] truncate">
-                            <span className="inline-flex min-w-0 items-center gap-1.5">
-                                <Icon name="computer" className="size-3.5 shrink-0 text-muted-foreground" />
-                                <span dir="auto" className="truncate">{option.label}</span>
-                                {option.unavailable ? <Icon name="alert" className="size-3.5 shrink-0 text-[var(--status-warning)]" aria-hidden={false} aria-label={t('chat.chatInput.machines.unavailable', { machine: option.label })} role="img" /> : null}
-                                {option.missing ? <span className="shrink-0 typography-micro text-muted-foreground">{t('chat.chatInput.machines.sendFirst')}</span> : null}
+                            <span className="flex min-w-0 flex-col">
+                                <span className="inline-flex min-w-0 items-center gap-1.5">
+                                    <Icon name="computer" className="size-3.5 shrink-0 text-muted-foreground" />
+                                    <span dir="auto" className="truncate">{option.label}</span>
+                                    {option.unavailable ? <Icon name="alert" className="size-3.5 shrink-0 text-[var(--status-warning)]" aria-hidden={false} aria-label={t('chat.chatInput.machines.unavailable', { machine: option.label })} role="img" /> : null}
+                                    {option.missing ? <span className="shrink-0 typography-micro text-muted-foreground">{t('machineWork.move.projectMissing')}</span> : null}
+                                </span>
+                                {option.startsInWorktree && <span className="truncate typography-micro text-muted-foreground">{t('chat.chatInput.machines.startsInWorktree', { machine: option.label })}</span>}
                             </span>
                         </SelectItem>
                         {worktreesOf(worktrees, option.value).map((worktree) => (
@@ -122,7 +125,14 @@ export function MachineTargetSection({ machines, worktrees, query, onCreate, onA
                 return named || shown.length > 0 ? [{ option, shown }] : [];
             }).map(({ option, shown }) => (
                 <React.Fragment key={option.value}>
-                    {renderRow(option.value, option.unavailable ? t('chat.chatInput.machines.unavailableShort', { machine: option.label }) : option.missing ? t('chat.chatInput.machines.sendFirstRow', { machine: option.label }) : option.label, undefined, 'computer')}
+                    {renderRow(option.value, option.unavailable ? t('chat.chatInput.machines.unavailableShort', { machine: option.label }) : (
+                        <>
+                            <span dir="auto" className="block truncate">{option.label}</span>
+                            {(option.missing || option.startsInWorktree) && <span className="block truncate font-normal typography-micro text-muted-foreground">{option.missing
+                                ? t('machineWork.move.projectMissing')
+                                : t('chat.chatInput.machines.startsInWorktree', { machine: option.label })}</span>}
+                        </>
+                    ), undefined, 'computer')}
                     {shown.map((worktree) => renderRow(worktree.value, worktree.label, undefined, 'git-branch'))}
                     {onCreate && !option.unavailable && !option.missing ? <>
                         <MobileSheetRow icon="flashlight" onClick={() => { onClose(); onCreate(option.value, 'quick'); }}>

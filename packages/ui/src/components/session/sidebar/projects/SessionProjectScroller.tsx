@@ -51,6 +51,7 @@ import { SidebarPageRow } from '../pages/SidebarPageRow';
 import { isPinnedZoneRowKey, resolveSessionSidebarStickyHeader, type SessionSidebarRow, type SessionSidebarRowModel } from '../sessionSidebarRowModel';
 import { SortableProjectItem } from './sortableItems';
 import { WorktreeWorkRow } from '../works/WorktreeWorkRow';
+import { MachineCheckoutHeader } from '../works/MachineCheckoutHeader';
 import { RemoteSessionRow } from '../sessions/RemoteSessionRow';
 import { SessionDraftRow } from '../works/SessionDraftRow';
 import { isGroupWork } from '../works/sidebarWorks';
@@ -440,17 +441,19 @@ function SessionProjectScrollerComponent({ model, view, actions }: SessionProjec
           model.groupProps.startFolderRename(project.normalizedPath, folder);
         }}
         fileManager={fileManager ?? undefined}
-        onOpenFolder={project.normalizedPath && files.revealPath && !project.machine && (!files.getFileManager || fileManager)
+        onOpenFolder={project.normalizedPath && files.revealPath && (!files.getFileManager || fileManager)
           ? () => openProjectFolder(project.normalizedPath)
           : undefined}
-        onRenameStart={project.machine ? undefined : () => actions.openProjectEditDialog(project.id)}
+        onRenameStart={() => actions.openProjectEditDialog(project.id)}
         onArchiveAll={() => void requestArchiveAll(label, row.section.groups)}
-        onClose={project.machine ? undefined : () => actions.removeProject(project.id)}
-        machine={project.machine}
+        onClose={() => actions.removeProject(project.id)}
         showCreateButtons
       />;
     }
     if (row.kind === 'group-header') {
+      if (row.group.machine?.worktree === false) {
+        return <MachineCheckoutHeader row={row} onToggle={actions.group.onToggleCollapsedGroup} />;
+      }
       return isGroupWork(row.group)
         ? <WorktreeWorkRow
           group={row.group} groupKey={row.groupKey} projectId={row.projectId} depth={row.depth} detailed={row.detailed} mixed={row.mixed} inPinnedZone={isPinnedZoneRowKey(row.key)}

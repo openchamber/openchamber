@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { cloneUrlOf, createSatelliteBindings, satelliteViewsOf } from './satellites.js';
+import { cloneUrlOf, createSatelliteBindings, satelliteViewsOf, SatelliteError } from './satellites.js';
 
 const IDENTITY = 'github.com/acme/app';
 const NODE = { id: '0123456789ab', name: 'island', satellite: [] };
@@ -17,6 +17,7 @@ const createSources = ({ filesBlocked = false, ignored = () => true, reported = 
       return node;
     }),
     reported: () => reported,
+    routeIsSecure: () => true,
     callJson: vi.fn(async (_nodeId, call) => {
       calls.push(call);
       if (call.method === 'PUT') return { satellite: call.body.projects.map(({ identity }) => ({ ...READY, identity })) };
@@ -83,6 +84,38 @@ describe('satellite bindings on the hub', () => {
 
     const tracked = createSources({ ignored: (relative) => relative !== 'package.json' });
     await expect(createSatelliteBindings(tracked.sources).bind(NODE.id, { directory: '/Users/me/app', files: ['package.json'] })).rejects.toMatchObject({ code: 'path_not_ignored' });
+  });
+
+  it('refuses an insecure file binding and never sends updated file bytes on a downgraded route', async () => {
+    const { node, calls, sources } = createSources({ reported: [READY] });
+    const bindings = createSatelliteBindings(sources);
+    const input = { directory: '/Users/me/app', files: ['.env'] };
+    let secure = false;
+    sources.routeIsSecure = () => secure;
+    await expect(bindings.bind(NODE.id, input)).rejects.toMatchObject({ code: 'insecure_route', statusCode: 409 });
+    expect(node.satellite).toEqual([]);
+    expect(calls).toEqual([]);
+
+    secure = true;
+    await bindings.bind(NODE.id, input);
+    expect(calls.map((call) => call.method)).toEqual(['PUT', 'POST']);
+    const send = sources.callJson;
+    sources.callJson = (id, call, options) => {
+      if (call.method === 'POST' && options?.requireSecureRoute && !secure) {
+        throw new SatelliteError('insecure_route', 'Plain HTTP', 409);
+      }
+      return send(id, call);
+    };
+    sources.readFile = async () => ({ content: Buffer.from('updated'), mode: 0o600 });
+    secure = false;
+    await bindings.reconcile(NODE.id, false, [READY]);
+    expect(calls.map((call) => call.method)).toEqual(['PUT', 'POST']);
+    expect(bindings.views(node, [READY])[0]).toMatchObject({ state: 'files_refused', refusedFiles: [{ path: '.env', code: 'insecure_route' }] });
+
+    secure = true;
+    await bindings.reconcile(NODE.id, false, [READY]);
+    expect(calls.at(-1).body.files[0].content).toBe(Buffer.from('updated').toString('base64'));
+    expect(bindings.views(node, [READY])[0].state).toBe('ready');
   });
 
   it('uses the selected checkout and refuses to send a file once Git tracks it', async () => {

@@ -35,6 +35,7 @@ export type DirectoryOwner = {
   kind: 'project' | 'worktree' | 'space' | 'node';
   spaceId?: string;
   nodeId?: string;
+  checkoutDirectory?: string;
 };
 
 export type SidebarNodeWork = {
@@ -251,7 +252,7 @@ export const createSessionOwnershipIndex = (
     const root = nodeId && machineProjectOf ? machineProjectOf({ directory: sessionDirectory, projectID: getOpenCodeProjectId(session) }) : null;
     const projectOwner = root ? resolveOwner(root) : null;
     const scopeDirectory = sessionDirectory ? machineWorktrees.rootOf(sessionDirectory) ?? sessionDirectory : null;
-    return projectOwner && nodeId && scopeDirectory ? { projectId: projectOwner.projectId, projectRoot: projectOwner.projectRoot, scopeDirectory, kind: 'node', nodeId } : null;
+    return root && projectOwner && nodeId && scopeDirectory ? { projectId: projectOwner.projectId, projectRoot: projectOwner.projectRoot, scopeDirectory, kind: 'node', nodeId, checkoutDirectory: root } : null;
   };
 
   const resolveFallbackOwner = (session: SessionOwnershipRecord, sessionDirectory: string | null): DirectoryOwner | null => {

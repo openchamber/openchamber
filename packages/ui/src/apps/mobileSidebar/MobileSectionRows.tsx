@@ -153,12 +153,6 @@ export const MobileProjectHeader: React.FC<{
         >
           <MobileProjectIcon project={project} size="xs" />
           <span className="block min-w-0 flex-1 truncate ps-1 typography-ui-label font-medium text-foreground">{label}</span>
-          {project.machine ? (
-            <span className="inline-flex min-w-0 max-w-[40%] shrink items-center gap-1 typography-micro text-muted-foreground">
-              <Icon name="computer" className="size-3 shrink-0" aria-hidden={false} role="img" aria-label={t('sessions.sidebar.group.machine')} />
-              <span dir="auto" className="min-w-0 truncate">{project.machine.name || t('sessions.sidebar.grouping.machineUnnamed')}</span>
-            </span>
-          ) : null}
           {row.collapsed && row.collapsedNodes && row.collapsedNodes.length > 0 ? (
             <CollapsedSessionActivityIndicator nodes={row.collapsedNodes} />
           ) : null}

@@ -32,11 +32,13 @@ export const locationOf = (directory: string | null | undefined): WorkLocation =
 
 const nodeRootDirectory = (nodeId: string): string => `/nodes/${nodeId}`;
 
-export const directoryKeyOn = (location: WorkLocation, machinePath: string): string => {
-  if (location.kind !== 'node') return machinePath;
+export const nodeDirectoryKey = (nodeId: string, machinePath: string): string => {
   const path = machinePath.replace(/\\/g, '/');
-  return `${nodeRootDirectory(location.nodeId)}${path.startsWith('/') ? path : `/${path}`}`;
+  return `${nodeRootDirectory(nodeId)}${path.startsWith('/') ? path : `/${path}`}`;
 };
+
+export const directoryKeyOn = (location: WorkLocation, machinePath: string): string =>
+  location.kind === 'node' ? nodeDirectoryKey(location.nodeId, machinePath) : machinePath;
 
 export const machineProjectOf = (projectId: string, directory: string | null): { id: string; path: string } | null => (
   directory && locationOf(directory).kind === 'node' && createProjectIdFromPath(directory) === projectId ? { id: projectId, path: directory } : null

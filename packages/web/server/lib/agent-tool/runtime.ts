@@ -183,7 +183,7 @@ const ALL_PARAMETER_PROPERTIES = {
     additionalProperties: false,
   },
   taskId: { type: 'string' },
-  target: { type: 'object', description: 'session.create and models.search: where it runs. Default this computer; { kind: "node", node: "<name from machines.list>" } another machine with this project; { kind: "auto" } the one with the most free slots. If the machine does not have this project yet, send it there first: project menu → Send to a machine…', properties: { kind: { type: 'string', enum: ['local', 'node', 'auto'] }, node: { type: 'string' } }, required: ['kind'], additionalProperties: false },
+  target: { type: 'object', description: 'session.create and models.search: where it runs. Default this computer; { kind: "node", node: "<name from machines.list>" } another machine with this project; { kind: "auto" } the one with the most free slots. Set up a missing project from the project menu → Use on a machine…', properties: { kind: { type: 'string', enum: ['local', 'node', 'auto'] }, node: { type: 'string' } }, required: ['kind'], additionalProperties: false },
   targetSessionId: { type: 'string', description: 'Run in this session instead of a new one; empty on update clears it' },
   title: { type: 'string' },
   prompt: { type: 'string' },

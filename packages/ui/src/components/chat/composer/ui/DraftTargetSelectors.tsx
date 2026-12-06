@@ -51,7 +51,7 @@ import { DraftFolderTarget } from './DraftFolderTarget';
 import { DraftKindToggle } from './DraftKindToggle';
 import { MachineTargetGroup, MachineTargetSection, WorktreeCreateActions, type CreateMachineWorktree } from './MachineTargetItems';
 import { useAutoMachineTarget } from './useAutoMachineTarget';
-import type { MachineWorktreeOption } from '../state/machineTargetOptions';
+import type { MachineTargetOption, MachineWorktreeOption } from '../state/machineTargetOptions';
 
 const ADD_PROJECT_ITEM = '__add_project__';
 const NO_MACHINE_WORKTREES: readonly MachineWorktreeOption[] = [];
@@ -74,7 +74,7 @@ export interface DraftTargetProps {
     projectRootBranchOption: BranchOption | null;
     worktreeBranchOptions: readonly BranchOption[];
     spaceBranchOptions: readonly BranchOption[];
-    machineBranchOptions: readonly BranchOption[];
+    machineBranchOptions: readonly MachineTargetOption[];
     machineWorktreeOptions?: readonly MachineWorktreeOption[];
     onCreateMachineWorktree?: CreateMachineWorktree;
     branchItems: readonly BranchOption[];

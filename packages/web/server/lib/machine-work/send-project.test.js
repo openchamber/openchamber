@@ -6,7 +6,8 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { prepareCheckout } from './intake.js';
-import { listCarryCandidates, originOf, routeCarriesSecrets } from './send-project.js';
+import { listCarryCandidates, originOf } from './send-project.js';
+import { routeCarriesSecrets } from '../nodes/route-privacy.js';
 
 const roots = [];
 const tempDir = async () => {
@@ -22,9 +23,12 @@ afterEach(async () => {
 
 describe('sending a project that git cannot carry', () => {
   it('accepts a desktop SSH forward for files and refuses plain HTTP over the network', () => {
-    const record = { routes: [{ kind: 'forward' }, { kind: 'direct', url: 'http://workshop.example:3000' }] };
-    expect(routeCarriesSecrets(record, 'forward')).toBe(true);
-    expect(routeCarriesSecrets(record, 'direct')).toBe(false);
+    expect(routeCarriesSecrets({ kind: 'forward' })).toBe(true);
+    expect(routeCarriesSecrets({ kind: 'ssh' })).toBe(true);
+    expect(routeCarriesSecrets({ kind: 'relay' })).toBe(true);
+    expect(routeCarriesSecrets({ kind: 'direct', url: 'https://workshop.example:3000' })).toBe(true);
+    expect(routeCarriesSecrets({ kind: 'direct', url: 'http://127.0.0.1:3000' })).toBe(true);
+    expect(routeCarriesSecrets({ kind: 'direct', url: 'http://workshop.example:3000' })).toBe(false);
   });
 
   it('says a project needs a git remote when the folder is not a git repository, and offers no files', async () => {

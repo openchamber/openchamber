@@ -42,6 +42,14 @@ export const REMOTE_MACHINE_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     isAvailable: (ctx) => !ctx.isVSCode && ctx.remoteMachines !== false,
   },
   {
+    id: 'machines.account-hubs',
+    page: 'remote-instances',
+    titleKey: 'settings.machines.accountHubs.label',
+    descriptionKey: 'settings.machines.accountHubs.description',
+    keywords: ['account', 'other machines', 'hub', 'access', 'this computer', 'terminal', 'files'],
+    isAvailable: (ctx) => !ctx.isVSCode && ctx.remoteMachines !== false && ctx.accountsAvailable,
+  },
+  {
     id: 'machines.projects-folder',
     page: 'remote-instances',
     titleKey: 'settings.machines.projectsFolder.label',

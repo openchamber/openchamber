@@ -1,9 +1,10 @@
 import fs from 'node:fs';
+import dns from 'node:dns';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 
 import { createNodesHost } from './host.js';
 import { createNodeRegistry } from './registry.js';
@@ -32,6 +33,38 @@ const startMachine = (serverId) => new Promise((resolve) => {
 });
 
 const fakeRelay = { allows: () => false, connection: () => { throw new Error('no relay'); }, wake: () => undefined, retire: () => undefined, close: () => undefined };
+
+it('blocks file bytes on the verified HTTP network route and allows loopback even with another saved address', async () => {
+  const studio = await startMachine('srv-studio');
+  const lookup = vi.spyOn(dns, 'lookup').mockImplementation((_hostname, _options, callback) => {
+    callback(null, [{ family: 4, address: '127.0.0.1' }]);
+  });
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-file-route-'));
+  const registry = createNodeRegistry({ directory });
+  const networkUrl = studio.url.replace('127.0.0.1', 'studio.example.invalid');
+  const { node } = await registry.add({ name: 'studio', serverId: 'srv-studio', source: 'desktop', routes: [{ kind: 'direct', url: networkUrl }], clientId: 'hub', token: 'oc_client_hub', last: null });
+  let clock = 1_000_000;
+  const host = createNodesHost({ registry, hubIdentity: async () => ({ serverId: 'hub', label: 'hub', version: '1' }), controlDirectory: null, installSpec: () => '', relayClient: { appVersion: '1', platform: 'test' }, relay: fakeRelay, isBlocked: () => false, now: () => clock });
+  const files = { path: '/api/openchamber/node/projects/files', method: 'POST', body: Buffer.from('fixture files'), timeoutMs: 5_000 };
+  try {
+    await host.retry(node.id);
+    expect(host.reachOf(node.id)).toBe('online');
+    const before = studio.authorizations.length;
+    await expect(host.request(node.id, files, { requireSecureRoute: true })).rejects.toMatchObject({ code: 'insecure_route' });
+    expect(studio.authorizations).toHaveLength(before);
+
+    await registry.update(node.id, (entry) => ({ ...entry, routes: [{ kind: 'direct', url: studio.url }, { kind: 'direct', url: networkUrl }] }));
+    clock += 10_000;
+    await host.retry(node.id);
+    const sent = await host.request(node.id, files, { requireSecureRoute: true });
+    expect(sent.status).toBe(200);
+    sent.body.resume();
+  } finally {
+    host.close();
+    lookup.mockRestore();
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
 
 it('sends no token over an edited address until a probe has verified it', async () => {
   const studio = await startMachine('srv-studio');

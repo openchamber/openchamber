@@ -31,7 +31,7 @@ type Args = {
   sessionById: ReadonlyMap<string, Session>;
   childrenMap: ReadonlyMap<string, readonly Session[]>;
   nestedSessionIds: ReadonlySet<string>;
-  sessionOwners?: ReadonlyMap<string, { scopeDirectory: string; kind?: string; nodeId?: string }>;
+  sessionOwners?: ReadonlyMap<string, { scopeDirectory: string; kind?: string; nodeId?: string; checkoutDirectory?: string }>;
   spacesByProject?: ReadonlyMap<string, readonly SpaceMark[]>;
   machineWorksByProject?: ReadonlyMap<string, readonly SidebarMachineWork[]>;
   machineNames?: ReadonlyMap<string, string>;
@@ -46,7 +46,8 @@ const haveSameSessionScopes = (left: SessionScopeOwners, right: SessionScopeOwne
   if (left === right) return true;
   if (!left || !right || left.size !== right.size) return false;
   for (const [sessionId, owner] of right) {
-    if (left.get(sessionId)?.scopeDirectory !== owner.scopeDirectory) return false;
+    const previous = left.get(sessionId);
+    if (previous?.scopeDirectory !== owner.scopeDirectory || previous.checkoutDirectory !== owner.checkoutDirectory) return false;
   }
   return true;
 };
@@ -165,14 +166,14 @@ export const useSessionGrouping = (args: Args) => {
       const getGroupKey = (session: Session) => {
         if (session.time?.archived) return archivedKey;
         if (args.isVSCode) return normalizedProjectRoot ?? '__project_root__';
-        if (args.runKeyBySessionId?.has(session.id)) return normalizedProjectRoot ?? '__project_root__';
         const resolvedOwner = sessionOwners?.get(session.id);
         const resolvedScope = resolvedOwner?.scopeDirectory;
+        if (resolvedOwner?.kind !== 'node' && args.runKeyBySessionId?.has(session.id)) return normalizedProjectRoot ?? '__project_root__';
         if (resolvedScope) {
           if (resolvedScope === normalizedProjectRoot) return normalizedProjectRoot ?? '__project_root__';
           if (resolvedOwner?.kind === 'node' && resolvedOwner.nodeId) {
             if (!machineByDirectory.has(resolvedScope)) {
-              machineByDirectory.set(resolvedScope, { nodeId: resolvedOwner.nodeId, name: args.machineNames?.get(resolvedOwner.nodeId) ?? '', directory: resolvedScope, worktree: true });
+              machineByDirectory.set(resolvedScope, { nodeId: resolvedOwner.nodeId, name: args.machineNames?.get(resolvedOwner.nodeId) ?? '', directory: resolvedScope, worktree: true, checkoutDirectory: resolvedOwner.checkoutDirectory });
             }
             return resolvedScope;
           }

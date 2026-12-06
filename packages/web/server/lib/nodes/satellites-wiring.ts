@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { REMOTE_MACHINE_FILES_BLOCKED_ERROR, REMOTE_MACHINES_BLOCKED_ERROR, areRemoteMachineFilesBlocked, areRemoteMachinesBlocked, watchEnterprisePolicy } from '../enterprise-mode.js';
 import { getRemotes, resolveWorktreeTopLevel, runGitCommand, validateWorktreeDirectory, waitForActiveWorktreeBootstrap } from '../git/service.js';
 import type { NodeProject } from '../node-self/projects.js';
-import { readIgnoredProjectFile, relativeProjectPath } from '../node-self/project-files.js';
+import { readIgnoredProjectFile } from '../node-self/project-files.js';
 import type { HubCaller } from '../node-self/routes.js';
 import { registerSatelliteRoutes } from '../node-self/satellite-routes.js';
 import { createSatellites, satelliteSessionDirectory, setActiveSatellites } from '../node-self/satellite.js';
@@ -18,9 +18,9 @@ import type { JsonValue } from '../event-stream/contracts.js';
 import type { UpdateSettingsFromDisk } from '../settings/settings-write-queue.js';
 import { readCappedText } from '../upstreams/event-sources.js';
 import { failureCode } from './errors.js';
-import type { NodeLiveStatus } from './host.js';
+import type { NodesHost, NodeLiveStatus } from './host.js';
 import type { NodeRecord } from './registry.js';
-import type { StreamAnswer, StreamRequest } from './transport.js';
+import type { StreamAnswer } from './transport.js';
 import { registerSatelliteBindingRoutes } from './satellites-routes.js';
 import { satelliteGit } from './satellites-git.js';
 import { SatelliteError, createSatelliteBindings } from './satellites.js';
@@ -50,12 +50,6 @@ export const upsertSatelliteProject = (updateSettings: UpdateSettingsFromDisk, d
 
 const isIgnored = async (root: string, relative: string) => (await runGitCommand(root, ['check-ignore', '-q', '--', relative], { timeoutMs: 2_000 })).success;
 
-export const listIgnoredFiles = async (directory: string) => {
-  const result = await runGitCommand(directory, ['ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--', '.', ':(exclude,glob)**/node_modules/**', ':(exclude,glob)**/.venv/**', ':(exclude,glob)**/target/**'], { timeoutMs: 5_000 });
-  if (!result.success) throw new SatelliteError('files_unavailable', 'Could not list ignored files in this project');
-  return result.stdout.split('\0').filter((entry) => relativeProjectPath(entry) === entry);
-};
-
 const parseAnswer = (text: string): JsonValue | null => {
   try {
     return text ? JSON.parse(text) : null;
@@ -64,13 +58,14 @@ const parseAnswer = (text: string): JsonValue | null => {
   }
 };
 
-const callerOf = (request: (nodeId: string, call: StreamRequest) => Promise<StreamAnswer>, want: (nodeId: string) => void) => async (nodeId: string, call: { method: string; path: string; body?: object; timeoutMs: number }) => {
+const callerOf = (request: NodesHost['request'], want: (nodeId: string) => void) => async (nodeId: string, call: { method: string; path: string; body?: object; timeoutMs: number }, options?: { requireSecureRoute?: boolean }) => {
   want(nodeId);
   let answer: StreamAnswer;
   try {
-    answer = await request(nodeId, { method: call.method, path: call.path, headers: { accept: 'application/json', 'content-type': 'application/json' }, body: call.body ? Buffer.from(JSON.stringify(call.body), 'utf8') : null, timeoutMs: call.timeoutMs });
+    answer = await request(nodeId, { method: call.method, path: call.path, headers: { accept: 'application/json', 'content-type': 'application/json' }, body: call.body ? Buffer.from(JSON.stringify(call.body), 'utf8') : null, timeoutMs: call.timeoutMs }, options);
   } catch (error) {
-    throw new SatelliteError(failureCode(error) ?? 'node_unreachable', error instanceof Error ? error.message : 'The machine cannot be reached right now', 503);
+    const code = failureCode(error) ?? 'node_unreachable';
+    throw new SatelliteError(code, error instanceof Error ? error.message : 'The machine cannot be reached right now', code === 'insecure_route' ? 409 : 503);
   }
   const text = await readCappedText(answer.body, MAX_ANSWER_BYTES);
   const payload = parseAnswer(text);
@@ -95,7 +90,7 @@ const waitForSetup = (worktree: string) => new Promise<void>((resolve) => {
   });
 });
 
-export function createSatelliteRuntime<Settings>({ dataDir, readSettings, updateSettings, readOwnProjects, known, update, liveOf, request, want, hubOf, onChange }: {
+export function createSatelliteRuntime<Settings>({ dataDir, readSettings, updateSettings, readOwnProjects, known, update, liveOf, routeIsSecure, request, want, hubOf, onChange }: {
   dataDir: string;
   readSettings: () => Promise<Settings>;
   updateSettings: UpdateSettingsFromDisk;
@@ -103,7 +98,8 @@ export function createSatelliteRuntime<Settings>({ dataDir, readSettings, update
   known: () => Promise<NodeRecord[]>;
   update: (nodeId: string, change: (node: NodeRecord) => NodeRecord) => Promise<NodeRecord | null>;
   liveOf: (nodeId: string) => { status: NodeLiveStatus | null };
-  request: (nodeId: string, call: StreamRequest) => Promise<StreamAnswer>;
+  routeIsSecure: NodesHost['routeIsSecure'];
+  request: NodesHost['request'];
   want: (nodeId: string) => void;
   hubOf: (req: Request) => Promise<HubCaller | null>;
   onChange: () => void;
@@ -138,6 +134,7 @@ export function createSatelliteRuntime<Settings>({ dataDir, readSettings, update
     known,
     update,
     reported,
+    routeIsSecure,
     callJson: callerOf(request, want),
     readRemotes: async (directory) => (await getRemotes(directory)).map((remote) => ({ name: remote.name, fetchUrl: remote.fetchUrl })),
     readPrefix: async (directory) => (await resolveWorktreeTopLevel(directory)).prefix ?? null,
@@ -165,7 +162,7 @@ export function createSatelliteRuntime<Settings>({ dataDir, readSettings, update
     },
     registerRoutes: (app: Application, express: ExpressFactory) => {
       registerSatelliteRoutes(app, { satellites: machine, hubOf, isFilesBlocked: areRemoteMachineFilesBlocked, filesBlockedMessage: REMOTE_MACHINE_FILES_BLOCKED_ERROR, isIgnored, isProjectRoot: isProjectDirectory, git: runGitCommand, startSessionWorktree: (directory) => satelliteSessionDirectory(directory, { satellites: machine, waitReady: waitForSetup, startIn: satelliteStartDirectory }) });
-      registerSatelliteBindingRoutes(app, { express, getBindings: () => (areRemoteMachinesBlocked() ? null : bindings), blockedMessage: REMOTE_MACHINES_BLOCKED_ERROR, listIgnoredFiles, isProjectDirectory });
+      registerSatelliteBindingRoutes(app, { express, getBindings: () => (areRemoteMachinesBlocked() ? null : bindings), blockedMessage: REMOTE_MACHINES_BLOCKED_ERROR, isProjectDirectory });
     },
     start: async () => {
       stopPolicyWatch = watchEnterprisePolicy({ onChange: machine.policyChanged });

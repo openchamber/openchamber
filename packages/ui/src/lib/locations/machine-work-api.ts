@@ -65,12 +65,20 @@ export const answerAccountConsent = (id: string, allow: boolean) => (
   request(`${consentPath}/${encodeURIComponent(id)}`, z.object({ ok: z.literal(true) }), { method: 'POST', body: JSON.stringify({ allow }) })
 );
 
+const machineAccessPath = '/api/openchamber/node/machine-access';
+const machineAccessSchema = z.object({ allowAccountHubs: z.boolean() });
+
+export const readMachineAccess = async (signal?: AbortSignal) => (await request(machineAccessPath, machineAccessSchema, { signal })).allowAccountHubs;
+export const saveMachineAccess = async (allowAccountHubs: boolean) => (
+  await request(machineAccessPath, machineAccessSchema, { method: 'PUT', body: JSON.stringify({ allowAccountHubs }) })
+).allowAccountHubs;
+
 const carryCandidatesSchema = z.object({
   files: z.array(z.object({ path: z.string(), size: z.number(), suggested: z.boolean() })),
   truncated: z.boolean(),
 });
 const checkoutSchema = z.object({ directory: z.string(), name: z.string() });
-const projectMatchSchema = z.object({ identity: z.string(), checkouts: z.array(checkoutSchema), routeIsSecure: z.boolean() });
+const projectMatchSchema = z.object({ identity: z.string(), checkouts: z.array(checkoutSchema), routeIsSecure: z.boolean(), kept: z.boolean().default(false) });
 const sentProjectSchema = z.object({ directory: z.string(), key: z.string(), identity: z.string(), cloned: z.boolean(), written: z.number() });
 const movePlanSchema = z.object({
   identity: z.string(),
@@ -123,7 +131,7 @@ const accountMachineSchema = z.object({
   surface: z.string(),
   online: z.boolean(),
   nodeId: z.string().nullable(),
-  state: z.enum(['connected', 'connecting', 'offline', 'needs-keys', 'failed', 'removed', 'no-route', 'not-a-server']),
+  state: z.enum(['connected', 'connecting', 'not-connected', 'offline', 'needs-keys', 'failed', 'removed', 'no-route', 'not-a-server']),
   error: z.string().nullable(),
 });
 const accountMachinesAnswer = z.object({ machines: z.array(accountMachineSchema) });

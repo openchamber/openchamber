@@ -5,6 +5,7 @@ import { parseAccountLink, type AccountKeysRuntime } from '@openchamber/account-
 import { areRemoteMachinesBlocked, REMOTE_MACHINES_BLOCKED_ERROR } from '../enterprise-mode.js';
 import { NODES_ROUTE } from '../nodes/http.js';
 import { NODE_ID } from '../nodes/registry.js';
+import { bindingsOf } from '../nodes/satellites.js';
 import type { Application, ExpressFactory, Request, Response } from '../shared/http-contracts.js';
 import { z } from 'zod';
 
@@ -12,7 +13,7 @@ import type { NodeRecord } from '../nodes/registry.js';
 import { IntakeError } from './intake.js';
 import { callNodeJson, type RequestNode } from './node-call.js';
 import { createProvisionJobs } from './provision-jobs.js';
-import { createProjectSender, listCarryCandidates, routeCarriesSecrets } from './send-project.js';
+import { createProjectSender, listCarryCandidates } from './send-project.js';
 import { createSessionMover, refuseMovedSessions, type MoveSessionDependencies } from './move-session.js';
 import { createMovedSessions } from './moved-sessions.js';
 
@@ -20,7 +21,7 @@ export interface MachineWorkDependencies {
   requestNode: RequestNode;
   isKnownNode: (nodeId: string) => Promise<boolean>;
   knownNodes: () => Promise<NodeRecord[]>;
-  liveOfNode: (nodeId: string) => { route: string | null };
+  routeIsSecure: (node: NodeRecord) => boolean;
   validateDirectory: (directory: string) => Promise<string | null>;
   dataDir: string;
   sessions: Pick<MoveSessionDependencies, 'exportSession' | 'sessionBusy' | 'writeMetadata' | 'hub'>;
@@ -54,7 +55,7 @@ const invitationOf = async (keys: AccountKeysRuntime, accountId: string) => {
   return parsed?.type === 'join-account' && parsed.accountId === accountId ? parsed.code : null;
 };
 
-export function createMachineWork({ requestNode, isKnownNode, knownNodes, liveOfNode, validateDirectory, dataDir, sessions, accountKeys, accountEmail, logger = console }: MachineWorkDependencies) {
+export function createMachineWork({ requestNode, isKnownNode, knownNodes, routeIsSecure, validateDirectory, dataDir, sessions, accountKeys, accountEmail, logger = console }: MachineWorkDependencies) {
   const projects = createProjectSender({ requestNode });
   const movedSessions = createMovedSessions(dataDir, logger);
   const mover = createSessionMover({ requestNode, movedSessions, ...sessions });
@@ -111,12 +112,14 @@ export function createMachineWork({ requestNode, isKnownNode, knownNodes, liveOf
       }
     });
     app.get(`${NODES_ROUTE}/:id/projects/match`, withNode(async (req, res, nodeId) => {
+      const match = await projects.match(nodeId, await localDirectory(queryTextSchema.parse(req.query.directory)));
       const record = (await knownNodes()).find((node) => node.id === nodeId) ?? null;
-      res.json({ ...await projects.match(nodeId, await localDirectory(queryTextSchema.parse(req.query.directory))), routeIsSecure: routeCarriesSecrets(record, liveOfNode(nodeId).route) });
+      const kept = record !== null && bindingsOf(record).some((binding) => binding.identity === match.identity && !binding.removing);
+      res.json({ ...match, kept, routeIsSecure: record !== null && routeIsSecure(record) });
     }));
     app.get(`${NODES_ROUTE}/:id/sessions/:sessionId/move`, withNode(async (req, res, nodeId) => {
       const record = (await knownNodes()).find((node) => node.id === nodeId) ?? null;
-      res.json(await mover.plan(nodeId, sessionIdOf(req.params.sessionId), routeCarriesSecrets(record, liveOfNode(nodeId).route)));
+      res.json(await mover.plan(nodeId, sessionIdOf(req.params.sessionId), record !== null && routeIsSecure(record)));
     }));
     app.post(`${NODES_ROUTE}/:id/sessions/:sessionId/move`, express.json({ limit: '8kb' }), withNode(async (req, res, nodeId) => {
       const parsed = moveSchema.safeParse(req.body);
@@ -128,7 +131,7 @@ export function createMachineWork({ requestNode, isKnownNode, knownNodes, liveOf
       res.json(await mover.move(nodeId, sessionIdOf(req.params.sessionId), {
         machine: record?.name ?? nodeId,
         ...parsed.data,
-        routeIsSecure: routeCarriesSecrets(record, liveOfNode(nodeId).route),
+        routeIsSecure: record !== null && routeIsSecure(record),
       }));
     }));
     app.post(`${NODES_ROUTE}/:id/projects/send`, express.json({ limit: '64kb' }), withNode(async (req, res, nodeId) => {
@@ -142,7 +145,7 @@ export function createMachineWork({ requestNode, isKnownNode, knownNodes, liveOf
         directory: await localDirectory(parsed.data.directory),
         files: parsed.data.files,
         target: parsed.data.target,
-        routeIsSecure: routeCarriesSecrets(record, liveOfNode(nodeId).route),
+        routeIsSecure: record !== null && routeIsSecure(record),
       }));
     }));
     if (!accountsEnabled()) {

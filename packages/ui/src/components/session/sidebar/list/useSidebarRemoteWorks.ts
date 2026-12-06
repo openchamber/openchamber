@@ -1,20 +1,14 @@
 import React from 'react';
 
-import { useI18n } from '@/lib/i18n';
 import { useNodesStore, type NodeMark } from '@/lib/locations/nodes-store';
 import { useMachineSessionEvidence } from '@/lib/locations/useMachineSessionEvidence';
-import type { Session } from '@/lib/opencode/model';
 import { normalizePath } from '@/lib/pathNormalization';
-import { isSessionPinned } from '@/lib/sessionPins';
-import { isSessionInWork } from '@/lib/sessionWorkMetadata';
 import { useSidebarSpaces, useSpacesStore, type SpaceMark } from '@/lib/spaces/spaces-store';
-import { sidebarSectionActivityKey } from '../sessionSidebarRowModel';
-import type { SessionSidebarBlock } from '../sessionSidebarBlocks';
-import { machineSectionBlockId, machineSectionsOf, machineWorksOf, placeMachineSections, withMachineSectionsCollapsedByDefault, type MachineSection, type SidebarProjectMachine } from './machineProjects';
+import { machineWorksOf } from './machineProjects';
 
 const NO_MACHINES: ReadonlyMap<string, NodeMark> = new Map();
 
-type SidebarProject = { id: string; normalizedPath: string; machine?: SidebarProjectMachine };
+type SidebarProject = { normalizedPath: string };
 
 export const useSidebarRemoteWorks = (projects: readonly SidebarProject[], isVSCode: boolean) => {
   const spaceList = useSidebarSpaces();
@@ -35,28 +29,9 @@ export const useSidebarRemoteWorks = (projects: readonly SidebarProject[], isVSC
     return byProject;
   }, [spaceList]);
   const machineNodes = useNodesStore((state) => (isVSCode ? NO_MACHINES : state.nodes));
-  const hubProjectRoots = React.useMemo(() => new Set(projects.flatMap((project) => (project.machine ? [] : [project.normalizedPath]))), [projects]);
+  const hubProjectRoots = React.useMemo(() => new Set(projects.map((project) => project.normalizedPath)), [projects]);
   const machineWorks = React.useMemo(() => machineWorksOf(machineNodes, hubProjectRoots), [hubProjectRoots, machineNodes]);
   const machineNames = React.useMemo(() => new Map(Array.from(machineNodes.values(), (node) => [node.id, node.name])), [machineNodes]);
   const machineEvidence = useMachineSessionEvidence(machineNodes.size > 0);
   return { spaceList, spaceLabelById, liveSpaceIds, spacesByProject, machineWorks, machineNames, machineNodes, machineEvidence };
-};
-
-export const useMachineSections = (
-  projects: readonly SidebarProject[],
-  sessionsByProject: ReadonlyMap<string, readonly Session[]>,
-  pinnedSessionIds: ReadonlySet<string>,
-) => {
-  const { t } = useI18n();
-  const sections = React.useMemo(() => machineSectionsOf(projects, (projectId) => (
-    (sessionsByProject.get(projectId) ?? []).some((session) => isSessionInWork(session) || isSessionPinned(pinnedSessionIds, session.directory, session.id))
-  )), [pinnedSessionIds, projects, sessionsByProject]);
-  return React.useMemo(() => {
-    const keys = sections.map((section) => sidebarSectionActivityKey(machineSectionBlockId(section.nodeId)));
-    const projectIds: ReadonlySet<string> = new Set(sections.flatMap((section) => section.projectIds));
-    const nameOf = (section: MachineSection) => t('sessions.sidebar.machines.section', { machine: section.name || t('sessions.sidebar.grouping.machineUnnamed') });
-    const place = (blocks: readonly SessionSidebarBlock[]): readonly SessionSidebarBlock[] => placeMachineSections(blocks, sections, nameOf);
-    const collapsed = (stored: ReadonlySet<string>): ReadonlySet<string> => withMachineSectionsCollapsedByDefault(stored, keys);
-    return { keys, projectIds, place, collapsed };
-  }, [sections, t]);
 };

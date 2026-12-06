@@ -143,8 +143,8 @@ export interface MoveSessionDependencies {
 }
 
 export function createSessionMover({ requestNode, exportSession, sessionBusy, writeMetadata, movedSessions, hub, now = Date.now }: MoveSessionDependencies) {
-  const ok = async (nodeId: string, method: string, route: string, body?: JsonValue, timeoutMs?: number) => {
-    const answer = await callNodeJson(requestNode, nodeId, method, route, body, timeoutMs ? { timeoutMs } : {});
+  const ok = async (nodeId: string, method: string, route: string, body?: JsonValue, options?: { timeoutMs: number; requireSecureRoute?: boolean }) => {
+    const answer = await callNodeJson(requestNode, nodeId, method, route, body, options);
     if (answer.status < 200 || answer.status >= 300) {
       throw new IntakeError(answerCode(answer), answerError(answer), 409);
     }
@@ -212,7 +212,7 @@ export function createSessionMover({ requestNode, exportSession, sessionBusy, wr
         commit: state.commit,
         patch: state.patch ? Buffer.from(state.patch).toString('base64') : null,
         untracked: state.untracked,
-      }, PREPARE_TIMEOUT_MS));
+      }, { timeoutMs: PREPARE_TIMEOUT_MS, requireSecureRoute: state.untracked.length > 0 }));
       if (!prepared.success) throw new IntakeError('machine_refused', 'The machine did not name the checkout it prepared', 502);
       const target = prepared.data.directory;
       const moves: [string, string][] = [[state.checkout, target], [directory, path.posix.join(target, path.relative(state.checkout, directory).split(path.sep).join('/'))]];
@@ -232,7 +232,7 @@ export function createSessionMover({ requestNode, exportSession, sessionBusy, wr
       if (!isJsonObject(rewrittenInfo)) throw new IntakeError('export_failed', 'The session could not be read whole', 500);
       const info = { ...rewrittenInfo, metadata };
       const messages = rewriteSessionPaths(inlineOutsideSources(exported.messages, [state.checkout, state.projectRoot]), moves);
-      await ok(nodeId, 'POST', '/api/experimental/session/import', { info, messages, location }, IMPORT_TIMEOUT_MS);
+      await ok(nodeId, 'POST', '/api/experimental/session/import', { info, messages, location }, { timeoutMs: IMPORT_TIMEOUT_MS });
       const movedTo: MovedTo = { nodeId, machine, sessionId: movedId, directory: machineDirectory, key: nodeKeyOf(nodeId, machineDirectory), at: now() };
       await movedSessions.mark(sessionId, movedTo);
       const pointer: MovedPointer = { movedTo: { ...movedTo, sourceSessionId: sessionId } };

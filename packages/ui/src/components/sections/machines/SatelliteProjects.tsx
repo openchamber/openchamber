@@ -7,7 +7,6 @@ import { unbindSatelliteProject, type Machine, type SatelliteProject } from '@/l
 import { captureRuntimeInstance } from '@/lib/runtime-switch';
 import { openExternalUrl } from '@/lib/url';
 import { cn } from '@/lib/utils';
-import { BindProjectDialog } from './BindProjectDialog';
 import { machineRequestErrorText } from './machine-error';
 import { browserCanOpen } from './machine-row-text';
 import { isSatelliteFresh, satelliteTone, signInHostOf } from './satellite-readiness';
@@ -21,9 +20,8 @@ const projectState = (project: SatelliteProject, now: number) => (project.state 
 
 export function SatelliteProjects({ machine, onChange }: SatelliteProjectsProps) {
   const { t } = useI18n();
-  const [binding, setBinding] = React.useState(false);
   const [removing, setRemoving] = React.useState<string | null>(null);
-  const online = machine.reach === 'online';
+  const projects = [...new Map(machine.satellite.map((project) => [project.identity, project])).values()];
   const directUrl = machine.routes.find((route) => route.kind === 'direct')?.url ?? undefined;
   const openUrl = directUrl && browserCanOpen(directUrl, globalThis.location?.hostname ?? '') ? directUrl : undefined;
   const now = Date.now();
@@ -51,14 +49,9 @@ export function SatelliteProjects({ machine, onChange }: SatelliteProjectsProps)
       <div className="flex min-h-7 items-center gap-2">
         <span className="typography-ui-label">{t('settings.machines.satellite.title')}</span>
         <SettingsInfoHint>{t('settings.machines.satellite.info')}</SettingsInfoHint>
-        {online && (
-          <Button type="button" size="xs" variant="outline" className="ms-auto" onClick={() => setBinding(true)}>
-            {t('settings.machines.satellite.bind')}
-          </Button>
-        )}
       </div>
-      {machine.satellite.length === 0 && <p className="typography-meta text-muted-foreground">{t('settings.machines.satellite.empty')}</p>}
-      {machine.satellite.map((project) => {
+      {projects.length === 0 && <p className="typography-meta text-muted-foreground">{t('settings.machines.satellite.empty')}</p>}
+      {projects.map((project) => {
         const state = projectState(project, now);
         return (
           <div key={project.identity} className="flex items-start gap-2">
@@ -79,9 +72,10 @@ export function SatelliteProjects({ machine, onChange }: SatelliteProjectsProps)
               {project.state === 'failed' && project.error && (
                 <p className="whitespace-pre-wrap break-words typography-meta text-muted-foreground" dir="ltr">{project.error}</p>
               )}
-              {state === 'files_refused' && project.refusedFiles?.map(({ path, reason }) => (
-                <p key={path} className="truncate typography-meta text-muted-foreground" dir="auto" title={`${path}: ${reason}`}><bdi>{path}</bdi>: {reason}</p>
-              ))}
+              {state === 'files_refused' && project.refusedFiles?.map(({ path, reason, code }) => {
+                const message = code === 'insecure_route' ? t('machineWork.send.insecureRoute', { machine: machine.name }) : reason;
+                return <p key={path} className="truncate typography-meta text-muted-foreground" dir="auto" title={`${path}: ${message}`}><bdi>{path}</bdi>: {message}</p>;
+              })}
             </div>
             <Button
               type="button"
@@ -97,16 +91,6 @@ export function SatelliteProjects({ machine, onChange }: SatelliteProjectsProps)
           </div>
         );
       })}
-      {binding && (
-        <BindProjectDialog
-          machine={machine}
-          onClose={() => setBinding(false)}
-          onBound={(satellite) => {
-            setBinding(false);
-            replace(satellite);
-          }}
-        />
-      )}
     </div>
   );
 }

@@ -51,6 +51,12 @@ const pathnameOf = (req: Request) => {
 
 const isAccountRoute = (pathname: string) => pathname === ACCOUNT_ROUTE || pathname.startsWith(`${ACCOUNT_ROUTE}/`);
 
+export const hubClientOf = async (req: Request, clientOfToken: AccountConsentDependencies['clientOfToken']) => {
+  const token = authorizationSchema.parse(req.headers.authorization);
+  const client = token ? await clientOfToken(token, req) : null;
+  return client?.clientKind === HUB_CLIENT_KIND ? client : null;
+};
+
 export const hubConsented = (client: Pick<ConsentClient, 'authMethod'>) => client.authMethod !== null && CONSENTING_METHODS.has(client.authMethod);
 
 export function createAccountConsent({ clientOfToken, broadcast, now = Date.now }: AccountConsentDependencies) {
@@ -61,14 +67,7 @@ export function createAccountConsent({ clientOfToken, broadcast, now = Date.now 
   );
   const changed = () => broadcast({ type: ACCOUNT_CONSENT_EVENT, properties: {} });
 
-  const clientOf = async (req: Request) => {
-    const token = authorizationSchema.parse(req.headers.authorization);
-    return token ? clientOfToken(token, req) : null;
-  };
-  const hubOf = async (req: Request) => {
-    const client = await clientOf(req);
-    return client?.clientKind === HUB_CLIENT_KIND ? client : null;
-  };
+  const hubOf = (req: Request) => hubClientOf(req, clientOfToken);
   const allows = (client: ConsentClient) => hubConsented(client) || (() => {
     const entry = entries.get(client.id);
     return entry !== undefined && stateOf(entry) === 'allowed';

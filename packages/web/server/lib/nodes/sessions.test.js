@@ -20,14 +20,14 @@ const B = '0f0f0f0f0f0f';
 const node = (id, name) => ({ id, name, serverId: `srv-${id}`, source: 'ssh', routes: [], clientId: 'c', auto: true, satellite: [], addedAt: '', lastSeenAt: null, last: null });
 const record = (id, directory) => ({ id, title: id, location: { directory, project: { id: 'x', directory } }, secret: 'dropped' });
 
-const standIn = ({ lists, reach = {}, route = 'ssh', known = [node(A, 'island'), node(B, 'box')], blocked = false, holds = {}, paged = false }) => {
+const standIn = ({ lists, reach = {}, route = 'ssh', known = [node(A, 'island'), node(B, 'box')], blocked = false, holds = {}, paged = false, satellites = {} }) => {
   const requests = [];
   const host = {
     known: async () => known,
     liveOf: (nodeId) => ({
       reach: reach[nodeId] ?? 'online',
       route,
-      status: { slots: { total: 2, busy: 1, free: 1 } },
+      status: { slots: { total: 2, busy: 1, free: 1 }, satellite: satellites[nodeId] },
       projects: [{ directory: '/home/me/repo', name: 'repo', identity: 'github.com/me/repo', defaultBranch: 'main', worktrees: [{ directory: '/home/me/repo-fix', branch: 'fix' }] }],
     }),
     request: async (nodeId, request) => {
@@ -88,6 +88,14 @@ describe('createNodeSessions', () => {
     ], logger: { warn: () => undefined } });
     const merged = await sessions.mergeSessionList({ data: [] });
     expect(merged.nodes[0].projects[0]).toMatchObject({ hubProjectDirectory: '/Users/me/repo', hubProjectDirectories: ['/Users/me/repo', '/Users/me/repo-copy'] });
+  });
+
+  it('marks only the checkout the machine keeps ready as starting sessions in a new worktree', async () => {
+    const { host } = standIn({ lists: {}, satellites: { [A]: [{ directory: '/home/me/repo' }], [B]: [{ directory: '/home/me/other' }] } });
+    const sessions = createNodeSessions({ host, hubHolds: async () => false, readHubProjects: async () => [], logger: { warn: () => undefined } });
+    const merged = await sessions.mergeSessionList({ data: [] });
+    expect(merged.nodes[0].projects[0]).toHaveProperty('startsInWorktree', true);
+    expect(merged.nodes[1].projects[0]).not.toHaveProperty('startsInWorktree');
   });
 
   it('lets the hub\'s own id win and the first machine hold an id, counting the other\'s conflict', async () => {
