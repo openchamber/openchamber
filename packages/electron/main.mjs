@@ -166,7 +166,7 @@ import {
 import { browserPanelKeyAction, browserPanelMouseAction, runBrowserPanelAction } from './browser-panel-navigation.mjs';
 import { isSpaceId, spaceIdOfPreviewPartition, spacePreviewPartition, spacePreviewProxyConfig } from './space-preview.mjs';
 import { attachWindowNavigationGuards } from './window-navigation-guards.mjs';
-import { createRelayDevTunnelBridge } from './relay-dev-tunnel.mjs';
+import { createRelayDevTunnelBridge, tunnelTargetOf } from './relay-dev-tunnel.mjs';
 import { parsePairingDeepLink } from './pairing-deep-link.mjs';
 import { INSTALL_LINK_TYPES, installLinkEvent, installLinkUrl, takePendingInstalls } from './install-links.mjs';
 import { attachRendererRecovery, takeSafeStart } from './renderer-recovery.mjs';
@@ -3701,12 +3701,11 @@ const handleInvoke = async (browserWindow, command, args = {}) => {
       const port = Number.isFinite(args.port) ? Math.trunc(args.port) : 0;
       if (!baseUrl) throw new Error('baseUrl is required');
       if (!(port > 0 && port <= 65535)) throw new Error('A valid port is required');
-      const spaceId = args.spaceId ?? null;
-      if (spaceId !== null && !isSpaceId(spaceId)) throw new Error('A valid space id is required');
+      const { upstream, spaceId } = tunnelTargetOf({ upstream: args.upstream ?? null, spaceId: args.spaceId ?? null });
 
       if (args.relay === true) {
         const targetKey = typeof args.targetKey === 'string' ? args.targetKey.trim() : '';
-        const opened = await relayDevTunnelBridge.open({ targetKey, remotePort: port, spaceId, webContents: browserWindow?.webContents });
+        const opened = await relayDevTunnelBridge.open({ targetKey, remotePort: port, upstream, webContents: browserWindow?.webContents });
         if (spaceId) await openSpacePreviewPort(spaceId, opened.localPort);
         return opened;
       }
@@ -3721,7 +3720,7 @@ const handleInvoke = async (browserWindow, command, args = {}) => {
       }
 
       const client = await getDevTunnelClient();
-      const result = await client.open({ baseUrl, port, headers, spaceId });
+      const result = await client.open({ baseUrl, port, headers, upstream });
       if (spaceId) await openSpacePreviewPort(spaceId, result.localPort);
       return { localPort: result.localPort, reused: result.reused, url: `http://openchamber-preview.localhost:${result.localPort}/` };
     }
@@ -3730,10 +3729,10 @@ const handleInvoke = async (browserWindow, command, args = {}) => {
       const baseUrl = typeof args.baseUrl === 'string' ? args.baseUrl.trim() : '';
       const port = Number.isFinite(args.port) ? Math.trunc(args.port) : 0;
       if (!baseUrl || !(port > 0)) return { closed: false };
-      const spaceId = isSpaceId(args.spaceId) ? args.spaceId : null;
+      const { upstream, spaceId } = tunnelTargetOf({ upstream: args.upstream ?? null, spaceId: args.spaceId ?? null });
       const client = await getDevTunnelClient();
-      const tunnel = client.list().find((entry) => entry.baseUrl === baseUrl && entry.remotePort === port && entry.spaceId === spaceId);
-      const closed = client.close({ baseUrl, port, spaceId });
+      const tunnel = client.list().find((entry) => entry.baseUrl === baseUrl && entry.remotePort === port && entry.upstream === upstream);
+      const closed = client.close({ baseUrl, port, upstream });
       if (closed && spaceId && tunnel) await closeSpacePreviewPort(spaceId, tunnel.localPort);
       return { closed };
     }

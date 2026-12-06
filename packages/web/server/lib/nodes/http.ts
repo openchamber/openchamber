@@ -1,8 +1,11 @@
 import { z } from 'zod';
 
-import type { Application, ExpressFactory, Response } from '../shared/http-contracts.js';
+import type { Application, ExpressFactory, Request, Response } from '../shared/http-contracts.js';
 import { NodeError, failureMessage } from './errors.js';
 import type { NodesHost } from './host.js';
+import { parseNodeKey } from './paths.js';
+import { PREVIEW_HOSTNAME } from './preview-listeners.js';
+import type { PreviewListeners } from './preview-listeners.js';
 import { NODE_ID } from './registry.js';
 
 export const NODES_ROUTE = '/api/openchamber/nodes';
@@ -14,6 +17,8 @@ const addSchema = z.discriminatedUnion('method', [
 ]);
 
 const patchSchema = z.object({ name: z.string().trim().min(1).max(80).optional(), auto: z.boolean().optional() });
+
+const previewSchema = z.object({ directory: z.string().min(1).max(4_096), port: z.number().int().min(1).max(65_535) });
 
 const STATUS_OF = new Map(Object.entries({
   invalid_link: 400,
@@ -46,10 +51,12 @@ const fail = (res: Response, error: Error) => {
   res.status(500).json({ error: failureMessage(error), code: 'nodes_failed' });
 };
 
-export function registerNodesRoutes(app: Application, { express, getHost, blockedMessage }: {
+export function registerNodesRoutes(app: Application, { express, getHost, blockedMessage, previews, isHubComputer }: {
   express: ExpressFactory;
   getHost: () => NodesHost | null;
   blockedMessage: string;
+  previews: PreviewListeners;
+  isHubComputer: (req: Request) => Promise<boolean>;
 }) {
   const withHost = (res: Response, work: (host: NodesHost) => Promise<void>) => {
     const host = getHost();
@@ -80,6 +87,30 @@ export function registerNodesRoutes(app: Application, { express, getHost, blocke
         ? { method: 'ssh', destination: request.destination, port: request.port, command: request.command || null, install: request.install === true }
         : request);
     res.status(result.updated ? 200 : 201).json(result);
+  }));
+
+  app.post(`${NODES_ROUTE}/preview-listeners`, express.json({ limit: '8kb' }), (req, res) => withHost(res, async (host) => {
+    if (!await isHubComputer(req)) {
+      res.status(403).json({ error: 'A machine\'s dev server opens in a browser tab only on the computer this OpenChamber runs on', code: 'preview_not_local' });
+      return;
+    }
+    const parsed = previewSchema.safeParse(req.body);
+    const nodeId = parsed.success ? parseNodeKey(parsed.data.directory)?.nodeId ?? null : null;
+    if (!parsed.success || nodeId === null) {
+      res.status(400).json({ error: 'Name a folder of a machine and a port', code: 'invalid_request' });
+      return;
+    }
+    if (!await host.isKnown(nodeId)) {
+      res.status(404).json({ error: 'There is no such machine', code: 'node_not_found' });
+      return;
+    }
+    const reach = host.reachOf(nodeId);
+    if (reach !== null && reach !== 'online' && reach !== 'checking') {
+      res.status(503).json({ error: 'The machine cannot be reached right now', code: 'node_unreachable' });
+      return;
+    }
+    const localPort = await previews.open(nodeId, parsed.data.port);
+    res.json({ url: `http://${PREVIEW_HOSTNAME}:${localPort}` });
   }));
 
   app.patch(`${NODES_ROUTE}/:id`, express.json({ limit: '8kb' }), (req, res) => withHost(res, async (host) => {

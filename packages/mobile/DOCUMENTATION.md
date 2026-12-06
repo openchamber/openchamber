@@ -55,7 +55,9 @@ and not in Settings (`lib/mobileWorkspaceTabs.ts`).
 - A loopback URL resolves to an app-owned TCP listener on `127.0.0.1`, one per
   remote port. Each accepted connection is carried by the renderer over the
   authenticated `/api/dev-tunnel` WebSocket, through the relay when the
-  connection is a relay one. A relay runtime counts as remote whatever base URL
+  connection is a relay one. A space's or another machine's dev server is the
+  same tunnel with that upstream's root as `directory` in its path
+  (`/spaces/<id>`, `/nodes/<id>`), one listener per upstream and port. A relay runtime counts as remote whatever base URL
   it names: on the phone it is the shell's own `https://localhost`.
 - Native code moves opaque bytes only (Android `MobileDevTunnelPlugin`,
   ServerSocket; iOS `MobileDevTunnel.swift`, NWListener). Nothing rewrites the

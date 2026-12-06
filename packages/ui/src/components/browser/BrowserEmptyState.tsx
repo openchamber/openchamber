@@ -20,9 +20,8 @@ import { useSessionUIStore } from '@/sync/session-ui-store';
 import { clearAnnouncedDevServers, useAnnouncedDevServers } from '@/lib/browser/announcedServers';
 import { browserUrlLabel, isLoopbackUrl } from '@/lib/browser/url';
 import { runningProjectActionPreviewUrls, useTerminalStore } from '@/stores/useTerminalStore';
-import { isRemoteWebLoopbackUrl, isSpaceUnreachableFromHere } from '@/lib/browser/devTunnel';
+import { isPreviewUnreachableFromHere, isRemoteWebLoopbackUrl, tunnelsInThisBrowser } from '@/lib/browser/devTunnel';
 import { spaceIdOfLocation } from '@/lib/locations/location';
-import { isCapacitorApp } from '@/lib/platform';
 import { isMobileSurfaceRuntime } from '@/lib/runtimeSurface';
 import { useSpaceMarkLabel } from '@/lib/spaces/space-mark';
 import { useSpaceDirectoryStopped } from '@/lib/spaces/spaces-store';
@@ -41,7 +40,7 @@ const pathLabel = (url: string): string => {
 
 const REFRESH_INTERVAL_MS = 2_000;
 
-const isUnreachableFromHere = (directory: string): boolean => !isCapacitorApp() && isRemoteWebLoopbackUrl('http://localhost', directory);
+const isUnreachableFromHere = (directory: string): boolean => isRemoteWebLoopbackUrl('http://localhost', directory) && !tunnelsInThisBrowser('http://localhost', directory);
 
 export const BrowserEmptyState: React.FC<{
   onOpen: (url: string) => void;
@@ -53,7 +52,7 @@ export const BrowserEmptyState: React.FC<{
   const announced = useAnnouncedDevServers(directory);
   const actionUrls = useTerminalStore(useShallow((state) => runningProjectActionPreviewUrls(state.sessions, directory)));
   const [remoteOnly] = React.useState(() => isUnreachableFromHere(directory));
-  const [spaceUnreachable] = React.useState(() => isSpaceUnreachableFromHere(directory));
+  const [previewUnreachable] = React.useState(() => isPreviewUnreachableFromHere(directory));
   const insideSpace = spaceIdOfLocation(directory) !== null;
   const spaceMark = useSpaceMarkLabel(directory);
   const spaceStopped = useSpaceDirectoryStopped(directory);
@@ -130,7 +129,7 @@ export const BrowserEmptyState: React.FC<{
               ? t('contextPanel.browser.devServers.justStarted')
               : t('contextPanel.browser.devServers.title')}
           </span>
-          {!spaceUnreachable && visibleCandidates.some((candidate) => unreachableHere(candidate.url)) ? (
+          {!previewUnreachable && visibleCandidates.some((candidate) => unreachableHere(candidate.url)) ? (
             <span className="shrink-0 px-2 pb-1 typography-micro text-muted-foreground">
               {t('contextPanel.browser.devServers.remoteOnly')}
             </span>
@@ -184,12 +183,12 @@ export const BrowserEmptyState: React.FC<{
                             <Icon name="global" className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
                           )}
                           <span className="min-w-0 truncate typography-ui-label" dir="auto">{title}</span>
-                          {spaceUnreachable ? (
+                          {previewUnreachable ? (
                             <span
                               className="shrink-0 text-muted-foreground"
                               role="img"
-                              aria-label={t('contextPanel.browser.devServers.spaceOnlyDesktop')}
-                              title={t('contextPanel.browser.devServers.spaceOnlyDesktop')}
+                              aria-label={t(insideSpace ? 'contextPanel.browser.devServers.spaceOnlyDesktop' : 'contextPanel.browser.devServers.machineOnlyApps')}
+                              title={t(insideSpace ? 'contextPanel.browser.devServers.spaceOnlyDesktop' : 'contextPanel.browser.devServers.machineOnlyApps')}
                             >
                               <Icon name="computer" className="size-3.5" aria-hidden="true" />
                             </span>

@@ -373,6 +373,28 @@ describe('git batch answers', () => {
   });
 });
 
+describe('dev server answers', () => {
+  it('lists a machine\'s dev servers with each process folder as a key of that machine', async () => {
+    machine.answer = () => ({
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ servers: [
+        { port: 5173, url: 'http://localhost:5173/', command: 'node', pid: 7, directory: '/Users/me/app', page: { title: 'App', icon: null } },
+        { port: 8080, url: 'http://localhost:8080/', command: 'java', pid: 8 },
+      ] }),
+    });
+    try {
+      const answer = await send(`/api/dev-servers?directory=${encodeURIComponent(key('/Users/me/app'))}`);
+      expect(new URL(machine.seen[0].url, 'http://machine').searchParams.get('directory')).toBe('/Users/me/app');
+      const { servers } = answer.json();
+      expect(servers[0]).toEqual({ port: 5173, url: 'http://localhost:5173/', command: 'node', pid: 7, directory: key('/Users/me/app'), page: { title: 'App', icon: null } });
+      expect(servers[1]).toEqual({ port: 8080, url: 'http://localhost:8080/', command: 'java', pid: 8 });
+    } finally {
+      machine.answer = null;
+    }
+  });
+});
+
 describe('bodies', () => {
   const directory = `directory=${encodeURIComponent(key('/a'))}`;
 

@@ -1,4 +1,4 @@
-/** Other machines in this window: their works and sections in the sidebar, their status, and the machine choice for a new session. */
+/** Other machines in this window: their works and sections in the sidebar, their status, the machine choice for a new session, and their dev servers in the browser panel. */
 export const machinesInWindowI18n = {
   en: {
     "chat.chatInput.machines.sendFirst": "not there yet",
@@ -17,6 +17,9 @@ export const machinesInWindowI18n = {
     "chat.chatInput.machines.unavailableShort": "{machine} (not reachable)",
     "chat.chatInput.machines.worktreeQuickOn": "Quick worktree on {machine}",
     "chat.chatInput.machines.worktreeCustomOn": "New worktree on {machine}…",
+    "contextPanel.browser.devServers.machineOnlyApps": "Opens in the desktop or phone app",
+    "contextPanel.browser.machineLoopback.title": "{url} runs on another machine",
+    "contextPanel.browser.machineTunnelFailedHint": "{url} runs on another machine, and the connection to it could not be opened. Nothing from this computer is shown here.",
   },
   de: {
     "chat.chatInput.machines.sendFirst": "noch nicht dort",
@@ -35,6 +38,9 @@ export const machinesInWindowI18n = {
     "chat.chatInput.machines.unavailableShort": "{machine} (nicht erreichbar)",
     "chat.chatInput.machines.worktreeQuickOn": "Schneller Worktree auf {machine}",
     "chat.chatInput.machines.worktreeCustomOn": "Neuer Worktree auf {machine}…",
+    "contextPanel.browser.devServers.machineOnlyApps": "Öffnet sich in der Desktop- oder Handy-App",
+    "contextPanel.browser.machineLoopback.title": "{url} läuft auf einer anderen Maschine",
+    "contextPanel.browser.machineTunnelFailedHint": "{url} läuft auf einer anderen Maschine, und die Verbindung dorthin konnte nicht geöffnet werden. Hier wird nichts von diesem Computer angezeigt.",
   },
   fr: {
     "chat.chatInput.machines.sendFirst": "pas encore là-bas",
@@ -53,6 +59,9 @@ export const machinesInWindowI18n = {
     "chat.chatInput.machines.unavailableShort": "{machine} (injoignable)",
     "chat.chatInput.machines.worktreeQuickOn": "Worktree rapide sur {machine}",
     "chat.chatInput.machines.worktreeCustomOn": "Nouveau worktree sur {machine}…",
+    "contextPanel.browser.devServers.machineOnlyApps": "S'ouvre dans l'app de bureau ou sur téléphone",
+    "contextPanel.browser.machineLoopback.title": "{url} tourne sur une autre machine",
+    "contextPanel.browser.machineTunnelFailedHint": "{url} tourne sur une autre machine, et la connexion vers elle n'a pas pu être ouverte. Rien de cet ordinateur n'est affiché ici.",
   },
   nl: {
     "chat.chatInput.machines.sendFirst": "nog niet daar",
@@ -71,6 +80,9 @@ export const machinesInWindowI18n = {
     "chat.chatInput.machines.unavailableShort": "{machine} (niet bereikbaar)",
     "chat.chatInput.machines.worktreeQuickOn": "Snelle worktree op {machine}",
     "chat.chatInput.machines.worktreeCustomOn": "Nieuwe worktree op {machine}…",
+    "contextPanel.browser.devServers.machineOnlyApps": "Opent in de desktop- of telefoonapp",
+    "contextPanel.browser.machineLoopback.title": "{url} draait op een andere machine",
+    "contextPanel.browser.machineTunnelFailedHint": "{url} draait op een andere machine en de verbinding ermee kon niet worden geopend. Er wordt hier niets van deze computer getoond.",
   },
   es: {
     "chat.chatInput.machines.sendFirst": "aún no está allí",
@@ -89,6 +101,9 @@ export const machinesInWindowI18n = {
     "chat.chatInput.machines.unavailableShort": "{machine} (no disponible)",
     "chat.chatInput.machines.worktreeQuickOn": "Worktree rápido en {machine}",
     "chat.chatInput.machines.worktreeCustomOn": "Nuevo worktree en {machine}…",
+    "contextPanel.browser.devServers.machineOnlyApps": "Se abre en la app de escritorio o del teléfono",
+    "contextPanel.browser.machineLoopback.title": "{url} se ejecuta en otra máquina",
+    "contextPanel.browser.machineTunnelFailedHint": "{url} se ejecuta en otra máquina y no se pudo abrir la conexión con ella. Aquí no se muestra nada de este ordenador.",
   },
   ja: {
     "chat.chatInput.machines.sendFirst": "まだありません",
@@ -107,6 +122,9 @@ export const machinesInWindowI18n = {
     "chat.chatInput.machines.unavailableShort": "{machine}（接続できません）",
     "chat.chatInput.machines.worktreeQuickOn": "{machine} にクイックワークツリー",
     "chat.chatInput.machines.worktreeCustomOn": "{machine} に新しいワークツリー…",
+    "contextPanel.browser.devServers.machineOnlyApps": "デスクトップアプリまたはスマホアプリで開きます",
+    "contextPanel.browser.machineLoopback.title": "{url} は別のマシンで動作しています",
+    "contextPanel.browser.machineTunnelFailedHint": "{url} は別のマシンで動作していて、そこへの接続を開けませんでした。このコンピューターのものはここに表示されません。",
   },
   'pt-BR': {
     "chat.chatInput.machines.sendFirst": "ainda não está lá",
@@ -125,6 +143,9 @@ export const machinesInWindowI18n = {
     "chat.chatInput.machines.unavailableShort": "{machine} (inacessível)",
     "chat.chatInput.machines.worktreeQuickOn": "Worktree rápida em {machine}",
     "chat.chatInput.machines.worktreeCustomOn": "Nova worktree em {machine}…",
+    "contextPanel.browser.devServers.machineOnlyApps": "Abre no app para desktop ou celular",
+    "contextPanel.browser.machineLoopback.title": "{url} roda em outra máquina",
+    "contextPanel.browser.machineTunnelFailedHint": "{url} roda em outra máquina e não foi possível abrir a conexão com ela. Nada deste computador é mostrado aqui.",
   },
   uk: {
     "chat.chatInput.machines.sendFirst": "там ще немає",
@@ -143,6 +164,9 @@ export const machinesInWindowI18n = {
     "chat.chatInput.machines.unavailableShort": "{machine} (недоступна)",
     "chat.chatInput.machines.worktreeQuickOn": "Швидкий worktree на {machine}",
     "chat.chatInput.machines.worktreeCustomOn": "Новий worktree на {machine}…",
+    "contextPanel.browser.devServers.machineOnlyApps": "Відкривається в десктопному або мобільному застосунку",
+    "contextPanel.browser.machineLoopback.title": "{url} працює на іншій машині",
+    "contextPanel.browser.machineTunnelFailedHint": "{url} працює на іншій машині, і з'єднання з нею не вдалося відкрити. Тут не показано нічого з цього комп'ютера.",
   },
   ko: {
     "chat.chatInput.machines.sendFirst": "아직 없음",
@@ -161,6 +185,9 @@ export const machinesInWindowI18n = {
     "chat.chatInput.machines.unavailableShort": "{machine} (연결 불가)",
     "chat.chatInput.machines.worktreeQuickOn": "{machine}에 빠른 worktree",
     "chat.chatInput.machines.worktreeCustomOn": "{machine}에 새 worktree…",
+    "contextPanel.browser.devServers.machineOnlyApps": "데스크톱 앱이나 휴대폰 앱에서 열립니다",
+    "contextPanel.browser.machineLoopback.title": "{url}은(는) 다른 머신에서 실행 중입니다",
+    "contextPanel.browser.machineTunnelFailedHint": "{url}은(는) 다른 머신에서 실행 중이며 그 머신으로의 연결을 열 수 없었습니다. 이 컴퓨터의 내용은 여기에 표시되지 않습니다.",
   },
   pl: {
     "chat.chatInput.machines.sendFirst": "jeszcze go tam nie ma",
@@ -179,6 +206,9 @@ export const machinesInWindowI18n = {
     "chat.chatInput.machines.unavailableShort": "{machine} (nieosiągalna)",
     "chat.chatInput.machines.worktreeQuickOn": "Szybki worktree na {machine}",
     "chat.chatInput.machines.worktreeCustomOn": "Nowy worktree na {machine}…",
+    "contextPanel.browser.devServers.machineOnlyApps": "Otwiera się w aplikacji desktopowej lub na telefonie",
+    "contextPanel.browser.machineLoopback.title": "{url} działa na innej maszynie",
+    "contextPanel.browser.machineTunnelFailedHint": "{url} działa na innej maszynie i nie udało się otworzyć połączenia z nią. Nic z tego komputera nie jest tu pokazywane.",
   },
   'zh-CN': {
     "chat.chatInput.machines.sendFirst": "那里还没有",
@@ -197,6 +227,9 @@ export const machinesInWindowI18n = {
     "chat.chatInput.machines.unavailableShort": "{machine}（无法连接）",
     "chat.chatInput.machines.worktreeQuickOn": "在 {machine} 上快速创建工作树",
     "chat.chatInput.machines.worktreeCustomOn": "在 {machine} 上新建工作树…",
+    "contextPanel.browser.devServers.machineOnlyApps": "在桌面应用或手机应用中打开",
+    "contextPanel.browser.machineLoopback.title": "{url} 运行在另一台机器上",
+    "contextPanel.browser.machineTunnelFailedHint": "{url} 运行在另一台机器上，无法打开到它的连接。这里不会显示这台电脑上的任何内容。",
   },
   'zh-TW': {
     "chat.chatInput.machines.sendFirst": "那裡還沒有",
@@ -215,6 +248,9 @@ export const machinesInWindowI18n = {
     "chat.chatInput.machines.unavailableShort": "{machine}（無法連線）",
     "chat.chatInput.machines.worktreeQuickOn": "在 {machine} 上快速建立 worktree",
     "chat.chatInput.machines.worktreeCustomOn": "在 {machine} 上新增 worktree…",
+    "contextPanel.browser.devServers.machineOnlyApps": "在桌面應用程式或手機應用程式中開啟",
+    "contextPanel.browser.machineLoopback.title": "{url} 在另一台機器上執行",
+    "contextPanel.browser.machineTunnelFailedHint": "{url} 在另一台機器上執行，無法開啟到它的連線。這裡不會顯示這台電腦上的任何內容。",
   },
   tr: {
     "chat.chatInput.machines.sendFirst": "henüz orada değil",
@@ -233,6 +269,9 @@ export const machinesInWindowI18n = {
     "chat.chatInput.machines.unavailableShort": "{machine} (erişilemiyor)",
     "chat.chatInput.machines.worktreeQuickOn": "{machine} üzerinde hızlı worktree",
     "chat.chatInput.machines.worktreeCustomOn": "{machine} üzerinde yeni worktree…",
+    "contextPanel.browser.devServers.machineOnlyApps": "Masaüstü veya telefon uygulamasında açılır",
+    "contextPanel.browser.machineLoopback.title": "{url} başka bir makinede çalışıyor",
+    "contextPanel.browser.machineTunnelFailedHint": "{url} başka bir makinede çalışıyor ve ona bağlantı açılamadı. Burada bu bilgisayardan hiçbir şey gösterilmiyor.",
   },
   ar: {
     "chat.chatInput.machines.sendFirst": "ليس هناك بعد",
@@ -251,6 +290,9 @@ export const machinesInWindowI18n = {
     "chat.chatInput.machines.unavailableShort": "{machine} (غير متاح)",
     "chat.chatInput.machines.worktreeQuickOn": "شجرة عمل سريعة على {machine}",
     "chat.chatInput.machines.worktreeCustomOn": "شجرة عمل جديدة على {machine}…",
+    "contextPanel.browser.devServers.machineOnlyApps": "يُفتح في تطبيق سطح المكتب أو الهاتف",
+    "contextPanel.browser.machineLoopback.title": "{url} يعمل على جهاز آخر",
+    "contextPanel.browser.machineTunnelFailedHint": "{url} يعمل على جهاز آخر، وتعذّر فتح الاتصال به. لا يُعرض هنا أي شيء من هذا الحاسوب.",
   },
   he: {
     "chat.chatInput.machines.sendFirst": "עדיין לא שם",
@@ -269,5 +311,8 @@ export const machinesInWindowI18n = {
     "chat.chatInput.machines.unavailableShort": "{machine} (לא זמין)",
     "chat.chatInput.machines.worktreeQuickOn": "עץ עבודה מהיר ב-{machine}",
     "chat.chatInput.machines.worktreeCustomOn": "עץ עבודה חדש ב-{machine}…",
+    "contextPanel.browser.devServers.machineOnlyApps": "נפתח באפליקציית שולחן העבודה או בטלפון",
+    "contextPanel.browser.machineLoopback.title": "{url} רץ על מחשב אחר",
+    "contextPanel.browser.machineTunnelFailedHint": "{url} רץ על מחשב אחר, ולא ניתן היה לפתוח אליו חיבור. שום דבר מהמחשב הזה לא מוצג כאן.",
   },
 };
