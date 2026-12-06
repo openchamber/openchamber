@@ -722,7 +722,7 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
     if (ownWork && !parentSessionID) throw new OpenChamberControlError('ownWork needs a calling session to nest the new session under', 400);
     const returnResult = input.returnResult === true
       || (ownWork && input.returnResult === undefined && input.wait !== true && Boolean(dispatchResults) && Boolean(asNonEmptyString(input.prompt)));
-    const delivery = returnResult ? assertReturnResult(action, input, parentSessionID) : null;
+    let delivery = returnResult ? assertReturnResult(action, input, parentSessionID) : null;
     let directory = asNonEmptyString(input.directory) || (!input.projectId ? asNonEmptyString(contextDirectory) : null);
     if (sessionID && action !== 'session.create' && !asNonEmptyString(input.directory) && !input.projectId) {
       const resolvedSessionDirectory = await resolveSessionDirectory(sessionID);
@@ -769,23 +769,22 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
     } else {
       if (!sessionID) throw new OpenChamberControlError('sessionId is required', 400);
       if (action === 'session.send') {
-        result = await sessionService.send(sessionID, payload);
+        const { resumedOwnWork, ...sent } = parentSessionID
+          ? await sessionService.send(sessionID, payload, parentSessionID)
+          : await sessionService.send(sessionID, payload);
+        result = sent;
+        if (resumedOwnWork && input.returnResult === undefined && input.wait !== true && dispatchResults) {
+          delivery = assertReturnResult(action, input, parentSessionID);
+        }
       } else {
         result = await sessionService.fork(sessionID, payload);
       }
     }
-    if (delivery) {
-      const publicResult = { ...result, resultDelivery: await scheduleResultDelivery(result, delivery, startedAt) };
-      delete publicResult.baselineAssistantMessageId;
-      delete publicResult.baselineIdleRecordId;
-      return publicResult;
-    }
-    if (input.wait !== true) {
-      const publicResult = { ...result };
-      delete publicResult.baselineAssistantMessageId;
-      delete publicResult.baselineIdleRecordId;
-      return publicResult;
-    }
+    const publicResult = { ...result };
+    delete publicResult.baselineAssistantMessageId;
+    delete publicResult.baselineIdleRecordId;
+    if (delivery) return { ...publicResult, resultDelivery: await scheduleResultDelivery(result, delivery, startedAt) };
+    if (input.wait !== true) return publicResult;
     const client = await getClient(result.directory);
     const status = await waitForIdle({
       client,
@@ -797,13 +796,10 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
       startedAt,
       signal,
     });
-    const publicResult: SessionActionResult & { sessionStatus: typeof status } = { ...result, sessionStatus: status };
-    delete publicResult.baselineAssistantMessageId;
-    delete publicResult.baselineIdleRecordId;
     if (input.lastAssistant === true) {
       publicResult.lastAssistantMessage = (await sessionMessages(client, result.sessionId, 'assistant', 1))[0] || null;
     }
-    return publicResult;
+    return { ...publicResult, sessionStatus: status };
   };
 
   const browserAction = async (browserControl: NonNullable<ControlDependencies['browserControl']>, action: string, input: ControlInput, signal: AbortSignal | undefined, contextDirectory: ControlInput['directory'], contextSessionId: string | undefined) => {
