@@ -171,24 +171,25 @@ describe('session runtime', () => {
     expect(Object.keys(runtime.getPendingBlockingRequestsSnapshot())).toEqual(['session-1']);
   });
 
-  it('drops pending requests when the session is deleted or OpenCode restarts', () => {
+  it('drops deleted sessions and keeps machine requests through a local OpenCode restart', () => {
     const runtime = createSessionRuntime({
       writeSseEvent() {},
       getNotificationClients: () => new Set(),
       broadcastEvent: () => {},
     });
     runtimes.push(runtime);
-    const ask = (sessionID, id) => runtime.processOpenCodeSsePayload({
+    const ask = (sessionID, id, spaceId) => runtime.processOpenCodeSsePayload({
       type: 'permission.asked', properties: { id, sessionID, action: 'edit', resources: [], metadata: {} },
-    });
+    }, { spaceId });
 
     ask('session-1', 'perm-1');
     ask('session-2', 'perm-2');
     runtime.processOpenCodeSsePayload({ type: 'session.deleted', properties: { sessionID: 'session-1', info: { id: 'session-1' } } });
     expect(Object.keys(runtime.getPendingBlockingRequestsSnapshot())).toEqual(['session-2']);
 
+    ask('machine-session', 'perm-machine', 'a1b2c3d4e5f6');
     runtime.interruptBusySessionsAfterRestart();
-    expect(runtime.getPendingBlockingRequestsSnapshot()).toEqual({});
+    expect(Object.keys(runtime.getPendingBlockingRequestsSnapshot())).toEqual(['machine-session']);
   });
 
   it('broadcasts status changes through the shared broadcaster', () => {

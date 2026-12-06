@@ -147,7 +147,7 @@ export function createNodeEventSources({ host, sessions, hub, broadcastUiEvent, 
     },
     onPending(nodeId, pending, readStartedAt) {
       seedPending(nodeId, Object.fromEntries(Object.entries(pending).filter(([sessionId]) => index.sessionDropCode(keyOf(nodeId), sessionId) === null)), readStartedAt);
-      broadcastUiEvent({ type: 'openchamber:session-statuses-ready', properties: {} });
+      broadcastUiEvent({ type: 'openchamber:session-statuses-ready', properties: { nodeId } });
     },
     control: {
       path: NODE_CONTROL_PATH,

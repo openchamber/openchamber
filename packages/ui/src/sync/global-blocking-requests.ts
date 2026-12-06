@@ -3,6 +3,7 @@ import type { SyncEvent } from '@/lib/opencode/events';
 import { normalizeProjectPath } from '@/lib/projectResolution';
 import type { FormRequest, PermissionRequest } from '@/lib/opencode/model';
 import type { HostSessionStatusSnapshot } from '@/lib/opencode/session-status';
+import { nodeIdOfLocation } from '@/lib/locations/location';
 import { traitsOf } from '@/lib/locations/traits';
 import { collectSessionAndAncestorIds } from './global-session-status';
 import { promoteSessionAttentionOrdering } from './session-ordering';
@@ -17,6 +18,8 @@ export type PendingBlockingRequests = {
   forms: readonly BlockingFormRequest[];
   pages: readonly BlockingPageRequest[];
 };
+
+export type HostBlockingSnapshotScope = { all: boolean; machines: Set<string> };
 
 type GlobalBlockingRequestsState = {
   bySession: ReadonlyMap<string, PendingBlockingRequests>;
@@ -270,18 +273,25 @@ const withHostRequests = <T extends { id: string }>(
   sessionId: string,
   current: readonly T[] | undefined,
   host: readonly T[] | undefined,
+  beforeRead?: readonly T[],
 ): readonly T[] => {
   const indexed = current ?? EMPTY;
+  const kept = beforeRead?.length
+    ? indexed.filter((request) => !beforeRead.includes(request) || host?.some(({ id }) => id === request.id))
+    : indexed;
   const missing = (host ?? EMPTY).filter(({ id }) => (
-    !settledRequests.has(settledKey(kind, sessionId, id)) && !indexed.some((request) => request.id === id)
+    !settledRequests.has(settledKey(kind, sessionId, id)) && !kept.some((request) => request.id === id)
   ));
-  return missing.length === 0 ? indexed : [...indexed, ...missing];
+  if (missing.length > 0) return [...kept, ...missing];
+  return kept.length === indexed.length ? indexed : kept;
 };
 
 export const readHostBlockingRequestsSnapshot = async (
   read: () => Promise<HostSessionStatusSnapshot | null>,
   resolveDirectory: (sessionId: string) => string | null,
+  scope?: HostBlockingSnapshotScope,
 ): Promise<HostSessionStatusSnapshot | null> => {
+  const before = useGlobalBlockingRequestsStore.getState().bySession;
   const changes = new Map<string, Map<string, BlockingPageRequest | null> | null>();
   const observe = (event: WaitingPageEvent): void => {
     const sessionId = event.properties.sessionID;
@@ -309,6 +319,9 @@ export const readHostBlockingRequestsSnapshot = async (
       const current = state.bySession.get(sessionId);
       const directory = current?.directory ?? resolveDirectory(sessionId);
       if (!directory) continue;
+      const nodeId = scope?.machines.size ? nodeIdOfLocation(directory) : null;
+      const machine = nodeId !== null && scope?.machines.has(nodeId);
+      if (scope?.all === false && !machine) continue;
       const ownServer = traitsOf(directory).ownServer;
       const entry = pending[sessionId];
       const known = ownServer ? current?.pages ?? EMPTY : complete ? entry?.pages ?? EMPTY : [...current?.pages ?? EMPTY, ...entry?.pages ?? EMPTY];
@@ -319,14 +332,15 @@ export const readHostBlockingRequestsSnapshot = async (
       }
       const nextPages = [...pagesById.values()];
       const pages = current && JSON.stringify(current.pages) === JSON.stringify(nextPages) ? current.pages : nextPages;
-      const permissions = withHostRequests('permissions', sessionId, current?.permissions, entry?.permissions);
-      const forms = withHostRequests('forms', sessionId, current?.forms, entry?.forms);
+      const previous = complete && machine ? before.get(sessionId) : undefined;
+      const permissions = withHostRequests('permissions', sessionId, current?.permissions, entry?.permissions, previous?.permissions);
+      const forms = withHostRequests('forms', sessionId, current?.forms, entry?.forms, previous?.forms);
       if (current && pages === current.pages && permissions === current.permissions && forms === current.forms) continue;
       if (!current && permissions.length === 0 && forms.length === 0 && pages.length === 0) continue;
       reducer.write(sessionId, { directory: normalizeDirectory(directory), permissions, forms, pages });
     }
     reducer.publish();
-    if (complete) hostPendingSnapshotObserved = true;
+    if (complete && scope?.all !== false) hostPendingSnapshotObserved = true;
     return snapshot;
   } finally {
     pageSnapshotObservers.delete(observe);

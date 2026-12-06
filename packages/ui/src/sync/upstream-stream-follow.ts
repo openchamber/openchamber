@@ -4,13 +4,14 @@ import { getRuntimeKey } from "@/lib/runtime-switch"
 import { isSpaceStopped, refreshSpacesJourney, useSpacesStore } from "@/lib/spaces/spaces-store"
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore"
 import { useMessageQueueStore } from "@/stores/messageQueueStore"
+import { reseedGlobalSessionStatusFromHost } from "./host-session-status-seed"
 import type { UpstreamStream } from "./upstream-stream"
 
-const refreshDirectoriesOf = (belongs: (directory: string) => boolean, extra: string | null | undefined): void => {
+const refreshDirectoriesOf = (belongs: (directory: string) => boolean, extra: string | null | undefined) => {
   const directories = Array.from(useGlobalSessionsStore.getState().sessionsByDirectory.keys()).filter(belongs)
   if (extra) directories.push(extra)
   if (directories.length === 0) return
-  void useGlobalSessionsStore.getState().refreshSessionsForDirectories(directories).catch(() => undefined)
+  return useGlobalSessionsStore.getState().refreshSessionsForDirectories(directories)
 }
 
 const followSpaceStream = ({ spaceId, status }: Extract<UpstreamStream, { kind: "space" }>): void => {
@@ -24,19 +25,22 @@ const followSpaceStream = ({ spaceId, status }: Extract<UpstreamStream, { kind: 
     }
     return
   }
-  refreshDirectoriesOf((directory) => spaceIdOfLocation(directory) === spaceId, useSpacesStore.getState().spaces.get(spaceId)?.directory)
+  void refreshDirectoriesOf((directory) => spaceIdOfLocation(directory) === spaceId, useSpacesStore.getState().spaces.get(spaceId)?.directory)?.catch(() => undefined)
 }
 
-const followNodeStream = ({ nodeId, status }: Extract<UpstreamStream, { kind: "node" }>): void => {
+const followNodeStream = ({ nodeId, status }: Extract<UpstreamStream, { kind: "node" }>, runtimeKey: string): void => {
   useNodesStore.getState().noteStream(nodeId, status)
-  void useGlobalSessionsStore.getState().refreshSessionHead().catch(() => undefined)
+  const head = useGlobalSessionsStore.getState().refreshSessionHead().catch(() => undefined)
   if (status !== "connected") return
-  refreshDirectoriesOf((directory) => nodeIdOfLocation(directory) === nodeId, null)
+  const directories = refreshDirectoriesOf((directory) => nodeIdOfLocation(directory) === nodeId, null)
+  void Promise.all([head, directories]).then(() => {
+    if (runtimeKey === getRuntimeKey()) return reseedGlobalSessionStatusFromHost()
+  }).catch(() => undefined)
   void useMessageQueueStore.getState().refreshUpstreamQueue(`node:${nodeId}`)
 }
 
 export const followUpstreamStream = (stream: UpstreamStream, runtimeKey: string): void => {
   if (runtimeKey !== getRuntimeKey()) return
   if (stream.kind === "space") followSpaceStream(stream)
-  else followNodeStream(stream)
+  else followNodeStream(stream, runtimeKey)
 }

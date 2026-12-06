@@ -579,8 +579,9 @@ export const createSessionRuntime = <Client>({
       }
     }
 
-    pendingRequestsBySession.clear();
-    pendingAskedAt.clear();
+    for (const sessionId of pendingRequestsBySession.keys()) {
+      if (!isolatedSessionIds.has(sessionId)) forgetPendingRequests(sessionId);
+    }
     turnStarts.clear();
     turnStartReads.clear();
     const eventId = `opencode-restart-${Date.now()}`;

@@ -52,6 +52,7 @@ interface Source {
 
 const STATUS_TIMEOUT_MS = 10_000;
 const MAX_STATUS_BYTES = 4 * 1024 * 1024;
+const STATUS_RETRY_DELAYS_MS = [250, 500];
 
 const RECONNECT_BASE_MS = 1_000;
 export const RECONNECT_CAP_MS = 60_000;
@@ -60,7 +61,11 @@ export const reconnectDelayAfter = (failures: number) => Math.min(RECONNECT_CAP_
 const liveStatusSchema = z.object({ status: z.enum(['busy', 'idle']) });
 const requestSchema = z.record(z.string(), z.json());
 const pendingSchema = z.record(z.string(), z.object({ permissions: z.array(requestSchema).default([]), forms: z.array(requestSchema).default([]) }));
-const statusSchema = z.object({ sessions: z.record(z.string(), z.unknown()).default({}), pending: pendingSchema.optional().catch(undefined) }).passthrough();
+const statusSchema = z.object({
+  sessions: z.record(z.string(), z.unknown()).default({}),
+  pending: pendingSchema.optional().catch(undefined),
+  complete: z.boolean().optional(),
+}).passthrough();
 
 export type UpstreamPending = z.infer<typeof pendingSchema>;
 
@@ -85,7 +90,7 @@ export function createUpstreamEventSources({ logTag, describe, request, eventPat
   const sources = new Map<string, Source>();
   const summary = <Cause>(error: Cause) => errorCodeOf(error) ?? (error instanceof Error ? error.message : String(error));
 
-  const seedStatus = async (key: string) => {
+  const seedStatus = async (key: string, isCurrent: () => boolean) => {
     const readStartedAt = Date.now();
     const response = await request(key, { path: statusPath, headers: { accept: 'application/json' }, timeoutMs: STATUS_TIMEOUT_MS });
     if (response.statusCode !== 200) {
@@ -93,13 +98,31 @@ export function createUpstreamEventSources({ logTag, describe, request, eventPat
       throw new Error(`status ${response.statusCode}`);
     }
     const parsed = statusSchema.safeParse(JSON.parse(await readCappedText(response.body, MAX_STATUS_BYTES)));
-    if (!parsed.success) return;
+    if (!isCurrent() || !parsed.success) return;
+    if (onPending && parsed.data.complete === false) throw new Error('status snapshot is incomplete');
     for (const [sessionID, state] of Object.entries(parsed.data.sessions)) {
       const live = liveStatusSchema.safeParse(state);
       if (!live.success) continue;
       onStatus(key, { type: 'session.status', data: { sessionID, status: { type: live.data.status } } });
     }
     if (parsed.data.pending) onPending?.(key, parsed.data.pending, readStartedAt);
+  };
+
+  const seedStatusWithRetry = async (key: string, isCurrent: () => boolean) => {
+    for (let attempt = 0; isCurrent(); attempt += 1) {
+      try {
+        await seedStatus(key, isCurrent);
+        return;
+      } catch (error) {
+        if (!isCurrent()) return;
+        const delay = STATUS_RETRY_DELAYS_MS[attempt];
+        if (delay === undefined) {
+          logger.warn?.(`${logTag} could not read the status of ${describe(key)}: ${summary(error)}`);
+          return;
+        }
+        await new Promise<void>((resolve) => setTimeout(resolve, delay));
+      }
+    }
   };
 
   const fetchInside = (key: string, path: string): UpstreamFetch => async (_url, { headers, signal }) => {
@@ -144,6 +167,7 @@ export function createUpstreamEventSources({ logTag, describe, request, eventPat
     if (sources.has(key)) return;
     const controller = new AbortController();
     const source: Source = { failures: 0, everConnected: false, reader: null, controller, stateReaders: [] };
+    let connection = 0;
     source.reader = createUpstreamSseReader({
       signal: controller.signal,
       fetchImpl: fetchInside(key, eventPath),
@@ -155,9 +179,11 @@ export function createUpstreamEventSources({ logTag, describe, request, eventPat
         const wasReady = source.everConnected;
         source.everConnected = true;
         onConnect(key, wasReady);
-        seedStatus(key).catch((error) => logger.warn?.(`${logTag} could not read the status of ${describe(key)}: ${summary(error)}`));
+        const connected = ++connection;
+        void seedStatusWithRetry(key, () => !controller.signal.aborted && connected === connection);
       },
       onDisconnect({ reason }) {
+        connection += 1;
         source.failures += 1;
         if (source.everConnected && reason !== 'stopped') onDisconnect(key);
       },
