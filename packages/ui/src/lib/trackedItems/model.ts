@@ -15,13 +15,15 @@ export type TrackedThread<Kind extends TrackedThreadKind = TrackedThreadKind> = 
   number: number;
   accountId?: string;
 };
-export type TrackedWorkItem = { provider: string; kind: 'work-item'; identifier: string };
+export type TrackedWorkItem = { provider: string; kind: 'work-item'; identifier: string; instance?: string };
 export type TrackedItem = TrackedThread<'pull'> | TrackedThread<'issue'> | TrackedThread<'discussion'> | TrackedWorkItem;
 
 export const isTrackedWorkItem = (item: TrackedItem): item is TrackedWorkItem => item.kind === 'work-item';
 
 export const trackedItemKey = (item: TrackedItem): string => {
-  if (isTrackedWorkItem(item)) return `${item.provider}|${item.identifier.toUpperCase()}`;
+  if (isTrackedWorkItem(item)) return item.instance
+    ? `${item.provider}|${item.instance.toLowerCase()}|${item.identifier.toUpperCase()}`
+    : `${item.provider}|${item.identifier.toUpperCase()}`;
   const thread = `${item.kind}|${joinProjectPath(item.owner, item.repo)}#${item.number}`.toLowerCase();
   const account = item.accountId ? `@${item.accountId}` : '';
   return `${item.provider}|${item.instance.toLowerCase()}|${thread}${account}`;
@@ -104,7 +106,12 @@ const trackedItemSchema = z.union([
   z.preprocess((value) => {
     const legacy = legacyWorkItemSchema.safeParse(value);
     return legacy.success ? { ...legacy.data, kind: 'work-item' } : value;
-  }, z.object({ provider: trackerProviderIdSchema, kind: z.literal('work-item'), identifier: z.string().min(1) })),
+  }, z.object({
+    provider: trackerProviderIdSchema,
+    kind: z.literal('work-item'),
+    identifier: z.string().min(1),
+    instance: z.string().min(1).optional().catch(undefined),
+  })),
   z.preprocess((value) => {
     const legacy = legacyGitHubThreadSchema.safeParse(value);
     return legacy.success ? { ...legacy.data, instance: 'github.com' } : value;

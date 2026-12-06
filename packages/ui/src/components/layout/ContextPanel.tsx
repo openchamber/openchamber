@@ -197,7 +197,7 @@ const NO_TRACKED: TrackedItem[] = [];
 
 const trackedItemOfLink = (url: string, urls: RepositoryUrlMatcher, trackerUrls: TrackerUrlMatcher): TrackedItem | null => {
   const tracker = trackerUrls(url);
-  if (tracker) return workItem(tracker.provider, tracker.identifier);
+  if (tracker) return workItem(tracker.provider, tracker.identifier, tracker.instance);
   const thread = urls.match(url);
   return thread ? repositoryThread(thread.kind, thread) : null;
 };

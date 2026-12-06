@@ -51,7 +51,7 @@ function trackedThreadOf(
 }
 
 const trackedWorkItemOf = (item: TrackerItemSummary): TrackedWorkItem | null => (
-    isSettledTrackerState(item.state?.category) ? null : workItem(item.provider, item.identifier)
+    isSettledTrackerState(item.state?.category) ? null : workItem(item.provider, item.identifier, item.instance)
 );
 
 type PullPatch = Partial<Pick<RepositoryChangeRequestReference, 'state' | 'draft' | 'title' | 'headSha' | 'base'>>;

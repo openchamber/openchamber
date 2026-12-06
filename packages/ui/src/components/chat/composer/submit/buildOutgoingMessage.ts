@@ -40,7 +40,7 @@ export type ComposerContextReference =
     | { kind: 'repository-issue'; provider?: SourceControlProvider; number: number; title: string; url: string; contextText: string }
     | { kind: 'repository-discussion'; provider: SourceControlProvider; number: number; title: string; url: string; contextText: string }
     | { kind: 'change-request'; provider: SourceControlProvider; number: number; title: string; url: string; sourceLinks?: string[]; context: string }
-    | { kind: 'tracker-item'; provider: string; identifier: string; title: string; url: string; contextText: string }
+    | { kind: 'tracker-item'; provider: string; identifier: string; title: string; url: string; instance?: string; contextText: string }
     | {
         kind: 'guest';
         providerId: string;
@@ -173,8 +173,10 @@ export function buildComposerContext(input: ComposerContextInput): QueuedContext
                 break;
             }
             case 'tracker-item': {
-                const { provider, identifier, title, url, contextText } = reference;
-                attach(createContextPart({ kind: 'tracker-item', provider, identifier, title, url }, contextText));
+                const { provider, identifier, title, url, instance, contextText } = reference;
+                const payload: Extract<ContextPartPayload, { kind: 'tracker-item' }> = { kind: 'tracker-item', provider, identifier, title, url };
+                if (instance) payload.instance = instance;
+                attach(createContextPart(payload, contextText));
                 break;
             }
             case 'guest': {

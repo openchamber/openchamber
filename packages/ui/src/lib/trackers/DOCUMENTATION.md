@@ -138,6 +138,12 @@ on the source-control side (`lib/source-control/`).
   is null until a user-selected server is connected, and token and OAuth-client
   inputs supply an instance only before the tracker has a server. Token inputs
   carry a username for Basic auth. Built-in trackers omit connect information.
+  A tracker with several saved sites still shows that one-site form: the
+  server closes over the active account's site, or the one saved client, or
+  the typed origin. `providers()` names each site's accounts separately, and a
+  URL match carries its `instance` so a link opens on the server it belongs to.
+  A session comment keeps the instance its session started on, even after the
+  active account switches sites.
 - Every API call names its tracker, and unsupported capability actions reject.
   `providers()` rejects on failure so an unavailable server cannot erase the
   registry as an authoritative empty list. Session comments remain off until
@@ -216,3 +222,7 @@ provider describe a tree deeper than the board ever nests, and would make the
 mapping and start-in filters depend on walking it. The flat ref is enough for
 the scope menu, and `containerTree.ts` still handles the missing parents,
 cycles and duplicates a provider may send.
+
+### Why Add account asks for the site again
+
+A tracker with `multipleAccounts` may keep its accounts on different servers: two Jira sites, each with its own token. The form therefore offers the site field every time it adds an account, prefilled with the active account's server, and sends the typed origin with the token or the browser sign-in. The account list shows the site when the accounts differ, and the board picker does the same, because the same person and the same workspace name can appear on both sites. A tracker without `multipleAccounts` still shows one site and the server refuses another.

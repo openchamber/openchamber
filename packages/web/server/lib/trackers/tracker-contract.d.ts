@@ -7,6 +7,7 @@ export type TrackerPerson = { name: string | null; avatarUrl: string | null };
 
 export type TrackerItemSummary = {
   provider: TrackerProviderId;
+  instance?: string;
   id: string;
   identifier: string;
   title: string;
@@ -47,11 +48,13 @@ export type TrackerListOptions = {
   people?: TrackerPeopleFilter;
   priority?: TrackerPriorityFilter;
   containerId?: string | null;
+  instance?: string | undefined;
 };
 
 export type TrackerAccount = {
   id: string;
   name: string | null;
+  instance?: string | null;
   user?: TrackerPerson | null;
   current: boolean;
   authorizedAt?: number | null;
@@ -64,6 +67,7 @@ export type TrackerConnectInfo = {
   instance: string | null;
   instances: { kind: 'fixed'; origin: string } | { kind: 'user'; label: string; placeholder?: string };
   hasClient: boolean;
+  clients?: string[];
   redirectUri: string | null;
 };
 
@@ -92,7 +96,7 @@ export type TrackerDescriptor = {
     hostAccess: boolean;
   };
   stateFilters: readonly string[];
-  urlPatterns: readonly { host: string; path: string; query?: { name: string } }[];
+  urlPatterns: readonly { host: string; path: string; query?: { name: string }; origin?: string }[];
   identifierPattern: string;
 };
 
@@ -103,7 +107,7 @@ export type TrackerMappingView = {
 export type TrackerMappingRequest = { defaultProjectPath: unknown; containerProjectPaths: object };
 export type TrackerPreferences = { sessionComments: boolean };
 export type TrackerSessionStatusKind = 'started' | 'completed' | 'failure';
-export type TrackerSessionStatusInput = { kind: TrackerSessionStatusKind; sessionId: string; identifier?: string; sessionOrigin?: string };
+export type TrackerSessionStatusInput = { kind: TrackerSessionStatusKind; sessionId: string; identifier?: string; instance?: string; sessionOrigin?: string };
 export type TrackerSessionStatusResult = Connected<{ posted?: boolean; skipped?: string; commentId?: string }>;
 
 export type TrackerRuntimeEvent = {
@@ -124,9 +128,10 @@ export interface TrackerSessionStatusRuntime {
 
 export type TrackerAccountsView = {
   instance: string | null;
-  accounts: Array<{ id: string; login: string | null; name?: string; avatarUrl?: string; connectedAt: number; status: 'valid' | 'invalid'; invalidReason?: string; method: 'oauth' | 'token' }>;
+  accounts: Array<{ id: string; login: string | null; instance: string; name?: string; avatarUrl?: string; connectedAt: number; status: 'valid' | 'invalid'; invalidReason?: string; method: 'oauth' | 'token' }>;
   activeAccountId: string | null;
   hasClient: boolean;
+  clients: string[];
 };
 
 export interface TrackerImplementation {
@@ -140,11 +145,11 @@ export interface TrackerImplementation {
     completeAuthorization?(input: { code: string; state: string; error: string; errorDescription: string }): Promise<TrackerAccountsView>;
   };
   list(options: TrackerListOptions): Promise<Connected<{ items: TrackerItemSummary[]; cursor: string | null; hasMore: boolean }>>;
-  get(id: string): Promise<Connected<{ item: TrackerItem | null }>>;
-  states(containerId: string): Promise<Connected<{ states: TrackerWorkflowState[] }>>;
-  updateState(input: { id: string; stateId: string }): Promise<Connected<{ item: TrackerItem | null }>>;
-  liveSummaries(identifiers: string[]): Promise<Connected<{ items: TrackerLiveSummaryWire[] }>>;
-  matchUrl(url: string): string | null;
+  get(id: string, instance?: string | undefined): Promise<Connected<{ item: TrackerItem | null }>>;
+  states(containerId: string, instance?: string | undefined): Promise<Connected<{ states: TrackerWorkflowState[] }>>;
+  updateState(input: { id: string; stateId: string; instance?: string | undefined }): Promise<Connected<{ item: TrackerItem | null }>>;
+  liveSummaries(identifiers: string[], instance?: string | undefined): Promise<Connected<{ items: TrackerLiveSummaryWire[] }>>;
+  matchUrl(url: string): { identifier: string; instance?: string | null } | null;
   mapping?: {
     get(): Promise<Connected<TrackerMappingView>>;
     set(input: TrackerMappingRequest): Promise<Connected<TrackerMappingView>>;
