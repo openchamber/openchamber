@@ -373,6 +373,26 @@ describe('apns runtime relay mode (default)', () => {
       expect(roomy).toHaveBeenCalledTimes(2);
     });
 
+    it('gives an attempt near the deadline only the time left, and a send without one the full 15 s', async () => {
+      const runtime = createApnsRuntime(makeDeps());
+      vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ ok: true })));
+      await runtime.addOrUpdateApnsToken('s1', 'tokenA');
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      vi.useFakeTimers({ toFake: ['setTimeout', 'Date'] });
+      const timeouts = vi.spyOn(AbortSignal, 'timeout');
+
+      vi.stubGlobal('fetch', vi.fn().mockRejectedValueOnce(refused()).mockResolvedValueOnce(jsonResponse({ results: [{ token: 'tokenA', ok: true }] })));
+      const sending = runtime.sendApnsToAllUiSessions({ title: 't', body: 'b' }, { deadlineAt: Date.now() + 7_000 });
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(await sending).toBe(true);
+      expect(timeouts.mock.calls.map(([ms]) => ms)).toEqual([7_000, 2_000]);
+
+      timeouts.mockClear();
+      vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ results: [{ token: 'tokenA', ok: true }] })));
+      expect(await runtime.sendApnsToAllUiSessions({ title: 't', body: 'b' })).toBe(true);
+      expect(timeouts.mock.calls.map(([ms]) => ms)).toEqual([15_000]);
+    });
+
     it('does not send again when the relay may have the request', async () => {
       const runtime = createApnsRuntime(makeDeps());
       vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ ok: true })));

@@ -1,8 +1,6 @@
-import type { Socket } from 'node:net';
-
 import { z } from 'zod';
 
-import { openRelaySocket } from './relay-socket.js';
+import { openRelayWire } from './relay-wire.js';
 
 import { createClientHandshake } from './client-handshake.js';
 import type { ClientHandshake } from './client-handshake.js';
@@ -102,42 +100,6 @@ export const openGlobalWebSocket = (url: string): TunnelWireSocket => {
   };
   ws.onclose = (event) => wire.onclose?.({ code: event.code, reason: event.reason });
   ws.onerror = () => wire.onerror?.();
-  return wire;
-};
-
-export const openRelayWire = (url: string): TunnelWireSocket => {
-  const ws = openRelaySocket(url);
-  let transport: Socket | null = null;
-  ws.once('upgrade', (response) => { transport = response.socket; });
-  const wire: TunnelWireSocket = {
-    get readyState() {
-      return ws.readyState;
-    },
-    get bufferedAmount() {
-      return ws.bufferedAmount;
-    },
-    send(data) {
-      ws.send(data);
-    },
-    close(code, reason) {
-      ws.close(code, reason);
-    },
-    terminate() {
-      if (transport && !transport.destroyed) transport.resetAndDestroy();
-      ws.terminate();
-    },
-    onopen: null,
-    onmessage: null,
-    onclose: null,
-    onerror: null,
-  };
-  ws.on('open', () => wire.onopen?.());
-  ws.on('message', (data: Buffer, isBinary) => {
-    if (isBinary) wire.onmessage?.({ data: new Uint8Array(data) });
-    else wire.onmessage?.({ data: data.toString('utf8') });
-  });
-  ws.on('close', (code, reason) => wire.onclose?.({ code, reason: reason.toString('utf8') }));
-  ws.on('error', () => wire.onerror?.());
   return wire;
 };
 
@@ -265,6 +227,14 @@ export const createRelayTunnelClient = (options: RelayTunnelClientOptions) => {
     url.searchParams.set('appVersion', options.appVersion);
     url.searchParams.set('platform', options.platform);
     return url.toString();
+  };
+
+  const dropWire = (wire: TunnelWireSocket) => {
+    try {
+      wire.terminate?.();
+    } catch {
+      return;
+    }
   };
 
   const retireWire = (wire: TunnelWireSocket) => {
@@ -430,7 +400,7 @@ export const createRelayTunnelClient = (options: RelayTunnelClientOptions) => {
           if (channelObj.dead) return;
           if (leftAt !== null && wireFlushed() >= leftAt) return;
           if (Date.now() >= deadline) {
-            wire.terminate?.();
+            dropWire(wire);
             failAttemptLocal(new Error('relay could not deliver a stream abort'));
             return;
           }

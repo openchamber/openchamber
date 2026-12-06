@@ -5,7 +5,8 @@ import { z } from 'zod';
 
 import { isEnterpriseMode } from '../../enterprise-mode.js';
 import { pinnedRelayUrl } from '../../relay/service.js';
-import { RelayClientCloseCode, createRelayTunnelClient, openRelayWire } from '../../relay/tunnel-client.js';
+import { RelayClientCloseCode, createRelayTunnelClient } from '../../relay/tunnel-client.js';
+import { openRelayWire } from '../../relay/relay-wire.js';
 import type { RelayTunnelClient, RelayTunnelClientOptions, RelayTunnelStatus } from '../../relay/tunnel-client.js';
 import { NodeError, failureMessage } from '../errors.js';
 import type { RelayRoute } from '../registry.js';

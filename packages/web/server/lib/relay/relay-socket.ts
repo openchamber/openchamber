@@ -1,6 +1,6 @@
 import http from 'node:http';
 import https from 'node:https';
-import { isIPv4 } from 'node:net';
+import { isIPv4, isIPv6 } from 'node:net';
 
 import { WebSocket, type ClientOptions } from 'ws';
 
@@ -8,19 +8,41 @@ import { resolveOutboundProxyEnv } from '../outbound-proxy.js';
 
 const ipv4ToInt = (ip: string) => ip.split('.').reduce((total, part) => total * 256 + Number(part), 0);
 
+interface BypassEntry {
+  host: string;
+  port: string | null;
+}
+
+const BRACKETED = /^\[([^\]]+)\](?::(\d+))?$/;
+
+const parseBypassEntry = (entry: string): BypassEntry => {
+  const bracketed = BRACKETED.exec(entry);
+  if (bracketed) return { host: bracketed[1] ?? '', port: bracketed[2] ?? null };
+  if (isIPv6(entry)) return { host: entry, port: null };
+  const separator = entry.lastIndexOf(':');
+  if (separator === -1 || !/^\d+$/.test(entry.slice(separator + 1))) return { host: entry, port: null };
+  return { host: entry.slice(0, separator), port: entry.slice(separator + 1) };
+};
+
+const hostMatches = (host: string, pattern: string) => {
+  if (pattern === '*' || pattern === host) return true;
+  if (pattern.startsWith('.') && (host === pattern.slice(1) || host.endsWith(pattern))) return true;
+  if (pattern.startsWith('*.') && host.endsWith(pattern.slice(1))) return true;
+  if (!pattern.includes('-') || !isIPv4(host)) return false;
+  const [start = '', end = ''] = pattern.split('-').map((part) => part.trim());
+  return isIPv4(start) && isIPv4(end) && ipv4ToInt(host) >= ipv4ToInt(start) && ipv4ToInt(host) <= ipv4ToInt(end);
+};
+
 export const relayDialBypassesProxy = (url: string, noProxy: string) => {
   const parsed = new URL(url);
   const host = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase();
   if (host === 'localhost' || host === '::1' || (isIPv4(host) && host.startsWith('127.'))) return true;
-  const hostWithPort = `${host}:${parsed.port || (parsed.protocol === 'wss:' ? '443' : '80')}`;
+  const port = parsed.port || (parsed.protocol === 'wss:' ? '443' : '80');
   return noProxy.split(',').some((raw) => {
     const entry = raw.trim().toLowerCase();
-    if (entry === '*' || entry === host || entry === hostWithPort) return true;
-    if (entry.startsWith('.') && (host === entry.slice(1) || host.endsWith(entry))) return true;
-    if (entry.startsWith('*.') && host.endsWith(entry.slice(1))) return true;
-    if (!entry.includes('-') || !isIPv4(host)) return false;
-    const [start = '', end = ''] = entry.split('-').map((part) => part.trim());
-    return isIPv4(start) && isIPv4(end) && ipv4ToInt(host) >= ipv4ToInt(start) && ipv4ToInt(host) <= ipv4ToInt(end);
+    if (!entry) return false;
+    const parsedEntry = parseBypassEntry(entry);
+    return (parsedEntry.port === null || parsedEntry.port === port) && hostMatches(host, parsedEntry.host);
   });
 };
 
