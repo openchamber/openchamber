@@ -102,6 +102,7 @@ export const listenTunnel = async ({
       pendingBytes = 0;
       sockets.delete(socket);
       try { socket.destroy(); } catch { void 0; }
+      try { upstream?.resume(); } catch { void 0; }
       try { upstream?.close(); } catch { void 0; }
       onConnectionClosed?.();
     }

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import http from 'node:http';
 import net from 'node:net';
-import WebSocket from 'ws';
+import WebSocket, { WebSocketServer } from 'ws';
 
 import { createDevTunnelClient, listenTunnel } from './client.js';
 import { createDevTunnelRuntime, isDevTunnelPath } from './runtime.js';
@@ -480,4 +480,44 @@ describe('the browser side of a tunnel connection', () => {
 
     expect(await readAfter(listener.localPort, dropped)).toBeLessThan(total);
   });
+});
+
+describe('closing a stalled download', () => {
+  test('lets the remote socket close at once when the browser leaves while the machine was held back', async () => {
+    const server = http.createServer();
+    const sockets = trackSockets(server);
+    const wss = new WebSocketServer({ noServer: true });
+    server.on('upgrade', (req, socket, head) => wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws)));
+    const port = await listen(server);
+    started.push(async () => {
+      for (const ws of wss.clients) ws.terminate();
+      wss.close();
+      await stopServer(server, sockets)();
+    });
+    let markStalled;
+    const stalled = new Promise((resolve) => { markStalled = resolve; });
+    let markClosed;
+    const remoteClosed = new Promise((resolve) => { markClosed = resolve; });
+    const chunk = Buffer.alloc(64 * 1024, 0x61);
+    wss.on('connection', (ws) => {
+      ws.on('close', () => markClosed());
+      const pump = () => {
+        if (ws.readyState !== ws.OPEN) return;
+        if (ws.bufferedAmount < 16 * 1024 * 1024) ws.send(chunk);
+        else markStalled();
+        setImmediate(pump);
+      };
+      pump();
+    });
+
+    const client = createDevTunnelClient({ logger: { warn: () => {} } });
+    started.push(() => client.closeAll());
+    const { localPort } = await client.open({ baseUrl: `http://127.0.0.1:${port}`, port: 4000 });
+    const browser = net.connect({ host: '127.0.0.1', port: localPort }, () => browser.pause());
+    browser.on('error', () => undefined);
+
+    await stalled;
+    browser.destroy();
+    await remoteClosed;
+  }, 10_000);
 });

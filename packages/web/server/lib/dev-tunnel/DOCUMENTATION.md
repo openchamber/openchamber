@@ -102,7 +102,9 @@ and what made it fragile per framework.
   browser is queued, the tunnel reader is paused until the socket drains. A
   remote end that cannot be paused (a relay socket) is bounded instead: a
   browser more than 8 MiB behind is dropped, so a stalled tab cannot grow the
-  listener's memory.
+  listener's memory. A connection that ends while the remote end is paused resumes it
+  before asking it to close, so the close handshake is read at once instead of
+  waiting out the WebSocket's 30-second close timeout.
 - A dev server inside an isolated space or on another machine is reached the
   same way, with an upstream key (`host`, `space:<id>`, `node:<id>`): the
   client dials `/api/dev-tunnel` with the root of that upstream as its
