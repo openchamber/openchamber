@@ -40,6 +40,7 @@ export interface NodeDispatcherNodes {
 export interface NodeDispatcherSessions {
   holderOf(sessionId: string): string | null;
   confirmHolder(sessionId: string): Promise<string | null>;
+  findHolder?(sessionId: string): Promise<string | null>;
   isConflicting(sessionId: string): boolean;
 }
 
@@ -64,6 +65,12 @@ export const describeNodeFailure = <Failure,>(error: Failure): UpstreamFailure =
 };
 
 const outsideNode: UpstreamFailure = { status: 400, code: 'directory_outside_node', message: 'A request to a machine may name directories of that machine only.' };
+
+const unknownSessionIdOf = (req: DirectoryRequest, url: URL, sessions: NodeDispatcherSessions) => {
+  if (!url.pathname.toLowerCase().startsWith('/api/') || requestedDirectories(req, url).length > 0) return null;
+  const sessionId = SESSION_ID_ROUTE.exec(url.pathname)?.[1];
+  return sessionId && sessions.holderOf(sessionId) === null ? sessionId : null;
+};
 
 export const nodeRouteOf = (req: DirectoryRequest, url: URL, sessions: NodeDispatcherSessions): NodeRoute => {
   if (!url.pathname.toLowerCase().startsWith('/api/')) return null;
@@ -192,9 +199,21 @@ export function createNodeDispatcher({ nodes, sessions, maxBodyBytes = MAX_TRANS
     if (refuseRepeatedDirectoryHeader(req, res, url.pathname)) return;
     const route = nodeRouteOf(req, url, sessions);
     if (route === null) {
-      next();
+      const unknownId = unknownSessionIdOf(req, url, sessions);
+      if (unknownId === null || !sessions.findHolder) {
+        next();
+        return;
+      }
+      void sessions.findHolder(unknownId).catch(() => null).then((holder) => {
+        if (holder === null) next();
+        else forward(req, res, next, url, { kind: 'node', nodeId: holder, sessionId: unknownId });
+      });
       return;
     }
+    forward(req, res, next, url, route);
+  };
+
+  const forward = (...[req, res, next, url, route]: [...Parameters<RequestHandler>, URL, Exclude<NodeRoute, null>]) => {
     if (route.kind === 'refused') {
       answerFailure(res, route.failure.status, route.failure.code, route.failure.message);
       return;

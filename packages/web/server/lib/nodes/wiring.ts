@@ -236,7 +236,7 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
         close: () => undefined,
       },
     },
-    sessions: { holderOf: sessions.holderOf, confirmHolder: sessions.confirmHolder, isConflicting: (sessionId) => sessions.holderOf(sessionId) !== null && isSpaceSessionId(sessionId) },
+    sessions: { holderOf: sessions.holderOf, confirmHolder: sessions.confirmHolder, findHolder: sessions.findHolder, isConflicting: (sessionId) => sessions.holderOf(sessionId) !== null && isSpaceSessionId(sessionId) },
   });
   const events = createNodeEventSources({
     host,

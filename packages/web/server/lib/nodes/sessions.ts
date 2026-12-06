@@ -30,6 +30,8 @@ const NOT_ON_HUB_MEMORY = 10_000;
 const HUB_PROBE_MS = 1_500;
 const HUB_LOOKUP_MS = 5_000;
 const UNKNOWN_OWNER_MS = 30_000;
+const FORCED_LIST_GAP_MS = 1_000;
+const NOWHERE_MS = 5_000;
 
 const nextCursorSchema = z.string().min(1);
 const MACHINE_PATH = /^(?:\/|[A-Za-z]:\/)/;
@@ -229,6 +231,42 @@ export function createNodeSessions({ host, readHubProjects, hubHolds, hubProbeMs
     return holderOf(sessionId);
   };
 
+  let forcedRead: Promise<void> | null = null;
+  let forcedAt = -Infinity;
+  const readListsNow = () => {
+    if (forcedRead) return forcedRead;
+    if (now() - forcedAt < FORCED_LIST_GAP_MS) return Promise.resolve();
+    forcedAt = now();
+    forcedRead = host.known().then(async (nodes) => {
+      for (const node of nodes) readAt.delete(node.id);
+      await Promise.all(nodes.map(refresh));
+    }).catch(() => undefined).finally(() => { forcedRead = null; });
+    return forcedRead;
+  };
+
+  const nowhereUntil = new Map<string, number>();
+  const findHolder = async (sessionId: string) => {
+    const known = holderOf(sessionId);
+    if (known !== null || index.isHostSessionId(sessionId) || host.isBlocked()) return known;
+    if ((nowhereUntil.get(sessionId) ?? -Infinity) > now() || (await host.known()).length === 0) return null;
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, hubProbeMs);
+      timer.unref?.();
+      void learnOwner(sessionId).then(() => {
+        clearTimeout(timer);
+        resolve();
+      });
+    });
+    if (index.isHostSessionId(sessionId) || !notOnHub.has(sessionId)) return null;
+    await readListsNow();
+    const holder = holderOf(sessionId);
+    if (holder === null) {
+      nowhereUntil.set(sessionId, now() + NOWHERE_MS);
+      if (nowhereUntil.size > NOT_ON_HUB_MEMORY) nowhereUntil.delete(nowhereUntil.keys().next().value ?? '');
+    }
+    return holder;
+  };
+
   const forget = (nodeId: string) => {
     index.forget(upstreamKeyOfNode(nodeId));
     readAt.delete(nodeId);
@@ -239,7 +277,7 @@ export function createNodeSessions({ host, readHubProjects, hubHolds, hubProbeMs
     unknownUntil.clear();
   };
 
-  return { index, mergeSessionList, holderOf, confirmHolder, forgetInconclusiveOwners, forget };
+  return { index, mergeSessionList, holderOf, confirmHolder, findHolder, forgetInconclusiveOwners, forget };
 }
 
 export type NodeSessions = ReturnType<typeof createNodeSessions>;

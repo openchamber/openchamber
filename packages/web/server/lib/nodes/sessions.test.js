@@ -215,4 +215,29 @@ describe('createNodeSessions', () => {
     expect(await sessions.confirmHolder('s1')).toBe(A);
     expect(asked).toBe(2);
   });
+  it('finds the machine of a session id it never listed when the hub does not hold it, and leaves hub ids alone', async () => {
+    const lists = { [A]: [], [B]: [] };
+    const { host, requests } = standIn({ lists });
+    let now = 0;
+    const onHub = new Set(['hub-own']);
+    const sessions = createNodeSessions({ host, hubHolds: async (id) => onHub.has(id), readHubProjects: async () => [], logger: { warn: () => undefined }, now: () => now });
+    await sessions.mergeSessionList({ data: [] });
+    lists[B] = [record('fresh', '/home/me/repo')];
+    expect(sessions.holderOf('fresh')).toBeNull();
+    expect(await sessions.findHolder('fresh')).toBe(B);
+    expect(await sessions.findHolder('hub-own')).toBeNull();
+    const before = requests.length;
+    expect(await sessions.findHolder('nowhere')).toBeNull();
+    expect(await sessions.findHolder('nowhere')).toBeNull();
+    expect(requests.length - before).toBeLessThanOrEqual(2);
+  });
+
+  it('asks nothing when the hub has no machines', async () => {
+    const { host, requests } = standIn({ lists: {}, known: [] });
+    let asked = 0;
+    const sessions = createNodeSessions({ host, hubHolds: async () => { asked += 1; return false; }, readHubProjects: async () => [], logger: { warn: () => undefined } });
+    expect(await sessions.findHolder('anything')).toBeNull();
+    expect(asked).toBe(0);
+    expect(requests).toHaveLength(0);
+  });
 });

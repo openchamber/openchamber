@@ -44,6 +44,7 @@ let machineServer;
 let hubServer;
 let hubUrl;
 let reach = 'online';
+const foundLater = new Map();
 const holders = new Map();
 const conflicts = new Set();
 const onHub = new Set();
@@ -75,6 +76,11 @@ beforeAll(async () => {
     sessions: {
       holderOf: (id) => holders.get(id) ?? null,
       confirmHolder: async (id) => (onHub.has(id) ? null : confirmed.get(id) ?? holders.get(id) ?? null),
+      findHolder: async (id) => {
+        const found = foundLater.get(id) ?? null;
+        if (found !== null) holders.set(id, found);
+        return found;
+      },
       isConflicting: (id) => conflicts.has(id),
     },
     logger: { warn: () => undefined },
@@ -148,6 +154,15 @@ describe('routing', () => {
     expect(machine.seen[0].url).toBe('/api/session/ses_remote/message');
     const local = await send('/api/session/ses_local/message');
     expect(local.status).toBe(299);
+  });
+
+  it('finds the machine of a session id the hub has not listed yet before it answers on the hub', async () => {
+    foundLater.set('ses_brand_new', NODE);
+    const answer = await send('/api/session/ses_brand_new/prompt', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: 'hi' }) });
+    expect(answer.status).toBe(200);
+    expect(machine.seen[0].url).toBe('/api/session/ses_brand_new/prompt');
+    const nowhere = await send('/api/session/ses_nowhere/message');
+    expect(nowhere.status).toBe(299);
   });
 
   it('routes OpenChamber\'s own per-session routes by the same owner', async () => {
