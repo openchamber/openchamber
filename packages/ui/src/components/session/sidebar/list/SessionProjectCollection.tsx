@@ -186,10 +186,10 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
   const { toggleGroup, toggleWork, toggleProject, setCollapsedActivities } = projectViewActions;
   const collection = useSessionProjectCollection({ knownDirectories: topology.knownDirectories, isVSCode: topology.isVSCode, isVisible: true, searchActive: view.isVisible && view.hasSessionSearchQuery, projectSortOrder: view.projectSortOrder });
   const authoritativeProjects = useGlobalSyncStore((state) => state.projects);
-  const { spaceList, spaceLabelById, liveSpaceIds, spacesByProject, machineWorks, machineNames } = useSidebarRemoteWorks(topology.projects, topology.isVSCode);
+  const { spaceList, spaceLabelById, liveSpaceIds, spacesByProject, machineWorks, machineNames, machineEvidence } = useSidebarRemoteWorks(topology.projects, topology.isVSCode);
   const ownership = React.useMemo(
-    () => createSessionOwnershipIndex(collection.sessions, topology.projects, topology.availableWorktreesByProject, topology.isVSCode, collection.archivedSessions, authoritativeProjects, spaceList, collection.nestedSessionOwners, machineWorks.ownership),
-    [authoritativeProjects, collection.archivedSessions, collection.nestedSessionOwners, collection.sessions, machineWorks.ownership, spaceList, topology.availableWorktreesByProject, topology.isVSCode, topology.projects],
+    () => createSessionOwnershipIndex(collection.sessions, topology.projects, topology.availableWorktreesByProject, topology.isVSCode, collection.archivedSessions, authoritativeProjects, spaceList, collection.nestedSessionOwners, machineWorks.ownership, machineEvidence),
+    [authoritativeProjects, collection.archivedSessions, collection.nestedSessionOwners, collection.sessions, machineEvidence, machineWorks.ownership, spaceList, topology.availableWorktreesByProject, topology.isVSCode, topology.projects],
   );
   const allSearchSessions = React.useMemo(() => [...collection.sessions, ...collection.chatSessions, ...collection.archivedSessions], [collection.sessions, collection.chatSessions, collection.archivedSessions]);
   const searchActive = view.isVisible && view.hasSessionSearchQuery;
@@ -226,8 +226,8 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
   const onSearchStatusChange = view.onSearchStatusChange;
   React.useEffect(() => { onSearchStatusChange(contentSearchStatus); }, [contentSearchStatus, onSearchStatusChange]);
   const searchOwnership = React.useMemo(() => searchActive
-    ? createSessionOwnershipIndex(allSearchSessions, topology.projects, topology.availableWorktreesByProject, topology.isVSCode, [], authoritativeProjects, spaceList, collection.nestedSessionOwners, machineWorks.ownership)
-    : null, [allSearchSessions, authoritativeProjects, collection.nestedSessionOwners, machineWorks.ownership, searchActive, spaceList, topology.availableWorktreesByProject, topology.isVSCode, topology.projects]);
+    ? createSessionOwnershipIndex(allSearchSessions, topology.projects, topology.availableWorktreesByProject, topology.isVSCode, [], authoritativeProjects, spaceList, collection.nestedSessionOwners, machineWorks.ownership, machineEvidence)
+    : null, [allSearchSessions, authoritativeProjects, collection.nestedSessionOwners, machineEvidence, machineWorks.ownership, searchActive, spaceList, topology.availableWorktreesByProject, topology.isVSCode, topology.projects]);
   const searchResultSessions = React.useMemo(() => {
     if (!searchActive) return [];
     const sessionsById = new Map(allSearchSessions.map((session) => [session.id, session]));

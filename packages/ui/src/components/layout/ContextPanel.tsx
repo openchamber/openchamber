@@ -14,11 +14,10 @@ import { trackerTargetOfUrl } from '@/components/sourceBoard/openTrackerItem';
 import { type RepositoryUrlMatcher, useRepositoryUrlMatcher } from '@/lib/source-control/repositoryUrlMatcher';
 import { type TrackerUrlMatcher, useTrackerUrlMatcher } from '@/lib/trackers/matchTrackerUrl';
 import { trackerPresentation } from '@/lib/trackers/presentation';
-import { isBrowserClientRuntime, isDesktopShell } from '@/lib/desktop';
+import { isDesktopShell } from '@/lib/desktop';
 import { getDisambiguatingFolders } from '@/lib/path-utils';
 import { getRelativePathLabel } from './contextPanelPaths';
 import { copyTextToClipboard } from '@/lib/clipboard';
-import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import { toast } from '@/components/ui';
 
 import { getSessionIDFromDedupeKey, useSessionTitleMap } from './contextPanelSessionTitles';
@@ -29,7 +28,7 @@ import { SubagentsPanel } from '@/components/chat/subagents/SubagentsPanel';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { useRepositoryReferenceProvider } from '@/components/references/referenceSources';
 import { useGuestSurfaces, useGuestTabsInScope } from '@/hooks/useGuestSurfaces';
-import { cn, getRevealLabelKey } from '@/lib/utils';
+import { cn } from '@/lib/utils';
 import { useI18n } from '@/lib/i18n';
 import { useBrowserFaviconStore } from '@/stores/useBrowserFaviconStore';
 import { useTrackedRecords } from '@/stores/useTrackedItemsStore';
@@ -72,6 +71,7 @@ import { isZoneExposed } from './zoneInteractiveContext';
 import { DockedPanelSurfaceContext } from '@/hooks/usePageColors';
 import { ContextZoneWindowButtons } from './ContextZoneWindowButtons';
 import { REPOSITORY_KIND_ICONS } from '@/components/references/referencePickerItems';
+import { ContextPanelRevealMenuItem } from './ContextPanelRevealMenuItem';
 
 const CONTEXT_PANEL_MIN_WIDTH = 320;
 const CONTEXT_CHAT_MIN_WIDTH = 320;
@@ -343,7 +343,6 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
   const layoutAnimationMs = useLayoutAnimationMs();
   const isVertical = geometry.axis === 'y';
   const { t, direction } = useI18n();
-  const { files, runtime } = useRuntimeAPIs();
   const isRtl = direction === 'rtl';
   const effectiveDirectory = useEffectiveDirectory() ?? '';
   const changeRequestTerm = useChangeRequestTerm(useRepositoryReferenceProvider(effectiveDirectory || null));
@@ -779,13 +778,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
               <ContextMenuItem onClick={() => copyPath(getRelativePathLabel(filePath, effectiveDirectory), true)}>
                 <Icon name="file-copy-2" className="me-2 size-4" /> {t('filesView.tree.menu.copyRelativePath')}
               </ContextMenuItem>
-              {files.revealPath && !isBrowserClientRuntime(runtime.platform) && (
-                <ContextMenuItem onClick={() => {
-                  void files.revealPath?.(filePath).catch(() => toast.error(t('sidebarFilesTree.toast.revealFailed')));
-                }}>
-                  <Icon name="folder-received" className="me-2 size-4" /> {t(getRevealLabelKey())}
-                </ContextMenuItem>
-              )}
+              <ContextPanelRevealMenuItem filePath={filePath} directory={effectiveDirectory} />
               <ContextMenuSeparator />
             </>
           )}
@@ -820,7 +813,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
         </>
       );
     },
-    [activeTab, closeTabsKeepingDrafts, directoryKey, effectiveDirectory, files, isRtl, runtime.platform, t, tabs, variant],
+    [activeTab, closeTabsKeepingDrafts, directoryKey, effectiveDirectory, isRtl, t, tabs, variant],
   );
 
   const handleTabDragOut = React.useCallback((tabId: string, isOutside: (point: { x: number; y: number }) => boolean) => {

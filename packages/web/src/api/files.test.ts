@@ -90,6 +90,16 @@ describe('createWebFilesAPI', () => {
     runtimeFetchMock.mockReset();
   });
 
+  it('reveals a folder of this computer on this computer while a machine session is open', async () => {
+    const { createWebFilesAPI } = await import('./files');
+    const api = createWebFilesAPI({ urls, getDirectory: () => '/nodes/f0f00f5875a1/home/me/app' });
+    runtimeFetchMock.mockReset();
+    runtimeFetchMock.mockImplementation(async () => Response.json({ success: true }));
+    await api.revealPath?.('/Users/me/local-project');
+    expect(runtimeFetchMock.mock.calls[0]?.[1]?.headers?.['x-opencode-directory']).toBe('/Users/me/local-project');
+    runtimeFetchMock.mockReset();
+  });
+
   it('preserves the directory permission failure contract', async () => {
     const { createWebFilesAPI } = await import('./files');
     const api = createWebFilesAPI({ urls, getDirectory: () => '/workspace' });

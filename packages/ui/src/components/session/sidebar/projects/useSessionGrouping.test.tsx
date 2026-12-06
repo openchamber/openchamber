@@ -421,4 +421,43 @@ describe('useSessionGrouping malformed hierarchy fallbacks', () => {
     expect(grandchildGroups.find((group) => group.isMain)?.sessions).toEqual([]);
     expect(grandchildGroups.find((group) => group.worktree)?.sessions).toEqual([]);
   });
+
+  test("a machine's checkout of a project of this computer is a work under it, named by the machine, and its worktree beside it with the machine's name", () => {
+    const island = 'a1b2c3d4e5f6';
+    const machineRoot = `/nodes/${island}/home/me/app`;
+    const machineWorktree = `/nodes/${island}/home/me/.wt/app-fix`;
+    const records = [
+      { ...session('local'), directory: '/workspace' },
+      { ...session('on-island'), directory: machineRoot, projectID: 'oc-app' },
+      { ...session('island-fix'), directory: machineWorktree, projectID: 'oc-app' },
+    ];
+    const nodeWorks = [{ nodeId: island, directory: machineRoot, projectDirectory: '/workspace' }];
+    const ownership = createSessionOwnershipIndex(records, [{ id: 'workspace', normalizedPath: '/workspace' }], new Map(), false, [], [], [], undefined, nodeWorks);
+    const state: GroupingCapture = {};
+    const Harness = () => {
+      state.buildGroupedSessions = useSessionGrouping({
+        homeDirectory: null,
+        worktreeMetadata: new Map(),
+        pinnedSessionIds: new Set(),
+        sessionOrderRanks: new Map(),
+        gitBranches: new Map(),
+        isVSCode: false,
+        sessionOwners: ownership.bySessionId,
+        machineWorksByProject: new Map([['/workspace', [{ nodeId: island, name: 'island', directory: machineRoot, worktree: false }]]]),
+        machineNames: new Map([[island, 'island']]),
+        sessionById: new Map(records.map((record) => [record.id, record])),
+        childrenMap: new Map(),
+        nestedSessionIds: new Set(),
+      }).buildGroupedSessions;
+      return null;
+    };
+    renderToStaticMarkup(React.createElement(I18nProvider, null, React.createElement(Harness)));
+    const groups = state.buildGroupedSessions?.(records, '/workspace', [], null, true) ?? [];
+    expect(groups.map((group) => [group.label, group.machine?.name ?? null, collectIds(group.sessions)])).toEqual([
+      ['project root', null, ['local']],
+      ['island', 'island', ['on-island']],
+      ['app-fix', 'island', ['island-fix']],
+    ]);
+  });
 });
+

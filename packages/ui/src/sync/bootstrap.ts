@@ -1,3 +1,4 @@
+import { directoryKeyOn, locationOf } from "@/lib/locations/location"
 import type { Project } from "@/lib/opencode/model"
 import { opencodeClient } from "@/lib/opencode/client"
 import { retry } from "./retry"
@@ -179,7 +180,7 @@ async function initializeDirectory(input: DirectoryBootstrapInput, sessions: Pro
       opencodeClient.getLocation(directory).then((location) => {
         commit({
           project: location.project.id,
-          path: { directory: location.directory, worktree: location.project.directory, home: g.path.home },
+          path: { directory: directoryKeyOn(locationOf(directory), location.directory), worktree: directoryKeyOn(locationOf(directory), location.project.directory), home: g.path.home },
         })
       }),
     ),

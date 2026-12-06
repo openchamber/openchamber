@@ -1,0 +1,42 @@
+import { describe, expect, test } from 'bun:test';
+import { createSessionOwnershipIndex } from '@/components/session/sidebar/sessions/sessionOwnership';
+import type { Session } from '@/lib/opencode/model';
+import { applyNodeMarks, machineProjectOfSession, parseNodeMarks, useNodesStore } from './nodes-store';
+
+const ID = 'a1b2c3d4e5f6';
+const root = (path: string) => `/nodes/${ID}${path}`;
+const session = (id: string, directory: string, projectID: string): Session => ({
+  id, directory, projectID, title: id, cost: 0,
+  tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } }, time: { created: 1, updated: 1 },
+});
+
+const sidebarAndPanel = (sessions: Session[], worktree: Session, listed: Session[] = [...sessions, worktree]) => {
+  const projects = [{ directory: root('/home/me/app'), path: '/home/me/app', name: 'app' }, { directory: root('/srv/app-copy'), path: '/srv/app-copy', name: 'app-copy' }];
+  applyNodeMarks(parseNodeMarks([{ id: ID, name: 'island', state: 'complete', conflicts: 0, reach: 'online', route: 'ssh', slots: null, projects }]));
+  const mark = useNodesStore.getState().nodes.get(ID) ?? null;
+  const sidebarProjects = projects.map((project) => ({ id: project.name, normalizedPath: project.directory }));
+  const nodeWorks = projects.map((project) => ({ nodeId: ID, directory: project.directory, projectDirectory: project.directory }));
+  const owner = createSessionOwnershipIndex(listed, sidebarProjects, new Map(), false, [], [], [], undefined, nodeWorks, [...sessions, worktree]).bySessionId.get(worktree.id);
+  useNodesStore.getState().resetForRuntimeSwitch();
+  return { sidebar: owner?.projectId ?? null, panel: machineProjectOfSession(mark, worktree, [...sessions, worktree])?.name ?? null };
+};
+
+describe('the project of a machine worktree outside every marked folder', () => {
+  const worktree = session('wt', root('/home/me/.wt/app-fix'), 'oc-app');
+
+  test('is the one marked project that holds sessions of the same OpenCode project, in the sidebar and the panel alike', () => {
+    expect(sidebarAndPanel([session('a', root('/home/me/app'), 'oc-app')], worktree)).toEqual({ sidebar: 'app', panel: 'app' });
+  });
+
+  test('is no project when two checkouts of the same repository both hold such sessions, in the sidebar and the panel alike', () => {
+    expect(sidebarAndPanel([
+      session('a', root('/home/me/app'), 'oc-app'),
+      session('b', root('/srv/app-copy/src'), 'oc-app'),
+    ], worktree)).toEqual({ sidebar: null, panel: null });
+  });
+
+  test('reads the same sessions in both places, also when the sidebar lists only some of them', () => {
+    expect(sidebarAndPanel([session('a', root('/home/me/app'), 'oc-app')], worktree, [worktree])).toEqual({ sidebar: 'app', panel: 'app' });
+  });
+});
+

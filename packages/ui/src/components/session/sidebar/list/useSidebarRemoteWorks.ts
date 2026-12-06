@@ -2,6 +2,7 @@ import React from 'react';
 
 import { useI18n } from '@/lib/i18n';
 import { useNodesStore, type NodeMark } from '@/lib/locations/nodes-store';
+import { useMachineSessionEvidence } from '@/lib/locations/useMachineSessionEvidence';
 import type { Session } from '@/lib/opencode/model';
 import { normalizePath } from '@/lib/pathNormalization';
 import { isSessionPinned } from '@/lib/sessionPins';
@@ -37,7 +38,8 @@ export const useSidebarRemoteWorks = (projects: readonly SidebarProject[], isVSC
   const hubProjectRoots = React.useMemo(() => new Set(projects.flatMap((project) => (project.machine ? [] : [project.normalizedPath]))), [projects]);
   const machineWorks = React.useMemo(() => machineWorksOf(machineNodes, hubProjectRoots), [hubProjectRoots, machineNodes]);
   const machineNames = React.useMemo(() => new Map(Array.from(machineNodes.values(), (node) => [node.id, node.name])), [machineNodes]);
-  return { spaceList, spaceLabelById, liveSpaceIds, spacesByProject, machineWorks, machineNames };
+  const machineEvidence = useMachineSessionEvidence(machineNodes.size > 0);
+  return { spaceList, spaceLabelById, liveSpaceIds, spacesByProject, machineWorks, machineNames, machineEvidence };
 };
 
 export const useMachineSections = (
