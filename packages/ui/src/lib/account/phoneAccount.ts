@@ -112,7 +112,8 @@ const updateFile = <T = void>(change: (file: PhoneFile) => { file: PhoneFile; re
     const current = data ? parseStored(data) : EMPTY;
     if (data && !current) await writeItem(`${STORAGE_KEY}.unreadable`, data);
     const { file, result } = change(current ?? EMPTY);
-    await writeItem(STORAGE_KEY, JSON.stringify(file));
+    const serialized = JSON.stringify(file);
+    if (serialized !== (data || JSON.stringify(EMPTY))) await writeItem(STORAGE_KEY, serialized);
     return result;
   });
   fileQueue = next.catch(() => undefined);
