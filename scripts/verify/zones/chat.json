@@ -152,7 +152,7 @@
         {
           "id": "queue-takes-top",
           "kind": "path",
-          "title": "A queued prompt takes the top when the long reply before it ends",
+          "title": "A queued prompt comes into view when the long reply before it ends, and its own reply stops at its start",
           "steps": [
             {"do": "session.create", "as": "s", "title": "Chat queue anchor"},
             {"do": "open", "session": "s"},
@@ -165,13 +165,13 @@
             {"do": "gone", "on": "composer.queue", "timeout": 120},
             {"do": "see", "on": "chat.userBubble", "text": "queued behind the stream", "inView": true},
             {"do": "session.idle", "session": "s", "timeout": 60},
-            {"do": "see", "on": "chat.userBubble", "text": "queued behind the stream", "inView": true}
+            {"do": "see", "on": "chat.heading", "text": "1. Executing a call in a bytecode virtual machine", "inView": true}
           ]
         },
         {
           "id": "steer-holds",
           "kind": "path",
-          "title": "A prompt steered into a streaming reply takes the top and stays in view while the reply grows above it",
+          "title": "A prompt steered into a streaming reply comes into view, and the reply after it stops at its start",
           "steps": [
             {"do": "session.create", "as": "s", "title": "Chat steer"},
             {"do": "open", "session": "s"},
@@ -184,7 +184,7 @@
             {"do": "click", "on": "composer.queueButton", "text": "send"},
             {"do": "see", "on": "chat.userBubble", "text": "steer into the stream", "inView": true},
             {"do": "session.idle", "session": "s", "timeout": 120},
-            {"do": "see", "on": "chat.userBubble", "text": "steer into the stream", "inView": true}
+            {"do": "see", "on": "chat.heading", "text": "1. Executing a call in a bytecode virtual machine", "inView": true}
           ]
         },
         {

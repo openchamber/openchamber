@@ -107,6 +107,14 @@ height estimates.
   wake rows.
 - A line is unread when its answer finished after `readVisitBaseline`, the view
   watermark from before this visit; the visit's own views do not move it.
+  The watermark outlives a remount of the list: leaving ends the visit a task
+  later (`endSessionVisitSoon`), and a list that mounts again for the same
+  session before that keeps it (`beginSessionVisit`). Ended at once, a session
+  whose view mounts twice while it opens read its own fresh view as the
+  watermark and showed nothing unread. `unreadReply.ts` names the first row of
+  the first turn answered since that watermark for the entry landing
+  (`lib/scroll/DOCUMENTATION.md`, "Why a session with unread replies opens at
+  the first one").
 - A report that wakes the agent after an answer opens the turn it starts, also
   when its call has a row of its own, so the turn's duration starts at the wake.
   A report the agent picks up on the way stays with its call.
@@ -177,11 +185,26 @@ Three modes meant three height behaviours for the scroll rules to serve, and
 only Collapsed kept a long turn short enough for its answer to land on screen.
 The single view takes Grouped's lines (the maintainer's preference for how work
 reads) and Collapsed's bound on height (at most six items and the live rows of
-the last group), so a turn of 150 calls stays under a screen and the transcript
-needs no scroll while it runs. The settings that chose a mode and switched the
+the last group), so a turn of 150 calls stays under a screen while it runs.
+The settings that chose a mode and switched the
 live preview are gone. A stored `activityRenderMode` is read only as a legacy
 key: `text`, the Expanded mode, becomes `keepEarlierReplies`
 (`parseKeepEarlierReplies` in `lib/settings/parsers.ts`).
+
+Two switches came back on top of the one view, both off by default, because the
+fold hid things readers used. `keepStepNotes` keeps the text the agent writes
+between its steps: `unifiedRows` pins every depth-0 message row whose parts are
+all text, so those rows stay while the turn runs and after it folds, and calls
+and reasoning fold as before. Pinned rows are outside the six-item window and
+the hidden count, as pages are. `expandAllSteps` opens every turn with all its
+steps, which is what an Alt-click on a turn's header does for one turn:
+`withAllStepsOpen` (`stepExpansion.ts`) fills the expansion map for turns the
+reader has not toggled, and a turn they closed stays closed. The raw expansion
+state has no entry for a turn shown open that way, so a click reads what is
+shown (`toggleFromShown`) and asks for a close; a group's header is read from
+its row for the same reason. A mode selector with three choices was asked for
+again and declined: the switches change which rows a turn shows, and the view,
+its lines and its scroll rules stay one.
 
 ### Why groups split by phase and not only by text
 

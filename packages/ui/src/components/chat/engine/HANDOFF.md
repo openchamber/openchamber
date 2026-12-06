@@ -144,8 +144,8 @@ Next concrete step:
    the past-the-last-row snap, the `undefined` at-end fallbacks and the
    duplicated glide end are gone. Kept on purpose, from an `analyze` map and
    a review: the 150/400/800 ms return-to-end reasserts (a row the engine
-   builds in a queued frame can grow the end after the jump, and nothing
-   follows the end while a turn runs), `confirmEndArrived`, the restore frame loop, the
+   builds in a queued frame can grow the end after the jump; a reassert
+   leaves a follow glide still aimed at the end), `confirmEndArrived`, the restore frame loop, the
    animation end correction, the `listen('totalSize')` channel (it offers the
    return pill; moving that to the content observer is its own change).
    The touch at-end bug is fixed on perf/engine-polish (one visual end

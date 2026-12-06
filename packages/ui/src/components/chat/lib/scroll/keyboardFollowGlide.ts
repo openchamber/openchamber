@@ -1,6 +1,5 @@
 
 import { keyboardEase, keyboardKeyframes } from '@/lib/mobileKeyboardTiming';
-import { spacerGrowthAfterKeyboard } from './turnAnchor';
 
 export interface ComposerMorphEventDetail {
     phase: 'hold' | 'glide' | 'release';
@@ -178,7 +177,7 @@ export function createKeyboardFollowGlide(options: KeyboardFollowGlideOptions): 
             if (direction === 'hide') pendingDelta = 0;
             const targetNow = direction === 'show'
                 ? endOffset
-                : () => Math.max(0, endOffset() - slide - composerShrink + spacerGrowthAfterKeyboard(scrollNode, slide, composerShrink));
+                : () => Math.max(0, endOffset() - slide - composerShrink);
             const target = targetNow();
             const travel = target - from;
             if (!content || Math.abs(travel) < 0.5) {
