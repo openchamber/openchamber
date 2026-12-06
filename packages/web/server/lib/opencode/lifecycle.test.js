@@ -27,6 +27,7 @@ vi.mock('../diagnostics/startup-performance.js', () => ({
 }));
 
 const { createOpenCodeLifecycleRuntime } = await import('./lifecycle.js');
+const { UnsupportedSharedServiceError } = await import('./shared-service.js');
 const { registerSettingsUtilityRoutes } = await import('../server-frame/core-routes.js');
 const { createServerDiagnosticJournal } = await import('../diagnostics/server-journal.js');
 
@@ -1982,6 +1983,31 @@ describe('OpenCode lifecycle shared-service restart outcome', () => {
     });
 
     await expect(runtime.restartOpenCode('disable-shared')).resolves.toBe(false);
+  });
+
+  it('starts its own OpenCode when the shared service runs a version OpenChamber does not support', async () => {
+    const connect = vi.fn(async () => { throw new UnsupportedSharedServiceError('0.0.0-dev-1383'); });
+    const runtime = createRuntime({ sharedService: createSharedService(connect) }, {}, sharedServiceEnv);
+    globalThis.fetch = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ version: '2.4.1', pid: 1, urls: [], paths: { tmp: '/tmp' } }),
+    }));
+    spawnMock.mockImplementation(() => {
+      const child = createMockChild();
+      queueMicrotask(() => child.stdout.emit('data', 'opencode server listening on http://127.0.0.1:45678\n'));
+      return child;
+    });
+
+    await runtime.bootstrapOpenCodeAtStartup();
+    expect(runtime.testState.isExternalOpenCode).toBe(false);
+    expect(runtime.testState.openCodePort).toBe(45678);
+    expect(runtime.isConnectedViaSharedService()).toBe(false);
+
+    await expect(runtime.restartOpenCode('reload')).resolves.toBe(false);
+    expect(connect).toHaveBeenCalledTimes(2);
+    expect(spawnMock).toHaveBeenCalledTimes(2);
+    expect(runtime.testState.isExternalOpenCode).toBe(false);
+    expect(runtime.testState.isOpenCodeReady).toBe(true);
   });
 
   it.each([
