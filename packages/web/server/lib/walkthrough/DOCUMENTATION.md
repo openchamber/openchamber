@@ -276,7 +276,7 @@ blocked walkthrough writes this setting too, so recovering from a refusal never
 silently changes the model behind commit messages.
 
 A settings or `opencode.json` `small_model` override can still name a provider
-with no usable login (neither `auth.json` nor `provider.<id>.options.apiKey`).
+with no usable login (OpenCode's catalog reports the model as not enabled).
 `describeSmallModel` reports that as `hasLogin: false`, readiness refuses with
 `reason: 'no-provider-login'` and omits the unusable model so the panel cannot
 present it as selected, and generation maps the same code to HTTP 401. The UI
