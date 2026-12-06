@@ -272,3 +272,19 @@ jobs:
           if [ "$duplicate" = "true" ]; then
             gh issue close "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --reason "not planned"
           fi
+
+      - name: Verify issue type label
+        # Check GitHub even if the model or the label write failed.
+        if: ${{ !cancelled() && steps.app-token.outcome == 'success' }}
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+        run: |
+          issue="$(gh issue view "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --json labels)" || {
+            echo "::error::Could not verify the type label for issue #${ISSUE_NUMBER}"
+            exit 1
+          }
+          if ! jq -e 'any(.labels[]; .name | IN("bug", "enhancement", "documentation", "question"))' <<< "$issue" > /dev/null; then
+            echo "::error::Issue #${ISSUE_NUMBER} has no type label (bug, enhancement, documentation, or question)"
+            exit 1
+          fi
