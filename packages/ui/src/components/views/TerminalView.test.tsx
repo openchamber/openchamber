@@ -147,14 +147,14 @@ mock.module('@/components/icon/Icon', () => ({
   Icon: ({ name, className }: { name: string; className?: string }) => React.createElement('span', { 'data-icon': name, className }),
 }));
 mock.module('@/components/ui/sortable-tabs-strip', () => ({
-  SortableTabsStrip: ({ items, onClose }: { items: Array<{ id: string; label: string; icon?: React.ReactNode }>; onClose?: (id: string) => void }) => React.createElement(
+  SortableTabsStrip: ({ items, onClose, onSelect }: { items: Array<{ id: string; label: string; icon?: React.ReactNode }>; onClose?: (id: string) => void; onSelect?: (id: string) => void }) => React.createElement(
     'div',
     { 'data-tabs-strip': 'terminal' },
     items.map((item) => React.createElement(
       'div',
       { key: item.id, 'data-tab-id': item.id },
       item.icon,
-      React.createElement('span', { 'data-tab-label': item.id }, item.label),
+      React.createElement('button', { type: 'button', 'data-tab-select': item.id, 'data-tab-label': item.id, onClick: () => onSelect?.(item.id) }, item.label),
       React.createElement('button', { type: 'button', 'data-tab-close': item.id, onClick: () => onClose?.(item.id) }),
     )),
   ),
@@ -331,6 +331,42 @@ describe('TerminalView project action tab indicator', () => {
 
     expect(lastTabClosedCalls).toBe(0);
     expect(useTerminalStore.getState().getDirectoryState('/repo')!.tabs).toHaveLength(2);
+  });
+
+  test('clicking the already-selected terminal tab keeps the live stream connected', async () => {
+    const store = useTerminalStore.getState();
+    const [tab] = store.getDirectoryState('/repo')!.tabs;
+    store.setTabSessionId('/repo', tab.id, 'srv-active');
+    store.setActiveTab('/repo', tab.id);
+
+    let streamClosed = 0;
+    let handlersRef: TerminalHandlers | null = null;
+    connectBehavior = (_sessionId, handlers) => {
+      handlersRef = handlers;
+      void Promise.resolve().then(() => handlers.onEvent({ type: 'snapshot', data: 'hello', sequence: 0 }));
+      return { close: () => { streamClosed += 1; } };
+    };
+
+    await act(async () => {
+      root.render(React.createElement(TerminalView, { visible: true }));
+    });
+    await flushEffects();
+
+    expect(connectCalls).toContain('srv-active');
+    streamClosed = 0;
+
+    await act(async () => {
+      host.querySelector<HTMLElement>(`[data-tab-select="${tab.id}"]`)?.click();
+    });
+    await flushEffects();
+
+    expect(streamClosed).toBe(0);
+
+    await act(async () => {
+      handlersRef?.onEvent({ type: 'data', data: 'world', sequence: 1 });
+    });
+    await flushEffects();
+    expect(readBufferContent('/repo', tab.id)).toContain('world');
   });
 
   const exitActiveTab = async (label: string, mode: 'interactive' | 'command' = 'interactive') => {
