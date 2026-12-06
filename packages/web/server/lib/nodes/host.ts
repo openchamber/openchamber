@@ -110,7 +110,7 @@ const routeLabel = (route: NodeRoute) => {
 };
 
 const isRelay = (route: NodeRoute) => route.kind === 'relay';
-const publicKind = (kind: NodeRoute['kind']) => (kind === 'forward' ? 'ssh' : kind);
+export const publicKind = (kind: NodeRoute['kind']) => (kind === 'forward' ? 'ssh' : kind);
 const nodeTimedOut = () => new NodeError('node_unreachable', 'The machine did not answer in time');
 
 const withinDeadline = async <Result,>(signal: AbortSignal, work: () => Promise<Result>) => {

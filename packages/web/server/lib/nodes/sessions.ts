@@ -7,6 +7,7 @@ import { createUpstreamSessionIndex } from '../upstreams/session-index.js';
 import type { MergedSessionList } from '../upstreams/session-index.js';
 import type { ClaimsStore, SessionClaims } from './claims-store.js';
 import { failureCode } from './errors.js';
+import { publicKind } from './host.js';
 import type { NodeLiveStatus, NodeProjectEntry, NodeReach } from './host.js';
 import { adaptSessionRecord, isSpaceKey, isUnderNodesRoot, nodeKeyOf } from './paths.js';
 import type { NodeRecord, NodeRoute } from './registry.js';
@@ -227,7 +228,7 @@ export function createNodeSessions({ host, readHubProjects, hubHolds, claimsStor
         state: list?.state ?? 'unknown',
         conflicts: list?.conflicts ?? 0,
         reach: markReach(live.reach),
-        route: live.route,
+        route: live.route === null ? null : publicKind(live.route),
         slots: live.status?.slots ?? null,
         projects: (live.projects ?? []).flatMap((project) => {
           try {

@@ -157,6 +157,20 @@ describe('desktop SSH forwarding metadata', () => {
   });
 });
 
+test('keeps the machine identity from the desktop host list', async () => {
+  await withDesktopBridge(async () => ({
+    hosts: [
+      { id: 'studio', label: 'Studio', url: 'https://studio.example', nodeId: 'a1b2c3d4e5f6', serverId: 'server-studio' },
+      { id: 'old', label: 'Old', url: 'https://old.example', nodeId: 1, serverId: '' },
+    ],
+  }), async () => {
+    const { hosts } = await desktopHostsGet();
+    expect(hosts[0]).toMatchObject({ nodeId: 'a1b2c3d4e5f6', serverId: 'server-studio' });
+    expect(hosts[1]).not.toHaveProperty('nodeId');
+    expect(hosts[1]).not.toHaveProperty('serverId');
+  });
+});
+
 describe('remote host update', () => {
   test('asks the shell to update a saved host by id only', async () => {
     const calls: Array<{ cmd: string; args: unknown }> = [];

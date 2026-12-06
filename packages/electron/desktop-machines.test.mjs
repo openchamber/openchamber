@@ -72,6 +72,23 @@ test('removing an SSH machine sends a window that started on it back to this com
   expect(JSON.parse(fs.readFileSync(settingsFilePath, 'utf8')).desktopDefaultHostId).toBe('local');
 });
 
+test('asks the running hub to link imported windows after they are saved', async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-desktop-machines-'));
+  directories.push(directory);
+  const settingsFilePath = path.join(directory, 'settings.json');
+  const linkRequests = [];
+  const machines = createDesktopMachines({
+    settingsFilePath,
+    sanitizeSshInstance: (instance) => instance,
+    onWindowsChanged: () => linkRequests.push(machines.readHosts().map(({ id }) => id)),
+  });
+
+  await machines.importFromSettings({});
+  expect(linkRequests).toEqual([]);
+  await machines.importFromSettings({ desktopHosts: [v290Settings.desktopHosts[0]] });
+  expect(linkRequests).toEqual([['host-direct']]);
+});
+
 test('removing a machine from the window list removes the whole machine, its hub half included', async () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-desktop-machines-'));
   directories.push(directory);
