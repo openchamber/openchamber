@@ -9,9 +9,14 @@ import type { useComposerDraftText } from './useComposerDraftText';
 import type { ComposerSendHandlers } from './composerSendHandlers';
 import React from 'react';
 import type { ResolvedStarter } from '../../useDraftStarters';
+import type { useComposerLanguage } from './useComposerLanguage';
+import { useComposerTextValue } from '../state/composerText';
+import { planLocalSlashCommand } from '../submit/slashCommands';
+import { routeGuestSlashCommand } from '../submit/guestCommands';
 
 type Dependencies = {
-    inlineContext: Pick<ReturnType<typeof useComposerInlineContext>, 'isMobileCommentOpen'>;
+    inlineContext: Pick<ReturnType<typeof useComposerInlineContext>, 'isMobileCommentOpen' | 'hasDrafts'>;
+    language: Pick<ReturnType<typeof useComposerLanguage>, 'guestCommands'>;
     sendAvailability: Pick<ReturnType<typeof useComposerSendAvailability>, 'pendingFirstSend' | 'getCurrentInputSnapshot' | 'isPageWaiting'>;
     sendHandlers: Pick<ComposerSendHandlers, 'handleSubmitRef'>;
     sessionScope: Pick<ReturnType<typeof useComposerSessionScope>, 'isBtwActive' | 'inputMode' | 'currentSessionId'>;
@@ -24,7 +29,7 @@ type Dependencies = {
 
 export function useComposerSendActions({
     inlineContext, sendAvailability, sendHandlers, sessionScope, sessionLifecycle, queueState,
-    queueActions, editorState, draftText,
+    queueActions, editorState, draftText, language,
 }: Dependencies) {
     const { isMobileCommentOpen } = inlineContext;
     const { pendingFirstSend, getCurrentInputSnapshot, isPageWaiting } = sendAvailability;
@@ -35,6 +40,10 @@ export function useComposerSendActions({
     const { handleQueueMessage } = queueActions;
     const { composerRef } = editorState;
     const { composerText } = draftText;
+    const localCommand = useComposerTextValue(composerText, (text) => Boolean(
+        planLocalSlashCommand(text, inputMode, inlineContext.hasDrafts, Boolean(currentSessionId))
+        || routeGuestSlashCommand(text, inputMode, language.guestCommands),
+    ));
 
     const handlePrimaryAction = React.useCallback(() => {
         if (isMobileCommentOpen()) return;
@@ -61,6 +70,6 @@ export function useComposerSendActions({
     }, [submitPresetPrompt]);
 
     return {
-        submitPresetPrompt, handlePrimaryAction, handlePresetChipSubmit,
+        submitPresetPrompt, handlePrimaryAction, handlePresetChipSubmit, localCommand,
     };
 }
