@@ -95,8 +95,9 @@ const handleConnectionMessage = (event: MessageEvent) => {
   if (msg?.type === 'connectionStatus') {
     const payload: ConnectionStatus = msg.status;
     const error: string | undefined = msg.error;
-    const prevCliAvailable = window.__OPENCHAMBER_CONNECTION__?.cliAvailable ?? true;
-    window.__OPENCHAMBER_CONNECTION__ = { status: payload, error, cliAvailable: prevCliAvailable };
+    const previous = window.__OPENCHAMBER_CONNECTION__;
+    if (previous?.status === payload && previous.error === error) return;
+    window.__OPENCHAMBER_CONNECTION__ = { status: payload, error, cliAvailable: previous?.cliAvailable ?? true };
     window.dispatchEvent(new CustomEvent('openchamber:connection-status', { detail: { status: payload, error } }));
   }
 };
@@ -948,8 +949,8 @@ const handleLocalApiRequest = async (input: RequestInfo | URL, url: URL, init: R
   }
 
   if (pathname.startsWith('/api/config/reload')) {
-    await sendBridgeMessage('api:config/reload');
-    return new Response(JSON.stringify({ restarted: true }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    const result = await sendBridgeMessage<{ restarted: boolean }>('api:config/reload');
+    return jsonResponse(result, result.restarted ? 200 : 503);
   }
 
   if (pathname === '/api/config/plugins' && method === 'GET') {
@@ -1105,11 +1106,8 @@ const handleLocalApiRequest = async (input: RequestInfo | URL, url: URL, init: R
   }
 
   if (pathname === '/api/opencode/health' && method === 'GET') {
-    const connectionStatus = window.__OPENCHAMBER_CONNECTION__?.status;
-    return new Response(JSON.stringify({ healthy: connectionStatus === 'connected' }), {
-      status: 200,
-      headers: { 'Content-Type': 'application/json' },
-    });
+    const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+    return jsonResponse(await sendBridgeMessageWithOptions('api:opencode/health', undefined, { signal: signal ?? undefined }));
   }
 
   if (pathname === '/api/opencode/compatibility' && method === 'GET') {

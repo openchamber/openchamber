@@ -82,6 +82,7 @@
     "packages/vscode": {
       "entry": [
         "src/extension.ts",
+        "src/opencode-restart.integration.ts",
         "webview/main.tsx",
         "src/**/*.{test,spec}.{js,cjs,mjs,ts,tsx}",
         "webview/**/*.{test,spec}.{js,cjs,mjs,ts,tsx}"

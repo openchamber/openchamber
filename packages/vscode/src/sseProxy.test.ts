@@ -6,7 +6,8 @@ import { openSseProxy } from './sseProxy';
 const createManager = (): OpenCodeManager => ({
   start: async () => {},
   stop: async () => {},
-  restart: async () => {},
+  restart: async () => true,
+  probeHealth: async () => true,
   refreshPluginSwitches: async () => ({ updated: true, requiresManualRestart: false }),
   upgradeCli: async () => {},
   installV2: async () => {},

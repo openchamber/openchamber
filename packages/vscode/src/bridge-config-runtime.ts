@@ -235,8 +235,8 @@ export async function handleConfigBridgeMessage(
     }
 
     case 'api:config/reload': {
-      await ctx?.manager?.restart();
-      return { id, type, success: true, data: { restarted: true } };
+      const restarted = await ctx?.manager?.restart() ?? false;
+      return { id, type, success: true, data: { restarted } };
     }
 
     case 'api:config/disabled-agents': {

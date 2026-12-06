@@ -17,6 +17,11 @@ import { startServerAvailabilityWatch } from '@/lib/serverAvailability';
 import { initializeSharedPreferences } from './initializeSharedPreferences';
 import { installPenDragRelay } from '@/lib/penDragRelay';
 
+const recheckOnVSCodeConnectionChange = (recheck: () => void): (() => void) => {
+  window.addEventListener('openchamber:connection-status', recheck);
+  return () => window.removeEventListener('openchamber:connection-status', recheck);
+};
+
 export function renderVSCodeApp(apis: RuntimeAPIs) {
   installPenDragRelay();
   initializeSharedPreferences({ logLabel: '[vscode-main]' });
@@ -35,7 +40,7 @@ export function renderVSCodeApp(apis: RuntimeAPIs) {
         <ThemeSystemProvider>
           <ThemeProvider>
             <SessionAuthGate>
-              <OpenCodeCompatibilityGate>
+              <OpenCodeCompatibilityGate subscribeForRecheck={recheckOnVSCodeConnectionChange}>
                 <VSCodeApp apis={apis} />
               </OpenCodeCompatibilityGate>
             </SessionAuthGate>
