@@ -364,7 +364,7 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
 
   const joinTarget = (machines: NodeRecord[], node: NodeRecord, serverId: string) => machines.find((entry) => entry.id !== node.id && entry.serverId === serverId && isHubLinked(entry) && states.get(entry.id)?.reach !== 'refused');
 
-  const linkOne = async (node: NodeRecord) => {
+  const linkOne = async (node: NodeRecord, waitForRelink: boolean) => {
     if (!needsLink(node)) return null;
     try {
       const secrets = await registry.windowSecretsOf(node.id);
@@ -385,8 +385,13 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
       const { node: linked } = await registry.add(result, { recordId: node.id });
       linkFailures.delete(node.id);
       known = { nodes: known.nodes, readAt: -Infinity };
-      void probe(linked.id, true);
       changed(linked.id);
+      if (waitForRelink && isHubLinked(node)) {
+        await states.get(linked.id)?.probing?.complete;
+        await probe(linked.id, true);
+      } else {
+        void probe(linked.id, true);
+      }
       return linked;
     } catch (error) {
       const failure = error instanceof NodeError ? error : new NodeError('node_unreachable', failureMessage(error));
@@ -406,10 +411,7 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
   const link = (nodeId: string | null = null) => oneChangeAtATime(async () => {
     if (isBlocked()) throw new NodeError('refused_by_policy', 'The administrator turned off other machines');
     const pending = (await registry.machines()).filter((node) => (nodeId === null || node.id === nodeId) && needsLink(node));
-    for (const node of pending) {
-      const linked = await linkOne(node);
-      if (nodeId && linked?.id === node.id && isHubLinked(node)) await probe(node.id, true);
-    }
+    for (const node of pending) await linkOne(node, nodeId !== null);
     for (const node of await registry.list()) if (states.get(node.id)?.errorCode === 'ssh_not_connected') void probe(node.id, true);
     const hostId = pending[0]?.windows?.[0]?.hostId;
     const found = nodeId === null ? undefined : (await registry.machines()).find((node) => node.id === nodeId || (hostId !== undefined && node.windows?.some((window) => window.hostId === hostId)));

@@ -150,6 +150,7 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
           issuedBy: normalizeOptionalString(isString(client.issuedBy) ? client.issuedBy : null),
           denyAccountAccess: client.denyAccountAccess === true,
           denyAccountAccessScope: client.denyAccountAccessScope === 'hub' || client.denyAccountAccessScope === 'window' ? client.denyAccountAccessScope : undefined,
+          denyHubAccess: client.denyHubAccess === true,
           usesRelay: client.usesRelay === true,
           localOnly: client.localOnly === true,
           lastTransport: client.lastTransport === 'relay' || client.lastTransport === 'direct' ? client.lastTransport : null,
@@ -261,6 +262,12 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
       if (accountAccessDenied(access, store.clients)) {
         throw Object.assign(new Error('Account access was revoked on this computer'), { statusCode: 403, code: 'account_access_revoked' });
       }
+      const hubDenials = normalizedKind === HUB_CLIENT_KIND
+        ? store.clients.filter((entry) => entry.denyHubAccess && entry.dedupeKey === requestedDedupeKey)
+        : [];
+      if (hubDenials.length > 0 && (metadata.authMethod !== 'pairing' || !metadata.pairingId || issuer)) {
+        throw Object.assign(new Error('Hub access was revoked on this computer'), { statusCode: 403, code: 'account_access_revoked' });
+      }
       const token = generateToken();
       const replaces = (entry: StoredClient) => entry.dedupeKey === requestedDedupeKey && isAccountHubClient(entry) === accountHub && !entry.denyAccountAccess;
       const existing = requestedDedupeKey ? store.clients.find(replaces) : null;
@@ -283,6 +290,7 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
         localOnly: localOnly === true,
       };
       const previousClients = store.clients;
+      for (const denial of hubDenials) denial.denyHubAccess = false;
       if (requestedDedupeKey) {
         store.clients = store.clients.filter((entry) => !replaces(entry));
         if (client.clientKind && client.clientKind !== HUB_CLIENT_KIND) {
@@ -300,7 +308,7 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
     });
   };
 
-  const revokeClient = async (id: string | null | undefined, denyAccountAccess = false) => {
+  const revokeClient = async (id: string | null | undefined, denyAccess = false) => {
     if (!isString(id) || id.trim().length === 0) {
       return { revoked: false };
     }
@@ -317,7 +325,8 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
         return { revoked: true, client: localDesktop };
       }
       if (!client) return { revoked: false };
-      if (denyAccountAccess && !client.denyAccountAccess) {
+      if (denyAccess && hubServerIdOf(client)) client.denyHubAccess = true;
+      if (denyAccess && !client.denyAccountAccess) {
         const access = accountAccessIdentityOf(client, store.clients);
         if (access.accountId && access.proofDeviceId) {
           client.accountId = access.accountId;
@@ -340,7 +349,7 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
     return withStoreMutation(async () => {
       const store = await readStore();
       const before = store.clients.length;
-      store.clients = store.clients.filter((entry) => !entry.revokedAt || entry.denyAccountAccess);
+      store.clients = store.clients.filter((entry) => !entry.revokedAt || entry.denyAccountAccess || entry.denyHubAccess);
       const purged = before - store.clients.length;
       if (purged > 0) {
         await writeStore(store);

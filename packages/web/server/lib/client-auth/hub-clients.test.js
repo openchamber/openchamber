@@ -3,8 +3,11 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
+import express from 'express';
+import request from 'supertest';
 import { describe, expect, it } from 'vitest';
 
+import { registerHubExchangeRoute } from './hub-exchange-route.js';
 import { createClientPairingRuntime } from './pairing.js';
 import { createRemoteClientAuthRuntime } from './remote-clients.js';
 import { resolveClientCreation } from './hub-clients.js';
@@ -49,6 +52,40 @@ describe('hub clients', () => {
       expect.objectContaining({ id: account.client.id, usable: true }),
       expect.objectContaining({ id: link.client.id, usable: false }),
     ]);
+  });
+
+  it('refuses to exchange a saved window for a revoked paired hub until the hub pairs again', async () => {
+    const { dir, clients, pairing } = await makeServer();
+    const pairHub = async () => redeem(pairing, await pairing.createPairingSession({ allowedClientKinds: ['hub'] }), { clientKind: 'hub', hubServerId: HUB });
+    try {
+      const hub = await pairHub();
+      const window = await redeem(pairing, await pairing.createPairingSession(), { clientKind: 'desktop' });
+      await clients.revokeClient(hub.client.id, true);
+      await clients.purgeRevokedClients();
+
+      const restarted = createRemoteClientAuthRuntime({ fsPromises: fs, path, crypto, storePath: path.join(dir, 'clients.json') });
+      const app = express();
+      registerHubExchangeRoute(app, {
+        express,
+        remoteClientAuthRuntime: restarted,
+        refusesClientKind: () => false,
+        uiAuthController: { resolveAuthContext: async (req) => {
+          const auth = await restarted.authenticateBearerToken(req.headers.authorization?.slice('Bearer '.length), req);
+          return auth ? { type: 'client', clientId: auth.clientId, client: auth.client } : null;
+        } },
+      });
+      const exchange = () => request(app).post('/api/client-auth/clients/hub-exchange')
+        .set('authorization', `Bearer ${window.token}`).send({ hubServerId: HUB });
+      expect(await restarted.authenticateBearerToken(hub.token)).toBeNull();
+      expect(await restarted.authenticateBearerToken(window.token)).toMatchObject({ clientId: window.client.id });
+      expect((await exchange().expect(403)).body.code).toBe('account_access_revoked');
+
+      const pairedAgain = await pairHub();
+      expect(await restarted.authenticateBearerToken(pairedAgain.token)).toMatchObject({ clientId: pairedAgain.client.id });
+      expect((await exchange().expect(403)).body.code).toBe('hub_held_by_another_device');
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
   });
 
   it('refuses a hub on a link made for a phone, and a kind it does not know instead of taking it for a phone', async () => {

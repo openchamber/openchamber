@@ -21,13 +21,15 @@ afterEach(async () => {
 const startMachine = (serverId) => new Promise((resolve) => {
   const authorizations = [];
   const machine = { refuses: false };
-  const server = http.createServer((req, res) => {
+  const server = http.createServer(async (req, res) => {
     req.resume();
     if (req.url !== '/health') authorizations.push(req.headers.authorization ?? null);
     if (req.url === '/api/client-auth/clients/hub-exchange') {
+      await machine.onExchange?.();
       if (machine.exchangeRefused) return res.writeHead(403).end(JSON.stringify({ code: 'account_access_revoked' }));
       if (machine.exchangeToken) return res.writeHead(201).end(JSON.stringify({ client: { id: 'renewed-hub', clientKind: 'hub' }, token: machine.exchangeToken }));
     }
+    if (req.url === '/api/openchamber/node/status') await machine.onStatus?.(req.headers.authorization);
     if (machine.refuses && req.url !== '/health' && (!machine.exchangeToken || req.headers.authorization !== `Bearer ${machine.exchangeToken}`)) {
       return res.writeHead(401).end('{}');
     }
@@ -72,6 +74,61 @@ it('reports the account link refusal when retrying a saved window with or withou
     expect(await retry(node.id)).toMatchObject({ id: node.id, linked: true, reach: 'online', errorCode: null });
     expect(await registry.tokenOf(node.id)).toBe(studio.exchangeToken);
   } finally {
+    host.close();
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+it('rechecks the new hub token when a probe with the old token started during exchange', async () => {
+  const studio = await startMachine('srv-studio');
+  studio.refuses = true;
+  studio.exchangeToken = 'oc_client_renewed';
+  const exchangeStarted = Promise.withResolvers();
+  const finishExchange = Promise.withResolvers();
+  const oldProbeStarted = Promise.withResolvers();
+  const finishOldProbe = Promise.withResolvers();
+  studio.onExchange = () => {
+    exchangeStarted.resolve();
+    return finishExchange.promise;
+  };
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-link-probe-'));
+  const registry = createNodeRegistry({ directory });
+  const windows = createDesktopWindows({ directory });
+  const host = createNodesHost({ registry, hubIdentity: async () => ({ serverId: 'hub', label: 'hub', version: '1' }), controlDirectory: null, installSpec: () => '', relayClient: { appVersion: '1', platform: 'test' }, relay: fakeRelay, isBlocked: () => false });
+  const app = express();
+  registerNodesRoutes(app, { express, getHost: () => host });
+  try {
+    await windows.writeHosts([{ id: 'studio', label: 'Studio', url: studio.url, clientToken: 'oc_client_window' }]);
+    const [pending] = await registry.machines();
+    const { node } = await registry.add({ name: 'studio', serverId: 'srv-studio', source: 'desktop', routes: [{ kind: 'direct', url: studio.url }], clientId: 'hub', token: 'oc_client_old', last: null }, { recordId: pending.id });
+    const retry = request(app).post(`/api/openchamber/nodes/${node.id}/retry`).expect(200).then((response) => response.body.node);
+    await exchangeStarted.promise;
+
+    studio.onStatus = (authorization) => {
+      if (authorization !== 'Bearer oc_client_old') return;
+      oldProbeStarted.resolve();
+      return finishOldProbe.promise;
+    };
+    const oldProbe = host.retry(node.id);
+    await oldProbeStarted.promise;
+    const saved = Promise.withResolvers();
+    const stop = host.onChange(() => {
+      void registry.tokenOf(node.id).then((token) => {
+        if (token === studio.exchangeToken) saved.resolve();
+      });
+    });
+    try {
+      finishExchange.resolve();
+      await saved.promise;
+      finishOldProbe.resolve();
+      await oldProbe;
+      expect(await retry).toMatchObject({ id: node.id, reach: 'online', errorCode: null });
+    } finally {
+      stop();
+    }
+  } finally {
+    finishExchange.resolve();
+    finishOldProbe.resolve();
     host.close();
     fs.rmSync(directory, { recursive: true, force: true });
   }

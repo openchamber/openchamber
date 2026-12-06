@@ -174,8 +174,6 @@ describe('letting the account\'s other machines use this computer', () => {
     const stillRefused = await exchange(restarted.app, renewed.clientToken).expect(403);
     expect(stillRefused.body.code).toBe('account_access_revoked');
     expect((await restarted.redeem('hub').expect(403)).body.code).toBe('account_access_revoked');
-    const paired = await restarted.clients.createClient({ clientKind: 'hub', authMethod: 'pairing', dedupeKey: `hub:${HUB}` });
-    expect(await restarted.signedIn(paired.token)).toBe(true);
   });
 
   it('turning it off revokes the account hubs already in, and only a person here can change it', async () => {

@@ -4,7 +4,7 @@ import { clientConnections } from './client-connections.js';
 interface ClientRevokerDependencies {
   remoteClients: {
     listClients: () => Promise<RemoteClient[]>;
-    revokeClient: (id: string, denyAccountAccess?: boolean) => Promise<{ revoked: boolean; client?: RemoteClient | undefined }>;
+    revokeClient: (id: string, denyAccess?: boolean) => Promise<{ revoked: boolean; client?: RemoteClient | undefined }>;
   };
   removeClientPushDevices?: ((clientIds: string[]) => Promise<void>) | undefined;
   reconcileRelay?: (() => Promise<void>) | undefined;
@@ -22,10 +22,10 @@ export const createClientRevoker = ({
   reconcileRelay = async () => {},
   closeClientConnections = clientConnections.closeClient,
 }: ClientRevokerDependencies) => {
-  const revoke = async (ids: readonly string[], reason: string, denyAccountAccess?: boolean): Promise<RemoteClient[]> => {
+  const revoke = async (ids: readonly string[], reason: string, denyAccess?: boolean): Promise<RemoteClient[]> => {
     const revoked: RemoteClient[] = [];
     for (const id of ids) {
-      const result = await remoteClients.revokeClient(id, denyAccountAccess);
+      const result = await remoteClients.revokeClient(id, denyAccess);
       if (result.revoked && result.client) revoked.push(result.client);
     }
     if (revoked.length === 0) return revoked;
