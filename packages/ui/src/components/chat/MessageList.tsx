@@ -93,7 +93,7 @@ const MessageList = React.forwardRef<MessageListHandle, MessageListProps>(({
         directory,
         retryOverlay,
     );
-    const { allEntries, trailingStreamingEntry, rows, stickyRowIndices } = useTimelineRows(sessionKey, displayMessages, {
+    const { allEntries, trailingStreamingEntry, rows, stickyRowIndices, unreadEntry } = useTimelineRows(sessionKey, displayMessages, {
         showTurnChangedFiles,
         showReasoningTraces,
         stickyUserHeader,
@@ -114,6 +114,7 @@ const MessageList = React.forwardRef<MessageListHandle, MessageListProps>(({
         rows,
         indexes,
         expandTurnActivity,
+        unreadEntry,
     });
 
     const { toggle: toggleWithMotion, captureSelfClosing } = useFoldMotion(listRef, sessionKey, rows, turnExpansion, toggleTurnActivity);

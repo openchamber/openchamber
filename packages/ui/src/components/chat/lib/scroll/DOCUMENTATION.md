@@ -7,6 +7,14 @@ The transcript is the engine's list (`components/chat/engine/transcriptList.ts`,
 - Reading-position memory is scoped to runtime, directory and session. A
   session left at its live end has no remembered anchor and reopens at the end;
   missing geometry during detach preserves an existing anchor.
+- Entry landing is one decision: a message link, else the start of the first
+  unread reply when the stretch from it to the last row is taller than the band
+  above the footer and its tail reserve, else the remembered position, else the
+  held anchor, else the end. The unread start is another `PositionTarget`, so it
+  shares the hold and commits no second scroll; its height comes from the list's
+  positions, with the same estimates the live follow stop uses until rows build,
+  so an entry never waits for a measurement pass that would scroll a second
+  time.
 - Electron saves the bounded reading anchors in the renderer profile. The
   desktop storage-flush event captures the visible transcript before its
   window goes away, so a new renderer can restore the same message and offset.
@@ -165,6 +173,10 @@ The list keeps the reader's row in place only once the end is released, and it l
 ### Why the answer anchor is a marked row and not a pixel offset
 
 The answered page or card collapses to its summary after the click, so an offset recorded at the click is stale by the next layout. The mark stays on the row, and every pass reads that row's bottom again (`syncTurnAnchor`), so the anchor follows the row as it shrinks and the spacer is sized from where the row ends now.
+
+### Why the unread start is a row target and not a message link
+
+The first unread reply can be a fold or an exchange line with no message row of its own, so the target names the row as well as a message. The entry effect still decides once, before it scrolls: it compares the row's position to the last row's bottom through the list's own offsets, subtracts the footer and tail reserve below that row from the band, and only then chooses between the unread start, the remembered position and the end, so an unread landing is never followed by a second scroll to the end.
 
 ### Why an answered card leaves a strip of itself in view
 

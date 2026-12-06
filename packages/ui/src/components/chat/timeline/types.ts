@@ -1,11 +1,13 @@
 import type React from 'react';
 import type { MessageViewportAnchor, ViewportAnchorAlignment } from '../lib/scroll/messageViewportAnchor';
 import type { TimelineEntry } from '../lib/turns/timelineEntries';
-import type { TimelineRow as TimelineRowRecord } from '../lib/turns/timelineRows';
+import type { TimelineRow as TimelineRowRecord, UnreadReplyRow } from '../lib/turns/timelineRows';
 
 export type RenderEntry = TimelineEntry;
 export type RenderRow = TimelineRowRecord;
 export type TurnEntry = Extract<RenderEntry, { kind: 'turn' }>;
+
+export type UnreadReplyEntry = UnreadReplyRow & { readonly index: number };
 
 export type ToggleTurnActivity = (key: string, options?: { open?: boolean; deep?: boolean }) => void;
 
@@ -36,6 +38,7 @@ export interface MessageListHandle {
     captureViewportAnchor: () => MessageViewportAnchor | null;
     restoreViewportAnchor: (anchor: MessageViewportAnchor) => boolean;
     alignViewportAnchor: (anchor: MessageViewportAnchor) => ViewportAnchorAlignment;
+    entryUnread: () => UnreadReplyEntry | null;
     hasMessageRow: (messageId: string) => boolean;
     holdViewportAnchor: (anchor: { messageId: string; offsetTop: number }) => void;
     isHistoryVirtualized: () => boolean;

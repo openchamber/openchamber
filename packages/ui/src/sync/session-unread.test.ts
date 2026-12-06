@@ -1,9 +1,11 @@
-import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test"
+import { afterEach, beforeEach, describe, expect, jest, spyOn, test } from "bun:test"
 import type { Session } from "@/lib/opencode/model"
 import { opencodeClient } from "@/lib/opencode/client"
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore"
 import * as metadataRoute from "./session-archive-batch"
 import {
+  beginSessionVisit,
+  endSessionVisitSoon,
   getUnreadSessionIds,
   isSessionMarkedUnread,
   isSessionUnread,
@@ -11,6 +13,7 @@ import {
   markSessionsUnreadSeen,
   markSessionUnread,
   markSessionUnreadSeen,
+  readVisitBaseline,
   releaseKeptUnreadMarks,
 } from "./session-unread"
 
@@ -94,6 +97,25 @@ describe("markSessionUnreadSeen", () => {
     markSessionUnreadSeen("a")
     markSessionUnreadSeen("missing")
     expect(view.mock.calls).toEqual([])
+  })
+
+  test("a remount cancels the visit-end task, and without one the baseline clears", () => {
+    jest.useFakeTimers()
+    try {
+      useGlobalSessionsStore.getState().upsertSession(session("remount", { idle: 10, viewed: 5 }))
+      view.mockResolvedValue(undefined)
+      markSessionUnreadSeen("remount")
+      expect(readVisitBaseline("remount")).toBe(5)
+      endSessionVisitSoon("remount")
+      beginSessionVisit("remount")
+      jest.advanceTimersByTime(0)
+      expect(readVisitBaseline("remount")).toBe(5)
+      endSessionVisitSoon("remount")
+      jest.advanceTimersByTime(0)
+      expect(readVisitBaseline("remount")).toBe(10)
+    } finally {
+      jest.useRealTimers()
+    }
   })
 
   test("marking all clears every unread mark in one store update and records each view", () => {

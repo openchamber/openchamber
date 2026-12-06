@@ -7,7 +7,8 @@ import {
     type MessageViewportAnchor,
     type ViewportAnchorAlignment,
 } from '../lib/scroll/messageViewportAnchor';
-import type { MessageListHandle } from './types';
+import type { MessageListHandle, UnreadReplyEntry } from './types';
+import type { UnreadReplyRow } from '../lib/turns/timelineRows';
 import type { useTimelineRowIndexes } from './useTimelineRowIndexes';
 import { useNavigationSettle } from './useNavigationSettle';
 
@@ -19,12 +20,14 @@ export const useMessageListHandle = (
         rows,
         indexes,
         expandTurnActivity,
+        unreadEntry,
     }: {
         sessionKey: string;
         listRef: React.RefObject<TimelineListHandle | null>;
         rows: readonly unknown[];
         indexes: ReturnType<typeof useTimelineRowIndexes>;
         expandTurnActivity: (turnId: string) => boolean;
+        unreadEntry: UnreadReplyRow | null;
     },
 ) => {
     const { messageIndexMap, turnIndexMap, rowIndexByKey, foldKeysByMessageId, turnByAssistantMessageId } = indexes;
@@ -34,7 +37,8 @@ export const useMessageListHandle = (
     }, [listRef]);
 
     const anchorRowIndex = React.useCallback((anchor: MessageViewportAnchor): number | undefined => {
-        return (anchor.slice ? rowIndexByKey.get(`step:${anchor.messageId}:${anchor.slice}`) : undefined)
+        return (anchor.rowKey === undefined ? undefined : rowIndexByKey.get(anchor.rowKey))
+            ?? (anchor.slice ? rowIndexByKey.get(`step:${anchor.messageId}:${anchor.slice}`) : undefined)
             ?? messageIndexMap.get(anchor.messageId);
     }, [messageIndexMap, rowIndexByKey]);
 
@@ -59,11 +63,17 @@ export const useMessageListHandle = (
         return container.querySelector(`[data-message-id="${messageId}"]:not([data-message-slice])`);
     }, [resolveScrollContainer]);
 
+    const findRowElement = React.useCallback((rowKey: string): HTMLElement | null => (
+        resolveScrollContainer()?.querySelector<HTMLElement>(`[data-row-key="${CSS.escape(rowKey)}"]`) ?? null
+    ), [resolveScrollContainer]);
+
     const findAnchorElement = React.useCallback((anchor: MessageViewportAnchor): HTMLElement | null => {
+        const row = anchor.rowKey === undefined ? null : findRowElement(anchor.rowKey);
+        if (row) return row;
         return anchor.slice && rowIndexByKey.has(`step:${anchor.messageId}:${anchor.slice}`)
             ? resolveScrollContainer()?.querySelector<HTMLElement>(`[data-message-id="${anchor.messageId}"][data-message-slice="${anchor.slice}"]`) ?? null
             : findMessageElement(anchor.messageId);
-    }, [findMessageElement, resolveScrollContainer, rowIndexByKey]);
+    }, [findMessageElement, findRowElement, resolveScrollContainer, rowIndexByKey]);
 
     const scrollHistoryIndexIntoView = React.useCallback((index: number) => {
         if (index < 0 || index >= rows.length) {
@@ -105,7 +115,7 @@ export const useMessageListHandle = (
         if (index === undefined || !container) {
             return 'missing';
         }
-        if (revealFoldedMessage(anchor.messageId)) {
+        if (anchor.rowKey === undefined && revealFoldedMessage(anchor.messageId)) {
             scrollHistoryIndexIntoView(index);
             return 'moved';
         }
@@ -124,6 +134,12 @@ export const useMessageListHandle = (
         container.scrollTop += delta;
         return Math.abs(container.scrollTop - before) < 0.5 ? 'aligned' : 'moved';
     }, [anchorRowIndex, findAnchorElement, resolveScrollContainer, revealFoldedMessage, scrollHistoryIndexIntoView]);
+
+    const entryUnread = React.useCallback((): UnreadReplyEntry | null => {
+        if (!unreadEntry) return null;
+        const index = rowIndexByKey.get(unreadEntry.rowKey);
+        return index === undefined ? null : { ...unreadEntry, index };
+    }, [rowIndexByKey, unreadEntry]);
 
     React.useLayoutEffect(() => {
         if (!ref) {
@@ -191,6 +207,8 @@ export const useMessageListHandle = (
 
             alignViewportAnchor,
 
+            entryUnread,
+
             hasMessageRow: (messageId) => messageIndexMap.has(messageId),
 
             scrollToBottom: () => {
@@ -217,5 +235,5 @@ export const useMessageListHandle = (
         return () => {
             if (objectRef.current === handle) objectRef.current = null;
         };
-    }, [alignViewportAnchor, cancelNavigationRef, findAnchorElement, findMessageElement, listRef, messageIndexMap, resolveScrollContainer, revealFoldedMessage, rowIndexByKey, scrollHistoryIndexIntoView, scrollMessageElementIntoView, settleNavigationTarget, turnIndexMap, ref]);
+    }, [alignViewportAnchor, cancelNavigationRef, entryUnread, findAnchorElement, findMessageElement, listRef, messageIndexMap, resolveScrollContainer, revealFoldedMessage, rowIndexByKey, scrollHistoryIndexIntoView, scrollMessageElementIntoView, settleNavigationTarget, turnIndexMap, ref]);
 };

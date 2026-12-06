@@ -7,7 +7,7 @@ import { shellCommandOf } from '../../message/shellCommandOf';
 import { planExchanges } from './exchanges';
 import { projectTurnRecords } from './projectTurnRecords';
 import type { TimelineEntry } from './timelineEntries';
-import { buildTimelineRows, type TimelineRowsOptions } from './timelineRows';
+import { buildTimelineRows, findUnreadReplyRow, type TimelineRowsOptions } from './timelineRows';
 import type { ChatMessageEntry } from './types';
 
 let clock = 0;
@@ -121,6 +121,14 @@ describe('rows of replaced replies', () => {
         for (let index = 1; index <= 10; index += 1) messages.push(report(`r${index}`), answer(`a${index}`));
         expect(keys(messages).slice(0, 4)).toEqual(['turn:u', 'earlier:u', 'line:r3', 'line:r4']);
         expect(keys(messages, ['earlier:u']).slice(0, 4)).toEqual(['turn:u', 'earlier:u', 'line:u', 'line:r1']);
+
+        const seen = messages[1].info.role === 'assistant' ? messages[1].info.time.completed ?? 0 : 0;
+        const rows = buildTimelineRows(...options(messages, [], seen), []);
+        expect(findUnreadReplyRow(entriesOf(messages), rows, seen))
+            .toEqual({ rowKey: 'earlier:u', messageId: 'a1' });
+        const openedRows = buildTimelineRows(...options(messages, ['earlier:u'], seen), []);
+        expect(findUnreadReplyRow(entriesOf(messages), openedRows, seen))
+            .toEqual({ rowKey: 'line:r1', messageId: 'a1' });
     });
 
     test('a line is unread when its answer came after the last visit', () => {
@@ -128,6 +136,28 @@ describe('rows of replaced replies', () => {
         const seen = messages[2].info.time.created;
         const rows = buildTimelineRows(...options(messages, [], seen), []);
         expect(rows.flatMap((row) => (row.kind === 'turn-line' ? [[row.key, row.unread]] : []))).toEqual([['line:u', false], ['line:r1', true]]);
+    });
+
+    test('the first unread reply starts at the first row below its prompt', () => {
+        const newest = [user('u'), answer('a1')];
+        const newestSeen = newest[0].info.time.created;
+        const newestRows = buildTimelineRows(...options(newest, [], newestSeen), []);
+        expect(findUnreadReplyRow(entriesOf(newest), newestRows, newestSeen))
+            .toEqual({ rowKey: 'step:a1', messageId: 'a1' });
+
+        const messages = [user('u'), answer('a1'), report('r1'), answer('a2'), report('r2'), answer('a3')];
+        const seen = messages[2].info.time.created;
+        const rows = buildTimelineRows(...options(messages, [], seen), []);
+        expect(findUnreadReplyRow(entriesOf(messages), rows, seen))
+            .toEqual({ rowKey: 'line:r1', messageId: 'a2' });
+    });
+
+    test('nothing is unread when every answer finished before the visit', () => {
+        const messages = [user('u'), answer('a1'), report('r1'), answer('a2')];
+        const last = messages.at(-1);
+        const seen = last?.info.role === 'assistant' ? last.info.time.completed ?? 0 : 0;
+        const rows = buildTimelineRows(...options(messages, [], seen), []);
+        expect(findUnreadReplyRow(entriesOf(messages), rows, seen)).toBeNull();
     });
 });
 

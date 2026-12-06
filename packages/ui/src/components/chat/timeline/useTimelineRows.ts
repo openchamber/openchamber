@@ -7,7 +7,7 @@ import { useTurnRecords } from '../hooks/useTurnRecords';
 import { buildHistoryEntries, findFirstVisibleMessageId } from '../lib/turns/timelineEntries';
 import { useLiveRowEntry } from './useLiveRowEntry';
 import { isTurnHeld, useSupersededTurns } from './useSupersededTurns';
-import { buildTimelineRows } from '../lib/turns/timelineRows';
+import { buildTimelineRows, findUnreadReplyRow } from '../lib/turns/timelineRows';
 import { streamPerfCount, streamPerfMeasure } from '@/stores/utils/streamDebug';
 import { EMPTY_STATIC_ENTRY_MESSAGES, EMPTY_UNGROUPED_MESSAGE_IDS } from './emptyCollections';
 import type { RenderEntry, RenderRow } from './types';
@@ -121,5 +121,10 @@ export const useTimelineRows = (
         return indices.length > 0 ? indices : undefined;
     }, [rows, stickyUserHeader]);
 
-    return { allEntries, trailingStreamingEntry, rows, stickyRowIndices };
+    const unreadEntry = React.useMemo(
+        () => findUnreadReplyRow(allEntries, rows, superseded.unreadSince),
+        [allEntries, rows, superseded.unreadSince],
+    );
+
+    return { allEntries, trailingStreamingEntry, rows, stickyRowIndices, unreadEntry };
 };

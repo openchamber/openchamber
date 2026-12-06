@@ -34,6 +34,7 @@ test('falls back to the rendered message list when the timeline index misses', a
         captureViewportAnchor: () => null,
         restoreViewportAnchor: () => false,
         alignViewportAnchor: () => 'missing',
+        entryUnread: () => null,
         hasMessageRow: () => false,
         holdViewportAnchor: () => undefined,
         isHistoryVirtualized: () => false,

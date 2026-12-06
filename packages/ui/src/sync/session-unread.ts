@@ -4,6 +4,7 @@ import { z } from "zod"
 import { compact, type Metadata, type Session } from "@/lib/opencode/model"
 import { opencodeClient } from "@/lib/opencode/client"
 import { getRuntimeKey } from "@/lib/runtime-switch"
+import { runNextTask } from "@/lib/timing/runNextTask"
 import { operatorChildParentId } from "@/lib/sessionOperatorChild"
 import { workflowAgentParentId } from "@/lib/sessionWorkflowMetadata"
 import { resolveGlobalSessionDirectory, useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore"
@@ -70,14 +71,36 @@ const keptMarks = new Set<string>()
 
 const visitBaselines = new Map<string, number | undefined>()
 
+const pendingVisitEnds = new Map<string, () => void>()
+
+const cancelPendingVisitEnd = (sessionId: string): void => {
+  const pending = pendingVisitEnds.get(sessionId)
+  if (pending === undefined) return
+  pending()
+  pendingVisitEnds.delete(sessionId)
+}
+
 export const readVisitBaseline = (sessionId: string): number | undefined => {
   const session = useGlobalSessionsStore.getState().entityById.get(sessionId)
   if (!canSessionBeUnread(session)) return undefined
   return (visitBaselines.has(sessionId) ? visitBaselines.get(sessionId) : session.time.viewed) ?? 0
 }
 
+export const beginSessionVisit = (sessionId: string): void => {
+  cancelPendingVisitEnd(sessionId)
+}
+
 export const endSessionVisit = (sessionId: string): void => {
+  cancelPendingVisitEnd(sessionId)
   visitBaselines.delete(sessionId)
+}
+
+export const endSessionVisitSoon = (sessionId: string): void => {
+  cancelPendingVisitEnd(sessionId)
+  pendingVisitEnds.set(sessionId, runNextTask(() => {
+    pendingVisitEnds.delete(sessionId)
+    visitBaselines.delete(sessionId)
+  }))
 }
 
 export const releaseKeptUnreadMarks = (): void => {

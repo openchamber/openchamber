@@ -106,7 +106,9 @@ height estimates.
 - `keepEarlierReplies` folds nothing: replaced turns stay whole, with their
   wake rows.
 - A line is unread when its answer finished after `readVisitBaseline`, the view
-  watermark from before this visit; the visit's own views do not move it.
+  watermark from before this visit; the visit's own views do not move it. The
+  first unread reply is the first turn whose answer finished after that
+  watermark, and its first row below the prompt is the entry landing target.
 - A report that wakes the agent after an answer opens the turn it starts, also
   when its call has a row of its own, so the turn's duration starts at the wake.
   A report the agent picks up on the way stays with its call.
@@ -114,9 +116,10 @@ height estimates.
   UI block included, so a message's quote roots are that message's own rows.
   A quote root's stream leaves out the quote roots nested in it
   (`lib/chatQuoteAnchor.ts`).
-- The scroll anchor is a message, by id and slice (`MessageViewportAnchor`).
-  It lives in memory only (`lib/scroll/sessionScrollMemory.ts`), so no stored
-  anchor from another build is ever read.
+- The scroll anchor is a message, by id and slice (`MessageViewportAnchor`),
+  and can also name a row when the target is a fold or line with no message row
+  of its own. It lives in memory only (`lib/scroll/sessionScrollMemory.ts`), so
+  no stored anchor from another build is ever read.
 - Answered forms normally fold like completed steps, but a form after retained
   text keeps its answered-summary line so the question still separates that
   passage from the reply. Settled secret cards have no such summary and fold.

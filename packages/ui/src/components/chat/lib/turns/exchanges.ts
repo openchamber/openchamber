@@ -39,7 +39,7 @@ const failed = (turn: TurnRecord): boolean => {
     return info?.role === 'assistant' && info.error !== undefined;
 };
 
-const answeredAt = (turn: TurnRecord): number | undefined => {
+export const turnAnsweredAt = (turn: TurnRecord): number | undefined => {
     const info = turn.assistantMessages.at(-1)?.info;
     return info?.role === 'assistant' ? info.time.completed : undefined;
 };
@@ -61,7 +61,7 @@ export const planExchanges = (entries: readonly TimelineEntry[], sessionPromptsA
         exchange.forEach((turn, index) => {
             const replaced = index < lastAnswered || (index > lastAnswered && index < exchange.length - 1 && failed(turn));
             if (!replaced || turn.assistantMessages.length === 0 || keepsContentInView(turn) || (latest && offersCommand(turn, startedCommands))) return;
-            superseded.set(turn.turnId, { exchangeId: first.turnId, answeredAt: answeredAt(turn), wake: !openers.has(turn.turnId) });
+            superseded.set(turn.turnId, { exchangeId: first.turnId, answeredAt: turnAnsweredAt(turn), wake: !openers.has(turn.turnId) });
         });
     };
 

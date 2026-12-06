@@ -9,6 +9,7 @@ import { isWaitingPageRevealPending, releaseWaitingPageRevealOutside, revealWait
 import { KeepAlive } from '@/components/ui/KeepAlive';
 import { readSessionScrollPosition, rememberSessionScrollPosition } from '@/components/chat/lib/scroll/sessionScrollMemory';
 import type { MessageViewportAnchor } from '@/components/chat/lib/scroll/messageViewportAnchor';
+import type { UnreadReplyEntry } from '@/components/chat/timeline/types';
 import { holdLayoutAnimation } from '@/lib/layoutAnimation';
 import { announceOwnTurn, createTurnAnchorMemory, dropTailAnchor } from '@/components/chat/lib/scroll/turnAnchor';
 
@@ -27,12 +28,18 @@ let lastRowBottom: number | null;
 let working: boolean;
 let dom: Window;
 let alignAnchor: (anchor: MessageViewportAnchor) => 'aligned' | 'missing';
+let unreadEntry: UnreadReplyEntry | null;
+let rowTop: number;
+let contentTop: number;
 const descriptors = new Map<string, PropertyDescriptor | undefined>();
 
 function Harness() {
     scroll = useChatTimelineScroll({
         currentSessionId: 'session', currentSessionKey: 'runtime\n/repo\nsession', composerOverlayHeight: 0,
-        messageListRef: { current: { alignViewportAnchor: (anchor) => alignAnchor(anchor) } }, sessionIsWorking: working,
+        messageListRef: { current: {
+            alignViewportAnchor: (anchor) => alignAnchor(anchor),
+            entryUnread: () => unreadEntry,
+        } }, sessionIsWorking: working,
         checkLinkedMessage,
         loadHistoryUntilMessage: async () => { loads += 1; return false; },
         onLinkedMessageMissing: () => { missing += 1; },
@@ -42,8 +49,8 @@ function Harness() {
         const list: TimelineListHandle = {
             getScrollableNode: () => node,
             getState: () => ({
-                data: lastRowBottom === null ? [] : [0], scroll: node.scrollTop, scrollLength: 500, contentLength,
-                positionAtIndex: () => (lastRowBottom === null ? undefined : 0), sizeAtIndex: () => lastRowBottom ?? undefined,
+                data: lastRowBottom === null ? [] : [0], scroll: node.scrollTop, scrollLength: 500, contentLength, contentTop,
+                positionAtIndex: () => (lastRowBottom === null ? undefined : rowTop), sizeAtIndex: () => (lastRowBottom === null ? undefined : Math.max(1, lastRowBottom - rowTop)),
                 listen: (_type, callback) => {
                     const notify = () => callback(contentLength);
                     subscribers.add(notify);
@@ -69,7 +76,8 @@ const frame = async () => {
 
 beforeEach(() => {
     dom = new Window({ url: 'https://app.test' });
-    frames = new Map(); subscribers = new Set(); writes = 0; listOffsets = []; loads = 0; missing = 0; checkLinkedMessage = undefined; contentLength = 2000; lastRowBottom = null; working = true; alignAnchor = () => 'missing';
+    frames = new Map(); subscribers = new Set(); writes = 0; listOffsets = []; loads = 0; missing = 0; checkLinkedMessage = undefined; contentLength = 2000; lastRowBottom = null; working = true; alignAnchor = () => 'missing'; unreadEntry = null; rowTop = 0; contentTop = 0;
+    rememberSessionScrollPosition('runtime\n/repo\nsession', null);
     let nextFrame = 0;
     const request = (callback: FrameRequestCallback) => { frames.set(++nextFrame, callback); return nextFrame; };
     const cancel = (id: number) => { frames.delete(id); };
@@ -128,6 +136,75 @@ test('growth moves nothing, also after the effects reconnect', async () => {
     act(() => { scroll.onTimelineDataChange(); scroll.onTimelineDataChange(); });
     for (let i = 0; i < 5; i++) await frame();
     expect(node.scrollTop).toBe(100);
+});
+
+test('opens a session at the first unread reply when the missed stretch is taller than the screen', async () => {
+    unreadEntry = { rowKey: 'line:r1', messageId: 'a2', index: 0 };
+    rowTop = 1200;
+    lastRowBottom = 2000;
+    const anchors: MessageViewportAnchor[] = [];
+    alignAnchor = (anchor) => { anchors.push(anchor); node.scrollTop = 700; return 'aligned'; };
+    await render('visible'); await frame();
+    expect(anchors[0]).toMatchObject({ rowKey: 'line:r1', messageId: 'a2', offsetTop: 12 });
+    expect(node.scrollTop).toBe(700);
+    expect(writes).toBe(0);
+    expect(await scroll.restoreSnapshot()).toBe(true);
+    expect(writes).toBe(0);
+});
+
+test('the space below the last row lowers the height a missed stretch must reach', async () => {
+    contentLength = 2300;
+    unreadEntry = { rowKey: 'line:r1', messageId: 'a2', index: 0 };
+    rowTop = 1600;
+    lastRowBottom = 2000;
+    const anchors: MessageViewportAnchor[] = [];
+    alignAnchor = (anchor) => { anchors.push(anchor); return 'aligned'; };
+    await render('visible'); await frame();
+    expect(anchors[0]?.rowKey).toBe('line:r1');
+});
+
+test('leaves the session on the end when the unread reply already shows there', async () => {
+    unreadEntry = { rowKey: 'step:a1', messageId: 'a1', index: 0 };
+    rowTop = 1600;
+    lastRowBottom = 2000;
+    const anchors: MessageViewportAnchor[] = [];
+    alignAnchor = (anchor) => { anchors.push(anchor); return 'aligned'; };
+    await render('visible'); await frame();
+    expect(anchors).toEqual([]);
+    expect(node.scrollTop).toBe(1500);
+});
+
+test('a message link still wins over the unread reply start', async () => {
+    unreadEntry = { rowKey: 'line:r1', messageId: 'a2', index: 0 };
+    rowTop = 400;
+    act(() => requestMessageFocus('session', 'linked'));
+    const anchors: MessageViewportAnchor[] = [];
+    alignAnchor = (anchor) => { anchors.push(anchor); return 'aligned'; };
+    await render('visible'); await frame();
+    expect(anchors[0]).toMatchObject({ messageId: 'linked' });
+    expect(anchors[0]?.rowKey).toBeUndefined();
+});
+
+test('a tall unread reply wins over the remembered position', async () => {
+    rememberSessionScrollPosition('runtime\n/repo\nsession', { messageId: 'saved', offsetTop: 10 });
+    unreadEntry = { rowKey: 'line:r1', messageId: 'a2', index: 0 };
+    rowTop = 1200;
+    lastRowBottom = 2000;
+    const anchors: MessageViewportAnchor[] = [];
+    alignAnchor = (anchor) => { anchors.push(anchor); return 'aligned'; };
+    await render('visible'); await frame();
+    expect(anchors[0]?.rowKey).toBe('line:r1');
+});
+
+test('a short unread reply leaves the remembered position in place', async () => {
+    rememberSessionScrollPosition('runtime\n/repo\nsession', { messageId: 'saved', offsetTop: 10 });
+    unreadEntry = { rowKey: 'step:a1', messageId: 'a1', index: 0 };
+    rowTop = 1600;
+    lastRowBottom = 2000;
+    const anchors: MessageViewportAnchor[] = [];
+    alignAnchor = (anchor) => { anchors.push(anchor); return 'aligned'; };
+    await render('visible'); await frame();
+    expect(anchors[0]).toMatchObject({ messageId: 'saved', offsetTop: 10 });
 });
 
 test('an Electron column restores its own spacer after a transcript is rebuilt, including after a background wake', () => {
@@ -212,7 +289,7 @@ for (const leaving of ['first reading position', 'changed reading position', 'en
                 register({
                     getScrollableNode: () => element,
                     getState: () => ({
-                        data: [], scroll: element.scrollTop, scrollLength: 500, contentLength: 2000,
+                        data: [], scroll: element.scrollTop, scrollLength: 500, contentLength: 2000, contentTop: 0,
                         positionAtIndex: () => undefined, sizeAtIndex: () => undefined,
                     }),
                     scrollToEnd: () => { element.scrollTop = 1500; },

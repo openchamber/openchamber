@@ -73,7 +73,7 @@ export type TranscriptListState = {
     readonly data: readonly TimelineRow[];
     readonly scroll: number;
     readonly scrollLength: number;
-    readonly contentLength: number;
+    readonly contentLength: number; readonly contentTop: number;
     readonly positionAtIndex: (index: number) => number | undefined;
     readonly sizeAtIndex: (index: number) => number | undefined;
     readonly listen: (type: 'totalSize', callback: (value: number) => void) => () => void;
@@ -291,7 +291,7 @@ export class TranscriptList {
             data: this.rows,
             scroll: scroller.scrollTop + this.deferredShift,
             scrollLength: scroller.clientHeight,
-            contentLength: scroller.scrollHeight + Math.min(this.deferredShift, 0),
+            contentLength: scroller.scrollHeight + Math.min(this.deferredShift, 0), contentTop: this.listTop(),
             positionAtIndex: (index) => {
                 const slot = this.slots[index];
                 return slot ? this.carrierTop(slot) - this.listTop() : undefined;

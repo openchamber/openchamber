@@ -4,13 +4,15 @@ export interface MessageViewportAnchor {
     readonly messageId: string;
     readonly offsetTop: number;
     readonly slice?: string;
+    readonly rowKey?: string;
 }
 
 export type ViewportAnchorAlignment = 'missing' | 'moved' | 'aligned';
 
 export type PositionTarget =
     | { readonly kind: 'remembered'; readonly anchor: MessageViewportAnchor }
-    | { readonly kind: 'link'; readonly anchor: MessageViewportAnchor; readonly request: MessageFocusRequest };
+    | { readonly kind: 'link'; readonly anchor: MessageViewportAnchor; readonly request: MessageFocusRequest }
+    | { readonly kind: 'unread'; readonly anchor: MessageViewportAnchor };
 
 export const ANCHOR_HOLD_STABLE_FRAMES = 30;
 export const ANCHOR_HOLD_MAX_FRAMES = 180;

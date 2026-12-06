@@ -3,7 +3,7 @@ import { isActivityRowDrawn, segmentActivity, visibleMessageParts, type Activity
 import { answerChunkCuts } from './answerChunks';
 import { getLiveFinalMessage, getShownPages, hasLiveActivity } from './liveActivity';
 import type { TimelineEntry } from './timelineEntries';
-import type { ExchangePlan } from './exchanges';
+import { turnAnsweredAt, type ExchangePlan } from './exchanges';
 import type { ChatMessageEntry } from './types';
 import type { Part } from '@/lib/opencode/model';
 
@@ -291,6 +291,35 @@ const lineRows = (entry: TurnEntry, rows: TimelineRow[], options: TimelineRowsOp
         for (const row of wake ? rows : rows.slice(1)) built.push(row.kind === 'ungrouped' ? row : { ...row, depth: row.depth + 1 });
     }
     return built;
+};
+
+export type UnreadReplyRow = { readonly rowKey: string; readonly messageId: string };
+
+export const findUnreadReplyRow = (
+    entries: readonly TimelineEntry[],
+    rows: readonly TimelineRow[],
+    unreadSince: number | undefined,
+): UnreadReplyRow | null => {
+    if (unreadSince === undefined) return null;
+    const unreadTurn = entries.find((entry) => {
+        if (entry.kind !== 'turn') return false;
+        const answeredAt = turnAnsweredAt(entry.turn);
+        return answeredAt !== undefined && answeredAt > unreadSince;
+    });
+    if (unreadTurn?.kind !== 'turn') return null;
+    const { turn } = unreadTurn;
+    const start = rows.find((row) => {
+        if (row.kind === 'ungrouped' || row.kind === 'turn-head') return false;
+        if (row.kind === 'earlier-lines') return !row.open && row.hiddenTurnIds.includes(turn.turnId);
+        return row.entry.turn.turnId === turn.turnId;
+    });
+    if (!start || start.kind === 'ungrouped' || start.kind === 'turn-head') return null;
+    return {
+        rowKey: start.key,
+        messageId: start.kind === 'turn-message'
+            ? start.messageId
+            : turn.assistantMessages[0]?.info.id ?? turn.turnId,
+    };
 };
 
 export const buildTimelineRows = (

@@ -16,9 +16,9 @@ import {
     type PositionTarget,
     type ViewportAnchorAlignment,
 } from '@/components/chat/lib/scroll/messageViewportAnchor';
-import { canRestoreDesktopScrollFromFullHistory, captureScrollOnStorageFlush, readSessionScrollPosition, rememberSessionViewport } from '@/components/chat/lib/scroll/sessionScrollMemory';
+import { canRestoreDesktopScrollFromFullHistory, captureScrollOnStorageFlush, rememberSessionViewport } from '@/components/chat/lib/scroll/sessionScrollMemory';
+import { runEntryLanding } from '@/components/chat/lib/scroll/entryLanding';
 import {
-    isWaitingPageRevealPending,
     pendingWaitingPageID,
     releaseWaitingPageRevealOutside,
     subscribeRequestReveal,
@@ -34,6 +34,7 @@ import {
 import { isMobileSurfaceRuntime } from '@/lib/runtimeSurface';
 import type { TimelineRevealGate } from '@/components/chat/timelineRevealGate';
 import type { UseChatTimelineControllerResult } from '@/components/chat/hooks/useChatTimelineController';
+import type { UnreadReplyEntry } from '@/components/chat/timeline/types';
 import {
     getRowBottom,
     lastRowBelowView,
@@ -43,7 +44,7 @@ import {
     type TimelineScrollMode,
 } from '@/components/chat/lib/scroll/timelineScrollAnchoring';
 import { followScrollBehavior, pinEndAtRest, prefersReducedMotion, resolvePageRevealTarget } from '@/components/chat/lib/scroll/followScroll';
-import { answeredIn, anchorAfterLastContent, createTurnAnchorMemory, followsTurn, hasFailedAnswer, lastTurnHasPrompt, lastTurnId, holdAnchoredEnd, jumpTo, markHeldAnchor, notePointer, onOwnTurn, stopJumpSlide, syncTurnAnchor, takeHeldAnchor, takeNewPromptTurn } from '@/components/chat/lib/scroll/turnAnchor';
+import { answeredIn, anchorAfterLastContent, createTurnAnchorMemory, followsTurn, hasFailedAnswer, lastTurnHasPrompt, lastTurnId, holdAnchoredEnd, jumpTo, markHeldAnchor, notePointer, onOwnTurn, stopJumpSlide, syncTurnAnchor, takeNewPromptTurn } from '@/components/chat/lib/scroll/turnAnchor';
 import {
     isFollowReleaseKey,
     isMiddleButtonPan,
@@ -60,6 +61,7 @@ export interface TimelineListHandle {
     getState: () => TimelineListMeasurementState & {
         readonly scroll: number;
         readonly contentLength: number;
+        readonly contentTop: number;
         readonly listen?: (
             listenerType: 'totalSize',
             callback: (value: number) => void,
@@ -83,6 +85,7 @@ export type LinkedMessageState = 'exists' | 'missing' | 'unknown';
 
 interface TimelineAnchorHandle {
     alignViewportAnchor: (anchor: MessageViewportAnchor) => ViewportAnchorAlignment;
+    entryUnread?: () => UnreadReplyEntry | null;
 }
 
 interface UseChatTimelineScrollOptions {
@@ -925,44 +928,25 @@ export const useChatTimelineScroll = ({
 
     React.useLayoutEffect(() => {
         if (!currentSessionKey || !scrollNode) return;
-        const releaseReveal = revealGate?.hold() ?? null;
-        const rebuilt = handledEntryRef.current?.key === currentSessionKey && handledEntryRef.current.node.deref() !== scrollNode;
-        if (scrollRef.current === scrollNode && (handledEntryRef.current?.key !== currentSessionKey || rebuilt)) {
-            handledEntryRef.current = { key: currentSessionKey, node: new WeakRef(scrollNode) };
-            turnAnchorMemory.restore(currentSessionKey, currentSessionIdRef.current, scrollNode);
-            const linkRequest = peekMessageFocus(currentSessionIdRef.current, pinned);
-            if (linkRequest?.messageId === null) focusEnd();
-            const pageRequested = !pinned && isWaitingPageRevealPending(currentSessionIdRef.current);
-            const remembered = pageRequested ? null : readSessionScrollPosition(currentSessionKey);
-            const heldTop = linkRequest || pageRequested || remembered ? null : takeHeldAnchor(scrollNode);
-            const target: PositionTarget | null = linkRequest
-                ? messageFocusTarget(linkRequest, scrollNode)
-                : remembered ? { kind: 'remembered', anchor: remembered } : null;
-            if (target && showPositionTarget(target, scrollNode, currentSessionKey, revealGate, releaseReveal)) {
-                restoredEntryKeyRef.current = currentSessionKey;
-                return () => releaseReveal?.();
-            }
-            const end = scrollNode.scrollHeight - scrollNode.clientHeight;
-            if (heldTop !== null && end - heldTop > 1) {
-                scrollNode.scrollTop = Math.max(0, heldTop);
-                restoredEntryKeyRef.current = currentSessionKey; releaseFollowAtStopRef.current();
-            } else if (rebuilt && !target) scrollNode.scrollTop = end;
-        }
-        let frame: number | null = null;
-        const settle = () => {
-            frame = null;
-            if (!userOwnsScrollRef.current && modeRef.current === 'following-end') {
-                const end = scrollNode.scrollHeight - scrollNode.clientHeight;
-                if (end - scrollNode.scrollTop > 1) scrollNode.scrollTop = end;
-            }
-            releaseReveal?.();
-        };
-        frame = requestAnimationFrame(settle);
-        return () => {
-            if (frame !== null) cancelAnimationFrame(frame);
-            releaseReveal?.();
-        };
-    }, [currentSessionKey, focusEnd, pinned, revealGate, scrollNode, showPositionTarget, turnAnchorMemory]);
+        return runEntryLanding({
+            scrollNode,
+            currentSessionKey,
+            currentSessionId: currentSessionIdRef.current,
+            pinned,
+            scrollRef,
+            handledEntryRef,
+            restoredEntryKeyRef,
+            releaseFollowAtStopRef,
+            turnAnchorMemory,
+            focusEnd,
+            showPositionTarget,
+            revealGate,
+            messageListRef,
+            listRef,
+            userOwnsScrollRef,
+            modeRef,
+        });
+    }, [currentSessionKey, focusEnd, messageListRef, pinned, revealGate, scrollNode, showPositionTarget, turnAnchorMemory]);
 
     React.useEffect(() => {
         if (!scrollNode || !currentSessionKey) return;
