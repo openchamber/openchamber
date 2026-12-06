@@ -111,8 +111,10 @@ kept, and every route keeps taking the path id.
 
 Storage keys become folder names and show up in logs and diagnostics people
 share. A hash keeps repository names out of them while staying the same on
-every machine. The readable key is kept beside it in the registry and shown in
-Settings.
+every machine. The readable key is kept beside it in the registry. Settings
+does not show it: a row a person can neither change nor act on is noise. The
+project's General tab shows a section only when this checkout shares its data
+with another project in the list, naming those projects.
 
 ### Why `origin` wins over `upstream`
 
