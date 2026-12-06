@@ -15,6 +15,7 @@ export const settingsDict = {
   'settings.machines.title': "Машини",
   'settings.machines.description': "Інші комп’ютери з OpenChamber. Їхні сесії видно в цьому вікні, а на десктопі можна ще й перемкнути на машину вікно або відкрити її в окремому вікні.",
   'settings.machines.empty': "Машин ще немає. Додайте машину за посиланням для з’єднання, її адресою й паролем або через SSH.",
+  'settings.machines.emptyAccount': "Комп’ютери, на яких виконано вхід у ваш акаунт, з’являються тут самі.",
   'settings.machines.loading': "Завантаження машин…",
   'settings.machines.loadFailed': "Не вдалося завантажити машини.",
   'settings.machines.requestFailed': "Не вдалося виконати запит до машини.",

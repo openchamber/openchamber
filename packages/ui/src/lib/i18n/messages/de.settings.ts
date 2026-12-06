@@ -15,6 +15,7 @@ export const settingsDict = {
   'settings.machines.title': "Maschinen",
   'settings.machines.description': "Andere Computer mit OpenChamber. Ihre Sitzungen erscheinen in diesem Fenster, und am Desktop kannst du ein Fenster auch darauf umschalten oder sie in einem eigenen Fenster öffnen.",
   'settings.machines.empty': "Noch keine Maschinen. Füge eine über ihren Kopplungslink, ihre Adresse mit Passwort oder per SSH hinzu.",
+  'settings.machines.emptyAccount': "Computer, die bei deinem Konto angemeldet sind, erscheinen hier von selbst.",
   'settings.machines.loading': "Maschinen werden geladen…",
   'settings.machines.loadFailed': "Die Maschinen konnten nicht geladen werden.",
   'settings.machines.requestFailed': "Die Anfrage an die Maschine konnte nicht abgeschlossen werden.",

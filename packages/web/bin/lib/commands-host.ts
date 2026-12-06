@@ -28,6 +28,7 @@ export interface HostDependencies {
   serveCommand: ReturnType<typeof createServeCommand>;
   startupStatus?: typeof getStartupStatus;
   enableStartup?: typeof enableStartupService;
+  checkOpenCode?: () => Promise<string | undefined>;
 }
 
 const INVITE_CODE = /^[0-9A-Za-z -]{12,20}$/;
@@ -54,7 +55,7 @@ const LOGIN_NAMES = new Map([
   ['chatgpt', 'ChatGPT'], ['openai', 'OpenAI'], ['xai', 'xAI'], ['opencode', 'OpenCode'], ['claude-code', 'Claude'],
 ]);
 
-export function createHostCommand({ serveCommand, startupStatus = getStartupStatus, enableStartup = enableStartupService }: HostDependencies) {
+export function createHostCommand({ serveCommand, startupStatus = getStartupStatus, enableStartup = enableStartupService, checkOpenCode = async () => undefined }: HostDependencies) {
   return async function hostCommand(options: HostOptions = {}) {
     if (!resolveAccountApiUrl(process.env)) {
       throw new TunnelCliError("Unknown command 'host'.", EXIT_CODE.USAGE_ERROR);
@@ -214,6 +215,9 @@ export function createHostCommand({ serveCommand, startupStatus = getStartupStat
     if (existing && await isServerHealthReady(existing.port, 2_000)) {
       return { port: existing.port, started: false, startup: 'off', startupMessage: startupTip() };
     }
+    await checkOpenCode().catch(() => {
+      throw new TunnelCliError('OpenCode is required on this machine. Install it and run `openchamber host` again; if it is installed, set OPENCODE_BINARY to its full path.', EXIT_CODE.GENERAL_ERROR);
+    });
     if (options.startup !== false) {
       try {
         const status = startupStatus();
@@ -228,7 +232,7 @@ export function createHostCommand({ serveCommand, startupStatus = getStartupStat
         }
       } catch (error) {
         if (!isJsonMode(options) && !isQuietMode(options)) {
-          clackLog.warn(`Could not set up the startup service (${error instanceof Error ? error.message : String(error)}); starting OpenChamber in the background instead.`);
+          clackLog.warn(`OpenChamber could not be set to start with this machine, so it runs now but won't come back after a restart (${error instanceof Error ? error.message : String(error)}).`);
         }
       }
     }

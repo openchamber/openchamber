@@ -15,6 +15,7 @@ export const settingsDict = {
   'settings.machines.title': "Machines",
   'settings.machines.description': "D’autres ordinateurs qui exécutent OpenChamber. Leurs sessions s’affichent dans cette fenêtre et, sur le bureau, vous pouvez aussi y basculer une fenêtre ou les ouvrir dans leur propre fenêtre.",
   'settings.machines.empty': "Aucune machine pour le moment. Ajoutez-en une avec son lien d’association, son adresse et son mot de passe, ou via SSH.",
+  'settings.machines.emptyAccount': "Les ordinateurs connectés à votre compte apparaissent ici d’eux-mêmes.",
   'settings.machines.loading': "Chargement des machines…",
   'settings.machines.loadFailed': "Impossible de charger les machines.",
   'settings.machines.requestFailed': "Impossible de terminer la requête vers la machine.",

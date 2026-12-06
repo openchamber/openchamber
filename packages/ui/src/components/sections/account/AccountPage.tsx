@@ -19,6 +19,7 @@ import { AccountKeysDialog } from './AccountKeysDialog';
 import { AccountMachines } from './AccountMachines';
 import { PhoneNotificationsRow } from './PhoneNotificationsRow';
 import { accountFailureMessage } from './accountFailure';
+import { useConfirmDialog } from '@/components/ui/confirm-dialog';
 
 type T = ReturnType<typeof useI18n>['t'];
 
@@ -95,6 +96,7 @@ export const AccountPage: React.FC = () => {
   const status = useOpenChamberAccountStore((state) => state.status);
   const loadFailed = useOpenChamberAccountStore((state) => state.loadFailed);
   const [busy, setBusy] = React.useState<'sign-in' | 'cancel' | string | null>(null);
+  const { confirm, dialog: confirmDialog } = useConfirmDialog();
 
   useAccountRefreshOnOpen();
 
@@ -118,6 +120,13 @@ export const AccountPage: React.FC = () => {
   };
 
   const signOut = async (account: AccountSummary) => {
+    const confirmed = await confirm({
+      title: t('settings.account.signOutConfirm.title', { email: account.email }),
+      message: isCapacitorApp() ? t('settings.account.signOutConfirm.phone') : t('settings.account.signOutConfirm.server'),
+      action: t('settings.account.signOutConfirm.action'),
+      destructive: true,
+    });
+    if (!confirmed) return;
     setBusy(account.id);
     const result = await accountActions.signOut(account.id);
     setBusy(null);
@@ -233,6 +242,7 @@ export const AccountPage: React.FC = () => {
       {machineConnector() ? <AccountKeysDialog /> : null}
 
       {accounts.length > 0 ? <AccountStorageSection accounts={accounts} /> : null}
+      {confirmDialog}
     </SettingsPageLayout>
   );
 };

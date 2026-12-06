@@ -15,6 +15,7 @@ export const settingsDict = {
   'settings.machines.title': "机器",
   'settings.machines.description': "运行 OpenChamber 的其他电脑。它们的会话显示在此窗口中；在桌面版中，你还可以将窗口切换到它们，或在独立窗口中打开。",
   'settings.machines.empty': "还没有机器。可使用机器的配对链接、地址和密码，或通过 SSH 添加。",
+  'settings.machines.emptyAccount': "已登录你账户的电脑会自动显示在这里。",
   'settings.machines.loading': "正在加载机器…",
   'settings.machines.loadFailed': "无法加载机器列表。",
   'settings.machines.requestFailed': "无法完成机器请求。",

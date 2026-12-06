@@ -120,7 +120,12 @@ export function MachinesSection({ windows, onAdd }: { windows?: DesktopWindows; 
         </div>
       )}
       {loading && rows.length === 0 && <p className="typography-meta text-muted-foreground">{t('settings.machines.loading')}</p>}
-      {!loading && rows.length === 0 && pendingAccountMachines.length === 0 && <p className="typography-meta text-muted-foreground">{t('settings.machines.empty')}</p>}
+      {!loading && rows.length === 0 && pendingAccountMachines.length === 0 && (
+        <div className="space-y-1 typography-meta text-muted-foreground">
+          <p>{t('settings.machines.empty')}</p>
+          {hasAccount && <p>{t('settings.machines.emptyAccount')}</p>}
+        </div>
+      )}
       {rows.map((row) => {
         const hubMachine = row.machine?.linked ? row.machine : null;
         return (

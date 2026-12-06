@@ -15,6 +15,7 @@ export const settingsDict = {
   'settings.machines.title': "マシン",
   'settings.machines.description': "OpenChamber が動作している別のコンピューターです。そのセッションはこのウィンドウに表示され、デスクトップ版ではウィンドウを切り替えたり、別ウィンドウで開いたりもできます。",
   'settings.machines.empty': "マシンはまだありません。ペアリングリンク、アドレスとパスワード、または SSH で追加してください。",
+  'settings.machines.emptyAccount': "アカウントにサインインしているコンピューターは、ここに自動で表示されます。",
   'settings.machines.loading': "マシンを読み込み中…",
   'settings.machines.loadFailed': "マシンを読み込めませんでした。",
   'settings.machines.requestFailed': "マシンへのリクエストを完了できませんでした。",

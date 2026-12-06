@@ -229,7 +229,7 @@ const connectUrlCommand = createConnectUrlCommand({
   serveCommand,
 });
 
-const hostCommand = createHostCommand({ serveCommand });
+const hostCommand = createHostCommand({ serveCommand, checkOpenCode: () => checkOpenCodeCLI(() => undefined) });
 
 const updateCommand = createUpdateCommand({
   importFromFilePath,

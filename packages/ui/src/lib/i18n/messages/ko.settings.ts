@@ -15,6 +15,7 @@ export const settingsDict = {
   'settings.machines.title': "머신",
   'settings.machines.description': "OpenChamber를 실행하는 다른 컴퓨터입니다. 세션이 이 창에 표시되며, 데스크톱에서는 창을 전환하거나 별도 창에서 열 수도 있습니다.",
   'settings.machines.empty': "아직 머신이 없습니다. 페어링 링크, 주소와 비밀번호 또는 SSH로 머신을 추가하세요.",
+  'settings.machines.emptyAccount': "계정에 로그인한 컴퓨터는 여기에 자동으로 표시됩니다.",
   'settings.machines.loading': "머신 불러오는 중…",
   'settings.machines.loadFailed': "머신 목록을 불러오지 못했습니다.",
   'settings.machines.requestFailed': "머신 요청을 완료하지 못했습니다.",

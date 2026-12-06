@@ -9,7 +9,7 @@ import { cancelMachineAccountJob } from '@/lib/locations/machine-work-api';
 import type { Machine } from '@/lib/locations/nodes-api';
 import { openExternalUrl } from '@/lib/url';
 import { cn } from '@/lib/utils';
-import { machineRequestErrorText } from './machine-error';
+import { machineErrorText, machineRequestErrorText } from './machine-error';
 
 const LOGIN_NAMES = new Map([
   ['github', 'GitHub'], ['gitlab', 'GitLab'], ['gitea', 'Gitea'], ['forgejo', 'Forgejo'], ['linear', 'Linear'],
@@ -121,11 +121,9 @@ export function MachineAccountDialog({ machine, autoStart, onClose }: MachineAcc
               </Step>
             )}
           </ol>
-        ) : (
-          <p className="typography-meta text-muted-foreground">{t('machineWork.account.offer')}</p>
-        )}
+        ) : null}
         <div role="status" className="min-h-lh typography-meta text-destructive">
-          {failed && <p dir="auto">{failed.message}</p>}
+          {failed && <p dir="auto">{machineErrorText(t, failed.code, failed.message).text}</p>}
           {failureText && <p dir="auto">{failureText.text}</p>}
         </div>
         <DialogFooter>
