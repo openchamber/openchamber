@@ -354,7 +354,7 @@ export function createNodeEnrollment({ hubIdentity, context, installSpec }: { hu
     }
   };
 
-  const link = async (saved: SavedWindows) => {
+  const link = async (saved: SavedWindows, joins: (serverId: string) => boolean = () => false): Promise<NodeEnrollment | { joins: string }> => {
     const hub = await hubIdentity();
     let lastError: Error | null = null;
     for (const { window, secrets } of saved.windows) {
@@ -362,6 +362,8 @@ export function createNodeEnrollment({ hubIdentity, context, installSpec }: { hu
       for (const route of windowRoutes(window, secrets).filter((candidate) => candidate.kind !== 'relay' || context.relay.allows(candidate))) {
         try {
           return await withConnection(route, async (connection) => {
+            const { serverId } = await readHealth(connection);
+            if (serverId !== hub.serverId && (!saved.serverId || saved.serverId === serverId) && joins(serverId)) return { joins: serverId };
             const obtain = () => (deviceToken ? exchangeDeviceToken(connection, deviceToken, hub) : createClientWithPassword(connection, null, hub));
             return withRelayFallback(await enrollOver(route, connection, hub, obtain, saved.serverId ? [saved.serverId] : [], 'desktop', saved.name), connection, null);
           });

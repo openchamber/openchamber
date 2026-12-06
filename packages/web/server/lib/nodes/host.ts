@@ -4,6 +4,7 @@ import { createNodeEnrollment, revokeOnNode } from './enroll.js';
 import type { EnrollRequest, HubIdentity } from './enroll.js';
 import { NodeError, failureCode, failureMessage, isRouteRefusal } from './errors.js';
 import { isHubLinked } from './registry.js';
+import { absorbWindows } from './windows.js';
 import type { NodeRecord, NodeRegistry, NodeRoute } from './registry.js';
 import { chooseRoute } from './route-choice.js';
 import { bindingsOf, satelliteStatusSchema, satelliteViewsOf } from './satellites.js';
@@ -56,7 +57,7 @@ export type NodeProjectEntry = z.infer<typeof projectSchema>;
 interface NodeState {
   reach: NodeReach;
   route: NodeRoute['kind'] | null;
-  routeIndex: number | null;
+  routeKey: string | null;
   status: NodeLiveStatus | null;
   projects: NodeProjectEntry[] | null;
   projectsReadAt: number;
@@ -79,6 +80,7 @@ interface KnownNodes {
 export interface NodeView {
   id: string;
   linked: boolean;
+  removal: 'pending' | null;
   name: string;
   serverId: string;
   source: string;
@@ -170,7 +172,7 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
   const stateOf = (nodeId: string) => {
     let state = states.get(nodeId);
     if (!state) {
-      state = { reach: 'checking', route: null, routeIndex: null, status: null, projects: null, projectsReadAt: 0, error: null, errorCode: null, failures: 0, checkedAt: null, timer: null, probing: null, connections: new Map(), controlConnected: false, wantedAt: -Infinity };
+      state = { reach: 'checking', route: null, routeKey: null, status: null, projects: null, projectsReadAt: 0, error: null, errorCode: null, failures: 0, checkedAt: null, timer: null, probing: null, connections: new Map(), controlConnected: false, wantedAt: -Infinity };
       states.set(nodeId, state);
     }
     return state;
@@ -269,7 +271,7 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
       const { result } = winner;
       state.reach = result.reach;
       state.route = winner.route.kind;
-      state.routeIndex = winner.index;
+      state.routeKey = JSON.stringify(winner.route);
       state.status = result.status;
       state.error = null;
       state.errorCode = null;
@@ -295,7 +297,7 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
     const last = refusal ?? choice.failures.at(-1) ?? null;
     state.reach = refusal ? 'refused' : 'unreachable';
     state.route = null;
-    state.routeIndex = null;
+    state.routeKey = null;
     state.status = null;
     state.error = last ? last.error.message : null;
     state.errorCode = last ? failureCode(last.error) : null;
@@ -323,6 +325,7 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
     return {
       id: node.id,
       linked: true,
+      removal: node.removal ?? null,
       name: node.name,
       serverId: node.serverId,
       source: node.source,
@@ -354,12 +357,29 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
     };
   };
 
+  const needsLink = (node: NodeRecord) => Boolean(node.windows?.length) && (!isHubLinked(node) || states.get(node.id)?.reach === 'refused');
+
+  const joinTarget = (machines: NodeRecord[], node: NodeRecord, serverId: string) => machines.find((entry) => entry.id !== node.id && entry.serverId === serverId && isHubLinked(entry) && states.get(entry.id)?.reach !== 'refused');
+
   const linkOne = async (node: NodeRecord) => {
-    if (!node.windows?.length || isHubLinked(node)) return null;
+    if (!needsLink(node)) return null;
     try {
       const secrets = await registry.windowSecretsOf(node.id);
-      const enrolled = await enrollment.link({ name: node.name, serverId: node.serverId, windows: node.windows.map((window) => ({ window, secrets: secrets[window.hostId] })) });
-      const { node: linked } = await registry.add(enrolled, { recordId: node.id });
+      const machines = await registry.machines();
+      const result = await enrollment.link({ name: node.name, serverId: node.serverId, windows: (node.windows ?? []).map((window) => ({ window, secrets: secrets[window.hostId] })) }, (serverId) => joinTarget(machines, node, serverId) !== undefined);
+      if ('joins' in result) {
+        const target = joinTarget(machines, node, result.joins);
+        if (!target) return null;
+        await registry.mutate((state) => {
+          absorbWindows(state, node.id, target.id);
+          return { state, result: undefined };
+        });
+        linkFailures.delete(node.id);
+        known = { nodes: known.nodes, readAt: -Infinity };
+        changed(target.id);
+        return target;
+      }
+      const { node: linked } = await registry.add(result, { recordId: node.id });
       linkFailures.delete(node.id);
       known = { nodes: known.nodes, readAt: -Infinity };
       void probe(linked.id, true);
@@ -382,8 +402,9 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
 
   const link = (nodeId: string | null = null) => oneChangeAtATime(async () => {
     if (isBlocked()) throw new NodeError('refused_by_policy', 'The administrator turned off other machines');
-    const pending = (await registry.machines()).filter((node) => (nodeId === null || node.id === nodeId) && node.windows?.length && !isHubLinked(node));
+    const pending = (await registry.machines()).filter((node) => (nodeId === null || node.id === nodeId) && needsLink(node));
     for (const node of pending) await linkOne(node);
+    for (const node of await registry.list()) if (states.get(node.id)?.errorCode === 'ssh_not_connected') void probe(node.id, true);
     const hostId = pending[0]?.windows?.[0]?.hostId;
     const found = nodeId === null ? undefined : (await registry.machines()).find((node) => node.id === nodeId || (hostId !== undefined && node.windows?.some((window) => window.hostId === hostId)));
     return found ? (isHubLinked(found) ? view(found) : pendingView(found)) : null;
@@ -452,12 +473,14 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
     return false;
   };
 
-  const remove = (nodeId: string) => oneChangeAtATime(async () => {
+  const remove = (nodeId: string, { pendingOnly = false }: { pendingOnly?: boolean } = {}) => oneChangeAtATime(async () => {
     if (isBlocked()) throw new NodeError('refused_by_policy', 'The administrator turned off other machines');
     const node = (await registry.machines()).find((entry) => entry.id === nodeId);
     if (!node) return null;
+    if (pendingOnly && (node.removal !== 'pending' || node.windows?.length)) return { removed: false, revoked: false };
     const token = await registry.tokenOf(nodeId);
     const revoked = token && isHubLinked(node) ? await revokeOn(node, token) : !isHubLinked(node);
+    if (pendingOnly && !revoked) return { removed: false, revoked: false };
     forget(nodeId, node.routes);
     linkFailures.delete(nodeId);
     await registry.remove(nodeId);
@@ -470,10 +493,20 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
     relay.close();
   };
 
+  const verifiedRoute = (node: NodeRecord, state: NodeState) => node.routes.find((route) => JSON.stringify(route) === state.routeKey);
+
   const currentConnection = async (nodeId: string) => {
     const state = states.get(nodeId);
     const node = (await readKnown()).find((entry) => entry.id === nodeId);
-    const route = state && node && state.routeIndex !== null ? node.routes[state.routeIndex] : undefined;
+    const route = state && node ? verifiedRoute(node, state) : undefined;
+    if (state && node && state.routeKey !== null && !route) {
+      state.reach = 'checking';
+      state.route = null;
+      state.routeKey = null;
+      state.status = null;
+      void probe(nodeId, true);
+      return null;
+    }
     if (!state || !route || (state.reach !== 'online' && state.reach !== 'needs_update')) return null;
     return connectionFor(state, route);
   };
@@ -510,7 +543,7 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
   const hostOf = (nodeId: string) => {
     const state = states.get(nodeId);
     const node = known.nodes.find((entry) => entry.id === nodeId);
-    const route = state && node && state.routeIndex !== null ? node.routes[state.routeIndex] : undefined;
+    const route = state && node ? verifiedRoute(node, state) : undefined;
     return route ? connectionFor(stateOf(nodeId), route).host : 'node';
   };
 

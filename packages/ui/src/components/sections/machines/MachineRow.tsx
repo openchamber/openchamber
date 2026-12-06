@@ -146,6 +146,7 @@ export function MachineRow({ machine, controls = [], onChange, onSetUpAccount, f
               {error?.text && <span className="text-[var(--status-error-text)]" dir="auto">{error.text}{details && ' · '}</span>}
               <bdi>{details}</bdi>
             </span>
+            {machine?.removal === 'pending' && <span dir="auto" className="block typography-meta text-[var(--status-warning-text)]">{t('settings.machines.removalPending', { name: displayName })}</span>}
             {sshNotConnected && <span dir="auto" className="block typography-meta text-[var(--status-warning-text)]">{t('settings.machines.connectForSessions')}</span>}
             {needsUpdate && <span dir="auto" className="block typography-meta text-[var(--status-warning-text)]">{t('settings.machines.updateForSessions', { name: displayName })}</span>}
             {error?.diagnostic && <span className="block truncate typography-meta text-muted-foreground" dir="ltr" title={error.diagnostic}>{error.diagnostic}</span>}

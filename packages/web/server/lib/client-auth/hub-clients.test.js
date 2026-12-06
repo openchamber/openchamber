@@ -87,4 +87,16 @@ describe('hub clients', () => {
     const admin = await clients.createClient({ clientKind: 'hub', dedupeKey: `hub:${HUB}` });
     expect((await clients.authenticateBearerToken(admin.token))?.client?.id).toBe(admin.client.id);
   });
+
+  it('lets a desktop that paired again exchange for a new hub: its old hub ends with its old record', async () => {
+    const { clients } = await makeServer();
+    const first = await clients.createClient({ clientKind: 'desktop', dedupeKey: 'desktop:a' });
+    const hub = await clients.createClient({ clientKind: 'hub', dedupeKey: `hub:${HUB}`, issuedBy: first.client.id });
+    const repaired = await clients.createClient({ clientKind: 'desktop', dedupeKey: 'desktop:a' });
+    expect(await clients.authenticateBearerToken(hub.token)).toBeNull();
+    expect((await clients.listClients()).find((client) => client.id === hub.client.id)?.revokedAt).not.toBeNull();
+    const relinked = await clients.createClient({ clientKind: 'hub', dedupeKey: `hub:${HUB}`, issuedBy: repaired.client.id });
+    expect((await clients.authenticateBearerToken(relinked.token))?.client?.id).toBe(relinked.client.id);
+  });
 });
+

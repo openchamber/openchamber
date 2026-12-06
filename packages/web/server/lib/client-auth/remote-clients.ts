@@ -66,6 +66,13 @@ export const isActiveClient = (client: Pick<RemoteClient, 'revokedAt' | 'expires
   return !Number.isFinite(expires) || expires > now;
 };
 
+const isAuthorized = (client: StoredClient, clients: readonly StoredClient[]) => {
+  if (!isActiveClient(client)) return false;
+  if (!client.issuedBy) return true;
+  const issuer = clients.find((entry) => entry.id === client.issuedBy);
+  return issuer !== undefined && isActiveClient(issuer);
+};
+
 export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storePath, accountAccessHolds = () => true, accountAccessPending = () => false, refusesClientKind = () => false }: RemoteClientDependencies & { refusesClientKind?: (kind: string) => boolean }) => {
   const hashToken = (token: string) => crypto.createHash('sha256').update(token).digest('hex');
   const nowIso = () => new Date().toISOString();
@@ -200,7 +207,7 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
         ? store.clients.find((entry) => entry.dedupeKey === normalizedDedupeKey)
         : null;
       const issuer = normalizeOptionalString(isString(issuedBy) ? issuedBy : null);
-      if (issuer && existing && isActiveClient(existing) && existing.issuedBy !== issuer) {
+      if (issuer && existing && isAuthorized(existing, store.clients) && existing.issuedBy !== issuer) {
         throw Object.assign(new Error('Another device holds this credential; only it or this server\'s owner may replace it'), { statusCode: 403 });
       }
       const client: StoredClient = {
@@ -227,8 +234,11 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
         }
       }
       const replacedClientIds = previousClients.filter((entry) => !store.clients.includes(entry)).map((entry) => entry.id);
+      const orphaned = store.clients.filter((entry) => entry.issuedBy && replacedClientIds.includes(entry.issuedBy) && !entry.revokedAt);
+      for (const entry of orphaned) entry.revokedAt = nowIso();
       store.clients.push(client);
       await writeStore(store);
+      for (const entry of orphaned) for (const listener of revokedListeners) listener(entry.id);
       return { client: publicClient(client), token, replacedClientIds };
     });
   };
@@ -272,16 +282,11 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
       const tokenHash = hashToken(token);
       const store = await readStore();
       const client = store.clients.find((entry) => !entry.revokedAt && constantTimeEqual(entry.tokenHash, tokenHash, crypto));
-      if (!client) return null;
-      if (client.expiresAt && Date.parse(client.expiresAt) <= Date.now()) return null;
+      if (!client || !isAuthorized(client, store.clients)) return null;
       if (client.clientKind && refusesClientKind(client.clientKind)) return null;
       if (client.accountId && !accountAccessHolds(client.accountId, client.proofDeviceId)) {
         if (req && accountAccessPending(client.accountId)) markAccountAccessPending(req);
         return null;
-      }
-      if (client.issuedBy) {
-        const issuer = store.clients.find((entry) => entry.id === client.issuedBy);
-        if (!issuer || !isActiveClient(issuer)) return null;
       }
       const now = Date.now();
       const lastUsedAt = Date.parse(client.lastUsedAt || '');

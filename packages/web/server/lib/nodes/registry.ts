@@ -42,6 +42,7 @@ const recordFields = {
   last: z.object({ version: z.string(), platform: z.string(), capabilities: z.array(z.string()) }).nullable(),
   windows: z.array(windowSchema).optional(),
   hubLink: z.literal('needs_update').optional(),
+  removal: z.literal('pending').optional(),
 };
 const recordSchema = z.object(recordFields);
 const storedRecordSchema = z.object({ ...recordFields, routes: z.array(z.unknown()), window: windowSchema.optional() });
@@ -233,7 +234,7 @@ export function createNodeRegistry({ directory, now = () => new Date().toISOStri
     return hidden.size === 0 ? nodes : nodes.filter((node) => !hidden.has(node.source));
   });
 
-  const list = async () => (await machines()).filter(isHubLinked);
+  const list = async () => (await machines()).filter((node) => isHubLinked(node) && node.removal !== 'pending');
 
   const tokenOf = async (nodeId: string) => (await serialized(readState)).credentials[nodeId]?.token ?? null;
 

@@ -20,6 +20,7 @@ const satelliteProject = z.object({
 const machine = z.object({
   id: z.string(),
   linked: z.boolean().default(true),
+  removal: z.literal('pending').nullable().default(null),
   name: z.string(),
   serverId: z.string(),
   source: z.string(),

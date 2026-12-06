@@ -6,7 +6,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import { createNodeRegistry } from './registry.js';
-import { createDesktopWindows, readDesktopWindowsSync } from './windows.js';
+import { absorbWindows, createDesktopWindows, readDesktopWindowsSync } from './windows.js';
 
 const relayKey = () => {
   const { publicKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
@@ -60,7 +60,7 @@ describe('machines as the desktop list', () => {
     expect(readDesktopWindowsSync(directory).hosts.map((host) => host.id)).toEqual(['host-relay', 'ssh-1']);
   });
 
-  it('gives a saved window the hub half on the same row and keeps it when the window is removed', async () => {
+  it('gives a saved window the hub half on the same row, and removing its last window keeps the routes and token until the machine is revoked', async () => {
     const { directory, windows, registry } = setup();
     await windows.writeHosts([directHost]);
     const [pending] = await registry.machines();
@@ -71,8 +71,11 @@ describe('machines as the desktop list', () => {
     expect(readDesktopWindowsSync(directory).hosts[0]).toMatchObject({ nodeId: node.id, serverId: 'srv-studio', clientToken: 'oc_client_studio' });
 
     expect(await windows.writeHosts([])).toEqual([node.id]);
-    expect(await registry.list()).toMatchObject([{ id: node.id, serverId: 'srv-studio' }]);
-    expect((await registry.list())[0].windows).toBeUndefined();
+    expect(await registry.list()).toEqual([]);
+    const [pendingRemoval] = await registry.machines();
+    expect(pendingRemoval).toMatchObject({ id: node.id, removal: 'pending', routes: [{ kind: 'direct', url: 'https://studio.example' }] });
+    expect(pendingRemoval.windows).toBeUndefined();
+    expect(await registry.tokenOf(node.id)).toBe('oc_client_hub');
     expect(readDesktopWindowsSync(directory).hosts).toEqual([]);
   });
 
@@ -140,4 +143,22 @@ describe('machines as the desktop list', () => {
     await windows.writeHosts([{ ...directHost, url: 'https://studio2.example/', apiUrl: 'https://studio2.example/', requestHeaders: { 'CF-Access-Client-Id': 'new' } }]);
     expect((await registry.list())[0].routes).toEqual([{ kind: 'direct', url: 'https://studio2.example', headers: { 'CF-Access-Client-Id': 'new' } }]);
   });
+
+  it('moves a window that reaches a machine the hub holds into that machine, keeping its hub login', async () => {
+    const { directory, windows, registry } = setup();
+    const { node: held } = await registry.add(enrollment({ source: 'pairing' }));
+    await windows.setSshInstances([sshInstance]);
+    const alias = (await registry.machines()).find((entry) => entry.id !== held.id);
+    await registry.mutate((state) => {
+      absorbWindows(state, alias.id, held.id);
+      return { state, result: undefined };
+    });
+    const machines = await registry.machines();
+    expect(machines).toHaveLength(1);
+    expect(machines[0]).toMatchObject({ id: held.id, clientId: 'hub-client', windows: [{ hostId: 'ssh-1' }] });
+    expect(machines[0].routes).toContainEqual({ kind: 'forward', hostId: 'ssh-1' });
+    expect(await registry.tokenOf(held.id)).toBe('oc_client_hub');
+    expect(readDesktopWindowsSync(directory).sshInstances).toEqual([sshInstance]);
+  });
 });
+
