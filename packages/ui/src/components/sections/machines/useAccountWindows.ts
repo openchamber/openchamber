@@ -1,5 +1,5 @@
 import { useAccountMachineConnect, type MachineConnectState } from '@/hooks/useAccountMachineConnect';
-import { useAccountMachineLists } from '@/hooks/useAccountMachines';
+import type { AccountMachineLists } from '@/hooks/useAccountMachines';
 import type { MachineConnector } from '@/lib/account/machineConnectFlow';
 import { isConnectable, type AccountMachine } from '@/lib/account/machines';
 
@@ -9,8 +9,7 @@ export interface AccountWindowAction {
   state: MachineConnectState;
 }
 
-export function useAccountWindows(accountIds: readonly string[], connector: MachineConnector | null): (serverId: string | null | undefined) => AccountWindowAction | null {
-  const { lists, reload } = useAccountMachineLists(connector ? accountIds : []);
+export function useAccountWindows(lists: AccountMachineLists['lists'], reload: () => void, connector: MachineConnector | null): (serverId: string | null | undefined) => AccountWindowAction | null {
   const { connectState, connect } = useAccountMachineConnect(connector, reload);
   const targets = new Map<string, { accountId: string; machine: AccountMachine }>();
   for (const { accountId, state } of lists) {
@@ -21,7 +20,7 @@ export function useAccountWindows(accountIds: readonly string[], connector: Mach
   }
   return (serverId) => {
     const target = serverId ? targets.get(serverId) : undefined;
-    if (!target) return null;
+    if (!target || !connector) return null;
     return {
       open: () => connect(target.accountId, target.machine),
       disabled: connectState?.phase === 'connecting',

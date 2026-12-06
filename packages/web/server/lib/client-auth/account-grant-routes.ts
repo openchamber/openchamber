@@ -98,6 +98,9 @@ export const registerAccountGrantRoutes = (app: Application, dependencies: Accou
         clientToken: token,
       });
     } catch (error) {
+      if (error instanceof Error && 'code' in error && error.code === 'account_access_revoked') {
+        return res.status(403).json({ code: error.code, error: error.message });
+      }
       next(error);
     }
   });

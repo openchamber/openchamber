@@ -18,6 +18,7 @@ import type { AccountGrantRedemptionInput, VerifyAccountGrant } from '../client-
 import { registerAccountGrantRoutes } from '../client-auth/account-grant-routes.js';
 import { createRedeemRateLimiter, REDEEM_RATE_LIMIT_MAX_ATTEMPTS } from '../client-auth/redeem-rate-limit.js';
 import { createClientRevoker } from '../client-auth/client-revoker.js';
+import { DESKTOP_LOCAL_CLIENT_ID, trustedDesktopLocalClient } from '../client-auth/desktop-local-token.js';
 import type { ClientRevoker } from '../client-auth/client-revoker.js';
 import { requestAccountOf } from '../client-auth/client-connections.js';
 import type { RelayPairingCandidate } from '../relay/service.js';
@@ -779,8 +780,9 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
           return res.json({ clients: client ? [client] : [] });
         }
       }
-      const clients = await remoteClientAuthRuntime.listClients();
-      res.json({ clients });
+      const clients = await remoteClientAuthRuntime.listClients(true);
+      const desktop = trustedDesktopLocalClient();
+      res.json({ clients: desktop ? [{ ...desktop, label: getServerLabel() }, ...clients] : clients });
     });
   });
 
@@ -806,7 +808,8 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
           }
         }
       }
-      const [client] = await clientRevoker.revoke([req.params.id], 'revoked by the user');
+      const owner = authContext.type === 'session' || clientIdFromAuthContext(authContext) === DESKTOP_LOCAL_CLIENT_ID;
+      const [client] = await clientRevoker.revoke([req.params.id], 'revoked by the user', owner);
       if (!client) {
         return res.status(404).json({ revoked: false, error: 'Client not found' });
       }

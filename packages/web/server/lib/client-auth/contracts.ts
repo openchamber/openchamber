@@ -14,6 +14,7 @@ export interface RemoteClientDependencies extends StoreDependencies {
   accountAccessHolds?: ((accountId: string, proofDeviceId: string | null) => boolean) | undefined;
   accountAccessPending?: ((accountId: string) => boolean) | undefined;
   accountHubsAllowed?: (() => boolean) | undefined;
+  readAccountDeviceKinds?: ((accountId: string) => Promise<ReadonlyMap<string, string>>) | undefined;
 }
 
 export interface ClientInput {
@@ -32,6 +33,7 @@ export interface ClientInput {
   localOnly?: unknown;
   accountId?: unknown;
   accountDeviceId?: unknown;
+  accountDeviceKind?: unknown;
   proofDeviceId?: unknown;
   issuedBy?: unknown;
 }
@@ -55,13 +57,17 @@ export interface RemoteClient {
   lastTransport: 'relay' | 'direct' | null;
   accountId: string | null;
   accountDeviceId: string | null;
+  accountDeviceKind?: string | null;
   proofDeviceId: string | null;
+  issuedBy?: string | null;
+  usable?: boolean;
 }
 
 export interface StoredClient extends Omit<RemoteClient, 'lastTransport'> {
   tokenHash: string;
   dedupeKey: string | null;
   issuedBy: string | null;
+  denyAccountAccess?: boolean;
   lastTransport?: RemoteClient['lastTransport'];
 }
 
@@ -138,6 +144,7 @@ export interface PairingDependencies extends Partial<StoreDependencies> {
 }
 
 export interface StoredInput extends ClientInput, PairingInput {
+  denyAccountAccess?: unknown;
   id?: unknown;
   tokenHash?: unknown;
   secretHash?: unknown;

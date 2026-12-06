@@ -83,6 +83,7 @@ export const createAccountGrantRedeemer = ({ createClient, verifyAccountGrant = 
     if (verified.access !== 'owner') return { status: 'no_access' };
 
     const { account, device } = verified;
+    if (device.kind === 'server' && !accountHubsAllowed()) return { status: 'machine_access_off' };
     const created = await createClient({
       fallbackLabel: firstText(input.clientLabel, input.deviceName, device.name) ?? DEFAULT_LABEL,
       clientKind: normalizePairingClientKind(firstText(input.clientKind)) ?? normalizePairingClientKind(device.kind) ?? 'mobile',
@@ -95,6 +96,7 @@ export const createAccountGrantRedeemer = ({ createClient, verifyAccountGrant = 
       usesRelay: input.usesRelay === true,
       accountId: account.id,
       accountDeviceId: device.id,
+      accountDeviceKind: device.kind,
       proofDeviceId: device.id,
     });
     return { status: 'ok', created };

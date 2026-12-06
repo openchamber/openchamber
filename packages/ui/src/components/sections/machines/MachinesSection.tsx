@@ -8,6 +8,8 @@ import { useAgentSlots } from '@/hooks/useAgentSlots';
 import { useAutoIncludesLocal } from '@/hooks/useAutoIncludesLocal';
 import { useMachineAccess } from '@/hooks/useMachineAccess';
 import { useMachineList } from '@/hooks/useMachineList';
+import { useAccountMachineLists } from '@/hooks/useAccountMachines';
+import { useAccountStorage } from '@/hooks/useAccountStorage';
 import { useRefreshStaleWindows } from '@/hooks/useRefreshStaleWindows';
 import type { DesktopHost } from '@/lib/desktopHosts';
 import { MachineRequestError } from '@/lib/locations/nodes-api';
@@ -74,16 +76,17 @@ function AutoIncludesLocalField() {
   );
 }
 
-function MachineAccessField() {
+export function MachineAccessField({ onChange }: { onChange: () => void }) {
   const { t } = useI18n();
-  const accountsOn = useOpenChamberAccountStore((state) => state.status?.available === true);
+  const remoteMachines = useEnterprisePolicyStore((state) => state.remoteMachines);
+  const accountsOn = useOpenChamberAccountStore((state) => state.status?.available === true) && remoteMachines;
   const { allowed, saving, save } = useMachineAccess(accountsOn);
   if (!accountsOn || allowed === undefined) return null;
   return (
     <SettingsCheckboxRow
       checked={allowed}
       disabled={saving}
-      onChange={(next) => void save(next)}
+      onChange={(next) => void save(next).then(onChange)}
       label={t('settings.machines.accountHubs.label')}
       description={t('settings.machines.accountHubs.description')}
       settingsItem="machines.account-hubs"
@@ -101,7 +104,6 @@ export function ThisComputerSection({ children }: { children?: React.ReactNode }
         <>
           <AgentSlotsField />
           <AutoIncludesLocalField />
-          <MachineAccessField />
           <ProjectsFolderField />
         </>
       )}
@@ -113,13 +115,28 @@ export function ThisComputerSection({ children }: { children?: React.ReactNode }
 export function MachinesSection({ windows, onAdd, webAdding, onWebAddingDone }: { windows?: DesktopWindows; onAdd: () => void; webAdding: boolean; onWebAddingDone: () => void }) {
   const { t } = useI18n();
   const [accountFor, setAccountFor] = React.useState<{ machine: Machine; autoStart: boolean } | null>(null);
+  const accountsAvailable = useOpenChamberAccountStore((state) => state.status?.available === true);
   const accounts = useOpenChamberAccountStore((state) => (state.status?.available ? state.status.accounts : NO_ACCOUNTS));
   const hasAccount = accounts.length > 0;
   const accountIds = React.useMemo(() => accounts.map((account) => account.id), [accounts]);
-  const accountWindowFor = useAccountWindows(accountIds, windows?.connectAccountMachine ?? null);
+  const { lists, reload } = useAccountMachineLists(accountIds);
+  const accountWindowFor = useAccountWindows(lists, reload, windows?.connectAccountMachine ?? null);
+  const { keys } = useAccountStorage(hasAccount);
   const { machines, error, applyChange } = useMachineList();
   const hubOff = error instanceof MachineRequestError && error.code === 'enterprise_mode';
   const accountMachines = useAccountMachineSource(hasAccount && !hubOff);
+  const accountDevices = new Map<string, { siteUrl: string; hasKeys: boolean }>();
+  for (const { accountId, state } of lists) {
+    const account = accounts.find((entry) => entry.id === accountId);
+    if (!account || state.status !== 'ready') continue;
+    const keyHolders = new Set(keys?.find((entry) => entry.accountId === accountId)?.devices.map((device) => device.id));
+    for (const device of state.machines) {
+      if (!device.serverId) continue;
+      const first = accountDevices.get(device.serverId);
+      accountDevices.set(device.serverId, { siteUrl: first?.siteUrl ?? account.siteUrl, hasKeys: first?.hasKeys === true || keyHolders.has(device.id) });
+    }
+  }
+  const accountStatusKnown = accountsAvailable && lists.every(({ state }) => state.status === 'ready');
   const listedServerIds = new Set(machines?.map((machine) => machine.serverId) ?? []);
   const accountTargetVerified = accountFor !== null && machines?.find((machine) => machine.id === accountFor.machine.id)?.reach !== 'refused';
   const pendingAccountMachines = accountMachines.machines.filter((machine) => machine.nodeId === null && !listedServerIds.has(machine.serverId ?? ''));
@@ -146,6 +163,7 @@ export function MachinesSection({ windows, onAdd, webAdding, onWebAddingDone }: 
       )}
       {rows.map((row) => {
         const hubMachine = row.machine?.linked ? row.machine : null;
+        const account = row.machine?.serverId ? accountDevices.get(row.machine.serverId) : undefined;
         return (
           <MachineRow
             key={row.key}
@@ -153,7 +171,8 @@ export function MachinesSection({ windows, onAdd, webAdding, onWebAddingDone }: 
             controls={windows ? row.hosts.map(windows.controlsFor) : []}
             onChange={applyChange}
             onPairAgain={onAdd}
-            onSetUpAccount={hasAccount && hubMachine ? () => setAccountFor({ machine: hubMachine, autoStart: false }) : undefined}
+            account={account ?? (accountStatusKnown ? null : undefined)}
+            onSetUpAccount={hasAccount && hubMachine && hubMachine.reach === 'online' ? () => setAccountFor({ machine: hubMachine, autoStart: false }) : undefined}
             accountWindow={row.hosts.length === 0 ? accountWindowFor(row.machine?.serverId) : null}
           />
         );
@@ -165,6 +184,7 @@ export function MachinesSection({ windows, onAdd, webAdding, onWebAddingDone }: 
           busy={accountMachines.connecting === machine.serverId}
           onConnect={() => { if (machine.serverId) void accountMachines.connect(machine.serverId); }}
           accountWindow={accountWindowFor(machine.serverId)}
+          account={machine.serverId ? accountDevices.get(machine.serverId) : undefined}
         />
       ))}
       {webAdding && (
@@ -178,7 +198,7 @@ export function MachinesSection({ windows, onAdd, webAdding, onWebAddingDone }: 
           }}
         />
       )}
-      {accountFor && accountTargetVerified && <MachineAccountDialog machine={accountFor.machine} autoStart={accountFor.autoStart} onClose={() => setAccountFor(null)} />}
+      {accountFor && accountTargetVerified && <MachineAccountDialog machine={accountFor.machine} autoStart={accountFor.autoStart} onClose={() => { setAccountFor(null); reload(); }} />}
       {windows && <AccountKeysDialog />}
     </SettingsSection>
   );

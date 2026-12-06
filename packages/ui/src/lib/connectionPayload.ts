@@ -105,7 +105,7 @@ const normalizeEcPublicJwk = (value: unknown): JsonWebKey | null => {
 const normalizePriority = (value: unknown): number | undefined =>
   typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 
-const normalizePairingCandidate = (value: unknown): PairingEndpointCandidate | null => {
+export const normalizePairingCandidate = (value: unknown): PairingEndpointCandidate | null => {
   if (!value || typeof value !== 'object') return null;
   const record = value as Record<string, unknown>;
   const priority = normalizePriority(record.priority);

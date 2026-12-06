@@ -3,7 +3,7 @@ import { z } from 'zod';
 
 import { OpenChamberControlError } from '../openchamber-control/error.js';
 import type { Application, Request, Response } from '../shared/http-contracts.js';
-import { ProjectFilesError, projectFilesSchema, writeProjectFiles } from './project-files.js';
+import { NON_REPLACING_PROJECT_FILES_ROUTE, ProjectFilesError, projectFilesSchema, writeProjectFiles } from './project-files.js';
 import type { HubCaller } from './routes.js';
 import { NODE_SELF_ROUTE } from './routes.js';
 import { MAX_SATELLITE_PROJECTS, isAcceptedCloneUrl, satelliteProjectSchema } from './satellite.js';
@@ -86,7 +86,7 @@ export function registerSatelliteRoutes(app: Application, { satellites, hubOf, i
     res.json({ satellite: await satellites.apply(hub, parsed.data.projects) });
   }));
 
-  app.post(`${NODE_SELF_ROUTE}/projects/files`, express.json({ limit: '12mb' }), (req, res) => asHub(req, res, async () => {
+  app.post([`${NODE_SELF_ROUTE}/projects/files`, NON_REPLACING_PROJECT_FILES_ROUTE], express.json({ limit: '12mb' }), (req, res) => asHub(req, res, async () => {
     if (isFilesBlocked()) {
       res.status(403).json({ error: filesBlockedMessage, code: 'enterprise_mode' });
       return;

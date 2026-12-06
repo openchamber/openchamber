@@ -63,14 +63,17 @@ describe('project files a hub sends', () => {
 
   it('are written into the project and copied into a worktree made later, without replacing what the worktree has', async () => {
     const { project, worktree } = await repository();
+    await fs.writeFile(path.join(project, 'apps/.envrc'), 'machine config');
     await fs.writeFile(path.join(worktree, 'apps/.envrc'), 'kept');
 
-    await writeProjectFiles({ directory: path.join(project, 'apps'), files: [
+    const result = await writeProjectFiles({ directory: path.join(project, 'apps'), files: [
       { path: '.env', content: base64('SECRET=1'), mode: 0o600 },
       { path: 'web/.dev.vars', content: base64('A=2') },
       { path: '.envrc', content: base64('from hub') },
     ] }, ignoredAll);
 
+    expect(result).toEqual({ written: ['.env', 'web/.dev.vars'], kept: ['.envrc'] });
+    expect(await fs.readFile(path.join(project, 'apps/.envrc'), 'utf8')).toBe('machine config');
     expect(await fs.readFile(path.join(project, 'apps/.env'), 'utf8')).toBe('SECRET=1');
     if (process.platform !== 'win32') expect((await fs.stat(path.join(project, 'apps/.env'))).mode & 0o777).toBe(0o600);
     expect(await fs.readFile(path.join(project, 'apps/web/.dev.vars'), 'utf8')).toBe('A=2');

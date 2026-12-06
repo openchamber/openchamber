@@ -1638,6 +1638,8 @@ export interface RemoteClientRecord {
   expiresAt?: string | null;
   clientKind?: string | null;
   authMethod?: string | null;
+  issuedBy?: string | null;
+  usable?: boolean;
   pairingId?: string | null;
   deviceName?: string | null;
   devicePlatform?: string | null;

@@ -1,11 +1,10 @@
 import type { RemoteClient } from './contracts.js';
 import { clientConnections } from './client-connections.js';
-import { isAccountHubClient } from './remote-clients.js';
 
 interface ClientRevokerDependencies {
   remoteClients: {
     listClients: () => Promise<RemoteClient[]>;
-    revokeClient: (id: string) => Promise<{ revoked: boolean; client?: RemoteClient | undefined }>;
+    revokeClient: (id: string, denyAccountAccess?: boolean) => Promise<{ revoked: boolean; client?: RemoteClient | undefined }>;
   };
   removeClientPushDevices?: ((clientIds: string[]) => Promise<void>) | undefined;
   reconcileRelay?: (() => Promise<void>) | undefined;
@@ -23,10 +22,10 @@ export const createClientRevoker = ({
   reconcileRelay = async () => {},
   closeClientConnections = clientConnections.closeClient,
 }: ClientRevokerDependencies) => {
-  const revoke = async (ids: readonly string[], reason: string): Promise<RemoteClient[]> => {
+  const revoke = async (ids: readonly string[], reason: string, denyAccountAccess?: boolean): Promise<RemoteClient[]> => {
     const revoked: RemoteClient[] = [];
     for (const id of ids) {
-      const result = await remoteClients.revokeClient(id);
+      const result = await remoteClients.revokeClient(id, denyAccountAccess);
       if (result.revoked && result.client) revoked.push(result.client);
     }
     if (revoked.length === 0) return revoked;
@@ -70,9 +69,10 @@ export const createClientRevoker = ({
     return revoked.map((client) => client.id);
   };
 
-  const revokeAccountHubClients = async (): Promise<string[]> => {
+  const revokeAccountMachineClients = async (isAccountMachineClient: (client: RemoteClient) => Promise<boolean>): Promise<string[]> => {
     const clients = await remoteClients.listClients();
-    const ids = clients.filter((client) => isAccountHubClient(client) && !client.revokedAt).map((client) => client.id);
+    const ids = (await Promise.all(clients.map(async (client) =>
+      !client.revokedAt && await isAccountMachineClient(client) ? [client.id] : []))).flat();
     const revoked = await revoke(ids, 'other machines may no longer use this computer');
     return revoked.map((client) => client.id);
   };
@@ -84,7 +84,7 @@ export const createClientRevoker = ({
     }
   };
 
-  return { revoke, revokeAccountClients, revokeAllAccountClients, revokeUnprovenAccountClients, revokeRemovedMemberClients, revokeAccountHubClients, closeAccountClientStreams };
+  return { revoke, revokeAccountClients, revokeAllAccountClients, revokeUnprovenAccountClients, revokeRemovedMemberClients, revokeAccountMachineClients, closeAccountClientStreams };
 };
 
 export type ClientRevoker = ReturnType<typeof createClientRevoker>;

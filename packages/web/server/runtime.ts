@@ -1647,6 +1647,12 @@ const remoteClientAuthRuntime = createRemoteClientAuthRuntime({
   path,
   crypto,
   accountHubsAllowed: machineAccess.allowsAccountHubs,
+  readAccountDeviceKinds: async (accountId) => {
+    const owner = openChamberAccountRuntime.ownerApi();
+    if (owner?.accountId !== accountId) return new Map();
+    const answer = await owner.client.listDevices(owner.token);
+    return new Map(answer.status === 'ok' ? answer.devices.map((device) => [device.id, device.kind]) : []);
+  },
   storePath: REMOTE_CLIENTS_FILE_PATH, accountAccessHolds: (accountId, deviceId) => openChamberAccountRuntime.lease()?.accountId === accountId && accounts.members.holds(accountId, deviceId), accountAccessPending: (accountId) => (openChamberAccountRuntime.lease() ?? openChamberAccountRuntime.ownerApi())?.accountId === accountId && accounts.members.pending(accountId),
   refusesClientKind: refusesHubClients,
 });
@@ -1659,7 +1665,7 @@ const clientPushAccess = createClientPushAccess({
   removeDevicesOfSessions: [apnsRuntime.removeApnsDevicesOfSessions, pushRuntime.removePushDevicesOfSessions],
 });
 const clientRevoker = createClientRevoker({ remoteClients: remoteClientAuthRuntime, removeClientPushDevices: clientPushAccess.removeDevicesOfClients, reconcileRelay: () => relayServiceInstance?.reconcile() ?? Promise.resolve() });
-machineAccess.onClosed(async () => { await clientRevoker.revokeAccountHubClients(); });
+machineAccess.onClosed(async () => { await clientRevoker.revokeAccountMachineClients(remoteClientAuthRuntime.isAccountMachineClient); });
 const clientPairingRuntime = createClientPairingRuntime({
   fsPromises,
   path,

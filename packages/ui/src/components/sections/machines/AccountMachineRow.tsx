@@ -5,6 +5,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { useI18n } from '@/lib/i18n';
 import type { AccountMachine } from '@/lib/locations/machine-work-api';
 import { AccountWindowNotice } from './AccountWindowNotice';
+import { MachineAccountFacts, type MachineAccount } from './MachineAccountFacts';
 import type { AccountWindowAction } from './useAccountWindows';
 
 const STATE_KEY = {
@@ -17,7 +18,7 @@ const STATE_KEY = {
   'no-route': 'machineWork.accountMachines.noRoute',
 } as const;
 
-export function AccountMachineRow({ machine, busy, onConnect, accountWindow }: { machine: AccountMachine; busy: boolean; onConnect: () => void; accountWindow?: AccountWindowAction | null }) {
+export function AccountMachineRow({ machine, busy, onConnect, accountWindow, account }: { machine: AccountMachine; busy: boolean; onConnect: () => void; accountWindow?: AccountWindowAction | null; account?: MachineAccount }) {
   const { t } = useI18n();
   if (machine.state === 'connected' || machine.state === 'not-a-server') return null;
   const canConnect = (machine.state === 'not-connected' || machine.state === 'failed' || machine.state === 'offline' || machine.state === 'removed') && machine.serverId !== null;
@@ -27,13 +28,13 @@ export function AccountMachineRow({ machine, busy, onConnect, accountWindow }: {
       <span className="min-w-0 flex-1 space-y-0.5">
         <span className="flex items-center gap-2">
           <span dir="auto" className="truncate typography-ui-label" title={machine.name}>{machine.name}</span>
-          <span className="shrink-0 rounded bg-[var(--surface-elevated)] px-1.5 typography-micro text-muted-foreground">{t('machineWork.accountMachines.badge')}</span>
         </span>
         <span className="block break-words typography-meta text-muted-foreground" title={machine.error ?? undefined}>
           {t(STATE_KEY[machine.state])}
           {machine.error ? <span dir="auto"> · {machine.error}</span> : null}
         </span>
         <AccountWindowNotice action={accountWindow} name={machine.name} />
+        <MachineAccountFacts account={account} />
       </span>
       {machine.state === 'connecting' && <Spinner aria-hidden className="size-4" />}
       {canConnect && (

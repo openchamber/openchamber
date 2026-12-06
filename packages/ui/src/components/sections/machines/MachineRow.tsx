@@ -26,6 +26,7 @@ import { browserCanOpen, machineDetails, machineNotice, visibleProjects } from '
 import { satelliteSummaryOf, satelliteTone } from './satellite-readiness';
 import { SatelliteProjects } from './SatelliteProjects';
 import { AccountWindowNotice } from './AccountWindowNotice';
+import { MachineAccountFacts, type MachineAccount } from './MachineAccountFacts';
 import type { AccountWindowAction } from './useAccountWindows';
 
 const reachTone = {
@@ -56,9 +57,10 @@ interface MachineRowProps {
   onSetUpAccount?: (() => void) | undefined;
   onPairAgain?: () => void;
   accountWindow?: AccountWindowAction | null;
+  account?: MachineAccount | null;
 }
 
-export function MachineRow({ machine, controls = [], onChange, onSetUpAccount, onPairAgain, accountWindow }: MachineRowProps) {
+export function MachineRow({ machine, controls = [], onChange, onSetUpAccount, onPairAgain, accountWindow, account }: MachineRowProps) {
   const { t } = useI18n();
   const { isMobile } = useDeviceInfo();
   const [dialog, setDialog] = React.useState<'rename' | 'remove' | 'slots' | null>(null);
@@ -178,7 +180,6 @@ export function MachineRow({ machine, controls = [], onChange, onSetUpAccount, o
           <span className="min-w-0 space-y-0.5">
             <span className="flex items-center gap-2">
               <span dir="auto" className="truncate typography-ui-label" title={displayName}>{displayName}</span>
-              {fromAccount && <span className="shrink-0 rounded bg-[var(--surface-elevated)] px-1.5 typography-micro text-muted-foreground">{t('machineWork.accountMachines.badge')}</span>}
               <span className={cn('shrink-0 rounded px-1.5 typography-micro', reachTone[reach])}>{reachText}</span>
               {controls.some((entry) => entry.isDefault) && <span className="shrink-0 typography-micro text-muted-foreground">{t('desktopHostSwitcher.header.default')}</span>}
               {satelliteSummary && (
@@ -268,7 +269,6 @@ export function MachineRow({ machine, controls = [], onChange, onSetUpAccount, o
                 return () => node;
               })}>{t('settings.machines.retry')}</DropdownMenuItem>
             )}
-            {onSetUpAccount && online && <DropdownMenuItem onClick={onSetUpAccount}>{t('machineWork.account.menu')}</DropdownMenuItem>}
             {openUrl && (canOpenHere
               ? <DropdownMenuItem onClick={() => void openExternalUrl(openUrl)}>{t('settings.machines.openTab')}</DropdownMenuItem>
               : <DropdownMenuItem disabled>{t('settings.machines.openTabUnavailable', { name: displayName })}</DropdownMenuItem>)}
@@ -279,6 +279,7 @@ export function MachineRow({ machine, controls = [], onChange, onSetUpAccount, o
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
+      <div className="ps-6"><MachineAccountFacts account={account} onSetUp={onSetUpAccount} /></div>
       {notice && (
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 ps-6 pb-1.5">
           <span dir="auto" className="typography-meta text-[var(--status-error-text)]">

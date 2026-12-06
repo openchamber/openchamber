@@ -101,7 +101,7 @@ export function stageProjectFile(root: string, relative: string, excluded: reado
       throw error;
     });
     if (existing && !existing.isFile()) throw new ProjectFilePathError('The destination is not a plain project file');
-    if (!replace && existing) return;
+    if (!replace && existing) return 'kept';
     const temporary = path.join(path.dirname(target), `.openchamber-${crypto.randomBytes(12).toString('hex')}.tmp`);
     const handle = await fs.open(temporary, 'wx', 0o600);
     let identity: FileIdentity | null = null;
@@ -112,9 +112,19 @@ export function stageProjectFile(root: string, relative: string, excluded: reado
       await handle.chmod(mode);
       await verifyParent();
       if (replace) await fs.rename(temporary, target);
-      else await fs.link(temporary, target);
+      else {
+        const linked = await fs.link(temporary, target).then(() => true, (error: NodeJS.ErrnoException) => {
+          if (error.code === 'EEXIST') return false;
+          throw error;
+        });
+        if (!linked) {
+          await verifyParent();
+          return 'kept';
+        }
+      }
       published = true;
       await verifyParent();
+      return 'written';
     } catch (error) {
       if (published && identity) await unlinkOwned(target, identity);
       throw error;

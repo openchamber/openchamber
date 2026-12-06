@@ -4,6 +4,9 @@ import { matchProjectOnMachine, readCarryCandidates, type CarryCandidate, type M
 
 type SendProjectChoices = { identity: string; checkouts: MachineCheckout[]; routeIsSecure: boolean; kept: boolean; files: CarryCandidate[]; truncated: boolean };
 
+const defaultPicks = (target: string, files: CarryCandidate[]) =>
+  new Set(target === 'clone' ? files.filter((file) => file.suggested).map((file) => file.path) : []);
+
 export function useSendProjectChoices(machineId: string | null, directory: string) {
   const [loaded, setLoaded] = React.useState<{ machineId: string; directory: string; choices: SendProjectChoices } | null>(null);
   const [target, setTarget] = React.useState('clone');
@@ -19,13 +22,20 @@ export function useSendProjectChoices(machineId: string | null, directory: strin
       .then(([match, candidates]) => {
         if (controller.signal.aborted) return;
         setLoaded({ machineId, directory, choices: { ...match, files: candidates.files, truncated: candidates.truncated } });
-        setTarget(match.checkouts[0]?.directory ?? 'clone');
-        setPicked(new Set(candidates.files.filter((file) => file.suggested).map((file) => file.path)));
+        const defaultTarget = match.checkouts[0]?.directory ?? 'clone';
+        setTarget(defaultTarget);
+        setPicked(defaultPicks(defaultTarget, candidates.files));
       }, (failure: unknown) => {
         if (!controller.signal.aborted) setError(failure);
       });
     return () => controller.abort();
   }, [directory, machineId]);
 
-  return { loaded: loaded?.machineId === machineId && loaded.directory === directory ? loaded.choices : null, target, setTarget, picked, setPicked, error, setError };
+  const choices = loaded?.machineId === machineId && loaded.directory === directory ? loaded.choices : null;
+  const selectTarget = (directory: string) => {
+    if (target === directory || !choices) return;
+    setTarget(directory);
+    setPicked(defaultPicks(directory, choices.files));
+  };
+  return { loaded: choices, target, selectTarget, picked, setPicked, error, setError };
 }

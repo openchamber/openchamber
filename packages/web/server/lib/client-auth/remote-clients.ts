@@ -1,6 +1,6 @@
 import type { BearerRequest, ClientInput, ClientStore, CreatedClient, RemoteClient, RemoteClientDependencies, StoredClient, StoredInput } from './contracts.js';
 import { hasRelayProvenance } from '../relay/provenance.js';
-import { DESKTOP_LOCAL_CLIENT_ID, desktopLocalClient, isDesktopLocalClientRequest } from './desktop-local-token.js';
+import { DESKTOP_LOCAL_CLIENT_ID, desktopLocalClient, isDesktopLocalClientRequest, revokeDesktopLocalClient, trustedDesktopLocalClient } from './desktop-local-token.js';
 import { markAccountAccessPending } from './client-connections.js';
 import { hasChmod, isInputArray, isMissingFile, isStoreInput, isStoredInput, isString } from './inputs.js';
 import { HUB_CLIENT_KIND, hubServerIdOf, isClientKindAllowed } from './hub-clients.js';
@@ -41,6 +41,7 @@ const normalizeMetadata = (client: ClientInput) => ({
   appVersion: normalizeOptionalString(isString(client.appVersion) ? client.appVersion : null),
   accountId: normalizeOptionalString(isString(client.accountId) ? client.accountId : null),
   accountDeviceId: normalizeOptionalString(isString(client.accountDeviceId) ? client.accountDeviceId : null),
+  accountDeviceKind: normalizeOptionalString(isString(client.accountDeviceKind) ? client.accountDeviceKind : null),
   proofDeviceId: normalizeOptionalString(isString(client.proofDeviceId) ? client.proofDeviceId : null),
 });
 
@@ -69,14 +70,31 @@ export const isActiveClient = (client: Pick<RemoteClient, 'revokedAt' | 'expires
 const isAuthorized = (client: StoredClient, clients: readonly StoredClient[]) => {
   if (!isActiveClient(client)) return false;
   if (!client.issuedBy) return true;
+  if (client.issuedBy === DESKTOP_LOCAL_CLIENT_ID) return trustedDesktopLocalClient() !== null;
   const issuer = clients.find((entry) => entry.id === client.issuedBy);
   return issuer !== undefined && isActiveClient(issuer);
 };
 
-export const isAccountHubClient = (client: Pick<RemoteClient, 'clientKind' | 'authMethod'>) => client.clientKind === HUB_CLIENT_KIND && client.authMethod === 'account-grant';
+const isAccountHubClient = (client: Pick<RemoteClient, 'clientKind' | 'authMethod'>) => client.clientKind === HUB_CLIENT_KIND && client.authMethod === 'account-grant';
+type AccountMachineIdentity = Pick<RemoteClient, 'clientKind' | 'authMethod' | 'accountDeviceKind' | 'accountId' | 'proofDeviceId'>;
 
-export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storePath, accountAccessHolds = () => true, accountAccessPending = () => false, accountHubsAllowed = () => true, refusesClientKind = () => false }: RemoteClientDependencies & { refusesClientKind?: (kind: string) => boolean }) => {
-  const refused = (client: StoredClient) => Boolean(client.clientKind && refusesClientKind(client.clientKind)) || (isAccountHubClient(client) && !accountHubsAllowed());
+export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storePath, accountAccessHolds = () => true, accountAccessPending = () => false, accountHubsAllowed = () => true, readAccountDeviceKinds, refusesClientKind = () => false }: RemoteClientDependencies & { refusesClientKind?: (kind: string) => boolean }) => {
+  const pendingDeviceKinds = new Map<string, Promise<ReadonlyMap<string, string>>>();
+  const accountDeviceKindOf = async (client: AccountMachineIdentity) => {
+    if (client.accountDeviceKind || !client.accountId || !client.proofDeviceId || !readAccountDeviceKinds) return client.accountDeviceKind ?? null;
+    const accountId = client.accountId;
+    const request = pendingDeviceKinds.get(accountId) ?? readAccountDeviceKinds(accountId).finally(() => pendingDeviceKinds.delete(accountId));
+    pendingDeviceKinds.set(accountId, request);
+    return (await request).get(client.proofDeviceId) ?? null;
+  };
+  const isAccountMachineClient = async (client: AccountMachineIdentity) => {
+    if (client.authMethod !== 'account-grant') return false;
+    if (isAccountHubClient(client)) return true;
+    const kind = await accountDeviceKindOf(client);
+    return kind === 'server' || kind === null;
+  };
+  const refused = async (client: StoredClient) => Boolean(client.clientKind && refusesClientKind(client.clientKind))
+    || (!accountHubsAllowed() && await isAccountMachineClient(client));
   const hashToken = (token: string) => crypto.createHash('sha256').update(token).digest('hex');
   const nowIso = () => new Date().toISOString();
   const generateId = () => crypto.randomBytes(12).toString('hex');
@@ -114,6 +132,7 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
           clientKind: normalizeOptionalString(isString(client.clientKind) ? client.clientKind : null),
           dedupeKey: normalizeOptionalString(isString(client.dedupeKey) ? client.dedupeKey : null),
           issuedBy: normalizeOptionalString(isString(client.issuedBy) ? client.issuedBy : null),
+          denyAccountAccess: client.denyAccountAccess === true,
           usesRelay: client.usesRelay === true,
           localOnly: client.localOnly === true,
           lastTransport: client.lastTransport === 'relay' || client.lastTransport === 'direct' ? client.lastTransport : null,
@@ -160,13 +179,26 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
     lastTransport: client.lastTransport ?? null,
     accountId: client.accountId,
     accountDeviceId: client.accountDeviceId,
+    accountDeviceKind: client.accountDeviceKind ?? null,
     proofDeviceId: client.proofDeviceId,
+    issuedBy: client.issuedBy,
   });
 
-  const listClients = async () => {
+  const accountAccessDenied = (client: Pick<RemoteClient, 'accountId' | 'proofDeviceId'>, clients: readonly StoredClient[]) =>
+    Boolean(client.accountId && client.proofDeviceId && clients.some((entry) => entry.denyAccountAccess
+      && entry.accountId === client.accountId && entry.proofDeviceId === client.proofDeviceId));
+
+  const canUseAccount = (client: StoredClient, clients: readonly StoredClient[]) =>
+    !client.accountId || (!accountAccessDenied(client, clients) && accountAccessHolds(client.accountId, client.proofDeviceId));
+
+  const listClients = async (includeUsability = false) => {
     return withStoreMutation(async () => {
       const store = await readStore();
-      return store.clients.map(publicClient);
+      return Promise.all(store.clients.map(async (client) => {
+        const result = publicClient(client);
+        if (includeUsability) result.usable = isAuthorized(client, store.clients) && canUseAccount(client, store.clients) && !await refused(client);
+        return result;
+      }));
     });
   };
 
@@ -194,6 +226,7 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
     localOnly,
     accountId,
     accountDeviceId,
+    accountDeviceKind,
     proofDeviceId,
     issuedBy,
   }: ClientInput = {}): Promise<CreatedClient> => {
@@ -202,13 +235,16 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
     if (!isClientKindAllowed(normalizedKind, requestedDedupeKey, refusesClientKind)) {
       throw Object.assign(new Error('This client kind or dedupe key is not allowed here'), { statusCode: 400 });
     }
+    const metadata = normalizeMetadata({ authMethod, pairingId, deviceName, devicePlatform, deviceModel, appVersion, accountId, accountDeviceId, accountDeviceKind, proofDeviceId });
+    const accountHub = normalizedKind === HUB_CLIENT_KIND && metadata.authMethod === 'account-grant';
     return withStoreMutation(async () => {
       const store = await readStore();
-      const normalizedDedupeKey = requestedDedupeKey;
+      if (accountAccessDenied(metadata, store.clients)) {
+        throw Object.assign(new Error('Account access was revoked on this computer'), { statusCode: 403, code: 'account_access_revoked' });
+      }
       const token = generateToken();
-      const existing = normalizedDedupeKey
-        ? store.clients.find((entry) => entry.dedupeKey === normalizedDedupeKey)
-        : null;
+      const replaces = (entry: StoredClient) => entry.dedupeKey === requestedDedupeKey && isAccountHubClient(entry) === accountHub && !entry.denyAccountAccess;
+      const existing = requestedDedupeKey ? store.clients.find(replaces) : null;
       const issuer = normalizeOptionalString(isString(issuedBy) ? issuedBy : null);
       if (issuer && existing && isAuthorized(existing, store.clients) && existing.issuedBy !== issuer) {
         throw Object.assign(new Error('Another device holds this credential; only it or this server\'s owner may replace it'), { statusCode: 403 });
@@ -222,15 +258,15 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
         revokedAt: null,
         expiresAt: normalizeTimestamp(isString(expiresAt) ? expiresAt : null),
         clientKind: normalizeOptionalString(isString(clientKind) ? clientKind : null),
-        dedupeKey: normalizedDedupeKey,
+        dedupeKey: requestedDedupeKey,
         issuedBy: issuer,
-        ...normalizeMetadata({ authMethod, pairingId, deviceName, devicePlatform, deviceModel, appVersion, accountId, accountDeviceId, proofDeviceId }),
+        ...metadata,
         usesRelay: usesRelay === true,
         localOnly: localOnly === true,
       };
       const previousClients = store.clients;
-      if (normalizedDedupeKey) {
-        store.clients = store.clients.filter((entry) => entry.dedupeKey !== normalizedDedupeKey);
+      if (requestedDedupeKey) {
+        store.clients = store.clients.filter((entry) => !replaces(entry));
         if (client.clientKind && client.clientKind !== HUB_CLIENT_KIND) {
           store.clients = store.clients.filter((entry) =>
             !(entry.label === client.label && !entry.clientKind && !entry.dedupeKey));
@@ -246,15 +282,27 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
     });
   };
 
-  const revokeClient = async (id: string | null | undefined) => {
+  const revokeClient = async (id: string | null | undefined, denyAccountAccess = false) => {
     if (!isString(id) || id.trim().length === 0) {
       return { revoked: false };
     }
     return withStoreMutation(async () => {
       const store = await readStore();
+      const localDesktop = id === DESKTOP_LOCAL_CLIENT_ID ? revokeDesktopLocalClient() : null;
       const client = store.clients.find((entry) => entry.id === id);
+      if (localDesktop) {
+        const issued = store.clients.filter((entry) => entry.issuedBy === id && !entry.revokedAt);
+        for (const entry of issued) entry.revokedAt = localDesktop.revokedAt;
+        if (issued.length > 0) await writeStore(store);
+        for (const entry of issued) for (const listener of revokedListeners) listener(entry.id);
+        for (const listener of revokedListeners) listener(id);
+        return { revoked: true, client: localDesktop };
+      }
       if (!client) return { revoked: false };
-      const ended = [client, ...store.clients.filter((entry) => entry.issuedBy === client.id)];
+      if (denyAccountAccess && client.accountId && client.proofDeviceId) client.denyAccountAccess = true;
+      const sameAccess = store.clients.filter((entry) => entry.id === client.id || (client.denyAccountAccess
+        && entry.accountId === client.accountId && entry.proofDeviceId === client.proofDeviceId));
+      const ended = [...sameAccess, ...store.clients.filter((entry) => sameAccess.some((issuer) => entry.issuedBy === issuer.id))];
       for (const entry of ended) if (!entry.revokedAt) entry.revokedAt = nowIso();
       await writeStore(store);
       for (const entry of ended) for (const listener of revokedListeners) listener(entry.id);
@@ -266,7 +314,7 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
     return withStoreMutation(async () => {
       const store = await readStore();
       const before = store.clients.length;
-      store.clients = store.clients.filter((entry) => !entry.revokedAt);
+      store.clients = store.clients.filter((entry) => !entry.revokedAt || entry.denyAccountAccess);
       const purged = before - store.clients.length;
       if (purged > 0) {
         await writeStore(store);
@@ -286,11 +334,11 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
       const store = await readStore();
       const client = store.clients.find((entry) => !entry.revokedAt && constantTimeEqual(entry.tokenHash, tokenHash, crypto));
       if (!client || !isAuthorized(client, store.clients)) return null;
-      if (refused(client)) return null;
-      if (client.accountId && !accountAccessHolds(client.accountId, client.proofDeviceId)) {
-        if (req && accountAccessPending(client.accountId)) markAccountAccessPending(req);
+      if (!canUseAccount(client, store.clients)) {
+        if (req && client.accountId && accountAccessPending(client.accountId) && !accountAccessDenied(client, store.clients)) markAccountAccessPending(req);
         return null;
       }
+      if (await refused(client)) return null;
       const now = Date.now();
       const lastUsedAt = Date.parse(client.lastUsedAt || '');
       const healUsesRelay = transport === 'relay' && (client.usesRelay !== true || client.localOnly === true);
@@ -315,15 +363,17 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
   };
 
   const isClientUsable = async (id: string) => {
-    if (id === DESKTOP_LOCAL_CLIENT_ID) return true;
+    if (id === DESKTOP_LOCAL_CLIENT_ID) return trustedDesktopLocalClient() !== null;
     return withStoreMutation(async () => {
-      const client = (await readStore()).clients.find((entry) => entry.id === id);
-      return client !== undefined && isActiveClient(client) && !refused(client) && (!client.accountId || accountAccessHolds(client.accountId, client.proofDeviceId));
+      const { clients } = await readStore();
+      const client = clients.find((entry) => entry.id === id);
+      return client !== undefined && isAuthorized(client, clients) && canUseAccount(client, clients) && !await refused(client);
     });
   };
 
   return {
     accountHubsAllowed,
+    isAccountMachineClient,
     authenticateBearerToken,
     subscribeRevoked,
     isClientUsable,

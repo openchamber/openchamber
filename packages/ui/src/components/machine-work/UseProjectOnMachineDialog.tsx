@@ -26,7 +26,7 @@ import { useEnterprisePolicyStore } from '@/stores/useEnterprisePolicyStore';
 import { MachinePicker } from './MachinePicker';
 import { openMachineWorkDialog, type ProjectUseNext } from './machineWorkDialogState';
 
-type Sent = { key: string; written: number };
+type Sent = { key: string; written: number; kept: string[] };
 
 const CHOICE_ROW = 'flex min-w-0 items-center gap-2 py-1';
 
@@ -44,7 +44,7 @@ export function UseProjectOnMachineDialog({ directory, label, machineId = null, 
   const filesAllowed = useEnterprisePolicyStore((state) => state.remoteMachineFiles);
   const [chosenId, setChosenId] = React.useState<string | null>(machineId);
   const machine = machines.find((entry) => entry.id === chosenId) ?? null;
-  const { loaded, target, setTarget, picked, setPicked, error, setError } = useSendProjectChoices(machine?.id ?? null, directory);
+  const { loaded, target, selectTarget, picked, setPicked, error, setError } = useSendProjectChoices(machine?.id ?? null, directory);
   const [keep, setKeep] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
   const [sent, setSent] = React.useState<Sent | null>(null);
@@ -108,7 +108,7 @@ export function UseProjectOnMachineDialog({ directory, label, machineId = null, 
         target: target === 'clone' ? { kind: 'clone' } : { kind: 'existing', directory: target },
       });
       if (!isCurrentRuntime()) return;
-      if (!continueThere(machine.id, result.key)) setSent(result);
+      if (result.kept.length > 0 || !continueThere(machine.id, result.key)) setSent(result);
     } catch (failure) {
       if (isCurrentRuntime()) setError(failure);
     } finally {
@@ -137,11 +137,20 @@ export function UseProjectOnMachineDialog({ directory, label, machineId = null, 
         {readyKey && machine ? (
           <div className="flex items-start gap-2">
             <Icon name="check" className="mt-0.5 size-4 shrink-0 text-[var(--status-success-text)]" />
-            <p className="typography-ui-label">
-              {(sent?.written ?? 0) > 0
-                ? t('machineWork.send.readyWithFiles', { machine: machine.name })
-                : t('machineWork.send.ready', { machine: machine.name })}
-            </p>
+            <div className="min-w-0">
+              <p className="typography-ui-label">
+                {sent && sent.written > 0 && sent.kept.length === 0
+                  ? t('machineWork.send.readyWithFiles', { machine: machine.name })
+                  : t('machineWork.send.ready', { machine: machine.name })}
+              </p>
+              {sent && sent.kept.length > 0 && (
+                <p className="break-all typography-meta text-muted-foreground">
+                  {t(sent.kept.length === 1 ? 'machineWork.send.keptFile' : 'machineWork.send.keptFiles', {
+                    machine: machine.name, count: sent.kept.length, files: sent.kept.join(', '),
+                  })}
+                </p>
+              )}
+            </div>
           </div>
         ) : satellite ? (
           <div role="status" className="space-y-1 typography-meta text-muted-foreground">
@@ -172,13 +181,13 @@ export function UseProjectOnMachineDialog({ directory, label, machineId = null, 
               <h3 className="typography-meta text-muted-foreground">{t('machineWork.send.where')}</h3>
               {loaded.checkouts.map((checkout) => (
                 <label key={checkout.directory} className={CHOICE_ROW}>
-                  <Radio checked={!keep && target === checkout.directory} onChange={() => setTarget(checkout.directory)} disabled={busy || keep} ariaLabel={checkout.directory} />
+                  <Radio checked={!keep && target === checkout.directory} onChange={() => selectTarget(checkout.directory)} disabled={busy || keep} ariaLabel={checkout.directory} />
                   <span className="min-w-0 truncate typography-ui-label" dir="ltr" title={checkout.directory}>{checkout.directory}</span>
                 </label>
               ))}
               {loaded.checkouts.length > 0 && !loaded.kept ? (
                 <label className={CHOICE_ROW}>
-                  <Radio checked={!keep && target === 'clone'} onChange={() => setTarget('clone')} disabled={busy || keep} ariaLabel={t('machineWork.send.freshClone')} />
+                  <Radio checked={!keep && target === 'clone'} onChange={() => selectTarget('clone')} disabled={busy || keep} ariaLabel={t('machineWork.send.freshClone')} />
                   <span className="typography-ui-label">{t('machineWork.send.freshClone')}</span>
                 </label>
               ) : loaded.checkouts.length === 0 ? (

@@ -20,16 +20,16 @@ test('names another OpenChamber by the access it holds, and a revoked one by its
   const root = createRoot(host);
   const hub = (overrides: Partial<RemoteClientRecord>): RemoteClientRecord => ({ id: 'hub-1', label: 'laptop', createdAt: '2026-01-01T17:01:00Z', lastUsedAt: null, revokedAt: null, clientKind: 'hub', ...overrides });
   const render = (clients: RemoteClientRecord[]) => act(async () => root.render(
-    <I18nProvider><ConnectedDevicesList clients={clients} pending={[]} loading={false} onRevoke={() => undefined} onCancelPending={() => undefined} onClearRevoked={() => undefined} /></I18nProvider>,
+    <I18nProvider><ConnectedDevicesList clients={clients} pending={[]} loading={false} onRevoke={() => undefined} onCancelPending={() => undefined} /></I18nProvider>,
   ));
   try {
-    await render([hub({})]);
-    expect(host.textContent).toContain('laptop· access to this machine');
+    await render([hub({ authMethod: 'pairing' })]);
+    expect(host.textContent).toContain('by pairing link');
     expect(host.textContent).not.toContain('(hub)');
     expect(host.textContent).toContain("Revoke laptop's access");
 
     await render([hub({ revokedAt: '2026-01-02T00:00:00Z' })]);
-    expect(host.textContent).toContain("laptop's pairing link was revoked");
+    expect(host.textContent).not.toContain('laptop');
     expect(host.textContent).not.toContain("Revoke laptop's access");
   } finally {
     await act(async () => root.unmount());

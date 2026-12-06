@@ -79,7 +79,7 @@ const carryCandidatesSchema = z.object({
 });
 const checkoutSchema = z.object({ directory: z.string(), name: z.string() });
 const projectMatchSchema = z.object({ identity: z.string(), checkouts: z.array(checkoutSchema), routeIsSecure: z.boolean(), kept: z.boolean().default(false) });
-const sentProjectSchema = z.object({ directory: z.string(), key: z.string(), identity: z.string(), cloned: z.boolean(), written: z.number() });
+const sentProjectSchema = z.object({ directory: z.string(), key: z.string(), identity: z.string(), cloned: z.boolean(), written: z.number(), kept: z.array(z.string()).default([]) });
 const movePlanSchema = z.object({
   identity: z.string(),
   branch: z.string().nullable(),
