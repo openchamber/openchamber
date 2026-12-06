@@ -28,7 +28,7 @@ import {
 import { branchWriteAllowed } from '@/components/references/referenceControls';
 import { itemDirectory } from '@/components/references/acrossRepositories';
 import { usePreviewReturnScroll } from '@/components/references/usePreviewReturnScroll';
-import { forgetRepositoryPullStatus, forgetRepositoryPullStatuses, useRepositoryAcrossReferenceList, useTrackerItemDetail, useRepositoryHostProvider, useRepositoryReadContext, useRepositoryReferenceList } from '@/components/references/referenceSources';
+import { forgetRepositoryPullStatus, forgetRepositoryPullStatuses, refreshTrackerBoard, useRepositoryAcrossReferenceList, useTrackerItemDetail, useRepositoryHostProvider, useRepositoryReadContext, useRepositoryReferenceList } from '@/components/references/referenceSources';
 import { openExternalUrl } from '@/lib/url';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
@@ -600,7 +600,7 @@ const SourceBoardBody: React.FC<{
         setListRefreshing(true);
         try {
             if (tracker) {
-                await trackers?.refreshListReads(tracker).catch(() => undefined);
+                await refreshTrackerBoard(trackers, tracker);
             } else {
                 if (listContext) await sourceControl.refreshProviderReads(listContext, { lists: true }).catch(() => undefined);
                 forgetRepositoryPullStatuses();

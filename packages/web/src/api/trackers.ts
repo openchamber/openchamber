@@ -14,6 +14,7 @@ import type {
   TrackerMappingWrite,
   TrackerPreferences,
   TrackerProviderId,
+  TrackerSavedFiltersResult,
   TrackerSessionStatusPostInput,
   TrackerSessionStatusPostResult,
   TrackerStatesResult,
@@ -30,6 +31,7 @@ import {
   listResultSchema,
   mappingResultSchema,
   preferencesSchema,
+  savedFiltersResultSchema,
   sessionStatusResultSchema,
   connectResultOf,
   failureOf,
@@ -106,12 +108,17 @@ export const createWebTrackerAPI = ({
       const trimmed = value?.trim();
       if (trimmed) params.set(key, trimmed);
     };
+    const setOpaque = (key: string, value: string | null | undefined) => {
+      if (value !== undefined && value !== null && value !== '') params.set(key, value);
+    };
     set('query', options?.query);
     set('cursor', options?.cursor);
     set('state', options?.state);
     set('people', options?.people);
     set('priority', options?.priority);
     set('containerId', options?.containerId);
+    setOpaque('savedFilter', options?.savedFilter);
+    setOpaque('account', options?.account);
     const query = params.toString();
     return query ? `?${query}` : '';
   };
@@ -191,6 +198,12 @@ export const createWebTrackerAPI = ({
     async states(provider, containerId): Promise<TrackerStatesResult> {
       if (await onLegacyWire()) return legacy.states(provider, containerId);
       return call(provider, `/states?${new URLSearchParams({ containerId }).toString()}`, GET, statesResultSchema, 'Failed to load workflow states');
+    },
+
+    async savedFilters(provider, account): Promise<TrackerSavedFiltersResult> {
+      if (await onLegacyWire()) return legacy.savedFilters(provider);
+      const query = account ? `?${new URLSearchParams({ account }).toString()}` : '';
+      return call(provider, `/filters${query}`, GET, savedFiltersResultSchema, 'Failed to load tracker filters');
     },
 
     async updateState(provider, input: TrackerStateUpdateInput): Promise<TrackerItemResult> {
