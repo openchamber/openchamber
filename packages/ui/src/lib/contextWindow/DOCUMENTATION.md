@@ -50,12 +50,11 @@ with the owner's runtime; the web opens a same-origin popup with
   followed project in the panel window. Comments made there land under the
   composer address, so in the owner's composer; files for the composer (an
   annotation's screenshot, an image pasted into a comment) go to the owner
-  over the channel, because the panel window has no composer. So do Add
-  Selection to Chat and a received page's Add to Chat, through
-  `sendToOwnerComposer` (`ownerComposer.ts`; `pending-text`,
-  `pending-references`). That call is explicit at those two entry points: the
-  panel window's own composers (a pinned chat, a draft a conflict dialog
-  opens) keep writing to its local stores. For the same reason
+  over the channel, because the panel window has no composer. A received
+  page's Add to Chat sends the reference to the owner through
+  `sendToOwnerComposer` (`ownerComposer.ts`; `pending-references`). The panel
+  window's own composers (a pinned chat, a draft a conflict dialog opens)
+  keep writing to its local stores. For the same reason
   `focusChatInput` there sends `focus-composer`: the owner focuses its
   composer and raises its own window (`desktop_focus_window` on desktop; on
   the web the panel focuses `window.opener` inside the user's gesture), so a
