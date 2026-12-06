@@ -652,14 +652,27 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
 
   const runWsAttempt = async (signal: AbortSignal) => {
     try {
-      await refreshRuntimeUrlAuthToken()
+      await refreshRuntimeUrlAuthToken(undefined, { signal })
     } catch (error) {
-      const wrapped = error instanceof Error ? error : new Error("Message stream WebSocket auth token unavailable")
+      if (signal.aborted) {
+        throw new DOMException("Aborted", "AbortError")
+      }
+      const message = error instanceof Error && error.message
+        ? error.message
+        : "Message stream WebSocket auth token unavailable"
+      const wrapped: Error & { status?: number; code?: string; reason?: string } = new Error(
+        message,
+        error instanceof Error ? { cause: error } : undefined,
+      )
+      const status = extractStatus(error)
+      if (status !== undefined) {
+        wrapped.status = status
+      }
       if (transport === "auto" && wsOpenFailureFallsBack()) {
         wsFallbackUntil = Date.now() + WS_FALLBACK_WINDOW_MS
-        ;(wrapped as Error & { code?: string }).code = "WS_FALLBACK"
+        wrapped.code = "WS_FALLBACK"
       }
-      ;(wrapped as Error & { reason?: string }).reason = "ws_auth_token_unavailable"
+      wrapped.reason = "ws_auth_token_unavailable"
       throw wrapped
     }
     if (signal.aborted) {
