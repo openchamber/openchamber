@@ -13,6 +13,7 @@ import { idleStopSchema } from '../spaces/idle-stop.js';
 import { sshHostSchema } from '../spaces/places/ssh-host.js';
 import { PROVIDER_LOGO_MIMES } from '../appearance/provider-logo-routes.js';
 import { sanitizeChatActivitySettings } from './settings-chat-activity.js';
+import { sanitizeSelectionQuickReplies } from './settings-selection-quick-replies.js';
 import { sanitizeOutboundProxySettings } from './settings-outbound-proxy.js';
 import { sanitizeDictationSettings } from './settings-dictation.js';
 import { keepOmittedBuiltinSections, sanitizeSidebarSections, sanitizeSidebarSettings, type SidebarSection } from './settings-sidebar.js';
@@ -169,8 +170,7 @@ type StringSettingsKey =
   | 'agentMemoryDreamingVariant' | 'agentImageModel' | 'isolatedSpacesSshHost' | 'openCodeUpdateToastDismissedVersion'
   | 'terminalShell' | 'openInAppId' | 'globalBehaviorPrompt' | 'responseStylePreset' | 'responseStyleCustomInstructions'
   | 'sttServerUrl' | 'sttModel' | 'sttEndpointPath' | 'sttKeyProvider' | 'sttLocalModel' | 'sttLanguage' | 'sttPrompt' | 'sidebarProjectDisplayMode'
-  | 'sidebarViewMode' | 'sidebarListSessionGrouping' | 'sidebarGrouping' | 'sidebarProjectSortOrder'
-  | 'selectionApprovalText';
+  | 'sidebarViewMode' | 'sidebarListSessionGrouping' | 'sidebarGrouping' | 'sidebarProjectSortOrder' | 'selectionApprovalText';
 
 type ClearableStringSettingsKey =
   | 'managedRemoteTunnelHostname' | 'managedRemoteTunnelSelectedPresetId' | 'defaultModel' | 'defaultVariant'
@@ -221,6 +221,7 @@ export type SanitizedSettings = Partial<Record<BooleanSettingsKey, boolean>>
     sidebarSections?: SidebarSection[];
     sidebarPinLists?: { id: string; name: string }[];
     draftStarters?: { type: 'command' | 'skill'; name: string }[];
+    selectionQuickReplies?: { icon: string; prompt: string }[];
     fileTreeSide?: 'left' | 'right';
     largeTextPasteBehavior?: 'ask' | 'attach' | 'inline' | 'inline-double-paste';
     documentAttachBehavior?: 'ask' | 'save' | 'convert';
@@ -651,7 +652,7 @@ export const createSettingsHelpers = (dependencies: SettingsHelpersDependencies)
     if (isBoolean(candidate.draftStartersScheduleTaskAdded)) {
       result.draftStartersScheduleTaskAdded = candidate.draftStartersScheduleTaskAdded;
     }
-
+    sanitizeSelectionQuickReplies(candidate, result);
 
     if (isString(candidate.uiFont) && candidate.uiFont.length > 0) {
       result.uiFont = candidate.uiFont;
@@ -698,10 +699,8 @@ export const createSettingsHelpers = (dependencies: SettingsHelpersDependencies)
     if (isBoolean(candidate.tableCellWrap)) {
       result.tableCellWrap = candidate.tableCellWrap;
     }
-    const selectionApprovalText = z.string().transform((value) => value.slice(0, 1000)).safeParse(candidate.selectionApprovalText);
-    if (selectionApprovalText.success) {
-      result.selectionApprovalText = selectionApprovalText.data;
-    }
+    const legacyApprovalText = z.string().transform((value) => value.slice(0, 1000)).safeParse(candidate.selectionApprovalText);
+    if (legacyApprovalText.success) result.selectionApprovalText = legacyApprovalText.data;
     if (isBoolean(candidate.copyMessagesAsPlainText)) {
       result.copyMessagesAsPlainText = candidate.copyMessagesAsPlainText;
     }

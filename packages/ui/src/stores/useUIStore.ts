@@ -25,7 +25,6 @@ export type { SessionGoalChecker } from './ui/types';
 export { normalizeContextPanelDirectoryKey } from './ui/contextTabs';
 export { isTrackerBranchTab } from './ui/contextTabs';
 export { resolveContextZoneReturnTarget } from './ui/contextPanelState';
-export { DEFAULT_SELECTION_APPROVAL_TEXT } from './ui/preferences';
 export { DEFAULT_EDITOR_FONT_SIZE } from './ui/preferences';
 export { DEFAULT_CONTEXT_EDITOR_TREE_WIDTH, DEFAULT_GIT_SIDEBAR_WIDTH, DEFAULT_WORKFLOWS_SIDEBAR_WIDTH, clampGitSidebarWidth, clampWorkflowsSidebarWidth } from './ui/preferences';
 export type { ContextPanelMode } from '@/lib/surfaces/modes';
