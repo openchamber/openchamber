@@ -29,7 +29,7 @@ import { createTasksSyncAdapter } from './tasks.js';
 import { createExtensionsAdapter } from './extensions.js';
 
 export type AccountSyncAdapter = SyncAdapter & { machineBound?: () => string[]; missing?: SignInsAdapter['missing'] };
-export type AccountSyncAdapterDevice = { deviceId: string; incarnation: string; stagingKey: Uint8Array; canUseSecrets: () => boolean };
+export type AccountSyncAdapterDevice = { deviceId: string; keyspace: string; incarnation: string; stagingKey: Uint8Array; canUseSecrets: () => boolean };
 export type AccountSyncAdapterFactory = (services: AccountSyncServices, device: AccountSyncAdapterDevice) => AccountSyncAdapter | AccountSyncAdapter[];
 
 const secrets: AccountSyncAdapterFactory = (services, device) => {
@@ -63,7 +63,7 @@ const factories: AccountSyncAdapterFactory[] = [
   createPlansSyncAdapter,
   createTasksSyncAdapter,
   createExtensionsAdapter,
-  createFoldersAdapter,
+  (services, device) => createFoldersAdapter(services, device.keyspace),
   createDraftsAdapter,
 ];
 

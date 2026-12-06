@@ -69,8 +69,9 @@ export const pullRemote = async (
   namespace: string,
   state: NamespaceState,
   currentGeneration: () => number,
+  replay?: (key: string) => boolean,
 ): Promise<PullOutcome> => {
-  const pages = await collectPages(transport, namespace, state.cursor);
+  const pages = await collectPages(transport, namespace, replay ? 0 : state.cursor);
   const byOid = new Map<string, SyncItem>();
   for (const item of pages.items) {
     const existing = byOid.get(item.oid);
@@ -104,7 +105,7 @@ export const pullRemote = async (
       outcome.rejected.push({ oid: item.oid, reason: verdict.reason });
       continue;
     }
-    if (verdict.seen) continue;
+    if (verdict.seen && !replay?.(result.header.k)) continue;
     const record: RemoteRecord = {
       version: item.version, q: result.header.q, digest: result.digest, deleted: result.header.del, t: result.header.t, device: result.header.d,
       generation: result.generation,

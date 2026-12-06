@@ -53,5 +53,9 @@ export const createProjectScopeBindings = (runtime: ProjectIdentityRuntime, data
   });
   const hasCheckout = (directory: string) => lock(async () =>
     Object.values(await load()).some((id) => projectPathFromId(id) === directory));
-  return { list, hasCheckout };
+  const boundDirectory = (scope: string) => lock(async () => {
+    const bindings = await load();
+    return Object.hasOwn(bindings, scope) ? projectPathFromId(bindings[scope] ?? '') : null;
+  });
+  return { list, hasCheckout, boundDirectory };
 };

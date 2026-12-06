@@ -16,6 +16,14 @@ export const folderSchema = z.object({
   mergedFolderIds: z.array(z.string()).optional(),
 });
 
+export const machineSessionsSchema = z.object({
+  machine: z.object({ name: z.string(), serverId: z.string().nullable() }),
+  sessions: z.record(z.string(), z.object({
+    title: z.string(),
+    pin: z.object({ at: z.number().finite(), list: z.string().nullable() }).nullable(),
+  })),
+});
+
 const folderChangeSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('create'),

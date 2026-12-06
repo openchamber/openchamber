@@ -35,6 +35,7 @@ const storedFolderSchema = z.object({
 export const folderSnapshotSchema = z.object({
   exists: z.boolean().optional(),
   foldersMap: z.record(z.string(), z.array(storedFolderSchema)).default({}),
+  machineSessions: z.unknown().optional(),
   updatedAt: z.number().finite().default(0),
 });
 export type FolderSnapshot = z.infer<typeof folderSnapshotSchema>;

@@ -11,6 +11,7 @@ import type { createThemeRuntime } from '../../appearance/theme-runtime.js';
 import type { createMagicPromptRuntime } from '../../magic-prompts/runtime.js';
 import type { createPluginSwitchStore } from '../../opencode/plugin-switches.js';
 import type { DirtyHint } from '../contracts.js';
+import type { MachineIdentity, MachineSessionsIndex, ProjectWorktrees } from './folder-sessions.js';
 
 export type AccountSyncServices = {
   dataDir: string;
@@ -33,4 +34,7 @@ export type AccountSyncServices = {
   scheduledTasksRuntime: Pick<ReturnType<typeof createScheduledTasksRuntime>, 'syncProject' | 'syncAllProjects' | 'cancelWaitingPrompt'>;
   sessionFoldersStore: SessionFoldersStore;
   sessionDraftsStore: ReturnType<typeof createSessionDraftsStore>;
+  sessionIndex: MachineSessionsIndex;
+  machineIdentity: MachineIdentity;
+  projectWorktrees: ProjectWorktrees;
 };

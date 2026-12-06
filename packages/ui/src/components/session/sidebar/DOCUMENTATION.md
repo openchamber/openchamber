@@ -1221,6 +1221,27 @@ the section: the rule is the section's own ("Also show in work under
 projects" keeps it in the folder as well). The folder then reads as empty, with no
 chevron, while its saved collapse stays and its delete dialog counts the members.
 
+## Sessions of the account's other machines
+
+A folder or a pin can name a session that lives on another machine of the
+account: folders are shared through account sync, and each machine reports the
+title and pin of its own filed and pinned sessions
+(`web/server/lib/session-folders/DOCUMENTATION.md`, `machineSessions`). The
+folder store keeps that report per scope (`remoteSessions`,
+`lib/sessionFolders/remoteSessions.ts`), and the row model draws a
+`remote-session` row for it. The folder draws unclaimed members without a
+local row and counts their membership even when another section claims them.
+Pinned draws plain pins the server does not list. The row shows the title,
+computer icon and machine name. A cached title from the matched machine wins
+over the reported one. The `nodes` mark matched by `serverId` decides whether
+the row is enabled. A click on an online row looks up the session directly on
+that machine; an offline row keeps its title and cannot be opened. The phone
+closes the sidebar once selection succeeds.
+
+Pin lists, moving and unpinning such a row are not offered on the row: a pin is
+written on the machine that holds the session, so it changes from the session's
+own row once the machine is reachable here, or on that machine.
+
 ## Locations and detailed rows
 
 - `worktreeIndex.ts` is the shared worktree index (normalized keys,

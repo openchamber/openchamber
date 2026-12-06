@@ -21,6 +21,7 @@ const nodeProjectSchema = z.object({
 const nodeMarkSchema = z.object({
   id: z.string().regex(/^[0-9a-f]{12}$/),
   name: z.string().default(''),
+  serverId: z.string().nullable().default(null),
   state: z.enum(['complete', 'partial', 'stale', 'unknown']),
   conflicts: z.number().int().nonnegative().default(0),
   reach: z.enum(['online', 'unreachable', 'needs_update', 'refused']),

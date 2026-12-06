@@ -38,7 +38,7 @@ export const writeRetired = async ({ adapter, codec, transport, deviceId, incarn
       }
       if (opened.derivedOid !== row.oid) continue;
       if (opened.header.k === RESERVED_KEYS.state) stateQ = Math.max(stateQ, opened.header.q);
-      else if (!isReservedKey(opened.header.k) && retired && !opened.header.del) live.push({ key: opened.header.k, q: opened.header.q });
+      else if (!isReservedKey(opened.header.k) && !adapter.replicas?.matches(opened.header.k) && retired && !opened.header.del) live.push({ key: opened.header.k, q: opened.header.q });
     }
     after = page.nextAfter;
   } while (after);

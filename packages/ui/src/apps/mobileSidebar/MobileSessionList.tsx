@@ -25,6 +25,7 @@ import { MobileShowControl } from './mobileRowParts';
 import { findCurrentRowIndex } from './mobileCurrentRow';
 import { MobileSidebarFocusChip } from './MobileSidebarFocusChip';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
+import { RemoteSessionRow } from '@/components/session/sidebar/sessions/RemoteSessionRow';
 import { SidebarConversationRow, SidebarSearchArchivedCaption, SidebarSearchShowMore, SidebarSearchMore } from '@/components/session/sidebar/SidebarConversationRow';
 
 const FLAT_TEXT_INSET_PX = 12;
@@ -111,6 +112,8 @@ export const MobileSessionList: React.FC<SessionProjectListProps> = ({ model, vi
         return <MobileRunRow row={row} geometry={geometry} toggleParent={model.groupProps.toggleParent} />;
       case 'draft':
         return <MobileDraftRow row={row} geometry={geometry} />;
+      case 'remote-session':
+        return <RemoteSessionRow remote={row.remote} depth={row.depth} onOpened={phone.close} />;
       case 'show-control':
         return <MobileShowControl
           more={row.more}

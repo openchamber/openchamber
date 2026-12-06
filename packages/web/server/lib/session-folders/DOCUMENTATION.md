@@ -140,6 +140,18 @@ that of two clients moving one chat from the same place, the first to reach the
 server wins, and a chat moved back to exactly where it started can still be
 moved again by a late re-send.
 
+### Why another machine's sessions are a report of that machine and not shared state
+
+A pin lives in the session's metadata on the machine that holds the session,
+and that metadata stays the only place a pin is written. Each machine reports
+its own sessions as one item that only it writes (`<P>/sessions/<device>`),
+built from its session index, and the other machines only store and show it.
+Two machines writing one pin list would need a merge between metadata and the
+synced copy, and a pin set on a machine that was offline could be undone by
+that machine's older metadata. With one writer per item there is nothing to
+merge: pinning or unpinning another machine's session goes to that machine
+through the machines hub, and its next report carries the change everywhere.
+
 ### Why the server tells clients to read again instead of sending the folders
 
 The announcement carries only the revision, like `project-context-changed`.
@@ -182,6 +194,16 @@ id, including sessions that do not exist on this server. An assignment can
 carry the source id to another folder. `folderOrder` can name ids whose
 individual objects have yet to arrive; the store keeps the order with the
 scope while the adapter applies those objects.
+
+`machineSessions` holds, per scope and per other device of the account, what
+that device reported about its own sessions in the project: the machine's name
+and server id, and for each session it holds that is filed in the project's
+folders or pinned in the project, its title and pin (time and list). Only
+the account-sync adapter writes it into a cache owned by the active account.
+The folder route overlays the cache on the local snapshot so received reports
+never become local folder data. Sign-out and account switches clear it and
+broadcast a new revision. The folder store ignores reports in older folder
+files; those files did not record the account that supplied them.
 
 `mergedFolderIds` stores sibling redirects with the surviving folder.
 `readTargetResolver` applies the redirects to draft targets on read; it

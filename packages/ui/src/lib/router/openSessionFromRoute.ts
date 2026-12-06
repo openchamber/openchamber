@@ -1,8 +1,11 @@
 import type { Session } from '@/lib/opencode/model';
+import { opencodeClient } from '@/lib/opencode/client';
+import { nodeIdOfLocation, upstreamRootDirectory } from '@/lib/locations/location';
+import { captureRuntimeInstance } from '@/lib/runtime-switch';
 import { getBtwOriginalSessionID } from '@/lib/sessionBtwMetadata';
 import { ensureGlobalSessionsLoaded, resolveGlobalSessionDirectory, useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useBtwStore } from '@/stores/useBtwStore';
-import { useSessionUIStore } from '@/sync/session-ui-store';
+import { getAdmissionNavigationRevision, useSessionUIStore } from '@/sync/session-ui-store';
 import { setSessionOpener } from '@/sync/session-navigation';
 import { revealPanelQuestion } from '@/lib/workflows/panel';
 import { requestMessageFocus } from './messageFocus';
@@ -98,6 +101,20 @@ export async function openSession(sessionId: string, options: SessionOpenOptions
 
 export function openSessionLink(sessionId: string, messageId: string | null): Promise<void> {
   return openSession(sessionId, { messageId });
+}
+
+export async function openSessionOnMachine(sessionId: string, nodeId: string): Promise<boolean> {
+  const root = upstreamRootDirectory(`node:${nodeId}`);
+  if (!root || nodeIdOfLocation(root) !== nodeId) return false;
+  const isCurrent = captureRuntimeInstance();
+  const navigation = getAdmissionNavigationRevision();
+  const session = await opencodeClient.getSession(sessionId, root).catch(() => null);
+  const directory = session && resolveGlobalSessionDirectory(session);
+  if (!session || !directory || session.id !== sessionId || nodeIdOfLocation(directory) !== nodeId
+    || !isCurrent() || navigation !== getAdmissionNavigationRevision()) return false;
+  await useSessionUIStore.getState().setCurrentSession(sessionId, directory, { confirmedDirectory: true });
+  const state = useSessionUIStore.getState();
+  return isCurrent() && state.currentSessionId === sessionId && state.currentSessionDirectory === directory;
 }
 
 export async function openSessionForNotice(sessionId: string, options: SessionOpenOptions = {}): Promise<void> {
