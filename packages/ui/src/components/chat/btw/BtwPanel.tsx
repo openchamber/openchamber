@@ -446,7 +446,7 @@ const BtwMessages: React.FC<{
                 onTimelineDataChange={handleTimelineDataChange}
                 stickyUserHeader={false}
                 scrollContainerProps={{
-                    className: 'overflow-y-auto px-3 py-1',
+                    className: 'overflow-y-auto overflow-x-hidden px-3 py-1',
                     style: { maxHeight: 'min(55vh, 520px)' },
                     'data-scrollbar': 'btw',
                 }}
