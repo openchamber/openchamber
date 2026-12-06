@@ -3,6 +3,7 @@ import { z } from 'zod';
 
 import { sanitizeStarterRefs, type DraftStarterRef } from './draftStarters';
 import { createProjectIdFromPath } from './projectId';
+import { traitsOf } from './locations/traits';
 import { runtimeFetch } from './runtime-fetch';
 
 type ProjectRef = { id: string; path: string };
@@ -143,7 +144,7 @@ const EMPTY_PROJECT_SETUP: ProjectSetup = {
 
 const resolveProjectSetupId = (project: ProjectRef): string => {
   const projectPath = typeof project?.path === 'string' ? project.path.trim() : '';
-  return projectPath ? createProjectIdFromPath(projectPath) : '';
+  return projectPath && !traitsOf(projectPath).foreignDisk ? createProjectIdFromPath(projectPath) : '';
 };
 
 const endpointFor = (projectId: string): string => `/api/projects/${encodeURIComponent(projectId)}/config`;

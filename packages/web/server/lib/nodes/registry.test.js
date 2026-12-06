@@ -45,6 +45,38 @@ describe('machines registry', () => {
     expect(await registry.list()).toEqual([]);
     expect(await registry.tokenOf(node.id)).toBeNull();
   });
+
+  const relayKey = () => {
+    const { publicKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
+    const { kty, crv, x, y } = publicKey.export({ format: 'jwk' });
+    return { kty, crv, x, y };
+  };
+
+  it('keeps a saved machine whose relay address cannot be used, without that route', async () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-nodes-'));
+    const warnings = [];
+    const registry = createNodeRegistry({ directory, logger: { warn: (line) => warnings.push(line) } });
+    const { node } = await registry.add(enrollment({ routes: [{ kind: 'direct', url: 'http://192.168.1.20:3002' }] }));
+    const stored = JSON.parse(fs.readFileSync(path.join(directory, 'nodes.json'), 'utf8'));
+    stored.nodes[0].routes.push({ kind: 'relay', relayUrl: 'wss://relay.example/ws#stale', serverId: 'srv', hostEncPubJwk: relayKey() });
+    fs.writeFileSync(path.join(directory, 'nodes.json'), JSON.stringify(stored));
+    const nodes = await registry.list();
+    expect(nodes).toHaveLength(1);
+    expect(nodes[0]).toMatchObject({ id: node.id, routes: [{ kind: 'direct', url: 'http://192.168.1.20:3002' }] });
+    expect(warnings).toHaveLength(1);
+    expect(await registry.tokenOf(node.id)).toBe('oc_client_first');
+  });
+
+  it('refuses to save a relay address with a fragment, on add and on update', async () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-nodes-'));
+    const registry = createNodeRegistry({ directory });
+    const badRelay = { kind: 'relay', relayUrl: 'wss://relay.example/ws#x', serverId: 'srv', hostEncPubJwk: relayKey() };
+    await expect(registry.add(enrollment({ routes: [badRelay] }))).rejects.toThrow('not valid');
+    expect(await registry.list()).toEqual([]);
+    const { node } = await registry.add(enrollment());
+    await expect(registry.update(node.id, (entry) => ({ ...entry, routes: [...entry.routes, badRelay] }))).rejects.toThrow('not valid');
+    expect((await registry.list())[0].routes).toEqual(node.routes);
+  });
 });
 
 describe('pairing links', () => {
@@ -84,6 +116,8 @@ describe('pairing links', () => {
 
     expect(parseRelayRoute({ type: 'relay', priority: 30, ...relay })).toEqual({ kind: 'relay', ...relay });
     expect(parseRelayRoute({ ...relay, relayUrl: 'https://relay.example' })).toBeNull();
+    expect(parseRelayRoute({ ...relay, relayUrl: 'wss://relay.example/ws#x' })).toBeNull();
+    expect(parseRelayRoute({ ...relay, relayUrl: 'wss://relay.example/ws#' })).toBeNull();
     expect(parseRelayRoute({ ...relay, hostEncPubJwk: { ...key, crv: 'P-384' } })).toBeNull();
   });
 });

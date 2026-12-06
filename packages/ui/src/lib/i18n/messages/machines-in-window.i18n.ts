@@ -15,6 +15,8 @@ export const machinesInWindowI18n = {
     "chat.chatInput.machines.thisComputer": "This computer",
     "chat.chatInput.machines.unavailable": "{machine} isn't reachable. Wait until it's back or pick another place for this session.",
     "chat.chatInput.machines.unavailableShort": "{machine} (not reachable)",
+    "chat.chatInput.machines.worktreeQuickOn": "Quick worktree on {machine}",
+    "chat.chatInput.machines.worktreeCustomOn": "New worktree on {machine}…",
   },
   de: {
     "chat.chatInput.machines.sendFirst": "noch nicht dort",
@@ -31,6 +33,8 @@ export const machinesInWindowI18n = {
     "chat.chatInput.machines.thisComputer": "Dieser Computer",
     "chat.chatInput.machines.unavailable": "{machine} ist nicht erreichbar. Warte, bis die Maschine wieder da ist, oder wähle einen anderen Ort für diese Sitzung.",
     "chat.chatInput.machines.unavailableShort": "{machine} (nicht erreichbar)",
+    "chat.chatInput.machines.worktreeQuickOn": "Schneller Worktree auf {machine}",
+    "chat.chatInput.machines.worktreeCustomOn": "Neuer Worktree auf {machine}…",
   },
   fr: {
     "chat.chatInput.machines.sendFirst": "pas encore là-bas",
@@ -47,6 +51,8 @@ export const machinesInWindowI18n = {
     "chat.chatInput.machines.thisComputer": "Cet ordinateur",
     "chat.chatInput.machines.unavailable": "{machine} est injoignable. Attendez son retour ou choisissez un autre emplacement pour cette session.",
     "chat.chatInput.machines.unavailableShort": "{machine} (injoignable)",
+    "chat.chatInput.machines.worktreeQuickOn": "Worktree rapide sur {machine}",
+    "chat.chatInput.machines.worktreeCustomOn": "Nouveau worktree sur {machine}…",
   },
   nl: {
     "chat.chatInput.machines.sendFirst": "nog niet daar",
@@ -63,6 +69,8 @@ export const machinesInWindowI18n = {
     "chat.chatInput.machines.thisComputer": "Deze computer",
     "chat.chatInput.machines.unavailable": "{machine} is niet bereikbaar. Wacht tot de machine terug is of kies een andere plek voor deze sessie.",
     "chat.chatInput.machines.unavailableShort": "{machine} (niet bereikbaar)",
+    "chat.chatInput.machines.worktreeQuickOn": "Snelle worktree op {machine}",
+    "chat.chatInput.machines.worktreeCustomOn": "Nieuwe worktree op {machine}…",
   },
   es: {
     "chat.chatInput.machines.sendFirst": "aún no está allí",
@@ -79,6 +87,8 @@ export const machinesInWindowI18n = {
     "chat.chatInput.machines.thisComputer": "Este ordenador",
     "chat.chatInput.machines.unavailable": "{machine} no está disponible. Espera a que vuelva o elige otro lugar para esta sesión.",
     "chat.chatInput.machines.unavailableShort": "{machine} (no disponible)",
+    "chat.chatInput.machines.worktreeQuickOn": "Worktree rápido en {machine}",
+    "chat.chatInput.machines.worktreeCustomOn": "Nuevo worktree en {machine}…",
   },
   ja: {
     "chat.chatInput.machines.sendFirst": "まだありません",
@@ -95,6 +105,8 @@ export const machinesInWindowI18n = {
     "chat.chatInput.machines.thisComputer": "このコンピューター",
     "chat.chatInput.machines.unavailable": "{machine} に接続できません。復帰を待つか、このセッションの別の場所を選んでください。",
     "chat.chatInput.machines.unavailableShort": "{machine}（接続できません）",
+    "chat.chatInput.machines.worktreeQuickOn": "{machine} にクイックワークツリー",
+    "chat.chatInput.machines.worktreeCustomOn": "{machine} に新しいワークツリー…",
   },
   'pt-BR': {
     "chat.chatInput.machines.sendFirst": "ainda não está lá",
@@ -111,6 +123,8 @@ export const machinesInWindowI18n = {
     "chat.chatInput.machines.thisComputer": "Este computador",
     "chat.chatInput.machines.unavailable": "{machine} não está acessível. Aguarde até que volte ou escolha outro lugar para esta sessão.",
     "chat.chatInput.machines.unavailableShort": "{machine} (inacessível)",
+    "chat.chatInput.machines.worktreeQuickOn": "Worktree rápida em {machine}",
+    "chat.chatInput.machines.worktreeCustomOn": "Nova worktree em {machine}…",
   },
   uk: {
     "chat.chatInput.machines.sendFirst": "там ще немає",
@@ -127,6 +141,8 @@ export const machinesInWindowI18n = {
     "chat.chatInput.machines.thisComputer": "Цей комп'ютер",
     "chat.chatInput.machines.unavailable": "{machine} недоступна. Зачекайте, поки вона повернеться, або виберіть інше місце для цієї сесії.",
     "chat.chatInput.machines.unavailableShort": "{machine} (недоступна)",
+    "chat.chatInput.machines.worktreeQuickOn": "Швидкий worktree на {machine}",
+    "chat.chatInput.machines.worktreeCustomOn": "Новий worktree на {machine}…",
   },
   ko: {
     "chat.chatInput.machines.sendFirst": "아직 없음",
@@ -143,6 +159,8 @@ export const machinesInWindowI18n = {
     "chat.chatInput.machines.thisComputer": "이 컴퓨터",
     "chat.chatInput.machines.unavailable": "{machine}에 연결할 수 없습니다. 다시 연결될 때까지 기다리거나 이 세션을 실행할 다른 곳을 선택하세요.",
     "chat.chatInput.machines.unavailableShort": "{machine} (연결 불가)",
+    "chat.chatInput.machines.worktreeQuickOn": "{machine}에 빠른 worktree",
+    "chat.chatInput.machines.worktreeCustomOn": "{machine}에 새 worktree…",
   },
   pl: {
     "chat.chatInput.machines.sendFirst": "jeszcze go tam nie ma",
@@ -159,6 +177,8 @@ export const machinesInWindowI18n = {
     "chat.chatInput.machines.thisComputer": "Ten komputer",
     "chat.chatInput.machines.unavailable": "Maszyna {machine} jest nieosiągalna. Poczekaj, aż wróci, albo wybierz inne miejsce dla tej sesji.",
     "chat.chatInput.machines.unavailableShort": "{machine} (nieosiągalna)",
+    "chat.chatInput.machines.worktreeQuickOn": "Szybki worktree na {machine}",
+    "chat.chatInput.machines.worktreeCustomOn": "Nowy worktree na {machine}…",
   },
   'zh-CN': {
     "chat.chatInput.machines.sendFirst": "那里还没有",
@@ -175,6 +195,8 @@ export const machinesInWindowI18n = {
     "chat.chatInput.machines.thisComputer": "这台电脑",
     "chat.chatInput.machines.unavailable": "无法连接 {machine}。请等待它恢复，或为此会话选择其他位置。",
     "chat.chatInput.machines.unavailableShort": "{machine}（无法连接）",
+    "chat.chatInput.machines.worktreeQuickOn": "在 {machine} 上快速创建工作树",
+    "chat.chatInput.machines.worktreeCustomOn": "在 {machine} 上新建工作树…",
   },
   'zh-TW': {
     "chat.chatInput.machines.sendFirst": "那裡還沒有",
@@ -191,6 +213,8 @@ export const machinesInWindowI18n = {
     "chat.chatInput.machines.thisComputer": "這台電腦",
     "chat.chatInput.machines.unavailable": "無法連線至 {machine}。請等待它恢復，或為此工作階段選擇其他位置。",
     "chat.chatInput.machines.unavailableShort": "{machine}（無法連線）",
+    "chat.chatInput.machines.worktreeQuickOn": "在 {machine} 上快速建立 worktree",
+    "chat.chatInput.machines.worktreeCustomOn": "在 {machine} 上新增 worktree…",
   },
   tr: {
     "chat.chatInput.machines.sendFirst": "henüz orada değil",
@@ -207,6 +231,8 @@ export const machinesInWindowI18n = {
     "chat.chatInput.machines.thisComputer": "Bu bilgisayar",
     "chat.chatInput.machines.unavailable": "{machine} erişilebilir değil. Geri gelmesini bekleyin veya bu oturum için başka bir yer seçin.",
     "chat.chatInput.machines.unavailableShort": "{machine} (erişilemiyor)",
+    "chat.chatInput.machines.worktreeQuickOn": "{machine} üzerinde hızlı worktree",
+    "chat.chatInput.machines.worktreeCustomOn": "{machine} üzerinde yeni worktree…",
   },
   ar: {
     "chat.chatInput.machines.sendFirst": "ليس هناك بعد",
@@ -223,6 +249,8 @@ export const machinesInWindowI18n = {
     "chat.chatInput.machines.thisComputer": "هذا الحاسوب",
     "chat.chatInput.machines.unavailable": "لا يمكن الوصول إلى {machine}. انتظر حتى يعود أو اختر مكانًا آخر لهذه الجلسة.",
     "chat.chatInput.machines.unavailableShort": "{machine} (غير متاح)",
+    "chat.chatInput.machines.worktreeQuickOn": "شجرة عمل سريعة على {machine}",
+    "chat.chatInput.machines.worktreeCustomOn": "شجرة عمل جديدة على {machine}…",
   },
   he: {
     "chat.chatInput.machines.sendFirst": "עדיין לא שם",
@@ -239,5 +267,7 @@ export const machinesInWindowI18n = {
     "chat.chatInput.machines.thisComputer": "המחשב הזה",
     "chat.chatInput.machines.unavailable": "לא ניתן להגיע אל {machine}. המתינו עד שיחזור או בחרו מקום אחר לסשן הזה.",
     "chat.chatInput.machines.unavailableShort": "{machine} (לא זמין)",
+    "chat.chatInput.machines.worktreeQuickOn": "עץ עבודה מהיר ב-{machine}",
+    "chat.chatInput.machines.worktreeCustomOn": "עץ עבודה חדש ב-{machine}…",
   },
 };

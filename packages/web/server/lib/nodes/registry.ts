@@ -9,11 +9,13 @@ export const NODE_ID = /^[0-9a-f]{12}$/;
 const directRouteSchema = z.object({ kind: z.literal('direct'), url: z.string().url() });
 const sshRouteSchema = z.object({ kind: z.literal('ssh'), destination: z.string().min(1).max(300), port: z.number().int().min(1).max(65_535), command: z.string().min(1).max(300).optional() });
 const relayKeySchema = z.object({ kty: z.literal('EC'), crv: z.literal('P-256'), x: z.string().min(1), y: z.string().min(1) });
-const relayUrlSchema = z.string().url().refine((value) => /^wss?:\/\//i.test(value), 'A relay address starts with ws:// or wss://');
+const relayUrlSchema = z.string().url()
+  .refine((value) => /^wss?:\/\//i.test(value), 'A relay address starts with ws:// or wss://')
+  .refine((value) => !value.includes('#'), 'A relay address has no fragment');
 const relayRouteSchema = z.object({ kind: z.literal('relay'), relayUrl: relayUrlSchema, serverId: z.string().min(1).max(200), hostEncPubJwk: relayKeySchema });
 const routeSchema = z.discriminatedUnion('kind', [directRouteSchema, sshRouteSchema, relayRouteSchema]);
 
-const recordSchema = z.object({
+const recordFields = {
   id: z.string().regex(NODE_ID),
   name: z.string().min(1).max(80),
   serverId: z.string().min(1),
@@ -25,7 +27,9 @@ const recordSchema = z.object({
   addedAt: z.string(),
   lastSeenAt: z.string().nullable(),
   last: z.object({ version: z.string(), platform: z.string(), capabilities: z.array(z.string()) }).nullable(),
-});
+};
+const recordSchema = z.object(recordFields);
+const storedRecordSchema = z.object({ ...recordFields, routes: z.array(z.unknown()) });
 
 const storeSchema = z.object({ version: z.literal(1), nodes: z.array(z.unknown()) });
 const credentialsSchema = z.record(z.string(), z.object({ token: z.string().startsWith('oc_client_') }));
@@ -100,10 +104,18 @@ export function createNodeRegistry({ directory, now = () => new Date().toISOStri
     const store = storeSchema.safeParse(raw);
     if (!store.success) throw new Error(`${nodesFile} is not a machines registry`);
     return store.data.nodes.flatMap((entry) => {
-      const parsed = recordSchema.safeParse(entry);
-      if (parsed.success) return [parsed.data];
-      logger.warn?.('[nodes] a registry entry could not be read and is left out');
-      return [];
+      const parsed = storedRecordSchema.safeParse(entry);
+      if (!parsed.success) {
+        logger.warn?.('[nodes] a registry entry could not be read and is left out');
+        return [];
+      }
+      const routes = parsed.data.routes.flatMap((route) => {
+        const checked = routeSchema.safeParse(route);
+        if (checked.success) return [checked.data];
+        logger.warn?.(`[nodes] a saved route of machine ${parsed.data.id} could not be read and is left out`);
+        return [];
+      });
+      return [{ ...parsed.data, routes }];
     });
   };
 
@@ -129,6 +141,7 @@ export function createNodeRegistry({ directory, now = () => new Date().toISOStri
   };
 
   const add = (enrollment: NodeEnrollment) => serialized(async () => {
+    if (!z.array(routeSchema).safeParse(enrollment.routes).success) throw new Error('A machine route is not valid, so the machine was not saved');
     const nodes = await readNodes();
     const credentials = await readCredentials();
     const existing = nodes.find((node) => node.serverId === enrollment.serverId);
@@ -164,6 +177,7 @@ export function createNodeRegistry({ directory, now = () => new Date().toISOStri
     const node = nodes.find((entry) => entry.id === nodeId);
     if (!node) return null;
     const next = change(node);
+    if (!recordSchema.safeParse(next).success) throw new Error('The machine record is not valid, so it was not saved');
     await writeNodes(nodes.map((entry) => (entry.id === nodeId ? next : entry)));
     return next;
   });

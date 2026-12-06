@@ -47,6 +47,7 @@ import {
   stashGitChanges,
   unstageGitFile,
   unstageGitFiles,
+  validateWorktreeDirectory,
 } from './gitApiHttp';
 import { gitIdentitySummarySchema } from './api/git-identity';
 import { GitRepositoryUnreadableError } from './gitRepositoryUnreadable';
@@ -1035,6 +1036,24 @@ describe('gitApiHttp network operations', () => {
       }).catch(() => undefined);
       expect(new Headers(calls[0]?.init?.headers).get('x-opencode-directory')).toBe(encodeURIComponent(key));
       expect(JSON.parse(String(calls[0]?.init?.body)).directory).toBe('/home/me/repo-network');
+    } finally {
+      restoreMocks();
+    }
+  });
+
+  test("a start folder in a machine worktree is checked on that machine, with the paths in the body for the hub to translate", async () => {
+    installWindowMock();
+    const calls: FetchCall[] = [];
+    // SAFETY: This test double implements the fetch arguments and always returns a Response.
+    globalThis.fetch = (async (input, init) => {
+      calls.push({ input, init });
+      return Response.json({ valid: true, insideWorktreeRoot: true, resolvedWorktreeRoot: null, resolvedCwd: null });
+    }) as typeof fetch;
+    const root = '/nodes/f0f00f5875a1/home/me/.wt/fix';
+    try {
+      await validateWorktreeDirectory(`${root}/backend`, root);
+      expect(new Headers(calls[0]?.init?.headers).get('x-opencode-directory')).toBe(encodeURIComponent(root));
+      expect(JSON.parse(String(calls[0]?.init?.body))).toEqual({ directory: `${root}/backend`, worktreeRoot: root });
     } finally {
       restoreMocks();
     }

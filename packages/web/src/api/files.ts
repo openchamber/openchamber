@@ -19,8 +19,7 @@ import { parseFileTextEncoding } from '@openchamber/ui/lib/api/files-api';
 import { runtimeFetch } from '@openchamber/ui/lib/runtime-fetch';
 import { directoryKeyOn, isSameUpstream, locationOf, remoteDirectoryHeaders } from '@openchamber/ui/lib/locations/location';
 import { spaceRootDirectory } from '@openchamber/ui/lib/spaces/space-route';
-import { resolveProjectForDirectory } from '@openchamber/ui/lib/projectResolution';
-import { useProjectsStore } from '@openchamber/ui/stores/useProjectsStore';
+import { localProjectRootOf } from '@openchamber/ui/lib/locations/localProjectRoots';
 import { shareFileFromNativeApp } from '@openchamber/ui/lib/nativeFileShare';
 
 const normalizePath = (path: string): string => path.replace(/\\/g, '/');
@@ -93,11 +92,6 @@ const upstreamRootOf = (path: string | undefined): string | null => {
   return null;
 };
 
-const localWorkspaceOf = (path: string): string | null => {
-  const project = resolveProjectForDirectory(useProjectsStore.getState().projects, path);
-  return project ? normalizePath(project.path) : null;
-};
-
 const createDirectoryHeaders = (getDirectory?: () => string | undefined) => {
   let lastLocalDirectory: string | undefined;
   return (override?: string, path?: string): Record<string, string> | undefined => {
@@ -106,7 +100,7 @@ const createDirectoryHeaders = (getDirectory?: () => string | undefined) => {
     const crossing = Boolean(path) && !isSameUpstream(current, path);
     const pathRoot = upstreamRootOf(path);
     const directory = override
-      || (crossing && path ? pathRoot ?? localWorkspaceOf(path) ?? lastLocalDirectory : current);
+      || (crossing && path ? pathRoot ?? localProjectRootOf(path) ?? lastLocalDirectory : current);
     if (!directory) return undefined;
     return (locationOf(directory).kind === 'node' ? remoteDirectoryHeaders(directory) : null) ?? { 'x-opencode-directory': directory };
   };

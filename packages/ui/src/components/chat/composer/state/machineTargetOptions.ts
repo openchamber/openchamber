@@ -11,6 +11,18 @@ const SEND_FIRST_PREFIX = 'machine-send:';
 
 export const sendFirstMachineOf = (value: string): string | null => (value.startsWith(SEND_FIRST_PREFIX) ? value.slice(SEND_FIRST_PREFIX.length) : null);
 
+export type MachineWorktreeOption = { value: string; label: string; root: string };
+
+export const machineWorktreeOptionsOf = (
+  root: string,
+  worktrees: readonly { path: string; branch?: string; label?: string; name?: string }[],
+): MachineWorktreeOption[] => worktrees.flatMap((worktree) => {
+  const value = normalizePath(worktree.path);
+  if (!value || value === root) return [];
+  const label = worktree.branch?.trim() || worktree.label?.trim() || worktree.name?.trim() || formatDirectoryName(machinePathOf(value), null) || value;
+  return [{ value, label, root }];
+});
+
 export const machineTargetOptions = (
   nodes: ReadonlyMap<string, NodeMark>,
   projectDirectory: string | null,

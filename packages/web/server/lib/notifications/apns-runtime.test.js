@@ -353,6 +353,68 @@ describe('apns runtime relay mode (default)', () => {
       expect(fetchMock.mock.calls[1][1].body).toBe(fetchMock.mock.calls[0][1].body);
     });
 
+    it('does not retry a push past its deadline, and retries one whose deadline leaves room', async () => {
+      const runtime = createApnsRuntime(makeDeps());
+      vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ ok: true })));
+      await runtime.addOrUpdateApnsToken('s1', 'tokenA');
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      vi.useFakeTimers({ toFake: ['setTimeout', 'Date'] });
+
+      const tight = vi.fn().mockRejectedValueOnce(refused()).mockResolvedValueOnce(jsonResponse({ results: [{ token: 'tokenA', ok: true }] }));
+      vi.stubGlobal('fetch', tight);
+      const late = runtime.sendApnsToAllUiSessions({ title: 't', body: 'b' }, { deadlineAt: Date.now() + 3_000 });
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(await late).toBe(false);
+      expect(tight).toHaveBeenCalledTimes(1);
+
+      const roomy = vi.fn().mockRejectedValueOnce(refused()).mockResolvedValueOnce(jsonResponse({ results: [{ token: 'tokenA', ok: true }] }));
+      vi.stubGlobal('fetch', roomy);
+      const inTime = runtime.sendApnsToAllUiSessions({ title: 't', body: 'b' }, { deadlineAt: Date.now() + 20_000 });
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(await inTime).toBe(true);
+      expect(roomy).toHaveBeenCalledTimes(2);
+    });
+
+    it('gives an attempt near the deadline only the time left, and a send without one the full 15 s', async () => {
+      const runtime = createApnsRuntime(makeDeps());
+      vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ ok: true })));
+      await runtime.addOrUpdateApnsToken('s1', 'tokenA');
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      vi.useFakeTimers({ toFake: ['setTimeout', 'Date'] });
+      const timeouts = vi.spyOn(AbortSignal, 'timeout');
+
+      vi.stubGlobal('fetch', vi.fn().mockRejectedValueOnce(refused()).mockResolvedValueOnce(jsonResponse({ results: [{ token: 'tokenA', ok: true }] })));
+      const sending = runtime.sendApnsToAllUiSessions({ title: 't', body: 'b' }, { deadlineAt: Date.now() + 7_000 });
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(await sending).toBe(true);
+      expect(timeouts.mock.calls.map(([ms]) => ms)).toEqual([7_000, 2_000]);
+
+      timeouts.mockClear();
+      vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ results: [{ token: 'tokenA', ok: true }] })));
+      expect(await runtime.sendApnsToAllUiSessions({ title: 't', body: 'b' })).toBe(true);
+      expect(timeouts.mock.calls.map(([ms]) => ms)).toEqual([15_000]);
+    });
+
+    it('floors a fractional time left to whole milliseconds, and skips the attempt when none is left', async () => {
+      const runtime = createApnsRuntime(makeDeps());
+      vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ ok: true })));
+      await runtime.addOrUpdateApnsToken('s1', 'tokenA');
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      vi.useFakeTimers({ toFake: ['setTimeout', 'Date'] });
+      const timeouts = vi.spyOn(AbortSignal, 'timeout');
+      const fetchMock = vi.fn(async () => jsonResponse({ results: [{ token: 'tokenA', ok: true }] }));
+      vi.stubGlobal('fetch', fetchMock);
+
+      expect(await runtime.sendApnsToAllUiSessions({ title: 't', body: 'b' }, { deadlineAt: Date.now() + 2_500.7 })).toBe(true);
+      expect(timeouts.mock.calls.map(([ms]) => ms)).toEqual([2_500]);
+
+      timeouts.mockClear();
+      fetchMock.mockClear();
+      expect(await runtime.sendApnsToAllUiSessions({ title: 't', body: 'b' }, { deadlineAt: Date.now() + 0.4 })).toBe(false);
+      expect(fetchMock.mock.calls.filter(isSend)).toHaveLength(0);
+      expect(timeouts).not.toHaveBeenCalled();
+    });
+
     it('does not send again when the relay may have the request', async () => {
       const runtime = createApnsRuntime(makeDeps());
       vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ ok: true })));
@@ -777,5 +839,28 @@ describe('account push', () => {
     expect(accountPushTag('ready-ses_01JABCDEFGHJKMNPQRSTVWXYZ01')).toBe(long);
     expect(accountPushTag('ready-ses_01JABCDEFGHJKMNPQRSTVWXYZ02')).not.toBe(long);
     expect(accountPushTag('plugin-a b')).toMatch(/^h:[A-Za-z0-9_-]{28}$/);
+  });
+});
+
+describe('an APNs push the hub must send before a deadline', () => {
+  it('is not posted to the relay once the deadline passed while the request was prepared', async () => {
+    const fetchMock = vi.fn(async (url) => (isRegister([url]) ? jsonResponse({ ok: true }) : jsonResponse({ results: [{ token: 'tokenA', ok: true }] })));
+    vi.stubGlobal('fetch', fetchMock);
+    process.env.OPENCHAMBER_PUSH_RELAY_URL = 'https://relay.test/v1/push/send';
+    const fsPromises = createMemoryFs();
+    const runtime = createApnsRuntime(makeDeps({ fsPromises }));
+    await runtime.addOrUpdateApnsToken('s1', 'tokenA');
+    const clock = { now: Date.now() };
+    vi.spyOn(Date, 'now').mockImplementation(() => clock.now);
+    const readFile = fsPromises.readFile.getMockImplementation();
+    fsPromises.readFile.mockImplementation(async (...args) => { clock.now += 5_000; return readFile(...args); });
+    try {
+      expect(await runtime.sendApnsToAllUiSessions({ title: 't', body: 'b', tag: 'x' }, { deadlineAt: clock.now + 1_000 })).toBe(false);
+      expect(fetchMock.mock.calls.filter(isSend)).toHaveLength(0);
+      expect(await runtime.sendApnsToAllUiSessions({ title: 't', body: 'b', tag: 'x' }, { deadlineAt: clock.now + 60_000 })).toBe(true);
+      expect(fetchMock.mock.calls.filter(isSend)).toHaveLength(1);
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 });

@@ -2,6 +2,8 @@ import { sessionKeyFor, withHashedSessionKeys } from './session-key.js';
 import { hasStatusCode, isJsonObject, isMissingFile, isNumber, isSessionRecords, isString } from './inputs.js';
 import type { JsonValue, PushSettings, SessionRecords } from './contracts.js';
 import type { UpdateSettingsFromDisk } from '../settings/settings-write-queue.js';
+import { beforePushDeadline } from './push-deadline.js';
+import type { PushDeadline } from './push-deadline.js';
 
 interface PushStore {
   version: number;
@@ -271,7 +273,7 @@ export const createPushRuntime = (deps: PushDependencies) => {
     });
   };
 
-  const sendPushToSubscription = async <Payload>(sub: PushSubscription, payload: Payload) => {
+  const sendPushToSubscription = async <Payload>(sub: PushSubscription, payload: Payload, deadline: PushDeadline) => {
     await ensurePushInitialized();
     const body = JSON.stringify(payload);
 
@@ -285,6 +287,7 @@ export const createPushRuntime = (deps: PushDependencies) => {
 
     try {
       const webPush = await loadWebPush();
+      if (!beforePushDeadline(deadline)) return false;
       await webPush.sendNotification(pushSubscription, body);
       return true;
     } catch (error) {
@@ -298,7 +301,7 @@ export const createPushRuntime = (deps: PushDependencies) => {
     }
   };
 
-  const sendPushToAllUiSessions = async <Payload>(payload: Payload, options: { requireNoSse?: boolean } = {}) => {
+  const sendPushToAllUiSessions = async <Payload>(payload: Payload, options: { requireNoSse?: boolean } & PushDeadline = {}) => {
     const requireNoSse = options.requireNoSse === true;
     const store = await readPushSubscriptionsFromDisk();
     const invalidSessionKeys = await getInvalidSessionKeys();
@@ -322,7 +325,7 @@ export const createPushRuntime = (deps: PushDependencies) => {
         const suppressed = isMobilePlatform(sub.platform) ? isAnyInteractiveClientVisible() : isAnyUiVisible();
         if (suppressed) return false;
       }
-      return sendPushToSubscription(sub, payload);
+      return sendPushToSubscription(sub, payload, options);
     }));
     return sent.includes(true);
   };

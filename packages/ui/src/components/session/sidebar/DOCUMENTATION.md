@@ -2109,13 +2109,21 @@ Another machine the server forwards to (`lib/locations/nodes-store.ts`, the
   root sessions is a work of its own (`buildSidebarWorkIndex`), as a session in
   the project root is, so In work lists the session under its own title with
   the machine mark and the group stays under the project with the rest of its
-  sessions. Sessions of that machine in other folders of the
+  sessions. Its header is for navigation only: Track and Done sit on each root
+  session under it (`isOneWork` is false for it, in the row model and in
+  `useWorktreeWork`), never on the header, so Done there cannot finish every
+  session of the machine at once. Sessions of that machine in other folders of the
   same OpenCode project (its worktrees) become works of their own, labelled
   with the folder name and the machine's name beside it. The ownership index
-  learns that OpenCode project id from sessions inside a marked project folder
-  of that machine (`lib/locations/machineProjectResolver.ts`, shared with Work
-  Status), so a worktree session with no such sibling yet stays out of the
-  tree, and so does one whose project id two marked folders share.
+  places such a worktree first by the checkout the machine lists it under
+  (the mark's `projects[].worktrees`, plus worktrees this window just made or
+  listed there), else learns that OpenCode project id from sessions inside a
+  marked project folder of that machine
+  (`lib/locations/machineProjectResolver.ts`, shared with Work Status), so
+  only a worktree neither listed nor tied by a sibling stays out of the tree,
+  and so does one whose project id two marked folders share. Sessions in a
+  known worktree and in its subfolders form one work keyed by the worktree's
+  root; each session keeps its own folder for requests.
   It never falls back to this computer's own OpenCode project of the same id
   (the same repository has the same id on both), which would list a machine
   session as a session of this computer.

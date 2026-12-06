@@ -2445,7 +2445,7 @@ export async function validateWorktreeDirectory(
   resolvedCwd: string | null;
 }> {
   const response = await runtimeFetch(`${API_BASE}/validate-directory`, {
-    method: 'POST',
+    method: 'POST', directory: worktreeRoot,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ directory, worktreeRoot }),
   });

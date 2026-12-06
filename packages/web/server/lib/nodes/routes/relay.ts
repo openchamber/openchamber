@@ -5,7 +5,8 @@ import { z } from 'zod';
 
 import { isEnterpriseMode } from '../../enterprise-mode.js';
 import { pinnedRelayUrl } from '../../relay/service.js';
-import { RelayClientCloseCode, createRelayTunnelClient, openGlobalWebSocket } from '../../relay/tunnel-client.js';
+import { RelayClientCloseCode, createRelayTunnelClient } from '../../relay/tunnel-client.js';
+import { openRelayWire } from '../../relay/relay-wire.js';
 import type { RelayTunnelClient, RelayTunnelClientOptions, RelayTunnelStatus } from '../../relay/tunnel-client.js';
 import { NodeError, failureMessage } from '../errors.js';
 import type { RelayRoute } from '../registry.js';
@@ -113,7 +114,7 @@ export function createRelayTunnels({ appVersion, platform, idleMs = IDLE_RETIRE_
     if (existing) return existing;
     const createWireSocket = (url: string) => {
       if (!allowsRelay(route.relayUrl)) throw refusedByPolicy();
-      return openGlobalWebSocket(url);
+      return openRelayWire(url);
     };
     const client = createClient({ relayUrl: route.relayUrl, serverId: route.serverId, hostEncPubJwk: route.hostEncPubJwk, appVersion, platform, createWireSocket });
     const tunnel: Tunnel = { key, client, users: 0, idleTimer: null, parkedAt: null };

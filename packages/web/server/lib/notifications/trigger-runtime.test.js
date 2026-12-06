@@ -348,6 +348,8 @@ describe('a machine\'s turn', () => {
     await settle();
     expect(hub.sendPushToAllUiSessions).toHaveBeenCalledTimes(1);
     expect(hub.sendPushToAllUiSessions.mock.calls[0][0].data).toMatchObject({ sessionId: 'ses_m', type: 'ready', messageId: 'msg_reply_1' });
+    expect(hub.sendPushToAllUiSessions.mock.calls[0][1].deadlineAt).toBeLessThanOrEqual(Date.now() + HUB_PUSH_DEADLINE_MS);
+    expect(hub.sendPushToAllUiSessions.mock.calls[0][1].deadlineAt).toBeGreaterThan(Date.now());
     expect(hub.emitDesktopNotification).toHaveBeenCalledTimes(1);
     expect(hub.marked).toEqual([{ nodeId: NODE, sessionId: 'ses_m', messageId: 'msg_1', turnId: 'turn_1' }]);
 

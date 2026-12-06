@@ -15,6 +15,8 @@ import type { RelayKeyStore, RelayPublicJwk } from '../relay/key-store.js';
 import type { RelaySigningKeypair } from '../relay/signing-key.js';
 import type { JsonValue, SessionRecords } from './contracts.js';
 import type { PushContent } from './push-seal.js';
+import { beforePushDeadline } from './push-deadline.js';
+import type { PushDeadline } from './push-deadline.js';
 import { hasErrorProperties, isJsonObject, isMissingFile, isNumber, isSessionRecords, isString } from './inputs.js';
 
 type ApnsEnvironment = 'sandbox' | 'production';
@@ -488,7 +490,7 @@ export const createApnsRuntime = (deps: ApnsDependencies) => {
     };
   };
 
-  const sendViaRelay = async (deviceTokens: string[], payload: ApnsPayload, relay: RelayConfig, environment: ApnsEnvironment) => {
+  const sendViaRelay = async (deviceTokens: string[], payload: ApnsPayload, relay: RelayConfig, environment: ApnsEnvironment, deadline: PushDeadline = {}) => {
     const tokens = deviceTokens.slice(0, 100);
     const title = payload?.title && payload.title.length > 0 ? payload.title : 'OpenChamber';
     const { privateKey, publicJwk } = await getOrCreateRelayKeypair();
@@ -506,8 +508,9 @@ export const createApnsRuntime = (deps: ApnsDependencies) => {
       ts,
       sig,
     });
+    if (!beforePushDeadline(deadline)) return false;
     try {
-      const res = await postToRelay(relay.url, requestBody, '[APNs relay]');
+      const res = await postToRelay(relay.url, requestBody, '[APNs relay]', deadline);
       if (!res.ok) {
         console.warn(`[APNs relay] send failed status=${res.status}`);
         return false;
@@ -526,7 +529,7 @@ export const createApnsRuntime = (deps: ApnsDependencies) => {
     }
   };
 
-  const sendViaDirectApns = async (tokenGroups: Map<ApnsEnvironment, string[]>, { body, tag, pushType }: DirectRequest): Promise<boolean> => {
+  const sendViaDirectApns = async (tokenGroups: Map<ApnsEnvironment, string[]>, { body, tag, pushType }: DirectRequest, deadline: PushDeadline = {}): Promise<boolean> => {
     const config = await resolveApnsConfig();
     if (!config) {
       if (!warnedUnconfigured) {
@@ -546,6 +549,7 @@ export const createApnsRuntime = (deps: ApnsDependencies) => {
       const effectiveEnvironment = config.environment ?? environment;
       const host = effectiveEnvironment === 'sandbox' ? APNS_HOST_SANDBOX : APNS_HOST_PRODUCTION;
 
+      if (!beforePushDeadline(deadline)) break;
       let client;
       try {
         client = http2.connect(host);
@@ -623,7 +627,7 @@ export const createApnsRuntime = (deps: ApnsDependencies) => {
     data: { ...payload.data, serverId },
   });
 
-  const sendApnsToAllUiSessions = async ({ sealed, ...payload }: ApnsPayload = {}, _options = {}) => {
+  const sendApnsToAllUiSessions = async ({ sealed, ...payload }: ApnsPayload = {}, deadline: PushDeadline = {}) => {
     const sealedContent = sealed ?? { title: payload.title, body: payload.body };
     const invalidSessionKeys = await getInvalidSessionKeys();
     const accountTargets = await accountDelivery.targets();
@@ -631,11 +635,11 @@ export const createApnsRuntime = (deps: ApnsDependencies) => {
     const delivered = accountTargets
       ? await accountDelivery.send(accountTargets, isString(sessionId) ? { ...sealedContent, sessionId } : sealedContent, payload)
       : new Set<string>();
-    const sent = await sendToRegisteredDevices(await readDeliverableDevices(invalidSessionKeys, delivered), payload, sealedContent);
+    const sent = await sendToRegisteredDevices(await readDeliverableDevices(invalidSessionKeys, delivered), payload, sealedContent, deadline);
     return sent || delivered.size > 0;
   };
 
-  const sendToRegisteredDevices = async (devices: ApnsDevice[], payload: ApnsPayload, sealedContent: PushContent): Promise<boolean> => {
+  const sendToRegisteredDevices = async (devices: ApnsDevice[], payload: ApnsPayload, sealedContent: PushContent, deadline: PushDeadline): Promise<boolean> => {
     if (devices.length === 0) return false;
     const serverId = await getServerId().catch(() => null);
     const routedPayload = serverId ? withServerId(payload, serverId) : payload;
@@ -646,17 +650,18 @@ export const createApnsRuntime = (deps: ApnsDependencies) => {
     if (relay) {
       const sent = await Promise.all([
         ...[...tokensByEnvironment].map(([environment, deviceTokens]) =>
-          sendViaRelay(deviceTokens, routedPayload, relay, relay.environment ?? environment)),
+          sendViaRelay(deviceTokens, routedPayload, relay, relay.environment ?? environment, deadline)),
         ...sealedDevices.map((entry) =>
-          sendViaRelay([entry.deviceToken], sealedPayloadFor(routedPayload, sealedContent, entry.pushKey), relay, relay.environment ?? entry.environment)),
+          sendViaRelay([entry.deviceToken], sealedPayloadFor(routedPayload, sealedContent, entry.pushKey), relay, relay.environment ?? entry.environment, deadline)),
       ]);
       return sent.includes(true);
     }
-    let sent = await sendViaDirectApns(tokensByEnvironment, directAlertRequest(routedPayload));
+    let sent = await sendViaDirectApns(tokensByEnvironment, directAlertRequest(routedPayload), deadline);
     for (const entry of sealedDevices) {
       const sealedSent = await sendViaDirectApns(
         new Map([[entry.environment, [entry.deviceToken]]]),
         directAlertRequest(sealedPayloadFor(routedPayload, sealedContent, entry.pushKey)),
+        deadline,
       );
       sent ||= sealedSent;
     }

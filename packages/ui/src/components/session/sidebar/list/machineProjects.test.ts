@@ -15,7 +15,7 @@ const node = (id: string, name: string, projects: NodeMark['projects']): NodeMar
   id, name, state: 'complete', conflicts: 0, reach: 'online', route: 'ssh', slots: null, projects,
 });
 const project = (id: string, path: string, hubProjectDirectory: string | null): NodeMark['projects'][number] => ({
-  directory: `/nodes/${id}${path}`, path, name: path.split('/').pop() ?? '', identity: null, hubProjectDirectory,
+  directory: `/nodes/${id}${path}`, path, name: path.split('/').pop() ?? '', identity: null, hubProjectDirectory, worktrees: [], chosenWorktrees: [],
 });
 
 const nodes = new Map([

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { parseNodeMarks, type NodeMark } from '@/lib/locations/nodes-store';
 import { createProjectIdFromPath } from '@/lib/projectId';
-import { keptMachineProject, machineDraftProjects, machineTargetOptions, sendFirstMachineOf, spaceHostProjectOf, unavailableMachineOf } from './machineTargetOptions';
+import { keptMachineProject, machineDraftProjects, machineTargetOptions, sendFirstMachineOf, spaceHostProjectOf, unavailableMachineOf, machineWorktreeOptionsOf } from './machineTargetOptions';
 
 const ISLAND = 'a1b2c3d4e5f6';
 const ATTIC = '0f0f0f0f0f0f';
@@ -65,3 +65,14 @@ describe('machines offered as the place of a new session', () => {
   });
 });
 
+test("a machine's worktrees are its targets beside its checkout, named by their branch", () => {
+  const root = '/nodes/f0f00f5875a1/home/me/app';
+  expect(machineWorktreeOptionsOf(root, [
+    { path: root, branch: 'main' },
+    { path: `${root}-fix/`, branch: 'fix-login' },
+    { path: '/nodes/f0f00f5875a1/home/me/app-spike', branch: '' },
+  ])).toEqual([
+    { value: `${root}-fix`, label: 'fix-login', root },
+    { value: '/nodes/f0f00f5875a1/home/me/app-spike', label: 'app-spike', root },
+  ]);
+});

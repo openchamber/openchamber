@@ -849,6 +849,27 @@ describe('buildSessionSidebarRowModel', () => {
       ]);
     });
 
+    test("each root session in a machine's own checkout owns its work, while a machine worktree's sessions do not", () => {
+      const checkout = '/nodes/f0f00f5875a1/home/me/app';
+      const machineGroup = (id: string, directory: string, worktreeFolder: boolean, sessions: SessionNode[]) => group(sessions, {
+        id, label: 'island', isMain: false, directory, folderScopeKey: directory,
+        machine: { nodeId: 'f0f00f5875a1', name: 'island', directory, worktree: worktreeFolder },
+      });
+      const input = args([project([
+        group([]),
+        machineGroup(`node:${checkout}`, checkout, false, [node('m1', [node('m1-child')]), node('m2')]),
+        machineGroup(`node:${checkout}-fix`, `${checkout}-fix`, true, [node('t1')]),
+      ])]);
+      input.expandedParents = new Set(['project:active:m1']);
+
+      const model = buildSessionSidebarRowModel(input);
+      const owners = model.rows.flatMap((row) => (
+        row.kind === 'session' ? [`${row.node.session.id}:${row.ownsWork}`] : []
+      ));
+      expect(owners).toEqual(['m1:true', 'm1-child:false', 'm2:true', 't1:false']);
+      expect(model.selectionWorks.map((entry) => entry.group.id)).toEqual([`node:${checkout}-fix`]);
+    });
+
     test('a worktree stands where its archived sessions hold it', () => {
       const input = args([project([group([node('r0'), node('r1')]), worktree([node('wt-old')])])]);
       input.sessionOrderIndex = new Map([['r0', 0], ['r1', 1], ['wt-old', 2]]);

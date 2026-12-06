@@ -180,3 +180,35 @@ test('a mark of an extension limited to folders shows only while the row or its 
   await act(async () => showMarks([limited(['/elsewhere'])], entries));
   expect(drawn()).toEqual([]);
 });
+
+test("a machine's own checkout heads its sessions without work actions, while a machine worktree keeps them", async () => {
+  const sessionNode = (id: string, directory: string): SessionGroup['sessions'][number] => ({
+    // SAFETY: the row reads only ids, folders, times and metadata of its sessions.
+    session: { id, title: id, directory, time: { created: 1, updated: 1 } } as SessionGroup['sessions'][number]['session'],
+    children: [],
+    worktree: null,
+  });
+  const machineRow = (directory: string, worktreeFolder: boolean) => (
+    <I18nProvider>
+      <WorktreeWorkRow
+        group={{
+          id: `node:${directory}`, label: 'island', branch: null, description: null, isMain: false, worktree: null, directory,
+          machine: { nodeId: 'f0f00f5875a1', name: 'island', directory, worktree: worktreeFolder },
+          sessions: [sessionNode('m1', directory), sessionNode('m2', directory)],
+        }}
+        groupKey={`project-a:node:${directory}`} projectId="project-a" depth={0} detailed={false} mixed={false} inPinnedZone={false}
+        collapsed={false} empty={false} alwaysShowActions mobileVariant={false} onToggle={noop} setSessionSwitcherOpen={noop}
+      />
+    </I18nProvider>
+  );
+  const workButtons = () => Array.from(host.querySelectorAll('button')).flatMap((button) => {
+    const label = button.getAttribute('aria-label') ?? '';
+    return label === 'Track as in work' || label === 'Mark done' ? [label] : [];
+  });
+
+  await act(async () => root.render(machineRow('/nodes/f0f00f5875a1/home/me/app', false)));
+  expect(workButtons()).toEqual([]);
+
+  await act(async () => root.render(machineRow('/nodes/f0f00f5875a1/home/me/app-fix', true)));
+  expect(workButtons()).toEqual(['Track as in work']);
+});

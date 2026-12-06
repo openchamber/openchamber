@@ -75,6 +75,7 @@ export type ActiveChannel = {
   nextStreamId(): number;
   send(frame: Uint8Array<ArrayBuffer>): void;
   pendingBytes?: () => number;
+  abortStream?: (streamId: number, frame: Uint8Array<ArrayBuffer>) => void;
   dead: boolean;
 };
 
@@ -418,7 +419,11 @@ export const createTunnelSocketOpener = (waitForChannel: WaitForChannel) => (pat
     },
     abort(reason = 'aborted') {
       if (readyState === WS_CLOSED) return;
-      if (channelRef && !channelRef.dead && streamId !== 0) channelRef.send(encodeTunnelFrame(TunnelFrameType.StreamAbort, streamId, encodeJsonPayload({ reason })));
+      if (channelRef && !channelRef.dead && streamId !== 0) {
+        const frame = encodeTunnelFrame(TunnelFrameType.StreamAbort, streamId, encodeJsonPayload({ reason }));
+        if (channelRef.abortStream) channelRef.abortStream(streamId, frame);
+        else channelRef.send(frame);
+      }
       settleClose(1006, reason);
     },
   };

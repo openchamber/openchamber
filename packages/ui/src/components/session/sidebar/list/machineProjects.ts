@@ -54,7 +54,7 @@ export const machineWorksOf = (nodes: ReadonlyMap<string, NodeMark>, hubRoots: R
       const key = normalizePath(project.directory);
       if (!key) continue;
       const hubRoot = hubRootOf(project.hubProjectDirectory, hubRoots);
-      ownership.push({ nodeId: node.id, directory: key, projectDirectory: hubRoot ?? key });
+      ownership.push({ nodeId: node.id, directory: key, projectDirectory: hubRoot ?? key, worktrees: project.worktrees, chosenWorktrees: project.chosenWorktrees });
       if (!hubRoot) continue;
       const works = worksByProject.get(hubRoot) ?? [];
       works.push({ nodeId: node.id, name: node.name, directory: key, worktree: false });

@@ -117,6 +117,7 @@ const quiet = (logger: TurnPushGateOptions['logger'], what: string) => <Failure,
 export interface TurnPush {
   confirm(): Promise<boolean>;
   settled(): Promise<void>;
+  deadlineAt?: number;
 }
 
 export const pushNow: TurnPush = { confirm: async () => true, settled: async () => undefined };
@@ -140,14 +141,15 @@ export function createTurnPushGate({ ownServerId, readLocalVia, markLocal, readN
     if (!parsed.success) return null;
     const { messageID, turnID, receivedAt, announcedAt } = parsed.data.hubTurn;
     const startedAt = Math.min(receivedAt, announcedAt ?? receivedAt);
+    const inTime = () => now() - startedAt <= HUB_PUSH_DEADLINE_MS;
     const eligible = async () => {
-      if (now() - startedAt > HUB_PUSH_DEADLINE_MS) return false;
+      if (!inTime()) return false;
       const via = await readNodeVia(nodeId, sessionId, messageID).catch(() => null);
       const own = await ownServerId();
-      return via !== null && own !== null && via.hub === own && via.turn !== turnID;
+      return via !== null && own !== null && via.hub === own && via.turn !== turnID && inTime();
     };
     if (!await eligible()) return null;
-    return { confirm: eligible, settled: () => markNode(nodeId, sessionId, messageID, turnID).catch(quiet(logger, `could not tell machine ${nodeId} that its turn was pushed`)) };
+    return { confirm: eligible, deadlineAt: startedAt + HUB_PUSH_DEADLINE_MS, settled: () => markNode(nodeId, sessionId, messageID, turnID).catch(quiet(logger, `could not tell machine ${nodeId} that its turn was pushed`)) };
   };
 
   return async <Stamp,>(sessionId: string, remoteKey: string | null, stamp: Stamp, kind: TurnKind, replyId: string | null): Promise<TurnPush | null> => {
