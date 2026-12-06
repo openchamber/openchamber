@@ -102,8 +102,10 @@ export const ModelMultiSelect: React.FC<ModelMultiSelectProps> = ({
   const toggleFavoriteModel = useUIStore((state) => state.toggleFavoriteModel);
   const isFavoriteModel = useUIStore((state) => state.isFavoriteModel);
   const { favoriteModelsList, recentModelsList } = useModelLists(catalogDirectory);
+  const isMobile = useUIStore((state) => state.isMobile);
   const hiddenModels = useUIStore((state) => state.hiddenModels);
   const providerOrder = useUIStore((state) => state.providerOrder);
+  const setProviderOrder = useUIStore((state) => state.setProviderOrder);
   const [isOpen, setIsOpen] = React.useState(false);
   const [searchQuery, setSearchQuery] = React.useState('');
   const space = useSpaceModelPicker(spaceTarget, providers, setIsOpen);
@@ -293,7 +295,9 @@ export const ModelMultiSelect: React.FC<ModelMultiSelectProps> = ({
                 disabled={!canAddModel}
                 maxHeightClassName="flex-1"
                 maxHeightStyle={{ maxHeight: availableHeight ? `${availableHeight}px` : '300px' }}
-                stickyHeaders
+                sectionRail={!isMobile}
+                stickyHeaders={isMobile}
+                onReorderProvider={!isMobile ? setProviderOrder : undefined}
                 tooltipsEnabled={isOpen}
                 isFavorite={(entry) => isFavoriteModel(entry.providerID, entry.modelID)}
                 onToggleFavorite={(entry) => toggleFavoriteModel(entry.providerID, entry.modelID)}

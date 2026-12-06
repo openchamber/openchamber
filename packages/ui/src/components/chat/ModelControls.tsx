@@ -15,7 +15,6 @@ import {
     DropdownMenu,
     DropdownMenuContent,
     DropdownMenuItem,
-    DropdownMenuLabel,
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { handleDropdownNavigationKey } from '@/components/ui/dropdown-navigation';
@@ -478,10 +477,8 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
     const agentListRef = React.useRef<HTMLDivElement>(null);
     const modelMenuSide = usePopupSideOnOpen(agentMenuOpen, modelTriggerRef, 'top');
     const agentMenuSide = usePopupSideOnOpen(isAgentSelectorOpen, agentTriggerRef, 'top');
-    const variantTriggerRef = React.useRef<HTMLDivElement>(null);
     useWidthMorph(modelTriggerRef);
     useWidthMorph(agentTriggerRef);
-    useWidthMorph(variantTriggerRef);
     const setAgentMenuOpen = selection ? onModelSelectorOpenChange ?? setLocalModelSelectorOpen : setModelSelectorOpen;
     const handleModelMenuOpenChange = useOpenWhenReady(controlledSessionId ?? currentSessionId, isReady, isUnavailable, setAgentMenuOpen);
     const handleAgentMenuOpenChange = useOpenWhenReady(controlledSessionId ?? currentSessionId, canSelectAgent, agentsUnavailable, setIsAgentSelectorOpen);
@@ -1904,6 +1901,14 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
                             <TooltipLabelWithShortcut label={currentMetadata.name || getCurrentModelDisplayName()} shortcut={modelShortcut} />
                         </span>
                         <span className="typography-meta text-muted-foreground">{getProviderDisplayName()}</span>
+                        {hasVariants && !isAutoSelected ? (
+                            <span className="typography-meta text-muted-foreground">
+                                <TooltipLabelWithShortcut
+                                    label={`${t('chat.modelControls.thinking')}: ${currentVariant ? formatEffortLabel(currentVariant) : t('chat.modelControls.default')}`}
+                                    shortcut={thinkingShortcut}
+                                />
+                            </span>
+                        ) : null}
                     </div>
                     <div className="flex flex-col gap-1.5">
                         <span className="typography-meta font-semibold uppercase tracking-wide text-muted-foreground">{t('chat.modelControls.capabilities')}</span>
@@ -1986,16 +1991,14 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
                 className="model-controls__model-trigger min-w-0"
             />;
         }
-        const handleThinkingVariantKey = (e: React.KeyboardEvent, selectedItem: ModelPickerEntry) => {
-            keyboardOwnsModelSelectionRef.current = true;
-            if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return false;
-
+        const cycleThinkingVariant = (
+            selectedItem: ModelPickerEntry,
+            direction: 1 | -1,
+            options?: { applyImmediatelyIfSelected?: boolean },
+        ) => {
             const { providerID, modelID } = selectedItem;
             const variantKeys = getModelVariantOptions(providerID, modelID);
             if (variantKeys.length === 0) return false;
-
-            e.preventDefault();
-            e.stopPropagation();
 
             const mapKey = buildModelRefKey(providerID, modelID);
             const hasPendingVariant = pendingThinkingVariants.has(mapKey);
@@ -2007,8 +2010,6 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
             const variantsWithDefault: Array<string | undefined> = [undefined, ...variantKeys];
             const currentVariantIndex = variantsWithDefault.indexOf(activeModelVariant);
             const safeCurrentIndex = currentVariantIndex >= 0 ? currentVariantIndex : 0;
-            const forwardKey = isRightToLeft(e.currentTarget) ? 'ArrowLeft' : 'ArrowRight';
-            const direction = e.key === forwardKey ? 1 : -1;
             const nextVariantIndex = (safeCurrentIndex + direction + variantsWithDefault.length) % variantsWithDefault.length;
             const nextVariant = variantsWithDefault[nextVariantIndex];
 
@@ -2022,8 +2023,24 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
                 next.add(mapKey);
                 return next;
             });
-            rememberVariantForModel(providerID, modelID, nextVariant ?? null);
+            if (options?.applyImmediatelyIfSelected && providerID === currentProviderId && modelID === currentModelId) {
+                handleVariantSelect(nextVariant);
+            } else {
+                rememberVariantForModel(providerID, modelID, nextVariant ?? null);
+            }
             setModelPickerRenderVersion((version) => version + 1);
+            return true;
+        };
+
+        const handleThinkingVariantKey = (e: React.KeyboardEvent, selectedItem: ModelPickerEntry) => {
+            keyboardOwnsModelSelectionRef.current = true;
+            if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return false;
+            const forwardKey = isRightToLeft(e.currentTarget) ? 'ArrowLeft' : 'ArrowRight';
+            const direction: 1 | -1 = e.key === forwardKey ? 1 : -1;
+            if (!cycleThinkingVariant(selectedItem, direction)) return false;
+
+            e.preventDefault();
+            e.stopPropagation();
             return true;
         };
 
@@ -2075,14 +2092,29 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
             const displayLabel = effectiveVariant ? formatEffortLabel(effectiveVariant) : t('chat.modelControls.default');
 
             return (
-                <span className={cn(
-                    'typography-micro whitespace-nowrap lowercase',
-                    isHighlighted
-                        ? (wasAdjusted ? 'text-interactive-selection-foreground' : 'text-interactive-selection-foreground/70')
-                        : (wasAdjusted ? 'text-foreground' : 'text-muted-foreground'),
-                )}>
+                <button
+                    type="button"
+                    data-model-picker-thinking-button="true"
+                    aria-label={`${t('chat.modelControls.thinking')}: ${displayLabel}`}
+                    title={t('chat.modelControls.thinking')}
+                    onMouseDown={(event) => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                    }}
+                    onClick={(event) => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        cycleThinkingVariant(entry, 1, { applyImmediatelyIfSelected: true });
+                    }}
+                    className={cn(
+                        'typography-micro whitespace-nowrap lowercase rounded px-1 -mx-1 transition-colors cursor-pointer hover:bg-interactive-hover',
+                        isHighlighted
+                            ? (wasAdjusted ? 'text-interactive-selection-foreground' : 'text-interactive-selection-foreground/70 hover:text-interactive-selection-foreground')
+                            : (wasAdjusted ? 'text-foreground' : 'text-muted-foreground hover:text-foreground'),
+                    )}
+                >
                     <span aria-hidden="true" className="opacity-60">/ </span>{displayLabel}
-                </span>
+                </button>
             );
         };
 
@@ -2142,12 +2174,28 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
                                             </span>
                                         </span>
                                     )}
+                                    {modelSelectionReady && isReady && hasVariants && !isAutoSelected && (
+                                        <span className="model-controls__variant-inline flex flex-shrink-0 items-center gap-1">
+                                            <Icon name="brain-ai-3" className={cn('model-controls__variant-icon flex-shrink-0 text-muted-foreground', controlIconSize)} />
+                                            <span aria-hidden="true" className={cn('model-controls__variant-slash text-muted-foreground/60', controlTextSize)}>/</span>
+                                            <span
+                                                className={cn(
+                                                    'model-controls__variant-label',
+                                                    controlTextSize,
+                                                    'font-medium min-w-0 truncate lowercase max-w-[120px]',
+                                                    getEffortToneClass(currentVariant),
+                                                )}
+                                            >
+                                                {currentVariant ? formatEffortLabel(currentVariant) : t('chat.modelControls.default')}
+                                            </span>
+                                        </span>
+                                    )}
                                 </div>
                             </DropdownMenuTrigger>
                         </TooltipTrigger>
                         <DropdownMenuContent
                             side={modelMenuSide}
-                            className="w-[min(380px,calc(100vw-2rem))] p-0 flex flex-col overflow-hidden"
+                            className="w-[min(424px,calc(100vw-2rem))] p-0 flex flex-col overflow-hidden"
                             align="end"
                             alignOffset={-40}
                             constrainToMain
@@ -2165,6 +2213,8 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
                                 labels={modelPickerLabels}
                                 selectedModel={currentProviderId && currentModelId ? { providerID: currentProviderId, modelID: currentModelId } : null}
                                 leadingEntry={autoEntry}
+                                sectionRail
+                                stickyHeaders={false}
                                 searchAction={selection ? null : { label: t('chat.modelControls.addNewProvider'), icon: 'add', onSelect: openAddProviderSettings }}
                                 leadingAction={onRunInParallel ? {
                                     label: t('chat.modelControls.runInParallel'),
@@ -2401,7 +2451,7 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
     };
 
     const renderVariantSelector = () => {
-        if (!isReady || !hasVariants || isAutoSelected) {
+        if (!isCompact || !isReady || !hasVariants || isAutoSelected) {
             return null;
         }
 
@@ -2420,7 +2470,6 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
                         getEffortToneClass(currentVariant),
                         isGreyEffort ? 'group-hover:text-foreground' : 'group-hover:opacity-100',
                         isMobile && 'max-w-[60px]',
-                        isDesktop && 'max-w-[180px]',
                     )}
                 >
                     {displayVariant}
@@ -2444,78 +2493,23 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
                 ? t('chat.modelControls.inheritedVariantTooltip', { variant: displayVariant })
                 : `${t('chat.modelControls.thinking')}: ${displayVariant}`;
 
-        if (isCompact) {
-            return (
-                <button
-                    type="button"
-                    onClick={() => setActiveMobilePanel('variant')}
-                    onMouseDown={(event) => event.preventDefault()}
-                    onPointerDownCapture={(event) => {
-                        if (event.pointerType === 'touch') event.preventDefault();
-                    }}
-                    aria-label={tooltipText}
-                    className={cn(
-                        'model-controls__variant-trigger group -my-[5px] flex flex-shrink-0 items-center gap-1 px-1.5 focus:outline-none',
-                        buttonHeight,
-                        'cursor-pointer hover:bg-transparent',
-                    )}
-                >
-                    {triggerLabel}
-                </button>
-            );
-        }
-
         return (
-            <Tooltip delayDuration={600}>
-                <DropdownMenu>
-                    <TooltipTrigger asChild>
-                        <DropdownMenuTrigger asChild nativeButton={false}>
-                            <div
-                                ref={variantTriggerRef}
-                                aria-label={tooltipText}
-                                className={cn(
-                                    'model-controls__variant-trigger group flex flex-shrink-0 items-center gap-1 cursor-pointer select-none hover:bg-transparent overflow-hidden',
-                                    buttonHeight,
-                                )}
-                            >
-                                {triggerLabel}
-                            </div>
-                        </DropdownMenuTrigger>
-                    </TooltipTrigger>
-                    <DropdownMenuContent side="top" align="end" alignOffset={-40} className="w-max max-w-[calc(100vw-2rem)]">
-                        <DropdownMenuLabel className={PICKER_SECTION_HEADER_CLASS}>{t('chat.modelControls.thinking')}</DropdownMenuLabel>
-                        <DropdownMenuItem className="typography-meta" onSelect={() => handleVariantSelect(undefined)}>
-                            <div className="flex items-center justify-between gap-2 w-full min-w-0">
-                                <span className="typography-meta font-medium text-foreground truncate min-w-0 lowercase">{t('chat.modelControls.default')}</span>
-                                {isDefault && <Icon name="check" className="size-4 text-inherit flex-shrink-0" />}
-                            </div>
-                        </DropdownMenuItem>
-                        {displayVariants.map((variant) => {
-                            const selected = currentVariant === variant;
-                            const label = formatEffortLabel(variant);
-                            return (
-                                <DropdownMenuItem
-                                    key={variant}
-                                    className="typography-meta"
-                                    onSelect={() => handleVariantSelect(variant)}
-                                >
-                                    <div className="flex items-center justify-between gap-2 w-full min-w-0">
-                                        <span className="typography-meta font-medium text-foreground truncate min-w-0 lowercase">{label}</span>
-                                        {selected && <Icon name="check" className="size-4 text-inherit flex-shrink-0" />}
-                                    </div>
-                                </DropdownMenuItem>
-                            );
-                        })}
-                        <div className="-mx-1 -mb-1 mt-1 flex items-center gap-x-4 overflow-hidden whitespace-nowrap border-t border-edge-muted px-3 pt-1 pb-1.5 typography-micro text-muted-foreground">
-                            <span>{t('chat.modelControls.keyboardHintNavigate')}</span>
-                            {thinkingShortcut ? <span>{t('chat.modelControls.keyboardHintSwitchThinking', { shortcut: thinkingShortcut })}</span> : null}
-                        </div>
-                    </DropdownMenuContent>
-                </DropdownMenu>
-                <TooltipContent side="top">
-                    <TooltipLabelWithShortcut label={tooltipText} shortcut={thinkingShortcut} />
-                </TooltipContent>
-            </Tooltip>
+            <button
+                type="button"
+                onClick={() => setActiveMobilePanel('variant')}
+                onMouseDown={(event) => event.preventDefault()}
+                onPointerDownCapture={(event) => {
+                    if (event.pointerType === 'touch') event.preventDefault();
+                }}
+                aria-label={tooltipText}
+                className={cn(
+                    'model-controls__variant-trigger group -my-[5px] flex flex-shrink-0 items-center gap-1 px-1.5 focus:outline-none',
+                    buttonHeight,
+                    'cursor-pointer hover:bg-transparent',
+                )}
+            >
+                {triggerLabel}
+            </button>
         );
     };
 

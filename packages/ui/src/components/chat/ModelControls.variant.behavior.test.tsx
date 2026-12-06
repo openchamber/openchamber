@@ -396,14 +396,19 @@ mock.module('@/components/ui/tooltip', () => ({
 }));
 mock.module('@/components/icon/Icon', () => ({ Icon: () => null }));
 mock.module('@/components/model-picker/ModelPickerList', () => ({
-  ModelPickerList: ({ onSelect, onActiveKeyDown }: React.ComponentProps<typeof import('@/components/model-picker/ModelPickerList').ModelPickerList>) => (
-    <div
-      data-testid="model-picker-host"
-      onKeyDown={(event) => onActiveKeyDown?.(event, { providerID: PROVIDER_ID, modelID: MODEL_ID, model })}
-    >
-      <button onClick={() => onSelect({ providerID: PROVIDER_ID, modelID: MODEL_ID, model })}>{MODEL_ID}</button>
-    </div>
-  ),
+  ModelPickerList: ({ onSelect, onActiveKeyDown, renderRowEnd, selectedModel }: React.ComponentProps<typeof import('@/components/model-picker/ModelPickerList').ModelPickerList>) => {
+    const entry = { providerID: PROVIDER_ID, modelID: MODEL_ID, model };
+    const isSelected = selectedModel?.providerID === PROVIDER_ID && selectedModel.modelID === MODEL_ID;
+    return (
+      <div
+        data-testid="model-picker-host"
+        onKeyDown={(event) => onActiveKeyDown?.(event, entry)}
+      >
+        <button onClick={() => onSelect(entry)}>{MODEL_ID}</button>
+        {renderRowEnd?.(entry, { isHighlighted: true, isSelected })}
+      </div>
+    );
+  },
   ModelPickerCardBody: () => null,
 }));
 mock.module('@/hooks/useRuntimeAPIs', () => ({ useIsVSCodeRuntime: () => false }));
@@ -828,12 +833,14 @@ describe('ModelControls effort restore', () => {
   test('choosing a level in the picker remembers it without a send', async () => {
     useSessionUIStore.setState({ currentSessionId: null });
     useConfigStore.setState({ currentVariantSelection: { override: undefined, inherited: undefined } });
+    useUIStore.setState({ isModelSelectorOpen: true });
 
     const { dom, cleanup } = await renderModelControls();
     try {
-      await act(async () => dom.container.querySelector<HTMLButtonElement>('.model-controls__variant-trigger')?.click());
-      const highButton = Array.from(dom.container.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'High');
-      await act(async () => highButton?.click());
+      // Variants order: Default -> low -> high; two clicks on the row's thinking chip select high immediately.
+      const thinkingButton = () => dom.container.querySelector<HTMLButtonElement>('[data-model-picker-thinking-button="true"]');
+      await act(async () => thinkingButton()?.click());
+      await act(async () => thinkingButton()?.click());
 
       expect(useConfigStore.getState().currentVariantSelection.override).toBe('high');
       expect(useUIStore.getState().lastUsedEfforts).toEqual({ [`${PROVIDER_ID}/${MODEL_ID}`]: 'high' });
@@ -844,15 +851,13 @@ describe('ModelControls effort restore', () => {
 
   test('choosing Default in the picker remembers it as a real choice', async () => {
     useSessionUIStore.setState({ currentSessionId: null });
-    useConfigStore.setState({ currentVariantSelection: { override: undefined, inherited: undefined } });
+    useConfigStore.setState({ currentVariantSelection: { override: 'high', inherited: undefined } });
+    useUIStore.setState({ isModelSelectorOpen: true });
 
     const { dom, cleanup } = await renderModelControls();
     try {
-      await act(async () => dom.container.querySelector<HTMLButtonElement>('.model-controls__variant-trigger')?.click());
-      const defaultButton = Array.from(dom.container.querySelectorAll('button'))
-        .filter((button) => button.textContent?.trim() === 'Default')
-        .at(-1);
-      await act(async () => defaultButton?.click());
+      // From high, one click wraps back to Default and persists it as an explicit choice.
+      await act(async () => dom.container.querySelector<HTMLButtonElement>('[data-model-picker-thinking-button="true"]')?.click());
 
       expect(useConfigStore.getState().currentVariantSelection.override).toBeNull();
       expect(useUIStore.getState().lastUsedEfforts).toEqual({ [`${PROVIDER_ID}/${MODEL_ID}`]: null });
@@ -1146,13 +1151,22 @@ describe('ModelControls effort restore', () => {
         expect(saveModel.mock.calls.at(-1)).toEqual([btwSessionId, PROVIDER_ID, MODEL_ID]);
         expect(saveAgentModel.mock.calls.at(-1)).toEqual([btwSessionId, 'plan', PROVIDER_ID, MODEL_ID]);
 
-        await act(async () => dom.container.querySelector<HTMLButtonElement>('.model-controls__variant-trigger')?.click());
-        // On mobile the trigger itself reads "Default" too; the last one is the
-        // panel entry that actually picks it.
-        const defaultButton = Array.from(dom.container.querySelectorAll('button'))
-          .filter((button) => button.textContent?.trim() === 'Default')
-          .at(-1);
-        await act(async () => defaultButton?.click());
+        if (isMobile) {
+          await act(async () => dom.container.querySelector<HTMLButtonElement>('.model-controls__variant-trigger')?.click());
+          // On mobile the trigger itself reads "Default" too; the last one is the
+          // panel entry that actually picks it.
+          const defaultButton = Array.from(dom.container.querySelectorAll('button'))
+            .filter((button) => button.textContent?.trim() === 'Default')
+            .at(-1);
+          await act(async () => defaultButton?.click());
+        } else {
+          // On desktop, thinking cycles via the clickable chip inside the model picker.
+          await act(async () => dom.container.querySelector<HTMLButtonElement>('.model-controls__model-trigger')?.click());
+          const clicksToDefault = variant === 'low' ? 2 : 3;
+          for (let step = 0; step < clicksToDefault; step += 1) {
+            await act(async () => dom.container.querySelector<HTMLButtonElement>('[data-model-picker-thinking-button="true"]')?.click());
+          }
+        }
         expect(saveVariant.mock.calls.at(-1)).toEqual([btwSessionId, 'plan', PROVIDER_ID, MODEL_ID, null]);
         // A BTW picker sees the model's memory but never rewrites it.
         expect(useUIStore.getState().lastUsedEfforts).toEqual({});

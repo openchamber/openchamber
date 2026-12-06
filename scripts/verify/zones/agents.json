@@ -169,23 +169,21 @@
         {"do": "click", "on": "dialog.button", "text": "Agents", "exact": true, "timeout": 60},
         {"do": "click", "on": "agents.row", "text": "net-helper"},
         {"do": "field", "on": "agents.description", "equals": "Original helper"},
-        {"do": "see", "on": "agents.field", "field": "variant", "disabled": true},
+        {"do": "gone", "on": "agents.field", "field": "variant"},
         {"do": "click", "on": "settings.menu", "item": "agents.model"},
         {"do": "click", "on": "picker.search"},
         {"do": "type", "text": "code, seeding"},
-        {"do": "click", "on": "picker.option", "text": "Fixture code, seeding speed"},
-        {"do": "file.expect", "path": ".opencode/agents/net-helper.md", "contains": "perf/code-20000cps"},
-        {"do": "click", "on": "agents.variant"},
-        {"do": "click", "on": "agents.option", "text": "high", "exact": true},
+        {"do": "press", "key": "ArrowLeft"},
+        {"do": "press", "key": "Enter"},
         {"do": "file.expect", "path": ".opencode/agents/net-helper.md", "contains": "perf/code-20000cps#high"},
         {"do": "click", "on": "settings.menu", "item": "agents.model"},
         {"do": "click", "on": "agents.noModel", "text": "Not selected"},
         {"do": "see", "on": "settings.menu", "item": "agents.model", "text": "Not selected"},
-        {"do": "see", "on": "agents.value", "field": "variant", "value": "", "disabled": true},
+        {"do": "gone", "on": "agents.field", "field": "variant"},
         {"do": "click", "on": "agents.row", "text": "build"},
         {"do": "click", "on": "agents.row", "text": "net-helper"},
         {"do": "see", "on": "settings.menu", "item": "agents.model", "text": "Not selected"},
-        {"do": "see", "on": "agents.value", "field": "variant", "value": "", "disabled": true}
+        {"do": "gone", "on": "agents.field", "field": "variant"}
       ]
     }, {
       "id": "no-match",
