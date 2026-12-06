@@ -22,6 +22,7 @@ import { isVSCodeRuntime } from './utils/vscodeRuntime';
 import { z } from 'zod';
 import { requestOpenCodeTrust } from '@/lib/opencodeTrust';
 import { requestSessionProjectRegistration } from './session-project-request';
+import { registerLocalProjects } from '@/lib/locations/localProjectRoots';
 
 const pickAutoColor = (projects: ProjectEntry[]): string => {
   const colorKeys: string[] = [...COLOR_PRESETS];
@@ -591,7 +592,6 @@ export const useProjectsStore = create<ProjectsStore>()(
     serverSnapshotFailed: false,
     activeProjectId: initialActiveProjectId,
     manualProjectOrder: readPersistedManualOrder(),
-
     validateProjectPath: (path: string): ProjectPathValidationResult => {
       if (typeof path !== 'string' || path.trim().length === 0) {
         return { ok: false, reason: 'Provide a directory path.' };
@@ -1161,9 +1161,9 @@ export const useProjectsStore = create<ProjectsStore>()(
       }
       return projects.find((project) => project.id === activeProjectId) ?? null;
     },
-
   }), { name: 'projects-store' })
 );
+registerLocalProjects(() => useProjectsStore.getState().projects);
 
 if (typeof window !== 'undefined') {
   window.addEventListener('openchamber:settings-sync-failed', () => {

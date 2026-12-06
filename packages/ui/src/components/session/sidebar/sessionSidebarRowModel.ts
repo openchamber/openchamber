@@ -12,7 +12,7 @@ import { getAuthoritativeSessionFolderOwnerKey, getGroupFolderOwnerKey, getSessi
 import type { SessionRowOrderEntry, SessionRowOrderWork } from './sessions/sessionRowOrder';
 import { computeSessionTreeGuides, type SessionTreeGuide } from './sessions/sessionTreeGeometry';
 import { EMPTY_MULTI_RUN_INDEX, type MultiRunIndex, type MultiRunSummary } from '@/lib/multirun/runs';
-import { isGroupWork, worktreeFolderMemberId } from './works/sidebarWorks';
+import { isGroupWork, isOneWork, worktreeFolderMemberId } from './works/sidebarWorks';
 import type { SessionDraft } from '@/stores/useSessionDraftsStore';
 import type { DirectoryOwner } from './sessions/sessionOwnership';
 import type { ConversationResult } from '@/hooks/useConversationSearch';
@@ -610,7 +610,7 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
     const groupDrafts = args.draftsByGroupKey?.get(groupKey) ?? EMPTY_DRAFTS;
     const detailedWorks = args.detailedZoneRows === true && group.isMain === true && limits?.renderContext !== 'tree-chat';
     const detailedMeta = detailedWorks && group.branch ? { branchLabel: group.branch } : undefined;
-    const insideWork = isGroupWork(group);
+    const insideWork = isOneWork(group);
     const empty = sourceNodes.length === 0
       && groupDrafts.length === 0
       && groupLoaded

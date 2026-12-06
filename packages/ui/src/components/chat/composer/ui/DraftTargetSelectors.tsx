@@ -49,8 +49,11 @@ import { DraftsHerePicker } from './DraftsHerePicker';
 import { sessionEvents } from '@/lib/sessionEvents';
 import { DraftFolderTarget } from './DraftFolderTarget';
 import { DraftKindToggle } from './DraftKindToggle';
+import { MachineTargetGroup, MachineTargetSection, WorktreeCreateActions, type CreateMachineWorktree } from './MachineTargetItems';
+import type { MachineWorktreeOption } from '../state/machineTargetOptions';
 
 const ADD_PROJECT_ITEM = '__add_project__';
+const NO_MACHINE_WORKTREES: readonly MachineWorktreeOption[] = [];
 
 interface BranchOption {
     value: string;
@@ -70,6 +73,8 @@ export interface DraftTargetProps {
     worktreeBranchOptions: readonly BranchOption[];
     spaceBranchOptions: readonly BranchOption[];
     machineBranchOptions: readonly BranchOption[];
+    machineWorktreeOptions?: readonly MachineWorktreeOption[];
+    onCreateMachineWorktree?: CreateMachineWorktree;
     branchItems: readonly BranchOption[];
     showBranchSelector: boolean;
     onProjectChange: (projectId: string) => void;
@@ -78,28 +83,6 @@ export interface DraftTargetProps {
     onCreateSpace?: () => void;
     onCreateCustomWorktree?: () => void;
     theme: Theme;
-}
-
-function WorktreeCreateActions({ onQuick, onCustom, className }: {
-    onQuick: () => void;
-    onCustom?: () => void;
-    className: string;
-}) {
-    const { t } = useI18n();
-    return (
-        <>
-            <button type="button" className={className} onPointerDown={(e) => { e.stopPropagation(); }} onClick={(e) => { e.preventDefault(); e.stopPropagation(); onQuick(); }}>
-                <Icon name="flashlight" className="size-4 shrink-0 text-muted-foreground" />
-                {t('chat.chatInput.worktreeQuick')}
-            </button>
-            {onCustom ? (
-                <button type="button" className={className} onPointerDown={(e) => { e.stopPropagation(); }} onClick={(e) => { e.preventDefault(); e.stopPropagation(); onCustom(); }}>
-                    <Icon name="git-branch" className="size-4 shrink-0 text-muted-foreground" />
-                    {t('chat.chatInput.worktreeCustom')}
-                </button>
-            ) : null}
-        </>
-    );
 }
 
 const getProjectIconColor = (projectColor?: string | null): string | undefined =>
@@ -153,6 +136,8 @@ function DraftTargetSelectorsView(props: DraftTargetProps) {
         worktreeBranchOptions,
         spaceBranchOptions,
         machineBranchOptions,
+        machineWorktreeOptions = NO_MACHINE_WORKTREES,
+        onCreateMachineWorktree,
         branchItems,
         showBranchSelector,
         onProjectChange,
@@ -475,21 +460,10 @@ function DraftTargetSelectorsView(props: DraftTargetProps) {
                                 {selectedBranchLabel}
                             </SelectItem>
                         ) : null}
-                        {machineBranchOptions.length > 0 ? <SelectSeparator /> : null}
-                        {machineBranchOptions.length > 0 ? (
-                            <SelectGroup>
-                                <SelectLabel>{t('chat.chatInput.machines.section')}</SelectLabel>
-                                {machineBranchOptions.map((option) => (
-                                    <SelectItem key={option.value} value={option.value} className="max-w-[24rem] truncate">
-                                        <span className="inline-flex min-w-0 items-center gap-1.5">
-                                            <Icon name="computer" className="size-3.5 shrink-0 text-muted-foreground" />
-                                            <span dir="auto" className="truncate">{option.label}</span>
-                                            {option.unavailable ? <Icon name="alert" className="size-3.5 shrink-0 text-[var(--status-warning)]" aria-hidden={false} aria-label={t('chat.chatInput.machines.unavailable', { machine: option.label })} role="img" /> : null}
-                                        </span>
-                                    </SelectItem>
-                                ))}
-                            </SelectGroup>
-                        ) : null}
+                        <MachineTargetGroup
+                            machines={machineBranchOptions} worktrees={machineWorktreeOptions} onCreate={onCreateMachineWorktree} onClose={() => setOpenPicker(null)}
+                            actionClassName="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 ps-6 text-start typography-ui-label hover:bg-[var(--interactive-hover)]"
+                        />
                         {spaceBranchOptions.length > 0 || onCreateSpace ? <SelectSeparator /> : null}
                         {spaceBranchOptions.length > 0 ? (
                             <SelectGroup>
@@ -608,6 +582,8 @@ export function MobileDraftTargetSheets(
         worktreeBranchOptions,
         spaceBranchOptions,
         machineBranchOptions,
+        machineWorktreeOptions = NO_MACHINE_WORKTREES,
+        onCreateMachineWorktree,
         branchItems,
         onProjectChange,
         onDirectoryChange,
@@ -685,12 +661,10 @@ export function MobileDraftTargetSheets(
                                     ? renderRow(selectedDirectory, selectedBranchLabel, 'unknown-current')
                                     : null}
                             </MobileSheetSection>
-                            {machineBranchOptions.length > 0 ? (
-                                <MobileSheetSection title={t('chat.chatInput.machines.section')}>
-                                    {rankByQuery(machineBranchOptions, branchQuery, (option) => [option.label])
-                                        .map((option) => renderRow(option.value, option.unavailable ? t('chat.chatInput.machines.unavailableShort', { machine: option.label }) : option.label, undefined, 'computer'))}
-                                </MobileSheetSection>
-                            ) : null}
+                            <MachineTargetSection
+                                machines={machineBranchOptions} worktrees={machineWorktreeOptions} query={branchQuery}
+                                onCreate={onCreateMachineWorktree} onClose={() => onOpenPickerChange(null)} renderRow={renderRow}
+                            />
                             {spaceBranchOptions.length > 0 || onCreateSpace ? (
                                 <MobileSheetSection title={t('spaces.picker.section')}>
                                     {rankByQuery(spaceBranchOptions, branchQuery, (option) => [option.label])

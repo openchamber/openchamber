@@ -26,6 +26,7 @@ import { draftSpaceTarget, isSpaceCreationRequest, spaceOfCreationRequest } from
 import { spacesOfProject, useSpacesStore } from '@/lib/spaces/spaces-store';
 import { useNodesStore, type NodeMark } from '@/lib/locations/nodes-store';
 import { keptMachineProject, machineDraftProjects, machineTargetOptions, unavailableMachineOf } from './machineTargetOptions';
+import { useMachineWorktreeOptions } from './useMachineWorktreeOptions';
 import { isVSCodeRuntime } from '@/lib/desktop';
 
 const NO_MACHINES: ReadonlyMap<string, NodeMark> = new Map();
@@ -115,6 +116,7 @@ export function useDraftTarget(enabled: boolean) {
     const [isDiscoveringDraftBranches, setIsDiscoveringDraftBranches] = React.useState(false);
     const [dirtyDraftDirectory, setDirtyDraftDirectory] = React.useState<string | null>(null);
     const lastDraftTargetRefreshRef = React.useRef(0);
+    const [machineWorktreesRead, setMachineWorktreesRead] = React.useState(0);
 
     const refreshDraftWorktrees = React.useCallback(async (project: DraftTargetProject) => {
         if (project.kind === 'chat') {
@@ -166,6 +168,7 @@ export function useDraftTarget(enabled: boolean) {
 
         void fetchBranches(selectedDraftProjectPath, runtimeGit);
         void refreshDraftWorktrees(selectedDraftProject);
+        setMachineWorktreesRead((read) => read + 1);
     }, [
         enabled,
         fetchBranches,
@@ -306,6 +309,13 @@ export function useDraftTarget(enabled: boolean) {
         [machineNodes, selectedDraftDirectory, selectedDraftProjectPath, t],
     );
 
+    const machineWorktreeOptions = useMachineWorktreeOptions(
+        enabled && selectedDraftProject?.kind !== 'chat',
+        selectedDraftProject?.id ?? null,
+        machineBranchOptions,
+        `${machineWorktreesRead}\n${selectedDraftDirectory ?? ''}`,
+    );
+
     const unavailableDraftMachine = unavailableMachineOf(machineNodes, machinesLoaded, selectedDraftDirectory, t('sessions.sidebar.grouping.machineUnnamed'));
 
     const selectedDraftDirectoryBootstrapPending = useWorktreeBootstrapPending(selectedDraftDirectory);
@@ -369,7 +379,7 @@ export function useDraftTarget(enabled: boolean) {
         if (projectRootBranchOption) {
             baseItems.push(projectRootBranchOption);
         }
-        baseItems.push(...worktreeBranchOptions, ...spaceBranchOptions, ...machineBranchOptions);
+        baseItems.push(...worktreeBranchOptions, ...spaceBranchOptions, ...machineBranchOptions, ...machineWorktreeOptions);
 
         if (!selectedDraftDirectory) {
             return baseItems;
@@ -384,7 +394,7 @@ export function useDraftTarget(enabled: boolean) {
             ...baseItems,
             { value: selectedDraftDirectory, label: unavailableDraftMachine ?? formatDirectoryName(selectedDraftDirectory) },
         ];
-    }, [machineBranchOptions, projectRootBranchOption, selectedDraftDirectory, shouldKeepMissingSelectedDraftDirectory, spaceBranchOptions, unavailableDraftMachine, worktreeBranchOptions]);
+    }, [machineBranchOptions, machineWorktreeOptions, projectRootBranchOption, selectedDraftDirectory, shouldKeepMissingSelectedDraftDirectory, spaceBranchOptions, unavailableDraftMachine, worktreeBranchOptions]);
 
     const selectedDraftBranchLabel = React.useMemo(() => {
         if (newSessionDraft?.pendingWorktreeRequestId) {
@@ -408,8 +418,8 @@ export function useDraftTarget(enabled: boolean) {
         if (projectRootBranchOption?.value === selectedDraftDirectory) {
             return true;
         }
-        return [...worktreeBranchOptions, ...spaceBranchOptions, ...machineBranchOptions].some((option) => option.value === selectedDraftDirectory);
-    }, [machineBranchOptions, projectRootBranchOption?.value, selectedDraftDirectory, spaceBranchOptions, worktreeBranchOptions]);
+        return [...worktreeBranchOptions, ...spaceBranchOptions, ...machineBranchOptions, ...machineWorktreeOptions].some((option) => option.value === selectedDraftDirectory);
+    }, [machineBranchOptions, machineWorktreeOptions, projectRootBranchOption?.value, selectedDraftDirectory, spaceBranchOptions, worktreeBranchOptions]);
 
     React.useEffect(() => {
         if (!newSessionDraft?.open || !newSessionDraft?.preserveDirectoryOverride) {
@@ -491,6 +501,7 @@ export function useDraftTarget(enabled: boolean) {
         worktreeBranchOptions,
         spaceBranchOptions,
         machineBranchOptions,
+        machineWorktreeOptions,
         unavailableDraftMachine,
         draftBranchItems,
         shouldShowDraftBranchSelector,

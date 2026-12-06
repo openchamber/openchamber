@@ -22,6 +22,8 @@ export const isGroupWork = (group: SessionGroup): boolean => (
 
 const holdsOwnWorks = (group: SessionGroup): boolean => group.machine?.worktree === false;
 
+export const isOneWork = (group: SessionGroup): boolean => isGroupWork(group) && !holdsOwnWorks(group);
+
 export type SidebarFolderMembership = { folderId: string; projectId: string };
 
 export const findWorkFolderId = (ref: SidebarWorkRef, folderByMember: ReadonlyMap<string, SidebarFolderMembership>): string | null => {
@@ -71,7 +73,7 @@ export const buildSidebarWorkIndex = (sections: readonly ProjectSection[]): Side
     const projectId = section.project.id;
     for (const group of section.groups) {
       if (group.isArchivedBucket) continue;
-      if (isGroupWork(group) && !holdsOwnWorks(group)) {
+      if (isOneWork(group)) {
         const ref: SidebarGroupWorkRef = { kind: 'group', key: worktreeWorkGroupKey(projectId, group), projectId, group };
         groupWorks.push(ref);
         group.sessions.forEach((node) => claim(node, ref));

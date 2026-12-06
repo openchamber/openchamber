@@ -33,6 +33,7 @@ let draftState = emptyDraft();
 let activeProject: { id: string; path: string } | null = { id: project.id, path: project.path };
 let resolvedCommands: string[] | null = null;
 const createdPayloads: CreateWorktreeArgs[] = [];
+const createdIn: string[] = [];
 const rejectedRequests: Array<{ id: string; message: string }> = [];
 const resolvedRequests: Array<{ id: string; directory: string }> = [];
 const directories: string[] = [];
@@ -116,8 +117,9 @@ mock.module('@/lib/worktrees/worktreeManager', () => ({
 }));
 
 mock.module('@/lib/worktrees/worktreeCreate', () => ({
-  createWorktreeWithDefaults: async (_project: ProjectRef, args: CreateWorktreeArgs) => {
+  createWorktreeWithDefaults: async (target: ProjectRef, args: CreateWorktreeArgs) => {
     createdPayloads.push(args);
+    createdIn.push(`${target.id}:${target.path}`);
     return {
       source: 'sdk',
       name: 'generated-branch',
@@ -178,6 +180,7 @@ describe('quick worktree trust', () => {
     activeProject = { id: project.id, path: project.path };
     resolvedCommands = null;
     createdPayloads.length = 0;
+    createdIn.length = 0;
     rejectedRequests.length = 0;
     resolvedRequests.length = 0;
     directories.length = 0;
@@ -236,5 +239,16 @@ describe('quick worktree trust', () => {
 
     expect(createdPayloads).toHaveLength(1);
     expect(createdPayloads[0]?.setupCommands).toEqual(['bun install', 'cp .env.example .env']);
+  });
+
+  test("a worktree of a machine is made in the machine's project, while the draft stays on this project", async () => {
+    resolvedCommands = [];
+    const machineRoot = '/nodes/f0f00f5875a1/home/me/app';
+
+    expect(await createWorktreeDraft({ project: { id: project.id, path: machineRoot } })).toBe('/repo/.oc/worktrees/generated-branch');
+
+    expect(createdIn).toEqual([`${project.id}:${machineRoot}`]);
+    expect(draftState.selectedProjectId).toBe(project.id);
+    expect(draftState.directoryOverride).toBe('/repo/.oc/worktrees/generated-branch');
   });
 });

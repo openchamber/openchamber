@@ -145,6 +145,7 @@ const rollBackCancelledDraftWorktree = (
 const createInstantWorktreeDraft = async (options?: {
   initialPrompt?: string;
   title?: string;
+  project?: ProjectRef;
 }): Promise<string | null> => {
   const currentDraft = useSessionUIStore.getState().newSessionDraft;
   if (currentDraft.open && currentDraft.target === 'chat') {
@@ -155,7 +156,7 @@ const createInstantWorktreeDraft = async (options?: {
     return null;
   }
 
-  const activeProject = useProjectsStore.getState().getActiveProject();
+  const activeProject = options?.project ?? useProjectsStore.getState().getActiveProject();
   if (!activeProject?.path) {
     toast.error('No active project', {
       description: 'Please select a project first.',
@@ -249,7 +250,7 @@ export async function createWorktreeSession(): Promise<string | null> {
   return createInstantWorktreeDraft();
 }
 
-export async function createWorktreeDraft(options?: { initialPrompt?: string; title?: string }): Promise<string | null> {
+export async function createWorktreeDraft(options?: { initialPrompt?: string; title?: string; project?: ProjectRef }): Promise<string | null> {
   return createInstantWorktreeDraft(options);
 }
 

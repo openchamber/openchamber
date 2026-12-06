@@ -18,6 +18,7 @@ import { useCollapsedSessionActivityState } from '../sessions/collapsedActivityS
 import { useGroupRefs } from '../projects/useGroupRefs';
 import type { SessionGroup } from '../types';
 import { formatProjectLabel, isPathWithinProject, normalizePath } from '../utils';
+import { isOneWork } from './sidebarWorks';
 import { refreshSpacesJourney, useSpaceTakesNoNewSession } from '@/lib/spaces/spaces-store';
 import { useDirectoryOffline } from '@/lib/locations/liveness';
 import { setSpaceTaskTitle } from '@/lib/spaces/spaces-api';
@@ -78,7 +79,7 @@ export function useWorktreeWork({ group, projectId, collapsed, onNavigate }: Arg
   const sessionWorkEnabled = useUIStore((state) => state.sessionWorkEnabled);
   const pinned = worktree?.pinnedAt !== undefined;
   const pinnedInWork = useSessionDisplayStore((state) => state.pinnedInWork);
-  const canBeInWork = sessionWorkEnabled && (!pinned || pinnedInWork);
+  const canBeInWork = sessionWorkEnabled && (!pinned || pinnedInWork) && isOneWork(group);
   const inWork = canBeInWork && isWorkInWork(sessions);
   const current = useSessionUIStore((state): string | null => {
     if (state.currentSessionId) return sessions.some((session) => session.id === state.currentSessionId) ? CURRENT_SESSION : null;

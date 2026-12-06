@@ -83,6 +83,47 @@ describe('draft worktree actions', () => {
     });
 });
 
+describe('draft machine targets', () => {
+    test("list a machine's worktrees under it and create one there, quick or through the dialog", async () => {
+        const win = new Window({ url: 'http://localhost' });
+        const values = { window: win, document: win.document, Event: win.Event, CustomEvent: win.CustomEvent, navigator: win.navigator, localStorage: win.localStorage, IS_REACT_ACT_ENVIRONMENT: true };
+        for (const [key, value] of Object.entries(values)) Object.defineProperty(globalThis, key, { configurable: true, value });
+        const container = document.createElement('div');
+        document.body.appendChild(container);
+        const root = createRoot(container);
+        const machineRoot = '/nodes/f0f00f5875a1/home/me/app';
+        const created: string[] = [];
+        const chosen: string[] = [];
+        let pickerOpen: string | null = 'branch';
+        await act(async () => root.render(
+            <I18nProvider>
+                <MobileDraftTargetSheets
+                    projects={[project]} selectedProject={project} selectedDirectory="/repo" selectedBranchLabel="main" selectedBranchIsKnown
+                    hasUncommittedChanges={false} projectRootBranchOption={{ value: '/repo', label: 'main' }} worktreeBranchOptions={[]} spaceBranchOptions={[]}
+                    machineBranchOptions={[{ value: machineRoot, label: 'island' }, { value: '/nodes/0123456789ab/home/me/app', label: 'attic', unavailable: true }]}
+                    machineWorktreeOptions={[{ value: `${machineRoot}-fix`, label: 'fix-login', root: machineRoot }]}
+                    onCreateMachineWorktree={(target, kind) => { created.push(`${kind}:${target}`); }}
+                    branchItems={[{ value: '/repo', label: 'main' }]} showBranchSelector
+                    onProjectChange={() => {}} onDirectoryChange={(directory) => { chosen.push(directory); }} theme={themes[0]}
+                    openPicker="branch" onOpenPickerChange={(next) => { pickerOpen = next; }}
+                />
+            </I18nProvider>,
+        ));
+        const button = (label: string) => [...document.body.querySelectorAll('button')].find((node) => node.textContent?.trim() === label) ?? null;
+        try {
+            expect(button('Quick worktree on attic')).toBeNull();
+            await act(async () => { button('fix-login')?.click(); });
+            await act(async () => { button('Quick worktree on island')?.click(); });
+            await act(async () => { button('New worktree on island…')?.click(); });
+            expect(chosen).toEqual([`${machineRoot}-fix`]);
+            expect(created).toEqual([`quick:${machineRoot}`, `custom:${machineRoot}`]);
+            expect(pickerOpen).toBeNull();
+        } finally {
+            await act(async () => root.unmount());
+        }
+    });
+});
+
 describe('draft project picker', () => {
     test('ends with Add project…, which closes the sheet and asks for a folder', async () => {
         let requested = 0;
