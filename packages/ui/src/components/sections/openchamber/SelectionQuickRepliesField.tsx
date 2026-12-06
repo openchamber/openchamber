@@ -20,8 +20,8 @@ import { useUIStore } from '@/stores/useUIStore';
 
 const ICON_LABEL_KEYS = {
   'thumb-up': 'settings.openchamber.visual.field.selectionQuickReplyIcon.thumbUp',
-  question: 'settings.openchamber.visual.field.selectionQuickReplyIcon.question',
-  'checkbox-circle': 'settings.openchamber.visual.field.selectionQuickReplyIcon.checkboxCircle',
+  'question-mark': 'settings.openchamber.visual.field.selectionQuickReplyIcon.question',
+  check: 'settings.openchamber.visual.field.selectionQuickReplyIcon.check',
   lightbulb: 'settings.openchamber.visual.field.selectionQuickReplyIcon.lightbulb',
   'book-open': 'settings.openchamber.visual.field.selectionQuickReplyIcon.book',
   bug: 'settings.openchamber.visual.field.selectionQuickReplyIcon.bug',
@@ -59,7 +59,7 @@ export const SelectionQuickRepliesField: React.FC = () => {
       return;
     }
     if (replies.length < SELECTION_QUICK_REPLIES_MAX) {
-      setReplies([...replies, { icon: 'question', prompt: '' }]);
+      setReplies([...replies, { icon: 'question-mark', prompt: '' }]);
     }
   };
 

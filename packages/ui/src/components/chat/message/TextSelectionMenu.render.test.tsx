@@ -725,7 +725,7 @@ describe('TextSelectionMenu render subscriptions', () => {
     try {
       useUIStore.setState({
         isMobile: false,
-        selectionQuickReplies: [{ icon: 'thumb-up', prompt: 'Sounds good' }, { icon: 'question', prompt: 'Explain more' }],
+        selectionQuickReplies: [{ icon: 'thumb-up', prompt: 'Sounds good' }, { icon: 'question-mark', prompt: 'Explain more' }],
       });
       await render(true, controller, true);
       controller.setScope({ runtimeKey: getRuntimeKey(), ...target });

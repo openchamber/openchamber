@@ -173,6 +173,6 @@ describe('ChatSettings', () => {
     const remove = host.querySelector<HTMLButtonElement>('[data-settings-item="chat.selection-quick-replies"] button[aria-label="Remove quick reply 1"]');
     if (!remove) throw new Error('Missing remove quick reply action');
     await act(async () => remove.click());
-    expect(useUIStore.getState().selectionQuickReplies).toEqual([{ icon: 'question', prompt: '' }]);
+    expect(useUIStore.getState().selectionQuickReplies).toEqual([{ icon: 'question-mark', prompt: '' }]);
   });
 });

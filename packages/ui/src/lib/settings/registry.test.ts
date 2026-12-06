@@ -34,7 +34,7 @@ describe('settings registry', () => {
     try {
       useUIStore.persist.setOptions({ storage: { getItem: () => saved, setItem: (_name, value) => { saved = value; }, removeItem: () => undefined } });
       const lists = [
-        [{ icon: 'thumb-up', prompt: '认可此方案 👍' }, { icon: 'question', prompt: 'Explain more' }],
+        [{ icon: 'thumb-up', prompt: '认可此方案 👍' }, { icon: 'question-mark', prompt: 'Explain more' }],
         [],
       ] as const;
       for (const replies of lists) {
@@ -52,8 +52,8 @@ describe('settings registry', () => {
       }
       expect(parseSettingsDocument({ selectionApprovalText: '  Keep this  ' })?.selectionQuickReplies).toEqual([
         { icon: 'thumb-up', prompt: 'Keep this' },
-        { icon: 'question', prompt: 'Explain more' },
-        { icon: 'checkbox-circle', prompt: 'Done' },
+        { icon: 'question-mark', prompt: 'Explain more' },
+        { icon: 'check', prompt: 'Done' },
       ]);
       expect(parseSettingsDocument({ selectionApprovalText: 'x'.repeat(1500) })?.selectionQuickReplies?.[0].prompt).toHaveLength(1000);
       expect(parseSettingsDocument({ selectionQuickReplies: [{ icon: 'unknown', prompt: 'x' }, { icon: 'bug', prompt: 42 }] })).toEqual({ selectionQuickReplies: [] });
