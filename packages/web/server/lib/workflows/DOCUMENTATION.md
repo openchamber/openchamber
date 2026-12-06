@@ -57,6 +57,9 @@ card and the Workflows panel open them.
   names none; a fork takes them from its source instead. An agent asked for a
   schema answer also gets an allow for `openchamber_workflow_answer`. Also
   posts the report as a synthetic message.
+- `machine-agents.ts`: the router in front of `agent-session.ts` that sends
+  an agent placed on another machine there (*Agents on other machines*
+  below), and the turn key both sides name a turn by.
 - `json-schema.ts`: the small part of JSON Schema `agent({ schema })` checks.
 - `args.ts`: `meta.args`, the arguments a saved workflow asks for before each
   run, and the check every run's args goes through (*Declared args* below).
@@ -141,8 +144,8 @@ workflow in `../session-knowledge/runtime.js` (`WORKFLOW_GUIDANCE`).
 2. The chat draws the run as a card in place of the call, with Run and Don't
    run; the work-status panel offers the same. Approve starts it; decline ends
    it as `declined`.
-3. Running: the sandbox calls `agent()`, each call waits for a slot
-   (`MAX_CONCURRENT_AGENTS`), creates its child session and waits for its turn.
+3. Running: the sandbox calls `agent()`, each call waits for a permit on its
+   target (`MAX_CONCURRENT_AGENTS`), creates its child session and waits for its turn.
    Every change is broadcast as `openchamber:workflow-run` (throttled per run)
    with the run's summary. The file is saved at each state change, when an
    agent starts, gets its session, sends its prompt and ends, when a step ends
@@ -172,6 +175,73 @@ full answer by key or session id; the agent can only reach runs its own
 session proposed. `workflow.save` writes a script to
 `.openchamber/workflows/<name>.js` in the session's directory, and
 `workflow.run` with `name` runs it.
+
+## Agents on other machines
+
+`agent(prompt, { target })` takes the target the agent tool's `session.create`
+takes, parsed by the same `parseWorkTarget` (`../nodes/delegation.ts`):
+`{ kind: 'node', node: '<id or name>' }`, `{ kind: 'auto' }`, or
+`{ kind: 'local' }`, which is the default. The router
+(`createWorkflowAgentRouter`) resolves it when the agent starts, through the
+hub's port (`../nodes/workflow-agents.ts`): the folder is the machine's
+project with the run folder's repository identity, and Auto tries the same
+candidates as `session.create` does, this computer included. The placement is
+saved in the agent record as `node: { nodeId, name, directory }`, where
+`directory` is the machine's directory key; every later call for that agent
+(`followUp`, `attach`, `interrupt`, `readUsage`, `sessionGone`) is routed by
+that key, and a local agent's calls never leave this server. An agent that
+names `forkFrom` runs where the agent it forks ran, and refuses a `target`.
+
+On the machine, `../node-self/workflow-agents.ts` runs the machine's own
+`createWorkflowAgentSessions` with the hub as remote owner
+(`metadata.openchamber.remoteOwner`, beside the run link). A start or a
+follow-up answers as soon as the prompt is admitted, with the session id and
+the idle record it follows; the machine then follows the turn by itself and
+writes its outcome, the schema answer its own `openchamber_workflow_answer`
+took and the usage included, as an outbox entry with
+`recipient: { kind: 'workflow-agent', runId, agentKey }`. The entry id is a
+hash of the hub and the turn key (`<sessionId>:<afterIdleId>`), so following a
+turn again writes nothing new.
+
+The hub checkpoints the machine placement before dispatch. The prompt
+request id derives from the saved run, run attempt, agent key and turn
+number. A schema correction's text and turn number are saved before it
+is sent too. A lost admission response repeats the same request on that
+machine, including when a response ends before the receipt can be read.
+When the run stops before its admission receipt is complete, the hub stores
+the machine directory and request id in the run file. It retries that
+cancellation until the machine confirms it, including after a hub restart.
+The Stop response waits for the stop intent and pending request ids to be
+saved. Losing contact with a registered machine keeps the cancellation
+pending. If its id leaves the registry, the hub logs and drops that
+cancellation. Retention keeps pending cancellations; an explicit
+`DELETE /api/openchamber/workflows/:runId?force=true` abandons them, as
+the UI's Delete action does.
+A machine with Workflows off refuses new schema agents before
+starting a session, since its OpenCode would not have the answer tool.
+
+The hub's outbox reader hands such an entry to `receiveAgentTurn`, which saves
+it in the agent record (`delivered`) and only then answers. Concurrent
+receipts for the same entry wait for that write; a failed write leaves the
+entry retryable. A late redelivery of a previous turn cannot replace the
+turn the run is awaiting. An agent attached again after a restart takes a
+saved turn that matches its session and idle record. If that result arrived
+before the start response, repeating the admission recovers the receipt it
+needs to match. While it
+waits, the router asks the machine to follow the turn again and collects the
+outbox every minute, so a machine restart or a lost hint costs a minute.
+
+Every machine agent starts with `requireSlot`. A machine with no free slot
+answers `no_free_slot`; the router then tries the next Auto candidate, and
+when none is free waits ten seconds and asks again, until the run stops.
+The run's concurrency limit applies separately to each machine and to this
+computer. A refused start releases its permit before waiting for a machine
+slot, so a full machine cannot stall agents placed elsewhere.
+The separate run-wide start budget holds a provisional place during a
+machine admission attempt. The session acknowledgement commits that charge
+and keeps the session id while replay finishes saving the idle cursor.
+A refusal or cancellation before acknowledgement releases the provisional
+place. Local starts charge the budget when they begin making a session.
 
 ## Declared args
 
@@ -414,6 +484,12 @@ delivery-id header of a `generic` sender.
   counts the agents of every attempt.
 - An agent of a running workflow cannot propose another workflow: one level of
   fan-out only.
+- A machine agent's turn is saved in the run file before its outbox entry is
+  acknowledged, and a turn already saved is never saved again; an agent
+  attached again after a restart takes the saved turn when it is the one it
+  waits for.
+- Every call for an agent goes where its record says it runs: the directory
+  key in `node` for a machine agent, the run's directory otherwise.
 - A run starts at most `MAX_AGENTS_PER_RUN` agents across all its attempts
   (`agentsStarted`; replayed answers do not count); further `agent()` calls
   resolve to null, show as failed and leave a log line. At most `MAX_CONCURRENT_AGENTS` work at once.
@@ -613,6 +689,22 @@ delivery-id header of a `generic` sender.
   stringified, so a string that looks like an object or array is parsed.
 
 ## Decisions
+
+### Why a machine agent's turn comes back through the outbox and not the start call
+
+A turn runs for minutes to hours, and the hub or the machine may restart in
+between. An open control call would tie the answer to one connection; the
+outbox outlives both processes, and a turn keyed by session and idle record
+is written and stored once however often it is followed again. The rejected
+alternative, a long-polling `workflow-agent.wait`, loses the answer when the
+hub restarts while the machine finishes.
+
+### Why a machine agent uses the machine's default model and not the hub's
+
+A local agent of a run without a model inherits the project's or the
+proposing session's model. That model may not exist on the machine, so the
+hub sends only a model the script names, and the machine picks its own
+default otherwise.
 
 ### Why args are declared in meta and checked on the server
 

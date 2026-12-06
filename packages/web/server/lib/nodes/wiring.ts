@@ -11,9 +11,18 @@ import type { JsonValue } from '../event-stream/contracts.js';
 import { isJsonObject } from '../event-stream/guards.js';
 import type { createGlobalMessageStreamHub } from '../event-stream/global-hub.js';
 import { getRemotes, getWorktrees, runGitCommand } from '../git/service.js';
+import type { UpdateSettingsFromDisk } from '../settings/settings-write-queue.js';
+import { createDispatchOutboxStore, DISPATCH_OUTBOX_HINT } from '../node-self/outbox.js';
+import type { OutboxEntry } from '../node-self/outbox.js';
 import { createNodeProjectsReader } from '../node-self/projects.js';
 import type { NodeProject } from '../node-self/projects.js';
 import { registerNodeSelfRoutes } from '../node-self/routes.js';
+import type { HubCaller } from '../node-self/routes.js';
+import { createSlotReservations } from '../node-self/slots.js';
+import { OpenChamberControlError } from '../openchamber-control/error.js';
+import type { MachineWork } from '../openchamber-control/remote-children.js';
+import { repositoryIdentityOfRemotes } from '../projects/repository-identity.js';
+import { getBearerTokenFromRequest } from '../ui-auth/ui-auth.js';
 import { createNodeStatusPublisher } from '../node-self/status-publisher.js';
 import { createNodeStatusReader } from '../node-self/status.js';
 import { readOpenCodeCatalog } from '../small-model/client.js';
@@ -27,8 +36,11 @@ import { setHubIdentifier } from '../upstreams/own-origin.js';
 import { createUpgradeAuthorizer } from '../upstreams/sockets.js';
 import type { HubCandidate } from '../upstreams/own-origin.js';
 import type { MergedSessionList } from '../upstreams/session-index.js';
+import { autoCandidates, passedOverText } from './auto.js';
+import { createDelegation } from './delegation.js';
+import { createDelegations } from './delegations.js';
 import { createNodeDispatcher } from './dispatcher.js';
-import { NodeError } from './errors.js';
+import { NodeError, failureCode } from './errors.js';
 import { createNodeEventSources } from './events.js';
 import type { NodeUiEvent } from './events.js';
 import { createNodesHost } from './host.js';
@@ -44,9 +56,18 @@ import type { TerminalAdmissionOptions } from '../terminal/socket-upgrade.js';
 import { TURN_END_EVENT, admissionPatch, admittedSessionOf, createTurnPushGate, createViaRecorder, deliverOnRemote, deliverOnce, pushNow, viaOf } from './push-rule.js';
 import type { TurnKind, ViaPatch } from './push-rule.js';
 import { createClaimsStore } from './claims-store.js';
+import { trackFinalWrite } from './final-writes.js';
 import { createNodeRegistry } from './registry.js';
+import { createMachineWork, MACHINE_ACTIONS } from './machine-work.js';
+import { createOutboxReader } from './outbox-reader.js';
+import { nodeKeyOf, parseNodeKey } from './paths.js';
+import { projectDelegatedEvent, projectDelegatedParent } from './projection.js';
+import { createResultDelivery } from './result-delivery.js';
+import type { WorkflowAgentResults } from './result-delivery.js';
 import { createNodeSessions, nodeIdOfUpstreamKey } from './sessions.js';
+import { createSatelliteRuntime } from './satellites-wiring.js';
 import { createTurnMessages } from './turn-messages.js';
+import { attachMachineAgentPort, createMachineAgentPort } from './workflow-agents.js';
 
 export const readServerLabel = () => {
   try {
@@ -68,13 +89,14 @@ export const refusesHubClients = (kind: string) => kind === HUB_CLIENT_KIND && a
 
 const machineSettingsSchema = z.object({
   nodeAgentSlots: z.number().int().min(1).max(64).optional().catch(undefined),
+  autoIncludesLocal: z.boolean().optional().catch(undefined),
   projects: z.array(z.object({ path: z.string().min(1), label: z.string().optional() }).passthrough().nullable().catch(null)).optional().catch(undefined),
   hiddenModels: z.array(z.object({ providerID: z.string(), modelID: z.string() }).passthrough().nullable().catch(null)).optional().catch(undefined),
 }).passthrough();
 
 const readMachineSettings = async <Settings,>(readSettings: () => Promise<Settings>) => {
   const parsed = machineSettingsSchema.safeParse(await readSettings());
-  return parsed.success ? parsed.data : { nodeAgentSlots: undefined, projects: undefined, hiddenModels: undefined };
+  return parsed.success ? parsed.data : { nodeAgentSlots: undefined, autoIncludesLocal: undefined, projects: undefined, hiddenModels: undefined };
 };
 
 const projectEntries = (projects: z.infer<typeof machineSettingsSchema>['projects']) => (projects ?? []).flatMap((entry) => (
@@ -114,13 +136,16 @@ const sleep = (ms: number) => new Promise<void>((resolve) => {
 type GlobalEventHub = ReturnType<typeof createGlobalMessageStreamHub>;
 type UpgradeListener = (req: IncomingMessage, socket: Duplex, head: Buffer) => void;
 type UpgradeAuth = Parameters<typeof createUpgradeAuthorizer>[0] & Pick<TerminalAdmissionOptions, 'tunnelAuthController'>;
-type ClientAuthentication = { client?: { clientKind: string | null }; hubServerId?: string | null } | null;
+type ClientAuthentication = { client?: { clientKind: string | null; label?: string; deviceName?: string | null }; hubServerId?: string | null } | null;
 type Metadata = SessionMetadata | undefined;
 
 interface ActiveMachines {
   mergeSessionList: <Payload>(payload: Payload) => Promise<Payload | unknown[] | MergedSessionList>;
   remoteFetch: (remoteKey: string) => ReturnType<ReturnType<typeof createSpaceFetch>> | null;
   gatePush: ReturnType<typeof createTurnPushGate>;
+  machineWork: MachineWork;
+  hubCallerOf: (req: IncomingMessage) => Promise<HubCaller | null>;
+  outbox: ReturnType<typeof createDispatchOutboxStore>;
 }
 
 let active: ActiveMachines | null = null;
@@ -128,6 +153,36 @@ let active: ActiveMachines | null = null;
 export const mergeMachineSessions = <Payload,>(payload: Payload) => (active ? active.mergeSessionList(payload) : Promise.resolve(payload));
 export const openMachineFetch = (remoteKey: string) => active?.remoteFetch(remoteKey) ?? null;
 export const gateMachinePush = async <Stamp,>(sessionId: string, remoteKey: string | null, stamp: Stamp, kind: TurnKind, replyId: string | null) => (active ? active.gatePush(sessionId, remoteKey, stamp, kind, replyId) : pushNow);
+export const identifyHubCaller = (req: IncomingMessage) => active?.hubCallerOf(req) ?? Promise.resolve(null);
+export const machineOutbox = () => active?.outbox ?? null;
+export const writeOutboxEntry = (entry: OutboxEntry) => {
+  const outbox = machineOutbox();
+  return outbox ? outbox.write(entry) : Promise.reject(new Error('The outbox for other machines is not ready yet'));
+};
+export const reserveAgentSlot = () => machineWork.reserveSlot();
+
+let workflowAgentResults: WorkflowAgentResults | null = null;
+export const setWorkflowAgentResultHandler = (handler: WorkflowAgentResults | null) => { workflowAgentResults = handler; };
+
+let satellites: SatelliteHooks = { stateOf: () => null, fetchBeforeStart: async () => undefined };
+export const setSatelliteHooks = (hooks: SatelliteHooks) => { satellites = hooks; };
+
+const NO_MACHINES = 'Other machines are not available on this server';
+
+export interface SatelliteHooks {
+  stateOf: (nodeId: string, identity: string) => string | null;
+  fetchBeforeStart: (directory: string) => Promise<void>;
+}
+export const machineWork: MachineWork = {
+  route: (action, input, contextDirectory, options, here) => {
+    if (active) return active.machineWork.route(action, input, contextDirectory, options, here);
+    const target = z.object({ kind: z.string() }).safeParse(input.target).data?.kind;
+    if (MACHINE_ACTIONS.has(action) || (target !== undefined && target !== 'local')) return Promise.reject(new OpenChamberControlError(NO_MACHINES, 503));
+    return here();
+  },
+  reserveSlot: () => (active ? active.machineWork.reserveSlot() : Promise.reject(new OpenChamberControlError(NO_MACHINES, 503))),
+  prepareDirectory: (directory) => satellites.fetchBeforeStart(directory),
+};
 
 export interface MachineTurnEnd {
   nodeId: string;
@@ -168,9 +223,14 @@ export interface MachinesExtension {
   hiddenSources?: readonly string[];
 }
 
-export function createMachinesRuntime<Settings>({ dataDir, version, readSettings, readSessionStates, openCodeClient, getServerId, authenticateClientToken, readSessionMetadata, updateSessionMetadata, globalEventHub, broadcastUiEvent, isSpaceSessionId = () => false, extend }: {
+export function createMachinesRuntime<Settings>({ dataDir, version, readSettings, readSessionStates, openCodeClient, getServerId, authenticateClientToken, readSessionMetadata, updateSessionMetadata, globalEventHub, broadcastUiEvent, isSpaceSessionId = () => false, buildOpenCodeUrl, getOpenCodeAuthHeaders, isSessionArchived = () => false, writeSlotSetting = async () => { throw new Error('This server cannot change its agent slots'); }, updateSettings = async () => { throw new Error('This server cannot register projects'); }, extend }: {
+  updateSettings?: UpdateSettingsFromDisk;
   isSpaceSessionId?: (sessionId: string) => boolean;
   extend?: (hub: MachinesHubAccess) => MachinesExtension;
+  buildOpenCodeUrl: (route: string, query: string) => string | URL;
+  getOpenCodeAuthHeaders: () => Record<string, string>;
+  isSessionArchived?: (sessionId: string) => boolean | Promise<boolean>;
+  writeSlotSetting?: (total: number) => Promise<void>;
   authenticateClientToken: (token: string, req: HubCandidate) => Promise<ClientAuthentication>;
   dataDir: string;
   version: string;
@@ -193,7 +253,7 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
   };
   const installSpec = () => process.env.OPENCHAMBER_NODE_INSTALL_SPEC?.trim() || `@openchamber/web@${version}`;
   const relayClient = { appVersion: version, platform: process.env.OPENCHAMBER_RUNTIME || 'web', beforeDial: (route: RelayRoute) => extension?.beforeRelayDial?.(route) ?? Promise.resolve() };
-  const host = createNodesHost({ registry, hubIdentity, controlDirectory: path.join(directory, 'ssh'), installSpec, relayClient, isBlocked: areRemoteMachinesBlocked });
+  const host = createNodesHost({ registry, hubIdentity, controlDirectory: path.join(directory, 'ssh'), installSpec, relayClient, isBlocked: areRemoteMachinesBlocked, satelliteView: (node, status) => satelliteRuntime.views(node, status) });
 
   const readModels = cached(MODELS_TTL_MS, async () => {
     const [catalog, settings] = await Promise.all([readOpenCodeCatalog(null), readMachineSettings(readSettings)]);
@@ -205,7 +265,9 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
     });
   });
 
+  const reservations = createSlotReservations();
   const status = createNodeStatusReader({
+    reservations,
     readServerId: getServerId,
     readName: readServerLabel,
     version,
@@ -215,6 +277,7 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
     readSessionStates,
     readSessionParent: async (sessionId) => (await openCodeClient().session.get({ sessionID: sessionId })).parentID ?? null,
     readModels,
+    readSatellite: () => satelliteRuntime.status(),
   });
 
   const projects = createNodeProjectsReader({
@@ -224,12 +287,16 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
     readWorktrees: async (projectDirectory) => (await getWorktrees(projectDirectory)).map((worktree) => ({ path: worktree.path ?? '', branch: worktree.branch })),
   });
   const hubProjects = cached<NodeProject[]>(HUB_PROJECTS_TTL_MS, projects);
+  const delegations = createDelegations({ directory });
+  const parentOn = (nodeId: string) => (sessionId: string) => delegations.find(nodeId, sessionId)?.parentSessionId ?? null;
 
   const hubHolds = (sessionId: string, signal: AbortSignal) => Promise.resolve()
     .then(() => openCodeClient().session.get({ sessionID: sessionId }, { signal }))
     .then(() => true, (error) => (isSessionNotFound(error) ? false : null));
-  const sessions = createNodeSessions({ host, readHubProjects: hubProjects, hubHolds, claimsStore: createClaimsStore({ directory }) });
+  const projectSession = (nodeId: string, record: JsonValue) => projectDelegatedParent(record, parentOn(nodeId));
+  const sessions = createNodeSessions({ host, readHubProjects: hubProjects, hubHolds, claimsStore: createClaimsStore({ directory }), project: projectSession });
   const dispatcher = createNodeDispatcher({
+    project: projectSession,
     nodes: {
       isKnown: host.isKnown,
       reachOf: host.reachOf,
@@ -243,10 +310,30 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
     },
     sessions: { holderOf: sessions.holderOf, confirmHolder: sessions.confirmHolder, findHolder: sessions.findHolder, isConflicting: (sessionId) => sessions.holderOf(sessionId) !== null && isSpaceSessionId(sessionId) },
   });
-  const events = createNodeEventSources({
+  const delegation = createDelegation({
     host,
+    delegations,
+    readIdentity: async (projectDirectory) => repositoryIdentityOfRemotes(await getRemotes(projectDirectory)),
+  });
+  const outboxReader = createOutboxReader({
+    host,
+    delegations,
+    callJson: delegation.callJson,
+    deliver: createResultDelivery({ buildOpenCodeUrl, getOpenCodeAuthHeaders, isSessionArchived, workflowAgents: () => workflowAgentResults }),
+  });
+  const events = createNodeEventSources({
+    host: {
+      ...host,
+      acceptStatus: (nodeId, value) => host.acceptStatus(nodeId, value) && (satelliteRuntime.observe(nodeId), true),
+      setControlConnected: (nodeId, connected) => {
+        host.setControlConnected(nodeId, connected);
+        if (connected) satelliteRuntime.observe(nodeId, true);
+      },
+    },
     sessions,
     hub: globalEventHub,
+    project: (nodeId, payload) => projectDelegatedEvent(payload, parentOn(nodeId)),
+    onOutbox: (nodeId) => { void outboxReader.drain(nodeId); },
     broadcastUiEvent: (event) => broadcastUiEvent(event, { remote: true }),
     onTurnEnd: async (nodeId, turnEnd) => {
       if (turnEnd.hub !== await getServerId()) return;
@@ -254,7 +341,54 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
     },
   });
 
+  const outbox = createDispatchOutboxStore({ dataDir, onWrite: (hub) => broadcastUiEvent({ type: DISPATCH_OUTBOX_HINT, properties: { hub } }, { remote: false }) });
+  const reserveSlot = async () => {
+    const reservation = await status.reserveSlot();
+    publisher.notify();
+    return { bind: reservation.bind, release: () => { reservation.release(); publisher.notify(); } };
+  };
+  const autoSources = {
+    satelliteStateOf: (nodeId: string, identity: string) => satellites.stateOf(nodeId, identity),
+    askStatus: async (nodeId: string, timeoutMs: number) => {
+      const live = host.liveOf(nodeId);
+      if (live.reach !== 'online' || live.projects === null) return host.demandStatus(nodeId, timeoutMs);
+      const answer = await delegation.callJson(nodeId, { method: 'GET', path: '/api/openchamber/node/status', timeoutMs });
+      return host.acceptStatus(nodeId, answer) ? host.liveOf(nodeId).status : null;
+    },
+    local: async () => {
+      const [settings, slots, models] = await Promise.all([readMachineSettings(readSettings), status.readSlots(), readModels().catch(() => null)]);
+      return { included: settings.autoIncludesLocal !== false, free: slots.free, total: slots.total, models };
+    },
+  };
+  const machineWorkRouter = createMachineWork({
+    host,
+    delegation,
+    delegations,
+    holderOf: sessions.holderOf,
+    autoSources,
+    reserveLocalSlot: reserveSlot,
+    localName: readServerLabel,
+    blockedMessage: REMOTE_MACHINES_BLOCKED_ERROR,
+    reread: (nodeId) => {
+      sessions.invalidate(nodeId);
+      events.reread(nodeId);
+    },
+  });
+  attachMachineAgentPort(createMachineAgentPort({ host, delegation, autoSources, localName: readServerLabel, drain: (nodeId) => { void outboxReader.drain(nodeId); } }));
+  const hubCallerOf = async (req: IncomingMessage): Promise<HubCaller | null> => {
+    const token = getBearerTokenFromRequest(req);
+    const authenticated = token ? await authenticateClientToken(token, req) : null;
+    if (authenticated?.client?.clientKind !== HUB_CLIENT_KIND || !authenticated.hubServerId) return null;
+    return { hub: authenticated.hubServerId, hubLabel: authenticated.client.deviceName || authenticated.client.label || 'another OpenChamber' };
+  };
+
   const publisher = createNodeStatusPublisher({ readStatus: status.read, publish: (event) => broadcastUiEvent({ type: event.type, properties: JSON.parse(JSON.stringify(event.properties)) }, { remote: false }) });
+  const satelliteRuntime = createSatelliteRuntime({ dataDir, readSettings, updateSettings, readOwnProjects: projects, known: registry.list, update: registry.update, liveOf: host.liveOf, request: host.request, want: host.want, hubOf: hubCallerOf, onChange: () => publisher.notify() });
+  const unsubscribeSatellite = host.onChange((nodeId) => {
+    if (host.reachOf(nodeId) === 'online') satelliteRuntime.observe(nodeId, true);
+    else satelliteRuntime.forget(nodeId);
+  });
+  setSatelliteHooks(satelliteRuntime.hooks);
   const unsubscribeHubStatus = globalEventHub.subscribeStatus((hubStatus) => {
     if (hubStatus.type === 'connect') sessions.forgetInconclusiveOwners();
   });
@@ -354,24 +488,67 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
     want: host.want,
   });
 
+  const changeSlotClaim = async (owner: string, sessionId: string, release: boolean) => {
+    if (release) status.releaseSlot(owner, sessionId);
+    else await status.claimSlot(owner, sessionId);
+    publisher.notify();
+  };
+  const autoChoices = async (project: string, model: string | null) => {
+    const identity = await delegation.callerIdentity(project);
+    const { candidates, passed } = await autoCandidates({ ...autoSources, nodes: host.known, liveOf: host.liveOf }, { identity, model, localName: readServerLabel() });
+    const choices = candidates.flatMap<{ target: { kind: 'local' } | { kind: 'node'; nodeId: string; name: string }; directory: string }>((candidate) => {
+      if (candidate.kind === 'local') return [{ target: { kind: 'local' as const }, directory: project }];
+      const folder = host.liveOf(candidate.node.id).projects?.find((entry) => entry.identity === identity);
+      const target = { kind: 'node' as const, nodeId: candidate.node.id, name: candidate.node.name };
+      return folder ? [{ target, directory: nodeKeyOf(candidate.node.id, folder.directory) }] : [];
+    });
+    return { choices, passed };
+  };
+
   const registerRoutes = (app: Application, express: ExpressFactory, tunnelScope: { classifyRequestScope: (req: Request) => string }) => {
-    registerNodeSelfRoutes(app, { readStatus: status.read, readProjects: projects, isActiveClientToken: async (token, req) => Boolean(await authenticateClientToken(token, req)) });
+    registerNodeSelfRoutes(app, { readStatus: status.read, readProjects: projects, isActiveClientToken: async (token, req) => Boolean(await authenticateClientToken(token, req)), hubOf: hubCallerOf, outbox, writeSlotSetting, changeSlotClaim });
     registerNodesRoutes(app, {
       express,
       getHost: () => (areRemoteMachinesBlocked() ? null : host),
       blockedMessage: REMOTE_MACHINES_BLOCKED_ERROR,
       previews,
+      setSlots: async (nodeId, total) => { await delegation.callJson(nodeId, { method: 'PUT', path: '/api/openchamber/node/slots', body: { total }, timeoutMs: METADATA_TIMEOUT_MS }); },
+      chooseAuto: async (project, model) => {
+        const { choices, passed } = await autoChoices(project, model);
+        return { ...(choices[0] ?? { target: null }), passed };
+      },
+      claimAuto: async ({ project, directory, model, sessionId, release }, req) => {
+        if (await noTransit.identify(req)) throw new NodeError('no_transit', 'Auto may only choose a machine for this hub\'s own drafts');
+        const nodeId = parseNodeKey(directory)?.nodeId;
+        if (!release) {
+          const { choices, passed } = await autoChoices(project, model ?? null);
+          if (!choices.some((choice) => choice.directory === directory && (choice.target.kind === 'node' ? choice.target.nodeId === nodeId : !nodeId))) {
+            const reason = passedOverText(passed);
+            throw new NodeError('no_free_slot', `The Auto target can no longer take this session.${reason ? ` ${reason}` : ''}`);
+          }
+        }
+        try {
+          if (nodeId) await delegation.callJson(nodeId, { method: 'POST', path: '/api/openchamber/node/slot-claim', body: { sessionId, release }, timeoutMs: METADATA_TIMEOUT_MS });
+          else await changeSlotClaim('composer', sessionId, release === true);
+        } catch (error) {
+          if (failureCode(error) === 'no_free_slot') throw new NodeError('no_free_slot', 'The Auto target has no free agent slot');
+          throw error;
+        }
+      },
       isHubComputer: (req) => isOnHubComputer(req, {
         isLocalScope: () => tunnelScope.classifyRequestScope(req) === 'local',
         isHubCaller: async () => urlTokenClientOf(req)?.client?.clientKind === HUB_CLIENT_KIND || await noTransit.identify(req),
       }),
     });
+    satelliteRuntime.registerRoutes(app, express);
     extension?.registerRoutes(app, express);
   };
 
   let closeSockets: () => void = () => undefined;
   const close = () => {
     setHubIdentifier(null);
+    attachMachineAgentPort(null);
+    outboxReader.close();
     previews.closeAll();
     closeSockets();
     events.close();
@@ -379,8 +556,11 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
     unsubscribeStatus();
     unsubscribeHubStatus();
     dispatcher.close();
+    unsubscribeSatellite();
     host.close();
-    void sessions.flushClaims();
+    satelliteRuntime.close();
+    setSatelliteHooks({ stateOf: () => null, fetchBeforeStart: async () => undefined });
+    trackFinalWrite(sessions.flushClaims());
     active = null;
   };
 
@@ -391,6 +571,9 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
       return nodeId ? nodeFetch(nodeId) : null;
     },
     gatePush,
+    machineWork: { route: (action, input, contextDirectory, options, here) => machineWorkRouter.route(action, input, { contextSessionId: options.contextSessionId ?? null, contextDirectory: z.string().min(1).safeParse(contextDirectory).data ?? null }, here), reserveSlot, prepareDirectory: (directory) => satellites.fetchBeforeStart(directory) },
+    hubCallerOf,
+    outbox,
   };
 
   openRuntimes.add(close);
@@ -417,8 +600,10 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
     },
     skipsBodyParsing: (req: Request) => !areRemoteMachinesBlocked() && dispatcher.skipsBodyParsing(req),
     start: async () => {
+      await satelliteRuntime.start();
       await host.start();
       await events.follow();
+      await outboxReader.sweep().catch((error: Error) => { console.warn(`[nodes] the delegation registry could not be read: ${error.message}`); });
     },
     close,
   };

@@ -1,9 +1,13 @@
 import crypto from 'node:crypto';
+import { z } from 'zod';
 import { asNonEmptyString, isPlainObject, isString } from '../shared/guards.js';
 import { createMessageId } from '../dispatch-results/runtime.js';
+import { parseNodeKey } from '../nodes/paths.js';
 import { WORKFLOW_ANSWER_TOOL } from '../openchamber-control/actions.js';
 import { OpenChamberControlError } from '../openchamber-control/error.js';
 import { hasErrorCode, hasErrorMessage, hasErrorStatus, isAnswerWrapper } from './contracts.js';
+import { agentDirectory, agentTurnRequestId, pendingWorkflowAdmission } from './agent-call.js';
+import { createAdmissionCancellations, mergeAgentCancellations } from './engine/admission-cancellations.js';
 import { createAgentRunner } from './engine/agent-runner.js';
 import { createExecutionEngine, fileCarried } from './engine/execution.js';
 import { createWorkflowQuestions } from './engine/questions.js';
@@ -16,8 +20,8 @@ import { readWorkflowProcessStart } from './process-owner.js';
 import { createSavedWorkflows } from './saved.js';
 import { WorkflowScriptError, parseWorkflowScript, plannedPhases } from './script.js';
 import { isWorkflowRunId } from './store.js';
-import type { WorkflowRun } from './store.js';
-import type { AnswerSlot, Ending, Execution, ProposeOptions, RunInput, TriggeredStart, WorkflowInput, WorkflowRuntimeOptions, WorkflowSchema, WorkflowScope } from './contracts.js';
+import type { AgentCancellation, WorkflowAgent, WorkflowRun } from './store.js';
+import type { AnswerSlot, DeliveredTurn, Ending, Execution, ProposeOptions, RunInput, TriggeredStart, WorkflowInput, WorkflowRuntimeOptions, WorkflowSchema, WorkflowScope } from './contracts.js';
 
 export { lightenWorkflowRun, summarizeRun } from './engine/report.js';
 export const MAX_CONCURRENT_AGENTS = 8;
@@ -68,6 +72,7 @@ export const createWorkflowRuntime = ({
   sleep = (duration) => new Promise((resolve) => setTimeout(resolve, duration)),
   maxConcurrentAgents = MAX_CONCURRENT_AGENTS,
   maxAgentsPerRun = MAX_AGENTS_PER_RUN,
+  cancellationRetryMs = 10_000,
   pid = process.pid,
   isProcessAlive = isPidAlive,
   readProcessStart = readWorkflowProcessStart,
@@ -218,12 +223,14 @@ export const createWorkflowRuntime = ({
 
   const settleRun = async (run: WorkflowRun, state: Ending['state'], { error, result, resume }: Omit<Ending, 'state'>) => {
     run.state = state;
+    delete run.stopRequested;
     run.endedAt = now();
     if (error) run.error = error;
     else delete run.error;
     if (result !== undefined) run.result = result;
     if (!run.parentSessionId) {
       await persist(run, { immediate: true });
+      if (run.pendingAgentCancellations?.length) cancellations.schedule(run.id);
       if (run.trigger) onTriggeredRunEnded(run.trigger.key);
       return;
     }
@@ -231,6 +238,7 @@ export const createWorkflowRuntime = ({
     uncommittedReports.add(report);
     run.report = report;
     await persist(run, { immediate: true });
+    if (run.pendingAgentCancellations?.length) cancellations.schedule(run.id);
     uncommittedReports.delete(report);
   };
 
@@ -240,7 +248,7 @@ export const createWorkflowRuntime = ({
     if (notify) announce(run);
   };
 
-  const answer = (input: WorkflowInput, { sessionId }: { sessionId: string }) => {
+  const answer = async (input: WorkflowInput, { sessionId }: { sessionId: string }) => {
     const slot = answerSlots.get(sessionId);
     if (!slot) {
       throw new OpenChamberControlError(`${WORKFLOW_ANSWER_TOOL} is only for a workflow agent whose prompt asks for a schema answer`, 403);
@@ -252,27 +260,84 @@ export const createWorkflowRuntime = ({
       const mismatch = validateJsonSchema(slot.schema, candidates[0]);
       throw new OpenChamberControlError(`The answer does not match the schema: ${mismatch}. Fix it and call ${WORKFLOW_ANSWER_TOOL} again.`, 400);
     }
+    if (slot.saveAnswer) {
+      const json = z.json().safeParse(value);
+      if (!json.success) throw new OpenChamberControlError('The answer must be a JSON value', 400);
+      await slot.saveAnswer(json.data);
+    }
     Object.assign(slot, { submitted: true, value });
     slot.onSubmit?.();
     return { accepted: true, note: 'Accepted as your answer. End your turn now; nothing else you write is read.' };
   };
 
+  const holdAnswer = (sessionId: string, slot: AnswerSlot) => {
+    answerSlots.set(sessionId, slot);
+    return () => {
+      if (answerSlots.get(sessionId) === slot) answerSlots.delete(sessionId);
+    };
+  };
+
+  const receiving = new Map<string, Promise<boolean>>();
+  const saveAgentTurn = async ({ runId, agentKey, nodeId, requestId, turn, outcome, usage }: DeliveredTurn) => {
+    const run = isWorkflowRunId(runId) ? await store.get(runId) : null;
+    const record = run?.agents.find((agent) => agent.key === agentKey);
+    if (!run || !record || removedRuns.has(runId)) return false;
+    if (parseNodeKey(agentDirectory(run, record))?.nodeId !== nodeId) return false;
+    if (requestId && requestId !== agentTurnRequestId(run, record, record.pendingFollowUp?.attempt ?? record.turnAttempt ?? 1)) return false;
+    if (record.delivered?.turn !== turn) {
+      await store.save(run, { record, turn: { turn, outcome, usage } });
+      if (!removedRuns.has(runId)) announce(run, { immediate: true });
+    }
+    agentSessions.takeTurn?.(nodeId, turn, outcome);
+    return true;
+  };
+  const receiveAgentTurn = (delivery: DeliveredTurn) => {
+    const key = `${delivery.nodeId}:${delivery.entryId}`;
+    const pending = receiving.get(key);
+    if (pending) return pending;
+    const saving = saveAgentTurn(delivery).finally(() => receiving.delete(key));
+    receiving.set(key, saving);
+    return saving;
+  };
+
   const questions = createWorkflowQuestions({ persist, announce, log, now, onQuestionChange });
   const runAgent = createAgentRunner({ agentSessions, answerSlots, persist, announce, log, now, maxAgentsPerRun });
+
+  const cancellations = createAdmissionCancellations({
+    store, cancel: agentSessions.cancelAdmission, known: agentSessions.admissionMachineKnown, retryMs: cancellationRetryMs,
+  });
+  const checkpointCancellations = async (run: WorkflowRun, admissions: AgentCancellation[], stopReason?: string) => {
+    if (admissions.length > 0) run.pendingAgentCancellations = mergeAgentCancellations(run.pendingAgentCancellations ?? [], admissions);
+    if (stopReason) run.stopRequested = stopReason;
+    await persist(run);
+    if (run.pendingAgentCancellations?.length) cancellations.schedule(run.id);
+  };
+  const interruptAgents = async (run: WorkflowRun, agents: WorkflowAgent[], stopReason?: string) => {
+    const admissions: AgentCancellation[] = [];
+    const known: { directory: string; sessionId: string }[] = [];
+    for (const agent of agents) {
+      const admission = agentSessions.cancelAdmission ? pendingWorkflowAdmission(run, agent) : null;
+      if (admission) admissions.push(admission);
+      else if (agent.sessionId) known.push({ directory: agentDirectory(run, agent), sessionId: agent.sessionId });
+    }
+    if (admissions.length > 0) {
+      await checkpointCancellations(run, admissions, stopReason);
+    }
+    await Promise.allSettled(known.map(({ directory, sessionId }) => agentSessions.interrupt(directory, sessionId)));
+  };
 
   const stopping = new Set<string>();
 
   const stopParked = async (run: WorkflowRun, reason: string) => {
     if (stopping.has(run.id)) return { runId: run.id, state: run.state };
     stopping.add(run.id);
-    await Promise.allSettled(run.agents.filter((agent) => agent.state === 'running' || agent.state === 'queued').map(async (agent) => {
-      if (agent.sessionId) await agentSessions.interrupt(run.directory, agent.sessionId);
-      Object.assign(agent, { state: 'stopped', endedAt: now(), error: 'The run was stopped' });
-    }));
-    fileCarried(run);
-    questions.hideOpen(run);
-    await store.removeState(run.id);
     try {
+      const agents = run.agents.filter((agent) => agent.state === 'running' || agent.state === 'queued');
+      await interruptAgents(run, agents, reason);
+      for (const agent of agents) Object.assign(agent, { state: 'stopped', endedAt: now(), error: 'The run was stopped' });
+      fileCarried(run);
+      questions.hideOpen(run);
+      await store.removeState(run.id);
       delete run.wakePending;
       await withRollback(run, () => settleRun(run, 'stopped', { error: reason, resume: false }));
     } finally {
@@ -285,7 +350,7 @@ export const createWorkflowRuntime = ({
   const engine = createExecutionEngine({
     store,
     active,
-    agentSessions,
+    interruptAgents,
     questions,
     runAgent,
     persist,
@@ -390,8 +455,16 @@ export const createWorkflowRuntime = ({
       if (run.state === 'waiting' || (run.state === 'running' && !ownedByLiveServer(run))) return stopParked(run, reason);
       throw new OpenChamberControlError(`The run is ${run.state}, not running`, 409);
     }
-    execution.stopReason ??= reason;
-    execution.sandbox?.terminate();
+    if (!execution.stopCheckpoint) {
+      execution.stopReason = reason;
+      execution.stoppingAgents = run.agents.filter((agent) => agent.state === 'running' || agent.startPending);
+      const admissions = agentSessions.cancelAdmission
+        ? execution.stoppingAgents.map((agent) => pendingWorkflowAdmission(run, agent)).filter((admission) => admission !== null)
+        : [];
+      execution.stopCheckpoint = checkpointCancellations(run, admissions, reason).finally(() => execution.sandbox?.terminate());
+      execution.controller.abort();
+    }
+    await execution.stopCheckpoint;
     return { runId: run.id, state: 'stopping' };
   };
 
@@ -411,12 +484,17 @@ export const createWorkflowRuntime = ({
 
   const status = async ({ runId }: RunInput, { sessionId }: WorkflowScope = {}) => summarizeRun(await requireRun(runId, sessionId));
 
-  const remove = async ({ runId }: RunInput) => {
+  const remove = async ({ runId, force = false }: RunInput & { force?: boolean }) => {
     const run = await requireRun(runId);
     if (run.state === 'running' || run.state === 'waiting' || run.state === 'awaiting-approval') {
       throw new OpenChamberControlError('Stop or decline the run before deleting it', 409);
     }
+    const pending = run.pendingAgentCancellations?.length ?? 0;
+    if (pending > 0 && !force) {
+      throw new OpenChamberControlError('This workflow is still waiting for a machine to confirm cancellation', 409);
+    }
     removedRuns.add(run.id);
+    cancellations.forget(run.id);
     const report = run.report;
     delete run.report;
     try {
@@ -424,8 +502,10 @@ export const createWorkflowRuntime = ({
     } catch (error) {
       removedRuns.delete(run.id);
       if (report) run.report = report;
+      if (run.pendingAgentCancellations?.length) cancellations.schedule(run.id);
       throw error;
     }
+    if (pending > 0) console.warn(`[workflows] abandoned ${pending} pending agent cancellation(s) when deleting ${run.id}`);
     clearTimeout(broadcastTimers.get(run.id));
     broadcastTimers.delete(run.id);
     broadcast({ type: 'openchamber:workflow-run-removed', properties: { runId: run.id, parentSessionId: run.parentSessionId } });
@@ -591,10 +671,16 @@ export const createWorkflowRuntime = ({
   const start = () => {
     restored = (async () => {
       for (const run of await store.list()) {
-        if (run.state !== 'running' && run.state !== 'waiting') continue;
+        if (run.state !== 'running' && run.state !== 'waiting') {
+          if (run.pendingAgentCancellations?.length) cancellations.schedule(run.id);
+          continue;
+        }
         try {
           if (await ownerAlive(run)) continue;
-          if (run.state === 'waiting') {
+          if (run.pendingAgentCancellations?.length) cancellations.schedule(run.id);
+          if (run.stopRequested) {
+            await stopParked(run, run.stopRequested);
+          } else if (run.state === 'waiting') {
             questions.showOpen(run);
             if (run.wakePending) interrupted.add(run.id);
           } else if (run.version === 1) {
@@ -677,5 +763,10 @@ export const createWorkflowRuntime = ({
     }
   };
 
-  return { executeAction, approve, decline, stop, resume, answer: answerQuestion, remove, list, listByDirectory, listSaved, startSaved, startTriggered, rerun, openTriggeredRuns, saved, detail, agentDetail, start, deliverPending, resumeInterrupted, hasLiveRun: () => active.size > 0, shutdown: engine.shutdown };
+  const shutdown = async () => {
+    cancellations.close();
+    await engine.shutdown();
+  };
+
+  return { executeAction, approve, decline, stop, resume, answer: answerQuestion, holdAnswer, receiveAgentTurn, remove, list, listByDirectory, listSaved, startSaved, startTriggered, rerun, openTriggeredRuns, saved, detail, agentDetail, start, deliverPending, resumeInterrupted, hasLiveRun: () => active.size > 0, shutdown };
 };

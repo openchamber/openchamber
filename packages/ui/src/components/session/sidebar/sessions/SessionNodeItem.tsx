@@ -41,7 +41,8 @@ import { selectBlockingBadgeSessions } from './sessionNodeItemUtils';
 import { areSessionNodeItemPropsEqual } from './sessionNodeItemMemo';
 import type { SessionNodeItemProps } from './sessionNodeItemProps';
 import { resolveSessionRowActionLayout, resolveSessionRowLines } from './sessionRowLayout';
-import { DoneHintMark, PendingRequestBadges, PinnedMark, SessionActionSpinner, SessionGoalMark } from './sessionRowMarks';
+import { DoneHintMark, HubOwnedMark, PendingRequestBadges, PinnedMark, SessionActionSpinner, SessionGoalMark } from './sessionRowMarks';
+import { operatorChildRemoteOwner } from '@/lib/sessionOperatorChild';
 import { sessionDetailedRowPaddingLeft, sessionTreeRowPaddingLeft } from './sessionTreeGeometry';
 import { useScrollDismissedTooltip } from './useScrollDismissedTooltip';
 import { useSessionRowContext } from './useSessionRowContext';
@@ -322,6 +323,7 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
     openGuestSurface({ mode: pluginModeFromId(mark.guestId), directory: sessionDirectory, supported: true });
   };
 
+  const remoteOwner = operatorChildRemoteOwner(session.metadata);
   const rowBody = (
     <SessionTimelineRowBody
       compact={!isTwoLineRow}
@@ -342,7 +344,10 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
       branchLabel={tooltipBranchLabel}
       placeMark={placeMark}
       statusDot={liveStateMark}
-      pinnedMarker={isPinnedSession && !isSessionActionPending && !hidePinnedMarker ? <PinnedMark /> : null}
+      pinnedMarker={<>
+        {isPinnedSession && !isSessionActionPending && !hidePinnedMarker ? <PinnedMark /> : null}
+        {remoteOwner ? <HubOwnedMark hub={remoteOwner.hubLabel} /> : null}
+      </>}
       timeSlot={showActivityDuration && !waitingOnUser
         ? <SessionActivityDuration sessionId={session.id} running={isStreaming} className="typography-micro" />
         : null}

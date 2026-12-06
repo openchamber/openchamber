@@ -1728,6 +1728,10 @@ command can leave the queue untouched and delivery can take only part of it.
   two seconds. The branch list's 30-second window has no timer of its own, so
   without these triggers a branch changed outside the app stayed on screen
   until the project changed.
+- Auto previews with the displayed model. A pending answer belongs to the
+  draft and target selection that asked for it. A later manual choice replaces
+  that selection. The preview does not hold a slot; Send rechecks the preview
+  with the submitted model and claims a slot for the new session.
 - `ui/DraftTargetSelectors.tsx` owns the controlled project/worktree picker
   state and registers its application shortcuts locally. The desktop project
   picker is a searchable popup: it ranks the current projects with

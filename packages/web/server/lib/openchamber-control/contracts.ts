@@ -154,6 +154,9 @@ export interface ControlInput {
   maxBytes?: unknown;
   folder?: unknown;
   parentId?: unknown;
+  target?: unknown;
+  remoteOwner?: unknown;
+  requireSlot?: unknown;
 }
 
 export interface ActionContext {

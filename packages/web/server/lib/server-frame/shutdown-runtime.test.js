@@ -6,6 +6,7 @@ import { once } from 'node:events';
 import { spawn } from 'node:child_process';
 
 import { createGracefulShutdownRuntime } from './shutdown-runtime.js';
+import { trackFinalWrite } from '../nodes/final-writes.js';
 
 const isAlive = (pid) => {
   try {
@@ -239,6 +240,21 @@ describe('graceful shutdown runtime', () => {
     });
     await runtime.gracefulShutdown({ exitProcess: false });
     expect(order).toEqual(['account', 'relay']);
+  });
+
+  it('waits for the machines\' last claims write that closing them started', async () => {
+    const server = { close: vi.fn((callback) => { callback(); }) };
+    let finishWrite;
+    let written = false;
+    const write = new Promise((resolve) => { finishWrite = resolve; }).then(() => { written = true; });
+    const runtime = createRuntime(server, { setIsShuttingDown: (value) => { if (value) trackFinalWrite(write); } });
+    let done = false;
+    const shutdown = runtime.gracefulShutdown({ exitProcess: false }).then(() => { done = true; });
+    for (let tick = 0; tick < 20; tick += 1) await new Promise((resolve) => { setImmediate(resolve); });
+    expect(done).toBe(false);
+    finishWrite();
+    await shutdown;
+    expect(written).toBe(true);
   });
 
   it('stops guest services during shutdown', async () => {

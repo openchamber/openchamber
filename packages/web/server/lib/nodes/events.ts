@@ -50,11 +50,12 @@ export interface NodeUiEvent {
   properties: { [key: string]: JsonValue };
 }
 
-export function createNodeEventSources({ host, sessions, hub, broadcastUiEvent, onOutbox = () => undefined, onTurnEnd = () => undefined, logger = console, now = Date.now, stallTimeoutMs, stateStallTimeoutMs = UPSTREAM_STALL_TIMEOUT_CONCURRENT_MS, setTimer = setInterval, clearTimer = clearInterval }: {
+export function createNodeEventSources({ host, sessions, hub, broadcastUiEvent, project = (_nodeId, payload) => payload, onOutbox = () => undefined, onTurnEnd = () => undefined, logger = console, now = Date.now, stallTimeoutMs, stateStallTimeoutMs = UPSTREAM_STALL_TIMEOUT_CONCURRENT_MS, setTimer = setInterval, clearTimer = clearInterval }: {
   host: NodeEventsHost;
   sessions: Pick<NodeSessions, 'index' | 'forget'>;
   hub: Pick<ReturnType<typeof createGlobalMessageStreamHub>, 'injectEvent' | 'subscribeEvent'>;
   broadcastUiEvent: (event: NodeUiEvent) => void;
+  project?: (nodeId: string, payload: JsonValue) => JsonValue;
   onOutbox?: (nodeId: string) => void;
   onTurnEnd?: (nodeId: string, turnEnd: TurnEnd) => void | Promise<void>;
   logger?: { warn?: (message: string) => void };
@@ -137,7 +138,7 @@ export function createNodeEventSources({ host, sessions, hub, broadcastUiEvent, 
     onDisconnect: (nodeId) => announce(nodeId, 'disconnected', true),
     onEvent(nodeId, payload) {
       if (!index.acceptEvent(keyOf(nodeId), payload)) return;
-      inject(nodeId, adaptEventPayload(nodeId, payload), directoryKeyOf(nodeId, eventDirectoryOf(payload)));
+      inject(nodeId, project(nodeId, adaptEventPayload(nodeId, payload)), directoryKeyOf(nodeId, eventDirectoryOf(payload)));
     },
     onStatus(nodeId, payload) {
       if (index.acceptEvent(keyOf(nodeId), payload)) inject(nodeId, payload, '');
@@ -212,6 +213,7 @@ export function createNodeEventSources({ host, sessions, hub, broadcastUiEvent, 
   return {
     follow,
     has: (nodeId: string) => sources.has(nodeId),
+    reread: (nodeId: string) => announce(nodeId, 'connected', true),
     close() {
       clearTimer(timer);
       unsubscribeHost();

@@ -4,12 +4,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { NodeError } from './errors.js';
 import { createNodesHost } from './host.js';
 import { createNodeRegistry } from './registry.js';
 import { chooseRoute } from './route-choice.js';
+import { autoCandidates } from './auto.js';
+import { createDelegation } from './delegation.js';
 
 const deferred = () => {
   let resolve;
@@ -105,6 +107,7 @@ const startMachine = async (serverId) => {
   const server = http.createServer((req, res) => {
     machine.heard.resolve(req.url);
     if (machine.hang) return;
+    if (req.url === '/api/openchamber/control' && machine.control) return machine.control(res);
     if (req.url === '/health') res.end(JSON.stringify({ serverId: machine.serverId }));
     else if (req.url === '/api/openchamber/node/status') res.end(JSON.stringify(statusOf(machine.serverId)));
     else res.end(JSON.stringify({ projects: [] }));
@@ -120,7 +123,7 @@ const startMachine = async (serverId) => {
 
 const fakeRelay = (answerAs) => {
   const requests = [];
-  const answer = (body) => ({ status: 200, headers: {}, body: Readable.from([Buffer.from(JSON.stringify(body))]) });
+  const answer = (body, status = 200) => ({ status, headers: {}, body: Readable.from([Buffer.from(JSON.stringify(body))]) });
   return {
     requests,
     connection: (route) => ({
@@ -130,8 +133,10 @@ const fakeRelay = (answerAs) => {
         requests.push(requestPath);
         if (answerAs.serverId === null) throw new NodeError('node_unreachable', 'relay down');
         if (requestPath === '/health') return answer({ serverId: answerAs.serverId ?? route.serverId });
-        if (requestPath === '/api/openchamber/node/status') return answer(statusOf('machine-1'));
-        return answer({ projects: [] });
+        if (requestPath === '/api/openchamber/node/status') return answer({ ...statusOf('machine-1'), models: ['a/b'] }, answerAs.status ?? 200);
+        if (requestPath === '/api/openchamber/control') return answer({ sessionId: 'ses_remote', directory: '/srv/app', promptDispatched: true });
+        await answerAs.projectsReady;
+        return answer({ projects: answerAs.projects ?? [] });
       },
     }),
     wake: () => undefined,
@@ -161,7 +166,10 @@ const hostWith = async (routes, relayAnswer, headstart = () => new Promise(() =>
     isBlocked: () => false,
     logger: { warn: () => undefined },
   });
-  opened.push(async () => host.close());
+  opened.push(async () => {
+    host.close();
+    fs.rmSync(directory, { recursive: true, force: true });
+  });
   const { node } = await registry.add({ name: 'island', serverId: 'machine-1', source: 'pairing', routes, clientId: 'c1', token: 'oc_client_test', last: null });
   return { host, node, relayFake };
 };
@@ -202,6 +210,94 @@ describe('machine probing across routes', () => {
     relayAnswer.serverId = null;
     expect(await host.retry(node.id)).toMatchObject({ reach: 'unreachable', route: null, errorCode: 'node_unreachable' });
     expect(relayFake.requests.at(-1)).toBe('/health');
+  });
+
+  it('chooses a relay-only machine for Auto before any Machines page asks for it', async () => {
+    const identity = 'github.com/acme/app';
+    const projects = [{ directory: '/srv/app', name: 'app', identity, defaultBranch: 'main', worktrees: [] }];
+    const { host, node, relayFake } = await hostWith([{ ...relay, serverId: 'machine-1' }], { projects });
+    expect(host.liveOf(node.id).reach).toBe('checking');
+    expect(relayFake.requests).toEqual([]);
+    const { candidates } = await autoCandidates({
+      nodes: host.known, liveOf: host.liveOf, askStatus: host.demandStatus,
+      local: async () => ({ included: false, free: 0, total: 1, models: [] }),
+    }, { identity, model: 'a/b', localName: 'laptop' });
+    expect(candidates).toEqual([{ kind: 'node', node, route: 'relay', free: 2 }]);
+    expect(relayFake.requests).toEqual(['/health', '/api/openchamber/node/status', '/api/openchamber/node/projects']);
+  });
+
+  it('waits for the cold relay before sending the first explicit delegation', async () => {
+    const projects = deferred();
+    const { host, node, relayFake } = await hostWith([{ ...relay, serverId: 'machine-1' }], { projectsReady: projects.promise });
+    const delegation = createDelegation({ host, delegations: {}, readIdentity: async () => null });
+    expect(host.liveOf(node.id).reach).toBe('checking');
+    try {
+      await expect(delegation.start({
+        node, chosenBy: 'caller', parentSessionId: null, input: { directory: `/nodes/${node.id}/srv/app`, prompt: 'Look around' },
+        contextDirectory: null, owned: false, requireSlot: false,
+      })).resolves.toMatchObject({ sessionId: 'ses_remote' });
+      expect(relayFake.requests.at(-1)).toBe('/api/openchamber/control');
+    } finally {
+      projects.resolve();
+      await host.demandStatus(node.id, 1_000);
+    }
+  });
+
+  it('aborts the response at the request deadline even while a direct machine keeps sending bytes', async () => {
+    const machine = await startMachine('machine-1');
+    opened.push(machine.stop);
+    const closed = deferred();
+    const responding = deferred();
+    machine.control = (res) => {
+      res.write('{"answer":"');
+      res.once('close', closed.resolve);
+      responding.resolve(res);
+    };
+    const { host, node } = await hostWith([{ kind: 'direct', url: machine.url }], {});
+    await host.retry(node.id);
+    const deadline = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(deadline.signal);
+    try {
+      const answer = await host.request(node.id, { path: '/api/openchamber/control', timeoutMs: 170 });
+      const response = await responding.promise;
+      const chunks = answer.body[Symbol.asyncIterator]();
+      expect((await chunks.next()).done).toBe(false);
+      response.write('more');
+      expect((await chunks.next()).value.toString()).toBe('more');
+      expect(timeout).toHaveBeenCalledWith(170);
+      deadline.abort();
+      await expect(chunks.next()).rejects.toThrow();
+      await closed.promise;
+    } finally {
+      timeout.mockRestore();
+    }
+  });
+
+  it('keeps a cold relay token refusal distinct from a disconnected machine', async () => {
+    const { host, node } = await hostWith([{ ...relay, serverId: 'machine-1' }], { status: 401 });
+    const delegation = createDelegation({ host, delegations: {}, readIdentity: async () => null });
+    await expect(delegation.control(node.id, 'session.status', {}, 1_000))
+      .rejects.toMatchObject({ code: 'node_refused', transportFailure: false, message: expect.stringContaining('no longer accepts') });
+  });
+
+  it('classifies a direct response that disconnects after its headers as a transport failure', async () => {
+    const machine = await startMachine('machine-1');
+    opened.push(machine.stop);
+    const responding = deferred();
+    machine.control = (res) => {
+      res.write('{"answer":');
+      responding.resolve(res);
+    };
+    const { host, node } = await hostWith([{ kind: 'direct', url: machine.url }], {});
+    await host.retry(node.id);
+    const request = async (...args) => {
+      const answer = await host.request(...args);
+      (await responding.promise).destroy();
+      return answer;
+    };
+    const delegation = createDelegation({ host: { ...host, request }, delegations: {}, readIdentity: async () => null });
+    await expect(delegation.control(node.id, 'session.status', {}, 1_000))
+      .rejects.toMatchObject({ code: 'node_unreachable', statusCode: 503, transportFailure: true });
   });
 
   it('does not dial the relay for a machine removed while its probe waited out the head start', async () => {

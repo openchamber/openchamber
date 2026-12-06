@@ -93,7 +93,8 @@ server owns run state and report delivery in `packages/web/server/lib/workflows`
   end of what it wrote, its answer and prompt. Once the run ends the column
   goes and rows open in place again. In the narrow panel each working agent's
   row has that line under it. All of it reads the agent's session from the
-  run directory's store, which OpenCode streams into without the session being
+  agent directory's store, falling back to the run directory for a local agent.
+  OpenCode streams into that store without the session being
   open (`workflowAgentTrail.ts`, `SubagentActivityText`); opening one agent
   loads its session's messages once.
 - Running a saved workflow belongs to the session on screen, or to a new
@@ -225,7 +226,7 @@ saved workflows in view, so it needs the room of a sidebar or a screen.
 
 The run summary has no live activity, and a server feed would duplicate events
 the client already receives: OpenCode streams every agent session's parts into
-the run directory's store. Each line is a leaf subscription whose selector
+its directory's store. Each line is a leaf subscription whose selector
 returns a string and remembers its inputs (the agent's message list and newest
 step), so streamed text in other sessions costs a reference compare per
 flush. Measured with twelve agents working (two runs of six) in the wide panel,

@@ -9,10 +9,13 @@ const moduleDom = installDom();
 const { useUIStore } = await import('@/stores/useUIStore');
 const { useSessionUIStore } = await import('@/sync/session-ui-store');
 const { getSyncChildStores } = await import('@/sync/sync-refs');
+const { opencodeClient } = await import('@/lib/opencode/client');
 const { useWorkflowRunsStore } = await import('@/lib/workflows/store');
 const { ParityProviders } = await import('../engine/native/testing/ParityProviders');
 const { PendingWorkflowApprovals } = await import('./PendingWorkflowApprovals');
+const { WorkflowLiveColumn } = await import('./WorkflowLiveColumn');
 const { WorkflowsPanel } = await import('./WorkflowsPanel');
+const { WorkStatusWorkflowsSection } = await import('../work-status/WorkStatusWorkflowsSection');
 const { default: MessageList } = await import('../MessageList');
 await moduleDom.restore();
 
@@ -70,6 +73,64 @@ afterEach(async () => {
 const cards = () => host.querySelectorAll('[data-component="workflow-run"]');
 const seedRuns = (runs: WorkflowRun[]) => useWorkflowRunsStore.setState({
     bySession: { [sessionId]: { status: 'ready', runs } }, byDirectory: { [directory]: 'ready' },
+});
+
+test('the live board and focused agent read the machine session in its own directory', async () => {
+    const machineDirectory = '/nodes/a1b2c3d4e5f6/repo';
+    const agentId = 'ses_machine_workflow_agent';
+    const call = assistant('machine-step', []).info;
+    const run: WorkflowRun = {
+        ...runOf('machine-run'),
+        state: 'running',
+        agents: [{ key: 'machine-agent', label: 'Machine agent', phase: null, state: 'running', sessionId: agentId, directory: machineDirectory }],
+    };
+    const loadHistory = spyOn(opencodeClient, 'getSessionMessages').mockRejectedValue(new Error('Network unavailable'));
+    const draw = async (selected: string | null) => act(async () => root.render(
+        <ParityProviders sessionId={sessionId} directory={directory}>
+            <WorkflowLiveColumn run={run} directory={directory} selected={selected} onSelect={() => {}} />
+        </ParityProviders>,
+    ));
+    try {
+        await draw(null);
+        const store = getSyncChildStores().ensureChild(machineDirectory, { bootstrap: false });
+        await act(async () => store.setState({
+            message: { [agentId]: [{ ...call, sessionID: agentId }] },
+            session_status: { [agentId]: { type: 'retry', attempt: 2, next: 0, message: 'Machine retry' } },
+            part: { [call.id]: [
+                { type: 'tool', id: 'machine-call', messageID: call.id, sessionID: agentId, callID: 'machine-call', tool: 'read', state: { status: 'running', input: { filePath: '/repo/machine.txt' }, time: { start: 1 } } },
+                { type: 'text', id: 'machine-text', messageID: call.id, sessionID: agentId, text: 'Text from the machine' },
+            ] },
+        }));
+        expect(host.textContent).toContain('Machine retry');
+        expect(host.textContent).toContain('machine.txt');
+        await draw('machine-agent');
+        expect(host.textContent).toContain('machine.txt');
+        expect(host.textContent).toContain('Text from the machine');
+        expect(loadHistory.mock.calls.some(([id, , dir]) => id === agentId && dir === machineDirectory)).toBe(true);
+    } finally {
+        loadHistory.mockRestore();
+    }
+});
+
+test('opening a workflow agent from its status row passes the agent directory', async () => {
+    Object.defineProperty(window, '__VSCODE_CONFIG__', { configurable: true, value: { workspaceFolder: directory } });
+    const opened: { id: string | null; directory: string | null | undefined }[] = [];
+    const machineDirectory = '/nodes/a1b2c3d4e5f6/repo';
+    useSessionUIStore.setState({ setCurrentSession: async (id, dir) => { opened.push({ id, directory: dir }); } });
+    seedRuns([{
+        ...runOf('machine-run'),
+        state: 'running',
+        agents: [{ key: 'agent', label: 'Machine agent', phase: null, state: 'running', sessionId: 'ses_machine', directory: machineDirectory }],
+    }]);
+    await act(async () => root.render(
+        <ParityProviders sessionId={sessionId} directory={directory}>
+            <WorkStatusWorkflowsSection sessionId={sessionId} directory={directory} />
+        </ParityProviders>,
+    ));
+    const row = host.querySelector<HTMLButtonElement>('button[aria-label^="Open agent Machine agent"]');
+    if (!row) throw new Error('Expected a workflow agent row');
+    await act(async () => row.click());
+    expect(opened).toEqual([{ id: 'ses_machine', directory: machineDirectory }]);
 });
 
 test('the footer shows each missing approval and cedes it once the call loads', async () => {

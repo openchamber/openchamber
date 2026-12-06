@@ -1,10 +1,11 @@
 import React from 'react';
 import { SettingsPageLayout } from '@/components/sections/shared/SettingsPageLayout';
-import { SettingsFieldRow, SettingsSection, SETTINGS_NUMBER_INPUT_CLASS } from '@/components/sections/shared/SettingsSection';
+import { SettingsCheckboxRow, SettingsFieldRow, SettingsSection, SETTINGS_NUMBER_INPUT_CLASS } from '@/components/sections/shared/SettingsSection';
 import { Button } from '@/components/ui/button';
 import { NumberInput } from '@/components/ui/number-input';
 import { toast } from '@/components/ui';
 import { useAgentSlots } from '@/hooks/useAgentSlots';
+import { useAutoIncludesLocal } from '@/hooks/useAutoIncludesLocal';
 import { useMachineList } from '@/hooks/useMachineList';
 import { useI18n } from '@/lib/i18n';
 import { getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
@@ -15,6 +16,7 @@ import { MachineAccountDialog } from './MachineAccountDialog';
 import { AccountMachineRow } from './AccountMachineRow';
 import { useAccountMachineSource } from '@/hooks/useAccountMachineSource';
 import { MachineRow } from './MachineRow';
+import { ProjectsFolderField } from './ProjectsFolderField';
 import { machineRequestErrorText } from './machine-error';
 
 export function MachinesPage() {
@@ -39,6 +41,22 @@ function AgentSlotsField() {
       />
       {loadFailed && <p role="status" className="typography-meta text-destructive">{t('settings.machines.slots.loadFailed')}</p>}
     </SettingsFieldRow>
+  );
+}
+
+function AutoIncludesLocalField() {
+  const { t } = useI18n();
+  const { included, loadFailed, saving, save } = useAutoIncludesLocal();
+  return (
+    <SettingsCheckboxRow
+      checked={included ?? true}
+      disabled={included === undefined || saving}
+      onChange={(next) => void save(next)}
+      label={t('settings.machines.autoLocal.label')}
+      info={t('settings.machines.autoLocal.info')}
+      settingsItem="machines.auto-local"
+      footer={loadFailed ? <p role="status" className="typography-meta text-destructive">{t('settings.machines.autoLocal.loadFailed')}</p> : undefined}
+    />
   );
 }
 
@@ -88,6 +106,8 @@ function MachinesSettings() {
       </SettingsSection>
       <SettingsSection title={t('settings.machines.thisComputer')}>
         <AgentSlotsField />
+        <AutoIncludesLocalField />
+        <ProjectsFolderField />
       </SettingsSection>
       {adding && (
         <AddMachineDialog

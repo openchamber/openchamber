@@ -189,10 +189,16 @@ const AgentRow: React.FC<{
         <span className={cn('min-w-0 truncate', !(live && activity === 'inline') && 'flex-1')} dir="auto">{agent.label}</span>
         {live && activity === 'inline' ? (
           <span className="min-w-0 flex-1 truncate typography-micro text-muted-foreground" dir="auto">
-            <SubagentActivityText childId={live} directory={run.directory} identity="" />
+            <SubagentActivityText childId={live} directory={agent.directory ?? run.directory} identity="" />
           </span>
         ) : null}
         {agent.replayed ? <span className="shrink-0 typography-micro text-muted-foreground">{t('chat.workflow.agent.reused')}</span> : null}
+        {agent.machine ? (
+          <span className="flex max-w-[8rem] shrink-0 items-center gap-1 typography-micro text-muted-foreground" title={t('chat.workflow.agent.onMachine', { machine: agent.machine.name })}>
+            <Icon name="computer" className="size-3 shrink-0" aria-hidden />
+            <span className="min-w-0 truncate" dir="auto">{agent.machine.name}</span>
+          </span>
+        ) : null}
         {showModel && agent.model ? (
           <span className="oc-tile-inset max-w-[9rem] shrink-0 truncate rounded-full px-1.5 typography-micro text-muted-foreground" title={agent.model} dir="ltr">
             {shortModel(agent.model)}
@@ -212,7 +218,7 @@ const AgentRow: React.FC<{
       </button>
       {live && activity === 'below' ? (
         <div className="-mt-1 truncate ps-5.5 typography-micro text-muted-foreground" dir="auto">
-          <SubagentActivityText childId={live} directory={run.directory} identity="" />
+          <SubagentActivityText childId={live} directory={agent.directory ?? run.directory} identity="" />
         </div>
       ) : null}
       {open ? <AgentDetails run={run} agent={agent} onOpenSession={onOpenSession} /> : null}
@@ -398,7 +404,7 @@ export const WorkflowAgentsView: React.FC<AgentsViewProps> = ({ run, directory, 
                     selected={selectedAgent === agent.key}
                     activity={activity}
                     onToggle={() => (onSelectAgent ? onSelectAgent(agent.key) : flip(setOpenAgents, agent.key))}
-                    onOpenSession={sessionId ? () => openChildSession(sessionId, agent.label) : null}
+                    onOpenSession={sessionId ? () => openChildSession(sessionId, agent.label, agent.directory) : null}
                   />
                 );
               }) : null}

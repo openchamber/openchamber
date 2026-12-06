@@ -91,6 +91,10 @@ export function translateWireEvent(payload: JsonValue) {
         info: compact({ id: sessionID, title: isString(data.title) ? data.title : undefined, directory: directory || undefined, time: { updated: created } }),
       })];
 
+    case 'session.metadata.updated':
+      if (!sessionID || !isRecord(data.metadata)) return [];
+      return [event('session.metadata.updated', { sessionID, metadata: data.metadata })];
+
     case 'session.moved': {
       if (!sessionID) return [];
       const location: JsonObject = isRecord(data.location) ? data.location : {};

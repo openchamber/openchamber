@@ -1,0 +1,80 @@
+import type { NodeLiveStatus, NodeProjectEntry, NodeReach } from './host.js';
+import type { NodeRecord, NodeRoute } from './registry.js';
+
+const AUTO_STATUS_MAX_AGE_MS = 10_000;
+const AUTO_STATUS_ASK_MS = 5_000;
+
+const ROUTE_ORDER = { local: 0, direct: 1, ssh: 2, relay: 3 } satisfies Record<NodeRoute['kind'] | 'local', number>;
+
+type AutoCandidate =
+  | { kind: 'local'; free: number }
+  | { kind: 'node'; node: NodeRecord; free: number; route: NodeRoute['kind'] };
+
+interface PassedOver {
+  name: string;
+  reason: string;
+}
+
+export interface AutoLive {
+  reach: NodeReach;
+  route: NodeRoute['kind'] | null;
+  status: NodeLiveStatus | null;
+  projects: NodeProjectEntry[] | null;
+  checkedAt: number | null;
+}
+
+export interface AutoSources {
+  nodes: () => Promise<NodeRecord[]>;
+  liveOf: (nodeId: string) => AutoLive;
+  askStatus: (nodeId: string, timeoutMs: number) => Promise<NodeLiveStatus | null>;
+  local: () => Promise<{ included: boolean; free: number; total: number; models: string[] | null }>;
+  satelliteStateOf?: (nodeId: string, identity: string) => string | null;
+  now?: () => number;
+}
+
+const hasModel = (models: readonly string[] | null | undefined, model: string | null) => model === null || models == null || models.includes(model);
+
+export async function autoCandidates(sources: AutoSources, { identity, model, localName }: { identity: string | null; model: string | null; localName: string }) {
+  const now = sources.now ?? Date.now;
+  const candidates: AutoCandidate[] = [];
+  const passed: PassedOver[] = [];
+
+  const judge = async (node: NodeRecord): Promise<AutoCandidate | PassedOver> => {
+    if (!node.auto) return { name: node.name, reason: 'not used for Auto' };
+    if (!identity) return { name: node.name, reason: 'this project has no git origin to find it by' };
+    const live = sources.liveOf(node.id);
+    const online = live.reach === 'online' && live.route !== null;
+    if (!online && (live.reach === 'refused' || live.reach === 'needs_update' || !node.routes.some((route) => route.kind === 'relay'))) {
+      return { name: node.name, reason: 'not reachable now' };
+    }
+    const fresh = live.projects && live.status && live.checkedAt !== null && now() - live.checkedAt < AUTO_STATUS_MAX_AGE_MS ? live.status : null;
+    const status = fresh ?? await sources.askStatus(node.id, AUTO_STATUS_ASK_MS).catch(() => null);
+    if (!status) return { name: node.name, reason: `did not answer within ${AUTO_STATUS_ASK_MS / 1000} seconds` };
+    const current = sources.liveOf(node.id);
+    if (current.reach !== 'online' || current.route === null) return { name: node.name, reason: 'not reachable now' };
+    const folders = (current.projects ?? []).filter((project) => project.identity === identity);
+    if (folders.length === 0) return { name: node.name, reason: 'does not have this project' };
+    const satellite = sources.satelliteStateOf?.(node.id, identity) ?? null;
+    if (satellite !== null && satellite !== 'ready') return { name: node.name, reason: 'its copy of this project is not ready yet' };
+    if (folders.length > 1) return { name: node.name, reason: 'has this project in several folders' };
+    if (!hasModel(status.models, model)) return { name: node.name, reason: `does not offer ${model}` };
+    if (status.slots.free <= 0) return { name: node.name, reason: `all ${status.slots.total} slots are taken` };
+    return { kind: 'node', node, free: status.slots.free, route: current.route };
+  };
+
+  const [local, remote] = await Promise.all([sources.local(), sources.nodes().then((nodes) => Promise.all(nodes.map(judge)))]);
+  if (!local.included) passed.push({ name: localName, reason: 'left out of Auto in Settings' });
+  else if (!hasModel(local.models, model)) passed.push({ name: localName, reason: `does not offer ${model}` });
+  else if (local.free <= 0) passed.push({ name: localName, reason: `all ${local.total} slots are taken` });
+  else candidates.push({ kind: 'local', free: local.free });
+  for (const verdict of remote) {
+    if ('kind' in verdict) candidates.push(verdict);
+    else passed.push(verdict);
+  }
+
+  const routeRank = (candidate: AutoCandidate) => ROUTE_ORDER[candidate.kind === 'local' ? 'local' : candidate.route];
+  candidates.sort((left, right) => right.free - left.free || routeRank(left) - routeRank(right));
+  return { candidates, passed };
+}
+
+export const passedOverText = (passed: readonly PassedOver[]) => passed.map(({ name, reason }) => `${name}: ${reason}`).join('; ');

@@ -53,6 +53,8 @@ import { selectionApprovalI18n } from './selection-approval.i18n';
 import { snippetsI18n } from './snippets.i18n';
 import { sidebarWorkI18n } from './sidebar-work.i18n';
 import { machinesInWindowI18n } from './machines-in-window.i18n';
+import { machineDelegationI18n } from './machine-delegation.i18n';
+import { machineSatellitesI18n } from './machine-satellites.i18n';
 import { sidebarSectionsI18n } from './sidebar-sections.i18n';
 import { worktreeArchiveI18n } from './worktree-archive.i18n';
 import { operatorChildrenI18n } from './operator-children.i18n';
@@ -272,6 +274,8 @@ export const dict: Record<I18nKey, string> = {
   ...snippetsI18n.pl,
   ...sidebarWorkI18n.pl,
   ...machinesInWindowI18n.pl,
+  ...machineDelegationI18n.pl,
+  ...machineSatellitesI18n.pl,
   ...sidebarSectionsI18n.pl,
   ...worktreeArchiveI18n.pl,
   ...operatorChildrenI18n.pl,

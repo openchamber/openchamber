@@ -1,5 +1,5 @@
 import type { IncomingHttpHeaders, OutgoingHttpHeaders } from 'node:http';
-import { Readable } from 'node:stream';
+import { addAbortSignal, Readable } from 'node:stream';
 
 import { z } from 'zod';
 
@@ -11,6 +11,7 @@ import type { RelayTunnelClient, RelayTunnelClientOptions, RelayTunnelStatus } f
 import { NodeError, failureMessage } from '../errors.js';
 import type { RelayRoute } from '../registry.js';
 import type { RouteConnection, StreamAnswer, StreamRequest } from '../transport.js';
+import { nodeRequestSignal } from '../transport.js';
 import { openRelayUpstream } from '../upstream-socket.js';
 import type { SocketTarget } from '../upstream-socket.js';
 
@@ -156,28 +157,20 @@ export function createRelayTunnels({ appVersion, platform, idleMs = IDLE_RETIRE_
     if (!tunnels.has(keyOf(route))) await beforeDial(route).catch(() => undefined);
   };
 
-  const request = (route: RelayRoute) => async ({ method = 'GET', path, headers = {}, body = null, timeoutMs = 0 }: StreamRequest): Promise<StreamAnswer> => {
+  const request = (route: RelayRoute) => async ({ method = 'GET', path, headers = {}, body = null, timeoutMs, signal: parentSignal }: StreamRequest): Promise<StreamAnswer> => {
+    const signal = nodeRequestSignal(timeoutMs, parentSignal);
+    signal?.throwIfAborted();
     await dialIfNew(route);
     const { client, release } = acquire(route);
-    const abort = new AbortController();
-    let answer: Readable | null = null;
-    const timer = timeoutMs > 0 ? setTimeout(() => {
-      if (answer) answer.destroy(new NodeError('node_unreachable', 'The machine did not finish its answer in time through the relay'));
-      else abort.abort();
-    }, timeoutMs) : null;
     try {
-      const response = await client.fetch(path, { method, headers: flatHeaders(headers), body: requestBody(body), signal: abort.signal });
+      const response = await client.fetch(path, { method, headers: flatHeaders(headers), body: requestBody(body), signal: signal ?? null });
       const answerBody = response.body ? Readable.fromWeb(response.body) : Readable.from([]);
-      answer = answerBody;
-      answerBody.once('close', () => {
-        if (timer) clearTimeout(timer);
-        release();
-      });
+      answerBody.once('close', release);
+      if (signal) addAbortSignal(signal, answerBody);
       return { status: response.status, headers: incomingHeaders(response.headers), body: answerBody };
     } catch (error) {
-      if (timer) clearTimeout(timer);
       release();
-      if (abort.signal.aborted) throw new NodeError('node_unreachable', 'The machine did not answer in time through the relay');
+      if (signal?.aborted) throw new NodeError('node_unreachable', 'The machine did not answer in time through the relay');
       if (error instanceof NodeError) throw error;
       throw describeFailure(error, client.getStatus());
     }

@@ -10,6 +10,26 @@ const MAX_FINISHED_PER_WORKFLOW = 500;
 
 const RUN_ID_PATTERN = /^wf_[A-Za-z0-9]{8,40}$/;
 
+const usageSchema = z.object({
+  cost: z.number(),
+  input: z.number(),
+  output: z.number(),
+  reasoning: z.number(),
+  cacheRead: z.number(),
+  cacheWrite: z.number(),
+});
+
+export const deliveredTurnSchema = z.object({
+  turn: z.string().min(1),
+  outcome: z.object({
+    state: z.enum(['completed', 'error', 'cancelled']),
+    text: z.string(),
+    errorMessage: z.string(),
+    answer: z.object({ value: z.unknown() }).optional(),
+  }),
+  usage: z.object({ model: z.string().nullable(), usage: usageSchema }).nullable(),
+});
+
 const agentSchema = z.object({
   key: z.string().min(1),
   label: z.string(),
@@ -21,16 +41,14 @@ const agentSchema = z.object({
   callName: z.string().optional(),
   sessionId: z.string().optional(),
   afterIdleId: z.string().nullable().optional(),
+  startPending: z.boolean().optional(),
+  turnAttempt: z.number().int().min(1).optional(),
+  pendingFollowUp: z.object({ attempt: z.number().int().min(2), text: z.string() }).optional(),
   submitted: z.object({ value: z.unknown() }).optional(),
+  node: z.object({ nodeId: z.string().min(1), name: z.string(), directory: z.string().min(1) }).optional(),
+  delivered: deliveredTurnSchema.optional(),
   modelUsed: z.string().optional(),
-  usage: z.object({
-    cost: z.number(),
-    input: z.number(),
-    output: z.number(),
-    reasoning: z.number(),
-    cacheRead: z.number(),
-    cacheWrite: z.number(),
-  }).optional(),
+  usage: usageSchema.optional(),
   state: z.enum(['queued', 'running', 'completed', 'failed', 'stopped']),
   replayed: z.boolean().optional(),
   startedAt: z.number().optional(),
@@ -64,6 +82,8 @@ const questionSchema = z.object({
 
 const V1_STATES = ['awaiting-approval', 'running', 'completed', 'failed', 'stopped', 'declined'] as const;
 const RUN_STATES = [...V1_STATES, 'waiting'] as const;
+const agentCancellationSchema = z.object({ directory: z.string().min(1), requestId: z.string().min(1) });
+export type AgentCancellation = z.infer<typeof agentCancellationSchema>;
 
 const runFields = {
   id: z.string().regex(RUN_ID_PATTERN),
@@ -87,6 +107,8 @@ const runFields = {
   result: z.unknown().optional(),
   error: z.string().optional(),
   report: z.object({ messageId: z.string(), delivered: z.boolean(), resume: z.boolean() }).optional(),
+  pendingAgentCancellations: z.array(agentCancellationSchema).optional(),
+  stopRequested: z.string().optional(),
 };
 
 const carriedSchema = z.object({
@@ -125,7 +147,7 @@ const runSchema = z.union([
 export interface WorkflowRunStore {
   version: typeof FILE_VERSION;
   load: () => Promise<void>;
-  save: (run: WorkflowRun) => Promise<void>;
+  save: (run: WorkflowRun, delivery?: { record: WorkflowAgent; turn: NonNullable<WorkflowAgent['delivered']> }) => Promise<void>;
   get: (id: string) => Promise<WorkflowRun | null>;
   list: () => Promise<WorkflowRun[]>;
   remove: (id: string) => Promise<boolean>;
@@ -157,7 +179,7 @@ export const createWorkflowRunStore = ({ fsPromises, path, dataDir, now = Date.n
   const directory = path.join(dataDir, DIRECTORY_NAME);
   const runs = new Map<string, WorkflowRun>();
   const lightRuns = new WeakSet<WorkflowRun>();
-  const isSettled = (run: WorkflowRun) => isFinished(run) && (!run.report || run.report.delivered);
+  const isSettled = (run: WorkflowRun) => isFinished(run) && (!run.report || run.report.delivered) && !run.pendingAgentCancellations?.length;
   const held = (run: WorkflowRun) => {
     if (!lighten || !isSettled(run)) return run;
     const light = lighten(run);
@@ -214,7 +236,7 @@ export const createWorkflowRunStore = ({ fsPromises, path, dataDir, now = Date.n
     const excess = finished.length - finishedPerWorkflow;
     if (excess <= 0) return;
     const droppable = finished
-      .filter((run) => run.id !== saved.id && (!run.report || run.report.delivered))
+      .filter((run) => run.id !== saved.id && isSettled(run))
       .sort((left, right) => (left.endedAt ?? left.createdAt) - (right.endedAt ?? right.createdAt));
     for (const run of droppable.slice(0, excess)) {
       runs.delete(run.id);
@@ -223,11 +245,20 @@ export const createWorkflowRunStore = ({ fsPromises, path, dataDir, now = Date.n
     }
   };
 
-  const save = async (run: WorkflowRun) => {
+  const save: WorkflowRunStore['save'] = async (run, delivery) => {
     const snapshot = structuredClone(run);
+    const records = [...run.agents];
     await load();
     const writing = writeChain.then(async () => {
+      for (const [index, record] of records.entries()) {
+        const saved = snapshot.agents[index];
+        if (!saved) continue;
+        const delivered = delivery?.record === record ? delivery.turn : record.delivered;
+        if (delivered) saved.delivered = delivered;
+        else delete saved.delivered;
+      }
       await writeRun(snapshot);
+      if (delivery) delivery.record.delivered = delivery.turn;
       runs.set(snapshot.id, held(run));
       await prune(snapshot).catch((error) => {
         console.warn('[workflows] failed to prune runs:', error?.message ?? error);

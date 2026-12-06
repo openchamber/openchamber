@@ -59,6 +59,10 @@ This module owns server-side session creation, dispatch, forking, archive and me
 
 ## Decisions
 
+### Why a remote create tracks prompt admission
+
+The session ID and directory survive a rejected initial prompt. A rejection from OpenCode or an error before submission lets the machine unwind the launch. A lost admission response could leave a running turn, and auxiliary work can fail after admission, so both cases preserve ownership and result delivery.
+
 ### Why an extension link carries its owner
 
 The ownership marker and link list share one metadata write, so a restart or a failed write cannot separate them. A duplicate does not acquire an owner. User and agent replacements clear the marker, and a copied marker cannot authorize removal in a fork because the marker names the source session. Pre-existing links have no recorded owner.

@@ -38,10 +38,11 @@ export function WorktreeCreateActions({ onQuick, onCustom, className, machine }:
 
 const worktreesOf = (worktrees: readonly MachineWorktreeOption[], root: string) => worktrees.filter((option) => option.root === root);
 
-export function MachineTargetGroup({ machines, worktrees, onCreate, onClose, actionClassName }: {
+export function MachineTargetGroup({ machines, worktrees, onCreate, onAuto, onClose, actionClassName }: {
     machines: readonly MachineTargetOption[];
     worktrees: readonly MachineWorktreeOption[];
     onCreate?: CreateMachineWorktree;
+    onAuto?: () => void;
     onClose: () => void;
     actionClassName: string;
 }) {
@@ -52,6 +53,17 @@ export function MachineTargetGroup({ machines, worktrees, onCreate, onClose, act
             <SelectSeparator />
             <SelectGroup>
                 <SelectLabel>{t('chat.chatInput.machines.section')}</SelectLabel>
+                {onAuto && machines.some((option) => !option.unavailable) ? (
+                    <button
+                        type="button"
+                        className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-start typography-ui-label hover:bg-[var(--interactive-hover)]"
+                        onPointerDown={(event) => { event.stopPropagation(); }}
+                        onClick={(event) => { event.preventDefault(); event.stopPropagation(); onClose(); onAuto(); }}
+                    >
+                        <Icon name="shuffle" className="size-4 shrink-0 text-muted-foreground" />
+                        {t('chat.chatInput.machines.auto')}
+                    </button>
+                ) : null}
                 {machines.map((option) => (
                     <React.Fragment key={option.value}>
                         <SelectItem value={option.value} className="max-w-[24rem] truncate">
@@ -85,11 +97,12 @@ export function MachineTargetGroup({ machines, worktrees, onCreate, onClose, act
     );
 }
 
-export function MachineTargetSection({ machines, worktrees, query, onCreate, onClose, renderRow }: {
+export function MachineTargetSection({ machines, worktrees, query, onCreate, onAuto, onClose, renderRow }: {
     machines: readonly MachineTargetOption[];
     worktrees: readonly MachineWorktreeOption[];
     query: string;
     onCreate?: CreateMachineWorktree;
+    onAuto?: () => void;
     onClose: () => void;
     renderRow: (value: string, label: React.ReactNode, key?: string, icon?: 'computer' | 'git-branch') => React.ReactNode;
 }) {
@@ -97,6 +110,11 @@ export function MachineTargetSection({ machines, worktrees, query, onCreate, onC
     if (machines.length === 0) return null;
     return (
         <MobileSheetSection title={t('chat.chatInput.machines.section')}>
+            {onAuto && machines.some((option) => !option.unavailable) && matchesRankQuery([t('chat.chatInput.machines.auto')], query) ? (
+                <MobileSheetRow icon="shuffle" onClick={() => { onClose(); onAuto(); }}>
+                    {t('chat.chatInput.machines.auto')}
+                </MobileSheetRow>
+            ) : null}
             {machines.flatMap((option) => {
                 const own = worktreesOf(worktrees, option.value);
                 const named = matchesRankQuery([option.label], query);

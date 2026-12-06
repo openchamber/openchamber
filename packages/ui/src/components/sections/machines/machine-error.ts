@@ -30,6 +30,10 @@ const errorKeys = new Map<string, I18nKey>([
   ['node_answer_too_large', 'settings.machines.error.node_answer_too_large'],
   ['enterprise_mode', 'settings.machines.error.enterprise_mode'],
   ['nodes_failed', 'settings.machines.error.nodes_failed'],
+  ['no_origin', 'settings.machines.error.no_origin'],
+  ['path_not_ignored', 'settings.machines.error.path_not_ignored'],
+  ['invalid_path', 'settings.machines.error.invalid_path'],
+  ['invalid_clone_url', 'settings.machines.error.invalid_clone_url'],
 ]);
 
 export function machineErrorText<T extends string | null>(t: Translate, code: string | null | undefined, fallback: T) {

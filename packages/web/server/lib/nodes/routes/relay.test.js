@@ -16,6 +16,7 @@ afterEach(() => {
 describe('relay route', () => {
   it('streams a request body up and an event stream down through the real tunnel host, on one tunnel per machine', async () => {
     let releaseStream = () => undefined;
+    let streamClosed;
     const seen = [];
     const fixture = await startRelayFixture((req, res) => {
       const chunks = [];
@@ -26,6 +27,7 @@ describe('relay route', () => {
           res.writeHead(200, { 'content-type': 'text/event-stream' });
           res.write('data: one\n\n');
           releaseStream = () => res.end('data: two\n\n');
+          streamClosed = once(res, 'close');
           return;
         }
         res.writeHead(201, { 'content-type': 'text/plain', 'set-cookie': 'a=1; Path=/' }).end('stored');
@@ -53,6 +55,14 @@ describe('relay route', () => {
     const rest = readAnswerText(events.body);
     releaseStream();
     expect(await rest).toBe('data: two\n\n');
+
+    const deadline = new AbortController();
+    const interrupted = await connection.request({ path: '/api/event', signal: deadline.signal });
+    await once(interrupted.body, 'data');
+    const interruptedText = readAnswerText(interrupted.body);
+    deadline.abort();
+    await expect(interruptedText).rejects.toMatchObject({ name: 'AbortError' });
+    await streamClosed;
 
     expect(fixture.clientUrls).toHaveLength(1);
     expect(fixture.clientUrls[0].searchParams.get('serverId')).toBe('fixture');
@@ -156,11 +166,12 @@ describe('relay request deadline', () => {
     const connection = tunnels.connection(route);
     const events = await connection.request({ path: '/api/event' });
     events.body.on('data', () => undefined);
-    const status = await connection.request({ path: '/api/openchamber/node/status', timeoutMs: 1_000 });
+    const deadline = new AbortController();
+    const status = await connection.request({ path: '/api/openchamber/node/status', signal: deadline.signal });
     const text = readAnswerText(status.body);
     const statusClosed = once(status.body, 'close').catch(() => undefined);
-    vi.advanceTimersByTime(1_000);
-    await expect(text).rejects.toMatchObject({ code: 'node_unreachable' });
+    deadline.abort();
+    await expect(text).rejects.toMatchObject({ code: 'ABORT_ERR' });
     await statusClosed;
     expect(clients[0].cancelled).toHaveBeenCalledTimes(1);
     expect(events.body.destroyed).toBe(false);

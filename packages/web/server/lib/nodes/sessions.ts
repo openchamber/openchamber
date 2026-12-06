@@ -34,6 +34,8 @@ const UNKNOWN_OWNER_MS = 30_000;
 const FORCED_LIST_GAP_MS = 1_000;
 const NOWHERE_MS = 5_000;
 const FIND_WAIT_MS = 4_000;
+const RECONCILE_LOOKUPS_PER_READ = 8;
+const RECONCILE_RECHECK_MS = 60_000;
 
 const nextCursorSchema = z.string().min(1);
 const MACHINE_PATH = /^(?:\/|[A-Za-z]:\/)/;
@@ -67,9 +69,10 @@ const isRecord = (value: unknown): value is { [key: string]: unknown } => z.obje
 
 const fieldOf = (value: JsonValue | undefined, key: string) => (value !== undefined && isJsonObject(value) ? value[key] : undefined);
 
-export function createNodeSessions({ host, readHubProjects, hubHolds, claimsStore = null, hubProbeMs = HUB_PROBE_MS, hubLookupMs = HUB_LOOKUP_MS, findWaitMs = FIND_WAIT_MS, logger = console, now = Date.now }: {
+export function createNodeSessions({ host, readHubProjects, hubHolds, claimsStore = null, project = (_nodeId, record) => record, hubProbeMs = HUB_PROBE_MS, hubLookupMs = HUB_LOOKUP_MS, findWaitMs = FIND_WAIT_MS, logger = console, now = Date.now }: {
   host: NodeSessionsHost;
   claimsStore?: ClaimsStore | null;
+  project?: (nodeId: string, record: JsonValue) => JsonValue;
   readHubProjects: () => Promise<HubProject[]>;
   hubHolds: (sessionId: string, signal: AbortSignal) => Promise<boolean | null>;
   hubProbeMs?: number;
@@ -84,17 +87,34 @@ export function createNodeSessions({ host, readHubProjects, hubHolds, claimsStor
     ownsDirectory: isMachinePath,
     codes: NODE_DROP_CODES,
     keepClaimsUntilForgotten: true,
-    onClaimsChange: () => persistClaims(),
+    onClaimsChange: (change) => persistClaims(change),
+    onDeleted: (key, sessionId) => { void releaseDurably(key, sessionId); },
     logger,
   });
   const readAt = new Map<string, number>();
+  let durable: Promise<void> = Promise.resolve();
 
-  const persistClaims = () => {
-    const claims: SessionClaims = index.claimEntries().flatMap(([sessionId, key]) => {
-      const nodeId = nodeIdOfUpstreamKey(key);
-      return nodeId === null ? [] : [[sessionId, nodeId]];
-    });
-    claimsStore?.save(claims);
+  const storedClaims = (without: string | null = null): SessionClaims => index.claimEntries().flatMap(([sessionId, key]) => {
+    const nodeId = nodeIdOfUpstreamKey(key);
+    return nodeId === null || sessionId === without ? [] : [[sessionId, nodeId]];
+  });
+
+  const writeThrough = (claims: SessionClaims) => {
+    const store = claimsStore;
+    if (store === null) return durable;
+    durable = durable.then(() => store.saveNow(claims));
+    return durable;
+  };
+
+  const persistClaims = (change: 'added' | 'released') => {
+    if (change === 'released') void writeThrough(storedClaims());
+    else claimsStore?.save(storedClaims());
+  };
+
+  const releaseDurably = async (key: string, sessionId: string) => {
+    if (index.claimedBy(sessionId) !== key) return;
+    await writeThrough(storedClaims(sessionId));
+    index.release(key, sessionId);
   };
 
   const restoreClaims = async () => {
@@ -103,7 +123,7 @@ export function createNodeSessions({ host, readHubProjects, hubHolds, claimsStor
     const known = new Set((await host.known()).map((node) => node.id));
     const kept = saved.filter(([, nodeId]) => known.has(nodeId));
     index.restoreClaims(kept.map(([sessionId, nodeId]) => [sessionId, upstreamKeyOfNode(nodeId)]));
-    if (kept.length !== saved.length) persistClaims();
+    if (kept.length !== saved.length) persistClaims('released');
   };
   const restored = restoreClaims().catch((error: Error) => { logger.warn?.(`[nodes] the saved session claims could not be restored: ${error.message}`); });
 
@@ -131,7 +151,7 @@ export function createNodeSessions({ host, readHubProjects, hubHolds, claimsStor
       if (!Array.isArray(data)) throw new Error('the list is not a list');
       records.push(...data);
       const next = nextCursorSchema.safeParse(fieldOf(fieldOf(payload, 'cursor'), 'next'));
-      if (!next.success || data.length === 0) return { records, complete: true };
+      if (!next.success || data.length < SESSION_PAGE_LIMIT) return { records, complete: true };
       cursor = next.data;
     }
     return { records, complete: false };
@@ -148,13 +168,45 @@ export function createNodeSessions({ host, readHubProjects, hubHolds, claimsStor
     if (now() - (readAt.get(node.id) ?? -Infinity) < LIST_TTL_MS) return;
     try {
       const { records, complete } = await readNodeSessions(node.id);
-      index.acceptList(key, records, { complete, adapt: (record) => adaptSessionRecord(node.id, record) });
+      index.acceptList(key, records, { complete, adapt: (record) => project(node.id, adaptSessionRecord(node.id, record)) });
       readAt.set(node.id, now());
+      void reconcile(node.id, records);
     } catch (error) {
       logger.warn?.(`[nodes] the session list of machine ${node.id} did not come: ${failureCode(error) ?? (error instanceof Error ? error.message : 'error')}`);
       index.markUnreachable(key);
       readAt.delete(node.id);
     }
+  };
+
+  const checkedAt = new Map<string, number>();
+  const checking = new Set<string>();
+  const stillHolds = async (nodeId: string, sessionId: string) => {
+    const answer = await host.request(nodeId, { path: `/api/session/${encodeURIComponent(sessionId)}`, headers: { accept: 'application/json' }, timeoutMs: SESSION_LIST_TIMEOUT_MS });
+    answer.body.resume();
+    return answer.status !== 404;
+  };
+  const reconcile = async (nodeId: string, records: JsonValue[]) => {
+    const key = upstreamKeyOfNode(nodeId);
+    const listed = new Set(records.map((record) => fieldOf(record, 'id')));
+    const missing = index.claimedIdsOf(key)
+      .filter((sessionId) => !listed.has(sessionId) && !checking.has(sessionId) && now() - (checkedAt.get(sessionId) ?? -Infinity) >= RECONCILE_RECHECK_MS)
+      .slice(0, RECONCILE_LOOKUPS_PER_READ);
+    await Promise.all(missing.map(async (sessionId) => {
+      checking.add(sessionId);
+      try {
+        if (await stillHolds(nodeId, sessionId)) {
+          checkedAt.set(sessionId, now());
+          if (checkedAt.size > NOT_ON_HUB_MEMORY) checkedAt.delete(checkedAt.keys().next().value ?? '');
+        } else {
+          checkedAt.delete(sessionId);
+          await releaseDurably(key, sessionId);
+        }
+      } catch {
+        return;
+      } finally {
+        checking.delete(sessionId);
+      }
+    }));
   };
 
   const hubProjectsByIdentity = async () => {
@@ -215,6 +267,7 @@ export function createNodeSessions({ host, readHubProjects, hubHolds, claimsStor
     if (Array.isArray(hostRecords)) index.observeHostRecords(hostRecords);
     if (host.isBlocked()) return payload;
     await restored;
+    await durable;
     const nodes = await host.known();
     forgetRemovedMachines(nodes);
     await Promise.all(nodes.map(refresh));
@@ -263,6 +316,7 @@ export function createNodeSessions({ host, readHubProjects, hubHolds, claimsStor
 
   const confirmHolder = async (sessionId: string) => {
     await restored;
+    await durable;
     const holder = holderOf(sessionId);
     if (holder === null || notOnHub.has(sessionId) || (unknownUntil.get(sessionId) ?? -Infinity) > now()) return holder;
     await new Promise<void>((resolve) => {
@@ -351,7 +405,7 @@ export function createNodeSessions({ host, readHubProjects, hubHolds, claimsStor
     unknownUntil.clear();
   };
 
-  return { index, mergeSessionList, holderOf, confirmHolder, findHolder, forgetInconclusiveOwners, forget, restored, flushClaims: () => claimsStore?.flush() ?? Promise.resolve() };
+  return { index, mergeSessionList, holderOf, confirmHolder, findHolder, forgetInconclusiveOwners, forget, restored, flushClaims: async () => { await durable; await claimsStore?.flush(); }, invalidate: (nodeId: string) => { readAt.delete(nodeId); } };
 }
 
 export type NodeSessions = ReturnType<typeof createNodeSessions>;

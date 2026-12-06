@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createSessionRuntime } from './session-runtime.js';
+import { createNodeStatusReader } from '../node-self/status.js';
 
 describe('session runtime', () => {
   const runtimes = [];
@@ -10,6 +11,28 @@ describe('session runtime', () => {
       runtime.dispose();
     }
     runtimes.length = 0;
+  });
+
+  it('keeps a downstream busy session out of this machine’s slot admission', async () => {
+    const runtime = createSessionRuntime({
+      writeSseEvent() {},
+      getNotificationClients: () => new Set(),
+      broadcastEvent: () => {},
+    });
+    runtimes.push(runtime);
+    runtime.processOpenCodeSsePayload({ type: 'session.status', properties: { sessionID: 'ses_remote', status: { type: 'busy' } } }, { spaceId: 'machine' });
+    const slots = createNodeStatusReader({
+      readServerId: async () => 'hub', readName: () => 'Hub', version: '1', platform: 'linux',
+      readSlotSetting: async () => 1, machine: () => ({ cores: 2, totalMemoryBytes: 1 }),
+      readSessionStates: () => runtime.getSessionStateSnapshot(true),
+      readSessionParent: async (id) => { if (id === 'ses_remote') throw new Error('not here'); return null; },
+      readModels: async () => [],
+    });
+    expect(runtime.getSessionStateSnapshot().ses_remote.status).toBe('busy');
+    const reserved = await slots.reserveSlot();
+    reserved.bind('ses_local');
+    runtime.processOpenCodeSsePayload({ type: 'session.status', properties: { sessionID: 'ses_local', status: { type: 'busy' } } });
+    expect(await slots.readSlots()).toEqual({ total: 1, busy: 1, free: 0 });
   });
 
   it('keeps pending permission requests and forms until they are answered', () => {

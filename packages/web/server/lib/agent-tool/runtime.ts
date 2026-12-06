@@ -183,6 +183,7 @@ const ALL_PARAMETER_PROPERTIES = {
     additionalProperties: false,
   },
   taskId: { type: 'string' },
+  target: { type: 'object', description: 'session.create and models.search: where it runs. Default this computer; { kind: "node", node: "<name from machines.list>" } another machine with this project; { kind: "auto" } the one with the most free slots', properties: { kind: { type: 'string', enum: ['local', 'node', 'auto'] }, node: { type: 'string' } }, required: ['kind'], additionalProperties: false },
   targetSessionId: { type: 'string', description: 'Run in this session instead of a new one; empty on update clears it' },
   title: { type: 'string' },
   prompt: { type: 'string' },
@@ -865,10 +866,7 @@ export const createAgentToolRuntime = (dependencies: AgentToolDependencies) => {
       return createResult({ ok: true, action, data });
     } catch (error) {
       const fields = controlErrorFields(error);
-      const result: ResultFields = {
-        ok: false,
-        action,
-      };
+      const result: ResultFields = { ok: false, action };
       if (fields?.partial === true) result.data = {
         partial: true,
         partialAction: fields.partialAction,

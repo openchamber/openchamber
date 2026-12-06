@@ -15,6 +15,7 @@ import crypto from 'node:crypto';
 import { fingerprintRemoteUrl } from '../source-control/url-redaction.js';
 import { readWorktreeDirectorySetting } from '../opencode/config-files.js';
 import { readProjectStartCommand } from '../opencode/project-start-command.js';
+import { carryProjectFiles } from '../node-self/project-files.js';
 import { normalizeGitOutputPath } from './output-path.js';
 import { readStatusLayoutSeparately, runRepositoryProbe } from './status-layout.js';
 import { stripGitStartupWarnings } from './startup-warnings.js';
@@ -43,6 +44,7 @@ import { contributorProvenanceResult, createWorktreeResume } from './worktree-re
 import { cleanBranchName, existingBranchLocalRefs, parseRemoteBranchRef } from './existing-branch-refs.js';
 import { createStashOperations } from './stash.js';
 import { decodeDetectedText } from '../fs/text-encoding.js';
+import { RESOLVED_WORKTREE_START_COMMIT } from './service-contracts.js';
 import type { SimpleGit, BranchSummary, FileStatusResult, RemoteWithRefs } from 'simple-git';
 import type { ChildProcess } from 'node:child_process';
 import type { Readable } from 'node:stream';
@@ -413,7 +415,7 @@ const resolveGitBinary = () => {
   return resolvedGitBinary;
 };
 
-const getGitBinary = () => resolveGitBinary();
+export const getGitBinary = () => resolveGitBinary();
 
 let gitEnvironment: GitEnvironment | null = null;
 
@@ -460,7 +462,7 @@ const directoryEnvironmentForGit = async (directory: string) => {
   return Object.fromEntries(Object.entries(variables).filter(([name]) => !isKeptOutOfGitOverlay(name)));
 };
 
-const buildGitEnv = async (directory: string) => {
+export const buildGitEnv = async (directory: string) => {
   const inherited = stripAppImageLauncherEnv({ ...process.env });
   const variables = await directoryEnvironmentForGit(directory);
   const env = variables ? overlayEnvironment(inherited, variables) : inherited;
@@ -1946,6 +1948,7 @@ const removeCreateCommandLink = async (link: string | undefined, worktreeDirecto
 };
 
 const runWorktreeStartScripts = async (directory: string, projectDirectory: string, startCommand: string | undefined, signal: AbortSignal) => {
+  await carryProjectFiles(projectDirectory, directory, runGitCommand);
   const projectStart = await readProjectStartCommand(projectDirectory);
   if (projectStart) {
     const projectResult = await runWorktreeStartCommand(directory, projectStart, { signal });
@@ -1956,9 +1959,7 @@ const runWorktreeStartScripts = async (directory: string, projectDirectory: stri
   }
 
   const extraCommand = String(startCommand || '').trim();
-  if (!extraCommand) {
-    return;
-  }
+  if (!extraCommand) return;
   const extraResult = await runWorktreeStartCommand(directory, extraCommand, { signal });
   if (!extraResult.success) {
     console.warn('Worktree start command failed:', extraResult.message || extraResult.stderr || extraResult.stdout);
@@ -4828,7 +4829,7 @@ export async function validateWorktreeCreate(directory: string, input: WorktreeC
 
       const parsedRemoteRef = await resolveRemoteBranchRef(context.primaryWorktree, startRef);
       if (startRef && startRef !== 'HEAD') {
-        if (parsedRemoteRef && ensureRemoteName && ensureRemoteUrl && ensureRemoteName === parsedRemoteRef.remote) {
+        if (!input[RESOLVED_WORKTREE_START_COMMIT] && parsedRemoteRef && ensureRemoteName && ensureRemoteUrl && ensureRemoteName === parsedRemoteRef.remote) {
           const remoteCheck = await checkLocalRemoteBranchExists(
             context.primaryWorktree,
             parsedRemoteRef.remote,
@@ -4840,7 +4841,7 @@ export async function validateWorktreeCreate(directory: string, input: WorktreeC
               message: `Remote branch is not available locally: ${parsedRemoteRef.remoteRef}`,
             });
           }
-        } else if (parsedRemoteRef) {
+        } else if (!input[RESOLVED_WORKTREE_START_COMMIT] && parsedRemoteRef) {
           const remoteCheck = await ensureLocalRemoteBranchRef(
             context.primaryWorktree,
             parsedRemoteRef.remote,
@@ -4853,7 +4854,7 @@ export async function validateWorktreeCreate(directory: string, input: WorktreeC
             });
           }
         } else {
-          const startRefExists = await runGitCommand(context.primaryWorktree, ['rev-parse', '--verify', '--quiet', startRef]);
+          const startRefExists = await runGitCommand(context.primaryWorktree, ['rev-parse', '--verify', '--quiet', input[RESOLVED_WORKTREE_START_COMMIT] ? `${input[RESOLVED_WORKTREE_START_COMMIT]}^{commit}` : startRef]);
           if (!startRefExists.success) {
             errors.push({
               code: 'start_ref_not_found',
@@ -5119,10 +5120,9 @@ async function attachGitWorktreeToCandidateWithoutRemoteRollback(context: Worktr
       throw new Error(`Branch is already checked out in ${inUse.worktree}`);
     }
 
+    const checkoutStart = input[RESOLVED_WORKTREE_START_COMMIT] ? `${input[RESOLVED_WORKTREE_START_COMMIT]}^{commit}` : startRef;
     worktreeAddArgs.push('-b', localBranch, candidate.directory);
-    if (startRef && startRef !== 'HEAD') {
-      worktreeAddArgs.push(startRef);
-    }
+    if (checkoutStart !== 'HEAD') worktreeAddArgs.push(checkoutStart);
 
     const parsedRemoteStartRef = await resolveRemoteBranchRef(context.primaryWorktree, startRef);
     if (parsedRemoteStartRef) {
@@ -5134,7 +5134,7 @@ async function attachGitWorktreeToCandidateWithoutRemoteRollback(context: Worktr
       };
       checkoutRemoteName = parsedRemoteStartRef.remote;
     }
-    branchStart = { start: startRef && startRef !== 'HEAD' ? startRef : 'HEAD', noTrack: Boolean(parsedRemoteStartRef) };
+    branchStart = { start: checkoutStart, noTrack: Boolean(parsedRemoteStartRef) };
   }
 
   if (mode === 'existing' && ensureRemoteName && ensureRemoteUrl) {
@@ -5355,7 +5355,7 @@ const preparePublishedLocalBranchSource = async (context: WorktreeProjectContext
 };
 
 const prepareWorktreeCreateSource = async (context: WorktreeProjectContext, input: WorktreeCreateInput = {}) => {
-  if (input?.mode === 'existing') {
+  if (input?.mode === 'existing' || input?.[RESOLVED_WORKTREE_START_COMMIT]) {
     return { input, sourceFetchFailed: false };
   }
 

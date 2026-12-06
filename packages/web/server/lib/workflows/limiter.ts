@@ -1,27 +1,27 @@
 import { WorkflowAgentStopped } from './agent-session.js';
 
 export const createLimiter = (limit: number) => {
-  let active = 0;
-  const queue: (() => void)[] = [];
-  const release = () => {
-    active -= 1;
-    const next = queue.shift();
-    if (next) next();
-  };
-  const acquire = (signal: AbortSignal) => new Promise<() => void>((resolve, reject) => {
+  const targets = new Map<string | null, { active: number; queue: (() => void)[] }>();
+  const acquire = (signal: AbortSignal, nodeId: string | null = null) => new Promise<() => void>((resolve, reject) => {
+    if (signal.aborted) return reject(new WorkflowAgentStopped());
+    const target = targets.get(nodeId) ?? { active: 0, queue: [] };
+    targets.set(nodeId, target);
     const grant = () => {
       signal.removeEventListener('abort', cancel);
-      active += 1;
-      resolve(release);
+      target.active += 1;
+      resolve(() => {
+        target.active -= 1;
+        target.queue.shift()?.();
+        if (target.active === 0) targets.delete(nodeId);
+      });
     };
     const cancel = () => {
-      const index = queue.indexOf(grant);
-      if (index !== -1) queue.splice(index, 1);
+      const index = target.queue.indexOf(grant);
+      if (index !== -1) target.queue.splice(index, 1);
       reject(new WorkflowAgentStopped());
     };
-    if (signal.aborted) return cancel();
-    if (active < limit) return grant();
-    queue.push(grant);
+    if (target.active < limit) return grant();
+    target.queue.push(grant);
     signal.addEventListener('abort', cancel, { once: true });
   });
   return { acquire };

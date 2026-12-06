@@ -1176,6 +1176,12 @@ agents, and never OpenCode's `parentID`: OpenCode wakes a `parentID` parent
 with a subagent report (`<background-result kind="subagent">`) after every round, while an operator decides when
 it reads its workers (`returnResult`, `session.messages`).
 
+### Why a machine's session is created through the control route and owned by the hub's record
+
+On another machine the hub uses that machine's own `session.create` for worktree setup and model selection. The machine accepts `remoteOwner` and `requireSlot` only from an authenticated hub and takes the hub identity from its client record. `remote-children.ts` gives the session an owner and operator rules only for `ownWork`. Result registration precedes the initial prompt. A failed dispatch releases the slot, unregisters delivery, removes the pending ownership note, and restores ordinary permissions. For an owned child that started silently, `session.send` can register delivery from the pre-prompt idle record. That request must name the existing owner and come from its hub.
+
+The hub side of the same actions (`target`, `machines.list`, session actions by id of a machine's session, Auto) is `../nodes/machine-work.ts`, injected as `machineWork`; `models.search` lives in `model-search.ts` so `service.ts` stays within its size.
+
 ### Why Chats uses an explicit destination id
 
 The existing `openchamber:chats` id lets agents choose from `projects.list`

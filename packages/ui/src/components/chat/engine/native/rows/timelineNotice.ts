@@ -58,6 +58,13 @@ function wakeTitle(title: string, name: string): (Node | string)[] {
     return [before, label, after];
 }
 
+function machineLabel(text: string | null): Node[] {
+    if (!text) return [];
+    const label = el('bdi', 'ms-1.5 font-normal text-muted-foreground');
+    label.textContent = text;
+    return [label];
+}
+
 function noticeAction(icon: IconName, listener: () => void, external = false) {
     const button = el('button', external ? QUIET_CLASS : cn(buttonVariants({ variant: 'ghost', size: 'icon', className: ACTION_CLASS })), {
         type: 'button', 'data-slot': external ? undefined : 'tooltip-trigger', 'data-size': external ? undefined : 'icon',
@@ -153,6 +160,7 @@ export class TimelineNoticeView {
             const wake = readWake(info, t);
             if (!wake) return;
             const answer = data.kind === 'dispatched' || data.kind === 'called';
+            const machine = data.kind === 'dispatched' ? data.dispatched.machine?.name : undefined;
             const workflow = data.kind === 'workflow';
             const share = data.kind === 'share' ? data.share : undefined;
             const summary = share && (share.summary?.replace(/\s+/g, ' ') ?? share.title.trim());
@@ -163,7 +171,7 @@ export class TimelineNoticeView {
                 text, icon: data.kind === 'workflow' ? WORKFLOW_ICONS[data.workflow.state] : wake.icon, failed: wake.failed,
                 title: () => share ? [summary ? t('chat.sharePage.answer.title', { label: share.label, summary })
                     : t('chat.sharePage.answer.titleUntitled', { label: share.label })] : data.kind === 'wake' ? [wake.title]
-                    : wakeTitle(data.kind === 'called' && data.run.state === 'running' ? t('chat.exchange.subagentFinished', { title: NAME_SLOT }) : wake.title, wake.name),
+                    : [...wakeTitle(data.kind === 'called' && data.run.state === 'running' ? t('chat.exchange.subagentFinished', { title: NAME_SLOT }) : wake.title, wake.name), ...machineLabel(machine ? t('chat.dispatchedSession.onMachine', { machine }) : null)],
                 expand: t(answer ? 'chat.dispatchedSession.showAnswer' : workflow ? 'chat.workflow.report.show' : share ? 'chat.sharePage.answer.show' : 'chat.sessionNotice.showDetails'),
                 collapse: t(answer ? 'chat.dispatchedSession.hideAnswer' : workflow ? 'chat.workflow.report.hide' : share ? 'chat.sharePage.answer.hide' : 'chat.sessionNotice.hideDetails'),
                 action: answer ? this.openAction() : undefined,

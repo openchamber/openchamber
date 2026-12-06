@@ -50,6 +50,7 @@ import { sessionEvents } from '@/lib/sessionEvents';
 import { DraftFolderTarget } from './DraftFolderTarget';
 import { DraftKindToggle } from './DraftKindToggle';
 import { MachineTargetGroup, MachineTargetSection, WorktreeCreateActions, type CreateMachineWorktree } from './MachineTargetItems';
+import { useAutoMachineTarget } from './useAutoMachineTarget';
 import type { MachineWorktreeOption } from '../state/machineTargetOptions';
 
 const ADD_PROJECT_ITEM = '__add_project__';
@@ -79,7 +80,7 @@ export interface DraftTargetProps {
     branchItems: readonly BranchOption[];
     showBranchSelector: boolean;
     onProjectChange: (projectId: string) => void;
-    onDirectoryChange: (directory: string) => void;
+    onDirectoryChange: (directory: string, autoMachineProject?: string) => void;
     onRefreshTarget?: () => void;
     onCreateSpace?: () => void;
     onCreateCustomWorktree?: () => void;
@@ -246,6 +247,7 @@ function DraftTargetSelectorsView(props: DraftTargetProps) {
         onDirectoryChange(directory);
         setOpenPicker(null);
     };
+    const pickAuto = useAutoMachineTarget(normalizePath(selectedProject.path), onDirectoryChange);
 
     return (
         <div className="mb-1.5 flex min-w-0 items-center gap-1.5 px-0.5">
@@ -462,7 +464,7 @@ function DraftTargetSelectorsView(props: DraftTargetProps) {
                             </SelectItem>
                         ) : null}
                         <MachineTargetGroup
-                            machines={machineBranchOptions} worktrees={machineWorktreeOptions} onCreate={onCreateMachineWorktree} onClose={() => setOpenPicker(null)}
+                            machines={machineBranchOptions} worktrees={machineWorktreeOptions} onCreate={onCreateMachineWorktree} onAuto={pickAuto} onClose={() => setOpenPicker(null)}
                             actionClassName="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 ps-6 text-start typography-ui-label hover:bg-[var(--interactive-hover)]"
                         />
                         {spaceBranchOptions.length > 0 || onCreateSpace ? <SelectSeparator /> : null}
@@ -597,6 +599,7 @@ export function MobileDraftTargetSheets(
 
     const [branchQuery, setBranchQuery] = React.useState('');
     const orderedProjects = useProjectsInSidebarOrder(projects, openPicker === 'project');
+    const pickAuto = useAutoMachineTarget(normalizePath(selectedProject.path), onDirectoryChange);
 
     React.useEffect(() => {
         setBranchQuery('');
@@ -664,7 +667,7 @@ export function MobileDraftTargetSheets(
                             </MobileSheetSection>
                             <MachineTargetSection
                                 machines={machineBranchOptions} worktrees={machineWorktreeOptions} query={branchQuery}
-                                onCreate={onCreateMachineWorktree} onClose={() => onOpenPickerChange(null)} renderRow={renderRow}
+                                onCreate={onCreateMachineWorktree} onAuto={pickAuto} onClose={() => onOpenPickerChange(null)} renderRow={renderRow}
                             />
                             {spaceBranchOptions.length > 0 || onCreateSpace ? (
                                 <MobileSheetSection title={t('spaces.picker.section')}>

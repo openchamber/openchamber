@@ -8,7 +8,10 @@ the user can want independently:
 
 - `openchamber` — projects, sessions, worktrees, and showing a file to the
   user (`file.open`). Enabled while the persisted `agentControlToolEnabled`
-  setting is not `false`.
+  setting is not `false`. `session.create` and `models.search` take `target`
+  (`{ kind: 'local' | 'node' | 'auto', node? }`) to start a session on, or read
+  the catalog of, another machine, and `machines.list` names those machines;
+  the server side is `../nodes/machine-work.ts`.
 - `openchamber_schedule` — the `schedule.*` actions of the same control
   service, for scheduled tasks. Enabled while `agentScheduleToolEnabled` is not
   `false`. It used to be part of `openchamber`; reading settings sets it to

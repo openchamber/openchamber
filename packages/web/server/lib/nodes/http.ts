@@ -16,7 +16,14 @@ const addSchema = z.discriminatedUnion('method', [
   z.object({ method: z.literal('ssh'), destination: z.string().trim().min(1).max(300), port: z.number().int().min(1).max(65_535), command: z.string().trim().max(300).nullable().optional(), install: z.boolean().optional() }),
 ]);
 
-const patchSchema = z.object({ name: z.string().trim().min(1).max(80).optional(), auto: z.boolean().optional() });
+const patchSchema = z.object({ name: z.string().trim().min(1).max(80).optional(), auto: z.boolean().optional(), slots: z.number().int().min(1).max(64).optional() });
+
+const autoSchema = z.object({ directory: z.string().min(1).max(4_096), model: z.string().min(1).max(300).nullable().optional() });
+const autoClaimSchema = autoSchema.extend({
+  project: z.string().min(1).max(4_096),
+  sessionId: z.string().regex(/^ses_[A-Za-z0-9]{8,64}$/),
+  release: z.boolean().optional(),
+});
 
 const previewSchema = z.object({ directory: z.string().min(1).max(4_096), port: z.number().int().min(1).max(65_535) });
 
@@ -41,6 +48,8 @@ const STATUS_OF = new Map(Object.entries({
   enroll_failed: 502,
   ssh_failed: 502,
   node_unreachable: 503,
+  no_free_slot: 409,
+  no_transit: 403,
 }));
 
 const fail = (res: Response, error: Error) => {
@@ -51,11 +60,20 @@ const fail = (res: Response, error: Error) => {
   res.status(500).json({ error: failureMessage(error), code: 'nodes_failed' });
 };
 
-export function registerNodesRoutes(app: Application, { express, getHost, blockedMessage, previews, isHubComputer }: {
+interface AutoChoice {
+  target: { kind: 'local' } | { kind: 'node'; nodeId: string; name: string } | null;
+  directory?: string | null;
+  passed: { name: string; reason: string }[];
+}
+
+export function registerNodesRoutes(app: Application, { express, getHost, blockedMessage, previews, setSlots, chooseAuto, claimAuto, isHubComputer }: {
   express: ExpressFactory;
   getHost: () => NodesHost | null;
   blockedMessage: string;
   previews: PreviewListeners;
+  setSlots: (nodeId: string, total: number) => Promise<void>;
+  chooseAuto: (directory: string, model: string | null) => Promise<AutoChoice>;
+  claimAuto: (claim: z.infer<typeof autoClaimSchema>, req: Request) => Promise<void>;
   isHubComputer: (req: Request) => Promise<boolean>;
 }) {
   const withHost = (res: Response, work: (host: NodesHost) => Promise<void>) => {
@@ -113,6 +131,24 @@ export function registerNodesRoutes(app: Application, { express, getHost, blocke
     res.json({ url: `http://${PREVIEW_HOSTNAME}:${localPort}` });
   }));
 
+  app.post(`${NODES_ROUTE}/auto`, express.json({ limit: '8kb' }), (req, res) => withHost(res, async () => {
+    const parsed = autoSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Name the project folder', code: 'invalid_request' });
+      return;
+    }
+    res.json(await chooseAuto(parsed.data.directory, parsed.data.model ?? null));
+  }));
+  app.post(`${NODES_ROUTE}/auto/claim`, express.json({ limit: '32kb' }), (req, res) => withHost(res, async () => {
+    const parsed = autoClaimSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Name the project, target folder and session', code: 'invalid_request' });
+      return;
+    }
+    await claimAuto(parsed.data, req);
+    res.json({ ok: true });
+  }));
+
   app.patch(`${NODES_ROUTE}/:id`, express.json({ limit: '8kb' }), (req, res) => withHost(res, async (host) => {
     const nodeId = nodeIdOf(req.params.id);
     const parsed = patchSchema.safeParse(req.body);
@@ -123,6 +159,10 @@ export function registerNodesRoutes(app: Application, { express, getHost, blocke
     let changed = null;
     if (parsed.data.name !== undefined) changed = await host.rename(nodeId, parsed.data.name);
     if (parsed.data.auto !== undefined) changed = await host.setAuto(nodeId, parsed.data.auto);
+    if (parsed.data.slots !== undefined && await host.isKnown(nodeId)) {
+      await setSlots(nodeId, parsed.data.slots);
+      changed = true;
+    }
     if (!changed) {
       res.status(404).json({ error: 'There is no such machine', code: 'node_not_found' });
       return;

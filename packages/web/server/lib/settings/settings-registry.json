@@ -261,6 +261,9 @@
     "nodeAgentSlots": {
       "scope": "instance"
     },
+    "autoIncludesLocal": {
+      "scope": "instance"
+    },
     "sessionRetentionOnlyArchived": {
       "scope": "instance"
     },

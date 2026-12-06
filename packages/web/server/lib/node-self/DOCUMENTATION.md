@@ -2,21 +2,76 @@
 
 ## Ownership
 
-`GET /api/openchamber/node/status` and `GET /api/openchamber/node/projects`: what any OpenChamber server tells a hub that added it as a machine (see `../nodes/`). Both sit behind the normal `/api` auth, so a hub calls them with its `oc_client_` bearer.
+`GET /api/openchamber/node/status` and `GET /api/openchamber/node/projects`, and the projects it keeps ready for a hub (*Satellites*): what any OpenChamber server tells a hub that added it as a machine (see `../nodes/`). Both sit behind the normal `/api` auth, so a hub calls them with its `oc_client_` bearer.
+
+It also owns this server's side of delegation: the agent slots a hub reserves (`slots.ts`), the results waiting for a hub (`outbox.ts`, `<dataDir>/dispatch-outbox.json`), and the routes `GET /api/openchamber/node/outbox`, `POST /api/openchamber/node/outbox/ack { ids }` and `PUT /api/openchamber/node/slots { total }`. It also runs workflow agents for a hub (`workflow-agents.ts`, `POST /api/openchamber/node/workflow-agent { action, input }` with the actions `workflow-agent.start | follow-up | attach | interrupt | usage`). Those four answer only a caller whose bearer is a client record of kind `hub` (403 `hub_only` otherwise), and the hub they serve is the server id from that record, never a field of the request.
 
 ## Invariants
 
 - `status` is `{ v: 1, serverId, name, version, platform, capabilities, slots, models, satellite }`. `models` lists the `provider/model` ids this server's OpenCode offers, read from its own catalog (`readOpenCodeCatalog`) at most once a minute, without the ones its settings hide.
 - The same object goes out on this server's control stream `/api/openchamber/events` as `openchamber:node.status` when `slots` or `satellite` change, at most once per 2 seconds (`status-publisher.ts`); a busy or idle change of one of this server's own sessions is what makes it look. `capabilities` lists only what this server implements; a hub uses `node.hub.v1` to tell a machine it can work with from one that needs an update.
-- `slots.total` is the setting `nodeAgentSlots` (1 to 64) or, unset, `max(1, min(floor(cores / 2), floor(memory GiB / 4)))`. `slots.busy` counts busy sessions without a native parent: a subagent rides on its root and takes no slot. A session's parent is read once and kept, since it never changes.
+- `slots.total` is the setting `nodeAgentSlots` (1 to 64) or, unset, `max(1, min(floor(cores / 2), floor(memory GiB / 4)))`. `slots.busy` counts this machine's busy sessions without a native parent. A subagent rides on its root. Downstream machine and space events contribute to the UI snapshot and stay out of the snapshot used to admit and retire slots.
+- `capabilities` is `node.hub.v1` and `node.delegation.v1`; the second says this server accepts `remoteOwner` and `requireSlot` and keeps an outbox.
+- A slot is reserved under one lock (`createSlotReservations`, used by the control route's `session.create` with `requireSlot: true`): the reservation counts as busy from the moment it is taken until its session shows as busy, the create fails, or 60 seconds pass, and with no free slot the create answers 409 `no_free_slot` and creates nothing. Two hubs asking for the last slot at once get one session and one refusal. `PUT /slots` writes `nodeAgentSlots`, 1 to 64.
+- `POST /slot-claim` holds the same slots for composer drafts. A claim belongs to the authenticated hub and the new session ID. Only its owner can release it. After reading parent IDs, the status reader takes a fresh activity snapshot and retires reservations against it in the same synchronous step, so another status read cannot make an older admission undercount.
+- The outbox keeps each ID once. A write announces `openchamber:dispatch.outbox` on the own control stream. A hub pages only its own unacknowledged entries, in insertion order, and acknowledges only its own. Each page fits the hub's 8 MiB response limit and the 1,000-ID ack limit; the cursor still works after that page is acknowledged. An individual entry too large for any page is logged and bypassed. Acknowledged entries are kept a day; unacknowledged entries are kept 30 days.
+- A workflow agent for a hub is a session of this server's own `createWorkflowAgentSessions` with `remoteOwner` from the hub's client record. `start` reserves a slot first when asked (`no_free_slot` makes no session) and answers once the prompt is admitted; this server then follows the turn and writes one outbox entry per turn, id from the hub and `<sessionId>:<afterIdleId>`, with the schema answer its own `openchamber_workflow_answer` took and the usage. `attach` follows a turn again unless it is already followed, so a hub that asks again after either side restarted gets the same entry.
+- `<dataDir>/node-workflow-turns/` holds the machine's admission receipts,
+  keyed by hub and request id. Each private file records the session,
+  pre-prompt idle cursor, and whether OpenCode admitted the prompt. A
+  schema answer is written there before the callback accepts it; following
+  the turn after a restart reads that answer from the same receipt.
+- `workflow-agent.cancel-admission` records the calling hub's cancellation
+  before interrupting the known session or aborting admission in progress.
+  An admission that arrives after its cancellation, including after a
+  restart, does not start a session. If a session is already known, the
+  machine confirms cancellation only after OpenCode answers the interrupt
+  or confirms that the session is gone. An unavailable OpenCode leaves the
+  marker in place and the request retryable.
 - `projects` lists the projects registered in this server's settings with their repository identity (`../projects/repository-identity.ts`), the default branch from `origin/HEAD`, and their other worktrees. Paths use forward slashes. A project whose git cannot be read still appears, with no identity.
 
 ## No transit and the push mark
 
 A request authenticated by a token of kind `hub` is answered from this server's own state only (`../nodes/no-transit.ts`): it gets no merged list of spaces and machines, no injected events, and a directory under `/nodes/` or `/spaces/`, the `/api/spaces/<id>/` prefix, or an upgrade naming one of them is refused with 400 `no_transit` before either dispatcher runs. When such a request admits a prompt, a command or a queued message, the session's metadata records `openchamber.via = { hub, messageId, notified: null }` with the hub's own server id from its client record; a prompt sent here directly clears the mark. The turn-end push waits for it, see *Push notifications* in `../nodes/DOCUMENTATION.md`.
 
+The workflow agent endpoint also checks its JSON `input.directory` for a
+machine or space key. Its internal OpenCode calls use the machine's own path.
+
+## Satellites
+
+`satellite.ts` keeps the projects hubs asked this server to keep ready, in `<dataDir>/satellites.json` (the list per hub and the folder each identity was cloned into). `PUT /api/openchamber/node/satellite/projects` takes a hub's whole list (only from a hub token; a clone address that does not normalize to the identity it names, or that git would read as an option or a transport command, is 400 `invalid_clone_url`). The union of all hubs' lists is what this server follows; a project no hub names any more is no longer fetched, and its folder stays.
+
+- A project this server already has under the same identity is used as it is. Otherwise it is cloned into `<nodeProjectsRoot>/<repository name>` (the setting `nodeProjectsRoot`, `~/projects` when empty; a taken folder with another repository gets `-2`, `-3`), with this server's own git and sign-in and no prompt, and registered as a project.
+- The machine verifies the selected remote still matches the bound repository, asks that remote for its default branch, then fetches and resolves the tracking ref to a commit. It does this every 10 minutes and before a session starts; a fetch less than 30 seconds old counts as fresh. Project registration is an upsert inside the settings write queue. A failed registration is retried against the existing clone before it can become ready. States: `cloning`, `ready`, `needs_sign_in`, `failed`, and the time of the last good fetch. A change publishes `openchamber:node.status`, including the registered project's Git-relative prefix.
+- Git uses the machine's existing credentials without terminal, askpass, or SSH prompts. Each network operation has a time limit and stops its process tree on cancellation. Disabling `remoteMachines` cancels current jobs and prevents saved jobs from starting until the policy allows them again. Clone staging is removed after a failure or cancellation.
+- Work never happens in the default checkout. A session created through `/api/openchamber/sessions` or the control service in a satellite checkout starts in a new worktree pinned to the fetched default branch commit. A worktree the caller names without a start gets the same commit. If it could not be fetched, the session creation returns 409. A plain `POST /api/session` there, the way every window (web, desktop, phone, a hub's window) starts a new session, gets the same: this server fetches, makes the worktree with its own worktree code (the one `/api/git/worktrees` uses, shared through `shareWorktreeCreation`), waits up to a minute for its setup, and sends the create on to OpenCode in the worktree, so the answer is a session there. A failure (no verified default branch, worktree code not up yet) answers with its status and `satellite_worktree_failed`.
+- `POST /api/openchamber/node/projects/files { directory, files: [{ path, content /* base64 */, mode }] }` writes into a registered project, from a hub token, when `remoteMachineFiles` allows it. Files must be relative, ignored by Git and outside Git metadata. The sender, receiver and worktree copier refuse symlinked components. A read matches the opened file's device and inode to the inspected file and enforces the byte limit while reading. Writes and worktree copies stage into exclusive mode-`0600` files, apply the final permissions, and check the parent's device and inode immediately before and after publication. If the check fails after publication, cleanup unlinks the published entry only if it still names the staged file. The caps are 100 files, 1 MB each and 8 MB together.
+- The carry list lives in the checkout's own Git directory as `openchamber-carried-files.json`. The machine verifies that it can write the list before writing payloads. Paths are relative to the Git checkout so a subfolder project carries its files to the same subfolder of a new worktree. Linked checkouts have separate lists. Reads refuse files with multiple hardlinks because an ignored filename could point to Git metadata. The files are copied before setup only if both checkouts ignore them. The destination's ignore rules are checked again before publication, and existing files are kept.
+
 ## Decisions
+
+### Why satellite worktree creation pins the commit
+
+The satellite has already fetched the default branch through the bounded, noninteractive transport. Passing the resolved commit as a server-only worktree input skips the ordinary source refresh and keeps the checkout on the verified revision if the tracking ref moves. The tracking ref still describes the branch for upstream and parent metadata.
+
+### Why Linux also anchors project file writes to directory handles
+
+Relative paths through Linux's verified `/proc/self/fd` keep staging, publication and cleanup anchored to the same open parent even when its name changes. Where directory-relative operations are unavailable, the server uses the verified parent path and checks its identity again after publication. This detects a late parent change and rolls back a still-identifiable write; it cannot locate a file another local process has moved out of that path.
 
 ### Why slots count root sessions and not every busy session
 
 A subagent runs inside its root's turn and adds little load of its own; counting it would make a machine with one busy agent and three subagents look full. The measured basis for the default is four writing agents on a 10-core, 16 GB laptop, which the memory term gives.
+
+### Why admission stores the idle cursor before sending but answers after
+
+The idle cursor stays the same through a retry even if the first prompt
+already finished. OpenCode accepts caller-generated ids for session
+creation and prompting. Repeating the same ids lets it reconcile a crash
+on either side of admission. OpenCode's native fork generates its own id.
+If a restart happens after a fork was requested but before its id was
+recorded, the machine reports the uncertain fork and submits no prompt.
+Repeating an uncertain fork could create two sessions.
+
+### Why a plain session create is redirected on the machine and not by the composer
+
+Each client starts a session with `POST /api/session` on whichever server it talks to: the hub's window through the hub, a phone paired with the machine, the machine's own window. Making the worktree on the machine, where the checkout is, gives all of them one rule and keeps the rule where it is enforced; a composer change would cover only the windows that run the new UI and would still need the server refusal for every other caller.

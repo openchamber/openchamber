@@ -415,10 +415,11 @@ export const createSessionRuntime = <Client>({
     }
   };
 
-  const getSessionStateSnapshot = () => {
+  const getSessionStateSnapshot = (ownOnly = false) => {
     const result: Record<string, SessionStateSnapshot> = {};
     const now = Date.now();
     for (const [sessionId, data] of sessionStates) {
+      if (ownOnly && isolatedSessionIds.has(sessionId)) continue;
       if (now - data.lastUpdateAt > SESSION_STATE_MAX_AGE_MS) continue;
       result[sessionId] = {
         status: data.status,
