@@ -1,4 +1,5 @@
 import React from 'react';
+import { useChatSessionSelection } from '@/components/chat/chatColumnSession';
 import { useKeybinds } from '@/hooks/useKeybind';
 import { useI18n } from '@/lib/i18n';
 import { shortcutRegistry } from '@/lib/shortcuts';
@@ -19,16 +20,27 @@ import {
   toggleReasoningTraces,
   toggleWorkCurrentSession,
 } from '@/lib/paletteCommands';
+import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
+import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useUIStore } from '@/stores/useUIStore';
 
 export function usePaletteShortcuts(): void {
   const { t } = useI18n();
+  const { files } = useRuntimeAPIs();
+  const { sessionId: currentSessionId } = useChatSessionSelection();
+  const hasActiveProject = useProjectsStore((state) => Boolean(state.getActiveProject()));
   const overviewAvailable = useUIStore((state) => state.overviewFeatureAvailable);
   React.useEffect(
     () => (overviewAvailable ? shortcutRegistry.register('open_overview', () => openOverview()) : undefined),
     [overviewAvailable],
   );
   useKeybinds({
+    find_in_files: () => {
+      const state = useUIStore.getState();
+      if (!files.searchContents || (!currentSessionId && !hasActiveProject)) return false;
+      if (state.isCommandPaletteOpen) state.setCommandPaletteOpen(false);
+      state.setFileContentSearchOpen(true);
+    },
     open_new_worktree_dialog: openNewWorktreeDialog,
     add_project: addProject,
     show_context_usage: showContextUsage,

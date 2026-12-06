@@ -1412,6 +1412,7 @@ export const settingsDict = {
   'settings.openchamber.keyboardShortcuts.action.cycle_thinking_variant.label': '循环思考变体',
   'settings.openchamber.keyboardShortcuts.action.save_file.label': '保存文件',
   'settings.openchamber.keyboardShortcuts.action.find_in_file.label': '查找',
+  'settings.openchamber.keyboardShortcuts.action.find_in_files.label': '在文件中查找',
   'settings.openchamber.keyboardShortcuts.action.permission_allow_once.label': '允许一次',
   'settings.openchamber.keyboardShortcuts.action.permission_allow_always.label': '始终允许',
   'settings.openchamber.keyboardShortcuts.action.permission_deny.label': '拒绝权限',

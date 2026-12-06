@@ -1,13 +1,11 @@
 import React from 'react';
 
 import { Icon } from '@/components/icon/Icon';
-import { FileTypeIcon } from '@/components/icons/FileTypeIcon';
 import type { FileContentSearchMatch } from '@/lib/api/types';
 import { useI18n } from '@/lib/i18n';
-import { matchSegments } from '@/lib/search/matchSegments';
 import { cn } from '@/lib/utils';
-import { MatchHighlight } from '@/components/ui/MatchHighlight';
 
+import { FileContentMatchSummary } from './FileContentMatchSummary';
 import { fileTreeRowStateClassName } from './fileTreeRow';
 import { fileContentMatchKey, type FileContentSearchState } from './useFileContentSearch';
 
@@ -22,13 +20,6 @@ type Props = {
 const Note: React.FC<{ className?: string; children: React.ReactNode }> = ({ className, children }) => (
   <li className={cn('px-2 py-1 typography-meta text-muted-foreground', className)}>{children}</li>
 );
-
-const splitRelativePath = (relativePath: string): { name: string; directory: string } => {
-  const slash = relativePath.lastIndexOf('/');
-  return slash === -1
-    ? { name: relativePath, directory: '' }
-    : { name: relativePath.slice(slash + 1), directory: relativePath.slice(0, slash) };
-};
 
 export const FileContentSearchResults: React.FC<Props> = ({ state, activeMatchKey, onOpen, onDragStart, onDragEnd }) => {
   const { t } = useI18n();
@@ -67,7 +58,6 @@ export const FileContentSearchResults: React.FC<Props> = ({ state, activeMatchKe
   return (
     <>
       {state.matches.map((match) => {
-        const { name, directory } = splitRelativePath(match.relativePath);
         const key = fileContentMatchKey(match);
         const isActive = activeMatchKey === key;
         return (
@@ -80,28 +70,12 @@ export const FileContentSearchResults: React.FC<Props> = ({ state, activeMatchKe
               onDragStart={onDragStart ? (event) => onDragStart(event, match) : undefined}
               onDragEnd={onDragEnd ? (event) => onDragEnd(event, match) : undefined}
               className={cn(
-                'flex w-full flex-col gap-0.5 rounded-md px-2 py-1 text-start transition-colors',
+                'flex w-full rounded-md px-2 py-1 text-start transition-colors',
                 fileTreeRowStateClassName(isActive)
               )}
               title={`${match.relativePath}:${match.line}`}
             >
-              <span className="flex w-full min-w-0 items-center gap-1.5">
-                <FileTypeIcon filePath={match.path} className="size-3.5 flex-shrink-0" />
-                <span className="min-w-0 flex-shrink truncate typography-meta" dir="auto">{name}</span>
-                {directory ? (
-                  <span
-                    className="oc-ui-start-align min-w-0 flex-1 truncate typography-micro text-muted-foreground"
-                    style={{ direction: 'rtl' }}
-                  >
-                    {`‎${directory}‎`}
-                  </span>
-                ) : <span className="flex-1" />}
-                <span className="flex-shrink-0 typography-micro tabular-nums text-muted-foreground">{match.line}</span>
-              </span>
-              <span className="block w-full min-w-0 truncate font-mono typography-micro text-muted-foreground" dir="ltr">
-                {match.cutStart ? '…' : null}
-                <MatchHighlight segments={matchSegments(match.text, match.ranges)} />
-              </span>
+              <FileContentMatchSummary match={match} />
             </button>
           </li>
         );
