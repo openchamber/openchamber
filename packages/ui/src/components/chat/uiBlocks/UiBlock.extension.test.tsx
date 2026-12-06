@@ -19,13 +19,16 @@ Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { configurable: tr
 type Answer = (name: string, text: string) => Promise<void>;
 let frameAnswer: Answer | null = null;
 let frameAnswered: string | null = null;
+let frameArgs: Record<string, string> | null = null;
 const chart = { guestId: 'desk', guestName: 'Desk', name: 'DeskChart', description: 'A chart', args: ['title'], entry: 'chart.html', height: 100, answers: false };
-mock.module('./useExtensionBlocks', () => ({ useExtensionBlocks: () => new Map([[chart.name, chart]]) }));
+const diagram = { guestId: 'viz', guestName: 'Viz', name: 'DeskDiagram', description: 'A diagram', args: ['spec'], entry: 'diagram.html', height: 120, answers: false };
+mock.module('./useExtensionBlocks', () => ({ useExtensionBlocks: () => new Map([[chart.name, chart], [diagram.name, diagram]]) }));
 // The real frame needs a browser; these tests are about what the block does with its answer.
 mock.module('./ExtensionBlockFrame', () => ({
-  ExtensionBlockFrame: ({ answer, answered }: { answer: Answer; answered: string | null }) => {
+  ExtensionBlockFrame: ({ answer, answered, args }: { answer: Answer; answered: string | null; args: Record<string, string> }) => {
     frameAnswer = answer;
     frameAnswered = answered;
+    frameArgs = args;
     return null;
   },
 }));
@@ -68,6 +71,21 @@ describe('a page with an extension frame', () => {
     await draw({ kind: 'page', answered: null, submit: async () => {} });
     expect(send()).toBe(false);
     chart.answers = false;
+  });
+});
+
+describe('the arguments a frame receives', () => {
+  const host: Host = { kind: 'page', answered: null, submit: async () => {} };
+
+  test('a string arrives as written', async () => {
+    await draw(host);
+    expect(frameArgs).toEqual({ title: 'Sales' });
+  });
+
+  test('a JSON value arrives as its JSON text, so an extension that parses JSON keeps working', async () => {
+    const source = 'root = Stack([chart])\nchart = DeskDiagram({direction: "row", nodes: [{id: "a", label: "A"}], edges: []})';
+    await draw(host, source);
+    expect(frameArgs).toEqual({ spec: '{"direction":"row","nodes":[{"id":"a","label":"A"}],"edges":[]}' });
   });
 });
 

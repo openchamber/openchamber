@@ -444,6 +444,7 @@ describe('noteSlot', () => {
 
 describe('extension blocks', () => {
   const extensions = collectExtensionBlocks([{ guestId: 'desk', name: 'DeskChart', description: 'A chart', args: ['title', 'values'], entry: 'b.html' }]);
+  const diagram = collectExtensionBlocks([{ guestId: 'viz', name: 'DeskDiagram', description: 'A diagram', args: ['spec'], entry: 'd.html' }]);
 
   test('a call parses with its arguments under their names', () => {
     const parsed = parseUiBlock('root = Stack([chart])\nchart = DeskChart("Builds", "3,5,8")', true, false, extensions);
@@ -451,6 +452,33 @@ describe('extension blocks', () => {
     const [chart] = childrenOf(parsed.root);
     expect(chart.typeName).toBe('DeskChart');
     expect(chart.props).toMatchObject({ title: 'Builds', values: '3,5,8' });
+  });
+
+  test('a JSON value in place of a string parses, so the block can read the JSON text', () => {
+    const spec = { direction: 'row', nodes: [{ id: 'a', label: 'A' }], edges: [] };
+    const parsed = parseUiBlock(`root = Stack([chart])\nchart = DeskDiagram(${JSON.stringify(spec)})`, true, false, diagram);
+    if (parsed.kind !== 'ready') throw new Error(`expected ready, got ${JSON.stringify(parsed)}`);
+    const [chart] = childrenOf(parsed.root);
+    expect(chart?.props).toEqual({ spec });
+  });
+
+  test('a JSON value with bare keys parses too', () => {
+    const parsed = parseUiBlock('root = Stack([chart])\nchart = DeskDiagram({direction: "row", nodes: [{id: "a", label: "A"}], edges: []})', true, false, diagram);
+    if (parsed.kind !== 'ready') throw new Error(`expected ready, got ${JSON.stringify(parsed)}`);
+    const [chart] = childrenOf(parsed.root);
+    expect(chart?.props).toEqual({ spec: { direction: 'row', nodes: [{ id: 'a', label: 'A' }], edges: [] } });
+  });
+
+  test('a salvaged reply keeps an extension call whose argument is JSON', () => {
+    const parsed = parseUiBlock('root = Stack([bad, chart])\nbad = Text(1)\nchart = DeskDiagram({"nodes": [{"id": "a", "label": "A"}]})', true, true, diagram);
+    if (parsed.kind !== 'ready') throw new Error(`expected ready, got ${JSON.stringify(parsed)}`);
+    expect(childrenOf(parsed.root).map((child) => child.typeName)).toEqual(['DeskDiagram']);
+  });
+
+  test('a wrong value on a catalog component still names its type', () => {
+    const parsed = parseUiBlock('root = Stack([Text(1)])', true, false, extensions);
+    if (parsed.kind !== 'invalid') throw new Error(`expected invalid, got ${parsed.kind}`);
+    expect(parsed.errors.join('\n')).toContain('expects string');
   });
 
   test('it sits inside a card like any other item', () => {
