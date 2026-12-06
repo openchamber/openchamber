@@ -23,8 +23,9 @@ describe('a share the agent wrote outside share', () => {
   // put recipients beside ui. The page showed as an ordinary one, nothing went
   // out, and the agent told the user it had been sent.
   it('refuses recipients beside the page instead of showing it unshared', async () => {
-    const render = createRenderPageAction({ isEnabled: async () => true, pageAnswers: createPageAnswers(), hasUnreadChat: async () => false });
-    await expect(render({ ui: 'root = Text("Which day?")', recipients: ['bee@example.com'] }, {}))
-      .rejects.toThrow('recipients belongs inside share');
+    const page = { ui: 'root = Text("Which day?")', recipients: ['bee@example.com'] };
+    const sharing = (available) => createRenderPageAction({ isEnabled: async () => true, pageAnswers: createPageAnswers(), hasUnreadChat: async () => false, sharePages: { isAvailable: () => available } });
+    await expect(sharing(true)(page, {})).rejects.toThrow('recipients belongs inside share');
+    await expect(sharing(false)(page, {})).rejects.toThrow('enterprise mode');
   });
 });

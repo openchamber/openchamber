@@ -284,6 +284,7 @@ export const createRenderPageAction = ({ isEnabled, pageAnswers, hasUnreadChat, 
   }
   const shareRequested = input.share !== undefined && input.share !== null;
   if (!shareRequested && input.recipients !== undefined) {
+    if (sharePages?.isAvailable() !== true) throw new OpenChamberControlError('Sharing pages is not available in enterprise mode without a relay the policy allows. Nothing was shown or sent', 403, { code: 'enterprise_mode' });
     throw new OpenChamberControlError('recipients belongs inside share: { "share": { "recipients": [...] } }. Nothing was shown or sent', 400);
   }
   const sharing = shareRequested ? sharePages : null;
