@@ -251,6 +251,74 @@ describe("compaction events", () => {
 
     expect(compactions(draft)).toEqual([first, second])
   })
+
+  // An automatic compaction that failed: OpenCode publishes its failure without `inputID` and
+  // stores the record under the id of the started event.
+  const failure = { reason: "auto" as const, error: { type: "aborted", message: "Compaction was aborted" } }
+  const failedRecord = (id = "msg_compact", created = 5): Message => ({
+    id, sessionID: "ses_1", role: "compaction", time: { created }, status: "failed", summary: "", ...failure,
+  })
+  const failed = (created: number): SyncEvent[] => translateWireEvent({
+    id: `evt_fail_${created}`,
+    created,
+    location: { directory: "/repo" },
+    type: "session.compaction.failed",
+    durable: { aggregateID: "ses_1", seq: 1, version: 1 },
+    data: { sessionID: "ses_1", ...failure },
+  })
+  const prompt: Message = { id: "msg_u", sessionID: "ses_1", role: "user", time: { created: 20 } }
+  const reply = assistant({ id: "msg_reply", time: { created: 50 } })
+  const ids = (draft: State) => draft.message.ses_1.map((message) => message.id)
+
+  test("a failed event replayed after later messages adds no second card, and a history refresh keeps none", () => {
+    const history = [assistant(), failedRecord(), prompt, reply]
+    const draft = state({ message: { ses_1: [...history] } })
+
+    for (const event of failed(6)) apply(draft, event)
+
+    expect(draft.message.ses_1).toEqual(history)
+    const refreshed = materializeSessionSnapshots(draft, "ses_1", history.map((info) => ({ info, parts: [] })))
+    expect(refreshed.message.ses_1).toEqual(history)
+  })
+
+  test("a failed event replayed onto the last record of the session adds no second card", () => {
+    const history = [assistant(), failedRecord()]
+    const draft = state({ message: { ses_1: [...history] } })
+
+    for (const event of failed(6)) apply(draft, event)
+
+    expect(draft.message.ses_1).toEqual(history)
+  })
+
+  test("a failed event replayed past a second failed attempt folds into its own attempt", () => {
+    const history = [assistant(), failedRecord(), prompt, reply, failedRecord("msg_compact_2", 60)]
+    const draft = state({ message: { ses_1: [...history] } })
+
+    for (const event of failed(6)) apply(draft, event)
+    for (const event of failed(61)) apply(draft, event)
+
+    expect(draft.message.ses_1).toEqual(history)
+  })
+
+  test("a second failed attempt this client never saw start keeps its own card", () => {
+    const draft = state({ message: { ses_1: [assistant(), failedRecord(), prompt, reply] } })
+
+    for (const event of failed(61)) apply(draft, event)
+
+    expect(ids(draft)).toEqual(["msg_a", "msg_compact", "msg_u", "msg_reply", "msg_fail_61"])
+  })
+
+  test("a failure with another error than the settled record keeps its own card", () => {
+    const draft = state({ message: { ses_1: [assistant(), failedRecord(), prompt, reply] } })
+
+    const other: Message = {
+      id: "msg_fail_6", sessionID: "ses_1", role: "compaction", time: { created: 6 }, status: "failed", summary: "",
+      reason: "auto", error: { type: "unknown", message: "Provider said no" },
+    }
+    apply(draft, { type: "message.updated", properties: { info: other } })
+
+    expect(ids(draft)).toEqual(["msg_a", "msg_compact", "msg_u", "msg_reply", "msg_fail_6"])
+  })
 })
 
 describe("message events", () => {
