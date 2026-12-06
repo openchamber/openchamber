@@ -29,6 +29,7 @@ type TrackerAuthStore = {
 const EMPTY_ENTRY: TrackerAuthEntry = { status: null, isLoading: false, hasChecked: false };
 
 const inFlight = new Map<TrackerProviderId, Promise<TrackerAuthStatusWithError | null>>();
+const followUp = new Set<TrackerProviderId>();
 let authGeneration = 0;
 
 export const useTrackerAuthStore = create<TrackerAuthStore>((set, get) => {
@@ -44,7 +45,10 @@ export const useTrackerAuthStore = create<TrackerAuthStore>((set, get) => {
       if (!trackers) return current.status;
       if (current.hasChecked && !options?.force) return current.status;
       const pending = inFlight.get(provider);
-      if (pending) return pending;
+      if (pending) {
+        if (options?.force) followUp.add(provider);
+        return pending;
+      }
 
       const generation = authGeneration;
       patch(provider, { isLoading: true });
@@ -64,8 +68,12 @@ export const useTrackerAuthStore = create<TrackerAuthStore>((set, get) => {
           });
           return null;
         }
-      })().finally(() => {
+      })().then(async (status) => {
         if (inFlight.get(provider) === request) inFlight.delete(provider);
+        if (followUp.delete(provider) && generation === authGeneration) {
+          return get().refreshStatus(trackers, provider, { force: true });
+        }
+        return status;
       });
       inFlight.set(provider, request);
       return request;
@@ -77,6 +85,7 @@ export const useTrackerAuthStore = create<TrackerAuthStore>((set, get) => {
     resetForRuntimeSwitch: () => {
       authGeneration += 1;
       inFlight.clear();
+      followUp.clear();
       set({ entries: {} });
     },
   };
