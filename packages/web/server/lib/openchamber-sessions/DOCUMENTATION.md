@@ -59,9 +59,9 @@ This module owns server-side session creation, dispatch, forking, archive and me
 
 ## Decisions
 
-### Why a remote create tracks prompt admission
+### Why a remote create keeps the session after a failed prompt
 
-The session ID and directory survive a rejected initial prompt. A rejection from OpenCode or an error before submission lets the machine unwind the launch. A lost admission response could leave a running turn, and auxiliary work can fail after admission, so both cases preserve ownership and result delivery.
+The session ID and directory survive a failed initial prompt, so the hub can still name and nest the session. The machine frees the slot and drops the follower but keeps the owner, as a local operator child keeps its parent. Tracking whether OpenCode admitted a prompt whose answer was lost was rejected as too much machinery for a localhost failure: such a prompt counts as not dispatched, and its result does not come back (known residual).
 
 ### Why an extension link carries its owner
 

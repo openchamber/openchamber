@@ -34,7 +34,7 @@ import { applyForkInheritance, listForkMessages } from './fork-inheritance.js';
 import { createOpenCodeClient as defaultCreateOpenCodeClient } from './opencode-client.js';
 import { createSessionMetadataStore, createOpenCodeSessionMetadata, isSessionNotFound, type SessionMetadata, type MetadataDecider } from './session-metadata-store.js';
 import { compareAndSetSessionMetadata, registerConditionalMetadataRoute, setSessionMetadata } from './session-metadata-route.js';
-import { createSession, detachRemoteSessionOwner, type CreateSessionOptions } from './create-session.js';
+import { createSession, type CreateSessionOptions } from './create-session.js';
 import { dispatchInitialPrompt, type InitialPromptResult } from './initial-prompt.js';
 import { mayBeReloading, readCatalogListing } from './catalog-reload.js';
 import { findCatalogModel, isMissingFromCatalog, isModelHidden, requireListedDefault, resolveFallbackModel } from './catalog-models.js';
@@ -192,7 +192,6 @@ interface DispatchInput extends SessionSelectionInput {
   goalInput: Extract<GoalInput, { ok: true }>;
   clearResponseStyle?: boolean;
   promptedBySessionId?: string | null;
-  onAdmission?: (state: 'unknown' | 'admitted') => void;
 }
 interface DispatchResult extends Selection, InitialPromptResult {
   model: ModelSelection;
@@ -865,7 +864,6 @@ export const createOpenChamberSessionService = (dependencies: SessionServiceDepe
     reuseSessionSelection = false,
     clearResponseStyle = true,
     promptedBySessionId = null,
-    onAdmission,
   }: DispatchInput): Promise<DispatchResult> => {
     let { model, agent, variant } = await selectForSession({
       client, sessionID, directory, projectId, requestedModel, requestedAgent, requestedVariant, reuseSessionSelection,
@@ -943,13 +941,11 @@ export const createOpenChamberSessionService = (dependencies: SessionServiceDepe
 
     if (resolvedCommand) {
       try {
-        onAdmission?.('unknown');
         await client.session.command({
           sessionID,
           name: resolvedCommand.command,
           text: resolvedCommand.arguments || '',
         });
-        onAdmission?.('admitted');
       } catch (error) {
         throw markGoalPartial(error);
       }
@@ -960,10 +956,8 @@ export const createOpenChamberSessionService = (dependencies: SessionServiceDepe
         if (promptedBySessionId) {
           promptInput.metadata = { openchamber: { promptedBy: await readPromptOrigin(client, promptedBySessionId) } };
         }
-        onAdmission?.('unknown');
         const sent = await client.session.prompt(promptInput);
         landedMessageID = asNonEmptyString(sent?.id);
-        if (landedMessageID) onAdmission?.('admitted');
         if (goalInput.enabled) {
           await client.session.synthetic({
             sessionID,
@@ -1217,7 +1211,7 @@ export const createOpenChamberSessionService = (dependencies: SessionServiceDepe
     onCreated();
 
     const dispatch = await dispatchInitialPrompt(selection, beforePrompt && (() => beforePrompt(sessionID)),
-      prompt ? (onAdmission) => dispatchPrompt({
+      prompt ? () => dispatchPrompt({
         client,
         baseUrl,
         authHeaders,
@@ -1230,7 +1224,6 @@ export const createOpenChamberSessionService = (dependencies: SessionServiceDepe
         requestedAgent: selection.agent,
         requestedVariant: selection.variant,
         promptedBySessionId: asNonEmptyString(payload.promptedBySessionId),
-        onAdmission,
       }) : undefined);
 
     const result: CreateResult = {
@@ -1246,7 +1239,6 @@ export const createOpenChamberSessionService = (dependencies: SessionServiceDepe
     if (prompt && dispatch.agent) result.agent = dispatch.agent;
     if (dispatch.variant) result.variant = dispatch.variant;
     if (dispatch.promptError) result.promptError = dispatch.promptError;
-    if (dispatch.promptAdmission) result.promptAdmission = dispatch.promptAdmission;
     if (goalInput.enabled) result.goalEnabled = true;
     if (goalInput.tokenBudget) result.goalTokenBudget = goalInput.tokenBudget;
     if (startDirectoryFallback) result.startDirectoryFallback = startDirectoryFallback;
@@ -1508,8 +1500,6 @@ export const createOpenChamberSessionService = (dependencies: SessionServiceDepe
 
   return {
     create,
-    detachRemoteOwner: (sessionID: string, owner: NonNullable<CreateSessionOptions['remoteOwner']>) =>
-      detachRemoteSessionOwner(clientFor(), sessionID, owner, (decide) => updateMetadata(sessionID, decide)),
     resolveDirectory,
     projectPathFor,
     archive,

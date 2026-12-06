@@ -16,8 +16,8 @@ const CLONE_URL = 'git@github.com:acme/app.git';
 const HUB = 'hub-server-id-0000000000';
 
 const COMMIT = '1234567890abcdef1234567890abcdef12345678';
-const SOURCE = { ref: 'refs/remotes/origin/main', commit: COMMIT, prefix: '' };
-const setup = async ({ clone = async () => ({ ok: true }), fetch = async () => ({ ok: true, ...SOURCE }), known = [], isBlocked } = {}) => {
+const SOURCE = { ref: 'refs/remotes/origin/main', commit: COMMIT };
+const setup = async ({ clone = async () => ({ ok: true }), fetch = async (_directory, _identity, _signal, pinStart) => ({ ok: true, prefix: '', start: pinStart ? SOURCE : null }), known = [], isBlocked } = {}) => {
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'openchamber-satellite-'));
   directories.push(dataDir);
   const root = path.join(dataDir, 'projects');
@@ -70,7 +70,7 @@ describe('satellite projects on a machine', () => {
     expect(registerProject).toHaveBeenCalledWith(path.join(root, 'app'), 'app');
     expect(entry).toMatchObject({ identity: IDENTITY, state: 'ready', directory: path.join(root, 'app').replace(/\\/g, '/'), error: null });
     expect(entry.fetchedAt).toBe(new Date(1_000_000).toISOString());
-    expect(git.fetch).toHaveBeenCalledTimes(1);
+    expect(git.fetch.mock.calls.map((call) => call[3])).toEqual([false]);
 
     const next = timers.at(-1);
     expect(next.milliseconds).toBe(SATELLITE_FETCH_INTERVAL_MS);
@@ -156,35 +156,29 @@ describe('satellite projects on a machine', () => {
   });
 
   it('does not start persisted work while blocked and aborts work when policy changes', async () => {
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
-    try {
-      let blocked = false;
-      let signal;
-      const fixture = await setup({
-        isBlocked: () => blocked,
-        clone: async (_url, _directory, active) => {
-          signal = active;
-          return new Promise((resolve) => active.addEventListener('abort', () => resolve({ ok: false, message: 'cancelled' }), { once: true }));
-        },
-      });
-      const { satellites, make, git, timers } = fixture;
-      await satellites.start();
-      await satellites.apply(HUB, [{ identity: IDENTITY, cloneUrl: CLONE_URL }]);
-      await vi.waitFor(() => expect(signal).toBeDefined());
-      blocked = true;
-      await vi.advanceTimersByTimeAsync(1_000);
-      expect(signal.aborted).toBe(true);
-      expect(satellites.status()).toEqual([]);
-      expect(timers).toHaveLength(0);
-      satellites.close();
-      const restarted = make();
-      await restarted.start();
-      expect(git.clone).toHaveBeenCalledTimes(1);
-      expect(restarted.status()).toEqual([]);
-      restarted.close();
-    } finally {
-      vi.useRealTimers();
-    }
+    let blocked = false;
+    let signal;
+    const { satellites, make, git, timers } = await setup({
+      isBlocked: () => blocked,
+      clone: async (_url, _directory, active) => {
+        signal = active;
+        return new Promise((resolve) => active.addEventListener('abort', () => resolve({ ok: false, message: 'cancelled' }), { once: true }));
+      },
+    });
+    await satellites.start();
+    await satellites.apply(HUB, [{ identity: IDENTITY, cloneUrl: CLONE_URL }]);
+    await vi.waitFor(() => expect(signal).toBeDefined());
+    blocked = true;
+    satellites.policyChanged();
+    expect(signal.aborted).toBe(true);
+    expect(satellites.status()).toEqual([]);
+    await vi.waitFor(() => expect(timers).toHaveLength(0));
+    satellites.close();
+    const restarted = make();
+    await restarted.start();
+    expect(git.clone).toHaveBeenCalledTimes(1);
+    expect(restarted.status()).toEqual([]);
+    restarted.close();
   });
 });
 
@@ -201,7 +195,7 @@ describe('sessions on a satellite project', () => {
     await expect(satelliteWorktreeInput(checkout, { mode: 'new', name: 'fix', startRef: 'origin/release' }, { satellites })).resolves.toEqual({ mode: 'new', name: 'fix', startRef: 'origin/release' });
     await expect(satelliteWorktreeInput(checkout, { mode: 'existing', name: 'pr', existingBranch: 'origin/pr' }, { satellites })).resolves.toEqual({ mode: 'existing', name: 'pr', existingBranch: 'origin/pr' });
     await expect(satelliteWorktreeInput('/work/other', null, { satellites })).resolves.toBeNull();
-    expect(git.fetch).toHaveBeenCalledTimes(0);
+    expect(git.fetch.mock.calls.map((call) => call[3])).toEqual([true]);
   });
 
   it('get a new worktree from origin/<default branch>, made by the machine and ready, when a plain session starts in the main folder', async () => {
@@ -211,14 +205,15 @@ describe('sessions on a satellite project', () => {
     const checkout = path.join(root, 'app');
     const create = vi.fn(async () => ({ path: '/home/me/worktrees/app/work-1' }));
     const waitReady = vi.fn(async () => undefined);
+    const startIn = async (directory, worktreeRoot) => path.join(worktreeRoot, path.relative(checkout, directory));
 
-    await expect(satelliteSessionDirectory(path.join(checkout, 'src'), { satellites, create, waitReady })).resolves.toBe('/home/me/worktrees/app/work-1');
+    await expect(satelliteSessionDirectory(path.join(checkout, 'src'), { satellites, create, waitReady, startIn })).resolves.toBe(path.join('/home/me/worktrees/app/work-1', 'src'));
     expect(create).toHaveBeenCalledWith(checkout, { mode: 'new', startRef: SOURCE.ref, [RESOLVED_WORKTREE_START_COMMIT]: COMMIT });
     expect(waitReady).toHaveBeenCalledWith('/home/me/worktrees/app/work-1');
 
     create.mockClear();
-    await expect(satelliteSessionDirectory('/work/other', { satellites, create, waitReady })).resolves.toBeNull();
-    await expect(satelliteSessionDirectory(checkout, { satellites: null, create, waitReady })).resolves.toBeNull();
+    await expect(satelliteSessionDirectory('/work/other', { satellites, create, waitReady, startIn })).resolves.toBeNull();
+    await expect(satelliteSessionDirectory(checkout, { satellites: null, create, waitReady, startIn })).resolves.toBeNull();
     expect(create).not.toHaveBeenCalled();
     expect(git.topLevel).toHaveBeenCalled();
   });
@@ -247,6 +242,7 @@ describe('sessions on a satellite project', () => {
     });
     await satellites.apply(HUB, [{ identity: IDENTITY, cloneUrl: CLONE_URL }]);
     await settle(satellites);
+    await satelliteWorktreeInput(path.join(root, 'app'), null, { satellites });
     git.fetch.mockClear();
     clock += 31_000;
     await satelliteWorktreeInput(path.join(root, 'app'), null, { satellites });

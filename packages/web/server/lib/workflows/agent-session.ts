@@ -253,10 +253,8 @@ export const createWorkflowAgentSessions = ({
     try {
       const client = await getClient(directory);
       await client.session.interrupt({ sessionID: sessionId });
-      return true;
     } catch (error) {
       console.warn(`[workflows] could not interrupt agent session ${sessionId}:`, hasErrorMessage(error) ? error.message ?? error : error);
-      return isSessionNotFound(error);
     }
   };
 
@@ -269,14 +267,12 @@ export const createWorkflowAgentSessions = ({
     await client.session.update({ sessionID: sessionId, permissions: readOnlyAgentRules(permissions, allowTools) });
   };
 
-  const start: AgentSessions['start'] = async ({ directory, parentSessionId, runId = '', remoteOwner, defaults, forkFromSessionId, createId, existingForkId, beforeFork, title, agent, model, allowTools = [], readOnly = false, text, signal, onSession, onPrompt, admission }) => {
+  const start: AgentSessions['start'] = async ({ directory, parentSessionId, runId = '', remoteOwner, defaults, forkFromSessionId, createId, existingForkId, title, agent, model, allowTools = [], readOnly = false, text, signal, onSession, onPrompt, admission }) => {
     const client = await getClient(directory);
     let modelRef = model ? parseModelRef(model) : null;
     if (model && !modelRef) throw new OpenChamberControlError(`model must be provider/model or provider/model#variant, got ${model}`, 400, { code: 'invalid_workflow_model' });
     if (forkFromSessionId) {
       const source = sessionSchema.parse(await client.session.get({ sessionID: forkFromSessionId }));
-      if (signal.aborted) throw new WorkflowAgentStopped();
-      if (!existingForkId) await beforeFork?.();
       if (signal.aborted) throw new WorkflowAgentStopped();
       const created = sessionSchema.parse(existingForkId
         ? await client.session.get({ sessionID: existingForkId })

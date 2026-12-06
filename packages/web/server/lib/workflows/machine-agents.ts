@@ -5,14 +5,13 @@ import { failureCode } from '../nodes/errors.js';
 import { parseNodeKey } from '../nodes/paths.js';
 import { OpenChamberControlError } from '../openchamber-control/error.js';
 import type { JsonValue } from '../shared/json-values.js';
-import { WorkflowAgentStopped } from './agent-session.js';
+import { WORKFLOW_PARKED, WorkflowAgentStopped } from './agent-session.js';
 import { isWorkflowSchema } from './contracts.js';
 import type { AgentPlacement, WorkflowAgentSessions, WorkflowSchema, WorkflowTurnOutcome } from './contracts.js';
 
 export const MACHINE_AGENT_PATH = '/api/openchamber/node/workflow-agent';
 export const REARM_MS = 60_000;
 export const SLOT_RETRY_MS = 10_000;
-const ARRIVED_LIMIT = 500;
 
 const idSchema = z.string().min(1).max(200);
 const addressSchema = z.object({ runId: idSchema, agentKey: idSchema, directory: z.string().min(1), schema: z.custom<WorkflowSchema>(isWorkflowSchema).optional() });
@@ -47,7 +46,6 @@ export interface MachineAgentPort {
   candidates: (input: { target: WorkTarget; directory: string; model: string | null }) => Promise<(AgentPlacement | null)[]>;
   call: (nodeId: string, request: MachineAgentRequest) => Promise<JsonValue>;
   drain: (nodeId: string) => void;
-  isKnown?: (nodeId: string) => Promise<boolean>;
 }
 
 const turnUsageSchema = z.object({
@@ -69,11 +67,9 @@ export const agentTurnKey = (sessionId: string, afterIdleId: string | null) => `
 
 const startedSchema = z.object({ sessionId: z.string().min(1), afterIdleId: z.string().nullable() });
 const promptedSchema = z.object({ afterIdleId: z.string().nullable() });
-const cancelledSchema = z.object({ cancelled: z.literal(true) });
 const usageAnswerSchema = z.object({ gone: z.boolean(), read: turnUsageSchema });
 const ADMISSION_REFUSALS = new Set([
-  'no_free_slot', 'workflow_request_conflict', 'workflow_schema_unavailable', 'workflow_fork_uncertain',
-  'workflow_admission_cancelled', 'invalid_workflow_model', 'invalid_request', 'no_transit',
+  'no_free_slot', 'workflow_schema_unavailable', 'invalid_workflow_model', 'invalid_request', 'no_transit',
   'hub_only', 'node_refused', 'node_removed', 'refused_by_policy', 'enterprise_mode',
 ]);
 
@@ -105,7 +101,6 @@ export function createWorkflowAgentRouter({ local, machines, rearmMs = REARM_MS,
   rearmMs?: number;
   slotRetryMs?: number;
 }): WorkflowAgentSessions {
-  const arrived = new Map<string, WorkflowTurnOutcome>();
   const waiters = new Map<string, Set<() => void>>();
 
   const portOf = () => {
@@ -128,14 +123,24 @@ export function createWorkflowAgentRouter({ local, machines, rearmMs = REARM_MS,
     }
   };
 
-  const admit = async <Receipt,>(nodeId: string, request: MachineAgentRequest, signal: AbortSignal, schema: z.ZodType<Receipt>) => {
+  const cancelAdmission = (nodeId: string, { directory, requestId }: { directory: string; requestId: string }) => {
+    void portOf().call(nodeId, { action: 'workflow-agent.cancel-admission', input: { directory, requestId } }).catch((error: Error) => {
+      console.warn(`[workflows] could not cancel workflow request ${requestId} on machine ${nodeId}:`, error.message);
+    });
+  };
+
+  const admit = async <Receipt,>(nodeId: string, request: Extract<MachineAgentRequest, { action: 'workflow-agent.start' | 'workflow-agent.follow-up' }>, signal: AbortSignal, schema: z.ZodType<Receipt>) => {
+    const stopped = () => {
+      if (signal.reason !== WORKFLOW_PARKED) cancelAdmission(nodeId, request.input);
+      return new WorkflowAgentStopped();
+    };
     for (;;) {
-      if (signal.aborted) throw new WorkflowAgentStopped();
+      if (signal.aborted) throw stopped();
       try {
         const result = schema.safeParse(await callUntilAbort(nodeId, request, signal));
         if (result.success) return result.data;
       } catch (error) {
-        if (signal.aborted) throw new WorkflowAgentStopped();
+        if (signal.aborted) throw stopped();
         const code = failureCode(error);
         if (error instanceof OpenChamberControlError && code && ADMISSION_REFUSALS.has(code)) throw error;
       }
@@ -143,15 +148,8 @@ export function createWorkflowAgentRouter({ local, machines, rearmMs = REARM_MS,
     }
   };
 
-  const takeTurn = (nodeId: string, turn: string, outcome: WorkflowTurnOutcome) => {
-    const key = `${nodeId}:${turn}`;
-    arrived.delete(key);
-    arrived.set(key, outcome);
-    for (const oldest of arrived.keys()) {
-      if (arrived.size <= ARRIVED_LIMIT) break;
-      arrived.delete(oldest);
-    }
-    for (const wake of waiters.get(key) ?? []) wake();
+  const takeTurn = (nodeId: string, turn: string) => {
+    for (const wake of waiters.get(`${nodeId}:${turn}`) ?? []) wake();
   };
 
   const nextWake = (turn: string, signal: AbortSignal) => new Promise<boolean>((resolve) => {
@@ -172,15 +170,12 @@ export function createWorkflowAgentRouter({ local, machines, rearmMs = REARM_MS,
     signal.addEventListener('abort', onAbort, { once: true });
   });
 
-  const waitTurn = async (nodeId: string, turn: string, rearm: () => Promise<JsonValue>, signal: AbortSignal, readDelivered?: () => WorkflowTurnOutcome | undefined) => {
+  const waitTurn = async (nodeId: string, turn: string, rearm: () => Promise<JsonValue>, signal: AbortSignal, readDelivered: () => WorkflowTurnOutcome | undefined) => {
     const key = `${nodeId}:${turn}`;
     for (;;) {
       if (signal.aborted) throw new WorkflowAgentStopped();
-      const ready = readDelivered?.() ?? arrived.get(key);
-      if (ready) {
-        arrived.delete(key);
-        return ready;
-      }
+      const ready = readDelivered();
+      if (ready) return ready;
       if (await nextWake(key, signal) || signal.aborted) continue;
       await rearm().catch(() => undefined);
       machines()?.drain(nodeId);
@@ -209,25 +204,13 @@ export function createWorkflowAgentRouter({ local, machines, rearmMs = REARM_MS,
     };
     if (input.agent) request.agent = input.agent;
     if (input.model) request.model = input.model;
-    await input.beforeStart?.(nodeId);
-    let started;
-    try {
-      started = await admit(nodeId, { action: 'workflow-agent.start', input: request }, input.signal, startedSchema);
-    } catch (error) {
-      if (failureCode(error) === 'no_free_slot') await input.onSlotRefused?.();
-      throw error;
-    }
+    const started = await admit(nodeId, { action: 'workflow-agent.start', input: request }, input.signal, startedSchema);
     await input.onSession(started.sessionId);
     await input.onPrompt?.(started.afterIdleId);
     machines()?.drain(nodeId);
     const rearm = () => portOf().call(nodeId, { action: 'workflow-agent.attach', input: { ...address, requestId, sessionId: started.sessionId, afterIdleId: started.afterIdleId } });
     const { sessionId, afterIdleId } = started;
     return { sessionId, outcome: await waitTurn(nodeId, agentTurnKey(sessionId, afterIdleId), rearm, input.signal, () => input.readDelivered?.(sessionId, afterIdleId)) };
-  };
-
-  const startLocal = async (input: StartInput) => {
-    await input.beforeStart?.(null);
-    return local.start(input);
   };
 
   const withPermit = async <Result,>(input: StartInput, nodeId: string | null, start: () => Promise<Result>) => {
@@ -247,19 +230,13 @@ export function createWorkflowAgentRouter({ local, machines, rearmMs = REARM_MS,
       const retryPlacement = previous !== undefined;
       previous = undefined;
       for (const placement of candidates) {
-        if (!placement) return withPermit(input, null, () => startLocal(input));
+        if (!placement) return withPermit(input, null, () => local.start(input));
         const machine = onMachine(placement.directory);
         if (!machine) continue;
         try {
           return await withPermit(input, machine.nodeId, async () => {
             await input.onPlaced?.(placement);
-            return startOn(machine.nodeId, machine.path, {
-              ...input,
-              onSlotRefused: async () => {
-                await input.onPlaced?.(null);
-                await input.onSlotRefused?.();
-              },
-            });
+            return startOn(machine.nodeId, machine.path, input);
           });
         } catch (error) {
           if (failureCode(error) !== 'no_free_slot') throw error;
@@ -281,7 +258,7 @@ export function createWorkflowAgentRouter({ local, machines, rearmMs = REARM_MS,
         }
       }
     }
-    if (!input.target || input.target.kind === 'local') return startLocal(input);
+    if (!input.target || input.target.kind === 'local') return local.start(input);
     return placeAndStart(input.target, input);
   };
 
@@ -303,7 +280,7 @@ export function createWorkflowAgentRouter({ local, machines, rearmMs = REARM_MS,
     const rearm = () => portOf().call(machine.nodeId, { action: 'workflow-agent.attach', input: { ...address, requestId: input.requestId, sessionId: input.sessionId, afterIdleId: input.afterIdleId } });
     await rearm().catch(() => undefined);
     machines()?.drain(machine.nodeId);
-    return waitTurn(machine.nodeId, agentTurnKey(input.sessionId, input.afterIdleId), rearm, input.signal);
+    return waitTurn(machine.nodeId, agentTurnKey(input.sessionId, input.afterIdleId), rearm, input.signal, () => input.readDelivered?.(input.sessionId, input.afterIdleId));
   };
 
   const interrupt: WorkflowAgentSessions['interrupt'] = async (directory, sessionId) => {
@@ -311,22 +288,9 @@ export function createWorkflowAgentRouter({ local, machines, rearmMs = REARM_MS,
     if (!machine) return local.interrupt(directory, sessionId);
     try {
       await portOf().call(machine.nodeId, { action: 'workflow-agent.interrupt', input: { directory: machine.path, sessionId } });
-      return true;
     } catch (error) {
       console.warn(`[workflows] could not interrupt agent session ${sessionId} on machine ${machine.nodeId}:`, error instanceof Error ? error.message : error);
-      return false;
     }
-  };
-
-  const cancelAdmission: NonNullable<WorkflowAgentSessions['cancelAdmission']> = async (directory, requestId) => {
-    const machine = onMachine(directory);
-    if (!machine) throw new Error('Cancelling workflow admission requires a machine directory');
-    cancelledSchema.parse(await portOf().call(machine.nodeId, { action: 'workflow-agent.cancel-admission', input: { directory: machine.path, requestId } }));
-  };
-
-  const admissionMachineKnown: NonNullable<WorkflowAgentSessions['admissionMachineKnown']> = async (directory) => {
-    const machine = onMachine(directory);
-    return machine ? await machines()?.isKnown?.(machine.nodeId) ?? true : true;
   };
 
   const askUsage = async (directory: string, sessionId: string) => {
@@ -345,5 +309,5 @@ export function createWorkflowAgentRouter({ local, machines, rearmMs = REARM_MS,
     return (await askUsage(input.directory, input.sessionId).catch(() => null))?.gone === true;
   };
 
-  return { ...local, start, followUp, attach, interrupt, cancelAdmission, admissionMachineKnown, readUsage, sessionGone, takeTurn };
+  return { ...local, start, followUp, attach, interrupt, readUsage, sessionGone, takeTurn };
 }

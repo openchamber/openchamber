@@ -189,9 +189,7 @@ export const registerWorkflowRoutes = (app: Application, runtime: WorkflowServic
 
   app.delete<unknown, { runId: string }>('/api/openchamber/workflows/:runId', async (req, res) => {
     try {
-      const input: Parameters<typeof runtime.remove>[0] = { runId: req.params.runId };
-      if (req.query.force === 'true') input.force = true;
-      return res.json(await runtime.remove(input));
+      return res.json(await runtime.remove({ runId: req.params.runId }));
     } catch (error) {
       const controlError = asControlError(error, 'Could not delete the workflow run');
       return res.status(controlError.statusCode).json({ error: controlError.message });

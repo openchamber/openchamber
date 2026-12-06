@@ -20,10 +20,11 @@ const withDirectory = (url: string, directory: string) => {
 };
 
 const createLocationSchema = z.object({ location: z.object({ directory: z.string().min(1) }).passthrough() }).passthrough();
+const createBodySchema = z.object({ location: z.object({}).passthrough().optional() }).passthrough();
 
-const pointRequestAt = (req: Request, worktree: string, inBody: boolean) => {
-  const body = createLocationSchema.safeParse(req.body);
-  if (inBody && body.success) req.body = { ...body.data, location: { ...body.data.location, directory: worktree } };
+const pointRequestAt = (req: Request, worktree: string) => {
+  const body = createBodySchema.safeParse(req.body).data ?? {};
+  req.body = { ...body, location: { ...body.location, directory: worktree } };
   if (new URL(req.url, 'http://local').searchParams.has('directory')) {
     req.url = withDirectory(req.url, worktree);
     req.originalUrl = withDirectory(req.originalUrl || req.url, worktree);
@@ -103,13 +104,7 @@ export function registerSatelliteRoutes(app: Application, { satellites, hubOf, i
       res.status(404).json({ error: 'That folder is not a project on this machine', code: 'project_not_found' });
       return;
     }
-    res.json(await writeProjectFiles(parsed.data, {
-      isIgnored,
-      git,
-      checkPolicy: () => {
-        if (isFilesBlocked()) throw new ProjectFilesError('enterprise_mode', filesBlockedMessage, 403);
-      },
-    }));
+    res.json(await writeProjectFiles(parsed.data, { isIgnored, git }));
   }));
 
   app.post('/api/session', express.json({ limit: '64kb' }), (req, res, next) => {
@@ -120,7 +115,7 @@ export function registerSatelliteRoutes(app: Application, { satellites, hubOf, i
       return;
     }
     void startSessionWorktree(directory).then((worktree) => {
-      if (worktree) pointRequestAt(req, worktree, named !== null);
+      if (worktree) pointRequestAt(req, worktree);
       next();
     }, (error: Error) => {
       const statusCode = error instanceof OpenChamberControlError ? Number(error.statusCode) || 500 : 500;

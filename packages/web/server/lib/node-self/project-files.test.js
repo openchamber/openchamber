@@ -112,36 +112,13 @@ describe('project files a hub sends', () => {
     await expect(fs.access(path.join(worktree, 'apps/.env.new'))).rejects.toThrow();
   });
 
-  it('only carries ignored files and rechecks the worktree rules right before publication', async () => {
+  it('only carries files the new worktree ignores', async () => {
     const { project, worktree } = await repository();
     const relative = 'apps/.env';
     await writeProjectFiles({ directory: project, files: [{ path: relative, content: base64('fixture') }] }, ignoredAll);
-    const ignoreFile = path.join(worktree, 'apps/.gitignore');
-    const payload = path.join(worktree, relative);
-    await fs.writeFile(ignoreFile, '');
+    await fs.writeFile(path.join(worktree, 'apps/.gitignore'), '');
     await carryProjectFiles(project, worktree, runGitCommand);
-    await expect(fs.access(payload)).rejects.toThrow();
-
-    await fs.writeFile(ignoreFile, '.env\n');
-    const open = fs.open;
-    const staged = vi.spyOn(fs, 'open').mockImplementation(async (target, flags, mode) => {
-      const handle = await open(target, flags, mode);
-      if (flags === 'wx') {
-        const chmod = handle.chmod.bind(handle);
-        handle.chmod = async (permissions) => {
-          await chmod(permissions);
-          await fs.writeFile(ignoreFile, '');
-        };
-      }
-      return handle;
-    });
-    try {
-      await carryProjectFiles(project, worktree, runGitCommand, { warn: () => undefined });
-      expect(await fs.readFile(ignoreFile, 'utf8')).toBe('');
-      await expect(fs.access(payload)).rejects.toThrow();
-    } finally {
-      staged.mockRestore();
-    }
+    await expect(fs.access(path.join(worktree, relative))).rejects.toThrow();
   });
 
   it('does not read or carry a hardlink to repository metadata through an ignored filename', async () => {
@@ -178,18 +155,23 @@ describe('project files a hub sends', () => {
     const moved = `${parent}-moved`;
     await fs.mkdir(parent);
     await fs.writeFile(path.join(outside, '.env'), 'original');
-    let checks = 0;
-    const isIgnored = async () => {
-      if (++checks === 2) {
+    const open = fs.open;
+    let staged = 0;
+    const swap = vi.spyOn(fs, 'open').mockImplementation(async (target, flags, mode) => {
+      const handle = await open(target, flags, mode);
+      if (flags === 'wx' && ++staged === 2) {
         await fs.rename(parent, moved);
         await fs.symlink(outside, parent, 'dir');
       }
-      return true;
-    };
-    await expect(writeProjectFiles({ directory: project, files: [{ path: 'apps/config/.env', content: base64('fixture') }] }, { ...ignoredAll, isIgnored }))
-      .rejects.toMatchObject({ code: 'path_outside_project' });
+      return handle;
+    });
+    try {
+      await expect(writeProjectFiles({ directory: project, files: [{ path: 'apps/config/.env', content: base64('fixture') }] }, ignoredAll))
+        .rejects.toMatchObject({ code: 'path_outside_project' });
+    } finally {
+      swap.mockRestore();
+    }
     expect(await fs.readFile(path.join(outside, '.env'), 'utf8')).toBe('original');
-    await expect(fs.access(path.join(moved, '.env'))).rejects.toThrow();
     expect(await fs.readdir(moved)).toEqual([]);
   });
 

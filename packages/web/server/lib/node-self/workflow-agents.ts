@@ -1,6 +1,5 @@
 import crypto from 'node:crypto';
 
-import { ClientError } from '@opencode/client';
 import express from 'express';
 import { z } from 'zod';
 
@@ -60,15 +59,13 @@ export interface NodeWorkflowAgentsOptions {
 export const turnEntryId = (hub: string, turn: string) => `msg_${crypto.createHash('sha256').update(`${hub}\n${turn}`).digest('hex').slice(0, 40)}`;
 
 const failure = (error: Error): WorkflowTurnOutcome => ({ state: 'error', text: '', errorMessage: error.message });
-const hash = (value: string) => crypto.createHash('sha256').update(value).digest('hex');
-const storageKey = (hub: string, requestId: string) => hash(JSON.stringify([hub, requestId]));
+const storageKey = (hub: string, requestId: string) => crypto.createHash('sha256').update(JSON.stringify([hub, requestId])).digest('hex');
 const cancelledAdmission = () => new OpenChamberControlError('The hub cancelled this workflow admission', 409, { code: 'workflow_admission_cancelled' });
 
 export function createNodeWorkflowAgents({ dataDir, sessions, holdAnswer, outbox, reserveSlot, schemaEnabled, now = Date.now, logger = console }: NodeWorkflowAgentsOptions) {
   const armed = new Map<string, AbortController>();
-  const pendingWatches = new Map<string, AbortController>();
   const controllers = new Set<AbortController>();
-  const admitting = new Map<string, { fingerprint: string; ready: Promise<AdmissionReceipt>; controller: AbortController }>();
+  const admitting = new Map<string, { ready: Promise<AdmissionReceipt>; controller: AbortController }>();
 
   const holdSchemaAnswer = (sessionId: string, schema: WorkflowSchema | undefined, file: TurnFile | null) => {
     if (!schema || !file) return () => undefined;
@@ -110,9 +107,7 @@ export function createNodeWorkflowAgents({ dataDir, sessions, holdAnswer, outbox
   const follow = (turn: Turn, { sessionId, afterIdleId }: AdmissionReceipt, controller: AbortController, running: Promise<WorkflowTurnOutcome>, file: TurnFile | null, release: () => void) => {
     const key = agentTurnKey(sessionId, afterIdleId);
     const watch = watchKey(turn.hub, sessionId, afterIdleId);
-    const admission = turn.requestId && storageKey(turn.hub, turn.requestId);
     armed.set(watch, controller);
-    if (admission) pendingWatches.set(admission, controller);
     controllers.add(controller);
     void running
       .catch((error: Error) => (error instanceof WorkflowAgentStopped || controller.signal.aborted ? null : failure(error)))
@@ -127,7 +122,6 @@ export function createNodeWorkflowAgents({ dataDir, sessions, holdAnswer, outbox
       .catch((error: Error) => logger.warn?.(`[node-self] the result of workflow agent ${sessionId} could not be kept: ${error.message}`))
       .finally(() => {
         if (armed.get(watch) === controller) armed.delete(watch);
-        if (admission && pendingWatches.get(admission) === controller) pendingWatches.delete(admission);
         controllers.delete(controller);
       });
   };
@@ -158,12 +152,10 @@ export function createNodeWorkflowAgents({ dataDir, sessions, holdAnswer, outbox
     follow(turn, receipt, signal, sessions.attach({ ...receipt, directory: turn.directory, signal: signal.signal }), file, release);
   };
 
-  const runAdmission = async (request: AdmissionRequest, caller: HubCaller, key: string, fingerprint: string, signal: AbortController) => {
+  const runAdmission = async (request: AdmissionRequest, caller: HubCaller, key: string, signal: AbortController) => {
     const { input } = request;
     const file = await openMachineWorkflowTurn(dataDir, key);
-    if (await file.isCancelled() || signal.signal.aborted) throw cancelledAdmission();
     const prior = file.saved;
-    if (prior && prior.fingerprint !== fingerprint) throw new OpenChamberControlError('This workflow request ID already belongs to another prompt', 409, { code: 'workflow_request_conflict' });
     const turn: Turn = {
       hub: caller.hub, runId: input.runId, agentKey: input.agentKey, directory: input.directory,
       title: request.action === 'workflow-agent.start' ? request.input.title : '', schema: input.schema, requestId: input.requestId,
@@ -173,24 +165,20 @@ export function createNodeWorkflowAgents({ dataDir, sessions, holdAnswer, outbox
       watchTurn(turn, receipt, file);
       return receipt;
     }
-    if (!prior && input.schema && !await schemaEnabled()) {
+    if (!prior?.sessionId && input.schema && !await schemaEnabled()) {
       throw new OpenChamberControlError('This machine needs Workflows enabled to accept a workflow agent with a schema answer', 409, { code: 'workflow_schema_unavailable' });
-    }
-    if (prior?.forkStarted && !prior.sessionId) {
-      throw new OpenChamberControlError('OpenCode may have created this fork before the machine restarted. Its prompt was not started.', 409, { code: 'workflow_fork_uncertain' });
     }
     const reservation = request.action === 'workflow-agent.start' && request.input.requireSlot && !prior?.sessionId ? await reserveSlot() : null;
     let sessionId = request.action === 'workflow-agent.follow-up' ? request.input.sessionId : prior?.sessionId;
     let release = () => {};
     try {
-      if (!prior) await file.update({ fingerprint, sessionId, directory: input.directory });
       if (signal.signal.aborted) throw cancelledAdmission();
       const admission: PromptAdmission = {
         id: `msg_${key}`,
         afterIdleId: prior?.afterIdleId,
         beforePrompt: async (afterIdleId) => {
           if (!sessionId) throw new Error('The workflow prompt has no session');
-          if (prior?.afterIdleId === undefined) await file.update({ afterIdleId });
+          if (prior?.afterIdleId === undefined) await file.update({ sessionId, afterIdleId });
           release = holdSchemaAnswer(sessionId, input.schema, file);
         },
       };
@@ -204,7 +192,6 @@ export function createNodeWorkflowAgents({ dataDir, sessions, holdAnswer, outbox
           forkFromSessionId: request.input.forkFromSessionId,
           createId: `ses_${key}`,
           existingForkId: prior?.sessionId,
-          beforeFork: () => file.update({ forkStarted: true }),
           title: request.input.title,
           agent: request.input.agent,
           model: request.input.model,
@@ -228,39 +215,23 @@ export function createNodeWorkflowAgents({ dataDir, sessions, holdAnswer, outbox
       release();
       reservation?.release();
       controllers.delete(signal);
-      if (signal.signal.aborted) {
-        if (signal.signal.reason !== WORKFLOW_PARKED && sessionId && error instanceof ClientError) {
-          await sessions.interrupt(input.directory, sessionId);
-        }
-        throw cancelledAdmission();
-      }
-      if (error instanceof ClientError && (error.reason === 'Transport' || error.reason === 'MalformedResponse')) {
-        throw new OpenChamberControlError('The machine lost its connection to OpenCode during workflow admission', 503, { code: 'workflow_admission_unconfirmed' });
-      }
+      if (signal.signal.aborted) throw cancelledAdmission();
       throw error;
     }
   };
 
   const admit = (request: AdmissionRequest, caller: HubCaller) => {
     const key = storageKey(caller.hub, request.input.requestId);
-    const fingerprint = hash(JSON.stringify(request));
     const pending = admitting.get(key);
-    if (pending) {
-      if (pending.fingerprint !== fingerprint) throw new OpenChamberControlError('This workflow request ID already belongs to another prompt', 409, { code: 'workflow_request_conflict' });
-      return pending.ready;
-    }
+    if (pending) return pending.ready;
     const admissionController = new AbortController();
-    const ready = runAdmission(request, caller, key, fingerprint, admissionController).finally(() => admitting.delete(key));
-    admitting.set(key, { ready, fingerprint, controller: admissionController });
+    const ready = runAdmission(request, caller, key, admissionController).finally(() => admitting.delete(key));
+    admitting.set(key, { ready, controller: admissionController });
     return ready;
   };
 
   const attach = async (input: AttachInput, caller: HubCaller) => {
     const file = input.requestId ? await openMachineWorkflowTurn(dataDir, storageKey(caller.hub, input.requestId)) : null;
-    if (await file?.isCancelled()) throw cancelledAdmission();
-    if (file && (!file.saved?.admitted || file.saved.sessionId !== input.sessionId || file.saved.afterIdleId !== input.afterIdleId)) {
-      throw new OpenChamberControlError('This workflow request has not admitted that turn', 409, { code: 'workflow_turn_not_admitted' });
-    }
     const turn: Turn = { hub: caller.hub, runId: input.runId, agentKey: input.agentKey, directory: input.directory, title: '', schema: input.schema, requestId: input.requestId };
     watchTurn(turn, input, file);
     return { armed: true };
@@ -273,19 +244,9 @@ export function createNodeWorkflowAgents({ dataDir, sessions, holdAnswer, outbox
 
   const cancelAdmission = async (input: CancellationInput, caller: HubCaller) => {
     const key = storageKey(caller.hub, input.requestId);
-    const file = await openMachineWorkflowTurn(dataDir, key);
-    await file.cancel();
     admitting.get(key)?.controller.abort();
-    pendingWatches.get(key)?.abort();
-    const current = await openMachineWorkflowTurn(dataDir, key);
-    if (current.saved?.sessionId) {
-      const sessionId = current.saved.sessionId;
-      const directory = current.saved.directory ?? input.directory;
-      const interrupted = await sessions.interrupt(directory, sessionId);
-      if (!interrupted && !await sessions.sessionGone({ directory, sessionId, signal: AbortSignal.timeout(15_000) })) {
-        throw new OpenChamberControlError('The machine could not confirm that OpenCode stopped the workflow agent', 503, { code: 'workflow_cancellation_unconfirmed' });
-      }
-    }
+    const sessionId = (await openMachineWorkflowTurn(dataDir, key)).saved?.sessionId;
+    if (sessionId) await sessions.interrupt(input.directory, sessionId);
     return { cancelled: true };
   };
 
@@ -320,7 +281,6 @@ export function createNodeWorkflowAgents({ dataDir, sessions, holdAnswer, outbox
     for (const each of controllers) each.abort(WORKFLOW_PARKED);
     controllers.clear();
     armed.clear();
-    pendingWatches.clear();
   };
 
   return { execute, close };

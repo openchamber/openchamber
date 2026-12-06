@@ -26,7 +26,7 @@ const deliveredTurnOf = (entry: OutboxEntry, nodeId: string): DeliveredTurn | nu
   const { turn, requestId, errorMessage, answer, usage } = fields.data;
   const outcome: DeliveredTurn['outcome'] = { state: entry.metadata.state, text: entry.text, errorMessage };
   if (answer) outcome.answer = answer;
-  return { entryId: entry.id, nodeId, requestId, runId: entry.recipient.runId, agentKey: entry.recipient.agentKey, turn, outcome, usage };
+  return { nodeId, requestId, runId: entry.recipient.runId, agentKey: entry.recipient.agentKey, turn, outcome, usage };
 };
 
 export const workflowAgentResults = (receive: (turn: DeliveredTurn) => Promise<boolean>): WorkflowAgentResults => async (entry, node) => {
@@ -80,7 +80,6 @@ export function createMachineAgentPort({ host, delegation, autoSources, localNam
   };
 
   return {
-    isKnown: async (nodeId) => (await host.known()).some((node) => node.id === nodeId),
     candidates: async ({ target, directory, model }) => {
       if (host.isBlocked()) throw new OpenChamberControlError('The administrator turned off other machines', 403, { code: 'enterprise_mode' });
       if (target.kind === 'local') return [null];

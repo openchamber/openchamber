@@ -18,7 +18,6 @@ export interface SlotReservation {
 interface Held {
   at: number;
   sessionId: string | null;
-  claim?: string;
 }
 
 export function createSlotReservations({ now = Date.now, holdMs = SLOT_HOLD_MS }: { now?: () => number; holdMs?: number } = {}) {
@@ -33,31 +32,22 @@ export function createSlotReservations({ now = Date.now, holdMs = SLOT_HOLD_MS }
     return held.size;
   };
 
-  const reserve = (readFree: () => Promise<{ total: number; free: number }>, claim?: string) => {
+  const reserve = (readFree: () => Promise<{ total: number; free: number }>) => {
     const run = queue.then(async (): Promise<SlotReservation> => {
       const slots = await readFree();
-      let reservation = claim ? [...held].find((entry) => entry.claim === claim) : undefined;
-      if (!reservation) {
-        if (slots.free <= 0) throw new NoFreeSlotError(slots.total);
-        reservation = { at: now(), sessionId: null };
-        if (claim) reservation.claim = claim;
-        held.add(reservation);
-      }
-      const active = reservation;
+      if (slots.free <= 0) throw new NoFreeSlotError(slots.total);
+      const reservation: Held = { at: now(), sessionId: null };
+      held.add(reservation);
       return {
-        bind: (sessionId) => { active.sessionId = sessionId; },
-        release: () => { held.delete(active); },
+        bind: (sessionId) => { reservation.sessionId = sessionId; },
+        release: () => { held.delete(reservation); },
       };
     });
     queue = run.catch(() => undefined);
     return run;
   };
 
-  const release = (claim: string) => {
-    for (const reservation of held) if (reservation.claim === claim) held.delete(reservation);
-  };
-
-  return { reserve, outstanding, release };
+  return { reserve, outstanding };
 }
 
 export type SlotReservations = ReturnType<typeof createSlotReservations>;

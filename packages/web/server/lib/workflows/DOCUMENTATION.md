@@ -205,25 +205,18 @@ turn again writes nothing new.
 
 The hub checkpoints the machine placement before dispatch. The prompt
 request id derives from the saved run, run attempt, agent key and turn
-number. A schema correction's text and turn number are saved before it
-is sent too. A lost admission response repeats the same request on that
+number, so a schema correction resent after a hub restart carries the same
+id and text. A lost admission response repeats the same request on that
 machine, including when a response ends before the receipt can be read.
-When the run stops before its admission receipt is complete, the hub stores
-the machine directory and request id in the run file. It retries that
-cancellation until the machine confirms it, including after a hub restart.
-The Stop response waits for the stop intent and pending request ids to be
-saved. Losing contact with a registered machine keeps the cancellation
-pending. If its id leaves the registry, the hub logs and drops that
-cancellation. Retention keeps pending cancellations; an explicit
-`DELETE /api/openchamber/workflows/:runId?force=true` abandons them, as
-the UI's Delete action does.
+When the run stops while a start or follow-up is still being admitted, the
+router sends `workflow-agent.cancel-admission` with that request id once;
+the machine aborts the admission and interrupts the session it made.
 A machine with Workflows off refuses new schema agents before
 starting a session, since its OpenCode would not have the answer tool.
 
 The hub's outbox reader hands such an entry to `receiveAgentTurn`, which saves
-it in the agent record (`delivered`) and only then answers. Concurrent
-receipts for the same entry wait for that write; a failed write leaves the
-entry retryable. A late redelivery of a previous turn cannot replace the
+it in the agent record (`delivered`) and only then answers; a failed write
+leaves the record as it was and the entry unacknowledged. A late redelivery of a previous turn cannot replace the
 turn the run is awaiting. An agent attached again after a restart takes a
 saved turn that matches its session and idle record. If that result arrived
 before the start response, repeating the admission recovers the receipt it
@@ -237,11 +230,24 @@ when none is free waits ten seconds and asks again, until the run stops.
 The run's concurrency limit applies separately to each machine and to this
 computer. A refused start releases its permit before waiting for a machine
 slot, so a full machine cannot stall agents placed elsewhere.
-The separate run-wide start budget holds a provisional place during a
-machine admission attempt. The session acknowledgement commits that charge
-and keeps the session id while replay finishes saving the idle cursor.
-A refusal or cancellation before acknowledgement releases the provisional
-place. Local starts charge the budget when they begin making a session.
+A machine agent stays queued while it waits for a slot and charges the
+run-wide start budget when the machine answers with its session; a local
+agent charges it when it begins making its session.
+
+Known residuals (double faults this code does not cover):
+
+- Stop while the machine is unreachable or the hub restarts before the
+  machine got `cancel-admission`: the cancellation is not retried, so an
+  agent admitted in that window runs its turn to the end.
+- A cancellation that reaches the machine before the start it cancels
+  (reordered requests) does not prevent that start.
+- A schema correction whose turn ends before the hub saved its admission
+  receipt, followed by a hub restart, waits for a turn the machine already
+  reported.
+- A machine crash in the moment between OpenCode forking a session and the
+  machine saving the fork's id leaves an unused fork; the retry forks again.
+- Parallel machine agents check the run's start budget before placement, so
+  near the cap they can pass it by the number admitted at once.
 
 ## Declared args
 

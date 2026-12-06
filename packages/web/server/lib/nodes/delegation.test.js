@@ -45,7 +45,6 @@ const createFakeMachine = ({ total = 1, promptDispatched = true, sendDispatched 
     reserveSlot: status.reserveSlot,
     register: async (entry) => { registered.push(entry); return { id: entry.sessionId }; },
     unregister: async () => {},
-    detach: async (id) => { delete sessions.find((session) => session.id === id).options.remoteOwner; },
     readSession: async (id) => ({ metadata: { openchamber: { kind: 'operator-child', remoteOwner: sessions.find((session) => session.id === id)?.options.remoteOwner } } }),
     archive: async () => ({ failedIds: [] }),
   });
@@ -59,10 +58,7 @@ const createFakeMachine = ({ total = 1, promptDispatched = true, sendDispatched 
       const status = statusErrors.get(body.input.sessionId);
       if (status === 404) return answer(404, { error: `Session not found: ${body.input.sessionId}`, code: 'session_not_found' });
       if (status === 503) return answer(503, { error: 'OpenCode is restarting' });
-      return answer(200, {
-        sessionId: body.input.sessionId, directory: '/srv/app', sessionStatus: { type: 'busy' },
-        ownerSessionId: sessions.find(({ id }) => id === body.input.sessionId)?.options.remoteOwner?.sessionId ?? null,
-      });
+      return answer(200, { sessionId: body.input.sessionId, directory: '/srv/app', sessionStatus: { type: 'busy' } });
     }
     try {
       if (body.action === 'session.send') {
@@ -154,10 +150,6 @@ describe('starting a session on a machine', () => {
     expect(machine.sessions[1].options.remoteOwner).toBeUndefined();
     expect(machine.registered).toEqual([expect.objectContaining({ sessionId: once.sessionId, follow: false })]);
     expect(hub.delegations.ownedBy('ses_parent').map((entry) => entry.sessionId)).toEqual([silent.sessionId]);
-    delete machine.sessions[0].options.remoteOwner;
-    const listed = await hub.work.route('session.list', { mine: true }, hub.context, async () => ({ sessions: [] }));
-    expect(listed.sessions).toEqual([]);
-    expect(hub.delegations.find(ISLAND.id, silent.sessionId)).toBeNull();
   });
 
   it('starts returning results from a silent owned child when its parent requests it on send', async () => {
@@ -185,7 +177,6 @@ describe('starting a session on a machine', () => {
     expect(listed.sessions.map(({ id, status }) => ({ id, status }))).toEqual([{ id: unknown.sessionId, status: { type: 'unknown' } }]);
     expect(hub.delegations.find(ISLAND.id, gone.sessionId)).toBeNull();
     expect(hub.delegations.find(ISLAND.id, unknown.sessionId)).not.toBeNull();
-    expect(hub.delegations.openFor(ISLAND.id).map(({ sessionId }) => sessionId)).toContain(gone.sessionId);
   });
 
   it('finds the project folder by its git identity, records the delegation before it answers, and names the machine', async () => {
@@ -235,12 +226,12 @@ describe('starting a session on a machine', () => {
     expect(hub.machines[ISLAND.id].controlCalls.every((call) => call.input.requireSlot === true)).toBe(true);
   });
 
-  it('does not promise an automatic result when remote create or send failed to submit the prompt', async () => {
+  it('keeps an owned child whose prompt was not submitted, without promising a result on create or send', async () => {
     const hub = await createHub({ machines: { [ISLAND.id]: createFakeMachine({ promptDispatched: false }) } });
     const result = await hub.work.route('session.create', { prompt: 'Fix it', ownWork: true, target: { kind: 'auto' } }, hub.context, hub.here);
     expect(result).toMatchObject({ sessionId: 'ses_island1', directory: `/nodes/${ISLAND.id}/srv/app`, promptDispatched: false, resultDelivery: { status: 'not-scheduled' } });
-    expect(hub.delegations.find(ISLAND.id, result.sessionId)).toBeNull();
-    await hub.delegations.add({ nodeId: ISLAND.id, sessionId: result.sessionId, parentSessionId: 'ses_parent', recipient: { kind: 'session', sessionId: 'ses_parent' } });
+    expect(hub.delegations.find(ISLAND.id, result.sessionId)).toMatchObject({ parentSessionId: 'ses_parent', returnResult: false });
+    expect(hub.delegations.openFor(ISLAND.id)).toEqual([]);
     await expect(hub.work.route('session.send', { sessionId: result.sessionId, prompt: 'Again', returnResult: true }, hub.context, hub.here))
       .resolves.toMatchObject({ promptDispatched: false, resultDelivery: { status: 'not-scheduled' } });
   });

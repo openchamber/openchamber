@@ -252,7 +252,6 @@ export function createDispatchResultsRuntime({
   let stopped = false;
 
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
-  const ownerChecks = new Set<string>();
   const failures = new Map<string, number>();
   const settleChecks = new Map<string, number>();
   const ticking = new Set<string>();
@@ -565,15 +564,10 @@ export function createDispatchResultsRuntime({
     if (stopped || pendingFor(sessionId).length === 0) return;
     if (ticking.has(sessionId)) return arm(sessionId);
     ticking.add(sessionId);
-    const checkOwner = ownerChecks.delete(sessionId);
-    const retry = () => {
-      if (checkOwner && pendingFor(sessionId).length > 0) ownerChecks.add(sessionId);
-      retryLater(sessionId);
-    };
     try {
       for (const entry of pendingFor(sessionId)) if (entry.outgoing) await sendFollowed(entry, '', []);
       const watched = await readWatchedSession(sessionId);
-      if (watched === null) return retry();
+      if (watched === null) return retryLater(sessionId);
       if (watched.kind !== 'deleted') await releaseBeforeDropping(sessionId, watched);
       if (watched.kind !== 'deleted') {
         const following = new Set(pendingFor(sessionId).filter((entry) => entry.follow).map((entry) => entry.id));
@@ -665,7 +659,7 @@ export function createDispatchResultsRuntime({
       }
     } catch (error) {
       console.warn(`[dispatch-results] delivering the result of ${sessionId} failed:`, (hasMessage(error) ? error.message : undefined) ?? error);
-      retry();
+      retryLater(sessionId);
     } finally {
       ticking.delete(sessionId);
     }
@@ -702,10 +696,7 @@ export function createDispatchResultsRuntime({
     if (payload.type === 'session.metadata.updated') {
       const { sessionID, metadata } = payload.properties;
       const owner = ownerKeyOfSession({ metadata });
-      if (pendingFor(sessionID).some((entry) => entry.remoteOwner && entry.follow && ownerKeyOf(entry) !== owner)) {
-        ownerChecks.add(sessionID);
-        arm(sessionID);
-      }
+      if (pendingFor(sessionID).some((entry) => entry.remoteOwner && entry.follow && ownerKeyOf(entry) !== owner)) arm(sessionID);
       return;
     }
 
@@ -732,10 +723,9 @@ export function createDispatchResultsRuntime({
       settleChecks.delete(sessionId);
       arm(sessionId);
     } else {
+      clearTimer(sessionId);
       const pending = pendingFor(sessionId);
       for (const entry of pending) nothingRunsSince.delete(entry.id);
-      if (ownerChecks.has(sessionId) || pending.some((entry) => entry.closing && entry.outgoing)) return;
-      clearTimer(sessionId);
       const deadlines = pending.flatMap((entry) => (entry.held ? [entry.held.since + WAIT_LIMIT_MS - now()] : []));
       if (deadlines.length > 0) arm(sessionId, Math.min(waitCheckMs, ...deadlines));
     }
@@ -771,17 +761,13 @@ export function createDispatchResultsRuntime({
     if (!entry) return;
     entries.delete(id);
     await persist([id]);
-    if (pendingFor(entry.sessionId).length === 0) {
-      ownerChecks.delete(entry.sessionId);
-      clearTimer(entry.sessionId);
-    }
+    if (pendingFor(entry.sessionId).length === 0) clearTimer(entry.sessionId);
   };
 
   const stop = () => {
     stopped = true;
     for (const timer of timers.values()) clearTimeout(timer);
     timers.clear();
-    ownerChecks.clear();
   };
 
   return {

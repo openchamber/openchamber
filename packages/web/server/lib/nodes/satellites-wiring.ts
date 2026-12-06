@@ -4,13 +4,14 @@ import path from 'node:path';
 
 import { z } from 'zod';
 
-import { REMOTE_MACHINE_FILES_BLOCKED_ERROR, REMOTE_MACHINES_BLOCKED_ERROR, areRemoteMachineFilesBlocked, areRemoteMachinesBlocked } from '../enterprise-mode.js';
-import { getRemotes, resolveWorktreeTopLevel, runGitCommand, waitForActiveWorktreeBootstrap } from '../git/service.js';
+import { REMOTE_MACHINE_FILES_BLOCKED_ERROR, REMOTE_MACHINES_BLOCKED_ERROR, areRemoteMachineFilesBlocked, areRemoteMachinesBlocked, watchEnterprisePolicy } from '../enterprise-mode.js';
+import { getRemotes, resolveWorktreeTopLevel, runGitCommand, validateWorktreeDirectory, waitForActiveWorktreeBootstrap } from '../git/service.js';
 import type { NodeProject } from '../node-self/projects.js';
 import { readIgnoredProjectFile, relativeProjectPath } from '../node-self/project-files.js';
 import type { HubCaller } from '../node-self/routes.js';
 import { registerSatelliteRoutes } from '../node-self/satellite-routes.js';
-import { createSatellites, fetchSatelliteBeforeStart, satelliteSessionDirectory, setActiveSatellites } from '../node-self/satellite.js';
+import { createSatellites, satelliteSessionDirectory, setActiveSatellites } from '../node-self/satellite.js';
+import { createStartDirectoryResolver } from '../openchamber-sessions/worktree-start-directory.js';
 import { createProjectIdFromPath } from '../projects/project-id.js';
 import type { Application, ExpressFactory, Request } from '../shared/http-contracts.js';
 import type { JsonValue } from '../event-stream/contracts.js';
@@ -20,11 +21,10 @@ import { failureCode } from './errors.js';
 import type { NodeLiveStatus } from './host.js';
 import type { NodeRecord } from './registry.js';
 import type { StreamAnswer, StreamRequest } from './transport.js';
-import { registerSatelliteBindingRoutes, suggestsSatelliteFile } from './satellites-routes.js';
+import { registerSatelliteBindingRoutes } from './satellites-routes.js';
 import { satelliteGit } from './satellites-git.js';
 import { SatelliteError, createSatelliteBindings } from './satellites.js';
 
-const MAX_LISTED_FILES = 2_000;
 const MAX_ANSWER_BYTES = 1024 * 1024;
 
 const answerSchema = z.object({ error: z.string(), code: z.string().optional() }).passthrough();
@@ -53,8 +53,7 @@ const isIgnored = async (root: string, relative: string) => (await runGitCommand
 export const listIgnoredFiles = async (directory: string) => {
   const result = await runGitCommand(directory, ['ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--', '.', ':(exclude,glob)**/node_modules/**', ':(exclude,glob)**/.venv/**', ':(exclude,glob)**/target/**'], { timeoutMs: 5_000 });
   if (!result.success) throw new SatelliteError('files_unavailable', 'Could not list ignored files in this project');
-  const files = result.stdout.split('\0').filter((entry) => relativeProjectPath(entry) === entry);
-  return [...files.filter(suggestsSatelliteFile), ...files.filter((entry) => !suggestsSatelliteFile(entry))].slice(0, MAX_LISTED_FILES);
+  return result.stdout.split('\0').filter((entry) => relativeProjectPath(entry) === entry);
 };
 
 const parseAnswer = (text: string): JsonValue | null => {
@@ -82,6 +81,10 @@ const callerOf = (request: (nodeId: string, call: StreamRequest) => Promise<Stre
 };
 
 const SETUP_WAIT_MS = 60_000;
+
+const resolveStartDirectory = createStartDirectoryResolver({ resolveWorktreeTopLevel, validateWorktreeDirectory });
+
+export const satelliteStartDirectory = async (directory: string, worktreeRoot: string) => (await resolveStartDirectory({ projectPath: directory, worktreeRoot })).directory;
 
 const waitForSetup = (worktree: string) => new Promise<void>((resolve) => {
   const timer = setTimeout(resolve, SETUP_WAIT_MS);
@@ -147,26 +150,30 @@ export function createSatelliteRuntime<Settings>({ dataDir, readSettings, update
   });
 
   setActiveSatellites(machine);
+  let stopPolicyWatch: () => void = () => undefined;
 
   return {
     status: machine.status,
     observe: (nodeId: string, reconnected = false) => {
-      if (areRemoteMachinesBlocked()) return;
       void bindings.reconcile(nodeId, reconnected).catch(() => console.warn(`[nodes] the satellite list could not be reconciled for machine ${nodeId}`));
     },
     forget: bindings.forget,
     views: bindings.views,
     hooks: {
       stateOf: bindings.stateOf,
-      fetchBeforeStart: async (directory: string) => { await fetchSatelliteBeforeStart(directory); },
+      fetchBeforeStart: async (directory: string) => { await machine.fetchBeforeStart(directory); },
     },
     registerRoutes: (app: Application, express: ExpressFactory) => {
-      registerSatelliteRoutes(app, { satellites: machine, hubOf, isFilesBlocked: areRemoteMachineFilesBlocked, filesBlockedMessage: REMOTE_MACHINE_FILES_BLOCKED_ERROR, isIgnored, isProjectRoot: isProjectDirectory, git: runGitCommand, startSessionWorktree: (directory) => satelliteSessionDirectory(directory, { satellites: machine, waitReady: waitForSetup }) });
+      registerSatelliteRoutes(app, { satellites: machine, hubOf, isFilesBlocked: areRemoteMachineFilesBlocked, filesBlockedMessage: REMOTE_MACHINE_FILES_BLOCKED_ERROR, isIgnored, isProjectRoot: isProjectDirectory, git: runGitCommand, startSessionWorktree: (directory) => satelliteSessionDirectory(directory, { satellites: machine, waitReady: waitForSetup, startIn: satelliteStartDirectory }) });
       registerSatelliteBindingRoutes(app, { express, getBindings: () => (areRemoteMachinesBlocked() ? null : bindings), blockedMessage: REMOTE_MACHINES_BLOCKED_ERROR, listIgnoredFiles, isProjectDirectory });
     },
-    start: async () => { await Promise.all([machine.start(), bindings.start()]); },
+    start: async () => {
+      stopPolicyWatch = watchEnterprisePolicy({ onChange: machine.policyChanged });
+      await Promise.all([machine.start(), bindings.start()]);
+    },
     close: () => {
       closed = true;
+      stopPolicyWatch();
       machine.close();
       setActiveSatellites(null);
     },

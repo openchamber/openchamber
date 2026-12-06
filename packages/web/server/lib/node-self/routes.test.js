@@ -7,7 +7,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { registerOpenChamberControlRoutes } from '../openchamber-control/routes.js';
 import { createDispatchOutboxStore } from './outbox.js';
-import { createNodeStatusReader } from './status.js';
 import { registerNodeSelfRoutes } from './routes.js';
 
 const HUBS = { 'Bearer oc_client_a': { hub: 'hub-a-server-id-000000', hubLabel: 'Laptop' }, 'Bearer oc_client_b': { hub: 'hub-b-server-id-000000', hubLabel: 'Desktop' } };
@@ -24,11 +23,6 @@ const createApp = async () => {
   directories.push(dataDir);
   const outbox = createDispatchOutboxStore({ dataDir });
   const writeSlotSetting = vi.fn(async () => undefined);
-  const status = createNodeStatusReader({
-    readServerId: async () => 'server', readName: () => 'machine', version: '1', platform: 'linux',
-    readSlotSetting: async () => 1, machine: () => ({ cores: 2, totalMemoryBytes: 1 }),
-    readSessionStates: () => ({}), readSessionParent: async () => null, readModels: async () => [],
-  });
   const app = express();
   registerNodeSelfRoutes(app, {
     readStatus: async () => ({ slots: { total: 2, busy: 0, free: 2 } }),
@@ -37,7 +31,6 @@ const createApp = async () => {
     hubOf,
     outbox,
     writeSlotSetting,
-    changeSlotClaim: async (hub, id, release) => release ? status.releaseSlot(hub, id) : status.claimSlot(hub, id),
   });
   return { app, outbox, writeSlotSetting, dataDir };
 };
@@ -71,22 +64,6 @@ describe('what a machine answers a hub about the results it holds', () => {
     await request(app).put('/api/openchamber/node/slots').set('authorization', 'Bearer oc_client_a').send({ total: 3 }).expect(200);
     expect(writeSlotSetting).toHaveBeenCalledTimes(1);
     expect(writeSlotSetting).toHaveBeenCalledWith(3);
-  });
-
-  it('claims the last slot for only one draft and releases it only for the hub that holds it', async () => {
-    const { app } = await createApp();
-    const claim = (sessionId, hub, release = false) => request(app).post('/api/openchamber/node/slot-claim')
-      .set('authorization', `Bearer oc_client_${hub}`).send({ sessionId, release });
-    const first = 'ses_00000000001';
-    const second = 'ses_00000000002';
-    const answers = await Promise.all([claim(first, 'a'), claim(second, 'a')]);
-    expect(answers.map(({ status }) => status).toSorted()).toEqual([200, 409]);
-    const winner = answers[0].status === 200 ? first : second;
-    const loser = winner === first ? second : first;
-    await claim(winner, 'b', true).expect(200);
-    await claim(loser, 'a').expect(409);
-    await claim(winner, 'a', true).expect(200);
-    await claim(loser, 'a').expect(200);
   });
 
   it('serves pages bounded by UTF-8 bytes and ack count in insertion order', async () => {

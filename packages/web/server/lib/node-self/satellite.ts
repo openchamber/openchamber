@@ -28,7 +28,7 @@ export type GitOutcome<Success extends object = object> = ({ ok: true } & Succes
 
 export interface SatelliteGit {
   clone: (cloneUrl: string, directory: string, signal: AbortSignal) => Promise<GitOutcome>;
-  fetch: (directory: string, identity: string, signal: AbortSignal) => Promise<GitOutcome<{ commit: string; ref: string; prefix: string }>>;
+  fetch: (directory: string, identity: string, signal: AbortSignal, pinStart: boolean) => Promise<GitOutcome<{ prefix: string; start: { commit: string; ref: string } | null }>>;
   identityOf: (directory: string) => Promise<string | null>;
   topLevel: (directory: string) => Promise<string | null>;
 }
@@ -61,7 +61,8 @@ interface Entry {
   timer: ReturnType<typeof setTimeout> | null;
   running: Promise<void> | null;
   controller: AbortController | null;
-  source: { commit: string; ref: string; prefix: string } | null;
+  prefix: string | null;
+  start: { commit: string; ref: string; at: number } | null;
   registered: boolean;
 }
 
@@ -94,8 +95,6 @@ export function createSatellites({ storeFile, projectsRoot, knownProjects, regis
   let store: Store = { version: 1, hubs: {}, clones: {} };
   let writes: Promise<unknown> = Promise.resolve();
   let closed = false;
-  let policyTimer: ReturnType<typeof setInterval> | null = null;
-  let wasBlocked = isBlocked();
 
   const persist = (edit: (current: Store) => Store) => {
     const saved = writes.then(async () => {
@@ -115,7 +114,7 @@ export function createSatellites({ storeFile, projectsRoot, knownProjects, regis
   };
 
   const schedule = (entry: Entry) => {
-    if (closed || isBlocked()) return;
+    if (closed) return;
     if (entry.timer) clearTimer(entry.timer);
     entry.timer = setTimer(() => {
       entry.timer = null;
@@ -154,8 +153,6 @@ export function createSatellites({ storeFile, projectsRoot, knownProjects, regis
         entry.error = null;
         onChange();
         await fs.promises.mkdir(path.dirname(directory), { recursive: true });
-        if (isBlocked()) return false;
-        signal.throwIfAborted();
         const cloned = await git.clone(entry.project.cloneUrl, directory, signal);
         signal.throwIfAborted();
         if (!cloned.ok) {
@@ -165,7 +162,6 @@ export function createSatellites({ storeFile, projectsRoot, knownProjects, regis
       }
     }
     signal.throwIfAborted();
-    if (isBlocked()) return false;
     if (entry.directory !== directory) {
       entry.directory = directory;
       const checkout = directory;
@@ -178,29 +174,30 @@ export function createSatellites({ storeFile, projectsRoot, knownProjects, regis
     return true;
   };
 
-  const fetchNow = async (entry: Entry, signal: AbortSignal) => {
-    if (!entry.directory || isBlocked()) return;
-    const fetched = await git.fetch(entry.directory, entry.project.identity, signal);
+  const fetchNow = async (entry: Entry, signal: AbortSignal, pinStart: boolean) => {
+    if (!entry.directory) return;
+    const fetched = await git.fetch(entry.directory, entry.project.identity, signal, pinStart);
     signal.throwIfAborted();
     if (fetched.ok) {
       entry.state = 'ready';
       entry.error = null;
       entry.fetchedAt = now();
-      entry.source = { commit: fetched.commit, ref: fetched.ref, prefix: fetched.prefix };
+      entry.prefix = fetched.prefix;
+      if (fetched.start) entry.start = { ...fetched.start, at: now() };
     } else {
       fail(entry, fetched.message);
-      entry.source = null;
+      entry.start = null;
     }
   };
 
-  const refresh = (entry: Entry) => {
+  const refresh = (entry: Entry, pinStart = false) => {
     if (closed || isBlocked()) return Promise.resolve();
     if (entry.running) return entry.running;
     const controller = new AbortController();
     entry.controller = controller;
     entry.running = (async () => {
       try {
-        if (await ensureCheckout(entry, controller.signal)) await fetchNow(entry, controller.signal);
+        if (await ensureCheckout(entry, controller.signal)) await fetchNow(entry, controller.signal, pinStart);
       } catch (error) {
         if (!controller.signal.aborted) fail(entry, error instanceof Error ? error.message : String(error));
       } finally {
@@ -217,7 +214,7 @@ export function createSatellites({ storeFile, projectsRoot, knownProjects, regis
 
   const wanted = () => {
     const byIdentity = new Map<string, SatelliteProject>();
-    for (const projects of Object.values(store.hubs)) for (const project of projects) if (isAcceptedCloneUrl(project) && !byIdentity.has(project.identity)) byIdentity.set(project.identity, project);
+    for (const projects of Object.values(store.hubs)) for (const project of projects) if (!byIdentity.has(project.identity)) byIdentity.set(project.identity, project);
     return byIdentity;
   };
 
@@ -236,24 +233,11 @@ export function createSatellites({ storeFile, projectsRoot, knownProjects, regis
         if (existing.state === 'needs_sign_in' || existing.state === 'failed') void refresh(existing);
         continue;
       }
-      const entry: Entry = { project, directory: store.clones[identity] ?? null, state: 'cloning', fetchedAt: null, error: null, timer: null, running: null, controller: null, source: null, registered: false };
+      const entry: Entry = { project, directory: store.clones[identity] ?? null, state: 'cloning', fetchedAt: null, error: null, timer: null, running: null, controller: null, prefix: null, start: null, registered: false };
       entries.set(identity, entry);
       void refresh(entry);
     }
     onChange();
-    if (closed || Object.keys(store.hubs).length === 0) {
-      if (policyTimer) clearInterval(policyTimer);
-      policyTimer = null;
-    } else if (!policyTimer) {
-      wasBlocked = isBlocked();
-      policyTimer = setInterval(() => {
-        const blocked = isBlocked();
-        if (blocked === wasBlocked) return;
-        wasBlocked = blocked;
-        reconcile();
-      }, 1_000);
-      policyTimer.unref?.();
-    }
   };
 
   const start = async () => {
@@ -267,19 +251,18 @@ export function createSatellites({ storeFile, projectsRoot, knownProjects, regis
     reconcile();
   };
 
-  const status = (): SatelliteStatus[] => isBlocked() ? [] : [...entries.values()].map((entry) => ({
+  const status = (): SatelliteStatus[] => [...entries.values()].map((entry) => ({
     identity: entry.project.identity,
     directory: entry.directory ? entry.directory.replace(/\\/g, '/') : null,
     state: entry.state,
     fetchedAt: entry.fetchedAt === null ? null : new Date(entry.fetchedAt).toISOString(),
     error: entry.error,
-    ...(entry.source && { prefix: entry.source.prefix }),
+    ...(entry.prefix !== null && { prefix: entry.prefix }),
   }));
 
   const apply = async (hub: string, projects: SatelliteProject[]) => {
     await persist((current) => {
       if (closed || isBlocked()) throw new OpenChamberControlError(REMOTE_MACHINES_BLOCKED_ERROR, 403, { code: 'enterprise_mode' });
-      if (!projects.every(isAcceptedCloneUrl)) throw new Error('Invalid satellite clone address');
       const unique = [...new Map(projects.map((project) => [project.identity, project])).values()];
       const hubs = { ...current.hubs, [hub]: unique };
       if (unique.length === 0) delete hubs[hub];
@@ -290,7 +273,6 @@ export function createSatellites({ storeFile, projectsRoot, knownProjects, regis
   };
 
   const entryOf = async (directory: string) => {
-    if (isBlocked()) return null;
     const resolved = path.resolve(directory);
     const entry = [...entries.values()].find((candidate) => candidate.directory !== null && isInside(path.resolve(candidate.directory), resolved));
     if (!entry?.directory) return null;
@@ -303,14 +285,14 @@ export function createSatellites({ storeFile, projectsRoot, knownProjects, regis
   const checkoutOf = async (directory: string) => {
     const entry = await entryOf(directory);
     if (!entry?.directory) return null;
-    return { root: entry.directory, source: entry.state === 'ready' ? entry.source : null };
+    return { root: entry.directory, source: entry.state === 'ready' ? entry.start : null };
   };
 
   const fetchBeforeStart = async (directory: string) => {
     const entry = await entryOf(directory);
     if (!entry) return null;
     if (entry.running) await entry.running;
-    else if (entry.fetchedAt === null || now() - entry.fetchedAt >= FRESH_FETCH_MS) await refresh(entry);
+    if (!entry.start || now() - entry.start.at >= FRESH_FETCH_MS) await refresh(entry, true);
     return status().find((item) => item.identity === entry.project.identity) ?? null;
   };
 
@@ -319,15 +301,13 @@ export function createSatellites({ storeFile, projectsRoot, knownProjects, regis
     reconcile();
   };
 
-  return { start, apply, status, checkoutOf, fetchBeforeStart, close, settled: () => writes };
+  return { start, apply, status, checkoutOf, fetchBeforeStart, policyChanged: reconcile, close, settled: () => writes };
 }
 
 export type Satellites = ReturnType<typeof createSatellites>;
 
 let active: Satellites | null = null;
 export const setActiveSatellites = (satellites: Satellites | null) => { active = satellites; };
-
-export const fetchSatelliteBeforeStart = (directory: string) => active?.fetchBeforeStart(directory) ?? Promise.resolve(null);
 
 export interface SatelliteWorktreeInput {
   mode: 'new' | 'existing';
@@ -341,13 +321,20 @@ export interface SatelliteWorktreeInput {
 
 const generatedName = (now: number) => `work-${now.toString(36)}`;
 
-export const satelliteWorktreeInput = async <Input extends SatelliteWorktreeInput,>(directory: string, input: Input | null, { satellites = active, now = Date.now }: { satellites?: Satellites | null; now?: () => number } = {}): Promise<Input | SatelliteWorktreeInput | null> => {
-  if (!satellites || !await satellites.checkoutOf(directory)) return input;
+const fetchedStart = async (satellites: Satellites, directory: string) => {
   await satellites.fetchBeforeStart(directory);
-  if (input && (input.mode !== 'new' || input.startRef)) return input;
   const source = (await satellites.checkoutOf(directory))?.source;
   if (!source) throw new OpenChamberControlError('The satellite has not fetched its default branch yet', 409);
-  return { ...(input ?? { mode: 'new', name: generatedName(now()) }), startRef: source.ref, [RESOLVED_WORKTREE_START_COMMIT]: source.commit };
+  return { startRef: source.ref, [RESOLVED_WORKTREE_START_COMMIT]: source.commit };
+};
+
+export const satelliteWorktreeInput = async <Input extends SatelliteWorktreeInput,>(directory: string, input: Input | null, { satellites = active, now = Date.now }: { satellites?: Satellites | null; now?: () => number } = {}): Promise<Input | SatelliteWorktreeInput | null> => {
+  if (!satellites || !await satellites.checkoutOf(directory)) return input;
+  if (input && (input.mode !== 'new' || input.startRef)) {
+    await satellites.fetchBeforeStart(directory);
+    return input;
+  }
+  return { ...(input ?? { mode: 'new', name: generatedName(now()) }), ...await fetchedStart(satellites, directory) };
 };
 
 export type SatelliteWorktreeCreator = (directory: string, input: { mode: 'new'; startRef: string; [RESOLVED_WORKTREE_START_COMMIT]: string }) => Promise<{ path: string }>;
@@ -358,17 +345,17 @@ export const shareWorktreeCreation = <Routes extends { createWorktree?: Satellit
   return routes;
 };
 
-export const satelliteSessionDirectory = async (directory: string, { satellites = active, create = worktreeCreator, waitReady }: {
+export const satelliteSessionDirectory = async (directory: string, { satellites = active, create = worktreeCreator, waitReady, startIn }: {
   satellites?: Satellites | null;
   create?: SatelliteWorktreeCreator | null;
   waitReady: (worktree: string) => Promise<void>;
+  startIn: (directory: string, worktreeRoot: string) => Promise<string>;
 }) => {
   const checkout = satellites ? await satellites.checkoutOf(directory) : null;
   if (!satellites || !checkout) return null;
-  const input = await satelliteWorktreeInput(directory, null, { satellites });
-  if (!input?.startRef || !input[RESOLVED_WORKTREE_START_COMMIT]) throw new OpenChamberControlError('The satellite has not fetched its default branch yet', 409);
+  const start = await fetchedStart(satellites, directory);
   if (!create) throw new OpenChamberControlError('This machine cannot make worktrees yet; try again in a moment', 503);
-  const worktree = await create(checkout.root, { mode: 'new', startRef: input.startRef, [RESOLVED_WORKTREE_START_COMMIT]: input[RESOLVED_WORKTREE_START_COMMIT] });
+  const worktree = await create(checkout.root, { mode: 'new', ...start });
   await waitReady(worktree.path);
-  return worktree.path;
+  return startIn(directory, worktree.path);
 };

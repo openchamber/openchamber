@@ -1788,42 +1788,6 @@ describe('sendMessage draft snapshot (issues #2222 / #2315)', () => {
     useSessionDisplayStore.setState({ singleProjectId: null });
   });
 
-  test('an Auto draft claims its selected machine with the model it sends before it creates the session', async () => {
-    const originalFetch = globalThis.fetch;
-    const claims = [];
-    const request = Promise.withResolvers();
-    const release = Promise.withResolvers();
-    const draftSnapshot = {
-      draftId: 'auto-send', open: true, target: 'project', directoryOverride: '/projects/alpha',
-      autoMachineTarget: { project: '/projects/alpha', directory: '/projects/alpha' }, parentID: null,
-    };
-    useSessionUIStore.setState({ currentSessionId: null, currentSessionDirectory: null, newSessionDraft: draftSnapshot });
-    globalThis.fetch = async (input, init) => {
-      if (!String(input).endsWith('/nodes/auto/claim')) return originalFetch(input, init);
-      claims.push(JSON.parse(init.body));
-      request.resolve();
-      await release.promise;
-      return Response.json({ error: 'The last slot was taken', code: 'no_free_slot' }, { status: 409 });
-    };
-    try {
-      const sent = useSessionUIStore.getState().sendMessage(
-        'message', 'provider-a', 'model-b', undefined, undefined, undefined, undefined,
-        undefined, 'normal', { draftSnapshot },
-      );
-      expect(await Promise.race([request.promise.then(() => 'claimed'), sent.then(() => 'sent', () => 'failed')])).toBe('claimed');
-      expect(claims).toEqual([{ project: '/projects/alpha', directory: '/projects/alpha', model: 'provider-a/model-b', sessionId: expect.stringMatching(/^ses_/) }]);
-      expect(createSessionCalls).toEqual([]);
-      release.resolve();
-      await expect(sent).rejects.toThrow('The last slot was taken');
-      expect(createSessionCalls).toEqual([]);
-      expect(sendMessageCalls).toEqual([]);
-      expect(useSessionUIStore.getState().newSessionDraft).toMatchObject({ draftId: 'auto-send', open: true, autoMachineTarget: draftSnapshot.autoMachineTarget });
-    } finally {
-      release.resolve();
-      globalThis.fetch = originalFetch;
-    }
-  });
-
   test.each([
     { recordEffort: true, fails: false, expected: 'high' },
     { recordEffort: true, fails: true, expected: 'low' },

@@ -34,7 +34,6 @@ const statusSchema = z.object({
   directory: z.string().optional(),
   sessionStatus: z.object({ type: z.string() }).passthrough(),
   session: listedRecordSchema.optional(),
-  ownerSessionId: z.string().nullable().optional(),
 });
 const listSchema = z.object({ sessions: z.array(listedRecordSchema), directory: z.string().nullable().optional() }).passthrough();
 const directoryFieldSchema = z.object({ directory: z.string() }).passthrough();
@@ -79,8 +78,7 @@ const asKeyed = (nodeId: string, answer: JsonObject): JsonObject => {
 };
 
 const textOf = (value: ControlInput['model']) => z.string().trim().min(1).safeParse(value).data ?? null;
-const missingSession = (error: MachineCallError, id: string) =>
-  error.statusCode === 404 && (error.code === 'session_not_found' || error.message === `Session not found: ${id}`);
+const missingSession = (error: MachineCallError) => error.statusCode === 404 && error.code === 'session_not_found';
 
 export function createMachineWork(dependencies: MachineWorkDependencies) {
   const { host, delegation, delegations, holderOf } = dependencies;
@@ -207,7 +205,7 @@ export function createMachineWork(dependencies: MachineWorkDependencies) {
     try {
       const answer = asKeyed(nodeId, await delegation.control(nodeId, action, forwarded, action === 'session.status' ? STATUS_TIMEOUT_MS : undefined));
       if (action === 'session.status') {
-        const { session: _, ownerSessionId: _owner, ...status } = answer;
+        const { session: _, ...status } = answer;
         return status;
       }
       if (input.returnResult !== true) return answer;
@@ -220,7 +218,7 @@ export function createMachineWork(dependencies: MachineWorkDependencies) {
       return { ...sent, resultDelivery: scheduled ? { status: 'pending', note: RESULT_PENDING_NOTE } : RESULT_NOT_SCHEDULED };
     } catch (error) {
       if (action === 'session.status' && error instanceof MachineCallError) {
-        if (missingSession(error, sessionId)) await delegations.closeDeleted(nodeId, sessionId);
+        if (missingSession(error)) await delegations.close(nodeId, sessionId);
         if (error.transportFailure) return { sessionId, directory: null, sessionStatus: { type: 'unreachable' } };
       }
       throw error;
@@ -244,16 +242,12 @@ export function createMachineWork(dependencies: MachineWorkDependencies) {
           if (error instanceof MachineCallError) return error;
           return null;
         });
-      if (answer instanceof MachineCallError && missingSession(answer, record.sessionId)) {
-        await delegations.closeDeleted(record.nodeId, record.sessionId);
+      if (answer instanceof MachineCallError && missingSession(answer)) {
+        await delegations.close(record.nodeId, record.sessionId);
         return [];
       }
       const failedStatus = answer instanceof MachineCallError && answer.transportFailure ? 'unreachable' : 'unknown';
       const live = answer instanceof MachineCallError ? null : answer;
-      if (live?.ownerSessionId !== undefined && live.ownerSessionId !== record.parentSessionId) {
-        await delegations.closeDeleted(record.nodeId, record.sessionId);
-        return [];
-      }
       const session = live?.session;
       const rawDirectory = session?.directory ?? live?.directory;
       const keyedDirectory = rawDirectory ? nodeKeyOf(record.nodeId, rawDirectory) : undefined;

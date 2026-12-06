@@ -11,7 +11,7 @@ import { satelliteSessionDirectory } from '../node-self/satellite.js';
 import { createSettingsWriteQueue } from '../settings/settings-write-queue.js';
 import { satelliteGit } from './satellites-git.js';
 import { registerSatelliteBindingRoutes } from './satellites-routes.js';
-import { listIgnoredFiles, upsertSatelliteProject } from './satellites-wiring.js';
+import { listIgnoredFiles, satelliteStartDirectory, upsertSatelliteProject } from './satellites-wiring.js';
 
 const directories = [];
 afterEach(async () => {
@@ -40,7 +40,10 @@ it.runIf(process.platform !== 'win32')('fetches and verifies a sole non-origin r
   await fs.mkdir(source);
   await fs.mkdir(checkout);
   await git(source, 'init', '-b', 'main');
-  await git(source, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '--allow-empty', '-m', 'Init');
+  await fs.mkdir(path.join(source, 'apps/web'), { recursive: true });
+  await fs.writeFile(path.join(source, 'apps/web/README'), 'web');
+  await git(source, 'add', 'apps/web/README');
+  await git(source, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-m', 'Init');
   await git(checkout, 'init', '-b', 'local');
   await git(checkout, 'remote', 'add', 'upstream', 'git@example.invalid:fixtures/repo.git');
   await fs.writeFile(transport, '#!/bin/sh\nprintf "%s\\n" "$GIT_TERMINAL_PROMPT" "$GIT_ASKPASS" "$SSH_ASKPASS" "$SSH_ASKPASS_REQUIRE" "$GCM_INTERACTIVE" "$@" >> "$SATELLITE_LOG"\nexec git upload-pack "$SATELLITE_SOURCE"\n', { mode: 0o700 });
@@ -53,23 +56,26 @@ it.runIf(process.platform !== 'win32')('fetches and verifies a sole non-origin r
 
   const signal = new AbortController().signal;
   const main = await git(source, 'rev-parse', 'HEAD');
-  await expect(satelliteGit.fetch(checkout, 'example.invalid/fixtures/repo', signal)).resolves.toEqual({ ok: true, commit: main, ref: 'refs/remotes/upstream/main', prefix: '' });
+  await expect(satelliteGit.fetch(checkout, 'example.invalid/fixtures/repo', signal, true)).resolves.toEqual({ ok: true, prefix: '', start: { commit: main, ref: 'refs/remotes/upstream/main' } });
   expect((await fs.readFile(log, 'utf8')).split('\n')).toEqual(expect.arrayContaining(['0', 'false', 'never', '--existing-option', '-oBatchMode=yes']));
 
   await git(checkout, 'checkout', '-b', 'local', 'refs/remotes/upstream/main');
   await git(source, 'checkout', '-b', 'next');
   await git(source, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '--allow-empty', '-m', 'Next');
   const next = await git(source, 'rev-parse', 'HEAD');
-  const fetched = await satelliteGit.fetch(checkout, 'example.invalid/fixtures/repo', signal);
-  expect(fetched).toEqual({ ok: true, commit: next, ref: 'refs/remotes/upstream/next', prefix: '' });
+  const { start: fetched } = await satelliteGit.fetch(checkout, 'example.invalid/fixtures/repo', signal, true);
+  expect(fetched).toEqual({ commit: next, ref: 'refs/remotes/upstream/next' });
   await git(checkout, 'update-ref', 'refs/remotes/upstream/next', main);
   const networkBeforeWorktree = await fs.readFile(log, 'utf8');
-  const worktree = await satelliteSessionDirectory(checkout, {
+  const started = await satelliteSessionDirectory(path.join(checkout, 'apps/web'), {
     satellites: { checkoutOf: async () => ({ root: checkout, source: fetched }), fetchBeforeStart: async () => null },
     create: (directory, input) => createWorktree(directory, { ...input, name: 'satellite-start', returnAfterDirectoryCreated: true }),
     waitReady: waitForActiveWorktreeBootstrap,
+    startIn: satelliteStartDirectory,
   });
+  const worktree = await git(started, 'rev-parse', '--show-toplevel');
   try {
+    expect(started).toBe(path.join(worktree, 'apps/web'));
     expect(await git(worktree, 'rev-parse', 'HEAD')).toBe(next);
     expect(await fs.readFile(log, 'utf8')).toBe(networkBeforeWorktree);
   } finally {
@@ -77,8 +83,13 @@ it.runIf(process.platform !== 'win32')('fetches and verifies a sole non-origin r
   }
 
   await git(checkout, 'config', 'remote.upstream.fetch', '+refs/heads/main:refs/remotes/upstream/main');
-  await git(checkout, 'update-ref', '-d', 'refs/remotes/upstream/next');
-  await expect(satelliteGit.fetch(checkout, 'example.invalid/fixtures/repo', signal)).resolves.toMatchObject({ ok: false });
+  await expect(satelliteGit.fetch(checkout, 'example.invalid/fixtures/repo', signal, true)).resolves.toEqual({ ok: true, prefix: '', start: { commit: next, ref: 'refs/remotes/upstream/next' } });
+
+  await git(checkout, 'config', 'remote.upstream.fetch', '+refs/heads/*:refs/remotes/upstream/*');
+  await git(checkout, 'update-ref', 'refs/remotes/upstream/gone', main);
+  await expect(satelliteGit.fetch(checkout, 'example.invalid/fixtures/repo', signal, false)).resolves.toEqual({ ok: true, prefix: '', start: null });
+  expect((await runGitCommand(checkout, ['rev-parse', '--verify', '--quiet', 'refs/remotes/upstream/gone'])).success).toBe(false);
+  expect(await git(checkout, 'rev-parse', 'refs/remotes/upstream/next')).toBe(next);
 });
 
 it('keeps both projects when two satellite registrations complete together', async () => {

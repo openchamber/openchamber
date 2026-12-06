@@ -2,7 +2,6 @@ import crypto from 'node:crypto';
 
 import { parseWorkTarget } from '../nodes/delegation.js';
 import type { WorkTarget } from '../nodes/delegation.js';
-import { parseNodeKey } from '../nodes/paths.js';
 import { OpenChamberControlError } from '../openchamber-control/error.js';
 import { asNonEmptyString } from '../shared/guards.js';
 import type { JsonValue } from '../shared/json-values.js';
@@ -69,10 +68,3 @@ export const seedCallNames = (named: Execution['named'], agents: readonly Workfl
 };
 
 export const agentDirectory = (run: Pick<WorkflowRun, 'directory'>, record: Pick<WorkflowAgent, 'node'> | undefined) => record?.node?.directory ?? run.directory;
-
-export const pendingWorkflowAdmission = (run: WorkflowRun, agent: WorkflowAgent) => {
-  const directory = agentDirectory(run, agent);
-  const starting = agent.startPending || (agent.state === 'running' && agent.afterIdleId === undefined);
-  const pending = agent.pendingFollowUp?.attempt ?? (starting ? 1 : null);
-  return pending !== null && parseNodeKey(directory) ? { directory, requestId: agentTurnRequestId(run, agent, pending) } : null;
-};

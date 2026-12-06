@@ -30,13 +30,12 @@ interface RemoteChildrenDependencies {
   prepareDirectory?: (directory: string) => Promise<void>;
   register: (entry: { parentSessionId: string; sessionId: string; dispatchedAt: number; afterIdleId?: string | null; remoteOwner: { hub: string; hubLabel: string }; follow: boolean }) => Promise<{ id: string }>;
   unregister: (id: string) => Promise<void>;
-  detach: (id: string, owner: RemoteOwner) => Promise<void>;
   readSession: (sessionId: string) => Promise<{ metadata?: unknown }>;
   archive: (sessionId: string) => Promise<{ failedIds: string[] }>;
   now?: () => number;
 }
 
-export const createRemoteChildren = ({ reserveSlot, prepareDirectory = async () => undefined, register, unregister, detach, readSession, archive, now = Date.now }: RemoteChildrenDependencies) => {
+export const createRemoteChildren = ({ reserveSlot, prepareDirectory = async () => undefined, register, unregister, readSession, archive, now = Date.now }: RemoteChildrenDependencies) => {
   const archiveForHub = async (input: ControlInput, caller: HubCaller) => {
     const sessionId = z.string().min(1).safeParse(input.sessionId).data;
     if (!sessionId) throw new OpenChamberControlError('sessionId is required', 400);
@@ -57,9 +56,7 @@ export const createRemoteChildren = ({ reserveSlot, prepareDirectory = async () 
     if (owned && !owned.success) throw new OpenChamberControlError('remoteOwner names the hub session that owns the new one: { sessionId }', 400);
     const request = owned?.data;
     const remoteOwner = request && request.ownWork !== false ? { ...caller, sessionId: request.sessionId } : undefined;
-    const hasPrompt = z.string().trim().min(1).safeParse(input.prompt).success;
     const returnResult = request !== undefined && request.returnResult !== false;
-    if (returnResult && !hasPrompt) throw new OpenChamberControlError('returnResult on another machine requires prompt', 400);
     const directory = z.string().min(1).safeParse(input.directory).data;
     if (remoteOwner && directory) await prepareDirectory(directory);
     const reservation = input.requireSlot === true ? await reserveSlot().catch((error: Error) => {
@@ -67,10 +64,8 @@ export const createRemoteChildren = ({ reserveSlot, prepareDirectory = async () 
       throw new OpenChamberControlError(error.message, Number(fields?.statusCode) || 503, { code: fields?.code ?? 'no_free_slot' });
     }) : null;
     let registration: { id: string } | undefined;
-    let createdId: string | undefined;
     const options: RemoteCreateOptions = {
       beforePrompt: async (sessionId) => {
-        createdId = sessionId;
         reservation?.bind(sessionId);
         if (!request || !returnResult) return;
         registration = await register({ parentSessionId: request.sessionId, sessionId, dispatchedAt: now(), afterIdleId: null, remoteOwner: caller, follow: remoteOwner !== undefined });
@@ -79,24 +74,11 @@ export const createRemoteChildren = ({ reserveSlot, prepareDirectory = async () 
     if (remoteOwner) options.remoteOwner = remoteOwner;
     const unwind = async () => {
       reservation?.release();
-      try {
-        if (registration) await unregister(registration.id);
-        if (createdId && remoteOwner) await detach(createdId, remoteOwner);
-        return true;
-      } catch (error) {
-        console.warn('[node-self] could not unwind a failed launch:', error);
-        return false;
-      }
+      if (registration) await unregister(registration.id).catch((error: Error) => console.warn('[node-self] could not unwind a failed launch:', error));
     };
     const answer = await runCreate(options).catch(async (error: Error) => { await unwind(); throw error; });
-    if (('promptDispatched' in answer && answer.promptDispatched === true)
-      || ('promptAdmission' in answer && answer.promptAdmission === 'unknown')) return answer;
-    if (!hasPrompt) {
-      reservation?.release();
-      return answer;
-    }
-    if (await unwind() || !remoteOwner) return answer;
-    return { ...answer, remoteOwnershipRetained: true };
+    if (!('promptDispatched' in answer) || answer.promptDispatched !== true) await unwind();
+    return answer;
   };
 
   const sendForHub = async (input: ControlInput, caller: HubCaller, runAction: RunAction) => {

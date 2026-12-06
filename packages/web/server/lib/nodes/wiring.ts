@@ -36,11 +36,11 @@ import { setHubIdentifier } from '../upstreams/own-origin.js';
 import { createUpgradeAuthorizer } from '../upstreams/sockets.js';
 import type { HubCandidate } from '../upstreams/own-origin.js';
 import type { MergedSessionList } from '../upstreams/session-index.js';
-import { autoCandidates, passedOverText } from './auto.js';
+import { autoCandidates } from './auto.js';
 import { createDelegation } from './delegation.js';
 import { createDelegations } from './delegations.js';
 import { createNodeDispatcher } from './dispatcher.js';
-import { NodeError, failureCode } from './errors.js';
+import { NodeError } from './errors.js';
 import { createNodeEventSources } from './events.js';
 import type { NodeUiEvent } from './events.js';
 import { createNodesHost } from './host.js';
@@ -60,7 +60,7 @@ import { trackFinalWrite } from './final-writes.js';
 import { createNodeRegistry } from './registry.js';
 import { createMachineWork, MACHINE_ACTIONS } from './machine-work.js';
 import { createOutboxReader } from './outbox-reader.js';
-import { nodeKeyOf, parseNodeKey } from './paths.js';
+import { nodeKeyOf } from './paths.js';
 import { projectDelegatedEvent, projectDelegatedParent } from './projection.js';
 import { createResultDelivery } from './result-delivery.js';
 import type { WorkflowAgentResults } from './result-delivery.js';
@@ -488,53 +488,24 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
     want: host.want,
   });
 
-  const changeSlotClaim = async (owner: string, sessionId: string, release: boolean) => {
-    if (release) status.releaseSlot(owner, sessionId);
-    else await status.claimSlot(owner, sessionId);
-    publisher.notify();
-  };
-  const autoChoices = async (project: string, model: string | null) => {
+  const chooseAuto = async (project: string, model: string | null) => {
     const identity = await delegation.callerIdentity(project);
-    const { candidates, passed } = await autoCandidates({ ...autoSources, nodes: host.known, liveOf: host.liveOf }, { identity, model, localName: readServerLabel() });
-    const choices = candidates.flatMap<{ target: { kind: 'local' } | { kind: 'node'; nodeId: string; name: string }; directory: string }>((candidate) => {
-      if (candidate.kind === 'local') return [{ target: { kind: 'local' as const }, directory: project }];
-      const folder = host.liveOf(candidate.node.id).projects?.find((entry) => entry.identity === identity);
-      const target = { kind: 'node' as const, nodeId: candidate.node.id, name: candidate.node.name };
-      return folder ? [{ target, directory: nodeKeyOf(candidate.node.id, folder.directory) }] : [];
-    });
-    return { choices, passed };
+    const { candidates: [first], passed } = await autoCandidates({ ...autoSources, nodes: host.known, liveOf: host.liveOf }, { identity, model, localName: readServerLabel() });
+    if (!first) return { target: null, passed };
+    if (first.kind === 'local') return { target: { kind: 'local' as const }, directory: project, passed };
+    const folder = host.liveOf(first.node.id).projects?.find((entry) => entry.identity === identity);
+    return { target: { kind: 'node' as const, nodeId: first.node.id, name: first.node.name }, directory: folder ? nodeKeyOf(first.node.id, folder.directory) : null, passed };
   };
 
   const registerRoutes = (app: Application, express: ExpressFactory, tunnelScope: { classifyRequestScope: (req: Request) => string }) => {
-    registerNodeSelfRoutes(app, { readStatus: status.read, readProjects: projects, isActiveClientToken: async (token, req) => Boolean(await authenticateClientToken(token, req)), hubOf: hubCallerOf, outbox, writeSlotSetting, changeSlotClaim });
+    registerNodeSelfRoutes(app, { readStatus: status.read, readProjects: projects, isActiveClientToken: async (token, req) => Boolean(await authenticateClientToken(token, req)), hubOf: hubCallerOf, outbox, writeSlotSetting });
     registerNodesRoutes(app, {
       express,
       getHost: () => (areRemoteMachinesBlocked() ? null : host),
       blockedMessage: REMOTE_MACHINES_BLOCKED_ERROR,
       previews,
       setSlots: async (nodeId, total) => { await delegation.callJson(nodeId, { method: 'PUT', path: '/api/openchamber/node/slots', body: { total }, timeoutMs: METADATA_TIMEOUT_MS }); },
-      chooseAuto: async (project, model) => {
-        const { choices, passed } = await autoChoices(project, model);
-        return { ...(choices[0] ?? { target: null }), passed };
-      },
-      claimAuto: async ({ project, directory, model, sessionId, release }, req) => {
-        if (await noTransit.identify(req)) throw new NodeError('no_transit', 'Auto may only choose a machine for this hub\'s own drafts');
-        const nodeId = parseNodeKey(directory)?.nodeId;
-        if (!release) {
-          const { choices, passed } = await autoChoices(project, model ?? null);
-          if (!choices.some((choice) => choice.directory === directory && (choice.target.kind === 'node' ? choice.target.nodeId === nodeId : !nodeId))) {
-            const reason = passedOverText(passed);
-            throw new NodeError('no_free_slot', `The Auto target can no longer take this session.${reason ? ` ${reason}` : ''}`);
-          }
-        }
-        try {
-          if (nodeId) await delegation.callJson(nodeId, { method: 'POST', path: '/api/openchamber/node/slot-claim', body: { sessionId, release }, timeoutMs: METADATA_TIMEOUT_MS });
-          else await changeSlotClaim('composer', sessionId, release === true);
-        } catch (error) {
-          if (failureCode(error) === 'no_free_slot') throw new NodeError('no_free_slot', 'The Auto target has no free agent slot');
-          throw error;
-        }
-      },
+      chooseAuto,
       isHubComputer: (req) => isOnHubComputer(req, {
         isLocalScope: () => tunnelScope.classifyRequestScope(req) === 'local',
         isHubCaller: async () => urlTokenClientOf(req)?.client?.clientKind === HUB_CLIENT_KIND || await noTransit.identify(req),

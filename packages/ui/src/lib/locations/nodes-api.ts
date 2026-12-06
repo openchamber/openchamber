@@ -122,10 +122,6 @@ export function chooseAutoTarget(directory: string, model: string | null, signal
   return request(`${nodesPath}/auto`, autoChoice, { method: 'POST', body: JSON.stringify({ directory, model }), signal });
 }
 
-export function changeAutoSlotClaim(claim: { project: string; directory: string; model: string | null; sessionId: string; release?: boolean }) {
-  return request(`${nodesPath}/auto/claim`, z.object({ ok: z.literal(true) }), { method: 'POST', body: JSON.stringify(claim) });
-}
-
 const satelliteAnswer = z.object({ satellite: z.array(satelliteProject) });
 
 export function bindSatelliteProject(id: string, input: { directory: string; files: string[] }) {

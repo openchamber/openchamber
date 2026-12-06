@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createSession, detachRemoteSessionOwner, OPERATOR_CHILD_NOTE_SOURCE, OPERATOR_CHILD_RULES } from './create-session.js';
-import { mergeMetadataPatch } from './session-metadata-store.js';
+import { createSession, OPERATOR_CHILD_NOTE_SOURCE } from './create-session.js';
 import { createLeadActions } from '../session-lead/actions.js';
 
 const fakeClient = () => {
@@ -43,27 +42,6 @@ describe('createSession', () => {
     expect(input.metadata).toEqual({ openchamber: { kind: 'operator-child', remoteOwner } });
     expect(input.permissions.map((rule) => rule.action)).toEqual(['question', 'openchamber_secret', 'openchamber_report']);
     expect(client.session.synthetic.mock.calls[0][0]).toMatchObject({ resume: false, metadata: { source: OPERATOR_CHILD_NOTE_SOURCE, parentSessionID: 'ses_hubparent' } });
-  });
-
-  it('undoes failed remote ownership and removes only its note and permission rules', async () => {
-    const remoteOwner = { hub: 'hub-server-id-0123456789', hubLabel: 'Laptop', sessionId: 'ses_hubparent' };
-    const custom = { action: 'bash', resource: 'ls', effect: 'allow' };
-    const session = { metadata: { openchamber: { kind: 'operator-child', remoteOwner }, preserved: true }, permissions: [...OPERATOR_CHILD_RULES, custom] };
-    const items = [
-      { id: 'msg_owned_note', type: 'synthetic', payload: { metadata: { source: OPERATOR_CHILD_NOTE_SOURCE, parentSessionID: 'ses_hubparent' } } },
-      { id: 'msg_other_note', type: 'synthetic', payload: { metadata: { source: 'other' } } },
-    ];
-    const client = { session: {
-      get: async () => session,
-      update: async ({ permissions }) => { session.permissions = permissions; },
-      inbox: { list: async () => items, cancel: async ({ inboxID }) => { items.splice(items.findIndex(({ id }) => id === inboxID), 1); } },
-    } };
-    await detachRemoteSessionOwner(client, 'ses_new', remoteOwner, async (decide) => {
-      session.metadata = mergeMetadataPatch(session.metadata, decide(session.metadata));
-      return { changed: true };
-    });
-    expect(session).toEqual({ metadata: { openchamber: {}, preserved: true }, permissions: [custom] });
-    expect(items.map(({ id }) => id)).toEqual(['msg_other_note']);
   });
 
   it('creates a session the user owns with no link, rule or note', async () => {

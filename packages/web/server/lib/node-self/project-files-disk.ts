@@ -45,7 +45,6 @@ async function openParent<T>(root: string, relative: string, create: boolean, ex
       canonical = path.join(canonical, segment);
       const candidate = path.join(at, segment);
       if (segment && create) {
-        if (identity) await verify(path.dirname(canonical), identity, excluded);
         await fs.mkdir(candidate, { mode: 0o700 }).catch((error: NodeJS.ErrnoException) => {
           if (error.code !== 'EEXIST') throw error;
         });
@@ -57,10 +56,6 @@ async function openParent<T>(root: string, relative: string, create: boolean, ex
         directories.push(handle);
         if (!sameFile(before, await handle.stat({ bigint: true }))) throw new ProjectFilePathError('The directory changed');
         at = anchored ? `/proc/self/fd/${handle.fd}` : candidate;
-        if (anchored) {
-          const anchor = await fs.stat(at, { bigint: true }).catch(() => null);
-          if (!anchor?.isDirectory() || !sameFile(before, anchor)) throw new ProjectFilePathError('The directory handle is no longer accessible');
-        }
       } else {
         at = candidate;
       }
@@ -77,12 +72,10 @@ async function openParent<T>(root: string, relative: string, create: boolean, ex
 
 export function readProjectFile(root: string, relative: string, limit: number, excluded: readonly string[]) {
   return openParent(root, relative, false, excluded, async (target, canonical) => {
-    const before = await fs.lstat(target, { bigint: true });
-    if (!before.isFile() || before.size > limit) return null;
     const handle = await fs.open(target, readFlags);
     try {
       const stat = await handle.stat({ bigint: true });
-      if (!stat.isFile() || !sameFile(before, stat) || stat.size > limit || stat.nlink !== 1n) return null;
+      if (!stat.isFile() || stat.size > limit || stat.nlink !== 1n) return null;
       await verify(canonical, stat, excluded);
       const buffer = Buffer.alloc(limit + 1);
       let length = 0;
@@ -91,8 +84,7 @@ export function readProjectFile(root: string, relative: string, limit: number, e
         if (bytesRead === 0) break;
         length += bytesRead;
       }
-      await verify(canonical, stat, excluded);
-      return length > limit || (await handle.stat({ bigint: true })).nlink !== 1n ? null : { content: Buffer.from(buffer.subarray(0, length)), mode: Number(stat.mode) };
+      return length > limit ? null : { content: Buffer.from(buffer.subarray(0, length)), mode: Number(stat.mode) };
     } finally {
       await handle.close();
     }
@@ -102,37 +94,27 @@ export function readProjectFile(root: string, relative: string, limit: number, e
   });
 }
 
-export function stageProjectFile(root: string, relative: string, excluded: readonly string[], content: Buffer, mode: number, replace: boolean, validate?: () => Promise<void>) {
+export function stageProjectFile(root: string, relative: string, excluded: readonly string[], content: Buffer, mode: number, replace: boolean) {
   return openParent(root, relative, true, excluded, async (target, canonical, verifyParent) => {
     const existing = await fs.lstat(target).catch((error: NodeJS.ErrnoException) => {
       if (missing(error)) return null;
       throw error;
     });
-    if (existing && !existing.isFile() || blocked(canonical, excluded)) throw new ProjectFilePathError('The destination is not a plain project file');
+    if (existing && !existing.isFile()) throw new ProjectFilePathError('The destination is not a plain project file');
     if (!replace && existing) return;
-    const suffix = `.openchamber-${crypto.randomBytes(12).toString('hex')}.tmp`;
-    const temporary = path.join(path.dirname(target), suffix);
-    const realTemporary = path.join(path.dirname(canonical), suffix);
-    await verifyParent();
+    const temporary = path.join(path.dirname(target), `.openchamber-${crypto.randomBytes(12).toString('hex')}.tmp`);
     const handle = await fs.open(temporary, 'wx', 0o600);
     let identity: FileIdentity | null = null;
     let published = false;
     try {
-      const stat = await handle.stat({ bigint: true });
-      identity = stat;
-      await verify(realTemporary, stat, excluded);
-      await validate?.();
-      await verify(realTemporary, stat, excluded);
+      identity = await handle.stat({ bigint: true });
       await handle.writeFile(content);
       await handle.chmod(mode);
-      await validate?.();
-      await verify(realTemporary, stat, excluded);
       await verifyParent();
       if (replace) await fs.rename(temporary, target);
       else await fs.link(temporary, target);
       published = true;
       await verifyParent();
-      await verify(canonical, stat, excluded);
     } catch (error) {
       if (published && identity) await unlinkOwned(target, identity);
       throw error;

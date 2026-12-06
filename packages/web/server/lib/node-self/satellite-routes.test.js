@@ -65,6 +65,10 @@ describe('satellite routes on a machine', () => {
     expect(new URL(byQuery.body.url, 'http://x').searchParams.get('directory')).toBe(worktree);
     expect(new URL(byQuery.body.url, 'http://x').searchParams.get('workspace')).toBe('w');
     expect(new URL(byQuery.body.originalUrl, 'http://x').searchParams.get('directory')).toBe(worktree);
+    expect(byQuery.body.body).toEqual({ location: { directory: worktree } });
+
+    const withId = await request(app).post('/api/session').query({ directory: '/home/me/projects/app' }).send({ id: 'ses_draft' }).expect(200);
+    expect(withId.body.body).toEqual({ id: 'ses_draft', location: { directory: worktree } });
 
     const byHeader = await request(app).post('/api/session').set('x-opencode-directory', encodeURIComponent('/home/me/projects/app/src')).set('x-opencode-directory-encoding', 'uri').send({}).expect(200);
     expect(byHeader.body).toMatchObject({ header: encodeURIComponent(worktree), encoding: 'uri' });

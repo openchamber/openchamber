@@ -38,28 +38,30 @@ export const satelliteGit: SatelliteGit = {
       const result = await runSatelliteGit(parent, ['clone', '--origin', 'origin', '--', cloneUrl, staging], signal);
       if (result.code !== 0) return { ok: false, message: redactGitText(result.stderr).trim() || 'Git clone failed' };
       signal.throwIfAborted();
-      if (areRemoteMachinesBlocked()) return { ok: false, message: REMOTE_MACHINES_BLOCKED_ERROR };
       await fs.rename(staging, directory);
       return { ok: true };
     } finally {
       await fs.rm(staging, { recursive: true, force: true });
     }
   },
-  fetch: async (directory, identity, signal) => {
+  fetch: async (directory, identity, signal, pinStart) => {
     const remote = satelliteRemoteOf(await getRemotes(directory));
     if (!remote || parseSatelliteUrl(remote.fetchUrl, remote.name === 'origin')?.identity !== identity) return { ok: false, message: 'The checkout no longer has the expected remote' };
+    const { prefix } = await resolveWorktreeTopLevel(directory);
+    if (prefix === undefined) return { ok: false, message: 'Could not locate the checkout in its repository' };
+    if (!pinStart) {
+      const fetched = await runSatelliteGit(directory, ['fetch', '--prune', '--', remote.name], signal);
+      return fetched.code === 0 ? { ok: true, prefix, start: null } : { ok: false, message: redactGitText(fetched.stderr).trim() || 'Git fetch failed' };
+    }
     const remoteHead = await runSatelliteGit(directory, ['ls-remote', '--symref', '--', remote.name, 'HEAD'], signal);
     if (remoteHead.code !== 0) return { ok: false, message: redactGitText(remoteHead.stderr).trim() || 'Could not read the remote default branch' };
     const branch = /^ref: refs\/heads\/([^\t\r\n]+)\tHEAD\r?$/m.exec(remoteHead.stdout)?.[1];
     if (!branch) return { ok: false, message: 'The remote has no default branch' };
-    const fetched = await runSatelliteGit(directory, ['fetch', '--prune', '--', remote.name], signal);
+    const fetched = await runSatelliteGit(directory, ['fetch', '--', remote.name, `refs/heads/${branch}`], signal);
     if (fetched.code !== 0) return { ok: false, message: redactGitText(fetched.stderr).trim() || 'Git fetch failed' };
-    const startRef = `refs/remotes/${remote.name}/${branch}`;
-    const verified = await runGitCommand(directory, ['rev-parse', '--verify', '--end-of-options', `${startRef}^{commit}`], { timeoutMs: 2_000 });
-    const commit = verified.stdout.trim();
-    if (!verified.success || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(commit)) return { ok: false, message: 'The remote default branch was not fetched' };
-    const { prefix } = await resolveWorktreeTopLevel(directory);
-    return prefix === undefined ? { ok: false, message: 'Could not locate the checkout in its repository' } : { ok: true, commit, ref: startRef, prefix };
+    const verified = await runGitCommand(directory, ['rev-parse', '--verify', '--end-of-options', 'FETCH_HEAD^{commit}'], { timeoutMs: 2_000 });
+    if (!verified.success) return { ok: false, message: 'The remote default branch was not fetched' };
+    return { ok: true, prefix, start: { commit: verified.stdout.trim(), ref: `refs/remotes/${remote.name}/${branch}` } };
   },
   identityOf: async (directory) => repositoryIdentityOfRemotes(await getRemotes(directory)),
   topLevel: async (directory) => {
