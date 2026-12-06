@@ -3044,8 +3044,12 @@ html.desktop-runtime:not(.oc-dialog-open, .oc-menu-open) .session-tabs-scroll[da
    clutter next to the tab's status dot and hover controls. Short titles
    never reach the fade zone (the span spans the tab, not the text). The
    fade follows the title's available width, including when hover controls
-   or an open menu reserve space at its end. */
+   or an open menu reserve space at its end. Extend the mask above and below
+   the 13px text, borrowing the room back with a negative margin as oc-truncate
+   does, so the line stays centered and the fade does not cut letter tails. */
 .session-tab-title {
+  padding-block: calc(0.8125rem / 4);
+  margin-block: calc(-0.8125rem / 4);
   -webkit-mask-image: linear-gradient(to right, black calc(100% - 14px), transparent);
   mask-image: linear-gradient(to right, black calc(100% - 14px), transparent);
 }
