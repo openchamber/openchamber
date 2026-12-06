@@ -120,19 +120,29 @@ export interface UpstreamSessionIndexOptions {
   ownsDirectory: (directory: string, key: string) => boolean;
   codes: SessionDropCodes;
   keepClaimsUntilForgotten?: boolean;
+  onClaimsChange?: () => void;
   quietDrop?: <Payload>(code: string, payload: Payload) => boolean;
   logger?: { warn?: (message: string) => void };
 }
 
-export function createUpstreamSessionIndex({ logTag, describe, ownsDirectory, codes, keepClaimsUntilForgotten = false, quietDrop = () => false, logger = console }: UpstreamSessionIndexOptions) {
+export function createUpstreamSessionIndex({ logTag, describe, ownsDirectory, codes, keepClaimsUntilForgotten = false, onClaimsChange = () => undefined, quietDrop = () => false, logger = console }: UpstreamSessionIndexOptions) {
   const hostIds = new Map<unknown, boolean>();
   const lists = new Map<string, UpstreamSessionList>();
   const claims = new Map<unknown, string>();
 
+  const claim = <Id>(id: Id, key: string) => {
+    if (claims.get(id) === key) return;
+    claims.set(id, key);
+    onClaimsChange();
+  };
+  const unclaim = <Id>(id: Id) => {
+    if (claims.delete(id)) onClaimsChange();
+  };
+
   const dropClaimedRecord = <Id>(id: Id) => {
     const owner = claims.get(id);
     if (owner === undefined) return;
-    claims.delete(id);
+    unclaim(id);
     const entry = lists.get(owner);
     if (entry) entry.records = entry.records.filter((record) => optionalSessionField(record, 'id') !== id);
   };
@@ -163,7 +173,7 @@ export function createUpstreamSessionIndex({ logTag, describe, ownsDirectory, co
   };
 
   const releaseClaims = (key: string) => {
-    for (const [id, owner] of claims) if (owner === key) claims.delete(id);
+    for (const [id, owner] of claims) if (owner === key) unclaim(id);
   };
 
   const ownership = (key: string): UpstreamOwnership => ({ key, ownsDirectory, isHostSessionId, codes });
@@ -184,7 +194,11 @@ export function createUpstreamSessionIndex({ logTag, describe, ownsDirectory, co
       const filtered = filterUpstreamSessionRecords({ ...ownership(key), records, claimedBy, adapt });
       logDropped(key, filtered.dropped);
       if (!keepClaimsUntilForgotten) releaseClaims(key);
-      for (const record of filtered.records) claims.set(requiredSessionFields(record, 'id').id, key);
+      else if (complete) {
+        const listed = new Set(records.map((record) => optionalSessionField(record, 'id')));
+        for (const [id, owner] of claims) if (owner === key && !listed.has(id)) unclaim(id);
+      }
+      for (const record of filtered.records) claim(requiredSessionFields(record, 'id').id, key);
       const entry = entryOf(key);
       entry.records = filtered.records;
       entry.state = complete ? 'complete' : 'partial';
@@ -213,7 +227,7 @@ export function createUpstreamSessionIndex({ logTag, describe, ownsDirectory, co
         logger.warn?.(`${logTag} dropped an event of ${describe(key)}: ${codes.claimed}`);
         return false;
       }
-      if (idSchema.safeParse(sessionID).success && fields.type === 'session.created') claims.set(sessionID, key);
+      if (idSchema.safeParse(sessionID).success && fields.type === 'session.created') claim(sessionID, key);
       return true;
     },
     sessionDropCode<Id, Directory = null>(key: string, sessionId: Id, directory: Directory | null = null) {
@@ -222,6 +236,20 @@ export function createUpstreamSessionIndex({ logTag, describe, ownsDirectory, co
       if (isHostSessionId(sessionId)) return codes.eventHostSession;
       if ((claimedBy(sessionId) ?? key) !== key) return codes.claimed;
       return null;
+    },
+    claimEntries() {
+      const entries: Array<[string, string]> = [];
+      for (const [id, key] of claims) {
+        const parsed = idSchema.safeParse(id);
+        if (parsed.success) entries.push([parsed.data, key]);
+      }
+      return entries;
+    },
+    restoreClaims(entries: Array<[string, string]>) {
+      for (const [id, key] of entries) if (!claims.has(id) && !hostIds.has(id)) claims.set(id, key);
+    },
+    claimKeys() {
+      return new Set(claims.values());
     },
     snapshot() {
       return Array.from(lists.values(), (entry) => ({ key: entry.key, state: entry.state, records: entry.records, conflicts: entry.conflicts }));

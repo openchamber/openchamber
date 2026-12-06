@@ -40,6 +40,7 @@ import { createTerminalAdmission } from '../terminal/socket-upgrade.js';
 import type { TerminalAdmissionOptions } from '../terminal/socket-upgrade.js';
 import { TURN_END_EVENT, admissionPatch, admittedSessionOf, createTurnPushGate, createViaRecorder, deliverOnRemote, deliverOnce, pushNow, viaOf } from './push-rule.js';
 import type { TurnKind, ViaPatch } from './push-rule.js';
+import { createClaimsStore } from './claims-store.js';
 import { createNodeRegistry } from './registry.js';
 import { createNodeSessions, nodeIdOfUpstreamKey } from './sessions.js';
 import { createTurnMessages } from './turn-messages.js';
@@ -202,7 +203,7 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
   const hubHolds = (sessionId: string, signal: AbortSignal) => Promise.resolve()
     .then(() => openCodeClient().session.get({ sessionID: sessionId }, { signal }))
     .then(() => true, (error) => (isSessionNotFound(error) ? false : null));
-  const sessions = createNodeSessions({ host, readHubProjects: hubProjects, hubHolds });
+  const sessions = createNodeSessions({ host, readHubProjects: hubProjects, hubHolds, claimsStore: createClaimsStore({ directory }) });
   const dispatcher = createNodeDispatcher({
     nodes: {
       isKnown: host.isKnown,
@@ -338,6 +339,7 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
     unsubscribeHubStatus();
     dispatcher.close();
     host.close();
+    void sessions.flushClaims();
     active = null;
   };
 

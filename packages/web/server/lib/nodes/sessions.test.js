@@ -1,7 +1,11 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { Readable } from 'node:stream';
 
 import { describe, expect, it } from 'vitest';
 
+import { createClaimsStore } from './claims-store.js';
 import { createNodeSessions, upstreamKeyOfNode } from './sessions.js';
 
 const A = 'a1b2c3d4e5f6';
@@ -73,9 +77,66 @@ describe('createNodeSessions', () => {
     lists[A] = [];
     now += 2_000;
     await sessions.mergeSessionList({ data: [] });
-    expect(sessions.holderOf('shared')).toBe(A);
-    sessions.forget(A);
+    expect(sessions.holderOf('shared')).toBe(B);
+    sessions.forget(B);
     expect(sessions.holderOf('shared')).toBeNull();
+  });
+
+  describe('claims across a hub restart', () => {
+    const SESSION = 'ses_db842eb58ffej4xtizSBo0L7UR';
+    const claimsAt = (directory) => {
+      const file = path.join(directory, 'claims.json');
+      return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')).claims : null;
+    };
+    const hub = (directory, { lists, reach = {}, known } = {}) => {
+      const { host } = standIn({ lists, reach, known });
+      const store = createClaimsStore({ directory, debounceMs: 0, logger: { warn: () => undefined } });
+      const sessions = createNodeSessions({ host, hubHolds: async () => false, readHubProjects: async () => [], claimsStore: store, logger: { warn: () => undefined } });
+      return { sessions, store };
+    };
+
+    it('keeps the machine that first listed an id as its holder after the hub restarts, even when the other machine is read first', async () => {
+      const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-claims-'));
+      const before = hub(directory, { lists: { [A]: [record(SESSION, '/a')], [B]: [] } });
+      await before.sessions.mergeSessionList({ data: [] });
+      expect(before.sessions.holderOf(SESSION)).toBe(A);
+      await before.store.flush();
+      expect(claimsAt(directory)).toEqual({ [SESSION]: A });
+
+      const after = hub(directory, { lists: { [A]: [record(SESSION, '/a')], [B]: [record(SESSION, '/b')] }, reach: { [A]: 'unreachable' } });
+      const merged = await after.sessions.mergeSessionList({ data: [] });
+      expect(after.sessions.holderOf(SESSION)).toBe(A);
+      expect(merged.data.map((entry) => entry.location.directory)).toEqual([]);
+      expect(merged.nodes.find((entry) => entry.id === B).conflicts).toBe(1);
+      expect(await after.sessions.confirmHolder(SESSION)).toBe(A);
+    });
+
+    it('drops the claims of a machine that is no longer registered, and of an id its holder\'s complete list no longer has', async () => {
+      const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-claims-'));
+      const first = hub(directory, { lists: { [A]: [record('ses_a', '/a')], [B]: [record('ses_b', '/b'), record('ses_gone', '/b')] } });
+      await first.sessions.mergeSessionList({ data: [] });
+      await first.store.flush();
+      expect(claimsAt(directory)).toEqual({ ses_a: A, ses_b: B, ses_gone: B });
+
+      const restarted = hub(directory, { lists: { [B]: [record('ses_b', '/b')] }, known: [node(B, 'box')] });
+      await restarted.sessions.mergeSessionList({ data: [] });
+      expect(restarted.sessions.holderOf('ses_a')).toBeNull();
+      expect(restarted.sessions.holderOf('ses_gone')).toBeNull();
+      await restarted.store.flush();
+      expect(claimsAt(directory)).toEqual({ ses_b: B });
+    });
+
+    it('forgets the claims of a machine removed while the hub runs', async () => {
+      const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-claims-'));
+      const known = [node(A, 'island'), node(B, 'box')];
+      const running = hub(directory, { lists: { [A]: [record('ses_a', '/a')], [B]: [] }, known });
+      await running.sessions.mergeSessionList({ data: [] });
+      known.splice(0, 1);
+      await running.sessions.mergeSessionList({ data: [] });
+      expect(running.sessions.holderOf('ses_a')).toBeNull();
+      await running.store.flush();
+      expect(claimsAt(directory)).toEqual({});
+    });
   });
 
   it('keeps a machine that went away as stale, with its last list', async () => {

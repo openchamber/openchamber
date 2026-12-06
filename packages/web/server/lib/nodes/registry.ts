@@ -64,9 +64,9 @@ export const mergeRoutes = (fresh: NodeRoute[], existing: NodeRoute[]) => {
   return [...merged.filter((route) => route.kind !== 'relay'), ...merged.filter((route) => route.kind === 'relay')];
 };
 
-type StoredFile = { version: 1; nodes: NodeRecord[] } | Record<string, { token: string }>;
+type StoredFile = { version: 1; nodes: NodeRecord[] } | { version: 1; claims: Record<string, string> } | Record<string, { token: string }>;
 
-const writePrivate = async (filePath: string, value: StoredFile) => {
+export const writePrivate = async (filePath: string, value: StoredFile) => {
   await fs.promises.mkdir(path.dirname(filePath), { recursive: true, mode: 0o700 });
   const temporary = `${filePath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
   await fs.promises.writeFile(temporary, JSON.stringify(value, null, 2), { mode: 0o600 });
@@ -74,7 +74,7 @@ const writePrivate = async (filePath: string, value: StoredFile) => {
   await fs.promises.chmod(filePath, 0o600).catch(() => undefined);
 };
 
-const readJson = async (filePath: string) => {
+export const readJson = async (filePath: string) => {
   try {
     return JSON.parse(await fs.promises.readFile(filePath, 'utf8'));
   } catch (error) {

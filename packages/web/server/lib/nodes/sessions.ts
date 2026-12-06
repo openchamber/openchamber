@@ -5,6 +5,7 @@ import { isJsonObject } from '../event-stream/guards.js';
 import { readCappedText } from '../upstreams/event-sources.js';
 import { createUpstreamSessionIndex } from '../upstreams/session-index.js';
 import type { MergedSessionList } from '../upstreams/session-index.js';
+import type { ClaimsStore, SessionClaims } from './claims-store.js';
 import { failureCode } from './errors.js';
 import type { NodeLiveStatus, NodeProjectEntry, NodeReach } from './host.js';
 import { adaptSessionRecord, isSpaceKey, isUnderNodesRoot, nodeKeyOf } from './paths.js';
@@ -63,8 +64,9 @@ const isRecord = (value: unknown): value is { [key: string]: unknown } => z.obje
 
 const fieldOf = (value: JsonValue | undefined, key: string) => (value !== undefined && isJsonObject(value) ? value[key] : undefined);
 
-export function createNodeSessions({ host, readHubProjects, hubHolds, hubProbeMs = HUB_PROBE_MS, hubLookupMs = HUB_LOOKUP_MS, logger = console, now = Date.now }: {
+export function createNodeSessions({ host, readHubProjects, hubHolds, claimsStore = null, hubProbeMs = HUB_PROBE_MS, hubLookupMs = HUB_LOOKUP_MS, logger = console, now = Date.now }: {
   host: NodeSessionsHost;
+  claimsStore?: ClaimsStore | null;
   readHubProjects: () => Promise<HubProject[]>;
   hubHolds: (sessionId: string, signal: AbortSignal) => Promise<boolean | null>;
   hubProbeMs?: number;
@@ -78,9 +80,36 @@ export function createNodeSessions({ host, readHubProjects, hubHolds, hubProbeMs
     ownsDirectory: isMachinePath,
     codes: NODE_DROP_CODES,
     keepClaimsUntilForgotten: true,
+    onClaimsChange: () => persistClaims(),
     logger,
   });
   const readAt = new Map<string, number>();
+
+  const persistClaims = () => {
+    const claims: SessionClaims = index.claimEntries().flatMap(([sessionId, key]) => {
+      const nodeId = nodeIdOfUpstreamKey(key);
+      return nodeId === null ? [] : [[sessionId, nodeId]];
+    });
+    claimsStore?.save(claims);
+  };
+
+  const restoreClaims = async () => {
+    if (claimsStore === null) return;
+    const saved = await claimsStore.load();
+    const known = new Set((await host.known()).map((node) => node.id));
+    const kept = saved.filter(([, nodeId]) => known.has(nodeId));
+    index.restoreClaims(kept.map(([sessionId, nodeId]) => [sessionId, upstreamKeyOfNode(nodeId)]));
+    if (kept.length !== saved.length) persistClaims();
+  };
+  const restored = restoreClaims().catch((error: Error) => { logger.warn?.(`[nodes] the saved session claims could not be restored: ${error.message}`); });
+
+  const forgetRemovedMachines = (nodes: NodeRecord[]) => {
+    const known = new Set(nodes.map((node) => upstreamKeyOfNode(node.id)));
+    for (const key of index.claimKeys()) {
+      const nodeId = nodeIdOfUpstreamKey(key);
+      if (nodeId !== null && !known.has(key)) forget(nodeId);
+    }
+  };
 
   const readNodeSessions = async (nodeId: string) => {
     const records: JsonValue[] = [];
@@ -177,7 +206,9 @@ export function createNodeSessions({ host, readHubProjects, hubHolds, hubProbeMs
     const hostRecords = Array.isArray(payload) ? payload : isRecord(payload) ? payload.data : undefined;
     if (Array.isArray(hostRecords)) index.observeHostRecords(hostRecords);
     if (host.isBlocked()) return payload;
+    await restored;
     const nodes = await host.known();
+    forgetRemovedMachines(nodes);
     await Promise.all(nodes.map(refresh));
     const mark = nodes.length === 0 ? [] : await markOf(nodes);
     const records = mark.flatMap((entry) => entry.records);
@@ -223,6 +254,7 @@ export function createNodeSessions({ host, readHubProjects, hubHolds, hubProbeMs
   };
 
   const confirmHolder = async (sessionId: string) => {
+    await restored;
     const holder = holderOf(sessionId);
     if (holder === null || notOnHub.has(sessionId) || (unknownUntil.get(sessionId) ?? -Infinity) > now()) return holder;
     await new Promise<void>((resolve) => {
@@ -246,7 +278,7 @@ export function createNodeSessions({ host, readHubProjects, hubHolds, hubProbeMs
     unknownUntil.clear();
   };
 
-  return { index, mergeSessionList, holderOf, confirmHolder, forgetInconclusiveOwners, forget };
+  return { index, mergeSessionList, holderOf, confirmHolder, forgetInconclusiveOwners, forget, restored, flushClaims: () => claimsStore?.flush() ?? Promise.resolve() };
 }
 
 export type NodeSessions = ReturnType<typeof createNodeSessions>;
