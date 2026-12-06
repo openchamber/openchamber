@@ -1,6 +1,15 @@
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
 import { providerLogoUploadSupported } from '@/lib/customProviderLogos';
 import { guestProviderLogoOf } from '@/lib/guests/provider-logos';
+import {
+    forgetCachedProviderLogo,
+    getCachedProviderLogo,
+    refreshProviderLogo,
+    rememberProviderLogo,
+    shouldRefreshProviderLogo,
+    subscribeProviderLogo,
+} from '@/lib/providerLogoCache';
+import { afterDelay } from '@/lib/timing/afterDelay';
 import { useUIStore } from '@/stores/useUIStore';
 
 type LogoSource = 'local' | 'remote' | 'none';
@@ -8,9 +17,17 @@ type LogoSource = 'local' | 'remote' | 'none';
 interface UseProviderLogoReturn {
     src: string | null;
     onError: () => void;
+    onLoad: () => void;
     hasLogo: boolean;
     isBundled: boolean;
+    retryKey: number;
+    retrying: boolean;
 }
+
+const PROVIDER_LOGO_RETRY_DELAYS_MS = [1500, 5000] as const;
+
+export const providerLogoRetryDelay = (attempt: number): number | null =>
+    PROVIDER_LOGO_RETRY_DELAYS_MS[attempt] ?? null;
 
 const loadLocalLogoModules = (): Record<string, string> => {
     try {
@@ -156,41 +173,121 @@ export function providerLogoSources(providerId: string | null | undefined) {
     };
 }
 
+const useCachedProviderLogo = (url: string | null) => {
+    const subscribe = useCallback(
+        (listener: () => void) => (url ? subscribeProviderLogo(url, listener) : () => undefined),
+        [url],
+    );
+    const getSnapshot = useCallback(() => (url ? getCachedProviderLogo(url) : null), [url]);
+    return useSyncExternalStore(subscribe, getSnapshot, () => null);
+};
+
 export function useProviderLogo(providerId: string | null | undefined): UseProviderLogoReturn {
     const { localLogoSrc, remoteLogoSrc } = providerLogoSources(providerId);
     const hasLocalLogo = Boolean(localLogoSrc);
+    const cachedLogo = useCachedProviderLogo(remoteLogoSrc);
 
     const [source, setSource] = useState<LogoSource>(hasLocalLogo ? 'local' : 'remote');
+    const [retryKey, setRetryKey] = useState(0);
+    const [retrying, setRetrying] = useState(false);
+    const sourceRef = useRef(source);
+    sourceRef.current = source;
+    const attemptRef = useRef(0);
+    const cancelRetryRef = useRef<(() => void) | null>(null);
+
+    const clearRetry = useCallback(() => {
+        cancelRetryRef.current?.();
+        cancelRetryRef.current = null;
+    }, []);
 
     useEffect(() => {
+        clearRetry();
+        attemptRef.current = 0;
+        setRetrying(false);
         setSource(hasLocalLogo ? 'local' : 'remote');
-    }, [hasLocalLogo, localLogoSrc, remoteLogoSrc]);
+    }, [hasLocalLogo, localLogoSrc, remoteLogoSrc, providerId, clearRetry]);
+
+    useEffect(() => () => clearRetry(), [clearRetry]);
+
+    useEffect(() => {
+        if (!cachedLogo || !remoteLogoSrc || (hasLocalLogo && source !== 'remote')) return;
+        if (!shouldRefreshProviderLogo(cachedLogo)) return;
+        void refreshProviderLogo(remoteLogoSrc);
+    }, [cachedLogo, hasLocalLogo, remoteLogoSrc, source]);
+
+    useEffect(() => {
+        if (!cachedLogo) return;
+        clearRetry();
+        attemptRef.current = 0;
+        setRetrying(false);
+        if (source === 'none') setSource('remote');
+    }, [cachedLogo, clearRetry, source]);
+
+    const handleLoad = useCallback(() => {
+        clearRetry();
+        attemptRef.current = 0;
+        setRetrying(false);
+        if (sourceRef.current === 'remote' && remoteLogoSrc && !getCachedProviderLogo(remoteLogoSrc)) {
+            rememberProviderLogo(remoteLogoSrc);
+        }
+    }, [clearRetry, remoteLogoSrc]);
 
     const handleError = useCallback(() => {
-        setSource((current) => (current === 'local' && hasLocalLogo ? 'remote' : 'none'));
-    }, [hasLocalLogo]);
+        if (sourceRef.current === 'local' && hasLocalLogo) {
+            clearRetry();
+            attemptRef.current = 0;
+            setRetrying(false);
+            setSource('remote');
+            return;
+        }
+        if (sourceRef.current === 'remote' && remoteLogoSrc && getCachedProviderLogo(remoteLogoSrc)) {
+            forgetCachedProviderLogo(remoteLogoSrc);
+            return;
+        }
+        if (sourceRef.current === 'remote' && remoteLogoSrc) {
+            const delay = providerLogoRetryDelay(attemptRef.current);
+            if (delay !== null) {
+                attemptRef.current += 1;
+                setRetrying(true);
+                clearRetry();
+                cancelRetryRef.current = afterDelay(delay, () => {
+                    cancelRetryRef.current = null;
+                    setRetryKey((key) => key + 1);
+                });
+                return;
+            }
+        }
+        setRetrying(false);
+        setSource('none');
+    }, [clearRetry, hasLocalLogo, remoteLogoSrc]);
 
     if (!localLogoSrc && !remoteLogoSrc) {
-        return { src: null, onError: handleError, hasLogo: false, isBundled: false };
+        return { src: null, onError: handleError, onLoad: handleLoad, hasLogo: false, isBundled: false, retryKey, retrying };
     }
 
     if (source === 'local' && localLogoSrc) {
         return {
             src: localLogoSrc,
             onError: handleError,
+            onLoad: handleLoad,
             hasLogo: true,
             isBundled: true,
+            retryKey,
+            retrying,
         };
     }
 
-    if (source === 'remote' && remoteLogoSrc) {
+    if (remoteLogoSrc && (source === 'remote' || cachedLogo)) {
         return {
-            src: remoteLogoSrc,
+            src: cachedLogo?.dataUrl ?? remoteLogoSrc,
             onError: handleError,
+            onLoad: handleLoad,
             hasLogo: true,
             isBundled: false,
+            retryKey,
+            retrying,
         };
     }
 
-    return { src: null, onError: handleError, hasLogo: false, isBundled: false };
+    return { src: null, onError: handleError, onLoad: handleLoad, hasLogo: false, isBundled: false, retryKey, retrying };
 }
