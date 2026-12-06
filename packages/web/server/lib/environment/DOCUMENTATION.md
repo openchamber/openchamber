@@ -84,7 +84,7 @@ worktree setup commands and `/api/fs/exec`. There are two layers:
   an agent or the user starts in OpenCode and may edit its environment. A
   managed plugin (`openchamber-agent-shell-env`, listed in the managed config
   beside the permission hook) and the external bridge plugin register it with
-  the same code: it posts the command's working directory, the location's
+   shared code: it posts the command's working directory, the location's
   directory to resolve a relative one against, and the environment OpenCode
   built to `POST /api/openchamber/agent-shell-environment` (agent tool
   address and token, same-machine only), and sets the variables the answer
@@ -99,7 +99,11 @@ worktree setup commands and `/api/fs/exec`. There are two layers:
   project. After a command run the flag and enterprise mode are read again,
   so turning agents off during a first run sends nothing. Any failure, a timeout (20 s,
   above the command's own 15) included, leaves the command's environment as
-  OpenCode built it.
+   OpenCode built it.
+   On Windows Desktop, the managed plugin can also replace the system
+   Windows PowerShell executable with the PowerShell 7 Store alias. It does
+   so only for local commands with the bundled server, no `SHELL` override,
+   and no `shell` in the active OpenCode location's configuration.
 - `composition.ts`: `composeEnvironmentRuntime` creates the runtime and hands
   it to Git and the Claude usage credential reader, which keep module-level
   references.
@@ -184,6 +188,17 @@ token, PATH entries it needs) are applied after the user's variables and win.
 | VS Code | No OpenChamber server: both Settings sections are hidden and nothing is applied to the processes the extension host starts. |
 
 ## Decisions
+
+### Why the managed hook uses the Store alias
+
+Electron's Node reports `EACCES` for `stat` on the alias, so OpenCode skips it
+during shell selection. The documented shell hook can use the alias directly.
+Read the link and verify its target is an installed PowerShell package, but
+launch the alias so an update can move the package. Read `shell` through
+OpenCode's location-scoped config API so the fallback respects every config
+layer. The entire fallback has one second, including the trust check that
+precedes the config request. A failed or slow check keeps the shell OpenCode
+chose without discarding the project's environment.
 
 ### Why agents get project variables per command and not through OpenCode's environment
 
