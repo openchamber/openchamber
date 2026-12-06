@@ -1,5 +1,5 @@
 import { act } from 'react';
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import { createRoot } from 'react-dom/client';
 import { Window } from 'happy-dom';
 import { OpenCode } from '@opencode/client';
@@ -8,8 +8,14 @@ import { SyncProvider } from '@/sync/sync-context';
 import { I18nProvider } from '@/lib/i18n';
 import { ThemeSystemContext, type ThemeContextValue } from '@/contexts/theme-system-context';
 import { getDefaultTheme } from '@/lib/theme/themes';
+import { toast } from '@/components/ui';
+import { ChatColumnSessionContext, type ChatColumnSession } from '@/components/chat/chatColumnSession';
+import { useGuestDialogStore } from '@/lib/guests/dialog-store';
+import { useGuestItemStore } from '@/lib/guests/item-store';
+import { useContextWindowStore } from '@/lib/contextWindow/store';
 import { useGuestsStore } from '@/lib/guests/store';
 import type { InstalledGuest } from '@/lib/guests/types';
+import { useDirectoryStore } from '@/stores/useDirectoryStore';
 
 const { default: ToolPart } = await import('./ToolPart');
 
@@ -101,13 +107,15 @@ const mountToolPart = () => {
     baseUrl: 'http://localhost',
     fetch: async () => new Response('[]', { headers: { 'Content-Type': 'application/json' } }),
   });
-  const render = async (shown: ToolPartData) => {
+  const render = async (shown: ToolPartData, column: ChatColumnSession | null = null) => {
     await act(async () => {
       root.render(
         <SyncProvider sdk={sdk} directory="">
           <I18nProvider>
             <ThemeSystemContext.Provider value={themeContext}>
-              <ToolPart part={shown} isExpanded isMobile={false} onToggle={() => {}} />
+              <ChatColumnSessionContext.Provider value={column}>
+                <ToolPart part={shown} isExpanded isMobile={false} onToggle={() => {}} />
+              </ChatColumnSessionContext.Provider>
             </ThemeSystemContext.Provider>
           </I18nProvider>
         </SyncProvider>,
@@ -364,5 +372,86 @@ test('a declared card draws the output as a card, an array as a list, and anythi
     expect(container.textContent).toContain('Issue DEMO-1 was not found.');
   } finally {
     await dispose();
+  }
+});
+
+const openingIssuesGuest = (attach?: 'dialog'): InstalledGuest => {
+  const guest = issuesGuest();
+  const rule = guest.tools![0]!;
+  return { ...guest, ...(attach ? { attach } : {}), tools: [{ ...rule, card: { ...rule.card!, open: { label: 'Open issue', item: '{output.key}' } } }] };
+};
+
+test('a card\'s open control hands over the tool name its rule matched, for a direct call and a one-call script alike', async () => {
+  const { container, render, dispose } = mountToolPart();
+  const openButton = () => Array.from(container.querySelectorAll('button')).find((button) => button.textContent === 'Open issue');
+  const { currentDirectory } = useDirectoryStore.getState();
+  const toastError = spyOn(toast, 'error').mockImplementation(() => 'test-toast');
+  const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('', { status: 404 }));
+
+  try {
+    useDirectoryStore.setState({ currentDirectory: '' });
+    useGuestsStore.setState({ status: 'ready', guests: [], runtimeKey: 'test' });
+    await act(async () => {
+      useGuestsStore.getState().replaceCatalog([openingIssuesGuest('dialog')], 'test');
+    });
+    const opened = [];
+    for (const shown of [issuePart('issues_get', JSON.stringify(issue)), script([{ tool: 'issues.get', status: 'completed' }], JSON.stringify(issue))]) {
+      await render(shown);
+      useGuestDialogStore.getState().close();
+      await act(async () => { openButton()?.click(); });
+      opened.push(useGuestDialogStore.getState().request);
+    }
+    const item = { kind: 'tool', tool: 'issues_get', value: 'DEMO-482' };
+    expect(opened).toEqual([{ guestId: 'issues-demo', item }, { guestId: 'issues-demo', item }]);
+
+    // A rail panel opens beside a chat or project: without a folder in view the card has no button.
+    await act(async () => {
+      useGuestsStore.getState().replaceCatalog([openingIssuesGuest()], 'test');
+    });
+    await render(issuePart('issues_get', JSON.stringify(issue)));
+    expect(openButton()).toBeUndefined();
+    await act(async () => { useDirectoryStore.setState({ currentDirectory: '/work/demo' }); });
+    expect(openButton()).toBeDefined();
+
+    // A chat pinned beside the view shows another folder's session: the panel there belongs to the view, so no button.
+    await render(issuePart('issues_get', JSON.stringify(issue)), { sessionId: 'ses_other', directory: '/work/other' });
+    expect(openButton()).toBeUndefined();
+    await render(issuePart('issues_get', JSON.stringify(issue)), { sessionId: 'ses_same', directory: '/work/demo' });
+    expect(openButton()).toBeDefined();
+    // The detached panel window follows the view's folder; a chat tab there from another folder has no button either.
+    await act(async () => { useContextWindowStore.setState({ followedDirectory: '/work/demo' }); });
+    await render(issuePart('issues_get', JSON.stringify(issue)), { sessionId: 'ses_other', directory: '/work/other' });
+    expect(openButton()).toBeUndefined();
+    await render(issuePart('issues_get', JSON.stringify(issue)), { sessionId: 'ses_same', directory: '/work/demo' });
+    expect(openButton()).toBeDefined();
+    await act(async () => { useContextWindowStore.setState({ followedDirectory: null }); });
+
+    // A second click while the panel has not taken the first item yet replaces it; only the latest click can fail aloud.
+    await act(async () => { openButton()?.click(); });
+    await act(async () => { openButton()?.click(); });
+    expect(toastError).not.toHaveBeenCalled();
+    await act(async () => { useGuestItemStore.getState().pendingItemByGuest['issues-demo']?.finish?.(false); });
+    expect(toastError.mock.calls.map(([message]) => message)).toEqual(['Couldn\'t open this in Issues Demo.']);
+
+    // A package SVG icon is fetched for the open control only: a card without one asks for nothing.
+    const iconFetches = () => fetchSpy.mock.calls.filter(([input]) => String(input instanceof Request ? input.url : input).includes('/api/guests/issues-demo/icon.svg')).length;
+    const withSvgIcon = (guest: InstalledGuest): InstalledGuest => ({ ...guest, icon: 'icon.svg', tools: [{ ...guest.tools![0]!, icon: 'bug' }] });
+    await act(async () => {
+      useGuestsStore.getState().replaceCatalog([withSvgIcon(issuesGuest())], 'test');
+    });
+    await render(issuePart('issues_get', JSON.stringify(issue)));
+    expect(iconFetches()).toBe(0);
+    await act(async () => {
+      useGuestsStore.getState().replaceCatalog([withSvgIcon(openingIssuesGuest())], 'test');
+    });
+    expect(openButton()).toBeDefined();
+    expect(iconFetches()).toBe(1);
+  } finally {
+    useContextWindowStore.setState({ followedDirectory: null });
+    fetchSpy.mockRestore();
+    toastError.mockRestore();
+    await dispose();
+    useGuestDialogStore.getState().close();
+    useDirectoryStore.setState({ currentDirectory });
   }
 });

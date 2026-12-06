@@ -31,6 +31,8 @@ const requiredKeys = [
   'chat.workStatus.linkedIssues.openGuest',
   'session.newWorktree.actions.startFromGuest',
   'contextPanel.plugin.actionDialog.description',
+  'contextPanel.plugin.toolDialog.description',
+  'chat.toolPart.cardOpenFailed',
   'contextRail.surface.plugin.badgeAriaSingle',
   'contextRail.surface.plugin.badgeAriaPlural',
   'contextRail.surface.plugin.badgeTooltipSingle',
