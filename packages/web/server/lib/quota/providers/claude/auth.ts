@@ -4,12 +4,12 @@ import { createHash } from 'node:crypto';
 import os from 'os';
 import path from 'path';
 
-import { readOpenCodeCredentials } from '../../../opencode/auth.js';
 import type { LegacyAuthFile } from '../../../opencode/auth.js';
 import { asNonEmptyString, normalizeTimestamp, getAuthEntry, normalizeAuthEntry, readJsonFile } from '../../utils/index.js';
 
 const KEYCHAIN_SERVICE = 'Claude Code-credentials';
 const OPENCODE_AUTH_ALIASES = ['anthropic', 'claude'];
+const CONNECTED_AUTH_ALIASES = [...OPENCODE_AUTH_ALIASES, 'claude-agent', 'claude-code'];
 
 export interface ClaudeCredential {
   accessToken: string;
@@ -123,16 +123,11 @@ const readEnvCredential = (): ClaudeCredential | null => {
   return { accessToken, refreshToken: null, expiresAt: null, planLabel: null, source: 'env' };
 };
 
+export const isClaudeConnected = (auth: LegacyAuthFile) => getAuthEntry(auth, CONNECTED_AUTH_ALIASES) !== null;
+
 export const findClaudeCredential = (auth: LegacyAuthFile, context = readClaudeCredentialContext()): ClaudeCredential | null => {
-  if (context.error) return null;
+  if (context.error || !isClaudeConnected(auth)) return null;
   const local = readKeychainCredential(context.configDir) ?? readCredentialsFile(context.configDir);
   if (local || context.configDir) return local;
   return readOpenCodeCredential(auth) ?? readEnvCredential();
-};
-
-export const loadClaudeCredential = async (context = readClaudeCredentialContext()): Promise<ClaudeCredential | null> => {
-  if (context.error) return null;
-  const local = readKeychainCredential(context.configDir) ?? readCredentialsFile(context.configDir);
-  if (local || context.configDir) return local;
-  return readOpenCodeCredential(await readOpenCodeCredentials()) ?? readEnvCredential();
 };

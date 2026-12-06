@@ -4,8 +4,9 @@ import { createHash } from 'crypto';
 
 import { buildResult } from '../../utils/index.js';
 import type { ProviderUsage, QuotaResult } from '../../utils/contracts.js';
+import { readOpenCodeCredentials } from '../../../opencode/auth.js';
 import type { LegacyAuthFile } from '../../../opencode/auth.js';
-import { findClaudeCredential, loadClaudeCredential, readClaudeCredentialContext } from './auth.js';
+import { findClaudeCredential, isClaudeConnected, readClaudeCredentialContext } from './auth.js';
 import type { ClaudeCredential, ClaudeCredentialContext } from './auth.js';
 import { toClaudeUsage } from './transforms.js';
 
@@ -59,18 +60,21 @@ const failure = (error: string, { configured = true } = {}) =>
   buildResult({ providerId, providerName, ok: false, configured, error });
 
 export const isConfigured = (auth: LegacyAuthFile) => {
+  if (!isClaudeConnected(auth)) return false;
   const context = readClaudeCredentialContext();
   return Boolean(context.configDir || context.error || findClaudeCredential(auth, context));
 };
 
 const fetchQuotaUncoalesced = async (context: ClaudeCredentialContext, isCurrent: () => boolean) => {
-  if (context.error) return failure(context.error);
-  let credential;
+  let auth;
   try {
-    credential = await loadClaudeCredential(context);
+    auth = await readOpenCodeCredentials();
   } catch (error) {
     return failure(error instanceof Error ? error.message : 'Request failed');
   }
+  if (!isClaudeConnected(auth)) return failure('Not configured', { configured: false });
+  if (context.error) return failure(context.error);
+  const credential = findClaudeCredential(auth, context);
   if (!credential) {
     if (context.configDir) return failure('Claude usage is unavailable for CLAUDE_CONFIG_DIR. Sign in to Claude Code using that directory.');
     return failure('Not configured', { configured: false });
