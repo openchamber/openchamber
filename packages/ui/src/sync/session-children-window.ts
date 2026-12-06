@@ -10,10 +10,10 @@ import { runSessionListNetworkTask } from "@/lib/background-network"
 import { runtimeFetch } from "@/lib/runtime-fetch"
 import { isWindowedChildSession } from "@/lib/windowedChildSession"
 import { isSpaceDirectory } from "@/lib/spaces/space-route"
-import { captureRuntimeInstance, getRuntimeKey } from "@/lib/runtime-switch"
+import { captureRuntimeInstance, getRuntimeKey, subscribeRuntimeEndpointChanged } from "@/lib/runtime-switch"
 import { listGlobalSessionPages } from "@/stores/globalSessions"
 import { resolveGlobalSessionDirectory, useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore"
-import { areChildSessionsWindowed } from "@/stores/childSessionsWindow"
+import { areChildSessionsWindowed, isChildSessionsWindowDecided, subscribeChildSessionsWindowDecision } from "@/stores/childSessionsWindow"
 import { readGlobalSessionLineage } from "@/stores/sessionLineage"
 import { useSessionUIStore } from "./session-ui-store"
 import { setSessionParentResolver, useGlobalSessionStatusStore } from "./global-session-status"
@@ -101,8 +101,9 @@ const current = (): WindowState => {
   const runtimeKey = getRuntimeKey()
   if (state.runtimeKey !== runtimeKey) {
     state.cancelRetry?.()
+    const forgotLinks = state.links.size > 0
     state = createState(runtimeKey)
-    notifyChildLinksChanged()
+    if (forgotLinks) notifyChildLinksChanged()
   }
   return state
 }
@@ -147,9 +148,10 @@ const readLinks = async (): Promise<Map<string, ChildLink> | null> => {
 }
 
 const scheduleLinkRetry = (target: WindowState) => {
-  if (target.cancelRetry || target.retryAttempt >= LINK_RETRY_MS.length) return
-  const wait = LINK_RETRY_MS[target.retryAttempt] ?? 30_000
+  if (target.cancelRetry || target.retryAttempt > LINK_RETRY_MS.length) return
+  const wait = LINK_RETRY_MS[target.retryAttempt]
   target.retryAttempt += 1
+  if (wait === undefined) return notifyChildLinksChanged()
   target.cancelRetry = afterDelay(wait, () => {
     target.cancelRetry = null
     if (state === target) void loadSessionChildLinks()
@@ -192,6 +194,8 @@ function loadSessionChildLinks(): Promise<boolean> {
 }
 
 export const getIndexedParentId = (sessionId: string): string | null => current().links.parentOf(sessionId)
+
+export const isChildPlacementPending = (): boolean => !current().links.ready && state.retryAttempt <= LINK_RETRY_MS.length && (!isChildSessionsWindowDecided() || areChildSessionsWindowed())
 
 const getIndexedChildIds = (parentId: string): readonly string[] => current().links.childrenOf(parentId)
 
@@ -783,6 +787,8 @@ function ensureStarted(): void {
     target.linksStale = true
     void loadSessionChildLinks()
   })
+  subscribeRuntimeEndpointChanged(() => { current() })
+  subscribeChildSessionsWindowDecision(notifyChildLinksChanged)
   if (useGlobalSessionsStore.getState().status === "ready") queueMicrotask(whenReady)
 }
 
