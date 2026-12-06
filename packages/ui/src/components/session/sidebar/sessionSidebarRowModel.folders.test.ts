@@ -180,6 +180,21 @@ describe('sessions that live on another machine', () => {
     expect(summary(build({ remoteSessions: new Map(), foldersMap: {}, blocks: [{ kind: 'pinned' }] }))).toEqual([]);
   });
 
+  test('a cached pin uses its owning machine’s offline row in place until the machine returns', () => {
+    const machineId = '123456789abc';
+    const directory = `/nodes/${machineId}/repo`;
+    const pinnedItems = [node('root'), node('pinned-away', directory), node('wt')].map((node) => ({
+      node, projectId: 'p', groupDirectory: node.session.directory, secondaryMeta: null,
+    }));
+    const base = { remoteSessions, pinnedItems, blocks: [{ kind: 'pinned' as const }] };
+    const rowsFor = (reach: 'online' | 'unreachable', serverId = 'server-laptop') =>
+      summary(build({ ...base, machineNodes: new Map([[machineId, { reach, serverId }]]) }));
+
+    expect(rowsFor('online')).toEqual(['pinned', 'root', 'pinned-away', 'wt']);
+    expect(rowsFor('unreachable')).toEqual(['pinned', 'root', 'remote:pinned-away:0', 'wt']);
+    expect(rowsFor('unreachable', 'different-server')).toEqual(['pinned', 'root', 'pinned-away', 'wt']);
+  });
+
   test('a filed session moved to Pinned keeps one row and one folder member', () => {
     const model = build({
       remoteSessions,

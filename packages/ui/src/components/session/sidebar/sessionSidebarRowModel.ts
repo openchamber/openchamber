@@ -2,6 +2,8 @@ import type { Session } from '@/lib/opencode/model';
 import { listedChildren, listedRoots } from './listedChildren';
 import type { SessionFolder, SessionFoldersMap } from '@/stores/useSessionFoldersStore';
 import { remoteMembersOf, remotePinnedOf, type RemoteSessionRef, type RemoteSessionsByScope } from '@/lib/sessionFolders/remoteSessions';
+import { nodeIdOfLocation } from '@/lib/locations/location';
+import type { NodeMark } from '@/lib/locations/nodes-store';
 import { compareSessionsByLifecycleOrder, EMPTY_SESSION_ORDER_RANKS } from '@/sync/session-ordering';
 import { isSessionPinned } from '@/lib/sessionPins';
 import type { RowPlace, SessionGroup, SessionNode } from './types';
@@ -134,6 +136,7 @@ export type SessionSidebarRowModelArgs = {
   detailedZoneRows?: boolean; showSubagentSessions?: boolean;
   foldersMap: SessionFoldersMap;
   remoteSessions?: RemoteSessionsByScope;
+  machineNodes?: ReadonlyMap<string, Pick<NodeMark, 'reach' | 'serverId'>>;
   contentSearchResults?: readonly ConversationResult[];
   revealedSearchSections?: ReadonlySet<SearchResultSection>;
   searchSectionsWithMore?: ReadonlySet<SearchResultSection>;
@@ -848,7 +851,14 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
     return { shown: entries.slice(0, cut), hidden: entries.slice(cut), requested, shownCount: slots };
   };
 
-  const appendWorkEntries = (allEntries: readonly SessionSidebarWorkEntry[], containerKey: string, zoneScopeKey: string | undefined, limited = false, preGathered = false): void => {
+  const appendWorkEntries = (
+    allEntries: readonly SessionSidebarWorkEntry[],
+    containerKey: string,
+    zoneScopeKey: string | undefined,
+    limited = false,
+    preGathered = false,
+    offlinePins?: ReadonlyMap<string, RemoteSessionRef>,
+  ): void => {
     const gathered = preGathered ? allEntries : gatherRunMembers(allEntries, runKeyOfEntry);
     const { shown: entries, hidden, requested, shownCount } = limited && !search
       ? limitZoneEntries(gathered, containerKey)
@@ -861,7 +871,13 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
     };
     for (const entry of entries) {
       if (entry.kind === 'session') {
-        pending.push(entry.item);
+        const offline = offlinePins?.get(entry.item.node.session.id);
+        if (offline) {
+          flush();
+          appendRemoteSessions([offline], containerKey, 0, true);
+        } else {
+          pending.push(entry.item);
+        }
         continue;
       }
       flush();
@@ -909,12 +925,20 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
   const appendPinned = (): void => {
     const pinnedItems = args.pinnedItems ?? [];
     const pinnedWorktrees = args.pinnedWorktrees ?? [];
-    const remotePinned = remotePinnedOf(args.remoteSessions, (id) => sessionById.has(id) || args.sessionOwnerById.has(id));
+    const cachedPins = new Map(pinnedItems.map(({ node }) => [node.session.id, node.session]));
+    const remotePinned = remotePinnedOf(args.remoteSessions, ({ id, serverId }) => {
+      const cached = cachedPins.get(id);
+      if (!cached) return sessionById.has(id) || args.sessionOwnerById.has(id);
+      const nodeId = nodeIdOfLocation(cached.directory);
+      const machine = nodeId && args.machineNodes?.get(nodeId);
+      return !machine || !serverId || machine.serverId !== serverId || machine.reach === 'online';
+    });
     if (pinnedItems.length === 0 && pinnedWorktrees.length === 0 && remotePinned.length === 0) return;
     const entries: readonly SessionSidebarWorkEntry[] = [...pinnedItems.map((item) => ({ kind: 'session' as const, item })), ...pinnedWorktrees];
     if (appendActivityHeader('pinned', undefined, undefined, () => collectWorkEntryActivityNodes(entries))) return;
-    appendWorkEntries(entries, PINNED_ZONE_KEY, PINNED_ZONE_KEY, true);
-    appendRemoteSessions(remotePinned, PINNED_ZONE_KEY, 0, true);
+    const offlinePins = new Map(remotePinned.filter(({ id }) => cachedPins.has(id)).map((ref) => [ref.id, ref]));
+    appendWorkEntries(entries, PINNED_ZONE_KEY, PINNED_ZONE_KEY, true, false, offlinePins);
+    appendRemoteSessions(remotePinned.filter(({ id }) => !offlinePins.has(id)), PINNED_ZONE_KEY, 0, true);
   };
   const appendWork = (): void => {
     const workEntries = args.workEntries ?? [];
