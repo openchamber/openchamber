@@ -62,6 +62,18 @@ describe('Git operation feedback', () => {
     expect(render({ reads: [], executing: false, checking: false, pending: [], problem: 'reconciling' })).toBe('');
   });
 
+  test('a transfer found running after a reload shows its state and Check again', () => {
+    const running = { ...entry.reads[0], operation: { ...entry.reads[0].operation, state: 'running' as const } };
+    const html = render({ reads: [running], executing: false, checking: false, pending: [{
+      runtimeKey: 'a'.repeat(64), runtimeIdentity: { id: 'server-a', platform: 'web' }, repositoryId: 'repo-a',
+      operationId: 'git_original', operation: 'sync', targetDigest: 'b'.repeat(64),
+    }] });
+    expect(html).toContain('Running');
+    expect(html).toContain('Check again');
+    expect(html).not.toContain('>Cancel<');
+    expect(html).not.toContain('Status unknown');
+  });
+
   test('unavailable active operations expose Refresh and Cancel, not a definite failed result', () => {
     const operation = { ...entry.reads[0].operation, state: 'running' as const };
     const html = render({ ...entry, reads: [{ ...entry.reads[0], operation, availability: 'unavailable' }] });
