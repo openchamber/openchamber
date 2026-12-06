@@ -67,6 +67,27 @@ const sortedText = (value: ProfileValue): string => JSON.stringify(value, (_key,
 export const profileRevisionOf = (units: ProfileUnits): string =>
   createHash('sha256').update(sortedText(Object.fromEntries(Object.entries(units).sort(([left], [right]) => (left < right ? -1 : 1))))).digest('base64url');
 
+const startupProfileDefaults = {
+  lightThemeId: 'openchamber-light',
+  darkThemeId: 'openchamber-dark',
+  notifyOnSubtasks: true,
+  notifyOnCompletion: true,
+  notifyOnPullRequests: true,
+  notifyOnError: true,
+  notifyOnQuestion: true,
+  notificationTemplates: {
+    completion: { title: '', message: '' },
+    error: { title: '', message: '' },
+    question: { title: '', message: '' },
+    subtask: { title: '', message: '' },
+  },
+} satisfies ProfileUnits;
+
+const startupDefaultTexts = new Map(Object.entries(startupProfileDefaults).map(([key, value]) => [key, sortedText(value)]));
+
+export const hasOnlyStartupProfileDefaults = (units: ProfileUnits): boolean =>
+  Object.entries(units).every(([key, value]) => startupDefaultTexts.get(key) === sortedText(value));
+
 export const applyProfileUnits = (previous: PreferenceFields, units: ProfileUnits, now: number): ProfileApplication => {
   const fields: PreferenceFields = {};
   const changed = new Set<string>();

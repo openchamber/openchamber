@@ -48,6 +48,7 @@ const blankItem = (oid: string, scope: string): ItemState => ({
 export type SyncEngine = ReturnType<typeof createSyncEngine>;
 
 export const createSyncEngine = (options: SyncEngineOptions) => {
+  const defaultsRetried = new Set<string>();
   const now = options.now ?? Date.now;
   const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms); }));
   const checkpoint = async (point: Checkpoint, namespace: string) => { await options.checkpoint?.(point, namespace); };
@@ -210,11 +211,14 @@ export const createSyncEngine = (options: SyncEngineOptions) => {
     }
 
     let choice: FirstSyncChoice | null = engine.firstSync[namespace]?.choice ?? engine.firstSync['*']?.choice ?? null;
+    let takeAccountOverDefaults = false;
     if (stored === null) {
       const hasLocal = [...locals.values()].some((local) => local.hash !== null);
       const hasRemote = [...pulled.objects.values()].some((remote) => remote.item !== null && !isReservedKey(remote.key));
       if (hasLocal && hasRemote) {
-        if (!choice && !adapter.snapshot) choice = 'account';
+        const isDefault = adapter.isFirstSyncDefault;
+        takeAccountOverDefaults = !choice && !defaultsRetried.has(namespace) && isDefault !== undefined && [...reads.values()].every(({ item }) => isDefault(item));
+        if (!choice && (!adapter.snapshot || takeAccountOverDefaults)) choice = 'account';
         if (!choice) {
           board.set(namespace, { state: 'needs-choice' });
           return 'done';
@@ -319,6 +323,11 @@ export const createSyncEngine = (options: SyncEngineOptions) => {
       await checkpoint('apply-journaled', namespace);
       const results = await adapter.apply(ops);
       await checkpoint('applied', namespace);
+      if (takeAccountOverDefaults && results.some(({ result }) => result === 'changed')) {
+        defaultsRetried.add(namespace);
+        return 'retry';
+      }
+      defaultsRetried.delete(namespace);
       const changed = new Set<string>();
       for (const result of results) {
         const plan = plans.get(result.key);

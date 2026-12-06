@@ -43,6 +43,7 @@ export interface SyncAdapter {
   snapshot?(dir: string): Promise<void>;
   scopeOf(key: string): string;
   titleOf?(key: string): string;
+  isFirstSyncDefault?(item: ItemBody): boolean;
   writeResolution?(key: string, text: string, expected: string): Promise<boolean>;
 }
 
