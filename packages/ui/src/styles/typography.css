@@ -400,6 +400,14 @@
   }
 }
 
+/* The desktop layout shows hover styles whatever the browser reports about
+   the primary pointer, like the hover variant in index.css. :where() keeps
+   the selected state below winning over hover. */
+:where(:root.device-desktop) [data-message-selecting] [data-message-text-export-source][data-message-select-unit]:hover::before,
+:where(:root.device-desktop) [data-message-selecting] [data-message-select-unit]:hover [data-user-message-bubble]::before {
+  background: var(--interactive-hover);
+}
+
 [data-message-selecting] [data-message-text-export-source][data-message-select-unit]:has(> [data-message-selection-mark="selected"])::before,
 [data-message-selecting] [data-message-select-unit]:has(> [data-message-selection-mark="selected"]) [data-user-message-bubble]::before {
   background: var(--interactive-selection);

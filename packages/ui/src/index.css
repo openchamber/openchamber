@@ -60,7 +60,8 @@
    (lib/device.ts) an element under the pointer gets its hover styles
    whatever the media query says. Phones and tablets keep the media check,
    so a tap leaves no stuck hover. With two rules here Tailwind cannot
-   negate the variant, so not-hover: compiles to nothing. */
+   negate the variant, so not-hover: compiles to nothing. Do not use
+   not-hover: without reworking this variant first. */
 @custom-variant hover {
   &:hover {
     @media (hover: hover) {
