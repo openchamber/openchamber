@@ -9,6 +9,7 @@
 - An explicit stamp or `?surface=` override wins over the heuristic, and an override stops the resize watcher.
 - Rotating a phone never changes its surface, so it never reloads the document.
 - Tablets and fine-pointer touch desktops follow the viewport width: a coarse-pointer tablet is mobile up to 768 CSS px wide, so rotating it can still reload into the other shell.
+- Hover styles follow the device class `device.ts` puts on the root. Under `device-desktop` an element under the pointer gets them whatever the browser reports; under `device-mobile`, `device-tablet` or no class they need `@media (hover: hover)` (the `hover` variant in `index.css`). A hover rule written by hand in a stylesheet carries the same two conditions.
 
 ## Decisions
 
@@ -23,6 +24,10 @@ A rotated phone's viewport and `screen.width` both report the long side, so a wi
 ### Why the short-side rule reads only `(pointer: coarse)` and not the wider touch check
 
 `hover: none` and touch points also match touch laptops driven by a mouse. On those the short side would keep the mobile shell at full width, so they stay on the viewport width rule.
+
+### Why hover styles on desktop follow `:hover` and not only `@media (hover: hover)`
+
+Tailwind puts every `hover:` style behind `@media (hover: hover)`, and Chromium on Windows answers `hover: none` on a touch-first machine while a mouse is hovering. The desktop layout was already chosen for that machine, yet every control a row reveals on hover stayed invisible, with its tooltip still opening. The media check alone stays for phones and tablets, where a tap would otherwise leave the hover style stuck on the tapped control.
 
 # OpenChamber control stream
 
