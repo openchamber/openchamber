@@ -162,6 +162,16 @@ entries (`../session-knowledge/`), the control service routes the actions
   that ran while the stream was down therefore moves the deadline, and a lead
   asleep past its cache gets a timer of zero. It goes through the same timer
   and the same checks as a lead that just went idle.
+- When the timer fires, the runtime reads the model and the history again and
+  counts from the newest message of any kind. When that and the lifetime it
+  reads now say the cache is still warm, it sets the timer for the rest and
+  compacts nothing. A second
+  server on the same data folder, such as `bun run dev` beside the desktop app,
+  sees none of the other server's turns as events and reads no busy state from
+  its OpenCode, so this read of the shared history is what keeps it from
+  compacting a lead the user is talking to. It also covers a lifetime read while
+  OpenCode's model list was still loading, which falls back to 5 minutes for
+  `claude-agent`.
 - Restore reads the [session index](../session-index/) and falls back to
   OpenCode's paged root list if the index cannot answer. An incomplete
   inventory leaves existing timers alone and retries with backoff while the
