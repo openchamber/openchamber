@@ -29,6 +29,7 @@
   "composer.stop": {"selector": "button[aria-label=\"Stop generating\"]", "means": "The Stop button that takes Send's place while the session works."},
   "composer.model": {"selector": "[data-chat-input-footer] [role=\"button\"][aria-haspopup=\"menu\"]:has(.model-controls__model-label .marquee-text)", "means": "The model name in the composer footer; opens the model picker."},
   "composer.popup": {"selector": ".oc-glass-popover", "means": "The autocomplete list over the composer: commands after /, skills after $."},
+  "composer.popupName": {"selector": ".oc-glass-popover span", "means": "A name in the composer's autocomplete list, such as a skill after $; pair it with the exact name."},
   "composer.mentionRow": {"selector": "[data-mention-list] [aria-label=\"{path}\"]", "means": "A file in the @ mention list."},
   "composer.mentionChip": {"selector": "[data-chat-input=\"true\"] [data-mention-name=\"{path}\"]", "means": "A file chip in the composer after picking it from the @ list."},
   "composer.projectPicker": {"selector": "button[aria-haspopup=\"dialog\"]", "means": "The project picker above a new session's composer; pair it with its label, Choose project on a new Chat."},
