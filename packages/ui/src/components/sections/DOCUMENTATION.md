@@ -460,6 +460,13 @@ scoped to the selected server's directory and stops after 9 reads spaced
 750 ms apart, including when a header/token-auth remote server has no OAuth
 integration. Leaving the selection discards the result.
 
+### Why only paste attempts retry a lost status read
+
+Only paste attempts back off and retry a lost status read because the user needs
+to return from the browser with the redirect address while the server is still
+waiting for it. A server reply that says the attempt failed, expired, or is
+missing ends the wait immediately because it settles the attempt, as does Cancel.
+
 ### Why opening an OAuth server can retry the connection
 
 A separate OpenCode process can save an OAuth credential without updating
