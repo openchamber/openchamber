@@ -258,7 +258,7 @@ test('desktop recovery keeps the instance switcher reachable', async () => {
   Object.defineProperty(window, '__OPENCHAMBER_ELECTRON__', { configurable: true, value: { runtime: 'electron' } });
   await render();
   const button = host.querySelector<HTMLButtonElement>('[data-oc-host-switcher]');
-  expect(button?.textContent).toContain('Switch instance');
+  expect(button?.textContent).toContain('Switch machine');
   expect(button?.disabled).toBe(false);
   expect(button?.closest('.app-region-no-drag')).not.toBeNull();
   expect(host.textContent).not.toContain('Application mounted');

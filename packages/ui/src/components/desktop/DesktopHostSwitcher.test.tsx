@@ -108,7 +108,7 @@ test('a failed switch check keeps its dialog open, and Retry switches once the h
     });
     await act(async () => button('Switch to Plain server')!.click());
 
-    expect(document.body.textContent).toContain('Instance "Plain server" is unreachable');
+    expect(document.body.textContent).toContain('Machine "Plain server" is unreachable');
     expect(button('Retry')).toBeDefined();
     expect(switches.some((entry) => entry.apiBaseUrl === plainHost.apiUrl)).toBe(false);
 
