@@ -175,6 +175,7 @@ test('shows a saved window and its hub half as one row, with what this window ca
     slots: null, projects: null, checkedAt: null,
   };
   const old = { ...linked, id: 'node-old', linked: false, name: 'Old box', routes: [], reach: 'needs_update', route: null };
+  const build = { ...linked, id: 'node-build', name: 'Build', routes: [{ kind: 'ssh', label: 'SSH', url: null }], reach: 'unreachable', route: null, error: 'Connect this machine over SSH', errorCode: 'ssh_not_connected' };
   let listed = 0;
   const globals = {
     window: browser, document: browser.document, navigator: browser.navigator, HTMLElement: browser.HTMLElement, Element: browser.Element,
@@ -185,7 +186,7 @@ test('shows a saved window and its hub half as one row, with what this window ca
     fetch: async (input: string) => {
       if (new URL(input, browser.location.href).pathname !== '/api/openchamber/nodes') return Response.json({}, { status: 404 });
       listed += 1;
-      return Response.json({ nodes: [linked, old] });
+      return Response.json({ nodes: [linked, old, build] });
     },
   };
   const previous = new Map(Object.keys(globals).map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
@@ -221,8 +222,10 @@ test('shows a saved window and its hub half as one row, with what this window ca
   };
   try {
     await act(async () => root.render(<I18nProvider><MachinesSection windows={windows} onAdd={() => undefined} /></I18nProvider>));
-    expect(rowTitles()).toEqual(['Workshop', 'Old box']);
+    expect(rowTitles()).toEqual(['Workshop', 'Old box', 'Build']);
     expect(host.textContent).toContain('Update Old box to see its sessions here.');
+    expect(host.textContent).toContain('Connect it over SSH to see its sessions here.');
+    expect(host.textContent).not.toContain("Couldn't reach the machine");
     const items = await openActions('Workshop');
     expect(items.some((item) => item.textContent?.startsWith('Use for Auto'))).toBe(true);
     const switchItem = items.find((item) => item.textContent === 'Switch this window to it');

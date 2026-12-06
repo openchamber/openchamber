@@ -127,7 +127,7 @@ export function MachinesSection({ windows, onAdd }: { windows?: DesktopWindows; 
           <MachineRow
             key={row.key}
             machine={row.machine}
-            controls={row.host && windows ? windows.controlsFor(row.host) : undefined}
+            controls={windows ? row.hosts.map(windows.controlsFor) : []}
             onChange={applyChange}
             fromAccount={row.machine ? accountServerIds.has(row.machine.serverId) : false}
             onSetUpAccount={hasAccount && hubMachine ? () => setAccountFor({ machine: hubMachine, autoStart: false }) : undefined}

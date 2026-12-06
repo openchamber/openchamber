@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+import { createNodeRegistry } from '@openchamber/web/server/lib/nodes/registry.js';
+
 import { createDesktopMachines } from './desktop-machines.mjs';
 import { ElectronSshManager } from './ssh-manager.mjs';
 
@@ -69,3 +71,29 @@ test('removing an SSH machine sends a window that started on it back to this com
   expect(machines.readHosts().map((host) => host.id)).toEqual(['host-direct', 'host-relay']);
   expect(JSON.parse(fs.readFileSync(settingsFilePath, 'utf8')).desktopDefaultHostId).toBe('local');
 });
+
+test('removing a machine from the window list removes the whole machine, its hub half included', async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-desktop-machines-'));
+  directories.push(directory);
+  const settingsFilePath = path.join(directory, 'settings.json');
+  const removed = [];
+  const machines = createDesktopMachines({ settingsFilePath, sanitizeSshInstance: (instance) => instance, onMachinesRemoved: (ids) => removed.push(...ids) });
+  await machines.writeHosts(v290Settings.desktopHosts.slice(0, 2));
+  const registry = createNodeRegistry({ directory: path.join(directory, 'nodes') });
+  const studio = machines.readHosts()[0];
+  await registry.add({ name: 'Studio', serverId: 'srv-studio', source: 'desktop', routes: [], clientId: 'hub', token: 'oc_client_hub', last: null }, { recordId: studio.nodeId });
+
+  await machines.writeHosts(machines.readHosts().filter((host) => host.id !== 'host-relay'));
+  expect(removed).toEqual([]);
+  await machines.writeHosts([]);
+  expect(removed).toEqual([studio.nodeId]);
+});
+
+test('the hub reuses only a ready SSH forward and never starts the SSH connection itself', () => {
+  const manager = new ElectronSshManager({ settingsFilePath: path.join(os.tmpdir(), 'unused-settings.json'), appVersion: '0.0.0-test', emit: () => undefined, store: { readInstances: () => [{ id: 'ssh-1', sshCommand: 'ssh build' }] } });
+  manager.connect = () => { throw new Error('the hub must not connect'); };
+  expect(manager.readyForwardPort('ssh-1')).toBeNull();
+  manager.setStatus('ssh-1', 'ready', null, 'http://127.0.0.1:41234', 41234);
+  expect(manager.readyForwardPort('ssh-1')).toBe(41234);
+});
+

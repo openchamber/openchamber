@@ -31,8 +31,10 @@ interface WindowState {
 }
 
 interface WindowActions {
-  switchTo: (host: DesktopHost, ssh: DesktopSshInstance | null) => void;
-  openWindow: (host: DesktopHost) => void;
+  run: (work: Promise<void>) => void;
+  connectSsh: (id: string) => Promise<void>;
+  switchTo: (host: DesktopHost, ssh: DesktopSshInstance | null) => Promise<void>;
+  openWindow: (host: DesktopHost) => Promise<void>;
   setDefault: (hostId: string) => void;
   edit: (host: DesktopHost, ssh: DesktopSshInstance | null) => void;
   toggleSsh: (id: string, connected: boolean) => void;
@@ -45,14 +47,15 @@ export const desktopWindowControls = (state: WindowState, actions: WindowActions
   if (ssh) {
     const phase = state.sshStatuses[ssh.id]?.phase;
     const connected = phase === 'ready';
+    const whenReady = (then: () => Promise<void>) => actions.run((connected ? Promise.resolve() : actions.connectSsh(ssh.id)).then(then));
     return {
       label: host.label,
       address: ssh.sshParsed?.destination || ssh.sshCommand,
       status: { reach: sshReach(phase), text: state.sshStateText(phase) },
       isDefault,
       connection: { connected, toggle: () => actions.toggleSsh(ssh.id, connected) },
-      switchTo: () => actions.switchTo(host, ssh),
-      openWindow: () => actions.openWindow(host),
+      switchTo: () => whenReady(() => actions.switchTo(host, ssh)),
+      openWindow: () => whenReady(() => actions.openWindow(host)),
       setDefault: () => actions.setDefault(isDefault ? 'local' : host.id),
       edit: () => actions.edit(host, ssh),
       remove: () => actions.remove(host, ssh),
@@ -65,8 +68,8 @@ export const desktopWindowControls = (state: WindowState, actions: WindowActions
     address: relayOnly ? state.t('mobile.connect.relay.badge') : redactSensitiveUrl(host.apiUrl || host.url),
     status: probe ? { reach: probeStatus[probe.status].reach, text: state.t(probeStatus[probe.status].key) } : null,
     isDefault,
-    switchTo: () => actions.switchTo(host, null),
-    openWindow: () => actions.openWindow(host),
+    switchTo: () => actions.run(actions.switchTo(host, null)),
+    openWindow: () => actions.run(actions.openWindow(host)),
     setDefault: () => actions.setDefault(isDefault ? 'local' : host.id),
     edit: () => actions.edit(host, null),
     remove: () => actions.remove(host, null),

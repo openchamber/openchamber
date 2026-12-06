@@ -24,7 +24,18 @@ export const registerHubExchangeRoute = (app: Application, { express, uiAuthCont
       const body = bodySchema.safeParse(req.body).data;
       const creation = resolveClientCreation({ clientKind: HUB_CLIENT_KIND, hubServerId: body?.hubServerId }, refusesClientKind);
       if (!creation.ok) return res.status(creation.status).json(creation.answer);
-      const result = await remoteClientAuthRuntime.createClient({ label: body?.label, clientKind: creation.clientKind, dedupeKey: creation.dedupeKey });
+      const owner = client.clientKind === 'desktop-local';
+      const result = await remoteClientAuthRuntime.createClient({
+        label: body?.label,
+        clientKind: creation.clientKind,
+        dedupeKey: creation.dedupeKey,
+        issuedBy: owner ? null : client.id,
+        expiresAt: owner ? null : client.expiresAt,
+      }).catch((error: Error & { statusCode?: number }) => {
+        if (error.statusCode === 403) return null;
+        throw error;
+      });
+      if (!result) return res.status(403).json({ error: 'Another device of yours already connected this computer as a machine there', code: 'hub_held_by_another_device' });
       res.setHeader('Cache-Control', 'no-store');
       return res.status(201).json(result);
     } catch (error) {

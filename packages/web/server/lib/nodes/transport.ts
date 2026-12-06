@@ -181,7 +181,7 @@ const directConnection = ({ url, headers: routeHeaders = {} }: DirectRoute): Rou
 const forwardConnection = (route: ForwardRoute, open: DesktopForward | null): RouteConnection => {
   const portOf = async () => {
     const port = open ? await open(route.hostId) : null;
-    if (port === null) throw new NodeError('node_unreachable', 'The desktop app does not hold the SSH connection to this machine right now');
+    if (port === null) throw new NodeError('ssh_not_connected', 'Connect this machine over SSH in the desktop app to see its sessions here');
     return port;
   };
   const agent = new http.Agent({ keepAlive: true, maxSockets: MAX_SOCKETS_PER_NODE, timeout: FREE_SOCKET_TIMEOUT_MS });

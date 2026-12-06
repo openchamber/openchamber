@@ -1,48 +1,54 @@
 ---
-title: Uzak örnekler
-description: Masaüstü uygulamasını SSH üzerinden başka bir makinedeki OpenChamber'a bağlayın.
+title: Makineler
+description: Diğer bilgisayarlarınızdaki OpenChamber'a bir kez bağlanın. Ardından oturumlarını burada kullanabilir, bir pencereyi o makineye geçirebilir veya makineyi kendi penceresinde açabilirsiniz.
 ---
 
-# Uzak örnekler
+# Makineler
 
-Masaüstü uygulaması, başka bir makinede çalışan OpenChamber'a SSH üzerinden bağlanabilir. Bu bir iş sunucusu, bulut kutusu ya da ev laboratuvarı olabilir. Arayüzünü yerelmiş gibi ekranınıza getirir. Bunu **Ayarlar → Uzak örnekler** bölümünden kurun.
+Makine, OpenChamber çalıştıran başka bir bilgisayardır. İş sunucusu, bulut sunucusu veya evdeki bir bilgisayar olabilir. **Ayarlar → Makineler** bölümünden bir kez bağlanın:
 
-> Uzak örnekler yalnızca **masaüstü** özelliğidir. Web'de ya da VS Code'da, uzak bir sunucuya [OpenCode Server](/opencode-server/) içindeki ortam değişkenleriyle bağlanın.
+- Makinenin oturumları bu pencerede kendi oturumlarınızın yanında görünür. Ajanlar orada oturum başlatabilir.
+- Masaüstü uygulamasında **Bu pencereyi ona geçir** seçeneği, makinenin OpenChamber arayüzünü mevcut pencerede açar.
+- Masaüstü uygulamasında **Kendi penceresinde aç** seçeneği iki makineyi yan yana kullanmanızı sağlar.
+- Web'de **Yeni sekmede aç** seçeneği, makinenin adresi varsa onu açar.
 
-## Uzak örnek ekleme
+Daha önce "Uzak örnekler" bölümünde kaydettiğiniz makineler güncellemeden sonra listede yer alır. Adresleri, erişim belirteçleri ve SSH ayarları korunur.
 
-1. **Ayarlar → Uzak örnekler** bölümünü açın ve bir tane ekleyin.
-2. Makineye ulaşmak için normalde kullandığınız SSH komutunu ve bir takma ad girin.
-3. OpenChamber'ın orada nasıl çalışacağını seçin:
-   - **managed** — OpenChamber kendini uzak makineye kurar ve başlatır
-   - **external** — zaten çalışan bir örneğe bağlanır
-4. Bağlanın.
+## Makine ekleme
 
-OpenChamber adımları tek tek ilerletir. Bağlantıyı kontrol eder, uzak ortamı hazırlar, sunucuyu başlatır ve portu yönlendirir. Her aşamada nerede olduğunu gösterir. **ready** noktasına geldiğinde uzak arayüz yerelde açılır.
+**Ayarlar → Makineler → Makine ekle** yolunu açın ve bağlantı yöntemini seçin:
 
-## Kimlik bilgileri
+- **Eşleştirme bağlantısı**: diğer bilgisayarda **Ayarlar → Makineler → Cihaz ekle** bölümünü açın. Bağlantı oluşturup buraya yapıştırın. **Her yerden** seçeneği [Private Relay](/private-relay/) üzerinden de bağlantı kurmanızı sağlar. Böylece evden uzaktayken de makineye erişebilirsiniz.
+- **Adres**: makinenin adresini ve arayüz bir parolayla korunuyorsa erişim belirtecini girin. Cloudflare Access hizmet belirteci gibi ek istek üstbilgilerini de burada girebilirsiniz.
+- **SSH** (masaüstü): normalde kullandığınız SSH komutunu girin. OpenChamber kendini orada kurup başlatabilir veya orada zaten çalışan OpenChamber'a bağlanabilir. SSH ve arayüz parolaları yalnızca isterseniz kaydedilir.
 
-SSH ve arayüz parolalarını kaydetmeyi ya da her seferinde girmeyi siz seçersiniz. Bağlantı koparsa OpenChamber hangi adımın başarısız olduğunu bildirir, böylece düzeltebilirsiniz. Ayrıntı için [Uzak erişim](/troubleshooting/remote-access/) sayfasına bakın.
+Masaüstü uygulaması, pencerenin kullandığı bağlantıyı ve makinenin oturumlarını burada gösteren bağlantıyı birlikte kurar. Web'de yalnızca oturumları gösteren bağlantı kullanılabilir.
 
-## Bağlantı bağlantıları
+## Satırda neler görünür?
 
-Uzak makinede OpenChamber zaten çalışıyorsa, masaüstü uygulamasını bağlamanın en kolay yolu eşleştirme bağlantısıdır. Uzak sunucunun arayüzünde **Ayarlar → Uzak örnekler → Bu sunucuya bağlan → Bir cihaz ekle** yolunu açın, bir bağlantı oluşturun ve masaüstünüzde **Ayarlar → Uzak örnekler → Diğer OpenChamber sunucuları → Bağlantıyı içe aktar** bölümünden içe alın. Tam akış için [Cihaz bağlama](/connect-devices/) sayfasına bakın.
+Her makine için bir satır vardır. Makinenin yanıt verip vermediğini, bağlantı yolunu ve boş ajan yuvası sayısını gösterir. Menüde cihazınıza uygun işlemler yer alır: pencereyi makineye geçirme, ayrı pencerede açma, SSH bağlantısını kurma veya kesme, başlangıçta açma, bağlantıyı düzenleme, yeniden adlandırma, yuva sayısını değiştirme, Auto için kullanma ve kaldırma. Bir makineyi kaldırdığınızda iki bağlantı da silinir. Makine yanıt veriyorsa bu bilgisayarın erişimi de orada iptal edilir.
 
-**Anywhere** ile oluşturulan bir bağlantı hem doğrudan adres hem de bir [Private Relay](/private-relay/) yolu taşır. Masaüstü, sunucuya erişebildiğinde doğrudan bağlanır. Siz uzaktayken uçtan uca şifrelenmiş relay'e düşer. Kaydedilen her sunucunun yanındaki durum, hangi yolun kullanıldığını gösterir.
+OpenChamber'ın bu özellikten önceki bir sürümünü çalıştıran makineye pencereyi eskisi gibi geçirebilirsiniz. Satırda, oturumları burada görmek için makineyi güncellemeniz gerektiği yazılıdır. Güncellemeden sonra oturumlar kendiliğinden görünür.
 
-Bağlantıyı uzak makinedeki bir terminalden de oluşturabilirsiniz:
+## Bu bilgisayar
+
+Listenin altındaki **Bu bilgisayar** bölümünden ajan yuvası sayısını, Auto'nun bu yuvaları kullanıp kullanamayacağını ve diğer makinelerin burada hazır tuttuğu projelerin klasörünü ayarlayın. **Cihaz ekle** ile telefonlar, diğer masaüstü bilgisayarlar ve OpenChamber sunucuları için eşleştirme bağlantıları oluşturun. Bkz. [Cihaz bağlama](/connect-devices/).
+
+Diğer bilgisayarın terminalinde de bağlantı oluşturabilirsiniz:
 
 ```bash
 openchamber connect-url --port 3000 --server http://your-host:3000 --qr
 ```
 
-`connect-url`, o portta hiçbir şey çalışmıyorsa önce sunucuyu başlatır. `--api-only` ile başsız bir sunucu, `--lan` ile başlatırken LAN'a bağlanma, `--ui-password` ile tarayıcı erişimini koruma ve `--name` ile kaydedilen bağlantıya ad verme ekleyebilirsiniz. Yerel ağın dışındayken de çalışan bir bağlantı için `--relay` ekleyin. Cihaz mümkün olduğunda doğrudan bağlantıyı kullanır, erişemezse [Private Relay](/private-relay/) ile devam eder. Örnek relay'i kendi başına ayağa kaldırır.
+`connect-url`, belirtilen bağlantı noktasında çalışan sunucu yoksa önce sunucuyu başlatır. Arayüzsüz sunucu için `--api-only`, başlangıçta yerel ağ erişimi için `--lan`, tarayıcı erişimini korumak için `--ui-password`, kayıtlı bağlantıyı adlandırmak için `--name`, yerel ağ dışında da çalışan bir bağlantı için `--relay` ekleyin. Bağlantı tek kullanımlık bir eşleştirme sırrı içerir. Kullanıldıktan sonra cihaz, o bilgisayardan iptal edene kadar kendi belirtecini saklar.
 
-Oluşturulan bağlantı tek kullanımlık bir eşleştirme sırrı içerir. İçe aktarıldıktan sonra cihaz, tarayıcı arayüz parolasından ayrı kendi istemci belirtecini tutar. Bu belirteç, veren sunucuda iptal edene kadar sunucu yeniden başlasa da kalır.
+## Telefonda
 
-## İlgili
+Telefonun kendi sunucu listesi vardır. Kayıtlı makineleri olan bir bilgisayara bağlandığında liste o makineleri de gösterir. Telefonu bir makineye bağlamak için makineye dokunun.
 
-- [Cihaz bağlama](/connect-devices/) — eşleştirme bağlantıları, QR kodları ve cihaz yönetimi
-- [Private Relay](/private-relay/) — "Anywhere" bağlantılarının nasıl çalıştığı
-- [OpenCode Server](/opencode-server/) — web'de ya da VS Code'da uzak sunucuya bağlanma
-- [Uzak erişim](/troubleshooting/remote-access/) — bağlantı tamamlanmadığında
+## İlgili sayfalar
+
+- [Cihaz bağlama](/connect-devices/): eşleştirme bağlantıları, QR kodları ve cihaz yönetimi.
+- [Private Relay](/private-relay/): **Her yerden** bağlantılarının çalışma biçimi.
+- [OpenCode sunucusu](/opencode-server/): web'de veya VS Code'da uzak sunucuya bağlanma.
+- [Uzaktan erişim](/troubleshooting/remote-access/): bağlantı kurulamazsa yapabilecekleriniz.

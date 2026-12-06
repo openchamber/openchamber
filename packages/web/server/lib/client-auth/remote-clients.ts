@@ -103,6 +103,7 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
           expiresAt: normalizeTimestamp(isString(client.expiresAt) ? client.expiresAt : null),
           clientKind: normalizeOptionalString(isString(client.clientKind) ? client.clientKind : null),
           dedupeKey: normalizeOptionalString(isString(client.dedupeKey) ? client.dedupeKey : null),
+          issuedBy: normalizeOptionalString(isString(client.issuedBy) ? client.issuedBy : null),
           usesRelay: client.usesRelay === true,
           localOnly: client.localOnly === true,
           lastTransport: client.lastTransport === 'relay' || client.lastTransport === 'direct' ? client.lastTransport : null,
@@ -184,6 +185,7 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
     accountId,
     accountDeviceId,
     proofDeviceId,
+    issuedBy,
   }: ClientInput = {}): Promise<CreatedClient> => {
     const normalizedKind = normalizeOptionalString(isString(clientKind) ? clientKind : null);
     const requestedDedupeKey = normalizeOptionalString(isString(dedupeKey) ? dedupeKey : null);
@@ -197,6 +199,10 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
       const existing = normalizedDedupeKey
         ? store.clients.find((entry) => entry.dedupeKey === normalizedDedupeKey)
         : null;
+      const issuer = normalizeOptionalString(isString(issuedBy) ? issuedBy : null);
+      if (issuer && existing && isActiveClient(existing) && existing.issuedBy !== issuer) {
+        throw Object.assign(new Error('Another device holds this credential; only it or this server\'s owner may replace it'), { statusCode: 403 });
+      }
       const client: StoredClient = {
         id: generateId(),
         label: normalizeLabel(normalizeOptionalString(isString(label) ? label : null) || existing?.label || (isString(fallbackLabel) ? fallbackLabel : null)),
@@ -207,6 +213,7 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
         expiresAt: normalizeTimestamp(isString(expiresAt) ? expiresAt : null),
         clientKind: normalizeOptionalString(isString(clientKind) ? clientKind : null),
         dedupeKey: normalizedDedupeKey,
+        issuedBy: issuer,
         ...normalizeMetadata({ authMethod, pairingId, deviceName, devicePlatform, deviceModel, appVersion, accountId, accountDeviceId, proofDeviceId }),
         usesRelay: usesRelay === true,
         localOnly: localOnly === true,
@@ -234,9 +241,10 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
       const store = await readStore();
       const client = store.clients.find((entry) => entry.id === id);
       if (!client) return { revoked: false };
-      if (!client.revokedAt) client.revokedAt = nowIso();
+      const ended = [client, ...store.clients.filter((entry) => entry.issuedBy === client.id)];
+      for (const entry of ended) if (!entry.revokedAt) entry.revokedAt = nowIso();
       await writeStore(store);
-      for (const listener of revokedListeners) listener(client.id);
+      for (const entry of ended) for (const listener of revokedListeners) listener(entry.id);
       return { revoked: true, client: publicClient(client) };
     });
   };
@@ -270,6 +278,10 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
       if (client.accountId && !accountAccessHolds(client.accountId, client.proofDeviceId)) {
         if (req && accountAccessPending(client.accountId)) markAccountAccessPending(req);
         return null;
+      }
+      if (client.issuedBy) {
+        const issuer = store.clients.find((entry) => entry.id === client.issuedBy);
+        if (!issuer || !isActiveClient(issuer)) return null;
       }
       const now = Date.now();
       const lastUsedAt = Date.parse(client.lastUsedAt || '');

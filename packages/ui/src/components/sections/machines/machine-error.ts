@@ -5,6 +5,8 @@ type Translate = (key: I18nKey) => string;
 
 const errorKeys = new Map<string, I18nKey>([
   ['invalid_request', 'settings.machines.error.invalid_request'],
+  ['ssh_not_connected', 'settings.machines.connectForSessions'],
+  ['hub_held_by_another_device', 'settings.machines.error.hub_held_by_another_device'],
   ['invalid_link', 'settings.machines.error.invalid_link'],
   ['invalid_url', 'settings.machines.error.invalid_url'],
   ['invalid_destination', 'settings.machines.error.invalid_destination'],

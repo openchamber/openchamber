@@ -67,4 +67,24 @@ describe('hub clients', () => {
     const closed = await makeServer({ refusesHub: true });
     await expect(redeem(closed.pairing, await closed.pairing.createPairingSession({ allowedClientKinds: ['hub'] }), { clientKind: 'hub', hubServerId: HUB })).rejects.toThrow('Invalid or expired pairing session');
   });
+
+  it('binds a hub exchanged by a device to that device: it ends with it and only it may replace it', async () => {
+    const { clients } = await makeServer();
+    const expiresAt = new Date(Date.now() + 60_000).toISOString();
+    const deviceA = await clients.createClient({ clientKind: 'desktop', dedupeKey: 'desktop:a', expiresAt });
+    const deviceB = await clients.createClient({ clientKind: 'desktop', dedupeKey: 'desktop:b' });
+    const hub = await clients.createClient({ clientKind: 'hub', dedupeKey: `hub:${HUB}`, issuedBy: deviceA.client.id, expiresAt: deviceA.client.expiresAt });
+    expect(hub.client.expiresAt).toBe(deviceA.client.expiresAt);
+
+    await expect(clients.createClient({ clientKind: 'hub', dedupeKey: `hub:${HUB}`, issuedBy: deviceB.client.id })).rejects.toMatchObject({ statusCode: 403 });
+    expect((await clients.authenticateBearerToken(hub.token))?.client?.id).toBe(hub.client.id);
+    const again = await clients.createClient({ clientKind: 'hub', dedupeKey: `hub:${HUB}`, issuedBy: deviceA.client.id, expiresAt });
+
+    await clients.revokeClient(deviceA.client.id);
+    expect(await clients.authenticateBearerToken(again.token)).toBeNull();
+    expect((await clients.listClients()).find((client) => client.id === again.client.id)?.revokedAt).not.toBeNull();
+
+    const admin = await clients.createClient({ clientKind: 'hub', dedupeKey: `hub:${HUB}` });
+    expect((await clients.authenticateBearerToken(admin.token))?.client?.id).toBe(admin.client.id);
+  });
 });

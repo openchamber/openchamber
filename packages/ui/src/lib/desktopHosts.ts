@@ -483,6 +483,16 @@ export const desktopHostsSet = async (config: DesktopHostsConfigInput): Promise<
   });
 };
 
+export const desktopHostsPatch = async ({ upsert = [], remove = [], defaultHostId }: { upsert?: DesktopHost[]; remove?: string[]; defaultHostId?: string | null }): Promise<DesktopHostsConfig> => {
+  const current = await desktopHostsGet();
+  const changed = new Map(upsert.map((host) => [host.id, host]));
+  const added = upsert.filter((host) => !current.hosts.some((entry) => entry.id === host.id));
+  const hosts = [...added, ...current.hosts.filter((host) => !remove.includes(host.id)).map((host) => changed.get(host.id) ?? host)];
+  const next = { ...current, hosts, defaultHostId: defaultHostId === undefined ? current.defaultHostId : defaultHostId, initialHostChoiceCompleted: true };
+  await desktopHostsSet(next);
+  return next;
+};
+
 export const desktopLocalClientTokenGet = async (): Promise<string> => {
   const invoke = getInvoke();
   if (!invoke) return '';

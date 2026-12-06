@@ -1015,20 +1015,20 @@
       },
       "items": [
         {
-          "label": "Remote Instances",
+          "label": "Machines",
           "link": "/remote-instances/",
           "translations": {
-            "nl": "Remote-instanties",
-            "uk": "Віддалені інстанси",
-            "zh-CN": "远程实例",
-            "es": "Instancias remotas",
-            "pt-BR": "Instâncias remotas",
-            "ko": "원격 인스턴스",
-            "pl": "Zdalne instancje",
-            "fr": "Instances distantes",
-            "ja": "リモートインスタンス",
-            "de": "Entfernte Instanzen",
-            "tr": "Uzak örnekler"
+            "nl": "Machines",
+            "uk": "Машини",
+            "zh-CN": "机器",
+            "es": "Máquinas",
+            "pt-BR": "Máquinas",
+            "ko": "머신",
+            "pl": "Maszyny",
+            "fr": "Machines",
+            "ja": "マシン",
+            "de": "Maschinen",
+            "tr": "Makineler"
           }
         },
         {

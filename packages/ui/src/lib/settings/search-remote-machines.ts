@@ -15,7 +15,7 @@ export const REMOTE_MACHINE_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     titleKey: 'settings.machines.title',
     descriptionKey: 'settings.machines.description',
     keywords: ['computers', 'hub', 'remote', 'delegation', 'instances', 'ssh', 'tunnel', 'switch', 'server url', 'host switcher', 'request headers', 'cloudflare access'],
-    isAvailable: (ctx) => !ctx.isVSCode,
+    isAvailable: (ctx) => !ctx.isVSCode && (ctx.isDesktop || ctx.remoteMachines !== false),
   },
   {
     id: 'machines.add',
@@ -23,7 +23,7 @@ export const REMOTE_MACHINE_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     titleKey: 'settings.machines.add.title',
     descriptionKey: 'settings.machines.description',
     keywords: ['machines', 'computers', 'hub', 'pairing link', 'address', 'ssh', 'add instance', 'connection token', 'import link'],
-    isAvailable: (ctx) => !ctx.isVSCode,
+    isAvailable: (ctx) => !ctx.isVSCode && (ctx.isDesktop || ctx.remoteMachines !== false),
   },
   {
     id: 'machines.agent-slots',

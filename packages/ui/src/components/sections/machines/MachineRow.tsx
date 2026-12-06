@@ -3,7 +3,7 @@ import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { NumberInput } from '@/components/ui/number-input';
 import { toast } from '@/components/ui';
@@ -40,13 +40,13 @@ export interface MachineWindowControls {
 
 interface MachineRowProps {
   machine: Machine | null;
-  controls?: MachineWindowControls;
+  controls?: MachineWindowControls[];
   onChange: (id: string, change: (previous: Machine | undefined) => Machine | null | undefined) => void;
   onSetUpAccount?: (() => void) | undefined;
   fromAccount?: boolean;
 }
 
-export function MachineRow({ machine, controls, onChange, onSetUpAccount, fromAccount = false }: MachineRowProps) {
+export function MachineRow({ machine, controls = [], onChange, onSetUpAccount, fromAccount = false }: MachineRowProps) {
   const { t } = useI18n();
   const { isMobile } = useDeviceInfo();
   const [dialog, setDialog] = React.useState<'rename' | 'remove' | 'slots' | null>(null);
@@ -54,21 +54,23 @@ export function MachineRow({ machine, controls, onChange, onSetUpAccount, fromAc
   const [name, setName] = React.useState('');
   const [slotCount, setSlotCount] = React.useState(1);
   const hub = machine?.linked ? machine : null;
-  const displayName = machine?.name ?? controls?.label ?? '';
+  const primary = controls[0];
+  const displayName = machine?.name ?? primary?.label ?? '';
   const direct = machine?.routes.find((route) => route.kind === 'direct');
-  const openUrl = controls ? undefined : direct?.url ?? undefined;
+  const openUrl = primary ? undefined : direct?.url ?? undefined;
   const online = hub?.reach === 'online';
   const routeLabels = hub ? Array.from(new Set(hub.routes.map((route) => route.kind)), (kind) => {
     const address = hub.routes.filter((route) => route.kind === kind).map((route) => route.label).join(', ');
     const label = t(`settings.machines.route.${kind}`, { address });
     return kind === hub.route ? t('settings.machines.route.active', { route: label }) : label;
-  }) : controls ? [controls.address] : [];
+  }) : controls.map((entry) => entry.address);
   const slots = hub && online && hub.slots ? t('settings.machines.slots.free', hub.slots) : null;
   const details = [...routeLabels, hub?.last?.version, slots].filter(Boolean).join(' · ');
   const needsUpdate = machine !== null && !hub && machine.reach === 'needs_update';
-  const reach = hub || !controls?.status ? machine?.reach ?? 'checking' : controls.status.reach;
-  const reachText = hub || !controls?.status ? t(`settings.machines.reach.${reach}`) : controls.status.text;
-  const error = online || (machine && !hub && controls) ? null : machineErrorText(t, machine?.errorCode, machine?.error ?? null);
+  const reach = hub || !primary?.status ? machine?.reach ?? 'checking' : primary.status.reach;
+  const reachText = hub || !primary?.status ? t(`settings.machines.reach.${reach}`) : primary.status.text;
+  const sshNotConnected = machine?.errorCode === 'ssh_not_connected';
+  const error = online || sshNotConnected || (machine && !hub && primary) ? null : machineErrorText(t, machine?.errorCode, machine?.error ?? null);
   const satelliteSummary = hub ? satelliteSummaryOf(hub.satellite, Date.now()) : null;
   const expandable = hub !== null && (hub.projects !== null || hub.satellite.length > 0 || online);
 
@@ -99,7 +101,7 @@ export function MachineRow({ machine, controls, onChange, onSetUpAccount, fromAc
           const { revoked } = await removeMachine(machine.id);
           if (!revoked) toast.warning(t('settings.machines.removedWithoutRevocation', { name: displayName }));
         }
-        await controls?.remove();
+        for (const entry of controls) await entry.remove();
         return () => null;
       });
     }
@@ -131,7 +133,7 @@ export function MachineRow({ machine, controls, onChange, onSetUpAccount, fromAc
               <span dir="auto" className="truncate typography-ui-label" title={displayName}>{displayName}</span>
               {fromAccount && <span className="shrink-0 rounded bg-[var(--surface-elevated)] px-1.5 typography-micro text-muted-foreground">{t('machineWork.accountMachines.badge')}</span>}
               <span className={cn('shrink-0 rounded px-1.5 typography-micro', reachTone[reach])}>{reachText}</span>
-              {controls?.isDefault && <span className="shrink-0 typography-micro text-muted-foreground">{t('desktopHostSwitcher.header.default')}</span>}
+              {controls.some((entry) => entry.isDefault) && <span className="shrink-0 typography-micro text-muted-foreground">{t('desktopHostSwitcher.header.default')}</span>}
               {satelliteSummary && (
                 <span className={cn('shrink-0 rounded px-1.5 typography-micro', satelliteTone[satelliteSummary])}>
                   {satelliteSummary === 'removing' || satelliteSummary === 'sending_files' || satelliteSummary === 'files_refused'
@@ -144,6 +146,7 @@ export function MachineRow({ machine, controls, onChange, onSetUpAccount, fromAc
               {error?.text && <span className="text-[var(--status-error-text)]" dir="auto">{error.text}{details && ' · '}</span>}
               <bdi>{details}</bdi>
             </span>
+            {sshNotConnected && <span dir="auto" className="block typography-meta text-[var(--status-warning-text)]">{t('settings.machines.connectForSessions')}</span>}
             {needsUpdate && <span dir="auto" className="block typography-meta text-[var(--status-warning-text)]">{t('settings.machines.updateForSessions', { name: displayName })}</span>}
             {error?.diagnostic && <span className="block truncate typography-meta text-muted-foreground" dir="ltr" title={error.diagnostic}>{error.diagnostic}</span>}
           </span>
@@ -155,20 +158,21 @@ export function MachineRow({ machine, controls, onChange, onSetUpAccount, fromAc
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
-            {controls && (
-              <>
-                <DropdownMenuItem onClick={controls.switchTo}>{t('settings.machines.window.switch')}</DropdownMenuItem>
-                <DropdownMenuItem onClick={controls.openWindow}>{t('settings.machines.open')}</DropdownMenuItem>
-                {controls.connection && (
-                  <DropdownMenuItem onClick={controls.connection.toggle}>
-                    {t(controls.connection.connected ? 'settings.remoteInstances.sidebar.actions.disconnect' : 'settings.remoteInstances.sidebar.actions.connect')}
+            {controls.map((entry) => (
+              <React.Fragment key={entry.address}>
+                {controls.length > 1 && <DropdownMenuLabel dir="ltr" className="truncate typography-micro text-muted-foreground">{entry.address}</DropdownMenuLabel>}
+                <DropdownMenuItem onClick={entry.switchTo}>{t('settings.machines.window.switch')}</DropdownMenuItem>
+                <DropdownMenuItem onClick={entry.openWindow}>{t('settings.machines.open')}</DropdownMenuItem>
+                {entry.connection && (
+                  <DropdownMenuItem onClick={entry.connection.toggle}>
+                    {t(entry.connection.connected ? 'settings.remoteInstances.sidebar.actions.disconnect' : 'settings.remoteInstances.sidebar.actions.connect')}
                   </DropdownMenuItem>
                 )}
-                <DropdownMenuCheckboxItem checked={controls.isDefault} onCheckedChange={() => controls.setDefault()}>{t('settings.machines.window.startHere')}</DropdownMenuCheckboxItem>
-                <DropdownMenuItem onClick={controls.edit}>{t('settings.machines.window.edit')}</DropdownMenuItem>
-                {machine && <DropdownMenuSeparator />}
-              </>
-            )}
+                <DropdownMenuCheckboxItem checked={entry.isDefault} onCheckedChange={() => entry.setDefault()}>{t('settings.machines.window.startHere')}</DropdownMenuCheckboxItem>
+                <DropdownMenuItem onClick={entry.edit}>{t('settings.machines.window.edit')}</DropdownMenuItem>
+              </React.Fragment>
+            ))}
+            {machine && primary && <DropdownMenuSeparator />}
             {machine && <DropdownMenuItem onClick={() => { setName(displayName); setDialog('rename'); }}>{t('settings.machines.rename')}</DropdownMenuItem>}
             {hub && online && hub.slots && (
               <DropdownMenuItem onClick={() => { setSlotCount(hub.slots?.total ?? 1); setDialog('slots'); }}>{t('settings.machines.slotsEdit')}</DropdownMenuItem>
@@ -218,7 +222,7 @@ export function MachineRow({ machine, controls, onChange, onSetUpAccount, fromAc
         <DialogContent className="sm:max-w-md" showCloseButton={!busy}>
           <DialogHeader>
             <DialogTitle>{dialog === 'remove' ? t('settings.machines.removeTitle', { name: displayName }) : dialog === 'slots' ? t('settings.machines.slotsEditTitle', { name: displayName }) : t('settings.machines.rename')}</DialogTitle>
-            {dialog === 'remove' && <DialogDescription>{t(controls ? 'settings.machines.removeDescriptionWindow' : 'settings.machines.removeDescription')}</DialogDescription>}
+            {dialog === 'remove' && <DialogDescription>{t(primary ? 'settings.machines.removeDescriptionWindow' : 'settings.machines.removeDescription')}</DialogDescription>}
             {dialog === 'slots' && <DialogDescription>{t('settings.machines.slotsEditDescription', { name: displayName })}</DialogDescription>}
           </DialogHeader>
           <form className="space-y-4" onSubmit={submit}>

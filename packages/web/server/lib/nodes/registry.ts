@@ -21,9 +21,9 @@ const routeSchema = z.discriminatedUnion('kind', [directRouteSchema, sshRouteSch
 
 const jsonRecordSchema = z.record(z.string(), z.json());
 const windowSchema = z.object({
-  hostId: z.string().min(1).max(200),
-  url: z.string().max(2_000),
-  apiUrl: z.string().max(2_000).optional(),
+  hostId: z.string().min(1),
+  url: z.string(),
+  apiUrl: z.string().optional(),
   relay: jsonRecordSchema.optional(),
   ssh: jsonRecordSchema.optional(),
 });
@@ -40,11 +40,11 @@ const recordFields = {
   addedAt: z.string(),
   lastSeenAt: z.string().nullable(),
   last: z.object({ version: z.string(), platform: z.string(), capabilities: z.array(z.string()) }).nullable(),
-  window: windowSchema.optional(),
+  windows: z.array(windowSchema).optional(),
   hubLink: z.literal('needs_update').optional(),
 };
 const recordSchema = z.object(recordFields);
-const storedRecordSchema = z.object({ ...recordFields, routes: z.array(z.unknown()) });
+const storedRecordSchema = z.object({ ...recordFields, routes: z.array(z.unknown()), window: windowSchema.optional() });
 
 const storeSchema = z.object({ version: z.literal(1), nodes: z.array(z.unknown()), importedDesktopHosts: z.array(z.string()).optional() });
 const windowSecretsSchema = z.object({
@@ -52,7 +52,11 @@ const windowSecretsSchema = z.object({
   requestHeaders: headersSchema.optional(),
   sshAuth: jsonRecordSchema.optional(),
 });
-const credentialsSchema = z.record(z.string(), z.object({ token: z.string().startsWith('oc_client_').optional(), window: windowSecretsSchema.optional() }));
+const credentialsSchema = z.record(z.string(), z.object({
+  token: z.string().startsWith('oc_client_').optional(),
+  windows: z.record(z.string(), windowSecretsSchema).optional(),
+  window: windowSecretsSchema.optional(),
+}));
 
 export type NodeRoute = z.infer<typeof routeSchema>;
 export type DirectRoute = z.infer<typeof directRouteSchema>;
@@ -88,6 +92,8 @@ export interface RegistryState {
 
 export const isHubLinked = (node: NodeRecord) => node.clientId !== '' && node.serverId !== '';
 
+export const isValidRecord = (node: NodeRecord) => recordSchema.safeParse(node).success;
+
 const sameRoute = (a: NodeRoute, b: NodeRoute) => JSON.stringify(a) === JSON.stringify(b);
 
 const replacedBy = (fresh: NodeRoute[]) => (route: NodeRoute) => fresh.some((entry) => sameRoute(entry, route) || (entry.kind === 'relay' && route.kind === 'relay'));
@@ -97,19 +103,7 @@ export const mergeRoutes = (fresh: NodeRoute[], existing: NodeRoute[]) => {
   return [...merged.filter((route) => route.kind !== 'relay'), ...merged.filter((route) => route.kind === 'relay')];
 };
 
-const RELAY_ONLY_URL = /^relay:\/\//i;
-
-const mergeWindows = (kept: MachineWindow | undefined, absorbed: MachineWindow | undefined): MachineWindow | undefined => {
-  if (!kept || !absorbed) return kept ?? absorbed;
-  const merged = { ...kept };
-  if (RELAY_ONLY_URL.test(kept.url) && !RELAY_ONLY_URL.test(absorbed.url)) {
-    merged.url = absorbed.url;
-    delete merged.apiUrl;
-    if (absorbed.apiUrl) merged.apiUrl = absorbed.apiUrl;
-  }
-  if (!merged.relay && absorbed.relay) merged.relay = absorbed.relay;
-  return merged;
-};
+const joinWindows = (kept: MachineWindow[] = [], absorbed: MachineWindow[] = []) => [...kept, ...absorbed.filter((window) => !kept.some((entry) => entry.hostId === window.hostId))];
 
 interface StoredNodes { version: 1; nodes: NodeRecord[]; importedDesktopHosts?: string[] }
 
@@ -166,7 +160,14 @@ const parseState = ({ store, credentials }: ReturnType<typeof parseFiles>, logge
       logger.warn?.(`[nodes] a saved route of machine ${parsed.data.id} could not be read and is left out`);
       return [];
     });
-    return [{ ...parsed.data, routes }];
+    const { window: legacyWindow, ...record } = parsed.data;
+    if (legacyWindow && !record.windows) {
+      record.windows = [legacyWindow];
+      const entry = credentials[record.id];
+      if (entry?.window) entry.windows = { [legacyWindow.hostId]: entry.window };
+    }
+    delete credentials[record.id]?.window;
+    return [{ ...record, routes }];
   });
   return { nodes, credentials, importedDesktopHosts: store.importedDesktopHosts ?? [] };
 };
@@ -236,7 +237,7 @@ export function createNodeRegistry({ directory, now = () => new Date().toISOStri
 
   const tokenOf = async (nodeId: string) => (await serialized(readState)).credentials[nodeId]?.token ?? null;
 
-  const windowSecretsOf = async (nodeId: string) => (await serialized(readState)).credentials[nodeId]?.window ?? null;
+  const windowSecretsOf = async (nodeId: string) => (await serialized(readState)).credentials[nodeId]?.windows ?? {};
 
   const add = (enrollment: NodeEnrollment, { recordId }: { recordId?: string } = {}) => {
     if (!z.array(routeSchema).safeParse(enrollment.routes).success) return Promise.reject(new Error('A machine route is not valid, so the machine was not saved'));
@@ -256,13 +257,13 @@ export function createNodeRegistry({ directory, now = () => new Date().toISOStri
         ...(existing ?? { id: newNodeId(new Set(state.nodes.map((node) => node.id))), name: enrollment.name.slice(0, 80) || 'Machine', auto: true, satellite: [], addedAt: now() }),
         ...hub,
       };
-      const window = mergeWindows(existing?.window, absorbed?.window);
-      if (window) record.window = window;
+      const windows = joinWindows(existing?.windows, absorbed?.windows);
+      if (windows.length > 0) record.windows = windows;
       delete record.hubLink;
-      const secrets = state.credentials[record.id]?.window ?? (absorbed ? state.credentials[absorbed.id]?.window : undefined);
+      const secrets = { ...(absorbed ? state.credentials[absorbed.id]?.windows : undefined), ...state.credentials[record.id]?.windows };
       const credentials = Object.fromEntries(Object.entries(state.credentials).filter(([id]) => id !== absorbed?.id));
       const entry: NodeCredentials[string] = { token: enrollment.token };
-      if (secrets) entry.window = secrets;
+      if (Object.keys(secrets).length > 0) entry.windows = secrets;
       credentials[record.id] = entry;
       const others = state.nodes.filter((node) => node.id !== absorbed?.id);
       const nodes = existing ? others.map((node) => (node.id === record.id ? record : node)) : [...others, record];

@@ -355,9 +355,10 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
   };
 
   const linkOne = async (node: NodeRecord) => {
-    if (!node.window || isHubLinked(node)) return null;
+    if (!node.windows?.length || isHubLinked(node)) return null;
     try {
-      const enrolled = await enrollment.link({ name: node.name, serverId: node.serverId, window: node.window, secrets: await registry.windowSecretsOf(node.id) });
+      const secrets = await registry.windowSecretsOf(node.id);
+      const enrolled = await enrollment.link({ name: node.name, serverId: node.serverId, windows: node.windows.map((window) => ({ window, secrets: secrets[window.hostId] })) });
       const { node: linked } = await registry.add(enrolled, { recordId: node.id });
       linkFailures.delete(node.id);
       known = { nodes: known.nodes, readAt: -Infinity };
@@ -381,10 +382,10 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
 
   const link = (nodeId: string | null = null) => oneChangeAtATime(async () => {
     if (isBlocked()) throw new NodeError('refused_by_policy', 'The administrator turned off other machines');
-    const pending = (await registry.machines()).filter((node) => (nodeId === null || node.id === nodeId) && node.window && !isHubLinked(node));
+    const pending = (await registry.machines()).filter((node) => (nodeId === null || node.id === nodeId) && node.windows?.length && !isHubLinked(node));
     for (const node of pending) await linkOne(node);
-    const hostId = pending[0]?.window?.hostId;
-    const found = nodeId === null ? undefined : (await registry.machines()).find((node) => node.id === nodeId || (hostId !== undefined && node.window?.hostId === hostId));
+    const hostId = pending[0]?.windows?.[0]?.hostId;
+    const found = nodeId === null ? undefined : (await registry.machines()).find((node) => node.id === nodeId || (hostId !== undefined && node.windows?.some((window) => window.hostId === hostId)));
     return found ? (isHubLinked(found) ? view(found) : pendingView(found)) : null;
   });
 

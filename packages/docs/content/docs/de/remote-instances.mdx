@@ -1,48 +1,54 @@
 ---
-title: Remote-Instanzen
-description: Verbinde die Desktop-App per SSH mit OpenChamber auf einem anderen Rechner.
+title: Maschinen
+description: Verbinde OpenChamber auf deinen anderen Computern einmal. Danach kannst du ihre Sitzungen hier nutzen, ein Fenster auf sie umschalten oder sie in eigenen Fenstern öffnen.
 ---
 
-# Remote-Instanzen
+# Maschinen
 
-Die Desktop-App kann per SSH mit OpenChamber auf einem anderen Rechner verbunden werden — einem Arbeitsserver, einer Cloud-Box, einem Homelab — und dessen UI so auf deinen Bildschirm bringen, als wäre sie lokal. Richte das unter **Settings → Remote Instances** ein.
+Eine Maschine ist ein anderer Computer, auf dem OpenChamber läuft, etwa ein Arbeitsserver, ein Cloud-Server oder ein Rechner zu Hause. Verbinde sie einmal unter **Einstellungen → Maschinen**:
 
-> Remote-Instanzen sind eine Funktion **nur für den Desktop**. Im Web oder in VS Code verbindest du dich stattdessen über die Umgebungsvariablen in [OpenCode Server](/opencode-server/) mit einem Remote-Server.
+- Ihre Sitzungen erscheinen in diesem Fenster neben deinen eigenen. Agenten können dort Sitzungen starten.
+- In der Desktop-App öffnet **Dieses Fenster darauf umschalten** OpenChamber auf der Maschine im aktuellen Fenster.
+- In der Desktop-App kannst du die Maschine mit **In eigenem Fenster öffnen** neben deinem aktuellen Fenster nutzen.
+- Im Web öffnet **In neuem Tab öffnen** die Adresse der Maschine, sofern sie eine hat.
 
-## Remote-Instanz hinzufügen
+Maschinen, die du in einer früheren Version unter „Remote-Instanzen“ gespeichert hast, stehen nach dem Update bereits in der Liste. Adresse, Token und SSH-Einstellungen bleiben erhalten.
 
-1. Öffne **Settings → Remote Instances** und füge eine hinzu.
-2. Gib den SSH-Befehl an, den du normalerweise für den Zugriff auf den Rechner verwendest, plus einen Spitznamen.
-3. Wähle, wie OpenChamber dort läuft:
-   - **managed** — OpenChamber installiert und startet sich auf dem entfernten Rechner selbst
-   - **external** — verbinde dich mit einer Instanz, die bereits läuft
-4. Verbinde dich.
+## Maschine hinzufügen
 
-OpenChamber geht die Schritte durch — Verbindung prüfen, Remote einrichten, Server starten und den Port weiterleiten — und zeigt bei jedem Schritt, wo es gerade ist. Wenn **ready** erreicht ist, wird die entfernte UI lokal geladen.
+Öffne **Einstellungen → Maschinen → Maschine hinzufügen** und wähle eine Verbindungsart:
 
-## Anmeldedaten
+- **Kopplungslink**: Öffne auf dem anderen Computer **Einstellungen → Maschinen → Gerät hinzufügen**, erstelle einen Link und füge ihn hier ein. Mit **Überall** enthält der Link auch eine Verbindung über [Private Relay](/private-relay/). Damit erreichst du die Maschine auch unterwegs.
+- **Adresse**: Gib die Adresse und bei einem UI-Passwort ein Token ein. Hier kannst du auch zusätzliche Anfrage-Header angeben, etwa ein Cloudflare-Access-Diensttoken.
+- **SSH** (Desktop): Gib deinen üblichen SSH-Befehl ein. OpenChamber kann sich dort selbst installieren und starten oder sich mit einem bereits laufenden OpenChamber verbinden. Die SSH- und UI-Passwörter werden nur auf Wunsch gespeichert.
 
-Du entscheidest, ob SSH- und UI-Passwörter gespeichert werden oder ob du sie jedes Mal eingibst. Wenn die Verbindung abbricht, meldet OpenChamber, welcher Schritt fehlgeschlagen ist, damit du ihn beheben kannst — siehe [Remote access](/troubleshooting/remote-access/).
+Die Desktop-App richtet beide Verbindungen auf einmal ein: die für das Fenster und die für die Anzeige der Sitzungen hier. Im Web gibt es nur die Verbindung für die Sitzungen.
 
-## Verbindungslinks
+## Was in der Liste steht
 
-Wenn auf einem entfernten Rechner bereits OpenChamber läuft, ist ein Kopplungslink der einfachste Weg, die Desktop-App zu verbinden. Öffne auf der UI des entfernten Servers **Settings → Remote Instances → Connect to this server → Add a device**, erstelle einen Link und importiere ihn auf deinem Desktop unter **Settings → Remote Instances → Other OpenChamber servers → Import Link**. Den vollständigen Ablauf findest du unter [Connect a Device](/connect-devices/).
+Jede Maschine hat eine Zeile. Dort siehst du, ob sie antwortet, wie die Verbindung läuft und wie viele Agentenplätze frei sind. Das Menü bietet die Aktionen für dein Gerät: dieses Fenster umschalten, ein eigenes Fenster öffnen, SSH verbinden oder trennen, beim Start öffnen, Verbindung bearbeiten, umbenennen, Agentenplätze ändern, für Auto verwenden oder entfernen. Beim Entfernen werden beide Verbindungen vergessen. Antwortet die Maschine, wird dort auch der Zugriff dieses Computers widerrufen.
 
-Ein mit **Anywhere** erstellter Link enthält sowohl eine direkte Adresse als auch eine Route über das [Private Relay](/private-relay/): Die Desktop-App verbindet sich direkt, wenn sie den Server erreichen kann (gleiches Netzwerk), und fällt auf das Ende-zu-Ende-verschlüsselte Relay zurück, wenn du unterwegs bist. Der Status neben jedem gespeicherten Server zeigt, welche Route gerade verwendet wird.
+Läuft auf einer Maschine eine ältere OpenChamber-Version, kannst du ein Fenster wie bisher darauf umschalten. In der Zeile steht, dass du die Maschine aktualisieren musst, um ihre Sitzungen hier zu sehen. Nach dem Update erscheinen sie automatisch.
 
-Du kannst einen Link auch in einem Terminal auf dem entfernten Rechner erstellen:
+## Dieser Computer
+
+Unter der Liste stellst du unter **Dieser Computer** die Agentenplätze ein, legst fest, ob Auto sie verwenden darf, und wählst den Ordner für Projekte, die andere Maschinen hier bereithalten. Mit **Gerät hinzufügen** erstellst du Links für Telefone, andere Computer und OpenChamber-Server. Siehe [Ein Gerät verbinden](/connect-devices/).
+
+Du kannst auch im Terminal auf dem anderen Computer einen Link erstellen:
 
 ```bash
 openchamber connect-url --port 3000 --server http://your-host:3000 --qr
 ```
 
-`connect-url` startet den Server zuerst, wenn auf diesem Port nichts läuft. Füge `--api-only` für einen headless Server hinzu, `--lan`, um beim Starten an das LAN zu binden, `--ui-password`, um den Browserzugriff zu schützen, und `--name`, um die gespeicherte Verbindung zu benennen. Füge `--relay` für einen Link hinzu, der auch außerhalb des lokalen Netzwerks funktioniert: Das Gerät bevorzugt die direkte Verbindung, wenn sie erreichbar ist, und fällt auf das [Private Relay](/private-relay/) zurück — die Instanz startet das Relay selbstständig.
+`connect-url` startet zuerst den Server, falls auf dem Port noch keiner läuft. Verwende `--api-only` für einen Server ohne Oberfläche, `--lan` für Zugriff im lokalen Netzwerk beim Start, `--ui-password` zum Schutz des Browserzugriffs, `--name` für den Namen der gespeicherten Verbindung und `--relay` für einen Link, der auch außerhalb des lokalen Netzwerks funktioniert. Der Link enthält ein einmaliges Kopplungsgeheimnis. Nach der Kopplung behält das Gerät sein eigenes Token, bis du es auf diesem Computer widerrufst.
 
-Der erzeugte Link enthält ein Einmal-Geheimnis zum Koppeln. Nach dem Import besitzt das Gerät sein eigenes Client-Token — getrennt vom UI password des Browsers —, das Server-Neustarts überdauert, bis du es auf dem ausstellenden Server widerrufst.
+## Auf dem Telefon
 
-## Verwandt
+Das Telefon hat eine eigene Liste von Servern. Sobald es mit einem Computer verbunden ist, auf dem Maschinen gespeichert sind, zeigt die Liste auch diese Maschinen. Tippe auf eine Maschine, um das Telefon ebenfalls mit ihr zu verbinden.
 
-- [Connect a Device](/connect-devices/) — Kopplungslinks, QR-Codes und Geräteverwaltung
-- [Private Relay](/private-relay/) — wie "Anywhere"-Verbindungen funktionieren
-- [OpenCode Server](/opencode-server/) — eine Verbindung zu einem entfernten Server in Web oder VS Code herstellen
-- [Remote access](/troubleshooting/remote-access/) — wenn eine Verbindung nicht zustande kommt
+## Verwandte Seiten
+
+- [Ein Gerät verbinden](/connect-devices/): Kopplungslinks, QR-Codes und Geräteverwaltung.
+- [Private Relay](/private-relay/): So funktionieren Verbindungen mit **Überall**.
+- [OpenCode-Server](/opencode-server/): Mit einem entfernten Server im Web oder in VS Code verbinden.
+- [Remote-Zugriff](/troubleshooting/remote-access/): Hilfe, wenn keine Verbindung zustande kommt.

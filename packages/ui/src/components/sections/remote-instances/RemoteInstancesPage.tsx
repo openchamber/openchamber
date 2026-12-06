@@ -60,6 +60,7 @@ import {
 import {
   desktopHostProbe,
   desktopHostsGet,
+  desktopHostsPatch,
   desktopHostsSet,
   desktopInstallIdGet,
   desktopOpenNewWindowForHost,
@@ -585,8 +586,10 @@ export const RemoteInstancesPage: React.FC = () => {
     setDirectSaving(true);
     setDirectError(null);
     try {
-      await desktopHostsSet({ hosts, defaultHostId, initialHostChoiceCompleted: true });
-      setDirectHosts(hosts);
+      const upsert = hosts.filter((host) => directHosts.find((entry) => entry.id === host.id) !== host);
+      const remove = directHosts.filter((host) => !hosts.some((entry) => entry.id === host.id)).map((host) => host.id);
+      const saved = await desktopHostsPatch({ upsert, remove, defaultHostId });
+      setDirectHosts(saved.hosts);
       setDirectDefaultHostId(defaultHostId);
       return true;
     } catch (err) {
@@ -595,7 +598,7 @@ export const RemoteInstancesPage: React.FC = () => {
     } finally {
       setDirectSaving(false);
     }
-  }, [directDefaultHostId]);
+  }, [directDefaultHostId, directHosts]);
 
   const handleAddDirectHost = React.useCallback(async () => {
     const resolved = resolveDesktopHostUrl(directUrl);
@@ -826,6 +829,7 @@ export const RemoteInstancesPage: React.FC = () => {
     const id = `ssh-${Date.now()}-${Math.random().toString(16).slice(2)}`;
     try {
       await createFromCommand(id, command, sshNameDraft.trim() || t('settings.remoteInstances.sidebar.newSshInstanceName'));
+      await loadDirectHosts();
       setSelectedId(id);
       closeAddMachine();
       setSshCommandDraft('');
@@ -836,7 +840,7 @@ export const RemoteInstancesPage: React.FC = () => {
         description: error instanceof Error ? error.message : String(error),
       });
     }
-  }, [createFromCommand, setSelectedId, sshCommandDraft, sshNameDraft, t]);
+  }, [createFromCommand, loadDirectHosts, setSelectedId, sshCommandDraft, sshNameDraft, t]);
 
   const openSshAddDialog = React.useCallback(() => {
     setSshHostSearch('');
@@ -1176,6 +1180,7 @@ export const RemoteInstancesPage: React.FC = () => {
       const id = `ssh-${Date.now()}-${Math.random().toString(16).slice(2)}`;
       try {
         await createFromCommand(id, `ssh ${destination}`, host);
+        await loadDirectHosts();
         setSelectedId(id);
         toast.success(t('settings.remoteInstances.page.toast.instanceCreated'));
         return true;
@@ -1186,7 +1191,7 @@ export const RemoteInstancesPage: React.FC = () => {
         return false;
       }
     },
-    [createFromCommand, setSelectedId, t],
+    [createFromCommand, loadDirectHosts, setSelectedId, t],
   );
 
   const closePatternDialog = React.useCallback(() => {
@@ -1245,13 +1250,10 @@ export const RemoteInstancesPage: React.FC = () => {
       sshStatuses: statusesById,
       sshStateText: (phase) => t(instanceStateLabelKey(instanceState(phase))),
     }, {
-      switchTo: (host, ssh) => {
-        const work = ssh
-          ? (statusesById[ssh.id]?.phase === 'ready' ? Promise.resolve() : connect(ssh.id)).then(() => openInstance(ssh.id))
-          : activateDesktopHost(host.id).then(() => setSettingsDialogOpen(false));
-        void work.catch((error) => toast.error(t('settings.remoteInstances.sidebar.toast.connectFailed'), { description: error instanceof Error ? error.message : String(error) }));
-      },
-      openWindow: (host) => void desktopOpenNewWindowForHost(host.id).catch((error) => toast.error(t('settings.remoteInstances.sidebar.toast.connectFailed'), { description: error instanceof Error ? error.message : String(error) })),
+      run: (work) => void work.catch((error) => toast.error(t('settings.remoteInstances.sidebar.toast.connectFailed'), { description: error instanceof Error ? error.message : String(error) })),
+      connectSsh: (id) => connect(id),
+      switchTo: (host, ssh) => (ssh ? openInstance(ssh.id) : activateDesktopHost(host.id).then(() => setSettingsDialogOpen(false))),
+      openWindow: (host) => desktopOpenNewWindowForHost(host.id),
       setDefault: (hostId) => void setDefaultDirectHost(hostId),
       edit: (host, ssh) => (ssh ? setSelectedId(ssh.id) : beginEditDirectHost(host)),
       toggleSsh: (id, connected) => void (connected ? disconnect(id) : connect(id)).catch((error) => toast.error(t(connected ? 'settings.remoteInstances.sidebar.toast.disconnectFailed' : 'settings.remoteInstances.sidebar.toast.connectFailed'), { description: error instanceof Error ? error.message : String(error) })),

@@ -4,16 +4,19 @@ import type { Machine } from '@/lib/locations/nodes-api';
 interface MachineListRow {
   key: string;
   machine: Machine | null;
-  host: DesktopHost | null;
+  hosts: DesktopHost[];
 }
 
 export const joinMachineRows = (machines: readonly Machine[], hosts: readonly DesktopHost[]): MachineListRow[] => {
-  const byNode = new Map(hosts.flatMap((host) => (host.nodeId ? [[host.nodeId, host] as const] : [])));
-  const joined = new Set<DesktopHost>();
+  const groups = new Map<string, DesktopHost[]>();
+  for (const host of hosts) {
+    const key = host.nodeId ?? `host:${host.id}`;
+    groups.set(key, [...(groups.get(key) ?? []), host]);
+  }
   const rows = machines.map((machine): MachineListRow => {
-    const host = byNode.get(machine.id) ?? null;
-    if (host) joined.add(host);
-    return { key: machine.id, machine, host };
+    const joined = groups.get(machine.id) ?? [];
+    groups.delete(machine.id);
+    return { key: machine.id, machine, hosts: joined };
   });
-  return [...rows, ...hosts.filter((host) => !joined.has(host)).map((host): MachineListRow => ({ key: `host:${host.id}`, machine: null, host }))];
+  return [...rows, ...Array.from(groups, ([key, grouped]): MachineListRow => ({ key, machine: null, hosts: grouped }))];
 };
