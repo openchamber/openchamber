@@ -1,4 +1,4 @@
-import { MAX_BRANCH_LENGTH, clampLength, hasStateFields, normalizeState } from './scheduled-task-state.js';
+import { MAX_BRANCH_LENGTH, clampLength, hasStateFields, keepServerOwnedState, normalizeState } from './scheduled-task-state.js';
 import { whileReachable } from '../directory-reachability/while-reachable.js';
 import { DateTime, IANAZone } from '../shared/luxon.js';
 import { CronExpressionParser } from 'cron-parser';
@@ -638,7 +638,7 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
         existingTask,
         allowCreate: true,
       });
-      normalizedTask.state.waitingForFolder = existingTask?.state.waitingForFolder;
+      keepServerOwnedState(normalizedTask.state, existingTask?.state);
 
       const nextTasks = current.scheduledTasks.slice();
       const created = !existingTask;

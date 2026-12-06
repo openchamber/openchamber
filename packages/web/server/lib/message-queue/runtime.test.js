@@ -118,7 +118,7 @@ const createOpenCode = () => {
   return { state, fetchImpl };
 };
 
-const createRuntime = ({ dataDir = makeDataDir(), openCode = createOpenCode(), knowledge = null, retryDelayMs, resolveAutoSelection, now, beforeScheduledTaskSend, onScheduledTaskResult, persistSessionGoal, isDeliveryHeld, deliveryHoldReady } = {}) => {
+const createRuntime = ({ dataDir = makeDataDir(), openCode = createOpenCode(), knowledge = null, retryDelayMs, resolveAutoSelection, now, beforeScheduledTaskSend, validateScheduledTaskTarget, onScheduledTaskResult, scheduledMaxAttempts, persistSessionGoal, isDeliveryHeld, deliveryHoldReady } = {}) => {
   let eventHandler = () => {};
   let statusHandler = () => {};
   const broadcasts = [];
@@ -138,8 +138,10 @@ const createRuntime = ({ dataDir = makeDataDir(), openCode = createOpenCode(), k
     dispatchQuietMs: 0,
     abortHoldMs: 50,
     beforeScheduledTaskSend,
+    validateScheduledTaskTarget,
     onScheduledTaskResult,
   };
+  if (scheduledMaxAttempts) options.scheduledMaxAttempts = scheduledMaxAttempts;
   if (retryDelayMs) options.retryDelayMs = retryDelayMs;
   if (resolveAutoSelection) options.resolveAutoSelection = resolveAutoSelection;
   if (now) options.now = now;
@@ -275,7 +277,7 @@ describe('scheduled task items', () => {
     { operation: 'model', status: 404 },
     { operation: 'model', status: 409 },
     { operation: 'target lookup', status: 503 },
-  ])('uses the ordinary retry policy for scheduled $operation failure $status', async ({ operation, status }) => {
+  ])('retries a scheduled $operation failure $status and reports why the prompt waits', async ({ operation, status }) => {
     const results = [];
     let checks = 0;
     const { runtime, openCode, emit } = createRuntime({
@@ -296,16 +298,85 @@ describe('scheduled task items', () => {
     await runtime.enqueue(SESSION, DIRECTORY, item({ text: 'ordinary' }));
     await settle();
     expect(runtime.sessionSnapshot(SESSION).items).toHaveLength(2);
-    expect(results).toEqual([]);
+    expect(results).toEqual(['queued']);
     expect(openCode.state.sent).toEqual([]);
     await expect(runtime.enqueue(SESSION, DIRECTORY, scheduled())).rejects.toMatchObject({ status: 409 });
     await vi.waitFor(() => {
       expect(checks).toBe(2);
-      expect(results).toEqual(['sent']);
+      expect(results).toEqual(['queued', 'sent']);
       expect(openCode.state.sent.map((entry) => entry.body.text)).toEqual(['follow up']);
     });
     emit({ type: 'session.status', properties: { sessionID: SESSION, status: { type: 'idle' } } });
     await vi.waitFor(() => expect(openCode.state.sent.map((entry) => entry.body.text)).toEqual(['follow up', 'ordinary']));
+    runtime.stop();
+    await runtime.flush();
+  });
+
+  it('gives up on a scheduled prompt after the attempt limit and sends the message behind it', async () => {
+    const results = [];
+    const { runtime, openCode } = createRuntime({
+      retryDelayMs: () => 5,
+      scheduledMaxAttempts: 3,
+      onScheduledTaskResult: (_task, status, cause) => results.push({ status, cause }),
+    });
+    openCode.state.onPost = (pathname, body) => {
+      if (pathname.endsWith('/prompt') && body.text === 'follow up') openCode.state.failNext = /\/prompt$/;
+    };
+    await runtime.enqueue(SESSION, DIRECTORY, scheduled());
+    await runtime.enqueue(SESSION, DIRECTORY, item({ text: 'ordinary' }));
+    await vi.waitFor(() => expect(openCode.state.sent.map((entry) => entry.body.text)).toEqual(['ordinary']));
+    expect(results.map((entry) => entry.status)).toEqual(['queued', 'queued', 'failed']);
+    expect(results.at(-1).cause).toContain('/prompt failed with 500');
+    expect(runtime.sessionSnapshot(SESSION).items).toEqual([]);
+    runtime.stop();
+    await runtime.flush();
+  });
+
+  it('keeps retrying an ordinary message past the scheduled attempt limit', async () => {
+    const { runtime, openCode } = createRuntime({ retryDelayMs: () => 5, scheduledMaxAttempts: 2 });
+    let failures = 0;
+    openCode.state.onPost = (pathname) => {
+      if (pathname.endsWith('/prompt') && failures < 4) {
+        failures += 1;
+        openCode.state.failNext = /\/prompt$/;
+      }
+    };
+    await runtime.enqueue(SESSION, DIRECTORY, item({ text: 'ordinary' }));
+    await vi.waitFor(() => expect(openCode.state.sent.map((entry) => entry.body.text)).toEqual(['ordinary']));
+    expect(failures).toBe(4);
+    runtime.stop();
+    await runtime.flush();
+  });
+
+  it.each([
+    { recovers: true, expected: ['queued', 'queued', 'sent'] },
+    { recovers: false, expected: ['queued', 'queued', 'failed'] },
+  ])('waits a bounded time for an OpenCode that does not answer, recovers=$recovers', async ({ recovers, expected }) => {
+    const results = [];
+    const openCode = createOpenCode();
+    const answer = openCode.fetchImpl;
+    let down = true;
+    let lookups = 0;
+    openCode.fetchImpl = vi.fn(async (...args) => {
+      if (down) throw new TypeError('fetch failed');
+      return answer(...args);
+    });
+    const { runtime } = createRuntime({
+      openCode,
+      retryDelayMs: () => 5,
+      scheduledMaxAttempts: 3,
+      validateScheduledTaskTarget: async () => {
+        lookups += 1;
+        if (recovers && lookups === 2) down = false;
+        if (down) throw Object.assign(new Error('OpenCode port is not available'), { statusCode: 503 });
+      },
+      onScheduledTaskResult: (_task, status, cause) => results.push({ status, cause }),
+    });
+    await runtime.enqueue(SESSION, DIRECTORY, scheduled());
+    await vi.waitFor(() => expect(results.map((entry) => entry.status)).toEqual(expected));
+    expect(results[0].cause).toBe('OpenCode port is not available');
+    expect(openCode.state.sent.map((entry) => entry.body.text)).toEqual(recovers ? ['follow up'] : []);
+    expect(runtime.sessionSnapshot(SESSION).items).toEqual([]);
     runtime.stop();
     await runtime.flush();
   });
