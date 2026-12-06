@@ -36,7 +36,9 @@ OpenCode can store Codex credentials under `openai`, `codex` or `chatgpt`. An
 `openai` API key carries only `key`, which the usage endpoint cannot use, so the
 first alias that merely exists would hide a ChatGPT OAuth sign-in stored beside
 it. `codex-credential.ts` takes the first alias with a nonblank `access` or
-`token`, and the server and the VS Code extension both use it.
+`token`, and the server and the VS Code extension both use it. The bearer it
+sends is that entry's first nonblank `access`, else `token`, so a blank
+`access` beside a usable `token` is skipped instead of sent as the credential.
 
 ### Why Codex reads the CLI token fields separately
 

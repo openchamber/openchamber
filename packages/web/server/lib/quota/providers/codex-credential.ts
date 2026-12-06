@@ -16,3 +16,6 @@ export const codexCredentialEntry = <Entry>(auth: Readonly<Record<string, Entry>
   }
   return null;
 };
+
+export const codexAccessToken = (entry: CodexCredentialEntry | null): string | null =>
+  asNonEmptyString(entry?.access) ?? asNonEmptyString(entry?.token);
