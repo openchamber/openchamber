@@ -8,6 +8,7 @@ import {
     type ViewportAnchorAlignment,
 } from '../lib/scroll/messageViewportAnchor';
 import type { MessageListHandle } from './types';
+import type { UnreadReplyRow } from '../lib/turns/unreadReply';
 import type { useTimelineRowIndexes } from './useTimelineRowIndexes';
 import { useNavigationSettle } from './useNavigationSettle';
 
@@ -19,12 +20,14 @@ export const useMessageListHandle = (
         rows,
         indexes,
         expandTurnActivity,
+        unreadReply,
     }: {
         sessionKey: string;
         listRef: React.RefObject<TimelineListHandle | null>;
         rows: readonly unknown[];
         indexes: ReturnType<typeof useTimelineRowIndexes>;
         expandTurnActivity: (turnId: string) => boolean;
+        unreadReply: UnreadReplyRow | null;
     },
 ) => {
     const { messageIndexMap, turnIndexMap, rowIndexByKey, foldKeysByMessageId, turnByAssistantMessageId } = indexes;
@@ -34,7 +37,8 @@ export const useMessageListHandle = (
     }, [listRef]);
 
     const anchorRowIndex = React.useCallback((anchor: MessageViewportAnchor): number | undefined => {
-        return (anchor.slice ? rowIndexByKey.get(`step:${anchor.messageId}:${anchor.slice}`) : undefined)
+        return (anchor.rowKey === undefined ? undefined : rowIndexByKey.get(anchor.rowKey))
+            ?? (anchor.slice ? rowIndexByKey.get(`step:${anchor.messageId}:${anchor.slice}`) : undefined)
             ?? messageIndexMap.get(anchor.messageId);
     }, [messageIndexMap, rowIndexByKey]);
 
@@ -60,6 +64,8 @@ export const useMessageListHandle = (
     }, [resolveScrollContainer]);
 
     const findAnchorElement = React.useCallback((anchor: MessageViewportAnchor): HTMLElement | null => {
+        const row = anchor.rowKey === undefined ? null : resolveScrollContainer()?.querySelector<HTMLElement>(`[data-list-row="${CSS.escape(anchor.rowKey)}"]`);
+        if (row) return row;
         return anchor.slice && rowIndexByKey.has(`step:${anchor.messageId}:${anchor.slice}`)
             ? resolveScrollContainer()?.querySelector<HTMLElement>(`[data-message-id="${anchor.messageId}"][data-message-slice="${anchor.slice}"]`) ?? null
             : findMessageElement(anchor.messageId);
@@ -105,7 +111,7 @@ export const useMessageListHandle = (
         if (index === undefined || !container) {
             return 'missing';
         }
-        if (revealFoldedMessage(anchor.messageId)) {
+        if (anchor.rowKey === undefined && revealFoldedMessage(anchor.messageId)) {
             scrollHistoryIndexIntoView(index);
             return 'moved';
         }
@@ -191,6 +197,11 @@ export const useMessageListHandle = (
 
             alignViewportAnchor,
 
+            unreadReplyStart: () => {
+                const index = unreadReply ? rowIndexByKey.get(unreadReply.rowKey) : undefined;
+                return unreadReply && index !== undefined ? { anchor: unreadReply, index } : null;
+            },
+
             hasMessageRow: (messageId) => messageIndexMap.has(messageId),
 
             scrollToBottom: () => {
@@ -217,5 +228,5 @@ export const useMessageListHandle = (
         return () => {
             if (objectRef.current === handle) objectRef.current = null;
         };
-    }, [alignViewportAnchor, cancelNavigationRef, findAnchorElement, findMessageElement, listRef, messageIndexMap, resolveScrollContainer, revealFoldedMessage, rowIndexByKey, scrollHistoryIndexIntoView, scrollMessageElementIntoView, settleNavigationTarget, turnIndexMap, ref]);
+    }, [alignViewportAnchor, cancelNavigationRef, findAnchorElement, findMessageElement, listRef, messageIndexMap, resolveScrollContainer, revealFoldedMessage, rowIndexByKey, scrollHistoryIndexIntoView, scrollMessageElementIntoView, settleNavigationTarget, turnIndexMap, unreadReply, ref]);
 };

@@ -57,6 +57,11 @@ const shiftedGroup = (previous: readonly RenderRow[], next: readonly RenderRow[]
     return firstOf(previous, before) === firstOf(next, after) ? undefined : { key: row.key, inside: before };
 };
 
+const foldsAboveReader = (container: HTMLElement, key: string): boolean => {
+    const header = container.querySelector(`[data-list-row="${CSS.escape(key)}"]`);
+    return header !== null && header.getBoundingClientRect().bottom <= container.getBoundingClientRect().top;
+};
+
 export const useFoldMotion = (
     listRef: React.RefObject<TimelineListHandle | null>,
     sessionKey: string,
@@ -105,7 +110,7 @@ export const useFoldMotion = (
     const captureSelfClosing = React.useCallback((previous: readonly RenderRow[], next: readonly RenderRow[]) => {
         const container = listRef.current?.getScrollableNode();
         const closed = container && !startRef.current ? settledFold(previous, next) ?? selfClosedGroup(previous, next) : undefined;
-        if (container && closed) startRef.current = captureFoldMotion(container, closed.key, closed.inside);
+        if (container && closed && !foldsAboveReader(container, closed.key)) startRef.current = captureFoldMotion(container, closed.key, closed.inside);
         const shifted = container && !startRef.current ? shiftedGroup(previous, next) : undefined;
         const shiftStart = container && shifted ? captureRowShift(container, shifted.inside) : null;
         shiftRef.current = shifted && shiftStart ? { key: shifted.key, start: shiftStart } : null;

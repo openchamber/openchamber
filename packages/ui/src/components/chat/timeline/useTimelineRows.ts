@@ -7,8 +7,10 @@ import { useTurnRecords } from '../hooks/useTurnRecords';
 import { buildHistoryEntries, findFirstVisibleMessageId } from '../lib/turns/timelineEntries';
 import { useLiveRowEntry } from './useLiveRowEntry';
 import { isTurnHeld, useSupersededTurns } from './useSupersededTurns';
+import { withAllStepsOpen } from '../lib/turns/stepExpansion';
 import { buildTimelineRows } from '../lib/turns/timelineRows';
 import { streamPerfCount, streamPerfMeasure } from '@/stores/utils/streamDebug';
+import { useUIStore } from '@/stores/useUIStore';
 import { EMPTY_STATIC_ENTRY_MESSAGES, EMPTY_UNGROUPED_MESSAGE_IDS } from './emptyCollections';
 import type { RenderEntry, RenderRow } from './types';
 
@@ -99,18 +101,27 @@ export const useTimelineRows = (
 
     const superseded = useSupersededTurns(sessionKey, directory, allEntries);
 
+    const keepStepNotes = useUIStore((state) => state.keepStepNotes);
+    const expandAllSteps = useUIStore((state) => state.expandAllSteps);
+    const filledExpansionRef = React.useRef<Map<string, boolean> | null>(null);
+    const expandedTurns = React.useMemo(() => {
+        filledExpansionRef.current = expandAllSteps ? withAllStepsOpen(turnExpansion, allEntries, filledExpansionRef.current) : null;
+        return filledExpansionRef.current ?? turnExpansion;
+    }, [allEntries, expandAllSteps, turnExpansion]);
+
     const previousRowsRef = React.useRef<RenderRow[]>([]);
     const rows = React.useMemo(() => streamPerfMeasure('ui.message_list.render_rows_ms', () => {
         const next = buildTimelineRows(allEntries, {
             isTurnHeld,
             working: sessionIsWorking,
             superseded,
-            expandedTurns: turnExpansion,
+            expandedTurns,
             showReasoningTraces,
+            keepNotes: keepStepNotes,
         }, previousRowsRef.current);
         previousRowsRef.current = next;
         return next;
-    }), [allEntries, sessionIsWorking, showReasoningTraces, superseded, turnExpansion]);
+    }), [allEntries, expandedTurns, keepStepNotes, sessionIsWorking, showReasoningTraces, superseded]);
 
     const stickyRowIndices = React.useMemo(() => {
         if (!stickyUserHeader) return undefined;
@@ -121,5 +132,5 @@ export const useTimelineRows = (
         return indices.length > 0 ? indices : undefined;
     }, [rows, stickyUserHeader]);
 
-    return { allEntries, trailingStreamingEntry, rows, stickyRowIndices };
+    return { allEntries, trailingStreamingEntry, rows, stickyRowIndices, unreadSince: superseded.unreadSince, expandedTurns };
 };

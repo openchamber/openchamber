@@ -225,6 +225,8 @@ export const createInitialUIState = (): Pick<UIStore,
   | 'showToolFileIcons'
   | 'showTurnChangedFiles'
   | 'keepEarlierReplies'
+  | 'keepStepNotes'
+  | 'expandAllSteps'
   | 'timeFormatPreference'
   | 'weekStartPreference'
   | 'desktopWindowControlsPosition'
@@ -467,6 +469,8 @@ export const createInitialUIState = (): Pick<UIStore,
   showToolFileIcons: true,
   showTurnChangedFiles: false,
   keepEarlierReplies: true,
+  keepStepNotes: false,
+  expandAllSteps: false,
   timeFormatPreference: 'auto',
   weekStartPreference: 'auto',
   desktopWindowControlsPosition: 'right',

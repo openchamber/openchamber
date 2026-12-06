@@ -259,7 +259,7 @@ describe('useChatTimelineController identity lifecycle', () => {
         let controller!: UseChatTimelineControllerResult;
         const list: MessageListHandle = {
             captureViewportAnchor: () => null, restoreViewportAnchor: () => false, alignViewportAnchor: () => 'missing',
-            hasMessageRow: () => false,
+            unreadReplyStart: () => null, hasMessageRow: () => false,
             isHistoryVirtualized: () => false, scrollToTurnId: () => false, scrollToMessageId: () => false,
             holdViewportAnchor: () => {}, scrollToBottom: () => {},
         };

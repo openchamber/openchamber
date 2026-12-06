@@ -76,6 +76,8 @@ export const createPreferenceActions: UIStoreSlice<
   | 'setShowToolFileIcons'
   | 'setShowTurnChangedFiles'
   | 'setKeepEarlierReplies'
+  | 'setKeepStepNotes'
+  | 'setExpandAllSteps'
   | 'setTimeFormatPreference'
   | 'setWeekStartPreference'
   | 'setDesktopWindowControlsPosition'
@@ -389,6 +391,14 @@ export const createPreferenceActions: UIStoreSlice<
 
   setKeepEarlierReplies: (value) => {
     set({ keepEarlierReplies: value });
+  },
+
+  setKeepStepNotes: (value) => {
+    set({ keepStepNotes: value });
+  },
+
+  setExpandAllSteps: (value) => {
+    set({ expandAllSteps: value });
   },
 
   setShowTurnChangedFiles: (value) => {
