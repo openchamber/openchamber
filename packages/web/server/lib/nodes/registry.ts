@@ -182,7 +182,7 @@ export function createNodeRegistry({ directory, now = () => new Date().toISOStri
   const update = (nodeId: string, change: (node: NodeRecord) => NodeRecord) => serialized(async () => {
     const nodes = await readNodes();
     const node = nodes.find((entry) => entry.id === nodeId);
-    if (!node) return null;
+    if (!node || hiddenSources().has(node.source)) return null;
     const next = change(node);
     if (!recordSchema.safeParse(next).success) throw new Error('The machine record is not valid, so it was not saved');
     await writeNodes(nodes.map((entry) => (entry.id === nodeId ? next : entry)));

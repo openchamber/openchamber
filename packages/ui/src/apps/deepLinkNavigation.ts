@@ -1,3 +1,5 @@
+import { afterDelay } from '@/lib/timing/afterDelay';
+import { notePendingAccountPushRemoval, removeAccountPushFor, settlePendingAccountPushRemoval } from '@/lib/account/phoneAccount';
 import { phoneAccountApiUrl, setPhoneAccountSwitch } from '@/lib/account/phoneAccountSwitch';
 import { useAccountLinkStore } from '@/lib/account/accountLinkStore';
 import React from 'react';
@@ -269,10 +271,14 @@ let offlinePages: (() => void) | null = null;
 const isAccountSettings = (intent: NavigationIntent): boolean => intent.type === 'settings' && intent.section === 'account';
 
 const ACCOUNT_PUSH_REMOVAL_WAIT_MS = 5_000;
+const ACCOUNT_LINK_WAIT_MS = 30_000;
 
 const switchPhoneAccountApi = async (apiUrl: string | null): Promise<void> => {
-  if (apiUrl === null) {
-    await withDeadline(ACCOUNT_PUSH_REMOVAL_WAIT_MS, accountActions.unregisterPush(), 'account push removal').catch(() => undefined);
+  const current = phoneAccountApiUrl();
+  if (apiUrl === null && current) {
+    notePendingAccountPushRemoval(current);
+    const removed = await withDeadline(ACCOUNT_PUSH_REMOVAL_WAIT_MS, removeAccountPushFor(current), 'account push removal').catch(() => false);
+    if (removed) notePendingAccountPushRemoval(null);
     await writePushSealDeviceIds([]).catch(() => undefined);
   }
   if (setPhoneAccountSwitch(apiUrl)) window.location.reload();
@@ -287,9 +293,17 @@ const whenAccountsAvailable = (open: () => void): void => {
     if (accountsAvailableIn(known)) open();
     return;
   }
-  void accountActions.load().then(() => {
-    if (accountsAvailableIn(useOpenChamberAccountStore.getState().status)) open();
-  });
+  let settled = false;
+  const settle = (status: ReturnType<typeof useOpenChamberAccountStore.getState>['status']) => {
+    if (settled || status === null) return;
+    settled = true;
+    stop();
+    cancelWait();
+    if (accountsAvailableIn(status)) open();
+  };
+  const stop = useOpenChamberAccountStore.subscribe((state) => settle(state.status));
+  const cancelWait = afterDelay(ACCOUNT_LINK_WAIT_MS, () => { settled = true; stop(); });
+  void accountActions.load().then(() => settle(useOpenChamberAccountStore.getState().status));
 };
 
 const routeDeepLinkIntent = (intent: NavigationIntent): void => {
@@ -391,6 +405,10 @@ export const useDeepLinkSource = (options: { ready: boolean }): void => {
     if (!isCapacitorApp()) return;
     let disposed = false;
     const cleanup: Array<() => void> = [];
+    const settlePushRemoval = () => { void settlePendingAccountPushRemoval(); };
+    settlePushRemoval();
+    window.addEventListener('online', settlePushRemoval);
+    cleanup.push(() => window.removeEventListener('online', settlePushRemoval));
 
     void import('@capacitor/app')
       .then(async ({ App }) => {

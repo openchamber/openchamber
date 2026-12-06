@@ -34,7 +34,7 @@ export const phoneAccountsOn = (): boolean => isCapacitorApp() && phoneAccountAp
 
 export const setPhoneAccountSwitch = (apiUrl: string | null): boolean => {
   const origin = apiUrl === null ? OFF : accountApiOriginOf(apiUrl);
-  if (!origin) return false;
+  if (!origin || stored() === origin) return false;
   try {
     window.localStorage.setItem(SWITCH_KEY, origin);
     return true;

@@ -38,7 +38,6 @@ const getBackend = (): AccountBackend | null => {
   return backend;
 };
 
-const accountsNotLaunched = (status: AccountStatus | null) => status?.available === false && status.reason === 'not_launched';
 
 const setStatus = (status: AccountStatus) => useOpenChamberAccountStore.setState({ status, loadFailed: false });
 
@@ -131,9 +130,7 @@ const openAccountStoreConnection = (): (() => void) => {
     loadSeq += 1;
     setStatus(status);
     if (signedOutRemotely.length > 0) signedOutListeners.forEach((listener) => listener(signedOutRemotely));
-  }, () => {
-    if (!accountsNotLaunched(useOpenChamberAccountStore.getState().status)) void accountActions.load();
-  });
+  }, () => void accountActions.load());
   const unsubscribeRuntime = subscribeRuntimeEndpointChanged(() => {
     useOpenChamberAccountStore.setState({ status: null, loadFailed: false });
     void accountActions.load();

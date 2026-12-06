@@ -54,7 +54,6 @@ export const registerReceivedPageRoutes = (app: Application, runtime: ReturnType
   )));
   if (!accountsEnabled()) {
     answerAccountsOff(app, `${RECEIVED}/:receivedId/contact`);
-    answerAccountsOff(app, `${BASE}/recipients/:recipientId/contact`);
   }
   app.post(`${RECEIVED}/:receivedId/contact`, express.json({ limit: '16kb' }), handle('Could not mark the sender as compared', (req) => (
     runtime.compareSender(req.params.receivedId, isPageBody(req.body) ? { root: req.body.root } : {})
@@ -90,6 +89,7 @@ export const registerSharePageRoutes = (app: Application, runtime: ReturnType<ty
     runtime.resendRecipient(req.params.sessionId, req.params.callId, req.params.recipientId)
   )));
 
+  if (!accountsEnabled()) answerAccountsOff(app, `${BASE}/recipients/:recipientId/contact`);
   app.post(`${BASE}/recipients/:recipientId/contact`, express.json({ limit: '16kb' }), handle('Could not record the choice', (req) => (
     runtime.chooseContact(req.params.sessionId, req.params.callId, req.params.recipientId, isPageBody(req.body) ? { action: req.body.action, accountId: req.body.accountId, root: req.body.root } : {})
   )));

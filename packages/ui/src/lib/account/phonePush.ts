@@ -37,11 +37,12 @@ export const createPhonePush = (deps: PhonePushDeps) => {
     await deps.writeSealDeviceIds(devices.map((entry) => entry.deviceId)).catch(() => undefined);
     return registered;
   };
-  const unregister = async (): Promise<void> => {
+  const unregister = async (): Promise<boolean> => {
     const apiUrl = await deps.apiUrl();
-    if (!apiUrl) return;
+    if (!apiUrl) return true;
     const devices = await deps.devices(apiUrl);
-    await Promise.all(devices.map((entry) => deps.call(apiUrl, 'DELETE', entry.token, null)));
+    const statuses = await Promise.all(devices.map((entry) => deps.call(apiUrl, 'DELETE', entry.token, null).catch(() => null)));
+    return statuses.every((status) => status !== null && (status === 404 || (status >= 200 && status < 300)));
   };
   return {
     register: (device: PushTarget) => inOrder(() => register(device)),

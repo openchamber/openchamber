@@ -127,7 +127,7 @@ export const attachServerAccount = ({ app, account, keys, members, channels, cli
   localPort: () => number;
 }) => {
   if (!accountsEnabled()) {
-    answerAccountsOff(app, '/api/openchamber-account');
+    answerAccountsOff(app, '/api/openchamber-account', process.env.OPENCHAMBER_ACCOUNT_SYNC_DEV_CONFIG ? (path) => path.startsWith('/sync/') || path === '/sign-ins' : undefined);
     const idleWake = createRelayWake({ relay: relayService, onWake: () => undefined });
     return { wake: idleWake, dispose: () => idleWake.dispose() };
   }

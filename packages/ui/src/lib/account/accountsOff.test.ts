@@ -20,6 +20,7 @@ describe('accounts off', () => {
     expect(phoneAccountApiUrl()).toBeNull();
     expect(setPhoneAccountSwitch('https://api-staging.openchamber.dev/v1')).toBe(true);
     expect(phoneAccountApiUrl()).toBe('https://api-staging.openchamber.dev');
+    expect(setPhoneAccountSwitch('https://api-staging.openchamber.dev')).toBe(false);
     expect(setPhoneAccountSwitch(null)).toBe(true);
     expect(phoneAccountApiUrl()).toBeNull();
   });

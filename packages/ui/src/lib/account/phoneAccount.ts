@@ -182,6 +182,37 @@ const announceSignedOut = async (entries: StoredAccount[]) => {
   }
 };
 
+const PUSH_REMOVAL_KEY = 'openchamber.accountPushRemoval';
+
+export const removeAccountPushFor = (apiUrl: string): Promise<boolean> => createPhonePush({
+  notificationsEnabled: () => false,
+  apiUrl: async () => apiUrl,
+  devices: async (url) => (await readFile()).accounts.filter((entry) => entry.apiUrl === url),
+  sealPublicJwk: async () => null,
+  writeSealDeviceIds: writePushSealDeviceIds,
+  call: async (url, method, token, body) => (await callApi(url, '/v1/push/device', body ? { method, token, body } : { method, token }))?.status ?? null,
+}).unregister();
+
+export const notePendingAccountPushRemoval = (apiUrl: string | null) => {
+  try {
+    if (apiUrl) window.localStorage.setItem(PUSH_REMOVAL_KEY, apiUrl);
+    else window.localStorage.removeItem(PUSH_REMOVAL_KEY);
+  } catch {
+    return;
+  }
+};
+
+export const settlePendingAccountPushRemoval = async () => {
+  let pending: string | null = null;
+  try {
+    pending = window.localStorage.getItem(PUSH_REMOVAL_KEY);
+  } catch {
+    return;
+  }
+  if (!pending || phoneAccountApiUrl()) return;
+  if (await removeAccountPushFor(pending).catch(() => false)) notePendingAccountPushRemoval(null);
+};
+
 export const readPhoneAccountCredentials = async (): Promise<{ accountId: string; apiUrl: string; token: string; deviceId: string }[]> => {
   const apiUrl = buildConfig.url;
   if (!apiUrl) return [];
@@ -372,7 +403,7 @@ export const createPhoneAccountBackend = ({ keys, enterprise, notificationsEnabl
     call: async (apiUrl, method, token, body) => (await callApi(apiUrl, '/v1/push/device', body ? { method, token, body } : { method, token }))?.status ?? null,
   });
   const registerPush = phonePush.register;
-  const unregisterPush = phonePush.unregister;
+  const unregisterPush = async () => { await phonePush.unregister(); };
 
   const registerStoredPush = async () => {
     const stored = await loadStoredPushToken().catch(() => null);

@@ -44,6 +44,8 @@ describe('machines registry', () => {
     await registry.add(enrollment());
     await registry.add(enrollment({ serverId: 'server-b', source: 'account', clientId: 'client-b' }));
     expect((await registry.list()).map((node) => node.serverId)).toEqual(['server-a']);
+    const hiddenId = JSON.parse(fs.readFileSync(path.join(directory, 'nodes.json'), 'utf8')).nodes.find((node) => node.source === 'account').id;
+    expect(await registry.update(hiddenId, (node) => ({ ...node, name: 'renamed' }))).toBeNull();
     hidden = new Set();
     expect((await registry.list()).map((node) => node.serverId)).toEqual(['server-a', 'server-b']);
   });

@@ -195,10 +195,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
   const openSettingsShortcutOverride = useUIStore((state) => state.shortcutOverrides.open_settings);
   const accountPageClosed = useOpenChamberAccountStore((state) => state.status !== null && !accountsAvailableIn(state.status));
   const requestedSlug = resolveSettingsSlug(settingsPageRaw);
-  const settingsSlug = requestedSlug === 'account' && accountPageClosed ? (isMobile ? 'home' : 'general') : requestedSlug;
+  const accountFallback = requestedSlug === 'account' && accountPageClosed;
+  const settingsSlug = accountFallback ? (isMobile ? 'home' : 'general') : requestedSlug;
 
   const [, refreshNewSettings] = React.useReducer((revision: number) => revision + 1, 0);
-  const [mobileStage, setMobileStage] = React.useState<MobileStage>(initialMobileStage);
+  const [requestedMobileStage, setMobileStage] = React.useState<MobileStage>(initialMobileStage);
+  const mobileStage: MobileStage = accountFallback && isMobile ? 'nav' : requestedMobileStage;
   const autoNavSlugRef = React.useRef<string>(settingsSlug);
 
   React.useEffect(() => {
