@@ -33,6 +33,7 @@ type ReasoningTimelineBlockProps = {
         icon: IconName;
         iconClassName?: string;
         title: React.ReactNode;
+        truncateTitle?: boolean;
         expandLabel: string;
         collapseLabel: string;
         markdownVariant: MarkdownVariant;
@@ -177,8 +178,9 @@ export const ReasoningTimelineBlock: React.FC<ReasoningTimelineBlockProps> = ({
                         </span>
                     ) : (
                         <span
-                            className={REASONING_TITLE_CLASS}
+                            className={cn(REASONING_TITLE_CLASS, presentation?.truncateTitle && !isExpanded && 'min-w-0 truncate')}
                             style={{ color: 'var(--tools-description)' }}
+                            title={presentation?.truncateTitle && typeof title === 'string' ? title : undefined}
                         >
                             {title}
                         </span>

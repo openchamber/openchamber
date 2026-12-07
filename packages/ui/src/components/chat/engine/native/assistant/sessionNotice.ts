@@ -9,7 +9,7 @@ import { dispatchRowExpand } from '../../../lib/scroll/timelineScrollIntent';
 import { el, iconElement, islandHost, syncAttribute, syncChildren, syncClass, syncText } from '../dom';
 import type { I18nValue, NativeContext } from '../types';
 import { mountSessionNoticeDetails } from './sessionNoticeDetails';
-import { getReasoningSummary } from '../../../message/parts/reasoningPresentation';
+import { getReasoningSummary, REASONING_TITLE_CLASS } from '../../../message/parts/reasoningPresentation';
 import { SESSION_NOTICE_ROW_TEXT_CLASS, sessionNoticeLine, type SessionNoticeLine } from '../../../message/sessionNoticePresentation';
 
 const rowText = SESSION_NOTICE_ROW_TEXT_CLASS;
@@ -80,7 +80,7 @@ function createNoticeLine(mode: 'plain' | 'link', openLink?: (url: string) => vo
     };
 }
 
-function createDisclosure(blockId: string) {
+function createDisclosure(blockId: string, truncateTitle: boolean) {
     const element = el('div', undefined, { 'data-reasoning-block-id': blockId, 'data-message-text-export-root': 'true' });
     const id = `oc-notice-detail-${++nextDetailId}`;
     const button = el('div', 'group/tool flex gap-1.5 pe-2 ps-px py-1.5 sm:py-1 rounded-xl cursor-pointer items-center', { role: 'button', tabindex: '0', 'aria-controls': id });
@@ -90,7 +90,7 @@ function createDisclosure(blockId: string) {
     const arrow = el('div');
     icon.style.color = arrow.style.color = 'var(--tools-icon)';
     icons.append(icon, arrow);
-    const title = description('typography-meta font-normal !text-[length:var(--text-meta)] !leading-5 sm:!leading-6 tracking-normal');
+    const title = description(REASONING_TITLE_CLASS);
     heading.append(icons, title);
     const summaryBox = el('div', `flex items-center gap-1 flex-1 min-w-0 ${rowText}`);
     summaryBox.style.color = 'var(--tools-description)';
@@ -106,6 +106,7 @@ function createDisclosure(blockId: string) {
     let body: ReturnType<typeof buildBody> | undefined;
 
     function paintDisclosure() {
+        if (truncateTitle) syncClass(title, cn(REASONING_TITLE_CLASS, !expanded && descriptionText));
         syncAttribute(button, 'aria-expanded', String(expanded));
         syncAttribute(button, 'aria-label', context.i18n.t(expanded ? 'chat.sessionNotice.hideDetails' : 'chat.sessionNotice.showDetails'));
         syncClass(icon, cn('absolute inset-0 transition-opacity', expanded ? 'opacity-0' : 'group-hover/tool:opacity-0'));
@@ -231,6 +232,7 @@ function createDisclosure(blockId: string) {
                 }
             }
             syncText(title, line.title);
+            if (truncateTitle) syncAttribute(title, 'title', line.title);
             syncIcon(icon, line.icon, cn(iconSize, line.iconClass));
             paintDisclosure();
         },
@@ -271,7 +273,7 @@ export function createSessionNotice(blockId: string) {
                 kind = nextKind;
             }
             if (line.mode === 'folded') {
-                folded ??= createDisclosure(blockId);
+                folded ??= createDisclosure(blockId, line.group === 'page');
                 folded.update(line, context);
             } else {
                 row ??= createNoticeLine(line.mode, (url) => context?.assistant?.openNoticeLink(url));
