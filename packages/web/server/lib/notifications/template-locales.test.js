@@ -77,6 +77,8 @@ describe('notification defaults match the settings page', () => {
       subtask: { title: value('subtask.title'), message: value('subtask.message') },
       errorTitle: value('error.title'),
       questionTitle: value('question.title'),
+      workDoneLabel: settingsDict['settings.notifications.workDone.label'],
+      waitingOnYouLabel: settingsDict['settings.notifications.waitingOnYou.label'],
     };
   };
 
@@ -88,6 +90,8 @@ describe('notification defaults match the settings page', () => {
       expect(server.subtask, locale).toEqual(ui.subtask);
       expect(server.error, locale).toEqual({ title: ui.errorTitle, message: '{last_message}' });
       expect(server.question, locale).toEqual({ title: ui.questionTitle, message: '{last_message}' });
+      expect(server.workDone.title, locale).toBe(ui.workDoneLabel);
+      expect(server.waitingOnYou.title, locale).toBe(ui.waitingOnYouLabel);
     }
   });
 });
