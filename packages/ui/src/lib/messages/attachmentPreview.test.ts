@@ -12,6 +12,7 @@ import {
     isTextLikeFile,
     resolveAttachmentOpenTarget,
     trackerItemLinkMime,
+    withoutCitedAttachmentTiles,
 } from './attachmentPreview';
 
 const file = (over: Partial<FilePart> = {}): FilePart => ({
@@ -155,5 +156,58 @@ describe('matching a citation to its attachment', () => {
         expect(isTextLikeFile({ mime: 'image/png' })).toBe(false);
         expect(decodeDataUrlText('data:text/plain;base64,aGk=')).toBe('hi');
         expect(decodeDataUrlText('https://example.com/x.txt')).toBeNull();
+    });
+});
+
+describe('which sent files keep a tile', () => {
+    const kept = (parts: FilePart[], ...texts: string[]) => withoutCitedAttachmentTiles(parts, texts).map((part) => part.id);
+
+    test('a text file the message cites drops its tile', () => {
+        expect(kept([file()], 'see [pasted-context-1.txt] please')).toEqual([]);
+    });
+
+    test('a file the message does not cite keeps its tile', () => {
+        expect(kept([file()], 'see pasted-context-1.txt please')).toEqual(['file-1']);
+        expect(kept([file()])).toEqual(['file-1']);
+        expect(kept([file()], '[pasted-context-1.txt](https://example.com)')).toEqual(['file-1']);
+    });
+
+    test('a cited image keeps its thumbnail', () => {
+        const image = file({ mime: 'image/png', filename: 'shot.png', url: 'data:image/png;base64,aa' });
+        expect(kept([image], '[shot.png]')).toEqual(['file-1']);
+    });
+
+    test('a cited file that opens nothing keeps its tile', () => {
+        const binary = file({ mime: 'application/zip', filename: 'a.zip', url: 'data:application/zip;base64,aa' });
+        expect(kept([binary], '[a.zip]')).toEqual(['file-1']);
+    });
+
+    test('a second file of the same name keeps its tile', () => {
+        expect(kept([file(), file({ id: 'file-2' })], '[pasted-context-1.txt]')).toEqual(['file-2']);
+    });
+
+    test('an issue link keeps its tile', () => {
+        const link = file({ mime: trackerItemLinkMime('linear'), filename: 'ABC-1', url: 'https://example.com/ABC-1' });
+        expect(kept([link], '[ABC-1]')).toEqual(['file-1']);
+    });
+
+    for (const [place, text] of [
+        ['a fenced block', '```\n[pasted-context-1.txt]\n```'],
+        ['an unclosed fence', '~~~\n[pasted-context-1.txt]'],
+        ['inline code', 'type `[pasted-context-1.txt]` here'],
+        ['an indented block', 'text\n\n    [pasted-context-1.txt]'],
+    ]) {
+        test(`a citation only inside ${place} keeps the tile`, () => {
+            expect(kept([file()], text)).toEqual(['file-1']);
+        });
+    }
+
+    test('a citation outside code counts even when the message also has code', () => {
+        expect(kept([file()], '`x` [pasted-context-1.txt]')).toEqual([]);
+    });
+
+    test('parts that are not files stay', () => {
+        const text = { id: 'text-1', type: 'text' };
+        expect(withoutCitedAttachmentTiles([text, file()], ['[pasted-context-1.txt]'])).toEqual([text]);
     });
 });
