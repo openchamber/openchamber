@@ -24,10 +24,10 @@ const CHART_GROUPS = 5;
 export const OTHER_GROUP = '__other__';
 export const UNATTRIBUTED_GROUP = '__unattributed__';
 
-export const modelTokenTotal = (model: UsageHistoryModel): number =>
+const modelTokenTotal = (model: UsageHistoryModel): number =>
   model.tokens.input + model.tokens.output + model.tokens.reasoning + model.tokens.cacheRead + model.tokens.cacheWrite;
 
-export function estimateModelCost(model: UsageHistoryModel, price: ModelPrice | null): number | null {
+function estimateModelCost(model: UsageHistoryModel, price: ModelPrice | null): number | null {
   if (!price) return null;
   return (
     model.tokens.input * price.input
