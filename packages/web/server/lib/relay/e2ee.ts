@@ -41,7 +41,7 @@ const isHandshakeJwk = (value: unknown): value is HandshakeJwk => typeof value =
 const isEcdhPublicKey = (jwk: HandshakeJwk): jwk is { kty: 'EC'; crv: 'P-256'; x: string; y: string } =>
   jwk.kty === 'EC' && jwk.crv === 'P-256' && typeof jwk.x === 'string' && typeof jwk.y === 'string';
 
-const importEcdhPublicKey = async (jwk: HandshakeJwk) => {
+export const importEcdhPublicKey = async (jwk: HandshakeJwk) => {
   if (!isEcdhPublicKey(jwk)) {
     throw new RelayCryptoError('invalid ECDH public key JWK');
   }

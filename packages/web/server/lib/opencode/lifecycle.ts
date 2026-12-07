@@ -20,13 +20,14 @@ import type { ChildProcess } from 'node:child_process';
 import type { Application } from '../shared/http-contracts.js';
 import type { DiagnosticJournal } from '../diagnostics/contracts.js';
 import type { EnvironmentVariables, ProcessEnvironment } from '../environment/variables.js';
-import type { ManagedOpenCodeLaunchSpec, OpenCodeLaunchDiagnostics } from './launch-contract.js';
+import { describeOpenCodeLaunch, type ManagedOpenCodeLaunch, type ManagedOpenCodeLaunchSpec, type OpenCodeLaunchDiagnostics } from './launch-contract.js';
 import { dropOverriddenProxyVariables, managedOpenCodeSpawnEnv, setActiveOpenCodeProxy } from './managed-proxy-env.js';
 
 export type { OpenCodeHealthFailure, OpenCodeHealthResult, OpenCodeHealthProbeResult } from './health-contract.js';
 export type { ManagedOpenCodeLaunchSpec, OpenCodeLaunchDiagnostics } from './launch-contract.js';
 
 export interface ManagedOpenCodeProcess {
+  readLaunch?: () => ManagedOpenCodeLaunch;
   url: string | null | undefined;
   pid: number | null;
   exitCode: number | null;
@@ -438,22 +439,9 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
     const args = [...prefixArgs, ...managedServeArgs(hostname, port)];
     if (launchWrapperType) console.log(`Launching OpenCode via ${launchWrapperType}: ${binary}`);
 
-    const pathValue = processEnv?.PATH ?? '';
-    const pathEntryCount = pathValue ? pathValue.split(process.platform === 'win32' ? ';' : ':').filter(Boolean).length : 0;
-    state.lastOpenCodeLaunchDiagnostics = {
-      launchedAt: new Date().toISOString(),
-      sourceBinary,
-      binary,
-      args,
-      cwd,
-      hostname,
-      port,
-      wrapperType: launchWrapperType,
-      pathEntryCount,
-      hasShellEnv: shellEnvKeysCount > 0,
-      shellEnvKeysCount,
-      proxy: spawnEnv.proxy,
-    };
+    state.lastOpenCodeLaunchDiagnostics = describeOpenCodeLaunch({
+      sourceBinary, binary, args, cwd, hostname, port, wrapperType: launchWrapperType, shellEnvKeysCount, proxy: spawnEnv.proxy,
+    }, processEnv);
     console.log('[OpenCode] Launching managed server', state.lastOpenCodeLaunchDiagnostics);
 
     const launchFingerprint = managedProcessRegistry?.supportsRecovery ? await managedLaunchFingerprint(binary, args).catch(() => null) : null;
@@ -516,7 +504,9 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
     });
 
     let closePromise: Promise<void> | null = null;
+    const launch = { binary, args: prefixArgs, cwd, env: spawnEnv.env };
     const serverProcess: ManagedOpenCodeProcess = {
+      readLaunch: () => launch,
       url: null,
       pid: child.pid || null,
       get exitCode() { return observedExitCode ?? child.exitCode; },
@@ -1533,6 +1523,8 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
   return {
     isConnectedViaSharedService: () => connectedViaSharedService,
     getManagedOpenCodeProcessEnv: () => (state.isExternalOpenCode ? null : managedProcessEnv),
+    getManagedOpenCodeLaunch: () => (!state.isExternalOpenCode && state.isOpenCodeReady && !state.isShuttingDown
+      ? state.openCodeProcess?.readLaunch?.() ?? null : null),
     getDefaultOpenCodeDirectory: defaultDirectory.get,
     noteCurrentDirectory: defaultDirectory.note,
     getManagedOpenCodePreflight: async () => {

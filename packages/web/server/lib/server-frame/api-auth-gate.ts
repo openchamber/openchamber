@@ -1,6 +1,7 @@
 import { NOTIFICATION_EMIT_PATH } from '../notifications/emit-route.js';
 import { FREE_PORT_PATH } from './free-port-route.js';
-import type { Request, RequestHandler } from '../shared/http-contracts.js';
+import { trackRequestClientConnection } from '../client-auth/client-connections.js';
+import type { NextFunction, Request, RequestHandler, Response } from '../shared/http-contracts.js';
 import type { createUiAuth } from '../ui-auth/ui-auth.js';
 import type { createTunnelAuth } from '../tunnels/tunnel-auth.js';
 
@@ -35,6 +36,21 @@ const isFreePortRouteRequest = (req: Request, pathname: string) => (
   && pathname.replace(/\/$/, '').toLowerCase() === FREE_PORT_PATH
 );
 
+const CLIENT_STREAM_PATHS = new Set(['/api/event', '/api/global/event', '/api/openchamber/events', '/api/notifications/stream']);
+
+const isRoutedClientStreamPath = (pathname: string) => CLIENT_STREAM_PATHS.has(pathname.toLowerCase().replace(/\/+$/, ''));
+
+const trackingClientStream = (req: Request, res: Response, pathname: string, next: NextFunction): NextFunction => {
+  if ((req.method !== 'GET' && req.method !== 'HEAD') || !isRoutedClientStreamPath(pathname)) return next;
+  return (cause) => {
+    if (cause === undefined) {
+      const untrack = trackRequestClientConnection(req, () => res.destroy());
+      res.once('close', untrack);
+    }
+    next(cause);
+  };
+};
+
 const INBOUND_WEBHOOK_PATH = /^\/api\/hooks\/[A-Za-z0-9_-]{22}$/;
 
 export const isInboundWebhookRequest = (req: Request) => req.method === 'POST' && INBOUND_WEBHOOK_PATH.test(requestPathname(req));
@@ -56,8 +72,9 @@ export const createApiAuthGate = ({ tunnelAuthController, uiAuthController }: {
     return next();
   }
   const requestScope = tunnelAuthController.classifyRequestScope(req);
+  const tracked = trackingClientStream(req, res, pathname, next);
   if (requestScope === 'tunnel' || requestScope === 'unknown-public') {
-    return tunnelAuthController.requireTunnelSession(req, res, next);
+    return tunnelAuthController.requireTunnelSession(req, res, tracked);
   }
-  return uiAuthController.requireAuth(req, res, next);
+  return uiAuthController.requireAuth(req, res, tracked);
 };

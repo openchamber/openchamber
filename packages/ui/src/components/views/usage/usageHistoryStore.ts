@@ -44,7 +44,7 @@ export type UsageHistory = z.infer<typeof historySchema>;
 export type UsageHistoryDay = z.infer<typeof daySchema>;
 export type UsageHistoryModel = z.infer<typeof modelSchema>;
 
-export type UsageHistoryEntry = {
+type UsageHistoryEntry = {
   history: UsageHistory | null;
   loading: boolean;
   syncing: boolean;

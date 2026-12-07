@@ -26,7 +26,7 @@ export interface DevTunnelClientOptions {
 export interface DevTunnelTarget {
   baseUrl: string;
   port: number | string;
-  spaceId?: string | null;
+  upstream?: string;
 }
 
 export interface DevTunnelOpenOptions extends DevTunnelTarget {
@@ -37,13 +37,45 @@ export interface DevTunnelInfo {
   localPort: number;
   remotePort: number;
   baseUrl: string;
-  spaceId: string | null;
+  upstream: string;
 }
 
-export interface DevTunnel extends DevTunnelInfo {
+export interface TunnelDialEvents {
+  open: () => void;
+  data: (chunk: Buffer) => void;
+  error: (error: Error) => void;
+  close: () => void;
+}
+
+export interface TunnelUpstream {
+  send: (chunk: Buffer) => Promise<void> | null;
+  close: () => void;
+  pause: () => void;
+  resume: () => void;
+}
+
+export type TunnelDial = (events: TunnelDialEvents) => TunnelUpstream;
+
+export interface TunnelListenerOptions {
+  remotePort: number;
+  dial: TunnelDial;
+  logger?: DevTunnelLogger;
+  handshakeTimeoutMs?: number;
+  maxPendingBytes?: number;
+  maxQueuedBytes?: number;
+  endGraceMs?: number;
+  onConnection?: () => void;
+  onConnectionClosed?: () => void;
+}
+
+export interface TunnelListener {
   server: TcpServer;
   sockets: Set<Socket>;
+  localPort: number;
+  close: () => void;
 }
+
+export interface DevTunnel extends DevTunnelInfo, TunnelListener {}
 
 export interface DevTunnelOpenResult {
   localPort: number;

@@ -189,6 +189,8 @@ const parseProjectOverrides = (value: JsonValue | undefined) => {
   return overrides;
 };
 
+export const parseGlobalOverrideText = (text: string) => parseProjectOverrides(JSON.parse(text));
+
 export const createMagicPromptRuntime = (dependencies: MagicPromptRuntimeDependencies) => {
   const {
     fsPromises,
@@ -196,7 +198,8 @@ export const createMagicPromptRuntime = (dependencies: MagicPromptRuntimeDepende
     filePath,
   } = dependencies;
 
-  let writeLock: Promise<MagicPromptGlobalState | void> = Promise.resolve();
+  let writeLock: Promise<unknown> = Promise.resolve();
+  const listeners = new Set<(user: boolean) => void>();
 
   const readDocument = async () => {
     let raw;
@@ -226,6 +229,12 @@ export const createMagicPromptRuntime = (dependencies: MagicPromptRuntimeDepende
   });
 
   const readPromptState = async () => stateOf(await readDocument());
+  const syncOverridesOf = (document: JsonObject | null) => {
+    if (document === null || document.overrides === undefined) return null;
+    const overrides = parseProjectOverrides(document.overrides);
+    return Object.keys(overrides).length || document.syncEmptyOverrides === true ? overrides : null;
+  };
+  const readSyncOverrides = async () => syncOverridesOf(await readDocument());
 
   const writeDocument = async (document: JsonObject) => {
     await fsPromises.mkdir(path.dirname(filePath), { recursive: true });
@@ -239,17 +248,18 @@ export const createMagicPromptRuntime = (dependencies: MagicPromptRuntimeDepende
     }
   };
 
-  const persist = async (mutateOverrides: (overrides: MagicPromptOverrides) => MagicPromptOverrides) => {
+  const persist = async (mutateOverrides: (overrides: MagicPromptOverrides | null) => MagicPromptOverrides | null, user = true) => {
     const run = async () => {
       const document = await readDocument();
-      const current = stateOf(document);
-      const overrides = mutateOverrides(current.overrides);
-      if (overrides === current.overrides) {
-        return current;
-      }
-      const next = { version: FILE_VERSION, overrides };
-      await writeDocument({ ...(document ?? {}), ...next });
-      return next;
+      const current = user ? stateOf(document).overrides : syncOverridesOf(document);
+      const overrides = mutateOverrides(current);
+      if (overrides === current) return { version: FILE_VERSION, overrides: current ?? {} };
+      const next = { ...document, version: FILE_VERSION, overrides: overrides ?? {} };
+      if (!user && overrides !== null && Object.keys(overrides).length === 0) Object.assign(next, { syncEmptyOverrides: true });
+      else Reflect.deleteProperty(next, 'syncEmptyOverrides');
+      await writeDocument(next);
+      for (const listener of listeners) listener(user);
+      return { version: FILE_VERSION, overrides: overrides ?? {} };
     };
     const result = writeLock.then(run, run);
     writeLock = result.catch(() => {});
@@ -259,18 +269,28 @@ export const createMagicPromptRuntime = (dependencies: MagicPromptRuntimeDepende
   const setOverride = async (id: string | null, text: string) => {
     const normalizedId = normalizePromptID(id);
     validatePromptText(normalizedId, text);
-    return persist((overrides) => withEntry(overrides, normalizedId, text));
+    return persist((overrides) => withEntry(overrides ?? {}, normalizedId, text));
   };
 
   const resetOverride = async (id: string | null) => {
     const normalizedId = normalizePromptID(id);
-    return persist((overrides) => (hasOwn(overrides, normalizedId) ? withEntry(overrides, normalizedId, undefined) : overrides));
+    return persist((overrides) => (overrides && hasOwn(overrides, normalizedId) ? withEntry(overrides, normalizedId, undefined) : overrides));
   };
 
-  const resetAllOverrides = async () => persist(() => ({}));
+  const resetAllOverrides = () => persist(() => null);
 
   return {
     readPromptState,
+    readSyncOverrides,
+    importOverrides: (mutate: (current: MagicPromptOverrides | null) => MagicPromptOverrides | null) =>
+      persist((current) => {
+        const next = mutate(current);
+        return next === current || next === null ? next : parseProjectOverrides(next);
+      }, false),
+    subscribeChanges(listener: (user: boolean) => void) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
     setOverride,
     resetOverride,
     resetAllOverrides,

@@ -16,6 +16,7 @@ export interface DesktopHostOptions {
   getIsWindowFocused?: Parameters<NotificationTrigger['setGetIsWindowFocused']>[0] | undefined;
   getDesktopRuntimeConfig?: Parameters<typeof attachRealtimeProxy>[0]['getDesktopRuntimeConfig'] | undefined;
   desktopUpdater?: DesktopUpdater | undefined;
+  desktopSshForward?: ((hostId: string) => Promise<number | null>) | undefined;
 }
 
 const isCallback = <Callback extends (...args: never[]) => void>(value: Callback | null | undefined): value is Callback => typeof value === 'function';
@@ -31,6 +32,7 @@ export const applyDesktopHostOptions = (
   return {
     getDesktopRuntimeConfig: isCallback(options.getDesktopRuntimeConfig) ? options.getDesktopRuntimeConfig : null,
     desktopUpdater: updater && isCallback(updater.check) && isCallback(updater.install) && isCallback(updater.restart) ? updater : null,
+    desktopSshForward: isCallback(options.desktopSshForward) ? options.desktopSshForward : null,
   };
 };
 

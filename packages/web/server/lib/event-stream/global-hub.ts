@@ -27,6 +27,7 @@ export interface GlobalStreamEvent extends StreamEvent {
   directory: string;
   eventId: string;
   spaceId: string | null;
+  nodeId: string | null;
   serialize: () => string;
   translated: () => TranslatedEvent[];
 }
@@ -61,7 +62,7 @@ export function createGlobalMessageStreamHub({
     throw new RangeError('Replay limits must be nonnegative safe integers');
   }
   const eventSubscribers = new Set<Subscriber<GlobalStreamEvent>>();
-  const spaceSubscribers = new Set<Subscriber<GlobalStreamEvent>>();
+  const remoteSubscribers = new Set<Subscriber<GlobalStreamEvent>>();
   const statusSubscribers = new Set<Subscriber<GlobalStreamStatus>>();
   const replay: ReplayEntry[] = [];
   const isStaleTurnBoundary = createTurnBoundaryOrder();
@@ -107,6 +108,7 @@ export function createGlobalMessageStreamHub({
       ? envelope.eventId
       : `${replayIdPrefix}${String(++replaySequence).padStart(12, '0')}`;
     const spaceId = envelope?.spaceId && envelope.spaceId.length > 0 ? envelope.spaceId : null;
+    const nodeId = envelope?.nodeId && envelope.nodeId.length > 0 ? envelope.nodeId : null;
     let serializedFrame: string | undefined;
     let translated: TranslatedEvent[] | undefined;
     return {
@@ -115,6 +117,7 @@ export function createGlobalMessageStreamHub({
       directory,
       eventId,
       spaceId,
+      nodeId,
       serialize() {
         serializedFrame ??= serializeMessageStreamWsEvent(payload, { directory, eventId });
         return serializedFrame;
@@ -147,7 +150,7 @@ export function createGlobalMessageStreamHub({
     }
 
     for (const subscriber of Array.from(eventSubscribers)) {
-      if (normalized.spaceId !== null && !spaceSubscribers.has(subscriber)) continue;
+      if ((normalized.spaceId !== null || normalized.nodeId !== null) && !remoteSubscribers.has(subscriber)) continue;
       notifySubscriber('event', subscriber, normalized);
     }
   };
@@ -200,7 +203,7 @@ export function createGlobalMessageStreamHub({
         if (!isCurrentReader()) return;
         if (isHiddenPayload(event?.payload) || isStaleTurnBoundary(event.payload)) return;
         for (const payload of admitPayload(event.payload)) {
-          coalescer.push(payload === event.payload ? event : { envelope: { directory: event.envelope.directory, spaceId: event.envelope.spaceId ?? null }, payload });
+          coalescer.push(payload === event.payload ? event : { envelope: { directory: event.envelope.directory, spaceId: event.envelope.spaceId ?? null, nodeId: event.envelope.nodeId ?? null }, payload });
         }
       },
       onError(error) {
@@ -243,17 +246,17 @@ export function createGlobalMessageStreamHub({
     hasConnected() {
       return everConnected;
     },
-    subscribeEvent(subscriber: Subscriber<GlobalStreamEvent>, { spaces = false } = {}) {
+    subscribeEvent(subscriber: Subscriber<GlobalStreamEvent>, { remotes = false, spaces = false }: { remotes?: boolean; spaces?: boolean } = {}) {
       eventSubscribers.add(subscriber);
-      if (spaces) spaceSubscribers.add(subscriber);
+      if (remotes || spaces) remoteSubscribers.add(subscriber);
       return () => {
         eventSubscribers.delete(subscriber);
-        spaceSubscribers.delete(subscriber);
+        remoteSubscribers.delete(subscriber);
       };
     },
-    injectEvent({ payload, directory, spaceId }: { payload: JsonValue; directory: string; spaceId: string | null }) {
+    injectEvent({ payload, directory, spaceId = null, nodeId = null }: { payload: JsonValue; directory: string; spaceId?: string | null; nodeId?: string | null }) {
       if (isStaleTurnBoundary(payload)) return;
-      coalescer.push({ envelope: { directory, spaceId }, payload });
+      coalescer.push({ envelope: { directory, spaceId, nodeId }, payload });
     },
     subscribeStatus(subscriber: Subscriber<GlobalStreamStatus>) {
       statusSubscribers.add(subscriber);

@@ -3,8 +3,9 @@ import { expect, test } from 'bun:test';
 import type { DeepLinkIntent } from './deepLinks';
 import { useInputStore } from '@/sync/input-store';
 import { useSessionUIStore } from '@/sync/session-ui-store';
+import { useOpenChamberAccountStore } from '@/stores/useOpenChamberAccountStore';
 
-import { createDeepLinkQueue, notificationTapIntent, openShortcutSession, type NotificationTapData } from './deepLinkNavigation';
+import { createDeepLinkQueue, notificationTapIntent, openDeepLinkUrl, openShortcutSession, routeAccountLinksToWelcome, type InstanceTarget, type NotificationTapData } from './deepLinkNavigation';
 import type { SavedInstanceSwitchOutcome } from './mobileConnections';
 
 test('a notification names its session, the message it is about, and the server that sent it', () => {
@@ -13,6 +14,39 @@ test('a notification names its session, the message it is about, and the server 
   expect(notificationTapIntent({ sessionId: 'ses-b', messageId: 'msg_1' })).toEqual({ type: 'session', sessionId: 'ses-b', messageId: 'msg_1' });
   expect(notificationTapIntent({ sessionId: 'ses-b', messageId: 'not a message' })).toEqual({ type: 'session', sessionId: 'ses-b' });
   expect(notificationTapIntent({})).toBeNull();
+});
+
+test('an account enrolment notification tap opens the account settings', () => {
+  expect(notificationTapIntent({ url: 'openchamber://settings/account' })).toEqual({ type: 'settings', section: 'account' });
+});
+
+test('with accounts off, an account link or a stale account notification opens nothing', () => {
+  useOpenChamberAccountStore.setState({ status: { available: false, reason: 'not_launched' }, loadFailed: false });
+  let opened = 0;
+  const stop = routeAccountLinksToWelcome(() => { opened += 1; });
+  openDeepLinkUrl('openchamber://settings/account');
+  stop();
+  routeAccountLinksToWelcome(() => { opened += 1; })();
+  expect(opened).toBe(0);
+});
+
+test('without a connected server, an account notification tap lands on the welcome screen\'s account section', () => {
+  useOpenChamberAccountStore.setState({ status: { available: true, apiHost: 'api.openchamber.dev', production: true, accounts: [], signIn: null, reachable: true, machine: null }, loadFailed: false });
+  let opened = 0;
+  const open = () => { opened += 1; };
+
+  openDeepLinkUrl('openchamber://settings/account');
+  const stopEarly = routeAccountLinksToWelcome(open);
+  expect(opened).toBe(1);
+
+  openDeepLinkUrl('openchamber://settings/account');
+  expect(opened).toBe(2);
+  openDeepLinkUrl('openchamber://settings/appearance');
+  expect(opened).toBe(2);
+  stopEarly();
+
+  openDeepLinkUrl('openchamber://settings/account');
+  expect(opened).toBe(2);
 });
 
 test('a question of a run without a session opens that run, on the server that sent it', () => {
@@ -36,7 +70,7 @@ test('a pull request notification tap opens its pull request on the server that 
     if (next.type === 'tracker-item') opened.push(next.url);
     return true;
   });
-  await queue.setReady(true, async (serverId) => { switchCalls.push(serverId); return 'active'; });
+  await queue.setReady(true, async ({ serverId }) => { switchCalls.push(serverId ?? ''); return 'active'; });
   if (!intent) throw new Error('no intent');
   await queue.apply(intent);
   expect(switchCalls).toEqual(['srv-b']);
@@ -51,7 +85,7 @@ test('a notification tap switches once, waits for the new runtime, then opens it
   });
   const switchCalls: string[] = [];
   let active = 'srv-a';
-  const switchToServer = async (serverId: string): Promise<SavedInstanceSwitchOutcome> => {
+  const switchToServer = async ({ serverId = '' }: InstanceTarget): Promise<SavedInstanceSwitchOutcome> => {
     switchCalls.push(serverId);
     if (serverId === active) return 'active';
     if (serverId === 'srv-b') {
@@ -91,7 +125,7 @@ test('a tap on a cold start connects its own server instead of waiting for the l
     return true;
   });
   const switchCalls: string[] = [];
-  const switchToServer = async (serverId: string): Promise<SavedInstanceSwitchOutcome> => {
+  const switchToServer = async ({ serverId = '' }: InstanceTarget): Promise<SavedInstanceSwitchOutcome> => {
     switchCalls.push(serverId);
     return switchCalls.length === 1 ? 'switched' : 'active';
   };
@@ -115,4 +149,20 @@ test('the Dictate quick action asks only the draft it opens to record', () => {
   openShortcutSession({ type: 'shortcut-new-session', dictate: true });
   const { draftId } = useSessionUIStore.getState().newSessionDraft;
   expect(useInputStore.getState().pendingDraftDictation).toEqual({ draftId });
+});
+
+test('an account push names the account machine, so a tap can reach a server the phone has no saved connection for yet', async () => {
+  const intent = notificationTapIntent({ serverId: 'srv-c', instanceId: 'inst_c', sessionId: 'ses-c' });
+  expect(intent).toEqual({ type: 'session', sessionId: 'ses-c', serverId: 'srv-c', instanceId: 'inst_c' });
+
+  const targets: InstanceTarget[] = [];
+  const opened: string[] = [];
+  const queue = createDeepLinkQueue<DeepLinkIntent>((next) => {
+    if (next.type === 'session') opened.push(next.sessionId);
+    return true;
+  });
+  await queue.setReady(true, async (target) => { targets.push(target); return 'active'; });
+  await queue.apply({ type: 'session', sessionId: 'ses-d', instanceId: 'inst_d' });
+  expect(targets).toEqual([{ serverId: undefined, instanceId: 'inst_d' }]);
+  expect(opened).toEqual(['ses-d']);
 });

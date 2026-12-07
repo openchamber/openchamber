@@ -275,6 +275,45 @@ describe('workflow agent sessions', () => {
     sessions.stop();
   });
 
+  it.each([false, true])('names the directory on the machine before prompting a remote workflow agent, fork=%s', async (fork) => {
+    const calls = [];
+    const created = { id: 'ses_agent', location: { directory: '/srv/worktrees/task' } };
+    const sessions = createWorkflowAgentSessions({
+      buildOpenCodeUrl: (path) => `http://localhost${path}`,
+      getOpenCodeAuthHeaders: () => ({}),
+      globalEventHub: { subscribeEvent: () => () => {} },
+      fetchImpl: async (_url, init) => {
+        calls.push(['note', JSON.parse(init.body).text]);
+        return new Response('{}');
+      },
+      createClient: () => ({
+        session: {
+          get: async () => ({ id: 'ses_source' }),
+          create: async () => created,
+          fork: async () => created,
+          update: async () => undefined,
+          prompt: async ({ text }) => { calls.push(['prompt', text]); throw new Error('prompt reached'); },
+        },
+        message: { list: async () => ({ data: [] }) },
+      }),
+    });
+    try {
+      await expect(sessions.start({
+        directory: '/srv/app', runId: 'wf_test0001', parentSessionId: null,
+        remoteOwner: { hub: 'hub-server-id', hubLabel: 'Laptop' },
+        forkFromSessionId: fork ? 'ses_source' : undefined,
+        title: 'Agent', text: 'Read /nodes/studio/srv/app/README.md',
+        signal: new AbortController().signal, onSession: () => {},
+      })).rejects.toThrow('prompt reached');
+      expect(calls).toEqual([
+        ['note', expect.stringContaining('Your working directory on this computer is "/srv/worktrees/task"')],
+        ['prompt', 'Read /nodes/studio/srv/app/README.md'],
+      ]);
+    } finally {
+      sessions.stop();
+    }
+  });
+
   it('re-allows the answer tool on a fork asked for a schema', async () => {
     const updates = [];
     const sessions = createWorkflowAgentSessions({

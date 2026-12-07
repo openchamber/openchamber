@@ -31,6 +31,18 @@ export function PinnedMark(): React.ReactNode {
   );
 }
 
+export function HubOwnedMark({ hub }: { hub: string }): React.ReactNode {
+  const { t } = useI18n();
+  const label = t('sessions.sidebar.session.fromHub', { hub });
+  return (
+    <RowMarkTooltip label={label}>
+      <span className="inline-flex flex-shrink-0 items-center" aria-label={label}>
+        <Icon name="computer" className="h-3 w-3 text-muted-foreground" />
+      </span>
+    </RowMarkTooltip>
+  );
+}
+
 export function SessionActionSpinner({ aiRenaming }: { aiRenaming: boolean }): React.ReactNode {
   const { t } = useI18n();
   return (

@@ -12,7 +12,7 @@ import type { Session } from '@/lib/opencode/model';
 import { refuseSpaceModel } from '@/components/chat/composer/input/refuseSpaceModel';
 import { modelForSpaceOffer, spaceOfferAllows, useSpaceModelOffer } from '@/lib/spaces/space-model-offer';
 import { traitsOf } from '@/lib/locations/traits';
-import { useSpaceCatalogDirectory } from '@/lib/spaces/useSpaceCatalogDirectory';
+import { useRemoteCatalogDirectory } from '@/lib/locations/useRemoteCatalogDirectory';
 import { selectProvidersForDirectory, useConfigStore } from '@/stores/useConfigStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useUIStore } from '@/stores/useUIStore';
@@ -144,7 +144,7 @@ function RunOverviewContent({ runKey }: { runKey: string }): React.ReactNode {
   const runDirectory = members.find((member) => member.session?.directory)?.session?.directory ?? null;
   const spaceTarget = React.useMemo(() => ({ requestId: null, directory: runDirectory }), [runDirectory]);
   const offer = useSpaceModelOffer(spaceTarget);
-  const spaceCatalog = useSpaceCatalogDirectory(runDirectory);
+  const spaceCatalog = useRemoteCatalogDirectory(runDirectory);
   const spaceProviders = useConfigStore((state) => selectProvidersForDirectory(state, spaceCatalog));
   const summaries = useLaneSummaries(members, activeSessionIds);
   const variantPrompts = useVariantPrompts(run, sessionById);

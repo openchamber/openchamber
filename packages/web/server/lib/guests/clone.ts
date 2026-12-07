@@ -1,13 +1,10 @@
-import { randomUUID } from 'node:crypto';
 import dns from 'node:dns/promises';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnGit, type GitProcess, type StartGit } from '../git-process/index.js';
-import { createGitCredentialBroker } from '../git/credential-broker.js';
-import { createHttpsCredentialReference, normalizeGitRemoteEndpoint } from '../git/credential-resolver.js';
-import { managedEnvironment } from '../git/network-operations.js';
-import type { createGitCredentialResolver } from '../git/credential-resolver.js';
+import { managedEnvironment } from '../git/managed-transport.js';
+import { leaseAccountHttpsCredential, type ManagedGitAccounts } from '../git/remote-credential.js';
 import type { GitIdentityAccount } from '../git/identity-storage.js';
 import { isString } from './input-guards.js';
 
@@ -24,10 +21,7 @@ type GitOptions = {
   spawnImpl?: StartGit;
 };
 type GitResult = { ok: true; stdout: string } | { ok: false; stderr?: string };
-export type GuestGitAccounts = {
-  readAccount: (account: GitIdentityAccount) => Promise<{ credentialId: string; credentialRevision: number; providerUserId: string } | null>;
-  credentialResolver: Pick<ReturnType<typeof createGitCredentialResolver>, 'resolve'>;
-};
+export type GuestGitAccounts = ManagedGitAccounts;
 type NetworkOptions = {
   gitIdentityId?: string | undefined;
   gitAccounts?: GuestGitAccounts | undefined;
@@ -39,7 +33,7 @@ export type GuestGitNetwork = {
   baseEnv?: NodeJS.ProcessEnv;
   release?: () => Promise<void>;
 };
-type CloneOptions = NetworkOptions & GitOptions & { ref?: string | undefined };
+type CloneOptions = NetworkOptions & GitOptions & { ref?: string | undefined; commit?: string | undefined };
 export type CloneResult = { ok: true } | { ok: false; code: 'clone-failed' | 'clone-auth-failed' };
 
 const DISALLOWED_IPV4 = [/^169\.254\./, /^0\./];
@@ -249,49 +243,8 @@ const quoteSshPath = (value: string) => {
 };
 
 const accountHttpsNetwork = async (source: string, networkArgs: string[], account: GitIdentityAccount, accounts: GuestGitAccounts, timeoutMs: number): Promise<GuestGitNetwork | null> => {
-  const stored = await accounts.readAccount(account);
-  if (!stored || stored.credentialId !== account.accountId) return null;
-  const operationId = randomUUID();
-  const credential = await accounts.credentialResolver.resolve({
-    mode: 'managed',
-    credentialId: createHttpsCredentialReference({
-      provider: account.provider,
-      instance: account.instance,
-      credentialId: stored.credentialId,
-      credentialRevision: stored.credentialRevision,
-      providerUserId: stored.providerUserId,
-    }),
-    endpoint: normalizeGitRemoteEndpoint(source),
-    operationId,
-    deadline: Date.now() + timeoutMs,
-  });
-  if (!('transport' in credential) || credential.transport !== 'https') return null;
-  const broker = createGitCredentialBroker({ capacity: 1, ttlMs: timeoutMs });
-  await broker.start();
-  let lease;
-  try {
-    lease = broker.issue({ operationId, credential });
-  } catch (error) {
-    await broker.close();
-    throw error;
-  }
-  return {
-    args: [
-      '-c', 'http.proxy=',
-      '-c', 'http.sslVerify=true',
-      '-c', 'http.extraHeader=',
-      '-c', 'http.cookieFile=',
-      '-c', 'credential.interactive=false',
-      ...lease.gitConfigArgs,
-      ...networkArgs,
-    ],
-    env: lease.env,
-    baseEnv: managedEnvironment(process.env, process.platform),
-    release: async () => {
-      lease.revoke();
-      await broker.close().catch(() => {});
-    },
-  };
+  const lease = await leaseAccountHttpsCredential(source, account, accounts, timeoutMs);
+  return lease && { args: [...lease.args, ...networkArgs], env: lease.env, baseEnv: managedEnvironment(process.env, process.platform), release: lease.release };
 };
 
 export const prepareGuestGitNetwork = async (source: string, { gitIdentityId, gitAccounts, timeoutMs = CLONE_TIMEOUT_MS }: NetworkOptions = {}): Promise<GuestGitNetwork | null> => {
@@ -339,13 +292,38 @@ const AUTH_FAILURE_PATTERN = /Authentication failed|could not read (?:Username|P
 
 export const isGitAuthFailure = (stderr: string | undefined) => AUTH_FAILURE_PATTERN.test(stderr ?? '');
 
-export const cloneGitRepository = async (source: string, dest: string, { gitBinary = 'git', timeoutMs = CLONE_TIMEOUT_MS, ref, gitIdentityId, gitAccounts }: CloneOptions = {}): Promise<CloneResult> => {
+export const cloneGitRepository = async (source: string, dest: string, { gitBinary = 'git', timeoutMs = CLONE_TIMEOUT_MS, ref, commit, gitIdentityId, gitAccounts }: CloneOptions = {}): Promise<CloneResult> => {
   if (ref !== undefined && !isGitRef(ref)) {
     return { ok: false, code: 'clone-failed' };
   }
   const network = await prepareGuestGitNetwork(source, { gitIdentityId, gitAccounts, timeoutMs }).catch(() => null);
   if (!network) {
     return { ok: false, code: 'clone-failed' };
+  }
+  if (commit !== undefined) {
+    try {
+      if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(commit)) return { ok: false, code: 'clone-failed' };
+      const local = { gitBinary, timeoutMs };
+      const init = ['init', '--quiet', '--template='];
+      if (commit.length === 64) init.push('--object-format=sha256');
+      if (!(await runGit([...init, dest], local)).ok) return { ok: false, code: 'clone-failed' };
+      const fetched = await runGit([...network.args, '-C', dest, 'fetch', '--depth=1', '--no-tags', '--', source, commit], {
+        ...local, env: network.env, baseEnv: network.baseEnv,
+      });
+      if (!fetched.ok) return { ok: false, code: isGitAuthFailure(fetched.stderr) ? 'clone-auth-failed' : 'clone-failed' };
+      const head = await runGit(['-C', dest, 'rev-parse', 'FETCH_HEAD'], { ...local, capture: true });
+      if (!head.ok || head.stdout.trim() !== commit) return { ok: false, code: 'clone-failed' };
+      const trusted = await runGit([...network.args, '-C', dest, 'fetch', '--no-tags', '--', source, ref ?? 'HEAD'], {
+        ...local, env: network.env, baseEnv: network.baseEnv,
+      });
+      if (!trusted.ok) return { ok: false, code: isGitAuthFailure(trusted.stderr) ? 'clone-auth-failed' : 'clone-failed' };
+      const reachable = await runGit(['-C', dest, 'merge-base', '--is-ancestor', commit, 'FETCH_HEAD'], local);
+      if (!reachable.ok) return { ok: false, code: 'clone-failed' };
+      const checkout = await runGit(['-C', dest, 'checkout', '--quiet', '--detach', commit], local);
+      return checkout.ok ? { ok: true } : { ok: false, code: 'clone-failed' };
+    } finally {
+      await network.release?.();
+    }
   }
   const args = [...network.args, 'clone', '--depth', '1'];
   if (ref) {

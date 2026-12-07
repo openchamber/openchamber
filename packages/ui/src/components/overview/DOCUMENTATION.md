@@ -33,8 +33,12 @@ sidebar's one repository-thread path (`getLinkedSidebarChanges`,
   (`OPENCHAMBER_OVERVIEW_ENABLED`, `packages/web/server/lib/overview/feature-flag.js`).
   Without it there is no entry anywhere and `setOverviewOpen` does not open it.
 
-- Rows are top-level sessions. A subagent's running and its requests roll up
+- Session rows are top-level. A subagent's running and its requests roll up
   to the session the user opens; `/btw` side questions have no row.
+- Needs you also lists account pages still expecting the recipient's answer,
+  using the same received-pages feed as the Shared pages badge. Each row
+  names the sender and the time since receipt and opens the page. Pages can
+  appear before the session list finishes loading.
 - The empty state waits for the session list to load, so an unfinished read
   cannot claim there is nothing to show.
 - Subagent ancestry traversal uses the status index's 8-level bound.
@@ -75,7 +79,11 @@ sidebar's one repository-thread path (`getLinkedSidebarChanges`,
 - A merged change request's head commit anchors the loss check: commits after
   that head still count as work to lose.
 - A space's sessions belong to the project the space is created from once the
-  space list identifies it.
+  space list identifies it. A session on another machine belongs to the
+  project its checkout there is linked to (`hubProjectDirectory` of the
+  machine's project), and its row names the machine at its end.
+- A session moved to another machine (`openchamber.movedTo`) has no row: it is
+  a read-only pointer here, and its copy on the machine carries the work.
 - Clean up offers only linked worktrees of registered projects, never the
   primary checkout, never one in use (a
   running session, the open session, the directory on screen), never one

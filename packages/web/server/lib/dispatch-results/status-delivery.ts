@@ -7,6 +7,7 @@ import type { ShellState } from './bound-wait.js';
 import type { OwnWork } from './own-work.js';
 import type { SessionReport } from './report.js';
 import type { DispatchEntry, DispatchOutcome, DispatchPermissionRule, DispatchResultMessage, FollowedTurn } from './runtime.js';
+import { ownerKeyOf } from './remote-owner.js';
 
 export const CHECK_IN_SOURCE = 'openchamber-check-in';
 const CHECK_INS_BEFORE_PARENT = 2;
@@ -168,7 +169,7 @@ export const createStatusDelivery = ({ now, waitCheckMs, waitGraceMs, settleRech
   const upgradeChild = async (entry: DispatchEntry) => {
     if (entry.statusNote === true) return;
     const current = await readChild(entry.sessionId);
-    if (!current || current.ownerId !== entry.parentSessionId) return;
+    if (!current || current.ownerId !== ownerKeyOf(entry)) return;
     if (current.permissions.some(isReportRule) && entry.statusNote === undefined) {
       entry.statusNote = true;
       return persist([entry.id]);
@@ -186,11 +187,11 @@ export const createStatusDelivery = ({ now, waitCheckMs, waitGraceMs, settleRech
       if (!hasStatus(error) || error.status !== 409) throw error;
     }
     const fresh = await readChild(entry.sessionId);
-    if (!fresh || fresh.ownerId !== entry.parentSessionId) return;
+    if (!fresh || fresh.ownerId !== ownerKeyOf(entry)) return;
     if (!fresh.permissions.some(isReportRule)) {
       await writePermissions(entry.sessionId, [...fresh.permissions, REPORT_RULE]);
       const after = await readChild(entry.sessionId);
-      if (after && after.ownerId !== entry.parentSessionId && after.permissions.some(isReportRule)) {
+      if (after && after.ownerId !== ownerKeyOf(entry) && after.permissions.some(isReportRule)) {
         await writePermissions(entry.sessionId, after.permissions.filter((rule) => !isReportRule(rule)));
         console.log(`[dispatch-results] took the report tool back from ${entry.sessionId}: the user took it over`);
         return;

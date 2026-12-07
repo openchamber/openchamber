@@ -88,6 +88,7 @@
     "zod"
   ],
   "devDependencies": {
+    "@openchamber/account-core": "workspace:*",
     "@base-ui/react": "^1.9.0",
     "@codemirror/lang-cpp": "^6.0.3",
     "@codemirror/lang-go": "^6.0.1",

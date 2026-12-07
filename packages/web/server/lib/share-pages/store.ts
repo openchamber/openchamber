@@ -12,6 +12,42 @@ const isFinished = (group: ShareGroup) => group.recipients.every((recipient) => 
   FINAL_STATUSES.has(recipient.status) && (recipient.delivery === null || recipient.delivery.delivered)
 ));
 
+const accountRecipientSchema = z.object({
+  ownAccountId: z.string().nullable(),
+  contactAccountId: z.string().nullable(),
+  shareId: z.string().nullable(),
+  pageKey: z.string().nullable(),
+  context: z.string().nullable(),
+  manifest: z.string().nullable(),
+  wrappedDeviceIds: z.array(z.string()),
+  wraps: z.record(z.string(), z.string()),
+  signature: z.string().nullable(),
+  posted: z.boolean(),
+  attempted: z.boolean(),
+  sealedOnDisk: z.boolean(),
+  confirm: z.object({ reason: z.enum(['first-contact', 'keys-changed']) }).nullish(),
+});
+
+const withdrawingSchema = z.object({
+  shareId: z.string().min(1),
+  ownAccountId: z.string().min(1),
+  contactAccountId: z.string().min(1),
+  pageKey: z.string().min(1),
+  context: z.string().min(1),
+  manifest: z.string().min(1),
+  wrappedDeviceIds: z.array(z.string()),
+  deadline: z.number(),
+});
+
+export const planStepSchema = z.object({ id: z.string(), title: z.string(), detail: z.string().nullable() });
+
+export const documentSourceSchema = z.object({
+  format: z.enum(['ui', 'html', 'message', 'plan']),
+  text: z.string(),
+  summary: z.string().nullable(),
+  steps: z.array(planStepSchema).optional(),
+});
+
 const recipientSchema = z.object({
   recipientId: z.string().min(1),
   label: z.string().min(1),
@@ -19,16 +55,29 @@ const recipientSchema = z.object({
   linkKey: z.string().min(1),
   shareId: z.string().nullable(),
   url: z.string().nullable(),
-  status: z.enum(['preparing', 'open', 'locked', 'answered', 'expired', 'cancelled', 'failed']),
+  status: z.enum(['draft', 'preparing', 'confirm', 'no-account', 'open', 'locked', 'answered', 'expired', 'cancelled', 'failed']),
   opens: z.array(z.number()),
   answeredAt: z.number().nullable(),
-  answer: z.object({ summary: z.string(), data: z.unknown(), submittedAt: z.number().nullable() }).nullable(),
+  answer: z.object({
+    summary: z.string(), data: z.unknown(), submittedAt: z.number().nullable(),
+    via: z.enum(['link', 'account']).optional(),
+  }).nullable(),
   delivery: z.object({ messageId: z.string(), delivered: z.boolean() }).nullable(),
   relayClosed: z.boolean(),
   error: z.string().nullable(),
   sentAt: z.number().optional(),
   expiresAt: z.number().optional(),
   dismissed: z.boolean().optional(),
+  reached: z.boolean().optional(),
+  via: z.enum(['link', 'account']).optional(),
+  email: z.string().nullable().optional(),
+  account: accountRecipientSchema.nullable().optional(),
+  withdrawing: z.array(withdrawingSchema).optional(),
+}).transform((recipient) => {
+  if (recipient.status === 'confirm' && recipient.account?.confirm?.reason === 'first-contact') {
+    return { ...recipient, status: 'no-account' as const };
+  }
+  return recipient;
 });
 
 const groupSchema = z.object({
@@ -37,14 +86,16 @@ const groupSchema = z.object({
   sessionId: z.string().min(1),
   callId: z.string().min(1),
   title: z.string(),
-  kind: z.enum(['questionnaire', 'page']),
+  kind: z.enum(['questionnaire', 'page', 'message', 'plan']),
   expectAnswer: z.boolean(),
   summary: z.string().nullable(),
   createdAt: z.number(),
   expiresAt: z.number(),
   relayBase: z.string().min(1),
   documentState: z.enum(['preparing', 'ready']),
-  documentSource: z.object({ format: z.enum(['ui', 'html']), text: z.string(), summary: z.string().nullable() }).nullable().optional(),
+  documentSource: documentSourceSchema.nullable().optional(),
+  message: z.string().nullable().optional(),
+  plan: z.array(planStepSchema).nullable().optional(),
   recipients: z.array(recipientSchema).min(1),
 });
 
@@ -62,6 +113,7 @@ export const createSharePageStore = ({ fsPromises, path, dataDir, now = Date.now
 
   const jsonFile = (id: string) => path.join(directory, `${id}.json`);
   const htmlFile = (id: string) => path.join(directory, `${id}.html`);
+  const sealedFile = (id: string, recipientId: string) => path.join(directory, `${id}.${recipientId.replace(/[^A-Za-z0-9_-]/g, '')}.sealed`);
 
   const readAll = async () => {
     let names;
@@ -72,7 +124,7 @@ export const createSharePageStore = ({ fsPromises, path, dataDir, now = Date.now
       throw error;
     }
     for (const name of names) {
-      if (!name.endsWith('.json')) continue;
+      if (!name.startsWith('sp_') || !name.endsWith('.json')) continue;
       const filePath = path.join(directory, name);
       const parsed = groupSchema.safeParse(await fsPromises.readFile(filePath, 'utf8').then(JSON.parse).catch(() => null));
       if (parsed.success) {
@@ -114,6 +166,7 @@ export const createSharePageStore = ({ fsPromises, path, dataDir, now = Date.now
       groups.delete(group.id);
       await fsPromises.rm(jsonFile(group.id), { force: true });
       await fsPromises.rm(htmlFile(group.id), { force: true });
+      for (const recipient of group.recipients) await fsPromises.rm(sealedFile(group.id, recipient.recipientId), { force: true });
     }
   };
 
@@ -134,6 +187,28 @@ export const createSharePageStore = ({ fsPromises, path, dataDir, now = Date.now
     return enqueue(() => writeAtomic(htmlFile(id), html));
   };
 
+  const saveSealed = async (id: string, recipientId: string, blob: Uint8Array) => {
+    await load();
+    return enqueue(async () => {
+      await fsPromises.mkdir(directory, { recursive: true, mode: 0o700 });
+      const target = sealedFile(id, recipientId);
+      const temporary = `${target}.${process.pid}.tmp`;
+      await fsPromises.writeFile(temporary, blob, { mode: 0o600 });
+      await fsPromises.rename(temporary, target);
+    });
+  };
+
+  const readSealed = async (id: string, recipientId: string) => {
+    try {
+      return new Uint8Array(await fsPromises.readFile(sealedFile(id, recipientId)));
+    } catch (error) {
+      if (isMissingFileError(error)) return null;
+      throw error;
+    }
+  };
+
+  const removeSealed = (id: string, recipientId: string) => enqueue(() => fsPromises.rm(sealedFile(id, recipientId), { force: true }));
+
   const readDocument = async (id: string) => {
     try {
       return await fsPromises.readFile(htmlFile(id), 'utf8');
@@ -153,5 +228,5 @@ export const createSharePageStore = ({ fsPromises, path, dataDir, now = Date.now
     return [...groups.values()];
   };
 
-  return { load, save, saveDocument, readDocument, get, list };
+  return { load, save, saveDocument, readDocument, saveSealed, readSealed, removeSealed, get, list };
 };

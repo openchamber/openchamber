@@ -107,10 +107,22 @@ export const createRelayService = ({
 
   let hostClient: ReturnType<typeof startRelayHost> | null = null;
   let status: RelayServiceStatus = { state: 'disabled', lastError: null, connectedClients: 0 };
+  const stateListeners = new Set<(state: RelayServiceStatus['state']) => void>();
+  const setStatus = (next: RelayServiceStatus) => {
+    const changed = next.state !== status.state;
+    status = next;
+    if (changed) stateListeners.forEach((listener) => listener(next.state));
+  };
   let claimWatchTimer: ReturnType<typeof setInterval> | null = null;
   const CLAIM_WATCH_INTERVAL_MS = 30_000;
   const CLAIM_TAKEOVER_GRACE_MS = 120_000;
   let claimFreeSinceMs: number | null = null;
+  let lifecycle: Promise<void> = Promise.resolve();
+  const inLifecycle = <T>(transition: () => Promise<T>): Promise<T> => {
+    const run = lifecycle.then(transition);
+    lifecycle = run.then(() => undefined, () => undefined);
+    return run;
+  };
 
   const readConfig = async () => {
     const settings = await readSettingsFromDiskMigrated();
@@ -154,7 +166,7 @@ export const createRelayService = ({
             if (!hostLock.tryClaim()) {
               logger.warn('[Relay] host claim taken by another instance — standing down');
               stopHostClient();
-              status = standbyStatus(hostLock.otherLiveClaimant());
+              setStatus(standbyStatus(hostLock.otherLiveClaimant()));
             }
             return;
           }
@@ -171,7 +183,7 @@ export const createRelayService = ({
           if (hostLock.tryClaim()) {
             claimFreeSinceMs = null;
             logger.warn('[Relay] host claim stayed free — taking over the relay host');
-            await start(relayUrl);
+            await inLifecycle(() => start(relayUrl));
           }
         } catch (error) {
           logger.warn(`[Relay] claim watch failed: ${describeRelayError(error)}`);
@@ -191,21 +203,21 @@ export const createRelayService = ({
   const start = async (relayUrl: string, { claim = 'try' }: { claim?: 'try' | 'force' } = {}) => {
     if (hostClient) return;
     if (relayBlockedByEnterprise()) {
-      status = { state: 'disabled', lastError: RELAY_BLOCKED_ERROR, connectedClients: 0 };
+      setStatus({ state: 'disabled', lastError: RELAY_BLOCKED_ERROR, connectedClients: 0 });
       return;
     }
     if (claim !== 'force' && !allowPassiveHost) {
-      status = {
+      setStatus({
         state: 'standby',
         lastError: 'passive relay hosting is disabled on this instance — enable the relay or create a pairing link to host here',
         connectedClients: 0,
-      };
+      });
       return;
     }
     if (hostLock) {
       const claimed = claim === 'force' ? hostLock.forceClaim() : hostLock.tryClaim();
       if (!claimed) {
-        status = standbyStatus(hostLock.otherLiveClaimant());
+        setStatus(standbyStatus(hostLock.otherLiveClaimant()));
         ensureClaimWatch(relayUrl);
         return;
       }
@@ -218,12 +230,10 @@ export const createRelayService = ({
       logger,
       onShareState,
       onHookEvent,
-      onStatus: (next: RelayServiceStatus) => {
-        status = next;
-      },
+      onStatus: setStatus,
     };
     hostClient = startRelayHost(hostOptions);
-    status = hostClient.getStatus();
+    setStatus(hostClient.getStatus());
     ensureClaimWatch(relayUrl);
   };
 
@@ -231,10 +241,10 @@ export const createRelayService = ({
     stopClaimWatch();
     stopHostClient();
     if (hostLock) hostLock.release();
-    status = { state: 'disabled', lastError: null, connectedClients: 0 };
+    setStatus({ state: 'disabled', lastError: null, connectedClients: 0 });
   };
 
-  const startIfEnabled = async () => {
+  const startIfEnabled = () => inLifecycle(async () => {
     try {
       const config = await readConfig();
       if (config.enabled) {
@@ -243,9 +253,9 @@ export const createRelayService = ({
     } catch (error) {
       logger.warn(`[Relay] startup failed: ${describeRelayError(error)}`);
     }
-  };
+  });
 
-  const reconcile = async () => {
+  const reconcile = () => inLifecycle(async () => {
     try {
       const demand = await hasRelayDemand();
       const config = await readConfig();
@@ -256,13 +266,14 @@ export const createRelayService = ({
           await start(next.relayUrl);
         }
       } else {
+        if (await hasRelayDemand()) return;
         if (config.enabled) await writeConfig({ enabled: false, relayUrl: config.relayUrl });
         stop();
       }
     } catch (error) {
       logger.warn(`[Relay] reconcile failed: ${describeRelayError(error)}`);
     }
-  };
+  });
 
   const getServerId = async () => {
     const identity = await identityRuntime.getRelayIdentity();
@@ -305,7 +316,9 @@ export const createRelayService = ({
     return buildPairingCandidate();
   };
 
-  const ensureEnabledForPairing = async () => {
+  const getRouteCandidate = async () => (relayBlockedByEnterprise() ? null : buildPairingCandidate());
+
+  const ensureEnabledForPairing = () => inLifecycle(async () => {
     if (relayBlockedByEnterprise()) throw Object.assign(new Error(RELAY_BLOCKED_ERROR), { statusCode: 403 });
     const config = await readConfig();
     if (!config.enabled) {
@@ -316,14 +329,14 @@ export const createRelayService = ({
       await start(next.relayUrl, { claim: 'force' });
     }
     return buildPairingCandidate();
-  };
+  });
 
-  const resetIdentity = async () => {
+  const resetIdentity = () => inLifecycle(async () => {
     const wasHosting = hostClient !== null;
     stopHostClient();
     await relayKeyStore.reset();
     if (wasHosting) await start((await readConfig()).relayUrl);
-  };
+  });
 
   const registerRoutes = (app: Application, server: Server) => {
     server.prependListener('request', consumeRelayProof);
@@ -345,8 +358,10 @@ export const createRelayService = ({
         const rawRelayUrl = hasRelayUrlField(req.body) ? req.body.relayUrl : undefined;
         const relayUrl = isString(rawRelayUrl) ? normalizeRelayUrl(rawRelayUrl) : current.relayUrl;
         await writeConfig({ enabled: true, relayUrl });
-        if (hostClient) stop();
-        await start(relayUrl, { claim: 'force' });
+        await inLifecycle(async () => {
+          if (hostClient) stop();
+          await start(relayUrl, { claim: 'force' });
+        });
         res.json(await getStatus());
       } catch (error) {
         res.status(500).json({ error: (hasErrorMessage(error) ? error.message : undefined) ?? 'Failed to enable relay' });
@@ -366,7 +381,7 @@ export const createRelayService = ({
       try {
         const current = await readConfig();
         await writeConfig({ enabled: false, relayUrl: current.relayUrl });
-        stop();
+        await inLifecycle(async () => stop());
         res.json(await getStatus());
       } catch (error) {
         res.status(500).json({ error: (hasErrorMessage(error) ? error.message : undefined) ?? 'Failed to disable relay' });
@@ -379,11 +394,20 @@ export const createRelayService = ({
     registerRoutes,
     startIfEnabled,
     reconcile,
-    stop,
+    stop: () => {
+      stop();
+      return inLifecycle(async () => stop());
+    },
     getStatus,
     getServerId,
+    getRelayIdentity: identityRuntime.getRelayIdentity,
     resetIdentity,
     getPairingCandidate,
+    getRouteCandidate,
+    subscribeState: (listener: (state: RelayServiceStatus['state']) => void) => {
+      stateListeners.add(listener);
+      return () => stateListeners.delete(listener);
+    },
     ensureEnabledForPairing,
   };
 };

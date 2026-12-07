@@ -55,13 +55,17 @@ export const SessionSidebarActivityHeader: React.FC<{
   const { t } = useI18n();
   const chats = activityKey === 'chats';
   const timeline = activityKey === 'timeline';
-  return <div className="relative group/chats -ms-2.5 -me-2">
+  const pagesAction = activityKey === 'pages'
+    ? t(collapsed ? 'sessions.sidebar.pages.expand' : 'sessions.sidebar.pages.collapse')
+    : undefined;
+  const toggle = (
     <button
       type="button"
       onClick={onToggle}
       data-row-drag=""
       className={cn('group flex w-full items-center gap-1 py-1 ps-4 text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50', chats || timeline ? 'pe-10' : 'pe-3.5')}
       aria-expanded={!collapsed}
+      aria-label={pagesAction}
     >
       <span className="min-w-0 truncate typography-ui-label font-medium text-muted-foreground" dir="auto">
         {label ?? (isBuiltinActivityKey(activityKey) ? t(ACTIVITY_TITLE_KEY[activityKey]) : '')}
@@ -77,6 +81,12 @@ export const SessionSidebarActivityHeader: React.FC<{
       {statusIndicator ? <span className="ms-0.5 inline-flex shrink-0 items-center">{statusIndicator}</span> : null}
       {loading ? <Spinner className="size-3 text-muted-foreground" aria-label={t('sessions.sidebar.group.empty.loadingSessions')} /> : null}
     </button>
+  );
+  return <div className="relative group/chats -ms-2.5 -me-2">
+    {pagesAction ? <Tooltip>
+      <TooltipTrigger asChild>{toggle}</TooltipTrigger>
+      <TooltipContent side="top">{pagesAction}</TooltipContent>
+    </Tooltip> : toggle}
     {chats ? <button
       type="button"
       onClick={(event) => { event.stopPropagation(); onNewChat(); }}

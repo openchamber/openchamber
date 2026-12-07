@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import net from 'node:net';
 import { MessageChannel } from 'node:worker_threads';
-import { createRelayDevTunnelBridge } from './relay-dev-tunnel.mjs';
+import { createRelayDevTunnelBridge, tunnelTargetOf } from './relay-dev-tunnel.mjs';
 
 const bridges = [];
 
@@ -52,7 +52,7 @@ describe('relay dev tunnel bridge', () => {
     expect(second).toEqual({ localPort: first.localPort, reused: true });
   });
 
-  test('a space tunnel is its own listener and names the space on every connection', async () => {
+  test('a space\'s and a machine\'s tunnels are listeners of their own and name their upstream on every connection', async () => {
     const payloads = [];
     const webContents = {
       id: 10,
@@ -67,17 +67,29 @@ describe('relay dev tunnel bridge', () => {
     const bridge = createRelayDevTunnelBridge({ createMessageChannel: () => new MessageChannel(), logger: { warn: () => {} } });
     bridges.push(bridge);
     const host = await bridge.open({ targetKey: 'host:exe', remotePort: 4321, webContents });
-    const space = await bridge.open({ targetKey: 'host:exe', remotePort: 4321, spaceId: '84369ed6edda', webContents });
-    expect(space.localPort).not.toBe(host.localPort);
-    expect(await bridge.open({ targetKey: 'host:exe', remotePort: 4321, spaceId: '84369ed6edda', webContents })).toEqual({ localPort: space.localPort, reused: true });
-    await expect(bridge.open({ targetKey: 'host:exe', remotePort: 4321, spaceId: 'nope', webContents })).rejects.toThrow(/space id/);
+    const space = await bridge.open({ targetKey: 'host:exe', remotePort: 4321, upstream: 'space:84369ed6edda', webContents });
+    const machine = await bridge.open({ targetKey: 'host:exe', remotePort: 4321, upstream: 'node:a1b2c3d4e5f6', webContents });
+    expect(new Set([host.localPort, space.localPort, machine.localPort]).size).toBe(3);
+    expect(await bridge.open({ targetKey: 'host:exe', remotePort: 4321, upstream: 'space:84369ed6edda', webContents })).toEqual({ localPort: space.localPort, reused: true });
+    await expect(bridge.open({ targetKey: 'host:exe', remotePort: 4321, upstream: 'space:nope', webContents })).rejects.toThrow(/upstream key/);
 
-    await new Promise((resolve, reject) => {
-      const socket = net.connect({ host: '127.0.0.1', port: space.localPort });
-      socket.on('close', resolve);
-      socket.on('error', reject);
-    });
-    expect(payloads.map((payload) => [payload.remotePort, payload.spaceId])).toEqual([[4321, '84369ed6edda']]);
+    for (const localPort of [space.localPort, machine.localPort]) {
+      await new Promise((resolve, reject) => {
+        const socket = net.connect({ host: '127.0.0.1', port: localPort });
+        socket.on('close', resolve);
+        socket.on('error', reject);
+      });
+    }
+    expect(payloads.map((payload) => [payload.remotePort, payload.upstream])).toEqual([[4321, 'space:84369ed6edda'], [4321, 'node:a1b2c3d4e5f6']]);
+  });
+
+  test('reads the upstream a window asks for, and the space id an older window still sends', () => {
+    expect(tunnelTargetOf({})).toEqual({ upstream: 'host', spaceId: null });
+    expect(tunnelTargetOf({ upstream: 'node:a1b2c3d4e5f6' })).toEqual({ upstream: 'node:a1b2c3d4e5f6', spaceId: null });
+    expect(tunnelTargetOf({ upstream: 'space:84369ed6edda' })).toEqual({ upstream: 'space:84369ed6edda', spaceId: '84369ed6edda' });
+    expect(tunnelTargetOf({ spaceId: '84369ed6edda' })).toEqual({ upstream: 'space:84369ed6edda', spaceId: '84369ed6edda' });
+    expect(() => tunnelTargetOf({ upstream: 'node:../x' })).toThrow(/upstream key/);
+    expect(() => tunnelTargetOf({ spaceId: 'nope' })).toThrow(/space id/);
   });
 
   test('reports every closed tunnel with its space and local port, the window going among them', async () => {
@@ -87,10 +99,10 @@ describe('relay dev tunnel bridge', () => {
     const bridge = createRelayDevTunnelBridge({ createMessageChannel: () => new MessageChannel(), onClosed: (tunnel) => closed.push(tunnel) });
     bridges.push(bridge);
     const host = await bridge.open({ targetKey: 'host:exe', remotePort: 4321, webContents });
-    const space = await bridge.open({ targetKey: 'host:exe', remotePort: 4321, spaceId: '84369ed6edda', webContents });
+    const space = await bridge.open({ targetKey: 'host:exe', remotePort: 4321, upstream: 'space:84369ed6edda', webContents });
     expect(bridge.closeForWebContents(12)).toBe(2);
     expect(closed).toEqual([{ spaceId: null, localPort: host.localPort }, { spaceId: '84369ed6edda', localPort: space.localPort }]);
-    const again = await bridge.open({ targetKey: 'host:exe', remotePort: 4322, spaceId: '84369ed6edda', webContents });
+    const again = await bridge.open({ targetKey: 'host:exe', remotePort: 4322, upstream: 'space:84369ed6edda', webContents });
     onDestroyed?.();
     expect(closed[2]).toEqual({ spaceId: '84369ed6edda', localPort: again.localPort });
   });

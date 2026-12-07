@@ -1,5 +1,6 @@
 import { expect, spyOn, test } from 'bun:test';
 import { getRuntimeApiBaseUrl, getRuntimeKey, initializeRuntimeEndpoint } from '@/lib/runtime-switch';
+import { settingsClientId } from '@/lib/settings/surface';
 import { useConfigStore } from './useConfigStore';
 import { useQuotaStore } from './useQuotaStore';
 
@@ -19,10 +20,11 @@ test('Electron dev loads usage through its same-origin proxy before Settings ope
     },
   });
   const requests: string[] = [];
+  const settingsPath = `/api/config/settings?surface=desktop&client=${settingsClientId}`;
   const network = spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
     const path = input.toString();
     requests.push(path);
-    if (path === '/api/config/settings?surface=desktop') {
+    if (path === settingsPath) {
       return Response.json({ usageDropdownProviders: ['codex'] });
     }
     if (path === '/api/quota/extensions') {
@@ -48,7 +50,7 @@ test('Electron dev loads usage through its same-origin proxy before Settings ope
     useQuotaStore.getState().resetForRuntimeSwitch();
     await useQuotaStore.getState().ensureLoadedForRuntime();
 
-    expect(requests).toEqual(['/api/config/settings?surface=desktop', '/api/quota/extensions', '/api/quota/providers', '/api/quota/codex']);
+    expect(requests).toEqual([settingsPath, '/api/quota/extensions', '/api/quota/providers', '/api/quota/codex']);
     expect(getRuntimeKey()).toBe('local');
     expect(getRuntimeApiBaseUrl()).toBe('');
     expect(useQuotaStore.getState().loadedRuntimeKey).toBe('local');

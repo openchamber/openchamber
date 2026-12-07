@@ -18,6 +18,7 @@ import { findCurrentRowIndex } from './mobileCurrentRow';
 import { MobileSessionRow } from './MobileSessionRow';
 import { MOBILE_TREE_GEOMETRY } from './mobileSidebarGeometry';
 import { MobileSidebarActionsProvider, type MobileSidebarActions } from './mobileSidebarState';
+import { MachineCheckoutHeader } from '@/components/session/sidebar/works/MachineCheckoutHeader';
 
 const session = (id: string, parentID?: string): Session => {
   const base: Session = {
@@ -146,6 +147,42 @@ test('a parent row without listed children still reports a spawned child waiting
   expect(host.querySelector<HTMLElement>('[data-pending-request-badge="permission"]')).not.toBeNull();
   expect(host.querySelector('[aria-expanded]')).toBeNull();
 });
+
+const assertMachineCheckoutDisclosure = async (mobile: boolean) => {
+  const directory = '/nodes/f0f00f5875a1/srv/app';
+  const stateBefore = { ...useSessionUIStore.getState(), currentSessionId: 'ses_open' };
+  useSessionUIStore.setState({ currentSessionId: stateBefore.currentSessionId });
+  const child = { ...session('ses_checkout'), directory, title: 'Checkout session' };
+  const group: SessionGroup = {
+    id: `node:${directory}`, label: 'Studio', branch: null, description: null,
+    isMain: false, worktree: null, directory, folderScopeKey: directory,
+    machine: { nodeId: 'f0f00f5875a1', name: 'Studio', directory, worktree: false },
+    sessions: [node(child)],
+  };
+  const groupKey = `project-a:${group.id}`;
+  function TestList() {
+    const [collapsed, setCollapsed] = React.useState(true);
+    return <>
+      <MachineCheckoutHeader mobile={mobile} row={{ kind: 'group-header', key: groupKey, estimateSize: 32, group, groupKey, projectId: 'project-a', collapsed, empty: false, allSessions: [child], depth: 0, mixed: false, detailed: false }}
+        onToggle={() => setCollapsed((current) => !current)} />
+      {!collapsed && <span>{child.title}</span>}
+    </>;
+  }
+  await act(async () => root.render(<I18nProvider><TestList /></I18nProvider>));
+  const header = host.querySelector('button');
+  expect(header?.textContent).toBe('On Studio');
+  expect(header?.getAttribute('aria-expanded')).toBe('false');
+  await act(async () => header?.click());
+  expect(header?.getAttribute('aria-expanded')).toBe('true');
+  expect(host.textContent).toContain(child.title);
+  await act(async () => header?.click());
+  expect(host.textContent).not.toContain(child.title);
+  expect(useSessionUIStore.getState().currentSessionId).toBe(stateBefore.currentSessionId);
+  expect(useSessionUIStore.getState().newSessionDraft).toBe(stateBefore.newSessionDraft);
+};
+
+test('the machine checkout header only toggles its sessions on desktop', () => assertMachineCheckoutDisclosure(false));
+test('the machine checkout header only toggles its sessions on mobile', () => assertMachineCheckoutDisclosure(true));
 
 test('a request settled while the stream was down clears once the directory store has re-read it (#6802)', async () => {
   await askPermissionOn('ses_parent');

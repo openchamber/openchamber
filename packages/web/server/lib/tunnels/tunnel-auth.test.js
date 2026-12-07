@@ -1,5 +1,12 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createTunnelAuth } from './tunnel-auth.js';
+import { createRemoteClientAuthRuntime } from '../client-auth/remote-clients.js';
+import { createTerminalSocketUpgradeHandler } from '../terminal/socket-upgrade.js';
+import { createTunnelAuth, hubBearerCheck } from './tunnel-auth.js';
 
 const request = (cookie, ip = '203.0.113.10') => ({
   headers: { host: 'tunnel.example.com', cookie, 'x-forwarded-proto': 'https' },
@@ -54,6 +61,23 @@ describe('tunnel authentication lifecycle', () => {
     expect(auth.listTunnelSessions()[0]).toMatchObject({
       status: 'inactive', inactiveReason: 'tunnel-revoked', revokedAt: 1_000,
     });
+  });
+
+  it('ends a session opened through a connect link from an account browser once that browser is removed', () => {
+    vi.spyOn(Date, 'now').mockReturnValue(1_000);
+    const auth = activeAuth();
+    const live = new Set(['dev_browser']);
+    auth.setAccountAuthorizer((account) => live.has(account.browserDeviceId));
+    const account = { accountId: 'acc_1', accessEpoch: 1, browserDeviceId: 'dev_browser' };
+    const bootstrap = auth.issueBootstrapToken({ ttlMs: null, account });
+    const res = response();
+    expect(auth.exchangeBootstrapToken({ req: request(), res, token: bootstrap.token, sessionTtlMs: 60_000 })).toMatchObject({ ok: true });
+    const sessionRequest = request(res.setHeader.mock.calls[0][1].split(';')[0]);
+    expect(auth.getTunnelSessionFromRequest(sessionRequest)).toMatchObject({ tunnelId: 'tunnel-1' });
+    live.delete('dev_browser');
+    expect(auth.getTunnelSessionFromRequest(sessionRequest)).toBeNull();
+    const second = auth.issueBootstrapToken({ ttlMs: null, account });
+    expect(auth.exchangeBootstrapToken({ req: request(undefined, '203.0.113.11'), res: response(), token: second.token, sessionTtlMs: 60_000 })).toEqual({ ok: false, reason: 'expired' });
   });
 
   it('keeps an unlimited bootstrap token usable and expires sessions at the exact deadline', () => {
@@ -171,3 +195,98 @@ describe('tunnel authentication lifecycle', () => {
     expect(auth.getTunnelSessionFromRequest(request('oc_tunnel_session=constructor'))).toBeNull();
   });
 });
+
+const clientsWithHub = async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'openchamber-tunnel-hub-'));
+  const clients = createRemoteClientAuthRuntime({ fsPromises: fs, path, crypto, storePath: path.join(dir, 'remote-clients.json') });
+  const hub = await clients.createClient({ label: 'laptop', clientKind: 'hub', dedupeKey: 'hub:hub-server-id-0001' });
+  const phone = await clients.createClient({ label: 'phone', clientKind: 'mobile' });
+  const desktop = await clients.createClient({ label: 'desktop', clientKind: 'desktop' });
+  const auth = createTunnelAuth({
+    authenticateHubBearer: hubBearerCheck((token, req) => clients.authenticateBearerToken(token, req)),
+    subscribeClientRevoked: (listener) => clients.subscribeRevoked(listener),
+  });
+  auth.setActiveTunnel({ tunnelId: 'tunnel-1', publicUrl: 'https://tunnel.example.com', mode: 'managed-remote' });
+  return { auth, clients, hub, phone, desktop };
+};
+
+const bearerRequest = (token) => {
+  const req = request(undefined);
+  req.headers.authorization = `Bearer ${token}`;
+  return req;
+};
+
+const httpGate = async (auth, req) => {
+  const res = { setHeader: vi.fn(), status: vi.fn(() => res), json: vi.fn() };
+  const next = vi.fn();
+  await auth.requireTunnelSession(req, res, next);
+  return next.mock.calls.length === 1 ? 'passed' : res.status.mock.calls[0]?.[0];
+};
+
+const upgradeGate = (auth, token, ws = null) => new Promise((resolve) => {
+  const handler = createTerminalSocketUpgradeHandler({
+    getWebSocketServer: () => ({
+      handleUpgrade: (_req, _socket, _head, accepted) => {
+        if (ws) accepted(ws);
+        resolve('accepted');
+      },
+      emit: () => undefined,
+    }),
+    uiAuthController: { enabled: false, socketCredentialOf: async () => ({ clientId: null }) },
+    tunnelAuthController: auth,
+    isRequestOriginAllowed: async () => true,
+    rejectWebSocketUpgrade: (_socket, code) => resolve(code),
+    logger: { warn: () => undefined },
+  });
+  const req = {
+    url: '/api/terminal/ws',
+    headers: { host: 'tunnel.example.com', origin: 'https://tunnel.example.com', authorization: `Bearer ${token}` },
+    socket: { remoteAddress: '203.0.113.10' },
+  };
+  handler(req, { destroyed: false, destroy: () => undefined, once: () => undefined }, Buffer.alloc(0));
+});
+
+describe('a hub on a public tunnel host', () => {
+  it('passes the HTTP gate and the socket upgrade with its own bearer, where a phone or desktop bearer does not', async () => {
+    const { auth, hub, phone, desktop } = await clientsWithHub();
+    expect(await httpGate(auth, bearerRequest(hub.token))).toBe('passed');
+    expect(await upgradeGate(auth, hub.token)).toBe('accepted');
+    for (const other of [phone, desktop]) {
+      expect(await httpGate(auth, bearerRequest(other.token))).toBe(401);
+      expect(await upgradeGate(auth, other.token)).toBe(401);
+    }
+    expect(await httpGate(auth, bearerRequest('oc_client_unknown'))).toBe(401);
+  });
+
+  it('closes a hub\'s open terminal socket when the machine revokes the hub', async () => {
+    const { auth, clients, hub, phone } = await clientsWithHub();
+    const socketOf = () => {
+      const listeners = [];
+      return { terminate: vi.fn(() => { for (const listener of listeners.splice(0)) listener(); }), once: (event, listener) => { if (event === 'close') listeners.push(listener); } };
+    };
+    const hubSocket = socketOf();
+    const otherHubSocket = socketOf();
+    expect(await upgradeGate(auth, hub.token, hubSocket)).toBe('accepted');
+    const other = await clients.createClient({ label: 'desk', clientKind: 'hub', dedupeKey: 'hub:hub-server-id-0002' });
+    expect(await upgradeGate(auth, other.token, otherHubSocket)).toBe('accepted');
+    await clients.revokeClient(phone.client.id);
+    expect(hubSocket.terminate).not.toHaveBeenCalled();
+    await clients.revokeClient(hub.client.id);
+    expect(hubSocket.terminate).toHaveBeenCalledTimes(1);
+    expect(otherHubSocket.terminate).not.toHaveBeenCalled();
+  });
+
+  it('stops passing once the hub is revoked on the machine', async () => {
+    const { auth, clients, hub } = await clientsWithHub();
+    await clients.revokeClient(hub.client.id);
+    expect(await httpGate(auth, bearerRequest(hub.token))).toBe(401);
+    expect(await upgradeGate(auth, hub.token)).toBe(401);
+  });
+
+  it('accepts no bearer at all without the client check, as before', async () => {
+    const auth = activeAuth();
+    const { hub } = await clientsWithHub();
+    expect(await httpGate(auth, bearerRequest(hub.token))).toBe(401);
+  });
+});
+

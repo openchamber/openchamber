@@ -8,7 +8,8 @@ import request from 'supertest';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { registerReceivedPageRoutes, registerSharePageRoutes } from './routes.js';
-import { createSharePagesRuntime, parseShareRequest } from './runtime.js';
+import { createSharePagesRuntime } from './runtime.js';
+import { parseShareRequest } from './share-input.js';
 import { createSharePageStore } from './store.js';
 
 const directories = [];
@@ -54,7 +55,8 @@ describe('share page routes', () => {
     const before = await request(app).get(BASE).expect(200);
     expect(before.body).toMatchObject({ title: 'Schema', kind: 'questionnaire', expectAnswer: true, summary: 'Pick a schema', documentState: 'preparing' });
     expect(before.body.recipients[0]).toEqual({
-      recipientId: 'r1', label: 'Yulia', status: 'preparing', link: null, pin: null, opens: [], answeredAt: null, answerSummary: null, error: null,
+      recipientId: 'r1', label: 'Yulia', delivery: 'link', email: null, status: 'preparing', link: null, pin: null, opens: [], answeredAt: null, answerSummary: null, error: null,
+      expiresAt: expect.any(Number),
     });
 
     const uploaded = await request(app).post(`${BASE}/document`).send({ html: '<p>Pick</p>', title: 'Schema' }).expect(200);
@@ -66,6 +68,13 @@ describe('share page routes', () => {
     expect((await request(app).get(`${BASE}/preview`).expect(200)).body).toEqual({ html: '<p>Pick</p>' });
     const cancelled = await request(app).post(`${BASE}/recipients/r1/cancel`).expect(200);
     expect(cancelled.body.recipients[0].status).toBe('cancelled');
+  });
+
+  it('rejects comparison on the link fallback route', async () => {
+    const { app } = await createApp();
+    const contact = `${BASE}/recipients/r1/contact`;
+    await request(app).post(contact).send({ action: 'compared' }).expect(400);
+    await request(app).post(contact).send({ action: 'use-link' }).expect(409);
   });
 
   it('answer 404 for an unknown call and 403 enterprise_mode when sharing is unavailable', async () => {

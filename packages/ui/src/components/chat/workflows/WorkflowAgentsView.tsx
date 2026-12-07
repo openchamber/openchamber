@@ -12,6 +12,7 @@ import { useDurationTickerNow } from '@/hooks/useDurationTicker';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { fetchWorkflowAgentDetail } from '@/lib/workflows/api';
+import { WorkflowAgentPlace } from './WorkflowAgentPlace';
 import {
   groupWorkflowAgentsByPhase,
   workflowAgentTokens,
@@ -25,7 +26,7 @@ import {
 } from '@/lib/workflows/model';
 import { WorkflowAnswerBlock } from './WorkflowAnswerBlock';
 import { WorkflowQuestionBlock } from './WorkflowQuestionBlock';
-import { workflowAgentLook } from './workflowRunPresentation';
+import { useWorkflowAgentModel, useWorkflowAgentWait, workflowAgentLook } from './workflowRunPresentation';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 
 type PhaseGroup = ReturnType<typeof groupWorkflowAgentsByPhase>[number];
@@ -169,17 +170,20 @@ const AgentRow: React.FC<{
   onOpenSession: (() => void) | null;
 }> = ({ run, agent, showModel, columns, open, selected, activity, onToggle, onOpenSession }) => {
   const { t } = useI18n();
-  const look = workflowAgentLook(agent.state);
+  const wait = useWorkflowAgentWait(agent.sessionId);
+  const look = workflowAgentLook(agent.state, wait);
+  const model = useWorkflowAgentModel(agent, run.directory);
   const tokens = workflowAgentTokens(agent);
   const live = agent.state === 'running' && agent.sessionId ? agent.sessionId : null;
+  const answer = wait ? onOpenSession : null;
   return (
     <>
       <button
         type="button"
-        onClick={onToggle}
-        aria-expanded={open}
+        onClick={answer ?? onToggle}
+        aria-expanded={answer ? undefined : open}
         aria-current={selected ? 'true' : undefined}
-        title={agent.label}
+        title={answer ? t('workflows.panel.agent.answerInSession') : agent.label}
         className={cn(
           'flex h-7 w-full min-w-0 items-center gap-2 rounded-md text-start typography-meta',
           selected ? '-mx-1.5 w-[calc(100%+0.75rem)] bg-interactive-selection px-1.5 text-interactive-selection-foreground' : 'text-foreground/80 hover:text-foreground',
@@ -187,18 +191,23 @@ const AgentRow: React.FC<{
       >
         <Icon name={look.icon} className="size-3.5 shrink-0" style={look.color ? { color: look.color } : undefined} aria-label={t(look.labelKey)} />
         <span className={cn('min-w-0 truncate', !(live && activity === 'inline') && 'flex-1')} dir="auto">{agent.label}</span>
+        <WorkflowAgentPlace agent={agent} />
         {live && activity === 'inline' ? (
           <span className="min-w-0 flex-1 truncate typography-micro text-muted-foreground" dir="auto">
-            <SubagentActivityText childId={live} directory={run.directory} identity="" />
+            <SubagentActivityText childId={live} directory={agent.directory ?? run.directory} identity="" />
           </span>
         ) : null}
         {agent.replayed ? <span className="shrink-0 typography-micro text-muted-foreground">{t('chat.workflow.agent.reused')}</span> : null}
-        {showModel && agent.model ? (
-          <span className="oc-tile-inset max-w-[9rem] shrink-0 truncate rounded-full px-1.5 typography-micro text-muted-foreground" title={agent.model} dir="ltr">
-            {shortModel(agent.model)}
+        {showModel && model ? (
+          <span className="oc-tile-inset max-w-[9rem] shrink-0 truncate rounded-full px-1.5 typography-micro text-muted-foreground" title={model} dir="ltr">
+            {shortModel(model)}
           </span>
         ) : null}
-        <Duration start={agent.replayed ? undefined : agent.startedAt} end={agent.endedAt} className="min-w-12 text-end typography-micro text-muted-foreground" />
+        {wait ? (
+          <span className="shrink-0 whitespace-nowrap typography-micro" style={{ color: look.color }}>{t(look.labelKey)}</span>
+        ) : (
+          <Duration start={agent.replayed ? undefined : agent.startedAt} end={agent.endedAt} className="min-w-12 text-end typography-micro text-muted-foreground" />
+        )}
         {columns.tokens ? (
           <span className="min-w-12 shrink-0 whitespace-nowrap text-end tabular-nums typography-micro text-muted-foreground" dir="auto">
             {tokens === null || agent.replayed ? '' : formatTelemetryTokens(tokens)}
@@ -212,7 +221,7 @@ const AgentRow: React.FC<{
       </button>
       {live && activity === 'below' ? (
         <div className="-mt-1 truncate ps-5.5 typography-micro text-muted-foreground" dir="auto">
-          <SubagentActivityText childId={live} directory={run.directory} identity="" />
+          <SubagentActivityText childId={live} directory={agent.directory ?? run.directory} identity="" />
         </div>
       ) : null}
       {open ? <AgentDetails run={run} agent={agent} onOpenSession={onOpenSession} /> : null}
@@ -398,7 +407,7 @@ export const WorkflowAgentsView: React.FC<AgentsViewProps> = ({ run, directory, 
                     selected={selectedAgent === agent.key}
                     activity={activity}
                     onToggle={() => (onSelectAgent ? onSelectAgent(agent.key) : flip(setOpenAgents, agent.key))}
-                    onOpenSession={sessionId ? () => openChildSession(sessionId, agent.label) : null}
+                    onOpenSession={sessionId ? () => openChildSession(sessionId, agent.label, agent.directory ?? run.directory) : null}
                   />
                 );
               }) : null}

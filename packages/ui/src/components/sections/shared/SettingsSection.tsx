@@ -115,7 +115,7 @@ export const SettingsSection: React.FC<SettingsSectionProps> = ({
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0 space-y-1">
             {title != null ? (
-              <div className={cn('flex items-center gap-2', headerAction != null && 'min-h-7')}>
+              <div className={cn('flex flex-wrap items-center gap-x-2 gap-y-1 wrap-anywhere *:max-w-full', headerAction != null && 'min-h-7')}>
                 {typeof title === 'string' || typeof title === 'number' ? (
                   <h2 className={SETTINGS_SECTION_TITLE_CLASS}>{title}</h2>
                 ) : (

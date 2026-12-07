@@ -101,7 +101,7 @@ function SessionGoalDialogBody({ mobile, onOpenChange, sessionId, directory }: S
             <div className="space-y-1 p-2 rounded-lg" style={{ backgroundColor: 'var(--surface-elevated)' }}>
               <div className="flex items-center gap-2">
                 <span className="h-2 w-2 rounded-full flex-shrink-0" style={{ backgroundColor: sessionGoalStatusColor[goal.status] }} aria-hidden="true" />
-                <span className="typography-ui-label text-foreground">{t(sessionGoalStatusLabelKey[goal.status] as never)}</span>
+                <span className="typography-ui-label text-foreground">{t(sessionGoalStatusLabelKey[goal.status])}</span>
                 <span className="typography-meta text-muted-foreground tabular-nums">
                   {goal.tokenBudget
                     ? t('chat.goal.usage.tokensWithBudget', {

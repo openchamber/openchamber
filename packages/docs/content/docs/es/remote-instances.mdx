@@ -1,48 +1,28 @@
 ---
-title: Instancias remotas
-description: Conecta la app de escritorio a OpenChamber en otra máquina por SSH.
+title: Máquinas
+description: Conecta otro equipo a OpenChamber y administra el acceso y la capacidad para agentes.
 ---
 
-# Instancias remotas
+# Máquinas
 
-La app de escritorio puede conectarse a OpenChamber ejecutándose en otra máquina por SSH —un servidor de trabajo, una máquina en la nube, un homelab— y traer su UI a tu pantalla como si fuera local. Configúralo en **Settings → Remote Instances**.
+Abre **Ajustes → Máquinas** para conectar otro equipo con OpenChamber. Sus [sesiones aparecen en la barra lateral](/es/sidebar/).
 
-> Las instancias remotas son una función **solo de escritorio**. En la web o en VS Code, conéctate a un servidor remoto con las variables de entorno de [OpenCode Server](/es/opencode-server/) en su lugar.
+1. En el equipo que quieres añadir, abre **Ajustes → Máquinas → Quién puede usar este equipo → Usar este equipo desde un teléfono u otro equipo → Otro equipo**.
+2. Escribe el nombre del equipo desde el que te conectarás. Crea el enlace y cópialo.
+3. En tu equipo, abre **Ajustes → Máquinas → Usar otra máquina desde aquí → Enlace de vinculación**, pega el enlace y añade la máquina.
 
-## Añade una instancia remota
+La máquina aparece en la lista. El enlace se usa una sola vez y caduca si no lo usas. Para conectar un teléfono, elige **Teléfono (código QR)** y [escanea el código QR](/es/connect-devices/).
 
-1. Abre **Settings → Remote Instances** y añade una.
-2. Dale el comando SSH que usarías normalmente para alcanzar la máquina, más un apodo.
-3. Elige cómo se ejecuta OpenChamber allí:
-   - **managed** — OpenChamber se instala y se inicia por sí mismo en la máquina remota
-   - **external** — conéctate a una que ya está en funcionamiento
-4. Conecta.
+**Usar otra máquina desde aquí** también ofrece **Dirección** y **SSH**. Introduce una dirección a la que pueda llegar tu servidor de OpenChamber. En la web, introduce la contraseña de la interfaz si existe. En la app de escritorio puedes indicar un token y cabeceras adicionales. Para un equipo por internet, usa un enlace de vinculación.
 
-OpenChamber recorre los pasos —comprobar la conexión, configurar el remoto, iniciar el servidor y reenviar el puerto— y muestra en qué punto está en cada etapa. Cuando llega a **ready**, la UI remota se carga localmente.
+Para SSH desde la web, indica un destino como `user@host` y el puerto de OpenChamber en esa máquina. El servidor usa sus claves o su agente SSH. Puedes pedir que instale OpenChamber si hace falta. En la app de escritorio, elige un [host SSH guardado](/es/ssh-hosts-proxying/) o escribe tu comando habitual. Si falla, consulta [Acceso remoto](/es/troubleshooting/remote-access/).
 
-## Credenciales
+La fila indica el estado, cómo se conecta, la versión y cuántas sesiones de agentes más puede ejecutar. Despliégala para ver sus proyectos y los que [mantiene al día](/es/projects-on-machines/). Su menú permite abrir o añadir proyectos, cambiar el nombre, ajustar el límite de agentes, **Incluir en la selección automática de máquina**, reintentar la conexión o quitar la máquina.
 
-Tú decides si guardar las contraseñas de SSH y de UI o introducirlas cada vez. Si la conexión se cae, OpenChamber informa qué paso falló para que puedas arreglarlo; consulta [Acceso remoto](/es/troubleshooting/remote-access/).
+En escritorio puedes cambiar esta ventana a la máquina, abrirla en su propia ventana, abrirla al iniciar, editar la conexión y conectar o desconectar SSH. En la web, elige **Abrir en una pestaña nueva** cuando el navegador pueda acceder a la dirección directamente.
 
-## Enlaces de conexión
+Quitar una máquina deja sus sesiones y archivos allí. Si no se pudo revocar el acceso, sigue el aviso o revócalo en la otra máquina.
 
-Si una máquina remota ya ejecuta OpenChamber, la forma más fácil de conectar la app de escritorio es un enlace de vinculación. En la UI del servidor remoto, abre **Settings → Remote Instances → Conectarse a este servidor → Añadir un dispositivo**, crea un enlace e impórtalo en tu escritorio en **Settings → Remote Instances → Otros servidores de OpenChamber → Importar enlace**. Consulta [Conectar un dispositivo](/es/connect-devices/) para el flujo completo.
+En **Este equipo**, usa **Incluir en la selección automática de máquina**. **Límite de sesiones simultáneas** aparece solo si activas esa opción. La selección automática de máquina y los agentes de flujos de trabajo dejan de enviar trabajo aquí al alcanzar este número de sesiones activas. Usa **Carpeta para proyectos de otras máquinas en este equipo** para elegir dónde se guardan aquí los proyectos.
 
-Un enlace creado con **En cualquier lugar** lleva tanto una dirección directa como una ruta por el [Private Relay](/es/private-relay/): el escritorio se conecta directamente cuando puede alcanzar el servidor (misma red) y recurre al relay cifrado de extremo a extremo cuando estás fuera. El estado junto a cada servidor guardado muestra qué ruta se está usando.
-
-También puedes crear un enlace desde una terminal en la máquina remota:
-
-```bash
-openchamber connect-url --port 3000 --server http://your-host:3000 --qr
-```
-
-`connect-url` inicia el servidor primero si no hay nada ejecutándose en ese puerto. Añade `--api-only` para un servidor headless, `--lan` para escuchar en la LAN al iniciar, `--ui-password` para proteger el acceso del navegador y `--name` para etiquetar la conexión guardada. Añade `--relay` para un enlace que también funciona fuera de la red local: el dispositivo prefiere la conexión directa cuando el servidor está accesible y recurre al [Private Relay](/es/private-relay/) en caso contrario; la instancia levanta el relay por sí sola.
-
-El enlace generado contiene un secreto de vinculación de un solo uso. Una vez importado, el dispositivo conserva su propio token de cliente —independiente de la contraseña de la UI del navegador— que sobrevive a los reinicios del servidor hasta que lo revoques en el servidor emisor.
-
-## Relacionado
-
-- [Conectar un dispositivo](/es/connect-devices/) — enlaces de vinculación, códigos QR y gestión de dispositivos
-- [Private Relay](/es/private-relay/) — cómo funcionan las conexiones «En cualquier lugar»
-- [OpenCode Server](/es/opencode-server/) — conéctate a un servidor remoto en la web o en VS Code
-- [Acceso remoto](/es/troubleshooting/remote-access/) — cuando una conexión no se completa
+**Quién puede usar este equipo** muestra cómo y cuándo se concedió acceso a cada conexión. Revoca el acceso allí. Para volver a conectar tras revocarlo, crea otro enlace.

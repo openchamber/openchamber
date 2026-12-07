@@ -34,7 +34,18 @@ export const desktopLocalClient = (): RemoteClient => ({
   usesRelay: false,
   localOnly: false,
   lastTransport: 'direct',
+  accountId: null,
+  accountDeviceId: null,
+  proofDeviceId: null,
 });
+
+export const trustedDesktopLocalClient = () => trustedToken ? desktopLocalClient() : null;
+
+export const revokeDesktopLocalClient = () => {
+  const client = trustedDesktopLocalClient();
+  trustedToken = null;
+  return client ? { ...client, revokedAt: new Date().toISOString() } : null;
+};
 
 const isLoopbackPeer = (address: string | null | undefined) => {
   const peer = (address ?? '').trim().toLowerCase();

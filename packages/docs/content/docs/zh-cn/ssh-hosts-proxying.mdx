@@ -5,7 +5,7 @@ description: 在桌面应用中导入已保存的 SSH 主机并添加额外的 S
 
 # SSH 主机与代理
 
-在桌面应用的 **Settings → Remote Instances** 中导入已保存的 SSH 主机，连接到远程机器，并通过同一个 SSH 连接开放额外端口。
+在桌面应用的 **设置 → 机器** 中导入已保存的 SSH 主机并设置端口转发。
 
 > SSH 主机和 SSH 代理是**仅限桌面端**的功能。它们使用你电脑上的 SSH 客户端。
 
@@ -13,16 +13,16 @@ description: 在桌面应用中导入已保存的 SSH 主机并添加额外的 S
 
 OpenChamber 可以读取你本地 SSH config 中的主机，也就是 `ssh work-server` 这类命令使用的同一个地方。
 
-1. 打开 **Settings → Remote Instances**。
+1. 打开 **设置 → 机器 → 添加机器 → SSH**。
 2. 从 **Saved SSH hosts** 中选择一个主机。
 3. 如果主机是 pattern，输入真实目标，例如 `deploy@app.example.com`。
 4. 保存并连接。
 
-OpenChamber 会用这个 SSH 命令创建 remote instance。当状态到达 **ready** 时，远程 OpenChamber UI 会在桌面应用中打开。
+机器上线后，可从所在行的菜单在当前窗口或单独的窗口打开。
 
 ## 添加额外端口转发
 
-每个 remote instance 都有 **Port Forwards** 区域。当 SSH 连接一侧需要访问另一侧的端口时使用它。
+在机器行的菜单中选择 **编辑连接 → 高级设置 → 端口转发**，添加一条转发。
 
 OpenChamber 支持三种转发类型：
 
@@ -44,5 +44,5 @@ OpenChamber 支持三种转发类型：
 
 ## 相关内容
 
-- [远程实例](/zh-cn/remote-instances/) — 将桌面应用连接到另一台机器上的 OpenChamber
+- [机器](/zh-cn/remote-instances/)：通过 SSH、地址或链接连接
 - [远程访问](/zh-cn/troubleshooting/remote-access/) — 当 SSH 或远程访问无法连接时

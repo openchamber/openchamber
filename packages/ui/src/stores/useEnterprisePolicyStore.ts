@@ -20,6 +20,8 @@ const enterprisePolicySchema = z.object({
   organization: z.string().min(1).nullable(),
   policyError: z.string().min(1).nullable(),
   networkAccessBlocked: z.boolean().default(false),
+  remoteMachines: z.boolean().default(false),
+  remoteMachineFiles: z.boolean().default(false),
   opencodeBinary: z.string().min(1).nullable().default(null),
   doNotTrack: z.boolean().default(false),
   permissionModes: z.array(permissionModeSchema).nullable().default(null),
@@ -35,6 +37,8 @@ const NO_POLICY: EnterprisePolicy = {
   organization: null,
   policyError: null,
   networkAccessBlocked: false,
+  remoteMachines: false,
+  remoteMachineFiles: false,
   opencodeBinary: null,
   doNotTrack: false,
   permissionModes: null,
@@ -75,6 +79,22 @@ export const useEnterprisePolicyStore = create<EnterprisePolicyStoreState>()((se
     set(NO_POLICY);
   },
 }));
+
+export const readEnterpriseModeNow = async (): Promise<boolean | null> => {
+  try {
+    return (await fetchEnterprisePolicy())?.enterpriseMode ?? false;
+  } catch {
+    return null;
+  }
+};
+
+export const readConfirmedEnterpriseMode = async (): Promise<boolean | null> => {
+  try {
+    return (await fetchEnterprisePolicy())?.enterpriseMode ?? null;
+  } catch {
+    return null;
+  }
+};
 
 export const useJevBlockedByEnterprise = (): boolean => {
   const enterpriseMode = useEnterpriseMode();

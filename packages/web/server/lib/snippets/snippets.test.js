@@ -4,6 +4,7 @@ import os from 'os';
 import path from 'path';
 import {
   createSnippet,
+  createGlobalSnippetFiles,
   deleteSnippet,
   expandSnippets,
   getSnippet,
@@ -27,6 +28,18 @@ describe('snippets', () => {
 
   afterEach(() => {
     fs.rmSync(projectDir, { recursive: true, force: true });
+  });
+
+  test('imports exact markup and preserves both copies when a filename is ambiguous', () => {
+    const store = createGlobalSnippetFiles(projectDir);
+    const target = path.join(projectDir, 'snippet', 'fixture.md');
+    const markup = Buffer.from('---\r\naliases: [x]\r\n---\r\n\r\nBody\r\n');
+    expect(store.importFile('fixture.md', () => markup)).toBe('written');
+    expect(fs.readFileSync(target)).toEqual(markup);
+    writeSnippet('snippets/FIXTURE.md', 'legacy');
+    expect(store.importFile('fixture.md', () => null)).toBe('duplicate');
+    expect(fs.readFileSync(target)).toEqual(markup);
+    expect(fs.readFileSync(path.join(projectDir, 'snippets', 'FIXTURE.md'), 'utf8')).toBe('legacy');
   });
 
   test('loads project snippets with aliases and description', () => {

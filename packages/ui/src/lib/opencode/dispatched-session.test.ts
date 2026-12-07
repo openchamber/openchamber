@@ -34,6 +34,16 @@ describe("readDispatchedSessionResult", () => {
     expect(readDispatchedSessionResult(withStatus("thinking"))?.status).toBeUndefined()
   })
 
+  test("reads the machine a result came from, from its origin or from the envelope", () => {
+    const fromMachine = result({
+      text: '<openchamber-session sessionID="ses_child" state="completed" title="Fix the toolbar" machine="Bo&quot;s &amp; box">\nToolbar fixed.\n</openchamber-session>',
+      metadata: { source: "openchamber-session", sessionID: "ses_child", state: "completed", origin: { kind: "node", id: "a1b2c3d4e5f6", name: "island" } },
+    })
+    expect(readDispatchedSessionResult(fromMachine)?.machine).toEqual({ id: "a1b2c3d4e5f6", name: "island" })
+    expect(readDispatchedSessionResult({ ...fromMachine, metadata: { source: "openchamber-session", sessionID: "ses_child", state: "completed" } })?.machine).toEqual({ name: 'Bo"s & box' })
+    expect(readDispatchedSessionResult(result())?.machine).toBeUndefined()
+  })
+
   test("keeps text without the envelope as it is", () => {
     expect(readDispatchedSessionResult(result({ text: "plain" }))?.output).toBe("plain")
   })

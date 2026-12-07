@@ -11,6 +11,7 @@ import { isDesktopSshRuntimeActive, openDesktopProjectInAppOverSsh, type SshEdit
 import { DEFAULT_OPEN_IN_APP_ID, OPEN_IN_APPS, OPEN_IN_SSH_APP_IDS, openAndRememberApp } from '@/lib/openInApps';
 import { useOpenInAppsStore, type OpenInAppOption } from '@/stores/useOpenInAppsStore';
 import { useI18n } from '@/lib/i18n';
+import { traitsOf } from '@/lib/locations/traits';
 
 type OpenInAppButtonProps = {
   directory: string;
@@ -46,7 +47,7 @@ const OpenInAppButtonComponent = ({ directory, buttonClassName }: OpenInAppButto
       ?? OPEN_IN_APPS[0];
   }, [apps, selectedAppId]);
 
-  if ((!isDesktopLocal && !isDesktopSsh) || !directory || apps.length === 0) {
+  if ((!isDesktopLocal && !isDesktopSsh) || !directory || traitsOf(directory).foreignDisk || apps.length === 0) {
     return null;
   }
 

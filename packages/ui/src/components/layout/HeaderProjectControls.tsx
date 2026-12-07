@@ -11,7 +11,7 @@ import { cn } from '@/lib/utils';
 import { useObserveProjectActionRuns, useProjectActions } from './projectActionsRunnerContext';
 import { ProjectActionAgentBadge, ProjectActionRunIndicator } from './ProjectActionRunIndicator';
 import { useRunStartedByAgent } from './useRunStartedByAgent';
-import { resolveProjectActionIconName } from '@/lib/projectActions';
+import { AUTO_DISCOVER_ACTION_ID, resolveProjectActionIconName } from '@/lib/projectActions';
 import { OpenInAppButton } from '@/components/desktop/OpenInAppButton';
 import { useProjectActionsContext } from '@/hooks/useProjectActionsContext';
 
@@ -38,7 +38,7 @@ const HeaderProjectActionComponent: React.FC<{ buttonClassName: string }> = ({ b
 
   const label = shownRun
     ? t('projectActions.actions.stopNamedAria', { name: shown.name })
-    : t('projectActions.actions.runNamedAria', { name: shown.name });
+    : shown.id === AUTO_DISCOVER_ACTION_ID ? shown.name : t('projectActions.actions.runNamedAria', { name: shown.name });
 
   return (
     <>

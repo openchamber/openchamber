@@ -11,7 +11,7 @@ import { useUIStore } from '@/stores/useUIStore';
 import { useModelLists } from '@/hooks/useModelLists';
 import { isRightToLeft, useI18n } from '@/lib/i18n';
 import { ModelPickerList, type ModelPickerEntry, type ModelPickerProvider } from '@/components/model-picker/ModelPickerList';
-import { useSpaceCatalogDirectory } from '@/lib/spaces/useSpaceCatalogDirectory';
+import { useRemoteCatalogDirectory } from '@/lib/locations/useRemoteCatalogDirectory';
 import { useSpaceModelPicker } from '@/lib/spaces/useSpaceModelPicker';
 import type { SpaceTarget } from '@/lib/spaces/space-model-offer';
 import { listModelVariantIds, type ModelVariantSource } from '@/lib/modelVariants';
@@ -97,7 +97,7 @@ export const ModelMultiSelect: React.FC<ModelMultiSelectProps> = ({
   spaceTarget = null,
 }) => {
   const { t } = useI18n();
-  const catalogDirectory = useSpaceCatalogDirectory(spaceTarget?.directory);
+  const catalogDirectory = useRemoteCatalogDirectory(spaceTarget?.directory);
   const providers: ModelPickerProvider[] = useConfigStore((state) => selectProvidersForDirectory(state, catalogDirectory));
   const toggleFavoriteModel = useUIStore((state) => state.toggleFavoriteModel);
   const isFavoriteModel = useUIStore((state) => state.isFavoriteModel);

@@ -588,3 +588,9 @@ export function cardDecision(card: BlockValue, titles: ReadonlySet<string>): str
 }
 
 export const blockDecisions = (root: BlockValue): string[] => decisionsIn(root, decisionTitles(root)).decisions;
+
+export function blockButtonCount(root: BlockValue): number {
+  let count = 0;
+  eachNode(root, (node) => { if (node.typeName === 'Button') count += 1; });
+  return count;
+}

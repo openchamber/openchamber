@@ -150,10 +150,12 @@ const SnippetEditor: React.FC<{ snippet: Snippet | null; draft: SnippetDraft | n
   }, [previewContent, previewSnippet]);
 
   const updateForm = (changes: Partial<SnippetForm>) => setForm((current) => ({ ...current, ...changes }));
-  const nameProblem = form.name ? snippetNameProblem(form.name, snippets, snippet ?? undefined) : null;
+  const savedName = normalizeSnippetNameInput(form.name);
+  const nameProblem = form.name ? snippetNameProblem(savedName, snippets, snippet ?? undefined) : null;
+  const namePreview = savedName && !nameProblem ? t('snippets.name.savedAs', { name: savedName }) : null;
 
   const handleSave = async () => {
-    const name = form.name.trim();
+    const name = savedName;
     if (!name) {
       toast.error(t('settings.snippets.page.toast.nameRequired'));
       return;
@@ -202,11 +204,15 @@ const SnippetEditor: React.FC<{ snippet: Snippet | null; draft: SnippetDraft | n
       fillHeight
     >
       <SettingsSection contentClassName="space-y-4">
-        <SettingsStackedField label={t('snippets.field.name')}>
+        <SettingsStackedField
+          label={t('snippets.field.name')}
+          description={isNew ? <span className="block max-w-sm min-h-4 truncate" title={namePreview ?? undefined} aria-live="polite">{namePreview}</span> : undefined}
+          descriptionPlacement="after"
+        >
           <div className="flex w-full max-w-sm min-w-0 items-center gap-2">
             <Input
               value={form.name}
-              onChange={(event) => updateForm({ name: normalizeSnippetNameInput(event.target.value) })}
+              onChange={(event) => updateForm({ name: isNew ? event.target.value : normalizeSnippetNameInput(event.target.value) })}
               placeholder={t('settings.snippets.page.field.namePlaceholder')}
               aria-label={t('snippets.field.name')}
               aria-invalid={nameProblem !== null}

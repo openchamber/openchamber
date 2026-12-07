@@ -14,6 +14,7 @@ import { markSessionViewed } from '@/sync/notification-store';
 import { setExternallyViewedSession } from '@/sync/sync-context';
 import { useSync } from '@/sync/use-sync';
 import { isServerOwnedMessageQueue } from '@/stores/messageQueueStore';
+import { useAccountStoreConnection } from '@/hooks/useAccountStoreConnection';
 
 const MINI_CHAT_PRESENCE_CHANNEL = 'openchamber:mini-chat-presence';
 
@@ -89,6 +90,7 @@ export function SyncAppEffects({ backgroundWorkEnabled }: {
   useKeyboardShortcuts();
   useMouseHistoryButtons();
   useMergedWorktreeCleanup({ enabled: backgroundWorkEnabled });
+  useAccountStoreConnection();
 
   return (
     <>

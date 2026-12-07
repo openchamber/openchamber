@@ -19,6 +19,10 @@ client). VS Code does not mount `ContextPanel`, so it has no such menu.
 
 `ContextPanel` owns the open-file strip in each workspace zone. Its editor mounts `FilesView`, which has no tab row of its own. The file strip enables `SortableTabsStrip`'s `scrollWithWheel` option, so a regular vertical mouse wheel reaches tabs past either edge without changing the open file or showing a scrollbar. Other context panel tab modes keep their existing wheel behavior.
 
+## Context panel shared pages header
+
+The `pages` surface keeps its tab strip while the header has at least 24rem for it. Narrower, as on a phone, `ContextPagesHeader` shows one title in its place: the surface's name on the list, or a back arrow to the list and the open page's title. The switch is a container query on the header, so a narrow desktop panel gets the same and nothing re-renders on resize. Open pages stay tabs underneath and reachable from the list, which shows every received page.
+
 ## Context panel window
 
 `ContextWindowLayout.tsx` is the context panel in a window of its own: the

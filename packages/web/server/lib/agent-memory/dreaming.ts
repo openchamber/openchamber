@@ -6,6 +6,7 @@ import type { MemoryChangedEvent, MemoryEntry, MemoryScope, MemoryTarget } from 
 import type { AgentMemoryRuntime, DreamState } from './runtime.js';
 import type { MemoryIndexMeasurement } from '../session-knowledge/contracts.js';
 import type { createHiddenSessionRegistry } from '../opencode/hidden-sessions.js';
+import type { NamespaceSyncState, SyncStatusSnapshot } from '../account-sync/status.js';
 
 interface DreamProject {
   id?: unknown;
@@ -69,6 +70,7 @@ interface DreamDependencies {
     variant?: string | null;
   };
   isAutoModel?: (model: { providerID: string; modelID: string }) => boolean;
+  memorySyncReady?: () => boolean;
   fetchImpl?: typeof fetch;
   now?: () => number;
   setTimer?: (callback: () => void, ms: number) => ReturnType<typeof setTimeout>;
@@ -242,6 +244,12 @@ export const diffDream = (before: MemoryEntry[], after: MemoryEntry[]) => {
   return { deleted, rewritten };
 };
 
+const inactiveSyncStates = new Set<NamespaceSyncState>(['disabled', 'blocked-by-policy', 'retired']);
+export const isMemorySyncReconciled = (status: SyncStatusSnapshot | null) => {
+  const memory = status?.namespaces.memory;
+  return !memory || inactiveSyncStates.has(memory.state) || memory.lastSyncedAt !== null;
+};
+
 export const createMemoryDreaming = (deps: DreamDependencies) => {
   const {
     agentMemoryRuntime,
@@ -255,6 +263,7 @@ export const createMemoryDreaming = (deps: DreamDependencies) => {
     isDirectoryTrusted = () => true,
     resolveSessionDefaults,
     isAutoModel = () => false,
+    memorySyncReady = () => true,
     fetchImpl = fetch,
     now = () => Date.now(),
     setTimer = (callback, ms) => setTimeout(callback, ms),
@@ -496,6 +505,7 @@ export const createMemoryDreaming = (deps: DreamDependencies) => {
         const settings = await readSettings();
         if (settings?.agentMemoryToolEnabled !== true || settings?.agentMemoryDreamingEnabled !== true) return;
         if ((await activeSessionIds()).length > 0) return;
+        if (!memorySyncReady()) return;
         const pass = await findDuePass(settings);
         if (!pass) return;
         await runPass(settings, pass);

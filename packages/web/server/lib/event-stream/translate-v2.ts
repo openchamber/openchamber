@@ -91,6 +91,10 @@ export function translateWireEvent(payload: JsonValue) {
         info: compact({ id: sessionID, title: isString(data.title) ? data.title : undefined, directory: directory || undefined, time: { updated: created } }),
       })];
 
+    case 'session.metadata.updated':
+      if (!sessionID || !isRecord(data.metadata)) return [];
+      return [event('session.metadata.updated', { sessionID, metadata: data.metadata })];
+
     case 'session.moved': {
       if (!sessionID) return [];
       const location: JsonObject = isRecord(data.location) ? data.location : {};
@@ -144,7 +148,7 @@ export function translateWireEvent(payload: JsonValue) {
 
     case 'session.execution.succeeded':
       if (!sessionID) return [];
-      return [status({ type: 'idle' }), event('session.idle', { sessionID })];
+      return [status({ type: 'idle' }), event('session.idle', compact({ sessionID, turnMessage: data.openchamberTurn }))];
 
     case 'session.execution.interrupted': {
       if (!sessionID) return [];
@@ -158,7 +162,7 @@ export function translateWireEvent(payload: JsonValue) {
 
     case 'session.execution.failed':
       if (!sessionID) return [];
-      return [status({ type: 'idle' }), event('session.error', { sessionID, error: toServerError(data.error) })];
+      return [status({ type: 'idle' }), event('session.error', compact({ sessionID, error: toServerError(data.error), turnMessage: data.openchamberTurn }))];
 
     case 'session.inbox.enqueued': {
       const item: JsonObject = isRecord(data.item) ? data.item : {};

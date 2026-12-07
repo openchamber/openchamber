@@ -125,8 +125,15 @@ const jsonValueSchema: z.ZodType<JsonValue> = z.lazy(() =>
 
 const metadataResponseSchema = z.object({
   metadata: z.record(z.string(), jsonValueSchema),
+  viewMetadata: z.record(z.string(), jsonValueSchema).optional(),
   conflict: z.boolean().optional(),
 });
+
+export async function requestRawSessionMetadata(sessionID: string, directory: string): Promise<Metadata> {
+  const response = await runtimeFetch(`/api/openchamber/sessions/${encodeURIComponent(sessionID)}/metadata`, { directory });
+  if (!response.ok) throw new Error(`metadata request failed with ${response.status}`);
+  return metadataResponseSchema.parse(await response.json()).metadata;
+}
 
 export type SessionMetadataUpdateResult =
   | { outcome: 'updated'; metadata: Metadata }
@@ -173,7 +180,7 @@ export async function requestSessionMetadataUpdate(
     return { outcome: 'unavailable', reason: 'server did not confirm conditional metadata update' };
   }
   if (parsed.data.conflict) return { outcome: 'conflict', metadata: parsed.data.metadata, reason: 'metadata changed' };
-  return { outcome: 'updated', metadata: parsed.data.metadata };
+  return { outcome: 'updated', metadata: parsed.data.viewMetadata ?? parsed.data.metadata };
 }
 
 export type SessionLinksUpdateResult =
@@ -239,5 +246,5 @@ async function sendSessionLinksUpdate(
     return { outcome: 'unavailable', reason: `malformed links response: ${parsed.error.issues[0]?.message ?? 'unknown shape'}` };
   }
 
-  return { outcome: 'updated', metadata: parsed.data.metadata };
+  return { outcome: 'updated', metadata: parsed.data.viewMetadata ?? parsed.data.metadata };
 }

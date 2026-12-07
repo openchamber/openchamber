@@ -6,6 +6,7 @@ import crypto from 'node:crypto';
 import { createRemoteClientAuthRuntime } from './remote-clients.js';
 import { consumeRelayProof, relayProofHeaders } from '../relay/provenance.js';
 import { createDesktopLocalClientToken, trustDesktopLocalClientToken } from './desktop-local-token.js';
+import { createLiveMembers } from '../openchamber-account/live-members.js';
 
 const issueDesktopLocalClientToken = () => {
   const token = createDesktopLocalClientToken();
@@ -20,13 +21,14 @@ const received = (headers) => {
   return req;
 };
 
-const createRuntime = async () => {
+const createRuntime = async (options = {}) => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'openchamber-remote-clients-test-'));
   const runtime = createRemoteClientAuthRuntime({
     fsPromises: fs,
     path,
     crypto,
     storePath: path.join(dir, 'remote-clients.json'),
+    ...options,
   });
   return { dir, runtime };
 };
@@ -110,6 +112,109 @@ describe('remote client auth runtime', () => {
 
       const fresh = await runtime.createClient({ dedupeKey: 'mobile:device-2', fallbackLabel: 'OpenChamber Mobile' });
       expect(fresh.client.label).toBe('OpenChamber Mobile');
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps the account identity of a device and reads older records without one', async () => {
+    const { dir, runtime } = await createRuntime();
+    try {
+      const created = await runtime.createClient({ label: 'Phone', accountId: 'acc_1', accountDeviceId: 'dev_1' });
+      expect(created.client).toMatchObject({ accountId: 'acc_1', accountDeviceId: 'dev_1' });
+      const plain = await runtime.createClient({ label: 'Laptop' });
+      expect(plain.client).toMatchObject({ accountId: null, accountDeviceId: null });
+
+      const storePath = path.join(dir, 'remote-clients.json');
+      const store = JSON.parse(await fs.readFile(storePath, 'utf8'));
+      delete store.clients[1].accountId;
+      delete store.clients[1].accountDeviceId;
+      await fs.writeFile(storePath, JSON.stringify(store));
+
+      const listed = await runtime.listClients();
+      expect(listed.map(({ accountId, accountDeviceId }) => ({ accountId, accountDeviceId }))).toEqual([
+        { accountId: 'acc_1', accountDeviceId: 'dev_1' },
+        { accountId: null, accountDeviceId: null },
+      ]);
+      const authenticated = await runtime.authenticateBearerToken(created.token);
+      expect(authenticated?.client).toMatchObject({ accountId: 'acc_1', accountDeviceId: 'dev_1' });
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('lets an account device in only while its account holds this server', async () => {
+    let owner = 'acc_1';
+    const { dir, runtime } = await createRuntime({ accountAccessHolds: (accountId) => accountId === owner });
+    try {
+      const phone = await runtime.createClient({ label: 'Phone', accountId: 'acc_1', accountDeviceId: 'dev_1' });
+      const paired = await runtime.createClient({ label: 'Laptop' });
+      expect((await runtime.authenticateBearerToken(phone.token))?.ok).toBe(true);
+      owner = null;
+      expect(await runtime.authenticateBearerToken(phone.token)).toBe(null);
+      expect((await runtime.authenticateBearerToken(paired.token))?.ok).toBe(true);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses a grant client whose proving device is no longer a member of the machine key chain', async () => {
+    const members = createLiveMembers();
+    const { dir, runtime } = await createRuntime({ accountAccessHolds: (accountId, deviceId) => members.holds(accountId, deviceId) });
+    try {
+      const phone = await runtime.createClient({ label: 'Phone', authMethod: 'account-grant', accountId: 'acc_1', accountDeviceId: 'dev_1', proofDeviceId: 'dev_1' });
+      const paired = await runtime.createClient({ label: 'Laptop' });
+      await members.observe({ members: async () => ({ head: { digest: 'h1' }, devices: [{ id: 'dev_1', revoked: false }] }) }, ['acc_1']);
+      expect((await runtime.authenticateBearerToken(phone.token))?.ok).toBe(true);
+      await members.observe({ members: async () => ({ head: { digest: 'h2' }, devices: [{ id: 'dev_1', revoked: true }] }) }, ['acc_1']);
+      expect(await runtime.authenticateBearerToken(phone.token)).toBe(null);
+      expect(await runtime.isClientUsable(phone.client.id)).toBe(false);
+      expect((await runtime.authenticateBearerToken(paired.token))?.ok).toBe(true);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses grant clients until the machine has read its key chain, as after a restart while offline', async () => {
+    const members = createLiveMembers();
+    const { dir, runtime } = await createRuntime({ accountAccessHolds: (accountId, deviceId) => members.holds(accountId, deviceId) });
+    try {
+      const phone = await runtime.createClient({ label: 'Phone', authMethod: 'account-grant', accountId: 'acc_1', accountDeviceId: 'dev_1', proofDeviceId: 'dev_1' });
+      const paired = await runtime.createClient({ label: 'Laptop' });
+      await members.observe({ members: async () => null }, ['acc_1']);
+      expect(await runtime.authenticateBearerToken(phone.token)).toBe(null);
+      expect((await runtime.authenticateBearerToken(paired.token))?.ok).toBe(true);
+      await members.observe({ members: async () => ({ head: { digest: 'h1' }, devices: [{ id: 'dev_1', revoked: false }] }) }, ['acc_1']);
+      expect((await runtime.authenticateBearerToken(phone.token))?.ok).toBe(true);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses grant clients again when a newer head cannot be read, instead of trusting the old member list', async () => {
+    const members = createLiveMembers();
+    const { dir, runtime } = await createRuntime({ accountAccessHolds: (accountId, deviceId) => members.holds(accountId, deviceId) });
+    try {
+      const phone = await runtime.createClient({ label: 'Phone', authMethod: 'account-grant', accountId: 'acc_1', accountDeviceId: 'dev_1', proofDeviceId: 'dev_1' });
+      await members.observe({ members: async () => ({ head: { digest: 'h1' }, devices: [{ id: 'dev_1', revoked: false }] }) }, ['acc_1']);
+      expect((await runtime.authenticateBearerToken(phone.token))?.ok).toBe(true);
+      await members.observe({ members: async () => null }, ['acc_1']);
+      expect(await runtime.authenticateBearerToken(phone.token)).toBe(null);
+      await members.observe({ members: async () => ({ head: { digest: 'h1' }, devices: [{ id: 'dev_1', revoked: false }] }) }, ['acc_1']);
+      expect((await runtime.authenticateBearerToken(phone.token))?.ok).toBe(true);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('counts relay clients from an account grant as no standing relay demand', async () => {
+    const { dir, runtime } = await createRuntime({ accountAccessHolds: () => true });
+    try {
+      const phone = await runtime.createClient({ label: 'Phone', authMethod: 'account-grant', accountId: 'acc_1', accountDeviceId: 'dev_1', usesRelay: true });
+      await runtime.authenticateBearerToken(phone.token, received(relayProofHeaders()));
+      expect(await runtime.hasActiveRelayClients()).toBe(false);
+      await runtime.createClient({ label: 'Paired tablet', usesRelay: true });
+      expect(await runtime.hasActiveRelayClients()).toBe(true);
     } finally {
       await fs.rm(dir, { recursive: true, force: true });
     }

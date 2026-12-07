@@ -68,6 +68,7 @@ export interface StoredPlan {
   file: string;
   title: string;
   createdAt: number;
+  updatedAt?: number;
   pinned: boolean;
   shared?: boolean;
 }
@@ -154,6 +155,7 @@ export interface StoredPlanInput {
   path?: unknown;
   title?: unknown;
   createdAt?: unknown;
+  updatedAt?: unknown;
   pinned?: unknown;
   shared?: unknown;
 }

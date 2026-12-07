@@ -1,0 +1,38 @@
+import { promptAccountKeys } from '@/lib/account/accountKeysPrompt';
+import { reloadAccountMachine, runMachineConnect } from '@/lib/account/machineConnectFlow';
+import { openExternalUrl } from '@/lib/url';
+import { accountActions, useOpenChamberAccountStore } from '@/stores/useOpenChamberAccountStore';
+
+import type { InstanceTarget } from './deepLinkNavigation';
+import { connectAccountMachineWithGrant, switchToSavedAccountInstance, switchToSavedInstance, type SavedInstanceSwitchOutcome } from './mobileConnections';
+
+const connectThroughAccount = async (instanceId: string): Promise<SavedInstanceSwitchOutcome> => {
+  if (!useOpenChamberAccountStore.getState().status) await accountActions.load();
+  const status = useOpenChamberAccountStore.getState().status;
+  const accounts = status?.available ? status.accounts : [];
+  for (const account of accounts) {
+    const machines = await accountActions.machines(account.id);
+    const machine = machines.ok ? machines.value.find((entry) => entry.instanceId === instanceId) : undefined;
+    if (!machine) continue;
+    const result = await runMachineConnect(account.id, machine, {
+      grant: accountActions.connectGrant,
+      connector: connectAccountMachineWithGrant,
+      requestKeys: promptAccountKeys,
+      reload: (id, target) => reloadAccountMachine(accountActions.machines, id, target),
+      openApproval: (url) => void openExternalUrl(url),
+    });
+    return result === 'connected' ? 'switched' : 'unavailable';
+  }
+  return 'unavailable';
+};
+
+export const switchToNotifiedInstance = async ({ serverId, instanceId }: InstanceTarget): Promise<SavedInstanceSwitchOutcome> => {
+  if (serverId) {
+    const outcome = await switchToSavedInstance(serverId);
+    if (outcome !== 'unavailable') return outcome;
+  }
+  if (!instanceId) return 'unavailable';
+  const saved = await switchToSavedAccountInstance(instanceId);
+  if (saved !== 'unavailable') return saved;
+  return connectThroughAccount(instanceId);
+};

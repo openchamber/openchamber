@@ -3,7 +3,7 @@ import express from 'express';
 import { asControlError } from '../openchamber-control/error.js';
 import type { Application, Request, RequestHandler } from '../shared/http-contracts.js';
 import type { createReceivedPagesRuntime } from './received-runtime.js';
-import type { createSharePagesRuntime } from './runtime.js';
+import { SharingOffError, type createSharePagesRuntime } from './runtime.js';
 
 interface PageBody {
   url?: unknown;
@@ -11,11 +11,14 @@ interface PageBody {
   html?: unknown;
   title?: unknown;
   source?: unknown;
+  action?: unknown;
+  message?: unknown;
 }
 
 interface PageErrorBody {
   error: string;
   code?: unknown;
+  sent?: boolean;
 }
 
 const isPageBody = (value: unknown): value is PageBody => value !== null && typeof value === 'object';
@@ -29,6 +32,7 @@ const handle = <Result>(fallback: string, work: (req: Request) => Promise<Result
     const controlError = asControlError(error, fallback);
     const body: PageErrorBody = { error: controlError.message };
     if (controlError.code) body.code = controlError.code;
+    if (error instanceof SharingOffError) body.sent = error.sent;
     return res.status(controlError.statusCode).json(body);
   }
 };
@@ -73,6 +77,14 @@ export const registerSharePageRoutes = (app: Application, runtime: ReturnType<ty
 
   app.post(`${BASE}/recipients/:recipientId/resend`, handle('Could not make a new link', (req) => (
     runtime.resendRecipient(req.params.sessionId, req.params.callId, req.params.recipientId)
+  )));
+
+  app.post(`${BASE}/recipients/:recipientId/contact`, express.json({ limit: '16kb' }), handle('Could not switch to a link', (req) => (
+    runtime.chooseContact(req.params.sessionId, req.params.callId, req.params.recipientId, isPageBody(req.body) ? { action: req.body.action } : {})
+  )));
+
+  app.post(`${BASE}/send`, express.json({ limit: '128kb' }), handle('Could not send the message', (req) => (
+    runtime.sendMessage(req.params.sessionId, req.params.callId, { message: isPageBody(req.body) ? req.body.message : undefined })
   )));
 
   app.get(`${BASE}/preview`, handle('Could not read the shared page', (req) => runtime.preview(req.params.sessionId, req.params.callId)));

@@ -76,6 +76,14 @@ export function useMobileDeepLinkHandlers({
         if (section) useUIStore.getState().setSettingsPage(section as SettingsPage);
         openSettingsSurface(section ? 'page-content' : 'nav');
       },
+      openPages: () => {
+        closeAllBackLayers();
+        setOpenReceivedPage(null);
+        closeSurface();
+        closeGuestPage();
+        setWorkspaceTab('pages');
+        setWorkspaceOpen(true);
+      },
     }),
     [
       closeGuestPage, closeSurface, closeWorkspace, isTabletLayout, openChangesSurface, openFilesSurface, openSettingsSurface,

@@ -8,6 +8,7 @@ import type { LocalImageInspection } from '../markdown-image-grants/inspect-imag
 import type { ControlInput, ActionContext } from './contracts.js';
 import type { createLaterPages } from './later-pages.js';
 import type { createSharePagesRuntime } from '../share-pages/runtime.js';
+import { renderShareResult } from '../share-pages/tool-result.js';
 
 export type PageImageInspection = { source: string } & (LocalImageInspection | { status: 'too-heavy'; size: number });
 export interface PageAnswerInput {
@@ -171,8 +172,6 @@ export const isAgentPrompt = (metadata: AgentPromptInput['metadata']) => {
   return [fields(fields(record?.openchamber)?.promptedBy)?.sessionID, fields(record?.schedule)?.id].some((value) => isText(value) && value.trim() !== '');
 };
 
-const SHARED_NOTE = "Shown to the user in the chat with a card per recipient, where the user copies each link and PIN and sends them; you never get them. Each answer arrives later in this session as an <openchamber-share-answer> message. End your turn or go on with other work; don't wait, poll or ask the user to paste the answer.";
-
 const SHARED_REMOTE_IMAGES_NOTE = "The page names https images: they show here but not on the shared page, which loads only data: and the local images the chat inlines.";
 
 const REMOTE_IMAGE_RE = /(?:src\s*=\s*["']?|url\(\s*["']?)https?:\/\//i;
@@ -281,6 +280,10 @@ export const createRenderPageAction = ({ isEnabled, pageAnswers, hasUnreadChat, 
     throw new OpenChamberControlError(OPERATOR_CHILD_REFUSAL, 403);
   }
   const shareRequested = input.share !== undefined && input.share !== null;
+  if (!shareRequested && input.recipients !== undefined) {
+    if (sharePages?.isAvailable() !== true) throw new OpenChamberControlError('Sharing pages is not available in enterprise mode without a relay the policy allows. Nothing was shown or sent', 403, { code: 'enterprise_mode' });
+    throw new OpenChamberControlError('recipients belongs inside share: { "share": { "recipients": [...] } }. Nothing was shown or sent', 400);
+  }
   const sharing = shareRequested ? sharePages : null;
   if (shareRequested) {
     if (!sharing) throw new OpenChamberControlError('Sharing pages is not available on this server', 503);
@@ -296,6 +299,13 @@ export const createRenderPageAction = ({ isEnabled, pageAnswers, hasUnreadChat, 
   }
   const html = isText(input.html) ? input.html : '';
   const ui = isText(input.ui) ? input.ui : '';
+  const share = sharing ? sharing.parseRequest(input.share) : null;
+  if (sharing && share && (share.message !== null || share.plan !== null)) {
+    if (html.trim() || ui.trim()) throw new OpenChamberControlError('share.message and share.plan replace ui and html: send one of them', 400);
+    const title = (isText(input.title) ? input.title.trim() : '') || (share.plan ? 'Plan' : 'Message');
+    if (title.length > RENDER_PAGE_MAX_TITLE_LENGTH) throw new OpenChamberControlError(`title is ${title.length} characters; the limit is ${RENDER_PAGE_MAX_TITLE_LENGTH}`, 400);
+    return renderShareResult(title, await sharing.createGroup({ sessionId, callId, title, share }));
+  }
   if (html.trim() && ui.trim()) {
     throw new OpenChamberControlError('Send html or ui, not both', 400);
   }
@@ -316,11 +326,9 @@ export const createRenderPageAction = ({ isEnabled, pageAnswers, hasUnreadChat, 
   const withHidden = <Result>(result: Result, note: string) => (hidden
     ? { ...result, note: `${note} ${hidden.note}`, images: hidden.images }
     : { ...result, note });
-  if (sharing) {
-    const share = sharing.parseRequest(input.share);
-    const shared = await sharing.createGroup({ sessionId, callId, title, share });
-    const note = REMOTE_IMAGE_RE.test(html) ? `${SHARED_NOTE} ${SHARED_REMOTE_IMAGES_NOTE}` : SHARED_NOTE;
-    return withHidden({ title, shared: { recipients: shared.recipients, expiresAt: new Date(shared.expiresAt).toISOString() } }, note);
+  if (sharing && share) {
+    const { note, ...result } = renderShareResult(title, await sharing.createGroup({ sessionId, callId, title, share }));
+    return withHidden(result, REMOTE_IMAGE_RE.test(html) ? `${note}\n${SHARED_REMOTE_IMAGES_NOTE}` : note);
   }
   if (input.answerLater === true) {
     if (input.awaitAnswer === true) {

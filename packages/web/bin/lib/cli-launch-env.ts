@@ -1,3 +1,4 @@
+import { accountRelayOrigin } from '@openchamber/account-core';
 import { z } from 'zod';
 import { resolveOpenCodeEnvConfig } from '../../server/lib/opencode/env-config.js';
 import type { JsonValue } from '../../server/lib/shared/json-values.js';
@@ -19,6 +20,8 @@ const LAUNCH_SETTINGS = new Set([
   'OPENCODE_PORT',
   'OPENCODE_SKIP_START',
   'OPENCHAMBER_SKIP_OPENCODE_START',
+  'OPENCHAMBER_ACCOUNT_API_URL',
+  'OPENCHAMBER_ACCOUNT_RELAY_URL',
 ]);
 
 const SILENT = { warn: () => {}, error: () => {} };
@@ -44,6 +47,10 @@ const launchSettingsOf = (entries: [string, string | undefined][], platform: Nod
   for (const [name, value] of entries) {
     const setting = launchSettingName(name, platform);
     if (setting === null || value === undefined) continue;
+    if (setting === 'OPENCHAMBER_ACCOUNT_RELAY_URL') {
+      settings.set(setting, value.trim() ? accountRelayOrigin('', value) ?? 'invalid' : '');
+      continue;
+    }
     const saved = setting === 'OPENCODE_HOST' ? savedOpenCodeHost(value) : value;
     if (saved !== null) settings.set(setting, saved);
   }

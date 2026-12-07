@@ -33,6 +33,7 @@ import { descendingId } from "@/lib/opencode/ids"
 import { CHAT_DRAFT_PROJECT_ID, captureChatDirectoryCleanup as captureChatCleanup, createChatDirectory, deleteChatDirectory, getChatsRoot, isChatDirectoryPath, resolveChatsRootDirectory, warmChatsRootDirectory } from "@/lib/chatDirectories"
 import { isSpaceArchiveDirectory } from "@/lib/spaces/space-archives"
 import { traitsOf } from "@/lib/locations/traits"
+import { isSameUpstream, machineProjectOf, nodeIdOfLocation } from "@/lib/locations/location"
 import { isSpaceDirectoryClosedToNewSessions } from "@/lib/spaces/spaces-store"
 import { isVSCodeRuntime } from "@/lib/desktop"
 import { isVSCodeWithoutWorkspace } from "@/lib/vscodeBootstrap"
@@ -45,7 +46,7 @@ import { resolveCreatedWorktreeStartDirectory, resolveStartDirectory, resolveWor
 import { resolveProjectForSessionDirectory } from "@/lib/projectResolution"
 import { isCheckoutRoot } from "@/lib/worktrees/integrateCheckouts"
 import type { ReadOnlySessionAssociation } from "@/lib/worktrees/readOnlySessionAssociation"
-import { admitSession, confirmNestedSessionTrust, isSessionAdmitted, nestedLineageProject, resolveAdmittedSessionProject, resolveProjectRefForWorktreeDirectory, withAdmittedLineage } from "./session-admission"
+import { admitSession, confirmNestedSessionTrust, isMachineWorktreeOfProject, isSessionAdmitted, nestedLineageProject, resolveAdmittedSessionProject, resolveProjectRefForWorktreeDirectory, withAdmittedLineage } from "./session-admission"
 import { isSessionDirectoryAdmitted } from "./session-admission-rule"
 import { revertAndReportFiles } from "./revert-outcome"
 import {
@@ -358,6 +359,7 @@ export type NewSessionDraftState = {
 export type SetCurrentSessionOptions = {
   transition?: "submitted-draft"
   keepSingleProject?: boolean
+  confirmedDirectory?: boolean
 }
 
 export type SessionUIState = {
@@ -580,9 +582,9 @@ const resolveSessionDirectory = (
   selected: string | null = null,
 ): string | null => {
   if (!sessionId) return null
-  const resolution = resolveSessionDirectoryFromSources(
-    collectSessionDirectorySources(sessionId, getWtMeta, selected),
-  )
+  const sources = collectSessionDirectorySources(sessionId, getWtMeta, selected)
+  if (nodeIdOfLocation(selected) && !isSameUpstream(selected, sources.authoritative)) return selected
+  const resolution = resolveSessionDirectoryFromSources(sources)
   reportSessionDirectoryConflict(sessionId, resolution)
   return resolution.directory
 }
@@ -757,7 +759,7 @@ const projectOfWorktreeRoot = (
 ): { id: string; path: string } | null => {
   if (!directory) return null
   const target = normalizePath(directory)
-  const isWorktreeRoot = isCheckoutRoot(availableWorktreesByProject, target)
+  const isWorktreeRoot = isCheckoutRoot(availableWorktreesByProject, target) || isMachineWorktreeOfProject(target, projectId)
   return isWorktreeRoot ? resolveProjectRefForWorktreeDirectory(directory, projectId) : null
 }
 
@@ -1201,10 +1203,9 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
   setCurrentSession: async (id, directoryHint?: string | null, options?: SetCurrentSessionOptions) => {
     const navigationRevision = ++admissionNavigationRevision
     if (id) {
-      const record = useGlobalSessionsStore.getState().entityById.get(id)
-      const directory = withAdmittedLineage(id, (record ? resolveGlobalSessionDirectory(record) : null)
-        ?? resolveSessionDirectory(id, (sid) => get().worktreeMetadata.get(sid))
-        ?? normalizePath(directoryHint))
+      const record = options?.confirmedDirectory ? undefined : useGlobalSessionsStore.getState().entityById.get(id)
+      const directory = options?.confirmedDirectory ? normalizePath(directoryHint) : withAdmittedLineage(id,
+        (record ? resolveGlobalSessionDirectory(record) : null) ?? resolveSessionDirectory(id, (sid) => get().worktreeMetadata.get(sid)) ?? normalizePath(directoryHint))
       if (directory && !isSessionAdmitted(directory) && nestedLineageProject(id, directory)) {
         if (!await confirmNestedSessionTrust(directory, () => navigationRevision === admissionNavigationRevision && Boolean(nestedLineageProject(id, directory)))) return
       } else if (!directory || !isSessionAdmitted(directory)) {
@@ -1236,7 +1237,7 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
     const previousSessionId = get().currentSessionId
     const directoryState = useDirectoryStore.getState()
 
-    const sessionDir = resolveSessionDirectory(
+    const sessionDir = options?.confirmedDirectory ? null : resolveSessionDirectory(
       id,
       (sid) => get().worktreeMetadata.get(sid),
     )
@@ -1441,8 +1442,7 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
           : "chat"
     }
     const explicitProject = target === "project" && options?.selectedProjectId
-      ? projects.find((p) => p.id === options.selectedProjectId) ?? null
-      : null
+      ? projects.find((p) => p.id === options.selectedProjectId) ?? machineProjectOf(options.selectedProjectId, explicitDirectory) : null
 
     const inferredProjectFromDir = resolveDraftProjectForDirectory(projects, availableWorktreesByProject, explicitDirectory)
     const fallbackProject = (() => {

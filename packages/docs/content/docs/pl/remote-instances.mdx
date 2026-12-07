@@ -1,48 +1,28 @@
 ---
-title: Zdalne instancje
-description: Połącz aplikację na komputerze z OpenChamber na innej maszynie przez SSH.
+title: Maszyny
+description: Połącz komputery i telefony z OpenChamber oraz zarządzaj dostępem i limitami agentów.
 ---
 
-# Zdalne instancje
+# Maszyny
 
-Aplikacja na komputerze może połączyć się z OpenChamber działającym na innej maszynie przez SSH — serwer służbowy, maszyna w chmurze, homelab — i przenieść jego UI na Twój ekran, jakby był lokalny. Skonfiguruj to w **Settings → Remote Instances**.
+Otwórz **Ustawienia → Maszyny**, aby połączyć inny komputer, na którym działa OpenChamber. Jego [sesje pojawią się na pasku bocznym](/pl/sidebar/).
 
-> Zdalne instancje to funkcja **tylko na komputerze**. W wersji webowej lub w VS Code połącz się ze zdalnym serwerem za pomocą zmiennych środowiskowych z [OpenCode Server](/pl/opencode-server/).
+1. Na komputerze, który dodajesz, otwórz **Ustawienia → Maszyny → Kto może korzystać z tego komputera → Używaj tego komputera z telefonu lub innego komputera → Inny komputer**.
+2. Wpisz nazwę komputera, z którego się łączysz. Utwórz i skopiuj łącze.
+3. Na swoim komputerze otwórz **Ustawienia → Maszyny → Używaj innej maszyny z tego miejsca → Link parowania**, wklej łącze i dodaj maszynę.
 
-## Dodaj zdalną instancję
+Maszyna pojawi się na liście. Łącze jest jednorazowe i wygasa, jeśli go nie użyjesz. W przypadku telefonu wybierz **Telefon (kod QR)** i [zeskanuj kod QR](/pl/connect-devices/).
 
-1. Otwórz **Settings → Remote Instances** i dodaj jedną.
-2. Podaj polecenie SSH, którego normalnie używasz, by dotrzeć do maszyny, oraz przydomek.
-3. Wybierz, jak OpenChamber tam działa:
-   - **managed** — OpenChamber instaluje i uruchamia się sam na zdalnej maszynie
-   - **external** — połącz się z tym, który już działa
-4. Połącz.
+W oknie **Używaj innej maszyny z tego miejsca** dostępne są też opcje **Adres** i **SSH**. Podaj adres osiągalny dla serwera OpenChamber. W przeglądarce wpisz hasło interfejsu, jeśli jest wymagane. Aplikacja desktopowa przyjmuje token i dodatkowe nagłówki. Przez internet użyj łącza parowania.
 
-OpenChamber przeprowadza przez kolejne kroki — sprawdzenie połączenia, skonfigurowanie zdalnej maszyny, uruchomienie serwera i przekazanie portu — i pokazuje, na jakim etapie się znajduje. Gdy osiągnie stan **ready**, zdalne UI ładuje się lokalnie.
+W przypadku SSH w przeglądarce wpisz adres, np. `user@host`, oraz port OpenChamber na tamtej maszynie. Serwer użyje własnych kluczy lub agenta SSH. W razie potrzeby może zainstalować OpenChamber. W aplikacji desktopowej wybierz [zapisany host SSH](/pl/ssh-hosts-proxying/) lub wpisz zwykłe polecenie SSH. Zobacz [Dostęp zdalny](/pl/troubleshooting/remote-access/), jeśli nie możesz się połączyć.
 
-## Poświadczenia
+Wiersz pokazuje stan połączenia, jego sposób, wersję i liczbę wolnych miejsc dla agentów. Rozwiń go, żeby zobaczyć projekty, w tym [projekty aktualizowane na bieżąco](/pl/projects-on-machines/). Menu pozwala otworzyć lub dodać projekt, zmienić nazwę lub limit agentów, **Uwzględnij w automatycznym wyborze maszyny**, ponowić połączenie i usunąć maszynę.
 
-Sam decydujesz, czy zapisać hasła SSH i UI, czy wpisywać je za każdym razem. Jeśli połączenie zostanie zerwane, OpenChamber zgłasza, który krok zawiódł, byś mógł to naprawić — zobacz [Dostęp zdalny](/pl/troubleshooting/remote-access/).
+Aplikacja desktopowa pozwala przełączyć bieżące okno, otworzyć osobne okno, otwierać połączenie przy starcie, zmienić ustawienia i łączyć lub rozłączać SSH. W przeglądarce wybierz **Otwórz w nowej karcie**, jeśli można bezpośrednio otworzyć adres.
 
-## Linki połączenia
+Usunięcie maszyny z listy pozostawia na niej pliki i sesje. Jeśli nie udało się odebrać dostępu, postępuj zgodnie z komunikatem lub odbierz dostęp na drugiej maszynie.
 
-Jeśli zdalna maszyna już uruchamia OpenChamber, najprostszym sposobem połączenia aplikacji desktopowej jest link parowania. W UI zdalnego serwera otwórz **Settings → Remote Instances → Połącz z tym serwerem → Dodaj urządzenie**, utwórz link i zaimportuj go na swoim komputerze w **Settings → Remote Instances → Inne serwery OpenChamber → Importuj link**. Pełny opis znajdziesz w [Połącz urządzenie](/pl/connect-devices/).
+W sekcji **Ten komputer** włącz **Uwzględnij w automatycznym wyborze maszyny**, aby zobaczyć **Limit jednoczesnych sesji**. Automatyczny wybór maszyny i agenci przepływów pracy przestają wysyłać tu pracę po osiągnięciu tej liczby aktywnych sesji. W ustawieniu **Folder na tym komputerze na projekty z innych maszyn** wybierz miejsce zapisu projektów.
 
-Link utworzony z opcją **Wszędzie** zawiera zarówno adres bezpośredni, jak i trasę przez [Private Relay](/pl/private-relay/): aplikacja desktopowa łączy się bezpośrednio, gdy może dotrzeć do serwera (ta sama sieć), a poza domem przełącza się na szyfrowany end-to-end relay. Status obok każdego zapisanego serwera pokazuje, która trasa jest używana.
-
-Link możesz też utworzyć z terminala na zdalnej maszynie:
-
-```bash
-openchamber connect-url --port 3000 --server http://your-host:3000 --qr
-```
-
-`connect-url` najpierw uruchamia serwer, jeśli nic nie działa na tym porcie. Dodaj `--api-only` dla serwera headless, `--lan` aby nasłuchiwać w LAN przy starcie, `--ui-password` aby chronić dostęp z przeglądarki oraz `--name` aby nazwać zapisane połączenie. Dodaj `--relay`, aby link działał także poza siecią lokalną: urządzenie preferuje połączenie bezpośrednie, gdy serwer jest osiągalny, a w przeciwnym razie przełącza się na [Private Relay](/pl/private-relay/) — instancja sama uruchomi relay.
-
-Wygenerowany link zawiera jednorazowy sekret parowania. Po zaimportowaniu urządzenie ma własny token klienta — osobny od hasła UI w przeglądarce — który przetrwa restarty serwera, dopóki nie unieważnisz go na serwerze, który go wydał.
-
-## Powiązane
-
-- [Połącz urządzenie](/pl/connect-devices/) — linki parowania, kody QR i zarządzanie urządzeniami
-- [Private Relay](/pl/private-relay/) — jak działają połączenia „Wszędzie"
-- [OpenCode Server](/pl/opencode-server/) — połącz się ze zdalnym serwerem w wersji webowej lub VS Code
-- [Dostęp zdalny](/pl/troubleshooting/remote-access/) — gdy połączenie nie chce się nawiązać
+**Kto może korzystać z tego komputera** pokazuje, jak i kiedy przyznano dostęp. Można go tu odebrać. Aby połączyć się ponownie, utwórz nowe łącze.

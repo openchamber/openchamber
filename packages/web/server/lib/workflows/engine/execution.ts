@@ -1,11 +1,11 @@
 import { z } from 'zod';
 
-import { seedCallNames } from '../agent-call.js';
+import { agentDirectory, seedCallNames } from '../agent-call.js';
 import { WORKFLOW_PARKED } from '../agent-session.js';
 import type { Ending, Execution, WorkflowRuntimeOptions } from '../contracts.js';
 import { createLimiter } from '../limiter.js';
 import { runWorkflowSandbox } from '../sandbox.js';
-import type { WorkflowAgentCall, WorkflowAskCall, WorkflowStepReport } from '../sandbox.js';
+import type { WorkflowAgentCall, WorkflowAskCall, WorkflowReplyCall, WorkflowReplyResult, WorkflowStepReport } from '../sandbox.js';
 import type { WorkflowAgent, WorkflowRun, WorkflowRunStore } from '../store.js';
 import type { createWorkflowQuestions } from './questions.js';
 
@@ -18,6 +18,7 @@ interface ExecutionEngineOptions {
   agentSessions: WorkflowRuntimeOptions['agentSessions'];
   questions: ReturnType<typeof createWorkflowQuestions>;
   runAgent: (run: WorkflowRun, execution: Execution, call: WorkflowAgentCall) => Promise<WorkflowAgent['result']>;
+  reply: (run: WorkflowRun, call: WorkflowReplyCall) => Promise<WorkflowReplyResult>;
   persist: (run: WorkflowRun, options?: { immediate?: boolean }) => Promise<void>;
   withRollback: (run: WorkflowRun, transition: () => Promise<void>) => Promise<void>;
   announce: (run: WorkflowRun, options?: { immediate?: boolean }) => void;
@@ -57,7 +58,7 @@ const stepJournal = (run: WorkflowRun) => Object.fromEntries(
 );
 
 export const createExecutionEngine = (options: ExecutionEngineOptions) => {
-  const { store, active, agentSessions, questions, runAgent, persist, withRollback, announce, log, settleRun, deliverReport, now, pid } = options;
+  const { store, active, agentSessions, questions, runAgent, reply, persist, withRollback, announce, log, settleRun, deliverReport, now, pid } = options;
 
   const recordStep = (run: WorkflowRun, report: WorkflowStepReport) => {
     const step = { ...report, state: report.error === undefined ? 'completed' as const : 'failed' as const };
@@ -117,6 +118,16 @@ export const createExecutionEngine = (options: ExecutionEngineOptions) => {
     active.delete(run.id);
   };
 
+  const track = <T>(run: WorkflowRun, execution: Execution, running: Promise<T>) => {
+    execution.inflight.add(running);
+    const settled = () => {
+      execution.inflight.delete(running);
+      scheduleParking(run, execution);
+    };
+    void running.then(settled, settled);
+    return running;
+  };
+
   const execute = async (run: WorkflowRun, execution: Execution, body: string, snapshot: Uint8Array | null) => {
     let ending: Ending;
     try {
@@ -126,17 +137,9 @@ export const createExecutionEngine = (options: ExecutionEngineOptions) => {
         runId: run.id,
         steps: stepJournal(run),
         snapshot,
-        onAgent: (call) => {
-          const running = runAgent(run, execution, call);
-          execution.inflight.add(running);
-          const settled = () => {
-            execution.inflight.delete(running);
-            scheduleParking(run, execution);
-          };
-          void running.then(settled, settled);
-          return running;
-        },
+        onAgent: (call) => track(run, execution, runAgent(run, execution, call)),
         onAsk: (call: WorkflowAskCall) => questions.ask(run, execution, call, () => scheduleParking(run, execution)),
+        onReply: (call) => track(run, execution, reply(run, call)),
         onStep: (step) => recordStep(run, step),
         onStepReused: (key) => reuseStep(run, key),
         onSnapshotRejected: (message) => log(run, `The saved run state does not fit this version of OpenChamber (${message}); the script replays from the start and reuses what it already did`),
@@ -167,7 +170,7 @@ export const createExecutionEngine = (options: ExecutionEngineOptions) => {
     try {
       if (execution.parkTimer) clearTimeout(execution.parkTimer);
       execution.controller.abort();
-      await Promise.allSettled([...execution.sessions].map((sessionId) => agentSessions.interrupt(run.directory, sessionId)));
+      await Promise.allSettled([...execution.sessions].map((sessionId) => agentSessions.interrupt(agentDirectory(run, run.agents.find((agent) => agent.sessionId === sessionId)), sessionId)));
       await Promise.allSettled([...execution.inflight]);
       fileCarried(run);
       questions.hideOpen(run);

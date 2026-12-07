@@ -13,4 +13,8 @@
     <string name="widget_open_to_sync">Open OpenChamber om te synchroniseren</string>
     <string name="widget_refresh">Vernieuwen</string>
     <string name="widget_new_session">Nieuwe sessie</string>
+    <string name="enrolment_push_title">Dit nieuwe apparaat toevoegen?</string>
+    <string name="enrolment_push_body">%1$s aan je account toevoegen?</string>
+    <string name="page_push_title">Nieuwe pagina</string>
+    <string name="page_push_body">%1$s heeft je een pagina gestuurd</string>
 </resources>

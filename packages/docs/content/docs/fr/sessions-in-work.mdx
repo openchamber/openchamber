@@ -34,6 +34,8 @@ Une session marquée comme terminée revient dès que vous y envoyez un nouveau 
 
 Les discussions, les sessions archivées, les sessions de revue et les exécutions de [tâches planifiées](/fr/scheduled-tasks/) n’y entrent jamais ; si vous forkez une exécution pour continuer à travailler dessus, le fork y entre. Un sous-agent ne fait jamais passer sa session parente en cours.
 
+Après le [déplacement vers une autre machine](/fr/move-session-to-machine/), la session d'origine quitte **En cours**. Ouvrez-la depuis le projet pour suivre le lien vers l'autre machine.
+
 ## Noms des tâches
 
 L’agent donne à chaque travail le nom de sa tâche dès que la tâche est claire, en quelques mots, par exemple « Correction du délai de connexion ». Un worktree garde ce nom dans la description de sa branche, vous le voyez donc partout où vous ouvrez le dépôt ; une session dans le dossier du projet prend ce nom comme titre. Renommez-le vous-même et votre nom reste : l’agent ne renomme jamais une tâche que vous avez nommée.

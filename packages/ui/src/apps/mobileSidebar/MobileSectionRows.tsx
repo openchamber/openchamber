@@ -100,7 +100,7 @@ export const MobileProjectHeader: React.FC<{
   onToggle: () => void;
   onNewSession: () => void;
   onNewLead: () => void;
-  onRemove: () => void;
+  onRemove?: () => void;
 }> = ({ row, label, isRepo, active, onToggle, onNewSession, onNewLead, onRemove }) => {
   const { t } = useI18n();
   const actions = useMobileSidebarActions();
@@ -109,10 +109,10 @@ export const MobileProjectHeader: React.FC<{
   const setRevealed = (next: boolean) => useMobileSidebarRowsStore.getState().setRevealed(row.key, next);
   return (
     <MobileSwipeActionsRow
-      actionsWidth={2 * ROW_ACTION_SLOT_WIDTH}
-      revealed={revealed}
+      actionsWidth={onRemove ? 2 * ROW_ACTION_SLOT_WIDTH : 0}
+      revealed={onRemove ? revealed : false}
       onRevealedChange={setRevealed}
-      actions={<>
+      actions={onRemove ? <>
         <MobileSwipeAction
           icon="delete-bin"
           tone="destructive"
@@ -138,7 +138,7 @@ export const MobileProjectHeader: React.FC<{
             actions.openProjectEdit(project.id);
           }}
         />
-      </>}
+      </> : null}
     >
       <div data-active-project={active || undefined} className="flex min-h-10 w-full items-center">
         <button

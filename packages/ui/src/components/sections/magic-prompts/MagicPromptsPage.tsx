@@ -22,7 +22,7 @@ import { useSettingsDirectory } from '@/hooks/useSettingsDirectory';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useMagicPromptsStore } from '@/stores/useMagicPromptsStore';
 import { useThemeSystem } from '@/contexts/useThemeSystem';
-import { useI18n } from '@/lib/i18n';
+import { useI18n, type I18nKey } from '@/lib/i18n';
 import { ProjectLabel } from '@/components/chat/composer/ui/DraftTargetSelectors';
 import { useWaitingBlink } from '@/hooks/useDurationTicker';
 import { cn } from '@/lib/utils';
@@ -36,12 +36,12 @@ import { SettingsInfoHint } from '@/components/sections/shared/SettingsInfoHint'
 
 type PromptBlock = {
   id: MagicPromptId;
-  titleKey: string;
+  titleKey: I18nKey;
 };
 
 type PromptPageConfig = {
-  titleKey: string;
-  descriptionKey: string;
+  titleKey: I18nKey;
+  descriptionKey: I18nKey;
   blocks: PromptBlock[];
 };
 
@@ -306,7 +306,6 @@ const MagicPromptsLoading: React.FC = () => {
 
 export const MagicPromptsPage: React.FC = () => {
   const { t } = useI18n();
-  const tUnsafe = React.useCallback((key: string) => t(key as Parameters<typeof t>[0]), [t]);
   const { currentTheme } = useThemeSystem();
   const selectedPromptId = useMagicPromptsStore((state) => state.selectedPromptId);
   const runtimeKey = useRuntimeKey();
@@ -523,7 +522,7 @@ export const MagicPromptsPage: React.FC = () => {
       return (
         <SettingsSection
           key={block.id}
-          title={tUnsafe(block.titleKey)}
+          title={t(block.titleKey)}
           info={definition.description}
           description={
             definition.placeholders && definition.placeholders.length > 0
@@ -534,7 +533,7 @@ export const MagicPromptsPage: React.FC = () => {
           contentClassName="space-y-3"
         >
           <Textarea
-            aria-label={tUnsafe(block.titleKey)}
+            aria-label={t(block.titleKey)}
             value={draft}
             onChange={(event) => setDraft(context, block.id, event.target.value)}
             className="min-h-[220px] font-mono text-sm"
@@ -574,9 +573,9 @@ export const MagicPromptsPage: React.FC = () => {
 
   return (
     <SettingsPageLayout
-      title={tUnsafe(pageConfig.titleKey)}
+      title={t(pageConfig.titleKey)}
       titleAccessory={(
-        <SettingsInfoHint contentClassName="max-w-xs">{tUnsafe(pageConfig.descriptionKey)}</SettingsInfoHint>
+        <SettingsInfoHint contentClassName="max-w-xs">{t(pageConfig.descriptionKey)}</SettingsInfoHint>
       )}
       headerEnd={(
         <Button

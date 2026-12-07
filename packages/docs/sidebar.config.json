@@ -723,6 +723,57 @@
           }
         },
         {
+          "label": "Machines",
+          "link": "/remote-instances/",
+          "translations": {
+            "nl": "Machines",
+            "uk": "Машини",
+            "zh-CN": "机器",
+            "es": "Máquinas",
+            "pt-BR": "Máquinas",
+            "ko": "머신",
+            "pl": "Maszyny",
+            "fr": "Machines",
+            "ja": "マシン",
+            "de": "Maschinen",
+            "tr": "Makineler"
+          }
+        },
+        {
+          "label": "Use a Project on Another Machine",
+          "link": "/projects-on-machines/",
+          "translations": {
+            "nl": "Een project op een andere machine gebruiken",
+            "uk": "Проєкт на іншій машині",
+            "zh-CN": "在另一台机器上使用项目",
+            "es": "Usar un proyecto en otra máquina",
+            "pt-BR": "Usar um projeto em outra máquina",
+            "ko": "다른 머신에서 프로젝트 사용",
+            "pl": "Projekt na innej maszynie",
+            "fr": "Utiliser un projet sur une autre machine",
+            "ja": "別のマシンでプロジェクトを使う",
+            "de": "Ein Projekt auf einem anderen Rechner verwenden",
+            "tr": "Başka bir makinede proje kullanma"
+          }
+        },
+        {
+          "label": "Move a Session to Another Machine",
+          "link": "/move-session-to-machine/",
+          "translations": {
+            "nl": "Een sessie naar een andere machine verplaatsen",
+            "uk": "Перенесення сесії на іншу машину",
+            "zh-CN": "将会话移到另一台机器",
+            "es": "Mover una sesión a otra máquina",
+            "pt-BR": "Mover uma sessão para outra máquina",
+            "ko": "다른 머신으로 세션 이동",
+            "pl": "Przenoszenie sesji na inną maszynę",
+            "fr": "Déplacer une session vers une autre machine",
+            "ja": "セッションを別のマシンに移す",
+            "de": "Eine Sitzung auf einen anderen Rechner verschieben",
+            "tr": "Oturumu başka bir makineye taşıma"
+          }
+        },
+        {
           "label": "Private Relay",
           "link": "/private-relay/",
           "translations": {
@@ -1014,23 +1065,6 @@
         "tr": "Masaüstü"
       },
       "items": [
-        {
-          "label": "Remote Instances",
-          "link": "/remote-instances/",
-          "translations": {
-            "nl": "Remote-instanties",
-            "uk": "Віддалені інстанси",
-            "zh-CN": "远程实例",
-            "es": "Instancias remotas",
-            "pt-BR": "Instâncias remotas",
-            "ko": "원격 인스턴스",
-            "pl": "Zdalne instancje",
-            "fr": "Instances distantes",
-            "ja": "リモートインスタンス",
-            "de": "Entfernte Instanzen",
-            "tr": "Uzak örnekler"
-          }
-        },
         {
           "label": "Browser Panel",
           "link": "/desktop-browser/",

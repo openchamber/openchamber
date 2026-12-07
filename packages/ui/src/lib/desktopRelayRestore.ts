@@ -1,5 +1,6 @@
 import { isElectronShell } from '@/lib/desktop';
 import { desktopHostProbe, desktopHostsGet, desktopHostsSet, getDesktopHostApiUrl, normalizeHostUrl } from '@/lib/desktopHosts';
+import { desktopHostRelayWake } from '@/lib/desktopHostWake';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 import { getRuntimeKey, switchRuntimeEndpoint } from '@/lib/runtime-switch';
 
@@ -121,8 +122,10 @@ export const restoreDesktopRelayRuntime = async (
     scheduleDesktopHostCandidateRefresh(host.id);
   };
 
+  const wakeRelay = desktopHostRelayWake(host.instanceId);
   const directUrl = host.apiUrl ? normalizeHostUrl(getDesktopHostApiUrl(host)) : null;
   if (!directUrl) {
+    await wakeRelay?.();
     switchToRelay();
     return;
   }
@@ -144,10 +147,17 @@ export const restoreDesktopRelayRuntime = async (
       switchToDirect(directUrl);
       return;
     }
+    await wakeRelay?.();
     switchToRelay();
     return;
   }
 
+  await wakeRelay?.();
+  const answeredWhileWaking = await Promise.race([probePromise, Promise.resolve(null)]);
+  if (answeredWhileWaking && probeOk(answeredWhileWaking)) {
+    switchToDirect(directUrl);
+    return;
+  }
   switchToRelay();
   void probePromise.then((probe) => {
     if (!probeOk(probe)) return;

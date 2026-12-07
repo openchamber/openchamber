@@ -3,6 +3,7 @@ import type { IncomingHttpHeaders, IncomingMessage, OutgoingHttpHeader, Server }
 import type { Duplex } from 'node:stream';
 import type { Application, Query, Request } from './shared/http-contracts.js';
 import type { RawData } from './shared/websocket-contracts.js';
+import { trackRequestClientConnection } from './client-auth/client-connections.js';
 
 export interface DesktopRuntimeConfig {
   apiBaseUrl?: unknown;
@@ -191,6 +192,7 @@ export const attachRealtimeProxy = ({ app, server, getDesktopRuntimeConfig, getU
 
     const abort = new AbortController();
     req.on('close', () => abort.abort());
+    res.once('close', trackRequestClientConnection(req, () => res.destroy()));
     try {
       const response = await fetch(resolved.target.toString(), {
         headers: buildSseRequestHeaders(req, resolved.requestHeaders),
@@ -292,6 +294,7 @@ export const attachRealtimeProxy = ({ app, server, getDesktopRuntimeConfig, getU
           return;
         }
         wsServer.handleUpgrade(req, socket, head, (ws) => {
+          ws.once('close', trackRequestClientConnection(req, () => ws.terminate()));
           wsServer.emit('connection', ws, req);
         });
       }).catch(() => {

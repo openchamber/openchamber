@@ -22,11 +22,28 @@ export const formatTimeLeft = (expiresAt: number, now: number): string | null =>
   return format.format(Math.max(1, Math.floor(left / 60_000)), 'minute');
 };
 
+let minute = Date.now();
+const minuteListeners = new Set<() => void>();
+let minuteTimer: number | null = null;
+
+const subscribeMinute = (listener: () => void) => {
+  minuteListeners.add(listener);
+  if (minuteTimer === null) {
+    minute = Date.now();
+    minuteTimer = window.setInterval(() => {
+      minute = Date.now();
+      for (const each of minuteListeners) each();
+    }, 60_000);
+  }
+  return () => {
+    minuteListeners.delete(listener);
+    if (minuteListeners.size === 0 && minuteTimer !== null) {
+      window.clearInterval(minuteTimer);
+      minuteTimer = null;
+    }
+  };
+};
+
 export function useMinuteClock(): number {
-  const [now, setNow] = React.useState(() => Date.now());
-  React.useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 60_000);
-    return () => window.clearInterval(timer);
-  }, []);
-  return now;
+  return React.useSyncExternalStore(subscribeMinute, () => minute, () => minute);
 }

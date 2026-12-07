@@ -27,6 +27,12 @@ L’outil de contrôle liste les projets et les préférences de modèles, cherc
 - Quand le checkout semble occupé, par exemple parce qu’une autre session travaille sur la même branche, l’agent peut proposer de déplacer sa propre session dans un nouveau worktree. Il la déplace une fois que vous êtes d’accord et n’emporte que les fichiers qu’il a modifiés.
 - Les outils ne peuvent pas supprimer de sessions ni de worktrees, enregistrer des chemins de projet, lancer des commandes shell arbitraires ni appeler des URL arbitraires.
 
+## Démarrer une session sur une autre machine
+
+[Ajoutez la machine](/fr/remote-instances/) et [préparez le projet dessus](/fr/projects-on-machines/). Demandez à l'agent de démarrer une session sur une machine nommée, par exemple `studio`. Donnez des chemins relatifs au projet. **Sélection automatique de machine** choisit la machine admissible disposant du plus de places pour les agents et peut choisir cet ordinateur. Le résultat indique la machine choisie.
+
+`session.create` utilise `target: { kind: 'node', node: 'studio' }` ou `target: { kind: 'auto' }`. Les [workflows](/fr/workflows/) peuvent aussi lancer des agents sur d'autres machines.
+
 ## Activer ou désactiver les outils
 
 Ouvrez **Paramètres → Général → Outils OpenChamber** et changez **Outil de contrôle pour les agents** ou **Outil de planification pour les agents** ; chacun s’active séparément. Si vous aviez désactivé l’outil de contrôle avant que la planification devienne un outil à part, l’outil de planification démarre lui aussi désactivé. Le changement atteint les sessions en cours à leur prochain tour, sans redémarrage. Si votre propre environnement définit déjà `OPENCODE_CONFIG`, il s’applique au redémarrage du serveur OpenCode géré.

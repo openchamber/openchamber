@@ -200,3 +200,16 @@ describe('client push access', () => {
     expect(webPushed).toEqual([]);
   });
 });
+
+describe('push recipients the server no longer accepts', () => {
+  it('counts a client its access check refuses as invalid, the way authentication does', async () => {
+    const listed = [{ id: 'kept', revokedAt: null, expiresAt: null }, { id: 'lapsed', revokedAt: null, expiresAt: null }];
+    const access = createClientPushAccess({
+      listClients: async () => listed,
+      removeDevicesOfSessions: [],
+      authenticateBearerClient: async () => null,
+      isClientUsable: async (id) => id !== 'lapsed',
+    });
+    expect([...await access.invalidSessionKeys()]).toEqual([clientSessionKeyFor('lapsed')]);
+  });
+});

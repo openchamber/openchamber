@@ -20,7 +20,20 @@
         "scripts/**/*.{js,cjs,mjs,ts}"
       ]
     },
+    "packages/account-core": {
+      "entry": [
+        "src/index.ts",
+        "test/**/*.ts"
+      ],
+      "project": [
+        "src/**/*.ts",
+        "test/**/*.ts"
+      ]
+    },
     "packages/ui": {
+      "paths": {
+        "@openchamber/account-core": ["../account-core/src/index.ts"]
+      },
       "entry": [
         "src/apps/renderVSCodeApp.tsx",
         "src/share-document/entry.tsx",
@@ -35,9 +48,15 @@
       ]
     },
     "packages/web": {
+      "paths": {
+        "@openchamber/account-core": ["../account-core/src/index.ts"]
+      },
       "entry": [
         "bin/cli.js",
+        "server/lib/git/credential-helper.js",
+        "server/lib/git/ssh-wrapper.js",
         "server/lib/opencode/login-shell-env.ts",
+        "server/lib/routing/iuliia/worker-process.js",
         "server/index.js",
         "scripts/build-server.mjs",
         "scripts/check-server-types.mjs",

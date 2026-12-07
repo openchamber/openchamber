@@ -14,11 +14,10 @@ import { trackerTargetOfUrl } from '@/components/sourceBoard/openTrackerItem';
 import { type RepositoryUrlMatcher, useRepositoryUrlMatcher } from '@/lib/source-control/repositoryUrlMatcher';
 import { type TrackerUrlMatcher, useTrackerUrlMatcher } from '@/lib/trackers/matchTrackerUrl';
 import { trackerPresentation } from '@/lib/trackers/presentation';
-import { isBrowserClientRuntime, isDesktopShell } from '@/lib/desktop';
+import { isDesktopShell } from '@/lib/desktop';
 import { getDisambiguatingFolders } from '@/lib/path-utils';
 import { getRelativePathLabel } from './contextPanelPaths';
 import { copyTextToClipboard } from '@/lib/clipboard';
-import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import { toast } from '@/components/ui';
 
 import { getSessionIDFromDedupeKey, useSessionTitleMap } from './contextPanelSessionTitles';
@@ -29,7 +28,7 @@ import { SubagentsPanel } from '@/components/chat/subagents/SubagentsPanel';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { useRepositoryReferenceProvider } from '@/components/references/referenceSources';
 import { useGuestSurfaces, useGuestTabsInScope } from '@/hooks/useGuestSurfaces';
-import { cn, getRevealLabelKey } from '@/lib/utils';
+import { cn } from '@/lib/utils';
 import { useI18n } from '@/lib/i18n';
 import { useBrowserFaviconStore } from '@/stores/useBrowserFaviconStore';
 import { useTrackedRecords } from '@/stores/useTrackedItemsStore';
@@ -61,6 +60,7 @@ import { sidebarPendingWidth } from './sidebarPendingWidth';
 import { changeRequestCopy } from '@/lib/source-control/changeRequestCopy';
 import { useChangeRequestTerm } from '@/lib/source-control/providers/registry';
 import { ContextPanelHeaderSlotProvider } from './contextPanelHeaderSlot';
+import { ContextPagesHeader } from './ContextPagesHeader';
 import { CLOSED_ZONE_VIEW, CONTEXT_ZONE_DEFAULT_WIDTH, getZoneView, isZoneShown, resolveZoneActiveTab, sideZoneWidth, type ContextZone } from '@/lib/workspace/zones';
 import { registerCloseTabTarget } from '@/lib/closeTabTarget';
 import { useClosingZoneTab } from './useClosingZoneTab';
@@ -72,6 +72,7 @@ import { isZoneExposed } from './zoneInteractiveContext';
 import { DockedPanelSurfaceContext } from '@/hooks/usePageColors';
 import { ContextZoneWindowButtons } from './ContextZoneWindowButtons';
 import { REPOSITORY_KIND_ICONS } from '@/components/references/referencePickerItems';
+import { ContextPanelRevealMenuItem } from './ContextPanelRevealMenuItem';
 
 const CONTEXT_PANEL_MIN_WIDTH = 320;
 const CONTEXT_CHAT_MIN_WIDTH = 320;
@@ -343,7 +344,6 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
   const layoutAnimationMs = useLayoutAnimationMs();
   const isVertical = geometry.axis === 'y';
   const { t, direction } = useI18n();
-  const { files, runtime } = useRuntimeAPIs();
   const isRtl = direction === 'rtl';
   const effectiveDirectory = useEffectiveDirectory() ?? '';
   const changeRequestTerm = useChangeRequestTerm(useRepositoryReferenceProvider(effectiveDirectory || null));
@@ -779,13 +779,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
               <ContextMenuItem onClick={() => copyPath(getRelativePathLabel(filePath, effectiveDirectory), true)}>
                 <Icon name="file-copy-2" className="me-2 size-4" /> {t('filesView.tree.menu.copyRelativePath')}
               </ContextMenuItem>
-              {files.revealPath && !isBrowserClientRuntime(runtime.platform) && (
-                <ContextMenuItem onClick={() => {
-                  void files.revealPath?.(filePath).catch(() => toast.error(t('sidebarFilesTree.toast.revealFailed')));
-                }}>
-                  <Icon name="folder-received" className="me-2 size-4" /> {t(getRevealLabelKey())}
-                </ContextMenuItem>
-              )}
+              <ContextPanelRevealMenuItem filePath={filePath} directory={effectiveDirectory} />
               <ContextMenuSeparator />
             </>
           )}
@@ -820,7 +814,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
         </>
       );
     },
-    [activeTab, closeTabsKeepingDrafts, directoryKey, effectiveDirectory, files, isRtl, runtime.platform, t, tabs, variant],
+    [activeTab, closeTabsKeepingDrafts, directoryKey, effectiveDirectory, isRtl, t, tabs, variant],
   );
 
   const handleTabDragOut = React.useCallback((tabId: string, isOutside: (point: { x: number; y: number }) => boolean) => {
@@ -878,22 +872,13 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
       className="group/panel-header flex min-h-10 select-none items-stretch border-b border-border"
     >
       {isMultiInstanceMode ? (
+        <ContextPagesHeader tab={activeTab ?? null} directoryKey={directoryKey}>
         <SortableTabsStrip
           items={tabItems}
           activeId={activeTab?.id ?? null}
-          onSelect={(tabID) => {
-            if (!directoryKey) {
-              return;
-            }
-            setActiveContextPanelTab(directoryKey, tabID);
-          }}
+          onSelect={(tabID) => { if (directoryKey) setActiveContextPanelTab(directoryKey, tabID); }}
           onClose={(tabID) => closeTabsKeepingDrafts([tabID])}
-          onReorder={(activeTabID, overTabID) => {
-            if (!directoryKey) {
-              return;
-            }
-            reorderContextPanelTabs(directoryKey, activeTabID, overTabID);
-          }}
+          onReorder={(activeTabID, overTabID) => { if (directoryKey) reorderContextPanelTabs(directoryKey, activeTabID, overTabID); }}
           onDoubleClickTab={(tabID) => {
             if (directoryKey) pinContextPanelTab(directoryKey, tabID);
           }}
@@ -903,6 +888,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
           tabContextMenu={renderTabContextMenu}
           onTabDragOut={handleTabDragOut}
         />
+        </ContextPagesHeader>
       ) : (
         <>
         <div className="flex min-w-0 flex-1 items-center gap-1.5 px-3 group-has-[[data-context-panel-toolbar]]/panel-header:hidden">

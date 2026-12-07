@@ -38,6 +38,7 @@ import { useFileTreeListing } from './sidebarFilesTree/useFileTreeListing';
 import { useFileTreeOpening } from './sidebarFilesTree/useFileTreeOpening';
 import { useFileTreeToggle } from './sidebarFilesTree/useFileTreeToggle';
 import { useVirtualFileTree } from './sidebarFilesTree/useVirtualFileTree';
+import { traitsOf } from '@/lib/locations/traits';
 
 
 export const SidebarFilesTree: React.FC<{ visible?: boolean }> = ({ visible = true }) => {
@@ -155,7 +156,7 @@ const SidebarFilesTreeContent: React.FC<{ visible: boolean; currentDirectory: st
   const canCreateFolder = Boolean(files.createDirectory);
   const canRename = Boolean(files.rename);
   const canDelete = Boolean(files.delete);
-  const canReveal = Boolean(files.revealPath);
+  const canReveal = Boolean(files.revealPath) && !traitsOf(root).foreignDisk;
 
   const fileRowPermissions = React.useMemo(
     () => ({ canRename, canCreateFile, canCreateFolder, canDelete, canReveal }),

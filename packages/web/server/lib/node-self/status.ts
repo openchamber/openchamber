@@ -1,0 +1,100 @@
+import { createSlotReservations } from './slots.js';
+import type { SlotReservations } from './slots.js';
+import type { SatelliteStatus } from './satellite.js';
+
+import { SEALED_PROJECT_FILES_CAPABILITY } from './file-seal.js';
+
+export const NODE_CAPABILITIES = Object.freeze(['node.hub.v1', 'node.delegation.v1', 'node.satellite.v1', SEALED_PROJECT_FILES_CAPABILITY]);
+
+const GIB = 1024 ** 3;
+
+export interface NodeSlots {
+  total: number;
+  busy: number;
+  free: number;
+}
+
+export interface NodeStatus {
+  v: 1;
+  serverId: string;
+  name: string;
+  version: string;
+  platform: string;
+  capabilities: string[];
+  slots: NodeSlots;
+  models: string[];
+  satellite: SatelliteStatus[];
+}
+
+const MAX_SLOTS = 64;
+
+export const defaultSlotCount = ({ cores, totalMemoryBytes }: { cores: number; totalMemoryBytes: number }) => Math.max(
+  1,
+  Math.min(MAX_SLOTS, Math.floor(cores / 2), Math.floor(totalMemoryBytes / GIB / 4)),
+);
+
+const BUSY_STATES = new Set(['busy', 'retry']);
+
+export interface NodeStatusDependencies {
+  readServerId: () => Promise<string | null>;
+  readName: () => string;
+  version: string;
+  platform: string;
+  readSlotSetting: () => Promise<number | null>;
+  machine: () => { cores: number; totalMemoryBytes: number };
+  readSessionStates: () => Readonly<Record<string, { status: string }>>;
+  readSessionParent: (sessionId: string) => Promise<string | null>;
+  readModels: () => Promise<string[]>;
+  readSatellite?: () => SatelliteStatus[];
+  reservations?: SlotReservations;
+}
+
+export function createNodeStatusReader(dependencies: NodeStatusDependencies) {
+  const parents = new Map<string, string | null>();
+
+  const parentOf = async (sessionId: string) => {
+    if (parents.has(sessionId)) return parents.get(sessionId) ?? null;
+    try {
+      const parent = await dependencies.readSessionParent(sessionId);
+      parents.set(sessionId, parent);
+      return parent;
+    } catch {
+      return null;
+    }
+  };
+
+  const reservations = dependencies.reservations ?? createSlotReservations();
+
+  const busyIds = () => Object.entries(dependencies.readSessionStates())
+      .filter(([, state]) => BUSY_STATES.has(state.status))
+      .map(([sessionId]) => sessionId);
+
+  const readSlots = async (): Promise<NodeSlots> => {
+    const total = (await dependencies.readSlotSetting()) ?? defaultSlotCount(dependencies.machine());
+    const resolved = new Map<string, string | null>();
+    let busySessions = busyIds();
+    for (;;) {
+      const unknown = busySessions.filter((id) => !resolved.has(id));
+      if (unknown.length === 0) break;
+      await Promise.all(unknown.map(async (id) => { resolved.set(id, await parentOf(id)); }));
+      busySessions = busyIds();
+    }
+    const roots = new Set(busySessions.filter((id) => resolved.get(id) === null));
+    const busy = roots.size + reservations.outstanding(roots);
+    return { total, busy, free: Math.max(0, total - busy) };
+  };
+
+  const read = async (): Promise<NodeStatus> => ({
+    v: 1,
+    serverId: (await dependencies.readServerId()) ?? '',
+    name: dependencies.readName(),
+    version: dependencies.version,
+    platform: dependencies.platform,
+    capabilities: [...NODE_CAPABILITIES],
+    slots: await readSlots(),
+    models: await dependencies.readModels().catch(() => []),
+    satellite: dependencies.readSatellite?.() ?? [],
+  });
+
+  return { read, readSlots, reserveSlot: () => reservations.reserve(readSlots) };
+}

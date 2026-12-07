@@ -1,0 +1,126 @@
+import { afterEach, expect, test } from 'bun:test';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+import { createNodeRegistry } from '@openchamber/web/server/lib/nodes/registry.js';
+
+import { createDesktopMachines } from './desktop-machines.mjs';
+import { ElectronSshManager } from './ssh-manager.mjs';
+
+const directories = [];
+afterEach(() => {
+  for (const directory of directories.splice(0)) fs.rmSync(directory, { recursive: true, force: true });
+});
+
+const relayKey = { kty: 'EC', crv: 'P-256', x: 'f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU', y: 'x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0' };
+
+const v290Settings = {
+  desktopDefaultHostId: 'host-relay',
+  desktopHosts: [
+    { id: 'host-direct', label: 'Studio', url: 'https://studio.example/', apiUrl: 'https://studio.example/', clientToken: 'oc_client_studio', requestHeaders: { 'CF-Access-Client-Id': 'access' } },
+    { id: 'host-relay', label: 'Home', url: 'relay://srv-home', clientToken: 'oc_client_home', relay: { relayUrl: 'wss://relay.example/ws', serverId: 'srv-home', hostEncPubJwk: relayKey } },
+    { id: 'ssh-1', label: 'build', url: 'http://127.0.0.1:41234/', apiUrl: 'http://127.0.0.1:41234/', clientToken: 'oc_client_ssh' },
+  ],
+  desktopSshInstances: [{
+    id: 'ssh-1',
+    nickname: 'build',
+    sshCommand: 'ssh -J jump build',
+    auth: { sshPassword: { enabled: true, store: 'settings', value: 'hunter2' } },
+    localForward: { bindHost: '127.0.0.1', preferredLocalPort: 41234 },
+  }],
+};
+
+const profile = () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-desktop-machines-'));
+  directories.push(directory);
+  const settingsFilePath = path.join(directory, 'settings.json');
+  fs.writeFileSync(settingsFilePath, JSON.stringify(v290Settings));
+  const manager = new ElectronSshManager({ settingsFilePath, appVersion: '0.0.0-test', emit: () => undefined });
+  const machines = createDesktopMachines({ settingsFilePath, sanitizeSshInstance: (instance) => manager.sanitizeInstance(instance) });
+  return { settingsFilePath, machines, manager: new ElectronSshManager({ settingsFilePath, appVersion: '0.0.0-test', emit: () => undefined, store: machines.sshStore }) };
+};
+
+test('a v2.9.0 profile keeps its remote instances as machines, and settings.json stays the copy an older build reads', async () => {
+  const { settingsFilePath, machines, manager } = profile();
+  const before = fs.readFileSync(settingsFilePath, 'utf8');
+
+  await machines.importFromSettings(JSON.parse(before));
+  await machines.importFromSettings(JSON.parse(before));
+
+  expect(machines.readHosts().map(({ nodeId: _nodeId, serverId: _serverId, ...host }) => host)).toEqual(v290Settings.desktopHosts);
+  expect(machines.readHosts()[1].serverId).toBe('srv-home');
+  expect(manager.readInstances().instances).toMatchObject([{ id: 'ssh-1', nickname: 'build', sshParsed: { destination: 'build', args: ['-J', 'jump'] }, auth: { sshPassword: { value: 'hunter2' } } }]);
+
+  await machines.writeHosts(machines.readHosts().filter((host) => host.id !== 'host-direct'));
+  await manager.updateHostRuntime('ssh-1', 'build', 'http://127.0.0.1:41999/', 'oc_client_ssh2');
+  await machines.importFromSettings(JSON.parse(before));
+
+  expect(machines.readHosts().map((host) => host.id)).toEqual(['host-relay', 'ssh-1']);
+  expect(machines.readHosts()[1]).toMatchObject({ url: 'http://127.0.0.1:41999/', clientToken: 'oc_client_ssh2' });
+  expect(fs.readFileSync(settingsFilePath, 'utf8')).toBe(before);
+});
+
+test('removing an SSH machine sends a window that started on it back to this computer', async () => {
+  const { settingsFilePath, machines, manager } = profile();
+  await machines.importFromSettings(v290Settings);
+  fs.writeFileSync(settingsFilePath, JSON.stringify({ ...v290Settings, desktopDefaultHostId: 'ssh-1' }));
+
+  await manager.setInstances({ instances: [] });
+
+  expect(machines.readHosts().map((host) => host.id)).toEqual(['host-direct', 'host-relay']);
+  expect(JSON.parse(fs.readFileSync(settingsFilePath, 'utf8')).desktopDefaultHostId).toBe('local');
+});
+
+test('asks the running hub to link imported windows after they are saved', async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-desktop-machines-'));
+  directories.push(directory);
+  const settingsFilePath = path.join(directory, 'settings.json');
+  const linkRequests = [];
+  const machines = createDesktopMachines({
+    settingsFilePath,
+    sanitizeSshInstance: (instance) => instance,
+    onWindowsChanged: () => linkRequests.push(machines.readHosts().map(({ id }) => id)),
+  });
+
+  await machines.importFromSettings({});
+  expect(linkRequests).toEqual([]);
+  await machines.importFromSettings({ desktopHosts: [v290Settings.desktopHosts[0]] });
+  expect(linkRequests).toEqual([['host-direct']]);
+});
+
+test('removing a machine from the window list removes the whole machine, its hub half included', async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-desktop-machines-'));
+  directories.push(directory);
+  const settingsFilePath = path.join(directory, 'settings.json');
+  const removed = [];
+  const machines = createDesktopMachines({ settingsFilePath, sanitizeSshInstance: (instance) => instance, onMachinesRemoved: (ids) => removed.push(...ids) });
+  await machines.writeHosts(v290Settings.desktopHosts.slice(0, 2));
+  const registry = createNodeRegistry({ directory: path.join(directory, 'nodes') });
+  const studio = machines.readHosts()[0];
+  await registry.add({ name: 'Studio', serverId: 'srv-studio', source: 'desktop', routes: [], clientId: 'hub', token: 'oc_client_hub', last: null }, { recordId: studio.nodeId });
+
+  await machines.writeHosts(machines.readHosts().filter((host) => host.id !== 'host-relay'));
+  expect(removed).toEqual([]);
+  await machines.writeHosts([]);
+  expect(removed).toEqual([studio.nodeId]);
+});
+
+test('the hub reuses only a ready SSH forward and never starts the SSH connection itself', () => {
+  const manager = new ElectronSshManager({ settingsFilePath: path.join(os.tmpdir(), 'unused-settings.json'), appVersion: '0.0.0-test', emit: () => undefined, store: { readInstances: () => [{ id: 'ssh-1', sshCommand: 'ssh build' }] } });
+  manager.connect = () => { throw new Error('the hub must not connect'); };
+  expect(manager.readyForwardPort('ssh-1')).toBeNull();
+  manager.setStatus('ssh-1', 'ready', null, 'http://127.0.0.1:41234', 41234);
+  expect(manager.readyForwardPort('ssh-1')).toBe(41234);
+});
+
+test('asks the hub to link a machine once its SSH forward is ready, not when its address is saved', () => {
+  const ready = [];
+  const manager = new ElectronSshManager({ settingsFilePath: path.join(os.tmpdir(), 'unused-settings.json'), appVersion: '0.0.0-test', emit: () => undefined, store: { readInstances: () => [] }, onForwardReady: (id) => ready.push(id) });
+  manager.setStatus('ssh-1', 'server_starting');
+  expect(ready).toEqual([]);
+  manager.setStatus('ssh-1', 'ready', null, 'http://127.0.0.1:41234', 41234);
+  manager.setStatus('ssh-1', 'ready', null, 'http://127.0.0.1:41234', 41234);
+  expect(ready).toEqual(['ssh-1']);
+});
+

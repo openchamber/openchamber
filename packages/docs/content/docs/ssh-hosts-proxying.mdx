@@ -5,7 +5,7 @@ description: Import saved SSH hosts and add extra SSH port forwards in the deskt
 
 # SSH Hosts & Proxying
 
-Use **Settings → Remote Instances** in the desktop app to import saved SSH hosts, connect to a remote machine, and make extra ports available through the same SSH connection.
+Use **Settings → Machines** in the desktop app to import saved SSH hosts and make extra ports available through the same SSH connection.
 
 > SSH hosts and SSH proxying are **desktop-only** features. They use the SSH client on your computer.
 
@@ -13,16 +13,16 @@ Use **Settings → Remote Instances** in the desktop app to import saved SSH hos
 
 OpenChamber can read hosts from your local SSH config, the same place used by commands like `ssh work-server`.
 
-1. Open **Settings → Remote Instances**.
-2. Choose a host from **Saved SSH hosts**.
+1. Open **Settings → Machines → Use another machine from here → SSH**.
+2. Open **From SSH config** and choose a host.
 3. If the host is a pattern, enter the real destination, such as `deploy@app.example.com`.
-4. Save and connect.
+4. Select **Connect** in the machine's settings.
 
-OpenChamber creates a remote instance using that SSH command. When it reaches **ready**, the remote OpenChamber UI opens in the desktop app.
+Once the connection is online, use the machine's row menu to [switch the window or open a separate one](/remote-instances/#machine-status-and-actions).
 
 ## Add extra port forwards
 
-Each remote instance has a **Port Forwards** section. Use it when something on one side of the SSH connection needs to reach a port on the other side.
+Open the SSH machine's row menu and choose **Edit connection → Advanced settings → Port forwards**. Select **Add forward** when something on one side of the SSH connection needs to reach a port on the other side.
 
 OpenChamber supports three forward types:
 
@@ -44,5 +44,5 @@ Use `127.0.0.1` or `localhost` for local bind hosts unless you intentionally wan
 
 ## Related
 
-- [Remote Instances](/remote-instances/) — connect the desktop app to OpenChamber on another machine
+- [Machines](/remote-instances/): connect by SSH, address or pairing link
 - [Remote access](/troubleshooting/remote-access/) — when SSH or remote access does not connect

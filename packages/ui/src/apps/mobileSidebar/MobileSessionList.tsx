@@ -1,4 +1,5 @@
 import React from 'react';
+import { MachineCheckoutHeader } from '@/components/session/sidebar/works/MachineCheckoutHeader';
 import type { SessionProjectListProps } from '@/components/session/sidebar/projects/SessionProjectScroller';
 import {
   applyShowControl,
@@ -25,6 +26,7 @@ import { MobileShowControl } from './mobileRowParts';
 import { findCurrentRowIndex } from './mobileCurrentRow';
 import { MobileSidebarFocusChip } from './MobileSidebarFocusChip';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
+import { RemoteSessionRow } from '@/components/session/sidebar/sessions/RemoteSessionRow';
 import { SidebarConversationRow, SidebarSearchArchivedCaption, SidebarSearchShowMore, SidebarSearchMore } from '@/components/session/sidebar/SidebarConversationRow';
 
 const FLAT_TEXT_INSET_PX = 12;
@@ -92,6 +94,9 @@ export const MobileSessionList: React.FC<SessionProjectListProps> = ({ model, vi
         />;
       }
       case 'group-header':
+        if (row.group.machine?.worktree === false) {
+          return <MachineCheckoutHeader row={row} onToggle={actions.group.onToggleCollapsedGroup} mobile indent={geometry.slotLeft(row.depth)} />;
+        }
         return isGroupWork(row.group)
           ? <MobileWorktreeRow row={row} geometry={geometry} onToggle={actions.group.onToggleCollapsedGroup} />
           : <MobileGroupHeader row={row} geometry={geometry} onToggle={actions.group.onToggleCollapsedGroup} />;
@@ -111,6 +116,8 @@ export const MobileSessionList: React.FC<SessionProjectListProps> = ({ model, vi
         return <MobileRunRow row={row} geometry={geometry} toggleParent={model.groupProps.toggleParent} />;
       case 'draft':
         return <MobileDraftRow row={row} geometry={geometry} />;
+      case 'remote-session':
+        return <RemoteSessionRow remote={row.remote} depth={row.depth} onOpened={phone.close} />;
       case 'show-control':
         return <MobileShowControl
           more={row.more}

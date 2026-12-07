@@ -62,6 +62,12 @@ Code that holds a remote URL and looks for the local project computes the id
 with `normalizeRemoteUrl` and `gitIdentityIdOf`, then asks
 `projectIdsWithIdentity`.
 
+Account sync enumerates the distinct registered identities and subscribes to
+completed registry changes so it can retry an item when its checkout appears.
+`projectIds` enumerates the registered local path ids. `subscribe` signals
+after a changed registry is persisted, so account sync can retry deferred
+project data when a checkout is registered.
+
 ## Invariants
 
 - The registry is the authority. A failed probe (git missing, timed out, folder

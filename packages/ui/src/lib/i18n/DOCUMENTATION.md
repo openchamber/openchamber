@@ -12,6 +12,7 @@ This module owns locale selection, message formatting, locale loading and shared
 - Inserted string values use Unicode first-strong isolation only where RTL text and letters require it, preventing reordering without adding invisible characters to ordinary LTR or numeric values. Numbers retain numeric formatting behavior instead of string isolation.
 - Prose direction counts words instead of letters so long quoted Latin terms do not override RTL prose; ties favor RTL, and inline code and URLs do not count. This avoids first-letter direction errors for paragraphs beginning with a product name.
 - Numeric display uses Western digits alongside code, token counts and identifiers.
+- Translation calls use the English dictionary's `I18nKey` union. Dynamic labels preserve literal types or declare an `I18nKey` map at their source. The changed-files gate checks key parity across the assembled dictionaries.
 
 ## Decisions
 

@@ -1,4 +1,5 @@
 import { redactSensitiveUrl } from '@/lib/desktopHosts';
+import type { I18nKey } from '@/lib/i18n';
 
 export type RecoveryVariant =
   | 'local-unavailable'
@@ -11,19 +12,19 @@ export type RecoveryVariant =
 export type DesktopRecoveryConfig = {
   title: string;
   description: string;
-  titleKey: string;
-  descriptionKey: string;
+  titleKey: I18nKey;
+  descriptionKey: I18nKey;
   descriptionParams?: Record<string, string>;
   iconKey: 'local' | 'remote';
   showRetry: boolean;
   retryLabel?: string;
-  retryLabelKey?: string;
+  retryLabelKey?: I18nKey;
   showUseLocal: boolean;
   showUseRemote: boolean;
   useLocalLabel: string;
-  useLocalLabelKey: string;
+  useLocalLabelKey: I18nKey;
   useRemoteLabel: string;
-  useRemoteLabelKey: string;
+  useRemoteLabelKey: I18nKey;
 };
 
 function formatHostDisplay(hostLabel?: string, hostUrl?: string): string | undefined {

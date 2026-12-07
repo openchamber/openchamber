@@ -13,6 +13,7 @@ import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } 
 import { Tooltip, TooltipTrigger, TooltipContent } from '@/components/ui/tooltip';
 import { Icon } from '@/components/icon/Icon';
 import { cn, getRevealLabelKey } from '@/lib/utils';
+import type { FileManager } from '@/lib/api/files-api';
 import { copyTextToClipboard } from '@/lib/clipboard';
 import { toast } from '@/components/ui';
 import { PROJECT_ICON_MAP, resolveProjectColor, ProjectIconImage } from '@/lib/projectMeta';
@@ -20,6 +21,9 @@ import { useThemeSystem } from '@/contexts/useThemeSystem';
 import { useI18n } from '@/lib/i18n';
 import { CrossfadeZoneHeader } from './CrossfadeZoneHeaders';
 import { useProjectFolderMissing } from './useProjectFolderMissing';
+import { openMachineWorkDialog } from '@/components/machine-work/machineWorkDialogState';
+import { useNodesStore } from '@/lib/locations/nodes-store';
+import { traitsOf } from '@/lib/locations/traits';
 
 type ProjectIdentityProps = {
   id: string;
@@ -130,9 +134,10 @@ interface SortableProjectItemProps extends ProjectIdentityProps {
   onOpenSourceBoard?: () => void;
   onNewFolder?: () => void;
   onOpenFolder?: () => void;
-  onRenameStart: () => void;
+  fileManager?: FileManager;
+  onRenameStart?: () => void;
   onArchiveAll?: () => void;
-  onClose: () => void;
+  onClose?: () => void;
   children?: React.ReactNode;
   showCreateButtons?: boolean;
   hideHeader?: boolean;
@@ -189,6 +194,7 @@ export const SortableProjectItem: React.FC<SortableProjectItemProps> = ({
   onOpenSourceBoard,
   onNewFolder,
   onOpenFolder,
+  fileManager,
   onRenameStart,
   onArchiveAll,
   onClose,
@@ -238,6 +244,8 @@ export const SortableProjectItem: React.FC<SortableProjectItemProps> = ({
       .catch(() => toast.error(t('sessions.sidebar.project.copyPath.error')));
   }, [projectDirectory, t]);
 
+  const hasMachines = useNodesStore((state) => state.nodes.size > 0);
+  const canSendToMachine = hasMachines && !hideDirectoryControls && Boolean(projectDirectory) && !traitsOf(projectDirectory).ownServer;
   const renderProjectMenuItems = (Item: React.ElementType) => (
     <>
       {showCreateButtons && !isRepo && !hideDirectoryControls && onNewSession && (
@@ -270,6 +278,12 @@ export const SortableProjectItem: React.FC<SortableProjectItemProps> = ({
           {t('sourceBoard.title')}
         </Item>
       )}
+      {canSendToMachine && projectDirectory && (
+        <Item onClick={() => openMachineWorkDialog({ kind: 'use-project', directory: projectDirectory, label: projectLabel })}>
+          <Icon name="computer" className="me-1.5 h-4 w-4" />
+          {t('machineWork.send.menu')}
+        </Item>
+      )}
       {!hideDirectoryControls && onNewFolder && (
         <Item onClick={onNewFolder}>
           <Icon name="folder-add" className="me-1.5 h-4 w-4" />
@@ -279,7 +293,10 @@ export const SortableProjectItem: React.FC<SortableProjectItemProps> = ({
       {onOpenFolder && (
         <Item onClick={onOpenFolder}>
           <Icon name="folder-received" className="me-1.5 h-4 w-4" />
-          {t(getRevealLabelKey())}
+          {t(fileManager === 'finder' ? 'common.revealPath.finder'
+            : fileManager === 'explorer' ? 'sessions.sidebar.project.actions.showInExplorer'
+            : fileManager === 'other' ? 'sessions.sidebar.project.actions.showInFileManager'
+            : getRevealLabelKey())}
         </Item>
       )}
       {projectDirectory && (
@@ -288,20 +305,24 @@ export const SortableProjectItem: React.FC<SortableProjectItemProps> = ({
           {t('sessions.sidebar.project.actions.copyPath')}
         </Item>
       )}
-      <Item onClick={onRenameStart}>
-        <Icon name="pencil-ai" className="me-1.5 h-4 w-4" />
-        {t('sessions.sidebar.project.actions.edit')}
-      </Item>
+      {onRenameStart ? (
+        <Item onClick={onRenameStart}>
+          <Icon name="pencil-ai" className="me-1.5 h-4 w-4" />
+          {t('sessions.sidebar.project.actions.edit')}
+        </Item>
+      ) : null}
       {onArchiveAll && (
         <Item onClick={onArchiveAll}>
           <Icon name="archive" className="me-1.5 h-4 w-4" />
           {t('sessions.sidebar.project.actions.archiveAll')}
         </Item>
       )}
-      <Item onClick={onClose} className="text-destructive focus:text-destructive">
-        <Icon name="close" className="me-1.5 h-4 w-4" />
-        {t('sessions.sidebar.project.actions.closeProject')}
-      </Item>
+      {onClose ? (
+        <Item onClick={onClose} className="text-destructive focus:text-destructive">
+          <Icon name="close" className="me-1.5 h-4 w-4" />
+          {t('sessions.sidebar.project.actions.closeProject')}
+        </Item>
+      ) : null}
     </>
   );
 

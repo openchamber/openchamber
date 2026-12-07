@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { isOperatorChildSession, metadataAfterTakeOver, operatorChildParentId, permissionsAfterTakeOver } from './sessionOperatorChild';
+import { isOperatorChildSession, metadataAfterTakeOver, operatorChildParentId, operatorChildRemoteOwner, permissionsAfterTakeOver } from './sessionOperatorChild';
 import type { Session } from './opencode/model';
 
 const child = (metadata: Session['metadata']): Session => ({
@@ -28,6 +28,16 @@ describe('operator child sessions', () => {
       openchamber: { workTitle: { title: 'Parser', by: 'user' }, work: { state: 'open', openedAt: 42, openedBy: 'user' } },
       other: { kept: true },
     });
+  });
+
+  test('a session a hub on another computer runs is an operator child with no parent here, and taking it over drops that owner', () => {
+    const remoteOwner = { hub: 'hub-server-id-0123456789', hubLabel: 'Laptop', sessionId: 'ses_hubparent' };
+    const metadata = { openchamber: { kind: 'operator-child', remoteOwner, report: { state: 'done', summary: 'Done', at: 1 } } };
+    expect(isOperatorChildSession(child(metadata))).toBe(true);
+    expect(operatorChildParentId(metadata)).toBeUndefined();
+    expect(operatorChildRemoteOwner(metadata)).toEqual(remoteOwner);
+    expect(operatorChildParentId({ openchamber: { kind: 'operator-child', remoteOwner, parentID: 'ses_hubparent' } })).toBeUndefined();
+    expect(metadataAfterTakeOver(metadata, 42)).toEqual({ openchamber: { work: { state: 'open', openedAt: 42, openedBy: 'user' } } });
   });
 
   test('taking a session over gives the question and secret tools back, takes the report tool away and keeps every other rule', () => {

@@ -68,7 +68,11 @@ const main = async () => {
   installChatMcpPoolCwd();
   const { configureAssets } = await import('./assets.mjs');
   configureAssets(new URL('./assets/', import.meta.url));
-  const { run } = await import('./server.mjs');
+  const { run, databasePath } = await import('./server.mjs');
+  if (options.command === 'database-path') {
+    process.stdout.write(`${databasePath()}\n`);
+    return;
+  }
   run({ ...options, version: OPENCODE_VERSION });
 };
 

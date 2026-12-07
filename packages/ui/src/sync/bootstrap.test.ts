@@ -69,6 +69,17 @@ const sessionRecord = (id: string): Session => ({
 })
 
 describe("bootstrapDirectory", () => {
+  test("a folder of another machine keeps its key; the machine's own paths in its answer become keys of that machine", async () => {
+    const key = "/nodes/f0f00f5875a1/home/me/app/src"
+    location.mockImplementation(async () => ({
+      directory: "/home/me/app/src",
+      project: { id: "project-a", directory: "/home/me/app", canonical: "/home/me/app" },
+    }))
+    const input = { ...inputFor(), directory: key }
+    expect(await bootstrapDirectory(input).environment).toBe("complete")
+    expect(input.store.getState().path).toMatchObject({ directory: key, worktree: "/nodes/f0f00f5875a1/home/me/app" })
+  })
+
   test("finishes session loading while the config read is unresolved", async () => {
     const blocked = deferred<void>()
     config.mockImplementation(async () => { await blocked.promise; return {} })

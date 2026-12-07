@@ -12,14 +12,17 @@ import { isRelayModeActive } from '@/lib/relay/runtime-tunnel';
 import { cn } from '@/lib/utils';
 
 import { MobileConnectionDebugPanel } from './MobileConnectionDebugPanel';
+import { MobileMachines } from './MobileMachineList';
 import { MobileConnectionHeaders } from './MobileConnectionHeaders';
 import { MobileConnectionHeartbeat } from './MobileConnectionHeartbeat';
+import type { PhoneConnectTarget } from './mobileHubMachine';
 import { useDebugPanelLongPress } from './mobileConnectionDebug';
 import { mobileConnectionInputClass, mobileInputKeyboardProps } from './mobileConnectionUi';
 import {
   connectionDisplayUrl,
   isActiveRuntimeConnection,
   loadMobileConnectionHeaders,
+  pushServerIdOf,
   useMobileConnection,
   type MobileSavedConnection,
 } from './mobileConnections';
@@ -51,8 +54,9 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
   const conn = useMobileConnection(onConnected);
   const {
     connections, isBusy, isPasswordBusy, error, pendingConnection,
-    connect, submitPassword, cancelPassword, saveConnection, removeConnection, setError,
+    connect, submitPassword, cancelPassword, saveConnection, removeConnection, setError, connectAccountMachine,
   } = conn;
+  const savedIds = React.useMemo(() => new Set(connections.flatMap((connection) => [connection.instanceId, pushServerIdOf(connection)].filter((id): id is string => Boolean(id)))), [connections]);
 
   const [formTarget, setFormTarget] = React.useState<FormTarget | null>(null);
   const [url, setUrl] = React.useState('');
@@ -96,6 +100,16 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
     editRequestRef.current += 1;
     setError(null);
     setFormTarget({ kind: 'add' });
+  };
+
+  const openHubMachine = (target: PhoneConnectTarget) => {
+    if (target.kind === 'pairing') {
+      setError(t('mobile.instances.hub.pairing'));
+      return;
+    }
+    openAddForm();
+    setUrl(target.url);
+    setLabel(target.label);
   };
 
   const openEditForm = (connection: MobileSavedConnection) => {
@@ -237,6 +251,7 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
   };
 
   const liveConnection = mode === 'instances' ? connections.find(isActiveRuntimeConnection) ?? null : null;
+  const machines = <MobileMachines savedIds={savedIds} connector={connectAccountMachine} disabled={isBusy} welcome={mode === 'welcome'} hub={liveConnection ? openHubMachine : null} />;
   const leadConnection = liveConnection ?? connections[0] ?? null;
   const otherConnections = connections.filter((connection) => connection !== leadConnection);
   const addressOf = (connection: MobileSavedConnection): string =>
@@ -296,7 +311,7 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
               <Icon name="scan-2" className={cn('size-5 text-muted-foreground', scanBlink)} />
               <span className="flex flex-col">
                 <span className="typography-ui-label font-medium text-foreground">{isBusy ? t('mobile.connect.connecting') : t('mobile.connect.scanQr')}</span>
-                <span className="typography-micro text-muted-foreground">{t('mobile.connect.firstRun.scanHint')}</span>
+                <span className="typography-micro text-muted-foreground">{t('settings.machines.devices.connectPhone')}</span>
               </span>
             </button>
           ) : null}
@@ -434,9 +449,17 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
     <div className="flex min-h-0 flex-1 flex-col gap-3">
       {noticeBanner}
       {leadCard}
-      <div className="mt-auto">{otherList}</div>
+      <div className="mt-auto">
+        {machines}
+        {otherList}
+      </div>
     </div>
-  ) : firstRun);
+  ) : (
+    <>
+      {firstRun}
+      <div className="pt-3">{machines}</div>
+    </>
+  ));
 
   const forms = (
     <>
@@ -471,7 +494,7 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
         open={formTarget !== null && !pendingConnection}
         title={formTarget?.kind === 'edit'
           ? t('mobile.instances.editTitle')
-          : t(mode === 'welcome' ? 'mobile.connect.manual.toggle' : 'mobile.instances.addTitle')}
+          : t(mode === 'welcome' ? 'mobile.connect.manual.toggle' : 'settings.machines.add.title')}
         onClose={closeForm}
       >
         <form className="flex flex-col gap-3 px-1 pb-1" onSubmit={submitForm}>

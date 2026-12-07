@@ -29,7 +29,7 @@ const QuickCreateForm: React.FC<{ request: SnippetQuickCreate; onDone: () => voi
   const snippets = useSnippetsStore((state) => state.snippets);
   const loadSnippets = useSnippetsStore((state) => state.loadSnippets);
   const createSnippet = useSnippetsStore((state) => state.createSnippet);
-  const [name, setName] = React.useState(() => request.name ?? suggestSnippetName(request.content, snippets));
+  const [typedName, setTypedName] = React.useState(() => request.name ?? suggestSnippetName(request.content, snippets));
   const [scope, setScope] = React.useState<SnippetScope>('global');
   const [content, setContent] = React.useState(request.content);
   const [saving, setSaving] = React.useState(false);
@@ -38,6 +38,7 @@ const QuickCreateForm: React.FC<{ request: SnippetQuickCreate; onDone: () => voi
     void loadSnippets();
   }, [loadSnippets]);
 
+  const name = normalizeSnippetNameInput(typedName);
   const problem = snippetNameProblem(name, snippets);
   const canSave = !saving && problem === null && content.trim().length > 0;
 
@@ -69,9 +70,9 @@ const QuickCreateForm: React.FC<{ request: SnippetQuickCreate; onDone: () => voi
           <span className="typography-meta font-medium text-muted-foreground">{t('snippets.field.name')}</span>
           <div className="flex items-center gap-2">
             <Input
-              value={name}
-              onChange={(event) => setName(normalizeSnippetNameInput(event.target.value))}
-              aria-invalid={name.length > 0 && problem !== null}
+              value={typedName}
+              onChange={(event) => setTypedName(event.target.value)}
+              aria-invalid={typedName.length > 0 && problem !== null}
               aria-label={t('snippets.field.name')}
               placeholder={t('settings.snippets.page.field.namePlaceholder')}
               className="min-w-0 flex-1"
@@ -87,10 +88,10 @@ const QuickCreateForm: React.FC<{ request: SnippetQuickCreate; onDone: () => voi
               </SelectContent>
             </Select>
           </div>
-          {/* Reserved, so a taken name does not push the content down. */}
-          <p className="min-h-4 truncate typography-meta text-[var(--status-error)]" aria-live="polite">
-            {name.length > 0 && problem === 'taken' ? t('snippets.name.taken', { name }) : null}
-            {name.length > 0 && problem === 'invalid' ? t('snippets.name.invalid') : null}
+          <p className="min-h-4 truncate typography-meta text-muted-foreground" aria-live="polite">
+            {typedName.length > 0 && problem === 'taken' ? <span className="text-[var(--status-error)]">{t('snippets.name.taken', { name })}</span> : null}
+            {typedName.length > 0 && problem === 'invalid' ? <span className="text-[var(--status-error)]">{t('snippets.name.invalid')}</span> : null}
+            {problem === null ? t('snippets.name.savedAs', { name }) : null}
           </p>
         </div>
         <div className="flex flex-col gap-1.5">

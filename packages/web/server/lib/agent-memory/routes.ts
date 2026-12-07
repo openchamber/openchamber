@@ -95,7 +95,7 @@ export const registerAgentMemoryRoutes = (app: Application, dependencies: AgentM
       return res.status(400).json({ error });
     }
     try {
-      const result = await agentMemoryRuntime.undoDream(target);
+      const result = await agentMemoryRuntime.undoDream(target, { origin: 'user' });
       if (!result) {
         return res.status(409).json({ error: 'There is no dreaming pass to undo' });
       }
@@ -130,7 +130,7 @@ export const registerAgentMemoryRoutes = (app: Application, dependencies: AgentM
       if (body.title !== undefined) patch.title = body.title;
       if (body.body !== undefined) patch.body = body.body;
       if (body.type !== undefined) patch.type = body.type;
-      const result = await agentMemoryRuntime.update(target, req.params.memoryId, patch);
+      const result = await agentMemoryRuntime.update(target, req.params.memoryId, patch, { origin: 'user' });
       if (!result) {
         return res.status(404).json({ error: 'Memory not found' });
       }
@@ -147,7 +147,7 @@ export const registerAgentMemoryRoutes = (app: Application, dependencies: AgentM
     }
 
     try {
-      const result = await agentMemoryRuntime.remove(target, req.params.memoryId);
+      const result = await agentMemoryRuntime.remove(target, req.params.memoryId, { origin: 'user' });
       if (!result.deleted) {
         return res.status(404).json({ error: 'Memory not found' });
       }

@@ -90,7 +90,7 @@ describe('issue #3036 stale persisted models', () => {
       expect(useConfigStore.getState().currentAgentName).toBe('build');
       expect(useConfigStore.getState().currentModelId).toBe(currentModel.id);
       expect(useSelectionStore.getState().getSessionAgentSelection(sessionId)).toBeNull();
-      expect(host.querySelector('.model-controls__agent-label')?.textContent).toBe('build');
+      expect(host.querySelector('.model-controls__agent-label')?.textContent).toBe('Build');
 
       await act(async () => {
         useConfigStore.setState({ providers: [{ ...provider, models: [currentModel, restoredModel] }] });
@@ -98,7 +98,7 @@ describe('issue #3036 stale persisted models', () => {
       expect(useConfigStore.getState().currentAgentName).toBe('plan');
       expect(useConfigStore.getState().currentModelId).toBe(restoredModel.id);
       expect(useSelectionStore.getState().getSessionAgentSelection(sessionId)).toBe('plan');
-      expect(host.querySelector('.model-controls__agent-label')?.textContent).toBe('plan');
+      expect(host.querySelector('.model-controls__agent-label')?.textContent).toBe('Plan');
     } finally {
       await act(async () => root.unmount());
       useConfigStore.setState(configBefore, true);

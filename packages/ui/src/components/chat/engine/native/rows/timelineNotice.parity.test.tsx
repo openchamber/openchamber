@@ -229,6 +229,27 @@ for (const { label, status, output, truncated, shown, hidden } of [
     });
 }
 
+const STUDIO = { kind: 'node', id: 'f0f00f5875a1', name: 'studio' };
+const dispatchedResult = (origin: typeof STUDIO | undefined, chosenByAuto: boolean) => synthetic('dispatched', {
+    source: 'openchamber-session', sessionID: 'child', state: 'completed', title: 'README heading',
+    ...(origin ? { origin } : {}), ...(chosenByAuto ? { chosenByAuto } : {}),
+});
+
+for (const { origin, auto, place } of [
+    { origin: STUDIO, auto: false, place: 'on studio' },
+    { origin: undefined, auto: false, place: 'on this computer' },
+    { origin: STUDIO, auto: true, place: 'Auto machine selection chose studio' },
+    { origin: undefined, auto: true, place: 'Auto machine selection chose this computer' },
+]) {
+    test(`a dispatched result shows "${place}" beside its title`, async () => {
+        await draw(firstRow(dispatchedResult(origin, auto), true));
+        const row = harness.native.querySelector('[role="button"]');
+        const title = Array.from(row?.querySelectorAll('span') ?? []).find((element) =>
+            element.textContent === 'Session finished: README heading');
+        expect(title?.nextElementSibling?.textContent).toBe(place);
+    });
+}
+
 test('an older completed compaction without a recorded model has no attribution', async () => {
     await draw(firstRow({ ...compaction, model: undefined }, true));
     expect(harness.native.textContent).toContain('Conversation compacted');

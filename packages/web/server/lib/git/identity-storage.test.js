@@ -25,6 +25,17 @@ afterEach(async () => {
 });
 
 describe('git identity storage', () => {
+  it('imports by ID without replacing local-only data or minting a new ID', async () => {
+    const { store } = await setup();
+    store.saveProfiles({ profiles: [{ ...profile('existing'), credentialHelper: 'local-helper' }, profile('another')] });
+    const result = store.importProfile('existing', (current) => ({
+      result: current?.userName, next: { ...profile('existing'), name: 'Updated', transport: 'system', account: null },
+    }));
+    expect(result).toBe('existing');
+    expect(store.getProfile('existing')).toMatchObject({ name: 'Updated', credentialHelper: 'local-helper' });
+    expect(store.getProfile('another')).toEqual(profile('another'));
+  });
+
   it('owns the injected data directory and copies shipped profiles once', async () => {
     const { root, filePath } = await setup();
     const legacyFilePath = path.join(root, 'legacy', 'git-identities.json');

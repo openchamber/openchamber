@@ -20,7 +20,7 @@ import { useI18n } from '@/lib/i18n';
 import type { OpenChamberProjectAction } from '@/lib/openchamberConfig';
 import { useObserveProjectActionRuns, useProjectActions } from './projectActionsRunnerContext';
 import { ProjectActionAgentBadge, ProjectActionRunIndicator } from './ProjectActionRunIndicator';
-import { resolveProjectActionIconName } from '@/lib/projectActions';
+import { AUTO_DISCOVER_ACTION_ID, resolveProjectActionIconName } from '@/lib/projectActions';
 
 const CONFIGURE_ITEM_VALUE = '__configure_project_actions__';
 
@@ -84,7 +84,7 @@ export const ProjectActionsDialog: React.FC = () => {
                         onSelect={() => actOn(entry)}
                         aria-label={run
                           ? t('projectActions.actions.stopNamedAria', { name: entry.name })
-                          : t('projectActions.actions.runNamedAria', { name: entry.name })}
+                          : entry.id === AUTO_DISCOVER_ACTION_ID ? entry.name : t('projectActions.actions.runNamedAria', { name: entry.name })}
                       >
                         <Icon name={resolveProjectActionIconName(entry)} className="size-4" />
                         <span className="min-w-0 truncate">{entry.name}</span>

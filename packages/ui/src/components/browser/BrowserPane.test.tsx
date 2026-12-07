@@ -248,3 +248,66 @@ test('iframe loading strip releases the shared clock once the wait runs out', as
     }
   }
 });
+
+test('a machine preview the hub could not open shows the failure with a retry, never the bare loopback page', async () => {
+  const dom = new Window({ url: 'http://localhost/' });
+  const globals = {
+    window: dom,
+    document: dom.document,
+    navigator: dom.navigator,
+    localStorage: dom.localStorage,
+    Element: dom.Element,
+    HTMLElement: dom.HTMLElement,
+    ResizeObserver: dom.ResizeObserver,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  };
+  const descriptors = Object.getOwnPropertyDescriptors(globalThis);
+  const answers = [
+    new Response('{"code":"node_unreachable"}', { status: 503 }),
+    new Response('{"url":"http://openchamber-preview.localhost:49152"}', { status: 200 }),
+  ];
+  const asked: string[] = [];
+  const fetchStub = spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    const url = String(input instanceof Request ? input.url : input);
+    if (!url.includes('/api/openchamber/nodes/preview-listeners')) return new Response('{}', { status: 404 });
+    asked.push(url);
+    return answers.shift() ?? new Response('{}', { status: 503 });
+  });
+  Object.assign(globalThis, globals);
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const machine = '/nodes/a1b2c3d4e5f6/home/me/app';
+  const settle = () => act(async () => { await new Promise((resolve) => dom.setTimeout(resolve, 0)); });
+  try {
+    await act(async () => root.render(
+      <I18nProvider>
+        <ThemeSystemProvider>
+          <BrowserPane initialUrl="http://localhost:5173/" directory={machine} siteDirectory={machine} tabID="machine-preview" ownerSessionId={null} visible />
+        </ThemeSystemProvider>
+      </I18nProvider>,
+    ));
+    await settle();
+    await settle();
+    expect(asked).toHaveLength(1);
+    expect(dom.document.querySelector('iframe')).toBeNull();
+    expect(dom.document.body.textContent).toContain('This dev server could not be reached');
+    const retry = [...dom.document.querySelectorAll('button')].find((element) => element.textContent === 'Retry');
+    expect(retry).toBeDefined();
+
+    await act(async () => { retry?.dispatchEvent(new dom.MouseEvent('click', { bubbles: true })); });
+    await settle();
+    await settle();
+    expect(asked).toHaveLength(2);
+    expect(dom.document.querySelector('iframe')?.getAttribute('src')).toBe('http://openchamber-preview.localhost:49152/');
+  } finally {
+    fetchStub.mockRestore();
+    await act(async () => root.unmount());
+    await dom.happyDOM.close();
+    for (const key of Object.keys(globals)) {
+      const descriptor = descriptors[key];
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  }
+});

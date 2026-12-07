@@ -59,8 +59,8 @@ export interface TerminalRuntimeOptions extends Pick<TerminalShellResolverOption
   server: Pick<Server, 'on' | 'off'>;
   fs: { promises: TerminalShellResolverOptions['fs']['promises'] & { stat(cwd: string): Promise<Pick<Stats, 'isDirectory'>> } };
   path: Pick<typeof nodePath, 'join' | 'resolve'>;
-  uiAuthController?: Pick<ReturnType<typeof createUiAuth>, 'enabled' | 'ensureSessionToken'> | null;
-  tunnelAuthController?: Pick<ReturnType<typeof createTunnelAuth>, 'classifyRequestScope' | 'getActiveTunnelOrigin' | 'getTunnelSessionFromRequest' | 'bindTunnelSession'>;
+  uiAuthController?: Pick<ReturnType<typeof createUiAuth>, 'enabled' | 'socketCredentialOf'> | null;
+  tunnelAuthController?: Pick<ReturnType<typeof createTunnelAuth>, 'classifyRequestScope' | 'getActiveTunnelOrigin' | 'getTunnelSessionFromRequest' | 'bindTunnelSession' | 'hubClientOf' | 'bindHubClient'>;
   buildAugmentedPath: () => string;
   isRequestOriginAllowed: RequestOriginChecker;
   rejectWebSocketUpgrade(socket: Duplex, code: number, reason: string): void;

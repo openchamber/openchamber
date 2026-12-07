@@ -1,8 +1,9 @@
-import type { DispatchOutcome } from '../../dispatch-results/runtime.js';
+import { parseNodeKey } from '../../nodes/paths.js';
 import { WORKFLOW_ANSWER_TOOL } from '../../openchamber-control/actions.js';
-import { agentCallKey, publishCallName, readAgentOptions, resolveForkSource } from '../agent-call.js';
+import { agentCallKey, agentDirectory, agentTurnRequestId, publishCallName, readAgentOptions, resolveForkSource } from '../agent-call.js';
 import { WorkflowAgentStopped } from '../agent-session.js';
-import type { AgentOptions, AnswerSlot, Execution, WorkflowRuntimeOptions, WorkflowSchema } from '../contracts.js';
+import type { AgentOptions, AnswerSlot, Execution, WorkflowRuntimeOptions, WorkflowSchema, WorkflowTurnOutcome } from '../contracts.js';
+import { agentTurnKey } from '../machine-agents.js';
 import { findSchemaContradiction, parseJsonAnswer, validateJsonSchema } from '../json-schema.js';
 import type { WorkflowAgentCall } from '../sandbox.js';
 import type { WorkflowAgent, WorkflowRun } from '../store.js';
@@ -38,15 +39,41 @@ interface Work {
 }
 
 export const createAgentRunner = ({ agentSessions, answerSlots, persist, announce, log, now, maxAgentsPerRun }: AgentRunnerOptions) => {
-  const rememberPrompt = (run: WorkflowRun, record: WorkflowAgent) => async (afterIdleId: string | null) => {
+  const readDelivered = (record: WorkflowAgent) => (sessionId: string, afterIdleId: string | null) =>
+    record.delivered?.turn === agentTurnKey(sessionId, afterIdleId) ? record.delivered.outcome : undefined;
+
+  const rememberPrompt = (run: WorkflowRun, record: WorkflowAgent, attempt: number) => async (afterIdleId: string | null) => {
     record.afterIdleId = afterIdleId;
+    if (parseNodeKey(agentDirectory(run, record))) record.turnAttempt = attempt;
     await persist(run, { immediate: true });
   };
 
-  const settleTurn = async (run: WorkflowRun, record: WorkflowAgent, slot: AnswerSlot | null, sessionId: string, outcome: DispatchOutcome, signal: AbortSignal) => {
+  const takeAnswer = (slot: AnswerSlot | null, outcome: WorkflowTurnOutcome) => {
+    if (!slot || slot.submitted || !outcome.answer) return;
+    Object.assign(slot, { submitted: true, value: outcome.answer.value });
+    slot.onSubmit?.();
+  };
+
+  const followUp = async (run: WorkflowRun, record: WorkflowAgent, slot: AnswerSlot, sessionId: string, correction: { attempt: number; text: string }, signal: AbortSignal) => {
+    return agentSessions.followUp({
+      directory: agentDirectory(run, record),
+      runId: run.id,
+      agentKey: record.key,
+      schema: slot.schema,
+      sessionId,
+      text: correction.text,
+      signal,
+      requestId: agentTurnRequestId(run, record, correction.attempt),
+      readDelivered: readDelivered(record),
+      onPrompt: rememberPrompt(run, record, correction.attempt),
+    });
+  };
+
+  const settleTurn = async (run: WorkflowRun, record: WorkflowAgent, slot: AnswerSlot | null, sessionId: string, outcome: WorkflowTurnOutcome, signal: AbortSignal) => {
     let current = outcome;
     let value: unknown = current.text;
-    for (let attempt = 1; slot; attempt += 1) {
+    for (let attempt = record.turnAttempt ?? 1; slot; attempt += 1) {
+      takeAnswer(slot, current);
       if (slot.submitted && !signal.aborted) {
         current = { state: 'completed', text: current.text, errorMessage: '' };
         value = slot.value;
@@ -64,38 +91,41 @@ export const createAgentRunner = ({ agentSessions, answerSlots, persist, announc
         break;
       }
       log(run, `${record.label}: no answer matching the schema (${mismatch}); asking again, try ${attempt + 1} of ${SCHEMA_ATTEMPTS}`);
-      current = await agentSessions.followUp({
-        directory: run.directory,
-        sessionId,
+      current = await followUp(run, record, slot, sessionId, {
+        attempt: attempt + 1,
         text: `No accepted answer yet: ${mismatch}. Hand it over with the ${WORKFLOW_ANSWER_TOOL} tool, or end your turn with only the JSON value.`,
-        signal,
-        onPrompt: rememberPrompt(run, record),
-      });
+      }, signal);
     }
     return { current, value };
   };
 
   const work = async (run: WorkflowRun, execution: Execution, record: WorkflowAgent, { prompt, options, forkFromSessionId, counted, reattach }: Work): Promise<WorkflowAgent['result']> => {
     const { signal } = execution.controller;
+    const acquire = (nodeId: string | null) => execution.limiter.acquire(signal, nodeId);
+    const source = forkFromSessionId ? [...run.agents, ...run.carried?.agents ?? []].find((agent) => agent.sessionId === forkFromSessionId) : undefined;
+    const targetNode = parseNodeKey(agentDirectory(run, source ?? record))?.nodeId ?? null;
+    const routed = Boolean(targetNode || (options.target && options.target.kind !== 'local'));
     let release;
     let countedHere = false;
+    const charge = () => {
+      if (counted || countedHere) return;
+      run.agentsStarted = (run.agentsStarted ?? 0) + 1;
+      countedHere = true;
+    };
     try {
-      release = await execution.limiter.acquire(signal);
-      if (!counted) {
-        const started = run.agentsStarted ?? 0;
-        if (started >= maxAgentsPerRun) {
-          Object.assign(record, { state: 'failed', endedAt: now(), error: `A run starts at most ${maxAgentsPerRun} agents across its attempts` });
-          log(run, `agent() refused: a run starts at most ${maxAgentsPerRun} agents across its attempts. Split the work into several runs.`);
-          return null;
-        }
-        run.agentsStarted = started + 1;
-        countedHere = true;
+      if (forkFromSessionId && options.target) throw new Error('forkFrom runs on the machine of the agent it forks; drop target');
+      if (reattach || !routed) release = await acquire(targetNode);
+      if (!counted && (run.agentsStarted ?? 0) >= maxAgentsPerRun) {
+        Object.assign(record, { state: 'failed', endedAt: now(), error: `A run starts at most ${maxAgentsPerRun} agents across its attempts` });
+        log(run, `agent() refused: a run starts at most ${maxAgentsPerRun} agents across its attempts. Split the work into several runs.`);
+        return null;
       }
+      if (!routed) charge();
       if (record.phase) {
         run.currentPhase = record.phase;
         if (!run.phases.includes(record.phase)) run.phases.push(record.phase);
       }
-      if (!reattach) Object.assign(record, { state: 'running', startedAt: now() });
+      if (!reattach && !routed) Object.assign(record, { state: 'running', startedAt: now() });
       await persist(run);
       if (signal.aborted) throw new WorkflowAgentStopped();
       const slot: AnswerSlot | null = options.schema ? {
@@ -108,18 +138,38 @@ export const createAgentRunner = ({ agentSessions, answerSlots, persist, announc
         },
       } : null;
       let sessionId: string;
-      let outcome: DispatchOutcome;
+      let outcome: WorkflowTurnOutcome;
       if (reattach && record.sessionId) {
         sessionId = record.sessionId;
         execution.sessions.add(sessionId);
         if (slot) answerSlots.set(sessionId, slot);
-        outcome = await agentSessions.attach({ directory: run.directory, sessionId, afterIdleId: record.afterIdleId ?? null, signal });
+        const afterIdleId = record.afterIdleId ?? null;
+        outcome = record.delivered?.turn === agentTurnKey(sessionId, afterIdleId)
+          ? record.delivered.outcome
+          : await agentSessions.attach({
+            directory: agentDirectory(run, record),
+            runId: run.id,
+            agentKey: record.key,
+            requestId: record.turnAttempt === undefined ? undefined : agentTurnRequestId(run, record, record.turnAttempt),
+            schema: options.schema,
+            sessionId,
+            afterIdleId,
+            signal,
+            readDelivered: readDelivered(record),
+          });
       } else {
         const text = options.schema ? `${prompt}\n${schemaInstruction(options.schema)}` : prompt;
-        ({ sessionId, outcome } = await agentSessions.start({
-          directory: run.directory,
+        if (source?.node && !record.node) record.node = source.node;
+        const start: Parameters<typeof agentSessions.start>[0] = {
+          directory: forkFromSessionId ? agentDirectory(run, record) : run.directory,
+          placement: forkFromSessionId ? undefined : record.node,
           parentSessionId: run.parentSessionId,
           runId: run.id,
+          agentKey: record.key,
+          requestId: agentTurnRequestId(run, record, 1),
+          readDelivered: readDelivered(record),
+          target: options.target,
+          schema: options.schema,
           forkFromSessionId,
           title: record.label,
           agent: options.agent,
@@ -129,13 +179,22 @@ export const createAgentRunner = ({ agentSessions, answerSlots, persist, announc
           text,
           signal,
           onSession: async (id) => {
-            record.sessionId = id;
+            charge();
+            Object.assign(record, { sessionId: id, state: 'running', startedAt: record.startedAt ?? now() });
             execution.sessions.add(id);
             await persist(run, { immediate: true });
             if (slot) answerSlots.set(id, slot);
           },
-          onPrompt: rememberPrompt(run, record),
-        }));
+          onPrompt: rememberPrompt(run, record, 1),
+          onPlaced: async (placement) => {
+            record.node = placement;
+            await persist(run);
+            if (signal.aborted) throw new WorkflowAgentStopped();
+          },
+        };
+        if (routed) start.acquireTarget = acquire;
+        ({ sessionId, outcome } = await agentSessions.start(start));
+        if (routed && slot) release = await acquire(parseNodeKey(agentDirectory(run, record))?.nodeId ?? null);
       }
       const { current, value } = await settleTurn(run, record, slot, sessionId, outcome, signal);
       execution.sessions.delete(sessionId);
@@ -167,7 +226,7 @@ export const createAgentRunner = ({ agentSessions, answerSlots, persist, announc
       if (!execution.parkAs) {
         if (record.sessionId) {
           execution.sessions.delete(record.sessionId);
-          const read = await agentSessions.readUsage({ directory: run.directory, sessionId: record.sessionId }).catch(() => null);
+          const read = await agentSessions.readUsage({ directory: agentDirectory(run, record), sessionId: record.sessionId }).catch(() => null) ?? record.delivered?.usage ?? null;
           if (read?.model) record.modelUsed = read.model;
           if (read) record.usage = read.usage;
         }
@@ -198,10 +257,12 @@ export const createAgentRunner = ({ agentSessions, answerSlots, persist, announc
       if (current.state === 'failed' || current.state === 'stopped') return null;
       const reattach = current.state === 'running' && Boolean(current.sessionId) && current.afterIdleId !== undefined;
       const counted = current.state === 'running';
-      if (!reattach) {
+      const recoveringMachineReceipt = counted && current.sessionId && parseNodeKey(agentDirectory(run, current));
+      if (!reattach && !recoveringMachineReceipt) {
         delete current.sessionId;
         delete current.afterIdleId;
         delete current.submitted;
+        delete current.turnAttempt;
         current.state = 'queued';
       }
       return work(run, execution, current, { prompt, options, forkFromSessionId, counted, reattach });
@@ -209,7 +270,7 @@ export const createAgentRunner = ({ agentSessions, answerSlots, persist, announc
 
     let reused = findCarried(run, key);
     if (reused && options.id && reused.sessionId
-      && await agentSessions.sessionGone({ directory: run.directory, sessionId: reused.sessionId, signal: execution.controller.signal })
+      && await agentSessions.sessionGone({ directory: agentDirectory(run, reused), sessionId: reused.sessionId, signal: execution.controller.signal })
       && !execution.controller.signal.aborted) {
       dropCarried(run, reused);
       reused = undefined;
@@ -234,6 +295,7 @@ export const createAgentRunner = ({ agentSessions, answerSlots, persist, announc
       callName: options.id,
       state: 'queued',
     };
+    if (options.target?.kind === 'auto') record.chosenByAuto = true;
     run.agents.push(record);
     const contradiction = options.schema ? findSchemaContradiction(options.schema) : null;
     if (contradiction) {

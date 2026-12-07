@@ -96,6 +96,12 @@ Todo agente de um workflow roda no modelo da sua sessão, a menos que o script i
 
 No máximo 8 agentes trabalham ao mesmo tempo, e uma execução inicia no máximo 200 agentes somando todas as suas tentativas.
 
+## Executar agentes em outras máquinas
+
+[Adicione a máquina](/pt-br/remote-instances/) e [prepare o projeto nela](/pt-br/projects-on-machines/). Use `agent(prompt, { target: { kind: 'node', node: 'studio' } })` com o nome que aparece em **Máquinas**. Com `target: { kind: 'auto' }`, o OpenChamber escolhe a máquina elegível com mais vagas para agentes. Pode escolher este computador. Essa é a **Seleção automática de máquina**.
+
+Use caminhos relativos ao projeto. **Progresso** mostra onde o agente rodou. Omita `target` com `forkFrom`, pois a sessão derivada roda na máquina do agente original.
+
 ## O painel Workflows
 
 O painel **Workflows** na barra lateral direita mostra todos os workflows do projeto. A lista começa pelas execuções que precisam de você (uma aprovação ou uma pergunta) e pelas execuções em andamento, depois vêm os seus workflows salvos e depois o histórico, agrupado por workflow com as cinco execuções mais recentes de cada um e **Mostrar mais** para o restante. O OpenChamber mantém as 500 execuções concluídas mais recentes de cada workflow e remove as concluídas mais antigas desse workflow; execuções ainda em andamento, esperando por você ou cujo relatório ainda não chegou à sessão nunca são removidas. A busca encontra uma execução pelo nome, pela sessão, pelos agentes, pelas perguntas, pelas linhas do log ou pelo resultado. Em um painel largo, a lista fica à esquerda e o botão de lista a esconde; em um estreito, a lista é uma tela própria, e a seta leva você de volta a ela.

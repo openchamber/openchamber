@@ -15,6 +15,7 @@ import { SettingsView } from '@/components/views/SettingsView';
 import { AppLinkConfirmDialog } from '@/components/chat/AppLinkConfirmDialog';
 import { SnippetQuickCreateDialog } from '@/components/snippets/SnippetQuickCreateDialog';
 import { GlobalQuestionDialogs } from '@/components/layout/GlobalQuestionDialogs';
+import { useOnMachineCheckoutReveal } from '@/hooks/useMachineCheckoutNavigation';
 import { OpenCodeTrustDialog } from '@/components/projects/OpenCodeTrustDialog';
 import { SpaceAccessDialog } from '@/components/session/spaces/SpaceAccessDialog';
 import { SpaceActionsSheet, SpaceDeleteDialog } from '@/components/session/spaces/SpaceActions';
@@ -27,6 +28,7 @@ import { useAuthSessionStore } from '@/lib/runtime-auth-expiry';
 import { registerRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { MobileToaster } from './MobileToaster';
+import { usePwaInstallPrompt } from '@/hooks/usePwaInstallPrompt';
 import { usePushVisibilityBeacon } from '@/hooks/usePushVisibilityBeacon';
 import { useKeepScreenAwake } from '@/hooks/useKeepScreenAwake';
 import { useRouter } from '@/hooks/useRouter';
@@ -73,13 +75,15 @@ import { toast } from '@/components/ui';
 
 import { SyncAppEffects } from './AppEffects';
 import { BusyDots } from '@/components/ui/busy-dots';
-import { MobileConnectionWelcome, type MobileConnectionNotice } from './MobileConnectionWelcome';
+import { MobileAccountSheets } from './MobileAccountSheets';
+import type { MobileConnectionNotice } from './MobileConnectionWelcome';
+import { MobileDisconnectedHome } from './MobileOfflinePages';
 import { MobileHeader } from './MobileHeader';
 import { MobileInstancesSurface } from './MobileInstancesSurface';
 import { MobileSessionsSheet } from './MobileSessionsSheet';
 import { MobileFullscreenSurface } from './MobileFullscreenSurface';
 import { fileNameOf, sessionLineage } from './mobileFileRequest';
-import { connectMobileSettingsNavigation } from './mobileSettingsNavigation';
+import { connectMobileSettingsNavigation, MOBILE_SETTINGS_PAGES } from './mobileSettingsNavigation';
 import { UsageStatsView } from '@/components/views/usage/UsageStatsView';
 import { ArchiveSessionsView } from '@/components/views/ArchiveView';
 import { MobileSourceBoard } from '@/components/sourceBoard/SourceBoardView';
@@ -95,7 +99,7 @@ import { phoneGuestPanelModes } from '@/lib/guests/phone';
 import { useGuestsStore } from '@/lib/guests/store';
 import { isPluginContextPanelMode, pluginModeFromId } from '@/lib/surfaces/modes';
 import { MobileAppScope, type MobileAppActions } from './MobileAppScope';
-import { autoConnectLastInstance, getAutoConnectTargetLabel, logMobileConnectEvent, reprobeActiveConnection, suppressAutoConnectUntilManualConnect, switchToSavedInstance, type AutoConnectOutcome } from './mobileConnections';
+import { autoConnectLastInstance, getAutoConnectTargetLabel, logMobileConnectEvent, reprobeActiveConnection, suppressAutoConnectUntilManualConnect, type AutoConnectOutcome } from './mobileConnections';
 import { isCapacitorMobileApp, useAndroidParentSessionBack, useMobileBackHandlers, useMobileWebBackButton, useNativeMobileChrome, useNativeMobileLifecycle } from './mobileNativeChrome';
 import { reconnectAppForTransportSwitch, resetAppForRuntimeEndpointChange } from './runtimeEndpointReset';
 import { useAppFontEffects } from './useAppFontEffects';
@@ -119,34 +123,6 @@ import { ReceivedPagePanel } from '@/components/chat/sharePages/received/Receive
 import { focusChatInput } from '@/components/chat/composer/editor/dom';
 import { isSharedPagesSurfaceShown } from '@/components/chat/sharePages/sharedPagesShown';
 
-const MOBILE_SETTINGS_PAGES = [
-  'general',
-  'isolated-spaces',
-  'appearance',
-  'chat',
-  'notifications',
-  'sessions',
-  'routing',
-  'projects',
-  'git',
-  'magic-prompts',
-  'snippets',
-  'behavior',
-  'agents',
-  'commands',
-  'mcp',
-  'plugins',
-  'skills.installed',
-  'skills.catalog',
-  'providers',
-  'web-search',
-  'usage',
-  'voice',
-  'integrations',
-  'extensions',
-  'about',
-] as const;
-
 type MobileAppProps = {
   apis: RuntimeAPIs;
 };
@@ -157,7 +133,11 @@ const PluginPane = React.lazy(() => import('@/components/layout/PluginPane').the
 
 type MobileSurface = 'archive' | 'board' | 'overview' | 'instances' | 'scheduled' | 'settings' | 'update' | 'usage';
 
-const MobileShell: React.FC<{ onActiveConnectionDeleted: () => void }> = ({ onActiveConnectionDeleted }) => {
+const MobileShell: React.FC<{
+  activeSurface: MobileSurface | null;
+  setActiveSurface: React.Dispatch<React.SetStateAction<MobileSurface | null>>;
+  onActiveConnectionDeleted: () => void;
+}> = ({ activeSurface, setActiveSurface, onActiveConnectionDeleted }) => {
   const { t, direction } = useI18n();
   useTerminalSessionKeepalive();
   const [sessionsSheetOpen, setSessionsSheetOpen] = React.useState(false);
@@ -170,7 +150,6 @@ const MobileShell: React.FC<{ onActiveConnectionDeleted: () => void }> = ({ onAc
   React.useEffect(() => {
     if (runOverviewOpen) setSessionsSheetOpen(false);
   }, [runOverviewOpen]);
-  const [activeSurface, setActiveSurface] = React.useState<MobileSurface | null>(null);
   const [workspaceOpen, setWorkspaceOpen] = React.useState(false);
   const [workspaceTab, setWorkspaceTab] = React.useState<MobileWorkspaceTab>(() => {
     const { mobileWorkspaceTabOrder, mobileWorkspaceHiddenTabs } = useUIStore.getState();
@@ -211,11 +190,11 @@ const MobileShell: React.FC<{ onActiveConnectionDeleted: () => void }> = ({ onAc
   const closeSurface = React.useCallback(() => {
     setActiveSurface(null);
     setOpenPlan(null);
-  }, []);
+  }, [setActiveSurface]);
 
   const openSurface = React.useCallback((surface: MobileSurface) => {
     setActiveSurface(surface);
-  }, []);
+  }, [setActiveSurface]);
 
   const closeWorkspace = React.useCallback(() => {
     setWorkspaceOpen(false);
@@ -239,6 +218,11 @@ const MobileShell: React.FC<{ onActiveConnectionDeleted: () => void }> = ({ onAc
   const [sidebarOpen, setSidebarOpen] = React.useState(() => {
     const layout = readTabletLayout();
     return layout.roomyForPanels || layout.roomyForOnePanel;
+  });
+  useOnMachineCheckoutReveal(() => {
+    closeSurface();
+    if (isTabletLayout) setSidebarOpen(true);
+    else setSessionsSheetOpen(true);
   });
 
   const toggleSidebar = React.useCallback(() => {
@@ -851,6 +835,7 @@ function MobileAppContent({ apis }: MobileAppProps) {
   });
   const [connectionEpoch, setConnectionEpoch] = React.useState(0);
   const [runtimeEndpointEpoch, setRuntimeEndpointEpoch] = React.useState(0);
+  const [activeSurface, setActiveSurface] = React.useState<MobileSurface | null>(null);
   const [showConnectionRecovery, setShowConnectionRecovery] = React.useState(false);
   const [autoConnectPhase, setAutoConnectPhase] = React.useState<'pending' | 'attempting' | 'done'>('pending');
   const [autoConnectNotice, setAutoConnectNotice] = React.useState<MobileConnectionNotice | null>(null);
@@ -1001,6 +986,7 @@ function MobileAppContent({ apis }: MobileAppProps) {
         return;
       }
       resetAppForRuntimeEndpointChange(detail);
+      setActiveSurface(null);
       setRuntimeEndpointEpoch((epoch) => epoch + 1);
       setConnectionEpoch((epoch) => epoch + 1);
     });
@@ -1163,8 +1149,9 @@ function MobileAppContent({ apis }: MobileAppProps) {
   useNativePushRegistration({ enabled: isNativeMobileApp && isConnected });
   useKeepScreenAwake(isConnected);
   useNativeWidgetSync({ enabled: isNativeMobileApp && isConnected && isInitialized });
-  useDeepLinkSource({ ready: isNativeMobileApp && isConnected && isInitialized, switchToServer: switchToSavedInstance });
+  useDeepLinkSource({ ready: isNativeMobileApp && isConnected && isInitialized });
   const fontsReady = useFontsReady();
+  usePwaInstallPrompt(fontsReady && isInitialized && isConnected && activeSurface !== 'settings');
 
   const isReconnecting = !isConnected && connectionPhase === 'reconnecting';
 
@@ -1222,14 +1209,7 @@ function MobileAppContent({ apis }: MobileAppProps) {
         </main>
       );
     }
-    return (
-      <>
-        <MobileConnectionWelcome
-          onConnected={() => setConnectionEpoch((value) => value + 1)}
-          notice={autoConnectNotice}
-        />
-      </>
-    );
+    return <MobileDisconnectedHome onConnected={() => setConnectionEpoch((value) => value + 1)} notice={autoConnectNotice} />;
   }
 
   if (!isConnected && !isReconnecting) {
@@ -1260,7 +1240,7 @@ function MobileAppContent({ apis }: MobileAppProps) {
               <SyncAppEffects backgroundWorkEnabled={isInitialized} />
               <OpenCodeUpdateToast />
               <MobileAppUpdateToast />
-              <MobileShell onActiveConnectionDeleted={() => {
+              <MobileShell activeSurface={activeSurface} setActiveSurface={setActiveSurface} onActiveConnectionDeleted={() => {
                 suppressAutoConnectUntilManualConnect();
                 switchRuntimeEndpoint({ apiBaseUrl: '', clientToken: null, runtimeKey: MOBILE_DISCONNECTED_RUNTIME_KEY });
                 setConnectionEpoch((value) => value + 1);
@@ -1271,6 +1251,7 @@ function MobileAppContent({ apis }: MobileAppProps) {
               <OpenCodeTrustDialog />
               {isolatedSpacesEnabled ? <><SpaceAccessDialog /><SpaceActionsSheet /><SpaceApplyDialog /><SpaceDeleteDialog /><SpaceSetupOutputDialog /></> : null}
               <MobileToaster />
+              <MobileAccountSheets />
               {isInitialized ? <ConfigUpdateOverlay /> : null}
             </div>
           </TooltipProvider>

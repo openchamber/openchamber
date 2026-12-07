@@ -14,6 +14,8 @@ import type { ProjectEntry } from '@/lib/api/types';
 import { git } from '@/lib/gitApi';
 import { listedLinkedWorktrees } from '@/lib/worktrees/readOnlySessionAssociation';
 import { checkoutHoldsDirectory } from '@/lib/worktrees/worktreePaths';
+import { isMachineWorktreeOf, machineCheckoutOf } from '@/lib/locations/machineCheckout';
+import { nodeIdOfLocation } from '@/lib/locations/location';
 
 export const isSessionAdmitted = (directory: string | null | undefined): boolean => isSessionDirectoryAdmitted(
   directory, useProjectsStore.getState().projects, useSessionUIStore.getState().availableWorktreesByProject,
@@ -67,11 +69,15 @@ export const resolveProjectRefForWorktreeDirectory = (directory: string | null, 
   const projects = useProjectsStore.getState().projects;
   if (projectId) {
     const project = projects.find((entry) => entry.id === projectId);
-    if (project?.path) return { id: project.id, path: project.path };
+    if (project?.path) return { id: project.id, path: machineCheckoutOf(directory, project.path) ?? project.path };
   }
   const resolved = resolveProjectForSessionDirectory(projects, useSessionUIStore.getState().availableWorktreesByProject, directory);
   return resolved?.path ? { id: resolved.id, path: resolved.path } : null;
 };
+
+export const isMachineWorktreeOfProject = (directory: string | null, projectId: string | null | undefined): boolean => (
+  isMachineWorktreeOf(directory, useProjectsStore.getState().projects.find((entry) => entry.id === projectId)?.path)
+);
 
 export const withAdmittedLineage = (sessionId: string, directory: string | null): string | null => (
   directory && !isSessionAdmitted(directory) ? admittedLineageDirectory(sessionId) ?? directory : directory
@@ -250,7 +256,8 @@ export const subscribeSessionAdmission = (): (() => void) => {
       }
     }
     const selectedRecord = ui.currentSessionId ? records.get(ui.currentSessionId) : null;
-    const selectedDirectory = selectedRecord ? resolveGlobalSessionDirectory(selectedRecord) : ui.currentSessionDirectory;
+    const selectedDirectory = selectedRecord && !nodeIdOfLocation(ui.currentSessionDirectory)
+      ? resolveGlobalSessionDirectory(selectedRecord) : ui.currentSessionDirectory;
     if (ui.currentSessionId && selectedDirectory && !isSessionAdmitted(selectedDirectory) && !nestedSessionProject(ui.currentSessionId, selectedDirectory) && !admittedLineageDirectory(ui.currentSessionId)) {
       const id = ui.currentSessionId;
       ui.setCurrentSession(null);

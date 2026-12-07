@@ -12,6 +12,8 @@ export type DispatchedSessionResult = {
   state: DispatchedSessionState
   status?: DispatchedSessionStatus
   title?: string
+  machine?: { id?: string; name: string }
+  chosenByAuto?: true
   output: string
   reportedAt: number
 }
@@ -22,9 +24,21 @@ const metadataSchema = z.object({
   state: z.enum(["completed", "error", "cancelled"]),
   status: z.enum(["done", "waiting", "needs-decision", "failed"]).optional().catch(undefined),
   title: z.string().optional(),
+  origin: z.object({ kind: z.literal("node"), id: z.string().min(1), name: z.string() }).optional().catch(undefined),
+  chosenByAuto: z.literal(true).optional().catch(undefined),
 })
 
 const ENVELOPE = /^\s*<openchamber-session\b[^>]*>\n?([\s\S]*?)\n?<\/openchamber-session>\s*$/
+const MACHINE_ATTRIBUTE = /^\s*<openchamber-session\b[^>]*\smachine="([^"]*)"/
+const ENTITIES = new Map([["&amp;", "&"], ["&quot;", "\""], ["&lt;", "<"], ["&gt;", ">"]])
+
+const unescapeAttribute = (value: string) => value.replace(/&(?:amp|quot|lt|gt);/g, (entity) => ENTITIES.get(entity) ?? entity)
+
+const machineOf = (origin: z.infer<typeof metadataSchema>["origin"], text: string): DispatchedSessionResult["machine"] => {
+  if (origin) return { id: origin.id, name: origin.name }
+  const attribute = MACHINE_ATTRIBUTE.exec(text)?.[1]
+  return attribute ? { name: unescapeAttribute(attribute) } : undefined
+}
 
 export function readDispatchedSessionResult(message: Message): DispatchedSessionResult | undefined {
   if (message.role !== "synthetic") return undefined
@@ -36,6 +50,8 @@ export function readDispatchedSessionResult(message: Message): DispatchedSession
     state: parsed.data.state,
     status: parsed.data.status,
     title: parsed.data.title,
+    machine: machineOf(parsed.data.origin, message.text),
+    ...(parsed.data.chosenByAuto ? { chosenByAuto: true } : {}),
     output: envelope ? envelope[1] : message.text,
     reportedAt: message.time.created,
   }

@@ -25,6 +25,8 @@ const { useGlobalSessionsStore } = await import('@/stores/useGlobalSessionsStore
 const { useSessionUIStore } = await import('@/sync/session-ui-store');
 const { useUIStore } = await import('@/stores/useUIStore');
 const { formatShortcutForDisplay } = await import('@/lib/shortcuts');
+const { parseNodeMarks, useNodesStore } = await import('@/lib/locations/nodes-store');
+const { closeMachineWorkDialog, useMachineWorkDialogs } = await import('@/components/machine-work/machineWorkDialogState');
 const { HeaderSessionActionsMenuItems } = await import('./HeaderSessionActionsMenuItems');
 const initialSessions = useGlobalSessionsStore.getState();
 const initialUI = useSessionUIStore.getState();
@@ -87,13 +89,13 @@ afterAll(async () => {
   }
 });
 
-const renderMenu = async () => {
+const renderMenu = async (menuSlots = slots) => {
   await act(async () => root.render(
     <I18nProvider>
       <HeaderSessionActionsMenuItems
         sessionId="target"
         open={false}
-        slots={slots}
+        slots={menuSlots}
         onRename={noop}
         onExport={noop}
         onMoveSession={noop}
@@ -103,6 +105,50 @@ const renderMenu = async () => {
     </I18nProvider>,
   ));
 };
+
+test('lists machines under Move to and opens setup only when the project is missing', async () => {
+  const here = '0123456789ab';
+  const missing = '0123456789ac';
+  const marks = parseNodeMarks([
+    { id: here, name: 'Studio', reach: 'online', state: 'complete', projects: [{ directory: `/nodes/${here}/repo`, path: '/repo', hubProjectDirectory: '/workspace' }] },
+    { id: missing, name: 'Workshop', reach: 'online', state: 'complete' },
+  ]);
+  if (!marks) throw new Error('Missing machine marks');
+  const previousNodes = useNodesStore.getState();
+  useGlobalSessionsStore.getState().upsertSession(session('target'));
+  useNodesStore.getState().applyMarks(marks);
+  const moveSlots: SessionMenuSlots = {
+    ...slots,
+    Sub: ({ children }: React.PropsWithChildren) => <div data-submenu>{children}</div>,
+    SubTrigger: (props: React.ComponentProps<'button'>) => <button type="button" {...props} />,
+    SubContent: (props: React.ComponentProps<'div'>) => <div {...props} />,
+  };
+  try {
+    await renderMenu(moveSlots);
+    const move = [...document.querySelectorAll('button')].find((button) => button.textContent === 'Move to');
+    const machines = move?.closest('[data-submenu]')?.querySelector('[role="group"][aria-label="Other machines"]');
+    const rows = [...(machines?.querySelectorAll('button') ?? [])];
+    expect(rows.map((row) => row.textContent)).toEqual(['Studio', 'Workshopproject not there yet']);
+    expect(document.body.textContent).not.toContain('Move to a machine');
+    await act(async () => rows[0]?.click());
+    expect(useMachineWorkDialogs.getState().open).toMatchObject({ kind: 'move-session', machineId: here, sessionId: 'target' });
+    await act(async () => rows[1]?.click());
+    expect(useMachineWorkDialogs.getState().open).toMatchObject({ kind: 'use-project', directory: '/workspace', machineId: missing, next: { kind: 'move', sessionId: 'target' } });
+    await act(async () => {
+      const remote = session('target');
+      useGlobalSessionsStore.getState().upsertSession({ ...remote, directory: `/nodes/${here}/repo`, time: { ...remote.time, updated: 2 } });
+    });
+    const targets = [...document.querySelectorAll<HTMLButtonElement>('[role="group"][aria-label="Other machines"] button')];
+    expect(targets.map((row) => row.textContent)).toEqual(['This computer', 'Workshop']);
+    await act(async () => targets[0]?.click());
+    expect(useMachineWorkDialogs.getState().open).toMatchObject({ kind: 'move-session', source: here, machineId: 'local', sessionId: 'target' });
+  } finally {
+    await act(async () => {
+      closeMachineWorkDialog();
+      useNodesStore.setState(previousNodes);
+    });
+  }
+});
 
 // The archive item is the one before Delete; it reads Archive or Restore.
 const retentionButton = (): HTMLButtonElement | null => [...document.querySelectorAll('button')]

@@ -1,34 +1,56 @@
 import { create } from 'zustand';
 
 import { isVSCodeRuntime } from '@/lib/desktop';
+import { phoneAccountsOn } from '@/lib/account/phoneAccountSwitch';
 import { subscribeOpenchamberEvents } from '@/lib/openchamberEvents';
-import { fetchReceivedPages, type ReceivedPageItem } from '@/lib/received-pages/api';
+import { fetchReceivedPages, type ReceivedPageItem, type ReceivedPageSender } from '@/lib/received-pages/api';
 import { getRuntimeKey, subscribeRuntimeEndpointWillChange } from '@/lib/runtime-switch';
 import { isSharingTurnedOff } from '@/lib/share-pages/api';
+import { afterDelay } from '@/lib/timing/afterDelay';
+import { takesAnswerNow } from './status';
+
+type WaitingReceivedPage = ReceivedPageItem & { sender: ReceivedPageSender };
 
 type ReceivedPagesState = {
   pages: ReceivedPageItem[] | null;
+  waitingForAnswer: WaitingReceivedPage[];
   error: string | null;
   turnedOff: boolean;
 };
 
-export const useReceivedPagesStore = create<ReceivedPagesState>()(() => ({ pages: null, error: null, turnedOff: false }));
+const emptyFeed: ReceivedPagesState = { pages: null, waitingForAnswer: [], error: null, turnedOff: false };
+export const useReceivedPagesStore = create<ReceivedPagesState>()(() => emptyFeed);
 
 let sequence = 0;
 let feedKey: string | null = null;
 let stopFeed: (() => void) | null = null;
+let cancelExpiry: (() => void) | undefined;
+
+const publishPages = (pages: ReceivedPageItem[] | null, turnedOff: boolean, error: string | null = null) => {
+  cancelExpiry?.();
+  const now = Date.now();
+  const waitingForAnswer = (pages ?? []).filter((page): page is WaitingReceivedPage =>
+    page.via === 'account' && page.sender !== null && takesAnswerNow(page) && (page.expiresAt === null || page.expiresAt > now));
+  useReceivedPagesStore.setState({ pages, waitingForAnswer, error, turnedOff });
+
+  const expiresNext = waitingForAnswer.reduce((next, page) => Math.min(next, page.expiresAt ?? Infinity), Infinity);
+  cancelExpiry = expiresNext < Infinity
+    ? afterDelay(Math.min(expiresNext - now, 2_147_483_647), () => {
+      publishPages(pages, turnedOff, useReceivedPagesStore.getState().error);
+    })
+    : undefined;
+};
 
 const reload = async () => {
   const request = ++sequence;
   try {
     const pages = await fetchReceivedPages();
-    if (request === sequence) useReceivedPagesStore.setState({ pages, error: null, turnedOff: false });
+    if (request === sequence) publishPages(pages, false);
   } catch (error) {
     if (request !== sequence) return;
     const failure = error instanceof Error ? error : new Error(String(error));
-    useReceivedPagesStore.setState(isSharingTurnedOff(failure)
-      ? { pages: [], error: null, turnedOff: true }
-      : { error: failure.message });
+    if (isSharingTurnedOff(failure)) publishPages([], true);
+    else useReceivedPagesStore.setState({ error: failure.message });
   }
 };
 
@@ -39,7 +61,7 @@ export const ensureReceivedPagesFeed = (enterpriseMode: boolean) => {
   stopFeed?.();
   feedKey = key;
   sequence += 1;
-  useReceivedPagesStore.setState({ pages: null, error: null, turnedOff: false });
+  publishPages(null, false);
   void reload();
   let connected = false;
   const stopEvents = subscribeOpenchamberEvents((event) => {
@@ -53,13 +75,24 @@ export const ensureReceivedPagesFeed = (enterpriseMode: boolean) => {
     stopFeed?.();
     stopFeed = null;
     feedKey = null;
+    sequence += 1;
+    publishPages(null, false);
   });
+  let stopPhone = () => {};
+  if (phoneAccountsOn()) {
+    void import('@/lib/account/phonePagesNative').then(({ phonePages }) => {
+      if (feedKey !== key) return;
+      stopPhone = phonePages().subscribe(() => { void reload(); });
+    });
+  }
   stopFeed = () => {
     stopEvents();
     stopSwitch();
+    stopPhone();
   };
 };
 
 export const hasReceivedPages = (state: ReceivedPagesState): boolean => !state.turnedOff && (state.pages?.length ?? 0) > 0;
+export const countWaitingReceivedPages = (state: ReceivedPagesState): number => state.waitingForAnswer.length;
 
 export const reloadReceivedPages = () => { void reload(); };

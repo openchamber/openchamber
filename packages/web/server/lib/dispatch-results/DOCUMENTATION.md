@@ -18,7 +18,12 @@ terminal has no session to deliver into.
 
 - `runtime.ts` — `createDispatchResultsRuntime(...)`: pending entries,
   persistence, the delivery loop, event handling; plus the pure
-  `readDispatchOutcome` and `buildDispatchResultMessage`. The runtime returns
+  `readDispatchOutcome`. `message.ts` holds `buildDispatchResultMessage`, the
+  one builder of the `<openchamber-session>` block for a local child and for a
+  machine's (`machine="<name>"` and `metadata.origin` when a hub delivers it),
+  `createMessageId` and `escapeAttribute`; `runtime.ts` re-exports them.
+  `remote-owner.ts` is the owner key and the outbox write for a child another
+  machine's hub owns (*Children a hub on another machine owns*). The runtime returns
   `pending()` (entries oldest first) and `flush()` (the queued write) for tests
   and diagnostics. Workflow runs
   (`../workflows`) reuse `readDispatchOutcome` to tell when an agent's turn
@@ -27,6 +32,17 @@ terminal has no session to deliver into.
   `readDispatchOutcome(..., { withText: true })`, which takes the text from
   the newest reply of the turn that has any, and mints its ids with
   `createMessageId`.
+
+Remote followers created with ownership are registered as followers before
+their first tick. An ownership change schedules a check that survives busy
+events, so Take over can send its final cancellation during the user's next
+turn. The follower persists the cancellation ID and payload before writing
+the outbox. Deletion and a standalone one-turn result also mark the outbox
+entry final so the hub can stop collecting.
+When no follower exists, the metadata write detects the removed remote owner
+and writes the same final cancellation after OpenCode accepts the change.
+This lets the hub close its delegation without waking the parent that opted
+out of results.
 - `report.ts` — the status a child states (`metadata.openchamber.report`): its
   schema and limits. The tool that writes it is
   `../openchamber-control/session-report.ts`.
@@ -165,12 +181,14 @@ parent runs says itself whether it is done or waiting (*Delivery by status*).
   A failure or stop says so ("The session failed: …", "stopped before it
   finished") and keeps any last reply; an empty completed answer says it had
   no text, never silence.
-- `metadata`: `{ source: 'openchamber-session', sessionID, state, status?, title? }`,
+- `metadata`: `{ source: 'openchamber-session', sessionID, state, status?, title?, origin?, chosenByAuto? }`,
   `state` one of `completed`, `error`, `cancelled`: how the turn ended.
   `status` is what the child reported (`done`, `waiting`, `needs-decision`,
   `failed`) and is absent when it reported nothing. The UI reads it in
   `packages/ui/src/lib/opencode/dispatched-session.ts` and renders a compact
-  "Session finished: <title>" row that opens to the answer.
+  "Session finished: <title>" row that opens to the answer. Its separate
+  place label uses `origin` for a named machine and `chosenByAuto` to show
+  how the placement was picked.
 - `delivery: 'steer'`: a parent that is busy reads it at its next step, the
   way OpenCode delivers a subagent report; an idle one is woken by `resume`.
   A parent waiting on a page or a secret card reads it right after the user's
@@ -222,6 +240,10 @@ that is refused and the tool says no result is coming. An entry stored before
 `targetIdleId` existed settles its delivery and keeps following from the newest
 idle record. A session the parent only sent a prompt to, one
 the user talks to, keeps the one-answer entry.
+
+## Children a hub on another machine owns
+
+A session a hub started here (`metadata.openchamber = { kind: 'operator-child', remoteOwner: { hub, hubLabel, sessionId } }`, no `parentID`) is followed the same way; its entry carries `remoteOwner: { hub, hubLabel }` and `parentSessionId` is the hub's session id. Its owner is compared by key (`remote:<hub>:<session>`), never as a local session id, so a local session with the same id deleted here drops nothing and a local delivery never reaches it. Only delivery differs: the minted message goes to the outbox (`../node-self/outbox.ts`) under the entry's `messageId`, with `recipient: { kind: 'session', sessionId }`, `wake` (not for a silent entry) and the hub's server id. The crash order is the local one: the follower persists the minted id and the exact outgoing message, then writes the outbox entry (a repeated id changes nothing), and only then advances its cursor and clears `outgoing`, so a server stopped before or after the outbox write sends the result once. A metadata change that removes the owner schedules reconciliation even when the session is idle. Take over writes one last `cancelled` entry marked `final`, then stops; archiving drops the follower without that notice. Registration happens before prompt admission, and a failed admission unregisters the follower. Known residual: when the user takes the child over and starts a turn at once, the busy turn postpones the takeover notice until that turn ends.
 
 ### Why writers merge entry changes under a lock
 

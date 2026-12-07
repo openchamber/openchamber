@@ -146,6 +146,23 @@ describe('global blocking requests index', () => {
     expect(bySession().get('s2')?.permissions.map((p) => p.id)).toEqual(['p2', 'p9']);
   });
 
+  test('a machine session takes the requests the hub still holds for it, and keeps the pages its machine owns', async () => {
+    const machine = '/nodes/a1b2c3d4e5f6/home/me/repo';
+    applyWaitingPageEvent({ type: 'openchamber.page-waiting', properties: { sessionID: 'm2', directory: machine, page: { id: 'call_1', title: 'Pick' } } }, () => machine);
+    await readHostBlockingRequestsSnapshot(async () => ({
+      sessions: {},
+      pending: {
+        m1: { permissions: [permission('p1', 'm1')], forms: [form('q1', 'm1')], pages: [] },
+        m2: { permissions: [], forms: [], pages: [] },
+      },
+      complete: true,
+      serverTime: 0,
+    }), () => machine);
+
+    expect(bySession().get('m1')).toEqual({ directory: machine, permissions: [permission('p1', 'm1')], forms: [form('q1', 'm1')], pages: [] });
+    expect(bySession().get('m2')?.pages.map((page) => page.id)).toEqual(['call_1']);
+  });
+
   test('a partial entry still takes the missing form and permission from the host, minus one settled during the read', async () => {
     applyGlobalBlockingRequestEvents('/far', [formCreated(form('q1', 's1'))]);
     await readHostBlockingRequestsSnapshot(async () => {
@@ -159,6 +176,25 @@ describe('global blocking requests index', () => {
 
     expect(bySession().get('s1')?.permissions.map((p) => p.id)).toEqual(['p1']);
     expect(bySession().get('s1')?.forms.map((f) => f.id)).toEqual(['q1', 'q2']);
+  });
+
+  test('a machine reconnect replaces its requests while keeping live asks and unrelated waits', async () => {
+    const machine = 'a1b2c3d4e5f6';
+    const directory = `/nodes/${machine}/repo`;
+    for (const [where, id] of [[directory, 'm'], ['/repo', 'local'], ['/spaces/abcdefabcdef/repo', 'space'], ['/nodes/ffffffffffff/repo', 'other']]) {
+      applyGlobalBlockingRequestEvents(where, [permissionAsked(permission(`p-${id}`, id)), formCreated(form(`q-${id}`, id))]);
+    }
+    applyWaitingPageEvent({ type: 'openchamber.page-waiting', properties: { sessionID: 'm', directory, page: { id: 'call_1', title: 'Pick' } } }, () => null);
+    const before = bySession();
+    await readHostBlockingRequestsSnapshot(async () => {
+      applyGlobalBlockingRequestEvents(directory, [permissionAsked(permission('p-live', 'm'))]);
+      return hostSnapshot({ m: { permissions: [], forms: [form('q-new', 'm')], pages: [] } })();
+    }, () => null, { all: false, machines: new Set([machine]) });
+
+    expect(bySession().get('m')?.permissions.map(({ id }) => id)).toEqual(['p-live']);
+    expect(bySession().get('m')?.forms.map(({ id }) => id)).toEqual(['q-new']);
+    expect(bySession().get('m')?.pages).toBe(before.get('m')?.pages);
+    for (const id of ['local', 'space', 'other']) expect(bySession().get(id)).toBe(before.get(id));
   });
 
   test('new live requests promote the session and its parent in ordering, while duplicates and seeds do not', async () => {

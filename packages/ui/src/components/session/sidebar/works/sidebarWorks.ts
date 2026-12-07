@@ -1,5 +1,6 @@
 import type { Session } from '@/lib/opencode/model';
 import { normalizePath } from '@/lib/pathNormalization';
+import { movedToOf } from '@/lib/locations/machine-work-api';
 import { isSessionInWork } from '@/lib/sessionWorkMetadata';
 import type { SessionGroup, SessionNode } from '../types';
 import type { ProjectSection } from '../projects/sessionProjectRender';
@@ -17,8 +18,12 @@ export type SidebarWorkIndex = {
 };
 
 export const isGroupWork = (group: SessionGroup): boolean => (
-  !group.isMain && group.isArchivedBucket !== true && (Boolean(group.space) || group.worktree !== null)
+  !group.isMain && group.isArchivedBucket !== true && (Boolean(group.space) || Boolean(group.machine) || group.worktree !== null)
 );
+
+const holdsOwnWorks = (group: SessionGroup): boolean => group.machine?.worktree === false;
+
+export const isOneWork = (group: SessionGroup): boolean => isGroupWork(group) && !holdsOwnWorks(group);
 
 export type SidebarFolderMembership = { folderId: string; projectId: string };
 
@@ -69,7 +74,7 @@ export const buildSidebarWorkIndex = (sections: readonly ProjectSection[]): Side
     const projectId = section.project.id;
     for (const group of section.groups) {
       if (group.isArchivedBucket) continue;
-      if (isGroupWork(group)) {
+      if (isOneWork(group)) {
         const ref: SidebarGroupWorkRef = { kind: 'group', key: worktreeWorkGroupKey(projectId, group), projectId, group };
         groupWorks.push(ref);
         group.sessions.forEach((node) => claim(node, ref));
@@ -125,6 +130,7 @@ export const buildSessionRootIndex = (
 
 const isTrackedInWork = (session: Session, isChatDirectory: (directory: string | null | undefined) => boolean): boolean => (
   !session.parentID && !session.time?.archived && !isChatDirectory(session.directory) && isSessionInWork(session)
+  && movedToOf(session.metadata, session.id) === null
 );
 
 export const orderInWorkWorks = (

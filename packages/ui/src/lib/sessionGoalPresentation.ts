@@ -9,13 +9,13 @@ export const sessionGoalStatusColor: Record<SessionGoalStatus, string> = {
   complete: 'var(--status-success)',
 };
 
-export const sessionGoalStatusLabelKey: Record<SessionGoalStatus, string> = {
+export const sessionGoalStatusLabelKey = {
   active: 'chat.goal.status.active',
   paused: 'chat.goal.status.paused',
   blocked: 'chat.goal.status.blocked',
   budgetLimited: 'chat.goal.status.budgetLimited',
   complete: 'chat.goal.status.complete',
-};
+} satisfies Record<SessionGoalStatus, I18nKey>;
 
 export const sessionGoalMarkLabelKey = {
   active: 'chat.goal.mark.active',

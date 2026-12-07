@@ -21,6 +21,7 @@ import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/icon/Icon';
 import { NewWorktreeDialog } from './NewWorktreeDialog';
 import { useSessionSearchEffects } from './sidebar/shell/useSessionSearchEffects';
+import { useOnMachineCheckoutReveal } from '@/hooks/useMachineCheckoutNavigation';
 import { useNestedSessionDiscovery } from '@/hooks/useNestedSessionDiscovery';
 import { useSessionMultiSelectStore } from '@/stores/useSessionMultiSelectStore';
 import { updateDesktopSettings } from '@/lib/persistence';
@@ -69,6 +70,7 @@ import { resolveProjectRef } from '@/lib/worktreeSessionCreator';
 import type { SearchScope } from '@/lib/search/omniQuery';
 import { effectiveSearchScope, useSearchScopes } from '@/components/search/searchScopes';
 import type { ContentSearchStatus } from '@/hooks/useConversationSearch';
+
 
 const PROJECT_ACTIVE_SESSION_STORAGE_KEY = 'oc.sessions.activeSessionByProject';
 const activeSessionByProjectSchema = z.record(z.string(), z.string().min(1).catch(''));
@@ -158,6 +160,7 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
     setSessionSearchScope('everything');
     clearPhoneSearch?.();
   }, [clearPhoneSearch]);
+  useOnMachineCheckoutReveal(resetSessionSearch);
   const applySessionSearchText = React.useCallback((text: string) => {
     setSessionSearchText(text);
     if (text === '') setSessionSearchScope('everything');

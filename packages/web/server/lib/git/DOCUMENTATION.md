@@ -15,6 +15,7 @@ This module provides Git repository operations for the web server runtime, inclu
   - `network-operation-plan.js`: strict, immutable plans for push, fetch, pull, clone, and checkout hydration.
   - `network-operation-registry.js`: bounded process-local operation state, execution joining, progress steps, cancellation, and terminal retention.
   - `network-operations.js`: transport resolution, Git process ownership, redaction, deadlines, clone checkout copying, cleanup, and execution.
+  - `managed-transport.ts`: the environment, config resets and SSH key wiring of a managed transfer, shared by planned operations and `remote-credential.ts`.
    - `transport-config.js`: bounded effective Git transport and checkout-hydration configuration hashing for repository authority.
    - `submodule-discovery.js`, `lfs-discovery.js`, and `discovery-endpoint.js`: bounded pure parsers for committed checkout metadata and endpoint resolution.
   - `contributor-provenance-storage.js`: strict bounded persistence for contributor-fork worktree identity and push-safety authority.
@@ -308,6 +309,7 @@ A stale status row can outlive its repository. Returning empty contents would re
 - Commit integration is local-only: it may fast-forward to an existing local upstream ref, but never fetches implicitly. Refresh remote-tracking refs through an explicit planned Fetch operation before integration when current remote state is required.
 - Commit integration cherry-picks in a detached temporary worktree and moves the target branch once, at the end, only if it is still at the commit the integration started from. It never claims a branch, resets a checkout, or removes a worktree it did not create. A conflict, or a publish that is refused while continuing, keeps the temporary worktree: the resolved commits exist only there until `continueIntegrate` publishes them or `abortIntegrate` drops them. `isIntegrateInProgress` therefore stays true after a pick is committed.
 - Ordinary worktree validation and creation from a remote branch that has no local remote-tracking ref fetch that single branch first (`git fetch <remote> +refs/heads/<branch>:refs/remotes/<remote>/<branch>`), because the branch list offers never-fetched remote branches. A failed fetch reports `Remote branch not found`. Upstream setup is local-only. Contributor worktrees retain their dedicated managed transfer and checkout-hydration operations and never take this fetch.
+- A satellite's default worktree carries a server-only resolved commit because its own fetch already verified the source. Worktree validation checks that commit locally, and creation uses it without another source fetch or a local-branch fallback. The tracking ref remains available for branch parent and upstream metadata.
 - `getUnpushedBranchCounts(directory, branchNames)`: Count commits ahead of each locally known upstream for up to five supplied local branches. This reads local refs only and omits branches without an upstream.
 - `createBranch(directory, branchName, options)`: Create and checkout a new branch.
 - `checkoutBranch(directory, branchName)`: Checkout an existing branch. A remote-tracking name (`origin/main`, or the `remotes/`-prefixed form) resolves to the local branch of that name, created with `--track` when it does not exist yet, because the branch selector offers remote branches as places to work rather than commits to inspect — a literal checkout of the remote ref would detach HEAD. A local branch whose own name looks like a remote ref wins over that resolution. Any other name goes to git as a ref only (`git checkout <name> --`): git still creates a tracking branch for a name that only one remote has, and fails with `invalid reference` when nothing matches. Without the `--`, git reads such a name as a path and restores that file or folder from the index, discarding its unstaged edits while the checkout reports success. A name starting with `-` is rejected before git runs: git never names a branch that way, and `--` would become the separator and turn the next `--` into a path. The returned `branch` is the branch that was actually checked out, which callers should report instead of the requested name.
@@ -325,7 +327,7 @@ Whether publishing worked is read from the branch tip, because a failing post-me
 
 `integrate-checkouts.ts` writes `openchamber-integrate` into the checkout's Git administration folder, and `getWorktrees` (and the VS Code listing) reports such a checkout with `integrateCheckout: true`. A match on the name or location would also hide a worktree the user made there. A list of paths in the data folder would outlive the checkout and hide a later worktree at the same path; Git deletes the file together with the checkout. The path counts as marked while the checkout is being created, so no listing sees it bare. Callers that resolve a path to its checkout (file access, session naming) need the row, so it is flagged and clients leave it out.
 
-The file is also the conflict itself: everything Continue and Abort need, so any client restores it (`POST /api/git/integrate/conflicts`) and the browser keeps nothing. A row is hidden exactly when that list offers its conflict. A record that does not parse, a missing checkout or repository folder, or a run that died before its first conflict leaves the row visible, because nothing else in the app could remove the checkout then. A disk that does not answer is none of those: the row stays hidden, the list offers the conflict with the reason as its message, Continue and Abort refuse, and the file stays. A list that could not be read fails instead of answering empty, and the next status read that finds everything reachable announces a worktree change so clients read it again. A running pick counts while its process lives, for at most ten minutes. When Git refuses to remove the checkout, the file goes and the row appears.
+The file is also the conflict itself: everything Continue and Abort need, so any client restores it (`POST /api/git/integrate/conflicts`) and the browser keeps nothing. Every integrate request also names its folder in `?directory=` (the repository root, or the folder the list is for): the hub's dispatcher routes by the query, not the body, so without it a machine's or a space's folder would run git on the hub. A row is hidden exactly when that list offers its conflict. A record that does not parse, a missing checkout or repository folder, or a run that died before its first conflict leaves the row visible, because nothing else in the app could remove the checkout then. A disk that does not answer is none of those: the row stays hidden, the list offers the conflict with the reason as its message, Continue and Abort refuse, and the file stays. A list that could not be read fails instead of answering empty, and the next status read that finds everything reachable announces a worktree change so clients read it again. A running pick counts while its process lives, for at most ten minutes. When Git refuses to remove the checkout, the file goes and the row appears.
 
 #### Why Continue and Abort trust the record and not the client
 
@@ -866,6 +868,8 @@ Managed SSH records live separately in mode-`0600` `git-ssh-credentials.json` un
 
 ### Why keep the encrypted key and a separate OpenCode credential
 
+Account sync's `importCredential` compares the current record under the inventory lock and registers a verified key with its original ID. The importer prepares a private file and optional passphrase before registration, and cleans both up if registration fails. It leaves local key files in place when a synced registration is removed. `importProfile` checks the current profile under the identity lock, preserves its ID and local-only fields, and writes the portable fields through the normal atomic writer.
+
 OpenCode already owns persistent credentials. Keeping a reference avoids a second plaintext secret store in OpenChamber and preserves the original encrypted key bytes. Saved passphrases apply only to app-managed Git actions. Terminal and agent-run Git commands use the repository's persistent `core.sshCommand`, which does not retrieve saved passphrases. An encrypted managed key therefore cannot authenticate through that terminal path.
 
 ### Why encrypted keys use native Windows OpenSSH
@@ -1150,6 +1154,41 @@ pushes as the identity the repository was given, without a tool of its own.
 OpenChamber offers no managed transfer actions to the agent and does not
 intercept its shell; `gh` and `glab` are its own to run when they are
 installed.
+
+## Managed credential for a remote without a binding
+
+`remote-credential.ts` serves Git runs OpenChamber starts outside planned
+operations on a URL no repository binding names yet: a satellite's clone and
+fetch (`../nodes/satellites-git.ts`) and an extension install with a selected
+identity (`../guests/clone.ts`). `proposeRemoteIdentity` picks the identity the
+clone dialog proposes for that URL (`proposeIdentityForHost` in the shared UI):
+one whose account is on the URL's host, else the default identity
+(`defaultGitIdentityId`), counting only identities whose transport fits the URL
+(an account needs HTTPS, a managed key needs SSH). It does not read an
+instance's separate SSH address, so an account on a self-hosted instance whose
+SSH host differs is matched only as the default identity. No identity, or the
+System one, leaves the run to the person's own Git setup.
+
+A leased run is prepared the way a planned managed transfer is, from
+`managed-transport.ts`: the managed environment (no system or global config,
+no ambient askpass, SSH, proxy, TLS or trace variables), hooks, askpass and
+credential helpers off, no recursive submodule transfer, and for an account
+the isolated home and the reset of every `http.*` and `credential.*` key the
+working directory configures, URL-scoped ones included, so a repository's
+`http.<url>.sslVerify=false` cannot release the token over an unverified
+connection. A managed key runs SSH through `ssh-wrapper.js` with a snapshot of
+the key; an account gets a one-use broker lease. Both are resolved through the
+same credential resolver as planned operations and released after the run.
+These resets travel as `GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_n`/`GIT_CONFIG_VALUE_n`
+rather than `-c key=value`, because Git splits `-c` at the first `=` and a URL
+with `=` in its path would abort the run; planned operations keep their `-c`
+form (`managedHttpsConfigArgs`). A working directory that configures a `url.*`
+rewrite gets no managed credential at all, since the rewrite could send it to
+another host; the run falls back to the person's own Git setup. A satellite
+also refuses the lease when the person's Git (global or system config) rewrites
+the address, and transfers to the remote's configured URL rather than its name. The lease returns its secrets (the
+token, key paths, a stored passphrase, the broker nonce and URL), and the
+caller redacts the run's output with them before it reaches status or logs.
 
 ## Internal Helpers
 

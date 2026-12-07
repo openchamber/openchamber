@@ -285,14 +285,14 @@ memory's tab goes with its tool.
 
 The `pages` surface holds the pages the agents shared that still wait for
 someone's answer (`components/chat/sharePages/WaitingAnswersList.tsx`) and the
-pages other people shared with the user by link
+pages other people shared with the user by link or account
 (`components/chat/sharePages/received/`). It is on the rail while either list
 has anything (`receivedPagesShown`, computed by `sharePages/sharedPagesShown.ts`
 from `waitingAnswersStore.ts` and `receivedPagesStore.ts`), or a tab of it is
 open. Opened with no tab, it shows the list tab (no `targetPath`): the
 waiting pages first under their own caption, each with Open chat and its
 recipients' rows, then every received page, newest
-first, with its title, the link's host (until pages carry a sender's name)
+first, with its title, the sender's name or the link's host,
 and where it stands: not opened (sent without its PIN), waiting for your
 answer, answer sent, read only, expired, withdrawn, locked after wrong PINs,
 already answered elsewhere, or a link that no longer works
@@ -303,7 +303,8 @@ the server's store. Each page tab is a keep-alive pane in
 `ContextSurfacePanes`, mounted the first time it shows, so a form's unsent
 choices survive switching away; the list tab is rendered by the zone and
 remounts. Received pages belong to the server, not a project: a link names
-no folder, so every project lists them all.
+no folder, so every project lists them all. The rail and phone workspace tab
+show a count of account pages still waiting for this person's answer.
 
 On the phone the list is a tab of the workspace drawer (`pages` in
 `lib/mobileWorkspaceTabs.ts`, never stored in the user's order), shown while

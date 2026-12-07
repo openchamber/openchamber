@@ -217,6 +217,7 @@ try {
       install: () => askMain('updater.install'),
       restart: () => askMain('updater.restart'),
     },
+    desktopSshForward: (hostId) => (control.hasMain() ? control.requestMain('sshForward.open', { hostId }, { timeoutMs: 60_000 }) : Promise.resolve(null)),
   });
   port = handle.getPort();
   state = 'ready';

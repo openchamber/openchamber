@@ -112,6 +112,12 @@ export const createProjectIdentityRuntime = (deps: ProjectIdentityDependencies) 
   const identityOf = (projectId: string): ProjectIdentity | null => records.get(projectId)?.identity ?? null;
 
   const projectIdsWithIdentity = (identityId: string) => [...records].filter(([, record]) => record.identity.id === identityId).map(([projectId]) => projectId);
+  const identityIds = () => [...new Set([...records.values()].map(({ identity }) => identity.id))];
+  const listeners = new Set<() => void>();
+  const subscribe = (listener: () => void) => {
+    listeners.add(listener);
+    return () => { listeners.delete(listener); };
+  };
 
   const setAside = async (storageId: string) => {
     const from = path.join(projectsDirPath, storageStemOf(storageId));
@@ -208,10 +214,13 @@ export const createProjectIdentityRuntime = (deps: ProjectIdentityDependencies) 
     for (const [index, project] of listed.entries()) {
       await applyProbe(project, probes[index] ?? null, planned);
     }
-    if (JSON.stringify([...records]) !== before) await persist();
+    if (JSON.stringify([...records]) !== before) {
+      await persist();
+      for (const listener of listeners) listener();
+    }
   });
 
-  return { load, reconcile, storageIdOf, identityOf, projectIdsWithIdentity };
+  return { load, reconcile, storageIdOf, identityOf, projectIdsWithIdentity, identityIds, subscribe, projectIds: () => [...records.keys()] };
 };
 
 export type ProjectIdentityRuntime = ReturnType<typeof createProjectIdentityRuntime>;

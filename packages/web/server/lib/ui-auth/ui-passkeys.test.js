@@ -183,3 +183,17 @@ describe('ui-passkeys rename', () => {
     expect(thrown?.statusCode).toBe(400);
   });
 });
+
+describe('ui-passkeys account binding', () => {
+  it('keeps the account a passkey was added under and reads older passkeys as unbound', () => {
+    const storeFile = createStoreFile([
+      passkey({ id: 'account-key', accountId: 'acc-1', accessEpoch: 3 }),
+      passkey({ id: 'password-key' }),
+    ]);
+    createController(storeFile).renamePasskey(requestFor(), 'password-key', 'Office laptop');
+
+    const stored = JSON.parse(fs.readFileSync(storeFile, 'utf8')).passkeys;
+    expect(stored.find((item) => item.id === 'account-key')).toMatchObject({ accountId: 'acc-1', accessEpoch: 3 });
+    expect(stored.find((item) => item.id === 'password-key')).toMatchObject({ accountId: null, accessEpoch: null });
+  });
+});

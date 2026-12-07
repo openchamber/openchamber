@@ -21,7 +21,10 @@ and what made it fragile per framework.
   machine and pipes each accepted connection through one WebSocket. It lives in
   this package because it needs a WebSocket client the package already depends
   on; the desktop shell drives it over IPC for directly reachable HTTP(S)
-  runtimes.
+  runtimes. The listener itself (`listenTunnel`) takes the dial of one
+  connection as a parameter, so the hub binds the same listener for a machine's
+  dev server with the machine's socket as the dial
+  (`../nodes/preview-listeners.ts`).
 - Relay-only runtimes use `packages/electron/relay-dev-tunnel.mjs` for the local
   listener. Each accepted connection gets an Electron `MessagePort`; the trusted
   renderer carries its bytes through the active E2EE relay. This keeps relay
@@ -91,12 +94,26 @@ and what made it fragile per framework.
   plain loopback URL. On a remote instance that substitution would change which
   machine answers and show local content under a remote address.
 - Closing either end closes the other. A half-open pipe would leave the page
-  waiting on bytes that will never arrive.
-- A dev server inside an isolated space is reached the same way, with a space
-  id: the client dials `/api/spaces/<id>/dev-tunnel`, which the host forwards
-  to the server inside the space, and that server dials the port on its own
-  loopback against its own discovery. A space's tunnel is keyed apart from the
-  host's on the same port. What the desktop does with the page it gets, a
+  waiting on bytes that will never arrive. When the remote end closes normally,
+  the local socket is ended, not destroyed, so bytes still queued for the
+  browser reach it; a browser that never takes them is dropped after 30
+  seconds.
+- The local socket's backpressure reaches the remote end: when a write to the
+  browser is queued, the tunnel reader is paused until the socket drains. A
+  remote end that cannot be paused (a relay socket) is bounded instead: a
+  browser more than 8 MiB behind is dropped, so a stalled tab cannot grow the
+  listener's memory. A connection that ends while the remote end is paused resumes it
+  before asking it to close, so the close handshake is read at once instead of
+  waiting out the WebSocket's 30-second close timeout.
+- A dev server inside an isolated space or on another machine is reached the
+  same way, with an upstream key (`host`, `space:<id>`, `node:<id>`): the
+  client dials `/api/dev-tunnel` with the root of that upstream as its
+  `directory` (`/spaces/<id>`, `/nodes/<id>`), which the host forwards to the
+  server inside the space or joins to the machine's own `/api/dev-tunnel`, and
+  that server dials the port on its own loopback against its own discovery. A
+  space's or a machine's tunnel is keyed apart from the host's on the same
+  port. A machine's page loads in the panel's normal session, as a remote
+  instance's page does. What the desktop does with the page it gets, a
   session of the space's own behind a proxy that reaches only its tunnel ports,
   is in `packages/electron/space-preview.mjs` and the "Preview" section of
   `packages/web/server/lib/spaces/DOCUMENTATION.md`.
@@ -124,6 +141,17 @@ contract carries a frame-type parameter through connection events, clients and
 upgrade callbacks. Its default remains the full `RawData` union, preserving
 existing consumers and other frame modes.
 
+### Why the listener takes a dial and not a URL
+
+The hub's listener for a machine's dev server cannot dial its own
+`/api/dev-tunnel` over HTTP: that would need a credential of the hub for
+itself. It opens the machine's socket through the route connection instead,
+which over the relay is no WebSocket at all. One listener with the dial as a
+parameter keeps the pre-handshake limits, the handshake timeout and the
+teardown in one place for both. A dial whose send returns a promise pauses the
+local socket until it resolves, so a relay route's backpressure reaches the
+browser; the WebSocket dial sends as before and returns none.
+
 ### Why the client checks the URL scheme
 
 WHATWG URL protocol assignment cannot cross from a non-special app scheme to
@@ -133,9 +161,9 @@ existing error instead of deferring it to the first TCP connection.
 The runtime also imports Node's TCP API and the request-security helpers. Its
 external inputs are the HTTP upgrade URL and headers, authentication and discovery
 results, WebSocket frames, TCP bytes and socket errors. The client imports Node's
-TCP API and accepts the remote base URL, port, optional headers and space id from
-Electron main. Its defaults remain an empty header object, a null space id, a
-15-second handshake timeout and a 256-KiB pending-byte limit. Neither end reads
+TCP API and accepts the remote base URL, port, optional headers and upstream key
+from Electron main. Its defaults remain an empty header object, the `host`
+upstream, a 15-second handshake timeout and a 256-KiB pending-byte limit. Neither end reads
 files or environment variables directly.
 
 The client keeps the string-address check on `server.address()`, whose API can

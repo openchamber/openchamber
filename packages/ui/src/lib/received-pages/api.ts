@@ -1,8 +1,13 @@
 import { z } from 'zod';
 
 import type { JsonValue } from '@/lib/opencode/model';
+import { phoneAccountsOn } from '@/lib/account/phoneAccountSwitch';
+import { isCapacitorApp } from '@/lib/platform';
 import { runtimeFetch } from '@/lib/runtime-fetch';
+import { getRuntimeApiBaseUrl } from '@/lib/runtime-switch';
 import { shareRequestFailure } from '@/lib/share-pages/api';
+
+import { isPhonePageId } from './phoneIds';
 
 
 const BASE = '/api/openchamber/received-pages';
@@ -11,8 +16,16 @@ const RECEIVED_PAGE_STATUSES = ['open', 'locked', 'answered', 'expired', 'cancel
 
 const optionalText = z.string().nullish().catch(null).transform((value) => value || null);
 
+const senderSchema = z.object({
+  label: z.string(),
+  contact: z.enum(['confirmed', 'unconfirmed', 'keys-changed']).catch('unconfirmed'),
+}).nullish().catch(null).transform((value) => value ?? null);
+
+export type ReceivedPageSender = NonNullable<z.infer<typeof senderSchema>>;
+
 const receivedPageSchema = z.object({
   receivedId: z.string().min(1),
+  shareId: optionalText,
   host: z.string(),
   status: z.enum(RECEIVED_PAGE_STATUSES).catch('missing'),
   kind: optionalText,
@@ -22,15 +35,18 @@ const receivedPageSchema = z.object({
   opened: z.boolean().catch(false),
   title: optionalText,
   source: z.object({
-    format: z.enum(['ui', 'html']),
+    format: z.enum(['ui', 'html', 'message', 'plan']),
     text: z.string(),
     summary: optionalText,
+    steps: z.array(z.object({ id: z.string(), title: z.string(), detail: optionalText })).optional().catch(undefined),
   }).nullish().catch(null).transform((value) => value ?? null),
   answer: z.object({
     summary: z.string(),
     data: z.json().catch(null),
     submittedAt: z.number().finite(),
   }).nullish().catch(null).transform((value) => value ?? null),
+  via: z.enum(['link', 'account']).catch('link'),
+  sender: senderSchema,
   pinRejected: z.boolean().optional().catch(undefined),
 });
 
@@ -71,7 +87,28 @@ export async function fetchReceivedPagesConfig(): Promise<ReceivedPagesConfig> {
   return configSchema.parse(await response.json());
 }
 
+const phonePages = () => import('@/lib/account/phonePagesNative').then((module) => module.phonePages());
+
+const hasServer = () => !isCapacitorApp() || Boolean(getRuntimeApiBaseUrl());
+
+export const mergeReceivedPages = (server: PromiseSettledResult<ReceivedPageItem[]>, phone: ReceivedPageItem[]): ReceivedPageItem[] => {
+  if (server.status === 'rejected') {
+    if (phone.length > 0) return phone;
+    throw server.reason;
+  }
+  const onPhone = new Set(phone.map((page) => page.shareId).filter(Boolean));
+  return [...phone, ...server.value.filter((page) => !page.shareId || !onPhone.has(page.shareId))].sort((left, right) => right.createdAt - left.createdAt);
+};
+
 export async function fetchReceivedPages(): Promise<ReceivedPageItem[]> {
+  const [server, phone] = await Promise.allSettled([
+    hasServer() ? fetchServerReceivedPages() : Promise.resolve([]),
+    phoneAccountsOn() ? phonePages().then((pages) => pages.list()) : Promise.resolve([]),
+  ]);
+  return mergeReceivedPages(server, phone.status === 'fulfilled' ? phone.value : []);
+}
+
+async function fetchServerReceivedPages(): Promise<ReceivedPageItem[]> {
   const response = await runtimeFetch(BASE);
   if (!response.ok) throw await shareRequestFailure(response, 'Could not read the shared pages');
   const { pages } = receivedPageListSchema.parse(await response.json());
@@ -86,10 +123,16 @@ export async function registerReceivedPage(url: string): Promise<ReceivedPage> {
 }
 
 export async function fetchReceivedPage(receivedId: string): Promise<ReceivedPage> {
+  if (isPhonePageId(receivedId)) return (await phonePages()).get(receivedId);
   return readPage(await runtimeFetch(pagePath(receivedId)), 'Could not read the shared page');
 }
 
 export async function refreshReceivedPage(receivedId: string): Promise<ReceivedPage> {
+  if (isPhonePageId(receivedId)) {
+    const pages = await phonePages();
+    await pages.sync();
+    return pages.get(receivedId);
+  }
   return readPage(await runtimeFetch(pagePath(receivedId, '/status'), { method: 'POST' }), 'Could not read the shared page');
 }
 
@@ -100,11 +143,13 @@ export async function openReceivedPage(receivedId: string, pin: string): Promise
 const documentSchema = z.object({ html: z.string() });
 
 export async function fetchReceivedPageDocument(receivedId: string): Promise<string> {
+  if (isPhonePageId(receivedId)) return (await phonePages()).html(receivedId);
   const response = await runtimeFetch(pagePath(receivedId, '/document'));
   if (!response.ok) throw await shareRequestFailure(response, 'Could not read the shared page');
   return documentSchema.parse(await response.json()).html;
 }
 
 export async function answerReceivedPage(receivedId: string, answer: { data: JsonValue; summary: string }): Promise<ReceivedPage> {
+  if (isPhonePageId(receivedId)) return (await phonePages()).answer(receivedId, answer);
   return readPage(await runtimeFetch(pagePath(receivedId, '/answer'), json(answer)), 'Could not send the answer');
 }

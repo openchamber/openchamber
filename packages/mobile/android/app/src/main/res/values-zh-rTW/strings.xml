@@ -13,4 +13,8 @@
     <string name="widget_open_to_sync">開啟 OpenChamber 以同步</string>
     <string name="widget_refresh">重新整理</string>
     <string name="widget_new_session">新增會話</string>
+    <string name="enrolment_push_title">要新增這台新裝置嗎？</string>
+    <string name="enrolment_push_body">要將 %1$s 新增到你的帳戶嗎？</string>
+    <string name="page_push_title">新頁面</string>
+    <string name="page_push_body">%1$s 傳送了一個頁面給你</string>
 </resources>

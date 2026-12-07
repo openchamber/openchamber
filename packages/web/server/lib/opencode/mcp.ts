@@ -10,7 +10,7 @@ import {
   getLayerError,
   getProjectConfigCandidates,
   getFolderConfigPaths,
-  writeConfig,
+  patchConfig,
 } from './config-files.js';
 import {
   toMcpEntity,
@@ -112,7 +112,7 @@ function createMcpConfig(name: string, mcpConfig: OpenCodeConfigLayer | null | u
   const layers = readConfigLayers(workingDirectory);
 
   let targetPath = CONFIG_FILE;
-  let config = {};
+  let config: OpenCodeConfigLayer = {};
 
   if (scope === AGENT_SCOPE.PROJECT) {
     if (!workingDirectory) {
@@ -129,7 +129,7 @@ function createMcpConfig(name: string, mcpConfig: OpenCodeConfigLayer | null | u
   const { name: _ignoredName, scope: _ignoredScope, ...entryData } = mcpConfig || {};
   writeMcpEntry(config, name, toMcpEntity(entryData));
 
-  writeConfig(config, targetPath);
+  patchConfig(targetPath, () => ({ patch: { mcp: config.mcp }, result: undefined }), true);
   console.log(`Created MCP server config: ${name}`);
   return { path: targetPath };
 }
@@ -145,7 +145,7 @@ function updateMcpConfig(name: string, updates: OpenCodeConfigLayer | null | und
   const { name: _ignoredName, scope: _ignoredScope, ...updateData } = updates || {};
   writeMcpEntry(source.config, name, toMcpEntity({ ...existing, ...updateData }));
 
-  writeConfig(source.config, source.path);
+  patchConfig(source.path, () => ({ patch: { mcp: source.config.mcp }, result: undefined }), true);
   console.log(`Updated MCP server config: ${name} (${source.path})`);
   return { path: source.path };
 }
@@ -157,7 +157,7 @@ function deleteMcpConfig(name: string, workingDirectory: string | null) {
     throw new Error(`MCP server "${name}" not found`);
   }
 
-  writeConfig(source.config, source.path);
+  patchConfig(source.path, () => ({ patch: { mcp: source.config.mcp }, result: undefined }), true);
   console.log(`Deleted MCP server config: ${name} (${source.path})`);
   return { path: source.path };
 }

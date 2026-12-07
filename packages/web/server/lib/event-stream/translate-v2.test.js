@@ -108,6 +108,14 @@ describe('translateWireEvent', () => {
     const succeeded = translateWireEvent(wire('session.execution.succeeded', { sessionID: 's1' }));
     expect(succeeded.map((entry) => entry.type)).toEqual(['session.status', 'session.idle']);
     expect(succeeded[0].properties.status).toEqual({ type: 'idle' });
+    expect(succeeded[1].properties).not.toHaveProperty('turnMessage');
+  });
+
+  test('an execution end carries the turn stamp the server put on it to the turn-end event', () => {
+    const turn = { messageID: 'msg_1' };
+    expect(translateWireEvent(wire('session.execution.succeeded', { sessionID: 's1', openchamberTurn: turn }))[1].properties).toMatchObject({ sessionID: 's1', turnMessage: turn });
+    const failed = translateWireEvent(wire('session.execution.failed', { sessionID: 's1', error: { type: 'unknown', message: 'x' }, openchamberTurn: { messageID: null } }));
+    expect(failed[1].properties.turnMessage).toEqual({ messageID: null });
   });
 
   test('retry.scheduled synthesizes the v1 retry status with attempt and next-at', () => {

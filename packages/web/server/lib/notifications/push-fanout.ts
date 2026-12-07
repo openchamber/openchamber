@@ -57,7 +57,7 @@ export const workflowRunPhoneLink = (webUrl: string): string | null => {
 interface PushFanoutDependencies {
   pushTags: ReturnType<typeof createPushTags>;
   isAnyInteractiveClientVisible?: (() => boolean) | undefined;
-  sendPushToAllUiSessions?: ((payload: TriggerPushPayload, options: PushOptions) => PromiseLike<void> | void) | undefined;
+  sendPushToAllUiSessions?: ((payload: TriggerPushPayload, options: PushOptions) => PromiseLike<boolean | void> | boolean | void) | undefined;
   sendApnsToAllUiSessions?: ReturnType<typeof createApnsRuntime>['sendApnsToAllUiSessions'] | undefined;
 }
 
@@ -102,9 +102,9 @@ export const createPushFanout = ({
     return { ...payload, title: genericTitleOf(payload), body: '', data: rest };
   };
 
-  return ({ phoneBody, claim, ...pushPayload }: FanoutPayload & { claim?: PushClaim | undefined }, options: PushOptions) => {
+  return ({ phoneBody, claim, ...pushPayload }: FanoutPayload & { claim?: PushClaim | undefined }, options: PushOptions): Promise<boolean> => {
     const tag = pushPayload.tag ?? '';
-    if (claim && !pushTags.isCurrent(tag, claim)) return Promise.resolve();
+    if (claim && !pushTags.isCurrent(tag, claim)) return Promise.resolve(false);
     const interactiveVisible = isAnyInteractiveClientVisible?.() === true;
     const clear = pushTags.clearEntriesForPush(tag, !interactiveVisible);
     const payload = clear.length > 0 ? { ...pushPayload, clear } : pushPayload;
@@ -118,6 +118,6 @@ export const createPushFanout = ({
         : Promise.resolve(sendApnsToAllUiSessions?.(toApnsGenericPayload({ ...payload, phoneBody, nid: claim?.nid ?? payload.data.nid }), options)).catch((error) => {
             console.warn('[APNs] fanout failed:', (hasErrorMessage(error) ? error.message : undefined) ?? error);
           }),
-    ]);
+    ]).then((sent) => sent.includes(true));
   };
 };

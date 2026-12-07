@@ -1,36 +1,49 @@
+import type { UpstreamKey } from '@/lib/locations/location';
+import { useNodesStore } from '@/lib/locations/nodes-store';
 import { subscribeOpenchamberEvents } from '@/lib/openchamberEvents';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { useSpacesStore } from '@/lib/spaces/spaces-store';
 import { applyMessageQueueUpdatedEvent, useMessageQueueStore } from '@/stores/messageQueueStore';
 
+const upstreamOwners = (): UpstreamKey[] => [
+  ...Array.from(useSpacesStore.getState().spaces.keys(), (spaceId): UpstreamKey => `space:${spaceId}`),
+  ...Array.from(useNodesStore.getState().nodes.keys(), (nodeId): UpstreamKey => `node:${nodeId}`),
+];
+
 export const subscribeMessageQueueSync = (runtimeKey: string): (() => void) => {
-  const read = new Set<string>();
-  const refreshSpace = (spaceId: string) => {
-    read.add(spaceId);
-    void useMessageQueueStore.getState().refreshSpaceQueue(spaceId);
+  const read = new Set<UpstreamKey>();
+  const refreshOwner = (owner: UpstreamKey) => {
+    read.add(owner);
+    void useMessageQueueStore.getState().refreshUpstreamQueue(owner);
   };
-  const readNewSpaces = (spaceIds: Iterable<string>) => {
+  const readNewOwners = () => {
     if (runtimeKey !== getRuntimeKey()) return;
-    for (const spaceId of spaceIds) if (!read.has(spaceId)) refreshSpace(spaceId);
+    for (const owner of upstreamOwners()) if (!read.has(owner)) refreshOwner(owner);
   };
 
-  readNewSpaces(useSpacesStore.getState().spaces.keys());
+  readNewOwners();
   const unsubscribeSpaces = useSpacesStore.subscribe((state, previous) => {
-    if (state.spaces !== previous.spaces) readNewSpaces(state.spaces.keys());
+    if (state.spaces !== previous.spaces) readNewOwners();
+  });
+  const unsubscribeNodes = useNodesStore.subscribe((state, previous) => {
+    if (state.nodes !== previous.nodes) readNewOwners();
   });
   const unsubscribeEvents = subscribeOpenchamberEvents((event) => {
     if (runtimeKey !== getRuntimeKey()) return;
     if (event.type === 'event-stream-ready') {
       void useMessageQueueStore.getState().resync().catch(() => undefined);
-      for (const spaceId of useSpacesStore.getState().spaces.keys()) refreshSpace(spaceId);
+      for (const owner of upstreamOwners()) refreshOwner(owner);
     } else if (event.type === 'space-queue-stream') {
-      refreshSpace(event.spaceId);
+      refreshOwner(`space:${event.spaceId}`);
+    } else if (event.type === 'node-queue-stream') {
+      refreshOwner(`node:${event.nodeId}`);
     } else if (event.type === 'openchamber:message-queue.updated') {
       applyMessageQueueUpdatedEvent(event, runtimeKey);
     }
   });
   return () => {
     unsubscribeSpaces();
+    unsubscribeNodes();
     unsubscribeEvents();
   };
 };

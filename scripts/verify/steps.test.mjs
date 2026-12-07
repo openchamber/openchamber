@@ -69,6 +69,13 @@ test("style reads the computed property and trims CSS whitespace", async () => {
   )
 })
 
+test("a remembered CSS property can be used as the expected style", async () => {
+  const ctx = styleContext(" rgb(21, 23, 32) ")
+  await runStep({ do: "remember", on: "canvas", property: "background-color", as: "initialColor" }, ctx)
+  assert.equal(ctx.vars.initialColor, "rgb(21, 23, 32)")
+  await runStep({ do: "style", on: "canvas", property: "background-color", equals: "{initialColor}" }, ctx)
+})
+
 test("style rejects a wrong color or a missing element with the observed value", async () => {
   for (const value of ["rgb(0, 0, 0)", null]) {
     await assert.rejects(

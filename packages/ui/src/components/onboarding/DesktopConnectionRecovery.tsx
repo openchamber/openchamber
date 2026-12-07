@@ -77,7 +77,7 @@ export function DesktopConnectionRecovery({
   const updatingServer = serverUpdate.kind === 'updating';
   const { t } = useI18n();
   const config = getDesktopRecoveryConfig(variant, hostLabel, hostUrl);
-  const retryLabelKey = (config.retryLabelKey ?? 'onboarding.desktopRecovery.actions.retryConnection') as Parameters<typeof t>[0];
+  const retryLabelKey = config.retryLabelKey ?? 'onboarding.desktopRecovery.actions.retryConnection';
   const descriptionParams = React.useMemo(() => {
     if (config.descriptionParams?.host) {
       return config.descriptionParams;
@@ -107,11 +107,11 @@ export function DesktopConnectionRecovery({
             </div>
           </div>
           <h1 className="typography-ui-header text-xl font-semibold text-foreground">
-            {t(config.titleKey as Parameters<typeof t>[0])}
+            {t(config.titleKey)}
           </h1>
           <p className="text-muted-foreground text-sm max-w-sm">
             {t(
-              config.descriptionKey as Parameters<typeof t>[0],
+              config.descriptionKey,
               descriptionParams
             )}
           </p>
@@ -169,7 +169,7 @@ export function DesktopConnectionRecovery({
                 className="flex-1"
               >
                 <Icon name="macbook" className="h-4 w-4" />
-                {t(config.useLocalLabelKey as Parameters<typeof t>[0])}
+                {t(config.useLocalLabelKey)}
               </Button>
             )}
 
@@ -181,7 +181,7 @@ export function DesktopConnectionRecovery({
                 className="flex-1"
               >
                 <Icon name="server" className="h-4 w-4" />
-                {t(config.useRemoteLabelKey as Parameters<typeof t>[0])}
+                {t(config.useRemoteLabelKey)}
               </Button>
             )}
           </div>

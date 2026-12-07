@@ -4,6 +4,7 @@ import { serverDiagnosticJournal } from '../diagnostics/server-journal.js';
 import { getBearerTokenFromRequest } from '../ui-auth/ui-auth.js';
 import { candidateUrlType, isLocalOnlyCandidateSet, isLoopbackCandidateUrl, normalizeCandidateUrl } from '../client-auth/pairing-candidates.js';
 import { isBoolean, isString } from '../shared/object-guards.js';
+import { resolveClientCreation } from '../client-auth/hub-clients.js';
 import { createApiAuthGate, isInboundWebhookRequest, isRouteGatedApiRequest } from './api-auth-gate.js';
 import { registerHealthRoute } from './health-route.js';
 import type { Application, ExpressFactory, NextFunction, Request, RequestHandler, Response } from '../shared/http-contracts.js';
@@ -13,6 +14,14 @@ import type { createTunnelAuth } from '../tunnels/tunnel-auth.js';
 import type { createRemoteClientAuthRuntime } from '../client-auth/remote-clients.js';
 import type { createClientPairingRuntime } from '../client-auth/pairing.js';
 import type { ClientInput, PairingInput, RedemptionInput } from '../client-auth/contracts.js';
+import type { AccountGrantRedemptionInput, VerifyAccountGrant } from '../client-auth/account-grant.js';
+import { registerAccountGrantRoutes } from '../client-auth/account-grant-routes.js';
+import { createRedeemRateLimiter } from '../client-auth/redeem-rate-limit.js';
+import { registerPairingRedemptionRoute } from '../client-auth/pairing-redemption-route.js';
+import { createClientRevoker } from '../client-auth/client-revoker.js';
+import { DESKTOP_LOCAL_CLIENT_ID, trustedDesktopLocalClient } from '../client-auth/desktop-local-token.js';
+import type { ClientRevoker } from '../client-auth/client-revoker.js';
+import { requestAccountOf } from '../client-auth/client-connections.js';
 import type { RelayPairingCandidate } from '../relay/service.js';
 import type { TunnelRoutesDependencies } from '../tunnels/routes.js';
 import type { createClientPushAccess } from '../notifications/client-push-access.js';
@@ -62,10 +71,13 @@ export interface AuthAndAccessDependencies {
   getRelayPairingCandidate?: (options: { ensureEnabled: boolean }) => RelayPairingCandidate | null | Promise<RelayPairingCandidate | null>;
   reconcileRelay?: () => Promise<void>;
   removeClientPushDevices?: ReturnType<typeof createClientPushAccess>['removeDevicesOfClients'];
+  clientRevoker?: ClientRevoker;
+  verifyAccountGrant?: VerifyAccountGrant;
   getPairingTransports?: (req: Request) => { local: string | null; lan: string | null; relayAvailable: boolean };
   getDirectCandidateUrls?: (req: Request) => string[];
   getServerId?: () => Promise<string | null>;
   getServerLabel?: () => string;
+  refusesClientKind?: (kind: string) => boolean;
 }
 
 export interface SettingsUtilityDependencies {
@@ -79,7 +91,7 @@ export interface CommonRequestDependencies {
   skipBodyParsing?: (req: Request) => boolean;
 }
 
-interface RouteInput extends ClientInput, PairingInput, RedemptionInput {
+interface RouteInput extends ClientInput, PairingInput, RedemptionInput, AccountGrantRedemptionInput {
   previewUrls?: unknown;
   pairingId?: unknown;
   serverUrl?: unknown;
@@ -106,6 +118,14 @@ const hasRouteInput = (value: unknown): value is RouteInput => value != null;
 const readBody = (req: Request) => hasRouteInput(req.body) ? req.body : undefined;
 const hasErrorDetails = (value: unknown): value is { message?: unknown; statusCode?: unknown } => value != null;
 const isNumber = (value: unknown): value is number => typeof value === 'number';
+
+const readServerId = async (getServerId: () => Promise<string | null>) => {
+  try {
+    return (await getServerId())?.trim() || null;
+  } catch {
+    return null;
+  }
+};
 
 export const registerHttpResponseDiagnostics = (app: Application, journal: DiagnosticJournal = serverDiagnosticJournal) => {
   app.use((req, res, next) => {
@@ -166,17 +186,7 @@ export const registerServerStatusRoutes = (app: Application, dependencies: Serve
     readOpenCodeLoad = null,
   } = dependencies;
 
-  let cachedServerId: string | null = null;
-  const resolveServerId = async () => {
-    if (cachedServerId) return cachedServerId;
-    try {
-      const value = await getServerId();
-      cachedServerId = value && value.trim() ? value.trim() : null;
-    } catch {
-      cachedServerId = null;
-    }
-    return cachedServerId;
-  };
+  const resolveServerId = () => readServerId(getServerId);
 
   const compatibility = {
     apiVersion: 1,
@@ -472,10 +482,15 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
     getDirectCandidateUrls = () => [],
     getServerId = async () => null,
     getServerLabel = () => 'OpenChamber',
+    refusesClientKind = () => false,
+    verifyAccountGrant,
   } = dependencies;
-  const PAIRING_REDEEM_RATE_LIMIT_WINDOW_MS = 5 * 60 * 1000;
-  const PAIRING_REDEEM_RATE_LIMIT_MAX_ATTEMPTS = 10;
-  const pairingRedeemAttempts = new Map<string, { count: number; firstAttemptAt: number }>();
+  const clientRevoker = dependencies.clientRevoker ?? createClientRevoker({
+    remoteClients: remoteClientAuthRuntime,
+    removeClientPushDevices,
+    reconcileRelay,
+  });
+  const redeemRateLimiter = createRedeemRateLimiter();
 
   const runWithUiAuth = async (req: Request, res: Response, next: NextFunction, handler: () => Promise<void | Response>, options: { sessionOnly?: boolean } = {}) => {
     try {
@@ -503,15 +518,16 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
         }
       }
 
-      await runWithUiAuth(req, res, next, async () => {
-        await handler({ type: 'session' });
-      }, { sessionOnly: true });
+      await runWithUiAuth(req, res, next, () => handler({ type: 'session' }), { sessionOnly: true });
     } catch (error) {
       next(error);
     }
   };
 
-  const runWithClientCreateAuth = async (req: Request, res: Response, next: NextFunction, handler: (context: ManagementAuthContext) => Promise<void | Response>) => {
+  const runWithClientCreateAuth = async (req: Request, res: Response, next: NextFunction, handler: (context: ManagementAuthContext) => Promise<void | Response>, { issuesCredential = false } = {}) => {
+    const run = async (context: ManagementAuthContext) => issuesCredential && context.type === 'session' && requestAccountOf(req)
+      ? res.status(403).json({ error: 'A paired device is a local way in; add it after signing in with the password', code: 'account_session' })
+      : handler(context);
     try {
       if (uiAuthController.resolveAuthContext) {
         const context = await uiAuthController.resolveAuthContext(req, res, {
@@ -519,22 +535,20 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
           allowUrlToken: false,
         });
         if (context?.type === 'session') {
-          await handler(context);
+          await run(context);
           return;
         }
         if (context?.type === 'client') {
           const client = await clientRecordFromAuthContext(context);
           if (client?.clientKind === 'desktop-local') {
-            await handler({ ...context, client });
+            await run({ ...context, client });
             return;
           }
           return res.status(403).json({ error: 'Client tokens cannot create remote clients' });
         }
       }
 
-      await runWithUiAuth(req, res, next, async () => {
-        await handler({ type: 'session' });
-      }, { sessionOnly: true });
+      await runWithUiAuth(req, res, next, () => run({ type: 'session' }), { sessionOnly: true });
     } catch (error) {
       next(error);
     }
@@ -569,45 +583,6 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
     return req.socket?.remoteAddress || req.connection?.remoteAddress || 'unknown';
   };
 
-  const pairingIdFromRequest = (req: Request) => {
-    const pairingId = readBody(req)?.pairingId;
-    const raw = isString(pairingId) ? pairingId.trim() : '';
-    return raw || 'missing';
-  };
-
-  const checkPairingRedeemRateLimit = (req: Request): {
-    remaining: number;
-    reset: number;
-  } & ({ allowed: true } | { allowed: false; retryAfter: number }) => {
-    const now = Date.now();
-    const key = `${requestIp(req)}:${pairingIdFromRequest(req)}`;
-    for (const [entryKey, entry] of pairingRedeemAttempts.entries()) {
-      if (!entry || now - entry.firstAttemptAt >= PAIRING_REDEEM_RATE_LIMIT_WINDOW_MS) {
-        pairingRedeemAttempts.delete(entryKey);
-      }
-    }
-    const entry = pairingRedeemAttempts.get(key);
-    if (!entry) {
-      pairingRedeemAttempts.set(key, { count: 1, firstAttemptAt: now });
-      return { allowed: true, remaining: PAIRING_REDEEM_RATE_LIMIT_MAX_ATTEMPTS - 1, reset: Math.ceil((now + PAIRING_REDEEM_RATE_LIMIT_WINDOW_MS) / 1000) };
-    }
-    const reset = Math.ceil((entry.firstAttemptAt + PAIRING_REDEEM_RATE_LIMIT_WINDOW_MS) / 1000);
-    if (entry.count >= PAIRING_REDEEM_RATE_LIMIT_MAX_ATTEMPTS) {
-      return {
-        allowed: false,
-        remaining: 0,
-        reset,
-        retryAfter: Math.max(1, Math.ceil((entry.firstAttemptAt + PAIRING_REDEEM_RATE_LIMIT_WINDOW_MS - now) / 1000)),
-      };
-    }
-    entry.count += 1;
-    return { allowed: true, remaining: PAIRING_REDEEM_RATE_LIMIT_MAX_ATTEMPTS - entry.count, reset };
-  };
-
-  const clearPairingRedeemRateLimit = (req: Request) => {
-    pairingRedeemAttempts.delete(`${requestIp(req)}:${pairingIdFromRequest(req)}`);
-  };
-
   const pairingServerCandidates = async (req: Request, { preferredServerUrl, includeRelay, includeDirect = true }: {
     preferredServerUrl?: RouteInput['serverUrl'];
     includeRelay?: boolean | undefined;
@@ -636,11 +611,6 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
     return candidates;
   };
 
-  const sendPairingRedeemError = (res: Response, error: { statusCode?: unknown }) => {
-    const statusCode = isNumber(error?.statusCode) ? error.statusCode : 400;
-    res.status(statusCode).json({ error: 'Invalid or expired pairing session' });
-  };
-
   const requireApiAuth = createApiAuthGate({ tunnelAuthController, uiAuthController });
 
   app.get('/auth/session', async (req, res) => {
@@ -651,7 +621,7 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
         return res.json({ authenticated: true, scope: 'tunnel' });
       }
       tunnelAuthController.clearTunnelSessionCookie(req, res);
-      return res.status(401).json({ authenticated: false, locked: true, tunnelLocked: true });
+      return res.status(401).json({ authenticated: false, locked: true, tunnelLocked: true, accountLogin: uiAuthController.accountLoginStatus() });
     }
 
     try {
@@ -796,21 +766,21 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
           return res.json({ clients: client ? [client] : [] });
         }
       }
-      const clients = await remoteClientAuthRuntime.listClients();
-      res.json({ clients });
+      const clients = await remoteClientAuthRuntime.listClients(true);
+      const desktop = trustedDesktopLocalClient();
+      res.json({ clients: desktop ? [{ ...desktop, label: getServerLabel() }, ...clients] : clients });
     });
   });
 
   app.post('/api/client-auth/clients', express.json({ limit: '64kb' }), async (req, res, next) => {
-    await runWithClientCreateAuth(req, res, next, async () => {
-      const result = await remoteClientAuthRuntime.createClient({
-        label: readBody(req)?.label,
-        clientKind: readBody(req)?.clientKind,
-        dedupeKey: readBody(req)?.dedupeKey,
-      });
+    await runWithClientCreateAuth(req, res, next, async (authContext) => {
+      const creation = resolveClientCreation(readBody(req), refusesClientKind);
+      if (!creation.ok) return res.status(creation.status).json(creation.answer);
+      const authMethod = authContext.type === 'client' ? 'desktop' : uiAuthController.enabled ? 'password' : 'open';
+      const result = await remoteClientAuthRuntime.createClient({ label: readBody(req)?.label, clientKind: creation.clientKind, dedupeKey: creation.dedupeKey, authMethod });
       res.setHeader('Cache-Control', 'no-store');
       res.status(201).json(result);
-    });
+    }, { issuesCredential: true });
   });
 
   app.delete<unknown, { id: string }>('/api/client-auth/clients/:id', async (req, res, next) => {
@@ -824,15 +794,12 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
           }
         }
       }
-      const result = await remoteClientAuthRuntime.revokeClient(req.params?.id);
-      if (!result.revoked) {
+      const owner = authContext.type === 'session' || clientIdFromAuthContext(authContext) === DESKTOP_LOCAL_CLIENT_ID;
+      const [client] = await clientRevoker.revoke([req.params.id], 'revoked by the user', owner);
+      if (!client) {
         return res.status(404).json({ revoked: false, error: 'Client not found' });
       }
-      await removeClientPushDevices([req.params.id]).catch((error) => {
-        console.warn('Failed to remove push registrations of a revoked client:', error?.message ?? error);
-      });
-      void reconcileRelay();
-      res.json(result);
+      res.json({ revoked: true, client });
     });
   });
 
@@ -863,6 +830,7 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
       const usesRelay = candidates.some((candidate) => candidate.type === 'relay');
       const result = await clientPairingRuntime.createPairingSession({
         label: readBody(req)?.label,
+        clientName: readBody(req)?.clientName,
         allowedClientKinds: readBody(req)?.allowedClientKinds,
         createdByClientId: clientIdFromAuthContext(authContext),
         usesRelay,
@@ -870,11 +838,12 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
       });
       void reconcileRelay();
       res.setHeader('Cache-Control', 'no-store');
+      const serverId = await readServerId(getServerId);
       res.status(201).json({
         ...result,
-        server: { label: getServerLabel(), candidates },
+        server: { label: getServerLabel(), ...(serverId && { serverId }), candidates },
       });
-    });
+    }, { issuesCredential: true });
   });
 
   app.get('/api/client-auth/connection/candidates', async (req, res, next) => {
@@ -903,13 +872,7 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
           void 0;
         }
       }
-      let serverId = null;
-      try {
-        const value = await getServerId();
-        serverId = value && value.trim() ? value.trim() : null;
-      } catch {
-        serverId = null;
-      }
+      const serverId = await readServerId(getServerId);
       res.setHeader('Cache-Control', 'no-store');
       const identity: ServerIdentity = {};
       if (serverId) identity.serverId = serverId;
@@ -943,52 +906,31 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
     });
   });
 
-  app.post('/api/client-auth/pairing/redeem', express.json({ limit: '64kb' }), async (req, res, next) => {
-    try {
-      const rateLimit = checkPairingRedeemRateLimit(req);
-      res.setHeader('X-RateLimit-Limit', PAIRING_REDEEM_RATE_LIMIT_MAX_ATTEMPTS);
-      res.setHeader('X-RateLimit-Remaining', rateLimit.remaining);
-      res.setHeader('X-RateLimit-Reset', rateLimit.reset);
-      if (!rateLimit.allowed) {
-        res.setHeader('Retry-After', rateLimit.retryAfter);
-        return res.status(429).json({ error: 'Invalid or expired pairing session' });
-      }
-      const result = await clientPairingRuntime.redeemPairingSession({
-        pairingId: readBody(req)?.pairingId,
-        secret: readBody(req)?.secret,
-        clientLabel: readBody(req)?.clientLabel,
-        clientKind: readBody(req)?.clientKind,
-        deviceName: readBody(req)?.deviceName,
-        devicePlatform: readBody(req)?.devicePlatform,
-        deviceModel: readBody(req)?.deviceModel,
-        appVersion: readBody(req)?.appVersion,
-        dedupeKey: readBody(req)?.dedupeKey,
-      });
-      clearPairingRedeemRateLimit(req);
-      if (result.replacedClientIds?.length) {
-        await removeClientPushDevices(result.replacedClientIds).catch((error) => {
-          console.warn('Failed to remove push registrations of a replaced client:', error?.message ?? error);
-        });
-      }
-      void reconcileRelay();
-      res.setHeader('Cache-Control', 'no-store');
-      res.json({
-        ok: true,
-        server: {
-          label: getServerLabel(),
-          url: requestOrigin(req),
-          fingerprint: result.pairing?.fingerprint || null,
-        },
-        client: result.client,
-        clientToken: result.token,
-      });
-    } catch (error) {
-      if (hasErrorDetails(error) && error.message === 'Invalid or expired pairing session') {
-        sendPairingRedeemError(res, error);
-        return;
-      }
-      next(error);
-    }
+  registerPairingRedemptionRoute(app, {
+    express,
+    clientPairingRuntime,
+    rateLimiter: redeemRateLimiter,
+    requestIp,
+    readBody,
+    requestOrigin,
+    removeClientPushDevices,
+    reconcileRelay,
+    getServerLabel,
+  });
+
+  registerAccountGrantRoutes(app, {
+    express,
+    createClient: (input) => remoteClientAuthRuntime.createClient(input),
+    verifyAccountGrant,
+    refusesClientKind,
+    accountHubsAllowed: () => remoteClientAuthRuntime.accountHubsAllowed(),
+    rateLimiter: redeemRateLimiter,
+    requestIp,
+    readBody,
+    requestOrigin,
+    removeClientPushDevices,
+    reconcileRelay,
+    getServerLabel,
   });
 
   app.get('/connect', async (req, res) => {

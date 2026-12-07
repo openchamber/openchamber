@@ -3,7 +3,8 @@ import type { Session } from '@/lib/opencode/model';
 import type { SessionGroup, SessionNode } from './types';
 import type { ProjectSection } from './projects/sessionProjectRender';
 import { getWorkFolderOwnerKey } from './sessions/sessionFolderIdentity';
-import { buildSessionSidebarRowModel, resolveSessionSidebarStickyHeader, runExpansionKey, type SessionSidebarActivityItem, type SessionSidebarBlock, type SessionSidebarRowModelArgs, type SessionSidebarTimelineEntry, type SessionSidebarWorkEntry } from './sessionSidebarRowModel';
+import type { SessionSidebarBlock } from './sessionSidebarBlocks';
+import { buildSessionSidebarRowModel, resolveSessionSidebarStickyHeader, runExpansionKey, type SessionSidebarActivityItem, type SessionSidebarRowModelArgs, type SessionSidebarTimelineEntry, type SessionSidebarWorkEntry } from './sessionSidebarRowModel';
 import { deriveSessionRowBulkSelectAll } from './sessions/sessionRowOrder';
 import { buildMultiRunIndex } from '@/lib/multirun/runs';
 import { withMultiRunMembership } from '@/lib/multirun/identity';
@@ -846,6 +847,35 @@ describe('buildSessionSidebarRowModel', () => {
         'project:root:true', 'project:child:false',
         'project:wt-1:false', 'project:wt-child:false',
       ]);
+    });
+
+    test("each root session in a machine's own checkout owns its work, while a machine worktree's sessions do not", () => {
+      const checkout = '/nodes/f0f00f5875a1/home/me/app';
+      const machineGroup = (id: string, directory: string, worktreeFolder: boolean, sessions: SessionNode[]) => group(sessions, {
+        id, label: 'island', isMain: false, directory, folderScopeKey: directory,
+        machine: {
+          nodeId: 'f0f00f5875a1', name: 'island', directory, worktree: worktreeFolder,
+          // The ownership index supplies the parent checkout so its linked worktree nests under it.
+          checkoutDirectory: worktreeFolder ? checkout : undefined,
+        },
+      });
+      const input = args([project([
+        group([]),
+        machineGroup(`node:${checkout}`, checkout, false, [node('m1', [node('m1-child')]), node('m2')]),
+        machineGroup(`node:${checkout}-fix`, `${checkout}-fix`, true, [node('t1')]),
+      ])]);
+      input.expandedParents = new Set(['project:active:m1']);
+
+      const model = buildSessionSidebarRowModel(input);
+      expect(model.rows.flatMap((row) => row.kind === 'group-header' ? [[row.group.id, row.depth]] : [])).toEqual([
+        [`node:${checkout}`, 0],
+        [`node:${checkout}-fix`, 1],
+      ]);
+      const owners = model.rows.flatMap((row) => (
+        row.kind === 'session' ? [`${row.node.session.id}:${row.ownsWork}`] : []
+      ));
+      expect(owners).toEqual(['m1:true', 'm1-child:false', 'm2:true', 't1:false']);
+      expect(model.selectionWorks.map((entry) => entry.group.id)).toEqual([`node:${checkout}-fix`]);
     });
 
     test('a worktree stands where its archived sessions hold it', () => {

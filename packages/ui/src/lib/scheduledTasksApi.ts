@@ -7,6 +7,8 @@ export type ScheduledTask = {
   id: string;
   name: string;
   enabled: boolean;
+  runsOn?: string;
+  syncEnabled?: boolean;
   targetSessionId?: string;
   loopFile?: string;
   loopApproval?: 'required' | 'outdated';

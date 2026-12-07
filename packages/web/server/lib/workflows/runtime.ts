@@ -1,9 +1,12 @@
 import crypto from 'node:crypto';
+import { z } from 'zod';
 import { asNonEmptyString, isPlainObject, isString } from '../shared/guards.js';
 import { createMessageId } from '../dispatch-results/runtime.js';
+import { parseNodeKey } from '../nodes/paths.js';
 import { WORKFLOW_ANSWER_TOOL } from '../openchamber-control/actions.js';
 import { OpenChamberControlError } from '../openchamber-control/error.js';
 import { hasErrorCode, hasErrorMessage, hasErrorStatus, isAnswerWrapper } from './contracts.js';
+import { agentDirectory, agentTurnRequestId } from './agent-call.js';
 import { createAgentRunner } from './engine/agent-runner.js';
 import { createExecutionEngine, fileCarried } from './engine/execution.js';
 import { createWorkflowQuestions } from './engine/questions.js';
@@ -16,8 +19,9 @@ import { readWorkflowProcessStart } from './process-owner.js';
 import { createSavedWorkflows } from './saved.js';
 import { WorkflowScriptError, parseWorkflowScript, plannedPhases } from './script.js';
 import { isWorkflowRunId } from './store.js';
+import { createWorkflowReplies } from './webhooks/reply.js';
 import type { WorkflowRun } from './store.js';
-import type { AnswerSlot, Ending, Execution, ProposeOptions, RunInput, TriggeredStart, WorkflowInput, WorkflowRuntimeOptions, WorkflowSchema, WorkflowScope } from './contracts.js';
+import type { AnswerSlot, DeliveredTurn, Ending, Execution, ProposeOptions, RunInput, TriggeredStart, WorkflowInput, WorkflowRuntimeOptions, WorkflowSchema, WorkflowScope } from './contracts.js';
 
 export { lightenWorkflowRun, summarizeRun } from './engine/report.js';
 export const MAX_CONCURRENT_AGENTS = 8;
@@ -62,6 +66,7 @@ export const createWorkflowRuntime = ({
   onQuestionChange = () => {},
   onTriggeredRunEnded = () => {},
   webhooksForcedReadOnly = () => false,
+  postWebhookReply = async () => { throw new Error('This server cannot post replies'); },
   fsPromises,
   path,
   now = Date.now,
@@ -240,7 +245,7 @@ export const createWorkflowRuntime = ({
     if (notify) announce(run);
   };
 
-  const answer = (input: WorkflowInput, { sessionId }: { sessionId: string }) => {
+  const answer = async (input: WorkflowInput, { sessionId }: { sessionId: string }) => {
     const slot = answerSlots.get(sessionId);
     if (!slot) {
       throw new OpenChamberControlError(`${WORKFLOW_ANSWER_TOOL} is only for a workflow agent whose prompt asks for a schema answer`, 403);
@@ -252,9 +257,42 @@ export const createWorkflowRuntime = ({
       const mismatch = validateJsonSchema(slot.schema, candidates[0]);
       throw new OpenChamberControlError(`The answer does not match the schema: ${mismatch}. Fix it and call ${WORKFLOW_ANSWER_TOOL} again.`, 400);
     }
+    if (slot.saveAnswer) {
+      const json = z.json().safeParse(value);
+      if (!json.success) throw new OpenChamberControlError('The answer must be a JSON value', 400);
+      await slot.saveAnswer(json.data);
+    }
     Object.assign(slot, { submitted: true, value });
     slot.onSubmit?.();
     return { accepted: true, note: 'Accepted as your answer. End your turn now; nothing else you write is read.' };
+  };
+
+  const holdAnswer = (sessionId: string, slot: AnswerSlot) => {
+    answerSlots.set(sessionId, slot);
+    return () => {
+      if (answerSlots.get(sessionId) === slot) answerSlots.delete(sessionId);
+    };
+  };
+
+  const receiveAgentTurn = async ({ runId, agentKey, nodeId, requestId, turn, outcome, usage }: DeliveredTurn) => {
+    const run = isWorkflowRunId(runId) ? await store.get(runId) : null;
+    const record = run?.agents.find((agent) => agent.key === agentKey);
+    if (!run || !record || removedRuns.has(runId)) return false;
+    if (parseNodeKey(agentDirectory(run, record))?.nodeId !== nodeId) return false;
+    if (requestId && requestId !== agentTurnRequestId(run, record, record.turnAttempt ?? 1)) return false;
+    if (record.delivered?.turn !== turn) {
+      const previous = record.delivered;
+      record.delivered = { turn, outcome, usage };
+      try {
+        await store.save(run);
+      } catch (error) {
+        record.delivered = previous;
+        throw error;
+      }
+      if (!removedRuns.has(runId)) announce(run, { immediate: true });
+    }
+    agentSessions.takeTurn?.(nodeId, turn);
+    return true;
   };
 
   const questions = createWorkflowQuestions({ persist, announce, log, now, onQuestionChange });
@@ -266,7 +304,7 @@ export const createWorkflowRuntime = ({
     if (stopping.has(run.id)) return { runId: run.id, state: run.state };
     stopping.add(run.id);
     await Promise.allSettled(run.agents.filter((agent) => agent.state === 'running' || agent.state === 'queued').map(async (agent) => {
-      if (agent.sessionId) await agentSessions.interrupt(run.directory, agent.sessionId);
+      if (agent.sessionId) await agentSessions.interrupt(agentDirectory(run, agent), agent.sessionId);
       Object.assign(agent, { state: 'stopped', endedAt: now(), error: 'The run was stopped' });
     }));
     fileCarried(run);
@@ -288,6 +326,7 @@ export const createWorkflowRuntime = ({
     agentSessions,
     questions,
     runAgent,
+    reply: createWorkflowReplies({ post: postWebhookReply, forcedReadOnly: webhooksForcedReadOnly, persist, log, now }),
     persist,
     withRollback,
     announce,
@@ -677,5 +716,5 @@ export const createWorkflowRuntime = ({
     }
   };
 
-  return { executeAction, approve, decline, stop, resume, answer: answerQuestion, remove, list, listByDirectory, listSaved, startSaved, startTriggered, rerun, openTriggeredRuns, saved, detail, agentDetail, start, deliverPending, resumeInterrupted, hasLiveRun: () => active.size > 0, shutdown: engine.shutdown };
+  return { executeAction, approve, decline, stop, resume, answer: answerQuestion, holdAnswer, receiveAgentTurn, remove, list, listByDirectory, listSaved, startSaved, startTriggered, rerun, openTriggeredRuns, saved, detail, agentDetail, start, deliverPending, resumeInterrupted, hasLiveRun: () => active.size > 0, shutdown: engine.shutdown };
 };

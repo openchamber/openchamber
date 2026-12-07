@@ -27,6 +27,12 @@ Kontrol aracı projeleri ve model tercihlerini listeler, model kataloğunda aram
 - Checkout meşgul göründüğünde, örneğin başka bir oturum aynı branch üzerinde çalışıyorsa, agent kendi oturumunu yeni bir worktree'ye taşımayı önerebilir. Onay verdikten sonra taşır ve yanına yalnızca kendi değiştirdiği dosyaları alır.
 - Araçlar oturumları ya da worktree'leri silemez, proje yolu kaydedemez, keyfi shell komutları çalıştıramaz ve keyfi URL'leri çağıramaz.
 
+## Başka bir makinede oturum başlatma
+
+[Makineyi ekleyin](/tr/remote-instances/) ve [projeyi orada hazırlayın](/tr/projects-on-machines/). Ajandan `studio` gibi bir makine adı vererek oturum başlatmasını isteyin. Dosya yollarını projeye göre belirtin. **Otomatik makine seçimi**, ajanlar için en çok boş yeri olan uygun makineyi seçer. Bu bilgisayar da seçilebilir. Sonuçta hangi makinenin seçildiği görünür.
+
+`session.create`, `target: { kind: 'node', node: 'studio' }` veya `target: { kind: 'auto' }` kullanır. [İş akışları](/tr/workflows/) da başka makinelerde ajan başlatabilir.
+
 ## Araçları açma ve kapatma
 
 **Ayarlar → Genel → OpenChamber Araçları** bölümünü açın ve **Agent kontrol aracı** ya da **Agent zamanlama aracı** ayarını değiştirin; her biri ayrı açılıp kapanır. Zamanlama ayrı bir araç olmadan önce kontrol aracını kapatmışsanız zamanlama aracı da kapalı başlar. Değişiklik çalışan oturumlara bir sonraki turda, yeniden başlatmadan ulaşır. Kendi ortamınız zaten `OPENCODE_CONFIG` ayarlıyorsa, yönetilen OpenCode sunucusu yeniden başladığında geçerli olur.

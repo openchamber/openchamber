@@ -34,7 +34,7 @@ export function useFileToolbar({ fileAssets, draft, fileKinds, canvasState, view
   editor: Pick<ReturnType<typeof useFileEditor>, 'editorViewRef' | 'handleToolbarDropdownOpenChange' | 'isGoToLineOpen' | 'isSearchOpen' | 'isSymbolsOpen' | 'setIsGoToLineOpen' | 'setIsSearchOpen' | 'setIsSymbolsOpen' | 'setWrapLines' | 'wrapLines'>;
   fileDocument: Pick<ReturnType<typeof useFileDocument>, 'fileContent'>;
   filePreviewModes: Pick<ReturnType<typeof useFilePreviewModes>, 'getHtmlViewMode' | 'getMdViewMode' | 'saveCanvasViewMode' | 'saveDiagramXml' | 'saveDrawioViewMode' | 'saveHtmlViewMode' | 'saveJsonViewMode' | 'saveMdViewMode' | 'saveMermaidViewMode' | 'saveSvgViewMode' | 'saveTableViewMode' | 'saveTextViewMode'>;
-  externalActions: Pick<ReturnType<typeof useFileExternalActions>, 'handleOpenInApp' | 'loadOpenInApps' | 'openInApps' | 'openInCacheStale'>;
+  externalActions: Pick<ReturnType<typeof useFileExternalActions>, 'handleOpenInApp' | 'loadOpenInApps' | 'onThisComputer' | 'openInApps' | 'openInCacheStale'>;
   fileSaving: Pick<ReturnType<typeof useFileSaving>, 'isDirty' | 'saveDraft'>;
   markdownPreview: Pick<ReturnType<typeof useFileMarkdownPreview>, 'mdPreviewFindOpen' | 'mdPreviewOutlineOpen' | 'setMdPreviewFindFocusNonce' | 'setMdPreviewFindOpen' | 'setMdPreviewOutlineOpen'>;
   tabs: Pick<ReturnType<typeof useFileTabs>, 'selectedFile' | 'selectedFileReadOptions'>;
@@ -66,8 +66,7 @@ export function useFileToolbar({ fileAssets, draft, fileKinds, canvasState, view
       return null;
     }
 
-    const openInAppsMenu = renderFileOpenInApps({ externalActions, tabs, t });
-    const { openInAppMenuItems } = openInAppsMenu;
+    const openInAppMenuItems = externalActions.onThisComputer ? renderFileOpenInApps({ externalActions, tabs, t }).openInAppMenuItems : null;
     const modeActions = buildFileModeActions({ fileKinds, filePreviewModes, viewModes, t });
     const { hasSourceEditor, modeAction } = modeActions;
     const sourceActions = buildFileSourceActions({ draft, editor, fileKinds, markdownPreview, modeActions, readAloud, viewModes, isMobile, t });

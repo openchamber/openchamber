@@ -35,7 +35,7 @@ const QueuedMessageAgentBadge: React.FC<{ agentName: string }> = ({ agentName })
     const { t } = useI18n();
     const getAgentColor = useAgentColors();
     const knownAgent = useConfigStore((state) => state.agents.find((agent) => agent.name === agentName));
-    const label = agentLabel(knownAgent ?? { name: agentName, displayName: '' });
+    const label = agentLabel(knownAgent ?? { name: agentName, displayName: '' }, t);
     const { color } = getAgentColor(agentName);
 
     return (

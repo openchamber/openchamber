@@ -543,8 +543,8 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
 
     const sortedAndFilteredAgents = React.useMemo(() => {
         const sorted = [...selectableDesktopAgents].sort((a, b) => a.name.localeCompare(b.name));
-        return rankByQuery(sorted, agentSearchQuery, (agent) => [agent.name, agent.displayName, agent.description]);
-    }, [selectableDesktopAgents, agentSearchQuery]);
+        return rankByQuery(sorted, agentSearchQuery, (agent) => [agent.name, agentLabel(agent, t), agent.displayName, agent.description]);
+    }, [selectableDesktopAgents, agentSearchQuery, t]);
 
     const currentAgent = React.useMemo(() => {
         if (uiAgentName) {
@@ -1427,10 +1427,10 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
             const buildAgent = primaryAgents.find(agent => agent.name === 'build');
             const defaultAgent = buildAgent || primaryAgents[0];
             const shownAgent = defaultAgent ?? knownAgent;
-            return shownAgent ? agentLabel(shownAgent) : t('chat.modelControls.selectAgent');
+            return shownAgent ? agentLabel(shownAgent, t) : t('chat.modelControls.selectAgent');
         }
         const agent = agents.find(a => a.name === uiAgentName) ?? knownAgent;
-        return agent ? agentLabel(agent) : agentLabel({ name: uiAgentName, displayName: '' });
+        return agentLabel(agent ?? { name: uiAgentName, displayName: '' }, t);
     };
 
 
@@ -1594,7 +1594,7 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
             <MobileOverlayPanel
                 open={true}
                 onClose={closeMobileTooltip}
-                title={agentLabel(currentAgent)}
+                title={agentLabel(currentAgent, t)}
             >
                 <div className="flex flex-col gap-1.5">
                     {}
@@ -1859,7 +1859,7 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
                 )}
                 onClick={() => handleAgentChange(agent.name)}
             >
-                {agentLabel(agent)}
+                {agentLabel(agent, t)}
             </MobileSheetRow>
         );
 
@@ -2359,7 +2359,7 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
                 <div className="flex min-w-[200px] flex-col gap-2.5">
                     <div className="flex flex-col gap-0.5">
                         <span className="typography-micro font-semibold text-foreground">
-                            <TooltipLabelWithShortcut label={agentLabel(currentAgent)} shortcut={agentShortcut} />
+                            <TooltipLabelWithShortcut label={agentLabel(currentAgent, t)} shortcut={agentShortcut} />
                         </span>
                         {currentAgent.description && (
                             <span className="typography-meta text-muted-foreground">{currentAgent.description}</span>
@@ -2559,7 +2559,7 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
                     >
                         <div className="flex w-full items-center gap-1.5">
                             <div className="h-1 w-1 rounded-full" style={{ background: getAgentColor(agent.name).color }} />
-                            <span className="min-w-0 truncate font-medium">{agentLabel(agent)}</span>
+                            <span className="min-w-0 truncate font-medium">{agentLabel(agent, t)}</span>
                             <span className="ms-auto flex flex-shrink-0 items-center gap-1.5">
                                 {agent.name === uiAgentName ? <Icon name="check" className="size-4 text-inherit" /> : null}
                                 <AgentFavoriteToggle

@@ -8,6 +8,7 @@ import { createSessionKnowledgeRuntime, KNOWLEDGE_ENTRY_KEYS } from '../session-
 import { findInstalledGuest } from '../guests/catalog.js';
 import { extensionsPersistPath, writeExtensionPaths } from '../guests/persist.js';
 import { withSessionLocation } from './session-location-gate.js';
+import { createRemoteChildren } from '../openchamber-control/remote-children.js';
 
 const createWorktreeMock = vi.fn(async () => ({
   head: 'abc123',
@@ -1625,6 +1626,68 @@ describe('openchamber session routes', () => {
     expect(response.body.sessionId).toBe('ses_123');
     expect(response.body.promptDispatched).toBe(true);
     expect(sessionPromptMock).toHaveBeenCalledWith({ sessionID: 'ses_123', text: 'Run this' });
+  });
+
+  it.each([
+    ['frees the slot and follower when OpenCode rejects the prompt', false],
+    ['keeps the slot and follower when only the goal intro fails', true],
+  ])('%s', async (_description, promptDispatched) => {
+    const service = createOpenChamberSessionService({
+      archiveStore: createMemoryArchiveStore(),
+      sessionMetadataStore: createMemorySessionMetadataStore(),
+      readSettingsFromDiskMigrated: async () => ({ projects: [{ id: 'proj_1', path: '/repo/app' }] }),
+      sanitizeProjects: (projects) => projects,
+      validateDirectoryPath: async (directory) => ({ ok: true, directory }),
+      buildOpenCodeUrl: (route) => `http://opencode.test${route}`,
+      getOpenCodeAuthHeaders: () => ({}),
+      waitForOpenCodeReady: vi.fn(async () => undefined),
+      createSessionGoal: async () => undefined,
+    });
+    const released = vi.fn();
+    const unregister = vi.fn(async () => undefined);
+    const children = createRemoteChildren({
+      reserveSlot: async () => ({ bind: () => {}, release: released }),
+      register: async () => ({ id: 'dispatch-test' }),
+      unregister,
+    });
+    if (promptDispatched) sessionSyntheticMock.mockImplementation(async ({ metadata }) => {
+      if (!metadata) throw new Error('Goal intro unavailable');
+      return { id: 'msg_synthetic' };
+    });
+    else sessionPromptMock.mockRejectedValue(Object.assign(new Error('Invalid prompt'), { _tag: 'InvalidRequestError' }));
+    const payload = { directory: '/repo/app', prompt: 'Run this', model: 'openai/gpt-5.5', goal: promptDispatched };
+    const answer = await children.run('session.create', {
+      ...payload, requireSlot: true, remoteOwner: { sessionId: 'ses_parent' },
+    }, { hub: 'paired-hub', hubLabel: 'Laptop' }, (options) => service.create(payload, options));
+    expect(answer).toMatchObject({ sessionId: 'ses_123', directory: '/repo/app', promptDispatched });
+    if (!promptDispatched) expect(answer.promptError).toEqual(expect.any(String));
+    expect(released).toHaveBeenCalledTimes(promptDispatched ? 0 : 1);
+    expect(unregister).toHaveBeenCalledTimes(promptDispatched ? 0 : 1);
+  });
+
+  it('tells a one-turn machine agent its own directory before delivering the hub prompt', async () => {
+    const service = createOpenChamberSessionService({
+      archiveStore: createMemoryArchiveStore(),
+      sessionMetadataStore: createMemorySessionMetadataStore(),
+      readSettingsFromDiskMigrated: async () => ({ projects: [{ id: 'proj_1', path: '/repo/app' }] }),
+      sanitizeProjects: (projects) => projects,
+      validateDirectoryPath: async (directory) => ({ ok: true, directory }),
+      buildOpenCodeUrl: (route) => `http://opencode.test${route}`,
+      getOpenCodeAuthHeaders: () => ({}),
+      waitForOpenCodeReady: async () => undefined,
+    });
+    const children = createRemoteChildren({ register: async () => ({ id: 'dispatch-test' }) });
+    const payload = { directory: '/repo/app', prompt: 'Read /data/work/app/README.md', model: 'openai/gpt-5.5' };
+    const answer = await children.run('session.create', {
+      ...payload, remoteOwner: { sessionId: 'ses_parent', ownWork: false },
+    }, { hub: 'paired-hub', hubLabel: 'Laptop' }, (options) => service.create(payload, options));
+
+    expect(answer).toMatchObject({ directory: '/repo/app', promptDispatched: true });
+    expect(sessionSyntheticMock).toHaveBeenCalledWith(expect.objectContaining({
+      sessionID: 'ses_123', text: expect.stringContaining('Your working directory on this computer is "/repo/app"'), resume: false,
+    }));
+    expect(sessionSyntheticMock.mock.invocationCallOrder[0]).toBeLessThan(sessionPromptMock.mock.invocationCallOrder[0]);
+    expect(sessionPromptMock).toHaveBeenCalledWith({ sessionID: 'ses_123', text: payload.prompt });
   });
 
   it('rejects a successful HTML response instead of reporting the prompt as dispatched', async () => {

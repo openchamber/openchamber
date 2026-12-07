@@ -13,4 +13,8 @@
     <string name="widget_open_to_sync">افتح OpenChamber للمزامنة</string>
     <string name="widget_refresh">تحديث</string>
     <string name="widget_new_session">جلسة جديدة</string>
+    <string name="enrolment_push_title">هل تريد إضافة هذا الجهاز الجديد؟</string>
+    <string name="enrolment_push_body">هل تريد إضافة %1$s إلى حسابك؟</string>
+    <string name="page_push_title">صفحة جديدة</string>
+    <string name="page_push_body">أرسل لك %1$s صفحة</string>
 </resources>

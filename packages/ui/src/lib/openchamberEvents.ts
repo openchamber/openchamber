@@ -24,6 +24,8 @@ import type { SyncEvent } from './opencode/events';
 import { classifyStreamPayload } from '@/sync/event-pipeline';
 import { dispatchAppearanceChangedEvent, type AppearanceChangedEvent } from './appearanceEvents';
 import { signalEventFor, type SignalEvent } from './openchamberSignalEvents';
+import { accountChangedPropertiesSchema, type AccountChanged } from './account/status';
+import { accountKeysListSchema, syncSnapshotSchema, type AccountKeys, type SyncSnapshot } from './account/storage';
 
 type ScheduledTaskRanEvent = {
   type: 'scheduled-task-ran';
@@ -172,6 +174,7 @@ type TrackedItemsChangedEvent = { type: 'tracked-items-changed'; records: z.infe
 const eventStreamReadySchema = z.object({ connectionId: z.string().min(1).optional() });
 const sourceControlActivitySchema = z.object({ directory: z.string().min(1) });
 const spaceStreamConnectedSchema = z.object({ spaceId: z.string().regex(/^[0-9a-f]{12}$/), status: z.literal('connected') });
+const nodeQueueStreamConnectedSchema = z.object({ nodeId: z.string().regex(/^[0-9a-f]{12}$/), status: z.literal('connected') });
 
 type OpenChamberEvent =
   | AppearanceChangedEvent
@@ -192,6 +195,7 @@ type OpenChamberEvent =
   | { type: 'session-warming'; snapshot: SessionWarmingSnapshot }
   | { type: 'session-todos'; event: SessionTodosEvent }
   | { type: 'space-queue-stream'; spaceId: string }
+  | { type: 'node-queue-stream'; nodeId: string }
   | ScheduledTaskRanEvent
   | SessionCreatedEvent
   | WorktreeChangedEvent
@@ -207,7 +211,11 @@ type OpenChamberEvent =
   | ReceivedPageChangedEvent
   | SessionFoldersChangedEvent
   | SessionDraftsChangedEvent
-  | AgentMemoryChangedEvent;
+  | AgentMemoryChangedEvent
+  | ({ type: 'account-changed' } & AccountChanged)
+  | { type: 'account-keys-changed'; accounts: AccountKeys[] }
+  | { type: 'account-consent-changed' }
+  | { type: 'account-sync-changed'; status: SyncSnapshot };
 type Listener = (event: OpenChamberEvent) => void;
 
 const worktreeChangedPropertiesSchema = z.object({
@@ -400,6 +408,29 @@ const dispatchFromEnvelope = (envelope: { type: string; properties: unknown }) =
     return;
   }
 
+  if (envelope.type === 'openchamber:account.changed') {
+    const parsed = accountChangedPropertiesSchema.safeParse(envelope.properties);
+    if (parsed.success) for (const listener of listeners) listener({ type: 'account-changed', ...parsed.data });
+    return;
+  }
+
+  if (envelope.type === 'openchamber:account-keys.changed') {
+    const parsed = accountKeysListSchema.safeParse(envelope.properties);
+    if (parsed.success) for (const listener of listeners) listener({ type: 'account-keys-changed', accounts: parsed.data.accounts });
+    return;
+  }
+
+  if (envelope.type === 'openchamber:account-consent.changed') {
+    for (const listener of listeners) listener({ type: 'account-consent-changed' });
+    return;
+  }
+
+  if (envelope.type === 'openchamber:account-sync-changed') {
+    const parsed = syncSnapshotSchema.safeParse(getEventProperties(envelope.properties)?.status);
+    if (parsed.success) for (const listener of listeners) listener({ type: 'account-sync-changed', status: parsed.data });
+    return;
+  }
+
   if (envelope.type === 'openchamber:tracked-items.changed') {
     const records = trackedItemRecordsSchema.parse(getEventProperties(envelope.properties)?.states);
     if (records.length > 0) for (const listener of listeners) listener({ type: 'tracked-items-changed', records });
@@ -474,6 +505,12 @@ const dispatchFromEnvelope = (envelope: { type: string; properties: unknown }) =
     return;
   }
 
+  if (envelope.type === 'openchamber:node-queue-stream') {
+    const parsed = nodeQueueStreamConnectedSchema.safeParse(envelope.properties);
+    if (parsed.success) for (const listener of listeners) listener({ type: 'node-queue-stream', nodeId: parsed.data.nodeId });
+    return;
+  }
+
   if (envelope.type === 'openchamber:heartbeat') {
     return;
   }
@@ -514,7 +551,7 @@ const dispatchFromEnvelope = (envelope: { type: string; properties: unknown }) =
     return;
   }
 
-  const signal = signalEventFor(envelope.type);
+  const signal = signalEventFor(envelope.type, envelope.properties);
   if (signal) {
     for (const listener of listeners) listener(signal);
     return;

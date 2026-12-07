@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { Session } from '@/lib/opencode/model';
-import { buildSessionSidebarRowModel, type SessionSidebarBlock, type SessionSidebarRowModelArgs, type SessionSidebarTimelineEntry } from './sessionSidebarRowModel';
+import type { SessionSidebarBlock } from './sessionSidebarBlocks';
+import { buildSessionSidebarRowModel, type SessionSidebarRowModelArgs, type SessionSidebarTimelineEntry } from './sessionSidebarRowModel';
 import type { ProjectSection } from './projects/sessionProjectRender';
 import type { DirectoryOwner } from './sessions/sessionOwnership';
 import { getWorkFolderOwnerKey } from './sessions/sessionFolderIdentity';
@@ -145,5 +146,61 @@ describe('sidebar folders with subagent sessions hidden', () => {
     expect(ids(hidden)).not.toContain('sub');
     expect(folderRow(hidden).nodes.map((entry) => entry.session.id)).toEqual(['sub']);
     expect(ids(filedSubagent(true))).toContain('sub');
+  });
+});
+
+describe('sessions that live on another machine', () => {
+  const remote = (id: string, pin: { at: number; list: string | null } | null = null) => ({ id, title: `Remote ${id}`, machineName: 'Laptop', serverId: 'server-laptop', pin });
+  const remoteSessions = new Map([['/repo', new Map([
+    ['away', remote('away')],
+    ['pinned-away', remote('pinned-away', { at: 2, list: null })],
+    ['listed-away', remote('listed-away', { at: 3, list: 'Later' })],
+    ['root', remote('root', { at: 4, list: null })],
+  ])]]);
+  const summary = (model: ReturnType<typeof build>) => model.rows.flatMap((row) => {
+    if (row.kind === 'activity-header') return [row.activityKey];
+    if (row.kind === 'folder-header') return [`folder:${row.displayName}:${row.memberCount}`];
+    if (row.kind === 'remote-session') return [`remote:${row.remote.id}:${row.depth}`];
+    return row.kind === 'session' ? [row.node.session.id] : [];
+  });
+
+  test('a filed session from another machine shows in its folder instead of leaving it empty', () => {
+    const model = build({
+      remoteSessions,
+      foldersMap: { '/repo': [{ id: 'f', name: 'Folder', createdAt: 1, sessionIds: ['root', 'away', 'gone'] }] },
+    });
+    expect(summary(model)).toEqual(['pinned', 'remote:pinned-away:0', 'folder:Folder:2', 'root', 'remote:away:1', 'wt']);
+    expect(build({ remoteSessions, foldersMap: { '/repo': [{ id: 'f', name: 'Only away', createdAt: 1, sessionIds: ['away'] }] } })
+      .rows.find((row) => row.kind === 'folder-header')).toMatchObject({ empty: false, memberCount: 1 });
+  });
+
+  test('Pinned lists the plain pins of another machine that this one does not hold', () => {
+    const model = build({ remoteSessions, foldersMap: {}, blocks: [{ kind: 'pinned' }] });
+    expect(summary(model)).toEqual(['pinned', 'remote:pinned-away:0']);
+    expect(summary(build({ remoteSessions: new Map(), foldersMap: {}, blocks: [{ kind: 'pinned' }] }))).toEqual([]);
+  });
+
+  test('a cached pin uses its owning machine’s offline row in place until the machine returns', () => {
+    const machineId = '123456789abc';
+    const directory = `/nodes/${machineId}/repo`;
+    const pinnedItems = [node('root'), node('pinned-away', directory), node('wt')].map((node) => ({
+      node, projectId: 'p', groupDirectory: node.session.directory, secondaryMeta: null,
+    }));
+    const base = { remoteSessions, pinnedItems, blocks: [{ kind: 'pinned' as const }] };
+    const rowsFor = (reach: 'online' | 'unreachable', serverId = 'server-laptop') =>
+      summary(build({ ...base, machineNodes: new Map([[machineId, { reach, serverId }]]) }));
+
+    expect(rowsFor('online')).toEqual(['pinned', 'root', 'pinned-away', 'wt']);
+    expect(rowsFor('unreachable')).toEqual(['pinned', 'root', 'remote:pinned-away:0', 'wt']);
+    expect(rowsFor('unreachable', 'different-server')).toEqual(['pinned', 'root', 'pinned-away', 'wt']);
+  });
+
+  test('a filed session moved to Pinned keeps one row and one folder member', () => {
+    const model = build({
+      remoteSessions,
+      movedSessionIds: new Set(['root']),
+      pinnedItems: [{ node: node('root'), projectId: 'p', groupDirectory: '/repo', secondaryMeta: null }],
+    });
+    expect(summary(model)).toEqual(['pinned', 'root', 'remote:pinned-away:0', 'folder:Folder:1', 'wt']);
   });
 });

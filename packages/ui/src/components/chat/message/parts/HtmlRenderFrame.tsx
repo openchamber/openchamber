@@ -319,7 +319,7 @@ export function ShownPage({ part }: { part: ToolPart }) {
     if (!page || !ask) return null;
     const plainPage = page.ui
         ? <UiPageFrame part={part} source={page.ui} ask={ask} />
-        : <HtmlRenderFrame part={part} html={page.html} title={page.title || t('chat.htmlRender.untitled')} ask={ask} />;
+        : page.html ? <HtmlRenderFrame part={part} html={page.html} title={page.title || t('chat.htmlRender.untitled')} ask={ask} /> : null;
     if (page.share) return <SharedPageCard part={part} page={{ ...page, share: page.share }} plainPage={plainPage} />;
     return plainPage;
 }

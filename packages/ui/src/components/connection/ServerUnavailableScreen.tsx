@@ -1,5 +1,6 @@
 import React from 'react';
 import { AuthShell } from '@/components/auth/SessionAuthGate';
+import { isCapacitorMobileApp } from '@/apps/mobileNativeChrome';
 import { DesktopHostSwitcherInline } from '@/components/desktop/DesktopHostSwitcher';
 import { toast } from '@/components/ui';
 import { Button } from '@/components/ui/button';
@@ -11,8 +12,15 @@ import { buildDiagnosticLog } from '@/lib/diagnostics/export';
 import { useI18n } from '@/lib/i18n';
 import { restartOpenCodeWithFeedback } from '@/lib/restartOpenCode';
 import { checkServerAvailability, useServerAvailabilityStore, type ServerUnavailability } from '@/lib/serverAvailability';
+import { MOBILE_DISCONNECTED_RUNTIME_KEY, switchRuntimeEndpoint } from '@/lib/runtime-switch';
 
 type RestartAction = 'opencode' | 'app' | null;
+
+const leaveForServerList = async () => {
+  const { suppressAutoConnectUntilManualConnect } = await import('@/apps/mobileConnections');
+  suppressAutoConnectUntilManualConnect();
+  switchRuntimeEndpoint({ apiBaseUrl: '', clientToken: null, runtimeKey: MOBILE_DISCONNECTED_RUNTIME_KEY });
+};
 
 const restartActionFor = (unavailable: ServerUnavailability): RestartAction => {
   if (isVSCodeRuntime() || unavailable === 'opencode') return 'opencode';
@@ -81,6 +89,11 @@ const ServerUnavailableNotice: React.FC<{ unavailable: ServerUnavailability; set
               {checking ? <Spinner className="size-4" aria-hidden /> : null}
               {t('connection.unavailable.checkAgain')}
             </Button>
+            {unavailable === 'server' && isCapacitorMobileApp() ? (
+              <Button type="button" variant="outline" className="w-full" onClick={() => void leaveForServerList()}>
+                {t('mobile.connect.cancelPassword')}
+              </Button>
+            ) : null}
             <Button type="button" variant="ghost" className="w-full" onClick={() => void copyLogs()} disabled={busy === 'logs'}>
               {t('connection.unavailable.copyLogs')}
             </Button>

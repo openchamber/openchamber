@@ -98,6 +98,7 @@ const setup = async ({ openRuns = 0, blocked = false, openCodeUp = true, failSta
     relayBase: async () => 'https://relay.example.test',
     identity: async () => ({ hostEncPubJwk, hostEncPrivateKey: encryption.privateKey }),
     github: async () => { throw new Error('no GitHub here'); },
+    isOwnReply: (_provider, json) => json?.comment?.body === 'own reply',
     timers: { setInterval: () => ({ unref() {} }), clearInterval: () => {} },
   });
   if (openCodeUp) await webhooks.start();
@@ -168,6 +169,17 @@ describe('workflow webhooks', () => {
     expect(await deliver('on-pr', body, githubHeaders('wrong-secret', body, { delivery: 'delivery-2' }))).toMatchObject({ status: 401, body: { outcome: 'refused' } });
     expect(await deliver('on-pr', '{"zen":"hi"}', githubHeaders(secret, '{"zen":"hi"}', { event: 'ping', delivery: 'p' }))).toMatchObject({ status: 200, body: { outcome: 'ping' } });
     expect(await deliver('on-pr', '{"action":"closed"}', githubHeaders(secret, '{"action":"closed"}', { delivery: 'delivery-3' }))).toMatchObject({ status: 202, body: { outcome: 'filtered' } });
+    expect(started).toHaveLength(1);
+  });
+
+  it('does not start the workflow for a comment its own reply posted', async () => {
+    const { write, turnOn, deliver, started } = await setup();
+    await write('on-comment', "export const meta = { name: 'on-comment', description: 'On a comment', triggers: [{ webhook: 'github', events: ['issue_comment.created'] }] }\nreturn 1\n");
+    const { secret } = await turnOn('on-comment');
+    const own = JSON.stringify({ action: 'created', comment: { body: 'own reply' } });
+    expect(await deliver('on-comment', own, githubHeaders(secret, own, { event: 'issue_comment', delivery: 'c-1' }))).toMatchObject({ status: 202, body: { outcome: 'filtered' } });
+    const person = JSON.stringify({ action: 'created', comment: { body: 'a question' } });
+    expect(await deliver('on-comment', person, githubHeaders(secret, person, { event: 'issue_comment', delivery: 'c-2' }))).toMatchObject({ status: 202, body: { outcome: 'started' } });
     expect(started).toHaveLength(1);
   });
 

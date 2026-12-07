@@ -46,8 +46,32 @@ export async function buildServer(outputDirectory = path.join(webRoot, 'build'))
   };
   await copyAssets('server');
   await copyAssets('bin');
+  await vendorAccountCore(outputDirectory);
   await fs.chmod(path.join(outputDirectory, 'bin', 'cli.js'), 0o755);
   console.log(`Server build ready: ${outputDirectory}`);
+}
+
+export const ACCOUNT_CORE = '@openchamber/account-core';
+const ACCOUNT_CORE_VENDOR = path.join('server', 'vendor', 'account-core');
+
+async function vendorAccountCore(outputDirectory) {
+  const coreRoot = path.join(webRoot, '..', 'account-core');
+  const built = spawnSync(process.execPath, [compiler, '--project', path.join(coreRoot, 'tsconfig.build.json')], { cwd: coreRoot, stdio: 'inherit' });
+  if (built.error) throw built.error;
+  if (built.status !== 0) throw new Error(`account-core compilation failed with exit code ${built.status}`);
+  const vendorDir = path.join(outputDirectory, ACCOUNT_CORE_VENDOR);
+  await fs.rm(vendorDir, { recursive: true, force: true });
+  await fs.cp(path.join(coreRoot, 'dist'), vendorDir, { recursive: true });
+  const specifier = new RegExp(`(['"])${ACCOUNT_CORE.replace('/', '\\/')}\\1`, 'g');
+  for (const relative of await fs.readdir(outputDirectory, { recursive: true })) {
+    if (!/\.(?:js|d\.ts)$/.test(relative) || relative.startsWith(ACCOUNT_CORE_VENDOR)) continue;
+    const file = path.join(outputDirectory, relative);
+    const source = await fs.readFile(file, 'utf8');
+    if (!source.includes(ACCOUNT_CORE)) continue;
+    let target = path.relative(path.dirname(file), path.join(vendorDir, 'index.js')).split(path.sep).join('/');
+    if (!target.startsWith('.')) target = `./${target}`;
+    await fs.writeFile(file, source.replace(specifier, (_match, quote) => `${quote}${target}${quote}`));
+  }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {

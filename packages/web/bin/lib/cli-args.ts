@@ -1,10 +1,11 @@
 import { TunnelCliError, EXIT_CODE } from './cli-errors.js';
 import { injectedEnvKeys } from '../../server/lib/injected-env.js';
+import { hostHelpLine, parseHostFlag, type HostCliOptions } from './cli-args-host.js';
 
 const DEFAULT_PORT = 3000;
 const DEFAULT_TAIL_LINES = 200;
 
-export interface CliOptions {
+export interface CliOptions extends HostCliOptions {
   port: number;
   host: string | undefined;
   uiPassword: string | undefined;
@@ -70,6 +71,7 @@ export interface CliOptions {
   startRef?: string | undefined;
   setUpstream?: boolean;
   relay?: boolean;
+  kind?: 'hub';
 }
 
 function levenshteinDistance(a: string, b: string) {
@@ -141,6 +143,7 @@ const SESSION = ['session'];
 const SESSION_OR_SCHEDULE = ['session', 'schedule'];
 const TUNNEL = ['tunnel'];
 const LOGS = ['logs'];
+const HOST = ['host'];
 const COMMAND_OWNED_FLAGS = new Map([
   ['daily', SCHEDULE], ['weekly', SCHEDULE], ['once', SCHEDULE], ['time', SCHEDULE], ['cron', SCHEDULE],
   ['timezone', SCHEDULE], ['disabled', SCHEDULE], ['task', SCHEDULE], ['target-session', SCHEDULE],
@@ -155,6 +158,7 @@ const COMMAND_OWNED_FLAGS = new Map([
   ['token-file', TUNNEL], ['token-stdin', TUNNEL], ['connect-ttl', TUNNEL], ['session-ttl', TUNNEL], ['https-port', TUNNEL],
   ['show-secrets', TUNNEL], ['dry-run', TUNNEL], ['force', TUNNEL],
   ['lines', LOGS], ['no-follow', LOGS],
+  ['invite', HOST], ['first-sync', HOST], ['no-startup', HOST],
 ]);
 
 const SCHEDULE_UPDATE_VALUE_FLAGS: [string, keyof CliOptions][] = [
@@ -538,18 +542,10 @@ function parseArgs(argv: string[] = process.argv.slice(2)) {
         options.httpsPort = Number(value.trim());
         break;
       }
-      case 'json':
-        options.json = true;
-        break;
-      case 'all':
-        options.all = true;
-        break;
-      case 'last':
-        options.last = true;
-        break;
-      case 'last-assistant':
-        options.lastAssistant = true;
-        break;
+      case 'json': options.json = true; break;
+      case 'all': options.all = true; break;
+      case 'last': options.last = true; break;
+      case 'last-assistant': options.lastAssistant = true; break;
       case 'wait':
         options.wait = true;
         break;
@@ -568,12 +564,8 @@ function parseArgs(argv: string[] = process.argv.slice(2)) {
         options.role = value !== undefined ? value : options.role;
         break;
       }
-      case 'no-follow':
-        options.follow = false;
-        break;
-      case 'no-env-snapshot':
-        options.envSnapshot = false;
-        break;
+      case 'no-follow': options.follow = false; break;
+      case 'no-env-snapshot': options.envSnapshot = false; break;
       case 'lines': {
         const { value, nextIndex } = consumeValue(i, inlineValue);
         i = nextIndex;
@@ -593,9 +585,24 @@ function parseArgs(argv: string[] = process.argv.slice(2)) {
         options.limit = parsed;
         break;
       }
-      case 'relay':
-        options.relay = true;
+      case 'relay': options.relay = true; break;
+      case 'invite':
+      case 'first-sync': {
+        const { value, nextIndex } = consumeValue(i, inlineValue);
+        i = nextIndex;
+        Object.assign(options, parseHostFlag(name, value));
         break;
+      }
+      case 'no-startup': options.startup = false; break;
+      case 'kind': {
+        const { value, nextIndex } = consumeValue(i, inlineValue);
+        i = nextIndex;
+        if (value !== 'hub') {
+          throw new TunnelCliError('Invalid kind. The one kind is hub: a link for another OpenChamber.', EXIT_CODE.USAGE_ERROR);
+        }
+        options.kind = value;
+        break;
+      }
       case 'qr':
         options.qr = true;
         options.explicitQr = true;
@@ -604,18 +611,10 @@ function parseArgs(argv: string[] = process.argv.slice(2)) {
         options.qr = false;
         options.explicitQr = true;
         break;
-      case 'force':
-        options.force = true;
-        break;
-      case 'show-secrets':
-        options.showSecrets = true;
-        break;
-      case 'dry-run':
-        options.dryRun = true;
-        break;
-      case 'plain':
-        options.plain = true;
-        break;
+      case 'force': options.force = true; break;
+      case 'show-secrets': options.showSecrets = true; break;
+      case 'dry-run': options.dryRun = true; break;
+      case 'plain': options.plain = true; break;
       case 'quiet':
       case 'q':
         options.quiet = true;
@@ -732,7 +731,7 @@ COMMANDS:
   startup        Manage launch at system startup
   logs           Tail OpenChamber logs
   connect-url    Generate URL/QR for connecting another client
-  update         Check for and install updates
+${hostHelpLine()}  update         Check for and install updates
 
 OPTIONS:
   -p, --port              Web server port (default: ${DEFAULT_PORT})
@@ -811,74 +810,6 @@ EXAMPLES:
   openchamber projects
   openchamber session --help
   openchamber schedule --help
-`);
-}
-
-function showStartupHelp() {
-  console.log(`
- OpenChamber Startup Commands
-
-USAGE:
-  openchamber startup <SUBCOMMAND> [OPTIONS]
-
-SUBCOMMANDS:
-  status      Show startup integration status
-  enable      Install and start native user startup integration
-  disable     Stop and remove native user startup integration
-
-OPTIONS:
-  -p, --port              Web server port used by startup service
-  --host                  Bind address used by startup service
-  --ui-password           Protect browser UI with single password
-  --api-only              Start API routes only, without serving browser UI assets
-  --no-env-snapshot       Do not save current environment for startup service
-  --json                  Output machine-readable JSON
-  -q, --quiet             Suppress non-essential output
-
-EXAMPLES:
-  openchamber startup enable
-  openchamber startup enable --port 3000
-  openchamber startup enable --port 3000 --api-only --host 0.0.0.0
-  openchamber startup status --json
-`);
-}
-
-function showConnectUrlHelp() {
-  console.log(`
- OpenChamber Connect URL
-
-USAGE:
-  openchamber connect-url [OPTIONS]
-
-DESCRIPTION:
-  Generate an openchamber:// connection link for adding this server to another
-  OpenChamber app. If no server is running on the selected port, it starts one.
-
-OPTIONS:
-  -p, --port <port>       Server port to use or start (default: ${DEFAULT_PORT})
-  --host <address>        Bind address when starting the server
-  --hostname <address>    Alias for --host
-  --lan                   Bind to 0.0.0.0 for LAN access when starting
-  --server <url>          Public URL saved into the connection link
-  --server-url <url>      Alias for --server
-  --relay                 Also include the end-to-end-encrypted relay transport
-                          so the link works away from the local network. The
-                          device prefers the direct connection when reachable;
-                          the instance brings the relay up on its own. Set
-                          OPENCHAMBER_RELAY_URL to use a self-hosted relay.
-  --name <label>          Label saved with the remote client token
-  --ui-password <value>   Protect browser access when UI routes are enabled
-  --api-only              Start in headless/API-only mode when starting
-  --qr                    Print a QR code for the connection link
-  --json                  Output machine-readable JSON
-  -q, --quiet             Print only the connection link
-  -h, --help              Show this help
-
-EXAMPLES:
-  openchamber connect-url --port 3000 --qr
-  openchamber connect-url --port 3000 --api-only --lan --server http://workstation.local:3000 --qr
-  openchamber connect-url --server https://openchamber.example.com --name Workstation
-  openchamber connect-url --relay --name "My laptop"
 `);
 }
 
@@ -1131,8 +1062,6 @@ export {
   parseArgs,
   showHelp,
   showControlHelp,
-  showStartupHelp,
-  showConnectUrlHelp,
   showTunnelHelp,
   generateCompletionScript,
   findClosestMatch,

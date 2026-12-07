@@ -1,0 +1,206 @@
+import fs from 'node:fs';
+import dns from 'node:dns';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+
+import express from 'express';
+import request from 'supertest';
+import { afterEach, expect, it, vi } from 'vitest';
+
+import { createNodesHost } from './host.js';
+import { registerNodesRoutes } from './http.js';
+import { createNodeRegistry } from './registry.js';
+import { createDesktopWindows } from './windows.js';
+
+const opened = [];
+afterEach(async () => {
+  for (const close of opened.splice(0)) await close();
+});
+
+const startMachine = (serverId) => new Promise((resolve) => {
+  const authorizations = [];
+  const machine = { refuses: false };
+  const server = http.createServer(async (req, res) => {
+    req.resume();
+    if (req.url !== '/health') authorizations.push(req.headers.authorization ?? null);
+    if (req.url === '/api/client-auth/clients/hub-exchange') {
+      await machine.onExchange?.();
+      if (machine.exchangeRefused) return res.writeHead(403).end(JSON.stringify({ code: 'account_access_revoked' }));
+      if (machine.exchangeToken) return res.writeHead(201).end(JSON.stringify({ client: { id: 'renewed-hub', clientKind: 'hub' }, token: machine.exchangeToken }));
+    }
+    if (req.url === '/api/openchamber/node/status') await machine.onStatus?.(req.headers.authorization);
+    if (machine.refuses && req.url !== '/health' && (!machine.exchangeToken || req.headers.authorization !== `Bearer ${machine.exchangeToken}`)) {
+      return res.writeHead(401).end('{}');
+    }
+    const body = req.url === '/health' ? { serverId }
+      : req.url === '/api/openchamber/node/status' ? { v: 1, serverId, name: 'studio', version: '9.9.9', platform: 'linux', capabilities: [], slots: { total: 1, busy: 0, free: 1 } }
+        : req.url === '/api/openchamber/node/projects' ? { projects: [] } : { ok: true };
+    res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(body));
+  });
+  server.listen(0, '127.0.0.1', () => {
+    opened.push(() => new Promise((done) => { server.closeAllConnections(); server.close(done); }));
+    resolve(Object.assign(machine, { url: `http://127.0.0.1:${server.address().port}`, authorizations }));
+  });
+});
+
+const fakeRelay = { allows: () => false, connection: () => { throw new Error('no relay'); }, wake: () => undefined, retire: () => undefined, close: () => undefined };
+
+it('reports the account link refusal when retrying a saved window with or without a previously linked hub', async () => {
+  const studio = await startMachine('srv-studio');
+  studio.exchangeRefused = true;
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-link-refusal-'));
+  const registry = createNodeRegistry({ directory });
+  const windows = createDesktopWindows({ directory });
+  const host = createNodesHost({ registry, hubIdentity: async () => ({ serverId: 'hub', label: 'hub', version: '1' }), controlDirectory: null, installSpec: () => '', relayClient: { appVersion: '1', platform: 'test' }, relay: fakeRelay, isBlocked: () => false });
+  const app = express();
+  const renewAccountNode = vi.fn(async () => null);
+  registerNodesRoutes(app, { express, getHost: () => host, renewAccountNode });
+  const retry = async (id) => (await request(app).post(`/api/openchamber/nodes/${id}/retry`).expect(200)).body.node;
+  try {
+    await windows.writeHosts([{ id: 'studio', label: 'Studio', url: studio.url, clientToken: 'oc_client_window' }]);
+    const [pending] = await registry.machines();
+    expect(await retry(pending.id)).toMatchObject({ linked: false, errorCode: 'account_access_revoked' });
+
+    const { node } = await registry.add({ name: 'studio', serverId: 'srv-studio', source: 'account', routes: [{ kind: 'direct', url: studio.url }], clientId: 'hub', token: 'oc_client_hub', last: null }, { recordId: pending.id });
+    studio.refuses = true;
+    expect(await retry(node.id)).toMatchObject({ linked: true, reach: 'refused', errorCode: 'account_access_revoked' });
+    expect(studio.authorizations.filter((authorization) => authorization === 'Bearer oc_client_window')).toHaveLength(2);
+    expect(await host.list()).toMatchObject([{ id: node.id, errorCode: 'account_access_revoked' }]);
+    expect(renewAccountNode).not.toHaveBeenCalled();
+
+    studio.exchangeRefused = false;
+    studio.exchangeToken = 'oc_client_renewed';
+    expect(await retry(node.id)).toMatchObject({ id: node.id, linked: true, reach: 'online', errorCode: null });
+    expect(await registry.tokenOf(node.id)).toBe(studio.exchangeToken);
+  } finally {
+    host.close();
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+it('rechecks the new hub token when a probe with the old token started during exchange', async () => {
+  const studio = await startMachine('srv-studio');
+  studio.refuses = true;
+  studio.exchangeToken = 'oc_client_renewed';
+  const exchangeStarted = Promise.withResolvers();
+  const finishExchange = Promise.withResolvers();
+  const oldProbeStarted = Promise.withResolvers();
+  const finishOldProbe = Promise.withResolvers();
+  studio.onExchange = () => {
+    exchangeStarted.resolve();
+    return finishExchange.promise;
+  };
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-link-probe-'));
+  const registry = createNodeRegistry({ directory });
+  const windows = createDesktopWindows({ directory });
+  const host = createNodesHost({ registry, hubIdentity: async () => ({ serverId: 'hub', label: 'hub', version: '1' }), controlDirectory: null, installSpec: () => '', relayClient: { appVersion: '1', platform: 'test' }, relay: fakeRelay, isBlocked: () => false });
+  const app = express();
+  registerNodesRoutes(app, { express, getHost: () => host });
+  try {
+    await windows.writeHosts([{ id: 'studio', label: 'Studio', url: studio.url, clientToken: 'oc_client_window' }]);
+    const [pending] = await registry.machines();
+    const { node } = await registry.add({ name: 'studio', serverId: 'srv-studio', source: 'desktop', routes: [{ kind: 'direct', url: studio.url }], clientId: 'hub', token: 'oc_client_old', last: null }, { recordId: pending.id });
+    const retry = request(app).post(`/api/openchamber/nodes/${node.id}/retry`).expect(200).then((response) => response.body.node);
+    await exchangeStarted.promise;
+
+    studio.onStatus = (authorization) => {
+      if (authorization !== 'Bearer oc_client_old') return;
+      oldProbeStarted.resolve();
+      return finishOldProbe.promise;
+    };
+    const oldProbe = host.retry(node.id);
+    await oldProbeStarted.promise;
+    const saved = Promise.withResolvers();
+    const stop = host.onChange(() => {
+      void registry.tokenOf(node.id).then((token) => {
+        if (token === studio.exchangeToken) saved.resolve();
+      });
+    });
+    try {
+      finishExchange.resolve();
+      await saved.promise;
+      finishOldProbe.resolve();
+      await oldProbe;
+      expect(await retry).toMatchObject({ id: node.id, reach: 'online', errorCode: null });
+    } finally {
+      stop();
+    }
+  } finally {
+    finishExchange.resolve();
+    finishOldProbe.resolve();
+    host.close();
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+it('blocks file bytes on the verified HTTP network route and allows loopback even with another saved address', async () => {
+  const studio = await startMachine('srv-studio');
+  const lookup = vi.spyOn(dns, 'lookup').mockImplementation((_hostname, _options, callback) => {
+    callback(null, [{ family: 4, address: '127.0.0.1' }]);
+  });
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-file-route-'));
+  const registry = createNodeRegistry({ directory });
+  const networkUrl = studio.url.replace('127.0.0.1', 'studio.example.invalid');
+  const { node } = await registry.add({ name: 'studio', serverId: 'srv-studio', source: 'desktop', routes: [{ kind: 'direct', url: networkUrl }], clientId: 'hub', token: 'oc_client_hub', last: null });
+  let clock = 1_000_000;
+  const host = createNodesHost({ registry, hubIdentity: async () => ({ serverId: 'hub', label: 'hub', version: '1' }), controlDirectory: null, installSpec: () => '', relayClient: { appVersion: '1', platform: 'test' }, relay: fakeRelay, isBlocked: () => false, now: () => clock });
+  const files = { path: '/api/openchamber/node/projects/files', method: 'POST', body: Buffer.from('fixture files'), timeoutMs: 5_000 };
+  try {
+    await host.retry(node.id);
+    expect(host.reachOf(node.id)).toBe('online');
+    const before = studio.authorizations.length;
+    await expect(host.request(node.id, files, { requireSecureRoute: true })).rejects.toMatchObject({ code: 'insecure_route' });
+    expect(studio.authorizations).toHaveLength(before);
+
+    await registry.update(node.id, (entry) => ({ ...entry, routes: [{ kind: 'direct', url: studio.url }, { kind: 'direct', url: networkUrl }] }));
+    clock += 10_000;
+    await host.retry(node.id);
+    const sent = await host.request(node.id, files, { requireSecureRoute: true });
+    expect(sent.status).toBe(200);
+    sent.body.resume();
+  } finally {
+    host.close();
+    lookup.mockRestore();
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+it('sends no token over an edited address until a probe has verified it', async () => {
+  const studio = await startMachine('srv-studio');
+  const stranger = await startMachine('srv-other');
+  const registry = createNodeRegistry({ directory: fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-host-')) });
+  const { node } = await registry.add({ name: 'studio', serverId: 'srv-studio', source: 'desktop', routes: [{ kind: 'direct', url: studio.url }], clientId: 'hub', token: 'oc_client_hub', last: null });
+  let clock = 1_000_000;
+  const host = createNodesHost({ registry, hubIdentity: async () => ({ serverId: 'hub', label: 'hub', version: '1' }), controlDirectory: null, installSpec: () => '', relayClient: { appVersion: '1', platform: 'test' }, relay: fakeRelay, isBlocked: () => false, now: () => clock });
+  try {
+    await host.retry(node.id);
+    expect(host.reachOf(node.id)).toBe('online');
+
+    await registry.update(node.id, (entry) => ({ ...entry, routes: [{ kind: 'direct', url: stranger.url }] }));
+    clock += 10_000;
+    await host.request(node.id, { path: '/api/session', timeoutMs: 5_000 }).catch(() => undefined);
+    expect(stranger.authorizations).toEqual([]);
+    expect(host.reachOf(node.id)).not.toBe('online');
+  } finally {
+    host.close();
+  }
+});
+
+it('notices at once that a machine revoked the hub, without waiting for the next probe', async () => {
+  const studio = await startMachine('srv-studio');
+  const registry = createNodeRegistry({ directory: fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-host-')) });
+  const { node } = await registry.add({ name: 'studio', serverId: 'srv-studio', source: 'pairing', routes: [{ kind: 'direct', url: studio.url }], clientId: 'hub', token: 'oc_client_hub', last: null });
+  const host = createNodesHost({ registry, hubIdentity: async () => ({ serverId: 'hub', label: 'hub', version: '1' }), controlDirectory: null, installSpec: () => '', relayClient: { appVersion: '1', platform: 'test' }, relay: fakeRelay, isBlocked: () => false });
+  try {
+    await host.retry(node.id);
+    expect(host.reachOf(node.id)).toBe('online');
+    studio.refuses = true;
+    const refused = new Promise((resolve) => host.onChange(() => { if (host.reachOf(node.id) === 'refused') resolve(true); }));
+    const answer = await host.request(node.id, { path: '/api/session', timeoutMs: 5_000 });
+    expect(answer.status).toBe(401);
+    expect(await refused).toBe(true);
+  } finally {
+    host.close();
+  }
+});

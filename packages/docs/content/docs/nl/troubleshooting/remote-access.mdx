@@ -14,9 +14,9 @@ Kunt u OpenChamber niet bereiken vanaf uw telefoon of een andere computer? De op
 
 ## Een gekoppeld apparaat verbindt niet
 
-- De QR-code of koppelingslink is **eenmalig bruikbaar**. Is die al gescand of verlopen, maak dan een nieuwe via **Apparaat toevoegen**.
+- De QR-code of koppelingslink is **eenmalig bruikbaar**. Is die al gescand of verlopen, maak dan een nieuwe via **Deze computer gebruiken vanaf een telefoon of andere computer**.
 - Een apparaat dat met **Alleen thuisnetwerk** is gekoppeld, kan niet van buiten dat netwerk verbinden. Koppel het opnieuw met **Overal**.
-- Controleer bij koppeling via **Overal** op de server **Instellingen → Remote-instanties → OpenChamber Relay**. Daar moet **Verbonden** staan. Schakel de relay anders uit en weer in.
+- Is **Overal** niet beschikbaar, kijk dan of er een relaymelding staat bij **Instellingen → Machines → Wie deze computer kan gebruiken**.
 - Is toegang tot een apparaat **ingetrokken**, dan is het token definitief ongeldig. Koppel het apparaat opnieuw met een nieuwe QR-code.
 
 Zie [Een apparaat verbinden](/nl/connect-devices/) en [Privérelay](/nl/private-relay/) voor de werking van deze verbindingen.
@@ -29,9 +29,9 @@ Zie [Een apparaat verbinden](/nl/connect-devices/) en [Privérelay](/nl/private-
 
 Zie [Tunnels](/nl/tunnels/) voor de volledige inrichting.
 
-## Een remote-instantie verbindt niet op de desktop
+## Een machine verbindt niet
 
-Als een [remote-instantie](/nl/remote-instances/) vastloopt, noemt OpenChamber de mislukte stap:
+Probeer opnieuw bij **Instellingen → Machines**. Als de toegang is ingetrokken, koppel de machine opnieuw. Bij een [SSH-verbinding](/nl/ssh-hosts-proxying/) in de desktopapp noemt OpenChamber de mislukte stap:
 
 - **authenticatie:** uw SSH- of interfacewachtwoord is geweigerd; voer het opnieuw in
 - **installeren of starten:** de server kon op de andere computer niet worden ingericht of gestart; controleer de vereisten op die computer
@@ -43,5 +43,5 @@ Gebruikt u een reverse proxy en laadt OpenChamber onvolledig of maakt het geen v
 
 ## Zie ook
 
-- [Een apparaat verbinden](/nl/connect-devices/) · [Privérelay](/nl/private-relay/) · [Tunnels](/nl/tunnels/) · [Remote-instanties](/nl/remote-instances/) · [Reverse proxy](/nl/reverse-proxy/)
+- [Een apparaat verbinden](/nl/connect-devices/) · [Privérelay](/nl/private-relay/) · [Tunnels](/nl/tunnels/) · [Machines](/nl/remote-instances/) · [Reverse proxy](/nl/reverse-proxy/)
 - [Beveiliging](/nl/security/) om de interface te beschermen voordat u die bereikbaar maakt

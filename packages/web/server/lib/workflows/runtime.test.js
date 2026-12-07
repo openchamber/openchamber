@@ -711,6 +711,26 @@ describe('workflow runtime', () => {
     expect((await store.get(runId)).agentsStarted).toBe(1);
   });
 
+  it('keeps the local start charged when stopped while making its session', async () => {
+    const agents = fakeAgentSessions();
+    const entered = deferred();
+    agents.start = async ({ signal }) => {
+      entered.resolve();
+      await new Promise((_, reject) => signal.addEventListener('abort', () => reject(new WorkflowAgentStopped()), { once: true }));
+    };
+    const { runtime, act, finished, store } = await setup(agents);
+    const { runId } = await act('workflow.run', { script: script("return agent('local')") });
+    await runtime.approve({ runId });
+    await entered.promise;
+    const running = await store.get(runId);
+    expect(running).toMatchObject({ agentsStarted: 1, agents: [{ state: 'running' }] });
+    expect(running.agents[0].sessionId).toBeUndefined();
+    await runtime.stop({ runId });
+    await finished(runId);
+    expect(await store.get(runId)).toMatchObject({ agentsStarted: 1, agents: [{ state: 'stopped' }] });
+    expect(agents.interrupted).toEqual([]);
+  });
+
   it('deletes a finished run and announces it, and refuses one that is still waiting', async () => {
     const agents = fakeAgentSessions();
     const { runtime, act, finished, store, events } = await setup(agents);
@@ -840,6 +860,7 @@ describe('workflow runtime', () => {
     expect(run).toMatchObject({ parentSessionId: null, result: 'done: check cron', trigger: { key: 'nightly' } });
     expect(run.report).toBeUndefined();
     expect(agents.reports).toEqual([]);
+    await waitFor(() => ended.length > 0);
     expect(ended).toEqual(['nightly']);
     expect(await runtime.openTriggeredRuns('nightly')).toBe(0);
   });
@@ -1408,5 +1429,78 @@ describe('durable workflow runs', () => {
     await runtime.answer({ runId, key: status.questions[0].key, note: 'Ada' });
     await runtime.stop({ runId });
     expect(await finished(runId)).toMatchObject({ state: 'stopped' });
+  });
+});
+
+describe('reply() from a webhook run', () => {
+  const githubTrigger = {
+    kind: 'webhook', provider: 'github', event: 'issue_comment', action: 'created',
+    body: { repository: { full_name: 'acme/app', html_url: 'https://github.com/acme/app' }, issue: { number: 12 } },
+  };
+  const replyScript = script(`
+    const posted = await reply('Secret findings')
+    const checked = await agent('check')
+    if (checked === null) throw new Error('check failed')
+    return posted.url
+  `);
+  const ended = (store, runId, state) => waitFor(async () => {
+    const run = await store.get(runId);
+    return run?.state === state ? run : null;
+  });
+  const startWebhookRun = (runtime, dataDir, body = replyScript) => runtime.startTriggered({
+    directory: dataDir,
+    script: body,
+    args: { trigger: githubTrigger },
+    trigger: { key: 'hook', index: 0, kind: 'webhook' },
+    note: 'Started by a webhook',
+    savedName: 'test-flow',
+  });
+
+  it('posts once on the issue, and a resumed run gets the saved url back without posting again', async () => {
+    const posts = [];
+    const agents = fakeAgentSessions({ answer: (prompt, attempt) => (attempt === 1 ? null : `done: ${prompt}`) });
+    const { runtime, store, dataDir } = await setup(agents, {
+      postWebhookReply: async (target, text) => {
+        posts.push({ target, text });
+        return { url: 'https://github.com/acme/app/issues/12#issuecomment-1' };
+      },
+    });
+    const { runId } = await startWebhookRun(runtime, dataDir);
+    const failed = await ended(store, runId, 'failed');
+    await waitFor(() => !runtime.hasLiveRun());
+    expect(posts).toEqual([{ target: { provider: 'github', host: 'github.com', owner: 'acme', repo: 'app', number: 12 }, text: 'Secret findings' }]);
+    expect(failed.logs.some((line) => line.message === 'Replied at https://github.com/acme/app/issues/12#issuecomment-1')).toBe(true);
+    expect(failed.logs.some((line) => line.message.includes('Secret findings'))).toBe(false);
+
+    await runtime.resume({ runId });
+    const done = await ended(store, runId, 'completed');
+    expect(done.result).toBe('https://github.com/acme/app/issues/12#issuecomment-1');
+    expect(posts).toHaveLength(1);
+    expect(done.steps).toEqual([expect.objectContaining({ name: 'reply', replayed: true, result: { url: 'https://github.com/acme/app/issues/12#issuecomment-1' } })]);
+  });
+
+  it('rejects in a run no webhook started, even with webhook-shaped args', async () => {
+    const posts = [];
+    const { act, runtime, finished } = await setup(fakeAgentSessions(), { postWebhookReply: async (target) => { posts.push(target); return { url: 'x' }; } });
+    const { runId } = await act('workflow.run', {
+      script: script("try { await reply('hi') } catch (error) { return error.message }"),
+      args: { trigger: githubTrigger },
+    });
+    await runtime.approve({ runId });
+    await finished(runId);
+    expect((await runtime.detail({ runId })).result).toBe('reply() works only in a run started by a GitHub or Linear webhook');
+    expect(posts).toEqual([]);
+  });
+
+  it('rejects while the enterprise policy forces webhook runs read-only', async () => {
+    const posts = [];
+    const { runtime, store, dataDir } = await setup(fakeAgentSessions(), {
+      webhooksForcedReadOnly: () => true,
+      postWebhookReply: async (target) => { posts.push(target); return { url: 'x' }; },
+    });
+    const { runId } = await startWebhookRun(runtime, dataDir, script("try { await reply('hi') } catch (error) { return error.message }"));
+    const done = await ended(store, runId, 'completed');
+    expect(done.result).toContain('read-only');
+    expect(posts).toEqual([]);
   });
 });

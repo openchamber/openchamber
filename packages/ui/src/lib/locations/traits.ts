@@ -1,4 +1,4 @@
-import { locationOf, type WorkLocation } from './location';
+import { isSameUpstream, locationOf, type WorkLocation } from './location';
 
 interface LocationTraits {
   ownServer: boolean;
@@ -57,3 +57,7 @@ const traitsOfLocation = (location: WorkLocation): LocationTraits => {
 };
 
 export const traitsOf = (directory: string | null | undefined): LocationTraits => traitsOfLocation(locationOf(directory));
+
+export const sharesModelCatalog = (a: string | null | undefined, b: string | null | undefined): boolean => (
+  isSameUpstream(a, b) || (traitsOf(a).catalog !== 'own' && traitsOf(b).catalog !== 'own')
+);

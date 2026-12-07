@@ -1,5 +1,7 @@
 import { DEFAULT_DARK_THEME_ID, DEFAULT_LIGHT_THEME_ID, getThemeById } from '@/lib/theme/themes';
-import { buildShareUiDocument } from '@/share-document/page';
+import type { RenderedPageShare } from '@/lib/opencode/renderPageShare';
+import type { SharePageGroup, SharePageSource } from '@/lib/share-pages/api';
+import { buildShareRendererDocument, type SharePageData } from '@/share-document/page';
 import { SHARE_DOCUMENT_SOURCE, SHARE_VIEWER_SOURCE } from '@/share-document/protocol';
 import { SANDBOX_STORAGE_SCRIPT } from '@/lib/browser/sandboxStorage';
 import { htmlRenderSchemeCss, htmlRenderTheme, insertHeadMarkup, type HtmlRenderMetrics } from '../message/parts/htmlRender';
@@ -58,7 +60,24 @@ function loadShareDocumentBundle(): Promise<string> {
     return bundleRequest;
 }
 
-export async function buildSharePageDocument(page: { ui?: string; html: string; title: string; expectAnswer: boolean }): Promise<string> {
-    if (page.ui) return buildShareUiDocument({ ui: page.ui, title: page.title, expectAnswer: page.expectAnswer, bundle: await loadShareDocumentBundle() });
-    return buildShareHtmlDocument(page.html);
+export async function buildSharePageDocument(page: SharePageData | { html: string }): Promise<string> {
+    if ('html' in page) return buildShareHtmlDocument(page.html);
+    return buildShareRendererDocument({ page, bundle: await loadShareDocumentBundle() });
+}
+
+export type SharedPage = { html: string; ui?: string; title: string; share: RenderedPageShare };
+
+export type SharePageContent = { data: SharePageData | { html: string }; source: SharePageSource };
+
+export function sharePageContent(page: SharedPage, group: SharePageGroup, html: string): SharePageContent {
+    const title = page.title || group.title;
+    const expectAnswer = group.expectAnswer;
+    if (group.kind === 'message' && group.message) {
+        return { data: { format: 'message', text: group.message, title, expectAnswer }, source: { format: 'message', text: group.message, summary: null } };
+    }
+    if (group.kind === 'plan' && group.plan) {
+        return { data: { format: 'plan', steps: group.plan, title, expectAnswer }, source: { format: 'plan', text: title, summary: group.summary } };
+    }
+    if (page.ui) return { data: { ui: page.ui, title, expectAnswer }, source: { format: 'ui', text: page.ui, summary: page.share.summary ?? null } };
+    return { data: { html }, source: { format: 'html', text: page.html, summary: page.share.summary ?? null } };
 }

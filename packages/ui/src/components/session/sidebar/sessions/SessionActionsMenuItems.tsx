@@ -14,6 +14,10 @@ import { runGuestSessionAction } from '@/lib/guests/session-action';
 import { getChatsRootFromDirectory } from '@/lib/chatDirectories';
 import { useI18n } from '@/lib/i18n';
 import { traitsOf } from '@/lib/locations/traits';
+import { nodeIdOfLocation } from '@/lib/locations/location';
+import { movedToOf } from '@/lib/locations/machine-work-api';
+import { useIsGitRepo } from '@/stores/useGitStore';
+import { useNodesStore } from '@/lib/locations/nodes-store';
 import { getMultiRunIdentity } from '@/lib/multirun/identity';
 import { useMultiRunMemberIds } from '@/lib/multirun/useMultiRuns';
 import type { Session } from '@/lib/opencode/model';
@@ -55,6 +59,7 @@ import { canShowSessionWorktreeMenu, getSessionWorktreeMenuDisabled } from './se
 import { collectSessionMoveDescendants } from './sessionSubtreeActions';
 import { HandToLeadMenu, LeadAppearanceMenuItem } from './HandToLeadMenu';
 import { TrackBlockedByPinItem } from './TrackBlockedByPinItem';
+import { SessionMachineMoveItems } from './SessionMachineMoveItems';
 
 type SessionMenuWork = {
   inWork: boolean;
@@ -121,6 +126,8 @@ export function SessionActionsMenuItems({
   const renameShortcut = formatShortcutForDisplay(getEffectiveShortcutCombo('rename_current_session', shortcutOverrides), '');
   const archiveShortcut = formatShortcutForDisplay(getEffectiveShortcutCombo('archive_current_session', shortcutOverrides), '');
   const isStreaming = useSessionTurnActivity(session.id) !== null;
+  const hasMachines = useNodesStore((state) => state.nodes.size > 0);
+  const directoryIsRepo = useIsGitRepo(directory || null);
   const isMovingToWorktree = useIsSessionWorktreeMovePending(session.id);
   const inLiveRun = useMultiRunMemberIds(session.id).length > 0;
   const multiRunKey = React.useMemo(() => (inLiveRun ? getMultiRunIdentity(session)?.key ?? null : null), [inLiveRun, session]);
@@ -160,7 +167,8 @@ export function SessionActionsMenuItems({
   };
 
   const loadExportRecords = useSessionMessageRecordsForExport();
-  const projectPath = useProjectsStore((state) => state.projects.find((entry) => entry.id === projectId)?.path ?? null);
+  const project = useProjectsStore((state) => state.projects.find((entry) => entry.id === projectId) ?? null);
+  const projectPath = project?.path ?? null;
   const guestActionEntries = useGuestActions([directory, projectPath]);
   const guestSessionActionEntries = React.useMemo(() => guestSessionActions(guestActionEntries), [guestActionEntries]);
   const runGuestAction = (entry: GuestActionEntry) => {
@@ -218,7 +226,7 @@ export function SessionActionsMenuItems({
   const removeSessionFromFolder = useSessionFoldersStore((state) => state.removeSessionFromFolder);
   const addSessionToFolder = useSessionFoldersStore((state) => state.addSessionToFolder);
 
-  const renderMoveMenu = (canMoveToProject: boolean) => {
+  const renderMoveMenu = (canMoveToProject: boolean, canMoveToWorktree: boolean, machineSource: string | null) => {
     const isWorktreeMenuDisabled = getSessionWorktreeMenuDisabled({ sessionDirectory: directory, isStreaming, isMovingToWorktree });
     const worktreeMenuState = getSessionWorktreeMenuState({ targets: worktreeTargets, loadFailed: worktreeTargetsLoadFailed });
     const worktreeSubTrigger = (
@@ -265,7 +273,7 @@ export function SessionActionsMenuItems({
       });
     };
     return (
-      <Sub onOpenChange={handleWorktreeSubmenuOpenChange}>
+      <Sub onOpenChange={canMoveToWorktree ? handleWorktreeSubmenuOpenChange : undefined}>
         {worktreeMenuHint
           ? <SessionMenuItemHint hint={worktreeMenuHint}>{worktreeSubTrigger}</SessionMenuItemHint>
           : worktreeSubTrigger}
@@ -277,9 +285,9 @@ export function SessionActionsMenuItems({
                 {t('sessions.sidebar.session.menu.moveToAnotherProject')}
               </Item>
             </SessionMenuItemHint>
-            <Separator />
+            {canMoveToWorktree && <Separator />}
           </> : null}
-          {worktreeTargets.map((target) => {
+          {canMoveToWorktree && worktreeTargets.map((target) => {
             const targetPath = normalizePath(target.metadata.path ?? null) ?? target.metadata.path;
             const itemLabel = target.isPrimary
               ? t('sessions.sidebar.session.moveToWorktree.main')
@@ -304,13 +312,13 @@ export function SessionActionsMenuItems({
               </Item>
             );
           })}
-          {worktreeMenuState.refreshState === 'error' ? (
+          {canMoveToWorktree && worktreeMenuState.refreshState === 'error' ? (
             <Item disabled data-session-worktree-refresh-state="error" className="py-0.5 text-muted-foreground typography-micro">
               {t('sessions.sidebar.session.moveToWorktree.loadFailed')}
             </Item>
           ) : null}
-          <Separator />
-          {worktreeMenuState.showNewWorktreeAction ? (
+          {canMoveToWorktree && worktreeTargets.length > 0 && <Separator />}
+          {canMoveToWorktree && worktreeMenuState.showNewWorktreeAction ? (
             <Item
               disabled={isWorktreeMenuDisabled}
               data-session-worktree-new-action="true"
@@ -323,6 +331,7 @@ export function SessionActionsMenuItems({
               {t('sessions.sidebar.session.menu.newWorktree')}
             </Item>
           ) : null}
+          {machineSource && <SessionMachineMoveItems Item={Item} directory={machineSource} source={nodeIdOfLocation(directory)} projectLabel={project?.label?.trim() || formatDirectoryName(machineSource, null) || machineSource} sessionId={session.id} title={sessionTitle} />}
         </SubContent>
       </Sub>
     );
@@ -426,6 +435,9 @@ export function SessionActionsMenuItems({
   const canMoveToWorktree = Boolean(startWorktreeLoad)
     && canShowSessionWorktreeMenu({ isSubtaskSession, archivedBucket: archived, isVSCode, sessionDirectory: directory });
   const canMoveToProject = !isSubtaskSession && !archived && !isVSCode && Boolean(directory) && !traitsOf(directory).isolated;
+  const canMoveToMachine = hasMachines && !isSubtaskSession && !archived && !isVSCode && Boolean(directory) && !traitsOf(directory).isolated
+    && movedToOf(session.metadata, session.id) === null && directoryIsRepo !== false;
+  const machineSource = canMoveToMachine ? projectPath ?? currentWorktree?.projectDirectory ?? directory : null;
 
   const openTargets = [
     !isVSCode ? {
@@ -551,7 +563,7 @@ export function SessionActionsMenuItems({
           </Item>
         </SessionMenuItemHint>
       ) : null}
-      {canMoveToWorktree ? renderMoveMenu(canMoveToProject) : canMoveToProject ? (
+      {canMoveToWorktree || machineSource ? renderMoveMenu(canMoveToProject, canMoveToWorktree, machineSource) : canMoveToProject ? (
         <SessionMenuItemHint hint={isStreaming ? t('sessions.sidebar.session.moveToWorktree.tooltipBusy') : t('sessions.moveSession.hint')}>
           <span className="block">
             <Item disabled={isStreaming || isMovingToWorktree} onClick={onMoveSession} className="w-full [&>svg]:me-1">

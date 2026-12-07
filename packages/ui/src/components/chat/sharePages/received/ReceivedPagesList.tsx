@@ -8,6 +8,7 @@ import type { ReceivedPageItem } from '@/lib/received-pages/api';
 
 import { useSharedPagesFeeds } from '@/hooks/useSharedPagesFeeds';
 
+import { OpenChamberBadge } from '../accountBadges';
 import { reloadReceivedPages, useReceivedPagesStore } from './receivedPagesStore';
 import { receivedStatusLook } from './status';
 
@@ -33,32 +34,7 @@ export function ReceivedPagesList({ onOpen, captioned = false }: { onOpen: (page
 
   const list = (
     <ul className="flex flex-col gap-0.5 overflow-y-auto p-2" aria-label={captioned ? t('chat.sharedPage.list.receivedCaption') : t('contextPanel.mode.pages')}>
-      {pages.map((page) => {
-        const title = page.title || t('chat.sharedPage.untitled');
-        const look = receivedStatusLook(page);
-        return (
-          <li key={page.receivedId}>
-            <button
-              type="button"
-              onClick={() => onOpen(page, title)}
-              className="flex w-full min-w-0 flex-col gap-0.5 rounded-lg px-2.5 py-2 text-start transition-colors hover:bg-[var(--interactive-hover)] pointer-coarse:min-h-11"
-            >
-              <span className="flex w-full min-w-0 items-center gap-1.5">
-                <Icon name="pages" className="size-3.5 shrink-0 text-muted-foreground" />
-                <span dir="auto" className="min-w-0 truncate text-sm text-foreground">{title}</span>
-              </span>
-              <span className="flex w-full min-w-0 items-center gap-1 text-xs text-muted-foreground">
-                <span dir="ltr" className="min-w-0 shrink truncate">{page.host}</span>
-                <span aria-hidden>·</span>
-                <span className="flex min-w-0 items-center gap-1" style={look.color ? { color: look.color } : undefined}>
-                  <Icon name={look.icon} className="size-3.5 shrink-0" />
-                  <span className="truncate">{t(look.key)}</span>
-                </span>
-              </span>
-            </button>
-          </li>
-        );
-      })}
+      {pages.map((page) => <ReceivedPageRow key={page.receivedId} page={page} onOpen={onOpen} />)}
     </ul>
   );
   if (!captioned) return list;
@@ -67,5 +43,43 @@ export function ReceivedPagesList({ onOpen, captioned = false }: { onOpen: (page
       <h3 className="px-3 typography-ui-label font-medium oc-group-label">{t('chat.sharedPage.list.receivedCaption')}</h3>
       {list}
     </section>
+  );
+}
+
+export function ReceivedPageRow({ page, onOpen }: { page: ReceivedPageItem; onOpen: (page: ReceivedPageItem, title: string) => void }) {
+  const { t } = useI18n();
+  const title = page.title || t('chat.sharedPage.untitled');
+  const look = receivedStatusLook(page);
+  return (
+    <li>
+      <button
+        type="button"
+        onClick={() => onOpen(page, title)}
+        className="flex w-full min-w-0 flex-col gap-0.5 rounded-lg px-2.5 py-2 text-start transition-colors hover:bg-[var(--interactive-hover)] pointer-coarse:min-h-11"
+      >
+        <span className="flex w-full min-w-0 items-center gap-1.5">
+          <Icon name="pages" className="size-3.5 shrink-0 text-muted-foreground" />
+          <span dir="auto" title={title} className="min-w-0 truncate oc-ui-start-align text-sm text-foreground">{title}</span>
+        </span>
+        <span className="flex w-full min-w-0 items-center gap-1 text-xs text-muted-foreground">
+          {page.via === 'account' && page.sender ? (
+            <>
+              <span dir="auto" className="min-w-0 shrink truncate">{page.sender.label}</span>
+              <OpenChamberBadge />
+            </>
+          ) : <span dir="ltr" className="min-w-0 shrink truncate">{page.host}</span>}
+        </span>
+        <span className="flex w-full min-w-0 items-start gap-1 text-xs text-muted-foreground" style={look.color ? { color: look.color } : undefined}>
+          <Icon name={look.icon} className="size-3.5 shrink-0" />
+          <span className="min-w-0 wrap-anywhere">{t(look.key)}</span>
+        </span>
+        {page.sender?.contact === 'keys-changed' ? (
+          <span className="flex w-full min-w-0 items-center gap-1 text-xs text-[var(--status-warning)]">
+            <Icon name="alert" className="size-3.5 shrink-0" />
+            <span className="min-w-0 truncate">{t('chat.sharedPage.account.keysChanged')}</span>
+          </span>
+        ) : null}
+      </button>
+    </li>
   );
 }

@@ -1,5 +1,25 @@
 import type http from 'node:http';
-import type { OutgoingHttpHeaders } from 'node:http';
+import type { IncomingHttpHeaders, OutgoingHttpHeaders } from 'node:http';
+import type { Readable } from 'node:stream';
+
+export interface UpstreamStreamRequest {
+  method: string;
+  path: string;
+  headers: OutgoingHttpHeaders;
+  body: Readable | Buffer | null;
+}
+
+export interface UpstreamStreamAnswer {
+  status: number;
+  headers: IncomingHttpHeaders;
+  body: Readable;
+}
+
+export interface UpstreamRequester {
+  request(id: string, request: UpstreamStreamRequest): Promise<UpstreamStreamAnswer>;
+  hostFor(id: string): string;
+  close(): void;
+}
 
 export interface UpstreamFailure {
   status: number;
@@ -32,6 +52,7 @@ export interface UpstreamPolicy {
     redirected(): Error;
     renewedRefused(): Error;
     timedOut(): Error;
+    tooLarge?(): Error;
   };
   sessionExpired: UpstreamFailure;
 }

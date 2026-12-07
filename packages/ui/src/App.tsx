@@ -35,7 +35,7 @@ import { useEnterprisePolicySync } from '@/hooks/useEnterprisePolicySync';
 import { useRelayLimitToast } from '@/hooks/useRelayLimitToast';
 import { useRoutingSync } from '@/hooks/useRoutingSync';
 import { useIntegrationCatalogPrefetch } from '@/hooks/useIntegrationCatalogPrefetch';
-import { usePwaInstallPrompt } from '@/hooks/usePwaInstallPrompt';
+import { useBrowserPwaInstallPrompt } from '@/hooks/usePwaInstallPrompt';
 import { useWindowTitle } from '@/hooks/useWindowTitle';
 import { useRootScrollLock } from '@/hooks/useRootScrollLock';
 import { useConfigStore } from '@/stores/useConfigStore';
@@ -677,7 +677,7 @@ function App({ apis }: AppProps) {
   // Desktop windows on a relay host; the phone has its own handling in MobileApp.
   useRelayLimitToast();
   useIntegrationCatalogPrefetch(isInitialized && isConnected, runtimeEndpointEpoch);
-  usePwaInstallPrompt();
+  useBrowserPwaInstallPrompt(isInitialized && isConnected && (!bootView || bootViewIsMain));
 
   useWindowTitle();
 

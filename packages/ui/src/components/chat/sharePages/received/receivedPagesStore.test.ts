@@ -10,7 +10,7 @@ const listeners = new Set<(event: FeedEvent) => void>();
 const reads: Array<() => Promise<ReceivedPageItem[]>> = [];
 const page: ReceivedPageItem = {
   receivedId: 'rp_1', host: 'share.openchamber.dev', title: 'Pick', status: 'open', kind: 'questionnaire', opened: true, wantsAnswer: true,
-  expiresAt: null, attemptsLeft: null, createdAt: 1, answer: null,
+  expiresAt: null, attemptsLeft: null, createdAt: 1, answer: null, via: 'link', sender: null, shareId: null,
 };
 
 mock.module('@/lib/received-pages/api', () => ({ fetchReceivedPages: () => (reads.shift() ?? (async () => []))() }));
@@ -21,7 +21,7 @@ mock.module('@/lib/openchamberEvents', () => ({
   },
 }));
 
-const { ensureReceivedPagesFeed, useReceivedPagesStore } = await import('./receivedPagesStore');
+const { countWaitingReceivedPages, ensureReceivedPagesFeed, useReceivedPagesStore } = await import('./receivedPagesStore');
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 const emit = (event: FeedEvent) => listeners.forEach((listener) => listener(event));
@@ -43,5 +43,41 @@ describe('the received pages feed', () => {
     await settle();
     expect(useReceivedPagesStore.getState()).toMatchObject({ error: 'offline' });
     expect(useReceivedPagesStore.getState().pages).toHaveLength(1);
+  });
+
+  test('counts only account pages that are waiting for this person, and removes them on answer or withdrawal', async () => {
+    const plan: ReceivedPageItem = {
+      ...page, receivedId: 'ra_plan', title: 'Migration plan', kind: 'plan', via: 'account',
+      sender: { label: 'Alex', contact: 'confirmed' },
+    };
+    const question = { ...plan, receivedId: 'ra_question', title: 'Which branch?', kind: 'questionnaire' };
+    const readOnly = { ...plan, receivedId: 'ra_read', wantsAnswer: false };
+    const expired = { ...plan, receivedId: 'ra_expired', expiresAt: Date.now() - 1000 };
+    const change = async (pages: ReceivedPageItem[]) => {
+      reads.push(async () => pages);
+      emit({ type: 'received-page-changed', receivedId: plan.receivedId });
+      await settle();
+      return useReceivedPagesStore.getState();
+    };
+
+    ensureReceivedPagesFeed(false);
+    let state = await change([plan, question, readOnly, expired, page]);
+    expect(state.waitingForAnswer.map(({ title }) => title)).toEqual(['Migration plan', 'Which branch?']);
+    expect(countWaitingReceivedPages(state)).toBe(2);
+
+    reads.push(async () => { throw new Error('offline'); });
+    emit({ type: 'received-page-changed', receivedId: plan.receivedId });
+    await settle();
+    expect(countWaitingReceivedPages(useReceivedPagesStore.getState())).toBe(2);
+
+    const answered = { ...plan, answer: { summary: 'Approved', submittedAt: Date.now() } };
+    state = await change([answered, question, readOnly, expired, page]);
+    expect(state.waitingForAnswer.map(({ receivedId }) => receivedId)).toEqual([question.receivedId]);
+    expect(countWaitingReceivedPages(state)).toBe(1);
+
+    state = await change([answered, { ...question, status: 'cancelled' }, readOnly, expired, page]);
+    expect(state.waitingForAnswer).toEqual([]);
+    expect(countWaitingReceivedPages(state)).toBe(0);
+    expect(state.pages).toHaveLength(5);
   });
 });

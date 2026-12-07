@@ -1,7 +1,8 @@
 
 import { takePendingDesktopHostActions } from '@/lib/desktop';
 import { runtimeKeyForDesktopHost } from '@/lib/desktopCurrentHost';
-import { desktopHostsGet, desktopHostsSet, getDesktopHostApiUrl, importDesktopHostPairing, normalizeHostUrl } from '@/lib/desktopHosts';
+import { machineRefusalCodeSchema, type AccountMachine, type MachineConnectOutcome, type MachineGrant } from '@/lib/account/machines';
+import { desktopHostsGet, desktopHostsSet, getDesktopHostApiUrl, importDesktopHostFromAccount, importDesktopHostPairing, normalizeHostUrl, type DesktopHost, type DesktopHostImport } from '@/lib/desktopHosts';
 import { restoreDesktopRelayRuntime } from '@/lib/desktopRelayRestore';
 import { switchRuntimeEndpoint } from '@/lib/runtime-switch';
 
@@ -13,7 +14,7 @@ const failureOf = (message: string): HostActionFailure => {
   return 'failed';
 };
 
-const activateHost = async (hostId: string, options?: { reconnectActive?: boolean }): Promise<void> => {
+export const activateDesktopHost = async (hostId: string, options?: { reconnectActive?: boolean }): Promise<void> => {
   const host = (await desktopHostsGet()).hosts.find((entry) => entry.id === hostId);
   if (!host) throw new Error('host-not-found');
   if (host.relay) {
@@ -31,15 +32,31 @@ const activateHost = async (hostId: string, options?: { reconnectActive?: boolea
   });
 };
 
-const pairAndActivate = async (link: string): Promise<void> => {
+const importAndActivate = async (importHost: (hosts: DesktopHost[]) => Promise<DesktopHostImport>): Promise<void> => {
   const config = await desktopHostsGet();
-  const imported = await importDesktopHostPairing(link, config.hosts);
+  const imported = await importHost(config.hosts);
   await desktopHostsSet({
     hosts: imported.hosts,
     defaultHostId: config.defaultHostId || imported.hostId,
     initialHostChoiceCompleted: true,
   });
-  await activateHost(imported.hostId, { reconnectActive: true });
+  await activateDesktopHost(imported.hostId, { reconnectActive: true });
+};
+
+const pairAndActivate = (link: string): Promise<void> =>
+  importAndActivate((hosts) => importDesktopHostPairing(link, hosts));
+
+export const connectDesktopAccountMachine = async (machine: AccountMachine, granted: MachineGrant): Promise<MachineConnectOutcome> => {
+  try {
+    await importAndActivate((hosts) => importDesktopHostFromAccount(machine, granted, hosts));
+    return 'connected';
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.warn('[desktop] account machine connect failed', message);
+    const refusal = machineRefusalCodeSchema.safeParse(message);
+    if (refusal.success) return refusal.data;
+    return message === 'account-grant-rejected' ? 'rejected' : 'unreachable';
+  }
 };
 
 export const runPendingDesktopHostActions = async (
@@ -49,7 +66,7 @@ export const runPendingDesktopHostActions = async (
   for (const action of actions) {
     try {
       if (action.type === 'pairing') await pairAndActivate(action.link);
-      else await activateHost(action.hostId);
+      else await activateDesktopHost(action.hostId);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       console.warn('[desktop] host action failed', action.type, message);

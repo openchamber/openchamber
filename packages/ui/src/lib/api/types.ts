@@ -9,6 +9,8 @@ export type { GitWorktreeInfo } from './git-worktree-info';
 export type { GitWorktreeValidationResult };
 import type { PushAPI } from './push';
 import type { FilesAPI } from './files-api';
+import type { RemoteClientRecord } from './remote-client-record';
+export type { RemoteClientRecord } from './remote-client-record';
 import type { RepositoryReferenceReviewer } from './repositoryReferenceTypes';
 import type { RepositoryReferenceDetail } from './repository-reference-detail';
 import type { SetAssigneesInput, SetIssueStateInput } from '../source-control/mutation-writes';
@@ -1119,8 +1121,8 @@ export interface GitAPI {
   inspectCheckoutTrust(directory: string): Promise<GitCheckoutTrustInspection>;
   decideCheckoutTrust(directory: string, digest: string, decision: 'run' | 'skip'): Promise<{ state: string }>;
   executeNetworkOperation(operationId: string): Promise<GitNetworkOperation>;
-  getNetworkOperation(operationId: string): Promise<GitNetworkOperation>;
-  cancelNetworkOperation(operationId: string): Promise<GitNetworkOperation>;
+  getNetworkOperation(operationId: string, directory?: string | null): Promise<GitNetworkOperation>;
+  cancelNetworkOperation(operationId: string, directory?: string | null): Promise<GitNetworkOperation>;
   managedSshCredentials?(intent: GitManagedSshIntent): Promise<GitManagedSshResult>;
   configureTransportBinding?(intent: GitTransportBindingIntent): Promise<GitTransportBindingResult>;
   removeTransportBinding?(intent: GitTransportBindingRemovalIntent): Promise<GitTransportBindingRemovalResult>;
@@ -1629,22 +1631,6 @@ export interface SourceControlAPI extends SourceControlBranchWrites, SourceContr
   changeRequestListStatuses(context: SourceControlReadContext, refs: RepositoryItemRef[]): Promise<ChangeRequestListStatusesResult>;
 }
 
-export interface RemoteClientRecord {
-  id: string;
-  label: string;
-  createdAt: string;
-  lastUsedAt: string | null;
-  revokedAt: string | null;
-  expiresAt?: string | null;
-  clientKind?: string | null;
-  authMethod?: string | null;
-  pairingId?: string | null;
-  deviceName?: string | null;
-  devicePlatform?: string | null;
-  usesRelay?: boolean;
-  lastTransport?: 'relay' | 'direct' | null;
-}
-
 export interface PendingPairingRecord {
   id: string;
   label?: string;
@@ -1663,10 +1649,6 @@ export interface RemoteClientRevokeResult {
   client?: RemoteClientRecord;
 }
 
-export interface RemoteClientPurgeRevokedResult {
-  purged: number;
-}
-
 export interface PairingSessionCreateResult {
   pairing: {
     id: string;
@@ -1675,10 +1657,7 @@ export interface PairingSessionCreateResult {
     expiresAt?: string;
     secret: string;
   };
-  server: {
-    label: string;
-    candidates: Array<Record<string, unknown>>;
-  };
+  server: { label: string; serverId?: string; candidates: Array<Record<string, unknown>> };
 }
 
 export interface ClientAuthAPI {
@@ -1686,12 +1665,12 @@ export interface ClientAuthAPI {
   createClient(input?: { label?: string }): Promise<RemoteClientCreateResult>;
   createPairingSession(input?: {
     label?: string;
-    allowedClientKinds?: Array<'mobile' | 'desktop'>;
+    clientName?: string;
+    allowedClientKinds?: Array<'mobile' | 'desktop' | 'hub'>;
     serverUrl?: string;
     includeRelay?: boolean;
     includeDirect?: boolean;
   }): Promise<PairingSessionCreateResult>;
-  purgeRevokedClients(): Promise<RemoteClientPurgeRevokedResult>;
   revokeClient(id: string): Promise<RemoteClientRevokeResult>;
   listPendingPairings(): Promise<PendingPairingRecord[]>;
   cancelPairing(id: string): Promise<{ cancelled: boolean }>;

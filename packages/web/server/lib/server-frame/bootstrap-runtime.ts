@@ -1,6 +1,8 @@
+import { z } from 'zod';
 import { directoryGate } from '../directory-reachability/gate.js';
 import { registerNotificationEmitRoutes } from '../notifications/emit-route.js';
 import { registerFreePortRoute } from './free-port-route.js';
+import { registerHubExchangeRoute } from '../client-auth/hub-exchange-route.js';
 import { registerHttpResponseDiagnostics } from './core-routes.js';
 import type {
   AuthAndAccessDependencies,
@@ -17,11 +19,14 @@ import type { registerNotificationRoutes } from '../notifications/routes.js';
 import type { OpenChamberRouteDependencies, registerOpenChamberRoutes } from '../self-update/openchamber-routes.js';
 import type { SayTtsCapability } from '../tts/capability-runtime.js';
 import type { createUiAuth } from '../ui-auth/ui-auth.js';
+import { registerAccountLoginRoutes } from '../ui-auth/account-login.js';
+import type { AccountLogin } from '../openchamber-account/server.js';
 
 type AgentTool = Pick<ReturnType<typeof createAgentToolRuntime>, 'authorizeRequest' | 'registerRoutes'>;
 type Notifications = Parameters<typeof registerNotificationRoutes>[1];
 type SessionSnapshots = Pick<Notifications, 'getSessionActivitySnapshot' | 'getSessionStateSnapshot' |
-  'getPendingBlockingRequestsSnapshot' | 'getSessionContextSnapshot'>;
+  'getPendingBlockingRequestsSnapshot' | 'getSessionContextSnapshot' | 'isRemoteSession'>;
+const publicOriginSchema = z.object({ publicOrigin: z.string() });
 type SayTtsDependencies = { sayTTSCapability: Promise<SayTtsCapability> };
 
 interface BootstrapDependencies {
@@ -38,7 +43,8 @@ interface BootstrapDependencies {
 
 type BaseRoutesOptions =
   & Required<Omit<ServerStatusDependencies, 'express' | 'uiAuthController' | 'tunnelAuthController'>>
-  & Required<Omit<AuthAndAccessDependencies, 'express' | 'uiAuthController'>>
+  & Required<Omit<AuthAndAccessDependencies, 'express' | 'uiAuthController' | 'clientRevoker' | 'verifyAccountGrant'>>
+  & Pick<AuthAndAccessDependencies, 'clientRevoker' | 'verifyAccountGrant'>
   & Required<Omit<CommonRequestDependencies, 'express'>>
   & Required<Omit<Notifications, 'uiAuthController' | keyof SessionSnapshots>>
   & Required<Omit<OpenChamberRouteDependencies, 'desktopUpdater'>>
@@ -46,6 +52,7 @@ type BaseRoutesOptions =
   & SayTtsDependencies
   & {
     uiPassword: string | null;
+    accountLogin?: AccountLogin | null;
     sessionRuntime: Required<SessionSnapshots>;
     agentToolRuntime: AgentTool;
     limitFailoverRuntime: Pick<ReturnType<typeof createLimitFailoverRuntime>, 'registerRoutes'> | null;
@@ -79,16 +86,20 @@ export const createBootstrapRuntime = (dependencies: BootstrapDependencies) => {
       getTunnelUrl,
       verboseRequestLogs,
       uiPassword,
+      accountLogin = null,
       tunnelAuthController,
       remoteClientAuthRuntime,
       clientPairingRuntime,
       getRelayPairingCandidate,
       reconcileRelay,
       removeClientPushDevices,
+      clientRevoker,
+      verifyAccountGrant,
       getPairingTransports,
       getDirectCandidateUrls,
       getServerId,
       getServerLabel,
+      refusesClientKind,
       readSettingsFromDiskMigrated,
       normalizeTunnelSessionTtlMs,
       sayTTSCapability,
@@ -136,6 +147,7 @@ export const createBootstrapRuntime = (dependencies: BootstrapDependencies) => {
       password: uiPassword,
       readSettingsFromDiskMigrated,
       clientAuthController: remoteClientAuthRuntime,
+      accountLogin,
     });
     if (uiAuthController.enabled) {
       console.log('UI password protection enabled for browser sessions');
@@ -169,7 +181,7 @@ export const createBootstrapRuntime = (dependencies: BootstrapDependencies) => {
     });
     notificationEmitRoutes.registerPluginRoute();
 
-    const { requireApiAuth } = registerAuthAndAccessRoutes(app, {
+    const authAndAccessOptions: AuthAndAccessDependencies = {
       express,
       tunnelAuthController,
       uiAuthController,
@@ -182,9 +194,37 @@ export const createBootstrapRuntime = (dependencies: BootstrapDependencies) => {
       getDirectCandidateUrls,
       getServerId,
       getServerLabel,
+      refusesClientKind,
       readSettingsFromDiskMigrated,
       normalizeTunnelSessionTtlMs,
-    });
+    };
+    if (clientRevoker) authAndAccessOptions.clientRevoker = clientRevoker;
+    if (verifyAccountGrant) authAndAccessOptions.verifyAccountGrant = verifyAccountGrant;
+    const { requireApiAuth } = registerAuthAndAccessRoutes(app, authAndAccessOptions);
+    if (accountLogin) {
+      registerAccountLoginRoutes(app, {
+        accountLogin,
+        classifyRequestScope: (req) => tunnelAuthController.classifyRequestScope(req),
+        advertisedOrigins: async (req) => [
+          publicOriginSchema.safeParse(await readSettingsFromDiskMigrated()).data?.publicOrigin,
+          getTunnelUrl(),
+          ...getDirectCandidateUrls(req),
+          `http://localhost:${getServerPort()}`,
+          `http://127.0.0.1:${getServerPort()}`,
+        ],
+        uiSessionsEnabled: () => uiAuthController.enabled,
+        issueUiSession: (req, res, account) => uiAuthController.issueAccountSession(req, res, account),
+        authorizeTunnelAccounts: (isAuthorized) => tunnelAuthController.setAccountAuthorizer(isAuthorized),
+        issueTunnelSession: async (req, res, account, isAuthorized) => tunnelAuthController.issueAuthorizedSession({
+          req,
+          res,
+          isAuthorized,
+          account,
+          sessionTtlMs: normalizeTunnelSessionTtlMs((await readSettingsFromDiskMigrated())?.tunnelSessionTtlMs),
+        }),
+      });
+    }
+    registerHubExchangeRoute(app, { express, uiAuthController, remoteClientAuthRuntime, refusesClientKind });
     app.use('/api', directoryGate);
 
     notificationEmitRoutes.registerApiRoute(requireApiAuth);
@@ -214,6 +254,7 @@ export const createBootstrapRuntime = (dependencies: BootstrapDependencies) => {
       getSessionStateSnapshot: sessionRuntime.getSessionStateSnapshot,
       getPendingBlockingRequestsSnapshot: sessionRuntime.getPendingBlockingRequestsSnapshot,
       getSessionContextSnapshot: sessionRuntime.getSessionContextSnapshot,
+      isRemoteSession: sessionRuntime.isRemoteSession,
       isSessionStatusComplete,
       setPushInitialized,
       isLocalOnlyPushRequest,

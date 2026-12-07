@@ -344,7 +344,7 @@ describe('terminal runtime', () => {
           stat: async () => ({ isDirectory: () => false }),
         },
       },
-      uiAuthController: { enabled: false },
+      uiAuthController: { enabled: false, socketCredentialOf: async () => ({ clientId: null }) },
       buildAugmentedPath: () => '',
       TERMINAL_INPUT_WS_HEARTBEAT_INTERVAL_MS: 1000,
       TERMINAL_INPUT_WS_REBIND_WINDOW_MS: 1000,
@@ -1175,7 +1175,7 @@ describe('terminal runtime', () => {
     // Stands in for a paired client's URL token, which the UI auth controller accepts on its own.
     const pairedAwareUiAuth = {
       enabled: true,
-      ensureSessionToken: (req, res) => (req.url.endsWith('?pairedToken=valid') ? 'client:paired' : uiAuthController.ensureSessionToken(req, res)),
+      socketCredentialOf: async (req) => (req.url.endsWith('?pairedToken=valid') ? { clientId: 'paired' } : uiAuthController.socketCredentialOf(req)),
     };
     const { routes, processes, runtime } = createHarness({ server, uiAuthController: pairedAwareUiAuth, tunnelAuthController, ...security });
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));

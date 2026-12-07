@@ -14,6 +14,10 @@ import { resolveProjectForSessionDirectory } from '@/lib/projectResolution';
 import { useSpaceProjectDirectory } from '@/lib/spaces/spaces-store';
 import { useSpaceNameOf } from '@/lib/spaces/space-mark';
 import { useDraftRemoteTarget } from '@/lib/locations/useDraftRemoteTarget';
+import { machinePathOf, nodeIdOfLocation } from '@/lib/locations/location';
+import { machineProjectOfSession, useNodeMark } from '@/lib/locations/nodes-store';
+import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
+import { useMachineSessionEvidence } from '@/lib/locations/useMachineSessionEvidence';
 import { panelContentDirectory } from '@/lib/spaces/space-creation-requests';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { resolveUsageTone } from '@/lib/quota';
@@ -135,19 +139,29 @@ export const WorkStatusPrimaryGroup: React.FC<Props> = ({ sessionId, directory, 
   const availableWorktreesByProject = useSessionUIStore((state) => state.availableWorktreesByProject);
   const spaceProjectDirectory = useSpaceProjectDirectory(directory);
   const spaceName = useSpaceNameOf(directory);
+  const machineMark = useNodeMark(nodeIdOfLocation(directory));
+  const machineEvidence = useMachineSessionEvidence(machineMark !== null);
+  const sessionProjectId = useGlobalSessionsStore((state) => (machineMark && sessionId ? state.entityById.get(sessionId)?.projectID ?? null : null));
+  const machineProject = React.useMemo(() => machineProjectOfSession(
+    machineMark,
+    { directory, projectID: sessionProjectId },
+    machineEvidence,
+  ), [directory, machineEvidence, machineMark, sessionProjectId]);
+  const machineName = machineMark ? machineMark.name || t('sessions.sidebar.grouping.machineUnnamed') : null;
+  const anchorProjectDirectory = spaceProjectDirectory ?? machineProject?.hubProjectDirectory ?? null;
   const projectLabel = useProjectsStore(
     React.useCallback((state) => {
       const project = resolveProjectForSessionDirectory(
         state.projects,
         availableWorktreesByProject,
         directory,
-        spaceProjectDirectory,
+        anchorProjectDirectory,
       );
-      if (!project) return null;
+      if (!project) return machineProject ? machineProject.name || machinePathOf(machineProject.directory) : null;
       return project.label?.trim()
         || project.path.split('/').filter(Boolean).pop()
         || project.path;
-    }, [availableWorktreesByProject, directory, spaceProjectDirectory]),
+    }, [anchorProjectDirectory, availableWorktreesByProject, directory, machineProject]),
   );
 
   const prSummary = useFreshestSourceControlVisualSummaryForBranch(gitDirectory, branch);
@@ -241,7 +255,7 @@ export const WorkStatusPrimaryGroup: React.FC<Props> = ({ sessionId, directory, 
     : null;
   const showCostBreakdown = cost !== null && subagentCount > 0 && subagentCost > 0;
   const hasSession = showSession && (contextUsage !== null || cost !== null || Boolean(goalRow));
-  const hasRepository = showRepository && Boolean(spaceName || branch || changed || prSummary || attentionLabel);
+  const hasRepository = showRepository && Boolean(spaceName || machineName || branch || changed || prSummary || attentionLabel);
 
   useReportWorkStatusPresence('session-repository', hasSession || hasRepository);
 
@@ -305,6 +319,7 @@ export const WorkStatusPrimaryGroup: React.FC<Props> = ({ sessionId, directory, 
           {attentionLabel ? <WorkStatusCallout>{attentionLabel}</WorkStatusCallout> : null}
 
           {spaceName ? <WorkStatusRow icon="instance" label={spaceName} labelDir="auto" tooltip={t('sessions.sidebar.group.space')} /> : null}
+          {machineName ? <WorkStatusRow icon="computer" label={machineName} labelDir="auto" tooltip={t('sessions.sidebar.group.machine')} /> : null}
 
           {branch ? (
             <WorkStatusRow

@@ -9,7 +9,7 @@ export async function compactWebServer(serverRoot) {
     const mapFilename = `${filename}.map`;
     const [source, sourceMap] = await Promise.all([
       fs.readFile(filename, 'utf8'),
-      fs.readFile(mapFilename, 'utf8'),
+      fs.readFile(mapFilename, 'utf8').catch((error) => (error?.code === 'ENOENT' ? null : Promise.reject(error))),
     ]);
     const { code, map } = await transformWithEsbuild(source, filename, {
       loader: 'js',
@@ -17,7 +17,7 @@ export async function compactWebServer(serverRoot) {
       charset: 'ascii',
       minifyWhitespace: true,
       sourcemap: 'external',
-    }, JSON.parse(sourceMap));
+    }, sourceMap === null ? undefined : JSON.parse(sourceMap));
     await fs.writeFile(mapFilename, JSON.stringify(map));
     await fs.writeFile(filename, `${code}//# sourceMappingURL=${path.basename(mapFilename)}\n`);
   }

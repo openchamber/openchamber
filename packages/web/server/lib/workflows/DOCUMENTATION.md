@@ -57,6 +57,9 @@ card and the Workflows panel open them.
   names none; a fork takes them from its source instead. An agent asked for a
   schema answer also gets an allow for `openchamber_workflow_answer`. Also
   posts the report as a synthetic message.
+- `machine-agents.ts`: the router in front of `agent-session.ts` that sends
+  an agent placed on another machine there (*Agents on other machines*
+  below), and the turn key both sides name a turn by.
 - `json-schema.ts`: the small part of JSON Schema `agent({ schema })` checks.
 - `args.ts`: `meta.args`, the arguments a saved workflow asks for before each
   run, and the check every run's args goes through (*Declared args* below).
@@ -141,8 +144,8 @@ workflow in `../session-knowledge/runtime.js` (`WORKFLOW_GUIDANCE`).
 2. The chat draws the run as a card in place of the call, with Run and Don't
    run; the work-status panel offers the same. Approve starts it; decline ends
    it as `declined`.
-3. Running: the sandbox calls `agent()`, each call waits for a slot
-   (`MAX_CONCURRENT_AGENTS`), creates its child session and waits for its turn.
+3. Running: the sandbox calls `agent()`, each call waits for a permit on its
+   target (`MAX_CONCURRENT_AGENTS`), creates its child session and waits for its turn.
    Every change is broadcast as `openchamber:workflow-run` (throttled per run)
    with the run's summary. The file is saved at each state change, when an
    agent starts, gets its session, sends its prompt and ends, when a step ends
@@ -172,6 +175,88 @@ full answer by key or session id; the agent can only reach runs its own
 session proposed. `workflow.save` writes a script to
 `.openchamber/workflows/<name>.js` in the session's directory, and
 `workflow.run` with `name` runs it.
+
+## Agents on other machines
+
+`agent(prompt, { target })` takes the target the agent tool's `session.create`
+takes, parsed by the same `parseWorkTarget` (`../nodes/delegation.ts`):
+`{ kind: 'node', node: '<id or name>' }`, `{ kind: 'auto' }`, or
+`{ kind: 'local' }`, which is the default. The router
+(`createWorkflowAgentRouter`) resolves it when the agent starts, through the
+hub's port (`../nodes/workflow-agents.ts`): the folder is the machine's
+project with the run folder's repository identity, and auto machine selection tries the same
+candidates as `session.create` does, this computer included. The placement is
+saved in the agent record as `node: { nodeId, name, directory }`, where
+`directory` is the machine's directory key; every later call for that agent
+(`followUp`, `attach`, `interrupt`, `readUsage`, `sessionGone`) is routed by
+that key, and a local agent's calls never leave this server. An agent that
+names `forkFrom` runs where the agent it forks ran, and refuses a `target`.
+The run records whether auto machine selection chose the placement separately
+from the machine key, so the agent's status can also report automatic placement
+on this computer.
+
+On the machine, `../node-self/workflow-agents.ts` runs the machine's own
+`createWorkflowAgentSessions` with the hub as remote owner
+(`metadata.openchamber.remoteOwner`, beside the run link). A start or a
+follow-up answers as soon as the prompt is admitted, with the session id and
+the idle record it follows; the machine then follows the turn by itself and
+writes its outcome, the schema answer its own `openchamber_workflow_answer`
+took and the usage included, as an outbox entry with
+`recipient: { kind: 'workflow-agent', runId, agentKey }`. The entry id is a
+hash of the hub and the turn key (`<sessionId>:<afterIdleId>`), so following a
+turn again writes nothing new.
+
+Before its first prompt, a machine agent or fork gets a note naming the
+directory from its OpenCode session, with the machine's requested directory
+as a fallback. Directory keys in the hub's run file are for routing.
+
+The hub checkpoints the machine placement before dispatch. The prompt
+request id derives from the saved run, run attempt, agent key and turn
+number, so a schema correction resent after a hub restart carries the same
+id and text. A lost admission response repeats the same request on that
+machine, including when a response ends before the receipt can be read.
+When the run stops while a start or follow-up is still being admitted, the
+router sends `workflow-agent.cancel-admission` with that request id once;
+the machine aborts the admission and interrupts the session it made.
+A machine with Workflows off refuses new schema agents before
+starting a session, since its OpenCode would not have the answer tool.
+
+The hub's outbox reader hands such an entry to `receiveAgentTurn`, which saves
+it in the agent record (`delivered`) and only then answers; a failed write
+leaves the record as it was and the entry unacknowledged. A late redelivery of a previous turn cannot replace the
+turn the run is awaiting. An agent attached again after a restart takes a
+saved turn that matches its session and idle record. If that result arrived
+before the start response, repeating the admission recovers the receipt it
+needs to match. While it
+waits, the router asks the machine to follow the turn again and collects the
+outbox every minute, so a machine restart or a lost hint costs a minute.
+
+Every machine agent starts with `requireSlot`. A machine with no free slot
+answers `no_free_slot`; the router then tries the next Auto candidate, and
+when none is free waits ten seconds and asks again, until the run stops.
+Before falling back to this computer, the router clears the saved machine
+placement so later calls still go to the local session.
+The run's concurrency limit applies separately to each machine and to this
+computer. A refused start releases its permit before waiting for a machine
+slot, so a full machine cannot stall agents placed elsewhere.
+A machine agent stays queued while it waits for a slot and charges the
+run-wide start budget when the machine answers with its session; a local
+agent charges it when it begins making its session.
+
+Known residuals (double faults this code does not cover):
+
+- Stop while the machine is unreachable or the hub restarts before the
+  machine got `cancel-admission`: the cancellation is not retried, so an
+  agent admitted in that window runs its turn to the end.
+- A cancellation that reaches the machine before the start it cancels
+  (reordered requests) does not prevent that start.
+- A schema correction whose turn ends before the hub saved its admission
+  receipt, followed by a hub restart, waits for a turn the machine already
+  reported.
+- A machine crash in the moment between OpenCode forking a session and the
+  machine saving the fork's id leaves an unused fork; the retry forks again.
+- Parallel machine agents check the run's start budget before placement, so
+  near the cap they can pass it by the number admitted at once.
 
 ## Declared args
 
@@ -328,8 +413,10 @@ delivery-id header of a `generic` sender.
   relay encrypts each event to this machine's relay encryption key on arrival
   and keeps it until this server collects it (the relay's `src/hooks/`). The
   server syncs its hooks (each with whether it accepts now), collects and
-  acknowledges once a minute while it has a webhook, at start, and when the
-  relay nudges its live control socket (`hook-event`). Directly:
+  acknowledges once a minute while it has a webhook, at start, when the
+  relay nudges its live control socket (`hook-event`), and, on a signed-in
+  machine that keeps its relay closed while idle, when the account channel
+  says the mailbox holds an event (`{ t: 'hook' }`, `../openchamber-account`). Directly:
   `POST /api/hooks/<id>` on this server, for a tunnel or a public address. That
   route is outside UI and tunnel auth (`isRouteGatedApiRequest`); the id and the
   service's signature are its authentication.
@@ -372,6 +459,36 @@ delivery-id header of a `generic` sender.
   type, counts as the body), else text; headers without any whose name says signature, token, secret,
   authorization, cookie, api key or password. Its args may be up to 3 000 000
   characters as JSON (a script's own call keeps 50 000).
+- **Reply.** `reply(text)` (1 to 60 000 characters, trimmed, checked in the
+  sandbox like `ask()`'s question) posts the text as a comment where the event
+  came from and resolves to `{ url }` (`webhooks/reply.ts`). GitHub: the
+  issue or pull request of the body (`repository.full_name`, `issue.number`
+  or `pull_request.number`, the host from `repository.html_url`, so GitHub
+  Enterprise works), posted with the machine's connected account for that
+  host. Linear: `data.issueId` of a `Comment` event, `data.id` of an `Issue`
+  event, posted with the connection of the body's `organizationId`. It works
+  only in a run a trigger started (`fromTrigger`, which no `workflow.run` can
+  set, so made-up `args.trigger` aims nowhere) whose `args.trigger` is a
+  `github` or `linear` webhook; anything else, an event with no issue, a
+  missing connection, a failed post and forced read-only reject in the script,
+  and the script may catch them. Forced read-only refuses it because the
+  agents of such a run read whatever the event pointed at and a public comment
+  would carry it out; a trigger's own `readOnly: true` still allows replies,
+  since the user chose it. The log names the comment's url, never the text.
+  A posted reply is recorded as a completed step named `reply`, keyed by its
+  text and occurrence, and saved at once: a run resumed from its saved state
+  gets the url from psychoscript's durable call, and a replayed script or a
+  later attempt (through the carried steps) finds the step and returns its url
+  without posting. A refused or failed reply is not recorded, so a later
+  attempt tries again. A reply in flight keeps the run from parking. A process
+  that dies after the service took the comment and before the step is saved
+  posts it again on the next attempt.
+- **Own replies.** A reply is a comment by the machine's own account, so a
+  workflow on comment events would hear its reply and answer it again, without
+  end. A GitHub reply ends with an HTML comment marker GitHub does not show,
+  and the machine remembers each reply's url for an hour (Linear's markdown is
+  not known to hide a marker); a delivery about such a comment is `filtered`
+  and starts nothing (`webhooks/own-replies.ts`).
 - **Read-only agents.** `readOnly: true` stores `readOnly` on the run, and
   every agent it starts, fork or fresh, is created with the session rules
   `* deny`, then `read`, `grep`, `glob` (and the answer tool when asked for a
@@ -414,6 +531,12 @@ delivery-id header of a `generic` sender.
   counts the agents of every attempt.
 - An agent of a running workflow cannot propose another workflow: one level of
   fan-out only.
+- A machine agent's turn is saved in the run file before its outbox entry is
+  acknowledged, and a turn already saved is never saved again; an agent
+  attached again after a restart takes the saved turn when it is the one it
+  waits for.
+- Every call for an agent goes where its record says it runs: the directory
+  key in `node` for a machine agent, the run's directory otherwise.
 - A run starts at most `MAX_AGENTS_PER_RUN` agents across all its attempts
   (`agentsStarted`; replayed answers do not count); further `agent()` calls
   resolve to null, show as failed and leave a log line. At most `MAX_CONCURRENT_AGENTS` work at once.
@@ -613,6 +736,22 @@ delivery-id header of a `generic` sender.
   stringified, so a string that looks like an object or array is parsed.
 
 ## Decisions
+
+### Why a machine agent's turn comes back through the outbox and not the start call
+
+A turn runs for minutes to hours, and the hub or the machine may restart in
+between. An open control call would tie the answer to one connection; the
+outbox outlives both processes, and a turn keyed by session and idle record
+is written and stored once however often it is followed again. The rejected
+alternative, a long-polling `workflow-agent.wait`, loses the answer when the
+hub restarts while the machine finishes.
+
+### Why a machine agent uses the machine's default model and not the hub's
+
+A local agent of a run without a model inherits the project's or the
+proposing session's model. That model may not exist on the machine, so the
+hub sends only a model the script names, and the machine picks its own
+default otherwise.
 
 ### Why args are declared in meta and checked on the server
 
@@ -895,6 +1034,18 @@ in a later attempt cannot hand its older branch's session to a new fork call.
 A named call whose saved session OpenCode reports as not found runs again
 instead of replaying, because every fork of it would fail on each resume; a
 read that fails any other way keeps the replay.
+
+### Why a reply is kept as a step and not in a list of its own
+
+A posted `reply()` must survive the same replays as a step: within an attempt,
+across a saved state from another build, and into a later attempt. Steps
+already are saved, carried forward and shown in the panel, so a reply is a
+completed step named `reply` with `{ url }` as its result, under a `reply-`
+key no `step()` can produce. A list of its own was weighed and dropped: it
+would need the store schema, carrying and the panel to learn a fifth kind of
+record for what a step already holds. A refusal comes back from the host as
+`{ error }` rather than a thrown error, since a host call that throws fails
+the whole run, and a refused reply should be something the script can catch.
 
 ### Why a schema answer goes through a tool and not the final text
 

@@ -1,13 +1,21 @@
 import type { Session } from '@/lib/opencode/model';
+import { opencodeClient } from '@/lib/opencode/client';
+import { nodeIdOfLocation, upstreamRootDirectory } from '@/lib/locations/location';
+import { movedToOf, readSessionMoveRedirect } from '@/lib/locations/machine-work-api';
+import { captureRuntimeInstance } from '@/lib/runtime-switch';
+import { formatMessage, useI18nStore } from '@/lib/i18n';
+import { isVSCodeBootstrapPresent } from '@/lib/vscodeBootstrap';
 import { getBtwOriginalSessionID } from '@/lib/sessionBtwMetadata';
 import { ensureGlobalSessionsLoaded, resolveGlobalSessionDirectory, useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useBtwStore } from '@/stores/useBtwStore';
-import { useSessionUIStore } from '@/sync/session-ui-store';
+import { getAdmissionNavigationRevision, useSessionUIStore } from '@/sync/session-ui-store';
 import { setSessionOpener } from '@/sync/session-navigation';
 import { revealPanelQuestion } from '@/lib/workflows/panel';
 import { requestMessageFocus } from './messageFocus';
+import { toast } from 'sonner';
 
 let redirecting = false;
+let moveLookupRevision = 0;
 export const isSessionOpenRedirect = (): boolean => redirecting;
 
 export type SessionOpenOptions = {
@@ -51,9 +59,51 @@ const selectTarget = (target: SessionOpenTarget, directoryHint: string | null): 
   }
 };
 
+async function resolveMachineMove(requestedId: string) {
+  const seen = new Set<string>();
+  let id = requestedId;
+  let destination: Awaited<ReturnType<typeof readSessionMoveRedirect>> = null;
+  while (!seen.has(id) && seen.size < 12) {
+    seen.add(id);
+    const record = useGlobalSessionsStore.getState().entityById.get(id);
+    const redirect = await readSessionMoveRedirect(id).catch(() => null) ?? movedToOf(record?.metadata, id);
+    if (!redirect) return destination;
+    destination = redirect;
+    if (!redirect.key) return destination;
+    id = redirect.sessionId;
+  }
+  return destination && { ...destination, key: null };
+}
+
+async function followMachineMove(requestedId: string, moveLookup: number, messageId: string | null) {
+  const isCurrent = captureRuntimeInstance();
+  const destination = await resolveMachineMove(requestedId);
+  if (!destination || !isCurrent() || moveLookup !== moveLookupRevision) return;
+  const current = useSessionUIStore.getState().currentSessionId;
+  if (current !== null && current !== requestedId) return;
+  if (!destination.key) {
+    toast.info(formatMessage(useI18nStore.getState().dictionary, 'machineWork.moved.text', { machine: destination.machine }));
+    return;
+  }
+  if (messageId) requestMessageFocus(destination.sessionId, messageId);
+  redirecting = true;
+  try {
+    await useSessionUIStore.getState().setCurrentSession(destination.sessionId, destination.key, { confirmedDirectory: true });
+  } finally {
+    redirecting = false;
+  }
+}
+
 export async function openSession(sessionId: string, options: SessionOpenOptions = {}): Promise<void> {
   const requestedId = sessionId.trim();
   if (!requestedId) return;
+  const moveLookup = ++moveLookupRevision;
+  const messageId = options.messageId?.trim() || null;
+  const listed = useGlobalSessionsStore.getState().entityById.get(requestedId);
+  if (!isVSCodeBootstrapPresent() && /^ses_[A-Za-z0-9]{8,64}$/.test(requestedId)
+    && (!listed || movedToOf(listed.metadata, requestedId) || options.directory == null)) {
+    void followMachineMove(requestedId, moveLookup, messageId);
+  }
   if (options.requireKnownSession) {
     const selectedBeforeLoad = useSessionUIStore.getState().currentSessionId;
     const snapshot = await ensureGlobalSessionsLoaded().catch(() => null);
@@ -61,7 +111,6 @@ export async function openSession(sessionId: string, options: SessionOpenOptions
     if (!snapshot || ![...snapshot.activeSessions, ...snapshot.archivedSessions].some((session) => session.id === requestedId)) return;
   }
 
-  const messageId = options.messageId?.trim() || null;
   if (messageId) requestMessageFocus(requestedId, messageId);
 
   const initialStore = useGlobalSessionsStore.getState();
@@ -98,6 +147,20 @@ export async function openSession(sessionId: string, options: SessionOpenOptions
 
 export function openSessionLink(sessionId: string, messageId: string | null): Promise<void> {
   return openSession(sessionId, { messageId });
+}
+
+export async function openSessionOnMachine(sessionId: string, nodeId: string): Promise<boolean> {
+  const root = upstreamRootDirectory(`node:${nodeId}`);
+  if (!root || nodeIdOfLocation(root) !== nodeId) return false;
+  const isCurrent = captureRuntimeInstance();
+  const navigation = getAdmissionNavigationRevision();
+  const session = await opencodeClient.getSession(sessionId, root).catch(() => null);
+  const directory = session && resolveGlobalSessionDirectory(session);
+  if (!session || !directory || session.id !== sessionId || nodeIdOfLocation(directory) !== nodeId
+    || !isCurrent() || navigation !== getAdmissionNavigationRevision()) return false;
+  await useSessionUIStore.getState().setCurrentSession(sessionId, directory, { confirmedDirectory: true });
+  const state = useSessionUIStore.getState();
+  return isCurrent() && state.currentSessionId === sessionId && state.currentSessionDirectory === directory;
 }
 
 export async function openSessionForNotice(sessionId: string, options: SessionOpenOptions = {}): Promise<void> {

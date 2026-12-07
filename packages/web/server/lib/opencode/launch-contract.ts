@@ -23,3 +23,22 @@ export interface ManagedOpenCodeLaunchSpec {
   env?: ProcessEnvironment;
   nodeVersion?: string | null;
 }
+
+export interface ManagedOpenCodeLaunch {
+  binary: string;
+  args: string[];
+  cwd: string;
+  env: ProcessEnvironment;
+}
+
+export function describeOpenCodeLaunch(
+  launch: Omit<OpenCodeLaunchDiagnostics, 'launchedAt' | 'pathEntryCount' | 'hasShellEnv'>,
+  env: ProcessEnvironment,
+): OpenCodeLaunchDiagnostics {
+  return {
+    ...launch,
+    launchedAt: new Date().toISOString(),
+    pathEntryCount: env.PATH?.split(process.platform === 'win32' ? ';' : ':').filter(Boolean).length ?? 0,
+    hasShellEnv: launch.shellEnvKeysCount > 0,
+  };
+}

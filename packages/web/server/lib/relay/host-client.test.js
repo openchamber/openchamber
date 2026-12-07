@@ -26,6 +26,7 @@ import {
   chunkPayload,
   createOutboundFrameBatcher,
   decodeTunnelFrame,
+  encodeFrameBatch,
   encodeJsonPayload,
   encodeTunnelFrame,
   MAX_TUNNEL_PAYLOAD_BYTES,
@@ -338,7 +339,7 @@ describe('relay host-client dropped message', () => {
     // Default batcher: a full-size body chunk travels alone, so the client
     // sends [head] [A] [B] [CCCC + StreamEnd] as four encrypted messages.
     const plaintexts = [];
-    const batcher = createOutboundFrameBatcher({ sendBatch: (p) => plaintexts.push(p) });
+    const batcher = createOutboundFrameBatcher({ sendBatch: (frames) => plaintexts.push(encodeFrameBatch(frames)) });
     batcher.enqueue(encodeTunnelFrame(TunnelFrameType.HttpRequest, 1, encodeJsonPayload({
       method: 'POST',
       path: '/api/submit',
@@ -924,6 +925,18 @@ describe('relayDialBypassesProxy', () => {
     ['ws://192.168.1.10:8080/ws', '192.168.1.1-192.168.1.100', true],
     ['ws://192.168.1.200:8080/ws', '192.168.1.1-192.168.1.100', false],
     ['ws://[fd00::1]:8080/ws', 'fd00::1', true],
+    ['wss://[fd00::1]:8443/ws', '[fd00::1]:8443', true],
+    ['wss://[fd00::1]:8443/ws', '[fd00::1]:9000', false],
+    ['wss://[fd00::1]:8443/ws', '[fd00::1]', true],
+    ['wss://[fd00::1]:8443/ws', 'fd00::1:8443', false],
+    ['wss://[fd00::1:8443]/ws', 'fd00::1:8443', true],
+    ['wss://[fd00::1]/ws', '[fd00::1]:443', true],
+    ['wss://[fd00::1]:8443/ws', '[FD00:0:0::1]:8443', true],
+    ['wss://[fd00::1]:8443/ws', 'fd00:0000:0000:0000:0000:0000:0000:0001', true],
+    ['wss://[fd00::1]:8443/ws', '[fd00::2]:8443', false],
+    ['wss://[fd00::1]:8443/ws', 'fe80::1%en0,[fd00::1]:8443', true],
+    ['wss://[fd00::1]:8443/ws', '[fe80::1%en0]:8443,fd00::1', true],
+    ['wss://relay.example.com/ws', 'fe80::1%en0', false],
     ['ws://127.0.0.2:8080/ws', '', true],
     ['ws://localhost:8080/ws', '', true],
     ['ws://[::1]:8080/ws', '', true],

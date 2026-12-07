@@ -13,4 +13,8 @@
     <string name="widget_open_to_sync">OpenChamber を開いて同期</string>
     <string name="widget_refresh">更新</string>
     <string name="widget_new_session">新しいセッション</string>
+    <string name="enrolment_push_title">この新しいデバイスを追加しますか？</string>
+    <string name="enrolment_push_body">%1$s をアカウントに追加しますか？</string>
+    <string name="page_push_title">新しいページ</string>
+    <string name="page_push_body">%1$s さんからページが届きました</string>
 </resources>

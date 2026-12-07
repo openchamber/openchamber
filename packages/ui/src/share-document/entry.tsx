@@ -65,7 +65,7 @@ function mount() {
     if (sentAnswer !== null) listener(sentAnswer);
   };
   createRoot(root).render(
-    <SharePage source={data.data.ui} takesAnswer={data.data.expectAnswer} initialLocale={readerLocale()} subscribeLocale={subscribeLocale} subscribeAnswer={subscribeAnswer} submit={submit} />,
+    <SharePage page={data.data} initialLocale={readerLocale()} subscribeLocale={subscribeLocale} subscribeAnswer={subscribeAnswer} submit={submit} />,
   );
 }
 

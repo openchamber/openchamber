@@ -1,0 +1,17 @@
+---
+title: Başka bir makinede proje kullanma
+description: Bir Git projesini başka bir makinede bir kez hazırlayın veya güncel tutun.
+---
+
+# Başka bir makinede proje kullanma
+
+1. Proje menüsünde **Bir makinede kullan…** seçeneğini, ardından [makineyi](/tr/remote-instances/) seçin.
+2. Var olan çalışma kopyasını kullanın veya OpenChamber'ın o makinenin Git kimlik bilgileriyle depoyu klonlamasına izin verin.
+3. Tek seferlik hazırlık için **Güncel tut** seçeneğini kapalı bırakın. Açarsanız makine düzenli aralıklarla ve her yeni oturumdan önce Git güncellemelerini alır. Yeni oturumlar güncel varsayılan daldan oluşturulan ayrı bir [worktree'de](/tr/worktrees/) başlar.
+4. Git'in yok saydığı dosyalardan gerekenleri, örneğin `.env` dosyasını seçin ve makine adını taşıyan düğmeyle işlemi onaylayın.
+
+Proje hazır olduğunda orada yeni bir oturum başlatabilir veya [var olan bir oturumu taşıyabilirsiniz](/tr/move-session-to-machine/).
+
+Ek olarak yalnızca seçtiğiniz, Git'in yok saydığı ve izlemediği dosyalar kopyalanır. HTTPS, SSH veya [Private Relay](/tr/private-relay/) kullanılır. Dosyalar ağ üzerinden düz HTTP ile gönderilmez. Hedefte var olan dosyalar korunur. Git güncellemeleri yok sayılan dosyaları yeniden kopyalamaz.
+
+Güncellemeleri durdurmak için **Ayarlar → Makineler** bölümünden makinenin satırını açın ve projeyi güncel tutmayı durdurun. Çalışma kopyası ve oturumlar makinede kalır.

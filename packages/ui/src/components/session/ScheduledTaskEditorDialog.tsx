@@ -130,7 +130,7 @@ const CronScheduleSection: React.FC<{
               }))}
             >
               <span className="font-mono">{example.expression}</span>
-              <span className="text-muted-foreground">{t(example.labelKey as Parameters<typeof t>[0])}</span>
+              <span className="text-muted-foreground">{t(example.labelKey)}</span>
             </button>
           ))}
         </div>

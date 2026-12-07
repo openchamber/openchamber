@@ -96,6 +96,21 @@ Every agent in a workflow runs on your session's model unless the script names a
 
 At most 8 agents work at the same time, and one run starts at most 200 agents across all its attempts.
 
+## Run agents on other machines
+
+[Add the machine](/remote-instances/) and [prepare the workflow's project there](/projects-on-machines/) first. In the script, name the machine as it appears in **Settings → Machines**, or use **Auto machine selection** to pick the eligible machine with the most free agent slots. This computer can also be eligible.
+
+```js
+const readme = await agent('Summarize README.md.', {
+  target: { kind: 'node', node: 'studio' },
+})
+const license = await agent('Summarize LICENSE.', {
+  target: { kind: 'auto' },
+})
+```
+
+Write file paths relative to the project. The agent's row in **Progress** shows where it ran. Omit `target` with `forkFrom`: the fork runs on the same machine as the agent it forks.
+
 ## The Workflows panel
 
 The **Workflows** panel in the right rail shows every workflow of the project. Its list starts with runs that need you (an approval or a question) and runs at work, then your saved workflows, then the history, grouped by workflow with the newest five runs of each and **Show N more** for the rest. OpenChamber keeps the latest 500 finished runs of each workflow and drops older finished ones of that workflow; runs that are still working, waiting for you, or whose report has not reached its session are never dropped. Search finds a run by its name, its session, its agents, its questions, its log lines or its result. In a wide panel the list stays on the left and the list button hides it; in a narrow one the list is a screen of its own, and the arrow brings you back to it.

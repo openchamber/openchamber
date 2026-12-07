@@ -43,6 +43,7 @@ Command modules implement user-facing commands and preserve output contracts acr
   - Owns lifecycle stop/restart semantics, desktop-managed port rejection, unmanaged instance shutdown attempts, PID/instance cleanup, and restart reuse of stored instance options.
   - A daemon's instance file keeps the launch settings it started with (`launchEnv`, `cli-launch-env.ts`): a fixed list of the binaries, folders and external OpenCode address and skip-start switch the server reads at start (`OPENCHAMBER_NODE_BINARY`, `OPENCODE_BINARY`, `OPENCHAMBER_DATA_DIR`, `OPENCODE_HOST`, `OPENCODE_SKIP_START` and the rest in that file). `OPENCODE_HOST` is saved as the scheme, host and port the server itself reads from it (`resolveOpenCodeEnvConfig`), so no user name or password reaches the file; every other setting is saved as it was. Inline config, `NODE_OPTIONS`, policy switches such as enterprise mode, and anything that can carry a secret stay out, since the file sits on disk. `restart` and `update` start each instance with exactly its saved set and give the shell its own values back afterwards, so `OPENCHAMBER_NODE_BINARY` survives a restart from a shell that lacks it, one the shell adds does not slip in, and one instance's settings never reach the next. On Windows the names match in any case, as Windows does. An instance file from an older release has no `launchEnv` and restarts with the shell's environment, as before.
   - `restart` of a foreground instance stops it and records success. A process manager (systemd, Docker) starts it again; calling `serve()` here would race the manager with a second copy.
+  - The account API and pages relay survive a daemon restart together. The saved relay is its HTTPS origin. A nonempty invalid relay stays disabled without saving the rejected URL.
 
 - `commands-status.ts`
   - Implements `openchamber status`.
@@ -79,11 +80,18 @@ Command modules implement user-facing commands and preserve output contracts acr
 - `commands-connect-url.ts`
   - Implements `openchamber connect-url`.
   - Finds or starts a local instance and prints the browser/connect URL according to the selected output mode.
-  - Emits a **pairing v2** link (`openchamber://connect?v=2&p=<base64url>`): it creates a one-time pairing session in the shared store (`client-pairing-sessions.json`) and encodes the pairing id + secret + transport candidates. The client redeems the secret over whichever candidate connects first (`/api/client-auth/pairing/redeem`). No standalone token is embedded — the QR itself is the single-use credential.
+  - Emits a **pairing v2** link (`openchamber://connect?v=2&p=<base64url>`): it creates a one-time pairing session in the shared store (`client-pairing-sessions.json`) and encodes the pairing id, secret and transport candidates. `--kind hub` includes the server id even for a direct-only link. The client redeems the secret over a reachable candidate (`/api/client-auth/pairing/redeem`).
   - `encodePairingConnectUrl` mirrors `encodePairingConnectionPayload` in `@openchamber/ui`, which the bin cannot import. Keep the two in sync: the payload is base64url JSON in the link query, so the one-time secret travels in the link, never the network.
   - The default form advertises the resolved server URL as a direct (`lan`/`tunnel`) candidate and adds the relay transport as a fallback candidate, so one link works on-LAN and off-network. Candidate priorities make the client prefer the direct route and try the relay last, mirroring the UI's "Anywhere" pairing. `--relay` adds the relay candidate even when the host relay is not up yet (the demand-driven lifecycle starts it); otherwise the relay rides along only when it is already enabled. A pairing session that carries a relay candidate is marked `usesRelay`, like the server route, so the lifecycle keeps the relay up while the link is pending.
   - A localhost server URL does not establish how the server is bound, and localhost can be intentional (including Windows-to-WSL forwarding), so the command warns about a localhost link instead of treating it as a misconfiguration.
   - The relay endpoint follows the administrator's pin (`pinnedRelayUrl`: policy file, then `OPENCHAMBER_RELAY_URL`) / the stored setting / the default, matching the running host; the host must be running with the relay enabled to serve the redeem over the tunnel.
+
+- `commands-host.ts`
+  - Implements `openchamber host`: turns this computer into a machine of the person's account. It makes sure a server runs here (as the startup service where the system has one, else in the background), then walks that server through device-code sign-in, key enrolment and the first sync, and ends with the logins that are not copied between machines and have to be repeated here.
+  - The steps run through the local server's own account routes, by the same `provisionWithAccount` a hub uses for another machine (`server/lib/machine-work/DOCUMENTATION.md`); the command owns only presentation in the four output modes.
+  - `--invite` takes the 12-character code or the `openchamber://join-account?…&c=<code>` link a device already in the account shows; with it the enrolment request is approved on that device without typing. Without it the command shows a code to approve, and confirms a match code interactively when it can prompt.
+  - A missing QR renderer is not an error: the link printed above the QR is enough.
+  - The command refuses to start when the build has no account service (`resolveAccountApiUrl`), and `showHelp` lists `host` only then.
 
 - `commands-update.ts`
   - Implements `openchamber update`.
@@ -110,6 +118,12 @@ These modules hold reusable, non-presentational logic for commands.
   - `COMMAND_OWNED_FLAGS` lists flags only one family of commands reads (schedule, session, tunnel, logs). Such a flag on any other command is an `Unknown option for <command>` error in every output mode instead of being ignored; global and shared flags are not listed and stay accepted everywhere. Add a new command-specific flag there.
   - `--port` accepts a leading `-` (`-p -1`) so an out-of-range value reaches the range check and reports a clear error instead of `Unknown option`. `--daemon` stays accepted as a no-op because daemon mode is the default and older clients still pass it.
   - An inline empty `--target-session=` (an empty shell variable) is missing like a bare flag and must not consume the next word as the target.
+
+- `cli-args-host.ts`
+  - The `host` command's flags (`--invite`, `--first-sync`, `--no-startup`) and its line in the main help. `cli-args.ts` parses them and lists them in `COMMAND_OWNED_FLAGS` as owned by `host`.
+
+- `cli-help.ts`
+  - Help text of `startup`, `host` and `connect-url`, kept out of `cli-args.ts` so the parser file stays within its size limit.
 
 - `cli-errors.ts`
   - CLI exit codes and typed tunnel CLI errors.

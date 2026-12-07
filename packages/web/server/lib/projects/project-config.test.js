@@ -23,6 +23,48 @@ const createRuntime = async () => {
 };
 
 describe('project-config runtime', () => {
+  it('keeps an imported loop separate from an authored task with the same name', async () => {
+    const { runtime, cleanup } = await createRuntime();
+    const execution = { prompt: 'Summarize changes', providerID: 'provider', modelID: 'model' };
+    const schedule = { kind: 'cron', cron: '0 0 * * *', timezone: 'UTC' };
+    try {
+      const { task } = await runtime.upsertScheduledTask('project-test', { name: 'Report', schedule, execution });
+      const loop = {
+        scope: 'user', filePath: '/loop/report.md', accountImportId: 'loop:account:report',
+        definition: { name: task.name, schedule, execution, enabled: false },
+      };
+      expect(await runtime.reconcileLoopTasks('project-test', [loop])).toMatchObject([
+        { id: task.id, enabled: true }, { id: loop.accountImportId, loopFile: loop.filePath, enabled: false },
+      ]);
+      expect((await runtime.listScheduledTasks('project-test')).find(({ id }) => id === task.id)?.loopFile).toBeUndefined();
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('imports authored task definitions under the store lock without enabling them', async () => {
+    const { runtime, cleanup } = await createRuntime();
+    const incoming = {
+      input: { name: 'Report', schedule: { kind: 'daily', time: '23:00', timezone: 'UTC' }, execution: { prompt: 'Summarize changes', useDefaults: true } },
+      runsOn: 'device_a', enabled: true,
+    };
+    const hints = [];
+    runtime.configureTaskSyncDevice('device_b');
+    const stop = runtime.subscribeTasks((hint) => hints.push(hint));
+    try {
+      const empty = (current) => current === null;
+      expect(await runtime.importScheduledTask('project-test', 'preserved', incoming, empty, () => true, () => true)).toBe('applied');
+      expect(await runtime.importScheduledTask('project-test', 'preserved', null, empty, () => true, () => true)).toBe('changed');
+      expect(await runtime.listSyncTasks('project-test')).toMatchObject([{ id: 'preserved', enabled: false, runsOn: 'device_a' }]);
+      await runtime.upsertScheduledTask('project-test', { ...incoming.input, id: 'preserved', enabled: true }, { origin: 'user' });
+      expect(await runtime.listSyncTasks('project-test')).toMatchObject([{ enabled: true, runsOn: 'device_b' }]);
+      expect(hints).toEqual([undefined, { origin: 'user' }]);
+    } finally {
+      stop();
+      await cleanup();
+    }
+  });
+
   it.each([
     ['claim', 'stop'], ['claim', 'timeout'], ['discard', 'stop'],
     ['discard', 'timeout'], ['clear', 'stop'], ['clear', 'timeout'],
@@ -822,6 +864,19 @@ describe('project-config loop reconciliation', () => {
       expect(after[0].schedule.cron).toBe('0 9 * * *');
       expect(after[0].state.nextRunAt).toBe(123456);
       expect(after[0].state.lastStatus).toBe('success');
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('turns off an enabled loop task when its imported file is held and unparseable', async () => {
+    const { runtime, cleanup } = await createRuntime();
+    try {
+      const filePath = '/home/.agents/loops/daily-digest.md';
+      await runtime.reconcileLoopTasks('project-test', [{ ...loop('daily-digest'), scope: 'user', filePath }]);
+      const after = await runtime.reconcileLoopTasks('project-test', [{ scope: 'user', filePath, definition: null, held: true }]);
+      expect(after.map((task) => [task.loopFile, task.enabled])).toEqual([[filePath, false]]);
+      expect((await runtime.listScheduledTasks('project-test'))[0].enabled).toBe(false);
     } finally {
       await cleanup();
     }

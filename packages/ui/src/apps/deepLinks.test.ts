@@ -53,3 +53,24 @@ describe('Tracker item deep-links from pull request notifications', () => {
     expect(parseDeepLink('openchamber://tracker-item?dir=%2Fwork%2Fapp')).toBeNull();
   });
 });
+
+describe('Pages deep-link from a page push', () => {
+  test('opens the pages tab', () => {
+    expect(parseDeepLink('openchamber://pages')).toEqual({ type: 'pages' });
+  });
+});
+
+describe('Account API deep-links', () => {
+  test('takes an optional relay with the account API and ignores it when turning accounts off', () => {
+    const apiUrl = 'https://api.example.openchamber.dev';
+    const relayUrl = 'https://relay.example.openchamber.dev';
+    const relayQuery = `relay=${encodeURIComponent(relayUrl)}`;
+    expect(parseDeepLink(`openchamber://account-api?url=${encodeURIComponent(apiUrl)}&${relayQuery}`))
+      .toEqual({ type: 'account-api', apiUrl, relayUrl });
+    expect(parseDeepLink(`openchamber://account-api?url=${encodeURIComponent(apiUrl)}`))
+      .toEqual({ type: 'account-api', apiUrl, relayUrl: null });
+    expect(parseDeepLink(`openchamber://account-api?off&${relayQuery}`))
+      .toEqual({ type: 'account-api', apiUrl: null, relayUrl: null });
+    expect(parseDeepLink(`openchamber://account-api?${relayQuery}`)).toBeNull();
+  });
+});

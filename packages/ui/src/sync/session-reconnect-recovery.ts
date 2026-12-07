@@ -9,7 +9,7 @@ import { upsertSessionRecord } from "./session-records"
 import { syncDebug } from "./debug"
 import { opencodeClient } from "@/lib/opencode/client"
 import { resolveGlobalSessionDirectory, useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore"
-import { isSpaceDirectoryStopped } from "@/lib/spaces/spaces-store"
+import { isDirectoryOffline } from "@/lib/locations/liveness"
 import { traitsOf } from "@/lib/locations/traits"
 import { applyGlobalSessionStatusEvents, buildActiveListReconcileEvents, watchGlobalSessionStatusWrites } from "./global-session-status"
 import { getRuntimeKey } from "@/lib/runtime-switch"
@@ -34,7 +34,7 @@ export async function resyncDirectoryAfterReconnect(
   if (isStale()) return
   const current = store.getState()
   const candidateSessionIds = getActiveSessionCandidateIds(directory, current)
-  const requestSessionIds = isSpaceDirectoryStopped(directory)
+  const requestSessionIds = isDirectoryOffline(directory)
     ? candidateSessionIds
     : getReconnectRequestSessionIds(current, candidateSessionIds, indexedBlockingRequestSessionIds(directory))
   if (requestSessionIds.length === 0) return true

@@ -284,7 +284,8 @@ describe('HeaderProjectAction lifecycle', () => {
   };
 
   // The run or stop button; the preview globe can stand before it.
-  const runButton = () => host.querySelector<HTMLButtonElement>('button[aria-label^="Run "], button[aria-label^="Stop "]');
+  // Auto-discovery is already a verb phrase, so its button is named without "Run".
+  const runButton = () => host.querySelector<HTMLButtonElement>('button[aria-label^="Run "], button[aria-label^="Stop "], button[aria-label="Auto-discover dev server"]');
   const primaryLabel = () => runButton()?.getAttribute('aria-label') ?? '';
   const menuItem = (name: string) => [...host.querySelectorAll('button')]
     .find((button) => button.textContent === name);

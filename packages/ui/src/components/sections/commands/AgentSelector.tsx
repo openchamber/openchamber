@@ -52,7 +52,7 @@ export const AgentSelector: React.FC<AgentSelectorProps> = ({
         return Array.isArray(agentsStoreAgents) ? agentsStoreAgents : [];
     }, [configAgents, agentsStoreAgents, directory]);
     const selectedAgent = rawAgents.find((agent) => agent.name === agentName);
-    const selectedAgentLabel = selectedAgent ? agentLabel(selectedAgent) : agentName;
+    const selectedAgentLabel = selectedAgent ? agentLabel(selectedAgent, t) : agentName;
     const agents = React.useMemo(() => {
         const visible = filterVisibleAgents(rawAgents);
         return filter ? visible.filter(filter) : visible;
@@ -106,7 +106,7 @@ export const AgentSelector: React.FC<AgentSelectorProps> = ({
                             closeMobilePanel();
                         }}
                     >
-                        {agentLabel(agent)}
+                        {agentLabel(agent, t)}
                     </MobileSheetRow>
                 ))}
             </MobileOverlayPanel>
@@ -194,7 +194,7 @@ export const AgentSelector: React.FC<AgentSelectorProps> = ({
                                 onSelect={() => handleAgentChange(agent.name)}
                             >
                                  <span aria-hidden="true" className="h-1 w-1 flex-shrink-0 rounded-full" style={{ background: getAgentColor(agent.name).color }} />
-                                <span className="font-medium flex-1 truncate">{agentLabel(agent)}</span>
+                                <span className="font-medium flex-1 truncate">{agentLabel(agent, t)}</span>
                                 {agent.name === agentName ? <Icon name="check" className="size-4 flex-shrink-0 text-inherit" /> : null}
                             </DropdownMenuItem>
                         ))}

@@ -13,6 +13,7 @@ export const MAX_CALL_NAME_LENGTH = 120;
 export const MAX_QUESTION_LENGTH = 2_000;
 export const MAX_CHOICES = 12;
 export const MAX_CHOICE_LENGTH = 200;
+export const MAX_REPLY_LENGTH = 60_000;
 
 export interface WorkflowAgentCall {
   prompt: string;
@@ -28,6 +29,14 @@ export interface WorkflowAskCall {
   occurrence: number;
 }
 
+export interface WorkflowReplyCall {
+  text: string;
+  phase: string | null;
+  occurrence: number;
+}
+
+export type WorkflowReplyResult = { url: string } | { error: string };
+
 export type WorkflowStepReport = Pick<WorkflowStep, 'key' | 'name' | 'phase' | 'startedAt' | 'endedAt' | 'result' | 'error'>;
 
 interface SandboxOptions {
@@ -38,6 +47,7 @@ interface SandboxOptions {
   snapshot?: Uint8Array | null;
   onAgent: (call: WorkflowAgentCall) => Promise<WorkflowAgent['result']>;
   onAsk: (call: WorkflowAskCall) => Promise<WorkflowAnswerValue>;
+  onReply: (call: WorkflowReplyCall) => Promise<WorkflowReplyResult>;
   onStep?: (step: WorkflowStepReport) => void;
   onStepReused?: (key: string) => void;
   onSnapshotRejected?: (message: string) => void;
@@ -52,6 +62,7 @@ type SandboxOutcome = { ok: true; value: SandboxEnd } | { ok: false; error: unkn
 type WorkerMessage =
   | { type: 'call'; callKey: string; op: 'agent'; payload: WorkflowAgentCall }
   | { type: 'call'; callKey: string; op: 'ask'; payload: WorkflowAskCall }
+  | { type: 'call'; callKey: string; op: 'reply'; payload: WorkflowReplyCall }
   | { type: 'step'; step: WorkflowStepReport }
   | { type: 'step-reused'; key: string }
   | { type: 'snapshot-rejected'; message: string }
@@ -78,6 +89,8 @@ const PRELUDE = [
   "const agent = (prompt, options) => { __wfOutsideStep('agent()'); return __wfAgentCall(prompt, options); };",
   "const __wfAskCall = async (question, options) => { if (typeof question !== 'string' || !question.trim() || question.length > " + MAX_QUESTION_LENGTH + ") throw new TypeError('ask(question, { choices }) needs a question of at most " + MAX_QUESTION_LENGTH + " characters'); const given = options === undefined || options === null ? {} : options; let choices = null; if (given.choices !== undefined) { if (!Array.isArray(given.choices) || given.choices.length === 0 || given.choices.length > " + MAX_CHOICES + " || !given.choices.every((choice) => typeof choice === 'string' && choice.trim() && choice.trim().length <= " + MAX_CHOICE_LENGTH + ")) throw new TypeError('choices is a list of 1 to " + MAX_CHOICES + " answers of at most " + MAX_CHOICE_LENGTH + " characters'); choices = given.choices.map((choice) => choice.trim()); if (new Set(choices).size !== choices.length) throw new TypeError('choices must differ from each other'); } const text = question.trim(); const occurrence = __wfOccurrence('ask', JSON.stringify([text, choices])); return __wfAsk({ question: text, choices, phase: __wfPhase, occurrence }); };",
   "const ask = (question, options) => { __wfOutsideStep('ask()'); return __wfAskCall(question, options); };",
+  "const __wfReplyCall = async (text) => { if (typeof text !== 'string' || !text.trim() || text.trim().length > " + MAX_REPLY_LENGTH + ") throw new TypeError('reply(text) needs a non-empty text of at most " + MAX_REPLY_LENGTH + " characters'); const body = text.trim(); const occurrence = __wfOccurrence('reply', body); const out = await __wfReply({ text: body, phase: __wfPhase, occurrence }); if (typeof out.error === 'string') throw new Error(out.error); return { url: out.url }; };",
+  "const reply = (text) => { __wfOutsideStep('reply()'); return __wfReplyCall(text); };",
   "const step = (name, fn) => { __wfOutsideStep('step()'); if (typeof name !== 'string' || !name.trim()) throw new TypeError('step(name, fn) needs a non-empty name'); if (typeof fn !== 'function') throw new TypeError('step(name, fn) takes a function'); const title = name.trim(); const occurrence = __wfOccurrence('step', title); const found = __wfStepFind({ name: title, occurrence }); if (found.hit) return found.value; const startedAt = __wfClock(); let value; __wfStepDepth += 1; try { value = fn(); } catch (error) { __wfStepDepth -= 1; __wfStepDone({ name: title, occurrence, phase: __wfPhase, startedAt, error: __wfDescribe(error) }); throw error; } __wfStepDepth -= 1; if (value !== null && typeof value === 'object' && typeof value.then === 'function') { const message = 'step(name, fn) takes a synchronous function; await agents outside the step'; __wfStepDone({ name: title, occurrence, phase: __wfPhase, startedAt, error: message }); throw new TypeError(message); } return __wfStepDone({ name: title, occurrence, phase: __wfPhase, startedAt, result: value === undefined ? null : value }); };",
   "const phase = (title) => { __wfOutsideStep('phase()'); __wfPhase = String(title); __wfPhaseHost(__wfPhase); };",
   "const log = (message) => { __wfLog(typeof message === 'string' ? message : JSON.stringify(message === undefined ? null : message)); };",
@@ -125,6 +138,7 @@ const start = async ({ url, code, runId, args, steps, snapshot }) => {
     globals: () => ({
       __wfAgent: durable(Host, 'agent'),
       __wfAsk: durable(Host, 'ask'),
+      __wfReply: durable(Host, 'reply'),
       __wfHash: Host.fn(([text]) => hash(text)),
       __wfClock: Host.fn(() => Date.now()),
       __wfPhaseHost: Host.fn(([title]) => { post({ type: 'phase', title: String(title) }); return null; }),
@@ -204,7 +218,7 @@ const stoppedError = () => Object.assign(new Error('The workflow was stopped'), 
 
 export const runWorkflowSandbox = ({
   body, args, runId, steps, snapshot = null,
-  onAgent, onAsk, onStep = () => {}, onStepReused = () => {}, onSnapshotRejected = () => {}, onPhase = () => {}, onLog = () => {},
+  onAgent, onAsk, onReply, onStep = () => {}, onStepReused = () => {}, onSnapshotRejected = () => {}, onPhase = () => {}, onLog = () => {},
 }: SandboxOptions) => {
   const worker = new Worker(WORKER_SOURCE, {
     eval: true,
@@ -225,7 +239,7 @@ export const runWorkflowSandbox = ({
     };
   });
 
-  const reply = async (callKey: string, answer: () => Promise<WorkflowAgent['result'] | WorkflowAnswerValue>) => {
+  const reply = async (callKey: string, answer: () => Promise<WorkflowAgent['result'] | WorkflowAnswerValue | WorkflowReplyResult>) => {
     try {
       const value = await Promise.resolve().then(answer);
       if (!settled) worker.postMessage({ type: 'reply', callKey, value: value ?? null });
@@ -239,7 +253,8 @@ export const runWorkflowSandbox = ({
     switch (message.type) {
       case 'call':
         if (message.op === 'agent') void reply(message.callKey, () => onAgent(message.payload));
-        else void reply(message.callKey, () => onAsk(message.payload));
+        else if (message.op === 'ask') void reply(message.callKey, () => onAsk(message.payload));
+        else void reply(message.callKey, () => onReply(message.payload));
         return;
       case 'step': onStep(message.step); return;
       case 'step-reused': onStepReused(message.key); return;

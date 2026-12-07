@@ -119,7 +119,7 @@ describe('VoiceSettings endpoint paths', () => {
       runtimeCtx: {
         isVSCode: false, isWeb: true, isDesktop: false, isMobile: false,
         isDesktopLocalOrigin: false, isMac: false, isWindows: false, isLinux: false,
-        routingAvailable: false, enterpriseMode: false, jevBlockedByEnterprise: false,
+        routingAvailable: false, enterpriseMode: false, jevBlockedByEnterprise: false, accountsAvailable: false,
       },
     });
     await act(async () => root.render(<I18nProvider><VoiceSettings /></I18nProvider>));
@@ -145,7 +145,7 @@ describe('VoiceSettings endpoint paths', () => {
       runtimeCtx: {
         isVSCode: false, isWeb: true, isDesktop: false, isMobile: false,
         isDesktopLocalOrigin: false, isMac: false, isWindows: false, isLinux: false,
-        routingAvailable: false, enterpriseMode: false, jevBlockedByEnterprise: false,
+        routingAvailable: false, enterpriseMode: false, jevBlockedByEnterprise: false, accountsAvailable: false,
       },
     }).map((result) => result.id);
     await act(async () => root.render(<I18nProvider><VoiceSettings /></I18nProvider>));

@@ -6,12 +6,22 @@ const ids = z.array(id).max(10_000);
 const name = z.string().trim().min(1).max(10_000);
 const chatPlacement = z.record(z.string(), id.nullable());
 
-const folderSchema = z.object({
+export const folderSchema = z.object({
   id: z.string(),
   name: z.string(),
   sessionIds: z.array(z.string()),
   createdAt: z.number().finite(),
   parentId: z.string().nullable().optional(),
+  sessionSources: z.record(z.string(), z.string()).optional(),
+  mergedFolderIds: z.array(z.string()).optional(),
+});
+
+export const machineSessionsSchema = z.object({
+  machine: z.object({ name: z.string(), serverId: z.string().nullable() }),
+  sessions: z.record(z.string(), z.object({
+    title: z.string(),
+    pin: z.object({ at: z.number().finite(), list: z.string().nullable() }).nullable(),
+  })),
 });
 
 const folderChangeSchema = z.discriminatedUnion('type', [
@@ -38,6 +48,35 @@ export const folderChangesBodySchema = z.object({ changes: z.array(folderChangeS
 export const TOMBSTONE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
 const sameName = (left: string, right: string) => left.trim().toLowerCase() === right.trim().toLowerCase();
+
+export const siblingName = (folder: SessionFolder) => JSON.stringify([folder.parentId ?? null, folder.name.trim().toLowerCase()]);
+
+export const folderAliases = (folders: SessionFolder[]) => {
+  const aliases = new Map<string, string>();
+  for (const { id: folderId, mergedFolderIds } of folders) {
+    for (const alias of mergedFolderIds ?? []) {
+      if (alias > folderId && folderId < (aliases.get(alias) ?? alias)) aliases.set(alias, folderId);
+    }
+  }
+  return aliases;
+};
+
+export const resolveFolderAlias = (id: string, aliases: ReadonlyMap<string, string>) => {
+  let resolved = id;
+  for (let next = aliases.get(resolved); next !== undefined && next < resolved; next = aliases.get(resolved)) resolved = next;
+  return resolved;
+};
+
+export const joinSiblingFolders = (first: SessionFolder, second: SessionFolder, winner = first): SessionFolder => {
+  const sessionSources = { ...first.sessionSources, ...second.sessionSources, ...winner.sessionSources };
+  const mergedFolderIds = [...new Set([...(first.mergedFolderIds ?? []), ...(second.mergedFolderIds ?? [])])].sort();
+  return {
+    ...winner,
+    sessionIds: [...new Set([...first.sessionIds, ...second.sessionIds])],
+    sessionSources: Object.keys(sessionSources).length > 0 ? sessionSources : undefined,
+    mergedFolderIds: mergedFolderIds.length > 0 ? mergedFolderIds : undefined,
+  };
+};
 
 const withoutSessions = (folders: SessionFolder[], sessionIds: Set<string>) => {
   let changed = false;
@@ -103,7 +142,7 @@ const importFolders = (foldersMap: SessionFoldersMap, deletedFolderIds: FolderTo
       for (const sessionId of unfiled) filed.add(sessionId);
       if (target) {
         idMap.set(folder.id, target.id);
-        if (unfiled.length > 0) folders[folders.indexOf(target)] = { ...target, sessionIds: [...target.sessionIds, ...unfiled] };
+        if (unfiled.length > 0) folders[folders.indexOf(target)] = joinSiblingFolders(target, { ...folder, sessionIds: unfiled });
         continue;
       }
       idMap.set(folder.id, folder.id);
@@ -170,8 +209,13 @@ export const applyFolderChanges = (snapshot: StoredFolderSnapshot, changes: Fold
         const settled = [...moving].every((sessionId) => target.sessionIds.includes(sessionId))
           && folders.every((folder) => folder === target || !folder.sessionIds.some((sessionId) => moving.has(sessionId)));
         if (settled) break;
+        const sources = folders.flatMap((folder) => Object.entries(folder.sessionSources ?? {})
+          .filter(([sessionId]) => moving.has(sessionId) && folder.sessionIds.includes(sessionId)));
         setScope(change.scopeKey, withoutSessions(folders, moving).map((folder) => (
-          folder.id === change.folderId ? { ...folder, sessionIds: [...folder.sessionIds, ...moving] } : folder
+          folder.id === change.folderId ? {
+            ...folder, sessionIds: [...folder.sessionIds, ...moving],
+            sessionSources: sources.length ? { ...folder.sessionSources, ...Object.fromEntries(sources) } : folder.sessionSources,
+          } : folder
         )));
         break;
       }
@@ -201,7 +245,13 @@ export const applyFolderChanges = (snapshot: StoredFolderSnapshot, changes: Fold
   collapsedFolderIds = collapsedFolderIds.filter((folderId) => known.has(folderId));
   const updatedAt = Math.max(now, (hasFiniteRevision(snapshot.updatedAt) ? snapshot.updatedAt : 0) + 1);
   return {
-    snapshot: { version: 1, foldersMap, collapsedFolderIds, deletedFolderIds, updatedAt },
+    snapshot: {
+      ...snapshot, foldersMap, collapsedFolderIds, deletedFolderIds, updatedAt,
+      folderOrder: snapshot.folderOrder && Object.fromEntries(Object.entries(snapshot.folderOrder).filter(([scope]) =>
+        JSON.stringify((snapshot.foldersMap[scope] ?? []).map(({ id: folderId }) => folderId))
+        === JSON.stringify((foldersMap[scope] ?? []).map(({ id: folderId }) => folderId)),
+      )),
+    },
     changed: true,
   };
 };

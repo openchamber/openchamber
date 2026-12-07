@@ -1,48 +1,28 @@
 ---
-title: Instances distantes
-description: Connectez l’application desktop à OpenChamber sur une autre machine via SSH.
+title: Machines
+description: Connectez un autre ordinateur à OpenChamber et gérez ses accès et sa capacité pour les agents.
 ---
 
-# Instances distantes
+# Machines
 
-L’application desktop peut se connecter à OpenChamber exécuté sur une autre machine via SSH — serveur de travail, machine cloud, homelab — et afficher son UI sur votre écran comme si elle était locale. Configurez cela dans **Paramètres → Instances distantes**.
+Ouvrez **Paramètres → Machines** pour connecter un autre ordinateur qui exécute OpenChamber. Ses [sessions s'affichent dans la barre latérale](/fr/sidebar/).
 
-> Les instances distantes sont une fonctionnalité **desktop uniquement**. Sur le web ou dans VS Code, connectez-vous à un serveur distant avec les variables d’environnement de [Serveur OpenCode](/opencode-server/) à la place.
+1. Sur l'ordinateur à ajouter, ouvrez **Paramètres → Machines → Qui peut utiliser cet ordinateur → Utiliser cet ordinateur depuis un téléphone ou un autre ordinateur → Autre ordinateur**.
+2. Saisissez le nom de l'ordinateur depuis lequel vous vous connectez. Créez le lien et copiez-le.
+3. Sur votre ordinateur, ouvrez **Paramètres → Machines → Utiliser une autre machine depuis ici → Lien d'association**, collez le lien et ajoutez la machine.
 
-## Ajouter une instance distante
+La machine apparaît dans la liste. Le lien est à usage unique et expire s'il reste inutilisé. Pour un téléphone, choisissez **Téléphone (code QR)** et [scannez le code QR](/fr/connect-devices/).
 
-1. Ouvrez **Paramètres → Instances distantes** et ajoutez-en une.
-2. Donnez la commande SSH que vous utilisez normalement pour joindre la machine, plus un surnom.
-3. Choisissez comment OpenChamber s’y exécute :
-   - **managed** — OpenChamber s’installe et se démarre sur la machine distante
-   - **external** — se connecter à une instance déjà en cours d’exécution
-4. Connectez-vous.
+**Utiliser une autre machine depuis ici** propose aussi **Adresse** et **SSH**. Saisissez une adresse que votre serveur OpenChamber peut joindre. Sur le web, saisissez le mot de passe de l'interface si nécessaire. L'application de bureau accepte un jeton et des en-têtes de requête supplémentaires. Sur Internet, utilisez un lien d'association.
 
-OpenChamber déroule les étapes — vérification de la connexion, configuration du remote, démarrage du serveur et transfert du port — et montre où il en est à chaque étape. Quand il atteint **ready**, l’UI distante se charge localement.
+Pour SSH sur le web, indiquez une destination comme `user@host` et le port d'OpenChamber sur la machine. Le serveur utilise ses clés ou son agent SSH et peut installer OpenChamber si nécessaire. Dans l'application de bureau, sélectionnez un [hôte SSH enregistré](/fr/ssh-hosts-proxying/) ou saisissez votre commande habituelle. En cas de problème, consultez [Accès distant](/fr/troubleshooting/remote-access/).
 
-## Identifiants
+La ligne indique l'état, le type de connexion, la version et le nombre de sessions d'agents encore possibles. Développez-la pour voir les projets, y compris ceux [tenus à jour](/fr/projects-on-machines/). Son menu permet d'ouvrir ou d'ajouter un projet, de renommer la machine, de changer la limite des agents, **Inclure dans la sélection automatique de machine**, de réessayer la connexion ou de retirer la machine.
 
-Vous décidez d’enregistrer les mots de passe SSH et UI ou de les saisir à chaque fois. Si la connexion tombe, OpenChamber indique l’étape qui a échoué pour vous aider à corriger — voir [Accès distant](/troubleshooting/remote-access/).
+Sur ordinateur, vous pouvez basculer cette fenêtre, ouvrir une autre fenêtre, ouvrir la connexion au démarrage, la modifier ou connecter et déconnecter SSH. Sur le web, **Ouvrir dans un nouvel onglet** est proposé si le navigateur peut accéder directement à l'adresse.
 
-## Liens de connexion
+Retirer une machine laisse ses sessions et fichiers en place. Si l'accès n'a pas pu être révoqué, suivez l'indication ou révoquez-le sur l'autre machine.
 
-Si une machine distante exécute déjà OpenChamber, le moyen le plus simple de connecter l’application desktop est un lien d’association. Sur l’UI du serveur distant, ouvrez **Paramètres → Instances distantes → Se connecter à ce serveur → Ajouter un appareil**, créez un lien, puis importez-le sur votre desktop dans **Paramètres → Instances distantes → Autres serveurs OpenChamber → Importer le lien**. Voir [Connecter un appareil](/connect-devices/) pour le flux complet.
+Dans **Cet ordinateur**, cochez **Inclure dans la sélection automatique de machine** pour afficher **Limite de sessions simultanées**. La sélection automatique de machine et les agents de workflows cessent d’envoyer du travail ici dès que ce nombre de sessions est atteint. Le réglage **Dossier sur cet ordinateur pour les projets des autres machines** indique où sont stockés les projets reçus.
 
-Un lien créé avec **Partout** contient à la fois une adresse directe et une route via le [Relais privé](/private-relay/) : le desktop se connecte directement quand il peut joindre le serveur (même réseau), et bascule sur le relais chiffré de bout en bout quand vous êtes en déplacement. Le statut à côté de chaque serveur enregistré indique la route utilisée.
-
-Vous pouvez aussi créer un lien depuis un terminal sur la machine distante :
-
-```bash
-openchamber connect-url --port 3000 --server http://your-host:3000 --qr
-```
-
-`connect-url` démarre d’abord le serveur si rien ne tourne sur ce port. Ajoutez `--api-only` pour un serveur headless, `--lan` pour écouter sur le LAN au démarrage, `--ui-password` pour protéger l’accès navigateur et `--name` pour nommer la connexion enregistrée. Ajoutez `--relay` pour un lien qui fonctionne aussi hors du réseau local : l’appareil préfère la connexion directe quand elle est joignable et bascule sur le [Relais privé](/private-relay/) — l’instance active le relais toute seule.
-
-Le lien généré contient un secret d’association à usage unique. Une fois importé, l’appareil détient son propre token client — séparé du mot de passe de l’UI navigateur — qui survit aux redémarrages du serveur jusqu’à révocation sur le serveur émetteur.
-
-## Pages liées
-
-- [Connecter un appareil](/connect-devices/) — liens d’association, QR codes et gestion des appareils
-- [Relais privé](/private-relay/) — comment fonctionnent les connexions « Partout »
-- [Serveur OpenCode](/opencode-server/) — se connecter à un serveur distant sur web ou VS Code
-- [Accès distant](/troubleshooting/remote-access/) — quand une connexion ne se termine pas
+**Qui peut utiliser cet ordinateur** indique comment et quand chaque connexion a obtenu l'accès. Vous pouvez le révoquer ici. Pour rétablir l'accès, créez un nouveau lien.

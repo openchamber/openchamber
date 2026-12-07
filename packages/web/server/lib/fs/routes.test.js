@@ -1,7 +1,7 @@
 import { EventEmitter } from 'events';
 import { Readable, Writable } from 'node:stream';
 import path from 'path';
-import { copyFile, mkdir, mkdtemp, rm, symlink } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import * as nativeFs from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { execFileSync, spawn as nodeSpawn } from 'node:child_process';
@@ -265,7 +265,7 @@ const registerClone = ({ fsPromises = {}, cloneRepository = vi.fn(), spawn = vi.
   return { handler: getRoute('POST', '/api/fs/clone'), cloneRepository, spawn };
 };
 
-const registerReveal = ({ fsPromises, spawn, platform = 'linux' }) => {
+const registerReveal = ({ fsPromises, spawn, platform = 'linux', method = 'POST' }) => {
   const { app, getRoute } = createRouteRegistry();
   registerFsRoutes(app, {
     os: { homedir: () => '/home/user' },
@@ -283,7 +283,7 @@ const registerReveal = ({ fsPromises, spawn, platform = 'linux' }) => {
     resolveGitBinaryForSpawn: () => 'git',
     openchamberUserConfigRoot: '/home/user/.config',
   });
-  return getRoute('POST', '/api/fs/reveal');
+  return getRoute(method, '/api/fs/reveal');
 };
 
 // A successful exec response is sent as its already-encoded JSON body; parse it
@@ -1716,6 +1716,29 @@ describe('fs read', () => {
   });
 });
 describe('fs reveal', () => {
+  it('advertises the Linux file manager only when the server has a display and a launcher', async () => {
+    const binDir = await mkdtemp(path.join(tmpdir(), 'openchamber-file-manager-'));
+    const handler = registerReveal({ platform: 'linux', method: 'GET' });
+    const capability = async () => {
+      const res = createMockResponse();
+      await handler({}, res);
+      return res.body;
+    };
+    try {
+      vi.stubEnv('PATH', binDir);
+      vi.stubEnv('DISPLAY', ':99');
+      expect(await capability()).toEqual({ fileManager: null });
+      await writeFile(path.join(binDir, 'xdg-open'), '#!/bin/sh\n', { mode: 0o755 });
+      expect(await capability()).toEqual({ fileManager: 'other' });
+      vi.stubEnv('DISPLAY', '');
+      vi.stubEnv('WAYLAND_DISPLAY', '');
+      expect(await capability()).toEqual({ fileManager: null });
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(binDir, { recursive: true, force: true });
+    }
+  });
+
   it.each([
     ['linux', 'xdg-open', ['/repo']],
     ['darwin', 'open', ['-R', '/repo/file.txt']],
@@ -3081,7 +3104,7 @@ describe('fs stat directory error handling', () => {
       await mkdir(path.join(directory, 'fs'));
       await mkdir(path.join(directory, 'git'));
       await mkdir(path.join(directory, 'shared'));
-      const helpers = ['routes', 'canonical-path', 'workspace-target', 'byte-range', 'preview-bridge', 'workspace-file-names', 'content-search', 'search', 'windows-shell-open', 'exec-jobs', 'exec-output', 'exec-command', 'text-encoding', 'text-read', 'text-write', 'text-file-routes', 'git-directories'];
+      const helpers = ['routes', 'canonical-path', 'workspace-target', 'byte-range', 'preview-bridge', 'workspace-file-names', 'content-search', 'search', 'windows-shell-open', 'exec-jobs', 'exec-output', 'exec-command', 'text-encoding', 'text-read', 'text-write', 'text-file-routes', 'git-directories', 'reveal-routes'];
       const require = createRequire(import.meta.url);
       const compiler = path.join(path.dirname(require.resolve('typescript/package.json')), 'bin/tsc');
       execFileSync(process.execPath, [
@@ -3095,6 +3118,7 @@ describe('fs stat directory error handling', () => {
          fileURLToPath(new URL('../shared/object-guards.ts', import.meta.url)),
          fileURLToPath(new URL('../path-realpath-cache.ts', import.meta.url)),
         fileURLToPath(new URL('../process-title.ts', import.meta.url)),
+        fileURLToPath(new URL('../tunnels/executable-search.ts', import.meta.url)),
         ...['index', 'probe-process', 'while-reachable'].map((name) => fileURLToPath(new URL(`../directory-reachability/${name}.ts`, import.meta.url))),
       ], { cwd: directory, stdio: 'pipe' });
       await copyFile(new URL('../shared/guards.ts', import.meta.url), path.join(directory, 'shared/guards.js'));

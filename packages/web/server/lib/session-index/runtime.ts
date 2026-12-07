@@ -4,7 +4,7 @@ import type { GlobalMessageStreamHub } from '../event-stream/global-hub.js';
 import type { IndexerSession } from '../message-search/indexer.js';
 import type { Application } from '../shared/http-contracts.js';
 import type { JsonValue } from '../shared/json-values.js';
-import { createSessionIndex, toIndexedSession, type ArchiveOverlay, type IndexedSession } from './index.js';
+import { createSessionIndex, toIndexedSession, type ArchiveOverlay, type IndexedSession, type SessionIndexChange } from './index.js';
 import { registerSessionIndexRoutes } from './routes.js';
 
 const jsonSchema: z.ZodType<JsonValue> = z.json();
@@ -43,6 +43,7 @@ export const createSessionIndexRuntime = ({
     return jsonSchema.parse(await response.json());
   };
 
+  const changeListeners = new Set<(change?: SessionIndexChange) => void>();
   const index = createSessionIndex({
     listPage: async (cursor) => {
       const page = pageSchema.parse(await readJson(cursor ? `/api/session?limit=${PAGE_SIZE}&cursor=${encodeURIComponent(cursor)}` : `/api/session?limit=${PAGE_SIZE}`));
@@ -59,6 +60,9 @@ export const createSessionIndexRuntime = ({
     readArchiveOverlay,
     onEntry: (entry) => {
       if (entry.hidden) hiddenSessions.add(entry.id);
+    },
+    onChange: (change) => {
+      for (const listener of changeListeners) listener(change);
     },
     onStale: () => {
       scheduleRebuild(connection, 0);
@@ -141,6 +145,10 @@ export const createSessionIndexRuntime = ({
 
   return {
     index,
+    subscribe: (listener: (change?: SessionIndexChange) => void) => {
+      changeListeners.add(listener);
+      return () => { changeListeners.delete(listener); };
+    },
     listLeads,
     markStale,
     observeWirePayload: (payload: JsonValue | undefined) => index.observe(payload),

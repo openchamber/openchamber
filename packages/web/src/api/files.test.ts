@@ -54,6 +54,67 @@ describe('createWebFilesAPI', () => {
     runtimeFetchMock.mockReset();
   });
 
+  it('sends a request for a machine\'s file to that machine, whichever folder is open', async () => {
+    const { createWebFilesAPI } = await import('./files');
+    let open = '/repo';
+    const api = createWebFilesAPI({ urls, getDirectory: () => open });
+    const directoryOfCall = (index: number) => decodeURIComponent(runtimeFetchMock.mock.calls[index]?.[1]?.headers?.['x-opencode-directory'] ?? '');
+    runtimeFetchMock.mockReset();
+    runtimeFetchMock.mockImplementation(async () => Response.json({ success: true, path: '/x', entries: [] }));
+
+    await api.writeFile?.('/nodes/a1b2c3d4e5f6/Users/me/repo/a.ts', 'text');
+    open = '/nodes/0f0f0f0f0f0f/Users/me/repo';
+    await api.writeFile?.('/nodes/a1b2c3d4e5f6/Users/me/repo/a.ts', 'text');
+    open = '/nodes/a1b2c3d4e5f6/Users/me/repo';
+    await api.writeFile?.('/nodes/a1b2c3d4e5f6/Users/me/repo/a.ts', 'text');
+
+    expect([0, 1, 2].map(directoryOfCall)).toEqual([
+      '/nodes/a1b2c3d4e5f6/', '/nodes/a1b2c3d4e5f6/', '/nodes/a1b2c3d4e5f6/Users/me/repo',
+    ]);
+    expect(runtimeFetchMock.mock.calls[0]?.[1]?.headers?.['x-opencode-directory-encoding']).toBe('uri');
+    runtimeFetchMock.mockReset();
+  });
+
+  it("turns the machine's own paths in a machine's answers into keys of that machine, and leaves this computer's alone", async () => {
+    const { createWebFilesAPI } = await import('./files');
+    const key = '/nodes/f0f00f5875a1/home/me/app';
+    const api = createWebFilesAPI({ urls, getDirectory: () => '/repo' });
+    runtimeFetchMock.mockReset();
+    runtimeFetchMock.mockImplementationOnce(async () => Response.json({ path: '/home/me/app', entries: [{ name: 'src', path: '/home/me/app/src', isDirectory: true }] }));
+    runtimeFetchMock.mockImplementationOnce(async () => Response.json({ success: true, path: '/home/me/app/notes.md' }));
+    runtimeFetchMock.mockImplementationOnce(async () => Response.json({ path: '/repo', entries: [{ name: 'src', path: '/repo/src', isDirectory: true }] }));
+
+    expect(await api.listDirectory(key)).toEqual({ directory: key, entries: [{ name: 'src', path: `${key}/src`, isDirectory: true }] });
+    expect((await api.writeFile?.(`${key}/notes.md`, 'x'))?.path).toBe(`${key}/notes.md`);
+    expect((await api.listDirectory('/repo')).entries[0]?.path).toBe('/repo/src');
+    runtimeFetchMock.mockReset();
+  });
+
+  it("keeps a file of this computer on this computer while a machine session is open, with a local folder as its workspace", async () => {
+    const { createWebFilesAPI } = await import('./files');
+    const { useProjectsStore } = await import('@openchamber/ui/stores/useProjectsStore');
+    const projects = useProjectsStore.getState().projects;
+    useProjectsStore.setState({ projects: [{ id: 'local', path: '/Users/me/local-project', addedAt: 1, lastOpenedAt: 1 }] });
+    let open = '/Users/me/other';
+    const api = createWebFilesAPI({ urls, getDirectory: () => open });
+    const workspaceOf = (index: number) => runtimeFetchMock.mock.calls[index]?.[1]?.headers?.['x-opencode-directory'];
+    runtimeFetchMock.mockReset();
+    runtimeFetchMock.mockImplementation(async () => Response.json({ success: true, path: '/x' }));
+    try {
+      await api.statFile?.('/Users/me/other/a.txt');
+      open = '/nodes/f0f00f5875a1/home/me/app';
+      await api.writeFile?.('/Users/me/local-project/notes.md', 'x');
+      await api.revealPath?.('/Users/me/local-project');
+      await api.writeFile?.('/Users/me/elsewhere/notes.md', 'x');
+      expect([0, 1, 2, 3].map(workspaceOf)).toEqual([
+        '/Users/me/other', '/Users/me/local-project', '/Users/me/local-project', '/Users/me/other',
+      ]);
+    } finally {
+      useProjectsStore.setState({ projects });
+      runtimeFetchMock.mockReset();
+    }
+  });
+
   it('preserves the directory permission failure contract', async () => {
     const { createWebFilesAPI } = await import('./files');
     const api = createWebFilesAPI({ urls, getDirectory: () => '/workspace' });

@@ -1,0 +1,289 @@
+import { z } from 'zod';
+
+import { OpenChamberControlError, asControlError, controlErrorFields } from '../openchamber-control/error.js';
+import { checkDispatchFlags } from '../openchamber-control/dispatch-flags.js';
+import { positiveInteger } from '../openchamber-control/session-listing.js';
+import type { ControlInput } from '../openchamber-control/contracts.js';
+import type { MachineAnswer } from '../openchamber-control/remote-children.js';
+import type { JsonObject } from '../event-stream/contracts.js';
+import type { SlotReservation } from '../node-self/slots.js';
+import { autoCandidates, passedOverText } from './auto.js';
+import type { AutoLive, AutoSources } from './auto.js';
+import { MachineCallError, RESULT_NOT_SCHEDULED, RESULT_PENDING_NOTE, parseWorkTarget } from './delegation.js';
+import type { Delegation, ResolvedTarget } from './delegation.js';
+import type { Delegations } from './delegations.js';
+import { nodeKeyOf } from './paths.js';
+import type { NodeRecord } from './registry.js';
+
+export const MACHINE_ACTIONS = new Set(['machines.list']);
+const TARGETED_ACTIONS = new Set(['session.create', 'models.search']);
+const BY_ID_ACTIONS = new Set(['session.send', 'session.fork', 'session.status', 'session.messages', 'session.archive']);
+const STATUS_TIMEOUT_MS = 5_000;
+
+const createdSchema = z.object({ sessionId: z.string().min(1), promptDispatched: z.boolean().optional() }).passthrough();
+const listedRecordSchema = z.object({
+  id: z.string(),
+  title: z.string().nullable().optional(),
+  directory: z.string().optional(),
+  archived: z.number().optional(),
+  updated: z.number().optional(),
+  lead: z.boolean().optional(),
+  inWork: z.boolean().optional(),
+}).passthrough();
+const statusSchema = z.object({
+  directory: z.string().optional(),
+  sessionStatus: z.object({ type: z.string() }).passthrough(),
+  session: listedRecordSchema.optional(),
+});
+const listSchema = z.object({ sessions: z.array(listedRecordSchema), directory: z.string().nullable().optional() }).passthrough();
+const directoryFieldSchema = z.object({ directory: z.string() }).passthrough();
+
+interface MachineWorkContext {
+  contextSessionId: string | null;
+  contextDirectory: string | null;
+}
+
+interface MachineWorkDependencies {
+  host: {
+    known(): Promise<NodeRecord[]>;
+    liveOf(nodeId: string): AutoLive;
+    isBlocked(): boolean;
+  };
+  delegation: Delegation;
+  delegations: Delegations;
+  holderOf: (sessionId: string) => string | null;
+  autoSources: Omit<AutoSources, 'nodes' | 'liveOf'>;
+  reserveLocalSlot: () => Promise<SlotReservation>;
+  localName: () => string;
+  blockedMessage: string;
+  reread: (nodeId: string) => void;
+}
+
+type Here<Answer> = (input?: ControlInput, chosenByAuto?: true) => Promise<Answer>;
+
+const withoutFields = (input: ControlInput, fields: readonly (keyof ControlInput)[]) => {
+  const copy: ControlInput = { ...input };
+  for (const field of fields) delete copy[field];
+  return copy;
+};
+
+const asKeyed = (nodeId: string, answer: JsonObject): JsonObject => {
+  const parsed = directoryFieldSchema.safeParse(answer);
+  if (!parsed.success) return answer;
+  try {
+    return { ...answer, directory: nodeKeyOf(nodeId, parsed.data.directory) };
+  } catch {
+    return answer;
+  }
+};
+
+const textOf = (value: ControlInput['model']) => z.string().trim().min(1).safeParse(value).data ?? null;
+const missingSession = (error: MachineCallError) => error.statusCode === 404 && error.code === 'session_not_found';
+
+export function createMachineWork(dependencies: MachineWorkDependencies) {
+  const { host, delegation, delegations, holderOf } = dependencies;
+
+  const refuseWhenBlocked = () => {
+    if (host.isBlocked()) throw new OpenChamberControlError(dependencies.blockedMessage, 403, { code: 'enterprise_mode' });
+  };
+
+  const machinesList = async ({ contextDirectory }: MachineWorkContext) => {
+    refuseWhenBlocked();
+    const identity = await delegation.callerIdentity(contextDirectory);
+    const local = await dependencies.autoSources.local();
+    const nodes = await host.known();
+    return {
+      thisComputer: { name: dependencies.localName(), slots: { total: local.total, free: local.free }, auto: local.included },
+      machines: nodes.map((node) => {
+        const live = host.liveOf(node.id);
+        const folders = identity ? (live.projects ?? []).filter((project) => project.identity === identity) : [];
+        return {
+          id: node.id,
+          name: node.name,
+          reach: live.reach === 'checking' ? 'unreachable' : live.reach,
+          route: live.route,
+          slots: live.status?.slots ?? null,
+          auto: node.auto,
+          hasProject: identity ? folders.length > 0 : null,
+          directories: folders.map((folder) => nodeKeyOf(node.id, folder.directory)),
+        };
+      }),
+    };
+  };
+
+  const createOn = (node: NodeRecord, chosenBy: 'caller' | 'auto', input: ControlInput, context: MachineWorkContext, requireSlot: boolean) => {
+    if (checkDispatchFlags('session.create', input)) throw new OpenChamberControlError('A lead runs on this computer; create it without target', 400);
+    if (input.folder !== undefined) throw new OpenChamberControlError('Sidebar folders are kept on this computer; create a session on another machine without folder', 400);
+    if (input.wait === true) throw new OpenChamberControlError('wait is not available for a session on another machine', 400);
+    const owned = input.ownWork === true;
+    return delegation.start({ node, chosenBy, parentSessionId: context.contextSessionId, input, contextDirectory: context.contextDirectory, owned, requireSlot })
+      .then((answer) => {
+        dependencies.reread(node.id);
+        return answer;
+      });
+  };
+
+  const createLocally = async <Answer,>(here: Here<Answer>, input: ControlInput, reservation: SlotReservation | null) => {
+    try {
+      const result = await here(withoutFields(input, ['target']), reservation ? true : undefined);
+      const created = createdSchema.safeParse(result);
+      if (created.success && created.data.promptDispatched === true) reservation?.bind(created.data.sessionId);
+      else reservation?.release();
+      const target: ResolvedTarget = { kind: 'local' };
+      return created.success ? { ...created.data, target } : result;
+    } catch (error) {
+      reservation?.release();
+      throw error;
+    }
+  };
+
+  const isNoFreeSlot = (error: Error) => controlErrorFields(error)?.code === 'no_free_slot';
+
+  const createAuto = async <Answer,>(input: ControlInput, context: MachineWorkContext, here: Here<Answer>) => {
+    refuseWhenBlocked();
+    const identity = await delegation.callerIdentity(textOf(input.directory) ?? context.contextDirectory);
+    const model = textOf(input.model);
+    const { candidates, passed } = await autoCandidates({ ...dependencies.autoSources, nodes: host.known, liveOf: host.liveOf }, { identity, model, localName: dependencies.localName() });
+    for (const candidate of candidates) {
+      if (candidate.kind === 'local') {
+        const reservation = await dependencies.reserveLocalSlot().catch((error: Error) => {
+          if (isNoFreeSlot(error)) return null;
+          throw error;
+        });
+        if (!reservation) {
+          passed.push({ name: dependencies.localName(), reason: 'its last slot was taken meanwhile' });
+          continue;
+        }
+        return createLocally(here, input, reservation);
+      }
+      try {
+        return await createOn(candidate.node, 'auto', input, context, true);
+      } catch (error) {
+        if (!(error instanceof Error) || !isNoFreeSlot(error)) throw error;
+        passed.push({ name: candidate.node.name, reason: 'its last slot was taken meanwhile' });
+      }
+    }
+    throw new OpenChamberControlError(`No machine can take this session now. ${passedOverText(passed) || 'No machine is registered and this computer is left out of auto machine selection'}`, 503, { code: 'no_machine_free' });
+  };
+
+  const sessionCreate = async <Answer,>(input: ControlInput, context: MachineWorkContext, here: Here<Answer>) => {
+    const target = parseWorkTarget(input.target);
+    if (target === null || target.kind === 'local') return target === null ? here() : createLocally(here, input, null);
+    if (target.kind === 'auto') return createAuto(input, context, here);
+    refuseWhenBlocked();
+    return createOn(await delegation.resolveNode(target.node), 'caller', withoutFields(input, ['target']), context, false);
+  };
+
+  const modelsSearch = async <Answer,>(input: ControlInput, here: Here<Answer>) => {
+    const target = parseWorkTarget(input.target);
+    if (target === null || target.kind === 'local') return target === null ? here() : here(withoutFields(input, ['target']));
+    if (target.kind === 'auto') throw new OpenChamberControlError('models.search reads one catalog: target this computer or a machine, not auto', 400);
+    refuseWhenBlocked();
+    const node = await delegation.resolveNode(target.node);
+    return delegation.control(node.id, 'models.search', withoutFields(input, ['target', 'directory', 'projectId']));
+  };
+
+  const ownedDelegation = (nodeId: string, sessionId: string, context: MachineWorkContext) => {
+    const record = delegations.find(nodeId, sessionId);
+    return record && record.owned !== false && record.parentSessionId === context.contextSessionId ? record : null;
+  };
+
+  const bySessionOn = async (nodeId: string, action: string, input: ControlInput, context: MachineWorkContext) => {
+    const sessionId = String(input.sessionId);
+    const owned = ownedDelegation(nodeId, sessionId, context);
+    if (action === 'session.archive') {
+      if (!owned) throw new OpenChamberControlError(`${sessionId} is not a session you created with ownWork; only those can be archived here`, 403);
+      const answer = await delegation.control(nodeId, 'session.archive', { sessionId });
+      await delegations.close(nodeId, sessionId);
+      return answer;
+    }
+    if (input.returnResult === true && action !== 'session.send') throw new OpenChamberControlError('returnResult on another machine works with session.send to a session you created there with ownWork', 400);
+    if (input.returnResult === true && !owned) throw new OpenChamberControlError(`${sessionId} runs on another machine and was not created by you with ownWork, so its answer cannot come back here`, 400);
+    const forwarded = withoutFields(input, ['returnResult', 'ownWork', 'target', 'directory', 'projectId']);
+    const startDelivery = input.returnResult === true && owned?.returnResult === false ? owned : null;
+    if (startDelivery) forwarded.remoteOwner = { sessionId: startDelivery.parentSessionId };
+    try {
+      const answer = asKeyed(nodeId, await delegation.control(nodeId, action, forwarded, action === 'session.status' ? STATUS_TIMEOUT_MS : undefined));
+      if (action === 'session.status') {
+        const { session: _, ...status } = answer;
+        return status;
+      }
+      if (input.returnResult !== true) return answer;
+      const { remoteResultScheduled, baselineIdleRecordId: _idle, baselineAssistantMessageId: _assistant, ...sent } = answer;
+      const scheduled = sent.promptDispatched === true && (!startDelivery || remoteResultScheduled === true);
+      if (scheduled && startDelivery) await delegations.enableDelivery(nodeId, sessionId);
+      if (!scheduled && sent.promptDispatched === true) return {
+        ...sent, resultDelivery: { status: 'not-scheduled', note: 'The prompt was dispatched, but its result could not be scheduled.' },
+      };
+      return { ...sent, resultDelivery: scheduled ? { status: 'pending', note: RESULT_PENDING_NOTE } : RESULT_NOT_SCHEDULED };
+    } catch (error) {
+      if (action === 'session.status' && error instanceof MachineCallError) {
+        if (missingSession(error)) await delegations.close(nodeId, sessionId);
+        if (error.transportFailure) return { sessionId, directory: null, sessionStatus: { type: 'unreachable' } };
+      }
+      throw error;
+    }
+  };
+
+  const listMine = async <Answer,>(input: ControlInput, context: MachineWorkContext, here: Here<Answer>) => {
+    const local = await here();
+    if (input.mine !== true || !context.contextSessionId || host.isBlocked()) return local;
+    const owned = delegations.ownedBy(context.contextSessionId);
+    const listed = listSchema.safeParse(local);
+    if (owned.length === 0 || !listed.success) return local;
+    const terms = (textOf(input.query) ?? '').toLowerCase().split(/\s+/).filter(Boolean);
+    const directory = listed.data.directory;
+    const limit = positiveInteger(input.limit, null, 'limit');
+    const nodes = new Map((await host.known()).map((node) => [node.id, node]));
+    const remote = await Promise.all(owned.map(async (record) => {
+      const node = nodes.get(record.nodeId);
+      const answer = await delegation.control(record.nodeId, 'session.status', { sessionId: record.sessionId }, STATUS_TIMEOUT_MS)
+        .then((result) => statusSchema.safeParse(result).data ?? null, (error: Error) => {
+          if (error instanceof MachineCallError) return error;
+          return null;
+        });
+      if (answer instanceof MachineCallError && missingSession(answer)) {
+        await delegations.close(record.nodeId, record.sessionId);
+        return [];
+      }
+      const failedStatus = answer instanceof MachineCallError && answer.transportFailure ? 'unreachable' : 'unknown';
+      const live = answer instanceof MachineCallError ? null : answer;
+      const session = live?.session;
+      const rawDirectory = session?.directory ?? live?.directory;
+      const keyedDirectory = rawDirectory ? nodeKeyOf(record.nodeId, rawDirectory) : undefined;
+      const title = session?.title ?? record.title ?? null;
+      const status = live?.sessionStatus ?? { type: failedStatus };
+      if (input.busy === true && status.type !== 'busy' && status.type !== 'waiting') return [];
+      if (input.all !== true && session?.archived) return [];
+      if (input.leads === true && session?.lead !== true) return [];
+      if (input.inWork === true && session?.inWork !== true) return [];
+      if (directory && directory !== keyedDirectory) return [];
+      if (!terms.every((term) => title?.toLowerCase().includes(term))) return [];
+      return [{ ...session, id: record.sessionId, title, directory: keyedDirectory, machine: node ? { id: node.id, name: node.name } : null, status }];
+    }));
+    const merged = [...listed.data.sessions, ...remote.flat()].sort((left, right) => (right.updated ?? 0) - (left.updated ?? 0));
+    return { ...listed.data, sessions: merged.slice(0, limit ?? merged.length) };
+  };
+
+  const route = async <Answer,>(action: string, input: ControlInput, context: MachineWorkContext, here: Here<Answer>): Promise<Answer | MachineAnswer> => {
+    try {
+      if (input.target !== undefined && !TARGETED_ACTIONS.has(action)) throw new OpenChamberControlError('target applies only to session.create and models.search', 400);
+      if (action === 'machines.list') return await machinesList(context);
+      if (action === 'session.create') return await sessionCreate(input, context, here);
+      if (action === 'models.search') return await modelsSearch(input, here);
+      if (action === 'session.list') return await listMine(input, context, here);
+      const sessionId = textOf(input.sessionId) ?? '';
+      const nodeId = BY_ID_ACTIONS.has(action) && sessionId ? holderOf(sessionId) ?? delegations.nodeOf(sessionId) : null;
+      if (nodeId) {
+        refuseWhenBlocked();
+        return await bySessionOn(nodeId, action, { ...input, sessionId }, context);
+      }
+      return await here();
+    } catch (error) {
+      throw asControlError(error, `Failed to execute ${action}`);
+    }
+  };
+
+  return { route };
+}
+

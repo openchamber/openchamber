@@ -1,0 +1,571 @@
+// The hub's dispatcher in front of a stand-in machine: a plain HTTP server that records what arrived,
+// reached through a request function the way a route connection is.
+
+import http from 'node:http';
+import { Readable } from 'node:stream';
+
+import express from 'express';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+import { MAX_TRANSLATED_BODY_BYTES, createNodeDispatcher } from './dispatcher.js';
+import { BODY_PATH_FIELDS } from './path-fields.js';
+import { createProjectIdFromKey, nodeKeyOf } from './paths.js';
+import { sendToNode } from './transport.js';
+import { projectDelegatedParent } from './projection.js';
+
+const NODE = 'a1b2c3d4e5f6';
+const OTHER = '0f0f0f0f0f0f';
+const TOKEN = `oc_client_${'b'.repeat(40)}`;
+
+const listen = (handler) => new Promise((resolve) => {
+  const server = http.createServer(handler);
+  server.listen(0, '127.0.0.1', () => resolve(server));
+});
+const close = (server) => new Promise((resolve) => { server.closeAllConnections?.(); server.close(() => resolve()); });
+
+const machine = { seen: [], answer: null };
+
+const machineHandler = (req, res) => {
+  const chunks = [];
+  req.on('data', (chunk) => chunks.push(chunk));
+  req.on('end', () => {
+    const body = Buffer.concat(chunks);
+    machine.seen.push({ method: req.method, url: req.url, headers: req.headers, body });
+    const answer = machine.answer?.(req, body);
+    if (answer) {
+      res.writeHead(answer.status, answer.headers);
+      res.end(answer.body);
+      return;
+    }
+    res.writeHead(200, { 'content-type': 'application/json', 'set-cookie': 'machine=1' });
+    res.end(JSON.stringify({ ok: true }));
+  });
+};
+
+let machineServer;
+let hubServer;
+let hubUrl;
+let reach = 'online';
+const foundLater = new Map();
+const holders = new Map();
+const conflicts = new Set();
+const onHub = new Set();
+const confirmed = new Map();
+
+const requester = {
+  request: (_nodeId, { method, path, headers, body }) => new Promise((resolve, reject) => {
+    const request = http.request({ host: '127.0.0.1', port: machineServer.address().port, method, path, headers }, (response) => {
+      resolve({ status: response.statusCode, headers: response.headers, body: response });
+    });
+    request.on('error', reject);
+    if (body instanceof Readable) body.pipe(request);
+    else request.end(body ?? undefined);
+  }),
+  hostFor: () => 'machine.test',
+  close: () => undefined,
+};
+
+beforeAll(async () => {
+  machineServer = await listen(machineHandler);
+  const dispatcher = createNodeDispatcher({
+    project: (_nodeId, record) => projectDelegatedParent(record, (id) => id === 'ses_delegated' ? 'ses_parent' : null),
+    nodes: {
+      isKnown: async (nodeId) => nodeId === NODE,
+      reachOf: () => reach,
+      tokenOf: async () => TOKEN,
+      want: () => undefined,
+      requester,
+    },
+    sessions: {
+      holderOf: (id) => holders.get(id) ?? null,
+      confirmHolder: async (id) => (onHub.has(id) ? null : confirmed.get(id) ?? holders.get(id) ?? null),
+      findHolder: async (id) => {
+        const found = foundLater.get(id) ?? null;
+        if (found !== null) holders.set(id, found);
+        return found;
+      },
+      isConflicting: (id) => conflicts.has(id),
+    },
+    logger: { warn: () => undefined },
+  });
+  const app = express();
+  app.use(dispatcher.middleware);
+  app.use((req, res) => res.status(299).json({ host: true, url: req.url }));
+  hubServer = await listen(app);
+  hubUrl = `http://127.0.0.1:${hubServer.address().port}`;
+});
+
+afterAll(async () => {
+  await close(hubServer);
+  await close(machineServer);
+});
+
+const send = async (path, { method = 'GET', headers = {}, body } = {}) => {
+  machine.seen.length = 0;
+  const response = await fetch(`${hubUrl}${path}`, { method, headers, body });
+  const text = await response.text();
+  return { status: response.status, headers: response.headers, text, json: () => JSON.parse(text) };
+};
+
+const key = (machinePath, nodeId = NODE) => nodeKeyOf(nodeId, machinePath);
+
+describe('routing', () => {
+  it('leaves a request that names no machine to the host', async () => {
+    const answer = await send('/api/session?directory=/Users/me/project');
+    expect(answer.status).toBe(299);
+    expect(machine.seen).toHaveLength(0);
+  });
+
+  it('sends a request whose directory is a machine key to that machine, with the machine path', async () => {
+    const answer = await send(`/api/file/list?directory=${encodeURIComponent(key('/Users/me/project'))}&path=${encodeURIComponent(key('/Users/me/project/src'))}`);
+    expect(answer.status).toBe(200);
+    const [seen] = machine.seen;
+    const url = new URL(seen.url, 'http://machine');
+    expect(url.searchParams.get('directory')).toBe('/Users/me/project');
+    expect(url.searchParams.get('path')).toBe('/Users/me/project/src');
+  });
+
+  it('translates the directory header and sends it URI-encoded', async () => {
+    await send('/api/config', { headers: { 'x-opencode-directory': encodeURIComponent(key('/srv/a b')), 'x-opencode-directory-encoding': 'uri' } });
+    const [seen] = machine.seen;
+    expect(seen.headers['x-opencode-directory']).toBe(encodeURIComponent('/srv/a b'));
+    expect(seen.headers['x-opencode-directory-encoding']).toBe('uri');
+  });
+
+  it('refuses a request that names two machines or a machine and the host', async () => {
+    const two = await send(`/api/config?directory=${encodeURIComponent(key('/a'))}&path=x`, { headers: { 'x-opencode-directory': key('/b', OTHER) } });
+    expect(two.status).toBe(400);
+    expect(two.json().code).toBe('directory_outside_node');
+    const mixed = await send(`/api/config?directory=${encodeURIComponent(key('/a'))}`, { headers: { 'x-opencode-directory': '/Users/me/project' } });
+    expect(mixed.json().code).toBe('directory_outside_node');
+    expect(machine.seen).toHaveLength(0);
+  });
+
+  it('refuses another machine\'s or a space\'s key in a declared path parameter', async () => {
+    for (const foreign of [key('/x', OTHER), '/spaces/a1b2c3d4e5f6/repo']) {
+      const answer = await send(`/api/file/content?directory=${encodeURIComponent(key('/a'))}&path=${encodeURIComponent(foreign)}`);
+      expect(answer.status).toBe(400);
+      expect(answer.json().code).toBe('directory_outside_node');
+    }
+    expect(machine.seen).toHaveLength(0);
+  });
+
+  it('routes a request by session id alone to the machine that holds it', async () => {
+    holders.set('ses_remote', NODE);
+    const answer = await send('/api/session/ses_remote/message');
+    expect(answer.status).toBe(200);
+    expect(machine.seen[0].url).toBe('/api/session/ses_remote/message');
+    const local = await send('/api/session/ses_local/message');
+    expect(local.status).toBe(299);
+  });
+
+  it('finds the machine of a session id the hub has not listed yet before it answers on the hub', async () => {
+    foundLater.set('ses_brandNew01', NODE);
+    const answer = await send('/api/session/ses_brandNew01/prompt', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: 'hi' }) });
+    expect(answer.status).toBe(200);
+    expect(machine.seen[0].url).toBe('/api/session/ses_brandNew01/prompt');
+    const nowhere = await send('/api/session/ses_nowhere01/message');
+    expect(nowhere.status).toBe(299);
+    foundLater.set('active', NODE);
+    const collection = await send('/api/session/active');
+    expect(collection.status).toBe(299);
+  });
+
+  it('routes OpenChamber\'s own per-session routes by the same owner', async () => {
+    holders.set('ses_remote', NODE);
+    const answer = await send('/api/openchamber/sessions/ses_remote/metadata');
+    expect(answer.status).toBe(200);
+    expect(machine.seen[0].url).toBe('/api/openchamber/sessions/ses_remote/metadata');
+    expect((await send('/api/openchamber/sessions/ses_local/metadata')).status).toBe(299);
+  });
+
+  it('returns the projected parent on a single session read and raw metadata to compare and set', async () => {
+    const id = 'ses_delegated';
+    const rawMetadata = { openchamber: { kind: 'operator-child', remoteOwner: { hub: 'hub-id', hubLabel: 'Hub', sessionId: 'ses_untrusted' } } };
+    const viewMetadata = { openchamber: { kind: 'operator-child', parentID: 'ses_parent' } };
+    holders.set(id, NODE);
+    machine.answer = (req) => ({
+      status: 200, headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(req.url.includes('/metadata') ? { metadata: rawMetadata } : { id, metadata: rawMetadata }),
+    });
+    try {
+      expect((await send(`/api/session/${id}`)).json()).toMatchObject({ metadata: viewMetadata });
+      const metadataPath = `/api/openchamber/sessions/${id}/metadata`;
+      expect((await send(metadataPath)).json()).toEqual({ metadata: rawMetadata });
+      const written = await send(`${metadataPath}/compare-and-set`, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ expected: rawMetadata, patch: {} }),
+      });
+      expect(written.json()).toEqual({ metadata: rawMetadata, viewMetadata });
+      expect(JSON.parse(machine.seen[0].body.toString()).expected).toEqual(rawMetadata);
+    } finally {
+      machine.answer = null;
+    }
+  });
+
+  it('sends a request by id to the owner confirmed after the wait, not the one first guessed', async () => {
+    holders.set('ses_moved', OTHER);
+    confirmed.set('ses_moved', NODE);
+    const answer = await send('/api/session/ses_moved/message');
+    expect(answer.status).toBe(200);
+    expect(machine.seen[0].url).toBe('/api/session/ses_moved/message');
+  });
+
+  it('leaves an id the hub holds to the hub, whatever the index of machines says', async () => {
+    holders.set('ses_hub', NODE);
+    onHub.add('ses_hub');
+    const answer = await send('/api/session/ses_hub', { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title: 't' }) });
+    expect(answer.status).toBe(299);
+    expect(machine.seen).toHaveLength(0);
+  });
+
+  it('answers 409 for a session id two places hold', async () => {
+    holders.set('ses_both', NODE);
+    conflicts.add('ses_both');
+    const answer = await send('/api/session/ses_both');
+    expect(answer.status).toBe(409);
+    expect(answer.json().code).toBe('session_id_conflict');
+  });
+
+  it('answers 404 for an unknown machine and 503 at once for an unreachable one', async () => {
+    expect((await send(`/api/config?directory=${encodeURIComponent(key('/a', OTHER))}`)).json().code).toBe('node_not_found');
+    reach = 'unreachable';
+    try {
+      const answer = await send(`/api/config?directory=${encodeURIComponent(key('/a'))}`);
+      expect(answer.status).toBe(503);
+      expect(answer.json().code).toBe('node_unreachable');
+      expect(machine.seen).toHaveLength(0);
+    } finally {
+      reach = 'online';
+    }
+  });
+});
+
+describe('policy', () => {
+  it.each([
+    ['POST', '/api/openchamber/node/workflow-agent', {}],
+    ['GET', '/api/openchamber/node/outbox'],
+    ['POST', '/api/openchamber/node/outbox/ack', {}],
+    ['PUT', '/api/openchamber/node/slots', { total: 2 }],
+    ['PUT', '/api/openchamber/node/satellite/projects', { projects: [] }],
+    ['PUT', '/api/openchamber/node/satellite/files', { files: [] }],
+    ['POST', '/api/openchamber/node/projects/files', { files: [] }],
+    ['POST', '/api/openchamber/control', { action: 'session.create', input: { remoteOwner: { sessionId: 'ses_parent' } } }],
+    ['POST', '/api/OpenChamber/Control/', { action: 'session.create', input: { requireSlot: false } }],
+  ])('reserves %s %s for the internal port', async (method, pathname, payload) => {
+    const body = payload === undefined ? undefined : JSON.stringify(payload);
+    const headers = { 'content-type': 'application/json' };
+    const answer = await send(`${pathname}?directory=${encodeURIComponent(key('/repo'))}`, { method, headers, body });
+    expect(answer.status).toBe(403);
+    expect(answer.json().code).toBe('hub_internal_only');
+    expect(machine.seen).toHaveLength(0);
+
+    const internal = await sendToNode({ request: (call) => requester.request(NODE, call) }, { method, path: pathname, headers: { authorization: `Bearer ${TOKEN}` }, body });
+    expect(internal.status).toBe(200);
+    expect(machine.seen[0].headers.authorization).toBe(`Bearer ${TOKEN}`);
+  });
+
+  it('still forwards a regular control request', async () => {
+    const body = { action: 'session.status', input: { sessionId: 'ses_machine' } };
+    const answer = await send(`/api/openchamber/control?directory=${encodeURIComponent(key('/repo'))}`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+    });
+    expect(answer.status).toBe(200);
+    expect(JSON.parse(machine.seen[0].body.toString('utf8'))).toEqual(body);
+  });
+  const directory = `directory=${encodeURIComponent(key('/a'))}`;
+
+  it('keeps hub-only routes on the hub', async () => {
+    for (const route of ['/api/config/settings', '/api/client-auth/clients', '/api/openchamber/nodes', '/api/push/subscribe']) {
+      const answer = await send(`${route}?${directory}`);
+      expect(answer.status).toBe(403);
+      expect(answer.json().code).toBe('host_only_route');
+    }
+  });
+
+  it('lets a machine\'s providers and projects be read and not changed', async () => {
+    expect((await send(`/api/provider?${directory}`)).status).toBe(200);
+    const write = await send(`/api/provider/auth?${directory}`, { method: 'POST', body: '{}', headers: { 'content-type': 'application/json' } });
+    expect(write.status).toBe(403);
+    expect(write.json().code).toBe('node_read_only_route');
+  });
+
+  it('refuses to serve a machine\'s file as a page', async () => {
+    for (const route of ['/api/fs/preview', '/api/fs/serve/index.html', '/api/preview/proxy/3000/']) {
+      const answer = await send(`${route}?${directory}`);
+      expect(answer.status).toBe(403);
+      expect(answer.json().code).toBe('refused_across_boundary');
+    }
+  });
+
+  it('refuses to reveal a machine\'s file in the hub\'s file manager', async () => {
+    const answer = await send(`/api/fs/reveal?${directory}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path: key('/Users/me/project/a.ts') }) });
+    expect(answer.status).toBe(403);
+    expect(answer.json().code).toBe('refused_across_boundary');
+    expect(machine.seen).toHaveLength(0);
+  });
+});
+
+describe('credentials and answers', () => {
+  const directory = `directory=${encodeURIComponent(key('/a'))}`;
+
+  it('sends the hub\'s bearer and never the user\'s credentials', async () => {
+    await send(`/api/config?${directory}&oc_url_token=secret-url&oc_client_token=secret-client`, { headers: { cookie: 'oc_ui=user', authorization: 'Bearer user-token' } });
+    const [seen] = machine.seen;
+    expect(seen.headers.authorization).toBe(`Bearer ${TOKEN}`);
+    expect(seen.headers.cookie).toBeUndefined();
+    expect(seen.url).not.toContain('secret');
+  });
+
+  it('keeps the answer rules: no Set-Cookie, nosniff, a page served as text, a redirect refused', async () => {
+    machine.answer = (req) => (req.url.startsWith('/api/page')
+      ? { status: 200, headers: { 'content-type': 'text/html' }, body: '<script>1</script>' }
+      : req.url.startsWith('/api/moved') ? { status: 302, headers: { location: 'http://elsewhere' }, body: '' } : null);
+    try {
+      const plain = await send(`/api/config?${directory}`);
+      expect(plain.headers.get('set-cookie')).toBeNull();
+      expect(plain.headers.get('x-content-type-options')).toBe('nosniff');
+      const page = await send(`/api/page?${directory}`);
+      expect(page.headers.get('content-type')).toContain('text/plain');
+      const moved = await send(`/api/moved?${directory}`);
+      expect(moved.status).toBe(502);
+      expect(moved.json().code).toBe('node_redirected');
+    } finally {
+      machine.answer = null;
+    }
+  });
+
+  it('turns the directories of session records into keys on the way out', async () => {
+    const record = (id) => ({ id, location: { directory: '/Users/me/project', project: { id: 'p', directory: '/Users/me/project' } } });
+    machine.answer = (req) => (req.url.startsWith('/api/session')
+      ? { status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify(req.url.startsWith('/api/session?') ? { data: [record('a')], cursor: null } : { data: record('b') }) }
+      : null);
+    holders.set('ses_out', NODE);
+    try {
+      const list = (await send(`/api/session?${directory}`)).json();
+      expect(list.data[0].location.directory).toBe(key('/Users/me/project'));
+      expect(list.data[0].location.project).toEqual({ id: createProjectIdFromKey(key('/Users/me/project')), directory: key('/Users/me/project') });
+      const one = (await send('/api/session/ses_out')).json();
+      expect(one.data.location.directory).toBe(key('/Users/me/project'));
+    } finally {
+      machine.answer = null;
+    }
+  });
+});
+
+describe('queue answers', () => {
+  it('turns the directories of a machine\'s queue into keys on the way out', async () => {
+    const directory = `directory=${encodeURIComponent(key('/Users/me/project'))}`;
+    const session = { sessionId: 'ses_q', directory: '/Users/me/project', items: [{ id: 'q1', text: `see ${key('/x')}` }], sendingId: null };
+    machine.answer = (req) => (req.url.startsWith('/api/message-queue')
+      ? { status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify(req.method === 'GET' ? { revision: 3, sessions: [session] } : { revision: 4, session, itemId: 'q1' }) }
+      : null);
+    try {
+      const snapshot = (await send(`/api/message-queue?${directory}`)).json();
+      expect(snapshot.sessions[0].directory).toBe(key('/Users/me/project'));
+      expect(snapshot.sessions[0].items).toEqual(session.items);
+      const enqueued = (await send(`/api/message-queue/sessions/ses_q/items?${directory}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ directory: key('/Users/me/project'), item: { text: 'hi' } }) })).json();
+      expect(enqueued).toMatchObject({ revision: 4, itemId: 'q1', session: { directory: key('/Users/me/project') } });
+      expect(JSON.parse(machine.seen[0].body.toString('utf8')).directory).toBe('/Users/me/project');
+    } finally {
+      machine.answer = null;
+    }
+  });
+
+  it('gives back a take answer larger than the hub would hold, so the taken items are not lost', async () => {
+    const directory = `directory=${encodeURIComponent(key('/Users/me/project'))}`;
+    const attachment = 'a'.repeat(12 * 1024 * 1024);
+    machine.answer = () => ({ status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ revision: 5, session: { sessionId: 'ses_q', directory: '/Users/me/project', items: [] }, item: { id: 'q1', attachments: [{ data: attachment }] } }) });
+    try {
+      const answer = await send(`/api/message-queue/sessions/ses_q/items/q1/take?${directory}`, { method: 'POST' });
+      expect(answer.status).toBe(200);
+      const taken = answer.json();
+      expect(taken.session.directory).toBe(key('/Users/me/project'));
+      expect(taken.item.attachments[0].data).toHaveLength(attachment.length);
+    } finally {
+      machine.answer = null;
+    }
+  });
+});
+
+describe('git batch answers', () => {
+  const directory = `directory=${encodeURIComponent(key('/Users/me'))}`;
+
+  it('asks for a machine\'s statuses by machine path and gives each line back under the key it was asked by', async () => {
+    machine.answer = (req, body) => {
+      const { directories } = JSON.parse(body.toString('utf8'));
+      return { status: 200, headers: { 'content-type': 'application/x-ndjson' }, body: directories.map((entry) => `${JSON.stringify({ directory: entry, isGitRepository: true, status: { files: [{ path: 'a.ts' }] } })}\n`).join('') };
+    };
+    try {
+      const asked = [key('/Users/me/a'), key('/Users/me/b')];
+      const answer = await send(`/api/git/status/batch?${directory}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ directories: asked }) });
+      expect(JSON.parse(machine.seen[0].body.toString('utf8')).directories).toEqual(['/Users/me/a', '/Users/me/b']);
+      const lines = answer.text.split('\n').filter(Boolean).map((line) => JSON.parse(line));
+      expect(lines.map((line) => line.directory)).toEqual(asked);
+      expect(lines[0].status.files[0].path).toBe('a.ts');
+    } finally {
+      machine.answer = null;
+    }
+  });
+
+  it('keys the projects and worktrees of a project batch', async () => {
+    machine.answer = (req) => ({
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(req.url.startsWith('/api/git/projects')
+        ? { projects: [{ directory: '/Users/me/a', isGitRepository: true, root: '/Users/me/a' }] }
+        : { projects: [{ directory: '/Users/me/a', worktrees: [{ path: '/Users/me/a-wt', branch: 'b' }] }] }),
+    });
+    try {
+      for (const route of ['projects', 'project-worktrees']) {
+        const answer = await send(`/api/git/${route}?${directory}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ directories: [key('/Users/me/a')] }) });
+        expect(JSON.parse(machine.seen[0].body.toString('utf8')).directories).toEqual(['/Users/me/a']);
+        const [project] = answer.json().projects;
+        expect(project.directory).toBe(key('/Users/me/a'));
+        if (route === 'projects') expect(project.root).toBe(key('/Users/me/a'));
+        else expect(project.worktrees[0].path).toBe(key('/Users/me/a-wt'));
+      }
+    } finally {
+      machine.answer = null;
+    }
+  });
+
+  it('runs a machine\'s integrate on the machine and keys the checkouts it answers', async () => {
+    const state = { repoRoot: '/Users/me/a', tempWorktreePath: '/Users/me/.config/openchamber/tmp/oc-integrate-1', revision: 1 };
+    machine.answer = (req) => ({
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(req.url.startsWith('/api/git/integrate/conflicts')
+        ? [{ kind: 'conflict', state, details: { unmergedFiles: ['a.ts'] } }]
+        : { kind: 'aborted', state, sessionsDirectory: '/Users/me/a' }),
+    });
+    try {
+      const conflicts = await send(`/api/git/integrate/conflicts?${directory}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ directory: key('/Users/me/a') }) });
+      expect(JSON.parse(machine.seen[0].body.toString('utf8')).directory).toBe('/Users/me/a');
+      expect(conflicts.json()[0].state).toMatchObject({ repoRoot: key('/Users/me/a'), tempWorktreePath: key(state.tempWorktreePath) });
+      expect(conflicts.json()[0].details.unmergedFiles).toEqual(['a.ts']);
+      const aborted = await send(`/api/git/integrate/abort?${directory}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ state: { ...state, repoRoot: key(state.repoRoot), tempWorktreePath: key(state.tempWorktreePath) } }) });
+      expect(aborted.json()).toMatchObject({ state: { repoRoot: key('/Users/me/a') }, sessionsDirectory: key('/Users/me/a') });
+    } finally {
+      machine.answer = null;
+    }
+  });
+});
+
+describe('dev server answers', () => {
+  it('lists a machine\'s dev servers with each process folder as a key of that machine', async () => {
+    machine.answer = () => ({
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ servers: [
+        { port: 5173, url: 'http://localhost:5173/', command: 'node', pid: 7, directory: '/Users/me/app', page: { title: 'App', icon: null } },
+        { port: 8080, url: 'http://localhost:8080/', command: 'java', pid: 8 },
+      ] }),
+    });
+    try {
+      const answer = await send(`/api/dev-servers?directory=${encodeURIComponent(key('/Users/me/app'))}`);
+      expect(new URL(machine.seen[0].url, 'http://machine').searchParams.get('directory')).toBe('/Users/me/app');
+      const { servers } = answer.json();
+      expect(servers[0]).toEqual({ port: 5173, url: 'http://localhost:5173/', command: 'node', pid: 7, directory: key('/Users/me/app'), page: { title: 'App', icon: null } });
+      expect(servers[1]).toEqual({ port: 8080, url: 'http://localhost:8080/', command: 'java', pid: 8 });
+    } finally {
+      machine.answer = null;
+    }
+  });
+});
+
+describe('bodies', () => {
+  const directory = `directory=${encodeURIComponent(key('/a'))}`;
+
+  const ARRAY_FIELDS = new Set(['paths', 'directories', 'files', 'stageFiles']);
+  const PATHNAMES = [
+    'POST /api/session', 'POST /api/session/ses_1/fork', 'POST /api/session/ses_1/prompt', 'POST /api/session/ses_1/command', 'POST /api/session/ses_1/move', 'POST /api/terminal/create', 'POST /api/terminal/force-kill', 'POST /api/terminal/term_1/restart',
+    'POST /api/message-queue/sessions/ses_1/items', 'POST /api/openchamber/sessions/ses_1/send', 'POST /api/openchamber/sessions/ses_1/fork',
+    'POST /api/fs/write', 'POST /api/fs/create', 'POST /api/fs/mkdir', 'POST /api/fs/delete',
+    'POST /api/fs/rename', 'POST /api/fs/clone', 'POST /api/fs/directory-stats', 'POST /api/fs/exec',
+    'POST /api/git/revert', 'POST /api/git/apply-hunk', 'POST /api/git/stage', 'POST /api/git/unstage', 'POST /api/git/diffs',
+    'POST /api/git/commit', 'POST /api/git/worktrees', 'POST /api/git/worktrees/validate', 'POST /api/git/worktrees/preview',
+    'DELETE /api/git/worktrees', 'POST /api/git/worktrees/teardown', 'POST /api/git/worktrees/archives',
+    'POST /api/git/validate-directory', 'POST /api/git/canonicalize-worktree-state', 'POST /api/git/status/batch',
+    'POST /api/git/integrate/plan', 'POST /api/git/integrate/abort', 'POST /api/git/projects', 'POST /api/git/project-worktrees',
+  ].map((entry) => {
+    const [method, pathname] = entry.split(' ');
+    return { method, pathname, route: BODY_PATH_FIELDS.find((route) => route.method === method && route.pattern.test(pathname)) };
+  });
+
+  const bodyWith = (field, value) => {
+    const body = {};
+    const segments = field.split('.');
+    const leaf = segments.pop();
+    let holder = body;
+    for (const segment of segments) {
+      holder[segment] = {};
+      holder = holder[segment];
+    }
+    holder[leaf] = ARRAY_FIELDS.has(leaf) ? ['relative/file.ts', value] : value;
+    return body;
+  };
+  const arrivedValue = (field, arrived) => {
+    const value = field.split('.').reduce((holder, segment) => holder[segment], arrived);
+    return Array.isArray(value) ? value[1] : value;
+  };
+
+  it('names an example for every declared body route', () => {
+    for (const route of BODY_PATH_FIELDS) expect(PATHNAMES.some((example) => example.route === route), route.pattern.source).toBe(true);
+    for (const example of PATHNAMES) expect(example.route, example.pathname).toBeDefined();
+  });
+
+  for (const { method, pathname, route } of PATHNAMES) {
+    for (const field of route?.fields ?? []) {
+      it(`translates ${field} of ${method} ${pathname}`, async () => {
+        const body = bodyWith(field, key('/Users/me/project'));
+        const answer = await send(`${pathname}?${directory}`, { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+        expect(answer.status).toBe(200);
+        const arrived = JSON.parse(machine.seen[0].body.toString('utf8'));
+        expect(arrivedValue(field, arrived)).toBe('/Users/me/project');
+        if (ARRAY_FIELDS.has(field)) expect(arrived[field][0]).toBe('relative/file.ts');
+        expect(Number(machine.seen[0].headers['content-length'])).toBe(machine.seen[0].body.length);
+      });
+    }
+    if ((route?.fields.length ?? 0) === 0) continue;
+    it(`refuses a foreign key in a declared field of ${method} ${pathname}`, async () => {
+      const [field] = route?.fields ?? [];
+      const answer = await send(`${pathname}?${directory}`, { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(bodyWith(field, key('/x', OTHER))) });
+      expect(answer.status).toBe(400);
+      expect(answer.json().code).toBe('directory_outside_node');
+      expect(machine.seen).toHaveLength(0);
+    });
+  }
+
+  it('names the message a hub prompt carries in a header the machine records', async () => {
+    holders.set('ses_prompted', NODE);
+    const body = JSON.stringify({ id: 'msg_1', text: `look at ${key('/x')}` });
+    const answer = await send('/api/session/ses_prompted/prompt', { method: 'POST', headers: { 'content-type': 'application/json', 'x-openchamber-via-message': 'forged' }, body });
+    expect(answer.status).toBe(200);
+    expect(machine.seen[0].headers['x-openchamber-via-message']).toBe('msg_1');
+    expect(machine.seen[0].body.toString('utf8')).toBe(body);
+    await send(`/api/config?${directory}`, { headers: { 'x-openchamber-via-message': 'forged' } });
+    expect(machine.seen[0].headers['x-openchamber-via-message']).toBeUndefined();
+  });
+
+  it('translates the path of a file write and leaves its content as it is', async () => {
+    const content = `const here = "${key('/Users/me/project')}";\n`;
+    const answer = await send(`/api/fs/write?${directory}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path: key('/Users/me/project/a.ts'), content }) });
+    expect(answer.status).toBe(200);
+    expect(JSON.parse(machine.seen[0].body.toString('utf8'))).toEqual({ path: '/Users/me/project/a.ts', content });
+  });
+
+  it('sends a file body that holds its own key byte for byte', async () => {
+    const text = `const here = "${key('/Users/me/project')}";\n`;
+    const answer = await send(`/api/fs/write?${directory}&path=${encodeURIComponent(key('/Users/me/project/a.ts'))}`, { method: 'PUT', headers: { 'content-type': 'text/plain' }, body: text });
+    expect(answer.status).toBe(200);
+    expect(machine.seen[0].body.toString('utf8')).toBe(text);
+  });
+
+  it('keeps the body limit a route has on the hub: 50 MiB, 413 beyond', async () => {
+    const hunk = await send(`/api/git/apply-hunk?${directory}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path: 'a.ts', patch: 'x'.repeat(2 * 1024 * 1024), action: 'stage' }) });
+    expect(hunk.status).toBe(200);
+    const answer = await send(`/api/session?${directory}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ directory: key('/a'), pad: 'x'.repeat(MAX_TRANSLATED_BODY_BYTES) }) });
+    expect(answer.status).toBe(413);
+    expect(machine.seen).toHaveLength(0);
+  });
+});

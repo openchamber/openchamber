@@ -13,4 +13,8 @@
     <string name="widget_open_to_sync">Eşitlemek için OpenChamber’ı açın</string>
     <string name="widget_refresh">Yenile</string>
     <string name="widget_new_session">Yeni oturum</string>
+    <string name="enrolment_push_title">Bu yeni cihaz eklensin mi?</string>
+    <string name="enrolment_push_body">%1$s hesabınıza eklensin mi?</string>
+    <string name="page_push_title">Yeni sayfa</string>
+    <string name="page_push_body">%1$s size bir sayfa gönderdi</string>
 </resources>

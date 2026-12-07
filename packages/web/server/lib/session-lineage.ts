@@ -31,10 +31,26 @@ const linkKind = (record: SessionRecord | readonly unknown[] | null | undefined)
   return record.metadata.openchamber.kind;
 };
 
+export const remoteOwnerSchema = z.object({ hub: z.string().min(1), hubLabel: z.string(), sessionId: z.string().min(1), chosenByAuto: z.literal(true).optional() });
+export type RemoteOwner = z.infer<typeof remoteOwnerSchema>;
+export type ChildOwner = { kind: 'local'; sessionId: string } | ({ kind: 'remote' } & RemoteOwner);
+
+const operatorChildSchema = z.object({
+  metadata: z.object({ openchamber: z.object({ kind: z.literal(OPERATOR_CHILD_KIND), parentID: z.string().min(1).optional().catch(undefined), remoteOwner: remoteOwnerSchema.optional().catch(undefined) }) }),
+});
+
+export const childOwnerOf = (record: SessionRecord | readonly unknown[] | null | undefined): ChildOwner | null => {
+  if (linkKind(record) !== OPERATOR_CHILD_KIND) return null;
+  const link = operatorChildSchema.safeParse(record).data?.metadata.openchamber;
+  if (link?.remoteOwner) return { kind: 'remote', ...link.remoteOwner };
+  return link?.parentID ? { kind: 'local', sessionId: link.parentID } : null;
+};
+
 export const sessionParentId = (record: SessionRecord | readonly unknown[] | null | undefined) => {
   if (hasParentId(record) && record.parentID) return record.parentID;
   const kind = linkKind(record);
   if (kind !== 'workflow-agent' && kind !== OPERATOR_CHILD_KIND) return null;
+  if (childOwnerOf(record)?.kind === 'remote') return null;
   const link = linkedSessionSchema.safeParse(record);
   return link.success ? link.data.metadata.openchamber.parentID : null;
 };
@@ -45,8 +61,7 @@ export const sessionWalkParentId = (record: SessionRecord | readonly unknown[] |
   runLinkSchema.safeParse(record).success ? null : sessionParentId(record)
 );
 
-export const isOperatorChildSession = (record: SessionRecord | readonly unknown[] | null | undefined) => linkKind(record) === OPERATOR_CHILD_KIND
-  && linkedSessionSchema.safeParse(record).data?.metadata.openchamber.kind === OPERATOR_CHILD_KIND;
+export const isOperatorChildSession = (record: SessionRecord | readonly unknown[] | null | undefined) => childOwnerOf(record) !== null;
 
 const createdSchema = z.object({
   type: z.literal('session.created'),

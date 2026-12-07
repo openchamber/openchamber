@@ -1,0 +1,22 @@
+import { asControlError } from '../openchamber-control/error.js';
+
+export interface InitialPromptResult {
+  promptDispatched: boolean;
+  dispatchedAsCommand: boolean;
+  promptError?: string;
+}
+
+export const dispatchInitialPrompt = async <Selection>(
+  selection: Selection,
+  prepare: (() => Promise<void>) | undefined,
+  send: (() => Promise<Selection & InitialPromptResult>) | undefined,
+): Promise<Selection & InitialPromptResult> => {
+  const empty = { ...selection, promptDispatched: false, dispatchedAsCommand: false };
+  try {
+    await prepare?.();
+    return send ? await send() : empty;
+  } catch (error) {
+    if (!prepare) throw error;
+    return { ...empty, promptError: asControlError(error, 'Could not start the prompt').message };
+  }
+};

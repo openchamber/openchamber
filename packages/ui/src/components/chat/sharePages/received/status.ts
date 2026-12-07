@@ -25,4 +25,5 @@ export function receivedStatusLook(page: Pick<ReceivedPage, 'status' | 'opened' 
   }
 }
 
-export const takesAnswerNow = (page: ReceivedPage): boolean => page.opened && page.wantsAnswer && !page.answer && page.status === 'open';
+export const takesAnswerNow = (page: Pick<ReceivedPage, 'status' | 'opened' | 'wantsAnswer'> & { answer: object | null }): boolean =>
+  page.opened && page.wantsAnswer && !page.answer && page.status === 'open';

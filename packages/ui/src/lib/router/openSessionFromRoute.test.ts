@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test } from 'bun:test';
+import { beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import type { Session } from '@/lib/opencode/model';
 
 import { useBtwStore } from '@/stores/useBtwStore';
@@ -92,6 +92,31 @@ describe('openSessionFromRoute', () => {
     expect(useSessionUIStore.getState().currentSessionDirectory).toBe(PROJECT_DIR);
   });
 
+  test('an old session link follows a move there and back', async () => {
+    const original = 'ses_00000000original';
+    const away = 'ses_00000000away';
+    const returned = 'ses_00000000returned';
+    useSessions([buildSession(returned, PROJECT_DIR)]);
+    const realFetch = globalThis.fetch;
+    const fetch = spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      const id = /\/session-moves\/([^?]+)$/.exec(url)?.[1];
+      if (!id) return realFetch(input, init);
+      const redirect = id === original ? { sessionId: away, machine: 'Island', key: '/nodes/abcdef123456/checkout' }
+        : id === away ? { sessionId: returned, machine: 'Laptop', key: PROJECT_DIR } : null;
+      return Promise.resolve(Response.json({ redirect }));
+    });
+    try {
+      await openSessionLink(original, null);
+      for (let tick = 0; tick < 200 && useSessionUIStore.getState().currentSessionId !== returned; tick += 1) {
+        await Promise.resolve();
+      }
+      expect(useSessionUIStore.getState().currentSessionId).toBe(returned);
+      expect(useSessionUIStore.getState().currentSessionDirectory).toBe(PROJECT_DIR);
+    } finally {
+      fetch.mockRestore();
+    }
+  });
   // Scheduled tasks' "Open session" opens a run's session by id while the
   // project root is active; a session in a linked worktree must open there.
   test('opens a worktree session in its worktree while the project root is active', async () => {

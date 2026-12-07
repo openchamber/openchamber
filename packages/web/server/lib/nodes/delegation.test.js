@@ -1,0 +1,340 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { Readable } from 'node:stream';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { createNodeStatusReader } from '../node-self/status.js';
+import { createSlotReservations } from '../node-self/slots.js';
+import { createRemoteChildren } from '../openchamber-control/remote-children.js';
+import { autoCandidates } from './auto.js';
+import { createDelegation, parseWorkTarget } from './delegation.js';
+import { createDelegations } from './delegations.js';
+import { createMachineWork } from './machine-work.js';
+import { projectDelegatedEvent, projectDelegatedParent } from './projection.js';
+
+const ISLAND = { id: 'a1b2c3d4e5f6', name: 'island', auto: true, routes: [{ kind: 'relay' }] };
+const DESK = { id: 'f6e5d4c3b2a1', name: 'desk', auto: true };
+const IDENTITY = 'github.com/acme/app';
+const directories = [];
+
+afterEach(async () => {
+  await Promise.all(directories.splice(0).map((directory) => fs.rm(directory, { recursive: true, force: true })));
+});
+
+const makeDirectory = async () => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'openchamber-delegation-'));
+  directories.push(directory);
+  return directory;
+};
+
+const answer = (status, body) => ({ status, headers: {}, body: Readable.from([Buffer.from(JSON.stringify(body))]) });
+
+/** A machine behind the hub's route: its control route runs the real slot reservations and remote-children checks. */
+const createFakeMachine = ({ total = 1, promptDispatched = true, sendDispatched = false, projects = [{ directory: '/srv/app', name: 'app', identity: IDENTITY, defaultBranch: 'main', worktrees: [] }] } = {}) => {
+  const status = createNodeStatusReader({
+    readServerId: async () => 'machine-server-id', readName: () => 'island', version: '1.0.0', platform: 'linux',
+    readSlotSetting: async () => total, machine: () => ({ cores: 8, totalMemoryBytes: 16 * 1024 ** 3 }),
+    readSessionStates: () => ({}), readSessionParent: async () => null, readModels: async () => ['zai/glm'],
+    reservations: createSlotReservations(),
+  });
+  const sessions = [];
+  const registered = [];
+  const statusErrors = new Map();
+  const children = createRemoteChildren({
+    reserveSlot: status.reserveSlot,
+    register: async (entry) => { registered.push(entry); return { id: entry.sessionId }; },
+    unregister: async () => {},
+    readSession: async (id) => ({ metadata: { openchamber: { kind: 'operator-child', remoteOwner: sessions.find((session) => session.id === id)?.options.remoteOwner } } }),
+    archive: async () => ({ failedIds: [] }),
+  });
+  const controlCalls = [];
+  const handle = async (request) => {
+    const body = request.body ? JSON.parse(request.body.toString('utf8')) : null;
+    if (request.path === '/api/openchamber/node/projects') return answer(200, { projects });
+    if (request.path === '/api/openchamber/node/status') return answer(200, await status.read());
+    controlCalls.push(body);
+    if (body.action === 'session.status') {
+      const status = statusErrors.get(body.input.sessionId);
+      if (status === 404) return answer(404, { error: `Session not found: ${body.input.sessionId}`, code: 'session_not_found' });
+      if (status === 503) return answer(503, { error: 'OpenCode is restarting' });
+      return answer(200, { sessionId: body.input.sessionId, directory: '/srv/app', sessionStatus: { type: 'busy' } });
+    }
+    try {
+      if (body.action === 'session.send') {
+        const send = async () => ({ sessionId: body.input.sessionId, directory: '/srv/app', promptDispatched: sendDispatched, baselineIdleRecordId: 'msg_idle' });
+        const result = body.input.remoteOwner
+          ? await children.run(body.action, body.input, { hub: 'hub-server-id-0123456789', hubLabel: 'Laptop' }, send)
+          : await send();
+        return answer(200, result);
+      }
+      const created = await children.run(body.action, body.input, { hub: 'hub-server-id-0123456789', hubLabel: 'Laptop' }, async (options) => {
+        const id = `ses_island${sessions.length + 1}`;
+        sessions.push({ id, options });
+        await options.beforePrompt(id);
+        return { sessionId: id, directory: body.input.directory, promptDispatched };
+      });
+      return answer(200, created);
+    } catch (error) {
+      return answer(error.statusCode ?? 500, { error: error.message, code: error.code });
+    }
+  };
+  return { status, sessions, controlCalls, handle, projects, registered, statusErrors };
+};
+
+const createHub = async ({ machines = { [ISLAND.id]: createFakeMachine() }, nodes = [ISLAND], local = { included: false, free: 0, total: 1, models: null }, reach = () => 'online' } = {}) => {
+  const delegations = createDelegations({ directory: await makeDirectory() });
+  const host = {
+    known: async () => nodes,
+    liveOf: (nodeId) => ({
+      reach: reach(nodeId),
+      route: reach(nodeId) === 'online' ? 'ssh' : null,
+      status: { v: 1, serverId: 'x', name: 'x', version: '1', platform: 'linux', capabilities: [], slots: { total: 1, busy: 0, free: 1 }, models: ['zai/glm'] },
+      projects: machines[nodeId]?.projects ?? [],
+      checkedAt: Date.now(),
+    }),
+    request: async (nodeId, request) => {
+      if (reach(nodeId) !== 'online') throw Object.assign(new Error('The machine cannot be reached right now'), { code: 'node_unreachable' });
+      return machines[nodeId].handle(request);
+    },
+    want: () => undefined,
+    isBlocked: () => false,
+    acceptStatus: () => true,
+  };
+  const delegation = createDelegation({ host, delegations, readIdentity: async () => IDENTITY });
+  const reread = vi.fn();
+  const work = createMachineWork({
+    host,
+    delegation,
+    delegations,
+    holderOf: () => null,
+    autoSources: { askStatus: async () => null, local: async () => local },
+    reserveLocalSlot: createNodeStatusReader({
+      readServerId: async () => 'hub', readName: () => 'laptop', version: '1', platform: 'darwin', readSlotSetting: async () => local.total,
+      machine: () => ({ cores: 8, totalMemoryBytes: 16 * 1024 ** 3 }), readSessionStates: () => ({}), readSessionParent: async () => null, readModels: async () => [],
+    }).reserveSlot,
+    localName: () => 'laptop',
+    blockedMessage: 'blocked',
+    reread,
+  });
+  const context = { contextSessionId: 'ses_parent', contextDirectory: '/Users/me/app' };
+  const here = vi.fn(async (input) => ({ sessionId: 'ses_local', directory: '/Users/me/app', input }));
+  return { work, delegations, context, here, reread, machines };
+};
+
+describe('the target of session.create', () => {
+  it('reads local, node and auto, and refuses an unknown kind as a usage error', () => {
+    expect(parseWorkTarget(undefined)).toBeNull();
+    expect(parseWorkTarget({ kind: 'local' })).toEqual({ kind: 'local' });
+    expect(parseWorkTarget({ kind: 'node', node: ' island ' })).toEqual({ kind: 'node', node: 'island' });
+    expect(parseWorkTarget({ kind: 'auto' })).toEqual({ kind: 'auto' });
+    expect(() => parseWorkTarget({ kind: 'queue' })).toThrow(expect.objectContaining({ statusCode: 400 }));
+    expect(() => parseWorkTarget({ kind: 'node' })).toThrow(expect.objectContaining({ statusCode: 400 }));
+    expect(() => parseWorkTarget('island')).toThrow(expect.objectContaining({ statusCode: 400 }));
+  });
+});
+
+describe('starting a session on a machine', () => {
+  it('keeps an owned child silent with returnResult false and reports an unowned child only once', async () => {
+    const hub = await createHub();
+    const machine = hub.machines[ISLAND.id];
+    const create = (flags) => hub.work.route('session.create', { prompt: 'Fix it', target: { kind: 'node', node: 'island' }, ...flags }, hub.context, hub.here);
+    const silent = await create({ ownWork: true, returnResult: false });
+    expect(silent).not.toHaveProperty('resultDelivery');
+    expect(machine.sessions[0].options.remoteOwner?.sessionId).toBe('ses_parent');
+    expect(machine.registered).toEqual([]);
+    expect(hub.delegations.ownedBy('ses_parent').map((entry) => entry.sessionId)).toEqual([silent.sessionId]);
+
+    const once = await create({ returnResult: true });
+    expect(once.resultDelivery.status).toBe('pending');
+    expect(machine.sessions[1].options.remoteOwner).toBeUndefined();
+    expect(machine.registered).toEqual([expect.objectContaining({ sessionId: once.sessionId, follow: false })]);
+    expect(hub.delegations.ownedBy('ses_parent').map((entry) => entry.sessionId)).toEqual([silent.sessionId]);
+  });
+
+  it('starts returning results from a silent owned child when its parent requests it on send', async () => {
+    const machine = createFakeMachine({ sendDispatched: true });
+    const hub = await createHub({ machines: { [ISLAND.id]: machine } });
+    const silent = await hub.work.route('session.create', {
+      prompt: 'Fix it', ownWork: true, returnResult: false, target: { kind: 'node', node: 'island' },
+    }, hub.context, hub.here);
+    expect(hub.delegations.openFor(ISLAND.id)).toEqual([]);
+    const sent = await hub.work.route('session.send', { sessionId: silent.sessionId, prompt: 'Tell me the result', returnResult: true }, hub.context, hub.here);
+    expect(sent.resultDelivery.status).toBe('pending');
+    expect(machine.registered).toEqual([expect.objectContaining({ follow: true, afterIdleId: 'msg_idle' })]);
+    expect(hub.delegations.openFor(ISLAND.id).map(({ sessionId }) => sessionId)).toEqual([silent.sessionId]);
+  });
+
+  it('closes a confirmed deletion and keeps a responding machine’s status failure distinct from unreachable', async () => {
+    const hub = await createHub();
+    const machine = hub.machines[ISLAND.id];
+    const create = () => hub.work.route('session.create', { prompt: 'Fix it', ownWork: true, target: { kind: 'node', node: 'island' } }, hub.context, hub.here);
+    const gone = await create();
+    const unknown = await create();
+    machine.statusErrors.set(gone.sessionId, 404);
+    machine.statusErrors.set(unknown.sessionId, 503);
+    const listed = await hub.work.route('session.list', { mine: true }, hub.context, async () => ({ sessions: [] }));
+    expect(listed.sessions.map(({ id, status }) => ({ id, status }))).toEqual([{ id: unknown.sessionId, status: { type: 'unknown' } }]);
+    expect(hub.delegations.find(ISLAND.id, gone.sessionId)).toBeNull();
+    expect(hub.delegations.find(ISLAND.id, unknown.sessionId)).not.toBeNull();
+  });
+
+  it('finds the project folder by its git identity, records the delegation before it answers, and names the machine', async () => {
+    const hub = await createHub();
+    const result = await hub.work.route('session.create', { prompt: 'Fix it', ownWork: true, target: { kind: 'node', node: 'Island' } }, hub.context, hub.here);
+
+    expect(result).toMatchObject({
+      sessionId: 'ses_island1',
+      directory: `/nodes/${ISLAND.id}/srv/app`,
+      workDirectory: '/srv/app',
+      target: { kind: 'node', nodeId: ISLAND.id, name: 'island', chosenBy: 'caller' },
+      resultDelivery: { status: 'pending' },
+    });
+    expect(hub.machines[ISLAND.id].controlCalls[0]).toEqual({ action: 'session.create', input: { directory: '/srv/app', prompt: 'Fix it', remoteOwner: { sessionId: 'ses_parent' } } });
+    expect(hub.delegations.find(ISLAND.id, 'ses_island1')).toMatchObject({ parentSessionId: 'ses_parent', recipient: { kind: 'session', sessionId: 'ses_parent' } });
+    expect(hub.reread).toHaveBeenCalledWith(ISLAND.id);
+    expect(hub.here).not.toHaveBeenCalled();
+  });
+
+  it('explains how to send a missing project, and asks for directory when the machine has several copies', async () => {
+    const none = await createHub({ nodes: [ISLAND, DESK], machines: { [ISLAND.id]: createFakeMachine({ projects: [] }), [DESK.id]: createFakeMachine() } });
+    await expect(none.work.route('session.create', { prompt: 'x', ownWork: true, target: { kind: 'node', node: 'island' } }, none.context, none.here))
+      .rejects.toMatchObject({ statusCode: 400, message: "island doesn't have this project yet. Use the project menu → Use on a machine…" });
+
+    const twoFolders = [{ directory: '/srv/app', name: 'app', identity: IDENTITY, defaultBranch: null, worktrees: [] }, { directory: '/srv/app-2', name: 'app', identity: IDENTITY, defaultBranch: null, worktrees: [] }];
+    const several = await createHub({ machines: { [ISLAND.id]: createFakeMachine({ projects: twoFolders }) } });
+    await expect(several.work.route('session.create', { prompt: 'x', ownWork: true, target: { kind: 'node', node: 'island' } }, several.context, several.here))
+      .rejects.toMatchObject({ statusCode: 400, message: expect.stringContaining(`/nodes/${ISLAND.id}/srv/app-2`) });
+
+    await expect(several.work.route('session.create', { prompt: 'x', target: { kind: 'node', node: 'nowhere' } }, several.context, several.here))
+      .rejects.toMatchObject({ statusCode: 400, message: 'There is no machine called nowhere. Machines: island' });
+  });
+
+  it('gives two Auto requests for the last slot of the only machine one session and one error that names it', async () => {
+    const hub = await createHub();
+    const results = await Promise.allSettled([
+      hub.work.route('session.create', { prompt: 'a', ownWork: true, target: { kind: 'auto' } }, hub.context, hub.here),
+      hub.work.route('session.create', { prompt: 'b', ownWork: true, target: { kind: 'auto' } }, hub.context, hub.here),
+    ]);
+
+    expect(results.map((result) => result.status).toSorted()).toEqual(['fulfilled', 'rejected']);
+    expect(results.find((result) => result.status === 'fulfilled').value).toMatchObject({ target: { kind: 'node', nodeId: ISLAND.id, chosenBy: 'auto' } });
+    const refusal = results.find((result) => result.status === 'rejected').reason;
+    expect(refusal).toMatchObject({ statusCode: 503 });
+    expect(refusal.message).toContain('island: its last slot was taken meanwhile');
+    expect(refusal.message).toContain('laptop: excluded from auto machine selection in Settings');
+    expect(hub.machines[ISLAND.id].sessions).toHaveLength(1);
+    expect(hub.machines[ISLAND.id].controlCalls.every((call) => call.input.requireSlot === true)).toBe(true);
+    expect(hub.machines[ISLAND.id].controlCalls[0].input.remoteOwner.chosenByAuto).toBe(true);
+  });
+
+  it('keeps an owned child whose prompt was not submitted, without promising a result on create or send', async () => {
+    const hub = await createHub({ machines: { [ISLAND.id]: createFakeMachine({ promptDispatched: false }) } });
+    const result = await hub.work.route('session.create', { prompt: 'Fix it', ownWork: true, target: { kind: 'auto' } }, hub.context, hub.here);
+    expect(result).toMatchObject({ sessionId: 'ses_island1', directory: `/nodes/${ISLAND.id}/srv/app`, promptDispatched: false, resultDelivery: { status: 'not-scheduled' } });
+    expect(hub.delegations.find(ISLAND.id, result.sessionId)).toMatchObject({ parentSessionId: 'ses_parent', returnResult: false });
+    expect(hub.delegations.openFor(ISLAND.id)).toEqual([]);
+    await expect(hub.work.route('session.send', { sessionId: result.sessionId, prompt: 'Again', returnResult: true }, hub.context, hub.here))
+      .resolves.toMatchObject({ promptDispatched: false, resultDelivery: { status: 'not-scheduled' } });
+  });
+
+  it('starts Auto on this computer when it has more free slots, and keeps the target answer', async () => {
+    const hub = await createHub({ local: { included: true, free: 3, total: 4, models: null } });
+    const result = await hub.work.route('session.create', { prompt: 'x', ownWork: true, target: { kind: 'auto' } }, hub.context, hub.here);
+    expect(result).toMatchObject({ sessionId: 'ses_local', target: { kind: 'local' } });
+    expect(hub.here.mock.calls[0][0]).not.toHaveProperty('target');
+    expect(hub.here.mock.calls[0][1]).toBe(true);
+  });
+
+  it('answers unreachable for a delegated child whose machine is off, and lists it with the caller\'s own children', async () => {
+    let online = true;
+    const hub = await createHub({ reach: () => (online ? 'online' : 'unreachable') });
+    await hub.work.route('session.create', { prompt: 'x', ownWork: true, target: { kind: 'node', node: 'island' } }, hub.context, hub.here);
+
+    hub.here.mockResolvedValueOnce({ sessions: [{ id: 'ses_local_child' }] });
+    const mine = await hub.work.route('session.list', { mine: true }, hub.context, hub.here);
+    expect(mine.sessions).toEqual([{ id: 'ses_local_child' }, { id: 'ses_island1', title: null, directory: `/nodes/${ISLAND.id}/srv/app`, machine: { id: ISLAND.id, name: 'island' }, status: { type: 'busy' } }]);
+
+    online = false;
+    await expect(hub.work.route('session.status', { sessionId: 'ses_island1' }, hub.context, hub.here)).resolves.toEqual({ sessionId: 'ses_island1', directory: null, sessionStatus: { type: 'unreachable' } });
+    expect(hub.here).toHaveBeenCalledTimes(1);
+  });
+
+  it('applies query, busy and a single limit to the combined list, preserving an unreachable status', async () => {
+    let online = true;
+    const hub = await createHub({ reach: () => online ? 'online' : 'unreachable' });
+    await hub.work.route('session.create', { prompt: 'x', ownWork: true, title: 'Find the toolbar', target: { kind: 'node', node: 'island' } }, hub.context, hub.here);
+    const list = (input, sessions = []) => hub.work.route('session.list', { mine: true, ...input }, hub.context, async () => ({ sessions }));
+    expect((await list({ query: 'toolbar' })).sessions.map(({ id }) => id)).toEqual(['ses_island1']);
+    expect((await list({ query: 'different' })).sessions).toEqual([]);
+    expect((await list({ limit: 1 }, [{ id: 'ses_local_child', updated: 10 }])).sessions).toEqual([{ id: 'ses_local_child', updated: 10 }]);
+    online = false;
+    expect((await list({})).sessions[0].status).toEqual({ type: 'unreachable' });
+    expect((await list({ busy: true })).sessions).toEqual([]);
+  });
+
+  it('archives only a delegated child of the caller and closes its delegation', async () => {
+    const hub = await createHub();
+    await hub.work.route('session.create', { prompt: 'x', ownWork: true, target: { kind: 'node', node: 'island' } }, hub.context, hub.here);
+    await expect(hub.work.route('session.archive', { sessionId: 'ses_island1' }, { ...hub.context, contextSessionId: 'ses_someone' }, hub.here)).rejects.toMatchObject({ statusCode: 403 });
+    await hub.work.route('session.archive', { sessionId: 'ses_island1' }, hub.context, hub.here);
+    expect(hub.delegations.find(ISLAND.id, 'ses_island1')).toBeNull();
+  });
+});
+
+describe('Auto candidates', () => {
+  it('orders by free slots, then by the route, and says why each other machine was passed over', async () => {
+    const live = {
+      [ISLAND.id]: { reach: 'online', route: 'relay', status: { slots: { total: 4, busy: 1, free: 3 }, models: ['a/b'] }, projects: [{ directory: '/srv', identity: IDENTITY }], checkedAt: 1_000 },
+      [DESK.id]: { reach: 'online', route: 'direct', status: { slots: { total: 4, busy: 1, free: 3 }, models: ['a/b'] }, projects: [{ directory: '/srv', identity: IDENTITY }], checkedAt: 1_000 },
+      c0c0c0c0c0c0: { reach: 'online', route: 'direct', status: { slots: { total: 2, busy: 2, free: 0 }, models: ['a/b'] }, projects: [{ directory: '/srv', identity: IDENTITY }], checkedAt: 1_000 },
+      d0d0d0d0d0d0: { reach: 'online', route: 'direct', status: null, projects: [], checkedAt: null },
+      e0e0e0e0e0e0: { reach: 'online', route: 'direct', status: { slots: { total: 2, busy: 0, free: 2 }, models: ['x/y'] }, projects: [{ directory: '/srv', identity: IDENTITY }], checkedAt: 1_000 },
+    };
+    const nodes = [
+      ISLAND, DESK, { id: 'c0c0c0c0c0c0', name: 'full', auto: true }, { id: 'd0d0d0d0d0d0', name: 'quiet', auto: true },
+      { id: 'e0e0e0e0e0e0', name: 'other-models', auto: true }, { id: 'f0f0f0f0f0f0', name: 'manual', auto: false },
+    ];
+    const { candidates, passed } = await autoCandidates({
+      nodes: async () => nodes,
+      liveOf: (nodeId) => live[nodeId],
+      askStatus: async () => null,
+      local: async () => ({ included: true, free: 1, total: 4, models: ['a/b'] }),
+      now: () => 5_000,
+    }, { identity: IDENTITY, model: 'a/b', localName: 'laptop' });
+
+    expect(candidates.map((candidate) => (candidate.kind === 'local' ? 'laptop' : candidate.node.name))).toEqual(['desk', 'island', 'laptop']);
+    expect(passed).toEqual([
+      { name: 'full', reason: 'all 2 slots are taken' },
+      { name: 'quiet', reason: 'did not answer within 5 seconds' },
+      { name: 'other-models', reason: 'does not offer a/b' },
+      { name: 'manual', reason: 'excluded from auto machine selection' },
+    ]);
+  });
+});
+
+describe('nesting a machine session under its hub parent', () => {
+  const parentOf = (sessionId) => (sessionId === 'ses_island1' ? 'ses_parent' : null);
+  const remoteOwner = { hub: 'hub-server-id-0123456789', hubLabel: 'Laptop', sessionId: 'ses_parent' };
+
+  it('sets the parent from the hub\'s registry and drops the machine\'s owner mark', () => {
+    const record = { id: 'ses_island1', metadata: { openchamber: { kind: 'operator-child', remoteOwner, report: { state: 'done' } } } };
+    expect(projectDelegatedParent(record, parentOf)).toEqual({ id: 'ses_island1', metadata: { openchamber: { kind: 'operator-child', parentID: 'ses_parent', report: { state: 'done' } } } });
+  });
+
+  it('never trusts a parent the machine names itself', () => {
+    const claimed = { id: 'ses_other', metadata: { openchamber: { kind: 'operator-child', remoteOwner: { ...remoteOwner, sessionId: 'ses_victim' } } } };
+    expect(projectDelegatedParent(claimed, parentOf)).toBe(claimed);
+    const takenOver = { id: 'ses_island1', metadata: { openchamber: { workState: 'open' } } };
+    expect(projectDelegatedParent(takenOver, parentOf)).toBe(takenOver);
+  });
+
+  it('projects the parent into the session events the hub passes on', () => {
+    const created = { type: 'session.created', data: { sessionID: 'ses_island1', metadata: { openchamber: { kind: 'operator-child', remoteOwner } } } };
+    expect(projectDelegatedEvent(created, parentOf).data.metadata.openchamber).toEqual({ kind: 'operator-child', parentID: 'ses_parent' });
+    const updated = { type: 'session.metadata.updated', data: { sessionID: 'ses_island1', metadata: { openchamber: { kind: 'operator-child', remoteOwner, report: { state: 'waiting' } } } } };
+    expect(projectDelegatedEvent(updated, parentOf).data.metadata.openchamber.parentID).toBe('ses_parent');
+    const status = { type: 'session.status', data: { sessionID: 'ses_island1' } };
+    expect(projectDelegatedEvent(status, parentOf)).toBe(status);
+  });
+});

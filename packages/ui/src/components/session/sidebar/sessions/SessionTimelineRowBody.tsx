@@ -5,6 +5,7 @@ import { cn, formatDirectoryName } from '@/lib/utils';
 import { PROJECT_ICON_MAP, resolveProjectColor, ProjectIconImage } from '@/lib/projectMeta';
 import { useThemeSystem } from '@/contexts/useThemeSystem';
 import { useZoneProjectNames } from './useZoneProjectNames';
+import { rowPlaceIcon, type RowPlaceMark } from './rowPlace';
 
 type TimelineRowProject = {
   id: string;
@@ -24,7 +25,7 @@ type Props = {
   titleMark?: React.ReactNode;
   titleClassName: string;
   branchLabel: string | null;
-  spaceMark?: string | null;
+  placeMark?: RowPlaceMark | null;
   metaLineLead?: React.ReactNode;
   leadToggle?: React.ReactNode;
   leadIconClassName?: string;
@@ -93,6 +94,14 @@ export const TimelineProjectName: React.FC<{ project: TimelineRowProject; fallba
   </>;
 };
 
+export const RowPlaceSlot: React.FC<{ mark: RowPlaceMark }> = ({ mark }) => (
+  <RowMarkTooltip label={mark.label}>
+    <span className="inline-flex h-3.5 w-3.5 flex-shrink-0 items-center justify-center">
+      <Icon name={rowPlaceIcon(mark.place)} className="h-3 w-3 text-muted-foreground" aria-hidden={false} role="img" aria-label={mark.label} />
+    </span>
+  </RowMarkTooltip>
+);
+
 export const SessionTimelineRowBody: React.FC<Props> = ({
   compact = false,
   project,
@@ -101,7 +110,7 @@ export const SessionTimelineRowBody: React.FC<Props> = ({
   titleMark = null,
   titleClassName,
   branchLabel,
-  spaceMark = null,
+  placeMark = null,
   metaLineLead = null,
   leadToggle = null,
   leadIconClassName,
@@ -135,8 +144,8 @@ export const SessionTimelineRowBody: React.FC<Props> = ({
     {statusDot}
     {timeSlot ? <span className="typography-micro leading-none text-muted-foreground tabular-nums">{timeSlot}</span> : null}
   </span>;
-  const spaceIcon = spaceMark
-    ? <Icon name="instance" className="h-3 w-3 flex-shrink-0 text-muted-foreground" aria-hidden={false} role="img" aria-label={spaceMark} />
+  const spaceIcon = placeMark
+    ? <Icon name={rowPlaceIcon(placeMark.place)} className="h-3 w-3 flex-shrink-0 text-muted-foreground" aria-hidden={false} role="img" aria-label={placeMark.label} />
     : null;
   const projectNamed = useZoneProjectNames() && Boolean(project);
   const leadIcon = project

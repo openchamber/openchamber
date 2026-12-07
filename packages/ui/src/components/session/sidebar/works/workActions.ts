@@ -137,9 +137,8 @@ export async function finishWorktreeWork(input: {
   }
 }
 
-export async function finishSpaceWork(input: {
+export async function finishFolderWork(input: {
   sessions: readonly Session[];
-  spaceId: string;
   directory: string;
   projectId: string;
   alreadyDone?: ReadonlySet<string>;
@@ -150,6 +149,18 @@ export async function finishSpaceWork(input: {
     return { kind: 'failed', error: new Error(`Could not mark ${failed.length} session(s) done`), doneFailed: failed.length };
   }
   leaveWorkFolder(input.sessions, input.directory, input.projectId);
+  return { kind: 'done' };
+}
+
+export async function finishSpaceWork(input: {
+  sessions: readonly Session[];
+  spaceId: string;
+  directory: string;
+  projectId: string;
+  alreadyDone?: ReadonlySet<string>;
+}): Promise<Extract<FinishWorktreeWorkOutcome, { kind: 'done' | 'failed' | 'cancelled' }>> {
+  const finished = await finishFolderWork(input);
+  if (finished.kind !== 'done') return finished;
   const running = useSpacesStore.getState().journey?.get(input.spaceId)?.state === 'running';
   if (running && !isAgentWorkingInSpace(useGlobalSessionStatusStore.getState(), input.spaceId)) {
     void runSpaceAction(input.spaceId, 'stop');
@@ -190,5 +201,6 @@ export const finishBulkDoneWork = (
   }
   const directory = normalizePath(group.directory ?? null);
   if (group.space && directory) return finishSpaceWork({ sessions, spaceId: group.space.id, directory, projectId: project.id, alreadyDone });
+  if (group.machine && directory) return finishFolderWork({ sessions, directory, projectId: project.id, alreadyDone });
   return null;
 };

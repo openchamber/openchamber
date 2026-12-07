@@ -1,11 +1,12 @@
 import http from 'node:http';
 import { pipeline } from 'node:stream';
-import type { Duplex } from 'node:stream';
+import type { Duplex, Readable, Transform } from 'node:stream';
 import type { IncomingHttpHeaders, IncomingMessage, OutgoingHttpHeaders } from 'node:http';
 
+import type { JsonValue } from '../event-stream/contracts.js';
 import { writeSseChunkWithBackpressure } from '../opencode/proxy.js';
 import type { Request, Response } from '../shared/http-contracts.js';
-import type { UpstreamAuth, UpstreamConnections, UpstreamFailure, UpstreamPolicy } from './contracts.js';
+import type { UpstreamAuth, UpstreamConnections, UpstreamFailure, UpstreamPolicy, UpstreamRequester } from './contracts.js';
 
 export interface InsideRequest {
   method?: string;
@@ -174,20 +175,70 @@ export function createStreamAgents({ connect, host, freeSocketTimeoutMs = FREE_S
   };
 }
 
-export function createUpstreamForwarder({ connections, auth, policy, logger = console }: {
-  connections: UpstreamConnections;
+export const MAX_ADAPTED_ANSWER_BYTES = 8 * 1024 * 1024;
+
+export interface ForwardOptions {
+  body?: Buffer | null;
+  adaptJson?: ((payload: JsonValue) => JsonValue) | null;
+  rewriteAnswer?: (() => Transform) | null;
+}
+
+interface ForwardTarget {
+  id: string;
+  innerPath: string;
+  search: string;
+  credential: OutgoingHttpHeaders;
+  options: ForwardOptions;
+}
+
+interface UpstreamAnswer {
+  statusCode: number;
+  headers: IncomingHttpHeaders;
+  body: Readable;
+}
+
+const isJsonAnswer = (headers: IncomingHttpHeaders) => /^\s*application\/json\b/i.test(String(headers['content-type'] ?? ''));
+const isJsonOrLinesAnswer = (headers: IncomingHttpHeaders) => /^\s*application\/(?:json|x-ndjson)\b/i.test(String(headers['content-type'] ?? ''));
+
+const readCapped = (body: Readable, cap: number) => new Promise<Buffer | null>((resolve, reject) => {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  let over = false;
+  body.on('data', (chunk: Buffer) => {
+    if (over) return;
+    size += chunk.length;
+    if (size > cap) {
+      over = true;
+      body.destroy();
+      resolve(null);
+      return;
+    }
+    chunks.push(chunk);
+  });
+  body.on('end', () => { if (!over) resolve(Buffer.concat(chunks)); });
+  body.on('error', (error) => { if (!over) reject(error); });
+});
+
+export function createUpstreamForwarder({ connections = null, requester = null, auth, policy, logger = console }: {
+  connections?: UpstreamConnections | null;
+  requester?: UpstreamRequester | null;
   auth: UpstreamAuth;
   policy: UpstreamPolicy;
   logger?: { warn?: (message: string) => void };
 }) {
+  const agentConnections = () => {
+    if (!connections) throw new TypeError('This forwarder sends through a request function and has no agents');
+    return connections;
+  };
   const requestInside = async (id: string, { method = 'GET', path: requestPath, headers = {}, body = null, timeoutMs = 0 }: InsideRequest) => {
     if (!await policy.isKnown(id)) throw policy.errors.notFound(id);
+    const agents = agentConnections();
     const once = (credential: OutgoingHttpHeaders) => new Promise<InsideResponse>((resolve, reject) => {
       const options: http.ClientRequestArgs = {
-        agent: connections.agentFor(id),
+        agent: agents.agentFor(id),
         method,
         path: requestPath,
-        headers: { ...headers, host: connections.hostFor(id), ...credential, 'accept-encoding': 'identity' },
+        headers: { ...headers, host: agents.hostFor(id), ...credential, 'accept-encoding': 'identity' },
       };
       if (timeoutMs > 0) options.timeout = timeoutMs;
       const request = http.request(options);
@@ -218,7 +269,8 @@ export function createUpstreamForwarder({ connections, auth, policy, logger = co
     return again;
   };
 
-  const applyResponseHeaders = (upstream: IncomingMessage, res: Response, innerPath: string) => {
+
+  const applyResponseHeaders = (upstream: UpstreamAnswer, res: Response, innerPath: string) => {
     for (const [name, value] of Object.entries(upstream.headers)) {
       if (!FORWARDED_RESPONSE_HEADERS.has(name) || value === undefined) continue;
       res.setHeader(name, value);
@@ -235,9 +287,9 @@ export function createUpstreamForwarder({ connections, auth, policy, logger = co
     }
   };
 
-  const isEventStream = (upstream: IncomingMessage) => String(upstream.headers['content-type'] ?? '').toLowerCase().includes('text/event-stream');
+  const isEventStream = (upstream: UpstreamAnswer) => String(upstream.headers['content-type'] ?? '').toLowerCase().includes('text/event-stream');
 
-  const pipeEventStream = (upstream: IncomingMessage, res: Response) => {
+  const pipeEventStream = (upstream: Readable, res: Response) => {
     const abort = new AbortController();
     let queue = Promise.resolve(true);
     const enqueue = (chunk: Buffer) => {
@@ -261,54 +313,89 @@ export function createUpstreamForwarder({ connections, auth, policy, logger = co
     upstream.on('error', () => { queue.then(() => { if (!res.writableEnded) res.end(); }); });
   };
 
-  const forwardOnce = (req: Request, res: Response, { id, innerPath, search, credential }: { id: string; innerPath: string; search: string; credential: OutgoingHttpHeaders }) => new Promise<ForwardOutcome>((resolve, reject) => {
-    if (hasBody(req) && req.readableEnded) {
-      reject(policy.errors.bodyConsumed());
+  const sendAdapted = async (upstream: UpstreamAnswer, res: Response, innerPath: string, adaptJson: (payload: JsonValue) => JsonValue) => {
+    const raw = await readCapped(upstream.body, MAX_ADAPTED_ANSWER_BYTES);
+    if (raw === null) throw policy.errors.tooLarge?.() ?? new Error('The answer is larger than the host adapts');
+    let text = raw.toString('utf8');
+    try {
+      const payload: JsonValue = JSON.parse(text);
+      text = JSON.stringify(adaptJson(payload));
+    } catch {
+      text = raw.toString('utf8');
+    }
+    if (res.destroyed) return;
+    res.status(upstream.statusCode);
+    applyResponseHeaders(upstream, res, innerPath);
+    res.removeHeader('content-length');
+    res.end(text);
+  };
+
+  const deliver = (upstream: UpstreamAnswer, res: Response, innerPath: string, { adaptJson, rewriteAnswer }: ForwardOptions, finish: (outcome: ForwardOutcome) => void, fail: (error: Error) => void) => {
+    if (res.destroyed) {
+      upstream.body.destroy();
+      finish('done');
       return;
     }
-    const upstreamRequest = http.request({
-      agent: connections.agentFor(id),
-      method: req.method,
-      path: `${innerPath}${search}`,
-      headers: forwardRequestHeaders(req.headers, connections.hostFor(id), credential),
-    });
+    if (upstream.statusCode === 401) {
+      upstream.body.resume();
+      upstream.body.on('end', () => finish('unauthorized'));
+      upstream.body.on('error', () => finish('unauthorized'));
+      return;
+    }
+    if (upstream.statusCode >= 300 && upstream.statusCode < 400 && upstream.statusCode !== 304) {
+      upstream.body.resume();
+      fail(policy.errors.redirected());
+      return;
+    }
+    if (adaptJson && upstream.statusCode >= 200 && upstream.statusCode < 300 && isJsonAnswer(upstream.headers)) {
+      sendAdapted(upstream, res, innerPath, adaptJson).then(() => finish('done'), fail);
+      return;
+    }
+    res.status(upstream.statusCode);
+    applyResponseHeaders(upstream, res, innerPath);
+    if (rewriteAnswer && upstream.statusCode >= 200 && upstream.statusCode < 300 && isJsonOrLinesAnswer(upstream.headers)) {
+      res.removeHeader('content-length');
+      pipeline(upstream.body, rewriteAnswer(), res, () => {});
+      finish('done');
+      return;
+    }
+    if (isEventStream(upstream)) {
+      pipeEventStream(upstream.body, res);
+      finish('done');
+      return;
+    }
+    pipeline(upstream.body, res, () => {});
+    finish('done');
+  };
+
+  const settleOnce = <Outcome,>(resolve: (value: Outcome) => void, reject: (error: Error) => void) => {
     let settled = false;
     const settle = <Value,>(fn: (value: Value) => void) => (value: Value) => {
       if (settled) return;
       settled = true;
       fn(value);
     };
-    const finish = settle(resolve);
-    const fail = settle(reject);
+    return { finish: settle(resolve), fail: settle(reject) };
+  };
+
+  const forwardOnceByAgent = (req: Request, res: Response, { id, innerPath, search, credential, options }: ForwardTarget) => new Promise<ForwardOutcome>((resolve, reject) => {
+    if (hasBody(req) && req.readableEnded) {
+      reject(policy.errors.bodyConsumed());
+      return;
+    }
+    const agents = agentConnections();
+    const upstreamRequest = http.request({
+      agent: agents.agentFor(id),
+      method: req.method,
+      path: `${innerPath}${search}`,
+      headers: forwardRequestHeaders(req.headers, agents.hostFor(id), credential),
+    });
+    const { finish, fail } = settleOnce<ForwardOutcome>(resolve, reject);
     const onClientGone = () => { if (!res.writableFinished) upstreamRequest.destroy(); };
     res.on('close', onClientGone);
 
     upstreamRequest.on('response', (upstream: InsideResponse) => {
-      if (res.destroyed) {
-        upstream.destroy();
-        finish('done');
-        return;
-      }
-      if (upstream.statusCode === 401) {
-        upstream.resume();
-        upstream.on('end', () => finish('unauthorized'));
-        upstream.on('error', () => finish('unauthorized'));
-        return;
-      }
-      if (upstream.statusCode >= 300 && upstream.statusCode < 400 && upstream.statusCode !== 304) {
-        upstream.resume();
-        fail(policy.errors.redirected());
-        return;
-      }
-      res.status(upstream.statusCode);
-      applyResponseHeaders(upstream, res, innerPath);
-      if (isEventStream(upstream)) {
-        pipeEventStream(upstream, res);
-        finish('done');
-        return;
-      }
-      pipeline(upstream, res, () => {});
-      finish('done');
+      deliver({ statusCode: upstream.statusCode, headers: upstream.headers, body: upstream }, res, innerPath, options, finish, fail);
     });
     upstreamRequest.on('error', (error) => {
       if (res.destroyed) {
@@ -325,9 +412,39 @@ export function createUpstreamForwarder({ connections, auth, policy, logger = co
     }
   });
 
+  const forwardOnceByRequest = (sender: UpstreamRequester, req: Request, res: Response, { id, innerPath, search, credential, options }: ForwardTarget) => new Promise<ForwardOutcome>((resolve, reject) => {
+    const replaced = options.body ?? null;
+    if (replaced === null && hasBody(req) && req.readableEnded) {
+      reject(policy.errors.bodyConsumed());
+      return;
+    }
+    const headers = forwardRequestHeaders(req.headers, sender.hostFor(id), credential);
+    if (replaced !== null) {
+      headers['content-length'] = String(replaced.length);
+      delete headers['transfer-encoding'];
+    } else if (!hasBody(req)) {
+      delete headers['content-length'];
+    }
+    const body = replaced ?? (hasBody(req) ? req : null);
+    const { finish, fail } = settleOnce<ForwardOutcome>(resolve, reject);
+    sender.request(id, { method: req.method ?? 'GET', path: `${innerPath}${search}`, headers, body }).then((answer) => {
+      deliver({ statusCode: answer.status, headers: answer.headers, body: answer.body }, res, innerPath, options, finish, fail);
+    }, (error) => {
+      if (res.destroyed) {
+        finish('done');
+        return;
+      }
+      fail(error instanceof Error ? error : new Error(String(error)));
+    });
+  });
+
+  const forwardOnce = (req: Request, res: Response, target: ForwardTarget) => (requester
+    ? forwardOnceByRequest(requester, req, res, target)
+    : forwardOnceByAgent(req, res, target));
+
   const fail = (res: Response, failure: UpstreamFailure) => answerFailure(res, failure.status, failure.code, failure.message);
 
-  const forward = async (req: Request, res: Response, id: string, innerPath: string, search: string) => {
+  const forward = async (req: Request, res: Response, id: string, innerPath: string, search: string, options: ForwardOptions = {}) => {
     if (!await policy.isKnown(id)) {
       fail(res, policy.notFound);
       return;
@@ -341,21 +458,22 @@ export function createUpstreamForwarder({ connections, auth, policy, logger = co
       fail(res, failure);
       return;
     }
+    const sendsBody = hasBody(req) || (options.body ?? null) !== null;
     try {
       let outcome;
       try {
-        outcome = await forwardOnce(req, res, { id, innerPath, search, credential });
+        outcome = await forwardOnce(req, res, { id, innerPath, search, credential, options });
       } catch (error) {
-        if (!policy.isStaleStream(error) || hasBody(req) || res.headersSent) throw error;
-        outcome = await forwardOnce(req, res, { id, innerPath, search, credential });
+        if (!policy.isStaleStream(error) || sendsBody || res.headersSent) throw error;
+        outcome = await forwardOnce(req, res, { id, innerPath, search, credential, options });
       }
       if (outcome !== 'unauthorized') return;
       const renewed = await auth.renew(id);
-      if (hasBody(req)) {
+      if (sendsBody) {
         fail(res, policy.sessionExpired);
         return;
       }
-      const again = await forwardOnce(req, res, { id, innerPath, search, credential: renewed });
+      const again = await forwardOnce(req, res, { id, innerPath, search, credential: renewed, options });
       if (again === 'unauthorized') throw policy.errors.renewedRefused();
     } catch (error) {
       const failure = policy.describeFailure(error);
@@ -365,7 +483,8 @@ export function createUpstreamForwarder({ connections, auth, policy, logger = co
   };
 
   const close = () => {
-    connections.close();
+    connections?.close();
+    requester?.close();
     auth.close();
   };
 

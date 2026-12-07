@@ -1,6 +1,7 @@
 import { asNonEmptyString } from '../shared/guards.js';
 import { randomUUID } from 'node:crypto';
 import { controlErrorFields } from '../openchamber-control/error.js';
+import { isOwnOriginRequest, markOwnOriginClient } from '../upstreams/own-origin.js';
 import type { ControlErrorFields } from '../openchamber-control/error.js';
 import type { Application, Request, Response } from '../shared/http-contracts.js';
 import type { createScheduledTasksRuntime } from './runtime.js';
@@ -85,7 +86,7 @@ export const registerScheduledTaskRoutes = (app: Application, dependencies: Sche
     }
 
     try {
-      return res.json(await scheduledTaskService.upsert(projectID, taskInput));
+      return res.json(await scheduledTaskService.upsert(projectID, taskInput, { origin: 'user' }));
     } catch (error) {
       const fields = controlErrorFields(error);
       if (isStatusCode(fields?.statusCode)) return res.status(fields.statusCode).json({ error: fields.message });
@@ -136,7 +137,7 @@ export const registerScheduledTaskRoutes = (app: Application, dependencies: Sche
     }
 
     try {
-      return res.json({ tasks: await scheduledTaskService.remove(projectID, taskID) });
+      return res.json({ tasks: await scheduledTaskService.remove(projectID, taskID, { origin: 'user' }) });
     } catch (error) {
       const fields = controlErrorFields(error);
       if (isStatusCode(fields?.statusCode)) return res.status(fields.statusCode).json({ error: fields.message });
@@ -224,6 +225,7 @@ export const registerScheduledTaskRoutes = (app: Application, dependencies: Sche
 
     client.openchamberBrowserCapable = req.query?.browser === '1';
     client.openchamberConnectionId = randomUUID();
+    if (isOwnOriginRequest(req)) markOwnOriginClient(res);
 
     const clients = getOpenChamberEventClients();
     clients.add(res);

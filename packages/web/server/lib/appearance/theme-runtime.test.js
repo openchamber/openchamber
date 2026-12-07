@@ -92,6 +92,60 @@ const createTestRuntime = ({ entries, files, stats }) => createThemeRuntime({
 });
 
 describe('theme runtime', () => {
+  it('imports a theme under its original ID and filename, and rolls back a background on a failed publication', async () => {
+    const themesDir = await fs.mkdtemp(path.join(os.tmpdir(), 'theme-sync-import-'));
+    const target = path.join(themesDir, 'different-name.json');
+    const original = { ...validTheme('stable'), background: { image: 'original.png' } };
+    const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+    let fail = false;
+    const runtime = createThemeRuntime({
+      fsPromises: { ...fs, rename: async (from, to) => {
+        if (fail && to === target) throw new Error('injected rename failure');
+        await fs.rename(from, to);
+      } },
+      path, themesDir, maxThemeJsonBytes: 512_000, logger: { warn() {} },
+    });
+    try {
+      await fs.writeFile(target, JSON.stringify(original));
+      await fs.writeFile(path.join(themesDir, 'original.png'), png);
+      const document = { ...original, background: { image: 'updated.png' } };
+      const change = () => ({ result: 'applied', document, background: { name: 'updated.png', image: png } });
+      await expect(runtime.importTheme('stable', () => ({ result: 'applied', document }))).rejects.toMatchObject({ code: 'pending-background' });
+      expect(JSON.parse(await fs.readFile(target, 'utf8'))).toEqual(original);
+      fail = true;
+      await expect(runtime.importTheme('stable', change)).rejects.toThrow('injected rename failure');
+      expect(await fs.readdir(themesDir)).toEqual(['different-name.json', 'original.png']);
+      expect(JSON.parse(await fs.readFile(target, 'utf8'))).toEqual(original);
+      fail = false;
+      expect(await runtime.importTheme('stable', change)).toBe('applied');
+      expect(JSON.parse(await fs.readFile(target, 'utf8'))).toEqual(document);
+      expect((await runtime.readThemeBackgroundImage('stable')).bytes).toEqual(png);
+    } finally {
+      await fs.rm(themesDir, { recursive: true, force: true });
+    }
+  });
+
+  it('reuses a background another theme shares when the bytes match, and refuses different bytes', async () => {
+    const themesDir = await fs.mkdtemp(path.join(os.tmpdir(), 'theme-sync-shared-'));
+    const runtime = createThemeRuntime({ fsPromises: fs, path, themesDir, maxThemeJsonBytes: 512_000, logger: { warn() {} } });
+    const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+    const other = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0]);
+    const theme = (id) => ({ ...validTheme(id), background: { image: 'shared.png' } });
+    const change = (id, image) => () => ({ result: 'applied', document: theme(id), background: { name: 'shared.png', image } });
+    try {
+      expect(await runtime.importTheme('first', change('first', png))).toBe('applied');
+      await expect(runtime.importTheme('second', change('second', other))).rejects.toMatchObject({ code: 'conflict' });
+      expect(await runtime.importTheme('second', change('second', png))).toBe('applied');
+      expect((await runtime.readThemeBackgroundImage('second')).bytes).toEqual(png);
+      await expect(runtime.importTheme('second', change('second', other))).rejects.toMatchObject({ code: 'conflict' });
+      await expect(runtime.importTheme('second', () => ({ result: 'applied', background: { name: 'shared.png', image: null } })))
+        .rejects.toMatchObject({ code: 'conflict' });
+      expect((await runtime.readThemeBackgroundImage('first')).bytes).toEqual(png);
+    } finally {
+      await fs.rm(themesDir, { recursive: true, force: true });
+    }
+  });
+
   describe('readCustomThemesFromDisk', () => {
     it('loads compact authored roles without requiring derived colors', async () => {
       const theme = validTheme('compact');

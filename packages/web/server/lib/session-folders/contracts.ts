@@ -7,10 +7,19 @@ export interface SessionFolder {
   sessionIds: string[];
   createdAt: number;
   parentId?: string | null | undefined;
+  sessionSources?: Record<string, string> | undefined;
+  mergedFolderIds?: string[] | undefined;
 }
 
 export type SessionFoldersMap = Record<string, SessionFolder[]>;
 export type FolderTombstones = Record<string, number>;
+
+export interface MachineSessions {
+  machine: { name: string; serverId: string | null };
+  sessions: Record<string, { title: string; pin: { at: number; list: string | null } | null }>;
+}
+
+export type MachineSessionsMap = Record<string, Record<string, MachineSessions>>;
 export type FolderChange = z.infer<typeof folderChangesBodySchema>['changes'][number];
 
 export interface StoredFolderSnapshot {
@@ -18,6 +27,8 @@ export interface StoredFolderSnapshot {
   foldersMap: SessionFoldersMap;
   collapsedFolderIds: string[];
   deletedFolderIds?: FolderTombstones | undefined;
+  folderOrder?: Record<string, string[]> | undefined;
+  machineSessions?: MachineSessionsMap | undefined;
   updatedAt?: unknown;
 }
 
@@ -50,5 +61,6 @@ export interface SessionFoldersDependencies {
   path: Pick<typeof import('node:path'), 'join' | 'dirname'>;
   openchamberDataDir: string;
   onChanged?: ((updatedAt: number) => void) | undefined;
+  onRedirectsChanged?: ((updatedAt: number) => void) | undefined;
   now?: (() => number) | undefined;
 }

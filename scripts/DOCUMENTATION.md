@@ -9,6 +9,7 @@
 - Dead-code analysis sees tracked files in their current state and untracked files that Git does not ignore. Deleted files stay absent.
 - Knip's gitignore rules must not match ancestors outside the checkout.
 - The analysis snapshot retains root and workspace dependencies through links. Cleanup removes only the snapshot, including after a failed check.
+- Locale key parity checks the complete runtime dictionaries, including settings and feature spreads, in every gate mode. Type-checking verifies that call sites use keys from the English dictionary.
 
 ## Decisions
 

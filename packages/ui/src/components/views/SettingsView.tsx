@@ -6,8 +6,8 @@ import {
   getEffectiveShortcutCombo,
 } from '@/lib/shortcuts';
 import { useUIStore } from '@/stores/useUIStore';
+import { accountsAvailableIn, useOpenChamberAccountStore } from '@/stores/useOpenChamberAccountStore';
 import { useConfigStore } from '@/stores/useConfigStore';
-import { useEnterpriseMode, useJevBlockedByEnterprise } from '@/stores/useEnterprisePolicyStore';
 import { useSettingsDirectory } from '@/hooks/useSettingsDirectory';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useAgentsStore } from '@/stores/useAgentsStore';
@@ -47,6 +47,8 @@ import { SnippetsSidebar } from '@/components/sections/snippets/SnippetsSidebar'
 import { SnippetsPage } from '@/components/sections/snippets/SnippetsPage';
 import { GitPage } from '@/components/sections/git-identities/GitPage';
 import { IntegrationsPage } from '@/components/sections/integrations/IntegrationsPage';
+import { AccountPage } from '@/components/sections/account/AccountPage';
+import { useSettingsRuntimeContext } from '@/hooks/useSettingsRuntimeContext';
 import { RoutingPage } from '@/components/sections/routing/RoutingPage';
 import { ExtensionsPage } from '@/components/sections/extensions/ExtensionsPage';
 import type { OpenChamberSection } from '@/components/sections/openchamber/types';
@@ -61,7 +63,7 @@ import {
   SettingsBadge,
 } from '@/components/sections/shared/SettingsSection';
 import { useDeviceInfo } from '@/lib/device';
-import { isDesktopLocalOriginActive, isDesktopShell, isVSCodeRuntime, isWebRuntime } from '@/lib/desktop';
+import { isDesktopLocalOriginActive, isDesktopShell } from '@/lib/desktop';
 import { useI18n } from '@/lib/i18n';
 import { Icon } from "@/components/icon/Icon";
 import { McpIcon } from '@/components/icons/McpIcon';
@@ -118,6 +120,7 @@ interface SettingsViewProps {
 }
 
 const pageOrder: SettingsPageSlug[] = [
+  'account',
   'general',
   'appearance',
   'chat',
@@ -150,17 +153,8 @@ const pageOrder: SettingsPageSlug[] = [
 
 const NAV_GROUP_ORDER = ['general', 'projects', 'opencode', 'content'] as const;
 
-function buildRuntimeContext(isDesktop: boolean, isMobile: boolean, routingAvailable: boolean, enterpriseMode: boolean, jevBlockedByEnterprise: boolean): SettingsRuntimeContext {
-  const isVSCode = isVSCodeRuntime();
-  const isWeb = !isDesktop && isWebRuntime();
-  return { isVSCode, isWeb, isDesktop, isMobile, routingAvailable, enterpriseMode, jevBlockedByEnterprise };
-}
-
 function isPageAvailable(page: SettingsPageMeta, ctx: SettingsRuntimeContext): boolean {
-  if (!page.isAvailable) {
-    return true;
-  }
-  return page.isAvailable(ctx);
+  return page.isAvailable?.(ctx) ?? true;
 }
 
 function nextUniqueName(baseName: string, existingNames: Iterable<string>): string {
@@ -197,10 +191,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
   const isSettingsDialogOpen = useUIStore((state) => state.isSettingsDialogOpen);
   const setSettingsPage = useUIStore((state) => state.setSettingsPage);
   const openSettingsShortcutOverride = useUIStore((state) => state.shortcutOverrides.open_settings);
-  const settingsSlug = resolveSettingsSlug(settingsPageRaw);
+  const accountPageClosed = useOpenChamberAccountStore((state) => state.status !== null && !accountsAvailableIn(state.status));
+  const requestedSlug = resolveSettingsSlug(settingsPageRaw);
+  const accountFallback = requestedSlug === 'account' && accountPageClosed;
+  const settingsSlug = accountFallback ? (isMobile ? 'home' : 'general') : requestedSlug;
 
   const [, refreshNewSettings] = React.useReducer((revision: number) => revision + 1, 0);
-  const [mobileStage, setMobileStage] = React.useState<MobileStage>(initialMobileStage);
+  const [requestedMobileStage, setMobileStage] = React.useState<MobileStage>(initialMobileStage);
+  const mobileStage: MobileStage = accountFallback && isMobile ? 'nav' : requestedMobileStage;
   const autoNavSlugRef = React.useRef<string>(settingsSlug);
 
   React.useEffect(() => {
@@ -234,14 +232,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
     return isDesktopShell() && window.__OPENCHAMBER_PLATFORM__ === 'linux';
   }, []);
 
-  const routingAvailable = useUIStore((state) => state.routingFeatureAvailable);
   const overviewFeatureAvailable = useUIStore((state) => state.overviewFeatureAvailable);
-  const enterpriseMode = useEnterpriseMode();
-  const jevBlockedByEnterprise = useJevBlockedByEnterprise();
-  const runtimeCtx = React.useMemo(
-    () => buildRuntimeContext(isDesktopApp, isMobile, routingAvailable, enterpriseMode, jevBlockedByEnterprise),
-    [isDesktopApp, isMobile, routingAvailable, enterpriseMode, jevBlockedByEnterprise],
-  );
+  const runtimeCtx = useSettingsRuntimeContext(isDesktopApp, isMobile);
 
   const visiblePages = React.useMemo(() => {
     const allowedPages = visiblePageSlugs ? new Set<SettingsPageSlug>(visiblePageSlugs) : null;
@@ -672,6 +664,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
         return <GitPage />;
       case 'integrations':
         return <IntegrationsPage />;
+      case 'account':
+        return <AccountPage />;
       case 'routing':
         return <RoutingPage />;
       case 'extensions':

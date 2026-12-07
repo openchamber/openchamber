@@ -4,6 +4,8 @@ import type { DirectoryOwner } from '../sessions/sessionOwnership';
 import { formatDirectoryName } from '@/lib/utils';
 import { formatProjectLabel, normalizePath } from '../utils';
 import { buildWorktreeByPathIndex, findPrefixWorktreeEntry, resolveBranchLiveFirst } from '../worktreeIndex';
+import type { RowPlace } from '../types';
+import { nodeIdOfLocation } from '@/lib/locations/location';
 
 type SidebarSessionLocationProject = {
   id: string;
@@ -16,7 +18,7 @@ export type SidebarSessionLocation = {
   groupDirectory: string | null;
   projectLabel: string | null;
   branchLabel: string | null;
-  inSpace: boolean;
+  place: RowPlace | null;
   worktree: WorktreeMetadata | null;
 };
 
@@ -30,6 +32,7 @@ type ResolveArgs = {
   rootBranchByProjectId?: ReadonlyMap<string, string | null>;
   hideBranchMatchingProjectLabel: boolean;
   spaceLabelById?: ReadonlyMap<string, string>;
+  machineNameById?: ReadonlyMap<string, string>;
 };
 
 export const resolveSidebarSessionLocations = ({
@@ -42,6 +45,7 @@ export const resolveSidebarSessionLocations = ({
   rootBranchByProjectId,
   hideBranchMatchingProjectLabel,
   spaceLabelById,
+  machineNameById,
 }: ResolveArgs): Map<string, SidebarSessionLocation> => {
   const locations = new Map<string, SidebarSessionLocation>();
   const worktreeByPath = buildWorktreeByPathIndex(availableWorktreesByProject, projects);
@@ -59,7 +63,19 @@ export const resolveSidebarSessionLocations = ({
         groupDirectory: indexedOwner.scopeDirectory,
         projectLabel: formatProjectLabel(owner.label?.trim() || formatDirectoryName(owner.normalizedPath, homeDirectory) || owner.normalizedPath),
         branchLabel: (indexedOwner.spaceId && spaceLabelById?.get(indexedOwner.spaceId)) || null,
-        inSpace: true,
+        place: 'space',
+        worktree: null,
+      });
+      continue;
+    }
+    const nodeId = indexedOwner?.nodeId ?? nodeIdOfLocation(directory);
+    if (owner && indexedOwner && nodeId) {
+      locations.set(session.id, {
+        projectId: owner.id,
+        groupDirectory: indexedOwner.scopeDirectory,
+        projectLabel: formatProjectLabel(owner.label?.trim() || formatDirectoryName(owner.normalizedPath, homeDirectory) || owner.normalizedPath),
+        branchLabel: machineNameById?.get(nodeId) || null,
+        place: 'machine',
         worktree: null,
       });
       continue;
@@ -95,7 +111,7 @@ export const resolveSidebarSessionLocations = ({
       groupDirectory: directory,
       projectLabel,
       branchLabel: hidden ? null : branch,
-      inSpace: false,
+      place: null,
       worktree,
     });
   }

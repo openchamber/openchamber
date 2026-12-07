@@ -10,6 +10,7 @@ export default defineConfig({
   resolve: {
     alias: [
       { find: 'bun:test', replacement: path.resolve(here, './test/bun-test-shim.ts') },
+      { find: '@openchamber/account-core', replacement: path.resolve(here, '../account-core/src/index.ts') },
       { find: '@openchamber/sdk/schemas', replacement: path.resolve(here, '../sdk/src/schemas.ts') },
       { find: '@openchamber/sdk/ui', replacement: path.resolve(here, '../sdk/src/ui/index.ts') },
       { find: '@openchamber/sdk', replacement: path.resolve(here, '../sdk/src/index.ts') },
@@ -30,6 +31,8 @@ export default defineConfig({
       OPENCHAMBER_ENTERPRISE_MODE: '',
       DO_NOT_TRACK: '',
       OPENCHAMBER_RELAY_URL: '',
+      OPENCHAMBER_ACCOUNT_API_URL: 'http://127.0.0.1:9',
+      OPENCHAMBER_ACCOUNT_RELAY_URL: '',
       OPENCHAMBER_JEV_URL: '',
       OPENCHAMBER_JEV_MODEL: '',
       OPENCHAMBER_JEV_API_KEY: '',

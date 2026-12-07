@@ -33,6 +33,26 @@ describe('createSession', () => {
     expect(note.text).toContain('End every turn by calling openchamber_report');
   });
 
+  it('creates a child a hub on another machine owns with that owner and no local parent, and the same rules and note', async () => {
+    const client = fakeClient();
+    const remoteOwner = { hub: 'hub-server-id-0123456789', hubLabel: 'Laptop', sessionId: 'ses_hubparent' };
+    await createSession({ client, directory: '/srv/app', remoteOwner });
+
+    const input = client.session.create.mock.calls[0][0];
+    expect(input.metadata).toEqual({ openchamber: { kind: 'operator-child', remoteOwner } });
+    expect(input.permissions.map((rule) => rule.action)).toEqual(['question', 'openchamber_secret', 'openchamber_report']);
+    expect(client.session.synthetic.mock.calls[0][0]).toMatchObject({ resume: false, metadata: { source: OPERATOR_CHILD_NOTE_SOURCE, parentSessionID: 'ses_hubparent' } });
+    const { text } = client.session.synthetic.mock.calls[0][0];
+    expect(text).toContain('Your working directory on this computer is "/srv/app"');
+    expect(text).toContain('The agent that started you runs on Laptop');
+  });
+
+  it("does not tell a child on this computer about another computer's paths", async () => {
+    const client = fakeClient();
+    await createSession({ client, directory: '/repo/wt', operatorParentId: 'ses_operator' });
+    expect(client.session.synthetic.mock.calls[0][0].text).not.toContain('Your working directory on this computer');
+  });
+
   it('creates a session the user owns with no link, rule or note', async () => {
     const client = fakeClient();
     await createSession({ client, directory: '/repo', title: 'Mine', titleByUser: true });

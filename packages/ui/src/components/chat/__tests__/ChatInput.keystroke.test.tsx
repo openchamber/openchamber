@@ -217,6 +217,7 @@ type ComposerRun = {
 const countComposerRenders = async (
   scenario: 'session' | 'draft',
   drive: (view: InstanceType<typeof EditorView>) => Promise<void>,
+  probe?: React.ReactNode,
 ): Promise<ComposerRun> => {
   useDirectoryStore.setState({ currentDirectory: '/workspace' });
   useSessionUIStore.setState(scenario === 'session'
@@ -240,6 +241,7 @@ const countComposerRenders = async (
               <SyncProvider sdk={sdk} directory="/workspace">
                 <Profiler id="composer" onRender={(_id, _phase, actual) => { commits += 1; renderMs += actual; }}>
                   <ChatInput />
+                  {probe}
                 </Profiler>
               </SyncProvider>
             </I18nProvider>
@@ -387,6 +389,44 @@ test('a streaming session updating its record does not re-render the composer', 
   });
   expect(run.rendersByComponent.get('ChatInputComponent') ?? 0).toBe(0);
   expect(run.rendersByComponent.get('ComposerEditor') ?? 0).toBe(0);
+});
+
+test('the column ignores streaming timestamps and respects a legacy move pointer', async () => {
+  const { useColumnPromptReadOnly } = await import('../column/useColumnPromptReadOnly');
+  let observed: ReturnType<typeof useColumnPromptReadOnly> | undefined;
+  let renders = 0;
+  const PromptOwnershipProbe = () => {
+    renders += 1;
+    observed = useColumnPromptReadOnly({
+      currentSessionId: 'ses_typing',
+      effectiveSessionDirectory: '/workspace',
+      readOnly: false,
+    });
+    return null;
+  };
+  await countComposerRenders('session', async () => {
+    const store = getSyncChildStores().ensureChild('/workspace', { bootstrap: false });
+    await act(async () => { store.setState({ session: [streamedSession(1)] }); });
+    expect(observed?.promptReadOnly).toBe(false);
+    renders = 0;
+    for (let step = 2; step <= STREAMED_STEPS + 1; step += 1) {
+      await act(async () => { store.setState({ session: [streamedSession(step)] }); });
+    }
+    expect(store.getState().session[0]?.time.updated).toBe(STREAMED_STEPS + 1);
+    expect(renders).toBe(0);
+
+    await act(async () => {
+      store.setState({ session: [{
+        ...streamedSession(STREAMED_STEPS + 1),
+        metadata: { openchamber: { movedTo: {
+          nodeId: 'machine', machine: 'Build machine', sessionId: 'ses_moved', directory: '/checkout',
+          key: '/nodes/machine/checkout', at: 20, sourceSessionId: 'ses_typing',
+        } } },
+      }] });
+    });
+    expect(observed?.promptReadOnly).toBe(true);
+    expect(renders).toBe(1);
+  }, <PromptOwnershipProbe />);
 });
 
 type MountedComposer = { container: HTMLDivElement; root: Root; view: CodeMirrorView };

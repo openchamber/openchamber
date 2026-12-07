@@ -45,6 +45,8 @@ import { isVSCodeRuntime } from '@/lib/desktop';
 import { createTaskRequestGate, mayCommitTaskList, mayEndTaskLoad } from './scheduledTasksRequests';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { formatSchedule } from './scheduledTaskSchedule';
+import { RunHereButton, ScheduledTaskRunnerLine } from './ScheduledTaskRunner';
+import { useAccountDevices } from './scheduledTaskDevice';
 
 
 const TaskModelLine: React.FC<{ task: ScheduledTask }> = ({ task }) => {
@@ -68,7 +70,7 @@ const TaskModelLine: React.FC<{ task: ScheduledTask }> = ({ task }) => {
           <span aria-hidden="true">·</span>
           <Icon name="ai-agent" className="h-3 w-3 shrink-0" style={{ color: getAgentColor(agentName).color }} />
           <span className="shrink-0 truncate" style={{ color: getAgentColor(agentName).color }}>
-            {agentLabel(knownAgent ?? { name: agentName, displayName: '' })}
+            {agentLabel(knownAgent ?? { name: agentName, displayName: '' }, t)}
           </span>
         </>
       ) : null}
@@ -177,6 +179,7 @@ export function ScheduledTasksView({ layout, onLeave }: {
   const [editorTask, setEditorTask] = React.useState<ScheduledTask | null>(null);
   const [mutatingTaskID, setMutatingTaskID] = React.useState<string | null>(null);
   const chatsAvailable = !isVSCodeRuntime();
+  const accountDevices = useAccountDevices(tasks);
 
   const selectedProject = React.useMemo(
     () => projects.find((project) => project.id === selectedProjectID) || null,
@@ -591,6 +594,7 @@ export function ScheduledTasksView({ layout, onLeave }: {
                       {t('sessions.scheduledTasks.dialog.loopFile.note', { file: task.loopFile })}
                     </div>
                   ) : null}
+                  <ScheduledTaskRunnerLine task={task} devices={accountDevices} />
                 </div>
 
                 <div className={cn('mt-3 flex flex-wrap items-center gap-x-5 gap-y-1 typography-micro text-muted-foreground', !task.enabled && 'opacity-60')}>
@@ -679,6 +683,7 @@ export function ScheduledTasksView({ layout, onLeave }: {
                   </div>
 
                   <div className="flex flex-wrap items-center gap-1.5">
+                    <RunHereButton task={task} devices={accountDevices} disabled={isBusy} onRunHere={() => void handleToggleEnabled(task, true)} />
                     {task.state?.lastSessionId ? (
                       <Button
                         variant="ghost"

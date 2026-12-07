@@ -8,7 +8,7 @@ import { resolveByteRange } from './byte-range.js';
 import { registerTextFileRoutes } from './text-file-routes.js';
 import { readTextFile } from './text-read.js';
 import { injectPreviewBridge } from './preview-bridge.js';
-import { openWindowsFolder, selectInWindowsExplorer } from './windows-shell-open.js';
+import { registerRevealRoutes } from './reveal-routes.js';
 import { createWorkspaceFileNameIndex } from './workspace-file-names.js';
 import { runCommandInDirectory, type CapturedCommandResult, type CommandOptions } from './exec-command.js';
 import { createFsSearchRuntime, createGitCheckIgnoreTimeoutMs, listGitIgnoredNames, readIgnoredFoldersWithin } from './search.js';
@@ -24,7 +24,7 @@ import { isString } from '../shared/guards.js';
 import nodeFsPromises from 'node:fs/promises';
 import nodePath from 'node:path';
 import type nodeOs from 'node:os';
-import type { spawn as nodeSpawn, ChildProcess } from 'node:child_process';
+import type { spawn as nodeSpawn } from 'node:child_process';
 import { spawnGit, type StartGit } from '../git-process/index.js';
 import type { FileHandle } from 'node:fs/promises';
 import type { Application, Request, Response } from '../shared/http-contracts.js';
@@ -520,27 +520,6 @@ export const registerFsRoutes = (app: Application, dependencies: FsRouteDependen
   const previewGrants = createPreviewGrants({ crypto });
   const realpathCache = createRealpathCache({ realpath: fsPromises.realpath.bind(fsPromises) });
   const resolveWorkspaceTarget = (req: Request, targetPath: string) => resolveWorkspacePathFromContext({ fsPromises, req, targetPath, resolveProjectDirectory, path, os, normalizeDirectoryPath, managedRoots, chatsRoots });
-
-  const spawnDetached = (command: string, args: string[]) => new Promise<void>((resolve, reject) => {
-    let child: ChildProcess;
-    try {
-      child = spawn(command, args, { windowsHide: true, stdio: 'ignore', detached: true });
-    } catch (error) {
-      reject(new Error('Failed to launch file browser', { cause: error }));
-      return;
-    }
-    const onError = (error: Error) => {
-      child.removeListener('spawn', onSpawn);
-      reject(new Error('Failed to launch file browser', { cause: error }));
-    };
-    const onSpawn = () => {
-      child.removeListener('error', onError);
-      child.unref();
-      resolve();
-    };
-    child.once('error', onError);
-    child.once('spawn', onSpawn);
-  });
 
   const execJobs = createExecJobStore();
   const commandTimeoutMs = createCommandTimeoutMs();
@@ -1528,49 +1507,7 @@ export const registerFsRoutes = (app: Application, dependencies: FsRouteDependen
     }
   });
 
-  app.post('/api/fs/reveal', async (req, res) => {
-    const { path: targetPath } = hasBodyFields(req.body) ? req.body : {};
-    if (!targetPath || !isStringInput(targetPath)) {
-      return res.status(400).json({ error: 'Path is required' });
-    }
-
-    try {
-      const resolved = path.resolve(targetPath.trim());
-      await fsPromises.access(resolved);
-
-      if (platform === 'darwin') {
-        const stat = await fsPromises.stat(resolved);
-        if (stat.isDirectory()) {
-          await spawnDetached('open', [resolved]);
-        } else {
-          await spawnDetached('open', ['-R', resolved]);
-        }
-      } else if (platform === 'win32') {
-        const stat = await fsPromises.stat(resolved);
-        if (stat.isDirectory()) {
-          await openWindowsFolder(spawn, resolved);
-        } else {
-          await selectInWindowsExplorer(spawn, resolved);
-        }
-      } else {
-        const stat = await fsPromises.stat(resolved);
-        const dir = stat.isDirectory() ? resolved : path.dirname(resolved);
-        await spawnDetached('xdg-open', [dir]);
-      }
-
-      return res.json({ success: true, path: resolved });
-    } catch (error) {
-      const err = error;
-      if (isErrorObject(err) && err.code === 'ENOENT') {
-        return res.status(404).json({ error: 'Path not found' });
-      }
-      if (isOsPermissionError(err)) {
-        return sendOsPermissionDenied(res, 'Access to path denied');
-      }
-      console.error('Failed to reveal path:', error);
-      return res.status(500).json({ error: (error && errorFields(error)?.message) || 'Failed to reveal path' });
-    }
-  });
+  registerRevealRoutes(app, { fsPromises, path, platform, spawn, sendOsPermissionDenied });
 
   app.post('/api/fs/exec', async (req, res) => {
     const { commands, cwd, background } = hasBodyFields(req.body) ? req.body : {};

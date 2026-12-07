@@ -4,7 +4,7 @@ import path from 'path';
 import crypto from 'crypto';
 import type { CliOptions } from './cli-args.js';
 import type { createServeCommand } from './commands-serve.js';
-import type { PairingSession } from '../../server/lib/client-auth/contracts.js';
+import type { PairingInput, PairingSession } from '../../server/lib/client-auth/contracts.js';
 import type { RelayPublicJwk } from '../../server/lib/relay/key-store.js';
 import type { JsonValue } from '../../server/lib/shared/json-values.js';
 import { isString } from '../../server/lib/shared/object-guards.js';
@@ -17,6 +17,7 @@ import {
   formatHostForUrl,
 } from './cli-network.js';
 import { discoverRunningInstances } from './cli-lifecycle.js';
+import { areRemoteMachinesBlocked, REMOTE_MACHINES_BLOCKED_ERROR } from '../../server/lib/enterprise-mode.js';
 import { getInstanceFilePath, hasInstanceFields, readInstanceOptions } from './cli-process.js';
 import { createRemoteClientAuthRuntime } from '../../server/lib/client-auth/remote-clients.js';
 import { createClientPairingRuntime } from '../../server/lib/client-auth/pairing.js';
@@ -38,7 +39,7 @@ import {
 const REMOTE_CLIENTS_FILE_NAME = 'remote-clients.json';
 const PAIRING_SESSIONS_FILE_NAME = 'client-pairing-sessions.json';
 
-export type ConnectUrlOptions = Pick<Partial<CliOptions>, 'port' | 'host' | 'server' | 'name' | 'relay' | 'json' | 'quiet' | 'qr' | 'uiPassword' | 'apiOnly'>;
+export type ConnectUrlOptions = Pick<Partial<CliOptions>, 'port' | 'host' | 'server' | 'name' | 'relay' | 'json' | 'quiet' | 'qr' | 'uiPassword' | 'apiOnly' | 'kind'>;
 export interface ConnectUrlDependencies {
   serveCommand: ReturnType<typeof createServeCommand>;
 }
@@ -47,6 +48,7 @@ type ConnectCandidate = { type: 'lan' | 'tunnel'; url: string; priority: number 
 type PairingPayloadInput = {
   pairing: Pick<PairingSession, 'id' | 'fingerprint' | 'expiresAt'> & { secret: string };
   label: string;
+  serverId?: string;
   candidates: ConnectCandidate[];
 };
 type PairingPayloadFields = {
@@ -54,6 +56,7 @@ type PairingPayloadFields = {
   pairingId: string;
   secret: string;
   label?: string;
+  serverId?: string;
   fingerprint?: string;
   expiresAt?: string;
 };
@@ -143,13 +146,14 @@ function encodePairingConnectUrl(payload: ReturnType<typeof buildPairingPayload>
   return `openchamber://connect?v=2&p=${encoded}`;
 }
 
-function buildPairingPayload({ pairing, label, candidates }: PairingPayloadInput) {
+function buildPairingPayload({ pairing, label, serverId, candidates }: PairingPayloadInput) {
   const payload: PairingPayloadFields = {
     v: 2,
     pairingId: pairing.id,
     secret: pairing.secret,
   };
   if (label) payload.label = label;
+  if (serverId) payload.serverId = serverId;
   if (pairing.fingerprint) payload.fingerprint = pairing.fingerprint;
   if (pairing.expiresAt) payload.expiresAt = pairing.expiresAt;
   return { ...payload, candidates };
@@ -255,8 +259,15 @@ function createConnectUrlCommand({ serveCommand }: ConnectUrlDependencies) {
       throw new TunnelCliError('Invalid --server URL. Use an http:// or https:// URL.', EXIT_CODE.USAGE_ERROR);
     }
 
+    if (options.kind === 'hub' && areRemoteMachinesBlocked()) throw new TunnelCliError(REMOTE_MACHINES_BLOCKED_ERROR, EXIT_CODE.USAGE_ERROR);
     const running = await discoverRunningInstances();
-    const serverState = running.some((entry) => entry.port === options.port)
+    const isRunning = options.kind === 'hub'
+      ? await fetch(`http://127.0.0.1:${options.port}/health`, { signal: AbortSignal.timeout(5_000) }).then((answer) => answer.ok, () => false)
+      : running.some((entry) => entry.port === options.port);
+    if (options.kind === 'hub' && !isRunning) {
+      throw new TunnelCliError(`No OpenChamber runs on port ${options.port}. A link for another OpenChamber points at a running instance.`, EXIT_CODE.USAGE_ERROR);
+    }
+    const serverState = isRunning
       ? { port: options.port, autoStarted: false }
       : await (async () => {
           await serveCommand({
@@ -285,8 +296,10 @@ function createConnectUrlCommand({ serveCommand }: ConnectUrlDependencies) {
 
     const pairingRuntime = createCliPairingRuntime();
     const usesRelay = candidates.some((candidate) => candidate.type === 'relay');
-    const { pairing } = await pairingRuntime.createPairingSession({ label, usesRelay });
-    const connectUrl = encodePairingConnectUrl(buildPairingPayload({ pairing, label, candidates }));
+    const pairingInput: PairingInput = { label, usesRelay };
+    if (options.kind === 'hub') pairingInput.allowedClientKinds = ['hub'];
+    const { pairing } = await pairingRuntime.createPairingSession(pairingInput);
+    const connectUrl = encodePairingConnectUrl(buildPairingPayload({ pairing, label, candidates, ...(options.kind === 'hub' && { serverId: relay.serverId }) }));
 
     if (isJsonMode(options)) {
       printJson({

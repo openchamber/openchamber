@@ -1,5 +1,3 @@
-import { z } from 'zod';
-
 import { OpenChamberControlError, controlErrorFields } from '../openchamber-control/error.js';
 import type { Request } from '../shared/http-contracts.js';
 import type { createReceivedPageStore, ReceivedPage } from './received-store.js';
@@ -17,28 +15,18 @@ import {
   toBase64Url,
 } from './crypto.js';
 import { parseShareLink, ShareLinkError } from './received-link.js';
-import { receivedPageId } from './received-store.js';
+import { readReceivedDocument, receivedPageId } from './received-store.js';
+import { isAccountPage, type AccountInbox } from './account-inbox.js';
+import { accountEnterpriseRefusal } from './account-client.js';
 
-const RECEIVED_ID_PATTERN = /^rp_[0-9a-f]{32}$/;
+const RECEIVED_ID_PATTERN = /^r[pa]_[0-9a-f]{32}$/;
 const PIN_PATTERN = /^\d{6}$/;
 const MAX_ANSWER_SUMMARY_LENGTH = 500;
 const MAX_ANSWER_DATA_LENGTH = 16_000;
-const MAX_SOURCE_LENGTH = 200_000;
 
 const ENTERPRISE_ERROR = 'Opening shared pages is not available in enterprise mode without a relay the policy allows.';
 const enterpriseRefusal = () => new OpenChamberControlError(ENTERPRISE_ERROR, 403, { code: 'enterprise_mode' });
 const relayUnreachable = (cause: unknown) => new OpenChamberControlError(`Could not reach the share relay: ${controlErrorFields(cause)?.message ?? 'unknown error'}`, 502);
-
-const documentSchema = z.object({
-  v: z.literal(1),
-  title: z.string().catch(''),
-  html: z.string(),
-  source: z.object({
-    format: z.enum(['ui', 'html']),
-    text: z.string(),
-    summary: z.string().nullish().transform((value) => value || null),
-  }).nullish().catch(null),
-});
 
 export interface ReceivedPagesOptions {
   crypto: typeof import('node:crypto');
@@ -48,6 +36,7 @@ export interface ReceivedPagesOptions {
   isEnterpriseMode: () => boolean;
   allowedBases: () => Promise<string[]>;
   broadcast?: (event: { type: 'openchamber:received-page'; properties: { receivedId: string } }) => void;
+  inbox?: AccountInbox | null;
   now?: () => number;
   logger?: Pick<Console, 'warn'>;
 }
@@ -67,6 +56,7 @@ export const createReceivedPagesRuntime = ({
   isEnterpriseMode,
   allowedBases,
   broadcast = () => {},
+  inbox = null,
   now = Date.now,
   logger = console,
 }: ReceivedPagesOptions) => {
@@ -100,10 +90,15 @@ export const createReceivedPagesRuntime = ({
     wantsAnswer: record.wantsAnswer,
     expiresAt: record.expiresAt,
     attemptsLeft: record.attemptsLeft,
-    opened: record.secrets !== null,
+    opened: record.secrets !== null || isAccountPage(record),
     title: record.title,
     source: record.source,
     answer: record.answer,
+    via: record.via ?? 'link',
+    shareId: isAccountPage(record) ? record.shareId : null,
+    sender: isAccountPage(record)
+      ? { label: record.account.senderLabel, contact: record.account.contact }
+      : null,
   });
 
   const requireAvailable = () => {
@@ -115,6 +110,8 @@ export const createReceivedPagesRuntime = ({
     if (!isString(id) || !RECEIVED_ID_PATTERN.test(id)) throw new OpenChamberControlError('No such shared page', 404);
     const record = await store.get(id);
     if (!record) throw new OpenChamberControlError('No such shared page', 404);
+    if (isAccountPage(record) && isEnterpriseMode()) throw accountEnterpriseRefusal();
+    if (isAccountPage(record) && !(inbox && inbox.serves(await inbox.serving(), record))) throw new OpenChamberControlError('No such shared page', 404);
     if (isEnterpriseMode() && !(await allowedBases()).includes(record.base)) throw enterpriseRefusal();
     return record;
   };
@@ -155,6 +152,7 @@ export const createReceivedPagesRuntime = ({
     const id = receivedPageId(crypto, link.base, link.shareId);
     return withLock(id, async () => {
       const existing = await store.get(id);
+      if (existing && isAccountPage(existing)) throw new OpenChamberControlError('This is not a share link', 400, { code: 'invalid_link' });
       const record: ReceivedPage = existing ?? {
         version: 1,
         id,
@@ -182,6 +180,10 @@ export const createReceivedPagesRuntime = ({
 
   const refreshStatus = async (id: string | undefined) => {
     const record = await findRecord(id);
+    if (isAccountPage(record)) {
+      await inbox?.sync(record.account.ownAccountId);
+      return viewOf(record);
+    }
     return withLock(id, async () => {
       if (!record.answer) {
         await readStatus(record);
@@ -196,8 +198,9 @@ export const createReceivedPagesRuntime = ({
   const list = async () => {
     requireAvailable();
     const bases = isEnterpriseMode() ? await allowedBases() : null;
+    const serving = inbox ? await inbox.serving() : new Set<string>();
     const pages = (await store.list())
-      .filter((record) => !bases || bases.includes(record.base))
+      .filter((record) => (isAccountPage(record) ? Boolean(inbox?.serves(serving, record)) : !bases || bases.includes(record.base)))
       .sort((left, right) => right.createdAt - left.createdAt)
       .map((record) => {
         const { source: _source, answer, ...view } = viewOf(record);
@@ -208,20 +211,16 @@ export const createReceivedPagesRuntime = ({
 
   const document = async (id: string | undefined) => {
     const record = await findRecord(id);
-    const html = record.secrets ? await store.readDocument(record.id) : null;
+    const html = record.secrets || isAccountPage(record) ? await store.readDocument(record.id) : null;
     if (html === null) throw new OpenChamberControlError('The page has not been opened yet', 404);
     return { html };
   };
-
-  const readSource = (source: z.infer<typeof documentSchema>['source']) => (source
-    ? { format: source.format, text: source.text.slice(0, MAX_SOURCE_LENGTH), summary: source.summary ? source.summary.slice(0, 500) : null }
-    : null);
 
   const open = async (id: string | undefined, pin: Request['body']) => {
     if (!isString(pin) || !PIN_PATTERN.test(pin)) throw new OpenChamberControlError('pin must be six digits', 400);
     const record = await findRecord(id);
     return withLock(id, async () => {
-      if (record.secrets) return viewOf(record);
+      if (record.secrets || isAccountPage(record)) return viewOf(record);
       const secrets = await deriveShareSecrets(fromBase64Url(record.linkKey), pin);
       const auth = toBase64Url(secrets.auth);
       let opened;
@@ -237,7 +236,7 @@ export const createReceivedPagesRuntime = ({
       }
       let value;
       try {
-        value = documentSchema.parse(await openJson(await importEncKey(secrets.enc), opened.blob, DOCUMENT_AAD));
+        value = readReceivedDocument(await openJson(await importEncKey(secrets.enc), opened.blob, DOCUMENT_AAD));
       } catch {
         throw new OpenChamberControlError('The page could not be decrypted', 502);
       }
@@ -246,18 +245,20 @@ export const createReceivedPagesRuntime = ({
         secrets: { auth, enc: toBase64Url(secrets.enc) },
         status: 'open',
         attemptsLeft: null,
-        title: value.title.trim() || null,
-        source: readSource(value.source),
+        title: value.title,
+        source: value.source,
       });
       await persist(record);
       return viewOf(record);
     });
   };
 
-  const readAnswerInput = (input: Request['body']) => {
+  const readAnswerInput = (input: Request['body'], exact: boolean) => {
     const fields = answerInputFields(input);
-    const summary = isString(fields?.summary) ? fields.summary.trim().slice(0, MAX_ANSWER_SUMMARY_LENGTH) : '';
-    if (!summary) throw new OpenChamberControlError('summary is required', 400);
+    const raw = isString(fields?.summary) ? fields.summary : '';
+    const summary = exact ? raw : raw.trim().slice(0, MAX_ANSWER_SUMMARY_LENGTH);
+    if (!summary.trim()) throw new OpenChamberControlError('summary is required', 400);
+    if (summary.length > MAX_ANSWER_SUMMARY_LENGTH) throw new OpenChamberControlError(`summary is ${summary.length} characters; the limit is ${MAX_ANSWER_SUMMARY_LENGTH}`, 400);
     const data = isPlainObject(input) && input.data !== undefined ? input.data : null;
     const encoded = JSON.stringify(data);
     if (encoded === undefined || encoded.length > MAX_ANSWER_DATA_LENGTH) {
@@ -269,8 +270,9 @@ export const createReceivedPagesRuntime = ({
 
   const answer = async (id: string | undefined, input: Request['body']) => {
     const record = await findRecord(id);
-    const { summary, data } = readAnswerInput(input);
+    const { summary, data } = readAnswerInput(input, isAccountPage(record));
     return withLock(id, async () => {
+      if (isAccountPage(record)) return answerAccountPage(record, summary, data);
       if (!record.secrets) throw new OpenChamberControlError('Open the page with its PIN first', 409);
       if (record.answer) throw new OpenChamberControlError('The answer was already sent', 409);
       if (!record.wantsAnswer) throw new OpenChamberControlError('This page does not take an answer', 409);
@@ -294,6 +296,29 @@ export const createReceivedPagesRuntime = ({
       await persist(record);
       return viewOf(record);
     });
+  };
+
+  const answerAccountPage = async (record: ReceivedPage & { account: NonNullable<ReceivedPage['account']> }, summary: string, data: JsonValue) => {
+    if (record.answer) throw new OpenChamberControlError('The answer was already sent', 409);
+    if (!record.wantsAnswer) throw new OpenChamberControlError('This page does not take an answer', 409);
+    if (!inbox) throw new OpenChamberControlError('This server cannot answer pages sent to an account', 503);
+    if (record.expiresAt !== null && now() >= record.expiresAt) throw new OpenChamberControlError('The page no longer takes an answer (expired)', 409, { code: 'page_expired' });
+    const submittedAt = now();
+    let sent;
+    try {
+      sent = await inbox.answer(record, { summary, data, submittedAt });
+    } catch (error) {
+      if (error instanceof OpenChamberControlError) throw error;
+      throw relayUnreachable(error);
+    }
+    if (!sent.ok) {
+      record.status = sent.status;
+      await persist(record);
+      throw new OpenChamberControlError(`The page no longer takes an answer (${sent.status})`, 409, { code: `page_${sent.status}` });
+    }
+    Object.assign(record, { answer: { summary, data, submittedAt }, status: 'answered' });
+    await persist(record);
+    return viewOf(record);
   };
 
   return { config, register, refreshStatus, get, list, document, open, answer };

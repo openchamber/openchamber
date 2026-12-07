@@ -1,4 +1,5 @@
 import { ProviderLogo } from '@/components/ui/ProviderLogo';
+import { builtinAgentLabel } from '@/lib/agentLabel';
 import { AgentModelIcon } from '../../../message/body/AgentModelIcon';
 import { customProviderIconName } from '@/lib/customProviderIcons';
 import { providerLogoUploadSupported } from '@/lib/customProviderLogos';
@@ -100,7 +101,10 @@ export function createAssistantFacts(root: HTMLElement) {
                 logoIsland = undefined;
                 syncChildren(model, []);
             }
-            if (info.agentName) syncText(agentText, info.agentName);
+            if (info.agentName) {
+                const { locale, t } = context.i18n;
+                syncText(agentText, (locale !== 'en' && builtinAgentLabel(info.agentName, t)) || info.agentName);
+            }
             if (info.duration) {
                 syncText(durationText, info.duration);
                 syncChildren(duration, info.modelName || info.agentName ? [durationDot, durationText] : [durationText]);

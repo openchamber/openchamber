@@ -244,6 +244,12 @@ function detectRuntimeType(): 'desktop' | 'web' | 'vscode' | 'mobile' | null {
   return null;
 }
 
+export function getUpdateCheckInstallId(): string | null {
+  const runtime = detectRuntimeType();
+  if (runtime === 'mobile' || (runtime === 'desktop' && isDesktopLocalOriginActive())) return getClientInstallId() ?? null;
+  return null;
+}
+
 let lastDownloadedDesktopVersion: string | null = null;
 
 const initialState: UpdateState = {

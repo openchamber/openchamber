@@ -1,0 +1,59 @@
+import type { NodeMark } from '@/lib/locations/nodes-store';
+import { normalizePath } from '@/lib/pathNormalization';
+import { createProjectIdFromPath } from '@/lib/projectId';
+import { formatDirectoryName } from '@/lib/utils';
+import type { SidebarNodeWork } from '../sessions/sessionOwnership';
+import type { SidebarMachineWork } from '../types';
+
+type MachineProjectEntry = {
+  id: string;
+  path: string;
+  label: string;
+};
+
+export const matchSidebarHubProject = (project: NodeMark['projects'][number], hubRoots: ReadonlySet<string>): string | null => {
+  for (const directory of [project.hubProjectDirectory, ...project.hubProjectDirectories]) {
+    const root = normalizePath(directory);
+    if (root && hubRoots.has(root)) return root;
+  }
+  return null;
+};
+
+const sortedNodes = (nodes: ReadonlyMap<string, NodeMark>): NodeMark[] => (
+  Array.from(nodes.values()).sort((left, right) => left.name.localeCompare(right.name) || left.id.localeCompare(right.id))
+);
+
+export const unmatchedMachineProjects = (nodes: ReadonlyMap<string, NodeMark>, hubRoots: ReadonlySet<string>): MachineProjectEntry[] => (
+  sortedNodes(nodes).flatMap((node) => node.projects.flatMap((project) => {
+    const key = normalizePath(project.directory);
+    if (!key || matchSidebarHubProject(project, hubRoots)) return [];
+    return [{
+      id: createProjectIdFromPath(key),
+      path: key,
+      label: project.name || formatDirectoryName(project.path, null) || project.path,
+    }];
+  }))
+);
+
+type MachineWorks = {
+  worksByProject: Map<string, SidebarMachineWork[]>;
+  ownership: SidebarNodeWork[];
+};
+
+export const machineWorksOf = (nodes: ReadonlyMap<string, NodeMark>, hubRoots: ReadonlySet<string>): MachineWorks => {
+  const worksByProject = new Map<string, SidebarMachineWork[]>();
+  const ownership: SidebarNodeWork[] = [];
+  for (const node of sortedNodes(nodes)) {
+    for (const project of node.projects) {
+      const key = normalizePath(project.directory);
+      if (!key) continue;
+      const hubRoot = matchSidebarHubProject(project, hubRoots);
+      ownership.push({ nodeId: node.id, directory: key, projectDirectory: hubRoot ?? key, worktrees: project.worktrees, chosenWorktrees: project.chosenWorktrees });
+      if (!hubRoot) continue;
+      const works = worksByProject.get(hubRoot) ?? [];
+      works.push({ nodeId: node.id, name: node.name, directory: key, worktree: false });
+      worksByProject.set(hubRoot, works);
+    }
+  }
+  return { worksByProject, ownership };
+};

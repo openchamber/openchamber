@@ -40,7 +40,7 @@ import { TooltipLabelWithShortcut } from '@/components/ui/action-toolbar';
 import { useUIStore } from '@/stores/useUIStore';
 import { useKeybind } from '@/hooks/useKeybind';
 import type { Theme } from '@/types/theme';
-import { spaceIdOfLocation } from '@/lib/locations/location';
+import { nodeIdOfLocation, spaceIdOfLocation } from '@/lib/locations/location';
 import { findIntegrateCheckout } from '@/lib/worktrees/integrateCheckouts';
 import { normalizePath } from '../attachments/filePaths';
 import { getProjectDisplayLabel, type DraftTargetProject } from '../state/useDraftTarget';
@@ -49,13 +49,19 @@ import { DraftsHerePicker } from './DraftsHerePicker';
 import { sessionEvents } from '@/lib/sessionEvents';
 import { DraftFolderTarget } from './DraftFolderTarget';
 import { DraftKindToggle } from './DraftKindToggle';
+import { MachineTargetGroup, MachineTargetSection, WorktreeCreateActions, type CreateMachineWorktree } from './MachineTargetItems';
+import { useAutoMachineTarget } from './useAutoMachineTarget';
+import type { MachineTargetOption, MachineWorktreeOption } from '../state/machineTargetOptions';
 
 const ADD_PROJECT_ITEM = '__add_project__';
+const NO_MACHINE_WORKTREES: readonly MachineWorktreeOption[] = [];
 
 interface BranchOption {
     value: string;
     label: string;
     pending?: boolean;
+    unavailable?: true;
+    missing?: true;
 }
 
 export interface DraftTargetProps {
@@ -68,6 +74,9 @@ export interface DraftTargetProps {
     projectRootBranchOption: BranchOption | null;
     worktreeBranchOptions: readonly BranchOption[];
     spaceBranchOptions: readonly BranchOption[];
+    machineBranchOptions: readonly MachineTargetOption[];
+    machineWorktreeOptions?: readonly MachineWorktreeOption[];
+    onCreateMachineWorktree?: CreateMachineWorktree;
     branchItems: readonly BranchOption[];
     showBranchSelector: boolean;
     onProjectChange: (projectId: string) => void;
@@ -76,28 +85,6 @@ export interface DraftTargetProps {
     onCreateSpace?: () => void;
     onCreateCustomWorktree?: () => void;
     theme: Theme;
-}
-
-function WorktreeCreateActions({ onQuick, onCustom, className }: {
-    onQuick: () => void;
-    onCustom?: () => void;
-    className: string;
-}) {
-    const { t } = useI18n();
-    return (
-        <>
-            <button type="button" className={className} onPointerDown={(e) => { e.stopPropagation(); }} onClick={(e) => { e.preventDefault(); e.stopPropagation(); onQuick(); }}>
-                <Icon name="flashlight" className="size-4 shrink-0 text-muted-foreground" />
-                {t('chat.chatInput.worktreeQuick')}
-            </button>
-            {onCustom ? (
-                <button type="button" className={className} onPointerDown={(e) => { e.stopPropagation(); }} onClick={(e) => { e.preventDefault(); e.stopPropagation(); onCustom(); }}>
-                    <Icon name="git-branch" className="size-4 shrink-0 text-muted-foreground" />
-                    {t('chat.chatInput.worktreeCustom')}
-                </button>
-            ) : null}
-        </>
-    );
 }
 
 const getProjectIconColor = (projectColor?: string | null): string | undefined =>
@@ -150,6 +137,9 @@ function DraftTargetSelectorsView(props: DraftTargetProps) {
         projectRootBranchOption,
         worktreeBranchOptions,
         spaceBranchOptions,
+        machineBranchOptions,
+        machineWorktreeOptions = NO_MACHINE_WORKTREES,
+        onCreateMachineWorktree,
         branchItems,
         showBranchSelector,
         onProjectChange,
@@ -161,6 +151,11 @@ function DraftTargetSelectorsView(props: DraftTargetProps) {
     } = props;
     const [openPicker, setOpenPicker] = React.useState<'project' | 'worktree' | null>(null);
     const selectedIsSpace = spaceIdOfLocation(selectedDirectory) !== null;
+    const selectedIsMachine = nodeIdOfLocation(selectedDirectory) !== null;
+    const rootSectionLabel = machineBranchOptions.length > 0 ? t('chat.chatInput.machines.thisComputer') : t('chat.chatInput.projectRoot');
+    const rootBranchLabel = projectRootBranchOption && machineBranchOptions.length > 0
+        ? t('chat.chatInput.machines.currentBranch', { branch: projectRootBranchOption.label })
+        : projectRootBranchOption?.label;
     const [projectQuery, setProjectQuery] = React.useState('');
     const [projectActiveId, setProjectActiveId] = React.useState<string | null>(null);
     const [projectFocusReturn, setProjectFocusReturn] = React.useState(false);
@@ -255,6 +250,7 @@ function DraftTargetSelectorsView(props: DraftTargetProps) {
         onDirectoryChange(directory);
         setOpenPicker(null);
     };
+    const pickAuto = useAutoMachineTarget(normalizePath(selectedProject.path), onDirectoryChange);
 
     return (
         <div className="mb-1.5 flex min-w-0 items-center gap-1.5 px-0.5">
@@ -423,15 +419,15 @@ function DraftTargetSelectorsView(props: DraftTargetProps) {
                                 className="h-7 min-w-0 w-fit max-w-[48vw] overflow-hidden sm:max-w-[20rem] bg-transparent dark:bg-transparent shadow-none px-1.5 hover:[background-image:none] data-[popup-open]:[background-image:none]"
                             >
                                 {selectedIsSpace ? <Icon name="instance" className="size-3.5 shrink-0 text-muted-foreground" aria-label={t('sessions.sidebar.group.space')} /> : null}
+                                {selectedIsMachine ? <Icon name="computer" className="size-3.5 shrink-0 text-muted-foreground" aria-label={t('sessions.sidebar.group.machine')} /> : null}
                                 <SelectValue>
                                     {selectedBranchLabel ?? t('chat.chatInput.branch')}
                                 </SelectValue>
                                 {hasUncommittedChanges ? (
-                                    <Icon
-                                        name="alert"
-                                        className="size-3.5 shrink-0 text-[var(--status-warning)]"
-                                        aria-label={t('chat.draftDirtyNotice.indicatorAria')}
-                                    />
+                                    <span className="shrink-0 text-[var(--status-warning)]">
+                                        <span aria-hidden="true">· </span>
+                                        {t('chat.draftDirtyNotice.label')}
+                                    </span>
                                 ) : null}
                             </SelectTrigger>
                         </TooltipTrigger>
@@ -443,9 +439,9 @@ function DraftTargetSelectorsView(props: DraftTargetProps) {
                     <SelectContent side={worktreePopupSide} align="start" sideOffset={4} collisionAvoidance={{ side: 'none' }} constrainToMain className="w-max min-w-48" onKeyDown={handlePickerKeyDown} finalFocus={getFinalFocus}>
                         {projectRootBranchOption ? (
                             <SelectGroup>
-                                <SelectLabel>{t('chat.chatInput.projectRoot')}</SelectLabel>
+                                <SelectLabel>{rootSectionLabel}</SelectLabel>
                                 <SelectItem key={projectRootBranchOption.value} value={projectRootBranchOption.value} className="max-w-[24rem] truncate">
-                                    {projectRootBranchOption.label}
+                                    {rootBranchLabel}
                                 </SelectItem>
                             </SelectGroup>
                         ) : null}
@@ -469,6 +465,10 @@ function DraftTargetSelectorsView(props: DraftTargetProps) {
                                 {selectedBranchLabel}
                             </SelectItem>
                         ) : null}
+                        <MachineTargetGroup
+                            machines={machineBranchOptions} worktrees={machineWorktreeOptions} onCreate={onCreateMachineWorktree} onAuto={pickAuto} onClose={() => setOpenPicker(null)}
+                            actionClassName="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 ps-6 text-start typography-ui-label hover:bg-[var(--interactive-hover)]"
+                        />
                         {spaceBranchOptions.length > 0 || onCreateSpace ? <SelectSeparator /> : null}
                         {spaceBranchOptions.length > 0 ? (
                             <SelectGroup>
@@ -586,6 +586,9 @@ export function MobileDraftTargetSheets(
         projectRootBranchOption,
         worktreeBranchOptions,
         spaceBranchOptions,
+        machineBranchOptions,
+        machineWorktreeOptions = NO_MACHINE_WORKTREES,
+        onCreateMachineWorktree,
         branchItems,
         onProjectChange,
         onDirectoryChange,
@@ -598,6 +601,7 @@ export function MobileDraftTargetSheets(
 
     const [branchQuery, setBranchQuery] = React.useState('');
     const orderedProjects = useProjectsInSidebarOrder(projects, openPicker === 'project');
+    const pickAuto = useAutoMachineTarget(normalizePath(selectedProject.path), onDirectoryChange);
 
     React.useEffect(() => {
         setBranchQuery('');
@@ -644,8 +648,10 @@ export function MobileDraftTargetSheets(
                     return (
                         <>
                             {projectRootBranchOption && matches(projectRootBranchOption.label) ? (
-                                <MobileSheetSection title={t('chat.chatInput.projectRoot')}>
-                                    {renderRow(projectRootBranchOption.value, projectRootBranchOption.label)}
+                                <MobileSheetSection title={machineBranchOptions.length > 0 ? t('chat.chatInput.machines.thisComputer') : t('chat.chatInput.projectRoot')}>
+                                    {renderRow(projectRootBranchOption.value, machineBranchOptions.length > 0
+                                        ? t('chat.chatInput.machines.currentBranch', { branch: projectRootBranchOption.label })
+                                        : projectRootBranchOption.label)}
                                 </MobileSheetSection>
                             ) : null}
                             <MobileSheetSection title={t('chat.chatInput.worktrees')}>
@@ -663,6 +669,10 @@ export function MobileDraftTargetSheets(
                                     ? renderRow(selectedDirectory, selectedBranchLabel, 'unknown-current')
                                     : null}
                             </MobileSheetSection>
+                            <MachineTargetSection
+                                machines={machineBranchOptions} worktrees={machineWorktreeOptions} query={branchQuery}
+                                onCreate={onCreateMachineWorktree} onAuto={pickAuto} onClose={() => onOpenPickerChange(null)} renderRow={renderRow}
+                            />
                             {spaceBranchOptions.length > 0 || onCreateSpace ? (
                                 <MobileSheetSection title={t('spaces.picker.section')}>
                                     {rankByQuery(spaceBranchOptions, branchQuery, (option) => [option.label])

@@ -1,7 +1,7 @@
 import React from 'react';
 
 import { Icon } from '@/components/icon/Icon';
-import { useWorkflowRunAction, workflowAgentLook, workflowRunLook } from '@/components/chat/workflows/workflowRunPresentation';
+import { useWorkflowAgentWait, useWorkflowRunAction, workflowAgentLook, workflowRunLook } from '@/components/chat/workflows/workflowRunPresentation';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { useI18n } from '@/lib/i18n';
 import { canResumeWorkflowRun, groupWorkflowAgentsByPhase, isWorkflowRunOpen, type WorkflowAgent, type WorkflowRun } from '@/lib/workflows/model';
@@ -24,6 +24,28 @@ const StateGlyph: React.FC<{ icon: React.ComponentProps<typeof Icon>['name']; co
     <Icon name={icon} className="size-3" style={color ? { color } : undefined} />
   </span>
 );
+
+const AgentStatusRow: React.FC<{ agent: WorkflowAgent; onOpen: (() => void) | undefined }> = ({ agent, onOpen }) => {
+  const { t } = useI18n();
+  const wait = useWorkflowAgentWait(agent.sessionId);
+  const look = workflowAgentLook(agent.state, wait);
+  return (
+    <WorkStatusRow
+      className="ps-8"
+      leading={<StateGlyph icon={look.icon} color={look.color} />}
+      label={agent.label}
+      labelDir="auto"
+      tooltip={agent.error ?? agent.preview}
+      onClick={onOpen}
+      ariaLabel={[t('chat.workStatus.workflow.openAgent', { name: agent.label }), t(look.labelKey)].join('. ')}
+      value={wait || agent.state === 'failed' || agent.replayed ? (
+        <WorkStatusValue tone={wait ? 'warning' : agent.state === 'failed' ? 'error' : 'muted'}>
+          {wait || agent.state === 'failed' ? t(look.labelKey) : t('chat.workflow.agent.reused')}
+        </WorkStatusValue>
+      ) : null}
+    />
+  );
+};
 
 const runProgress = (run: WorkflowRun): string | null => {
   const phase = groupWorkflowAgentsByPhase(run).find((group) => group.title === run.currentPhase && group.agents.length > 0);
@@ -114,28 +136,6 @@ export const WorkStatusWorkflowsSection: React.FC<Props> = ({ sessionId, directo
     return null;
   };
 
-  const agentRow = (agent: WorkflowAgent) => {
-    const look = workflowAgentLook(agent.state);
-    const sessionOf = agent.sessionId;
-    return (
-      <WorkStatusRow
-        key={agent.key}
-        className="ps-8"
-        leading={<StateGlyph icon={look.icon} color={look.color} />}
-        label={agent.label}
-        labelDir="auto"
-        tooltip={agent.error ?? agent.preview}
-        onClick={sessionOf ? () => openChildSession(sessionOf, agent.label) : undefined}
-        ariaLabel={[t('chat.workStatus.workflow.openAgent', { name: agent.label }), t(look.labelKey)].join('. ')}
-        value={agent.state === 'failed' || agent.replayed ? (
-          <WorkStatusValue tone={agent.state === 'failed' ? 'error' : 'muted'}>
-            {agent.state === 'failed' ? t(look.labelKey) : t('chat.workflow.agent.reused')}
-          </WorkStatusValue>
-        ) : null}
-      />
-    );
-  };
-
   return (
     <WorkStatusCollapsibleSection
       id={SECTION_ID}
@@ -169,7 +169,10 @@ export const WorkStatusWorkflowsSection: React.FC<Props> = ({ sessionId, directo
                       <WorkStatusValue tone="muted">{`${phase.done}/${phase.agents.length}`}</WorkStatusValue>
                     ) : null}
                   />
-                  {phase.agents.map(agentRow)}
+                  {phase.agents.map((agent) => {
+                    const sessionOf = agent.sessionId;
+                    return <AgentStatusRow key={agent.key} agent={agent} onOpen={sessionOf ? () => openChildSession(sessionOf, agent.label, agent.directory) : undefined} />;
+                  })}
                 </React.Fragment>
               )) : null}
             </React.Fragment>

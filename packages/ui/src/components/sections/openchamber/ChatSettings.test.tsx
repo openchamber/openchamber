@@ -23,7 +23,7 @@ const runtimeCtx = {
   isLinux: false,
   routingAvailable: false,
   enterpriseMode: false,
-  jevBlockedByEnterprise: false,
+  jevBlockedByEnterprise: false, accountsAvailable: false,
 };
 
 describe('ChatSettings', () => {

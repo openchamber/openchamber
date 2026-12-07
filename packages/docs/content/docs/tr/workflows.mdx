@@ -96,6 +96,12 @@ Betik başka bir model belirtmedikçe iş akışındaki her agent oturumunuzun m
 
 Aynı anda en fazla 8 agent çalışır ve bir çalıştırma tüm denemeleri boyunca en fazla 200 agent başlatır.
 
+## Ajanları başka makinelerde çalıştırma
+
+[Makineyi ekleyin](/tr/remote-instances/) ve [projeyi orada hazırlayın](/tr/projects-on-machines/). `agent(prompt, { target: { kind: 'node', node: 'studio' } })` çağrısında **Makineler** bölümündeki adı kullanın. `target: { kind: 'auto' }`, ajanlar için en çok boş yeri olan uygun makineyi seçer. Bu bilgisayar da seçilebilir. Bu yöntem **Otomatik makine seçimi** olarak adlandırılır.
+
+Dosya yollarını projeye göre yazın. **İlerleme** bölümünde ajanın nerede çalıştığı görünür. `forkFrom` ile `target` kullanmayın; çatallanan oturum ilk ajanın makinesinde çalışır.
+
 ## İş akışları paneli
 
 Sağ raydaki **İş akışları** paneli projenin tüm iş akışlarını gösterir. Liste sizi bekleyen çalıştırmalarla (bir onay ya da bir soru) ve çalışmakta olan çalıştırmalarla başlar, ardından kaydedilmiş iş akışlarınız, sonra da geçmiş gelir. Geçmiş iş akışına göre gruplanır; her birinin en yeni beş çalıştırması görünür, geri kalanı için **Daha fazla göster** vardır. OpenChamber her iş akışının tamamlanmış son 500 çalıştırmasını saklar ve o iş akışının daha eski tamamlanmış çalıştırmalarını siler; hâlâ çalışan, sizi bekleyen veya raporu henüz oturumuna ulaşmamış çalıştırmalar asla silinmez. Arama bir çalıştırmayı adına, oturumuna, agent'larına, sorularına, günlük satırlarına ya da sonucuna göre bulur. Geniş bir panelde liste solda kalır ve liste düğmesi onu gizler; dar bir panelde liste ayrı bir ekrandır ve ok sizi ona geri götürür.

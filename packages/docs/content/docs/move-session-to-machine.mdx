@@ -1,0 +1,16 @@
+---
+title: Move a Session to Another Machine
+description: Continue a session and its uncommitted work on another computer.
+---
+
+# Move a Session to Another Machine
+
+Move an idle project session to a [machine you've added](/remote-instances/).
+
+1. Open the session's menu and select **Move to ›**. Pick a computer under **Other machines**. If the project is missing there, [set it up](/projects-on-machines/) when prompted.
+2. Review the destination checkout and the files that will go along. If OpenChamber asks you to push the branch first, review **Push to origin** in the dialog.
+3. Select **Move**, then **Open it** to continue on the other computer.
+
+The conversation and uncommitted changes to tracked files come along. New, untracked files go only over a private connection such as HTTPS, SSH or the [Private Relay](/private-relay/). If those files can't go over the current connection, the dialog lists them and blocks the move. Use a supported connection and try again. The original files and changes stay on the source computer.
+
+The original conversation stays readable but leaves **In work**. Its message box says **This session moved to** the destination and offers **Open on** that machine. Continue the conversation there.

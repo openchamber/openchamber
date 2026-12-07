@@ -1,0 +1,17 @@
+---
+title: Usar um projeto em outra máquina
+description: Prepare um projeto Git em outra máquina uma vez ou mantenha-o atualizado.
+---
+
+# Usar um projeto em outra máquina
+
+1. No menu do projeto, escolha **Usar em uma máquina…** e selecione a [máquina](/pt-br/remote-instances/).
+2. Use uma cópia de trabalho existente ou deixe o OpenChamber clonar o repositório com as credenciais Git dessa máquina.
+3. Para uma preparação única, deixe **Manter atualizado** desativado. Ao ativar, a máquina busca atualizações do Git regularmente e antes de cada nova sessão. Novas sessões começam em um [worktree](/pt-br/worktrees/) próprio a partir da versão atual da branch padrão.
+4. Selecione os arquivos ignorados pelo Git que deseja levar, como `.env`, e confirme no botão com o nome da máquina.
+
+Quando o projeto estiver pronto, você pode iniciar uma sessão lá ou [mover uma sessão existente](/pt-br/move-session-to-machine/).
+
+Só são copiados os arquivos adicionais selecionados que o Git ignora e não rastreia. Eles passam por HTTPS, SSH ou [Private Relay](/pt-br/private-relay/). Nunca passam pela rede em HTTP sem criptografia. Arquivos existentes são preservados. As atualizações do Git não voltam a copiar arquivos ignorados.
+
+Para parar de atualizar um projeto, abra **Configurações → Máquinas**, expanda a linha da máquina e selecione a opção do projeto para parar de mantê-lo atualizado. A cópia de trabalho e as sessões ficam na máquina.

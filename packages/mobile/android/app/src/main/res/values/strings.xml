@@ -19,4 +19,8 @@
     <string name="widget_open_to_sync">Open OpenChamber to sync</string>
     <string name="widget_refresh">Refresh</string>
     <string name="widget_new_session">New session</string>
+    <string name="enrolment_push_title">Add this new device?</string>
+    <string name="enrolment_push_body">Add %1$s to your account?</string>
+    <string name="page_push_title">New page</string>
+    <string name="page_push_body">%1$s sent you a page</string>
 </resources>

@@ -7,56 +7,9 @@ import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { execFileSync } from 'node:child_process';
-import crypto from 'node:crypto';
-import { setTimeout as delay } from 'node:timers/promises';
-import { createSettingsRuntime } from '@openchamber/web/server/lib/settings/settings-runtime.js';
+import { readDesktopWindowsSync } from '@openchamber/web/server/lib/nodes/windows.js';
 
 import { ElectronSshManager } from './ssh-manager.mjs';
-
-test('an SSH host update preserves a concurrent server settings save', async () => {
-  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'oc-ssh-settings-'));
-  const settingsFilePath = path.join(dir, 'settings.json');
-  const publishing = Promise.withResolvers();
-  const release = Promise.withResolvers();
-  const runtime = createSettingsRuntime({
-    fsPromises: {
-      ...fsp,
-      async rename(from, to) {
-        if (to === settingsFilePath) {
-          publishing.resolve();
-          await release.promise;
-        }
-        return fsp.rename(from, to);
-      },
-    },
-    path,
-    crypto,
-    SETTINGS_FILE_PATH: settingsFilePath,
-    sanitizeProjects: () => [],
-    sanitizeSettingsUpdate: (settings) => settings,
-    mergePersistedSettings: (current, changes) => ({ ...current, ...changes }),
-    normalizeSettingsPaths: (settings) => ({ settings, changed: false }),
-  });
-  const ssh = new ElectronSshManager({ settingsFilePath });
-  const save = runtime.updateSettingsFromDisk((settings) => ({ ...settings, desktopLanAccessEnabled: true }));
-  let hostUpdate;
-  try {
-    await Promise.race([publishing.promise, save]);
-    hostUpdate = ssh.updateHostUrl('test', 'Test', 'http://localhost:3000');
-    const bypassedLock = await Promise.race([hostUpdate.then(() => true), delay(150, false)]);
-    release.resolve();
-    await Promise.all([save, hostUpdate]);
-    expect(bypassedLock).toBe(false);
-    expect(JSON.parse(await fsp.readFile(settingsFilePath, 'utf8'))).toMatchObject({
-      desktopLanAccessEnabled: true,
-      desktopHosts: [{ id: 'test' }],
-    });
-  } finally {
-    release.resolve();
-    await Promise.allSettled([save, hostUpdate]);
-    await fsp.rm(dir, { recursive: true, force: true });
-  }
-});
 
 const servers = [];
 const tempDirs = [];
@@ -585,13 +538,13 @@ printf '4321\\n'`);
     const token = await manager.issueClientToken(localUrl, 'ui-secret');
     await manager.updateHostRuntime('ssh-1', 'SSH Host', localUrl, token);
 
-    const settings = JSON.parse(fs.readFileSync(settingsFilePath, 'utf8'));
+    expect(fs.existsSync(settingsFilePath)).toBe(false);
     expect(loginPayload).toMatchObject({
       password: 'ui-secret',
       trustDevice: true,
       issueClientToken: true,
     });
-    expect(settings.desktopHosts).toEqual([{ id: 'ssh-1', label: 'SSH Host', url: localUrl, apiUrl: localUrl, clientToken: 'ssh-client-token' }]);
+    expect(readDesktopWindowsSync(path.join(tempDir, 'nodes')).hosts).toMatchObject([{ id: 'ssh-1', label: 'SSH Host', url: localUrl, apiUrl: localUrl, clientToken: 'ssh-client-token' }]);
   });
   test('leaves a settings file it cannot read as it was', async () => {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-ssh-manager-test-'));
@@ -601,7 +554,7 @@ printf '4321\\n'`);
     fs.writeFileSync(settingsFilePath, unreadable);
     const manager = new ElectronSshManager({ settingsFilePath, appVersion: '0.0.0-test', emit: () => undefined });
 
-    await expect(manager.setInstances({ instances: [] })).rejects.toThrow();
+    await manager.setInstances({ instances: [] });
     expect(fs.readFileSync(settingsFilePath, 'utf8')).toBe(unreadable);
   }, 15_000);
   test.skipIf(process.platform === 'win32')('finds the newest nvm npm that the SSH login shell does not have on PATH', async () => {

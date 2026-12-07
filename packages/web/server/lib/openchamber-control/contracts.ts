@@ -124,6 +124,7 @@ export interface ControlInput {
   awaitAnswer?: unknown;
   answerLater?: unknown;
   share?: unknown;
+  recipients?: unknown;
   reason?: unknown;
   placeholder?: unknown;
   program?: unknown;
@@ -154,6 +155,9 @@ export interface ControlInput {
   maxBytes?: unknown;
   folder?: unknown;
   parentId?: unknown;
+  target?: unknown;
+  remoteOwner?: unknown;
+  requireSlot?: unknown;
 }
 
 export interface ActionContext {

@@ -4,6 +4,25 @@ One directory per Settings page. `shared/` holds the page chrome and controls
 every page is built from; see `.agents/skills/settings-ui-patterns/SKILL.md` for
 which primitive to reach for.
 
+## Saved machine windows
+
+On desktop, a saved window keeps its usual switch action. Its row can also
+reconnect through the account: the account grant replaces the saved window
+credential and switches the current window to the machine. Retrying the hub
+connection renews a separate credential.
+
+### Why the connection dialogs start with a choice
+
+The Settings actions name the direction of the connection. The outgoing
+dialog keeps the three methods visible beside the selected form. The incoming
+dialog keeps the computer's pairing link separate from the phone's QR code;
+the empty-state phone action opens that same dialog with Phone selected.
+Only the selected form is mounted.
+
+The concurrent session limit is separate from the opt-in for auto machine
+selection because workflows can send agents to a specific machine. A linked
+machine without live slot data shows the limit action as unavailable.
+
 ## Autosave on the OpenCode configuration pages
 
 `agents/`, `commands/`, `skills/`, `mcp/`, `plugins/` and `behavior/` edit files
@@ -1132,6 +1151,7 @@ that deletes the tunnels the page never read.
 - Pairing auto-close requires successful reads that first see the session and later see it disappear. Failure retains the list; only a matching redeemed client produces a success notification.
 - Device labels name this server's device-list entry; exported connection labels name the issuing server. Dense pairing payloads use high-resolution QR output with low error correction.
 - LAN availability comes from the server bind address, with browser-origin guessing only after read failure. Publishing a remote server to its network requires its UI password.
+- Machine links let the browser try LAN addresses without guessing its network. Link-local addresses are unavailable, and loopback links require a browser on the hub computer; the Capacitor app's local page does not identify its hub.
 - Only reconnecting SSH status runs the stuck-state clock. Saved-host probes run per list identity, hidden pages pause polling and relay-conflict failures retain the last state.
 - A running tunnel's port belongs to its identity, so changing the configured port requires a different tunnel even if its mode is unchanged.
 

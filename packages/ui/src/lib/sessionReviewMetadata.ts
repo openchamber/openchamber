@@ -11,7 +11,7 @@ type OpenChamberMetadata = {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   Boolean(value && typeof value === 'object' && !Array.isArray(value));
 
-export const getSessionMetadata = (session: Session | null | undefined): SessionMetadataRecord => (
+export const getSessionMetadata = (session: Pick<Session, 'metadata'> | null | undefined): SessionMetadataRecord => (
   session?.metadata ?? {}
 );
 
@@ -25,12 +25,12 @@ export const getReviewSessionID = (session: Session | null | undefined): string 
   return typeof value === 'string' && value.trim().length > 0 ? value : null;
 };
 
-export const getOriginalSessionID = (session: Session | null | undefined): string | null => {
+export const getOriginalSessionID = (session: Pick<Session, 'metadata'> | null | undefined): string | null => {
   const value = getOpenChamberMetadata(getSessionMetadata(session)).originalSessionID;
   return typeof value === 'string' && value.trim().length > 0 ? value : null;
 };
 
-export const isReviewSession = (session: Session | null | undefined): boolean =>
+export const isReviewSession = (session: Pick<Session, 'metadata'> | null | undefined): boolean =>
   getOpenChamberMetadata(getSessionMetadata(session)).kind === 'review' && Boolean(getOriginalSessionID(session));
 
 export const withReviewSessionLink = (

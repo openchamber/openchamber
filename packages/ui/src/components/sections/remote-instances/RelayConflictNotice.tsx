@@ -32,7 +32,7 @@ export function RelayConflictNotice({ clientAuth }: { clientAuth: ClientAuthAPI 
   const separate = async () => {
     const confirmed = await confirm({
       title: t('settings.remoteInstances.clientAuth.relayConflict.confirmTitle'),
-      message: t('settings.remoteInstances.clientAuth.relayConflict.confirmMessage'),
+      message: t('settings.remoteInstances.clientAuth.relayConflict.confirmMessage', { action: t('settings.machines.devices.connectComputer') }),
       action: t('settings.remoteInstances.clientAuth.relayConflict.confirmAction'),
     });
     if (!confirmed) return;

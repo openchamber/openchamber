@@ -1,5 +1,6 @@
 import { REPORT_TOOL } from '../openchamber-control/actions.js';
 import { OPERATOR_CHILD_KIND } from '../session-lineage.js';
+import type { RemoteOwner } from '../session-lineage.js';
 import { asNonEmptyString } from '../shared/guards.js';
 import { hasMessage } from './contracts.js';
 import type { OpenCodeClient, SessionCreateInput } from '@opencode/client';
@@ -38,6 +39,12 @@ export const withoutOperatorChildRules = (permissions: SessionCreateInput['permi
 
 export const operatorChildMetadata = (parentSessionId: string) => ({ kind: OPERATOR_CHILD_KIND, parentID: parentSessionId });
 
+const remoteChildMetadata = ({ chosenByAuto, ...owner }: RemoteOwner) => {
+  const remoteOwner: Omit<RemoteOwner, 'chosenByAuto'> & { chosenByAuto?: true } = { ...owner };
+  if (chosenByAuto) remoteOwner.chosenByAuto = true;
+  return { kind: OPERATOR_CHILD_KIND, remoteOwner };
+};
+
 export interface CreateSessionOptions {
   client: OpenCodeClient;
   directory: string;
@@ -45,6 +52,9 @@ export interface CreateSessionOptions {
   titleByUser?: boolean;
   startedByExtension?: string | null;
   operatorParentId?: string | null;
+  remoteOwner?: RemoteOwner | null;
+  remoteHubLabel?: string | null;
+  chosenByAuto?: true;
   lead?: boolean;
   model?: { providerID: string; modelID: string } | null;
   variant?: string | null;
@@ -53,33 +63,57 @@ export interface CreateSessionOptions {
 type MutableCreateInput = { -readonly [Key in keyof SessionCreateInput]: SessionCreateInput[Key] };
 type SessionMetadata = NonNullable<SessionCreateInput['metadata']>;
 
-export const createSession = async ({ client, directory, title, titleByUser = false, startedByExtension = null, operatorParentId = null, lead = false, model, variant }: CreateSessionOptions) => {
+export const createSession = async ({ client, directory, title, titleByUser = false, startedByExtension = null, operatorParentId = null, remoteOwner = null, remoteHubLabel = null, chosenByAuto, lead = false, model, variant }: CreateSessionOptions) => {
   const input: MutableCreateInput = { location: { directory } };
   if (model) {
     const selectedModel = { providerID: model.providerID, id: model.modelID };
     input.model = variant ? { ...selectedModel, variant } : selectedModel;
   }
-  const openchamberMetadata: { -readonly [Key in keyof SessionMetadata]: SessionMetadata[Key] } = operatorParentId ? operatorChildMetadata(operatorParentId) : {};
+  const ownerId = operatorParentId ?? remoteOwner?.sessionId ?? null;
+  const openchamberMetadata: { -readonly [Key in keyof SessionMetadata]: SessionMetadata[Key] } = operatorParentId
+    ? operatorChildMetadata(operatorParentId)
+    : remoteOwner ? remoteChildMetadata(remoteOwner) : {};
   if (title) {
     input.title = title;
     if (titleByUser) openchamberMetadata.workTitle = { title, by: 'user' };
   }
   if (startedByExtension) openchamberMetadata.startedByExtension = startedByExtension;
+  if (chosenByAuto) openchamberMetadata.chosenByAuto = true;
   if (lead) openchamberMetadata.lead = { at: Date.now() };
   if (Object.keys(openchamberMetadata).length > 0) input.metadata = { openchamber: openchamberMetadata };
-  if (operatorParentId) input.permissions = OPERATOR_CHILD_RULES;
+  if (ownerId) input.permissions = OPERATOR_CHILD_RULES;
   const session = await client.session.create(input);
   const sessionID = asNonEmptyString(session?.id);
   if (!sessionID) throw new Error('failed to create session');
-  if (operatorParentId) await admitOperatorChildNote(client, sessionID, operatorParentId);
+  if (ownerId) await admitOperatorChildNote(client, sessionID, ownerId, remoteOwner && !operatorParentId ? { directory, hubLabel: remoteOwner.hubLabel } : null);
+  else if (remoteHubLabel !== null) await admitRemotePlaceNote(client, sessionID, { directory, hubLabel: remoteHubLabel });
   return sessionID;
 };
 
-export const admitOperatorChildNote = async (client: OpenCodeClient, sessionID: string, parentSessionId: string) => {
+export const remoteChildPlaceNote = ({ directory, hubLabel }: { directory: string; hubLabel: string }) => {
+  const owner = hubLabel.trim() || 'another computer';
+  return `Your working directory on this computer is ${JSON.stringify(directory)}. Work there and resolve relative paths from that directory. The agent that started you runs on ${owner}. Hub paths, including /nodes/ directory keys, are not local paths here; find the corresponding files under your working directory.`;
+};
+
+const admitRemotePlaceNote = async (client: OpenCodeClient, sessionID: string, place: { directory: string; hubLabel: string }) => {
   try {
     await client.session.synthetic({
       sessionID,
-      text: OPERATOR_CHILD_NOTE,
+      text: remoteChildPlaceNote(place),
+      description: "Part of another session's work",
+      metadata: { source: OPERATOR_CHILD_NOTE_SOURCE },
+      resume: false,
+    });
+  } catch (error) {
+    console.warn(`[OpenChamberSessions] could not tell ${sessionID} where it works:`, (hasMessage(error) ? error.message : undefined) ?? error);
+  }
+};
+
+export const admitOperatorChildNote = async (client: OpenCodeClient, sessionID: string, parentSessionId: string, remotePlace: { directory: string; hubLabel: string } | null = null) => {
+  try {
+    await client.session.synthetic({
+      sessionID,
+      text: remotePlace ? `${OPERATOR_CHILD_NOTE}\n\n${remoteChildPlaceNote(remotePlace)}` : OPERATOR_CHILD_NOTE,
       description: "Part of another session's work",
       metadata: { source: OPERATOR_CHILD_NOTE_SOURCE, parentSessionID: parentSessionId },
       resume: false,

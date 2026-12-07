@@ -28,6 +28,14 @@ keeping them apart keeps an agent mistake out of the user's notes.
 
 ## Invariants
 
+`importEntry` inserts, replaces, or removes a known ID under the memory
+scope's write lock. It checks the incoming revision inside the lock, keeps
+imported timestamps, and uses the ordinary atomic document writer. It refuses
+an insert into a full scope. `readSyncEntries` signals incomplete entries so
+sync cannot infer deletions from sanitization. The post-write subscription
+carries a user hint for HTTP edits and undo; agent and sync writes carry no
+hint.
+
 - An unreadable feature setting keeps both actions and routes closed, because
   failure to read consent cannot expose a store the user may have disabled.
 - A store that cannot be read is a failure, never an empty store (`read`).

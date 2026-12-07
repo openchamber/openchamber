@@ -41,11 +41,26 @@ test('the page sums up, lists what waits first, and asks before marking everythi
   const { I18nProvider } = await import('@/lib/i18n');
   const { TooltipProvider } = await import('@/components/ui/tooltip');
   const { useGlobalSessionsStore } = await import('@/stores/useGlobalSessionsStore');
+  const { useDirectoryStore } = await import('@/stores/useDirectoryStore');
+  const { useUIStore } = await import('@/stores/useUIStore');
   const { useGlobalBlockingRequestsStore } = await import('@/sync/global-blocking-requests');
+  const { useReceivedPagesStore } = await import('@/components/chat/sharePages/received/receivedPagesStore');
+  const { useNodesStore, parseNodeMarks } = await import('@/lib/locations/nodes-store');
   const { OverviewPage } = await import('./OverviewView');
 
+  const ISLAND = 'a1b2c3d4e5f6';
+  const machineRepo = `/nodes/${ISLAND}/home/me/repo`;
+  useNodesStore.getState().applyMarks(parseNodeMarks([{
+    id: ISLAND, name: 'island', state: 'complete', conflicts: 0, reach: 'online', route: 'ssh', slots: null,
+    projects: [{ directory: machineRepo, path: '/home/me/repo', name: 'repo', identity: null, hubProjectDirectory: '/repo' }],
+  }]) ?? []);
+  const read = { idle: NOW - 2 * HOUR, viewed: NOW - HOUR };
+  const movedTo = { nodeId: ISLAND, machine: 'island', sessionId: 'moved-copy', directory: '/home/me/repo', key: machineRepo, at: NOW };
   const hint = inWork({ work: { state: 'open', openedAt: 1, suggestDoneAt: NOW } });
   useGlobalSessionsStore.getState().applySnapshot([
+    // A session moved to a machine stays here as a pointer; only its copy there is in work.
+    session('moved-here', 'Pointer left behind', read, inWork({ movedTo })),
+    { ...session('moved-copy', 'Moved on', read, inWork()), directory: machineRepo },
     session('asking', 'Fix relay reconnect'),
     session('finished', 'Usage stats', { idle: NOW - HOUR, viewed: 0 }, inWork()),
     session('done-a', 'Release notes', { idle: NOW - 2 * HOUR, viewed: NOW - 2 * HOUR }, hint),
@@ -55,6 +70,14 @@ test('the page sums up, lists what waits first, and asks before marking everythi
   useGlobalBlockingRequestsStore.setState({
     bySession: new Map([['asking', { directory: '/repo', permissions: [], forms: [{ id: 'f', sessionID: 'asking', title: 'Which branch?' }], pages: [] }]]),
   });
+  const waitingPage = {
+    receivedId: 'ra_plan', shareId: 'share', host: 'share.openchamber.dev', title: 'Migration plan',
+    status: 'open' as const, kind: 'plan', opened: true, wantsAnswer: true, expiresAt: null, attemptsLeft: null,
+    createdAt: NOW - 2 * HOUR, answer: null, via: 'account' as const,
+    sender: { label: 'Alex', contact: 'confirmed' as const, safetyCode: '', previousSafetyCode: null, accountId: null, root: null },
+  };
+  const originalPages = useReceivedPagesStore.getState();
+  useReceivedPagesStore.setState({ pages: [waitingPage], waitingForAnswer: [waitingPage] });
 
   const container = document.createElement('div');
   document.body.appendChild(container);
@@ -63,6 +86,8 @@ test('the page sums up, lists what waits first, and asks before marking everythi
     act(() => root.unmount());
     globalThis.fetch = originalFetch;
     useGlobalBlockingRequestsStore.setState({ bySession: new Map() });
+    useReceivedPagesStore.setState(originalPages);
+    useNodesStore.getState().resetForRuntimeSwitch();
   };
 
   await act(async () => root.render(
@@ -76,7 +101,7 @@ test('the page sums up, lists what waits first, and asks before marking everythi
   ));
 
   const text = container.textContent ?? '';
-  expect(text).toContain('2 need you');
+  expect(text).toContain('3 need you');
   expect(text).toContain('2 look done');
   // The question a session waits on is named under its title.
   expect(text).toContain('Which branch?');
@@ -86,6 +111,30 @@ test('the page sums up, lists what waits first, and asks before marking everythi
   // An unread end wears the sidebar's unread mark instead of a word.
   expect(container.querySelectorAll('[data-session-activity-indicator="unread"]').length).toBe(1);
   expect(text).not.toContain('Not in work');
+  expect(text).not.toContain('Pointer left behind');
+  const copyRow = [...container.querySelectorAll('button')].find((button) => button.textContent?.includes('Moved on'))?.parentElement;
+  expect(copyRow?.textContent).toContain('island');
+  const pageRow = [...container.querySelectorAll('button')].find((button) => button.textContent?.includes('Migration plan'));
+  expect(pageRow?.parentElement?.textContent).toContain('From Alex');
+  expect(pageRow?.parentElement?.textContent).toContain('2h');
+  const directory = useDirectoryStore.getState().currentDirectory;
+  const contextPanels = useUIStore.getState().contextPanelByDirectory;
+  await act(async () => {
+    useDirectoryStore.setState({ currentDirectory: '/repo' });
+    pageRow!.click();
+  });
+  const pageTab = useUIStore.getState().contextPanelByDirectory['/repo']?.tabs.find((tab) => tab.mode === 'pages');
+  expect([pageTab?.targetPath, pageTab?.label]).toEqual([waitingPage.receivedId, 'Migration plan']);
+  await act(async () => {
+    useDirectoryStore.setState({ currentDirectory: directory });
+    useUIStore.setState({ contextPanelByDirectory: contextPanels });
+  });
+  await act(async () => useReceivedPagesStore.setState({
+    pages: [{ ...waitingPage, answer: { summary: 'Approved', submittedAt: NOW } }],
+    waitingForAnswer: [],
+  }));
+  expect(container.textContent).not.toContain('Migration plan');
+  expect(container.textContent).toContain('2 need you');
 
   const markAll = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Mark all done');
   expect(markAll).toBeDefined();

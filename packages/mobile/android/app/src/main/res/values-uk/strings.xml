@@ -13,4 +13,8 @@
     <string name="widget_open_to_sync">Відкрийте OpenChamber, щоб синхронізувати</string>
     <string name="widget_refresh">Оновити</string>
     <string name="widget_new_session">Нова сесія</string>
+    <string name="enrolment_push_title">Додати цей новий пристрій?</string>
+    <string name="enrolment_push_body">Додати %1$s до вашого облікового запису?</string>
+    <string name="page_push_title">Нова сторінка</string>
+    <string name="page_push_body">%1$s надсилає вам сторінку</string>
 </resources>

@@ -2,6 +2,8 @@ import { sessionKeyFor, withHashedSessionKeys } from './session-key.js';
 import { hasStatusCode, isJsonObject, isMissingFile, isNumber, isSessionRecords, isString } from './inputs.js';
 import type { JsonValue, PushSettings, SessionRecords } from './contracts.js';
 import type { UpdateSettingsFromDisk } from '../settings/settings-write-queue.js';
+import { beforePushDeadline } from './push-deadline.js';
+import type { PushDeadline } from './push-deadline.js';
 
 interface PushStore {
   version: number;
@@ -271,7 +273,7 @@ export const createPushRuntime = (deps: PushDependencies) => {
     });
   };
 
-  const sendPushToSubscription = async <Payload>(sub: PushSubscription, payload: Payload) => {
+  const sendPushToSubscription = async <Payload>(sub: PushSubscription, payload: Payload, deadline: PushDeadline) => {
     await ensurePushInitialized();
     const body = JSON.stringify(payload);
 
@@ -285,18 +287,21 @@ export const createPushRuntime = (deps: PushDependencies) => {
 
     try {
       const webPush = await loadWebPush();
+      if (!beforePushDeadline(deadline)) return false;
       await webPush.sendNotification(pushSubscription, body);
+      return true;
     } catch (error) {
       const statusCode = hasStatusCode(error) ? error.statusCode : null;
       if (statusCode === 410 || statusCode === 404) {
         await removePushSubscriptionFromAllSessions(sub.endpoint);
-        return;
+        return false;
       }
       console.warn('[Push] Failed to send notification:', error);
+      return false;
     }
   };
 
-  const sendPushToAllUiSessions = async <Payload>(payload: Payload, options: { requireNoSse?: boolean } = {}) => {
+  const sendPushToAllUiSessions = async <Payload>(payload: Payload, options: { requireNoSse?: boolean } & PushDeadline = {}) => {
     const requireNoSse = options.requireNoSse === true;
     const store = await readPushSubscriptionsFromDisk();
     const invalidSessionKeys = await getInvalidSessionKeys();
@@ -315,13 +320,14 @@ export const createPushRuntime = (deps: PushDependencies) => {
       }
     }
 
-    await Promise.all(Array.from(subscriptionsByEndpoint.values()).map(async (sub) => {
+    const sent = await Promise.all(Array.from(subscriptionsByEndpoint.values()).map(async (sub) => {
       if (requireNoSse) {
         const suppressed = isMobilePlatform(sub.platform) ? isAnyInteractiveClientVisible() : isAnyUiVisible();
-        if (suppressed) return;
+        if (suppressed) return false;
       }
-      await sendPushToSubscription(sub, payload);
+      return sendPushToSubscription(sub, payload, options);
     }));
+    return sent.includes(true);
   };
 
   const MOBILE_PLATFORMS = new Set(['ios', 'android']);

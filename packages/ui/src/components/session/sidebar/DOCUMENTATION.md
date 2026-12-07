@@ -242,9 +242,14 @@ display can be all projects or one selected project; Chats, Pinned and In work
 keep their global scope. Rows that span projects are labelled "project · branch"
 through `resolveSidebarSessionLocations` (live root branch included). A
 session of an isolated space has the space's name where the branch goes and
-`inSpace` set on its location, so the zone rows of the desktop and the phone
+`place: 'space'` on its location, so the zone rows of the desktop and the phone
 mark it with the container icon the space's group carries, never with the
-branch icon. The phone lists the same rows (see The phone). VS Code excludes
+branch icon. A session on another machine has the machine's name there and
+`place: 'machine'`, marked with the computer icon; the place comes from the
+session's own folder. A one-line zone row has no second line
+for the name, so the place icon sits in the row's lead slot (where a chevron or
+a lead's avatar would sit, which win over it), named in its tooltip ("Machine:
+<name>"). The phone lists the same rows (see The phone). VS Code excludes
 worktrees and, when a workspace folder is open, managed Chats. Empty VS Code
 windows show Chats. Folder windows retain their workspace-scoped grouped list
 and inline archived buckets. In empty windows the archived toggle shows a Chats
@@ -1215,6 +1220,29 @@ the section: the rule is the section's own ("Also show in work under
 projects" keeps it in the folder as well). The folder then reads as empty, with no
 chevron, while its saved collapse stays and its delete dialog counts the members.
 
+## Sessions of the account's other machines
+
+A folder or a pin can name a session that lives on another machine of the
+account: folders are shared through account sync, and each machine reports the
+title and pin of its own filed and pinned sessions
+(`web/server/lib/session-folders/DOCUMENTATION.md`, `machineSessions`). The
+folder store keeps that report per scope (`remoteSessions`,
+`lib/sessionFolders/remoteSessions.ts`), and the row model draws a
+`remote-session` row for it. The folder draws unclaimed members without a
+local row and counts their membership even when another section claims them.
+Pinned draws plain pins the server does not list. For a cached pin whose
+machine is offline, a report from that same machine replaces its usual row
+in place, so the cached session does not open. The row shows the title,
+computer icon and machine name. A cached title from the matched machine wins
+over the reported one. The `nodes` mark matched by `serverId` decides whether
+the row is enabled. A click on an online row looks up the session directly on
+that machine; an offline row keeps its title and cannot be opened. The phone
+closes the sidebar once selection succeeds.
+
+Pin lists, moving and unpinning such a row are not offered on the row: a pin is
+written on the machine that holds the session, so it changes from the session's
+own row once the machine is reachable here, or on that machine.
+
 ## Locations and detailed rows
 
 - `worktreeIndex.ts` is the shared worktree index (normalized keys,
@@ -2089,3 +2117,33 @@ from about 420 to 285 ms; time in tasks over 50 ms fell by 37 percent. What
 still rebuilds the derived indexes at a turn's start and end is the ordering
 store: a session going active and settling again publishes new ranks, and
 group order reads those ranks too.
+
+## Machines
+
+The Projects tree lists only registered projects. A matching machine checkout has
+an "On <machine>" group under its project, even before it has sessions. If the
+preferred hub checkout is gone, the first registered match in the machine mark
+owns the group. A checkout without a registered match has no project or group
+row. It remains visible in Settings → Machines.
+
+The group is a disclosure, so using its header keeps the current conversation
+and draft. Its root sessions still count as individual works in In work and the
+time list. Linked worktree works keep their identity and display inside the
+checkout group in the project tree. Ownership prefers the checkout the machine
+lists the worktree under and then uses an unambiguous project id learned from
+sessions on that machine. Each session retains its own directory for requests.
+
+A session of another server (a space or a machine) is always a known session
+of the sidebar list (`list/sessionCollection.ts` asks `upstreamKeyOf`): its
+folder is never a registered project of this computer, so the registered-folder
+filter would otherwise drop every machine session before ownership sees it.
+
+A machine that is offline keeps the checkout label with an offline suffix and
+uses the existing read-only session behavior. VS Code shows no machine groups.
+
+### Why Settings opens the group in the project tree
+
+The action locates a checkout rather than choosing a session. It shows the
+project tree, unfolds the checkout and its ancestors, and scrolls the shared
+sidebar list to the header without selecting a session or opening a draft.
+

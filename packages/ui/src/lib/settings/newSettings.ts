@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import type { SettingsPageSlug } from './metadata';
+import { useOpenChamberAccountStore } from '@/stores/useOpenChamberAccountStore';
 import { getAvailableSettingsAnchorPages, SETTINGS_ANCHOR_PAGES, type SettingsSearchAvailabilityContext } from './search';
 
 const STORAGE_KEY = 'openchamber.settings.newBadgeSeen.v1';
@@ -62,12 +63,18 @@ const resolveState = (): NewSettingsBadgeState => {
   return state;
 };
 
-export const isNewSetting = (anchorId: string): boolean => resolveState().newAnchors.has(anchorId);
+const isUnannounced = (anchorId: string): boolean => {
+  if (SETTINGS_ANCHOR_PAGES.get(anchorId) !== 'account') return false;
+  const status = useOpenChamberAccountStore.getState().status;
+  return !(status?.available && status.production);
+};
+
+export const isNewSetting = (anchorId: string): boolean => resolveState().newAnchors.has(anchorId) && !isUnannounced(anchorId);
 
 export const getNewSettingPages = (ctx: SettingsSearchAvailabilityContext): SettingsPageSlug[] => {
   const pending = resolveState().pendingAnchors;
   return [...new Set([...getAvailableSettingsAnchorPages(ctx)]
-    .filter(([anchorId]) => pending.has(anchorId))
+    .filter(([anchorId]) => pending.has(anchorId) && !isUnannounced(anchorId))
     .map(([, page]) => page))];
 };
 

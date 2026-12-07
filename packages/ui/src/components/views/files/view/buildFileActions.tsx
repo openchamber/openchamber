@@ -35,7 +35,7 @@ export function buildFileActions({ clipboard, fileAssets, fileKinds, tabs, copyP
     };
 
     const fileActions: ToolbarGroup = [
-      isDesktopLocalOriginActive() && {
+      isDesktopLocalOriginActive() && openInAppMenuItems !== null && {
         id: 'open-in-app',
         label: t('filesView.editor.openInDesktopApp'),
         icon: 'external-link',

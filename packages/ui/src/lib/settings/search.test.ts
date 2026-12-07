@@ -24,10 +24,34 @@ const runtimeCtx = {
   isLinux: false,
   routingAvailable: false,
   enterpriseMode: false,
-  jevBlockedByEnterprise: false,
+  jevBlockedByEnterprise: false, accountsAvailable: false,
 };
 
 describe('settings search', () => {
+  test('finds the Machines list where it shows: on the desktop always, elsewhere when the server allows machines', () => {
+    for (const context of [
+      runtimeCtx,
+      { ...runtimeCtx, isMobile: true },
+      { ...runtimeCtx, isDesktop: true, remoteMachines: true },
+      { ...runtimeCtx, remoteMachines: false },
+      { ...runtimeCtx, isDesktop: true, remoteMachines: false },
+      { ...runtimeCtx, isVSCode: true, remoteMachines: true },
+    ]) {
+      const hubAvailable = !context.isVSCode && (!('remoteMachines' in context) || context.remoteMachines);
+      const listAvailable = hubAvailable || (!context.isVSCode && context.isDesktop === true);
+      for (const [query, id, available] of [
+        ['machines', 'machines.list', listAvailable],
+        ['ssh', 'machines.list', listAvailable],
+        ['instance', 'machines.list', listAvailable],
+        ['add machine', 'machines.add', listAvailable],
+        ['agent slots', 'machines.local-slots', hubAvailable],
+      ] as const) {
+        const results = buildSettingsSearchResults({ query, runtimeCtx: context, t, getPageTitle: (page) => page });
+        expect(results.some((result) => result.id === id && result.page === 'remote-instances')).toBe(available);
+      }
+    }
+  });
+
   test('finds the Chats defaults outside VS Code once the Chats root is known', async () => {
     const homeInfo = spyOn(opencodeClient, 'getFilesystemHomeInfo').mockResolvedValue({ home: '/home/me', chatsRoot: '/home/me/.config/openchamber/chats' });
     try {

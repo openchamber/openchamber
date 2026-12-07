@@ -96,6 +96,8 @@ operation contracts belong to the runtime APIs and source-control modules.
 - Conflict resolution uses prompts from the repository's project even for a
   temporary worktree. Failure to read those prompts leaves the dialog open
   without opening a session or filling its input.
+- Cherry-pick conflict prompts name the machine's own filesystem paths.
+  The prompt lookup and draft directory retain the machine's routing keys.
 
 ### Interaction and layout
 

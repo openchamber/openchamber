@@ -1,6 +1,6 @@
 ---
 title: Remote Access
-description: Fix tunnels, remote instances, and reaching OpenChamber from another device.
+description: Fix tunnels, machine connections, and access from another device.
 ---
 
 # Remote Access
@@ -14,9 +14,9 @@ When you can't reach OpenChamber from your phone or another machine, the fix dep
 
 ## Paired device won't connect
 
-- the QR code / pairing link is **single-use** — if it was already scanned (or expired), create a new one from **Add a device**
+- the QR code or pairing link is **single-use**. If it was used or expired, create a new one from **Use this computer from a phone or another computer**. Choose **Phone (QR code)** for a QR code.
 - if the device was paired with **Home network only**, it can't connect from outside that network — pair it again with **Anywhere**
-- for **Anywhere** pairing, check **Settings → Remote Instances → OpenChamber Relay** on the server: it should say **Connected**; if not, disable and re-enable it
+- if **Anywhere** is unavailable when creating a QR code, check for a relay notice under **Settings → Machines → Who can use this computer**
 - if a device was **revoked**, its token is gone for good — pair it again with a new QR code
 
 See [Connect a Device](/connect-devices/) and [Private Relay](/private-relay/) for how these connections work.
@@ -29,9 +29,9 @@ See [Connect a Device](/connect-devices/) and [Private Relay](/private-relay/) f
 
 See [Tunnels](/tunnels/) for the full setup.
 
-## Remote instance won't connect (desktop)
+## A machine won't connect
 
-When a [remote instance](/remote-instances/) stalls, OpenChamber names the step that failed:
+In **Settings → Machines**, use **Check again** to retry an offline machine or **Pair again** when access was revoked. For [an SSH connection](/ssh-hosts-proxying/) in the desktop app, the error names the step that failed:
 
 - **auth** — your SSH or UI password was rejected; re-enter it
 - **install / start** — OpenChamber couldn't set up or start the server on the remote machine; check that machine's requirements
@@ -43,5 +43,5 @@ If you put OpenChamber behind a reverse proxy and it loads oddly or won't connec
 
 ## Related
 
-- [Connect a Device](/connect-devices/) · [Private Relay](/private-relay/) · [Tunnels](/tunnels/) · [Remote Instances](/remote-instances/) · [Reverse Proxy](/reverse-proxy/)
+- [Connect a Device](/connect-devices/) · [Private Relay](/private-relay/) · [Tunnels](/tunnels/) · [Machines](/remote-instances/) · [Reverse Proxy](/reverse-proxy/)
 - [Security](/security/) — protect the UI before exposing it

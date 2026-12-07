@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { I18nKey, I18nParams } from '@/lib/i18n';
 import { editableCapabilities, resolveDiscoveredCapabilities } from './model-capabilities';
 import type { Model } from '@/lib/opencode/model';
 import type { CustomProviderIcon } from '@/lib/customProviderIcons';
@@ -19,9 +20,9 @@ const PROVIDER_ID_PATTERN = /^[a-z0-9][a-z0-9-_]*$/;
 const BASE_URL_PATTERN = /^https?:\/\//;
 const ENV_KEY_PATTERN = /^\{env:([^}]+)\}$/;
 
-export type CustomProviderTranslator = (
-  key: string,
-  vars?: Record<string, string | number | boolean>,
+type CustomProviderTranslator = (
+  key: I18nKey,
+  vars?: I18nParams,
 ) => string;
 
 type ModelVariantConfig = Model['variants'][number];

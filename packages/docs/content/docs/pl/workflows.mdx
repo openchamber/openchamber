@@ -96,6 +96,12 @@ Każdy agent w workflow działa na modelu Twojej sesji, chyba że skrypt wskazuj
 
 Jednocześnie pracuje najwyżej 8 agentów, a jedno uruchomienie startuje najwyżej 200 agentów łącznie we wszystkich próbach.
 
+## Uruchamianie agentów na innych maszynach
+
+[Dodaj maszynę](/pl/remote-instances/) i [przygotuj projekt](/pl/projects-on-machines/). W `agent(prompt, { target: { kind: 'node', node: 'studio' } })` użyj nazwy z sekcji **Maszyny**. `target: { kind: 'auto' }` wybiera maszynę z największą liczbą wolnych miejsc dla agentów. Może wybrać też ten komputer. To **Automatyczny wybór maszyny**.
+
+Podawaj ścieżki względem projektu. Widok postępu pokazuje, gdzie pracował agent. Pomiń `target` przy `forkFrom`, ponieważ kopia uruchamia się na maszynie pierwotnego agenta.
+
 ## Panel Workflowy
 
 Panel **Workflowy** na prawym pasku pokazuje wszystkie workflowy projektu. Jego lista zaczyna się od uruchomień, które czekają na Ciebie (zatwierdzenie albo pytanie), i uruchomień w trakcie pracy, potem są zapisane workflowy, a potem historia, pogrupowana według workflowu, z pięcioma najnowszymi uruchomieniami każdego i przyciskiem **Pokaż jeszcze** dla reszty. OpenChamber przechowuje 500 najnowszych zakończonych uruchomień każdego workflow i usuwa starsze zakończone uruchomienia tego workflow; uruchomienia, które jeszcze działają, czekają na Ciebie lub których raport nie dotarł jeszcze do sesji, nigdy nie są usuwane. Wyszukiwanie znajduje uruchomienie po nazwie, sesji, agentach, pytaniach, wierszach dziennika albo wyniku. W szerokim panelu lista zostaje po lewej, a przycisk listy ją ukrywa; w wąskim lista jest osobnym ekranem, a strzałka do niej wraca.

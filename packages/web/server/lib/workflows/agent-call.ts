@@ -1,18 +1,23 @@
 import crypto from 'node:crypto';
 
+import { parseWorkTarget } from '../nodes/delegation.js';
+import type { WorkTarget } from '../nodes/delegation.js';
+import { OpenChamberControlError } from '../openchamber-control/error.js';
 import { asNonEmptyString } from '../shared/guards.js';
 import type { JsonValue } from '../shared/json-values.js';
 import { isAgentOptions, isWorkflowSchema } from './contracts.js';
 import type { AgentOptions, Execution } from './contracts.js';
 import { MAX_CALL_NAME_LENGTH } from './sandbox.js';
 import type { WorkflowAgentCall } from './sandbox.js';
-import type { WorkflowAgent } from './store.js';
+import type { WorkflowAgent, WorkflowRun } from './store.js';
 
 export const contentHash = (value: JsonValue) => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0, 24);
 
 export const agentCallKey = ({ prompt, options, occurrence }: WorkflowAgentCall, forkFromSessionId: string | null) => (
   `${contentHash([prompt, options ?? {}, forkFromSessionId])}-${occurrence}`
 );
+
+export const agentTurnRequestId = (run: WorkflowRun, record: WorkflowAgent, turn: number) => contentHash([run.id, run.attempt, record.key, turn]);
 
 export const readAgentOptions = (raw: WorkflowAgentCall['options']) => {
   const source = isAgentOptions(raw) ? raw : {};
@@ -24,6 +29,14 @@ export const readAgentOptions = (raw: WorkflowAgentCall['options']) => {
   if (agent) options.agent = agent.trim();
   if (model) options.model = model.trim();
   if (isWorkflowSchema(source.schema)) options.schema = source.schema;
+  let target: WorkTarget | null;
+  try {
+    target = parseWorkTarget(source.target);
+  } catch (error) {
+    if (error instanceof OpenChamberControlError) throw new TypeError(String(error.message));
+    throw error;
+  }
+  if (target) options.target = target;
   for (const name of ['id', 'forkFrom'] as const) {
     if (source[name] === undefined) continue;
     const value = asNonEmptyString(source[name]);
@@ -53,3 +66,5 @@ export const seedCallNames = (named: Execution['named'], agents: readonly Workfl
     named.set(record.callName, { sessionId: record.state === 'completed' && record.sessionId ? record.sessionId : null, seeded: true });
   }
 };
+
+export const agentDirectory = (run: Pick<WorkflowRun, 'directory'>, record: Pick<WorkflowAgent, 'node'> | undefined) => record?.node?.directory ?? run.directory;

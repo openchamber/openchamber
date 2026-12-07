@@ -130,7 +130,6 @@ const LocalModelPicker = ({
     onSelect: (modelId: string) => void;
 }) => {
     const { t } = useI18n();
-    const tUnsafe = useCallback((key: string) => t(key as Parameters<typeof t>[0]), [t]);
     const [models, setModels] = useState<Map<string, DictationModelState>>(new Map());
     const [activeModelId, setActiveModelId] = useState<string | null>(null);
     const [requestingId, setRequestingId] = useState<string | null>(null);
@@ -231,16 +230,16 @@ const LocalModelPicker = ({
                                 <Radio
                                     checked={selected}
                                     onChange={() => onSelect(entry.id)}
-                                    ariaLabel={tUnsafe(entry.labelKey)}
+                                    ariaLabel={t(entry.labelKey)}
                                 />
                             </div>
                             <div className="min-w-0 flex-1 space-y-1">
-                                <div className="typography-ui-label truncate text-foreground" title={tUnsafe(entry.labelKey)}>
-                                    {tUnsafe(entry.labelKey)}
+                                <div className="typography-ui-label truncate text-foreground" title={t(entry.labelKey)}>
+                                    {t(entry.labelKey)}
                                 </div>
                                 {entry.badgeKey ? (
                                     <span className="inline-block rounded-full bg-[var(--status-success)]/15 px-2 py-px text-[0.625rem] font-medium text-[var(--status-success)]">
-                                        {tUnsafe(entry.badgeKey)}
+                                        {t(entry.badgeKey)}
                                     </span>
                                 ) : null}
                                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1">

@@ -20,10 +20,17 @@ import { normalizePath } from '../attachments/filePaths';
 import { CHAT_DRAFT_PROJECT_ID } from '@/lib/chatDirectories';
 import { useI18n } from '@/lib/i18n';
 import { getGitStatus } from '@/lib/gitApi';
-import { spaceIdOfLocation } from '@/lib/locations/location';
+import { nodeIdOfLocation, spaceIdOfLocation } from '@/lib/locations/location';
 import { traitsOf } from '@/lib/locations/traits';
 import { draftSpaceTarget, isSpaceCreationRequest, spaceOfCreationRequest } from '@/lib/spaces/space-creation-requests';
 import { spacesOfProject, useSpacesStore } from '@/lib/spaces/spaces-store';
+import { noteMachineWorktrees, useNodesStore, type NodeMark } from '@/lib/locations/nodes-store';
+import { keptMachineProject, machineDraftProjects, machineTargetOptions, sendFirstMachineOf, unavailableMachineOf } from './machineTargetOptions';
+import { useMachineWorktreeOptions } from './useMachineWorktreeOptions';
+import { openMachineWorkDialog } from '@/components/machine-work/machineWorkDialogState';
+import { isVSCodeRuntime } from '@/lib/desktop';
+
+const NO_MACHINES: ReadonlyMap<string, NodeMark> = new Map();
 import { useUIStore } from '@/stores/useUIStore';
 
 const BRANCHES_SWR_TTL_MS = 30_000;
@@ -62,6 +69,9 @@ export function useDraftTarget(enabled: boolean) {
         kind: 'chat',
     }), [t]);
     const projects = React.useMemo(() => [chatProject, ...configuredProjects], [chatProject, configuredProjects]);
+    const machineNodes = useNodesStore((state) => (isVSCodeRuntime() ? NO_MACHINES : state.nodes));
+    const machinesLoaded = useNodesStore((state) => !isVSCodeRuntime() && state.loaded);
+    const machineProjects = React.useMemo(() => machineDraftProjects(machineNodes, configuredProjects), [configuredProjects, machineNodes]);
     const activeProjectId = useProjectsStore((state) => state.activeProjectId);
     const setActiveProjectIdOnly = useProjectsStore((state) => state.setActiveProjectIdOnly);
     const newSessionDraft = useSessionUIStore((s) => s.newSessionDraft);
@@ -73,7 +83,7 @@ export function useDraftTarget(enabled: boolean) {
     const selectedDraftProject = React.useMemo(() => {
         if (newSessionDraft?.target === 'chat') return chatProject;
         const explicit = newSessionDraft?.selectedProjectId
-            ? projects.find((project) => project.id === newSessionDraft.selectedProjectId) ?? null
+            ? projects.find((project) => project.id === newSessionDraft.selectedProjectId) ?? machineProjects.get(newSessionDraft.selectedProjectId) ?? keptMachineProject(newSessionDraft.selectedProjectId, newSessionDraft.directoryOverride ?? null)
             : null;
         if (explicit) {
             return explicit;
@@ -87,7 +97,7 @@ export function useDraftTarget(enabled: boolean) {
         }
 
         return configuredProjects[0] ?? chatProject;
-    }, [activeProjectId, chatProject, configuredProjects, newSessionDraft?.selectedProjectId, newSessionDraft?.target, projects]);
+    }, [activeProjectId, chatProject, configuredProjects, machineProjects, newSessionDraft?.directoryOverride, newSessionDraft?.selectedProjectId, newSessionDraft?.target, projects]);
 
     const selectedDraftProjectPath = React.useMemo(
         () => selectedDraftProject?.kind === 'chat' ? null : normalizePath(selectedDraftProject?.path ?? null),
@@ -107,6 +117,7 @@ export function useDraftTarget(enabled: boolean) {
     const [isDiscoveringDraftBranches, setIsDiscoveringDraftBranches] = React.useState(false);
     const [dirtyDraftDirectory, setDirtyDraftDirectory] = React.useState<string | null>(null);
     const lastDraftTargetRefreshRef = React.useRef(0);
+    const [machineWorktreesRead, setMachineWorktreesRead] = React.useState(0);
 
     const refreshDraftWorktrees = React.useCallback(async (project: DraftTargetProject) => {
         if (project.kind === 'chat') {
@@ -158,6 +169,7 @@ export function useDraftTarget(enabled: boolean) {
 
         void fetchBranches(selectedDraftProjectPath, runtimeGit);
         void refreshDraftWorktrees(selectedDraftProject);
+        setMachineWorktreesRead((read) => read + 1);
     }, [
         enabled,
         fetchBranches,
@@ -282,6 +294,7 @@ export function useDraftTarget(enabled: boolean) {
         });
     }, [isolatedSpacesEnabled, selectedDraftProjectPath, spacesJourney, t]);
 
+
     const draftSpace = draftSpaceTarget(newSessionDraft?.pendingWorktreeRequestId, spacesJourney);
     const draftSpaceDirectory = draftSpace?.kind === 'ready' ? normalizePath(draftSpace.directory) : null;
     const selectedDraftDirectory = React.useMemo(
@@ -291,6 +304,20 @@ export function useDraftTarget(enabled: boolean) {
             ?? selectedDraftProjectPath,
         [draftSpaceDirectory, newSessionDraft?.bootstrapPendingDirectory, newSessionDraft?.directoryOverride, selectedDraftProjectPath],
     );
+
+    const machineBranchOptions = React.useMemo(
+        () => machineTargetOptions(machineNodes, selectedDraftProjectPath, selectedDraftDirectory, t('sessions.sidebar.grouping.machineUnnamed')),
+        [machineNodes, selectedDraftDirectory, selectedDraftProjectPath, t],
+    );
+
+    const machineWorktreeOptions = useMachineWorktreeOptions(
+        enabled && selectedDraftProject?.kind !== 'chat',
+        selectedDraftProject?.id ?? null,
+        machineBranchOptions,
+        `${machineWorktreesRead}\n${selectedDraftDirectory ?? ''}`,
+    );
+
+    const unavailableDraftMachine = unavailableMachineOf(machineNodes, machinesLoaded, selectedDraftDirectory, t('sessions.sidebar.grouping.machineUnnamed'));
 
     const selectedDraftDirectoryBootstrapPending = useWorktreeBootstrapPending(selectedDraftDirectory);
     const draftDirectoryNeedsFreshStatusRef = React.useRef<string | null>(null);
@@ -344,6 +371,7 @@ export function useDraftTarget(enabled: boolean) {
             newSessionDraft?.pendingWorktreeRequestId
             || selectedDraftDirectoryBootstrapPending
             || (pendingDirectory && pendingDirectory === selectedDraftDirectory)
+            || nodeIdOfLocation(selectedDraftDirectory) !== null
         );
     }, [newSessionDraft?.bootstrapPendingDirectory, newSessionDraft?.pendingWorktreeRequestId, newSessionDraft?.preserveDirectoryOverride, selectedDraftDirectory, selectedDraftDirectoryBootstrapPending]);
 
@@ -352,7 +380,7 @@ export function useDraftTarget(enabled: boolean) {
         if (projectRootBranchOption) {
             baseItems.push(projectRootBranchOption);
         }
-        baseItems.push(...worktreeBranchOptions, ...spaceBranchOptions);
+        baseItems.push(...worktreeBranchOptions, ...spaceBranchOptions, ...machineBranchOptions, ...machineWorktreeOptions);
 
         if (!selectedDraftDirectory) {
             return baseItems;
@@ -365,9 +393,9 @@ export function useDraftTarget(enabled: boolean) {
         }
         return [
             ...baseItems,
-            { value: selectedDraftDirectory, label: formatDirectoryName(selectedDraftDirectory) },
+            { value: selectedDraftDirectory, label: unavailableDraftMachine ?? formatDirectoryName(selectedDraftDirectory) },
         ];
-    }, [projectRootBranchOption, selectedDraftDirectory, shouldKeepMissingSelectedDraftDirectory, spaceBranchOptions, worktreeBranchOptions]);
+    }, [machineBranchOptions, machineWorktreeOptions, projectRootBranchOption, selectedDraftDirectory, shouldKeepMissingSelectedDraftDirectory, spaceBranchOptions, unavailableDraftMachine, worktreeBranchOptions]);
 
     const selectedDraftBranchLabel = React.useMemo(() => {
         if (newSessionDraft?.pendingWorktreeRequestId) {
@@ -391,8 +419,8 @@ export function useDraftTarget(enabled: boolean) {
         if (projectRootBranchOption?.value === selectedDraftDirectory) {
             return true;
         }
-        return [...worktreeBranchOptions, ...spaceBranchOptions].some((option) => option.value === selectedDraftDirectory);
-    }, [projectRootBranchOption?.value, selectedDraftDirectory, spaceBranchOptions, worktreeBranchOptions]);
+        return [...worktreeBranchOptions, ...spaceBranchOptions, ...machineBranchOptions, ...machineWorktreeOptions].some((option) => option.value === selectedDraftDirectory);
+    }, [machineBranchOptions, machineWorktreeOptions, projectRootBranchOption?.value, selectedDraftDirectory, spaceBranchOptions, worktreeBranchOptions]);
 
     React.useEffect(() => {
         if (!newSessionDraft?.open || !newSessionDraft?.preserveDirectoryOverride) {
@@ -448,6 +476,11 @@ export function useDraftTarget(enabled: boolean) {
         if (draft?.pendingWorktreeRequestId || draft?.bootstrapPendingDirectory) {
             return;
         }
+        const sendFirst = sendFirstMachineOf(directory);
+        if (sendFirst !== null) {
+            if (selectedDraftProject && draft) openMachineWorkDialog({ kind: 'use-project', directory: selectedDraftProject.path, label: draftProjectLabel ?? selectedDraftProject.path, machineId: sendFirst, next: { kind: 'draft', projectId: selectedDraftProject.id, draftId: draft.draftId } });
+            return;
+        }
         if (!selectedDraftProject) {
             return;
         }
@@ -455,12 +488,14 @@ export function useDraftTarget(enabled: boolean) {
             return;
         }
         releaseDraftDirectoryPin();
+        const machineWorktree = machineWorktreeOptions.find((option) => option.value === normalizePath(directory));
+        if (machineWorktree) noteMachineWorktrees(machineWorktree.root, [machineWorktree.value], 'chosen');
         setNewSessionDraftTarget({
             projectId: selectedDraftProject.id,
             directoryOverride: directory,
         }, { force: true });
         if (traitsOf(directory).isolated) useSessionUIStore.getState().setDraftPreserveDirectoryOverride(true);
-    }, [selectedDraftDirectory, selectedDraftProject, setNewSessionDraftTarget]);
+    }, [draftProjectLabel, machineWorktreeOptions, selectedDraftDirectory, selectedDraftProject, setNewSessionDraftTarget]);
     return {
         projects,
         selectedDraftProject,
@@ -473,6 +508,9 @@ export function useDraftTarget(enabled: boolean) {
         projectRootBranchOption,
         worktreeBranchOptions,
         spaceBranchOptions,
+        machineBranchOptions,
+        machineWorktreeOptions,
+        unavailableDraftMachine,
         draftBranchItems,
         shouldShowDraftBranchSelector,
         handleDraftProjectChange,

@@ -16,6 +16,7 @@ import { isServerOffline } from "@/lib/server-offline"
 import { spaceCreationStepSchema, spaceTaskTitleSchema, type SpaceTaskTitle } from "@/lib/spaces/spaces-api"
 import { workflowRunSchema } from "@/lib/workflows/model"
 import { syncDebug } from "./debug"
+import { readUpstreamStream, type UpstreamStream } from "./upstream-stream"
 import { countSyncPerformance } from "./performance-diagnostics"
 import { globalEventWsQuery, messageStreamHeartbeatIntervalMs } from "./message-stream-heartbeat"
 
@@ -46,7 +47,7 @@ export type EventPipelineInput = {
   onReconnect?: (details: { replayReset: boolean; replayed: boolean }) => void
   onDisconnect?: (reason: string) => void
   onTransportSwitch?: () => void
-  onSpaceStream?: (details: { spaceId: string; status: "connected" | "disconnected"; wasReady: boolean }) => void
+  onUpstreamStream?: (stream: UpstreamStream) => void
   onSpaceProgress?: (details: SpaceProgress) => void
   onSpaceTaskTitle?: (spaceId: string, taskTitle: SpaceTaskTitle | null) => void
   onSpaceSetup?: (spaceId: string) => void
@@ -126,15 +127,6 @@ const openchamberWorkflowRunSchema = z.object({
 const openchamberWorkflowRunRemovedSchema = z.object({
   type: z.literal("openchamber:workflow-run-removed"),
   properties: z.object({ runId: z.string().min(1), parentSessionId: z.string().min(1).nullable() }),
-})
-
-const openchamberSpaceStreamSchema = z.object({
-  type: z.literal("openchamber:space-stream"),
-  properties: z.object({
-    spaceId: z.string().regex(/^[0-9a-f]{12}$/),
-    status: z.enum(["connected", "disconnected"]),
-    wasReady: z.boolean(),
-  }),
 })
 
 const openchamberSpaceProgressSchema = z.object({
@@ -241,7 +233,7 @@ function translateWirePayload(payload: unknown, frameDirectory: string | undefin
 }
 
 type ClassifiedStreamPayload =
-  | { kind: "space-stream"; properties: z.infer<typeof openchamberSpaceStreamSchema>["properties"] }
+  | { kind: "upstream-stream"; stream: UpstreamStream }
   | { kind: "space-progress"; properties: SpaceProgress }
   | { kind: "space-task-title"; properties: z.infer<typeof openchamberSpaceTaskTitleSchema>["properties"] }
   | { kind: "space-setup"; spaceId: string }
@@ -256,9 +248,10 @@ export function classifyStreamPayload(payload: unknown, frameDirectory: string |
   if (!type.startsWith(OPENCHAMBER_TYPE_PREFIX)) return { kind: "events", events: translateWirePayload(payload, frameDirectory, isStale) }
 
   switch (type) {
-    case "openchamber:space-stream": {
-      const parsed = openchamberSpaceStreamSchema.safeParse(payload)
-      return parsed.success ? { kind: "space-stream", properties: parsed.data.properties } : NO_EVENTS
+    case "openchamber:space-stream":
+    case "openchamber:node-stream": {
+      const stream = readUpstreamStream(payload)
+      return stream ? { kind: "upstream-stream", stream } : NO_EVENTS
     }
     case "openchamber:space-progress": {
       const parsed = openchamberSpaceProgressSchema.safeParse(payload)
@@ -357,7 +350,7 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
     onReconnect,
     onDisconnect,
     onTransportSwitch,
-    onSpaceStream,
+    onUpstreamStream,
     onSpaceProgress,
     onSpaceTaskTitle,
     onSpaceSetup,
@@ -579,8 +572,8 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
 
   const enqueuePayload = (payload: unknown, frameDirectory: string | undefined) => {
     const classified = classifyStreamPayload(payload, frameDirectory, isStaleTurnBoundary)
-    if (classified.kind === "space-stream") {
-      onSpaceStream?.(classified.properties)
+    if (classified.kind === "upstream-stream") {
+      onUpstreamStream?.(classified.stream)
       return
     }
     if (classified.kind === "space-progress") {

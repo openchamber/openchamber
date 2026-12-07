@@ -96,6 +96,12 @@ Jeder Agent in einem Workflow läuft mit dem Modell deiner Sitzung, sofern das S
 
 Höchstens 8 Agenten arbeiten gleichzeitig, und ein Lauf startet über alle seine Versuche hinweg höchstens 200 Agenten.
 
+## Agenten auf anderen Rechnern starten
+
+[Füge den Rechner hinzu](/de/remote-instances/) und [richte das Projekt dort ein](/de/projects-on-machines/). Gib im Skript `agent(prompt, { target: { kind: 'node', node: 'studio' } })` mit dem Namen aus **Maschinen** an. Mit `target: { kind: 'auto' }` wählt OpenChamber den geeigneten Rechner mit den meisten freien Agentenplätzen. Auch dieser Computer kommt infrage. Das ist die **Automatische Maschinenwahl**.
+
+Gib Pfade relativ zum Projekt an. Unter **Fortschritt** steht, wo der Agent lief. Lass `target` bei `forkFrom` weg: Der Fork läuft auf dem Rechner des ursprünglichen Agenten.
+
 ## Das Workflows-Panel
 
 Das Panel **Workflows** in der rechten Leiste zeigt jeden Workflow des Projekts. Seine Liste beginnt mit Läufen, die dich brauchen (eine Freigabe oder eine Frage), und Läufen, die gerade arbeiten, dann folgen deine gespeicherten Workflows und dann der Verlauf, gruppiert nach Workflow mit den neuesten fünf Läufen jedes Workflows und **weitere anzeigen** für den Rest. OpenChamber behält die neuesten 500 abgeschlossenen Läufe jedes Workflows und löscht ältere abgeschlossene Läufe dieses Workflows; Läufe, die noch arbeiten, auf dich warten oder deren Bericht ihre Sitzung noch nicht erreicht hat, werden nie gelöscht. Die Suche findet einen Lauf über seinen Namen, seine Sitzung, seine Agenten, seine Fragen, seine Protokollzeilen oder sein Ergebnis. In einem breiten Panel bleibt die Liste links, und die Listen-Schaltfläche blendet sie aus; in einem schmalen Panel ist die Liste ein eigener Bildschirm, und der Pfeil bringt dich zu ihr zurück.

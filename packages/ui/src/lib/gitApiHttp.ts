@@ -1,4 +1,5 @@
-import { upstreamKeyOf } from '@/lib/locations/location';
+import { machinePathOf, upstreamKeyOf } from '@/lib/locations/location';
+import { keyOnUpstreamOf, networkRequestOnServer, projectOverviewBody, routeOfOperation, worktreeResultOnUpstreamOf } from './gitUpstreamPaths';
 import { readGitStatus } from './git-status/batch';
 import { z } from 'zod';
 import type {
@@ -67,7 +68,7 @@ import {
   gitIdentityProfilesSchema,
   gitIdentitySummarySchema,
 } from './api/git-identity';
-import { runtimeFetch } from './runtime-fetch';
+import { runtimeFetch, type RuntimeFetchOptions } from './runtime-fetch';
 import { getRuntimeUrlResolver } from './runtime-url';
 import { getRuntimeKey } from './runtime-switch';
 import { notifyGitStatusInvalidated, subscribeGitStatusInvalidations } from './gitStatusInvalidation';
@@ -845,9 +846,6 @@ const PROJECT_OVERVIEW_BATCH_MAX_DIRECTORIES = 200;
 const projectOverviewEndpoint = (field: ProjectOverviewField): string =>
   field === 'worktrees' ? `${API_BASE}/project-worktrees` : `${API_BASE}/projects`;
 
-const projectOverviewBody = (field: ProjectOverviewField, directories: string[]): string =>
-  JSON.stringify(field === 'root' ? { directories, fields: [field] } : { directories });
-
 const projectOverviewBatchKey = (field: ProjectOverviewField, directory: string): string =>
   `${field}\0${upstreamKeyOf(directory)}`;
 
@@ -1072,7 +1070,7 @@ export async function resolveGitTopLevel(directory: string): Promise<{ root: str
     throw new Error(`Failed to resolve git toplevel: ${response.statusText}`);
   }
   const payload = await response.json().catch(() => ({})) as { root?: string };
-  return { root: typeof payload.root === 'string' && payload.root ? payload.root : directory };
+  return { root: typeof payload.root === 'string' && payload.root ? keyOnUpstreamOf(directory, payload.root) : directory };
 }
 
 export async function getGitCommitSummaries(
@@ -1578,7 +1576,7 @@ export async function previewGitWorktree(directory: string, payload: CreateGitWo
     throw new Error(error.error || 'Failed to preview worktree');
   }
 
-  return response.json();
+  return worktreeResultOnUpstreamOf(directory, await response.json());
 }
 
 export async function createGitWorktree(directory: string, payload: CreateGitWorktreePayload): Promise<GitWorktreeCreateResult> {
@@ -1599,7 +1597,7 @@ export async function createGitWorktree(directory: string, payload: CreateGitWor
     );
   }
 
-  return response.json();
+  return worktreeResultOnUpstreamOf(directory, await response.json());
 }
 
 export async function deleteGitWorktree(directory: string, payload: RemoveGitWorktreePayload): Promise<{ success: boolean }> {
@@ -1804,7 +1802,7 @@ export async function gitFetch(
 
 const requestNetworkOperation = async (
   path: string,
-  init?: RequestInit,
+  init?: RuntimeFetchOptions,
   trackedRequest?: { runtimeKey: string; operationId: string },
 ): Promise<GitNetworkOperation> => {
   const response = await runtimeFetch(path, init);
@@ -1876,7 +1874,8 @@ export async function planNetworkOperation(request: GitNetworkOperationRequest):
   const operation = await requestNetworkOperation(`${API_BASE}/network-operations`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(request),
+    body: JSON.stringify(networkRequestOnServer(request)),
+    directory: request.operation === 'clone' ? request.destinationPath : request.directory,
   });
   if (operation.state !== 'planned') {
     throw new Error('Malformed Git network operation plan response');
@@ -1910,7 +1909,7 @@ export async function issueContributorDestination(
   const response = await runtimeFetch(`${API_BASE}/contributor-destinations`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(request),
+    body: JSON.stringify({ ...request, directory: machinePathOf(request.directory) }), directory: request.directory,
   });
   if (!response.ok) {
     const envelope = routeErrorSchema.parse(await response.json());
@@ -1951,12 +1950,12 @@ export async function decideCheckoutTrust(
 
 const requestTrackedNetworkOperation = async (
   operationId: string,
-  action?: 'execute' | 'cancel',
+  action?: 'execute' | 'cancel', directory?: string | null,
 ): Promise<GitNetworkOperation> => {
   const runtimeKey = getRuntimeKey();
   touchNetworkOperationTracking(runtimeKey, operationId);
   const actionPath = action ? `/${action}` : '';
-  const init = action ? { method: 'POST' } : undefined;
+  const init = { method: action ? 'POST' : 'GET', directory: findNetworkOperationTracking(runtimeKey, operationId)?.value.directory ?? routeOfOperation(operationId, directory) };
   const operation = await requestNetworkOperation(
     `${API_BASE}/network-operations/${encodeURIComponent(operationId)}${actionPath}`,
     init,
@@ -1969,12 +1968,12 @@ export async function executeNetworkOperation(operationId: string): Promise<GitN
   return requestTrackedNetworkOperation(operationId, 'execute');
 }
 
-export async function getNetworkOperation(operationId: string): Promise<GitNetworkOperation> {
-  return requestTrackedNetworkOperation(operationId);
+export async function getNetworkOperation(operationId: string, directory?: string | null): Promise<GitNetworkOperation> {
+  return requestTrackedNetworkOperation(operationId, undefined, directory);
 }
 
-export async function cancelNetworkOperation(operationId: string): Promise<GitNetworkOperation> {
-  return requestTrackedNetworkOperation(operationId, 'cancel');
+export async function cancelNetworkOperation(operationId: string, directory?: string | null): Promise<GitNetworkOperation> {
+  return requestTrackedNetworkOperation(operationId, 'cancel', directory);
 }
 
 export async function listGitStashes(directory: string): Promise<{ stashes: GitStashEntry[] }> {
@@ -2446,7 +2445,7 @@ export async function validateWorktreeDirectory(
   resolvedCwd: string | null;
 }> {
   const response = await runtimeFetch(`${API_BASE}/validate-directory`, {
-    method: 'POST',
+    method: 'POST', directory: worktreeRoot,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ directory, worktreeRoot }),
   });

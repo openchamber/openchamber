@@ -177,7 +177,9 @@ export async function exerciseDiffHunkActions(snapshotCase?: 'cold' | 'cached' |
     const deadline = Date.now() + 5000;
     while (Date.now() < deadline) {
       if (workerFailures.length > 0) throw workerFailures[0];
-      if (container.querySelectorAll('[data-hunk-actions]').length === count) {
+      const actions = container.querySelectorAll('[data-hunk-actions]');
+      const buttons = [...container.querySelectorAll<HTMLButtonElement>('[data-hunk-actions] button')];
+      if (actions.length === count && buttons.length === count * 2 && buttons.every((button) => !button.disabled)) {
         for (const [index, line] of remaining.entries()) {
           const target = container.querySelector<HTMLElement>(`[data-hunk-action-target="${index}"]`);
           const wrapper = target?.parentElement;
@@ -239,7 +241,10 @@ export async function exerciseDiffHunkActions(snapshotCase?: 'cold' | 'cached' |
     deferVersions = true;
     contentRevision += 1;
     await render();
-    expect(container.querySelector('[data-hunk-actions]')).toBeNull();
+    expect(container.querySelectorAll('[data-hunk-actions]')).toHaveLength(3);
+    const pendingButtons = [...container.querySelectorAll<HTMLButtonElement>('[data-hunk-actions] button')];
+    expect(pendingButtons).toHaveLength(6);
+    expect(pendingButtons.every((button) => button.disabled)).toBe(true);
     const line = [...container.querySelector('diffs-container')?.shadowRoot?.querySelectorAll('[data-content] [data-line]') ?? []]
       .find((row) => row.textContent?.includes('changed25'));
     if (!line) throw new Error('Missing the second hunk');

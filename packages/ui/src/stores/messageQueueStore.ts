@@ -7,13 +7,13 @@ import { createDeferredSafeJSONStorage } from './utils/safeStorage';
 import type { AttachedFile } from './types/sessionTypes';
 import { toAttachedFile, toServerAttachment, type ServerQueueAttachmentInput } from './messageQueueAttachments';
 import { copyQueuedMentions, type QueuedMentions } from './messageQueueMentions';
-import { readOwnerSnapshot, requestJson, serverEnqueueResponseSchema, serverSendConfigSchema, serverSessionResponseSchema, serverSessionSchema, serverTakeAllResponseSchema, serverTakeResponseSchema, sessionPath, type ScheduledQueueTask, type ServerQueueItem, type ServerQueueSession, type ServerQueueSnapshot } from './messageQueueServer';
+import { broadcastOwner, readOwnerSnapshot, requestJson, serverEnqueueResponseSchema, serverSendConfigSchema, serverSessionResponseSchema, serverSessionSchema, serverTakeAllResponseSchema, serverTakeResponseSchema, sessionPath, type ScheduledQueueTask, type ServerQueueItem, type ServerQueueSession, type ServerQueueSnapshot } from './messageQueueServer';
 import type { ContextPartMetadata } from '@/lib/messages/contextParts';
 import { updateDesktopSettings } from '@/lib/persistence';
 import { captureRuntimeInstance, getRuntimeKey } from '@/lib/runtime-switch';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import type { RuntimeFetchOptions } from '@/lib/runtime-fetch';
-import { spaceIdOfLocation } from '@/lib/locations/location';
+import { upstreamKeyOf, type UpstreamKey } from '@/lib/locations/location';
 import { normalizePath } from '@/lib/pathNormalization';
 import { getQueuedMessagePreview } from '@/lib/messages/queuedMessagePreview';
 
@@ -195,8 +195,8 @@ const jsonInit = (method: string, body?: ServerQueueRequestBody): RequestInit =>
     return { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
 };
 
-const queueOwnerOf = (directory: string): string => spaceIdOfLocation(directory) ?? '';
-const ownerRevisionKey = (runtimeKey: string, owner: string): string => `${runtimeKey}\n${owner}`;
+const queueOwnerOf = (directory: string): UpstreamKey => upstreamKeyOf(directory);
+const ownerRevisionKey = (runtimeKey: string, owner: UpstreamKey): string => `${runtimeKey}\n${owner}`;
 
 const toOwner = (target: MessageQueueTarget, init: RequestInit): RuntimeFetchOptions => ({ ...init, directory: target.directory });
 
@@ -240,8 +240,8 @@ interface MessageQueueActions {
     getQueueForTarget: (target: MessageQueueTarget) => QueuedMessage[];
     hydrate: () => Promise<void>;
     resync: () => Promise<void>;
-    refreshSpaceQueue: (spaceId: string) => Promise<void>;
-    applyServerSession: (session: ServerQueueSession, revision: number, expectedRuntimeKey: string, owner?: string) => void;
+    refreshUpstreamQueue: (owner: UpstreamKey) => Promise<void>;
+    applyServerSession: (session: ServerQueueSession, revision: number, expectedRuntimeKey: string, owner?: UpstreamKey) => void;
     resetForRuntimeSwitch: (previousRuntimeKey: string | null | undefined) => void;
 }
 
@@ -346,7 +346,7 @@ const clearSessionProjection = (
     runtimeKey: string,
     sessionId: string,
     revision: number,
-    owner?: string,
+    owner?: UpstreamKey,
 ): Pick<MessageQueueState, 'queuedMessages' | 'sendingIds'> => {
     let queuedMessages = state.queuedMessages;
     let sendingIds = state.sendingIds;
@@ -362,7 +362,7 @@ const clearSessionProjection = (
     return { queuedMessages, sendingIds };
 };
 
-const newestSessionRevision = (runtimeKey: string, owner: string, sessionId: string): number => {
+const newestSessionRevision = (runtimeKey: string, owner: UpstreamKey, sessionId: string): number => {
     let newest = -1;
     for (const [key, revision] of appliedRevisions) {
         if (revision <= newest) continue;
@@ -393,7 +393,7 @@ export const useMessageQueueStore = create<MessageQueueStore>()(
                     const isRuntime = captureRuntimeInstance();
                     return { itemId, isCurrent: () => !signal?.aborted && isRuntime() && target.runtimeKey === getRuntimeKey() };
                 };
-                const applyServerSession = (session: ServerQueueSession, revision: number, expectedRuntimeKey: string, owner = '') => {
+                const applyServerSession = (session: ServerQueueSession, revision: number, expectedRuntimeKey: string, owner: UpstreamKey = 'host') => {
                     if (expectedRuntimeKey !== getRuntimeKey()) return;
                     if (queueOwnerOf(session.directory) !== owner) return;
                     if ((snapshotRevisions.get(ownerRevisionKey(expectedRuntimeKey, owner)) ?? -1) > revision) return;
@@ -451,7 +451,7 @@ export const useMessageQueueStore = create<MessageQueueStore>()(
                     }
                 };
 
-                const applyOwnerSnapshot = (snapshot: ServerQueueSnapshot, runtimeKey: string, owner: string): boolean => {
+                const applyOwnerSnapshot = (snapshot: ServerQueueSnapshot, runtimeKey: string, owner: UpstreamKey): boolean => {
                     const revisionKey = ownerRevisionKey(runtimeKey, owner);
                     if ((snapshotRevisions.get(revisionKey) ?? -1) > snapshot.revision) return false;
                     snapshotRevisions.set(revisionKey, snapshot.revision);
@@ -825,7 +825,7 @@ export const useMessageQueueStore = create<MessageQueueStore>()(
                                 resyncRequested = false;
                                 let snapshot: ServerQueueSnapshot;
                                 try {
-                                    snapshot = await readOwnerSnapshot('', AbortSignal.timeout(15_000));
+                                    snapshot = await readOwnerSnapshot('host', AbortSignal.timeout(15_000));
                                 } catch (error) {
                                     if (!isCurrent()) return;
                                     if (resyncRequested) continue;
@@ -833,7 +833,7 @@ export const useMessageQueueStore = create<MessageQueueStore>()(
                                 }
                                 if (!isCurrent()) return;
                                 serverOwnedRuntimeKeys.add(runtimeKey);
-                                if (!applyOwnerSnapshot(snapshot, runtimeKey, '')) continue;
+                                if (!applyOwnerSnapshot(snapshot, runtimeKey, 'host')) continue;
                             } while (resyncRequested && isCurrent());
                         })();
                         const run = { runtimeKey, promise };
@@ -848,18 +848,18 @@ export const useMessageQueueStore = create<MessageQueueStore>()(
                         return get().hydrate();
                     },
 
-                    refreshSpaceQueue: async (spaceId) => {
+                    refreshUpstreamQueue: async (owner) => {
                         if (!isServerOwnedMessageQueue()) return;
                         const runtimeKey = getRuntimeKey();
                         let snapshot: ServerQueueSnapshot;
                         try {
-                            snapshot = await readOwnerSnapshot(spaceId, AbortSignal.timeout(15_000));
+                            snapshot = await readOwnerSnapshot(owner, AbortSignal.timeout(15_000));
                         } catch {
                             return;
                         }
                         if (runtimeKey !== getRuntimeKey()) return;
                         serverOwnedRuntimeKeys.add(runtimeKey);
-                        applyOwnerSnapshot(snapshot, runtimeKey, spaceId);
+                        applyOwnerSnapshot(snapshot, runtimeKey, owner);
                     },
 
                     applyServerSession,
@@ -927,7 +927,7 @@ flushedQueues = useMessageQueueStore.getState().queuedMessages;
 
 export const messageQueueUpdatedEventSchema = z.object({
     type: z.literal('openchamber:message-queue.updated'),
-    properties: z.object({ revision: z.number(), session: serverSessionSchema, spaceId: z.string().optional() }),
+    properties: z.object({ revision: z.number(), session: serverSessionSchema, spaceId: z.string().optional(), nodeId: z.string().optional() }),
 });
 
 export type MessageQueueUpdatedEvent = z.infer<typeof messageQueueUpdatedEventSchema>;
@@ -936,6 +936,6 @@ export const applyMessageQueueUpdatedEvent = (payload: SyncEvent | MessageQueueU
     if (!isServerOwnedMessageQueue()) return;
     const parsed = messageQueueUpdatedEventSchema.safeParse(payload);
     if (!parsed.success) return;
-    const { session, revision, spaceId } = parsed.data.properties;
-    useMessageQueueStore.getState().applyServerSession(session, revision, expectedRuntimeKey, spaceId ?? '');
+    const { session, revision, spaceId, nodeId } = parsed.data.properties;
+    useMessageQueueStore.getState().applyServerSession(session, revision, expectedRuntimeKey, broadcastOwner(spaceId, nodeId));
 };

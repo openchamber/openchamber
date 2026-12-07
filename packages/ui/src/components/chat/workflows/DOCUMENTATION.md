@@ -26,6 +26,8 @@ server owns run state and report delivery in `packages/web/server/lib/workflows`
   part updates during streaming; reading only that snapshot duplicates cards.
 - A run card reads its state from the server's run, never from the proposing
   call, so it is current after a reload and on every device.
+- An agent's row shows where it runs beside its title. The same place wording
+  as a dispatched result distinguishes an Auto choice from an explicit one.
 - The panel offers both approve and decline while waiting. Both actions use the
   chat card's action hook and server routes, with both buttons held during a request.
 - An action never sets a run's state locally. Buttons hold for the run whose
@@ -93,7 +95,8 @@ server owns run state and report delivery in `packages/web/server/lib/workflows`
   end of what it wrote, its answer and prompt. Once the run ends the column
   goes and rows open in place again. In the narrow panel each working agent's
   row has that line under it. All of it reads the agent's session from the
-  run directory's store, which OpenCode streams into without the session being
+  agent directory's store, falling back to the run directory for a local agent.
+  OpenCode streams into that store without the session being
   open (`workflowAgentTrail.ts`, `SubagentActivityText`); opening one agent
   loads its session's messages once.
 - Running a saved workflow belongs to the session on screen, or to a new
@@ -186,6 +189,13 @@ server owns run state and report delivery in `packages/web/server/lib/workflows`
   it, never as a card inside a card.
 - Run and agent states use one icon and label in the chat card and the
   work-status panel, and agent icons match the Subagents rows.
+- An agent whose session waits on a permission or a question shows that
+  state in place of its timer, read from the blocking-requests index that also
+  holds every machine's requests, and its row and live card open its session,
+  where the dock answers it. Opening an agent's session closes the mobile
+  drawer. A local agent's session belongs to the run's directory.
+- An agent row shows the model the run asked for, else the latest assistant
+  message that names a model, then the session record.
 - The panel exists on web and desktop, and on phones (hosted and native) as a
   Workflows tab of the right drawer, shown when the project has runs or saved
   workflows, with the same content and actions. Opening a run there
@@ -196,6 +206,14 @@ server owns run state and report delivery in `packages/web/server/lib/workflows`
   notice and reads no run.
 
 ## Decisions
+
+### Why agent models watch one session and ignore context measurements
+
+The latest reply can name a fallback model before it reports usage. Watching
+only the agent's session in its own directory avoids updates from other stores;
+the result is cached for the lifetime of its message array. When that store
+appears or is removed, the subscription changes immediately and React is
+notified in a microtask, since another component may create a store during render.
 
 ### Why pending approvals also read the session's runs
 
@@ -225,7 +243,7 @@ saved workflows in view, so it needs the room of a sidebar or a screen.
 
 The run summary has no live activity, and a server feed would duplicate events
 the client already receives: OpenCode streams every agent session's parts into
-the run directory's store. Each line is a leaf subscription whose selector
+its directory's store. Each line is a leaf subscription whose selector
 returns a string and remembers its inputs (the agent's message list and newest
 step), so streamed text in other sessions costs a reference compare per
 flush. Measured with twelve agents working (two runs of six) in the wide panel,

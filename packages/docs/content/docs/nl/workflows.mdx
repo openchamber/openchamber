@@ -96,6 +96,12 @@ Elke agent in een workflow draait op het model van uw sessie, tenzij het script 
 
 Er werken hoogstens 8 agents tegelijk, en één run start over al zijn pogingen samen hoogstens 200 agents.
 
+## Agents op andere machines uitvoeren
+
+[Voeg de machine toe](/nl/remote-instances/) en [zet het project klaar](/nl/projects-on-machines/). Gebruik `agent(prompt, { target: { kind: 'node', node: 'studio' } })` met de naam uit **Machines**. Met `target: { kind: 'auto' }` kiest OpenChamber de geschikte machine met de meeste vrije agentplaatsen. Dat kan ook deze computer zijn. Dit is **Automatische machinekeuze**.
+
+Geef bestandspaden op vanaf het project. Bij **Voortgang** staat op welke machine de agent draaide. Laat `target` weg bij `forkFrom`: de fork draait op de machine van de oorspronkelijke agent.
+
 ## Het Workflows-paneel
 
 Het paneel **Workflows** in de rechterzijbalk toont elke workflow van het project. De lijst begint met runs die u nodig hebben (een goedkeuring of een vraag) en runs die bezig zijn, dan uw opgeslagen workflows, dan de geschiedenis, gegroepeerd per workflow met de nieuwste vijf runs van elk en **Nog N tonen** voor de rest. OpenChamber bewaart de laatste 500 afgeronde runs van elke workflow en verwijdert oudere afgeronde runs van die workflow; runs die nog werken, op u wachten of waarvan het rapport de sessie nog niet heeft bereikt, worden nooit verwijderd. Zoeken vindt een run op zijn naam, zijn sessie, zijn agents, zijn vragen, zijn logregels of zijn resultaat. In een breed paneel blijft de lijst links staan en verbergt de lijstknop hem; in een smal paneel is de lijst een eigen scherm, en de pijl brengt u ernaar terug.

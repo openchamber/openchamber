@@ -15,6 +15,7 @@ import * as jsoncParser from 'jsonc-parser';
 import { readSectionEntry, readMcpEntry } from './config-v2.js';
 import { resolveWorktreeDirectory } from './worktree-directory.js';
 import { writeFileAtomic } from './atomic-write.js';
+import { hasConfigSecrets } from './config-secret-fields.js';
 import type { ParseError, JSONPath, FormattingOptions } from 'jsonc-parser';
 import { isRecord, isString } from '../shared/guards.js';
 import type { JsonValue } from '../shared/json-values.js';
@@ -225,7 +226,7 @@ function parseConfigObject(content: string, filePath: string) {
 }
 
 function readConfigFile(filePath?: string | null): OpenCodeConfigLayer {
-  if (!filePath || !fs.existsSync(filePath)) {
+  if (!filePath) {
     return {};
   }
   try {
@@ -236,10 +237,10 @@ function readConfigFile(filePath?: string | null): OpenCodeConfigLayer {
     }
     return parseConfigObject(normalized, filePath);
   } catch (error) {
+    if (isRecord(error) && error.code === 'ENOENT') return {};
     if (isInvalidJsoncError(error)) {
       throw error;
     }
-    console.error(`Failed to read config file: ${filePath}`, error);
     throw new Error('Failed to read OpenCode configuration');
   }
 }
@@ -581,7 +582,7 @@ function buildConfigFileContent(desired: JsonValue, existingRaw: string, existin
   return JSON.stringify(desired, null, 2);
 }
 
-function writeConfig(config: OpenCodeConfigLayer, filePath = CONFIG_FILE) {
+function writeConfig(config: OpenCodeConfigLayer, filePath = CONFIG_FILE, backup = true) {
   try {
     let existingRaw = '';
     let existingParse = null;
@@ -592,26 +593,48 @@ function writeConfig(config: OpenCodeConfigLayer, filePath = CONFIG_FILE) {
       }
 
       refuseReadOnlyConfig(filePath);
-      const backupFile = `${filePath}.openchamber.backup`;
-      fs.rmSync(backupFile, { force: true });
-      fs.copyFileSync(filePath, backupFile);
-      console.log(`Created config backup: ${backupFile}`);
+      if (backup && (!existingParse || !hasConfigSecrets(existingParse.config))) {
+        const backupFile = `${filePath}.openchamber.backup`;
+        fs.rmSync(backupFile, { force: true });
+        fs.copyFileSync(filePath, backupFile);
+        console.log(`Created config backup: ${backupFile}`);
+      }
     }
 
     fs.mkdirSync(path.dirname(filePath), { recursive: true });
     const desired: JsonValue = JSON.parse(JSON.stringify(config));
-    writeFileAtomic(filePath, buildConfigFileContent(desired, existingRaw, existingParse));
+    writeFileAtomic(filePath, buildConfigFileContent(desired, existingRaw, existingParse), { privateFile: hasConfigSecrets(desired) });
     console.log(`Successfully wrote config file: ${filePath}`);
   } catch (error) {
     if (isInvalidJsoncError(error)) {
       throw error;
     }
-    console.error(`Failed to write config file: ${filePath}`, error);
     if (isRecord(error) && error.code === CONFIG_READ_ONLY) {
       throw error;
     }
     throw new Error('Failed to write OpenCode configuration');
   }
+}
+
+const configChanges = new Set<(file: string, user: boolean) => void>();
+
+export function subscribeConfigChanges(notify: (file: string, user: boolean) => void) {
+  configChanges.add(notify);
+  return () => { configChanges.delete(notify); };
+}
+
+export function patchConfig<Result>(file: string, change: (current: OpenCodeConfigLayer) => {
+  result: Result; patch?: Record<string, JsonValue | undefined>;
+}, user = false) {
+  const current = readConfigFile(file);
+  const { patch, result } = change(current);
+  if (patch) {
+    const next = { ...current, ...patch };
+    const entries = Object.entries(next).filter((entry): entry is [string, JsonValue] => entry[1] !== undefined);
+    writeConfig(Object.fromEntries(entries), file, user);
+    for (const notify of configChanges) notify(file, user);
+  }
+  return result;
 }
 
 function refuseReadOnlyConfig(filePath: string) {

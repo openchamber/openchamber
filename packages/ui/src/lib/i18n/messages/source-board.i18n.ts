@@ -1017,7 +1017,7 @@ export const sourceBoardI18n = {
     'sourceBoard.thread.toast.replyFailed': 'Не вдалося відповісти в {reference}',
     'sourceBoard.thread.toast.resolveFailed': 'Не вдалося вирішити тред у {reference}',
     'sourceBoard.thread.toast.unresolveFailed': 'Не вдалося повернути тред у {reference} в роботу',
-    'sourceBoard.title': 'Issues і PR',
+    'sourceBoard.title': 'Задачі та PR',
     'sourceBoard.project.label': 'Проєкт',
     'sourceBoard.repository.label': 'Репозиторій',
     'sourceBoard.repository.search': 'Пошук репозиторіїв',

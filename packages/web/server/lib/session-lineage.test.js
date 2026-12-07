@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createSessionLineage, isOperatorChildSession, sessionParentId } from './session-lineage.js';
+import { childOwnerOf, createSessionLineage, isOperatorChildSession, sessionParentId } from './session-lineage.js';
 
 const created = (sessionID, parentID) => ({
   type: 'session.created',
@@ -79,5 +79,22 @@ describe('sessionParentId', () => {
     for (const record of [null, {}, { id: 'ses_root' }, { id: 'ses_root', parentID: '' }, { metadata: { openchamber: { parentID: 'ses_x' } } }, { metadata: link('') }]) {
       expect(sessionParentId(record)).toBeNull();
     }
+  });
+
+  it('tells a child a hub on another machine owns from a local one, and never takes the hub session for a local parent', () => {
+    const remoteOwner = { hub: 'hub-server-id-0123456789', hubLabel: 'Laptop', sessionId: 'ses_hubparent' };
+    const remote = { metadata: { openchamber: { kind: 'operator-child', remoteOwner } } };
+    expect(childOwnerOf(remote)).toEqual({ kind: 'remote', ...remoteOwner });
+    expect(isOperatorChildSession(remote)).toBe(true);
+    expect(sessionParentId(remote)).toBeNull();
+
+    const written = { metadata: { openchamber: { kind: 'operator-child', remoteOwner, parentID: 'ses_hubparent' } } };
+    expect(childOwnerOf(written)).toMatchObject({ kind: 'remote' });
+    expect(sessionParentId(written)).toBeNull();
+
+    const local = { metadata: { openchamber: { kind: 'operator-child', parentID: 'ses_parent' } } };
+    expect(childOwnerOf(local)).toEqual({ kind: 'local', sessionId: 'ses_parent' });
+    expect(childOwnerOf({ metadata: { openchamber: { kind: 'operator-child' } } })).toBeNull();
+    expect(isOperatorChildSession({ metadata: { openchamber: { kind: 'operator-child' } } })).toBe(false);
   });
 });

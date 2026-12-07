@@ -10,6 +10,26 @@ const MAX_FINISHED_PER_WORKFLOW = 500;
 
 const RUN_ID_PATTERN = /^wf_[A-Za-z0-9]{8,40}$/;
 
+const usageSchema = z.object({
+  cost: z.number(),
+  input: z.number(),
+  output: z.number(),
+  reasoning: z.number(),
+  cacheRead: z.number(),
+  cacheWrite: z.number(),
+});
+
+const deliveredTurnSchema = z.object({
+  turn: z.string().min(1),
+  outcome: z.object({
+    state: z.enum(['completed', 'error', 'cancelled']),
+    text: z.string(),
+    errorMessage: z.string(),
+    answer: z.object({ value: z.unknown() }).optional(),
+  }),
+  usage: z.object({ model: z.string().nullable(), usage: usageSchema }).nullable(),
+});
+
 const agentSchema = z.object({
   key: z.string().min(1),
   label: z.string(),
@@ -21,16 +41,13 @@ const agentSchema = z.object({
   callName: z.string().optional(),
   sessionId: z.string().optional(),
   afterIdleId: z.string().nullable().optional(),
+  turnAttempt: z.number().int().min(1).optional(),
   submitted: z.object({ value: z.unknown() }).optional(),
+  node: z.object({ nodeId: z.string().min(1), name: z.string(), directory: z.string().min(1) }).optional(),
+  chosenByAuto: z.literal(true).optional(),
+  delivered: deliveredTurnSchema.optional(),
   modelUsed: z.string().optional(),
-  usage: z.object({
-    cost: z.number(),
-    input: z.number(),
-    output: z.number(),
-    reasoning: z.number(),
-    cacheRead: z.number(),
-    cacheWrite: z.number(),
-  }).optional(),
+  usage: usageSchema.optional(),
   state: z.enum(['queued', 'running', 'completed', 'failed', 'stopped']),
   replayed: z.boolean().optional(),
   startedAt: z.number().optional(),

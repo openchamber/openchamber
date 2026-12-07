@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createSessionRuntime } from './session-runtime.js';
+import { createNodeStatusReader } from '../node-self/status.js';
 
 describe('session runtime', () => {
   const runtimes = [];
@@ -10,6 +11,28 @@ describe('session runtime', () => {
       runtime.dispose();
     }
     runtimes.length = 0;
+  });
+
+  it('keeps a downstream busy session out of this machine’s slot admission', async () => {
+    const runtime = createSessionRuntime({
+      writeSseEvent() {},
+      getNotificationClients: () => new Set(),
+      broadcastEvent: () => {},
+    });
+    runtimes.push(runtime);
+    runtime.processOpenCodeSsePayload({ type: 'session.status', properties: { sessionID: 'ses_remote', status: { type: 'busy' } } }, { spaceId: 'machine' });
+    const slots = createNodeStatusReader({
+      readServerId: async () => 'hub', readName: () => 'Hub', version: '1', platform: 'linux',
+      readSlotSetting: async () => 1, machine: () => ({ cores: 2, totalMemoryBytes: 1 }),
+      readSessionStates: () => runtime.getSessionStateSnapshot(true),
+      readSessionParent: async (id) => { if (id === 'ses_remote') throw new Error('not here'); return null; },
+      readModels: async () => [],
+    });
+    expect(runtime.getSessionStateSnapshot().ses_remote.status).toBe('busy');
+    const reserved = await slots.reserveSlot();
+    reserved.bind('ses_local');
+    runtime.processOpenCodeSsePayload({ type: 'session.status', properties: { sessionID: 'ses_local', status: { type: 'busy' } } });
+    expect(await slots.readSlots()).toEqual({ total: 1, busy: 1, free: 0 });
   });
 
   it('keeps pending permission requests and forms until they are answered', () => {
@@ -33,6 +56,53 @@ describe('session runtime', () => {
     runtime.processOpenCodeSsePayload({ type: 'permission.replied', properties: { sessionID: 'session-1', requestID: 'perm-1' } });
     runtime.processOpenCodeSsePayload({ type: 'form.settled', properties: { sessionID: 'session-2' } });
     expect(runtime.getPendingBlockingRequestsSnapshot()).toEqual({});
+  });
+
+  it('knows a downstream session from its first pending request or context reading, before any status', () => {
+    const runtime = createSessionRuntime({
+      writeSseEvent() {},
+      getNotificationClients: () => new Set(),
+      broadcastEvent: () => {},
+    });
+    runtimes.push(runtime);
+    runtime.processOpenCodeSsePayload({ type: 'permission.asked', properties: { id: 'perm-1', sessionID: 'remote-perm' } }, { spaceId: 'a1b2c3d4e5f6' });
+    runtime.processOpenCodeSsePayload({ type: 'form.created', properties: { form: { id: 'form-1', sessionID: 'remote-form' } } }, { spaceId: 'a1b2c3d4e5f6' });
+    runtime.processOpenCodeSsePayload({ type: 'message.updated', properties: { info: { sessionID: 'remote-context', role: 'assistant', tokens: { input: 10, output: 1 } } } }, { spaceId: 'a1b2c3d4e5f6' });
+    runtime.processOpenCodeSsePayload({ type: 'permission.asked', properties: { id: 'perm-2', sessionID: 'own' } });
+    expect(['remote-perm', 'remote-form', 'remote-context', 'own'].map(runtime.isRemoteSession)).toEqual([true, true, true, false]);
+  });
+
+  it('takes a machine\'s own pending list as its truth on reconnect and keeps what was asked during the read', () => {
+    const runtime = createSessionRuntime({
+      writeSseEvent() {},
+      getNotificationClients: () => new Set(),
+      broadcastEvent: () => {},
+    });
+    runtimes.push(runtime);
+    const machine = 'a1b2c3d4e5f6';
+    runtime.processOpenCodeSsePayload({ type: 'permission.asked', properties: { id: 'answered-there', sessionID: 'ses_m' } }, { spaceId: machine });
+    runtime.processOpenCodeSsePayload({ type: 'permission.asked', properties: { id: 'other-machine', sessionID: 'ses_o' } }, { spaceId: 'ffffffffffff' });
+    runtime.processOpenCodeSsePayload({ type: 'permission.asked', properties: { id: 'hub-own', sessionID: 'ses_h' } });
+    const readStartedAt = Date.now() + 1;
+    vi.useFakeTimers({ now: readStartedAt + 5 });
+    try {
+      runtime.processOpenCodeSsePayload({ type: 'form.created', properties: { form: { id: 'asked-meanwhile', sessionID: 'ses_m' } } }, { spaceId: machine });
+    } finally {
+      vi.useRealTimers();
+    }
+
+    runtime.replaceRemotePendingRequests(machine, {
+      ses_m: { permissions: [], forms: [] },
+      ses_new: { permissions: [{ id: 'asked-while-away', sessionID: 'ses_new', action: 'bash' }], forms: [] },
+    }, readStartedAt);
+
+    expect(runtime.getPendingBlockingRequestsSnapshot()).toEqual({
+      ses_m: { permissions: [], forms: [{ id: 'asked-meanwhile', sessionID: 'ses_m' }], pages: [] },
+      ses_o: { permissions: [{ id: 'other-machine', sessionID: 'ses_o' }], forms: [], pages: [] },
+      ses_h: { permissions: [{ id: 'hub-own', sessionID: 'ses_h' }], forms: [], pages: [] },
+      ses_new: { permissions: [{ id: 'asked-while-away', sessionID: 'ses_new', action: 'bash' }], forms: [], pages: [] },
+    });
+    expect(runtime.isRemoteSession('ses_new')).toBe(true);
   });
 
   it('keeps each session\'s latest context reading, unknown after a compaction, and drops a deleted session', () => {
@@ -101,24 +171,25 @@ describe('session runtime', () => {
     expect(Object.keys(runtime.getPendingBlockingRequestsSnapshot())).toEqual(['session-1']);
   });
 
-  it('drops pending requests when the session is deleted or OpenCode restarts', () => {
+  it('drops deleted sessions and keeps machine requests through a local OpenCode restart', () => {
     const runtime = createSessionRuntime({
       writeSseEvent() {},
       getNotificationClients: () => new Set(),
       broadcastEvent: () => {},
     });
     runtimes.push(runtime);
-    const ask = (sessionID, id) => runtime.processOpenCodeSsePayload({
+    const ask = (sessionID, id, spaceId) => runtime.processOpenCodeSsePayload({
       type: 'permission.asked', properties: { id, sessionID, action: 'edit', resources: [], metadata: {} },
-    });
+    }, { spaceId });
 
     ask('session-1', 'perm-1');
     ask('session-2', 'perm-2');
     runtime.processOpenCodeSsePayload({ type: 'session.deleted', properties: { sessionID: 'session-1', info: { id: 'session-1' } } });
     expect(Object.keys(runtime.getPendingBlockingRequestsSnapshot())).toEqual(['session-2']);
 
+    ask('machine-session', 'perm-machine', 'a1b2c3d4e5f6');
     runtime.interruptBusySessionsAfterRestart();
-    expect(runtime.getPendingBlockingRequestsSnapshot()).toEqual({});
+    expect(Object.keys(runtime.getPendingBlockingRequestsSnapshot())).toEqual(['machine-session']);
   });
 
   it('broadcasts status changes through the shared broadcaster', () => {

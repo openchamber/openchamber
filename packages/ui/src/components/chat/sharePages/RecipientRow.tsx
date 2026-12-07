@@ -18,22 +18,30 @@ import {
   type ShareRecipient,
 } from '@/lib/share-pages/api';
 
+import { OpenChamberBadge } from './accountBadges';
+import { ContactChoice } from './ContactChoice';
 import { formatMoment, formatTimeLeft, useMinuteClock } from './recipientTime';
 
 type Translate = ReturnType<typeof useI18n>['t'];
 
-export type RowRecipient = Pick<ShareRecipient, 'recipientId' | 'label' | 'status' | 'link' | 'pin' | 'opens' | 'error' | 'expiresAt'>
+export type RowRecipient = Pick<ShareRecipient, 'recipientId' | 'label' | 'delivery' | 'email' | 'status' | 'link' | 'pin' | 'opens' | 'error' | 'expiresAt'>
   & Partial<Pick<ShareRecipient, 'answeredAt' | 'answerSummary'>>;
 
 type StatusLook = { icon: IconName | null; text: string; color?: string };
 
 function recipientLook(recipient: RowRecipient, now: number, t: Translate): StatusLook {
+  const account = recipient.delivery === 'account';
   switch (recipient.status) {
+    case 'draft':
+      return { icon: 'edit', text: t('chat.sharePage.status.draft') };
     case 'preparing':
-      return { icon: null, text: t('chat.sharePage.status.preparing') };
+      return { icon: null, text: account ? t('chat.sharePage.status.sending') : t('chat.sharePage.status.preparing') };
+    case 'confirm':
+    case 'no-account':
+      return { icon: 'time', text: t('chat.sharePage.status.waitingForYou'), color: 'var(--status-warning)' };
     case 'open': {
       const opened = recipient.opens.length ? Math.max(...recipient.opens) : null;
-      if (opened === null) return { icon: 'time', text: t('chat.sharePage.status.notOpened') };
+      if (opened === null) return account ? { icon: 'check', text: t('chat.sharePage.status.delivered') } : { icon: 'time', text: t('chat.sharePage.status.notOpened') };
       const { time, sameDay } = formatMoment(opened, now);
       return { icon: 'eye', text: sameDay ? t('chat.sharePage.status.openedAt', { time }) : t('chat.sharePage.status.openedOn', { date: time }) };
     }
@@ -49,14 +57,14 @@ function recipientLook(recipient: RowRecipient, now: number, t: Translate): Stat
     case 'expired':
       return { icon: 'time', text: t('chat.sharePage.status.expired') };
     case 'cancelled':
-      return { icon: 'close-circle', text: t('chat.sharePage.status.cancelled') };
+      return { icon: 'close-circle', text: account ? t('chat.sharePage.status.withdrawn') : t('chat.sharePage.status.cancelled') };
     case 'failed':
-      return { icon: 'error-warning', text: t('chat.sharePage.status.failed'), color: 'var(--status-error)' };
+      return { icon: 'error-warning', text: account ? t('chat.sharePage.status.sendFailed') : t('chat.sharePage.status.failed'), color: 'var(--status-error)' };
   }
 }
 
 const RESENDABLE = new Set<RowRecipient['status']>(['open', 'locked', 'expired', 'failed']);
-const CANCELLABLE = new Set<RowRecipient['status']>(['open', 'locked', 'failed']);
+const CANCELLABLE = new Set<RowRecipient['status']>(['open', 'locked', 'failed', 'confirm', 'no-account']);
 
 export function RecipientRow({ sessionId, callId, recipient, documentReady, dismissable = false, onGroup, reload, onTurnedOff, children }: {
   sessionId: string;
@@ -66,7 +74,7 @@ export function RecipientRow({ sessionId, callId, recipient, documentReady, dism
   dismissable?: boolean;
   onGroup: (group: SharePageGroup) => void;
   reload: () => void | Promise<void>;
-  onTurnedOff: () => void;
+  onTurnedOff: (error?: Error) => void;
   children?: React.ReactNode;
 }) {
   const { t } = useI18n();
@@ -75,6 +83,7 @@ export function RecipientRow({ sessionId, callId, recipient, documentReady, dism
   const timeLeft = recipient.status === 'open' && recipient.expiresAt !== null ? formatTimeLeft(recipient.expiresAt, now) : null;
   const { confirm, dialog } = useConfirmDialog();
   const [busy, setBusy] = React.useState(false);
+  const account = recipient.delivery === 'account';
 
   const run = async (work: () => Promise<SharePageGroup | null>, failure: string) => {
     setBusy(true);
@@ -84,7 +93,7 @@ export function RecipientRow({ sessionId, callId, recipient, documentReady, dism
       else await reload();
       return next;
     } catch (error) {
-      if (error instanceof Error && isSharingTurnedOff(error)) onTurnedOff();
+      if (error instanceof Error && isSharingTurnedOff(error)) onTurnedOff(error);
       else toast.error(failure, { description: error instanceof Error ? error.message : String(error) });
       return null;
     } finally {
@@ -93,7 +102,13 @@ export function RecipientRow({ sessionId, callId, recipient, documentReady, dism
   };
 
   const cancel = async () => {
-    const confirmed = await confirm({
+    const confirmed = await confirm(account ? {
+      title: t('chat.sharePage.account.cancelConfirm.title', { label: recipient.label }),
+      message: t('chat.sharePage.account.cancelConfirm.message', { label: recipient.label }),
+      action: t('chat.sharePage.account.cancel'),
+      decline: t('chat.sharePage.account.cancelConfirm.keep'),
+      destructive: true,
+    } : {
       title: t('chat.sharePage.cancelConfirm.title', { label: recipient.label }),
       message: t('chat.sharePage.cancelConfirm.message', { label: recipient.label }),
       action: t('chat.sharePage.cancel'),
@@ -107,7 +122,12 @@ export function RecipientRow({ sessionId, callId, recipient, documentReady, dism
 
   const resend = async () => {
     if (recipient.status === 'open' || recipient.status === 'locked') {
-      const confirmed = await confirm({
+      const confirmed = await confirm(account ? {
+        title: t('chat.sharePage.account.resendConfirm.title', { label: recipient.label }),
+        message: t('chat.sharePage.account.resendConfirm.message'),
+        action: t('chat.sharePage.account.resend'),
+        decline: t('chat.sharePage.account.cancelConfirm.keep'),
+      } : {
         title: t('chat.sharePage.resendConfirm.title', { label: recipient.label }),
         message: t('chat.sharePage.resendConfirm.message'),
         action: t('chat.sharePage.resend'),
@@ -118,8 +138,10 @@ export function RecipientRow({ sessionId, callId, recipient, documentReady, dism
     const next = await run(() => resendSharePageRecipient(sessionId, callId, recipient.recipientId), t('chat.sharePage.resendFailed'));
     const resent = next?.recipients.find((entry) => entry.recipientId === recipient.recipientId);
     if (!resent) return;
-    if (resent.link && resent.pin) toast.success(t('chat.sharePage.resent', { label: recipient.label }));
-    else toast.error(t('chat.sharePage.resendFailed'), { description: resent.error ?? undefined });
+    if (resent.status === 'confirm' || resent.status === 'no-account') return;
+    if (resent.delivery === 'account' ? resent.status === 'open' : Boolean(resent.link && resent.pin)) {
+      toast.success(resent.delivery === 'account' ? t('chat.sharePage.account.resent', { label: recipient.label }) : t('chat.sharePage.resent', { label: recipient.label }));
+    } else toast.error(t('chat.sharePage.resendFailed'), { description: resent.error ?? undefined });
   };
 
   const canResend = documentReady && RESENDABLE.has(recipient.status);
@@ -129,7 +151,11 @@ export function RecipientRow({ sessionId, callId, recipient, documentReady, dism
   return (
     <li className="min-w-0">
       <div className="flex min-w-0 items-center gap-2 text-[0.8125rem]">
-        <span className="min-w-0 max-w-[45%] shrink-0 truncate font-medium text-foreground" dir="auto">{recipient.label}</span>
+        <span className="flex min-w-0 max-w-[55%] shrink-0 items-center gap-1.5">
+          <span className="min-w-0 truncate font-medium text-foreground" dir="auto" title={recipient.email ?? undefined}>{recipient.label}</span>
+          {account && recipient.email && recipient.email !== recipient.label ? <span className="min-w-0 truncate text-muted-foreground" dir="ltr">{recipient.email}</span> : null}
+          {account ? <OpenChamberBadge /> : null}
+        </span>
         <span className="flex min-w-0 flex-1 items-center gap-1 text-muted-foreground" style={look.color ? { color: look.color } : undefined}>
           {recipient.status === 'preparing' || busy ? <Spinner className="size-3 shrink-0" aria-hidden /> : look.icon ? <Icon name={look.icon} className="size-3.5 shrink-0" /> : null}
           <span className="min-w-0 truncate">
@@ -148,7 +174,7 @@ export function RecipientRow({ sessionId, callId, recipient, documentReady, dism
               {canResend ? (
                 <DropdownMenuItem onSelect={() => { void resend(); }}>
                   <Icon name="send-plane" className="size-3.5 shrink-0" />
-                  {t('chat.sharePage.resend')}
+                  {account ? t('chat.sharePage.account.resend') : t('chat.sharePage.resend')}
                 </DropdownMenuItem>
               ) : null}
               {canDismiss ? (
@@ -160,7 +186,7 @@ export function RecipientRow({ sessionId, callId, recipient, documentReady, dism
               {canCancel ? (
                 <DropdownMenuItem variant="destructive" onSelect={() => { void cancel(); }}>
                   <Icon name="close-circle" className="size-3.5 shrink-0" />
-                  {t('chat.sharePage.cancel')}
+                  {account ? t('chat.sharePage.account.cancel') : t('chat.sharePage.cancel')}
                 </DropdownMenuItem>
               ) : null}
             </DropdownMenuContent>
@@ -178,6 +204,9 @@ export function RecipientRow({ sessionId, callId, recipient, documentReady, dism
           <CopyButton icon="link" label={t('chat.sharePage.copyLink')} value={recipient.link} />
           <CopyButton icon="key" label={t('chat.sharePage.copyPin')} value={recipient.pin} />
         </div>
+      ) : null}
+      {recipient.status === 'confirm' || recipient.status === 'no-account' ? (
+        <ContactChoice sessionId={sessionId} callId={callId} recipient={recipient} onGroup={onGroup} onTurnedOff={onTurnedOff} />
       ) : null}
       {children}
       {dialog}

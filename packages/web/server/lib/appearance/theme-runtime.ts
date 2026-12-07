@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
+import { jsonObjectSchema } from '@openchamber/account-core';
 import type fs from 'node:fs/promises';
 import type nodePath from 'node:path';
 import type { JsonValue } from '../shared/json-values.js';
@@ -16,6 +17,12 @@ export interface ThemeRuntimeDependencies {
   maxThemeJsonBytes: number;
   logger: Pick<Console, 'warn'>;
 }
+
+export type ThemeImportPlan<Result> = {
+  result: Result;
+  document?: z.output<typeof jsonObjectSchema> | null;
+  background?: { image: Buffer | null; name: string };
+};
 
 export interface NormalizedTheme {
   colors?: unknown;
@@ -197,6 +204,8 @@ export const createThemeRuntime = (dependencies: ThemeRuntimeDependencies) => {
   };
 
   const lastValidThemes = new Map<string, NormalizedTheme>();
+  const changeListeners = new Set<(user: boolean) => void>();
+  const notifyChanges = (user: boolean) => { for (const listener of changeListeners) listener(user); };
 
   const assets = createThemeAssets({ fsPromises, path, themesDir });
 
@@ -280,7 +289,7 @@ export const createThemeRuntime = (dependencies: ThemeRuntimeDependencies) => {
     }
   };
 
-  const saveImportedTheme = async (raw: Request['body']) => {
+  const saveImportedTheme = (raw: Request['body']) => packages.serialize(async () => {
     const parsed = importedThemeSchema.safeParse(raw);
     if (!parsed.success) throw new ThemeImportStorageError('invalid', 400);
     const normalized = normalizeThemeJson({ ...parsed.data, metadata: { ...parsed.data.metadata, id: 'import' } });
@@ -301,6 +310,7 @@ export const createThemeRuntime = (dependencies: ThemeRuntimeDependencies) => {
         if (!parsedError.success || parsedError.data.code !== 'EEXIST') throw error;
         if (await fsPromises.readFile(target, 'utf8') !== contents) throw new ThemeImportStorageError('conflict', 409);
       }
+      notifyChanges(true);
       return theme;
     } finally {
       await fsPromises.unlink(temporary).catch((error) => {
@@ -308,7 +318,7 @@ export const createThemeRuntime = (dependencies: ThemeRuntimeDependencies) => {
         if (!parsedError.success || parsedError.data.code !== 'ENOENT') logger.warn('[themes] Failed to clean import temporary file');
       });
     }
-  };
+  });
 
   const findTheme = async (id: string) => (await readCustomThemesFromDisk()).find((candidate) => candidate.metadata.id === id);
 
@@ -328,7 +338,104 @@ export const createThemeRuntime = (dependencies: ThemeRuntimeDependencies) => {
     readAsset: assets.readAsset,
   });
 
-  const installThemePackage = (bytes: Buffer, options: { digest: string; replace: { id: string; revision: string } | null }) => packages.install(bytes, options);
+  const installThemePackage = async (bytes: Buffer, options: { digest: string; replace: { id: string; revision: string } | null }) => {
+    const installed = await packages.install(bytes, options);
+    notifyChanges(true);
+    return installed;
+  };
+
+  const readSyncThemes = async (imageId?: string) => {
+    const entries = await fsPromises.readdir(themesDir, { withFileTypes: true }).catch((error: Error) => {
+      if (fileErrorSchema.safeParse(error).data?.code === 'ENOENT') return [];
+      throw error;
+    });
+    const themes = new Map<string, { name: string; document: z.output<typeof jsonObjectSchema>; imageName: string | undefined; image: Buffer | null; imageStamp: string | null }>();
+    for (const entry of entries) {
+      if (!entry.name.toLowerCase().endsWith('.json')) continue;
+      if (!entry.isFile()) throw new Error('Custom theme is not a regular file');
+      const document = jsonObjectSchema.parse(JSON.parse(await fsPromises.readFile(path.join(themesDir, entry.name), 'utf8')));
+      const theme = normalizeThemeJson(document);
+      if (!theme || themes.has(theme.metadata.id)) throw new Error('Invalid or duplicate custom theme');
+      const imageName = themeBackgroundImage(theme);
+      let image = null;
+      let imageStamp = null;
+      if (imageName && BACKGROUND_IMAGE.name.test(imageName) && !imageName.includes(':')) {
+        const stat = await fsPromises.lstat(path.join(themesDir, imageName)).catch((error: Error) => {
+          if (fileErrorSchema.safeParse(error).data?.code === 'ENOENT') return null;
+          throw error;
+        });
+        if (stat) {
+          if (!stat.isFile() || stat.size > BACKGROUND_IMAGE.maxBytes) throw new Error('Invalid theme background file');
+          imageStamp = `${imageName}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
+          if (imageId === theme.metadata.id) {
+            image = (await assets.readAsset(imageName, BACKGROUND_IMAGE))?.bytes;
+            if (!image) throw new Error('Invalid or unreadable theme background');
+          }
+        }
+      }
+      themes.set(theme.metadata.id, { name: entry.name, document, image, imageName, imageStamp });
+    }
+    return themes;
+  };
+
+  const importTheme = <Result>(id: string, mutate: (current: Awaited<ReturnType<typeof readSyncThemes>>) => ThemeImportPlan<Result>) => packages.serialize(async () => {
+    const themes = await readSyncThemes(id);
+    const { result, document, background } = mutate(themes);
+    const current = themes.get(id);
+    const name = current?.name ?? `${id}.json`;
+    if (document) {
+      if (normalizeThemeJson(document)?.metadata.id !== id) throw new ThemeImportStorageError('invalid', 400);
+      if (!current && [...themes.values()].some((theme) => theme.name.toLowerCase() === name.toLowerCase())) {
+        throw new ThemeImportStorageError('conflict', 409);
+      }
+      const nextImage = themeBackgroundImage(document);
+      if (current?.image && nextImage && current.imageName !== nextImage && background?.name !== nextImage
+        && !await assets.readAsset(nextImage, BACKGROUND_IMAGE)) {
+        throw new ThemeImportStorageError('pending-background', 409);
+      }
+    }
+    let replaced: Buffer | null = null;
+    if (background) {
+      const { name: filename, image } = background;
+      const reference = image && document ? themeBackgroundImage(document) : current?.imageName;
+      if (!BACKGROUND_IMAGE.name.test(filename) || filename.includes(':') || reference !== filename) throw new ThemeImportStorageError('invalid', 400);
+      const shared = [...themes].some(([key, theme]) => key !== id && theme.imageName?.toLowerCase() === filename.toLowerCase());
+      if (shared && !image) throw new ThemeImportStorageError('conflict', 409);
+      if (image) {
+        if (image.length > BACKGROUND_IMAGE.maxBytes || !BACKGROUND_IMAGE.sniff(image)) throw new ThemeImportStorageError('invalid', 400);
+        const existing = await fsPromises.lstat(path.join(themesDir, filename)).catch((error: Error) => {
+          if (fileErrorSchema.safeParse(error).data?.code === 'ENOENT') return null;
+          throw error;
+        });
+        if (existing) {
+          if (!existing.isFile() || existing.size > BACKGROUND_IMAGE.maxBytes) throw new ThemeImportStorageError('conflict', 409);
+          replaced = await fsPromises.readFile(path.join(themesDir, filename));
+          if ((shared || current?.imageName !== filename) && !replaced.equals(image)) throw new ThemeImportStorageError('conflict', 409);
+        }
+        await fsPromises.mkdir(themesDir, { recursive: true });
+        await packages.writeAtomically(filename, image);
+      }
+    }
+    try {
+      if (document === null) {
+        if (current) await fsPromises.unlink(path.join(themesDir, current.name));
+      } else if (document) {
+        await fsPromises.mkdir(themesDir, { recursive: true });
+        await packages.writeAtomically(name, JSON.stringify(document, null, 2));
+      }
+    } catch (error) {
+      if (background?.image) {
+        if (replaced) await packages.writeAtomically(background.name, replaced);
+        else await fsPromises.unlink(path.join(themesDir, background.name));
+      }
+      throw error;
+    }
+    if (background && !background.image && current?.image && document !== null) {
+      await fsPromises.unlink(path.join(themesDir, background.name));
+    }
+    if (document !== undefined || background) notifyChanges(false);
+    return result;
+  });
 
   const materializeAuthoringCommands = async (instanceDir: string) => ({
     [THEME_AUTHORING_COMMAND]: await materializeThemeAuthoringSkill({ fsPromises, path, instanceDir, themesDir }),
@@ -337,6 +444,12 @@ export const createThemeRuntime = (dependencies: ThemeRuntimeDependencies) => {
   return {
     normalizeThemeJson,
     readCustomThemesFromDisk,
+    readSyncThemes,
+    importTheme,
+    subscribeChanges(listener: (user: boolean) => void) {
+      changeListeners.add(listener);
+      return () => { changeListeners.delete(listener); };
+    },
     readThemeBackgroundImage,
     readThemeFont,
     installThemePackage,
@@ -381,6 +494,7 @@ export const createThemeRuntime = (dependencies: ThemeRuntimeDependencies) => {
       }
       await fsPromises.unlink(match);
       if (id !== undefined) await packages.removePackageAssets(id);
+      notifyChanges(true);
     }),
   };
 };

@@ -1,12 +1,11 @@
 import { spawnSync } from 'node:child_process';
+import { isRecord, isString } from '../shared/guards.js';
 
 export interface ClaudeCliAuthOptions {
   spawnSyncFn?: typeof spawnSync;
   env?: NodeJS.ProcessEnv;
   platform?: NodeJS.Platform;
 }
-
-const hasLoggedIn = (value: unknown): value is { loggedIn?: unknown } => value != null;
 
 const readStatus = (spawnSyncFn: typeof spawnSync, command: string, env: NodeJS.ProcessEnv) => spawnSyncFn(command, ['auth', 'status', '--json'], {
   encoding: 'utf8',
@@ -53,17 +52,22 @@ export const getClaudeCliAuthStatus = ({
       if (resolved) result = readStatus(spawnSyncFn, resolved, childEnv);
     }
     const output = `${result.stdout || ''}`.trim();
+    if (!output && result.error && 'code' in result.error && result.error.code === 'ENOENT') return { connected: false, reason: 'not-installed' };
     if (!output) return { connected: false, reason: 'empty-status' };
     const parsed: unknown = JSON.parse(output);
-    const payload = hasLoggedIn(parsed) ? parsed : undefined;
+    const payload = isRecord(parsed) ? parsed : undefined;
+    if (payload?.loggedIn !== true && payload?.loggedIn !== false) return { connected: false, reason: 'empty-status' };
+    if (payload.loggedIn && isString(payload.email) && /^[^\s@]+@[^\s@]+$/.test(payload.email)) {
+      return { connected: true, reason: 'logged-in', account: payload.email.toLowerCase() };
+    }
     return {
       connected: payload?.loggedIn === true,
       reason: payload?.loggedIn === true ? 'logged-in' : 'logged-out',
     };
-  } catch (error) {
+  } catch {
     return {
       connected: false,
-      reason: error instanceof Error ? error.message : String(error),
+      reason: 'invalid-status',
     };
   }
 };

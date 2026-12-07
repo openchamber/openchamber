@@ -65,6 +65,8 @@ export interface BootstrapStore {
 export interface BootstrapOptions {
   bootstrapStore?: BootstrapStore | undefined;
 }
+export const RESOLVED_WORKTREE_START_COMMIT = Symbol('resolvedWorktreeStartCommit');
+
 export interface WorktreeCreateInput {
   mode?: string;
   name?: string;
@@ -72,6 +74,7 @@ export interface WorktreeCreateInput {
   branchName?: string;
   existingBranch?: string;
   startRef?: string | null;
+  [RESOLVED_WORKTREE_START_COMMIT]?: string;
   expectedRevision?: string;
   setUpstream?: boolean;
   upstreamRemote?: string;
