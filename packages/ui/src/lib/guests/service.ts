@@ -93,11 +93,13 @@ const proxyGuestServiceTransfer = async (
   viewerId: string | undefined,
   timeoutMs: number,
 ): Promise<GuestServiceProxyResult> => {
+  const waitOver = new AbortController();
+  const timer = setTimeout(() => waitOver.abort(), timeoutMs);
   try {
     const response = await runtimeFetch(`/api/guests/${guestId}/service/transfer`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/octet-stream' },
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: waitOver.signal,
       body: new Blob(encodeServiceTransfer({
         ...request,
         ...(bytes ? { bytes: true as const } : {}),
@@ -120,6 +122,8 @@ const proxyGuestServiceTransfer = async (
       : { ok: true, result: { status: head.status, body: new TextDecoder('utf-8', { ignoreBOM: true }).decode(frame.bytes) } };
   } catch {
     return requestFailed('HOST_REJECTED', 'Request failed.');
+  } finally {
+    clearTimeout(timer);
   }
 };
 

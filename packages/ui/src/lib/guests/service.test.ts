@@ -84,6 +84,22 @@ describe('a panel request to its service', () => {
     expect(result).toMatchObject({ ok: false, code: 'HOST_REJECTED' });
   });
 
+  test('bytes move in a WebView without AbortSignal.timeout and AbortSignal.any', async () => {
+    const timeout = Object.getOwnPropertyDescriptor(AbortSignal, 'timeout');
+    const any = Object.getOwnPropertyDescriptor(AbortSignal, 'any');
+    Reflect.deleteProperty(AbortSignal, 'timeout');
+    Reflect.deleteProperty(AbortSignal, 'any');
+    try {
+      const zip = new Uint8Array([1, 2, 3]);
+      globalThis.fetch = stubServer([], () => framed(200, zip));
+      const result = await proxyPanelServiceRequest('archiver', { method: 'GET', path: '/export', responseType: 'bytes' });
+      expect(result).toEqual({ ok: true, result: { status: 200, bytes: zip } });
+    } finally {
+      if (timeout) Object.defineProperty(AbortSignal, 'timeout', timeout);
+      if (any) Object.defineProperty(AbortSignal, 'any', any);
+    }
+  });
+
   test('a refusal names its reason and never looks like an answer', async () => {
     const request = { method: 'PUT', path: '/import', bytes: new Uint8Array(4) } as const;
     globalThis.fetch = stubServer([], () => Response.json({ error: 'too-large' }, { status: 413 }));
