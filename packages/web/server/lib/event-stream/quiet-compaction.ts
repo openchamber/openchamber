@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isJsonObject } from './guards.js';
 import type { JsonValue } from './contracts.js';
 import type { Application } from '../shared/http-contracts.js';
 import type { SessionClient } from '../openchamber-sessions/opencode-client-contract.js';
@@ -92,6 +93,7 @@ export const createQuietCompaction = ({
   };
 
   const admit = (payload: JsonValue): JsonValue[] => {
+    if (isJsonObject(payload) && (payload.type === 'session.text.delta' || payload.type === 'session.reasoning.delta' || payload.type === 'session.tool.input.delta')) return [payload];
     const parsed = wireSchema.safeParse(payload);
     if (!parsed.success) return [payload];
     const { type, created, location, data: { sessionID, inboxID, item } } = parsed.data;

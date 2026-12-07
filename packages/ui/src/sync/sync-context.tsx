@@ -37,7 +37,7 @@ import { subscribeSpaceCatalogs } from "./space-catalog-sync"
 import { subscribeSpaceSessionProject } from "./space-session-project"
 import { useConfigStore } from "@/stores/useConfigStore"
 import { areChildSessionsWindowed, learnChildSessionsWindow, useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore"
-import { spaceIdOfLocation } from "@/lib/locations/location"
+import { spaceIdOfLocation, upstreamKeyOf, type UpstreamKey } from "@/lib/locations/location"
 import { isDirectoryOffline } from "@/lib/locations/liveness"
 import { followUpstreamStream } from "./upstream-stream-follow"
 import { traitsOf } from "@/lib/locations/traits"
@@ -67,9 +67,9 @@ import { type EventRoutingIndex, createEventRoutingIndex, ingestDirectoryStateIn
 import { type DirectoryReadBackoff, recordWatchdogReadFailure, CHILD_SESSION_DISCOVERY_RETRY_MS, ACTIVE_SESSION_STATUS_POLL_INTERVAL_MS, ACTIVE_SESSION_STATUS_POLL_MAX_BACKOFF_MS, CHILD_SESSION_DISCOVERY_WAIT_MS, messageStreamStaleAfterMs, ACTIVE_SESSION_STATUS_POLL_HEALTHY_INTERVAL_MS, shouldTriggerStaleResync, ACTIVE_SESSION_WATCHDOG_INTERVAL_MS, ACTIVE_SESSION_FULL_RESYNC_COOLDOWN_MS } from "./sync-watchdog-policy"
 import { listSessionPage } from "./session-page-listing"
 import { enqueueSessionMaterialization } from "./session-materialization-recovery"
-import { statusPollingDirectories, resyncDirectorySessionStatuses, needsSnapshotAfterStatusPoll, getActiveSessionCandidateIds, getLiveSessionCandidateIds } from "./session-status-recovery"
+import { statusPollingDirectories, resyncDirectorySessionStatuses, needsSnapshotAfterStatusPoll, getActiveSessionCandidateIds, getLiveSessionCandidateIds, pollMachineStatuses, retireStatusPolls } from "./session-status-recovery"
 import { isDirectoryExternallyViewed, isSessionCacheViewed } from "./viewed-sessions"
-import { recoverDirectoriesAfterGap, resyncDirectoryAfterReconnect } from "./session-reconnect-recovery"
+import { recoverDirectoriesAfterGap, resyncDirectoryAfterReconnect, reconcileActivityAfterGap } from "./session-reconnect-recovery"
 import { resyncBlockingRequestsForActiveDirectory } from "./blocking-request-recovery"
 import { dormantLocations, wakeDormantLocations } from "./dormant-locations"
 import { isUiFocused } from "./surface-notifications"
@@ -534,6 +534,7 @@ export function SyncProvider(props: {
     const unsubscribeSpaceCatalogs = subscribeSpaceCatalogs(runtimeKey)
     const unsubscribeSpaceSessionProject = subscribeSpaceSessionProject(runtimeKey)
     const resyncAfterStreamGap = (reason: SessionMaterializationReason) => {
+      retireStatusPolls()
       messageLoader.markHistoryStale()
       const gapEndedAt = Date.now()
       recoverDirectoriesAfterGap(childStores, (dir) => {
@@ -566,7 +567,17 @@ export function SyncProvider(props: {
           publishDirectoryEventBatch(batch)
         }
       },
-      onUpstreamStream: (stream) => followUpstreamStream(stream, runtimeKey),
+      onUpstreamStream: (stream) => {
+        followUpstreamStream(stream, runtimeKey)
+        if (stream.status !== "gap" && !(stream.status === "connected" && stream.wasReady)) return
+        const owner: UpstreamKey = stream.kind === "node" ? `node:${stream.nodeId}` : `space:${stream.spaceId}`
+        retireStatusPolls(owner)
+        void reconcileActivityAfterGap(childStores, owner)
+        messageLoader.markHistoryStale(dir => upstreamKeyOf(dir) === owner)
+        for (const dir of childStores.children.keys()) {
+          if (upstreamKeyOf(dir) === owner) triggerDirectoryResync(dir, "stream-reconnect")
+        }
+      },
       onSpaceProgress: (progress) => {
         const known = useSpacesStore.getState().noteProgress(progress)
         if (known && progress.step !== "ready" && progress.step !== "failed") return
@@ -716,7 +727,7 @@ export function SyncProvider(props: {
       }
       try {
         const before = store.getState()
-        const statuses = await runBackgroundNetworkTask(() => resyncDirectorySessionStatuses(directory, store, candidateSessionIds, "monotonic"), "active-session")
+        const statuses = await resyncDirectorySessionStatuses(directory, store, candidateSessionIds, "monotonic", () => stopped || childStores.getChild(directory) !== store, pollMachineStatuses)
         if (statuses === undefined) return
         if (statuses === null) {
           recordFailure()

@@ -82,4 +82,15 @@ describe("activity after a stream gap", () => {
     await reconcileActivityAfterGap(childStores)
     expect(running()).toEqual(["ses_ended", "ses_space", "ses_still"])
   })
+
+  test("settles a remote sidebar row without opening its directory or clearing the host", async () => {
+    const id = "a1b2c3d4e5f6"
+    applyGlobalSessionStatusEvent(`/nodes/${id}/repo`, busy("remote"))
+    const directories: Array<string | null | undefined> = []
+    opencodeClient.getActiveSessionStatuses = async directory => { directories.push(directory); return {} }
+    await reconcileActivityAfterGap(childStores, `node:${id}`)
+    expect(directories).toEqual([`/nodes/${id}`])
+    expect(running()).toEqual(["ses_ended", "ses_space", "ses_still"])
+    expect(childStores.children.size).toBe(0)
+  })
 })

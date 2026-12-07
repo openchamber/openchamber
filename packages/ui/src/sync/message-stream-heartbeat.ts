@@ -12,5 +12,5 @@ export const messageStreamStaleAfterMs = (): number =>
 
 export const globalEventWsQuery = (lastEventId: string | undefined, heartbeatIntervalMs: number) => {
   const heartbeat = String(heartbeatIntervalMs)
-  return lastEventId ? { heartbeat, lastEventId } : { heartbeat }
+  return lastEventId ? { heartbeat, lastEventId, scopedGaps: "1" } : { heartbeat, scopedGaps: "1" }
 }

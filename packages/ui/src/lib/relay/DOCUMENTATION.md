@@ -81,7 +81,7 @@ The per-direction IV counter must hit the wire in encryption order or the receiv
 
 ### Why batching is leading-edge with a 150 ms window
 
-The chat render pipeline already gates visible updates well below this: a 100 ms input throttle feeds a ~64 ms paced reveal that smooths arrival bursts, and the app tolerates 200 ms under backpressure. A 150 ms window is invisible to users while cutting Durable Object messages about a third more than 100 ms. The leading edge keeps time-to-first-token and terminal echo instant, and non-body frame types flush any pending buffer first so per-stream ordering survives.
+Only consecutive HTTP body frames from the same stream wait in the 150 ms window. The first body frame of a stream and every WebSocket frame flush immediately, including older buffered data in wire order.
 
 ### Why only body and WebSocket frames are batched
 

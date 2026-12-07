@@ -233,7 +233,7 @@ export interface MachinesExtension {
   hiddenSources?: readonly string[];
 }
 
-export function createMachinesRuntime<Settings>({ dataDir, version, readSettings, readSessionStates, openCodeClient, getServerId, getRelayIdentity, authenticateClientToken, readSessionMetadata, updateSessionMetadata, globalEventHub, broadcastUiEvent, seedPendingRequests = () => undefined, isSpaceSessionId = () => false, buildOpenCodeUrl, getOpenCodeAuthHeaders, isSessionArchived = () => false, writeSlotSetting = async () => { throw new Error('This server cannot change its agent slots'); }, updateSettings = async () => { throw new Error('This server cannot register projects'); }, desktopForward = null, extend }: {
+export function createMachinesRuntime<Settings>({ dataDir, version, readSettings, readSessionStates, openCodeClient, getServerId, getRelayIdentity, authenticateClientToken, readSessionMetadata, updateSessionMetadata, globalEventHub, broadcastUiEvent, publishedStatus, seedPendingRequests = () => undefined, isSpaceSessionId = () => false, buildOpenCodeUrl, getOpenCodeAuthHeaders, isSessionArchived = () => false, writeSlotSetting = async () => { throw new Error('This server cannot change its agent slots'); }, updateSettings = async () => { throw new Error('This server cannot register projects'); }, desktopForward = null, extend }: {
   updateSettings?: UpdateSettingsFromDisk;
   desktopForward?: DesktopForward | null;
   isSpaceSessionId?: (sessionId: string) => boolean;
@@ -254,7 +254,8 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
   updateSessionMetadata: (sessionId: string, decide: (current: Metadata) => ViaPatch | null) => Promise<{ changed: boolean }>;
   globalEventHub: GlobalEventHub;
   broadcastUiEvent: (event: NodeUiEvent, options: { remote: boolean }) => void;
-  seedPendingRequests?: (nodeId: string, pending: UpstreamPending, readStartedAt: number) => void;
+  publishedStatus?: (nodeId: string, sessionId: string, status: string, readStartedAt: number) => boolean;
+  seedPendingRequests?: (nodeId: string, pending: UpstreamPending, readStartedAt: number) => boolean | void;
 }) {
   const directory = path.join(dataDir, 'nodes');
   let hiddenSources: ReadonlySet<string> = new Set();
@@ -353,6 +354,7 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
     hub: globalEventHub,
     project: (nodeId, payload) => projectDelegatedEvent(payload, parentOn(nodeId)),
     seedPending: seedPendingRequests,
+    publishedStatus,
     onOutbox: (nodeId) => { void outboxReader.drain(nodeId); },
     broadcastUiEvent: (event) => broadcastUiEvent(event, { remote: true }),
     onTurnEnd: async (nodeId, turnEnd) => {

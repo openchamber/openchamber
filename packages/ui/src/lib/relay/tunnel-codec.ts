@@ -223,12 +223,6 @@ export const decodeFrameBatch = (plaintext: Uint8Array): Uint8Array[] => {
   return frames;
 };
 
-const BUFFERED_FRAME_TYPES = new Set<number>([
-  TunnelFrameType.HttpBody,
-  TunnelFrameType.WsText,
-  TunnelFrameType.WsBinary,
-]);
-
 export const DEFAULT_BATCH_WINDOW_MS = 150;
 const DEFAULT_BATCH_MAX_BYTES = 24 * 1024;
 const DEFAULT_BATCH_MAX_FRAMES = 32;
@@ -263,6 +257,7 @@ export const createOutboundFrameBatcher = (
   let bufferedBytes = 0;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let lastFlushAt = 0;
+  let lastBodyStreamId: number | undefined;
   let disposed = false;
 
   const clearPendingTimer = (): void => {
@@ -285,24 +280,17 @@ export const createOutboundFrameBatcher = (
   const enqueue = (frame: Uint8Array): void => {
     if (disposed) return;
     const frameType = frame[0] & ~TUNNEL_FRAGMENT_FLAG;
-    if (!BUFFERED_FRAME_TYPES.has(frameType)) {
-      buffer.push(frame);
-      flush();
-      return;
-    }
-    const at = now();
-    if (buffer.length === 0 && at - lastFlushAt >= windowMs) {
-      buffer.push(frame);
-      flush();
-      return;
-    }
+    const streamId = new DataView(frame.buffer, frame.byteOffset).getUint32(1);
+    const immediate = frameType !== TunnelFrameType.HttpBody || streamId !== lastBodyStreamId
+      || (buffer.length === 0 && now() - lastFlushAt >= windowMs);
+    if (frameType === TunnelFrameType.HttpBody) lastBodyStreamId = streamId;
     const frameCost = BATCH_FRAME_LENGTH_BYTES + frame.length;
     if (buffer.length > 0 && 1 + bufferedBytes + frameCost > MAX_PLAINTEXT_FRAME_BYTES) {
       flush();
     }
     buffer.push(frame);
     bufferedBytes += frameCost;
-    if (bufferedBytes >= maxBatchBytes || buffer.length >= maxBatchFrames) {
+    if (immediate || bufferedBytes >= maxBatchBytes || buffer.length >= maxBatchFrames) {
       flush();
       return;
     }

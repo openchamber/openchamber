@@ -10,7 +10,7 @@ import { syncDebug } from "./debug"
 import { opencodeClient } from "@/lib/opencode/client"
 import { resolveGlobalSessionDirectory, useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore"
 import { isDirectoryOffline } from "@/lib/locations/liveness"
-import { traitsOf } from "@/lib/locations/traits"
+import { upstreamKeyOf, upstreamRootDirectory, type UpstreamKey } from "@/lib/locations/location"
 import { applyGlobalSessionStatusEvents, buildActiveListReconcileEvents, watchGlobalSessionStatusWrites } from "./global-session-status"
 import { getRuntimeKey } from "@/lib/runtime-switch"
 import { getImperativeSessionMessageLoader } from "./session-message-loader"
@@ -89,22 +89,23 @@ export function recoverDirectoriesAfterGap(childStores: ChildStoreManager, resyn
   void reconcileActivityAfterGap(childStores)
 }
 
-export async function reconcileActivityAfterGap(childStores: ChildStoreManager): Promise<void> {
+export async function reconcileActivityAfterGap(childStores: ChildStoreManager, owner: UpstreamKey = "host"): Promise<void> {
   const runtime = { key: getRuntimeKey(), sdk: opencodeClient.getSdkClient() }
   const writes = watchGlobalSessionStatusWrites()
   try {
-    const active = await opencodeClient.getActiveSessionStatuses()
+    const active = await opencodeClient.getActiveSessionStatuses(upstreamRootDirectory(owner))
     if (!active || !isCatalogRuntimeCurrent(runtime)) return
     const activeSessionIds = new Set(Object.keys(active))
     const events = buildActiveListReconcileEvents(activeSessionIds, {
       skip: (sessionId) => writes.touched.has(sessionId) || hasPromptInFlight(sessionId),
-      covers: (directory) => !traitsOf(directory).ownServer,
+      covers: (directory) => upstreamKeyOf(directory) === owner,
       resolveDirectory: (sessionId) => {
         const session = useGlobalSessionsStore.getState().entityById.get(sessionId)
         return session ? resolveGlobalSessionDirectory(session) : null
       },
     })
     for (const [directory, payloads] of events) applyGlobalSessionStatusEvents(directory, payloads)
+    if (owner !== "host") return
     const refreshing = childStores.refreshStaleDirectoriesWithActiveSessions(activeSessionIds)
     await Promise.all([...childStores.children].map(async ([directory, store]) => {
       if (refreshing.has(directory) || store.getState().status !== "complete") return

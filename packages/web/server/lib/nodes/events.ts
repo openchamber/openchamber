@@ -42,22 +42,30 @@ export interface NodeEventsHost {
   request(nodeId: string, request: StreamRequest): Promise<StreamAnswer>;
   setControlConnected(nodeId: string, connected: boolean): void;
   acceptStatus<Status>(nodeId: string, status: Status): boolean;
-  onChange(listener: (nodeId: string) => void): () => void;
+  onChange(listener: (nodeId: string, reread: boolean) => void): () => void;
   isBlocked(): boolean;
 }
+
+const sessionChangeSchema = z.object({ data: z.object({ sessionID: z.string().min(1) }) });
+const listChanges = new Set(['session.created', 'session.updated', 'session.deleted', 'session.renamed',
+  'session.moved', 'session.forked', 'session.archived', 'session.unarchived', 'session.metadata.updated',
+  'session.agent.selected', 'session.model.selected', 'session.permissions', 'session.viewed',
+  'session.execution.succeeded', 'session.execution.interrupted', 'session.execution.failed',
+  'session.usage.updated', 'session.revert.staged', 'session.revert.cleared', 'session.revert.committed']);
 
 export interface NodeUiEvent {
   type: string;
   properties: { [key: string]: JsonValue };
 }
 
-export function createNodeEventSources({ host, sessions, hub, broadcastUiEvent, project = (_nodeId, payload) => payload, seedPending = () => undefined, onOutbox = () => undefined, onTurnEnd = () => undefined, logger = console, now = Date.now, stallTimeoutMs, stateStallTimeoutMs = UPSTREAM_STALL_TIMEOUT_CONCURRENT_MS, setTimer = setInterval, clearTimer = clearInterval }: {
+export function createNodeEventSources({ host, sessions, hub, broadcastUiEvent, project = (_nodeId, payload) => payload, publishedStatus, seedPending = () => undefined, onOutbox = () => undefined, onTurnEnd = () => undefined, logger = console, now = Date.now, stallTimeoutMs, stateStallTimeoutMs = UPSTREAM_STALL_TIMEOUT_CONCURRENT_MS, setTimer = setInterval, clearTimer = clearInterval }: {
   host: NodeEventsHost;
-  sessions: Pick<NodeSessions, 'index' | 'forget'>;
+  sessions: Pick<NodeSessions, 'index' | 'forget' | 'invalidate'>;
   hub: Pick<ReturnType<typeof createGlobalMessageStreamHub>, 'injectEvent' | 'subscribeEvent'>;
   broadcastUiEvent: (event: NodeUiEvent) => void;
   project?: (nodeId: string, payload: JsonValue) => JsonValue;
-  seedPending?: (nodeId: string, pending: UpstreamPending, readStartedAt: number) => void;
+  publishedStatus?: ((nodeId: string, sessionId: string, status: string, readStartedAt: number) => boolean) | undefined;
+  seedPending?: (nodeId: string, pending: UpstreamPending, readStartedAt: number) => boolean | void;
   onOutbox?: (nodeId: string) => void;
   onTurnEnd?: (nodeId: string, turnEnd: TurnEnd) => void | Promise<void>;
   logger?: { warn?: (message: string) => void };
@@ -123,6 +131,7 @@ export function createNodeEventSources({ host, sessions, hub, broadcastUiEvent, 
       .catch((error) => logger.warn?.(`[nodes] a turn end of machine ${nodeId} was not handled: ${failureCode(error) ?? 'error'}`));
   };
 
+  const connectedBefore = new Set<string>();
   const sources = createUpstreamEventSources({
     logTag: '[nodes]',
     describe: (nodeId) => `machine ${nodeId}`,
@@ -136,18 +145,27 @@ export function createNodeEventSources({ host, sessions, hub, broadcastUiEvent, 
     logger,
     stallTimeoutMs,
     stateStallTimeoutMs,
-    onConnect: (nodeId, wasReady) => announce(nodeId, 'connected', wasReady),
+    onConnect(nodeId, wasReady) {
+      announce(nodeId, 'connected', wasReady || connectedBefore.has(nodeId));
+      connectedBefore.add(nodeId);
+    },
     onDisconnect: (nodeId) => announce(nodeId, 'disconnected', true),
     onEvent(nodeId, payload) {
       if (!index.acceptEvent(keyOf(nodeId), payload)) return;
+      const type = typeOf(payload);
+      if (type && listChanges.has(type)) {
+        const mutation = sessionChangeSchema.safeParse(payload);
+        if (mutation.success) sessions.invalidate(nodeId, mutation.data.data.sessionID);
+      }
       inject(nodeId, project(nodeId, adaptEventPayload(nodeId, payload)), directoryKeyOf(nodeId, eventDirectoryOf(payload)));
     },
-    onStatus(nodeId, payload) {
-      if (index.acceptEvent(keyOf(nodeId), payload)) inject(nodeId, payload, '');
+    onStatus(nodeId, payload, sessionId, status, readStartedAt) {
+      if (!index.acceptEvent(keyOf(nodeId), payload)) return;
+      if (!publishedStatus?.(nodeId, sessionId, status, readStartedAt)) inject(nodeId, payload, '');
     },
     onPending(nodeId, pending, readStartedAt) {
-      seedPending(nodeId, Object.fromEntries(Object.entries(pending).filter(([sessionId]) => index.sessionDropCode(keyOf(nodeId), sessionId) === null)), readStartedAt);
-      broadcastUiEvent({ type: 'openchamber:session-statuses-ready', properties: { nodeId } });
+      const changed = seedPending(nodeId, Object.fromEntries(Object.entries(pending).filter(([sessionId]) => index.sessionDropCode(keyOf(nodeId), sessionId) === null)), readStartedAt);
+      if (changed !== false) broadcastUiEvent({ type: 'openchamber:session-statuses-ready', properties: { nodeId } });
     },
     control: {
       path: NODE_CONTROL_PATH,
@@ -165,9 +183,7 @@ export function createNodeEventSources({ host, sessions, hub, broadcastUiEvent, 
         else if (type === AUTO_REVIEW_UPDATED) forwardAutoReviewUpdate(nodeId, payload);
         else if (type === NODE_STATUS_EVENT) {
           const parsed = statusEventSchema.safeParse(payload);
-          if (parsed.success && host.acceptStatus(nodeId, parsed.data.properties)) {
-            broadcastUiEvent({ type: 'openchamber:node-status', properties: { nodeId } });
-          }
+          if (parsed.success) host.acceptStatus(nodeId, parsed.data.properties);
         } else if (type === DISPATCH_OUTBOX_EVENT) onOutbox(nodeId);
         else if (type === TURN_END_EVENT) forwardTurnEnd(nodeId, payload);
       },
@@ -182,6 +198,8 @@ export function createNodeEventSources({ host, sessions, hub, broadcastUiEvent, 
 
   const followed = new Set<string>();
   let syncing: Promise<void> | null = null;
+  let followAgain = false;
+  let closed = false;
   const sync = async () => {
     if (host.isBlocked()) {
       for (const nodeId of sources.keys()) {
@@ -191,11 +209,13 @@ export function createNodeEventSources({ host, sessions, hub, broadcastUiEvent, 
       return;
     }
     const nodes = await host.known();
+    if (closed) return;
     const registered = new Set(nodes.map((node) => node.id));
     for (const nodeId of [...followed]) {
       if (registered.has(nodeId)) continue;
       sources.stop(nodeId);
       sessions.forget(nodeId);
+      connectedBefore.delete(nodeId);
       followed.delete(nodeId);
     }
     for (const node of nodes) {
@@ -205,13 +225,26 @@ export function createNodeEventSources({ host, sessions, hub, broadcastUiEvent, 
     }
   };
   const follow = () => {
-    syncing ??= sync()
+    if (syncing) {
+      followAgain = true;
+      return syncing;
+    }
+    const drain = async () => {
+      do {
+        followAgain = false;
+        await sync();
+      } while (followAgain && !closed);
+    };
+    syncing = drain()
       .catch((error) => logger.warn?.(`[nodes] could not follow the machines: ${failureCode(error) ?? 'error'}`))
       .finally(() => { syncing = null; });
     return syncing;
   };
 
-  const unsubscribeHost = host.onChange(() => { void follow(); });
+  const unsubscribeHost = host.onChange((nodeId, reread) => {
+    if (reread) inject(nodeId, { type: 'openchamber:node-stream', properties: { nodeId, state: 'list' } }, 'global');
+    void follow();
+  });
   const unsubscribeHostEvents = hub.subscribeEvent((event) => { index.observeHostEvent(event.payload); });
   const timer = setTimer(() => { void follow(); }, SYNC_INTERVAL_MS);
   timer.unref?.();
@@ -219,8 +252,9 @@ export function createNodeEventSources({ host, sessions, hub, broadcastUiEvent, 
   return {
     follow,
     has: (nodeId: string) => sources.has(nodeId),
-    reread: (nodeId: string) => announce(nodeId, 'connected', true),
+    reread: (nodeId: string) => inject(nodeId, { type: 'openchamber:node-stream', properties: { nodeId, state: 'list' } }, 'global'),
     close() {
+      closed = true;
       clearTimer(timer);
       unsubscribeHost();
       unsubscribeHostEvents();

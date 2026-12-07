@@ -391,7 +391,7 @@ export function handleEvent(
   }
   if (payload.type === "message.removed") {
     const { sessionID, messageID } = payload.properties
-    getImperativeSessionMessageLoader()?.optimisticConfirm({ directory: resolvedDirectory, sessionID, messageID })
+    getImperativeSessionMessageLoader()?.optimisticConfirm({ directory: resolvedDirectory, sessionID, messageID, removed: true })
   }
   if (reducerChanged && (payload.type === "session.patched" || payload.type === "session.deleted")) {
     recordDirectoryRecoveryEvent(store, payload)

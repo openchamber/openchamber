@@ -29,6 +29,11 @@ describe('session runtime', () => {
       readModels: async () => [],
     });
     expect(runtime.getSessionStateSnapshot().ses_remote.status).toBe('busy');
+    const confirmedAt = runtime.getSessionStateSnapshot().ses_remote.lastUpdateAt + 1;
+    expect(runtime.confirmRemoteStatus('machine', 'ses_remote', 'busy', confirmedAt)).toBe(true);
+    expect(runtime.getSessionStateSnapshot().ses_remote.lastUpdateAt).toBe(confirmedAt);
+    expect(runtime.confirmRemoteStatus('machine', 'ses_remote', 'idle', confirmedAt - 1)).toBe(true);
+    expect(runtime.confirmRemoteStatus('machine', 'ses_remote', 'idle', confirmedAt + 1)).toBe(false);
     const reserved = await slots.reserveSlot();
     reserved.bind('ses_local');
     runtime.processOpenCodeSsePayload({ type: 'session.status', properties: { sessionID: 'ses_local', status: { type: 'busy' } } });

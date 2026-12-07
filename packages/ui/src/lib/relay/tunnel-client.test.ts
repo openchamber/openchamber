@@ -575,7 +575,7 @@ describe('createRelayTunnelClient', () => {
     expect(seen).toContain('connected');
   });
 
-  test('packs a burst of WS messages into far fewer wire messages, preserving order', async () => {
+  test('sends a burst of WS messages immediately, preserving order', async () => {
     const received: TunnelFrame[] = [];
     const { client, clientBinaryCount } = await setupClient(
       { recordFrame: (frame) => received.push(frame) },
@@ -608,10 +608,8 @@ describe('createRelayTunnelClient', () => {
     // Echoes arrived in order too.
     expect(echoes).toEqual(Array.from({ length: BURST }, (_, i) => `echo:m${i}`));
 
-    // The 50 frames crossed the wire as a handful of encrypted messages, not 50.
     const burstWireMessages = clientBinaryCount() - baseline;
-    expect(burstWireMessages).toBeLessThan(BURST / 3);
-    expect(burstWireMessages).toBeGreaterThan(0);
+    expect(burstWireMessages).toBeGreaterThanOrEqual(BURST);
   });
 
   test('keepalive: no ping while frames flow, ping fires after idle', async () => {

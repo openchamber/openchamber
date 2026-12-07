@@ -33,7 +33,7 @@ export interface UpstreamEventSourcesOptions {
   onConnect(key: string, wasReady: boolean): void;
   onDisconnect(key: string): void;
   onEvent(key: string, payload: JsonValue): void;
-  onStatus(key: string, payload: JsonValue): void;
+  onStatus(key: string, payload: JsonValue, sessionId: string, status: string, readStartedAt: number): void;
   onPending?(key: string, pending: UpstreamPending, readStartedAt: number): void;
   control?: UpstreamControlHooks | null;
   errorCodeOf: <Cause>(error: Cause) => string | null;
@@ -103,7 +103,7 @@ export function createUpstreamEventSources({ logTag, describe, request, eventPat
     for (const [sessionID, state] of Object.entries(parsed.data.sessions)) {
       const live = liveStatusSchema.safeParse(state);
       if (!live.success) continue;
-      onStatus(key, { type: 'session.status', data: { sessionID, status: { type: live.data.status } } });
+      onStatus(key, { type: 'session.status', data: { sessionID, status: { type: live.data.status } } }, sessionID, live.data.status, readStartedAt);
     }
     if (parsed.data.pending) onPending?.(key, parsed.data.pending, readStartedAt);
   };

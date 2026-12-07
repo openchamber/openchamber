@@ -1,4 +1,3 @@
-import { z } from 'zod';
 import type { JsonObject, StreamEvent } from './contracts.js';
 import { isJsonObject, isString } from './guards.js';
 
@@ -21,28 +20,22 @@ export function resolveDeltaCoalesceWindowMs(env: NodeJS.ProcessEnv = process.en
 
 const DELTA_EVENT_TYPES = new Set(['session.text.delta', 'session.reasoning.delta', 'session.tool.input.delta']);
 
-const deltaEventSchema = z.object({
-  envelope: z.object({ directory: z.string().nullish() }).nullish(),
-  payload: z.object({
-    type: z.enum(['session.text.delta', 'session.reasoning.delta', 'session.tool.input.delta']),
-    data: z.object({
-      sessionID: z.string().default(''),
-      assistantMessageID: z.string(),
-      ordinal: z.number().int().nullish(),
-      id: z.string().nullish(),
-      delta: z.string(),
-    }),
-  }),
-});
-
 type DeltaEvent = Omit<StreamEvent, 'payload'> & {
   payload: JsonObject & {
-    type: z.input<typeof deltaEventSchema>['payload']['type'];
-    data: JsonObject & z.input<typeof deltaEventSchema>['payload']['data'];
+    type: string;
+    data: JsonObject & { sessionID?: string; assistantMessageID: string; ordinal?: number | null; id?: string | null; delta: string };
   };
 };
 
-const isDeltaEvent = (event: StreamEvent): event is DeltaEvent => deltaEventSchema.safeParse(event).success;
+const isDeltaEvent = (event: StreamEvent): event is DeltaEvent => {
+  if (!isJsonObject(event.payload) || !isString(event.payload.type) || !DELTA_EVENT_TYPES.has(event.payload.type)) return false;
+  const data = event.payload.data;
+  return isJsonObject(data) && isString(data.assistantMessageID) && isString(data.delta)
+    && (data.sessionID === undefined || isString(data.sessionID))
+    && (data.ordinal == null || Number.isSafeInteger(data.ordinal))
+    && (data.id == null || isString(data.id))
+    && (event.envelope?.directory == null || isString(event.envelope.directory));
+};
 
 interface PendingDelta {
   text: string;
@@ -114,7 +107,7 @@ export function createDeltaCoalescer({
   };
 
   const push = (event: StreamEvent) => {
-    if (!(windowMs > 0 && isJsonObject(event?.payload) && isString(event.payload.type) && DELTA_EVENT_TYPES.has(event.payload.type) && isDeltaEvent(event))) {
+    if (!(windowMs > 0 && isDeltaEvent(event))) {
       flush();
       emit(event);
       return;
@@ -124,6 +117,8 @@ export function createDeltaCoalescer({
     const hasEnvelope = event.envelope != null;
     const directory = event.envelope?.directory ?? '';
     const key = [
+      event.envelope?.nodeId ?? '',
+      event.envelope?.spaceId ?? '',
       directory,
       event.payload.type,
       delta.sessionID ?? '',

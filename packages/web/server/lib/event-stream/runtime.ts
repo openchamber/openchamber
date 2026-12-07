@@ -138,6 +138,7 @@ export function createMessageStreamWsRuntime({
 
     if (isGlobalStream) {
       globalBridge.accept(socket, {
+        scopedGaps: requestUrl.searchParams.get('scopedGaps') === '1',
         requestedLastEventId,
         heartbeat,
       });

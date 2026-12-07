@@ -1,24 +1,40 @@
 import { subscribeOpenchamberEvents, type ControlStreamSyncEvent } from '@/lib/openchamberEvents';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { useWorkflowRunsStore } from '@/lib/workflows/store';
-import { reseedGlobalSessionStatusFromHost, seedGlobalSessionStatusFromHost } from './host-session-status-seed';
+import { reseedHostStatuses, seedGlobalSessionStatusFromHost } from './host-session-status-seed';
+import { afterDelay } from '@/lib/timing/afterDelay';
 import { shareAnswerToastFor, showShareAnswerToast } from './share-answer-toast';
 
 export const subscribeControlStreamSync = (
   runtimeKey: string,
   apply: (event: ControlStreamSyncEvent) => void,
   showShareAnswer = showShareAnswerToast,
-): (() => void) => subscribeOpenchamberEvents((event) => {
-  if (runtimeKey !== getRuntimeKey()) return;
-  if (event.type === 'notification') {
-    const shareAnswer = shareAnswerToastFor(event.payload);
-    if (shareAnswer) showShareAnswer(shareAnswer);
-  } else if (event.type === 'event-stream-ready') {
-    useWorkflowRunsStore.getState().reloadLoaded();
-    void seedGlobalSessionStatusFromHost().catch(() => undefined);
-  } else if (event.type === 'session-statuses-ready') {
-    void reseedGlobalSessionStatusFromHost(event.nodeId).catch(() => undefined);
-  } else if (event.type === 'control-sync') {
-    apply(event.event);
-  }
-});
+): (() => void) => {
+  const machines = new Set<string>();
+  let all = false;
+  let cancel: (() => void) | undefined;
+  const flush = () => {
+    cancel = undefined;
+    if (runtimeKey !== getRuntimeKey()) return;
+    void reseedHostStatuses({ all, machines: new Set(machines) }).catch(() => undefined);
+    machines.clear();
+    all = false;
+  };
+  const unsubscribe = subscribeOpenchamberEvents((event) => {
+    if (runtimeKey !== getRuntimeKey()) return;
+    if (event.type === 'notification') {
+      const shareAnswer = shareAnswerToastFor(event.payload);
+      if (shareAnswer) showShareAnswer(shareAnswer);
+    } else if (event.type === 'event-stream-ready') {
+      useWorkflowRunsStore.getState().reloadLoaded();
+      void seedGlobalSessionStatusFromHost().catch(() => undefined);
+    } else if (event.type === 'session-statuses-ready') {
+      if (event.nodeId) machines.add(event.nodeId);
+      else all = true;
+      cancel ??= afterDelay(50, flush);
+    } else if (event.type === 'control-sync') {
+      apply(event.event);
+    }
+  });
+  return () => { cancel?.(); unsubscribe(); };
+};

@@ -174,6 +174,7 @@ export interface ClientSocket {
 }
 
 export interface JoinLimits {
+  highWaterBytes?: number;
   maxQueuedBytes?: number;
   stallMs?: number;
   setTimer?: (callback: () => void, ms: number) => ReturnType<typeof setTimeout>;
@@ -220,7 +221,7 @@ export interface JoinState {
   directions: Record<'toMachine' | 'toClient', DirectionState>;
 }
 
-export const joinSockets = (client: ClientSocket, upstream: UpstreamSocket, { maxQueuedBytes = MAX_QUEUED_BYTES, stallMs = SEND_STALL_MS, setTimer = setTimeout, clearTimer = clearTimeout }: JoinLimits = {}) => {
+export const joinSockets = (client: ClientSocket, upstream: UpstreamSocket, { maxQueuedBytes = MAX_QUEUED_BYTES, highWaterBytes = Math.min(RELAY_HIGH_WATER_BYTES, maxQueuedBytes), stallMs = SEND_STALL_MS, setTimer = setTimeout, clearTimer = clearTimeout }: JoinLimits = {}) => {
   const arm = (callback: () => void) => {
     const timer = setTimer(callback, stallMs);
     timer.unref?.();
@@ -337,7 +338,7 @@ export const joinSockets = (client: ClientSocket, upstream: UpstreamSocket, { ma
       return;
     }
     direction.queue.push(message);
-    direction.from.pause();
+    if (direction.queuedBytes >= highWaterBytes) direction.from.pause();
     void pump(direction);
   };
 

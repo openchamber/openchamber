@@ -55,19 +55,23 @@ const isHeldHere = (sessionId: string, activeSessionIds: ReadonlySet<string>): b
   !activeSessionIds.has(sessionId) && hasBackgroundWork(sessionId, activeSessionIds)
 );
 
-let inFlight: { runtimeKey: string; promise: Promise<void>; readAgain: HostBlockingSnapshotScope | null } | null = null;
+let inFlight: { runtimeKey: string; promise: Promise<void>; scoped: boolean; readAgain: HostBlockingSnapshotScope | null } | null = null;
 
 export const reseedGlobalSessionStatusFromHost = (nodeId?: string): Promise<void> => {
+  return reseedHostStatuses(nodeId ? { all: false, machines: new Set([nodeId]) } : { all: true, machines: new Set() });
+};
+
+export const reseedHostStatuses = (scope: HostBlockingSnapshotScope): Promise<void> => {
   if (!inFlight || inFlight.runtimeKey !== getRuntimeKey()) {
-    return seedGlobalSessionStatusFromHost(undefined, nodeId ? { all: false, machines: new Set([nodeId]) } : undefined);
+    return seedGlobalSessionStatusFromHost(undefined, scope);
   }
   inFlight.readAgain ??= { all: false, machines: new Set() };
-  if (nodeId) inFlight.readAgain.machines.add(nodeId);
-  else inFlight.readAgain.all = true;
+  for (const id of scope.machines) inFlight.readAgain.machines.add(id);
+  inFlight.readAgain.all ||= scope.all;
   return inFlight.promise;
 };
 
-const readHostSnapshot = () => opencodeClient.getHostSessionStatusSnapshot();
+const readHostSnapshot = (machines?: ReadonlySet<string>) => opencodeClient.getHostSessionStatusSnapshot(machines);
 
 const takeBootSnapshot = (): HostSessionStatusSnapshot | null => {
   const boot = globalThis.window?.__OPENCHAMBER_TAKE_BOOT_SESSION_STATUS__?.();
@@ -182,12 +186,18 @@ export const createBootStatusSeed = (now = Date.now, elapsed = () => performance
 
 export const seedGlobalSessionStatusFromHost = (read = readHostSnapshot, scope?: HostBlockingSnapshotScope): Promise<void> => {
   const runtimeKey = getRuntimeKey();
-  if (inFlight?.runtimeKey === runtimeKey) return inFlight.promise;
+  if (inFlight?.runtimeKey === runtimeKey) {
+    if (inFlight.scoped && !scope) {
+      inFlight.readAgain ??= { all: true, machines: new Set() };
+      inFlight.readAgain.all = true;
+    }
+    return inFlight.promise;
+  }
   const requestedAt = Date.now();
   const contextSince = sessionContextRevision();
   const promise: Promise<void> = (async () => {
     const snapshot = await readHostBlockingRequestsSnapshot(async () => {
-      const response = await read();
+      const response = await read(scope?.all === false ? scope.machines : undefined);
       return getRuntimeKey() === runtimeKey ? response : null;
     }, (sessionId) => {
       const session = useGlobalSessionsStore.getState().entityById.get(sessionId);
@@ -217,7 +227,7 @@ export const seedGlobalSessionStatusFromHost = (read = readHostSnapshot, scope?:
     inFlight = null;
     if (again && getRuntimeKey() === runtimeKey) void seedGlobalSessionStatusFromHost(undefined, again).catch(() => undefined);
   });
-  inFlight = { runtimeKey, promise, readAgain: null };
+  inFlight = { runtimeKey, promise, scoped: scope?.all === false, readAgain: null };
   return promise;
 };
 

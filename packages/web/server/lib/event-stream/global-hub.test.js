@@ -395,6 +395,32 @@ describe('createGlobalMessageStreamHub', () => {
 });
 
 describe('events of isolated spaces in the global hub', () => {
+  it('advances past a final remote frame too large to retain after signalling its gap', () => {
+    const hub = createGlobalMessageStreamHub({ replayByteLimit: 300, buildOpenCodeUrl: () => '', getOpenCodeAuthHeaders: () => ({}) });
+    const cursor = hub.cursor();
+    hub.injectEvent({ payload: { type: 'message', text: 'x'.repeat(500) }, directory: '/repo', nodeId: 'a1b2c3d4e5f6' });
+    const frames = hub.replayAfter(cursor, true).map(entry => JSON.parse(entry.serializedFrame));
+    expect(frames.map(frame => frame.payload.type)).toEqual(['openchamber:node-stream', 'openchamber:replay-cursor']);
+    expect(hub.replayAfter(frames[1].eventId, true)).toEqual([]);
+  });
+  it('keeps a host cursor through remote traffic and repairs only the machine whose frames expired', () => {
+    const hub = createGlobalMessageStreamHub({ replayLimit: 2, buildOpenCodeUrl: () => '', getOpenCodeAuthHeaders: () => ({}) });
+    const send = (n, nodeId) => hub.injectEvent({ payload: { type: 'message', n }, directory: '/repo', nodeId });
+    send(0);
+    const cursor = hub.cursor();
+    send(1, 'a1b2c3d4e5f6');
+    const remoteCursor = hub.cursor();
+    send(2, 'a1b2c3d4e5f6');
+    send(3, 'a1b2c3d4e5f6');
+    send(4);
+    expect(hub.replayAfter(cursor)).toBeNull();
+    const tail = id => hub.replayAfter(id, true).map(entry => JSON.parse(entry.serializedFrame).payload);
+    expect(tail(cursor)).toEqual([
+      { type: 'openchamber:node-stream', properties: { nodeId: 'a1b2c3d4e5f6', state: 'gap', wasReady: true } },
+      ...[2, 3, 4].map(n => ({ type: 'message', n })),
+    ]);
+    expect(tail(remoteCursor).map(event => event.n)).toEqual([2, 3, 4]);
+  });
   const makeHub = () => createGlobalMessageStreamHub({
     buildOpenCodeUrl: path => `http://127.0.0.1:4096${path}`,
     getOpenCodeAuthHeaders: () => ({}),

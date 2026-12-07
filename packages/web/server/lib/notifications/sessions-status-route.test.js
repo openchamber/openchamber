@@ -14,6 +14,7 @@ const statusRoute = () => {
     getPendingBlockingRequestsSnapshot: () => ({ own: { permissions: [] }, remote: { permissions: [] } }),
     getSessionContextSnapshot: () => ({ own: { state: 'measured' }, remote: { state: 'measured' } }),
     isRemoteSession: (sessionId) => sessionId === 'remote',
+    remoteOriginOf: (sessionId) => sessionId === 'remote' ? 'a1b2c3d4e5f6' : undefined,
     isSessionStatusComplete: () => true,
   });
   return async (req) => {
@@ -28,6 +29,9 @@ describe('/api/sessions/status', () => {
     const read = statusRoute();
     const all = await read({ url: '/api/sessions/status' });
     expect(Object.keys(all.sessions)).toEqual(['own', 'remote']);
+    const machine = await read({ url: '/api/sessions/status?machines=a1b2c3d4e5f6' });
+    for (const values of [machine.sessions, machine.pending, machine.context]) expect(Object.keys(values)).toEqual(['remote']);
+    expect((await read({ url: '/api/sessions/status?origin=own&machines=a1b2c3d4e5f6' })).sessions).toEqual({});
 
     const hubRequest = { url: '/api/sessions/status' };
     markHubRequest(hubRequest, 'hub-server-id');

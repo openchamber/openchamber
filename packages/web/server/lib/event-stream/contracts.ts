@@ -1,4 +1,5 @@
 import type { UpstreamFetch, UpstreamResponse } from './upstream-reader.js';
+import type { TranslatedEvent } from './translate-v2.js';
 
 export type JsonValue = string | number | boolean | null | JsonValue[] | JsonObject;
 export interface JsonObject {
@@ -74,7 +75,7 @@ export interface UpstreamConnection {
 export type ForwardEventPayload = (
   payload: JsonValue,
   emit: (payload: JsonValue) => void,
-  options?: { spaceId: string | null; nodeId?: string | null },
+  options?: { spaceId: string | null; nodeId?: string | null; translated?: () => TranslatedEvent[] },
 ) => void;
 
 export interface BridgeOptions {

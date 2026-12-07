@@ -63,7 +63,7 @@ const start = ({ route = 'ssh', pending = undefined, readStatus } = {}) => {
     },
     setControlConnected: (_nodeId, connected) => control.connected.push(connected),
     acceptStatus: (_nodeId, status) => { statuses.push(status); return true; },
-    onChange: () => () => undefined,
+    onChange: (listener) => { host.changed = listener; return () => undefined; },
     isBlocked: () => false,
     want: () => undefined,
   };
@@ -77,12 +77,22 @@ const start = ({ route = 'ssh', pending = undefined, readStatus } = {}) => {
   hub.subscribeEvent((event) => local.push(event));
   const events = createNodeEventSources({ host, sessions, hub, broadcastUiEvent: (event) => ui.push(event), seedPending: (nodeId, requests, readStartedAt) => seeded.push({ nodeId, requests, readStartedAt }), onTurnEnd: (nodeId, turnEnd) => turnEnds.push({ nodeId, ...turnEnd }), logger: { warn: () => undefined }, stallTimeoutMs: 0, stateStallTimeoutMs: 0 });
   close = () => events.close();
-  return { events, streams, injected, ui, local, statuses, control, turnEnds, sessions, seeded };
+  return { host, events, streams, injected, ui, local, statuses, control, turnEnds, sessions, seeded };
 };
 
 describe('createNodeEventSources', () => {
+  it('announces the list and connects streams when a relay-only machine becomes wanted', async () => {
+    const { host, events, injected } = start({ route: 'relay' });
+    await events.follow();
+    expect(events.has(NODE)).toBe(false);
+    host.isWanted = () => true;
+    host.changed(NODE, true);
+    await injected.next((event) => event.payload.properties?.state === 'list');
+    await injected.next((event) => event.payload.properties?.state === 'connected');
+    expect(events.has(NODE)).toBe(true);
+  });
   it('follows a machine on a direct or SSH route, keys its events and marks them as the machine\'s', async () => {
-    const { events, streams, injected, local } = start();
+    const { events, streams, injected, local, sessions } = start();
     await events.follow();
     const connected = await injected.next((event) => event.payload.type === 'openchamber:node-stream');
     expect(connected.payload.properties).toMatchObject({ nodeId: NODE, state: 'connected', wasReady: false });
@@ -94,6 +104,14 @@ describe('createNodeEventSources', () => {
     expect(updated.nodeId).toBe(NODE);
     expect(updated.directory).toBe(KEY);
     expect(updated.payload.data.location.directory).toBe(KEY);
+    sessions.index.acceptList(`node:${NODE}`, [{ id: 'ses_1', location: { directory: '/home/me/repo' }, title: 'Old' }], { complete: true });
+    send(streams.event, { type: 'session.renamed', location: { directory: '/home/me/repo' }, data: { sessionID: 'ses_1', title: 'New' } });
+    await injected.next((event) => event.payload.type === 'session.renamed');
+    expect(sessions.index.snapshot()[0]).toMatchObject({ state: 'stale', records: [] });
+    sessions.index.acceptList(`node:${NODE}`, [{ id: 'ses_1', location: { directory: '/home/me/repo' } }], { complete: true });
+    send(streams.event, { type: 'session.execution.succeeded', location: { directory: '/home/me/repo' }, data: { sessionID: 'ses_1' } });
+    await injected.next((event) => event.payload.type === 'session.execution.succeeded');
+    expect(sessions.index.snapshot()[0]).toMatchObject({ state: 'stale', records: [] });
     expect(local).toEqual([]);
   });
 
@@ -156,8 +174,8 @@ describe('createNodeEventSources', () => {
     const queue = await ui.next((event) => event.type === 'openchamber:message-queue.updated');
     expect(queue.properties).toEqual({ revision: 3, nodeId: NODE, session: { sessionId: 'ses_1', directory: KEY, items: [], sendingId: null } });
     send(streams.control, { type: 'openchamber:node.status', properties: { v: 1, slots: { total: 1, busy: 0, free: 1 } } });
-    await ui.next((event) => event.type === 'openchamber:node-status');
-    expect(statuses).toHaveLength(1);
+    await vi.waitFor(() => expect(statuses).toHaveLength(1));
+    expect(ui.seen.some((event) => event.type === 'openchamber:node-status')).toBe(false);
   });
 
   it('takes a machine\'s turn end for a session it speaks for, and drops one for a hub session', async () => {

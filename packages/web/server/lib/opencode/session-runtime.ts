@@ -219,6 +219,7 @@ export const createSessionRuntime = <Client>({
   };
 
   const replaceRemotePendingRequests = (origin: string, pending: Readonly<Record<string, { permissions: readonly EventFields[]; forms: readonly EventFields[] }>>, readStartedAt: number) => {
+    let changed = false;
     for (const [sessionId, entry] of pendingRequestsBySession) {
       if (isolatedSessionIds.get(sessionId) !== origin) continue;
       for (const kind of ['permissions', 'forms'] as const) {
@@ -226,6 +227,7 @@ export const createSessionRuntime = <Client>({
         for (const requestId of [...entry[kind].keys()]) {
           if (held.has(requestId) || (pendingAskedAt.get(requestId) ?? 0) >= readStartedAt) continue;
           settlePendingRequest(kind, sessionId, requestId);
+          changed = true;
         }
       }
     }
@@ -234,10 +236,15 @@ export const createSessionRuntime = <Client>({
       for (const kind of ['permissions', 'forms'] as const) {
         for (const request of requests[kind]) {
           const requestId = readRequestId(request.id);
-          if (requestId) getOrCreatePendingRequests(sessionId)[kind].set(requestId, request);
+          if (!requestId) continue;
+          const requests = getOrCreatePendingRequests(sessionId)[kind];
+          if (JSON.stringify(requests.get(requestId)) === JSON.stringify(request)) continue;
+          requests.set(requestId, request);
+          changed = true;
         }
       }
     }
+    return changed;
   };
 
   const trackWaitingPage = (change: WaitingPageChange) => {
@@ -738,8 +745,17 @@ export const createSessionRuntime = <Client>({
     getSessionStateSnapshot,
     getPendingBlockingRequestsSnapshot,
     replaceRemotePendingRequests,
+    confirmRemoteStatus(origin: string, sessionId: string, status: string, readStartedAt: number) {
+      const state = sessionStates.get(sessionId);
+      if (!state || isolatedSessionIds.get(sessionId) !== origin) return false;
+      if (state.lastEventAt >= readStartedAt) return true;
+      if (state.status !== status) return false;
+      state.lastUpdateAt = state.lastEventAt = readStartedAt;
+      return true;
+    },
     getSessionContextSnapshot: () => Object.fromEntries(contextReadings),
     isRemoteSession: (sessionId: string) => isolatedSessionIds.has(sessionId),
+    remoteOriginOf: (sessionId: string) => isolatedSessionIds.get(sessionId),
     trackWaitingPage,
     resetAllSessionActivityToIdle,
     interruptBusySessionsAfterRestart,

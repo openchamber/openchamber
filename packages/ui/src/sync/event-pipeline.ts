@@ -18,10 +18,9 @@ import { workflowRunSchema } from "@/lib/workflows/model"
 import { syncDebug } from "./debug"
 import { readUpstreamStream, type UpstreamStream } from "./upstream-stream"
 import { countSyncPerformance } from "./performance-diagnostics"
+import { createEventFlushClock } from "./event-flush-clock"
 import { globalEventWsQuery, messageStreamHeartbeatIntervalMs } from "./message-stream-heartbeat"
 
-const FLUSH_FRAME_MS = 100
-const BACKPRESSURE_FLUSH_FRAME_MS = 200
 const BACKPRESSURE_MODE_MS = 10_000
 const STREAM_YIELD_MS = 8
 const DEFAULT_RECONNECT_DELAY_MS = 250
@@ -291,8 +290,8 @@ type DirectoryQueue = {
   queue: SyncEvent[]
   buffer: SyncEvent[]
   coalesced: Map<string, number>
-  timer: ReturnType<typeof setTimeout> | undefined
-  last: number
+  deltaKeys: Map<string, Set<string>>
+  clock: ReturnType<typeof createEventFlushClock>
 }
 
 type AttemptAbortReason =
@@ -378,8 +377,8 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
       queue: [],
       buffer: [],
       coalesced: new Map(),
-      timer: undefined,
-      last: 0,
+      deltaKeys: new Map(),
+      clock: createEventFlushClock(() => flushDir(directory)),
     }
     directories.set(directory, d)
     return d
@@ -388,10 +387,6 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
   const flushDir = (directory: string) => {
     const d = directories.get(directory)
     if (!d) return
-    if (d.timer) {
-      clearTimeout(d.timer)
-      d.timer = undefined
-    }
     if (d.queue.length === 0) return
 
     const events = d.queue
@@ -399,8 +394,9 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
     d.buffer = events
     d.queue.length = 0
     d.coalesced.clear()
+    d.deltaKeys.clear()
 
-    d.last = Date.now()
+    d.clock.flushed()
     syncDebug.pipeline.flush(events.length)
     for (let index = 0; index < events.length; index += 1) {
       countSyncPerformance("pipelineDeliveredEvents")
@@ -418,14 +414,6 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
     for (const directory of directories.keys()) {
       flushDir(directory)
     }
-  }
-
-  const scheduleDir = (directory: string) => {
-    const d = getOrCreateDir(directory)
-    if (d.timer) return
-    const elapsed = Date.now() - d.last
-    const flushFrameMs = Date.now() < backpressureUntil ? BACKPRESSURE_FLUSH_FRAME_MS : FLUSH_FRAME_MS
-    d.timer = setTimeout(() => flushDir(directory), Math.max(0, flushFrameMs - elapsed))
   }
 
   const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
@@ -534,9 +522,9 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
 
     if (event.type === "message.part.updated") {
       const deltaPrefix = `message.part.delta:${event.properties.part.messageID}:${event.properties.part.id}:`
-      for (const key of d.coalesced.keys()) {
-        if (key.startsWith(deltaPrefix)) d.coalesced.delete(key)
-      }
+      const keys = d.deltaKeys.get(deltaPrefix)
+      if (keys) for (const key of keys) d.coalesced.delete(key)
+      d.deltaKeys.delete(deltaPrefix)
     }
 
     if (
@@ -564,10 +552,16 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
         return
       }
       d.coalesced.set(key, d.queue.length)
+      if (event.type === "message.part.delta") {
+        const prefix = `message.part.delta:${event.properties.messageID}:${event.properties.partID}:`
+        const keys = d.deltaKeys.get(prefix)
+        if (keys) keys.add(key)
+        else d.deltaKeys.set(prefix, new Set([key]))
+      }
     }
 
     d.queue.push(event)
-    scheduleDir(routedDirectory)
+    d.clock.schedule(event.type === "message.part.delta", Date.now() < backpressureUntil)
   }
 
   const enqueuePayload = (payload: unknown, frameDirectory: string | undefined) => {

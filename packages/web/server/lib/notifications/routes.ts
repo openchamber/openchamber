@@ -47,6 +47,7 @@ interface NotificationRouteDependencies extends Pick<PushRuntime,
   getPendingBlockingRequestsSnapshot?: SessionRuntime['getPendingBlockingRequestsSnapshot'];
   getSessionContextSnapshot?: SessionRuntime['getSessionContextSnapshot'];
   isRemoteSession?: SessionRuntime['isRemoteSession'];
+  remoteOriginOf?: SessionRuntime['remoteOriginOf'];
   isSessionStatusComplete: () => boolean;
   isLocalOnlyPushRequest: (req: NotificationRequest, uiToken: string) => Promise<boolean>;
 }
@@ -104,6 +105,7 @@ export const registerNotificationRoutes = (app: {
     getPendingBlockingRequestsSnapshot,
     getSessionContextSnapshot,
     isRemoteSession,
+    remoteOriginOf,
     isSessionStatusComplete,
     setPushInitialized,
     isLocalOnlyPushRequest,
@@ -373,9 +375,17 @@ export const registerNotificationRoutes = (app: {
   app.get('/api/sessions/status', async (req, res) => {
     await ensureSessionWatcher();
     const ownOnly = isRemoteSession !== undefined && await wantsOwnState(req);
-    const own = <Entry,>(records: Record<string, Entry>) => (ownOnly && isRemoteSession
-      ? Object.fromEntries(Object.entries(records).filter(([sessionId]) => !isRemoteSession(sessionId)))
-      : records);
+    const machines = new URL(req.originalUrl ?? req.url ?? '/', 'http://localhost').searchParams.get('machines');
+    const selected = machines === null ? null : new Set(machines.split(','));
+    const own = <Entry,>(records: Record<string, Entry>) => {
+      if (!ownOnly && !selected) return records;
+      return Object.fromEntries(Object.entries(records).filter(([id]) => {
+        if (ownOnly && isRemoteSession?.(id)) return false;
+        if (!selected) return true;
+        const origin = remoteOriginOf?.(id);
+        return origin !== undefined && selected.has(origin);
+      }));
+    };
     res.json({
       sessions: own(getSessionStateSnapshot()),
       pending: own(getPendingBlockingRequestsSnapshot ? getPendingBlockingRequestsSnapshot() : {}),

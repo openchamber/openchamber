@@ -400,7 +400,7 @@ Already-selected frames can still reach the client and remain part of cumulative
 
 ### Why reserve envelope space and batch only high-volume frames
 
-The payload budget reserves batch-envelope overhead so a single frame always fits the 64 KiB encrypted plaintext limit. The legacy batcher flushes setup, teardown and keepalive frames immediately to avoid delaying first output, terminal echo and liveness; its 150 ms data window fits within the chat renderer's 100 ms input throttle and roughly 64 ms paced reveal.
+The payload budget reserves batch-envelope overhead so a single frame always fits the 64 KiB encrypted plaintext limit. The legacy batcher's 150 ms window applies only to consecutive HTTP body frames from one stream. The first body and each WebSocket or control frame flush immediately in wire order.
 
 ### Why rebuild loopback headers and not forward transport framing
 

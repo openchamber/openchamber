@@ -99,6 +99,34 @@ async function collect(events: StreamPayload[], expected: number): Promise<{ dir
 }
 
 describe("createEventPipeline", () => {
+  test("publishes a delta burst on one paint without waiting for the ordinary flush timer", async () => {
+    const original = Object.getOwnPropertyDescriptor(globalThis, "window")
+    const paints = new Map<number, FrameRequestCallback>()
+    Object.defineProperty(globalThis, "window", { configurable: true, value: Object.assign(new EventTarget(), {
+      location: new URL("http://runtime.test"),
+      requestAnimationFrame: (run: FrameRequestCallback) => { paints.set(1, run); return 1 },
+      cancelAnimationFrame: (id: number) => paints.delete(id),
+    }) })
+    const received: string[] = []
+    let queued!: () => void
+    const ready = new Promise<void>(resolve => { queued = resolve })
+    const pipeline = createEventPipeline({
+      sdk: createSdk([textDelta("a"), textDelta("b")], queued),
+      onEvents: (_dir, events) => { received.push(...events.map(describeEvent)) },
+      transport: "sse",
+    })
+    try {
+      await ready
+      expect(received).toEqual([])
+      expect(paints.size).toBe(1)
+      paints.get(1)?.(16)
+      expect(received).toEqual(["delta:ab"])
+    } finally {
+      pipeline.cleanup()
+      if (original) Object.defineProperty(globalThis, "window", original)
+      else Reflect.deleteProperty(globalThis, "window")
+    }
+  })
   test("translates wire events, routes them by location, and delivers one ordered batch", async () => {
     const { directory, events } = await collect([textEnded("a"), textDelta("b"), textEnded("ab")], 3)
     expect(directory).toBe("/repo")

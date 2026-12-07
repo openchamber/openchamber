@@ -141,8 +141,10 @@ describe("maybePollStatusAfterMessageCompletion (issue OPE-193)", () => {
 
   test("schedules one check for a burst of completions on the same session", async () => {
     const store = createStore({ type: "busy" })
+    const sibling = createStore({ type: "busy" })
 
     maybePollStatusAfterMessageCompletion("/test/project", store, "ses_1")
+    maybePollStatusAfterMessageCompletion("/test/sibling", sibling, "ses_1")
     maybePollStatusAfterMessageCompletion("/test/project", store, "ses_1")
     maybePollStatusAfterMessageCompletion("/test/project", store, "ses_1")
     await waitForPollSettled()
@@ -150,6 +152,7 @@ describe("maybePollStatusAfterMessageCompletion (issue OPE-193)", () => {
     // One monotonic poll plus its authoritative escalation, not three.
     expect(statusSnapshotCalls).toEqual(["/test/project", "/test/project"])
     expect(store.getState().session_status?.ses_1?.type).toBe("idle")
+    expect(sibling.getState().session_status?.ses_1?.type).toBe("idle")
   })
 
 })

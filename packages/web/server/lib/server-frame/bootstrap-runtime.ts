@@ -25,7 +25,7 @@ import type { AccountLogin } from '../openchamber-account/server.js';
 type AgentTool = Pick<ReturnType<typeof createAgentToolRuntime>, 'authorizeRequest' | 'registerRoutes'>;
 type Notifications = Parameters<typeof registerNotificationRoutes>[1];
 type SessionSnapshots = Pick<Notifications, 'getSessionActivitySnapshot' | 'getSessionStateSnapshot' |
-  'getPendingBlockingRequestsSnapshot' | 'getSessionContextSnapshot' | 'isRemoteSession'>;
+  'getPendingBlockingRequestsSnapshot' | 'getSessionContextSnapshot' | 'isRemoteSession' | 'remoteOriginOf'>;
 const publicOriginSchema = z.object({ publicOrigin: z.string() });
 type SayTtsDependencies = { sayTTSCapability: Promise<SayTtsCapability> };
 
@@ -255,6 +255,7 @@ export const createBootstrapRuntime = (dependencies: BootstrapDependencies) => {
       getPendingBlockingRequestsSnapshot: sessionRuntime.getPendingBlockingRequestsSnapshot,
       getSessionContextSnapshot: sessionRuntime.getSessionContextSnapshot,
       isRemoteSession: sessionRuntime.isRemoteSession,
+      remoteOriginOf: sessionRuntime.remoteOriginOf,
       isSessionStatusComplete,
       setPushInitialized,
       isLocalOnlyPushRequest,

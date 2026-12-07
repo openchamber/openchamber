@@ -1466,9 +1466,10 @@ class OpencodeService {
     }
   }
 
-  async getHostSessionStatusSnapshot(): Promise<HostSessionStatusSnapshot | null> {
+  async getHostSessionStatusSnapshot(machines?: ReadonlySet<string>): Promise<HostSessionStatusSnapshot | null> {
     try {
       const response = await runtimeFetch('/api/sessions/status', {
+        ...(machines ? { query: { machines: [...machines].join(',') } } : {}),
         method: 'GET',
         headers: { Accept: 'application/json' },
       });

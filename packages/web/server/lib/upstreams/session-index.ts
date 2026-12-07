@@ -43,11 +43,6 @@ type EventData = NonNullable<z.infer<typeof eventSchema>['data']>;
 export const namedSessionIds = (data: EventData | undefined) => [data?.sessionID, data?.info?.sessionID, data?.info?.metadata?.sessionID, data?.form?.sessionID]
   .filter((sessionID) => sessionID !== undefined);
 
-export const sessionIdsOfEvent = <Payload>(payload: Payload) => {
-  const parsed = eventSchema.safeParse(payload);
-  return parsed.success ? namedSessionIds(parsed.data.data) : [];
-};
-
 export const eventDirectories = <Payload>(payload: Payload) => {
   const parsed = eventSchema.safeParse(payload);
   if (!parsed.success) return null;
@@ -91,8 +86,10 @@ export function filterUpstreamSessionRecords<Record>({ key, records, ownsDirecto
 
 export function upstreamEventDropCode<Payload>({ key, payload, ownsDirectory, isHostSessionId, codes }: UpstreamOwnership & { payload: Payload }) {
   const parsed = eventSchema.safeParse(payload);
-  if (!parsed.success) return codes.malformed;
-  const { data, location } = parsed.data;
+  return parsed.success ? parsedDropCode({ key, ownsDirectory, isHostSessionId, codes }, parsed.data) : codes.malformed;
+}
+
+function parsedDropCode({ key, ownsDirectory, isHostSessionId, codes }: UpstreamOwnership, { data, location }: z.infer<typeof eventSchema>) {
   for (const directory of [location?.directory, data?.location?.directory]) {
     if (directory === undefined || directory === null) continue;
     if (!isDirectory(directory) || !ownsDirectory(directory, key)) return codes.eventOutsideRoot;
@@ -223,28 +220,33 @@ export function createUpstreamSessionIndex({ logTag, describe, ownsDirectory, co
       if (entry.state !== 'unknown') entry.state = 'stale';
       return entry;
     },
+    invalidateRecord(key: string, sessionId: string) {
+      const entry = lists.get(key);
+      if (!entry) return;
+      entry.state = 'stale';
+      entry.records = entry.records.filter((record) => optionalSessionField(record, 'id') !== sessionId);
+    },
     forget(key: string) {
       lists.delete(key);
       releaseClaims(key);
     },
     acceptEvent<Payload>(key: string, payload: Payload) {
-      const code = upstreamEventDropCode({ ...ownership(key), payload });
-      if (code !== null) {
-        if (!quietDrop(code, payload)) logger.warn?.(`${logTag} dropped an event of ${describe(key)}: ${code}`);
+      const parsed = eventSchema.safeParse(payload);
+      const code = parsed.success ? parsedDropCode(ownership(key), parsed.data) : codes.malformed;
+      if (!parsed.success || code !== null) {
+        if (!quietDrop(code ?? codes.malformed, payload)) logger.warn?.(`${logTag} dropped an event of ${describe(key)}: ${code}`);
         return false;
       }
-      const fields = requiredSessionFields(payload, 'data');
-      const data = fields.data;
-      const sessionID = data == null ? undefined : requiredSessionFields(data, 'sessionID').sessionID;
-      if (sessionIdsOfEvent(payload).some((id) => (claimedBy(id) ?? key) !== key)) {
+      const { type, data } = parsed.data;
+      if (namedSessionIds(data).some((id) => (claimedBy(id) ?? key) !== key)) {
         logger.warn?.(`${logTag} dropped an event of ${describe(key)}: ${codes.claimed}`);
         return false;
       }
-      const id = idSchema.safeParse(sessionID);
-      if (id.success && fields.type === 'session.created') claim(id.data, key);
-      if (id.success && fields.type === 'session.deleted' && claimedBy(id.data) === key) {
-        if (onDeleted) onDeleted(key, id.data);
-        else release(key, id.data);
+      const id = data?.sessionID;
+      if (id && type === 'session.created') claim(id, key);
+      if (id && type === 'session.deleted' && claimedBy(id) === key) {
+        if (onDeleted) onDeleted(key, id);
+        else release(key, id);
       }
       return true;
     },

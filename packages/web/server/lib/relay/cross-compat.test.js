@@ -8,6 +8,7 @@ import { createHostHandshake, exportPublicKeyJwk, generateEcdhKeyPair } from './
 import { createClientHandshake } from '../../../../ui/src/lib/relay/handshake.ts';
 import {
   TunnelFrameType as JsFrameType,
+  createOutboundFrameBatcher as hostBatcher,
   decodeFrameBatch as jsDecodeBatch,
   decodeTunnelFrame as jsDecode,
   encodeFrameBatch as jsEncodeBatch,
@@ -16,6 +17,7 @@ import {
 } from './tunnel-codec.js';
 import {
   decodeFrameBatch as tsDecodeBatch,
+  createOutboundFrameBatcher as clientBatcher,
   decodeTunnelFrame as tsDecode,
   encodeFrameBatch as tsEncodeBatch,
   encodeTunnelFrame as tsEncode,
@@ -37,6 +39,27 @@ const exchange = async (clientChannel, hostChannel) => {
 };
 
 describe('relay JS-host <-> TS-client cross compatibility', () => {
+  for (const [name, create, decode] of [['host', hostBatcher, (frames) => frames], ['client', clientBatcher, tsDecodeBatch]]) {
+    it(`${name} delivers the first body per stream and terminal input without advancing the clock`, () => {
+      const received = [];
+      const batcher = create({ now: () => 1, sendBatch: (batch) => received.push(...decode(batch)) });
+      const send = (type, id) => batcher.enqueue(jsEncode(type, id, new Uint8Array([1])));
+      try {
+        for (const id of [1, 3]) {
+          send(JsFrameType.HttpRequest, id);
+          send(JsFrameType.HttpBody, id);
+          expect(received.at(-1)[0]).toBe(JsFrameType.HttpBody);
+        }
+        send(JsFrameType.HttpBody, 3);
+        expect(received).toHaveLength(4);
+        for (const type of [JsFrameType.WsText, JsFrameType.WsBinary]) {
+          send(type, 5);
+          expect(received.at(-1)[0]).toBe(type);
+        }
+        expect(received).toHaveLength(7);
+      } finally { batcher.dispose(); }
+    });
+  }
   it('negotiates flow control independently of batching, with legacy fallback on either side', async () => {
     const keys = await generateEcdhKeyPair();
     const pub = await exportPublicKeyJwk(keys.publicKey);

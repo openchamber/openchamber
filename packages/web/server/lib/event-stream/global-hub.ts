@@ -5,6 +5,7 @@ import { serializeMessageStreamWsEvent } from './protocol.js';
 import { translateWireEvent } from './translate-v2.js';
 import { createDeltaCoalescer, DELTA_COALESCE_WINDOW_MS } from './delta-coalescer.js';
 import { createTurnBoundaryOrder } from './turn-boundary-order.js';
+import { createReplayRing, type RingEntry } from './replay-ring.js';
 import type { JsonValue, StreamEvent, UpstreamConnection } from './contracts.js';
 import type { UpstreamDisconnect, UpstreamError } from './upstream-reader.js';
 import type { TranslatedEvent } from './translate-v2.js';
@@ -64,16 +65,24 @@ export function createGlobalMessageStreamHub({
   const eventSubscribers = new Set<Subscriber<GlobalStreamEvent>>();
   const remoteSubscribers = new Set<Subscriber<GlobalStreamEvent>>();
   const statusSubscribers = new Set<Subscriber<GlobalStreamStatus>>();
-  const replay: ReplayEntry[] = [];
+  let hostEvictedThrough = 0;
+  const replay = createReplayRing<RingEntry>(replayLimit, replayByteLimit, entry => { hostEvictedThrough = Math.max(hostEvictedThrough, entry.sequence); });
+  const remoteGaps = new Map<string, number>();
+  const remoteReplay = createReplayRing<RingEntry & { owner: string }>(Math.min(replayLimit, 512), Math.min(replayByteLimit, 2 * 1024 * 1024), entry => {
+    remoteGaps.set(entry.owner, entry.sequence);
+    if (remoteGaps.size > 256) {
+      hostEvictedThrough = Math.max(hostEvictedThrough, entry.sequence);
+      remoteGaps.clear();
+    }
+  });
   const isStaleTurnBoundary = createTurnBoundaryOrder();
-  let replayBytes = 0;
   let latestEventId: string | undefined;
   let upstreamConnectedBefore = false;
   const replayIdPrefix = `oc-${randomUUID().slice(0, 8)}-`;
   let replaySequence = 0;
   let replayEpoch = 0;
   let replayStartId = `${replayIdPrefix}start-${replayEpoch}`;
-  let replayTrimmed = false;
+  let epochStart = 0;
 
   let controller: AbortController | null = null;
   let reader: ReturnType<typeof createUpstreamSseReader> | null = null;
@@ -106,7 +115,7 @@ export function createGlobalMessageStreamHub({
       envelope?.directory && envelope.directory.length > 0 ? envelope.directory : 'global';
     const eventId = envelope?.eventId && envelope.eventId.length > 0
       ? envelope.eventId
-      : `${replayIdPrefix}${String(++replaySequence).padStart(12, '0')}`;
+      : `${replayIdPrefix}${String(replaySequence).padStart(12, '0')}`;
     const spaceId = envelope?.spaceId && envelope.spaceId.length > 0 ? envelope.spaceId : null;
     const nodeId = envelope?.nodeId && envelope.nodeId.length > 0 ? envelope.nodeId : null;
     let serializedFrame: string | undefined;
@@ -130,24 +139,15 @@ export function createGlobalMessageStreamHub({
   };
 
   const commitEvent = (event: StreamEvent) => {
+    const sequence = ++replaySequence;
     const normalized = normalizeEvent(event);
     latestEventId = normalized.eventId;
     const serializedFrame = normalized.serialize();
     const bytes = Buffer.byteLength(serializedFrame);
-    if (bytes > replayByteLimit) {
-      replay.length = 0;
-      replayBytes = 0;
-      replayTrimmed = true;
-    } else {
-      replay.push({ eventId: normalized.eventId, serializedFrame, bytes });
-      replayBytes += bytes;
-      while (replay.length > replayLimit || replayBytes > replayByteLimit) {
-        const oldest = replay.shift();
-        if (!oldest) throw new Error('Replay entry missing');
-        replayBytes -= oldest.bytes;
-        replayTrimmed = true;
-      }
-    }
+    const entry = { eventId: normalized.eventId, serializedFrame, bytes, sequence };
+    if (normalized.nodeId) remoteReplay.push({ ...entry, owner: `node:${normalized.nodeId}` });
+    else if (normalized.spaceId) remoteReplay.push({ ...entry, owner: `space:${normalized.spaceId}` });
+    else replay.push(entry);
 
     for (const subscriber of Array.from(eventSubscribers)) {
       if ((normalized.spaceId !== null || normalized.nodeId !== null) && !remoteSubscribers.has(subscriber)) continue;
@@ -185,11 +185,13 @@ export function createGlobalMessageStreamHub({
         connected = true;
         everConnected = true;
         if (upstreamConnectedBefore) {
-          replay.length = 0;
-          replayBytes = 0;
+          replay.clear();
+          remoteReplay.clear();
+          remoteGaps.clear();
+          epochStart = replaySequence;
+          hostEvictedThrough = epochStart;
           latestEventId = undefined;
           replayStartId = `${replayIdPrefix}start-${++replayEpoch}`;
-          replayTrimmed = false;
         }
         upstreamConnectedBefore = true;
         notifyStatus({ type: 'connect' });
@@ -270,15 +272,33 @@ export function createGlobalMessageStreamHub({
     cursor() {
       return latestEventId ?? replayStartId;
     },
-    replayAfter(eventId: string) {
+    replayAfter(eventId: string, scopedGaps = false) {
       if (!eventId) {
         return [];
       }
-      if (eventId === replayStartId) return replayTrimmed ? null : replay.slice();
-
-      const index = replay.findIndex((entry) => entry.eventId === eventId);
       if (eventId === latestEventId) return [];
-      return index === -1 ? null : replay.slice(index + 1);
+      const entries = [...replay.entries(), ...remoteReplay.entries()];
+      const generated = eventId.startsWith(replayIdPrefix) ? eventId.slice(replayIdPrefix.length) : '';
+      const sequence = eventId === replayStartId ? epochStart
+        : /^\d{12}$/.test(generated) && Number(generated) > epochStart ? Number(generated)
+        : entries.find(entry => entry.eventId === eventId)?.sequence;
+      if (sequence === undefined || sequence < hostEvictedThrough || sequence > replaySequence) return null;
+      const tail = entries.filter(entry => entry.sequence > sequence).sort((a, b) => a.sequence - b.sequence);
+      for (const [owner, lostThrough] of remoteGaps) {
+        if (lostThrough <= sequence) continue;
+        if (!scopedGaps) return null;
+        const [kind, id] = owner.split(':');
+        const payload = kind === 'node'
+          ? { type: 'openchamber:node-stream', properties: { nodeId: id, state: 'gap', wasReady: true } }
+          : { type: 'openchamber:space-stream', properties: { spaceId: id, status: 'gap', wasReady: true } };
+        const serializedFrame = serializeMessageStreamWsEvent(payload, { directory: 'global' });
+        tail.unshift({ eventId: '', serializedFrame, bytes: Buffer.byteLength(serializedFrame), sequence: lostThrough });
+      }
+      if (latestEventId && tail.length && tail.at(-1)?.eventId !== latestEventId) {
+        const serializedFrame = serializeMessageStreamWsEvent({ type: 'openchamber:replay-cursor' }, { eventId: latestEventId });
+        tail.push({ eventId: latestEventId, serializedFrame, bytes: Buffer.byteLength(serializedFrame), sequence: replaySequence });
+      }
+      return tail;
     },
   };
 }
