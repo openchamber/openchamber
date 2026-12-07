@@ -7,6 +7,7 @@ import { getProviderSources, getStoredProviderConfig, readConfig, readConfigLaye
 import { providerRemovePayloadSchema, removeProviderFromAllLayers } from './providerRemoval';
 import { readInheritedProviderCanonical } from '../../web/server/lib/opencode/inherited-canonical.js';
 import { getProviderAuth } from './opencodeAuth';
+import { handleRenewProviderAccountBridge } from './providerRenewBridge';
 import { OpenCode } from '@opencode/client';
 import { asSessionId, asSessionIdList, asSessionMetadata, asTimestamp, parseJson, type JsonValue, type SessionArchiveOnOpenCode, type SessionMetadataOnOpenCode, type SessionStateStore } from './openchamberSessionState';
 import type { OpenCodeManager } from './opencode';
@@ -614,6 +615,9 @@ export async function handleSystemBridgeMessage(
         return { id, type, success: false, error: error instanceof Error ? error.message : String(error) };
       }
     }
+
+    case 'api:provider:renew-account':
+      return handleRenewProviderAccountBridge(id, type, payload);
 
     case 'api:quota:providers': {
       try {

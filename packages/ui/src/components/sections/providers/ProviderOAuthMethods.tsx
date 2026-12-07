@@ -31,12 +31,14 @@ interface ProviderOAuthMethodsProps {
   methods: SignInMethod[];
   onConnected: () => void | Promise<void>;
   directory?: string | null;
+  label?: string;
   className?: string;
   autoStart?: boolean;
   showMethodLabels?: boolean;
   connectLabel?: string;
   showStartButton?: boolean;
   onActiveChange?: (active: boolean) => void;
+  onCancel?: () => void;
 }
 
 type Flow =
@@ -57,12 +59,14 @@ export const ProviderOAuthMethods: React.FC<ProviderOAuthMethodsProps> = ({
   methods,
   onConnected,
   directory,
+  label,
   className,
   autoStart = false,
   showMethodLabels = true,
   connectLabel,
   showStartButton = true,
   onActiveChange,
+  onCancel,
 }) => {
   const { t } = useI18n();
   const client = React.useMemo(
@@ -190,6 +194,7 @@ export const ProviderOAuthMethods: React.FC<ProviderOAuthMethodsProps> = ({
       const { data } = await sdk().integration.oauth.connect({
         integrationID: integrationId,
         methodID: method.id,
+        label: label || undefined,
         ...(Object.keys(answer).length > 0 ? { answer } : {}),
       });
       attempt = {
@@ -303,6 +308,7 @@ export const ProviderOAuthMethods: React.FC<ProviderOAuthMethodsProps> = ({
       cancelAttempt(flow.attempt.attemptID);
     }
     setFlow(IDLE);
+    onCancel?.();
   };
 
   const renderAttemptDetails = (attempt: OAuthAttempt) => {
@@ -515,15 +521,27 @@ export const ProviderOAuthMethods: React.FC<ProviderOAuthMethodsProps> = ({
             {isActive && flow.phase === 'failed' && (
               <div className="space-y-2">
                 <p dir="auto" className="typography-meta text-[var(--status-error)]">{flow.message}</p>
-                {showStartButton ? (
-                  <Button
-                    variant="outline"
-                    size="xs"
-                    className="!font-normal"
-                    onClick={() => beginConnect(method)}
-                  >
-                    {t('settings.providers.page.actions.tryAgain')}
-                  </Button>
+                {showStartButton || onCancel ? (
+                  <div className="flex items-center gap-2">
+                    <Button
+                      variant="outline"
+                      size="xs"
+                      className="!font-normal"
+                      onClick={() => beginConnect(method)}
+                    >
+                      {t('settings.providers.page.actions.tryAgain')}
+                    </Button>
+                    {onCancel ? (
+                      <Button
+                        variant="ghost"
+                        size="xs"
+                        className="!font-normal"
+                        onClick={cancel}
+                      >
+                        {t('settings.providers.page.actions.cancel')}
+                      </Button>
+                    ) : null}
+                  </div>
                 ) : null}
               </div>
             )}
