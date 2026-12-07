@@ -48,6 +48,8 @@ export const registerGuestServiceTransferRoute = (app: Application, {
         return res.status(400).json({ error: 'invalid-request' });
       }
       const wantsBytes = head.responseType === 'bytes';
+      const gone = new AbortController();
+      res.on('close', () => { if (!res.writableEnded) gone.abort(); });
       const result = await proxyGuestServiceBytes({
         guestId: guest.id,
         guestName: guest.name,
@@ -62,6 +64,7 @@ export const registerGuestServiceTransferRoute = (app: Application, {
         body: head.bytes ? frame.bytes : head.body,
         accept: wantsBytes ? '*/*' : 'application/json',
         timeoutMs: GUEST_SERVICE_BYTES_TIMEOUT_MS,
+        signal: gone.signal,
         responseMax: wantsBytes ? GUEST_SERVICE_BYTES_MAX : GUEST_REQUEST_RESPONSE_MAX,
         headers: head.viewerId ? surfaceViewerHeaders(guest.id, head.viewerId) ?? undefined : undefined,
       });
@@ -69,6 +72,7 @@ export const registerGuestServiceTransferRoute = (app: Application, {
       for (const part of encodeServiceTransfer({ status: result.status })) res.write(part);
       return res.end(result.bytes);
     } catch (error) {
+      if (res.destroyed) return undefined;
       if (error instanceof GuestServiceError) return sendServiceRequestFailure(res, error);
       console.error('Failed to proxy guest service transfer:', error);
       return res.status(500).json({ error: 'Failed to proxy guest service request' });

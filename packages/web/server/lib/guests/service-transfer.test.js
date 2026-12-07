@@ -23,10 +23,15 @@ afterEach(async () => {
 const service = `
 import { createHash } from 'node:crypto';
 import http from 'node:http';
+const slow = Promise.withResolvers();
+const dropped = Promise.withResolvers();
 http.createServer((req, res) => {
   if (req.headers.authorization !== 'Bearer ' + process.env.OPENCHAMBER_SERVICE_TOKEN) { res.writeHead(401); res.end(); return; }
   const url = new URL(req.url, 'http://127.0.0.1');
   if (url.pathname === '/health') { res.writeHead(200); res.end('ok'); return; }
+  if (url.pathname === '/slow') { slow.resolve(); res.on('close', () => dropped.resolve()); return; }
+  if (url.pathname === '/slow-started') { slow.promise.then(() => res.end('started')); return; }
+  if (url.pathname === '/slow-dropped') { dropped.promise.then(() => res.end('dropped')); return; }
   if (url.pathname === '/make') {
     res.writeHead(Number(url.searchParams.get('status') ?? 200), { 'Content-Type': 'application/zip' });
     res.end(Buffer.alloc(Number(url.searchParams.get('size')), 0xfe));
@@ -141,6 +146,16 @@ describe('bytes between a panel and its service', () => {
     await transfer(api, frame({ method: 'PUT', path: '/import', body: 'text', bytes: true }, randomBytes(4))).expect(400);
     await transfer(api, frame({ method: 'PUT', path: '/import' }, randomBytes(4))).expect(400);
     await transfer(api, frame({ method: 'PUT', path: 'https://example.com/x', bytes: true }, randomBytes(4))).expect(400);
+  });
+
+  test('a panel that stops waiting ends the service call too', async () => {
+    const api = await fixture();
+    const waiting = transfer(api, frame({ method: 'GET', path: '/slow', responseType: 'bytes' }));
+    const gaveUp = waiting.then(() => 'answered', () => 'gave up');
+    expect(answer(await transfer(api, frame({ method: 'GET', path: '/slow-started' })).expect(200)).bytes.toString()).toBe('started');
+    waiting.abort();
+    expect(await gaveUp).toBe('gave up');
+    expect(answer(await transfer(api, frame({ method: 'GET', path: '/slow-dropped' })).expect(200)).bytes.toString()).toBe('dropped');
   });
 
   test('a service the user has not allowed gets nothing', async () => {

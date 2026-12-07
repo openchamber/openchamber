@@ -102,7 +102,7 @@ const proxyGuestServiceTransfer = async (
       }, bytes)),
     });
     if (response.status === 413) {
-      return requestFailed('FILE_TOO_LARGE', 'The bytes are over the size limit.');
+      return requestFailed('FILE_TOO_LARGE', 'The server refused the bytes as too large.');
     }
     if (!response.ok) {
       return parseGuestServiceProxyFailure(response);
