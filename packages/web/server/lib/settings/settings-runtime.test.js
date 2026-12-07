@@ -1878,6 +1878,8 @@ describe('settings runtime: notification templates', () => {
     error: { title: '', message: '' },
     question: { title: '', message: '' },
     subtask: { title: '', message: '' },
+    workDone: { title: '', message: '' },
+    waitingOnYou: { title: '', message: '' },
   };
   const legacySeed = {
     completion: { title: '{agent_name} is ready', message: '{model_name} completed the task' },
@@ -1892,6 +1894,7 @@ describe('settings runtime: notification templates', () => {
       await fsPromises.writeFile(settingsFilePath, JSON.stringify({ locale: 'zh-CN', notificationTemplates: legacySeed }));
       const settings = await runtime.readSettingsFromDiskMigrated();
       expect(settings.notificationTemplates).toEqual(emptyTemplates);
+      expect(settings).toMatchObject({ notifyOnWorkDone: false, notifyOnWaitingOnYou: false });
     } finally {
       await cleanup();
     }
@@ -1899,16 +1902,19 @@ describe('settings runtime: notification templates', () => {
 
   it('keeps templates the user wrote', async () => {
     const custom = {
+      ...emptyTemplates,
       completion: { title: 'Fertig', message: '{last_message}' },
       error: { title: 'Fehler', message: '{last_message}' },
       question: { title: 'Eingabe', message: '{last_message}' },
       subtask: { title: 'Unteraufgabe fertig', message: '' },
+      waitingOnYou: { title: 'Deine Antwort wird benötigt', message: '{last_message}' },
     };
     const { runtime, settingsFilePath, cleanup } = await createRuntime();
     try {
-      await fsPromises.writeFile(settingsFilePath, JSON.stringify({ notificationTemplates: custom }));
+      await fsPromises.writeFile(settingsFilePath, JSON.stringify({ notificationTemplates: custom, notifyOnWaitingOnYou: true }));
       const settings = await runtime.readSettingsFromDiskMigrated();
       expect(settings.notificationTemplates).toEqual(custom);
+      expect(settings).toMatchObject({ notifyOnWorkDone: false, notifyOnWaitingOnYou: true });
     } finally {
       await cleanup();
     }

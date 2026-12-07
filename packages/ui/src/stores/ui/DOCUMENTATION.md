@@ -18,6 +18,8 @@ Neighbouring stores still own terminal state and the files view's open paths.
 - There is one `useUIStore` instance for all action groups.
 - Initial arrays, maps, templates, and keyboard preferences are created when
   the store initializer runs.
+- Turn-verdict notification preferences start off, and the template editor
+  tolerates a local snapshot saved before those template keys existed.
 - Persistence keeps the `ui-store` key, version 30, migration ordering, and
   the same saved fields. A context panel window swaps only the storage
   (`contextWindowPersistOptions`): its zone layout and tabs go to its own

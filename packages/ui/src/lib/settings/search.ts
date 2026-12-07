@@ -19,6 +19,7 @@ import { SESSION_COST_SEARCH_ITEMS, SESSION_GOAL_SEARCH_ITEMS } from './search-s
 import { VOICE_SEARCH_ITEMS } from './search-voice';
 import { SKILLS_SEARCH_ITEMS } from './search-skills';
 import { DESKTOP_APP_SEARCH_ITEMS } from './search-desktop-app';
+import { NOTIFICATION_SEARCH_ITEMS } from './search-notifications';
 
 type SettingsSearchTitle =
   | { titleKey: I18nKey; titleParams?: I18nParams; literalTitle?: never }
@@ -1302,33 +1303,7 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     keywords: ['connect link', 'qr code', 'public url', 'remote access'],
     isAvailable: (ctx) => !ctx.isVSCode && !ctx.enterpriseMode,
   },
-  {
-    id: 'notifications.delivery',
-    page: 'notifications',
-    titleKey: 'settings.notifications.page.delivery.title',
-    keywords: ['desktop notifications', 'system notifications'],
-  },
-  {
-    id: 'notifications.events',
-    page: 'notifications',
-    titleKey: 'settings.notifications.page.events.title',
-    keywords: ['completion', 'subtasks', 'errors', 'questions'],
-  },
-  {
-    id: 'notifications.pullRequests',
-    page: 'notifications',
-    titleKey: 'settings.notifications.pullRequests.label',
-    descriptionKey: 'settings.notifications.pullRequests.info',
-    keywords: ['pull requests', 'merge queue', 'auto-merge', 'checks', 'github'],
-    isAvailable: (ctx) => !ctx.isVSCode,
-  },
-  {
-    id: 'notifications.push',
-    page: 'notifications',
-    titleKey: 'settings.notifications.page.push.title',
-    keywords: ['background', 'push'],
-    isAvailable: (ctx) => ctx.isWeb && !ctx.isDesktop && !ctx.isVSCode,
-  },
+  ...NOTIFICATION_SEARCH_ITEMS,
 
   {
     id: 'integrations.browse',

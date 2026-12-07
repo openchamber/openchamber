@@ -273,6 +273,8 @@ export interface UIStore {
   questionsInChat: boolean;
 
   notifyOnCompletion: boolean;
+  notifyOnWorkDone: boolean;
+  notifyOnWaitingOnYou: boolean;
   notifyOnPullRequests: boolean;
   notifyOnError: boolean;
   notifyOnQuestion: boolean;
@@ -282,6 +284,8 @@ export interface UIStore {
     error: { title: string; message: string };
     question: { title: string; message: string };
     subtask: { title: string; message: string };
+    workDone: { title: string; message: string };
+    waitingOnYou: { title: string; message: string };
   };
 
   summarizeLastMessage: boolean;
@@ -562,6 +566,8 @@ export interface UIStore {
   setMobileKeepScreenAwake: (value: MobileKeepScreenAwake) => void;
   setQuestionsInChat: (value: boolean) => void;
   setNotifyOnCompletion: (value: boolean) => void;
+  setNotifyOnWorkDone: (value: boolean) => void;
+  setNotifyOnWaitingOnYou: (value: boolean) => void;
   setNotifyOnPullRequests: (value: boolean) => void;
   setNotifyOnError: (value: boolean) => void;
   setNotifyOnQuestion: (value: boolean) => void;

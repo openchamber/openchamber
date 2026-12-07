@@ -135,6 +135,7 @@ import { registerNotificationRoutes } from './lib/notifications/routes.js';
 import { createNotificationEmitterRuntime } from './lib/notifications/emitter-runtime.js';
 import { createNotificationTriggerRuntime } from './lib/notifications/runtime.js';
 import { createPushRuntime } from './lib/notifications/push-runtime.js';
+import { createDiskPushTagsStore } from './lib/notifications/push-tags.js';
 import { createApnsRuntime } from './lib/notifications/apns-runtime.js';
 import { createNotificationTemplateRuntime } from './lib/notifications/template-runtime.js';
 import { createPermissionAutoAcceptRuntime, withStoredMode } from './lib/permission-auto-accept/runtime.js';
@@ -254,7 +255,6 @@ import type { Request, Response } from './lib/shared/http-contracts.js';
 import type { ForwardEventPayload, StreamSocket } from './lib/event-stream/contracts.js';
 import type { ScheduledTaskEventClient } from './lib/scheduled-tasks/routes.js';
 import { isBoolean, isRecord, isString } from './lib/shared/object-guards.js';
-import type { JsonValue } from './lib/shared/json-values.js';
 import type { TranslatedEvent } from './lib/event-stream/translate-v2.js';
 import type { MemoryChangedEvent } from './lib/agent-memory/contracts.js';
 import type { ControlInput, SessionReadAction, SessionReadResults } from './lib/openchamber-control/contracts.js';
@@ -1064,21 +1064,7 @@ const notificationTriggerRuntime = createNotificationTriggerRuntime({
   sendPushToAllUiSessions,
   sendApnsToAllUiSessions,
   clearApnsNotifications,
-  openPushTagsStore: {
-    read: async () => {
-      try {
-        const saved: JsonValue = JSON.parse(await fsPromises.readFile(PUSH_OPEN_TAGS_FILE_PATH, 'utf8'));
-        return saved;
-      } catch (error) {
-        if (isRecord(error) && error.code === 'ENOENT') return null;
-        throw error;
-      }
-    },
-    write: async (state) => {
-      await fsPromises.mkdir(path.dirname(PUSH_OPEN_TAGS_FILE_PATH), { recursive: true });
-      await fsPromises.writeFile(PUSH_OPEN_TAGS_FILE_PATH, JSON.stringify({ version: 1, ...state }), { encoding: 'utf8', mode: 0o600 });
-    },
-  },
+  openPushTagsStore: createDiskPushTagsStore(PUSH_OPEN_TAGS_FILE_PATH),
   isAnyInteractiveClientVisible,
   isAnyUiVisible,
   buildOpenCodeUrl,
@@ -1478,7 +1464,7 @@ const openCodeWatcherRuntime = createOpenCodeWatcherRuntime({
   onPayload: (payload, { spaceId }) => {
     if (!spaceId) void chatDirectoryCleanupRuntime.processPayload(payload);
     maybeCacheSessionInfoFromEvent(payload, { spaceId });
-    void maybeSendPushForTrigger(payload, { spaceId });
+    if (spaceId || payload.type !== 'session.idle') void maybeSendPushForTrigger(payload, { spaceId });
     sessionRuntime.processOpenCodeSsePayload(payload, { spaceId });
   },
   onConnect: () => { void chatDirectoryCleanupRuntime.onConnected(); return desktopUpdateSessions.connect(); },
@@ -1502,12 +1488,18 @@ globalMessageStreamHub.subscribeStatus((status) => {
 console.log('[session-assist] listening for session events');
 globalMessageStreamHub.subscribeEvent((event) => {
   const directory = isString(event?.directory) && event.directory && event.directory !== 'global' ? event.directory : '';
-  for (const payload of event?.translated?.() ?? []) {
+  const translated = event?.translated?.() ?? [];
+  const idle = translated.find((payload) => payload.type === 'session.idle');
+  const idleProps = idle?.properties;
+  const notificationReplyId = isString(idleProps?.sessionID) && !('aborted' in idleProps && idleProps.aborted === true)
+    ? notificationTriggerRuntime.peekTurnReply(idleProps.sessionID) : undefined;
+  let verdict: ReturnType<typeof sessionAssistRuntime.processPayload>;
+  for (const payload of translated) {
     followRenamedSession(payload, (sessionID) => openCodeSessionClient().session.get({ sessionID }));
     agentToolRuntime?.processSessionEvent(payload);
     sessionLineage.observe(payload);
     turnDurationRecorder.processPayload(payload, directory || payload.properties?.directory || '');
-    sessionAssistRuntime.processPayload(payload, directory || payload.properties?.directory || '');
+    verdict = sessionAssistRuntime.processPayload(payload, directory || payload.properties?.directory || '', notificationReplyId) ?? verdict;
     sessionWorkRuntime.processPayload(payload, directory || payload.properties?.directory || '');
     sessionGoalRuntime.processPayload(payload, directory || payload.properties?.directory || '');
     contextObligatoryRuntime.processPayload(payload, directory || payload.properties?.directory || '');
@@ -1516,6 +1508,7 @@ globalMessageStreamHub.subscribeEvent((event) => {
     trackerSessionStatus.processPayload(payload, { spaceId: event?.spaceId ?? null });
     extensionSessionEvents.processPayload(payload, directory || payload.properties?.directory || '');
   }
+  if (idle) void maybeSendPushForTrigger(idle, { verdict });
 });
 
 const processForwardedEventPayload: ForwardEventPayload = (payload, emitSyntheticEvent, { spaceId = null } = { spaceId: null }) => {

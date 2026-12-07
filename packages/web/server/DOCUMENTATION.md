@@ -140,7 +140,8 @@ it imports.
   Configured MCP sign-in, cancelling a connection and selecting or removing an
   existing credential remain allowed. Ambiguous upstream path parsing fails
   closed, and no UI client can read the upstream credential collection.
-- Jev requires an administrator-pinned endpoint. Private relay hosting and
+- Jev requires an administrator-pinned endpoint, including for the opt-in
+  turn-end notifications. Private relay hosting and
   outgoing or received shared pages require the pinned self-hosted relay;
   uploads and link opening cannot choose another relay. External tunnels are
   refused, speech stays on this machine, push omits conversation content and
