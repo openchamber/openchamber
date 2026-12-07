@@ -23,6 +23,8 @@ type TabDocument = vscode.CustomDocument & { state: VSCodeSessionEditorState };
 export class SessionEditorTabs {
   static readonly viewType = 'openchamber.sessionTab';
   private readonly opening = new Set<string>();
+  private readonly pendingClosed = new Set<string>();
+  private retaining = Promise.resolve();
 
   constructor(private readonly workspaceState: vscode.Memento) {}
 
@@ -39,33 +41,36 @@ export class SessionEditorTabs {
       webviewOptions: { retainContextWhenHidden: true },
     });
     const tabs = vscode.window.tabGroups.onDidChangeTabs(({ closed }) => {
-      void this.retainClosedTabs(closed).catch(() => console.warn('[OpenChamber] Could not prune closed session tabs'));
+      for (const tab of closed) {
+        const uri = tabResource(tab);
+        if (uri) this.pendingClosed.add(stateKey(uri));
+      }
+      if (!this.pendingClosed.size) return;
+      this.retaining = this.retaining.then(() => this.retainClosedTabs())
+        .catch(() => console.warn('[OpenChamber] Could not prune closed session tabs'));
+      return this.retaining;
     });
     return { dispose: () => { tabs.dispose(); editor.dispose(); } };
   }
 
-  private async retainClosedTabs(closed: readonly vscode.Tab[]): Promise<void> {
-    const closedKeys = closed.flatMap((tab) => {
-      const uri = tabResource(tab);
-      return uri ? [stateKey(uri)] : [];
-    });
+  private async retainClosedTabs(): Promise<void> {
+    const closedKeys = [...this.pendingClosed];
     if (!closedKeys.length) return;
+    this.pendingClosed.clear();
 
     const previous = rememberedTabsSchema.safeParse(this.workspaceState.get(recentlyClosedKey));
     const recent = [...new Set([...(previous.success ? previous.data.filter((key) => !closedKeys.includes(key)) : []), ...closedKeys])]
       .slice(-recentlyClosedLimit);
-    const keep = new Set([...recent, ...this.opening]);
+    await this.workspaceState.update(recentlyClosedKey, recent);
+    const keep = new Set([...recent, ...this.opening, ...this.pendingClosed]);
     for (const group of vscode.window.tabGroups.all) {
       for (const tab of group.tabs) {
         const uri = tabResource(tab);
         if (uri) keep.add(stateKey(uri));
       }
     }
-    await Promise.all([
-      this.workspaceState.update(recentlyClosedKey, recent),
-      ...this.workspaceState.keys().filter((key) => key.startsWith(statePrefix) && !keep.has(key))
-        .map((key) => this.workspaceState.update(key, undefined)),
-    ]);
+    await Promise.all(this.workspaceState.keys().filter((key) => key.startsWith(statePrefix) && !keep.has(key))
+      .map((key) => this.workspaceState.update(key, undefined)));
   }
 
   private read(uri: vscode.Uri): VSCodeSessionEditorState | undefined {

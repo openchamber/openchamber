@@ -132,7 +132,7 @@ fs.writeFileSync(path.join(extensionDir, 'dist', 'webview', 'manifest.json'), JS
 }));
 afterAll(() => fs.rmSync(extensionDir, { recursive: true, force: true }));
 
-const createContext = (storage = new Map()) => ({
+const createContext = (storage = new Map(), beforeStorageUpdate) => ({
   extensionMode: 2, // Production: no dev-server HMR URL
   subscriptions: [],
   extension: {
@@ -142,14 +142,15 @@ const createContext = (storage = new Map()) => ({
     get: (key) => storage.get(key),
     keys: () => [...storage.keys()],
     update: async (key, value) => {
+      if (beforeStorageUpdate) await beforeStorageUpdate(key, value);
       if (value === undefined) storage.delete(key);
       else storage.set(key, value);
     },
   },
 });
 
-const createProvider = (sessionTabs = false, storage) => {
-  const provider = new SessionEditorPanelProvider(createContext(storage), { fsPath: extensionDir }, undefined, sessionTabs);
+const createProvider = (sessionTabs = false, storage, beforeStorageUpdate) => {
+  const provider = new SessionEditorPanelProvider(createContext(storage, beforeStorageUpdate), { fsPath: extensionDir }, undefined, sessionTabs);
   if (sessionTabs) provider.registerSessionTabs();
   return provider;
 };
@@ -334,13 +335,40 @@ describe('VS Code session tabs', () => {
       const tab = editorGroups[0].tabs.pop();
       tab.panel.dispose();
       closedTabs.push(tab);
-      onTabsChanged({ closed: [tab] });
+      await onTabsChanged({ closed: [tab] });
     }
 
     const open = editorGroups[0].tabs[0];
     expect((await nativeEditor.openCustomDocument(open.input.uri)).state.sessionId).toBe('session-open');
     expect(() => nativeEditor.openCustomDocument(closedTabs[0].input.uri)).toThrow('Missing OpenChamber session tab state');
     for (const tab of closedTabs.slice(1)) expect((await nativeEditor.openCustomDocument(tab.input.uri)).state.kind).toBe('session');
+  });
+
+  it('reopens both tabs when a second close arrives before the first is saved', async () => {
+    const firstWrite = Promise.withResolvers();
+    const allowWrite = Promise.withResolvers();
+    const provider = createProvider(true, new Map(), (key, value) => {
+      if (key === 'recentlyClosedSessionEditorTabs' && value.length === 1) {
+        firstWrite.resolve();
+        return allowWrite.promise;
+      }
+    });
+    await provider.createOrShow('session-a', 'Chat A');
+    await provider.createOrShow('session-b', 'Chat B');
+    const closeFirstTab = () => {
+      const tab = editorGroups[0].tabs.shift();
+      tab.panel.dispose();
+      return { tab, saved: onTabsChanged({ closed: [tab] }) };
+    };
+
+    const first = closeFirstTab();
+    await firstWrite.promise;
+    const second = closeFirstTab();
+    allowWrite.resolve();
+    await Promise.all([first.saved, second.saved]);
+
+    expect((await nativeEditor.openCustomDocument(first.tab.input.uri)).state.sessionId).toBe('session-a');
+    expect((await nativeEditor.openCustomDocument(second.tab.input.uri)).state.sessionId).toBe('session-b');
   });
 
   it('preserves a notification reply target whether its tab is new or still starting', async () => {
