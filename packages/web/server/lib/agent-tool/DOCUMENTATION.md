@@ -271,6 +271,9 @@ both settings are `false`.
   value. `secret.run` checks field names before requesting shell approval too.
   Stale `wait` or `timeout` on session actions still explain how to get a
   result without waiting inside the call.
+- A new action input needs both its declaration in the tool's shared schema
+  and its name in the action's allowlist. Cover the new field with a valid
+  call so it cannot be documented yet refused.
 
 ### Why scheduling is its own tool and not part of `openchamber`
 

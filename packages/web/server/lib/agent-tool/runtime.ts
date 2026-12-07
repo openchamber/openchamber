@@ -573,7 +573,7 @@ ${name === 'openchamber' ? refusalThrownInScript : ''}        const failure = (p
           metadata: { openchamber: { schemaVersion: ${TOOL_SCHEMA_VERSION}, action: args.action, description: title, ok: false } },
         })
         const badParameters = parameters != null && (typeof parameters !== "object" || Array.isArray(parameters))
-        const conflictingAction = parameters && Object.hasOwn(parameters, "action") && parameters.action !== requestedAction
+        const conflictingAction = parameters && Object.hasOwn(parameters, "action") && parameters.action !== requestedAction && parameters.action !== args.action
         if (badParameters || conflictingAction) {
           return failure({ schemaVersion: ${TOOL_SCHEMA_VERSION}, ok: false, action: typeof args.action === "string" ? args.action : "unknown", error: {
             message: badParameters ? "parameters must be an object." : "parameters.action conflicts with action. Put action beside parameters once.",

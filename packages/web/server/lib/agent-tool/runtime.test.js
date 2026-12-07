@@ -654,6 +654,8 @@ describe('managed agent tool runtime', () => {
       await tools.openchamber_render.execute({ action: '{"parameters": {"title": "Stuffed"}}', parameters: { html: '<p>b</p>', title: 'Real' } }, context);
       // No action at all still runs the only one.
       await tools.openchamber_render.execute({ parameters: { html: '<p>c</p>', title: 'Bare' } }, context);
+      const nestedAction = await tools.openchamber_render.execute({ parameters: { action: 'render.page', html: '<p>d</p>' } }, context);
+      expect(JSON.parse(nestedAction.content)).toMatchObject({ ok: true, action: 'render.page' });
     } finally {
       globalThis.fetch = originalFetch;
       process.env.OPENCHAMBER_AGENT_TOOL_URL = originalUrl;
@@ -663,6 +665,7 @@ describe('managed agent tool runtime', () => {
     expect(sent[0].input).toEqual({ action: 'render.page', html: '<p>a</p>', title: 'Commits' });
     expect(sent[1].input).toEqual({ action: 'render.page', html: '<p>b</p>', title: 'Real' });
     expect(sent[2].input).toEqual({ action: 'render.page', html: '<p>c</p>', title: 'Bare' });
+    expect(sent[3].input).toEqual({ action: 'render.page', html: '<p>d</p>' });
   });
 
   it('normalizes the two string boolean spellings a model sends, and nothing else', async () => {
