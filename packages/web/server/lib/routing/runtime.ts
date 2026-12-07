@@ -550,7 +550,8 @@ export function createRoutingRuntime({
     const { model, key } = parsed.data;
     const url = parseCustomEndpointUrl(parsed.data.url);
     const keepKey = key === undefined || key === '';
-    const savedKey = keepKey ? (await store.readCustomEndpoint())?.key : key;
+    const previous = keepKey ? await store.readCustomEndpoint() : null;
+    const savedKey = previous?.url === url ? previous.key : key;
     const endpoint: CustomEndpoint = { url, model };
     if (savedKey) endpoint.key = savedKey;
     await store.writeCustomEndpoint(endpoint);
@@ -564,7 +565,7 @@ export function createRoutingRuntime({
     return publishUpdated();
   };
 
-  const testClassifier = async (draft?: CustomEndpointInput) => {
+  const testClassifier = async (draft?: CustomEndpointInput, savedCustom = false) => {
     let source;
     let endpoint;
     if (draft !== undefined) {
@@ -572,13 +573,20 @@ export function createRoutingRuntime({
       if (enterpriseMode()) throw Object.assign(new Error(ENTERPRISE_MODE_ERROR), { status: 403 });
       const parsed = customEndpointInputSchema.safeParse(draft);
       if (!parsed.success) throw Object.assign(new Error('A URL and a model are required'), { status: 400 });
-      const key = parsed.data.key || (await store.readCustomEndpoint())?.key;
       source = 'custom';
       const customEndpoint: CustomEndpoint = { url: parseCustomEndpointUrl(parsed.data.url), model: parsed.data.model };
+      const previous = parsed.data.key === null || parsed.data.key ? null : await store.readCustomEndpoint();
+      const key = parsed.data.key || (previous?.url === customEndpoint.url ? previous.key : undefined);
       if (key) customEndpoint.key = key;
       endpoint = classifierEndpoint('custom', {
         customEndpoint,
       });
+    } else if (savedCustom) {
+      const pinned = readPinnedEndpoint();
+      if (enterpriseMode() && !pinned) throw Object.assign(new Error(ENTERPRISE_MODE_ERROR), { status: 403 });
+      const customEndpoint = pinned ?? await store.readCustomEndpoint();
+      source = 'custom';
+      endpoint = customEndpoint ? classifierEndpoint('custom', { customEndpoint }) : null;
     } else {
       const access = await resolveAccess();
       source = access.classifier.effective;

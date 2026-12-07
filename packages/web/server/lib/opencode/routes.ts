@@ -12,7 +12,11 @@ import { getClaudeCliAuthStatus } from './claude-cli-auth.js';
 import { outboundProxyUrlSchema, supportsOutboundProxySetting } from '../outbound-proxy.js';
 import { OPENCODE_CONFIG_DIR, readConfigLayers } from './config-files.js';
 import { settingsSurfaceOf } from '../settings/settings-files.js';
-import { compactionUpdateSchema, parseWebSearchSelection, readSectionEntry, toProviderEntity } from './config-v2.js';
+import { compactionUpdateSchema, parseWebSearchSelection } from './config-v2.js';
+import { providerDiscoveryOwner } from './provider-discovery-owner.js';
+import { machineProviderLabels } from './machine-provider-labels.js';
+import { removeMachineProvider } from './machine-provider-removal.js';
+import { machineProviderConfigPaths } from './machine-provider-endpoint.js';
 import { getWebSearchSource, setCompactionSettings, setMcpSkillsEnabled, setWarmingEnabled, setWebSearchSelection } from './websearch-config.js';
 import { createSkillClientFactory } from './skill-body.js';
 import { applyMcpSkillsFlag } from './mcp-skills-apply.js';
@@ -24,7 +28,10 @@ import {
   isProviderConnectRequest,
 } from '../enterprise-mode.js';
 import { discoverProviderModels } from './model-discovery.js';
-import { readDisabledProviders, setProviderDisabled } from './providers.js';
+import { registeredProviderProjects, registerMachineProviderSetup } from './machine-provider-setup.js';
+import { checkProviderRemoval, readDisabledProviders, setProviderDisabled } from './providers.js';
+import { registerSettingsProjections } from './settings-projections.js';
+import { isHubRequest } from '../upstreams/own-origin.js';
 import { vcsInitRefusal, vcsInitRefusalBody } from '../git/repository-root.js';
 import { isString, isBoolean } from '../shared/object-guards.js';
 import type { Application, RequestHandler } from '../shared/http-contracts.js';
@@ -155,6 +162,8 @@ export const registerOpenCodeRoutes = <Settings extends { opencodeBinary?: unkno
     if (!version) throw new Error('Failed to resolve latest OpenCode version');
     return version;
   };
+
+  registerSettingsProjections(app, { readSettingsFromDiskMigrated, persistSettings }, settingsSurfaceOf);
 
   app.get('/api/config/settings', async (req, res) => {
     try {
@@ -374,7 +383,7 @@ export const registerOpenCodeRoutes = <Settings extends { opencodeBinary?: unkno
 
   app.get('/api/provider/disabled', (_req, res) => {
     try {
-      return res.json({ providers: readDisabledProviders(null) });
+      return res.json({ providers: readDisabledProviders(null), enterpriseMode: isEnterpriseMode() });
     } catch (error) {
       console.error('Failed to read disabled providers:', error);
       return res.status(500).json({ error: 'Failed to read disabled providers' });
@@ -382,6 +391,7 @@ export const registerOpenCodeRoutes = <Settings extends { opencodeBinary?: unkno
   });
 
   app.put<unknown, { providerId: string }>('/api/provider/:providerId/disabled', async (req, res) => {
+    if (isHubRequest(req) && isEnterpriseMode()) return res.status(403).json({ error: ENTERPRISE_MODE_ERROR, code: 'enterprise_mode' });
     const body = routeInputFields(req.body);
     if (!isBoolean(body?.disabled)) {
       return res.status(400).json({ error: 'disabled must be true or false' });
@@ -396,7 +406,7 @@ export const registerOpenCodeRoutes = <Settings extends { opencodeBinary?: unkno
     }
   });
 
-  app.get('/api/provider/:providerId/source', async (req, res) => {
+  app.get<unknown, { providerId: string }>(['/api/provider/:providerId/source', '/api/provider/:providerId/source/machine'], async (req, res) => {
     try {
       const { providerId } = req.params;
       if (!providerId) {
@@ -423,10 +433,11 @@ export const registerOpenCodeRoutes = <Settings extends { opencodeBinary?: unkno
         ? getClaudeCliAuthStatus().connected
         : Boolean(await getProviderAuth(providerId));
 
+      const pairedView = isHubRequest(req) || req.path.endsWith('/machine');
       return res.json({
         providerId,
-        sources: sources.sources,
-        config: sources.config,
+        sources: pairedView ? { ...sources.sources, editableLabels: machineProviderLabels(providerId, directory) !== null } : sources.sources,
+        config: pairedView ? null : sources.config,
         inheritedCanonical: sources.inheritedCanonical,
       });
     } catch (error) {
@@ -512,29 +523,34 @@ export const registerOpenCodeRoutes = <Settings extends { opencodeBinary?: unkno
     }
   });
 
+  const machineClientFor = createSkillClientFactory(getOpenCodeAuthHeaders, buildOpenCodeUrl);
+  const readRegisteredProjects = async () => registeredProviderProjects.parse(await readSettingsFromDiskMigrated());
+  registerMachineProviderSetup(app, refuseInEnterpriseMode, resolveProjectDirectory, machineClientFor, readRegisteredProjects);
   app.post('/api/provider/discover-models', refuseInEnterpriseMode, async (req, res) => {
     try {
       const body = routeInputFields(req.body);
       const providerID = isString(body?.providerID) ? body.providerID.trim() : '';
       let storedApiKey: DiscoverProviderModelsOptions['storedApiKey'] = null;
       let storedBaseURL: DiscoverProviderModelsOptions['storedBaseURL'];
+      let storedKeyIsLiteral = false;
       if (providerID) {
+        const resolved = await resolveProjectDirectory(req);
+        if (req.query.directory && !resolved.directory) return res.status(404).json({ error: 'The selected checkout is unavailable.' });
         try {
           const { getProviderAuth } = await getAuthLibrary();
           const storedAuth = await getProviderAuth(providerID);
-          storedApiKey = storedAuth?.type === 'api' && isString(storedAuth.key) ? storedAuth.key : null;
-          const { value: rawProvider } = readSectionEntry(readConfigLayers().mergedConfig, 'providers', providerID);
-          const providerEntity = rawProvider ? toProviderEntity(rawProvider) : null;
-          storedBaseURL = providerEntity?.settings?.baseURL;
-          if (!storedApiKey) {
-            const envName = providerEntity?.env?.find((name) => process.env[name]) ?? providerEntity?.env?.[0];
-            storedApiKey = providerEntity?.settings?.apiKey || (envName ? `{env:${envName}}` : null);
+          const owner = providerDiscoveryOwner(providerID, resolved.directory || null);
+          if (owner.authorized) {
+            storedBaseURL = owner.url;
+            storedKeyIsLiteral = storedAuth?.type === 'api';
+            storedApiKey = storedAuth?.type === 'api' ? storedAuth.key : owner.inlineKey ?? owner.env.map((name) => process.env[name]).find(Boolean);
+            if (!owner.inlineKey) storedKeyIsLiteral = true;
           }
         } catch {
           storedApiKey = null;
         }
       }
-      return res.json(await discoverProviderModels(req.body, { storedApiKey, storedBaseURL }));
+      return res.json(await discoverProviderModels(req.body, { storedApiKey, storedBaseURL, storedKeyIsLiteral }));
     } catch (error) {
       const failure = optionalErrorFields(error);
       const status = isNumber(failure?.statusCode) ? failure.statusCode : 500;
@@ -547,20 +563,36 @@ export const registerOpenCodeRoutes = <Settings extends { opencodeBinary?: unkno
 
   app.get('/api/config/websearch', async (req, res) => {
     try {
+      if (req.query.scope === 'machine') {
+        const config = readConfigLayers(null).mergedConfig.websearch;
+        const selection = config === false ? false : isConfigObject(config) && isString(config.provider) ? config.provider : null;
+        return res.json({ projectPath: null, selection });
+      }
       const resolved = await resolveProjectDirectory(req);
-      return res.json(getWebSearchSource(resolved.directory || null));
+      if (req.query.directory && !resolved.directory) return res.status(404).json({ error: 'The selected checkout is unavailable.' });
+      const source = getWebSearchSource(resolved.directory || null);
+      if (req.query.view !== 'selection') return res.json(source);
+      const client = createSkillClientFactory(getOpenCodeAuthHeaders, buildOpenCodeUrl)(resolved.directory || null);
+      const entries = await client.config.get();
+      const config = entries.flatMap((entry) => entry.type === 'document' && entry.info.websearch !== undefined ? [entry.info.websearch] : []).at(-1);
+      return res.json({ ...source, selection: config === false ? false : config?.provider ?? null });
     } catch (error) {
       console.error('Failed to read the web search config source:', error);
       return res.status(500).json({ error: errorFields(error).message || 'Failed to read the web search config source' });
     }
   });
 
-  app.put('/api/config/websearch', (req, res) => {
+  app.put('/api/config/websearch', async (req, res) => {
     const selection = parseWebSearchSelection(routeInputFields(req.body)?.selection);
     if (selection === undefined) {
       return res.status(400).json({ error: 'selection must be false, null, "random" or a provider id' });
     }
     try {
+      if (req.query.directory && req.query.scope !== 'machine') {
+        const resolved = await resolveProjectDirectory(req);
+        if (!resolved.directory) return res.status(404).json({ error: 'The selected checkout is unavailable.' });
+        if (getWebSearchSource(resolved.directory).projectPath) return res.status(409).json({ error: 'The selected project overrides web search.' });
+      }
       const result = setWebSearchSelection(selection);
       return res.json({ success: true, changed: result.changed });
     } catch (error) {
@@ -583,6 +615,14 @@ export const registerOpenCodeRoutes = <Settings extends { opencodeBinary?: unkno
     }
   });
 
+  app.get('/api/config/skill-mcp', (_req, res) => {
+    try {
+      const config = readConfigLayers(null).mergedConfig;
+      return res.json({ enabled: z.object({ mcp_skills: z.literal(true) }).safeParse(config.experimental).success });
+    } catch {
+      return res.sendStatus(500);
+    }
+  });
   app.put('/api/config/skill-mcp', async (req, res) => {
     const enabled = routeInputFields(req.body)?.enabled;
     if (!isBoolean(enabled)) {
@@ -620,6 +660,16 @@ export const registerOpenCodeRoutes = <Settings extends { opencodeBinary?: unkno
     return removed;
   };
 
+  app.get('/api/provider/:providerId/removal-check', refuseInEnterpriseMode, async (req, res) => {
+    const target = await resolveProjectDirectory(req);
+    if (!target.directory && req.query.machineOnly !== '1') return res.sendStatus(404);
+    try {
+      return res.json({ removable: checkProviderRemoval(req.params.providerId ?? '', target.directory) });
+    } catch {
+      return res.status(409).json({ error: 'The provider configuration could not be read or is read-only.' });
+    }
+  });
+
   app.delete('/api/provider/:providerId/auth', refuseInEnterpriseMode, async (req, res) => {
     try {
       const { providerId } = req.params;
@@ -656,6 +706,13 @@ export const registerOpenCodeRoutes = <Settings extends { opencodeBinary?: unkno
         });
       } else if (scope === 'user' || scope === 'project' || scope === 'custom') {
         removed = removeProviderConfig(providerId, directory, scope);
+      } else if (scope === 'machine') {
+        const target = directory;
+        const failure = await removeMachineProvider(providerId, target, () => target
+          ? removeProviderConfig(providerId, target, 'project') : removeProviderFromAllLayers(providerId, null),
+          async () => machineProviderConfigPaths(machineClientFor(target), await readRegisteredProjects(), target));
+        if (failure) return res.status(failure.status).json({ error: failure.error });
+        removed = true;
       } else if (scope === 'all') {
         removed = removeProviderFromAllLayers(providerId, directory);
       } else {

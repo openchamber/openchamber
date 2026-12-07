@@ -559,7 +559,7 @@ export function toProviderEntity<Raw>(raw: Raw): ProviderEntity {
   const { headers: legacyHeaders, body: legacyBody, ...legacySettings } = legacyOptions;
   const settings = { ...legacySettings };
   if (isRecord(source.settings)) Object.assign(settings, source.settings);
-  const baseURL = trimmedString(readConfigField(source.settings, 'baseURL')) ?? trimmedString(source.api) ?? trimmedString(legacySettings.baseURL);
+  const baseURL = trimmedString(readConfigField(source.settings, 'baseURL')) ?? trimmedString(legacySettings.baseURL) ?? trimmedString(source.api);
   if (baseURL) settings.baseURL = baseURL;
   const models = isRecord(source.models)
     ? Object.fromEntries(Object.entries(source.models).map(([id, model]) => [id, toProviderModelEntity(model)]))

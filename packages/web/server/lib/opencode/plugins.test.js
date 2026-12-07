@@ -70,6 +70,15 @@ describe('opencode plugins data layer', () => {
     expect(() => plugins.parsePluginRaw(123)).toThrow('Plugin spec');
   });
 
+  test('paired rename checks options on the entry actually being written', () => {
+    const file = path.join(projectDir, 'opencode.json');
+    const config = { plugins: [{ package: 'fixture-plugin', options: { key: 'fixture-only' } }, 'fixture-plugin'] };
+    writeJson(file, config);
+    const entry = plugins.listPluginEntries(projectDir).find((item) => item.spec === 'fixture-plugin');
+    expect(() => plugins.updatePluginEntry(entry.id, { spec: 'other-plugin' }, projectDir, true)).toThrow('stores its options');
+    expect(readJson(file)).toEqual(config);
+  });
+
   test('serializes plugin entries in v2 shape, never a tuple', () => {
     expect(plugins.serializePluginEntry({ spec: 'foo' })).toBe('foo');
     expect(plugins.serializePluginEntry({ spec: 'foo', options: undefined })).toBe('foo');

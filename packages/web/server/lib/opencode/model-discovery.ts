@@ -50,6 +50,7 @@ interface DiscoveryHeaders {
   [name: string]: string;
 }
 export interface DiscoverProviderModelsOptions {
+  storedKeyIsLiteral?: boolean;
   storedApiKey?: unknown;
   storedBaseURL?: unknown;
   env?: NodeJS.ProcessEnv;
@@ -485,7 +486,7 @@ export async function discoverProviderModels<Input>(input: Input, options: Disco
   const storedApiKey = isSameEndpoint(options.storedBaseURL, body.baseURL)
     ? optionalString(options.storedApiKey)
     : null;
-  const apiKey = requestedApiKey ?? resolveApiKey(storedApiKey, env);
+  const apiKey = requestedApiKey ?? (options.storedKeyIsLiteral ? storedApiKey : resolveApiKey(storedApiKey, env));
   const certificate = endpoint.protocol === 'https:' ? await resolveClientCertificate(body.tls, env) : null;
   const init: DiscoveryRequestInit = {
     method: 'GET',

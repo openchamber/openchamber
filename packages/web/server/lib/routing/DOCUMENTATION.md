@@ -423,7 +423,7 @@ Classification providers:
   that short form now needs the full address. Only http(s), no credentials in
   the URL. It does not go through the TTS remote-URL gate: a remote classifier is
   the user's explicit choice, the same as the hosted sources. Saving picks it;
-  a missing `key` keeps the saved one, null removes it without changing the
+  a missing `key` keeps the saved one only for the same endpoint URL, null removes it without changing the
   pick.
   An administrator can pin the endpoint (`readPinnedCustomEndpoint`): `jev` in
   the machine policy file, else `OPENCHAMBER_JEV_URL`, `OPENCHAMBER_JEV_MODEL`

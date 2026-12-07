@@ -329,7 +329,7 @@ function readConfig(workingDirectory?: string | null) {
   return readConfigLayers(workingDirectory).mergedConfig;
 }
 
-function getConfigSourcePaths(workingDirectory: string) {
+function getConfigSourcePaths(workingDirectory: string | null) {
   const { userPaths, customPath } = getConfigPaths(workingDirectory);
   return [...userPaths, customPath, ...getFolderConfigPaths(workingDirectory)];
 }
@@ -637,7 +637,7 @@ export function patchConfig<Result>(file: string, change: (current: OpenCodeConf
   return result;
 }
 
-function refuseReadOnlyConfig(filePath: string) {
+export function refuseReadOnlyConfig(filePath: string) {
   try {
     fs.accessSync(filePath, fs.constants.W_OK);
   } catch (error) {
@@ -653,7 +653,7 @@ function getLayerError(layers: OpenCodeConfigLayers, filePath?: string | null) {
   return layers.layerErrors.find((entry) => entry.path === filePath) || null;
 }
 
-function throwIfLayerError(layers: OpenCodeConfigLayers, filePath?: string | null) {
+export function throwIfLayerError(layers: OpenCodeConfigLayers, filePath?: string | null) {
   const failed = getLayerError(layers, filePath);
   if (!failed) {
     return;

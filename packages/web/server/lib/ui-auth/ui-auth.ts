@@ -358,7 +358,8 @@ export const createUiAuth = ({
     const clientAuthRequired = (req: AuthRequest) => requireClientAuth || hasRelayProvenance(req);
 
     const requireAuth: RequestHandler = async (req, res, next) => {
-      if (!clientAuthRequired(req) || req.method === 'OPTIONS') return next();
+      if (req.method === 'OPTIONS') return next();
+      if (!clientAuthRequired(req) && !getBearerTokenFromRequest(req)?.startsWith('oc_client_')) return next();
       const clientAuth = await authenticateClientRequest(req);
       if (clientAuth) {
         return next();

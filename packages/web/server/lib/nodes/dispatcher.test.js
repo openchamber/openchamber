@@ -281,6 +281,32 @@ describe('policy', () => {
     }
   });
 
+  it('sends sign-in operations to the paired machine without exposing the credential collection', async () => {
+    for (const [method, route] of [
+      ['GET', '/api/integration'],
+      ['POST', '/api/integration/example/connect/key'],
+      ['POST', '/api/integration/example/connect/oauth'],
+      ['GET', '/api/integration/example/connect/oauth/con_123'],
+      ['POST', '/api/integration/example/connect/oauth/con_123/complete'],
+      ['DELETE', '/api/integration/example/connect/oauth/con_123'],
+      ['PATCH', '/api/credential/cred_123'],
+      ['POST', '/api/credential/cred_123/activate'],
+      ['DELETE', '/api/credential/cred_123'],
+    ]) {
+      const answer = await send(`${route}?${directory}`, { method });
+      expect(answer.status).toBe(200);
+      expect(machine.seen.at(-1).headers.authorization).toBe(`Bearer ${TOKEN}`);
+    }
+    for (const [method, route] of [
+      ['GET', '/api/credential'], ['HEAD', '/api/credential'], ['POST', '/api/credential'],
+      ['GET', '/api/credential/cred_123'], ['POST', '/api/integration/example/connect/command'],
+      ['POST', '/api/integration/example/connect/oauth/con_123/export'],
+    ]) {
+      expect((await send(`${route}?${directory}`, { method })).status).toBe(403);
+      expect(machine.seen).toHaveLength(0);
+    }
+  });
+
   it('lets a machine\'s providers and projects be read and not changed', async () => {
     expect((await send(`/api/provider?${directory}`)).status).toBe(200);
     const write = await send(`/api/provider/auth?${directory}`, { method: 'POST', body: '{}', headers: { 'content-type': 'application/json' } });

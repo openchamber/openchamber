@@ -77,4 +77,21 @@ describe('DELETE /api/provider/:providerId/auth?scope=all', () => {
     }
     expect(readJson(path.join(configDir, 'opencode.json')).providers).toEqual({ keep: entry });
   });
+
+  it('refuses cleanup when any layer defining the provider cannot be written', async () => {
+    const files = [path.join(configDir, 'opencode.json'), path.join(configDir, 'opencode.jsonc'), path.join(projectDir, 'opencode.json')];
+    for (const file of files) writeJson(file, { providers: { oops: entry } });
+    const app = createApp();
+    const access = fs.accessSync;
+    let locked;
+    const check = vi.spyOn(fs, 'accessSync').mockImplementation((file, mode) => {
+      if (file === locked && mode === fs.constants.W_OK) throw Object.assign(new Error('read-only'), { code: 'EACCES' });
+      return access(file, mode);
+    });
+    try {
+      for (locked of files) await request(app).get('/api/provider/oops/removal-check').expect(409);
+      locked = null;
+      await request(app).get('/api/provider/oops/removal-check').expect(200, { removable: true });
+    } finally { check.mockRestore(); }
+  });
 });

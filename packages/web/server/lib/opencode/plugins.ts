@@ -422,12 +422,15 @@ function createPluginEntry(entry: PluginInput, workingDirectory?: string | null)
   writeConfig(config, targetPath);
 }
 
-function updatePluginEntry(id: string, updates: PluginInput | null | undefined, workingDirectory?: string | null) {
+function updatePluginEntry(id: string, updates: PluginInput | null | undefined, workingDirectory?: string | null, paired = false) {
   const target = getPluginTarget(id, workingDirectory);
   if (!target) {
     throw codedError('Plugin entry not found', 'NOT_FOUND');
   }
   const existing = parsePluginRaw(target.plugin[target.index]);
+  if (paired && existing.options !== undefined && (updates?.options !== undefined || (updates?.spec !== undefined && updates.spec !== existing.spec))) {
+    throw codedError('Edit this plugin on the machine that stores its options.', 'STORED_OPTIONS');
+  }
   let nextSpec = updates?.spec === undefined ? existing.spec : validatePluginSpec(updates.spec);
   if (nextSpec !== existing.spec) nextSpec = requireLoadablePluginSpec(nextSpec);
   const nextOptions = updates?.options === undefined ? existing.options : updates.options;

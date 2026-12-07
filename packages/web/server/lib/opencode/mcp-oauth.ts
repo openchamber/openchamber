@@ -1,4 +1,6 @@
 import fsPromises from 'node:fs/promises';
+import { registerMachineOAuth } from './machine-oauth.js';
+import { registerMachineConfigView } from './machine-config-view.js';
 import net from 'node:net';
 import os from 'node:os';
 import { isDeepStrictEqual } from 'node:util';
@@ -505,6 +507,8 @@ export const createMcpOAuthSignIn = ({
     },
 
     registerStartRoutes: (app: Application, { readBody }: McpOAuthBodyReader) => {
+      registerMachineOAuth(app, { readBody }, callOpenCode, () => isSameMachineUrl(buildOpenCodeUrl('/', '')));
+      registerMachineConfigView(app, callOpenCode);
       app.post<unknown, { integrationID: string }>('/api/integration/:integrationID/connect/oauth', async (req, res, next) => {
         await startSignIn(req, res, next, readBody);
       });

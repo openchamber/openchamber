@@ -3,6 +3,7 @@ import { isAutoModel } from './defaults.js';
 import type { Application, Request, RequestHandler, Response } from '../shared/http-contracts.js';
 import type { JsonObject, JsonValue } from '../shared/json-values.js';
 import type { createRoutingRuntime } from './runtime.js';
+import { isHubRequest } from '../upstreams/own-origin.js';
 
 type RoutingRuntime = ReturnType<typeof createRoutingRuntime>;
 type JsonHandler = RequestHandler<JsonValue | undefined, { sessionId: string }>;
@@ -30,17 +31,25 @@ const sendError = (res: Response, cause: unknown) => {
   res.status(status).json({ error: error?.message ?? 'Routing request failed' });
 };
 
-export function registerRoutingRoutes(app: Application, runtime: RoutingRuntime) {
-  app.get('/api/routing', async (_req, res) => {
+export function registerRoutingRoutes(app: Application, runtime: RoutingRuntime, machine = false) {
+  const base = machine ? '/api/config/machine-classification' : '/api/routing';
+  if (!machine) app.use(base, (req, res, next) => isHubRequest(req) ? res.sendStatus(403) : next());
+  const view = (state: Awaited<ReturnType<RoutingRuntime['describe']>>) => {
+    if (!machine) return state;
+    const endpoint = state.customEndpoint;
+    const hiddenQuery = endpoint && new URL(endpoint.url).search !== '';
+    return { ...state, customEndpoint: hiddenQuery ? { ...endpoint, url: endpoint.url.split('?')[0], urlRedacted: true } : endpoint, config: null, builtins: [] };
+  };
+  app.get(base, async (_req, res) => {
     try {
       const state = await runtime.describe();
-      res.json(state);
+      res.json(view(state));
     } catch (error) {
       sendError(res, error);
     }
   });
 
-  app.put<JsonValue | undefined>('/api/routing', express.json({ limit: '256kb' }), async (req, res) => {
+  if (!machine) app.put<JsonValue | undefined>(base, express.json({ limit: '256kb' }), async (req, res) => {
     try {
       res.json(await runtime.updateConfig(hasJsonFields(req.body) ? req.body.config : undefined));
     } catch (error) {
@@ -48,70 +57,71 @@ export function registerRoutingRoutes(app: Application, runtime: RoutingRuntime)
     }
   });
 
-  app.put<JsonValue | undefined>('/api/routing/token', express.json({ limit: '16kb' }), async (req, res) => {
+  app.put<JsonValue | undefined>(`${base}/token`, express.json({ limit: '16kb' }), async (req, res) => {
     try {
-      res.json(await runtime.setToken(hasJsonFields(req.body) ? req.body.token : undefined));
+      res.json(view(await runtime.setToken(hasJsonFields(req.body) ? req.body.token : undefined)));
     } catch (error) {
       sendError(res, error);
     }
   });
 
-  app.delete('/api/routing/token', async (_req, res) => {
+  app.delete(`${base}/token`, async (_req, res) => {
     try {
-      res.json(await runtime.clearToken());
+      res.json(view(await runtime.clearToken()));
     } catch (error) {
       sendError(res, error);
     }
   });
 
-  app.put<JsonValue | undefined>('/api/routing/classifier', express.json({ limit: '4kb' }), async (req, res) => {
+  app.put<JsonValue | undefined>(`${base}/classifier`, express.json({ limit: '4kb' }), async (req, res) => {
     try {
-      res.json(await runtime.setClassifierSource(hasJsonFields(req.body) ? req.body.source : undefined));
+      res.json(view(await runtime.setClassifierSource(hasJsonFields(req.body) ? req.body.source : undefined)));
     } catch (error) {
       sendError(res, error);
     }
   });
 
-  app.put<JsonValue | undefined>('/api/routing/classifier/gemini', express.json({ limit: '16kb' }), async (req, res) => {
+  app.put<JsonValue | undefined>(`${base}/classifier/gemini`, express.json({ limit: '16kb' }), async (req, res) => {
     try {
-      res.json(await runtime.setGeminiKey(hasJsonFields(req.body) ? req.body.key : undefined));
+      res.json(view(await runtime.setGeminiKey(hasJsonFields(req.body) ? req.body.key : undefined)));
     } catch (error) {
       sendError(res, error);
     }
   });
 
-  app.delete('/api/routing/classifier/gemini', async (_req, res) => {
+  app.delete(`${base}/classifier/gemini`, async (_req, res) => {
     try {
-      res.json(await runtime.clearGeminiKey());
+      res.json(view(await runtime.clearGeminiKey()));
     } catch (error) {
       sendError(res, error);
     }
   });
 
-  app.put<JsonValue | undefined>('/api/routing/classifier/custom', express.json({ limit: '16kb' }), async (req, res) => {
+  app.put<JsonValue | undefined>(`${base}/classifier/custom`, express.json({ limit: '16kb' }), async (req, res) => {
     try {
       const body = hasJsonFields(req.body) ? req.body : undefined;
-      res.json(await runtime.setCustomEndpoint({ url: body?.url, model: body?.model, key: body?.key }));
+      res.json(view(await runtime.setCustomEndpoint({ url: body?.url, model: body?.model, key: body?.key })));
     } catch (error) {
       sendError(res, error);
     }
   });
 
-  app.post<JsonValue | undefined>('/api/routing/classifier/test', express.json({ limit: '16kb' }), async (req, res) => {
+  app.post<JsonValue | undefined>(`${base}/classifier/test`, express.json({ limit: '16kb' }), async (req, res) => {
     try {
       const custom = hasJsonFields(req.body) ? req.body.custom : undefined;
       const fields = hasJsonFields(custom) ? custom : undefined;
-      res.json(await runtime.testClassifier(custom === undefined || custom === null
+      const result = await runtime.testClassifier(custom === undefined || custom === null
         ? undefined
-        : { url: fields?.url, model: fields?.model, key: fields?.key }));
+        : { url: fields?.url, model: fields?.model, key: fields?.key }, machine && hasJsonFields(req.body) && req.body.savedCustom === true);
+      res.json(machine ? { ...result, message: undefined } : result);
     } catch (error) {
       sendError(res, error);
     }
   });
 
-  app.delete('/api/routing/classifier/custom', async (_req, res) => {
+  app.delete(`${base}/classifier/custom`, async (_req, res) => {
     try {
-      res.json(await runtime.clearCustomEndpoint());
+      res.json(view(await runtime.clearCustomEndpoint()));
     } catch (error) {
       sendError(res, error);
     }

@@ -235,9 +235,9 @@ describe('routing routes', () => {
     await request(app).put('/api/routing/classifier/custom').send({ url: 42, model: false }).expect(200);
     expect(runtime.setCustomEndpoint).toHaveBeenCalledWith({ url: 42, model: false, key: undefined });
     await request(app).post('/api/routing/classifier/test').send({ custom: 'invalid' }).expect(200);
-    expect(runtime.testClassifier).toHaveBeenCalledWith({ url: undefined, model: undefined, key: undefined });
+    expect(runtime.testClassifier).toHaveBeenCalledWith({ url: undefined, model: undefined, key: undefined }, false);
     await request(app).post('/api/routing/classifier/test').send({ custom: null }).expect(200);
-    expect(runtime.testClassifier).toHaveBeenLastCalledWith(undefined);
+    expect(runtime.testClassifier).toHaveBeenLastCalledWith(undefined, false);
   });
 
   it('serves state, saves config and manages the token', async () => {

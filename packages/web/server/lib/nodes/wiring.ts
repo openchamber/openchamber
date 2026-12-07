@@ -1,4 +1,5 @@
 import os from 'node:os';
+import { isMachineSignInRoute, isProviderToggle } from './policy.js';
 import path from 'node:path';
 import type { IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
@@ -478,7 +479,10 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
       const issued = urlTokenClientOf(req);
       return issued?.client?.clientKind === HUB_CLIENT_KIND ? { hubServerId: issued.hubServerId ?? null } : null;
     },
-    marksHub: (method, pathname) => admittedSessionOf(method, pathname) !== null,
+    marksHub: (method, pathname) => admittedSessionOf(method, pathname) !== null || isMachineSignInRoute(method, pathname) || isProviderToggle(method, pathname)
+      || /^\/api\/routing(?:\/|$)/i.test(pathname)
+      || /^\/api\/config\/plugins(?:\/|$)/i.test(pathname)
+      || /^\/api\/(?:provider\/[^/]+\/source|config(?:\/mcp(?:\/[^/]+)?)?)\/?$/i.test(pathname),
   });
 
   setHubIdentifier(noTransit.identify);
@@ -502,8 +506,12 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
 
   const routeRemotes = (spaces: RequestHandler): RequestHandler => {
     const remotes = skipRemotesForHub((req, res, local) => spaces(req, res, () => {
-      if (areRemoteMachinesBlocked()) local();
-      else dispatcher.middleware(req, res, local);
+      if (!areRemoteMachinesBlocked()) return dispatcher.middleware(req, res, local);
+      if (dispatcher.routeOf(req) !== null) {
+        res.status(403).json({ error: REMOTE_MACHINES_BLOCKED_ERROR, code: 'enterprise_mode' });
+        return;
+      }
+      local();
     }));
     const toRemotes: RequestHandler = (req, res, next) => remotes(req, res, () => viaRecorder(req, res, next));
     return (req, res, next) => noTransit.middleware(req, res, () => (extension ? extension.guard(req, res, () => toRemotes(req, res, next)) : toRemotes(req, res, next)));

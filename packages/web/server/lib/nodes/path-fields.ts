@@ -3,7 +3,7 @@ import { isJsonObject, isString } from '../event-stream/guards.js';
 import { isSpaceKey, isUnderNodesRoot, parseNodeKey } from './paths.js';
 
 export const ROUTING_QUERY_FIELDS = Object.freeze(['directory', 'location[directory]']);
-export const QUERY_PATH_FIELDS = Object.freeze([...ROUTING_QUERY_FIELDS, 'path', 'cwd', 'root', 'file', 'worktree', 'target']);
+export const QUERY_PATH_FIELDS = Object.freeze([...ROUTING_QUERY_FIELDS, 'sessionDirectory', 'path', 'cwd', 'root', 'file', 'worktree', 'target']);
 
 export interface BodyPathRoute {
   method: string;

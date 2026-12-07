@@ -4,6 +4,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { registerSkillRoutes } from './skill-routes.js';
+import { parseSkillRepoSource } from '../skills-catalog/source.js';
 import {
   createSkill,
   deleteSkill,
@@ -258,6 +259,7 @@ describe('skill-routes directory soft fallback', () => {
             name: 'unlocated-skill',
             description: 'Has neither field; must be dropped',
           },
+          { id: 'checkout:docs', name: 'checkout:docs', path: 'skill://checkout:docs/SKILL.md' },
         ],
       });
     });
@@ -284,6 +286,13 @@ describe('skill-routes directory soft fallback', () => {
       const byName = new Map(payload.skills.map((skill) => [skill.name, skill]));
 
       expect(byName.has('v2-path-skill')).toBe(true);
+      const globalResponse = await fetch(`${appHandle.baseUrl}/api/config/skills?machineOnly=1`);
+      expect(globalResponse.status).toBe(200);
+      const globalNames = (await globalResponse.json()).skills.map((skill) => skill.name);
+      expect(globalNames).not.toContain('v2-path-skill');
+      expect(byName.has('checkout:docs')).toBe(true);
+      expect(globalNames).not.toContain('checkout:docs');
+      expect(globalNames).toContain('OpenCode');
       expect(byName.get('v2-path-skill').path).toContain('v2-path-skill');
 
       expect(byName.has('v1-location-skill')).toBe(true);
@@ -357,7 +366,7 @@ describe('skill-routes directory soft fallback', () => {
             { id: 'acme', label: 'Acme', source: 'acme/skills', defaultSubpath: 'skills' },
             { id: 'other', label: 'Other', source: 'other/skills', defaultSubpath: 'skills' },
           ],
-          parseSkillRepoSource: () => ({ ok: true, host: 'github.com', normalizedRepo: 'owner/repo' }),
+          parseSkillRepoSource,
           scanSkillsRepository: async (input) => ({ ok: true, items: [scanItem(input?.source === 'other/skills' ? 'other/skills' : 'acme/skills')] }),
         },
       });

@@ -1,3 +1,6 @@
+import { ENTERPRISE_MODE_ERROR, isEnterpriseMode, isProviderConnectRequest, routeSegments } from '../enterprise-mode.js';
+import { isProviderLogoWrite, matchesProviderAction } from '../appearance/provider-logo-id.js';
+
 export const HOST_ONLY_ROUTES = Object.freeze([
   '/api/auth',
   '/api/client-auth',
@@ -35,6 +38,33 @@ const INTERNAL_NODE_ROUTES = [
 
 const READ_METHODS = new Set(['GET', 'HEAD']);
 
+const SIGN_IN_ROUTES: ReadonlyArray<readonly [string, RegExp]> = [
+  ['GET', /^\/api\/integration(?:\/[\w.-]+)?$/],
+  ['POST', /^\/api\/integration\/[\w.-]+\/connect\/(?:key|external|oauth)$/],
+  ['GET', /^\/api\/integration\/[\w.-]+\/connect\/oauth\/[\w-]+$/],
+  ['DELETE', /^\/api\/integration\/[\w.-]+\/connect\/oauth\/[\w-]+$/],
+  ['POST', /^\/api\/integration\/[\w.-]+\/connect\/oauth\/[\w-]+\/(?:complete|callback)$/],
+  ['PATCH', /^\/api\/credential\/[\w-]+$/],
+  ['DELETE', /^\/api\/credential\/[\w-]+$/],
+  ['POST', /^\/api\/credential\/[\w-]+\/activate$/],
+];
+
+export const isMachineSignInRoute = (method: string, pathname: string) =>
+  SIGN_IN_ROUTES.some(([verb, path]) => method === verb && path.test(pathname));
+
+export const isProviderToggle = (method: string, pathname: string) =>
+  method === 'PUT' && /^api\/provider\/[^/]+\/disabled$/i.test(routeSegments(pathname)?.join('/') ?? '');
+
+export const isClassifierWrite = (method: string, pathname: string) =>
+  !READ_METHODS.has(method) && /^api\/(?:config\/machine-classification|routing)\/(?:token|classifier)(?:\/|$)/i.test(routeSegments(pathname)?.join('/') ?? '');
+
+export const isMachineProviderSetup = (method: string, pathname: string) =>
+  method === 'POST' && (pathname === '/api/provider/discover-models/machine' || pathname === '/api/provider/create/machine' || pathname === '/api/provider/edit-connection/machine');
+
+export const isPluginContentWrite = (method: string, pathname: string) =>
+  /^(?:POST|PATCH|PUT)$/i.test(method) && /^\/api\/config\/plugins\/(?:file|entry)(?:\/|$)/i.test(pathname)
+  && !(method === 'PUT' && /^\/api\/config\/plugins\/(?:file|entry)\/[^/]+\/enabled\/?$/i.test(pathname));
+
 export interface NodeRouteRefusal {
   status: number;
   code: string;
@@ -49,7 +79,38 @@ export const INTERNAL_NODE_REFUSAL: NodeRouteRefusal = {
 
 const matchesRoute = (pathname: string, route: string) => pathname === route || pathname.startsWith(`${route}/`);
 
+export function machineReadPath(method: string, pathname: string) {
+  if (!READ_METHODS.has(method)) return pathname;
+  const segments = routeSegments(pathname);
+  if (!segments) return null;
+  const canonical = `/${segments.join('/')}`;
+  if (/^\/api\/(?:model(?:\/default)?|provider(?:\/[^/]+)?)$/i.test(canonical) && canonical.toLowerCase() !== '/api/provider/disabled') {
+    return `/api/openchamber/settings/catalog/${segments.slice(1).map(encodeURIComponent).join('/')}`;
+  }
+  const plugin = /^\/api\/config\/plugins(?:\/(entry|file)\/([^/]+))?$/i.exec(canonical);
+  if (plugin) return `/api/config/machine-plugins${plugin[1] && plugin[2] ? `/${plugin[1].toLowerCase()}/${encodeURIComponent(plugin[2])}` : ''}`;
+  if (/^\/api\/config$/i.test(canonical)) return '/api/openchamber/settings/config-view';
+  const mcp = /^\/api\/config\/mcp(?:\/([^/]+))?$/i.exec(canonical);
+  if (mcp) return `/api/config/machine-mcp${mcp[1] ? `/${encodeURIComponent(mcp[1])}` : ''}`;
+  const source = /^\/api\/provider\/([^/]+)\/source$/i.exec(canonical);
+  if (source?.[1]) return `/api/provider/${encodeURIComponent(source[1])}/source/machine`;
+  return pathname;
+}
+
 export const classifyNodeRoute = (method: string, pathname: string): NodeRouteRefusal | null => {
+  if (/^api\/routing(?:\/|$)/i.test(routeSegments(pathname)?.join('/') ?? '')) {
+    return { status: 403, code: 'host_only_route', message: 'Use machine classification settings for a paired machine.' };
+  }
+  if (isProviderLogoWrite(method, pathname)) return null;
+  if (isProviderToggle(method, pathname) || isClassifierWrite(method, pathname) || isMachineProviderSetup(method, pathname) || (method === 'POST' && pathname === '/api/provider/edit/machine')
+    || (method === 'DELETE' && matchesProviderAction(pathname, 'auth')) || (method === 'GET' && matchesProviderAction(pathname, 'removal-check'))) {
+    return isEnterpriseMode() ? { status: 403, code: 'enterprise_mode', message: ENTERPRISE_MODE_ERROR } : null;
+  }
+  if (isMachineSignInRoute(method, pathname)) {
+    return isEnterpriseMode() && isProviderConnectRequest(method, pathname)
+      ? { status: 403, code: 'enterprise_mode', message: ENTERPRISE_MODE_ERROR }
+      : null;
+  }
   const lower = pathname.toLowerCase();
   if (INTERNAL_NODE_ROUTES.some((route) => matchesRoute(lower, route))) return INTERNAL_NODE_REFUSAL;
   if (HOST_ONLY_ROUTES.some((route) => matchesRoute(lower, route))) {
@@ -66,3 +127,4 @@ export const classifyNodeRoute = (method: string, pathname: string): NodeRouteRe
   }
   return null;
 };
+

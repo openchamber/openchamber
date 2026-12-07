@@ -110,6 +110,22 @@ The host's directory gate refuses a key under `/nodes/` before it looks at the d
 
 ## Policy
 
+Pairing is the trust decision for first-hop settings management. Existing hub
+clients do not need to pair again: a paired hub can already create and prompt
+a session on the machine, where the agent can use the machine's permitted
+tools, including its shell. This does not override a tool restriction on the
+machine or authorize transit. A settings operation still needs explicit route
+admission, policy checks on both computers and a response that omits stored
+credentials.
+
+Replacing a custom provider's connection checks the selected machine's global
+config, registered projects, and the projects and worktrees OpenCode knows.
+OpenCode stores accounts by provider ID across projects. An independent URL
+or inherited connection settings therefore require a new provider ID. The
+original provider and its accounts stay in place in that case. An in-place
+replacement removes the old accounts and request overrides before signing
+in with the newly entered key. The form never reads the saved key or headers.
+
 `policy.ts`, the counterpart of the spaces lists. Hub only, 403 `host_only_route`: auth, client auth, settings, themes, push, notifications, guests, system, voice, TTS, dictation, credentials, integrations, the tunnel, and the hub's own machines and spaces routes. Read only, 403 `node_read_only_route` for anything but GET and HEAD: providers and projects, which change in the machine's own window. Refused, 403 `refused_across_boundary`: `/api/fs/preview`, `/api/fs/serve`, `/api/preview/proxy`, so a machine's file never renders as a page under the hub's origin, and `/api/fs/reveal`, which opens a file manager on the computer the server runs on. Open in editor is a desktop call with no server route; the UI leaves it out for a machine directory. Everything else is forwarded, the machine's own sign-ins for GitHub, Linear and trackers included.
 
 Internal machine routes return 403 `hub_internal_only` through the client

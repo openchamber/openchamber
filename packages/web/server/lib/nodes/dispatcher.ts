@@ -10,9 +10,10 @@ import { bodyRouteOf, machinePathFor, translateBody, translateQuery } from './pa
 import { createAnswerRewriter, createLineRewriter } from './answer-rewriter.js';
 import type { AnswerPath } from './answer-rewriter.js';
 import { adaptSessionRecord, isUnderNodesRoot, keyOnNode, parseNodeKey, SESSION_ID_ROUTE } from './paths.js';
-import { classifyNodeRoute, INTERNAL_NODE_REFUSAL } from './policy.js';
+import { classifyNodeRoute, INTERNAL_NODE_REFUSAL, machineReadPath } from './policy.js';
 import { admittedSessionOf, promptMessageIdOf, VIA_MESSAGE_HEADER } from './push-rule.js';
 import { NODE_ID } from './registry.js';
+import { isSettingsSdkRoute } from '../opencode/settings-sdk-scope.js';
 
 export const MAX_TRANSLATED_BODY_BYTES = 50 * 1024 * 1024;
 
@@ -47,6 +48,7 @@ export interface NodeDispatcherSessions {
 export type NodeRoute = { kind: 'node'; nodeId: string; sessionId?: string } | { kind: 'refused'; failure: UpstreamFailure } | null;
 
 const STATUS_OF_CODE = new Map(Object.entries({
+  enterprise_mode: 403,
   node_not_found: 404,
   node_unreachable: 503,
   node_refused: 502,
@@ -150,7 +152,7 @@ const translateDirectoryHeader = (req: DirectoryRequest, nodeId: string) => {
   if (header === undefined) return true;
   const values = requestedDirectories({ headers: { ...req.headers }, rawHeaders: [] }, new URL('http://localhost/'));
   const [value] = values;
-  if (value === undefined) {
+  if (value === undefined || value === `/nodes/${nodeId}@settings`) {
     delete req.headers['x-opencode-directory'];
     delete req.headers['x-opencode-directory-encoding'];
     return true;
@@ -255,6 +257,12 @@ export function createNodeDispatcher({ nodes, sessions, project = (_, record) =>
         answerFailure(res, 503, 'node_unreachable', 'The machine cannot be reached right now.');
         return;
       }
+      if ((isSettingsSdkRoute(url.pathname) || /^\/api\/(?:config\/|provider(?:\/|$))/.test(url.pathname)) && requestedDirectories(req, url).includes(`/nodes/${nodeId}@settings`)) {
+        url.searchParams.set('machineOnly', '1');
+      }
+      for (const field of ['directory', 'location[directory]']) {
+        url.searchParams.delete(field, `/nodes/${nodeId}@settings`);
+      }
       if (!translateQuery(nodeId, url.searchParams) || !translateDirectoryHeader(req, nodeId)) {
         answerFailure(res, outsideNode.status, outsideNode.code, outsideNode.message);
         return;
@@ -309,7 +317,8 @@ export function createNodeDispatcher({ nodes, sessions, project = (_, record) =>
         if (!isJsonObject(projected) || projected.metadata === undefined || projected.metadata === payload.metadata) return payload;
         return { ...payload, viewMetadata: projected.metadata };
       };
-      const pathname = method === 'GET' && url.pathname === '/api/openchamber/node/version' ? '/api/version' : url.pathname;
+      const pathname = method === 'GET' && url.pathname === '/api/openchamber/node/version' ? '/api/version' : machineReadPath(method, url.pathname);
+      if (pathname === null) return answerFailure(res, 400, 'invalid_path', 'Invalid machine request path.');
       await forwarder.forward(req, res, nodeId, pathname, url.search, {
         body,
         adaptJson: metadataSessionId ? adaptMetadata : adaptsAnswer(method, url.pathname) ? adaptSessionAnswer(nodeId, projectRecord) : null,

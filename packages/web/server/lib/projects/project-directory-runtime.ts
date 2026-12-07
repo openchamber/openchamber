@@ -103,6 +103,7 @@ export const createProjectDirectoryRuntime = (dependencies: ProjectDirectoryDepe
     req: ProjectDirectoryRequest,
     { orNoProjectDirectory = false }: { orNoProjectDirectory?: boolean } = {},
   ): Promise<ProjectDirectoryResolution> => {
+    if (req.query?.machineOnly === '1') return { directory: null, requestedDirectory: null, error: 'Select a checkout.' };
     const rawHeaderDirectory = req.get ? req.get('x-opencode-directory') : null;
     const headerEncoding = req.get ? req.get('x-opencode-directory-encoding') : null;
     const headerDirectory = rawHeaderDirectory ? safeDecodeMarkedURIComponent(rawHeaderDirectory, headerEncoding) : null;
@@ -159,6 +160,7 @@ export const createProjectDirectoryRuntime = (dependencies: ProjectDirectoryDepe
   };
 
   const resolveOptionalProjectDirectory = async (req: ProjectDirectoryRequest): Promise<ProjectDirectoryResolution> => {
+    if (req.query?.machineOnly === '1') return { directory: null, requestedDirectory: null, error: null };
     const rawHeaderDirectory = req.get ? req.get('x-opencode-directory') : null;
     const headerEncoding = req.get ? req.get('x-opencode-directory-encoding') : null;
     const headerDirectory = rawHeaderDirectory ? safeDecodeMarkedURIComponent(rawHeaderDirectory, headerEncoding) : null;

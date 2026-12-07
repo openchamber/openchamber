@@ -975,15 +975,19 @@ describe('testClassifier', () => {
     expect(await off.runtime.testClassifier()).toEqual({ ok: false, reason: 'unavailable' });
   });
 
-  it('tests typed custom endpoint fields without saving them, reusing the saved key when the field is empty', async () => {
+  it('reuses the saved key only for the same classifier URL, for both previews and saves', async () => {
     const { runtime, jev, store } = makeRuntime({
       customEndpoint: { url: 'https://old.example/v1/decision', model: 'm', key: 'saved' },
       answers: { probe },
     });
     const result = await runtime.testClassifier({ url: 'https://new.example/v1/decision', model: 'jev-x', key: '' });
     expect(result).toMatchObject({ ok: true, source: 'custom', model: 'jev-x' });
-    expect(jev.ask.mock.calls[0][1]).toMatchObject({ url: 'https://new.example/v1/decision', headers: { authorization: 'Bearer saved' } });
+    expect(jev.ask.mock.calls[0][1].headers).not.toHaveProperty('authorization');
+    await runtime.testClassifier({ url: 'https://old.example/v1/decision', model: 'jev-x' });
+    expect(jev.ask.mock.calls[1][1].headers.authorization).toBe('Bearer saved');
     expect(store.writeCustomEndpoint).not.toHaveBeenCalled();
+    await runtime.setCustomEndpoint({ url: 'https://new.example/v1/decision', model: 'jev-x' });
+    expect(store.writeCustomEndpoint).toHaveBeenCalledWith({ url: 'https://new.example/v1/decision', model: 'jev-x' });
   });
 
   it('refuses typed endpoints in enterprise mode', async () => {

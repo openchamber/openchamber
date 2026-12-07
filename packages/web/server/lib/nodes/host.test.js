@@ -23,6 +23,7 @@ const startMachine = (serverId) => new Promise((resolve) => {
   const machine = { refuses: false };
   const server = http.createServer(async (req, res) => {
     req.resume();
+    if (req.url === '/api/config/machine-classification/token') machine.classifierHosts.push(req.headers.host);
     if (req.url !== '/health') authorizations.push(req.headers.authorization ?? null);
     if (req.url === '/api/client-auth/clients/hub-exchange') {
       await machine.onExchange?.();
@@ -40,7 +41,7 @@ const startMachine = (serverId) => new Promise((resolve) => {
   });
   server.listen(0, '127.0.0.1', () => {
     opened.push(() => new Promise((done) => { server.closeAllConnections(); server.close(done); }));
-    resolve(Object.assign(machine, { url: `http://127.0.0.1:${server.address().port}`, authorizations }));
+    resolve(Object.assign(machine, { url: `http://127.0.0.1:${server.address().port}`, authorizations, classifierHosts: [] }));
   });
 });
 
@@ -179,6 +180,15 @@ it('blocks file bytes on the verified HTTP network route and allows loopback eve
     const before = studio.authorizations.length;
     await expect(host.request(node.id, files, { requireSecureRoute: true })).rejects.toMatchObject({ code: 'insecure_route' });
     expect(studio.authorizations).toHaveLength(before);
+
+    const credential = { path: '/api/config/machine-classification/token', method: 'PUT', body: Buffer.from('{}'), timeoutMs: 5_000 };
+    await expect(host.request(node.id, credential)).rejects.toMatchObject({ code: 'insecure_route' });
+    await registry.update(node.id, (entry) => ({ ...entry, routes: [{ kind: 'direct', url: networkUrl }, { kind: 'direct', url: studio.url }] }));
+    clock += 10_000;
+    await host.retry(node.id);
+    const written = await host.request(node.id, credential);
+    written.body.resume();
+    expect(studio.classifierHosts).toEqual([new URL(studio.url).host]);
 
     await registry.update(node.id, (entry) => ({ ...entry, routes: [{ kind: 'direct', url: studio.url }, { kind: 'direct', url: networkUrl }] }));
     clock += 10_000;

@@ -21,6 +21,7 @@ import { keepOrderedSessionCostAmounts, sanitizeSessionLimitSettings } from './s
 
 const settingsDocumentSchema = z.looseObject({});
 export type SettingsDocument = z.infer<typeof settingsDocumentSchema>;
+export const HIDDEN_MODELS_MAX = 1024;
 const hasSettingsFields = (value: unknown): value is Record<string, unknown> => Boolean(value && typeof value === 'object');
 const isFiniteNumber = (value: unknown): value is number => Number.isFinite(value);
 const isSetMember = (values: ReadonlySet<string>, value: unknown): value is string => isString(value) && values.has(value);
@@ -97,9 +98,10 @@ const AGENT_TOOL_BOOLEAN_KEYS = [
 
 const dreamingModelSchema = z.string().trim().refine((value) => value === '' || /^[^/\s]+\/\S+$/.test(value));
 
+export const customProviderIcon = z.enum(['server', 'cloud', 'database', 'terminal', 'code', 'ai']);
 const customProviderIconsSchema = z.record(
   z.string().trim().min(1).max(128),
-  z.enum(['server', 'cloud', 'database', 'terminal', 'code', 'ai']),
+  customProviderIcon,
 );
 const CUSTOM_PROVIDER_ICONS_MAX = 256;
 const lastSelectedModelSchema = z.string().trim().min(1).max(512);
@@ -297,7 +299,6 @@ export const createSettingsHelpers = (dependencies: SettingsHelpersDependencies)
   const SIDEBAR_LIST_SESSION_GROUPING_VALUES = new Set(['project', 'time']);
   const UI_LOCALE_VALUES = new Set(['en', 'de', 'fr', 'nl', 'zh-CN', 'zh-TW', 'uk', 'es', 'pt-BR', 'ko', 'pl', 'ja', 'tr', 'ar', 'he']);
   const SIDEBAR_PROJECT_SORT_ORDER_VALUES = new Set(['manual', 'a-z', 'z-a', 'date-added', 'recent']);
-  const HIDDEN_MODELS_MAX = 1024;
   const RECENT_EFFORTS_MAX_KEYS = 128;
   const RECENT_EFFORTS_MAX_VARIANTS_PER_KEY = 5;
   const LAST_USED_EFFORTS_MAX_KEYS = 512;

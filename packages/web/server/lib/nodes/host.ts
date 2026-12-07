@@ -9,6 +9,7 @@ import type { NodeRecord, NodeRegistry, NodeRoute } from './registry.js';
 import { chooseRoute } from './route-choice.js';
 import type { RouteChoice } from './route-choice.js';
 import { INSECURE_FILE_ROUTE, routeCarriesSecrets } from './route-privacy.js';
+import { classifyNodeRoute, isClassifierWrite, isMachineProviderSetup, isMachineSignInRoute, isPluginContentWrite } from './policy.js';
 import { bindingsOf, satelliteStatusSchema, satelliteViewsOf } from './satellites.js';
 import type { SatelliteView } from './satellites.js';
 import { createRelayTunnels } from './routes/relay.js';
@@ -603,6 +604,28 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
       const token = await registry.tokenOf(nodeId);
       if (signal?.aborted) throw nodeTimedOut();
       if (!token) throw new NodeError('node_refused', 'The hub holds no token for this machine');
+      if (isBlocked()) throw new NodeError('enterprise_mode', 'The administrator turned off other machines');
+      const method = rest.method ?? 'GET';
+      const pathname = rest.path.split('?')[0] ?? '';
+      const mcpWrite = /^(?:POST|PATCH|PUT)$/i.test(method) && /^\/api\/config\/mcp(?:\/|$)/i.test(pathname);
+      const pluginWrite = isPluginContentWrite(method, pathname);
+      if (!routeCarriesSecrets(selected.route) && (pluginWrite || mcpWrite || isMachineSignInRoute(method, pathname) || isClassifierWrite(method, pathname) || isMachineProviderSetup(method, pathname))) {
+        const node = (await readKnown()).find((entry) => entry.id === nodeId);
+        const state = states.get(nodeId);
+        if (!node || !state) throw new NodeError('node_unreachable', 'The machine is unavailable');
+        const choice = await chooseRoute({
+          routes: node.routes.filter(routeCarriesSecrets), includeRelay: true, headstart,
+          probe: (route) => probeRoute(node, state, route, token, signal),
+        });
+        if (!choice.winner) throw new NodeError('insecure_route', 'Sign-in needs an HTTPS, SSH or relay connection to this machine.');
+        if (signal?.aborted) throw nodeTimedOut();
+        if (!isLive(nodeId, state) || isBlocked() || !(await readKnown()).find((entry) => entry.id === nodeId)?.routes.some((route) => JSON.stringify(route) === JSON.stringify(choice.winner?.route))) {
+          throw new NodeError('node_unreachable', 'The machine is unavailable');
+        }
+        selected = { connection: choice.winner.result.connection, route: choice.winner.route };
+      }
+      const refusal = classifyNodeRoute(method, pathname);
+      if (refusal?.code === 'enterprise_mode') throw new NodeError('enterprise_mode', refusal.message);
       const answer = await selected.connection.request({ ...rest, signal, headers: { ...headers, authorization: `Bearer ${token}` } });
       if (answer.status === 401) void probe(nodeId, true);
       return answer;

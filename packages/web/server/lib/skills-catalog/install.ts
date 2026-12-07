@@ -5,7 +5,7 @@ import path from 'path';
 import { assertGitAvailable, looksLikeAuthError, runGit } from './git.js';
 import { parseSkillRepoSource } from './source.js';
 import { removeDirectory, removeStaleCatalogFolders } from './remove-directory.js';
-import { markSkillInstallation } from './installed-skill-files.js';
+import { markSkillInstallation, SKILL_INSTALLATION_MARKER } from './installed-skill-files.js';
 import { OPENCODE_CONFIG_DIR } from '../opencode/config-files.js';
 import type { CatalogGitOptions, GitResult } from './git.js';
 import type { JsonObject, JsonValue } from '../shared/json-values.js';
@@ -118,6 +118,7 @@ async function copyDirectoryNoSymlinks(srcDir: string, dstDir: string) {
   const walk = async (currentSrc: string, currentDst: string): Promise<void> => {
     const entries = await fs.promises.readdir(currentSrc, { withFileTypes: true });
     for (const entry of entries) {
+      if (currentSrc === srcDir && entry.name === SKILL_INSTALLATION_MARKER) continue;
       const nextSrc = path.join(currentSrc, entry.name);
       const nextDst = path.join(currentDst, entry.name);
 
@@ -374,7 +375,7 @@ export async function installSkillsFromRepository({
       try {
         await copyDirectoryNoSymlinks(srcDir, staged);
         const entry: InstalledSkill = { skillName: plan.skillName, skillDir: plan.skillDirPosix, scope, source: targetSource === 'agents' ? 'agents' : 'opencode', commit: resolvedCommit };
-        if (scope === 'user') Object.assign(entry, markSkillInstallation(staged));
+        Object.assign(entry, markSkillInstallation(staged));
         if (canPublish && !canPublish(targetDir)) throw new Error('Installed skill changed during checkout');
         if (exists && decision === 'overwrite') {
           fs.renameSync(targetDir, saved);

@@ -7,6 +7,7 @@ import type { SettingsDocument } from '../settings/settings-helpers.js';
 import { isString } from '../shared/object-guards.js';
 
 import { INERT_IMAGE_CSP, injectSvgRootColor } from './project-icon-routes.js';
+import { providerLogoId } from './provider-logo-id.js';
 
 export interface ProviderLogo {
   mime: string;
@@ -59,8 +60,7 @@ export const themedLogoSvg = (data: Buffer, theme: QueryValue | undefined) => {
   return color ? injectSvgRootColor(data.toString('utf8'), color) : null;
 };
 
-const providerIdSchema = z.string().trim().min(1).max(128);
-const readProviderId = (req: Request) => providerIdSchema.safeParse(req.params.providerId).data ?? null;
+const readProviderId = (req: Request) => providerLogoId.safeParse(req.params.providerId).data ?? null;
 
 const parseLogoDataUrl = (value: LogoUploadBody['dataUrl']): ParsedLogo => {
   const match = z.string().safeParse(value).data?.trim().match(/^data:([^;,]+);base64,([A-Za-z0-9+/=\s]+)$/i);
@@ -161,6 +161,11 @@ export const registerProviderLogoRoutes = (app: Application, dependencies: Provi
 
       res.setHeader('Content-Security-Policy', INERT_IMAGE_CSP);
       res.setHeader('X-Content-Type-Options', 'nosniff');
+      if (req.query?.format === 'preview') {
+        const bytes = mime === 'image/svg+xml' ? themedLogoSvg(data, req.query.theme) ?? data : data;
+        res.setHeader('Cache-Control', 'no-store');
+        return res.json({ mime, base64: Buffer.from(bytes).toString('base64') });
+      }
       res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
       if (mime !== 'image/svg+xml') {
         res.setHeader('Content-Type', mime);

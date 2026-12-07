@@ -831,6 +831,7 @@ async function renameSkillNow(oldName: string, newName: string, workingDirectory
 }
 
 export {
+  getSkillDirAt,
   serializeSkillWrite,
   getSkillSources,
   discoverSkills,

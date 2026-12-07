@@ -2,6 +2,7 @@ import http from 'node:http';
 import https from 'node:https';
 
 import express from 'express';
+import { applySettingsSdkScope } from './settings-sdk-scope.js';
 import { createProxyMiddleware } from 'http-proxy-middleware';
 import { canonicalizeMoveBodyDirectory, createDirectoryQueryCanonicalizer, readCanonicalCreateBody, type SessionDirectoryCanonicalizer } from './directory-canonicalization.js';
 
@@ -927,6 +928,7 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
     }
   };
 
+  app.use(applySettingsSdkScope);
   app.use('/api', (_req, _res, next) => {
     ensureOpenCodeApiPrefix();
     next();

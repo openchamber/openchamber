@@ -2,7 +2,11 @@ import { z } from 'zod';
 import {
   CONFIG_FILE,
   readConfigLayers,
+  refuseReadOnlyConfig,
+  throwIfLayerError,
   getConfigForPath,
+  getConfigSourcePaths,
+  readConfigLayer,
   writeConfig,
 } from './config-files.js';
 import {
@@ -92,6 +96,26 @@ function getUserProviderPath(layers: OpenCodeConfigLayers, providerId: string) {
   return userOverridePath && providerExistsIn(layers.userOverrideConfig, providerId) ? userOverridePath : userPath;
 }
 
+export function checkProviderRemoval(providerId: string, directory: string | null) {
+  const layers = readConfigLayers(directory);
+  const known = new Set(Object.values(layers.paths));
+  for (const file of getConfigSourcePaths(directory)) {
+    if (!file || known.has(file)) continue;
+    const layer = readConfigLayer(file);
+    if (layer.error || providerExistsIn(layer.config, providerId)) throw new Error('Provider has an additional configuration source');
+  }
+  let removable = false;
+  for (const file of new Set(Object.values(layers.paths))) {
+    if (!file) continue;
+    throwIfLayerError(layers, file);
+    if (providerExistsIn(getConfigForPath(layers, file), providerId)) {
+      refuseReadOnlyConfig(file);
+      removable = true;
+    }
+  }
+  return removable;
+}
+
 function getProviderSources(providerId: string, workingDirectory: string | null) {
   const layers = readConfigLayers(workingDirectory);
   const { userConfig, userOverrideConfig, projectConfig, customConfig, paths } = layers;
@@ -161,7 +185,7 @@ function validateCustomProviderConfig<Config>(providerId: string, config: Config
     if (!modelName) {
       return { ok: false, error: `Model "${trimmedId}" requires a name` };
     }
-    const normalizedModel: CustomProviderModel = { modelID: trimmedId, name: modelName };
+    const normalizedModel: CustomProviderModel = { modelID: isString(modelValue.modelID) && modelValue.modelID.trim() || trimmedId, name: modelName };
     normalizedModels[trimmedId] = normalizedModel;
     const modelType = MODEL_TYPE_SCHEMA.safeParse(modelValue.type).data;
     if (modelType) normalizedModel.type = modelType;
@@ -352,7 +376,7 @@ function mergeCustomProviderConfig(stored: Pick<SectionLookup, 'value' | 'legacy
   return withUnprojectedProviderFields(stored, toProviderEntity(merged));
 }
 
-function upsertProviderConfig<Config>(providerId: string, config: Config, workingDirectory: string | null, scope: string = 'user', options: ProviderValidationOptions = {}) {
+function upsertProviderConfig<Config>(providerId: string, config: Config, workingDirectory: string | null, scope: string = 'user', options: ProviderValidationOptions = {}, beforeWrite?: (entry: ProviderEntity) => void) {
   const layers = readConfigLayers(workingDirectory);
   let targetPath = getUserProviderPath(layers, providerId);
 
@@ -387,6 +411,7 @@ function upsertProviderConfig<Config>(providerId: string, config: Config, workin
   }
 
   const writePath = targetPath || CONFIG_FILE;
+  beforeWrite?.(mergedConfig);
   writeConfig(targetConfig, writePath);
 
   const { userConfig } = layers;

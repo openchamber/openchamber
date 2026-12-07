@@ -57,7 +57,7 @@ describe('MCP servers from parent folders', () => {
     const { listMcpConfigs, getMcpConfig, updateMcpConfig, deleteMcpConfig, createMcpConfig } = await loadMcp();
 
     expect(listMcpConfigs(projectDir)).toEqual([
-      expect.objectContaining({ name: 'docs', url: 'https://parent.example.com/mcp', scope: 'user' }),
+      expect.objectContaining({ name: 'docs', url: 'https://parent.example.com/mcp', scope: 'project' }),
     ]);
     expect(() => createMcpConfig('docs', { type: 'local', command: ['x'] }, projectDir, 'project')).toThrow(/already exists/);
 
@@ -86,7 +86,7 @@ describe('MCP servers from parent folders', () => {
 
     // Any .opencode/ folder on the way beats every plain opencode.json(c).
     const parentDotOpencode = write(path.join(workspace, '.opencode', 'opencode.json'), server('https://parent-dot.example.com'));
-    expect(getMcpConfig('docs', projectDir)).toEqual(expect.objectContaining({ url: 'https://parent-dot.example.com', scope: 'user' }));
+    expect(getMcpConfig('docs', projectDir)).toEqual(expect.objectContaining({ url: 'https://parent-dot.example.com', scope: 'project' }));
 
     expect(updateMcpConfig('docs', { disabled: true }, projectDir)).toEqual({ path: parentDotOpencode });
     for (const untouched of [globalFile, customFile, projectJsonc]) {

@@ -15,6 +15,7 @@ export interface InstalledSourceEntry {
   sourceRef?: unknown;
   commit?: string;
   installationId?: string;
+  directory?: string | undefined;
   contentDigest?: string;
 }
 
@@ -36,7 +37,7 @@ const installedSourcesPath = () => path.join(
   FILE_NAME,
 );
 
-const entryKey = (entry: InstalledSourceEntry) => [entry.sourceId, entry.skillDir, entry.scope].join(' ');
+const entryKey = (entry: InstalledSourceEntry) => JSON.stringify([entry.sourceId, entry.skillDir, entry.scope, entry.source, entry.directory]);
 
 export const readInstalledSources = (target = installedSourcesPath(), strict = false) => {
   const byName = new Map<string, InstalledSourceEntry[]>();
@@ -75,7 +76,8 @@ export const appendInstalledSources = (entries: InstalledSourceEntry[], target =
   for (const entry of valid) {
     const list = byName.get(entry.skillName) ?? [];
     const index = list.findIndex((held) => entryKey(held) === entryKey(entry)
-      || (entry.commit && held.scope === entry.scope && held.source === entry.source && entry.scope === 'user'));
+      || (entry.commit && held.scope === entry.scope && held.source === entry.source
+        && (entry.scope === 'user' || (entry.directory && held.directory === entry.directory))));
     if (index < 0) list.push(entry);
     else if (entry.commit) list[index] = entry;
     byName.set(entry.skillName, list);

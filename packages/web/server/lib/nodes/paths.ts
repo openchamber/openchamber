@@ -5,7 +5,7 @@ import { NODE_ID } from './registry.js';
 export const NODES_ROOT = '/nodes';
 export const SESSION_ID_ROUTE = /^\/api\/(?:session|openchamber\/sessions)\/([^/]+)(?:\/|$)/;
 
-const NODE_KEY = /^\/nodes\/([0-9a-f]{12})(\/.*)?$/;
+const NODE_KEY = /^\/nodes\/([0-9a-f]{12})(?:(\/.*)|@settings)?$/;
 const DRIVE_PATH = /^[A-Za-z]:(?:\/|$)/;
 const SPACE_KEY = /^\/spaces(?:\/|$)/;
 
