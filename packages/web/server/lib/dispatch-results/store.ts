@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { withSourceControlFileLock } from '../source-control/file-lock.js';
+import type { SessionActivityProbe } from '../opencode/session-activity.js';
 import type { DispatchEntry } from './runtime.js';
 
 interface StoreOptions {
@@ -9,7 +10,15 @@ interface StoreOptions {
   readFile: () => Promise<DispatchEntry[]>;
   version: number;
   maxEntries: number;
+  readRunning: SessionActivityProbe['fetchActiveSessionStatuses'];
+  busyHere: (sessionId: string) => boolean;
 }
+
+type CanYield = (entry: DispatchEntry) => boolean;
+
+const owesNothing = (entry: DispatchEntry) => Boolean(entry.follow)
+  && !entry.awaitingTurn && !entry.messageId && !entry.targetIdleId && !entry.held && !entry.outgoing
+  && !entry.watching && !entry.waiting && !entry.checkIn;
 
 interface Change {
   id: string;
@@ -20,7 +29,7 @@ interface Change {
 const samePair = (left: DispatchEntry, right: DispatchEntry) =>
   left.sessionId === right.sessionId && left.parentSessionId === right.parentSessionId;
 
-export function createDispatchResultStore({ filePath, entries, readFile, version, maxEntries }: StoreOptions) {
+export function createDispatchResultStore({ filePath, entries, readFile, version, maxEntries, readRunning, busyHere }: StoreOptions) {
   const saved = new Map<string, DispatchEntry>();
   const planned = new Map<string, Change>();
   let loadPromise: Promise<void> | undefined;
@@ -83,17 +92,50 @@ export function createDispatchResultStore({ filePath, entries, readFile, version
     return write;
   };
 
+  const readCanYield = async (): Promise<CanYield | null> => {
+    const running = await readRunning();
+    if (!running) return null;
+    return (entry) => owesNothing(entry) && !running[entry.sessionId] && !busyHere(entry.sessionId);
+  };
+
   const register = async (entry: DispatchEntry) => {
     const registered = await enqueue(async () => {
-      const follower = await update((latest, next) => {
+      const claim = (canYield: CanYield | null | undefined) => update((latest, next) => {
         const follower = Array.from(latest.values()).find((candidate) => candidate.follow && samePair(candidate, entry));
-        if (follower) return follower;
-        if (latest.size >= maxEntries) return null;
+        if (follower) {
+          const asked = { ...follower, awaitingTurn: true as const };
+          next.set(follower.id, asked);
+          return { follower: asked, freed: [] };
+        }
+        const needed = latest.size - maxEntries + 1;
+        if (needed <= 0) {
+          next.set(entry.id, entry);
+          return { follower: entry, freed: [] };
+        }
+        if (canYield === undefined) return 'read-activity' as const;
+        const freed = Array.from(latest.values())
+          .filter((candidate) => canYield?.(candidate) && isDeepStrictEqual(entries.get(candidate.id), candidate))
+          .sort((left, right) => left.dispatchedAt - right.dispatchedAt)
+          .slice(0, needed);
+        if (freed.length < needed) return null;
+        for (const stale of freed) next.delete(stale.id);
         next.set(entry.id, entry);
-        return entry;
+        return { follower: entry, freed };
       });
-      if (!follower) return null;
-      if (!entries.has(follower.id)) adopt(follower.id, follower);
+      let claimed = await claim(entries.size >= maxEntries ? await readCanYield() : undefined);
+      if (claimed === 'read-activity') claimed = await claim(await readCanYield());
+      if (claimed === 'read-activity' || !claimed) return null;
+      const { follower, freed } = claimed;
+      for (const stale of freed) {
+        adopt(stale.id, undefined);
+        console.warn(`[dispatch-results] ${stale.sessionId} answered and is idle; it gave its place to ${entry.sessionId}, so its later turns no longer reach ${stale.parentSessionId}`);
+      }
+      const local = entries.get(follower.id);
+      if (!local) adopt(follower.id, follower);
+      else {
+        local.awaitingTurn = true;
+        remember(follower.id, follower);
+      }
       return { id: follower.id };
     });
     if (!registered) {

@@ -380,29 +380,69 @@ describe('dispatch results runtime', () => {
     expect(openCode.state.synthetic[0].text).toContain('Recovered');
   });
 
-  it('at the limit refuses a new one-answer entry instead of dropping a session that reports back', async () => {
-    const dataDir = await makeDataDir();
-    const followers = Array.from({ length: 200 }, (_, index) => ({ id: `dispatch-${index}`, parentSessionId: 'ses_parent', sessionId: `ses_worker${index}`, dispatchedAt: index, afterIdleId: null, follow: true }));
-    await fs.writeFile(path.join(dataDir, 'dispatch-results.json'), JSON.stringify({ version: 1, entries: followers }));
-    const { runtime } = await createRuntime({ dataDir });
-    await expect(runtime.register({ parentSessionId: 'ses_parent', sessionId: 'ses_child', dispatchedAt: 500 })).rejects.toThrow('too many');
-    expect(runtime.pending()).toHaveLength(200);
-  });
+  const answeredFollowers = (count, parentSessionId = 'ses_lead') => Array.from({ length: count }, (_, index) => ({
+    id: `dispatch-${index}`, parentSessionId, sessionId: `ses_worker${index}`, dispatchedAt: 100 + index, afterIdleId: `msg_i${index}`, follow: true,
+  }));
+  const storedIds = async (dataDir) => JSON.parse(await fs.readFile(path.join(dataDir, 'dispatch-results.json'), 'utf8')).entries.map((entry) => entry.id);
 
-  it('at the limit still delivers the one-answer entry that was waiting and refuses the new one', async () => {
+  it('at the limit the oldest session that answered and is idle gives its place, and the new answer arrives', async () => {
     const dataDir = await makeDataDir();
-    const followers = Array.from({ length: 199 }, (_, index) => ({ id: `dispatch-${index}`, parentSessionId: 'ses_lead', sessionId: `ses_worker${index}`, dispatchedAt: 100 + index, afterIdleId: null, follow: true }));
-    const waiting = { id: 'dispatch-waiting', parentSessionId: 'ses_parent', sessionId: 'ses_child', dispatchedAt: 10, afterIdleId: 'msg_i5' };
-    await fs.writeFile(path.join(dataDir, 'dispatch-results.json'), JSON.stringify({ version: 1, entries: [waiting, ...followers] }));
+    const followers = answeredFollowers(200);
+    followers[1].awaitingTurn = true;
+    await fs.writeFile(path.join(dataDir, 'dispatch-results.json'), JSON.stringify({ version: 1, entries: followers }));
     const { runtime, openCode, emit } = await createRuntime({ dataDir });
+    openCode.state.active = { ses_worker0: { type: 'busy' } };
+    openCode.state.sessions.ses_child.metadata = { openchamber: { kind: 'operator-child', parentID: 'ses_parent' } };
     openCode.state.records.ses_child.push(idle('succeeded', 5), user(11));
 
-    await expect(runtime.register({ parentSessionId: 'ses_other', sessionId: 'ses_new', dispatchedAt: 500 })).rejects.toThrow('too many');
-    expect(runtime.pending().map((entry) => entry.id)).toContain('dispatch-waiting');
+    const registered = await runtime.register({ parentSessionId: 'ses_parent', sessionId: 'ses_child', dispatchedAt: 700, afterIdleId: 'msg_i5' });
+
+    const kept = await storedIds(dataDir);
+    expect(kept).toHaveLength(200);
+    expect(kept).toEqual(expect.arrayContaining(['dispatch-0', 'dispatch-1', 'dispatch-3']));
+    expect(kept).not.toContain('dispatch-2');
+    expect(runtime.pending().map((entry) => entry.sessionId)).not.toContain('ses_worker2');
 
     openCode.state.records.ses_child.push(assistant('Child answer', 12), idle('succeeded', 13));
     emit({ type: 'session.status', properties: { sessionID: 'ses_child', status: { type: 'idle' } } });
     await vi.waitFor(() => expect(openCode.state.synthetic).toEqual([expect.objectContaining({ sessionID: 'ses_parent', text: expect.stringContaining('Child answer') })]));
+    // Once its answer went out, the new session could give its place in turn; a new prompt to it takes that back.
+    const childEntry = () => runtime.pending().find((entry) => entry.sessionId === 'ses_child');
+    await vi.waitFor(() => expect(childEntry()).toMatchObject({ follow: true, afterIdleId: 'msg_i13' }));
+    expect(childEntry().awaitingTurn).toBeUndefined();
+    expect(await runtime.register({ parentSessionId: 'ses_parent', sessionId: 'ses_child', dispatchedAt: 800, afterIdleId: 'msg_i13' })).toEqual(registered);
+    expect(childEntry().awaitingTurn).toBe(true);
+    const stored = JSON.parse(await fs.readFile(path.join(dataDir, 'dispatch-results.json'), 'utf8')).entries;
+    expect(stored.find((entry) => entry.id === registered.id).awaitingTurn).toBe(true);
+  });
+
+  it('at the limit refuses the new entry while every session there still works or owes an answer', async () => {
+    const dataDir = await makeDataDir();
+    const followers = answeredFollowers(199, 'ses_parent').map((entry, index) => (index % 2 === 0 ? { ...entry, awaitingTurn: true } : entry));
+    const waiting = { id: 'dispatch-waiting', parentSessionId: 'ses_parent', sessionId: 'ses_child', dispatchedAt: 10, afterIdleId: 'msg_i5' };
+    await fs.writeFile(path.join(dataDir, 'dispatch-results.json'), JSON.stringify({ version: 1, entries: [waiting, ...followers] }));
+    const { runtime, openCode, emit } = await createRuntime({ dataDir });
+    openCode.state.active = Object.fromEntries(followers.filter((entry) => !entry.awaitingTurn).map((entry) => [entry.sessionId, { type: 'busy' }]));
+    openCode.state.records.ses_child.push(idle('succeeded', 5), user(11));
+
+    await expect(runtime.register({ parentSessionId: 'ses_other', sessionId: 'ses_new', dispatchedAt: 500 })).rejects.toThrow('too many');
+    expect(await storedIds(dataDir)).toHaveLength(200);
+
+    openCode.state.records.ses_child.push(assistant('Child answer', 12), idle('succeeded', 13));
+    emit({ type: 'session.status', properties: { sessionID: 'ses_child', status: { type: 'idle' } } });
+    await vi.waitFor(() => expect(openCode.state.synthetic).toEqual([expect.objectContaining({ sessionID: 'ses_parent', text: expect.stringContaining('Child answer') })]));
+  });
+
+  it('at the limit refuses the new entry when it cannot read what runs', async () => {
+    const dataDir = await makeDataDir();
+    await fs.writeFile(path.join(dataDir, 'dispatch-results.json'), JSON.stringify({ version: 1, entries: answeredFollowers(200) }));
+    const openCode = createOpenCode();
+    const serve = openCode.fetchImpl.getMockImplementation();
+    openCode.fetchImpl.mockImplementation((url, init) => (new URL(url).pathname === '/api/session/active' ? json({ error: 'down' }, 503) : serve(url, init)));
+    const { runtime } = await createRuntime({ dataDir, openCode });
+
+    await expect(runtime.register({ parentSessionId: 'ses_parent', sessionId: 'ses_child', dispatchedAt: 500 })).rejects.toThrow('too many');
+    expect(await storedIds(dataDir)).toHaveLength(200);
   });
 
   it('keeps following after settling an entry stored before targets existed', async () => {
