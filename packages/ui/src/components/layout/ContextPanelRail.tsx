@@ -568,7 +568,7 @@ export const ContextPanelRail: React.FC = () => {
             <Icon name="list-settings" className="h-[17px] w-[17px]" />
           </button>
         </TooltipTrigger>
-        <TooltipContent side="left" sideOffset={8}>
+        <TooltipContent side={tooltipSide} sideOffset={8}>
           {t('contextRail.configure.open')}
         </TooltipContent>
       </Tooltip>
