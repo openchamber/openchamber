@@ -572,6 +572,54 @@ describe('external-plugin-bridge', () => {
     }
   });
 
+  it('asks for the start time of an owner it cannot inspect once a minute, not on every liveness tick', async () => {
+    const dataDir = await createTempDir('oc-ext-unreadable-owner-');
+    const runtime = createExternalPluginBridgeRuntime({
+      fsPromises: fs,
+      path,
+      dataDir,
+      readSettings: () => ({ agentControlToolEnabled: true }),
+      ensureCredentials: () => ({ url: 'http://127.0.0.1:41234/api/openchamber/agent-tool', token: 'tok' }),
+      isExternalLocal: () => true,
+    });
+    const pluginDir = await runtime.materializePlugin();
+    await fs.writeFile(path.join(dataDir, EXTERNAL_BRIDGE_FILE_NAME), JSON.stringify({
+      version: 1, pid: process.ppid, instance: 'linux:00000000-0000-0000-0000-000000000000:1',
+      url: 'http://127.0.0.1:41001/api/openchamber/agent-tool', token: 'tok', tools: { control: true },
+    }));
+
+    // The system refuses to say when the process started, as /proc does under hidepid.
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+    Object.defineProperty(process, 'platform', { value: 'linux' });
+    const readFile = fs.readFile;
+    let asked = 0;
+    const procfs = vi.spyOn(fs, 'readFile').mockImplementation((file, ...rest) => {
+      if (!String(file).startsWith('/proc/')) return readFile(file, ...rest);
+      asked += 1;
+      return Promise.reject(Object.assign(new Error('EACCES'), { code: 'EACCES' }));
+    });
+    vi.useFakeTimers();
+    let cleanup;
+    try {
+      const mod = await import(`${path.join(pluginDir, 'index.js')}?t=${Date.now()}`);
+      const mock = createMockPluginContext();
+      cleanup = await mod.default.setup(mock.ctx);
+      expect(Object.keys(mock.runToolTransform().added)).toContain('openchamber');
+      expect(asked).toBe(1);
+
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(asked).toBe(1);
+      await vi.advanceTimersByTimeAsync(35_000);
+      expect(asked).toBe(2);
+      expect(Object.keys(mock.runToolTransform().added)).toContain('openchamber');
+    } finally {
+      await cleanup?.();
+      vi.useRealTimers();
+      procfs.mockRestore();
+      Object.defineProperty(process, 'platform', platform);
+    }
+  });
+
   it.each([
     ['system-update', true, 2],
     ['system-reminder', true, 2],

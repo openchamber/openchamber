@@ -197,22 +197,19 @@ const readProcessInstance = async (pid) => {
 
 const OWNER_RECHECK_MS = 60000
 let reusedOwner = null
-let confirmedOwner = null
-let confirmedAt = 0
+let checkedOwner = null
+let checkedAt = 0
 
 const verifyOwner = async () => {
   let parsed = null
   try { parsed = JSON.parse(fs.readFileSync(BRIDGE_FILE_PATH, "utf8")) } catch {}
   if (!parsed || typeof parsed.instance !== "string" || !isPidAlive(parsed.pid)) return
   const owner = parsed.pid + ":" + parsed.instance
-  if (owner === reusedOwner || (owner === confirmedOwner && Date.now() - confirmedAt < OWNER_RECHECK_MS)) return
+  if (owner === reusedOwner || (owner === checkedOwner && Date.now() - checkedAt < OWNER_RECHECK_MS)) return
+  checkedOwner = owner
+  checkedAt = Date.now()
   const actual = await readProcessInstance(parsed.pid).catch(() => null)
-  if (actual === parsed.instance) {
-    confirmedOwner = owner
-    confirmedAt = Date.now()
-  } else if (actual && isPidAlive(parsed.pid)) {
-    reusedOwner = owner
-  }
+  if (actual && actual !== parsed.instance && isPidAlive(parsed.pid)) reusedOwner = owner
 }
 
 const exemptCallbackFromProxy = (endpoint) => {
