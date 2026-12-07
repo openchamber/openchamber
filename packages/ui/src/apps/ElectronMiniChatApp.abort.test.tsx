@@ -12,14 +12,14 @@ const sessionId = 'ses_mini';
 // Mini Chat's own running session while the draft stays typed.
 test('Mini Chat mounts its shortcuts under the sync provider, and double Escape stops its own run', async () => {
   const dom = new Window({ url: `http://mini-chat.test/?mode=session&sessionId=${sessionId}&directory=${encodeURIComponent(directory)}` });
-  const requests: { method: string; path: string }[] = [];
+  const requests: { method: string; path: string; search: string }[] = [];
   let onInterrupt = () => {};
   const interrupted = new Promise<void>((resolve) => { onInterrupt = resolve; });
   const fetchResponse = async (input: Request | URL | string, init?: RequestInit) => {
     const request = input instanceof Request ? input : null;
-    const path = new URL(request ? request.url : input.toString(), 'http://mini-chat.test').pathname;
+    const { pathname: path, search } = new URL(request ? request.url : input.toString(), 'http://mini-chat.test');
     const method = request?.method ?? init?.method ?? 'GET';
-    requests.push({ method, path });
+    requests.push({ method, path, search });
     if (method === 'POST' && path.endsWith(`/session/${sessionId}/interrupt`)) onInterrupt();
     if (path.endsWith('/event')) return new Response(new ReadableStream(), { headers: { 'content-type': 'text/event-stream' } });
     return new Promise<Response>(() => undefined);
@@ -103,6 +103,7 @@ test('Mini Chat mounts its shortcuts under the sync provider, and double Escape 
     await pressEscape();
     await act(async () => { await interrupted; });
     expect(aborts()).toBe(1);
+    expect(requests.find((request) => request.path.endsWith('/interrupt'))?.search).toBe('?resume=true');
     expect(composer.textContent).toBe('a draft typed during the run');
   } finally {
     await act(async () => root.unmount());

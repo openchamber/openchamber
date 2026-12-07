@@ -2017,10 +2017,10 @@ function materializeConfirmedSendRecords(
 }
 
 
-export async function abortCurrentOperation(sessionId: string): Promise<void> {
+export async function abortCurrentOperation(sessionId: string, options?: { resume?: boolean }): Promise<void> {
   const { directory } = dirStoreForSession(sessionId)
   try {
-    await opencodeClient.abortSession(sessionId, directory)
+    await opencodeClient.abortSession(sessionId, directory, options)
   } catch (error) {
     console.error("[session-actions] abort failed", error)
   }

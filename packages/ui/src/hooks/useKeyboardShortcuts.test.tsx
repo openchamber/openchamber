@@ -102,8 +102,9 @@ async function withShortcutsMounted(
     requestListeners.set(pathFragment, resolve);
   });
   const fetchResponse = async (request: Request | URL | string) => {
-    const path = new URL(request instanceof Request ? request.url : request.toString()).pathname;
-    requests.push(path);
+    const url = new URL(request instanceof Request ? request.url : request.toString());
+    const path = url.pathname;
+    requests.push(path + url.search);
     for (const [fragment, resolve] of requestListeners) {
       if (path.includes(fragment)) {
         requestListeners.delete(fragment);
@@ -360,6 +361,8 @@ test('double Escape stops a running chat only from its composer', async () => {
     expect((await pressEscape(composer)).defaultPrevented).toBe(true);
     await act(async () => { await interrupted; });
     expect(aborts()).toBe(1);
+    // The user's Stop lets OpenCode deliver a steered message that waited behind the stopped step.
+    expect(requests.find((path) => path.includes('ses_pinned'))).toBe('/api/session/ses_pinned/interrupt?resume=true');
   });
 });
 
