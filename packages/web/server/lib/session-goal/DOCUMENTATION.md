@@ -553,7 +553,9 @@ workflow) leaves an idle session with a user-shaped tail, and the session
 continues when the work the note belongs to reports back. Blocking there would
 stop goals that wait on a child's timer or pull request. A trailing prompt or
 unfinished reply has no such later event, so only those are bounded. A goal
-on a session with no reply yet is dormant the same way until its first turn.
+on a session with no reply yet is dormant the same way until its first turn,
+and so is one whose objective file is unreadable with no inline text, until
+the next idle event reads the file again.
 
 ### Why failed session and activity reads retry before blocking
 

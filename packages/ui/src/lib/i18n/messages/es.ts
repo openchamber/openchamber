@@ -2231,7 +2231,7 @@ export const dict: Record<I18nKey, string> = {
   "chat.goal.dialog.evaluationModelLabel": "Modelo de evaluación",
   "chat.goal.status.active": "Activo",
   "chat.goal.status.evaluating": "Evaluando…",
-  "chat.goal.status.waitingForSubagents": "Esperando a los subagentes…",
+  "chat.goal.status.waitingForSubagents": "Esperando subagentes…",
   "chat.goal.status.paused": "En pausa",
   "chat.goal.status.blocked": "Bloqueado",
   "chat.goal.status.budgetLimited": "Presupuesto alcanzado",

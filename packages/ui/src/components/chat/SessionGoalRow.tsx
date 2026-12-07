@@ -51,6 +51,7 @@ export const SessionGoalRow: React.FC<SessionGoalRowProps> = React.memo(({ sessi
     : (goal.tokensUsed > 0 ? t('chat.goal.usage.tokens', { used: formatGoalTokens(goal.tokensUsed) }) : null);
 
   const paused = goal.status === 'paused';
+  const waitingLabel = t(waitingForSubagents ? 'chat.goal.status.waitingForSubagents' : 'chat.goal.status.evaluating');
   const pauseResume = goal.status === 'active'
     ? { icon: 'pause' as const, labelKey: 'chat.goal.action.pause' as const, tooltipKey: 'contextTooltips.chat.goalPause' as const, next: 'paused' as const }
     : (goal.status === 'paused' || goal.status === 'blocked' || goal.status === 'budgetLimited'
@@ -70,7 +71,7 @@ export const SessionGoalRow: React.FC<SessionGoalRowProps> = React.memo(({ sessi
       {evaluating ? (
         <span className="flex min-w-0 items-center gap-1 typography-meta text-muted-foreground">
           <Spinner className="h-3 w-3 shrink-0" aria-hidden="true" />
-          <span className="truncate">{t(waitingForSubagents ? 'chat.goal.status.waitingForSubagents' : 'chat.goal.status.evaluating')}</span>
+          <span className="truncate" title={waitingLabel}>{waitingLabel}</span>
         </span>
       ) : paused ? (
         <span className="shrink-0 whitespace-nowrap typography-meta text-muted-foreground">
