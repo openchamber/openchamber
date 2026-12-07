@@ -35,6 +35,7 @@ export const followZonePlacementOfOtherWindows = (): (() => void) => {
         useUIStore.getState().moveContextSurfaceToZone(mode, zone);
       }
     }
+    useUIStore.setState({ contextSurfaceZones: incoming });
   };
   window.addEventListener('storage', onStorage);
   return () => window.removeEventListener('storage', onStorage);

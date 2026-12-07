@@ -381,11 +381,11 @@ export const ContextPanelRail: React.FC = () => {
       mode: surface.mode,
       label: surface.label ?? t(changeRequestCopy(surface.labelKey, changeRequestTerm)),
       from: zoneOfMode(useUIStore.getState().contextSurfaceZones, surface.mode),
-    }, (point) => (
-      point.x < rail.left - RAIL_DRAG_OUT_PX || point.x > rail.right + RAIL_DRAG_OUT_PX
-      || point.y < rail.top - RAIL_DRAG_OUT_PX || point.y > rail.bottom + RAIL_DRAG_OUT_PX
+    }, (point) => (horizontal
+      ? point.y < rail.top - RAIL_DRAG_OUT_PX || point.y > rail.bottom + RAIL_DRAG_OUT_PX
+      : point.x < rail.left - RAIL_DRAG_OUT_PX || point.x > rail.right + RAIL_DRAG_OUT_PX
     ));
-  }, [changeRequestTerm, surfaces, t]);
+  }, [changeRequestTerm, horizontal, surfaces, t]);
   const handleDragCancel = React.useCallback(() => {
     zoneGestureRef.current?.cancel();
     zoneGestureRef.current = null;

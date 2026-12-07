@@ -1467,6 +1467,18 @@ describe('useUIStore workspace zones', () => {
     expect(useUIStore.getState().contextSurfaceZones).toEqual({ terminal: 'left' });
   });
 
+  test('a surface placed under the chat by hand stays there when the rail goes to the bottom and back', () => {
+    const store = useUIStore.getState();
+    store.moveContextSurfaceToZone('terminal', 'bottom');
+    store.openContextSurface('/repo', 'terminal');
+
+    store.setContextRailDock('bottom');
+    store.setContextRailDock('right');
+
+    expect(useUIStore.getState().contextSurfaceZones).toEqual({ terminal: 'bottom' });
+    expect(panel()?.zones.bottom).toMatchObject({ isOpen: true, activeTabId: 'terminal' });
+  });
+
   test('with the rail at the bottom a surface can be moved to the right, and back under the rail', () => {
     const store = useUIStore.getState();
     store.setContextRailDock('bottom');

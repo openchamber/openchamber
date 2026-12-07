@@ -70,7 +70,7 @@ describe('workspace zones', () => {
     expect(moved.activeTabId).toBe('git');
   });
 
-  test('placement keeps known surfaces in a moved zone only', () => {
+  test('placement keeps known surfaces in a known zone only', () => {
     expect(zonePlacementSchema.parse({
       file: 'left',
       terminal: 'bottom',
@@ -78,14 +78,14 @@ describe('workspace zones', () => {
       diff: 'top',
       'plugin:notes-x': 'left',
       'not a mode': 'left',
-    })).toEqual({ file: 'left', terminal: 'bottom', 'plugin:notes-x': 'left' });
+    })).toEqual({ file: 'left', terminal: 'bottom', git: 'right', 'plugin:notes-x': 'left' });
     expect(zonePlacementSchema.parse('left')).toEqual({});
     expect(zonePlacementSchema.parse(undefined)).toEqual({});
   });
 
   test('placement saved with the rail at the bottom keeps the rail and the surfaces placed elsewhere', () => {
     expect(zonePlacementSchema.parse({ '*': 'bottom', git: 'right', terminal: 'bottom', file: 'left' }))
-      .toEqual({ '*': 'bottom', git: 'right', file: 'left' });
+      .toEqual({ '*': 'bottom', git: 'right', terminal: 'bottom', file: 'left' });
     expect(zonePlacementSchema.parse({ '*': 'left', git: 'left' })).toEqual({ git: 'left' });
   });
 

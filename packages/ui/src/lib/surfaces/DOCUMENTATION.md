@@ -107,8 +107,10 @@ height). The chat is always the centre and cannot move.
 - Placement is per surface and per device: `useUIStore.contextSurfaceZones`
   maps a mode to the zone the user moved it to; a mode not in it is in the
   rail's zone, and its `*` entry is `bottom` while the rail is docked there. A
-  user who never moves anything sees the single right panel as before. Moving
-  a surface to the rail's zone drops its entry, so it follows the rail again.
+  user who never moves anything sees the single right panel as before. A
+  surface placed by hand stays in its zone when the rail moves, there and
+  back. Moving a surface to the rail's zone drops its entry, so it follows the
+  rail again.
 - Each zone works like the right panel always has: the rail switches what it
   shows, multi-instance surfaces list their instances in its strip, and it
   closes, expands (one zone at a time) and resizes on its own. Per directory,
