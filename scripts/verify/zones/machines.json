@@ -52,22 +52,22 @@
     {
       "id": "capacity",
       "name": "Auto machine selection and the session limit",
-      "what": "This computer keeps its saved concurrent session limit when it is excluded from auto machine selection. Only included machines show the limit.",
+      "what": "This computer always shows its concurrent session limit, including when excluded from auto machine selection.",
       "reach": "Settings → Machines → This computer.",
-      "proof": "Exclude this computer and verify that the limit disappears, then include it and check that the saved limit comes back.",
+      "proof": "Exclude and include this computer and verify that the session limit remains visible while the inclusion setting changes.",
       "scenarios": [
         {
           "id": "local-limit",
           "kind": "path",
-          "title": "Only show this computer's session limit while it is included",
+          "title": "Keep this computer's session limit visible regardless of auto machine selection",
           "steps": [
             {"do": "open"},
             {"do": "click", "on": "sidebar.settings"},
             {"do": "click", "on": "dialog.button", "text": "Machines", "exact": true},
             {"do": "see", "on": "machines.localLimit"},
             {"do": "click", "on": "machines.autoInclude"},
-            {"do": "gone", "on": "machines.localLimit", "detached": true},
             {"do": "settings", "expect": {"autoIncludesLocal": false}},
+            {"do": "see", "on": "machines.localLimit"},
             {"do": "see", "on": "machines.autoInclude", "disabled": false},
             {"do": "click", "on": "machines.autoInclude"},
             {"do": "see", "on": "machines.localLimit"},

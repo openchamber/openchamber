@@ -24,7 +24,7 @@
   "machines.connectionField": {"selector": "[data-slot=\"dialog-content\"] form :is(input, textarea, [role=\"combobox\"])[id=\"{label}\"]", "means": "A connection form field by its ID."},
   "machines.connectionTransport": {"selector": "[data-slot=\"dialog-content\"] form [role=\"combobox\"]", "means": "The network selector for a phone pairing QR code."},
   "machines.autoInclude": {"selector": "[data-settings-item=\"machines.auto-local\"] [role=\"checkbox\"]", "means": "Inclusion of this computer in auto machine selection."},
-  "machines.localLimit": {"selector": "input[aria-label=\"Concurrent session limit\"]", "means": "The session limit on this computer, visible while included in auto machine selection."},
+  "machines.localLimit": {"selector": "input[aria-label=\"Concurrent session limit\"]", "means": "The session limit on this computer."},
   "dialog.field": {"selector": "[role=\"dialog\"] input[value=\"{value}\"]", "means": "A text field of the open dialog holding exactly value, such as the name Save as snippet suggests."},
   "composer.multiRun": {"selector": "button[aria-label=\"Leave parallel mode\"]", "means": "The x of the multi-run strip over the composer; it shows while the composer starts runs on several models."},
   "chat.selectionMenu": {"selector": ".oc-glass-floating.rounded-full button", "means": "A button of the menu over text selected in an answer: Comment, By the way, Add to notes; pair it with text."},
