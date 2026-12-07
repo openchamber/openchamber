@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createNotificationTriggerRuntime } from './runtime.js';
 import { createNotificationTemplateRuntime } from './template-runtime.js';
 import { translateWireEvent } from '../event-stream/translate-v2.js';
+import { sealPushContent } from './push-seal.js';
 
 /**
  * The "ready" push is built from the translated `message.updated` events.
@@ -322,6 +323,35 @@ describe('push content in enterprise mode', () => {
     expect(sendApnsToAllUiSessions.mock.calls[0][0]).toMatchObject({
       title: 'Агент чекає на тебе', sealed: { body: 'Потрібна відповідь: The customer table is migrated' },
     });
+  });
+
+  it('drops a classified turn after a disconnected stream, including its generic fallback', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ data: {} })));
+    const { runtime, sendPushToAllUiSessions } = makePushRuntime({ settings: { notifyOnWaitingOnYou: true } });
+    await runtime.maybeSendPushForTrigger(stepStarted('ses_1', 'msg_1'));
+    const verdict = Promise.withResolvers();
+    const delivery = runtime.maybeSendPushForTrigger(turnEnded('ses_1'), { verdict: verdict.promise });
+    runtime.forgetTurnReplies();
+    verdict.resolve({ kind: 'waitingOnYou', messageId: 'msg_1', isCurrent: () => true });
+    await delivery;
+    expect(sendPushToAllUiSessions).not.toHaveBeenCalled();
+  });
+
+  it('keeps a custom verdict template within the sealed push budget', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ data: {} })));
+    const { runtime, sendApnsToAllUiSessions } = makePushRuntime({
+      settings: {
+        notifyOnWaitingOnYou: true,
+        notificationTemplates: { waitingOnYou: { title: '待'.repeat(1000), message: '{last_message}' } },
+      },
+    });
+    await runtime.maybeSendPushForTrigger(stepStarted('ses_1', 'msg_1'));
+    await runtime.maybeSendPushForTrigger(turnEnded('ses_1'), {
+      verdict: Promise.resolve({ kind: 'waitingOnYou', messageId: 'msg_1', isCurrent: () => true }),
+    });
+    const { title, sealed } = sendApnsToAllUiSessions.mock.calls[0][0];
+    expect(title).toBe('Waiting on you');
+    expect(Buffer.byteLength(sealPushContent(Buffer.alloc(32).toString('base64'), sealed))).toBeLessThan(2_000);
   });
 
   it('waits the quiet period for work done and drops it if the user resumes first', async () => {

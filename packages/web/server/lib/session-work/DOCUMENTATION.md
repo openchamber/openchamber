@@ -14,6 +14,8 @@ Opt-in notification events also consume the same check. They ask for the
 measured looks-done signs or the existing `waits_reader` sign even with
 composer assistance off. They can classify a managed Chat without placing it
 In work. Only the hint settings can write hint metadata.
+If a notification is the only reason to classify, Jev receives the reply
+without fenced code, and no prompt, attachment or conversation history.
 
 ## Files
 

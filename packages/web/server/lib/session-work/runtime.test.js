@@ -430,16 +430,30 @@ describe('session work runtime: a turn ended', () => {
       sessionId: 'ses_1', directory: '/home/me/.config/openchamber/chats/my-chat',
       assist: { recap: false, suggestion: false },
       notifications: { workDone: true, waitingOnYou: true },
+      notificationReplyId: 'msg_a2',
       onVerdict,
     });
     expect(jev.ask).toHaveBeenCalledTimes(1);
     expect(jev.ask.mock.calls[0][0].questions).toHaveProperty('waits_reader');
+    expect(jev.ask.mock.calls[0][0].state).toEqual({ request: '', history: [], answer: 'Done, try it.' });
     expect(onVerdict).toHaveBeenCalledWith(expect.objectContaining({ kind: 'waitingOnYou', messageId: 'msg_a2' }));
     const [verdict] = onVerdict.mock.calls[0];
     expect(verdict.isCurrent()).toBe(true);
     runtime.processPayload(busy);
     expect(verdict.isCurrent()).toBe(false);
     expect(records.get('ses_1')).toEqual({});
+  });
+
+  it('never sends the next reply as the answer to an older turn check', async () => {
+    stubOpenCode();
+    const { runtime, jev } = makeRuntime();
+    await runtime.evaluateTurnEnd({
+      sessionId: 'ses_1', directory: '/repo',
+      assist: { recap: true, suggestion: true },
+      notifications: { workDone: true, waitingOnYou: true },
+      notificationReplyId: 'msg_a1',
+    });
+    expect(jev.ask).not.toHaveBeenCalled();
   });
 
   it('offers a review at once, and looks done replaces it after the quiet pause', async () => {

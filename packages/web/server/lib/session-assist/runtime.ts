@@ -360,11 +360,11 @@ export const createSessionAssistRuntime = ({
 
   const ALL_FIELDS = { recap: true, suggestion: true };
 
-  const onTurnEnd = (sessionId: string, directory: string, classifyForNotifications: boolean) => {
+  const onTurnEnd = (sessionId: string, directory: string, notificationReplyId: string | undefined) => {
     clearTimer(sessionId);
     const armedAt = Date.now();
     const enabled = getTargets();
-    const notifications = classifyForNotifications ? {
+    const notifications = notificationReplyId ? {
       workDone: enabled.workDone === true,
       waitingOnYou: enabled.waitingOnYou === true,
     } : null;
@@ -388,6 +388,7 @@ export const createSessionAssistRuntime = ({
     const input: TurnEndInput = { sessionId, directory, assist: { recap: enabled.recap, suggestion: enabled.suggestion } };
     if (classify && notifications) {
       input.notifications = notifications;
+      input.notificationReplyId = notificationReplyId;
       input.onVerdict = (result) => { verdict = result; };
     }
     const evaluated = evaluateTurn(input)
@@ -404,7 +405,7 @@ export const createSessionAssistRuntime = ({
   };
 
   let parkedNoticeLogged = false;
-  const processPayload = (payload: AssistEvent | null | undefined, directoryHint = '', classifyForNotifications = false) => {
+  const processPayload = (payload: AssistEvent | null | undefined, directoryHint = '', notificationReplyId?: string) => {
     if (stopped) return;
     if (!persistSessionAssist) {
       if (!parkedNoticeLogged) {
@@ -416,7 +417,7 @@ export const createSessionAssistRuntime = ({
     const status = extractSessionStatus(payload);
     if (status) {
       if (status.type === 'idle') {
-        if (lineage?.isChild(status.sessionId) !== true) return onTurnEnd(status.sessionId, status.directory || directoryHint, classifyForNotifications);
+        if (lineage?.isChild(status.sessionId) !== true) return onTurnEnd(status.sessionId, status.directory || directoryHint, notificationReplyId);
       }
       else {
         invalidate(status.sessionId);

@@ -1,5 +1,5 @@
 import { isEnterpriseMode } from '../enterprise-mode.js';
-import { genericNotificationTitle } from './message.js';
+import { genericNotificationTitle, truncateNotificationText } from './message.js';
 import { hasErrorMessage } from './inputs.js';
 import type { JsonValue } from './contracts.js';
 import type { createApnsRuntime } from './apns-runtime.js';
@@ -75,7 +75,8 @@ export const createPushFanout = ({
 }: PushFanoutDependencies) => {
   const toApnsGenericPayload = (payload: FanoutPayload & { nid: JsonValue | undefined }, genericTitle: string) => {
     const data = payload.data;
-    const knownSessionName = data.sessionName?.trim() ?? '';
+    const name = data.sessionName?.trim() ?? '';
+    const knownSessionName = payload.scenarioTitle ? truncateNotificationText(name, 120) : name;
     const sessionName = knownSessionName || (data.type === 'pull-request' || (data.type === 'plugin' && !data.sessionId) ? '' : 'Session');
     const phoneBody = payload?.phoneBody ?? '';
     return {
@@ -114,7 +115,7 @@ export const createPushFanout = ({
       }),
       interactiveVisible
         ? Promise.resolve()
-        : Promise.resolve(sendApnsToAllUiSessions?.(toApnsGenericPayload({ ...payload, phoneBody, nid: claim?.nid ?? payload.data.nid }, genericTitle), options)).catch((error) => {
+        : Promise.resolve(sendApnsToAllUiSessions?.(toApnsGenericPayload({ ...payload, phoneBody, scenarioTitle, nid: claim?.nid ?? payload.data.nid }, genericTitle), options)).catch((error) => {
             console.warn('[APNs] fanout failed:', (hasErrorMessage(error) ? error.message : undefined) ?? error);
           }),
     ]);

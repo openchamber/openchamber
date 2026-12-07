@@ -183,6 +183,8 @@ Opting into a classified notification keeps the shared turn-end check active
 on successful turns when the recap and suggestion are both off. The host hands
 the result of that exact event to notifications. The check alone neither arms
 the Small Model timer nor announces assistance as pending.
+An attachment-only prompt still starts a turn. Its placeholder keeps the
+reply from being attributed to the preceding prompt.
 
 Stopping the runtime clears pending timers/runs and aborts in-flight operations.
 No failed session blocks another session. A generation failure is logged with

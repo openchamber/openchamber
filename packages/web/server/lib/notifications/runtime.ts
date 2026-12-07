@@ -518,8 +518,8 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
   };
 
   const maybeSendPushForTrigger = async (payload: NotificationTriggerEvent | null | undefined, {
-    spaceId = null, verdict, workDoneElapsed = false,
-  }: { spaceId?: string | null; verdict?: Promise<TurnNotificationVerdict | null> | undefined; workDoneElapsed?: boolean } = {}) => {
+    spaceId = null, verdict, workDoneElapsed = false, generation = connectionGeneration,
+  }: { spaceId?: string | null; verdict?: Promise<TurnNotificationVerdict | null> | undefined; workDoneElapsed?: boolean; generation?: number } = {}) => {
     if (!isTriggerEvent(payload)) {
       return;
     }
@@ -529,7 +529,6 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
 
     const sessionId = extractSessionIdFromPayload(payload);
     const notificationDirectory = extractDirectoryFromPayload(payload);
-    const generation = connectionGeneration;
 
     if (payload.type === 'session.status' && sessionId
       && payload.properties?.status?.type === 'busy' && Number.isFinite(payload.properties?.turnStartedAt)) {
@@ -584,7 +583,7 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
           turnEndedAt,
           info,
         },
-      }, { spaceId, verdict });
+      }, { spaceId, verdict, generation });
       return;
     }
 
@@ -615,10 +614,10 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
         }
 
         const classified = verdict ? await verdict : null;
+        if (verdict && generation !== connectionGeneration) return;
         const endedAt = payload.properties?.turnEndedAt ?? Date.now();
         const wasHandled = () => (sessionClearedAt.get(sessionId) ?? 0) >= endedAt;
-        const activeVerdict = generation === connectionGeneration && classified?.isCurrent()
-          && info.id === classified.messageId ? classified : null;
+        const activeVerdict = classified?.isCurrent() && info.id === classified.messageId ? classified : null;
         let event: 'completion' | 'workDone' | 'waitingOnYou' = 'completion';
         if (activeVerdict?.kind === 'waitingOnYou' && settings.notifyOnWaitingOnYou === true) event = 'waitingOnYou';
         if (activeVerdict?.kind === 'workDone' && settings.notifyOnWorkDone === true) event = 'workDone';
@@ -628,7 +627,7 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
 
         if (event === 'workDone' && !workDoneElapsed) {
           pendingWorkDone.schedule(sessionId, endedAt, () => {
-            void maybeSendPushForTrigger(payload, { spaceId, verdict, workDoneElapsed: true })
+            void maybeSendPushForTrigger(payload, { spaceId, verdict, workDoneElapsed: true, generation })
               .catch((error) => console.warn('[Notification] Work completion delivery failed:', errorMessage(error) ?? error));
           });
           return;
@@ -690,7 +689,7 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
         }
 
         const replyTarget = await resolveReplyTarget(info, () => readTargetMetadata(sessionId, notificationDirectory, spaceId));
-        if (event !== 'completion' && (generation !== connectionGeneration || !activeVerdict?.isCurrent())) {
+        if ((verdict && generation !== connectionGeneration) || (event !== 'completion' && !activeVerdict?.isCurrent())) {
           releaseClaim(readyTag, claim);
           return;
         }
@@ -714,7 +713,7 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
           {
             title,
             body,
-            phoneBody: event === 'completion' ? phoneBodyOf('', reply) : phoneBodyOf(title, body) || title,
+            phoneBody: event === 'completion' ? phoneBodyOf('', reply) : phoneBodyOf('', body ? `${title}: ${body}` : title),
             scenarioTitle,
             claim,
             tag: `ready-${sessionId}`,
@@ -1200,6 +1199,7 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
   return {
     notifyShareAnswer,
     maybeSendPushForTrigger,
+    peekTurnReply: turnReplies.peek,
     forgetTurnReplies: () => {
       connectionGeneration += 1;
       turnReplies.forgetAll();

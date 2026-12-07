@@ -5,6 +5,7 @@ import { OpenCode } from '@opencode/client';
 import { z } from 'zod';
 import { readMergedSettingsSync } from '../settings/settings-files.js';
 import { loadAssistContext } from '../session-assist/context.js';
+import { markdownToPlainText } from '../notifications/plainText.js';
 import { turnsToHistory, excerptHead, excerptHeadTail } from '../routing/history.js';
 import { buildTurnEndRequest, decideAssist, decideReviewReady, decideWaitingOnYou, decideWrapUp } from './questions.js';
 import { clearSuggestionPatch, offerReviewPatch, openPatch, readWork, suggestDonePatch } from './state.js';
@@ -73,6 +74,7 @@ export interface TurnEndInput {
   directory: string;
   assist: AssistTargets;
   notifications?: TurnNotificationTargets;
+  notificationReplyId?: string | undefined;
   onVerdict?: (verdict: TurnNotificationVerdict) => void;
 }
 
@@ -382,7 +384,7 @@ export function createSessionWorkRuntime({
     return Array.isArray(jobs) && children === false ? false : null;
   };
 
-  const evaluateTurnEnd = async ({ sessionId, directory, assist, notifications, onVerdict }: TurnEndInput) => {
+  const evaluateTurnEnd = async ({ sessionId, directory, assist, notifications, notificationReplyId, onVerdict }: TurnEndInput) => {
     if (stopped || lineage?.isChild(sessionId) === true) return null;
     const settings = getSettings();
     if (!settings.enabled && !settings.reviewOffer && !assist.recap && !assist.suggestion
@@ -403,6 +405,7 @@ export function createSessionWorkRuntime({
       const context = await loadAssistContext({ readPage: readPages(client, sessionId, signal), signal });
       if (!context) return null;
       const turn = context.turns.at(-1);
+      if (notificationReplyId && turn.assistant.id !== notificationReplyId) return null;
       const changedFiles = turn.changedFiles ? turn.changedFiles.size > 0 : null;
       const hintWrapUp = settings.enabled && work?.state === 'open';
       const ask = {
@@ -413,10 +416,14 @@ export function createSessionWorkRuntime({
         waitingOnYou: notifications?.waitingOnYou === true,
       };
       background = ask.wrapUp || ask.nextStep || ask.waitingOnYou ? await waitsOnBackground(sessionId, turn.user.created ?? 0) : null;
+      if (stopped || turnGeneration(sessionId) !== generation) return null;
+      const forAssist = hintWrapUp || ask.reviewReady || ask.recap || ask.nextStep;
+      const answer = forAssist ? turn.assistant.text : markdownToPlainText(turn.assistant.text, { fences: 'drop' });
+      if (!answer) return null;
       const request = buildTurnEndRequest({
-        history: turnsToHistory(context.turns.slice(0, -1)),
-        request: excerptHead(turn.user.text, REQUEST_CHARS),
-        answer: excerptHeadTail(turn.assistant.text, ANSWER_EDGE_CHARS, ANSWER_EDGE_CHARS),
+        history: forAssist ? turnsToHistory(context.turns.slice(0, -1)) : [],
+        request: forAssist ? excerptHead(turn.user.text, REQUEST_CHARS) : '',
+        answer: excerptHeadTail(answer, ANSWER_EDGE_CHARS, ANSWER_EDGE_CHARS),
         ask,
       });
       if (!request) return null;

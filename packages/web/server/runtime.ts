@@ -1490,14 +1490,16 @@ globalMessageStreamHub.subscribeEvent((event) => {
   const directory = isString(event?.directory) && event.directory && event.directory !== 'global' ? event.directory : '';
   const translated = event?.translated?.() ?? [];
   const idle = translated.find((payload) => payload.type === 'session.idle');
-  const classifyForNotifications = Boolean(idle && !(idle.properties && 'aborted' in idle.properties && idle.properties.aborted === true));
+  const idleProps = idle?.properties;
+  const notificationReplyId = isString(idleProps?.sessionID) && !('aborted' in idleProps && idleProps.aborted === true)
+    ? notificationTriggerRuntime.peekTurnReply(idleProps.sessionID) : undefined;
   let verdict: ReturnType<typeof sessionAssistRuntime.processPayload>;
   for (const payload of translated) {
     followRenamedSession(payload, (sessionID) => openCodeSessionClient().session.get({ sessionID }));
     agentToolRuntime?.processSessionEvent(payload);
     sessionLineage.observe(payload);
     turnDurationRecorder.processPayload(payload, directory || payload.properties?.directory || '');
-    verdict = sessionAssistRuntime.processPayload(payload, directory || payload.properties?.directory || '', classifyForNotifications) ?? verdict;
+    verdict = sessionAssistRuntime.processPayload(payload, directory || payload.properties?.directory || '', notificationReplyId) ?? verdict;
     sessionWorkRuntime.processPayload(payload, directory || payload.properties?.directory || '');
     sessionGoalRuntime.processPayload(payload, directory || payload.properties?.directory || '');
     contextObligatoryRuntime.processPayload(payload, directory || payload.properties?.directory || '');
