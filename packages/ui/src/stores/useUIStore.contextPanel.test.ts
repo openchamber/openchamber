@@ -1437,6 +1437,74 @@ describe('useUIStore workspace zones', () => {
     expect(panel('/a')?.zones.left.isOpen).toBe(false);
   });
 
+  test('with the rail at the bottom, a surface nobody moved opens under the chat', () => {
+    const store = useUIStore.getState();
+    store.setContextRailDock('bottom');
+    store.openContextSurface('/repo', 'git');
+
+    expect(panel()?.isOpen).toBe(false);
+    expect(panel()?.zones.bottom).toMatchObject({ isOpen: true, activeTabId: 'git' });
+
+    store.openContextSurface('/repo', 'git');
+    expect(panel()?.zones.bottom.isOpen).toBe(false);
+  });
+
+  test('moving the rail takes the surface on screen along and leaves a hand-placed one where it is', () => {
+    const store = useUIStore.getState();
+    store.moveContextSurfaceToZone('terminal', 'left');
+    store.openContextSurface('/repo', 'git');
+    store.openContextSurface('/repo', 'terminal');
+
+    store.setContextRailDock('bottom');
+    expect(panel()?.isOpen).toBe(false);
+    expect(panel()?.zones.bottom).toMatchObject({ isOpen: true, activeTabId: 'git' });
+    expect(panel()?.zones.left).toMatchObject({ isOpen: true, activeTabId: 'terminal' });
+
+    store.setContextRailDock('right');
+    expect(panel()).toMatchObject({ isOpen: true, activeTabId: 'git' });
+    expect(panel()?.zones.bottom.isOpen).toBe(false);
+    expect(panel()?.zones.left).toMatchObject({ isOpen: true, activeTabId: 'terminal' });
+    expect(useUIStore.getState().contextSurfaceZones).toEqual({ terminal: 'left' });
+  });
+
+  test('a surface placed under the chat by hand stays there when the rail goes to the bottom and back', () => {
+    const store = useUIStore.getState();
+    store.moveContextSurfaceToZone('terminal', 'bottom');
+    store.openContextSurface('/repo', 'terminal');
+
+    store.setContextRailDock('bottom');
+    store.setContextRailDock('right');
+
+    expect(useUIStore.getState().contextSurfaceZones).toEqual({ terminal: 'bottom' });
+    expect(panel()?.zones.bottom).toMatchObject({ isOpen: true, activeTabId: 'terminal' });
+  });
+
+  test('with the rail at the bottom a surface can be moved to the right, and back under the rail', () => {
+    const store = useUIStore.getState();
+    store.setContextRailDock('bottom');
+    store.openContextSurface('/repo', 'git');
+
+    store.moveContextSurfaceToZone('git', 'right');
+    expect(panel()).toMatchObject({ isOpen: true, activeTabId: 'git' });
+    expect(useUIStore.getState().contextSurfaceZones).toEqual({ '*': 'bottom', git: 'right' });
+
+    store.moveContextSurfaceToZone('git', 'bottom');
+    expect(panel()?.zones.bottom).toMatchObject({ isOpen: true, activeTabId: 'git' });
+    expect(useUIStore.getState().contextSurfaceZones).toEqual({ '*': 'bottom' });
+  });
+
+  test('the panel toggle opens and closes the zone at the rail', () => {
+    const store = useUIStore.getState();
+    store.setContextRailDock('bottom');
+
+    store.toggleContextPanel('/repo');
+    expect(panel()?.zones.bottom).toMatchObject({ isOpen: true, activeTabId: 'git' });
+
+    store.toggleContextPanel('/repo');
+    expect(panel()?.zones.bottom.isOpen).toBe(false);
+    expect(panel()?.isOpen).toBe(false);
+  });
+
   test('a background open fills its zone without opening it', () => {
     const store = useUIStore.getState();
     store.moveContextSurfaceToZone('browser', 'left');
