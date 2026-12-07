@@ -1,5 +1,6 @@
 import { shownMobileWorkspaceTabs, storedMobileWorkspaceTabOrder } from '@/lib/mobileWorkspaceTabs';
-import { carrySurfaceToZone, getZoneView, resolveZoneActiveTabId, withZoneView, zoneOfMode, CONTEXT_ZONES } from '@/lib/workspace/zones';
+import { carrySurfaceToZone, getZoneView, railDockOf, resolveZoneActiveTabId, withRailDock, withZoneView, zoneOfMode, CONTEXT_ZONES } from '@/lib/workspace/zones';
+import { carryShownSurfaces } from '@/lib/contextWindow/layoutState';
 import type { ContextZonePlacement } from '@/lib/workspace/zones';
 import { sanitizeWorkStatusSectionOrder } from '@/components/chat/work-status/sections';
 import { clampContextEditorTreeWidth, clampGitSidebarWidth, clampWorkflowsSidebarWidth } from './preferences';
@@ -32,6 +33,7 @@ export const createWorkspaceActions: UIStoreSlice<
   | 'setContextZoneSize'
   | 'setContextZoneExpandedChatSize'
   | 'moveContextSurfaceToZone'
+  | 'setContextRailDock'
   | 'setWorkStatusSectionExpanded'
   | 'setMessageQueueExpanded'
   | 'setWorkStatusScrollTop'
@@ -112,11 +114,13 @@ export const createWorkspaceActions: UIStoreSlice<
   toggleContextPanel: (directory) => {
     const state = get();
     const panel = state.contextPanelByDirectory[directory];
-    const rightTabId = panel
-      ? resolveZoneActiveTabId(panel.tabs, state.contextSurfaceZones, 'right', getZoneView(panel, 'right').activeTabId)
+    const zone = railDockOf(state.contextSurfaceZones);
+    const view = panel ? getZoneView(panel, zone) : null;
+    const tabId = panel && view
+      ? resolveZoneActiveTabId(panel.tabs, state.contextSurfaceZones, zone, view.activeTabId)
       : null;
-    if (panel?.isOpen) state.closeContextPanel(directory);
-    else if (rightTabId) state.setActiveContextPanelTab(directory, rightTabId);
+    if (view?.isOpen) state.closeContextZone(directory, zone);
+    else if (tabId) state.setActiveContextPanelTab(directory, tabId);
     else state.openContextSurface(directory, 'git');
   },
 
@@ -226,7 +230,7 @@ export const createWorkspaceActions: UIStoreSlice<
       }
 
       const placement: ContextZonePlacement = { ...state.contextSurfaceZones };
-      if (zone === 'right') {
+      if (zone === railDockOf(placement)) {
         delete placement[mode];
       } else {
         placement[mode] = zone;
@@ -257,6 +261,20 @@ export const createWorkspaceActions: UIStoreSlice<
       }
 
       return { contextSurfaceZones: placement, contextPanelByDirectory: byDirectory, contextZoneReturnStack };
+    });
+  },
+
+  setContextRailDock: (dock) => {
+    set((state) => {
+      if (railDockOf(state.contextSurfaceZones) === dock) {
+        return state;
+      }
+      const placement = withRailDock(state.contextSurfaceZones, dock);
+      return {
+        contextSurfaceZones: placement,
+        contextPanelByDirectory: carryShownSurfaces(state.contextPanelByDirectory, state.contextSurfaceZones, placement),
+        contextZoneReturnStack: {},
+      };
     });
   },
 

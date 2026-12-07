@@ -77,11 +77,11 @@ export const useScrollShadow = (
     const hasBefore =
       orientation === "vertical"
         ? el.scrollTop > offset + SUBPIXEL_TOLERANCE
-        : el.scrollLeft > offset + SUBPIXEL_TOLERANCE;
+        : Math.abs(el.scrollLeft) > offset + SUBPIXEL_TOLERANCE;
     let hasAfter =
       orientation === "vertical"
         ? el.scrollHeight - (el.scrollTop + el.clientHeight) > offset + SUBPIXEL_TOLERANCE
-        : el.scrollWidth - (el.scrollLeft + el.clientWidth) > offset + SUBPIXEL_TOLERANCE;
+        : el.scrollWidth - (Math.abs(el.scrollLeft) + el.clientWidth) > offset + SUBPIXEL_TOLERANCE;
 
     const effectiveHasBefore = hideTopShadow && orientation === "vertical" ? false : hasBefore;
 

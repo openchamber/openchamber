@@ -36,6 +36,7 @@ import { isTerminalShell } from '@/lib/terminalShell';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useEnterpriseMode, useEnterprisePolicyStore } from '@/stores/useEnterprisePolicyStore';
 import { useUIStore } from '@/stores/useUIStore';
+import { railDockOf } from '@/lib/workspace/zones';
 import { MobileWorkspaceTabsSettings } from './MobileWorkspaceTabsSettings';
 
 const MESSAGE_STREAM_TRANSPORT_OPTIONS: Array<{ id: 'auto' | 'ws' | 'sse'; labelKey: I18nKey; descriptionKey: I18nKey }> = [
@@ -66,6 +67,8 @@ const FilesAndEditorSection: React.FC = () => {
   const setFileEditorVimMappings = useUIStore((state) => state.setFileEditorVimMappings);
   const fileTreeSide = useUIStore((state) => state.fileTreeSide);
   const setFileTreeSide = useUIStore((state) => state.setFileTreeSide);
+  const panelRailPosition = useUIStore((state) => railDockOf(state.contextSurfaceZones));
+  const setContextRailDock = useUIStore((state) => state.setContextRailDock);
   const autoSaveEnabled = useUIStore((state) => state.autoSaveEnabled);
   const setAutoSaveEnabled = useUIStore((state) => state.setAutoSaveEnabled);
   const confirmFileTreeMove = useUIStore((state) => state.confirmFileTreeMove);
@@ -138,6 +141,22 @@ const FilesAndEditorSection: React.FC = () => {
               options={[
                 { value: 'left', label: t('settings.openchamber.visual.option.fileTreeSide.left') },
                 { value: 'right', label: t('settings.openchamber.visual.option.fileTreeSide.right') },
+              ]}
+            />
+          </SettingsFieldRow>
+        ) : null}
+        {showTreeControls ? (
+          <SettingsFieldRow
+            label={t('settings.openchamber.visual.field.panelRailPosition')}
+            settingsItem="appearance.panel-rail-position"
+          >
+            <SettingsChipGroup
+              value={panelRailPosition}
+              onChange={setContextRailDock}
+              aria-label={t('settings.openchamber.visual.field.panelRailPosition')}
+              options={[
+                { value: 'right', label: t('settings.openchamber.visual.option.panelRailPosition.right') },
+                { value: 'bottom', label: t('settings.openchamber.visual.option.panelRailPosition.bottom') },
               ]}
             />
           </SettingsFieldRow>

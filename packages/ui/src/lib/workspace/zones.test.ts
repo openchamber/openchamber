@@ -83,6 +83,12 @@ describe('workspace zones', () => {
     expect(zonePlacementSchema.parse(undefined)).toEqual({});
   });
 
+  test('placement saved with the rail at the bottom keeps the rail and the surfaces placed elsewhere', () => {
+    expect(zonePlacementSchema.parse({ '*': 'bottom', git: 'right', terminal: 'bottom', file: 'left' }))
+      .toEqual({ '*': 'bottom', git: 'right', file: 'left' });
+    expect(zonePlacementSchema.parse({ '*': 'left', git: 'left' })).toEqual({ git: 'left' });
+  });
+
   test('stored zone views load closed when missing, malformed or pointing at a closed tab', () => {
     const ids = new Set(['git']);
     expect(keepZoneViewsOnTabs(zoneViewsSchema.parse(undefined), ids)).toEqual({ left: CLOSED_ZONE_VIEW, bottom: CLOSED_ZONE_VIEW });

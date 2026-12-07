@@ -701,6 +701,30 @@ div[data-chat-input-footer="true"] {
   background-image: linear-gradient(to bottom, transparent, var(--scroll-fade-surface));
 }
 
+/* A horizontal scroller's bands stand at its inline edges. Its `left` and
+   `right` attributes mean the start and the end of the line, so the bands
+   mirror with the scroller in a right-to-left interface. */
+.scroll-fade-band--inline-start,
+.scroll-fade-band--inline-end {
+  inset-block: 0;
+  inset-inline: auto;
+  width: min(var(--scroll-shadow-size), 50%);
+}
+
+.scroll-fade-band--inline-start {
+  inset-inline-start: 0;
+  background-image: linear-gradient(var(--oc-to-inline-end), var(--scroll-fade-surface), transparent);
+}
+
+.scroll-fade-band--inline-end {
+  inset-inline-end: 0;
+  background-image: linear-gradient(var(--oc-to-inline-end), transparent, var(--scroll-fade-surface));
+}
+
+[data-scroll-fade-bands][data-left-scroll="true"] ~ .scroll-fade-band--inline-start,
+[data-scroll-fade-bands][data-left-right-scroll="true"] ~ .scroll-fade-band--inline-start,
+[data-scroll-fade-bands][data-right-scroll="true"] ~ .scroll-fade-band--inline-end,
+[data-scroll-fade-bands][data-left-right-scroll="true"] ~ .scroll-fade-band--inline-end,
 [data-scroll-fade-bands][data-top-scroll="true"] ~ .scroll-fade-band--top,
 [data-scroll-fade-bands][data-top-bottom-scroll="true"] ~ .scroll-fade-band--top,
 [data-scroll-fade-bands][data-bottom-scroll="true"] ~ .scroll-fade-band--end,

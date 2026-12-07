@@ -3,8 +3,9 @@
 ## Purpose
 
 `packages/ui/src/lib/surfaces` owns the declarative registry of context panel
-surfaces — the desktop workspaces switched by the vertical rail on the right
-edge (`components/layout/ContextPanelRail.tsx`) and rendered in the zones
+surfaces — the desktop workspaces switched by the rail of icons on the right
+edge, or along the bottom edge when the user docks it there
+(`components/layout/ContextPanelRail.tsx`), and rendered in the zones
 around the chat by `components/layout/ContextPanel.tsx` (one per zone) and
 `components/layout/ContextSurfacePanes.tsx`.
 
@@ -17,10 +18,11 @@ Full-screen extension pages are separate from this rail registry. `contributes.p
   surfaces through `extras` on `sortContextSurfaces` /
   `getVisibleContextRailSurfaces`. Do not copy guest types out of
   `@openchamber/sdk`.
-- The rail's icons scroll when the window is too short for them, without a
+- The rail's icons scroll when the window is too short for them (too narrow,
+  for a rail at the bottom), without a
   scrollbar, with the scroll fades drawn as bands in the rail's background
   colour (`ScrollShadow` with `surface`), never a mask, which would keep a
-  GPU texture the height of the rail. Its configure button stays under the
+  GPU texture the height of the rail. Its configure button stays after the
   scroller, always in reach.
 - `availability: 'always'` surfaces are always present on the rail.
   `availability: 'has-content'` surfaces (chat) are hidden from the
@@ -91,13 +93,22 @@ Full-screen extension pages are separate from this rail registry. `contributes.p
 ## Zones
 
 Surfaces open in one of three zones around the chat (`lib/workspace/zones.ts`):
-`right` (the context panel, and the default), `left` (between the session
-sidebar and the chat) or `bottom` (under the chat column only; the side zones
-keep the full height). The chat is always the centre and cannot move.
+`right` (the context panel), `left` (between the session sidebar and the
+chat) or `bottom` (under the chat column only; the side zones keep the full
+height). The chat is always the centre and cannot move.
 
+- The rail docks to the right edge or the bottom edge (Settings › General ›
+  Panel rail position, `setContextRailDock`), and its edge is the zone a
+  surface opens in until the user moves that surface: right for a rail on the
+  right, bottom for a rail along the bottom. A bottom rail is a row under the
+  workspace, from the session sidebar to the window's edge, with its tooltips
+  above it. Moving the rail takes the surface on screen along, in every
+  project, and collapses an expanded zone.
 - Placement is per surface and per device: `useUIStore.contextSurfaceZones`
-  maps a mode to `left` or `bottom`; a mode not in it is on the right. A user
-  who never moves anything sees the single right panel as before.
+  maps a mode to the zone the user moved it to; a mode not in it is in the
+  rail's zone, and its `*` entry is `bottom` while the rail is docked there. A
+  user who never moves anything sees the single right panel as before. Moving
+  a surface to the rail's zone drops its entry, so it follows the rail again.
 - Each zone works like the right panel always has: the rail switches what it
   shows, multi-instance surfaces list their instances in its strip, and it
   closes, expands (one zone at a time) and resizes on its own. Per directory,
@@ -143,6 +154,17 @@ keep the full height). The chat is always the centre and cannot move.
 - A surface moves between zones whole; its tabs never split across zones.
   Showing a reference page beside a form by dragging one `pages` tab to
   another zone was weighed and rejected as not worth building.
+
+### Why the rail's edge is an entry of the placement and not a setting of its own
+
+Every reader of a surface's zone already takes the placement (`zoneOfMode`
+and the helpers built on it, some thirty call sites, the panel window's
+storage and the sync between windows). A separate setting would have to
+travel beside the placement through all of them, and a reader that forgot it
+would put surfaces on the right under a bottom rail. As the `*` entry the
+default is saved, hydrated, synced to other windows and kept out of the panel
+window (whose placement names every surface) by the code that already does
+that for the placement.
 
 ### Why an expanded zone stays in the layout and not over the chat
 

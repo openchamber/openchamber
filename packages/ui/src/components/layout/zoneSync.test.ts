@@ -37,6 +37,22 @@ describe('zone placement across windows', () => {
     }
   });
 
+  test('a rail moved to the bottom in another window moves here too, with the surface on screen', () => {
+    useUIStore.getState().openContextSurface('/repo', 'git');
+    const stop = followZonePlacementOfOtherWindows();
+    try {
+      window.dispatchEvent(new StorageEvent('storage', { key: 'ui-store', newValue: saved({ contextSurfaceZones: { '*': 'bottom', terminal: 'right' } }) }));
+      expect(useUIStore.getState().contextSurfaceZones).toEqual({ '*': 'bottom', terminal: 'right' });
+      expect(useUIStore.getState().contextPanelByDirectory['/repo']?.zones.bottom).toMatchObject({ isOpen: true, activeTabId: 'git' });
+
+      window.dispatchEvent(new StorageEvent('storage', { key: 'ui-store', newValue: saved({ contextSurfaceZones: {} }) }));
+      expect(useUIStore.getState().contextSurfaceZones).toEqual({});
+      expect(useUIStore.getState().contextPanelByDirectory['/repo']).toMatchObject({ isOpen: true, activeTabId: 'git' });
+    } finally {
+      stop();
+    }
+  });
+
   test('other keys and unreadable values leave the placement alone', () => {
     useUIStore.setState({ contextSurfaceZones: { terminal: 'bottom' } });
     const stop = followZonePlacementOfOtherWindows();
