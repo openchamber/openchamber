@@ -29,9 +29,10 @@ const LIST_UNTRACKED = ['ls-files', '--others', '--exclude-standard', '--directo
 
 const foldersIn = (listing: string) => listing.split('\0').filter((entry) => entry.endsWith('/')).map((entry) => entry.slice(0, -1));
 
-export const readUntrackedFolders = async (readGit: (args: string[]) => Promise<string>): Promise<UntrackedFolders> => {
+export const readUntrackedFolders = async (readGit: (args: string[]) => Promise<string | null>): Promise<UntrackedFolders> => {
   const [untracked, ignored] = await Promise.all([readGit(LIST_UNTRACKED), readGit([...LIST_UNTRACKED, '--ignored'])]);
-  return { untracked: foldersIn(untracked), ignored: foldersIn(ignored) };
+  if (untracked === null || ignored === null) console.warn('[reverted-folders] git could not list untracked folders; only the emptied parents of deleted files are removed');
+  return { untracked: foldersIn(untracked ?? ''), ignored: foldersIn(ignored ?? '') };
 };
 
 const isStrictlyInside = (candidate: string, root: string, path: FolderDeps['path']) => {

@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import fsPromises from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readUntrackedFolders, removeRevertedFolders, revertedFoldersBodySchema } from './reverted-folders.js';
 
 const TURN_START = 2_000;
@@ -26,7 +26,7 @@ const readGitIn = (directory) => async (args) => {
   try {
     return execFileSync('git', ['-C', directory, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
   } catch {
-    return '';
+    return null;
   }
 };
 const depsFor = (directory) => ({ fsPromises: stampedFs, path, listUntrackedFolders: () => readUntrackedFolders(readGitIn(directory)) });
@@ -186,6 +186,22 @@ describe('removeRevertedFolders', () => {
 
     expect(await remove(['feature/a.txt'])).toEqual([]);
     expect(exists('feature')).toBe(true);
+    expect(exists('empty-dir')).toBe(true);
+  });
+
+  it('says so in the log when git cannot list the folders, and still clears emptied parents', async () => {
+    write('feature/a.txt');
+    fs.mkdirSync(path.join(repo, 'empty-dir'));
+    revertDeletes('feature/a.txt');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const deps = { ...depsFor(repo), listUntrackedFolders: () => readUntrackedFolders(async () => null) };
+      await removeRevertedFolders({ directory: repo, files: ['feature/a.txt'], turns: [{ since: TURN_START, until: TURN_END }] }, deps);
+      expect(warn.mock.calls.length).toBe(1);
+    } finally {
+      warn.mockRestore();
+    }
+    expect(exists('feature')).toBe(false);
     expect(exists('empty-dir')).toBe(true);
   });
 

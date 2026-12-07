@@ -420,7 +420,7 @@ export async function handleFsBridgeMessage(
       }
       const readGit = async (args: string[]) => {
         const result = await runGitWithinTimeout(deps.execGit, args, canonical).catch(() => null);
-        return result?.exitCode === 0 ? result.stdout : '';
+        return result?.exitCode === 0 ? result.stdout : null;
       };
       const listUntrackedFolders = () => readUntrackedFolders(readGit);
       const removed = await removeRevertedFolders({ directory: canonical, ...folders }, { fsPromises: fs.promises, path, listUntrackedFolders });
