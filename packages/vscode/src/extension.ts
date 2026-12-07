@@ -594,10 +594,7 @@ export async function activate(context: vscode.ExtensionContext) {
     vscode.commands.registerCommand('openchamber.newSessionTab', async (...args: unknown[]) => {
       if (!sessionTabs) return;
       const [draft] = newSessionTabArgsSchema.parse(args);
-      const { directory } = draft;
-      const folders = resolveWorkspaceFolders(vscode.workspace.workspaceFolders ?? []);
-      if (directory && !folders.some((folder) => pathsEqualWithNormalizedDriveLetter(folder.path, directory))) return;
-      const workspace = await selectNewSessionWorkspace(openCodeManager, directory);
+      const workspace = await selectNewSessionWorkspace(openCodeManager, draft.directory);
       if (workspace) await sessionEditorProvider?.createOrShowNewSession(workspace.directory, draft);
     })
   );

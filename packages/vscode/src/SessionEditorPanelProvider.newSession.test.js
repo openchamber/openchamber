@@ -17,6 +17,7 @@ const postMessages = [];
 let panel;
 const panels = [];
 let nativeEditor;
+let onTabsChanged;
 const editorGroups = [];
 const TabInputCustom = class {
   constructor(uri, viewType) {
@@ -91,7 +92,11 @@ mock.module('vscode', () => ({
     activeColorTheme: { kind: 2 }, // Dark
     showInformationMessage: mock(() => undefined),
     createWebviewPanel,
-    tabGroups: { get all() { return editorGroups; }, get activeTabGroup() { return editorGroups[0]; } },
+    tabGroups: {
+      get all() { return editorGroups; },
+      get activeTabGroup() { return editorGroups[0]; },
+      onDidChangeTabs: (listener) => { onTabsChanged = listener; return { dispose() {} }; },
+    },
     registerCustomEditorProvider: (_viewType, provider) => { nativeEditor = provider; return { dispose() {} }; },
     onDidChangeActiveTextEditor: () => ({ dispose() {} }),
     onDidChangeTextEditorSelection: () => ({ dispose() {} }),
@@ -135,7 +140,11 @@ const createContext = (storage = new Map()) => ({
   },
   workspaceState: {
     get: (key) => storage.get(key),
-    update: async (key, value) => { storage.set(key, value); },
+    keys: () => [...storage.keys()],
+    update: async (key, value) => {
+      if (value === undefined) storage.delete(key);
+      else storage.set(key, value);
+    },
   },
 });
 
@@ -313,6 +322,25 @@ describe('VS Code session tabs', () => {
     expect(editorGroups[1].tabs).toEqual([restoredTab]);
     expect(restoredTab.panel.viewColumn).toBe(3);
     expect(readBootstrap(restoredTab.panel).initialSessionId).toBe('session-a');
+  });
+
+  it('retains open and recently closed tabs and prunes older closed tabs', async () => {
+    const storage = new Map();
+    const provider = createProvider(true, storage);
+    await provider.createOrShow('session-open', 'Open Chat');
+    const closedTabs = [];
+    for (let index = 0; index < 21; index++) {
+      await provider.createOrShow(`session-${index}`, `Chat ${index}`);
+      const tab = editorGroups[0].tabs.pop();
+      tab.panel.dispose();
+      closedTabs.push(tab);
+      onTabsChanged({ closed: [tab] });
+    }
+
+    const open = editorGroups[0].tabs[0];
+    expect((await nativeEditor.openCustomDocument(open.input.uri)).state.sessionId).toBe('session-open');
+    expect(() => nativeEditor.openCustomDocument(closedTabs[0].input.uri)).toThrow('Missing OpenChamber session tab state');
+    for (const tab of closedTabs.slice(1)) expect((await nativeEditor.openCustomDocument(tab.input.uri)).state.kind).toBe('session');
   });
 
   it('preserves a notification reply target whether its tab is new or still starting', async () => {
