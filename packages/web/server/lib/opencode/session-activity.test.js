@@ -208,6 +208,29 @@ describe('running background jobs', () => {
     expect((await probe.fetchRunningBackgroundJobs('root')).map((job) => job.startedAt)).toEqual([now - 60 * 1000]);
   });
 
+  describe('a subagent job OpenCode stored as running', () => {
+    const stored = [
+      { kind: 'subagent', sessionID: 'root', childSessionID: 'live', status: 'running', time: { started: 1 } },
+      { kind: 'subagent', sessionID: 'root', childSessionID: 'stopped', status: 'running', time: { started: 2 } },
+      { kind: 'shell', sessionID: 'stopped', status: 'running', command: 'bun test', time: { started: 3 } },
+    ];
+    const probeWithActive = (active) => createSessionActivityProbe({
+      buildOpenCodeUrl: (route) => `http://opencode.test${route}`,
+      getOpenCodeAuthHeaders: () => ({}),
+      fetchImpl: async (url) => (new URL(url).pathname === '/api/session/active' ? active() : Response.json({ data: stored })),
+    });
+
+    it('counts only while its child session is running', async () => {
+      const probe = probeWithActive(() => Response.json({ data: { live: { type: 'running' } } }));
+      expect((await probe.fetchRunningBackgroundJobs('root')).map((job) => job.childSessionID ?? job.command)).toEqual(['live', 'bun test']);
+      expect((await probe.fetchAllRunningBackgroundJobs()).map((job) => job.childSessionID ?? job.command)).toEqual(['live', 'bun test']);
+    });
+
+    it('is unknown when the running sessions cannot be read', async () => {
+      expect(await probeWithActive(() => new Response('down', { status: 503 })).fetchRunningBackgroundJobs('root')).toBeNull();
+    });
+  });
+
   it('tells an OpenCode without the route from one that could not answer', async () => {
     expect(await probeAnswering(() => new Response(null, { status: 404 })).fetchRunningBackgroundJobs('root')).toBeUndefined();
     const gone = () => Response.json({ _tag: 'SessionNotFoundError', message: 'Session not found' }, { status: 404 });
