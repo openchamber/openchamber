@@ -1174,6 +1174,31 @@ describe("messages and config", () => {
     expect(pageRequests().map((request) => request.headers.get("x-openchamber-part-shells"))).toEqual(["v1", null, null])
   })
 
+  test("negotiates shell support once per machine across its directories", async () => {
+    runtimeKey = "mixed-machine-versions"
+    const page = () => json({ data: [], cursor: {} })
+    const supported = "/nodes/aaaaaaaaaaaa"
+    const old = "/nodes/bbbbbbbbbbbb"
+    responses.push(json({ compatibility: { capabilities: ["api.message-part-shells.v1"] } }), page(),
+      json({ compatibility: { capabilities: [] } }), page(), page())
+    for (const directory of [`${supported}/repo`, `${old}/repo`, `${supported}/other`]) {
+      await opencodeClient.getSessionMessages("ses_1", { partShells: true }, directory)
+    }
+    expect(requests.filter((r) => r.url.pathname.endsWith("/message")).map((r) => r.headers.get("x-openchamber-part-shells"))).toEqual([null, null, "v1"])
+    expect(requests.filter((r) => r.url.pathname.endsWith("/node/version"))).toHaveLength(2)
+  })
+
+  test("does not hold the machine's first page behind a slow version response", async () => {
+    runtimeKey = "slow-version-machine"
+    let finish!: (result: Response) => void
+    const probe = new Promise<Response>((resolve) => { finish = resolve })
+    responses.push(() => probe, json({ data: [], cursor: {} }))
+    const page = await opencodeClient.getSessionMessages("ses_1", { partShells: true }, "/nodes/cccccccccccc/repo")
+    expect(page.items).toEqual([])
+    expect(requests.map((r) => r.url.pathname)).toEqual(["/api/openchamber/node/version", "/api/session/ses_1/message"])
+    finish(json({ compatibility: { capabilities: ["api.message-part-shells.v1"] } }))
+  })
+
   describe("a page asked before the capability is known", () => {
     const shellsHeaders = () => requests
       .filter((request) => request.url.pathname === "/api/session/ses_1/message")

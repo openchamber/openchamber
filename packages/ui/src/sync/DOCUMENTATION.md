@@ -104,7 +104,7 @@ The session record is written by three paths: live `session.patched` events, the
 
 The read follows what is on screen. Context sources in Work Status (the desktop panel or overlay, and the mobile Status pane) register demand for their session (`useSessionRecordDemand`) while the panel is visible and the section is enabled in the layout. The main chat column (`useSessionRecordRefresh` in `ChatContainer`) reads its session's record once per visit: a visit starts when the column is active, shows that session and the session has demand, and ends when any of those stops, so A → draft → A or hiding and showing the section starts a new one. Pinned columns and mini chat have no Work Status and never read. A visit that starts without a renderable snapshot is a cold open: the `syncSession` it triggers already fetches the record, so the visit records itself and does not read, even once the snapshot becomes renderable.
 
-A visit costs one `getSession` (retried up to three attempts on a transient failure, as every sync read is), plus one unscoped `getSessionUnscoped` lookup in `session-read-directory.ts` when the global session index does not know the session's directory yet. It never reads the history. A read already in flight for the same session joins it, and a running `syncSession` for it skips the read. A failed read changes nothing.
+A visit costs one `getSession` (retried up to three attempts on a transient failure, as every sync read is), plus one unscoped `getSessionUnscoped` lookup in `session-read-directory.ts` for a hub session whose directory the global index does not know yet. A machine selection stays on that machine. The visit never reads the history. A read already in flight for the same session joins it, and a running `syncSession` for it skips the read. A failed read changes nothing.
 
 The server's copy wins over both a partial event history and a persisted snapshot, but not over a write that landed while the read was in flight. The read keeps the row it saw when it started and reconciles field by field: a top-level field the shown row still holds unchanged takes the server's value, and a field something else changed meanwhile keeps that write. That covers live `session.patched` events (a usage patch keeps its cost and tokens while the fetched metadata still lands) and local writes that do not bump `sessionEventRevision`, such as an action mirroring its response through `updateLiveSession`. A session with no row in the store (one still being created from a draft) is not read; the chat column also skips the visit while the draft send is pending, since the create response brings the record. A fetched record that is archived is not written: leaving the active list belongs to the archive event in `event-reducer.ts`, which runs the cache cleanup only on the unarchived → archived transition. This repairs the next showing of a session; a session that stays on screen through a missed event is not re-read, and no off-screen resync exists.
 
@@ -746,7 +746,7 @@ attachment, routing, open chat, queue, tab and folders all stayed at the
 source. A record that already holds the destination, as after this client's
 own move, gives no second move.
 
-Opening a session (`syncSession`) and pending-form recovery
+Opening a hub session (`syncSession`) and pending-form recovery
 (`recoverPendingQuestions`) resolve their directory through
 `resolveSessionReadDirectory` (`session-read-directory.ts`) before they read.
 It takes the directory from the global session record, which follows a move;
@@ -757,6 +757,13 @@ repopulated. The caller captures its runtime instance before resolving: a
 read that finishes after a runtime switch, including a round trip back to the
 same runtime, adopts nothing and the caller stops before it touches or
 creates a store.
+
+A machine row can open from a cached session only when the row and the record
+name the same machine. A missing record or a same-ID record elsewhere needs
+a lookup on the clicked machine. Once its directory is selected, the chat
+reads the transcript there while the session detail read goes to that
+machine's root. A different directory in the detail response follows the
+ordinary move path.
 
 `loadMore` and `prefetchSession` do not resolve: they take the directory the
 caller passes, which is the directory an open chat already reads from. A move
@@ -954,6 +961,16 @@ Trimming retires the optimistic shadows of delivered records. A prompt still in 
 Keeping it whole made each agent step cost more the longer the chat ran, until a slow machine dropped frames on every step. Making every pass incremental bounds part of that cost but not the memory or the per-batch part map clone; a bounded window bounds all of them and matches what a freshly opened session holds. The cut runs at every turn edge rather than after the transcript doubled: with a cut at twice the window, an agentic chat held 300 to 600 records between cuts, and its turns still cost a third more than in a freshly opened session (16.5% of the main thread against 12.3%, CPU slowed four times). A cut with the reader at the end moves nothing on screen and walks only the window, so cutting often costs nothing visible.
 
 Hover and neighbour prefetches request 100 records (50 on constrained surfaces). On web and desktop a cold open the user starts (a click, or the prefetch a pressed sidebar row starts, which the click then takes over) asks for OpenCode's page of 200 at once and keeps the newest 100, or back to the tenth newest prompt when the turns are longer, with a history cursor below the cut, so a session whose ten turns span 101 to 200 records opens after one request instead of two. Constrained surfaces keep their 50-record first page, which saves data on a phone where most sessions fit it. Every load, when the page holds fewer than ten user prompts, extends it backward through the server cursor until ten prompts are present, history is complete, or the window holds 300 records (200 constrained). Each extension page is sized from the prompt density already fetched, with 20% headroom, and a window without any prompt asks for OpenCode's maximum page of 200, so a long session needs one more round trip instead of one per hundred records. No request asks for more than 200 records, OpenCode's limit. The record ceiling never stops the window before the newest user prompt: the timeline groups records into turns by their prompt, so a window holding none renders an empty chat, and a last turn longer than the ceiling is read back to its prompt. Nothing already downloaded is requested again, and the window publishes once. History readers such as export need only one prompt boundary. Interactive history loading requests 100 older records per action; if the batch does not start on a user prompt it reads up to two more whole pages, keeps every fetched record, and stops, unless the batch still holds no user prompt at all, in which case it keeps reading until one arrives so the action always adds a visible turn. The server cursor stays authoritative, the batch publishes once, and a failed follow-up read preserves the previous history and cursor. Overlapping demands share that batch. Programmatic prepend compensation and the settling guard cannot trigger another batch. On desktop an underfilled pinned viewport requests one batch per opened session; the load-older button remains available on every runtime while coverage is incomplete. Explicit complete-history readers use 100-record pages until complete without turn alignment. Exports and title-context reads hold a loader history lease until their result has been copied out.
+
+Machine cold opens and pressed-row prefetches start with 30 records on web,
+desktop and mobile. An assistant-only page extends to the latest prompt
+before publication, since the timeline needs a prompt to render a turn.
+When fewer than ten turns fit, the loader prepends older history separately.
+The first page exposes its real continuation even while the prepend is in
+flight. Blocked inbox reads do not delay this prepend. Foreground initial
+loads read the inbox alongside history and use that one answer for both
+seeding and settling pending candidates; a cancelled ID cannot be seeded by
+an older read. Failed inbox reads leave pending records alone.
 
 ### Global session list
 
@@ -1628,7 +1645,7 @@ was an OpenChamber tool envelope also leaves its `{ ok, action }` there, which
 the collapsed row names the call by (`toolContentShellEnvelope`). The adapter
 sends the request header only to a server that lists
 `api.message-part-shells.v1` among its `/api/version` capabilities, learned
-once per runtime when the sync provider starts; an older server on another
+once per hub runtime when the sync provider starts; an older server on another
 origin would refuse the unknown header at CORS preflight and fail the page.
 A page asked before the answer arrives waits for it, because a restored
 session's first page is asked during the first render and would otherwise
@@ -1637,6 +1654,9 @@ check started, once for all pages: a check that hangs past that lets pages go
 out whole until it answers, and a check that fails leaves the answer unknown,
 so that page goes out whole and the next one starts a new check. A runtime
 switch during the wait drops the page before it is sent.
+For a machine, capability discovery runs beside the first page. That page can
+travel whole. Later pages use the capabilities of that machine, shared
+across its directories; a refused header disables shells only there.
 Rows that need the result (an expanded tool, an extension header that reads
 `{output}`) complete the message by id through `tool-content-completion.ts`;
 a failed or empty completion shows a retry, never an empty result. A page's

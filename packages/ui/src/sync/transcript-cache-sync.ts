@@ -4,7 +4,9 @@ import { historyPartImageBytes } from "@/lib/opencode/history-image"
 import { captureRuntimeInstance, getRuntimeKey } from "@/lib/runtime-switch"
 import { afterDelay } from "@/lib/timing/afterDelay"
 import { reportStartupContentReady } from "@/lib/startupContentSignal"
-import { isOpencodeNotFound } from "@/lib/opencode/client"
+import { isOpencodeNotFound, opencodeClient } from "@/lib/opencode/client"
+import { nodeIdOfLocation, upstreamRootDirectory } from "@/lib/locations/location"
+import { resolveGlobalSessionDirectory, useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore"
 import { isLocationNotFoundError } from "@/lib/opencode/location-errors"
 import type { DirectoryStore } from "./child-store"
 import { isPendingInboxMessage, isUnechoedOptimistic } from "./optimistic"
@@ -170,24 +172,42 @@ export function settleSessionRead(read: SessionRead, attempt = 0): void {
     const { status, error } = read.loader.getSnapshot(read.target)
     if (status !== "error") return
     if (isOpencodeNotFound(error) && !isLocationNotFoundError(error ?? undefined)) {
-      read.onMissing({ runtimeKey: read.runtimeKey, directory: read.target.directory, sessionId: read.target.sessionID })
+      const { directory, sessionID } = read.target
+      const node = nodeIdOfLocation(directory)
+      const isCurrent = captureRuntimeInstance()
+      const confirm = () => {
+        const owner = useGlobalSessionsStore.getState().entityById.get(sessionID)
+        if (isCurrent() && (!owner || resolveGlobalSessionDirectory(owner) === directory)) {
+          read.onMissing({ runtimeKey: read.runtimeKey, directory, sessionId: sessionID })
+        }
+      }
+      if (node) {
+        void opencodeClient.getSession(sessionID, upstreamRootDirectory(`node:${node}`)).catch((detailError: Error) => {
+          if (isOpencodeNotFound(detailError) && !isLocationNotFoundError(detailError)) confirm()
+          else if (isCurrent()) scheduleReadRetry(read, attempt)
+        })
+      } else confirm()
       return
     }
-    const delay = READ_RETRY_DELAYS_MS[attempt]
-    if (delay === undefined || !showsCachedRows(read)) return
-    const key = `${read.runtimeKey}\n${read.target.directory}\n${read.target.sessionID}`
-    pendingReadRetries.get(key)?.()
-    let cancelled = false
-    const cancelTimer = (read.schedule ?? afterDelay)(delay, () => {
-      if (cancelled) return
-      pendingReadRetries.delete(key)
-      if (getRuntimeKey() !== read.runtimeKey || !showsCachedRows(read)) return
-      void read.loader.ensure(read.target, { force: true, reason: "navigation" }).then(() => settleSessionRead(read, attempt + 1))
-    })
-    pendingReadRetries.set(key, () => {
-      cancelled = true
-      cancelTimer?.()
-    })
+    scheduleReadRetry(read, attempt)
+  })
+}
+
+function scheduleReadRetry(read: SessionRead, attempt: number): void {
+  const delay = READ_RETRY_DELAYS_MS[attempt]
+  if (delay === undefined || !showsCachedRows(read)) return
+  const key = `${read.runtimeKey}\n${read.target.directory}\n${read.target.sessionID}`
+  pendingReadRetries.get(key)?.()
+  let cancelled = false
+  const cancelTimer = (read.schedule ?? afterDelay)(delay, () => {
+    if (cancelled) return
+    pendingReadRetries.delete(key)
+    if (getRuntimeKey() !== read.runtimeKey || !showsCachedRows(read)) return
+    void read.loader.ensure(read.target, { force: true, reason: "navigation" }).then(() => settleSessionRead(read, attempt + 1))
+  })
+  pendingReadRetries.set(key, () => {
+    cancelled = true
+    cancelTimer?.()
   })
 }
 

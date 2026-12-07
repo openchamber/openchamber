@@ -981,8 +981,11 @@ class OpencodeService {
     options?: { limit?: number; cursor?: string; order?: "asc" | "desc"; partShells?: boolean; coldWindow?: boolean },
     directory?: string | null,
   ): Promise<MessagePage> {
+    const location = this.resolveDirectory(directory)
+    const client = this.clientFor(location)
+    const isCurrent = captureRuntimeInstance()
     const list = (headers?: Record<string, string>) => call("message.list", () =>
-      this.clientFor(directory).message.list(
+      client.message.list(
         {
           sessionID: id,
           limit: options?.limit,
@@ -994,8 +997,7 @@ class OpencodeService {
     )
     let shells: string | undefined
     if (options?.partShells) {
-      const isCurrent = captureRuntimeInstance()
-      shells = await this.capabilities.messageShellsVersion(PART_SHELLS_VERSION, options.coldWindow)
+      shells = await this.capabilities.messageShellsVersion(PART_SHELLS_VERSION, options.coldWindow, location)
       if (!isCurrent()) throw new Error("Runtime instance changed")
     }
     let response: Awaited<ReturnType<typeof list>>
@@ -1003,9 +1005,9 @@ class OpencodeService {
       try {
         response = await list({ [PART_SHELLS_HEADER]: shells })
       } catch (error) {
-        if (isRelayModeActive()) throw error
+        if (isRelayModeActive() || !isCurrent()) throw error
         response = await list().catch(() => { throw error })
-        shells = this.capabilities.rejectMessageShells()
+        if (isCurrent()) this.capabilities.rejectMessageShells(location)
       }
     } else {
       response = await list()

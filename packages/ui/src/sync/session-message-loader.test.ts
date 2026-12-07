@@ -68,6 +68,134 @@ const createLoader = (
 }
 
 describe("SessionMessageLoader", () => {
+  test("requests history while a pending prompt's inbox read is outstanding and reuses the result", async () => {
+    const target = { directory: "/nodes/aaaaaaaaaaaa/repo", sessionID: "machine-inbox" }
+    const history = createRecord(target.sessionID, "history")
+    const pending = { ...history.info, id: "pending", role: "user", pending: true } as UserMessage
+    const inbox = deferred<InboxFixture[]>()
+    let inboxReads = 0
+    let historyReads = 0
+    const { loader, childStores } = createLoader(async () => { historyReads++; return response([history]) }, () => {
+      inboxReads++
+      return inbox.promise
+    })
+    const store = childStores.ensureChild(target.directory, { bootstrap: false })
+    store.setState({ message: { [target.sessionID]: [pending] } })
+    const opening = loader.ensure(target, { force: true, reason: "navigation" })
+    expect(historyReads).toBe(1)
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(messageIDs(childStores, target)).toEqual(["history", "pending"])
+    inbox.reject(new Error("machine inbox offline"))
+    await opening
+    expect(inboxReads).toBe(1)
+    expect(messageIDs(childStores, target)).toEqual(["history", "pending"])
+    loader.dispose()
+    childStores.disposeAll()
+  })
+  test("confirms a queued prompt delivered between the history and inbox snapshots", async () => {
+    const target = { directory: "/nodes/aaaaaaaaaaaa/repo", sessionID: "machine-delivery" }
+    const history = createRecord(target.sessionID, "history")
+    const delivered = createRecord(target.sessionID, "pending", 2)
+    const pending = { ...delivered.info, pending: true } as UserMessage
+    const inbox = deferred<InboxFixture[]>()
+    let historyReads = 0
+    let inboxReads = 0
+    const { loader, childStores } = createLoader(async () => response(++historyReads === 1 ? [history] : [history, delivered]), () => {
+      inboxReads++
+      return inbox.promise
+    })
+    const store = childStores.ensureChild(target.directory, { bootstrap: false })
+    store.setState({ message: { [target.sessionID]: [pending] } })
+    const opening = loader.ensure(target, { force: true, reason: "navigation" })
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(messageIDs(childStores, target)).toEqual(["history", "pending"])
+    inbox.resolve([])
+    await opening
+    expect(historyReads).toBe(2)
+    expect(inboxReads).toBe(1)
+    expect(store.getState().message[target.sessionID]).toEqual([history.info, delivered.info])
+    loader.dispose()
+    childStores.disposeAll()
+  })
+  test("shows the machine's latest turn while older history is still in flight", async () => {
+    const target = { directory: "/nodes/aaaaaaaaaaaa/repo", sessionID: "machine-open" }
+    const older = deferred<MessagePage>()
+    const inbox = deferred<InboxFixture[]>()
+    const requestedOlder = deferred<void>()
+    const latest = Array.from({ length: 30 }, (_, i) => createRecord(target.sessionID, `latest_${i}`, i, i % 12 === 0 ? "user" : "assistant"))
+    const first = createRecord(target.sessionID, "first")
+    const limits: (number | undefined)[] = []
+    const { loader, childStores } = createLoader(async ({ cursor, limit }) => {
+      limits.push(limit)
+      if (!cursor) return response(latest, "older")
+      requestedOlder.resolve()
+      return older.promise
+    }, () => inbox.promise)
+    const opening = loader.ensure(target, { reason: "navigation" })
+    await requestedOlder.promise
+    expect(limits).toEqual([30, 100])
+    expect(messageIDs(childStores, target)).toEqual(latest.map((row) => row.info.id))
+    expect(loader.getSnapshot(target).complete).toBe(false)
+    older.resolve(response([first]))
+    await loader.loadOlder(target)
+    expect(messageIDs(childStores, target)).toEqual(["first", ...latest.map((row) => row.info.id)])
+    expect(loader.getSnapshot(target).complete).toBe(true)
+    loader.optimisticConfirm({ ...target, messageID: "cancelled", removed: true })
+    inbox.resolve([{ id: "cancelled", sessionID: target.sessionID, type: "user", delivery: "queue", time: { created: 5 }, payload: { text: "no longer pending" } }])
+    await opening
+    expect(messageIDs(childStores, target)).not.toContain("cancelled")
+    loader.dispose()
+    childStores.disposeAll()
+  })
+  test("opening during a pressed row's background prepend still seeds its inbox", async () => {
+    const target = { directory: "/nodes/aaaaaaaaaaaa/repo", sessionID: "press-open" }
+    const requested = deferred<void>()
+    const older = deferred<MessagePage>()
+    const prompt = createRecord(target.sessionID)
+    const { loader, childStores } = createLoader(async ({ cursor }) => {
+      if (!cursor) return response([prompt], "older")
+      requested.resolve()
+      return older.promise
+    }, async () => [{ id: "waiting", sessionID: target.sessionID, type: "user", delivery: "queue", time: { created: 3 }, payload: { text: "Waiting" } }])
+    await loader.prefetch(target, { opening: true })
+    await requested.promise
+    const opened = loader.ensure(target, { reason: "navigation" })
+    older.resolve(response([]))
+    await opened
+    expect(messageIDs(childStores, target)).toEqual([prompt.info.id, "waiting"])
+    loader.dispose()
+    childStores.disposeAll()
+  })
+
+  test("continues the opening window across a reconnect queued during the first prepend", async () => {
+    const target = { directory: "/nodes/aaaaaaaaaaaa/repo", sessionID: "reconnect-prepend" }
+    const first = createRecord(target.sessionID, "latest", 3)
+    const middle = createRecord(target.sessionID, "middle", 2)
+    const oldest = createRecord(target.sessionID, "oldest", 1)
+    const started = deferred<void>()
+    const held = deferred<MessagePage>()
+    const finished = deferred<void>()
+    const cursors: (string | undefined)[] = []
+    const { loader, childStores } = createLoader(async ({ cursor }) => {
+      cursors.push(cursor)
+      if (!cursor) return response([first], "middle")
+      if (cursor === "middle") { started.resolve(); return held.promise }
+      finished.resolve()
+      return response([oldest])
+    })
+    await loader.ensure(target, { reason: "navigation" })
+    await started.promise
+    const refresh = loader.refreshTail(target, 30)
+    held.resolve(response([middle], "oldest"))
+    await refresh
+    await finished.promise
+    await loader.loadOlder(target)
+    expect(cursors.filter((cursor) => cursor === "oldest")).toHaveLength(1)
+    expect(messageIDs(childStores, target)).toEqual(["oldest", "middle", "latest"])
+    loader.dispose()
+    childStores.disposeAll()
+  })
+
   test("preserves server order through clock skew, older pages, refresh and optimistic sends", async () => {
     const target = { directory: "/clock-skew", sessionID: "session-clock-skew" }
     const older = createRecord(target.sessionID, "msg_ffffOlder", 50_000)
@@ -913,13 +1041,14 @@ describe("cached transcripts after a stream gap", () => {
     expect(server.requests.length).toBe(1)
 
     // No gap: reopening is served from the cache.
+    loader.markHistoryStale(directory => directory !== target.directory)
     await loader.ensure(target, { reason: "navigation" })
     expect(loader.revalidateIfStale(target)).toBe(false)
     expect(server.requests.length).toBe(1)
 
     // Another client continued the session while the stream was down.
     server.append(5, 4)
-    loader.markHistoryStale()
+    loader.markHistoryStale(directory => directory === target.directory)
     const before = messageIDs(childStores, target)
     const opened = loader.ensure(target, { reason: "navigation" })
     // The cached transcript is still what is on screen while the tail loads.

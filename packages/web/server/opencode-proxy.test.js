@@ -951,7 +951,14 @@ describe('OpenCode proxy SSE forwarding', () => {
       }],
     };
     const upstream = express();
-    upstream.get('/api/session/ses_1/message', (_req, res) => res.json({ data: [message], cursor: {} }));
+    const limits = [];
+    upstream.get('/api/session/ses_1/message', (req, res) => {
+      limits.push(req.query.limit);
+      const data = req.query.limit === '200'
+        ? Array.from({ length: 200 }, (_, index) => ({ id: `msg_${200 - index}`, type: index % 12 === 0 ? 'user' : 'assistant' }))
+        : [message];
+      res.json({ data, cursor: {} });
+    });
     upstream.get('/api/session/ses_1/message/msg_1', (_req, res) => res.json(message));
     upstreamServer = await listen(upstream);
     const upstreamPort = upstreamServer.address().port;
@@ -988,6 +995,11 @@ describe('OpenCode proxy SSE forwarding', () => {
 
     const plain = await (await fetch(`${base}/api/session/ses_1/message?limit=50`)).json();
     expect(plain).toEqual({ data: [message], cursor: {} });
+
+    const cold = await (await fetch(`${base}/api/session/ses_1/message?limit=200`, { headers: { 'x-openchamber-part-shells': 'v1,cold-window' } })).json();
+    expect(cold.data).toHaveLength(109);
+    expect(cold.openchamberColdWindow).toBe(true);
+    expect(limits).toEqual(['50', '50', '200']);
 
     const single = await (await fetch(`${base}/api/session/ses_1/message/msg_1`, { headers: asking })).json();
     expect(single).toEqual(message);

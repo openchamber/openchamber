@@ -8,16 +8,16 @@ import type { RemoteSessionRef } from '@/lib/sessionFolders/remoteSessions';
 import { cn } from '@/lib/utils';
 import { resolveGlobalSessionDirectory, useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
+import { RowMarkTooltip } from './RowMarkTooltip';
 import { sessionTreeRowPaddingLeft } from './sessionTreeGeometry';
 
 type Props = {
   remote: RemoteSessionRef;
   depth: number;
-  insideMachineCheckout?: boolean;
   onOpened?: () => void;
 };
 
-export function RemoteSessionRow({ remote, depth, insideMachineCheckout, onOpened }: Props): React.ReactNode {
+export function RemoteSessionRow({ remote, depth, onOpened }: Props): React.ReactNode {
   const { t } = useI18n();
   const machine = useNodesStore(React.useCallback((state) => {
     if (!remote.serverId) return null;
@@ -33,6 +33,7 @@ export function RemoteSessionRow({ remote, depth, insideMachineCheckout, onOpene
   const machineName = machine?.name || remote.machineName;
   const reachable = machine?.reach === 'online';
   const title = cachedTitle || remote.title;
+  const machineLabel = t('sessions.sidebar.group.machineNamed', { machine: machineName });
   const status = reachable ? t('sessions.sidebar.machines.remoteOpen', { machine: machineName }) : t('sessions.sidebar.machines.remoteOffline', { machine: machineName });
   const open = (): void => {
     if (machine?.reach !== 'online') return;
@@ -44,8 +45,8 @@ export function RemoteSessionRow({ remote, depth, insideMachineCheckout, onOpene
       role="button"
       tabIndex={0}
       aria-disabled={!reachable}
-      aria-label={insideMachineCheckout ? title : `${title}, ${status}`}
-      title={insideMachineCheckout ? undefined : status}
+      aria-label={`${title}, ${status}`}
+      title={status}
       style={{ paddingInlineStart: sessionTreeRowPaddingLeft(depth) }}
       onClick={open}
       onKeyDown={(event) => {
@@ -59,15 +60,15 @@ export function RemoteSessionRow({ remote, depth, insideMachineCheckout, onOpene
         selected && 'oc-selected text-interactive-selection-foreground',
       )}
     >
-      <span className="inline-flex size-3.5 flex-shrink-0 items-center justify-center text-muted-foreground">
-        {insideMachineCheckout ? null : <Icon name="server" className="h-3 w-3" />}
-      </span>
+      <RowMarkTooltip label={machineLabel}>
+        <span className="inline-flex size-3.5 flex-shrink-0 items-center justify-center text-muted-foreground">
+          <Icon name="server" className="h-3 w-3" aria-hidden={false} role="img" aria-label={machineLabel} />
+        </span>
+      </RowMarkTooltip>
       <span dir="auto" className={cn('oc-ui-start-align min-w-0 flex-1 truncate typography-ui-label', reachable ? 'oc-title-rest' : 'text-muted-foreground')}>
         {title}
       </span>
-      {insideMachineCheckout ? null : <span className="min-w-0 max-w-[45%] flex-shrink truncate typography-micro text-muted-foreground">
-        {reachable ? machineName : status}
-      </span>}
+      {reachable ? null : <span className="min-w-0 max-w-[45%] flex-shrink truncate typography-micro text-muted-foreground">{status}</span>}
     </div>
   );
 }

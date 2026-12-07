@@ -35,7 +35,7 @@ const originalDirectory = opencodeClient.getDirectory();
 
 beforeEach(() => {
   window = new Window({ url: 'http://localhost/' });
-  for (const [key, value] of Object.entries({ window, document: window.document, CustomEvent: window.CustomEvent, IS_REACT_ACT_ENVIRONMENT: true })) {
+  for (const [key, value] of Object.entries({ window, document: window.document, CustomEvent: window.CustomEvent, Node: window.Node, Element: window.Element, HTMLElement: window.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true })) {
     globals.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
     Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
   }
@@ -95,14 +95,34 @@ test('opens a remote row on its machine and closes only after navigation succeed
   }
 });
 
+test('selects a listed machine session without waiting for another lookup', async () => {
+  const cached = session(remoteDirectory, 'Latest cached title');
+  useGlobalSessionsStore.setState({ entityById: new Map([[cached.id, cached]]) });
+  const lookup = spyOn(opencodeClient, 'getSession').mockRejectedValue(new Error('unexpected lookup'));
+  const close = mock(() => {});
+  try {
+    const row = await renderRow(close);
+    await act(async () => row.click());
+    expect(useSessionUIStore.getState().currentSessionDirectory).toBe(remoteDirectory);
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(lookup).not.toHaveBeenCalled();
+  } finally {
+    lookup.mockRestore();
+  }
+});
+
 test('keeps the cached title when a machine disconnects and disables opening', async () => {
   const cached = session(remoteDirectory, 'Latest cached title');
   useGlobalSessionsStore.setState({ entityById: new Map([[cached.id, cached]]) });
   const close = mock(() => {});
   const row = await renderRow(close);
   expect(row.getAttribute('aria-disabled')).toBe('false');
+  // A reachable row names its machine only on the server icon.
+  expect(row.querySelector('[aria-label="Machine: Laptop"]')).not.toBeNull();
+  expect(row.textContent).not.toContain(machine.name);
   await act(async () => useNodesStore.getState().noteStream(machine.id, 'disconnected'));
   expect(row.textContent).toContain(cached.title);
+  expect(row.textContent).toContain(machine.name);
   expect(row.getAttribute('aria-disabled')).toBe('true');
   await act(async () => row.click());
   expect(close).not.toHaveBeenCalled();

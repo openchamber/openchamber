@@ -12,8 +12,6 @@ interface ShellToolInput {
 export const PART_SHELLS_HEADER = 'x-openchamber-part-shells';
 const COLD_WINDOW_OPTION = 'cold-window';
 const COLD_HISTORY_PAGE_SIZE = 100;
-const COLD_HISTORY_PROBE_SIZE = COLD_HISTORY_PAGE_SIZE + 1;
-const COLD_HISTORY_MAX_SIZE = 200;
 type MessagePageQuery = { cursor?: unknown; type?: unknown; order?: unknown; limit?: unknown };
 
 const isColdHistoryRecord = <Record>(message: Record) => (
@@ -36,44 +34,6 @@ const coldHistoryRequested = (keepWhole: ReadonlySet<string>, query: MessagePage
   query.limit === '200' && query.cursor === undefined && query.type === undefined
   && (query.order === undefined || query.order === 'desc') && keepWhole.has(COLD_WINDOW_OPTION)
 );
-
-export const coldHistoryContinuation = <Payload>(payload: Payload): string | undefined => {
-  if (!isRecord(payload) || !Array.isArray(payload.data) || payload.data.length !== COLD_HISTORY_PROBE_SIZE
-    || !isRecord(payload.cursor) || !isString(payload.cursor.next) || !payload.cursor.next) return undefined;
-  return coldPromptBoundary(payload.data) === undefined ? payload.cursor.next : undefined;
-};
-
-export async function readMessageShellPage<Result extends { upstream: Response; payload: unknown }>(
-  upstreamPath: string,
-  keepWhole: ReadonlySet<string>,
-  query: MessagePageQuery,
-  read: (path: string) => Promise<Result>,
-) {
-  if (!coldHistoryRequested(keepWhole, query)) return read(upstreamPath);
-  const url = new URL(upstreamPath, 'http://localhost');
-  url.searchParams.set('limit', String(COLD_HISTORY_PROBE_SIZE));
-  const first = await read(`${url.pathname}${url.search}`);
-  const { payload } = first;
-  if (!first.upstream.ok || !isRecord(payload) || !Array.isArray(payload.data) || payload.data.length !== COLD_HISTORY_PROBE_SIZE) return first;
-  const cursor = coldHistoryContinuation(payload);
-  if (!cursor) return first;
-  url.searchParams.set('limit', String(COLD_HISTORY_MAX_SIZE - COLD_HISTORY_PROBE_SIZE));
-  url.searchParams.delete('order');
-  url.searchParams.set('cursor', cursor);
-  const older = await read(`${url.pathname}${url.search}`).catch(() => null);
-  if (!older?.upstream.ok || !isRecord(older.payload) || !Array.isArray(older.payload.data)
-    || older.payload.data.length === 0 || !older.payload.data.every(isColdHistoryRecord)
-    || !isRecord(older.payload.cursor)
-    || (older.payload.cursor.next !== undefined && !isString(older.payload.cursor.next))) return read(upstreamPath);
-  return {
-    ...first,
-    payload: {
-      ...payload,
-      data: [...payload.data, ...older.payload.data],
-      cursor: { previous: isRecord(payload.cursor) ? payload.cursor.previous : undefined, next: older.payload.cursor.next },
-    },
-  };
-}
 
 const trimColdMessagePage = <Payload>(payload: Payload) => {
   if (!isRecord(payload) || !Array.isArray(payload.data)) return payload;

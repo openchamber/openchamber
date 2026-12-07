@@ -4,7 +4,7 @@ import { materializeFetchedSessionPage } from "./materialization"
 import { createOptimisticItem } from "./optimistic"
 import { olderMessagesCursor } from "@/lib/opencode/messageCursor"
 import { fitPageToCachedWindow, isCachedTranscriptRecord, markCachedTranscript } from "./transcript-cache"
-import { OpencodeApiError } from "@/lib/opencode/client"
+import { OpencodeApiError, opencodeClient } from "@/lib/opencode/client"
 import { getRuntimeKey } from "@/lib/runtime-switch"
 import { buildCachedTranscript, settleSessionRead } from "./transcript-cache-sync"
 
@@ -157,7 +157,7 @@ describe("a session read that fails", () => {
     markCachedTranscript([{ info, parts: [] }])
     return info
   }
-  const settle = (reads: Array<{ status: string; error: Error | null }>, messages: Message[] = []) => {
+  const settle = (reads: Array<{ status: string; error: Error | null }>, messages: Message[] = [], directory = target.directory) => {
     let index = 0
     let notify = () => {}
     const dropped: string[] = []
@@ -177,7 +177,7 @@ describe("a session read that fails", () => {
         },
       },
       store: { getState: () => ({ message: { ses_1: messages } }) },
-      target,
+      target: { ...target, directory },
       runtimeKey: getRuntimeKey(),
       onMissing: ({ sessionId }) => dropped.push(sessionId),
       schedule: (ms, run) => {
@@ -190,6 +190,27 @@ describe("a session read that fails", () => {
 
   test("drops the session when the server says it does not exist", () => {
     expect(settle([{ status: "error", error: notFound() }]).dropped).toEqual(["ses_1"])
+  })
+
+  test("only a session missing at the machine root confirms deletion", async () => {
+    const original = opencodeClient.getSession
+    const reads: (string | null | undefined)[] = []
+    try {
+      let failure: Error = new Error("offline")
+      opencodeClient.getSession = async (_id, directory) => { reads.push(directory); throw failure }
+      const missing = () => settle([{ status: "error", error: notFound() }], [cachedRow()], "/nodes/aaaaaaaaaaaa/old")
+      const offline = missing()
+      await Promise.resolve()
+      expect(offline.dropped).toEqual([])
+      expect(offline.scheduled).toEqual([1000])
+      failure = notFound()
+      const gone = missing()
+      await Promise.resolve()
+      expect(gone.dropped).toEqual(["ses_1"])
+      expect(reads).toEqual(["/nodes/aaaaaaaaaaaa", "/nodes/aaaaaaaaaaaa"])
+    } finally {
+      opencodeClient.getSession = original
+    }
   })
 
   test("keeps the session for a missing folder, a server failure, a timeout or a read that went through", () => {

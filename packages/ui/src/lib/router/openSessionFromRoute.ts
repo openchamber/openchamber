@@ -154,7 +154,9 @@ export async function openSessionOnMachine(sessionId: string, nodeId: string): P
   if (!root || nodeIdOfLocation(root) !== nodeId) return false;
   const isCurrent = captureRuntimeInstance();
   const navigation = getAdmissionNavigationRevision();
-  const session = await opencodeClient.getSession(sessionId, root).catch(() => null);
+  const known = useGlobalSessionsStore.getState().entityById.get(sessionId);
+  const session = known && nodeIdOfLocation(resolveGlobalSessionDirectory(known)) === nodeId
+    ? known : await opencodeClient.getSession(sessionId, root).catch(() => null);
   const directory = session && resolveGlobalSessionDirectory(session);
   if (!session || !directory || session.id !== sessionId || nodeIdOfLocation(directory) !== nodeId
     || !isCurrent() || navigation !== getAdmissionNavigationRevision()) return false;

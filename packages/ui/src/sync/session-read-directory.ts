@@ -1,5 +1,6 @@
 import type { Session } from "@/lib/opencode/model"
 import { normalizePath } from "@/lib/pathNormalization"
+import { nodeIdOfLocation } from "@/lib/locations/location"
 import { resolveRecoveryDirectory } from "./form-recovery"
 
 export type SessionReadDirectorySources = {
@@ -17,6 +18,8 @@ export async function resolveSessionReadDirectory(
   if (!isCurrent()) return null
   const selected = normalizePath(fallback) ?? fallback
   const known = normalizePath(sources.knownDirectory(sessionID))
+  const node = nodeIdOfLocation(selected)
+  if (node && nodeIdOfLocation(known) !== node) return selected
   if (known) {
     if (known !== selected) sources.adopt(sessionID, selected, known)
     return known

@@ -226,14 +226,13 @@ describe('routing', () => {
     expect(answer.json().code).toBe('session_id_conflict');
   });
 
-  it('answers 404 for an unknown machine and 503 at once for an unreachable one', async () => {
+  it('answers 404 for an unknown machine and forwards a read after an unreachable mark', async () => {
     expect((await send(`/api/config?directory=${encodeURIComponent(key('/a', OTHER))}`)).json().code).toBe('node_not_found');
     reach = 'unreachable';
     try {
-      const answer = await send(`/api/config?directory=${encodeURIComponent(key('/a'))}`);
-      expect(answer.status).toBe(503);
-      expect(answer.json().code).toBe('node_unreachable');
-      expect(machine.seen).toHaveLength(0);
+      const answer = await send(`/api/openchamber/node/version?directory=${encodeURIComponent(key('/'))}`);
+      expect(answer.status).toBe(200);
+      expect(machine.seen.map((request) => request.url.split('?')[0])).toEqual(['/api/version']);
     } finally {
       reach = 'online';
     }

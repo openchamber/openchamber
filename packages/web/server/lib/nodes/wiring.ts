@@ -47,7 +47,7 @@ import { NodeError } from './errors.js';
 import { createMachineFileSealing, type PrepareMachineFileSeal } from './file-sealing.js';
 import { createNodeEventSources } from './events.js';
 import type { NodeUiEvent } from './events.js';
-import { createNodesHost } from './host.js';
+import { createNodesHost, NODE_SESSION_READ_TIMEOUT_MS } from './host.js';
 import type { NodesHost } from './host.js';
 import type { ExternalEnrollRequest } from './enroll.js';
 import type { RelayRoute } from './registry.js';
@@ -321,7 +321,8 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
       tokenOf: host.tokenOf,
       want: host.want,
       requester: {
-        request: (nodeId, request) => host.request(nodeId, request),
+        request: (nodeId, request) => host.request(nodeId, request.method === 'GET' && /^\/api\/(?:version|session\/[^/?]+(?:\/(?:message|inbox))?)(?:\?|$)/.test(request.path)
+          ? { ...request, timeoutMs: NODE_SESSION_READ_TIMEOUT_MS } : request),
         hostFor: host.hostOf,
         close: () => undefined,
       },

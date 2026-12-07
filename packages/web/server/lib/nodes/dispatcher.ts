@@ -251,7 +251,7 @@ export function createNodeDispatcher({ nodes, sessions, project = (_, record) =>
       }
       nodes.want(nodeId);
       const reach = nodes.reachOf(nodeId);
-      if (reach !== null && reach !== 'online' && reach !== 'checking') {
+      if (reach === 'refused' || reach === 'needs_update') {
         answerFailure(res, 503, 'node_unreachable', 'The machine cannot be reached right now.');
         return;
       }
@@ -309,7 +309,8 @@ export function createNodeDispatcher({ nodes, sessions, project = (_, record) =>
         if (!isJsonObject(projected) || projected.metadata === undefined || projected.metadata === payload.metadata) return payload;
         return { ...payload, viewMetadata: projected.metadata };
       };
-      await forwarder.forward(req, res, nodeId, url.pathname, url.search, {
+      const pathname = method === 'GET' && url.pathname === '/api/openchamber/node/version' ? '/api/version' : url.pathname;
+      await forwarder.forward(req, res, nodeId, pathname, url.search, {
         body,
         adaptJson: metadataSessionId ? adaptMetadata : adaptsAnswer(method, url.pathname) ? adaptSessionAnswer(nodeId, projectRecord) : null,
         rewriteAnswer: answerRewriter(nodeId, url.pathname, logger),

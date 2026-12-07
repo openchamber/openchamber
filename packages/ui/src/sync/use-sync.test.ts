@@ -1,11 +1,21 @@
 import { describe, expect, test } from 'bun:test'
-import type { Message, Part } from '@/lib/opencode/model'
+import type { Message, Part, Session } from '@/lib/opencode/model'
 
-import { shouldFetchSessionForRenderableSync, hasUserMessage } from './use-sync'
+import { shouldFetchSessionForRenderableSync, hasUserMessage, machineDetailSuperseded } from './use-sync'
 import { confirmedOptimisticIDs } from './optimistic'
 import { materializeSessionSnapshots } from './materialization'
 
 describe('shouldFetchSessionForRenderableSync', () => {
+  test('a move to C while the machine root is reading B wins, even with equal timestamps', () => {
+    const row = (folder: string): Session => ({
+      id: 'ses_1', directory: `/nodes/aaaaaaaaaaaa/${folder}`, projectID: 'global', title: 'session', cost: 0,
+      time: { created: 1, updated: 2 }, tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+    })
+    const baseline = row('a')
+    expect(machineDetailSuperseded(baseline, baseline, row('b'))).toBe(false)
+    expect(machineDetailSuperseded(baseline, row('c'), row('b'))).toBe(true)
+    expect(machineDetailSuperseded(baseline, undefined, row('b'))).toBe(true)
+  })
   test('fetches full session detail when a lightweight list session is opened', () => {
     expect(shouldFetchSessionForRenderableSync({
       hasSession: true,

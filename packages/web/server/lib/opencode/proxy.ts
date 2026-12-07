@@ -13,7 +13,7 @@ import {
 } from '../../proxy-headers.js';
 import { DEFAULT_UPSTREAM_STALL_TIMEOUT_MS } from '../event-stream/upstream-reader.js';
 import { getWorktreeBootstrapStatus, waitForWorktreeRemoval } from '../git/service.js';
-import { PART_SHELLS_HEADER, parsePartShellsHeader, readMessageShellPage, shellMessagePage } from './message-shells.js';
+import { PART_SHELLS_HEADER, parsePartShellsHeader, shellMessagePage } from './message-shells.js';
 import { markRefusedPrompt } from './prompt-delivery.js';
 import { createReadinessHold } from './readiness-hold.js';
 import { diagnosticApiRoute, diagnosticErrorMessage } from '../diagnostics/vocabulary.js';
@@ -1062,6 +1062,14 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
     }
   });
 
+  const sessionReadFailed = <Failure,>(req: Request, res: Response, next: NextFunction, operation: string, error: Failure) => {
+    const status = sessionRouteErrorStatus(error);
+    if (status === null) return;
+    console.error(`[proxy] OpenCode proxy error: ${formatProxyFailure(req, operation, error, status === 504)}`);
+    if (res.headersSent) next(error);
+    else res.status(status).json({ error: status === 504 ? 'OpenCode upstream timed out' : 'OpenCode service unavailable' });
+  };
+
   app.get('/api/session/:sessionID', async function forwardSessionGetRequest(req, res, next) {
     if (
       !getArchivedSessions
@@ -1095,14 +1103,7 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
       const overlaid = overlaySession(session, owned);
       res.json(isObject(record) && isObject(record.data) ? { ...record, data: overlaid } : overlaid);
     } catch (error) {
-      const status = sessionRouteErrorStatus(error);
-      if (status === null) return;
-      console.error(`[proxy] OpenCode proxy error: ${formatProxyFailure(req, 'forwardSessionGetRequest', error, status === 504)}`);
-      if (!res.headersSent) {
-        res.status(status).json({ error: status === 504 ? 'OpenCode upstream timed out' : 'OpenCode service unavailable' });
-        return;
-      }
-      next(error);
+      sessionReadFailed(req, res, next, 'forwardSessionGetRequest', error);
     }
   });
 
@@ -1112,7 +1113,7 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
     try {
       const signal = createUpstreamReadSignal({ res, timeoutMs: SESSION_UPSTREAM_TIMEOUT_MS });
       const upstreamPath = await getRequestUpstreamPath(req);
-      const result = await readMessageShellPage(upstreamPath, keepWhole, req.query, (path) => fetchSessionListPayload(path, { req, signal }));
+      const result = await fetchSessionListPayload(upstreamPath, { req, signal });
       res.status(result.upstream.status);
       applyForwardProxyResponseHeaders(result.upstream.headers, res);
       res.setHeader('content-type', result.contentType);
@@ -1122,14 +1123,7 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
       }
       res.json(shellMessagePage(result.payload, keepWhole, req.query));
     } catch (error) {
-      const status = sessionRouteErrorStatus(error);
-      if (status === null) return;
-      console.error(`[proxy] OpenCode proxy error: ${formatProxyFailure(req, 'forwardMessageListRequest', error, status === 504)}`);
-      if (!res.headersSent) {
-        res.status(status).json({ error: status === 504 ? 'OpenCode upstream timed out' : 'OpenCode service unavailable' });
-        return;
-      }
-      next(error);
+      sessionReadFailed(req, res, next, 'forwardMessageListRequest', error);
     }
   });
 

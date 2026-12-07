@@ -45,6 +45,15 @@ const runtime = () => {
 }
 
 describe("resolveSessionReadDirectory", () => {
+  test("a machine selection ignores a different owner", async () => {
+    for (const known of [null, "/repo", "/nodes/bbbbbbbbbbbb/repo"]) {
+      const s = sources({ known })
+      const selected = "/nodes/aaaaaaaaaaaa/repo"
+      expect(await resolveSessionReadDirectory("ses_1", selected, () => true, s.value)).toBe(selected)
+      expect(s.adopted).toEqual([])
+      expect(s.reads()).toBe(0)
+    }
+  })
   test("adopts the directory the global record names when the caller selected another", async () => {
     const s = sources({ known: "/repo/moved" })
     expect(await resolveSessionReadDirectory("ses_1", "/repo", () => true, s.value)).toBe("/repo/moved")

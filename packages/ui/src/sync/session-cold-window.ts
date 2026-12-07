@@ -1,5 +1,6 @@
 import type { Message, Part } from "@/lib/opencode/model"
 import { olderMessagesCursor } from "@/lib/opencode/messageCursor"
+import { isPendingInboxMessage } from "./optimistic"
 
 export const INITIAL_USER_TURNS = 10
 export const MAX_MESSAGE_PAGE_SIZE = 200
@@ -23,6 +24,21 @@ const countUserMessages = (messages: Message[]): number => {
 }
 
 export const hasInitialTurns = (messages: Message[]): boolean => countUserMessages(messages) >= INITIAL_USER_TURNS
+
+export const findHistoryTrimIndex = (messages: Message[], maxRecords: number): number => {
+  let prompts = 0
+  let cut = -1
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    if (!isUserMessage(messages[index]) || isPendingInboxMessage(messages[index])) continue
+    prompts += 1
+    if (prompts >= INITIAL_USER_TURNS || messages.length - index >= maxRecords) {
+      cut = index
+      break
+    }
+  }
+  while (cut > 0 && messages[cut - 1].role === "synthetic" && !isPendingInboxMessage(messages[cut - 1])) cut -= 1
+  return cut > 0 ? cut : -1
+}
 
 export async function extendWindow(
   firstPage: FetchedPage,
