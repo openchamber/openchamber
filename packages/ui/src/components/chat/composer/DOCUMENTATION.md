@@ -1760,6 +1760,23 @@ command can leave the queue untouched and delivery can take only part of it.
   draft target UI is mounted.
   Keyboard selection returns focus to the current form's composer, including
   when the selected value is unchanged.
+- The draft target row (machine, project, worktree) shows each picker's label
+  whole or folds it to its icon; it never truncates them together.
+  `useFittingLabels` (`hooks/useFittingLabels.ts`) folds the machine label
+  first, then the branch, then the project, and brings a label back, last
+  folded first, once the row has room for it whole. A label is capped at
+  16rem, so one very long branch name truncates instead of folding every
+  label. The worktree's uncommitted-changes mark is a dot after the label; its
+  tooltip carries the explanation.
+
+### Why fold whole labels and not shrink every trigger
+
+Three shrinking triggers each cut to a few letters ("This comp…",
+"bohda…") read worse than an icon with a chevron: the icon still says which
+picker it is, and the labels left are readable. Folded labels stay in the DOM
+as `sr-only`, so their full width is still measurable and the row knows when
+one fits again. Measuring waits while a trigger's width eases
+(`data-width-morphing`), so the easing frames never fold a second label.
 - `input/createComposerKeyHandler.ts` maps Ctrl+N/P to the active command, skill, snippet, or
   mention picker after its IME guard.
 

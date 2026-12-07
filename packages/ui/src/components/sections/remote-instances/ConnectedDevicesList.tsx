@@ -1,3 +1,4 @@
+import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
 import { useId } from 'react';
 import type { PendingPairingRecord, RemoteClientRecord } from '@/lib/api/types';
@@ -41,9 +42,10 @@ export function ConnectedDevicesList({ clients, pending, loading, onRevoke, onCa
   }
 
   return (
-    <ul className="space-y-1">
+    <ul className="oc-tile rounded-xl px-3.5 py-1">
       {rows.map((client) => {
         const name = client.authMethod === 'account-grant' ? client.deviceName || client.label : client.label;
+        const isLocalDesktop = client.clientKind === 'desktop-local' || client.authMethod === 'desktop';
         const created = new Date(client.createdAt);
         const since = Number.isFinite(created.getTime()) && created.getTime() > 0
           ? created.toDateString() === now.toDateString()
@@ -51,27 +53,37 @@ export function ConnectedDevicesList({ clients, pending, loading, onRevoke, onCa
             : new Intl.DateTimeFormat(getCurrentIntlLocale(), { dateStyle: 'medium' }).format(created)
           : null;
         return (
-          <li key={client.id} className="flex min-h-11 flex-wrap items-center justify-between gap-x-3 py-1.5">
-            <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-              <span dir="auto" className="truncate typography-ui-label" title={name}>{name}</span>
-              <span id={`${descriptionId}-${client.id}`} className="typography-meta text-muted-foreground">
+          <li key={client.id} className="flex min-h-11 items-center gap-2 py-1.5">
+            <Icon name={isLocalDesktop ? 'server' : 'smartphone'} className="size-4 shrink-0 text-muted-foreground" />
+            <span className="flex min-w-0 flex-1 items-baseline gap-2">
+              <span dir="auto" className="shrink-0 truncate typography-ui-label font-medium max-w-[60%]" title={name}>{name}</span>
+              <span id={`${descriptionId}-${client.id}`} className="min-w-0 truncate typography-meta text-muted-foreground">
                 {t(accessMethod(client))}
                 {since && <> · {t('settings.machines.devices.usesSince', { time: since })}</>}
               </span>
-            </div>
-            <Button type="button" variant="ghost" size="xs" className="!font-normal" aria-describedby={`${descriptionId}-${client.id}`} onClick={() => onRevoke(client)}>
-              {t('settings.machines.devices.revoke', { name })}
+            </span>
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              className="-me-1.5 shrink-0 !font-normal text-muted-foreground hover:text-destructive"
+              aria-label={t('settings.machines.devices.revoke', { name })}
+              aria-describedby={`${descriptionId}-${client.id}`}
+              onClick={() => onRevoke(client)}
+            >
+              {t('settings.remoteInstances.clientAuth.actions.revoke')}
             </Button>
           </li>
         );
       })}
       {pending.map((entry) => (
-        <li key={`pending-${entry.id}`} className="flex min-h-11 items-center justify-between gap-3 py-1.5">
-          <div className="min-w-0">
-            <p dir="auto" className="truncate typography-ui-label">{entry.label || t('settings.remoteInstances.clientAuth.field.labelPlaceholder')}</p>
-            <p className="typography-meta text-muted-foreground">{t('settings.remoteInstances.clientAuth.state.pending')}</p>
-          </div>
-          <Button type="button" variant="ghost" size="xs" className="!font-normal" onClick={() => onCancelPending(entry.id)}>
+        <li key={`pending-${entry.id}`} className="flex min-h-11 items-center gap-2 py-1.5">
+          <Icon name="smartphone" className="size-4 shrink-0 text-muted-foreground" />
+          <span className="flex min-w-0 flex-1 items-baseline gap-2">
+            <span dir="auto" className="shrink-0 truncate typography-ui-label font-medium max-w-[60%]">{entry.label || t('settings.remoteInstances.clientAuth.field.labelPlaceholder')}</span>
+            <span className="min-w-0 truncate typography-meta text-muted-foreground">{t('settings.remoteInstances.clientAuth.state.pending')}</span>
+          </span>
+          <Button type="button" variant="ghost" size="xs" className="-me-1.5 shrink-0 !font-normal text-muted-foreground hover:text-foreground" onClick={() => onCancelPending(entry.id)}>
             {t('settings.common.actions.cancel')}
           </Button>
         </li>

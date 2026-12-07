@@ -44,13 +44,14 @@ export function SatelliteProjects({ machine, onChange }: SatelliteProjectsProps)
     }
   };
 
+  if (projects.length === 0) return null;
+
   return (
-    <div className="space-y-1.5 pt-2" data-settings-item="machines.satellite">
-      <div className="flex min-h-7 items-center gap-2">
-        <span className="typography-ui-label">{t('settings.machines.satellite.title')}</span>
+    <div className="space-y-1.5" data-settings-item="machines.satellite">
+      <div className="flex min-h-6 items-center gap-1.5">
+        <span className="typography-micro font-medium text-muted-foreground">{t('settings.machines.satellite.title')}</span>
         <SettingsInfoHint>{t('settings.machines.satellite.info')}</SettingsInfoHint>
       </div>
-      {projects.length === 0 && <p className="typography-meta text-muted-foreground">{t('settings.machines.satellite.empty')}</p>}
       {projects.map((project) => {
         const state = projectState(project, now);
         return (

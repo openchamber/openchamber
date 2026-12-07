@@ -48,7 +48,7 @@ test('a computer gets a copyable link and a phone gets a QR code in the same dia
     await render('computer');
     expect(dialog()?.textContent).toContain('Name of the other computer');
     expect(dialog()?.querySelector('input')?.getAttribute('placeholder')).toBe('e.g. Work laptop');
-    expect(dialog()?.querySelector('[role="combobox"]')).toBeNull();
+    expect(dialog()?.querySelector('[role="group"][aria-label="Where will you use this device?"]')?.closest('[inert]')).not.toBeNull();
     await act(async () => button('Create link')?.click());
     expect(button('Copy link')).toBeDefined();
     expect(dialog()?.querySelector('code')?.textContent).toContain('&computer=1');
@@ -58,8 +58,8 @@ test('a computer gets a copyable link and a phone gets a QR code in the same dia
     const phoneCreated = new Promise<void>((resolve) => { reportPhoneCreated = resolve; });
     await render('phone', reportPhoneCreated);
     await act(async () => button('Phone (QR code)')?.click());
-    expect(dialog()?.textContent).not.toContain('Name of the other computer');
-    expect(dialog()?.querySelector('[role="combobox"]')).not.toBeNull();
+    expect(document.getElementById('pairing-computer-name')?.closest('[inert]')).not.toBeNull();
+    expect(dialog()?.querySelector('[role="group"][aria-label="Where will you use this device?"]')?.closest('[inert]')).toBeNull();
     expect(button('Create link')).toBeUndefined();
     await act(async () => {
       button('Create QR code')?.click();

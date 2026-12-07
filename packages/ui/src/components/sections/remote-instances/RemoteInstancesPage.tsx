@@ -20,6 +20,7 @@ import {
 } from '@/components/ui/dialog';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { SettingsPageLayout } from '@/components/sections/shared/SettingsPageLayout';
+import { SettingsStackedPanels } from '@/components/sections/shared/SettingsStackedPanels';
 import {
   SettingsSection,
   SettingsGroupTitle,
@@ -81,7 +82,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { useSshConfirmation } from './useSshConfirmation';
 import { ConnectedDevicesList } from './ConnectedDevicesList';
 import { desktopWindowControls } from './desktopWindowControls';
-import { AddMachineButton, MachineAccessField, MachinesSection, ThisComputerSection, type DesktopWindows } from '@/components/sections/machines/MachinesSection';
+import { MachineAccessField, MachinesSection, ThisComputerSection, type DesktopWindows } from '@/components/sections/machines/MachinesSection';
 import { machineRequestErrorText } from '@/components/sections/machines/machine-error';
 import { addMachine as registerMachine } from '@/lib/locations/nodes-api';
 import { activateDesktopHost, connectDesktopAccountMachine } from '@/lib/desktopHostActions';
@@ -1434,8 +1435,8 @@ export const RemoteInstancesPage: React.FC = () => {
 
   if (!draft) {
     return (
-      <SettingsPageLayout title={t('settings.page.remoteInstances.title')} namedBySidebar headerEnd={showInstanceManagement || remoteMachines ? <AddMachineButton onAdd={openAddMachine} /> : undefined}>
-        <MachinesSection key={`${runtimeKey}:${machinesRevision}`} windows={desktopWindows} onAdd={openAddMachine}
+      <SettingsPageLayout title={t('settings.page.remoteInstances.title')} namedBySidebar>
+        <MachinesSection key={`${runtimeKey}:${machinesRevision}`} windows={desktopWindows} onAdd={openAddMachine} canAdd={showInstanceManagement || remoteMachines}
           onConnectPhone={clientAuth ? () => void showPairingDialog(true) : undefined} webAdding={webAdding} onWebAddingDone={() => setWebAdding(false)} />
         {directError && addMachine === null && !directEditingId ? <p role="alert" className="typography-meta text-[var(--status-error)]">{directError}</p> : null}
         <ThisComputerSection />
@@ -1443,27 +1444,26 @@ export const RemoteInstancesPage: React.FC = () => {
           <SettingsSection
             title={t('settings.machines.devices.title')}
             info={t('settings.remoteInstances.clientAuth.description')}
-            description={<MachineAccessField onChange={() => void loadRemoteClients({ silent: true })} />}
+            headerAction={(
+              <Button type="button" size="sm" variant="outline" data-settings-item={remoteMachines ? 'machines.connect-computer' : 'machines.connect-phone'} onClick={() => void showPairingDialog()}>
+                <Icon name="add" className="size-4" />
+                {t('settings.machines.devices.connectShort')}
+              </Button>
+            )}
             settingsItem="remote-instances.client-auth"
-            contentClassName="space-y-3"
+            contentClassName="space-y-4"
           >
-              <RelayConflictNotice clientAuth={clientAuth} />
-              <div>
-                <Button type="button" size="xs" className="!font-normal" data-settings-item={remoteMachines ? 'machines.connect-computer' : 'machines.connect-phone'} onClick={() => void showPairingDialog()}>
-                  <Icon name="add" className="h-3.5 w-3.5" />
-                  {t(remoteMachines ? 'settings.machines.devices.connectComputer' : 'settings.machines.devices.connectPhoneAction')}
-                </Button>
-              </div>
-              <ConnectedDevicesList clients={remoteClients} pending={pendingPairings} loading={remoteClientsLoading} onRevoke={(client) => void revokeRemoteClient(client)} onCancelPending={(id) => void cancelPendingPairing(id)} />
-              {remoteClientError ? <p dir="auto" className="typography-meta text-[var(--status-error)]">{remoteClientError}</p> : null}
+            <MachineAccessField onChange={() => void loadRemoteClients({ silent: true })} />
+            <RelayConflictNotice clientAuth={clientAuth} />
+            <ConnectedDevicesList clients={remoteClients} pending={pendingPairings} loading={remoteClientsLoading} onRevoke={(client) => void revokeRemoteClient(client)} onCancelPending={(id) => void cancelPendingPairing(id)} />
+            {remoteClientError ? <p dir="auto" className="typography-meta text-[var(--status-error)]">{remoteClientError}</p> : null}
           </SettingsSection>
         ) : null}
-
 
         {showInstanceManagement ? <DesktopMachineConnectionDialog method={addMachine} onClose={closeAddMachine}
           importing={directImporting} saving={directSaving}
           onSelect={(value) => { setDirectError(null); if (value === 'ssh') openSshAddDialog(); else setAddMachine(value); }}>
-            {addMachine === 'pairing' ? (
+            {(method) => method === 'pairing' ? (
               <form className="space-y-3" aria-busy={directImporting} onSubmit={async (event) => {
               event.preventDefault();
               if (directImporting || directSaving) return;
@@ -1483,7 +1483,7 @@ export const RemoteInstancesPage: React.FC = () => {
                 <Button type="submit" size="xs" className="!font-normal" disabled={directSaving || directImporting || !directConnectLink.trim()}>{t('settings.remoteInstances.direct.import.action')}</Button>
               </div>
             </form>
-            ) : addMachine === 'address' ? (
+            ) : method === 'address' ? (
               <form className="space-y-3" onSubmit={(event) => { event.preventDefault(); void handleAddDirectHost(); }}>
               <Input className="h-8" value={directLabel} onChange={(event) => setDirectLabel(event.target.value)} placeholder={t('settings.remoteInstances.direct.field.labelPlaceholder')} disabled={directSaving} />
               <Input className="h-8" value={directUrl} onChange={(event) => setDirectUrl(event.target.value)} placeholder={t('settings.remoteInstances.direct.field.urlPlaceholder')} disabled={directSaving} autoFocus />
@@ -1527,7 +1527,7 @@ export const RemoteInstancesPage: React.FC = () => {
                 { value: 'manual', label: t('settings.remoteInstances.page.addDialog.tab.manual') },
               ]}
             />
-            {sshAddMode === 'saved' ? (
+            <SettingsStackedPanels focusOnShow active={sshAddMode} panels={[['saved', (
               <div className="space-y-2">
                 <Input
                   className="h-8"
@@ -1536,14 +1536,14 @@ export const RemoteInstancesPage: React.FC = () => {
                   placeholder={t('settings.remoteInstances.page.addDialog.searchPlaceholder')}
                   autoFocus
                 />
-                {isImportsLoading ? (
+                <div className="h-56">{isImportsLoading ? (
                   <p className="typography-meta text-muted-foreground">{t('settings.remoteInstances.page.import.loading')}</p>
                 ) : importCandidates.length === 0 ? (
                   <p className="typography-meta text-muted-foreground">{t('settings.remoteInstances.page.addDialog.emptySaved')}</p>
                 ) : filteredImportCandidates.length === 0 ? (
                   <p className="typography-meta text-muted-foreground">{t('settings.remoteInstances.page.addDialog.searchEmpty')}</p>
                 ) : (
-                  <ScrollableOverlay outerClassName="max-h-[45vh]">
+                  <ScrollableOverlay outerClassName="h-full">
                     {filteredImportCandidates.map((candidate) => (
                       <div key={`${candidate.source}:${candidate.host}`} className="flex items-center justify-between gap-3 border-b border-[var(--surface-subtle)] py-2.5 last:border-b-0">
                         <div className="min-w-0">
@@ -1565,9 +1565,9 @@ export const RemoteInstancesPage: React.FC = () => {
                       </div>
                     ))}
                   </ScrollableOverlay>
-                )}
+                )}</div>
               </div>
-            ) : (
+            )], ['manual', (
               <form className="space-y-3" onSubmit={(event) => { event.preventDefault(); void createSshInstanceFromDialog(); }}>
                 <Input className="h-8" value={sshNameDraft} onChange={(event) => setSshNameDraft(event.target.value)} placeholder={t('settings.remoteInstances.page.field.nicknamePlaceholder')} disabled={isSaving} />
                 <Input className="h-8" value={sshCommandDraft} onChange={(event) => setSshCommandDraft(event.target.value)} placeholder={t('settings.remoteInstances.page.field.sshCommandPlaceholder')} disabled={isSaving} autoFocus />
@@ -1576,7 +1576,7 @@ export const RemoteInstancesPage: React.FC = () => {
                   <Button type="submit" size="xs" className="!font-normal" disabled={isSaving || !sshCommandDraft.trim()}>{t('settings.common.actions.create')}</Button>
                 </div>
               </form>
-            )}
+            )]]} />
               </div>
             )}
         </DesktopMachineConnectionDialog> : null}

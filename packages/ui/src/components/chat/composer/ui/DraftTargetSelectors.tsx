@@ -51,6 +51,7 @@ import { DraftKindToggle } from './DraftKindToggle';
 import { WorktreeCreateActions, type CreateMachineWorktree } from './MachineTargetItems';
 import { DraftMachinePicker, DraftRemoteBranchContent, MobileDraftMachineSheet, MobileDraftRemoteBranchSections } from './DraftMachinePicker';
 import { ProjectLabel } from './DraftProjectLabel';
+import { FIT_LABEL_CLASS, FOLDED_LABEL_CLASS, useFittingLabels } from '@/hooks/useFittingLabels';
 import { useAutoMachineTarget } from './useAutoMachineTarget';
 import { resolveDraftMachineState, type DraftMachineOption, type MachineTargetOption, type MachineWorktreeOption } from '../state/machineTargetOptions';
 
@@ -59,6 +60,7 @@ export { ProjectIcon, ProjectLabel } from './DraftProjectLabel';
 const ADD_PROJECT_ITEM = '__add_project__';
 const NO_MACHINE_WORKTREES: readonly MachineWorktreeOption[] = [];
 const NO_MACHINE_OPTIONS: readonly DraftMachineOption[] = [];
+const FIT_ORDER = ['machine', 'branch', 'project'] as const;
 
 interface BranchOption {
     value: string;
@@ -142,6 +144,10 @@ function DraftTargetSelectorsView(props: DraftTargetProps) {
     const [projectQuery, setProjectQuery] = React.useState('');
     const [projectActiveId, setProjectActiveId] = React.useState<string | null>(null);
     const [projectFocusReturn, setProjectFocusReturn] = React.useState(false);
+    const rowRef = React.useRef<HTMLDivElement>(null);
+    const selectedIsWorktree = selectedDirectory !== null && [...worktreeBranchOptions, ...selectedRemoteWorktrees].some((option) => option.value === selectedDirectory);
+    const folded = useFittingLabels(rowRef, FIT_ORDER);
+    const labelClass = (key: typeof FIT_ORDER[number]) => folded.has(key) ? FOLDED_LABEL_CLASS : FIT_LABEL_CLASS;
     const projectTriggerRef = React.useRef<HTMLButtonElement>(null);
     const worktreeTriggerRef = React.useRef<HTMLButtonElement>(null);
     useWidthMorph(projectTriggerRef);
@@ -241,13 +247,14 @@ function DraftTargetSelectorsView(props: DraftTargetProps) {
     };
 
     return (
-        <div className="@container/draft-targets mb-1.5 flex min-w-0 items-center gap-1.5 px-0.5">
+        <div ref={rowRef} className="mb-1.5 flex min-w-0 items-center gap-1.5 overflow-hidden px-0.5">
             {onMachineChange ? (
                 <DraftMachinePicker
                     options={machineOptions}
                     selectedValue={selectedMachineValue}
                     selectedLabel={selectedMachineLabel}
                     selectedUnavailable={selectedMachineOption?.unavailable}
+                    labelClassName={labelClass('machine')}
                     open={openPicker === 'machine'}
                     onOpenChange={(open, isKeydown) => {
                         keyboardCloseRef.current = isKeydown;
@@ -297,7 +304,7 @@ function DraftTargetSelectorsView(props: DraftTargetProps) {
                             size="sm"
                             aria-haspopup="dialog"
                             aria-label={selectedProject.kind === 'chat' ? t('chat.chatInput.chooseProject') : getProjectDisplayLabel(selectedProject)}
-                            className="h-7 min-w-0 w-fit max-w-[42vw] justify-start gap-1 overflow-hidden px-1.5 normal-case hover:bg-transparent data-[popup-open]:bg-transparent sm:max-w-[18rem]"
+                            className="h-7 w-fit shrink-0 justify-start gap-1 overflow-hidden px-1.5 normal-case hover:bg-transparent data-[popup-open]:bg-transparent"
                             onPointerDownCapture={(event) => syncProjectPopupContainers(event.currentTarget)}
                             onFocusCapture={(event) => syncProjectPopupContainers(event.currentTarget)}
                         />
@@ -307,10 +314,10 @@ function DraftTargetSelectorsView(props: DraftTargetProps) {
                         {selectedProject.kind === 'chat' ? (
                             <span className="inline-flex min-w-0 items-center gap-1.5">
                                 <Icon name="chat-4" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                                <span className="hidden @[460px]/draft-targets:inline truncate typography-ui-label">{t('chat.chatInput.chooseProject')}</span>
+                                <span data-fit-label="project" className={cn(labelClass('project'), 'typography-ui-label')}>{t('chat.chatInput.chooseProject')}</span>
                             </span>
                         ) : (
-                            <ProjectLabel project={selectedProject} theme={theme} labelClassName="hidden @[460px]/draft-targets:inline" />
+                            <ProjectLabel project={selectedProject} theme={theme} labelClassName={labelClass('project')} fitLabel="project" />
                         )}
                         <Icon name="arrow-down-s" className="size-4 shrink-0 opacity-50" />
                     </span>
@@ -433,24 +440,21 @@ function DraftTargetSelectorsView(props: DraftTargetProps) {
                                 ref={worktreeTriggerRef}
                                 onKeyDown={handlePickerKeyDown}
                                 aria-label={selectedBranchLabel ?? t('chat.chatInput.branch')}
-                                className="h-7 min-w-0 w-fit max-w-[48vw] overflow-hidden sm:max-w-[20rem] bg-transparent dark:bg-transparent shadow-none px-1.5 hover:[background-image:none] data-[popup-open]:[background-image:none]"
+                                className="h-7 w-fit shrink-0 overflow-hidden bg-transparent dark:bg-transparent shadow-none px-1.5 hover:[background-image:none] data-[popup-open]:[background-image:none]"
                             >
-                                <Icon
-                                    name={selectedIsSpace ? 'instance' : 'git-branch'}
-                                    className="size-3.5 shrink-0 text-muted-foreground"
-                                    aria-label={selectedIsSpace ? t('sessions.sidebar.group.space') : undefined}
-                                />
-                                <SelectValue className="hidden @[460px]/draft-targets:inline">
+                                {selectedIsSpace || folded.has('branch') ? (
+                                    <Icon
+                                        data-fit-folded={selectedIsSpace ? undefined : 'branch'}
+                                        name={selectedIsSpace ? 'instance' : selectedIsWorktree ? 'worktree' : 'git-branch'}
+                                        className="size-3.5 shrink-0 text-muted-foreground"
+                                        aria-label={selectedIsSpace ? t('sessions.sidebar.group.space') : undefined}
+                                    />
+                                ) : null}
+                                <SelectValue data-fit-label="branch" className={labelClass('branch')}>
                                     {selectedBranchLabel ?? t('chat.chatInput.branch')}
                                 </SelectValue>
                                 {hasUncommittedChanges ? (
-                                    <>
-                                        <span className="hidden @[460px]/draft-targets:inline shrink-0 text-[var(--status-warning)]">
-                                            <span aria-hidden="true">· </span>
-                                            {t('chat.draftDirtyNotice.label')}
-                                        </span>
-                                        <span className="@[460px]/draft-targets:hidden size-1.5 shrink-0 rounded-full bg-[var(--status-warning)]" aria-hidden="true" />
-                                    </>
+                                    <span className="size-1.5 shrink-0 rounded-full bg-[var(--status-warning)]" role="img" aria-label={t('chat.draftDirtyNotice.label')} />
                                 ) : null}
                             </SelectTrigger>
                         </TooltipTrigger>
@@ -733,7 +737,7 @@ export function MobileDraftTargetSheets(
                                     {t('chat.chatInput.worktreeQuick')}
                                 </MobileSheetRow>
                                 {onCreateCustomWorktree ? (
-                                    <MobileSheetRow icon="git-branch" onClick={() => { onOpenPickerChange(null); onCreateCustomWorktree(); }}>
+                                    <MobileSheetRow icon="worktree" onClick={() => { onOpenPickerChange(null); onCreateCustomWorktree(); }}>
                                         {t('chat.chatInput.worktreeCustom')}
                                     </MobileSheetRow>
                                 ) : null}

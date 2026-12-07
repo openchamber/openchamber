@@ -1,5 +1,6 @@
 import { Checkbox } from '@/components/ui/checkbox';
 import { useI18n } from '@/lib/i18n';
+import { cn } from '@/lib/utils';
 
 type AddDeviceFallbackOptionProps = {
   transport: 'local' | 'lan' | 'relay';
@@ -20,8 +21,8 @@ export const AddDeviceFallbackOption = ({ transport, hasLanUrl, checked, onChang
         <Checkbox checked={checked} onChange={onChange} ariaLabel={label} />
         <span className="typography-meta text-muted-foreground">{label}</span>
       </label>
-      {transport === 'lan' && !checked ? (
-        <p className="typography-meta text-muted-foreground">{t('settings.remoteInstances.clientAuth.addDevice.noNotificationsHint')}</p>
+      {transport === 'lan' ? (
+        <p className={cn('typography-meta text-muted-foreground', checked && 'invisible')} aria-hidden={checked || undefined}>{t('settings.remoteInstances.clientAuth.addDevice.noNotificationsHint')}</p>
       ) : null}
     </>
   );

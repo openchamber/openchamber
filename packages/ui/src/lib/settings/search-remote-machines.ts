@@ -12,7 +12,7 @@ export const REMOTE_MACHINE_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
   {
     id: 'machines.connect-computer',
     page: 'remote-instances',
-    titleKey: 'settings.machines.devices.connectComputer',
+    titleKey: 'settings.machines.devices.connectShort',
     keywords: ['pairing link', 'QR code', 'phone', 'computer'],
     isAvailable: (ctx) => !ctx.isVSCode && ctx.remoteMachines !== false,
   },
@@ -34,7 +34,7 @@ export const REMOTE_MACHINE_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
   {
     id: 'machines.add',
     page: 'remote-instances',
-    titleKey: 'settings.machines.add.title',
+    titleKey: 'settings.machines.add.short',
     descriptionKey: 'settings.machines.description',
     keywords: ['machines', 'computers', 'hub', 'pairing link', 'address', 'ssh', 'add instance', 'connection token', 'import link'],
     isAvailable: (ctx) => !ctx.isVSCode && (ctx.isDesktop || ctx.remoteMachines !== false),

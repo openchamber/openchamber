@@ -1,5 +1,5 @@
 import React from 'react';
-import { SettingsCheckboxRow, SettingsFieldRow, SettingsSection, SETTINGS_NUMBER_INPUT_CLASS } from '@/components/sections/shared/SettingsSection';
+import { SettingsCheckboxRow, SettingsSection, SettingsStackedField, SETTINGS_NUMBER_INPUT_CLASS } from '@/components/sections/shared/SettingsSection';
 import { SettingsInlineLink } from '@/components/sections/classification/JevAccessNote';
 import { Button } from '@/components/ui/button';
 import { NumberInput } from '@/components/ui/number-input';
@@ -45,7 +45,7 @@ function AgentSlotsField() {
   const { t } = useI18n();
   const { slots, loadFailed, saving, save } = useAgentSlots();
   return (
-    <SettingsFieldRow label={t('settings.machines.slots.labelPlain')} info={t('settings.machines.slots.info')} settingsItem="machines.local-slots">
+    <SettingsStackedField label={t('settings.machines.slots.labelPlain')} info={t('settings.machines.slots.info')} settingsItem="machines.local-slots">
       <NumberInput
         value={slots}
         min={1}
@@ -57,7 +57,7 @@ function AgentSlotsField() {
         onValueChange={(value) => void save(value)}
       />
       {loadFailed && <p role="status" className="typography-meta text-destructive">{t('settings.machines.slots.loadFailed')}</p>}
-    </SettingsFieldRow>
+    </SettingsStackedField>
   );
 }
 
@@ -91,33 +91,32 @@ export function MachineAccessField({ onChange }: { onChange: () => void }) {
       disabled={saving}
       onChange={(next) => void save(next).then(onChange)}
       label={t('settings.machines.accountHubs.label')}
-      description={t('settings.machines.accountHubs.description')}
+      ariaLabel={t('settings.machines.accountHubs.label')}
+      info={t('settings.machines.accountHubs.description')}
       settingsItem="machines.account-hubs"
     />
   );
 }
 
-export function ThisComputerSection({ children }: { children?: React.ReactNode }) {
+export function ThisComputerSection() {
   const { t } = useI18n();
   const remoteMachines = useEnterprisePolicyStore((state) => state.remoteMachines);
-  if (!remoteMachines && !children) return null;
+  if (!remoteMachines) return null;
   return (
-    <SettingsSection title={t('settings.machines.thisComputer')}>
-      {remoteMachines && (
-        <>
-          <AutoIncludesLocalField />
-          <AgentSlotsField />
-          <ProjectsFolderField />
-        </>
-      )}
-      {children}
+    <SettingsSection title={t('settings.machines.thisComputer')} contentClassName="space-y-4">
+      <div className="grid grid-cols-1 gap-4 @3xl:grid-cols-[auto_minmax(0,24rem)] @3xl:gap-10">
+        <AgentSlotsField />
+        <ProjectsFolderField />
+      </div>
+      <AutoIncludesLocalField />
     </SettingsSection>
   );
 }
 
-export function MachinesSection({ windows, onAdd, onConnectPhone, webAdding, onWebAddingDone }: {
+export function MachinesSection({ windows, onAdd, canAdd, onConnectPhone, webAdding, onWebAddingDone }: {
   windows?: DesktopWindows;
   onAdd: () => void;
+  canAdd: boolean;
   onConnectPhone?: () => void;
   webAdding: boolean;
   onWebAddingDone: () => void;
@@ -150,6 +149,7 @@ export function MachinesSection({ windows, onAdd, onConnectPhone, webAdding, onW
     }
   }
   const accountStatusKnown = accountsAvailable && lists.every(({ state }) => state.status === 'ready');
+  const accountStatusLoading = accountsAvailable && lists.some(({ state }) => state.status === 'loading');
   const rows = joinMachineRows(hubOff ? [] : machines ?? [], windows?.hosts ?? []);
   const listedServerIds = new Set(rows.map(({ machine, hosts }) => machine?.serverId || hosts[0]?.relay?.serverId));
   const accountTargetVerified = accountFor !== null && machines?.find((machine) => machine.id === accountFor.machine.id)?.reach !== 'refused';
@@ -162,7 +162,13 @@ export function MachinesSection({ windows, onAdd, onConnectPhone, webAdding, onW
   if (!windows && hubOff) return null;
 
   return (
-    <SettingsSection settingsItem="machines.list">
+    <SettingsSection
+      title={t('settings.machines.others.title')}
+      info={t('settings.machines.description')}
+      headerAction={canAdd ? <AddMachineButton onAdd={onAdd} /> : undefined}
+      settingsItem="machines.list"
+      contentClassName="space-y-3"
+    >
       {failureText && (
         <div role="status" className="typography-meta text-destructive">
           <p dir="auto">{failureText.text}</p>
@@ -177,41 +183,46 @@ export function MachinesSection({ windows, onAdd, onConnectPhone, webAdding, onW
           {onConnectPhone && <SettingsInlineLink onClick={onConnectPhone}>{t('settings.machines.devices.connectPhoneAction')}</SettingsInlineLink>}
         </div>
       )}
-      {rows.map((row) => {
-        const hubMachine = row.machine?.linked ? row.machine : null;
-        const serverId = row.machine?.serverId || row.hosts[0]?.relay?.serverId;
-        const account = serverId ? accountDevices.get(serverId) : undefined;
-        return (
-          <MachineRow
-            key={row.key}
-            machine={row.machine}
-            controls={windows ? row.hosts.map(windows.controlsFor) : []}
-            onChange={applyChange}
-            onPairAgain={onAdd}
-            account={account ?? (accountStatusKnown && serverId ? null : undefined)}
-            onSetUpAccount={hasAccount && hubMachine && hubMachine.reach === 'online' ? () => setAccountFor({ machine: hubMachine, autoStart: false }) : undefined}
-            accountWindow={accountWindowFor(serverId)}
-          />
-        );
-      })}
-      {pendingAccountMachines.map((machine) => (
-        <AccountMachineRow
-          key={machine.deviceId}
-          machine={machine}
-          busy={accountMachines.connecting === machine.serverId}
-          onConnect={() => { if (machine.serverId) void accountMachines.connect(machine.serverId); }}
-          accountWindow={accountWindowFor(machine.serverId)}
-          account={machine.serverId ? accountDevices.get(machine.serverId) : undefined}
-        />
-      ))}
-      {accountOnlyComputers.map(([serverId, device]) => (
-        <AccountMachineRow
-          key={device.deviceId}
-          machine={{ name: device.name, serverId, state: 'not-connected', error: null }}
-          accountWindow={accountWindowFor(serverId)}
-          account={accountDevices.get(serverId)}
-        />
-      ))}
+      {(rows.length > 0 || pendingAccountMachines.length > 0 || accountOnlyComputers.length > 0) && (
+        <div className="grid grid-cols-1 gap-3 @3xl:grid-cols-2">
+          {rows.map((row) => {
+            const hubMachine = row.machine?.linked ? row.machine : null;
+            const serverId = row.machine?.serverId || row.hosts[0]?.relay?.serverId;
+            const account = serverId ? accountDevices.get(serverId) : undefined;
+            return (
+              <MachineRow
+                key={row.key}
+                machine={row.machine}
+                controls={windows ? row.hosts.map(windows.controlsFor) : []}
+                onChange={applyChange}
+                onPairAgain={onAdd}
+                account={account ?? (accountStatusKnown && serverId ? null : undefined)}
+                accountPending={Boolean(serverId) && accountStatusLoading}
+                onSetUpAccount={hasAccount && hubMachine && hubMachine.reach === 'online' ? () => setAccountFor({ machine: hubMachine, autoStart: false }) : undefined}
+                accountWindow={accountWindowFor(serverId)}
+              />
+            );
+          })}
+          {pendingAccountMachines.map((machine) => (
+            <AccountMachineRow
+              key={machine.deviceId}
+              machine={machine}
+              busy={accountMachines.connecting === machine.serverId}
+              onConnect={() => { if (machine.serverId) void accountMachines.connect(machine.serverId); }}
+              accountWindow={accountWindowFor(machine.serverId)}
+              account={machine.serverId ? accountDevices.get(machine.serverId) : undefined}
+            />
+          ))}
+          {accountOnlyComputers.map(([serverId, device]) => (
+            <AccountMachineRow
+              key={device.deviceId}
+              machine={{ name: device.name, serverId, state: 'not-connected', error: null }}
+              accountWindow={accountWindowFor(serverId)}
+              account={accountDevices.get(serverId)}
+            />
+          ))}
+        </div>
+      )}
       {webAdding && (
         <AddMachineDialog
           onClose={onWebAddingDone}
@@ -229,12 +240,12 @@ export function MachinesSection({ windows, onAdd, onConnectPhone, webAdding, onW
   );
 }
 
-export function AddMachineButton({ onAdd }: { onAdd: () => void }) {
+function AddMachineButton({ onAdd }: { onAdd: () => void }) {
   const { t } = useI18n();
   return (
-    <Button type="button" size="xs" className="!font-normal" onClick={onAdd} data-settings-item="machines.add">
-      <Icon name="add" className="h-3.5 w-3.5" />
-      {t('settings.machines.add.title')}
+    <Button type="button" size="sm" variant="outline" onClick={onAdd} data-settings-item="machines.add">
+      <Icon name="add" className="size-4" />
+      {t('settings.machines.add.short')}
     </Button>
   );
 }

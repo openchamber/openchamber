@@ -109,7 +109,7 @@ export function useWorktreeWork({ group, projectId, collapsed, insideMachineChec
   const machineLocation = insideMachineCheckout ? null : machine;
   const machineWorkTitle = machineLocation?.worktree ? sessionToOpen?.title?.trim() || null : null;
   const label = machineLocation ? machineWorkTitle ?? group.label : (nameByBranch ? ownName ?? title : title ?? ownName) ?? group.label;
-  const secondName = machineLocation ? (machineLocation.worktree ? machineLocation.name : null) : [title, ownName].find((name) => name && name !== label) ?? null;
+  const secondName = machineLocation ? (machineLocation.worktree ? machineLocation.name : null) : [title, ownName, sessionToOpen?.title?.trim()].find((name) => name && name !== label) ?? null;
   const canRename = machine === null;
   const canNewChat = !spaceTakesNoNewSession && !machineOffline;
 

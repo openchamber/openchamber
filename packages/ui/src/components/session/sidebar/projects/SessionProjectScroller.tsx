@@ -44,6 +44,7 @@ import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
 import { SortableSidebarSection } from './SortableSidebarSection';
 import { sectionDragId, sectionIdOfRow } from './sectionDrag';
 import { sessionDetailedRowPaddingLeft, sessionTreeTextInset } from '../sessions/sessionTreeGeometry';
+import { FolderFailureText } from '../list/FolderFailureText';
 import { SessionSidebarActivityHeader, SessionSidebarCaption, SessionSidebarDateHeading } from '../sessionSidebarHeaderPresentation';
 import { ACTIVITY_TITLE_KEY, isBuiltinActivityKey } from '../sessionSidebarActivityLabels';
 import { useSidebarPages } from '../pages/useSidebarPages';
@@ -315,7 +316,7 @@ function SessionProjectScrollerComponent({ model, view, actions }: SessionProjec
     const grant = () => grantGroupAccess(row, childStores);
     const trustPaused = row.status.state === 'trust-paused';
     const pausedDirectory = trustPaused ? row.status.directory : null;
-    let label: string;
+    let label: React.ReactNode;
     switch (row.status.state) {
       case 'trust-paused':
         label = t('sessions.sidebar.group.empty.trustPaused');
@@ -324,10 +325,10 @@ function SessionProjectScrollerComponent({ model, view, actions }: SessionProjec
         label = t('sessions.sidebar.group.empty.permissionDenied');
         break;
       case 'load-failed':
-        label = t('sessions.sidebar.group.empty.loadFailed');
+        label = <FolderFailureText directory={row.status.directory} fallbackKey="sessions.sidebar.group.empty.loadFailed" />;
         break;
       case 'initialization-failed':
-        label = t('sessions.sidebar.group.empty.initializationFailed');
+        label = <FolderFailureText directory={row.status.directory} fallbackKey="sessions.sidebar.group.empty.initializationFailed" />;
         break;
       default:
         label = t('sessions.sidebar.group.empty.loadingSessions');

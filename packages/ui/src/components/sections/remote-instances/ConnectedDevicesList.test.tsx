@@ -31,7 +31,7 @@ test('revokes only the selected way a computer can use this computer', async () 
     expect(host.textContent).toContain('through your account');
     expect(host.textContent).not.toContain('(hub)');
     const buttons = [...host.querySelectorAll('button')];
-    expect(buttons.map((button) => button.textContent)).toEqual(["Revoke laptop's access", "Revoke laptop's access"]);
+    expect(buttons.map((button) => button.getAttribute('aria-label'))).toEqual(["Revoke laptop's access", "Revoke laptop's access"]);
     await act(async () => buttons[0]?.click());
     expect(revoked).toEqual(['paired']);
 

@@ -40,11 +40,11 @@ export function ProjectIcon({ project, theme }: { project: DraftTargetProject; t
     return fallbackIcon;
 }
 
-export function ProjectLabel({ project, theme, labelClassName }: { project: DraftTargetProject; theme: Theme; labelClassName?: string }) {
+export function ProjectLabel({ project, theme, labelClassName, fitLabel }: { project: DraftTargetProject; theme: Theme; labelClassName?: string; fitLabel?: string }) {
     return (
         <span className="inline-flex min-w-0 items-center gap-1.5">
             <ProjectIcon project={project} theme={theme} />
-            <span dir="auto" className={cn('truncate', labelClassName)}>{getProjectDisplayLabel(project)}</span>
+            <span dir="auto" data-fit-label={fitLabel} className={cn('truncate', labelClassName)}>{getProjectDisplayLabel(project)}</span>
         </span>
     );
 }

@@ -238,8 +238,8 @@ const dispatchedResult = (origin: typeof STUDIO | undefined, chosenByAuto: boole
 for (const { origin, auto, place } of [
     { origin: STUDIO, auto: false, place: 'on studio' },
     { origin: undefined, auto: false, place: 'on this computer' },
-    { origin: STUDIO, auto: true, place: 'Auto machine selection chose studio' },
-    { origin: undefined, auto: true, place: 'Auto machine selection chose this computer' },
+    { origin: STUDIO, auto: true, place: 'Least busy machine: studio' },
+    { origin: undefined, auto: true, place: 'Least busy machine: this computer' },
 ]) {
     test(`a dispatched result shows "${place}" beside its title`, async () => {
         await draw(firstRow(dispatchedResult(origin, auto), true));

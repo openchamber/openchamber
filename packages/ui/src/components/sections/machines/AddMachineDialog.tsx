@@ -1,13 +1,11 @@
 import React from 'react';
-import { SettingsInfoHint } from '@/components/sections/shared/SettingsInfoHint';
-import { SettingsCheckboxRow, SettingsRadioGroup, SettingsRadioOption, SettingsStackedField } from '@/components/sections/shared/SettingsSection';
+import { SettingsCheckboxRow, SettingsChipGroup, SettingsStackedField } from '@/components/sections/shared/SettingsSection';
+import { SettingsStackedPanels } from '@/components/sections/shared/SettingsStackedPanels';
 import { Button } from '@/components/ui/button';
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Spinner } from '@/components/ui/spinner';
 import { Textarea } from '@/components/ui/textarea';
-import { Icon } from '@/components/icon/Icon';
 import { useI18n } from '@/lib/i18n';
 import { addMachine, type AddMachineRequest, type Machine } from '@/lib/locations/nodes-api';
 import { captureRuntimeInstance } from '@/lib/runtime-switch';
@@ -44,9 +42,9 @@ export function AddMachineDialog({ onClose, onAdded }: AddMachineDialogProps) {
   const [error, setError] = React.useState<unknown>(null);
   const failureText = error ? machineRequestErrorText(t, error, 'settings.machines.requestFailed') : null;
   const sshInstallLabel = t('settings.machines.add.sshInstall');
-  const descriptions = {
+  const hints = {
     pairing: t('settings.machines.devices.pairingHelp'),
-    password: t('settings.machines.add.addressHelpUnnamed'),
+    password: t('settings.machines.add.passwordHelp'),
     ssh: t('settings.machines.add.sshInstallHelp'),
   };
 
@@ -69,81 +67,73 @@ export function AddMachineDialog({ onClose, onAdded }: AddMachineDialogProps) {
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open && !adding) onClose(); }}>
-      <DialogContent className="sm:max-w-3xl" showCloseButton={!adding}>
+      <DialogContent className="sm:max-w-lg" showCloseButton={!adding}>
         <DialogHeader>
           <DialogTitle>{t('settings.machines.add.title')}</DialogTitle>
           <DialogDescription className="sr-only">{t('settings.machines.description')}</DialogDescription>
         </DialogHeader>
         <form className="space-y-4" onSubmit={(event) => void submit(event)}>
-          <div className="grid grid-cols-2 items-start gap-3 sm:gap-8">
-            <SettingsRadioGroup aria-label={t('settings.machines.add.method')}>
-              {methods.map((value) => (
-                <SettingsRadioOption
-                  key={value}
-                  selected={value === method}
-                  onSelect={() => {
-                    if (value === method) return;
-                    setInstall(false);
-                    setMethod(value);
-                    setError(null);
-                  }}
-                  label={t(`settings.machines.add.${value}`)}
-                  description={descriptions[value]}
-                  disabled={adding}
-                />
-              ))}
-            </SettingsRadioGroup>
-            <fieldset key={method} disabled={adding} className="min-w-0 space-y-3">
-              {method === 'pairing' && (
-                <SettingsStackedField label={<label htmlFor="machine-link">{t('settings.machines.add.pairing')}</label>}>
-                  <Textarea id="machine-link" name="link" rows={2} maxLength={16_384} required autoComplete="off" />
-                </SettingsStackedField>
-              )}
-              {method === 'password' && (
-                <>
-                  <SettingsStackedField label={<label htmlFor="machine-address">{t('settings.machines.add.password')}</label>}>
-                    <Input id="machine-address" name="url" type="url" placeholder={t('settings.machines.add.urlPlaceholder')} maxLength={2_000} required />
-                  </SettingsStackedField>
-                  <SettingsStackedField label={<label htmlFor="machine-password">{t('settings.machines.add.passwordLabel')}</label>}>
-                    <Input id="machine-password" name="password" type="password" maxLength={1_000} autoComplete="off" />
-                  </SettingsStackedField>
-                </>
-              )}
-              {method === 'ssh' && (
-                <>
-                  <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,0.65fr)] gap-2">
-                    <SettingsStackedField label={<label htmlFor="machine-destination">{t('settings.machines.add.destination')}</label>}>
-                      <Input id="machine-destination" name="destination" placeholder={t('settings.machines.add.destinationPlaceholder')} maxLength={300} required />
-                    </SettingsStackedField>
-                    <SettingsStackedField label={<label htmlFor="machine-port">{t('settings.machines.add.port')}</label>}>
-                      <Input id="machine-port" name="port" type="number" defaultValue={3000} min={1} max={65_535} required />
+          <SettingsChipGroup
+            value={method}
+            aria-label={t('settings.machines.add.method')}
+            options={methods.map((value) => ({ value, label: t(`settings.machines.add.${value}`), disabled: adding }))}
+            onChange={(value) => {
+              if (value === method) return;
+              setInstall(false);
+              setMethod(value);
+              setError(null);
+            }}
+          />
+          <fieldset disabled={adding} className="min-w-0">
+            <SettingsStackedPanels
+              active={method}
+              panels={[
+                ['pairing', (
+                  <div className="space-y-4">
+                    <p className="typography-meta text-muted-foreground">{hints.pairing}</p>
+                    <SettingsStackedField controlClassName="max-w-none" label={<label htmlFor="machine-link">{t('settings.machines.add.pairing')}</label>}>
+                      <Textarea id="machine-link" name="link" rows={3} maxLength={16_384} required autoComplete="off" />
                     </SettingsStackedField>
                   </div>
-                  <div className="flex items-center gap-1.5">
+                )],
+                ['password', (
+                  <div className="space-y-4">
+                    <p className="typography-meta text-muted-foreground">{hints.password}</p>
+                    <SettingsStackedField controlClassName="max-w-none" label={<label htmlFor="machine-address">{t('settings.machines.add.password')}</label>}>
+                      <Input id="machine-address" name="url" type="url" placeholder={t('settings.machines.add.urlPlaceholder')} maxLength={2_000} required />
+                    </SettingsStackedField>
+                    <SettingsStackedField controlClassName="max-w-none" label={<label htmlFor="machine-password">{t('settings.machines.add.passwordLabel')}</label>}>
+                      <Input id="machine-password" name="password" type="password" maxLength={1_000} autoComplete="off" />
+                    </SettingsStackedField>
+                  </div>
+                )],
+                ['ssh', (
+                  <div className="space-y-4">
+                    <p className="typography-meta text-muted-foreground">{hints.ssh}</p>
+                    <SettingsStackedField controlClassName="max-w-none" label={<label htmlFor="machine-destination">{t('settings.machines.add.destination')}</label>}>
+                      <Input id="machine-destination" name="destination" placeholder={t('settings.machines.add.destinationPlaceholder')} maxLength={300} required />
+                    </SettingsStackedField>
+                    <div className="grid grid-cols-[7rem_minmax(0,1fr)] gap-3">
+                      <SettingsStackedField label={<label htmlFor="machine-port">{t('settings.machines.add.port')}</label>} info={t('settings.machines.add.portInfo')}>
+                        <Input id="machine-port" name="port" type="number" defaultValue={3000} min={1} max={65_535} required />
+                      </SettingsStackedField>
+                      <SettingsStackedField controlClassName="max-w-none" label={<label htmlFor="machine-command">{t('settings.machines.add.command')}</label>} info={t('settings.machines.add.commandInfo')}>
+                        <Input id="machine-command" name="command" placeholder={t('settings.machines.add.commandPlaceholder')} maxLength={300} disabled={install} dir="ltr" />
+                      </SettingsStackedField>
+                    </div>
                     <SettingsCheckboxRow
                       checked={install}
                       onChange={setInstall}
                       disabled={adding}
                       label={sshInstallLabel}
                       ariaLabel={sshInstallLabel}
+                      info={t('settings.machines.add.sshInstallInfo')}
                     />
-                    <SettingsInfoHint>{t('settings.machines.add.sshInstallInfo')}</SettingsInfoHint>
                   </div>
-                  <Collapsible hidden={install}>
-                    <CollapsibleTrigger className="group w-fit gap-1 px-0 typography-ui-label">
-                      <Icon name="arrow-right-s" className="size-4 group-data-[panel-open]:rotate-90 rtl:group-data-[panel-open]:-rotate-90" />
-                      {t('settings.machines.add.advanced')}
-                    </CollapsibleTrigger>
-                    <CollapsibleContent keepMounted>
-                      <SettingsStackedField label={<label htmlFor="machine-command">{t('settings.machines.add.command')}</label>}>
-                        <Input id="machine-command" name="command" placeholder={t('settings.machines.add.commandPlaceholder')} maxLength={300} />
-                      </SettingsStackedField>
-                    </CollapsibleContent>
-                  </Collapsible>
-                </>
-              )}
-            </fieldset>
-          </div>
+                )],
+              ]}
+            />
+          </fieldset>
           <DialogFooter className="items-center">
             <div role="status" className="w-full min-w-0 typography-meta text-destructive sm:flex-1">
               <p dir="auto">{failureText?.text}</p>

@@ -28,7 +28,7 @@ export function WorktreeCreateActions({ onQuick, onCustom, className, machine }:
             </button>
             {onCustom ? (
                 <button type="button" className={className} aria-label={machine ? t('chat.chatInput.machines.worktreeCustomOn', { machine }) : undefined} {...press(onCustom)}>
-                    <Icon name="git-branch" className="size-4 shrink-0 text-muted-foreground" />
+                    <Icon name="worktree" className="size-4 shrink-0 text-muted-foreground" />
                     {t('chat.chatInput.worktreeCustom')}
                 </button>
             ) : null}
@@ -80,7 +80,7 @@ export function MachineTargetGroup({ machines, worktrees, onCreate, onAuto, onCl
                         {worktreesOf(worktrees, option.value).map((worktree) => (
                             <SelectItem key={worktree.value} value={worktree.value} className="max-w-[24rem] truncate ps-6">
                                 <span className="inline-flex min-w-0 items-center gap-1.5">
-                                    <Icon name="git-branch" className="size-3.5 shrink-0 text-muted-foreground" />
+                                    <Icon name="worktree" className="size-3.5 shrink-0 text-muted-foreground" />
                                     <span dir="auto" className="truncate">{worktree.label}</span>
                                 </span>
                             </SelectItem>
@@ -107,7 +107,7 @@ export function MachineTargetSection({ machines, worktrees, query, onCreate, onA
     onCreate?: CreateMachineWorktree;
     onAuto?: () => void;
     onClose: () => void;
-    renderRow: (value: string, label: React.ReactNode, key?: string, icon?: 'server' | 'git-branch') => React.ReactNode;
+    renderRow: (value: string, label: React.ReactNode, key?: string, icon?: 'server' | 'git-branch' | 'worktree') => React.ReactNode;
 }) {
     const { t } = useI18n();
     if (machines.length === 0) return null;
@@ -133,12 +133,12 @@ export function MachineTargetSection({ machines, worktrees, query, onCreate, onA
                                 : t('chat.chatInput.machines.startsInWorktree', { machine: option.label })}</span>}
                         </>
                     ), undefined, 'server')}
-                    {shown.map((worktree) => renderRow(worktree.value, worktree.label, undefined, 'git-branch'))}
+                    {shown.map((worktree) => renderRow(worktree.value, worktree.label, undefined, 'worktree'))}
                     {onCreate && !option.unavailable && !option.missing ? <>
                         <MobileSheetRow icon="flashlight" onClick={() => { onClose(); onCreate(option.value, 'quick'); }}>
                             {t('chat.chatInput.machines.worktreeQuickOn', { machine: option.label })}
                         </MobileSheetRow>
-                        <MobileSheetRow icon="git-branch" onClick={() => { onClose(); onCreate(option.value, 'custom'); }}>
+                        <MobileSheetRow icon="worktree" onClick={() => { onClose(); onCreate(option.value, 'custom'); }}>
                             {t('chat.chatInput.machines.worktreeCustomOn', { machine: option.label })}
                         </MobileSheetRow>
                     </> : null}

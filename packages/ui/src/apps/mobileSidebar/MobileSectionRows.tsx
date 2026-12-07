@@ -1,4 +1,5 @@
 import React from 'react';
+import { FolderFailureText } from '@/components/session/sidebar/list/FolderFailureText';
 import { Icon } from '@/components/icon/Icon';
 import { toast } from '@/components/ui';
 import { Button } from '@/components/ui/button';
@@ -241,9 +242,9 @@ export const MobileStatusRow: React.FC<{
   const label = row.status.state === 'permission-denied'
     ? t('sessions.sidebar.group.empty.permissionDenied')
     : row.status.state === 'load-failed'
-      ? t('sessions.sidebar.group.empty.loadFailed')
+      ? <FolderFailureText directory={row.status.directory} fallbackKey="sessions.sidebar.group.empty.loadFailed" />
       : row.status.state === 'initialization-failed'
-        ? t('sessions.sidebar.group.empty.initializationFailed')
+        ? <FolderFailureText directory={row.status.directory} fallbackKey="sessions.sidebar.group.empty.initializationFailed" />
         : t('sessions.sidebar.group.empty.loadingSessions');
   return (
     <div className="flex min-h-9 flex-wrap items-center gap-2 py-1 pe-3 typography-micro text-muted-foreground" style={{ paddingInlineStart: indent }}>

@@ -14,14 +14,33 @@ connection renews a separate credential.
 ### Why the connection dialogs start with a choice
 
 The Settings actions name the direction of the connection. The outgoing
-dialog keeps the three methods visible beside the selected form. The incoming
-dialog keeps the computer's pairing link separate from the phone's QR code;
-the empty-state phone action opens that same dialog with Phone selected.
-Only the selected form is mounted.
+dialog keeps the three methods visible as a segmented choice above the
+selected form, with one line under it saying what that method needs. The
+incoming dialog does the same for the computer's pairing link and the phone's
+QR code; the empty-state phone action opens that same dialog with Phone
+selected. Every method's form stays mounted in one grid cell
+(`SettingsStackedPanels`), the others invisible, inert and disabled, so
+switching methods (and a phone's transport) never changes the dialog's height
+and a disabled form adds nothing to the submitted data. Explanations that would push the
+form around (what a port or start command is, what installing does) sit behind
+info hints; the SSH start command is always visible and disabled while
+"Install OpenChamber there" is on.
 
 The concurrent session limit is separate from the opt-in for auto machine
 selection because workflows can send agents to a specific machine. A linked
 machine without live slot data shows the limit action as unavailable.
+
+### Why the Machines page is three sections by direction
+
+The page reads as "machines I use from here" (Other machines, with Add
+machine in its header), "this computer's own limits" (This computer, plain
+setting rows), and "who can come in" (Who can use this computer, with Connect
+a device in its header). Each machine is one tile: name and reach dot, how it
+is reached and its version, a busy-share meter with "N of M slots free",
+project chips. A machine outside the account shows that one fact and its
+Set up action at the tile's foot; a machine in the account keeps the account
+facts and Remove from your account in its menu, so a settled fact takes no
+space at rest. Connected devices are rows in one tile, set apart by space.
 
 ## Autosave on the OpenCode configuration pages
 

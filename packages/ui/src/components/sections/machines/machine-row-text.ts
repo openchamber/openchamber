@@ -58,8 +58,10 @@ export const machineDetails = (machine: Machine, t: Translate) => {
       ? t('settings.machines.slots.noneFree')
       : t(machine.slots.free === 1 ? 'settings.machines.slots.canRunOne' : 'settings.machines.slots.canRunMany', { count: machine.slots.free })
     : null;
+  const baseParts = [...words, machine.last?.version].filter(Boolean);
   return {
-    text: [...words, machine.last?.version, slots].filter(Boolean).join(' · '),
+    text: [...baseParts, slots].filter(Boolean).join(' · '),
+    compactText: baseParts.join(' · '),
     title: machine.routes.map((route) => `${t(routeWord(route))}: ${route.label}`).join('\n'),
   };
 };

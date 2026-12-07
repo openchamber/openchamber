@@ -10,7 +10,7 @@ import { MobileDraftsHerePicker } from './DraftsHerePicker';
 import { ProjectIcon, type DraftTargetProps } from './DraftTargetSelectors';
 
 export function MobileDraftTargetTriggers(
-    props: Pick<DraftTargetProps, 'selectedMachineId' | 'machineOptions' | 'selectedProject' | 'selectedDirectory' | 'selectedBranchLabel' | 'hasUncommittedChanges' | 'showBranchSelector' | 'theme'>
+    props: Pick<DraftTargetProps, 'selectedMachineId' | 'machineOptions' | 'selectedProject' | 'selectedDirectory' | 'selectedBranchLabel' | 'worktreeBranchOptions' | 'machineWorktreeOptions' | 'hasUncommittedChanges' | 'showBranchSelector' | 'theme'>
         & { onOpenPicker: (picker: 'machine' | 'project' | 'branch') => void },
 ) {
     const { t } = useI18n();
@@ -26,6 +26,7 @@ export function MobileDraftTargetTriggers(
         onOpenPicker,
     } = props;
     const selectedIsSpace = spaceIdOfLocation(selectedDirectory) !== null;
+    const selectedIsWorktree = selectedDirectory !== null && [...props.worktreeBranchOptions, ...(props.machineWorktreeOptions ?? [])].some((option) => option.value === selectedDirectory);
     const selectedMachineValue = selectedMachineId ?? LOCAL_MACHINE_ID;
     const selectedMachine = machineOptions.find((option) => option.id === selectedMachineValue) ?? null;
     const selectedMachineLabel = selectedMachine?.label ?? t('chat.chatInput.machines.thisComputer');
@@ -67,7 +68,7 @@ export function MobileDraftTargetTriggers(
                     className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-0.5 rounded-lg px-1.5 text-foreground/80 hover:bg-[var(--interactive-hover)]"
                     onClick={() => onOpenPicker('branch')}
                 >
-                    <Icon name={selectedIsSpace ? 'instance' : 'git-branch'} className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                    <Icon name={selectedIsSpace ? 'instance' : selectedIsWorktree ? 'worktree' : 'git-branch'} className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
                     {hasUncommittedChanges ? (
                         <span className="size-1.5 shrink-0 rounded-full bg-[var(--status-warning)]" aria-hidden="true" />
                     ) : null}

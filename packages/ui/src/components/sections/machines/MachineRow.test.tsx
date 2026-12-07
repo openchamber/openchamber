@@ -52,7 +52,8 @@ test('shows one row per project, the offline and revoked states with their actio
       projects: [{ directory: '/home/me/app', name: 'app', identity: 'github.com/acme/app', defaultBranch: 'main', worktrees: [] }],
       satellite: [{ identity: 'github.com/acme/app', files: [], state: 'ready', directory: '/home/me/app', fetchedAt: recent, error: null }],
     }));
-    expect(host.textContent).toContain('Over SSH · 2.9.0 · room for 4 more agent sessions');
+    expect(host.textContent).toContain('Over SSH · 2.9.0');
+    expect(host.textContent).toContain('Idle · up to 4 agents');
     expect(host.textContent).toContain('1 project ready');
     const expander = [...host.querySelectorAll('button')].find((item) => item.textContent?.includes('Workshop'));
     await act(async () => expander?.click());
@@ -82,17 +83,19 @@ test('shows one row per project, the offline and revoked states with their actio
     expect(button('Pair again')).toBeUndefined();
     await render(machine({}), null);
     expect(host.textContent).toContain('Not in your account');
-    await act(async () => button('Set up with your account')?.click());
+    await act(async () => button('Add to your account')?.click());
     expect(setup).toBe(1);
     await render(machine({ reach: 'unreachable' }), { siteUrl: 'https://account.example', hasKeys: true });
-    expect(host.textContent).toContain('In your account');
-    expect(host.textContent).toContain('Can read your synced data');
-    expect(button('Remove from your account…')).toBeDefined();
-    expect(button('Set up with your account')).toBeUndefined();
+    expect(host.textContent).not.toContain('Not in your account');
+    expect(button('Add to your account')).toBeUndefined();
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Actions for Workshop"]')?.click());
+    expect(document.body.textContent).toContain('In your account · Can read your synced data');
+    expect([...document.querySelectorAll('[role="menuitem"]')].some((item) => item.textContent === 'Remove from your account…')).toBe(true);
+    await act(async () => browser.document.dispatchEvent(new browser.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
 
     await render(machine({ linked: false, reach: 'unreachable', errorCode: 'account_access_revoked', error: 'Account access was revoked on this computer' }));
     expect(host.textContent).toContain("Workshop revoked this computer's access. To connect again, create a new link on Workshop.");
-    expect(host.textContent).toContain('Connected');
+    expect(host.querySelector('[aria-label="Connected"]')).not.toBeNull();
   } finally {
     await act(async () => root.unmount());
     browser.close();

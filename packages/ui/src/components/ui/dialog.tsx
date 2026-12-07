@@ -116,7 +116,7 @@ function DialogContent({
   const defaultInitialFocus = React.useCallback(() => {
     const popup = popupRef.current
     if (!popup || popup.contains(document.activeElement)) return true
-    return popup.querySelector<HTMLElement>(TEXT_ENTRY_SELECTOR) ?? popup
+    return [...popup.querySelectorAll<HTMLElement>(TEXT_ENTRY_SELECTOR)].find((field) => !field.closest('[inert], fieldset:disabled')) ?? popup
   }, [])
 
   return (

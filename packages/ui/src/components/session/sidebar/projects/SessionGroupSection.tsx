@@ -1,4 +1,5 @@
 import { DirectoryActionIndicator } from '../sessions/DirectoryActionIndicator';
+import { FolderFailureText } from '../list/FolderFailureText';
 import React from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import type { Session } from '@/lib/opencode/model';
@@ -734,9 +735,7 @@ function SessionGroupSectionBase(props: SessionGroupSectionProps): React.ReactNo
     <span className="inline-flex flex-wrap items-center gap-1.5">
       {bootstrapFailure === 'os-permission'
         ? t('sessions.sidebar.group.empty.permissionDenied')
-        : sessionListFailed
-          ? t('sessions.sidebar.group.empty.loadFailed')
-          : t('sessions.sidebar.group.empty.initializationFailed')}
+        : <FolderFailureText directory={failedBootstrapDirectory} fallbackKey={sessionListFailed ? 'sessions.sidebar.group.empty.loadFailed' : 'sessions.sidebar.group.empty.initializationFailed'} />}
       {canGrantBootstrapAccess ? (
         <Button
           variant="link"

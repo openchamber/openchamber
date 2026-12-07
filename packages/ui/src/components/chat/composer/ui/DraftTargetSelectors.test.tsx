@@ -19,7 +19,7 @@ const project: DraftTargetProject = { id: 'p1', path: '/repo', label: 'repo', ki
 
 const renderBranchSheet = (onCreateCustomWorktree?: () => void) => renderSheet('branch', onCreateCustomWorktree);
 
-const renderSheet = async (openPicker: 'project' | 'branch', onCreateCustomWorktree?: () => void, onDirectoryChange = (_directory: string) => {}) => {
+const renderSheet = async (openPicker: 'project' | 'branch' | 'machine', onCreateCustomWorktree?: () => void, onDirectoryChange = (_directory: string) => {}) => {
     const win = new Window({ url: 'http://localhost' });
     const values = {
         window: win,
@@ -48,6 +48,8 @@ const renderSheet = async (openPicker: 'project' | 'branch', onCreateCustomWorkt
                 projectRootBranchOption={{ value: '/repo', label: 'main' }}
                 worktreeBranchOptions={[]}
                 spaceBranchOptions={[]} machineBranchOptions={[{ value: '/nodes/f0f00f5875a1/repo', label: 'island' }]}
+                machineOptions={[{ id: 'local', label: 'This computer', isLocal: true }, { id: 'f0f00f5875a1', label: 'island' }]}
+                onMachineChange={() => {}}
                 branchItems={[{ value: '/repo', label: 'main' }]}
                 showBranchSelector
                 onProjectChange={() => {}}
@@ -94,7 +96,7 @@ describe('draft machine targets', () => {
         const requested = new Promise<unknown>((resolve) => { recordBody = resolve; });
         let answerPreview!: (response: Response) => void;
         const answer = new Promise<Response>((resolve) => { answerPreview = resolve; });
-        const { root, button } = await renderSheet('branch', undefined, (directory) => selected.push(directory));
+        const { root, button } = await renderSheet('machine', undefined, (directory) => selected.push(directory));
         try {
             useConfigStore.setState({ currentProviderId: 'test-provider', currentModelId: 'test-model' });
             useSessionUIStore.setState({ newSessionDraft: { ...previousDraft, open: true, directoryOverride: '/repo' } });
@@ -103,7 +105,7 @@ describe('draft machine targets', () => {
                 recordBody(JSON.parse(String(init?.body)));
                 return answer;
             };
-            const auto = button('Auto machine selection');
+            const auto = button('Least busy machine');
             expect(auto).not.toBeNull();
             await act(async () => { auto?.click(); });
             expect(await requested).toEqual({ directory: '/repo', model: 'test-provider/test-model' });
@@ -134,13 +136,12 @@ describe('draft machine targets', () => {
         await act(async () => root.render(
             <I18nProvider>
                 <MobileDraftTargetSheets
-                    projects={[project]} selectedProject={project} selectedDirectory="/repo" selectedBranchLabel="main" selectedBranchIsKnown
+                    projects={[project]} selectedProject={project} selectedDirectory={machineRoot} selectedBranchLabel="island" selectedBranchIsKnown
                     hasUncommittedChanges={false} projectRootBranchOption={{ value: '/repo', label: 'main' }} worktreeBranchOptions={[]} spaceBranchOptions={[]}
-                    machineBranchOptions={[
-                        { value: machineRoot, label: 'island', startsInWorktree: true },
-                        { value: '/nodes/0123456789ab/home/me/app', label: 'attic', unavailable: true },
-                        { value: '/nodes/abcdef012345/home/me/app', label: 'workshop' },
-                    ]}
+                    selectedMachineId="f0f00f5875a1"
+                    machineOptions={[{ id: 'local', label: 'This computer', isLocal: true }, { id: 'f0f00f5875a1', label: 'island' }]}
+                    onMachineChange={() => {}}
+                    machineBranchOptions={[{ value: machineRoot, label: 'island', startsInWorktree: true }]}
                     machineWorktreeOptions={[{ value: `${machineRoot}-fix`, label: 'fix-login', root: machineRoot }]}
                     onCreateMachineWorktree={(target, kind) => { created.push(`${kind}:${target}`); }}
                     branchItems={[{ value: '/repo', label: 'main' }]} showBranchSelector
@@ -152,11 +153,9 @@ describe('draft machine targets', () => {
         const button = (label: string) => [...document.body.querySelectorAll('button')].find((node) => node.textContent?.trim() === label) ?? null;
         try {
             expect(document.body.textContent).toContain('Starts in a new worktree on island');
-            expect(document.body.textContent).not.toContain('Starts in a new worktree on workshop');
-            expect(button('Quick worktree on attic')).toBeNull();
             await act(async () => { button('fix-login')?.click(); });
-            await act(async () => { button('Quick worktree on island')?.click(); });
-            await act(async () => { button('New worktree on island…')?.click(); });
+            await act(async () => { button('Quick worktree')?.click(); });
+            await act(async () => { button('New worktree…')?.click(); });
             expect(chosen).toEqual([`${machineRoot}-fix`]);
             expect(created).toEqual([`quick:${machineRoot}`, `custom:${machineRoot}`]);
             expect(pickerOpen).toBeNull();

@@ -1,7 +1,7 @@
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
+import { SETTINGS_NUMBER_INPUT_CLASS } from '@/components/sections/shared/SettingsSection';
 import { Button } from '@/components/ui/button';
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
@@ -26,15 +26,15 @@ import { browserCanOpen, machineDetails, machineNotice, visibleProjects } from '
 import { satelliteSummaryOf, satelliteTone } from './satellite-readiness';
 import { SatelliteProjects } from './SatelliteProjects';
 import { AccountWindowNotice } from './AccountWindowNotice';
-import { MachineAccountFacts, type MachineAccount } from './MachineAccountFacts';
+import { MachineAccountMenuItems, MachineAccountNotice, type MachineAccount } from './MachineAccountFacts';
 import type { AccountWindowAction } from './useAccountWindows';
 
-const reachTone = {
-  online: 'bg-[var(--status-success-background)] text-[var(--status-success-text)]',
-  checking: 'bg-[var(--status-info-background)] text-[var(--status-info-text)]',
-  unreachable: 'bg-[var(--status-error-background)] text-[var(--status-error-text)]',
-  needs_update: 'bg-[var(--status-warning-background)] text-[var(--status-warning-text)]',
-  refused: 'bg-[var(--status-error-background)] text-[var(--status-error-text)]',
+const reachDot = {
+  online: 'bg-[var(--status-success)]',
+  checking: 'bg-[var(--status-info)]',
+  unreachable: 'bg-[var(--status-error)]',
+  needs_update: 'bg-[var(--status-warning)]',
+  refused: 'bg-[var(--status-error)]',
 } satisfies Record<Machine['reach'], string>;
 
 export interface MachineWindowControls {
@@ -58,9 +58,10 @@ interface MachineRowProps {
   onPairAgain?: () => void;
   accountWindow?: AccountWindowAction | null;
   account?: MachineAccount | null;
+  accountPending?: boolean;
 }
 
-export function MachineRow({ machine, controls = [], onChange, onSetUpAccount, onPairAgain, accountWindow, account }: MachineRowProps) {
+export function MachineRow({ machine, controls = [], onChange, onSetUpAccount, onPairAgain, accountWindow, account, accountPending = false }: MachineRowProps) {
   const { t } = useI18n();
   const { isMobile } = useDeviceInfo();
   const [dialog, setDialog] = React.useState<'rename' | 'remove' | 'slots' | null>(null);
@@ -93,7 +94,7 @@ export function MachineRow({ machine, controls = [], onChange, onSetUpAccount, o
   const canOpenHere = openUrl !== undefined && browserCanOpen(openUrl, globalThis.location?.hostname ?? '');
   const online = hub?.reach === 'online';
   const hubDetails = hub ? machineDetails(hub, t) : null;
-  const details = hubDetails?.text ?? controls.map((entry) => entry.address).join(' · ');
+  const details = hubDetails?.compactText ?? controls.map((entry) => entry.address).join(' · ');
   const notice = machineNotice(machine);
   const noticeKey = notice === 'revoked'
     ? (fromAccount ? 'machineWork.accountMachines.refused' : 'settings.machines.revoked')
@@ -176,53 +177,45 @@ export function MachineRow({ machine, controls = [], onChange, onSetUpAccount, o
     }
   };
 
-  const summary = (
-    <span className="min-w-0 flex-1 space-y-0.5">
-      <span className="flex items-center gap-2">
-        <span dir="auto" className="truncate typography-ui-label" title={displayName}>{displayName}</span>
-        <span className={cn('shrink-0 rounded px-1.5 typography-micro', reachTone[reach])}>{reachText}</span>
-        {controls.some((entry) => entry.isDefault) && <span className="shrink-0 typography-micro text-muted-foreground">{t('desktopHostSwitcher.header.default')}</span>}
-        {satelliteSummary && (
-          <span className={cn('shrink-0 rounded px-1.5 typography-micro', satelliteTone[satelliteSummary])}>
-            {satelliteSummary === 'ready'
-              ? t(hub?.satellite.length === 1 ? 'settings.machines.satellite.readyOne' : 'settings.machines.satellite.readyMany', { count: hub?.satellite.length ?? 0 })
-              : satelliteSummary === 'removing' || satelliteSummary === 'sending_files' || satelliteSummary === 'files_refused'
-                ? t(`settings.machines.satellite.state.${satelliteSummary}`)
-                : t(`settings.machines.satellite.summary.${satelliteSummary}`)}
-          </span>
-        )}
-      </span>
-      {(details || error?.text) && (
-        <span className="block truncate typography-meta text-muted-foreground" title={hubDetails?.title || details}>
-          {error?.text && <span className="text-[var(--status-error-text)]" dir="auto">{error.text}{details && ' · '}</span>}
-          <bdi>{details}</bdi>
-        </span>
-      )}
-      {machine?.removal === 'pending' && <span dir="auto" className="block typography-meta text-[var(--status-warning-text)]">{t('settings.machines.removalPending', { name: displayName })}</span>}
-      {sshNotConnected && <span dir="auto" className="block typography-meta text-[var(--status-warning-text)]">{t('settings.machines.connectForSessions')}</span>}
-      {needsUpdate && <span dir="auto" className="block typography-meta text-[var(--status-warning-text)]">{t('settings.machines.updateForSessions', { name: displayName })}</span>}
-      {error?.diagnostic && <span className="block truncate typography-meta text-muted-foreground" dir="ltr" title={error.diagnostic}>{error.diagnostic}</span>}
-      <AccountWindowNotice action={accountWindow} name={displayName} />
-    </span>
-  );
+  const visibleLinkedCheckouts = Array.from(checkoutByDirectory).filter(([directory]) => !keptDirectories.has(normalizePath(machinePathOf(directory))));
+  const visibleUnlinkedProjects = projects.filter((project) => !linkedProjectPaths.has(normalizePath(project.directory)));
+  const hasVisibleProjects = visibleLinkedCheckouts.length > 0 || visibleUnlinkedProjects.length > 0;
+  const slots = online ? hub?.slots : undefined;
 
   return (
-    <Collapsible>
-      <div className="flex min-h-11 items-center gap-2 py-1.5">
-        {expandable ? (
-          <CollapsibleTrigger className="group min-w-0 flex-1 justify-start gap-2 px-0 py-0 text-start hover:bg-transparent">
-            <Icon name="arrow-right-s" className="size-4 shrink-0 text-muted-foreground group-data-[panel-open]:rotate-90 rtl:group-data-[panel-open]:-rotate-90" />
-            {summary}
-          </CollapsibleTrigger>
-        ) : (
-          <>
+    <div className="oc-tile flex min-w-0 flex-col gap-3 rounded-xl p-3.5">
+      <div className="flex items-start gap-2">
+        <div className="min-w-0 flex-1 space-y-0.5">
+          <div className="flex min-h-7 min-w-0 items-center gap-1.5">
             <Icon name="server" className="size-4 shrink-0 text-muted-foreground" />
-            {summary}
-          </>
-        )}
+            <span dir="auto" className="truncate typography-ui-label font-medium" title={displayName}>{displayName}</span>
+            <span className={cn('size-1.5 shrink-0 rounded-full', reachDot[reach])} title={reachText} role="img" aria-label={reachText} />
+            {controls.some((entry) => entry.isDefault) && <span className="shrink-0 typography-micro text-muted-foreground">{t('desktopHostSwitcher.header.default')}</span>}
+            {satelliteSummary && (
+              <span className={cn('shrink-0 rounded-full px-1.5 py-0.5 typography-micro font-medium', satelliteTone[satelliteSummary])}>
+                {satelliteSummary === 'ready'
+                  ? t(hub?.satellite.length === 1 ? 'settings.machines.satellite.readyOne' : 'settings.machines.satellite.readyMany', { count: hub?.satellite.length ?? 0 })
+                  : satelliteSummary === 'removing' || satelliteSummary === 'sending_files' || satelliteSummary === 'files_refused'
+                    ? t(`settings.machines.satellite.state.${satelliteSummary}`)
+                    : t(`settings.machines.satellite.summary.${satelliteSummary}`)}
+              </span>
+            )}
+          </div>
+          {(details || error?.text) && (
+            <div className="truncate typography-meta text-muted-foreground" title={hubDetails?.title || details}>
+              {error?.text && <span className="text-[var(--status-error-text)]" dir="auto">{error.text}{details && ' · '}</span>}
+              <bdi>{details}</bdi>
+            </div>
+          )}
+          {machine?.removal === 'pending' && <div dir="auto" className="typography-meta text-[var(--status-warning-text)]">{t('settings.machines.removalPending', { name: displayName })}</div>}
+          {sshNotConnected && <div dir="auto" className="typography-meta text-[var(--status-warning-text)]">{t('settings.machines.connectForSessions')}</div>}
+          {needsUpdate && <div dir="auto" className="typography-meta text-[var(--status-warning-text)]">{t('settings.machines.updateForSessions', { name: displayName })}</div>}
+          {error?.diagnostic && <div className="truncate typography-micro text-muted-foreground" dir="ltr" title={error.diagnostic}>{error.diagnostic}</div>}
+          <AccountWindowNotice action={accountWindow} name={displayName} />
+        </div>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button type="button" size={isMobile ? 'icon' : 'xs'} variant="ghost" disabled={busy} aria-label={t('settings.machines.actions', { name: displayName })}>
+            <Button type="button" size={isMobile ? 'icon' : 'xs'} variant="ghost" className="-me-1.5 shrink-0" disabled={busy} aria-label={t('settings.machines.actions', { name: displayName })}>
               <Icon name="more" className="size-4" />
             </Button>
           </DropdownMenuTrigger>
@@ -285,6 +278,8 @@ export function MachineRow({ machine, controls = [], onChange, onSetUpAccount, o
             {openUrl && (canOpenHere
               ? <DropdownMenuItem onClick={() => void openExternalUrl(openUrl)}>{t('settings.machines.openTab')}</DropdownMenuItem>
               : <DropdownMenuItem disabled>{t('settings.machines.openTabUnavailable', { name: displayName })}</DropdownMenuItem>)}
+            {account && <DropdownMenuSeparator />}
+            <MachineAccountMenuItems account={account} />
             <DropdownMenuSeparator />
             <DropdownMenuItem className="text-destructive focus:text-destructive" onClick={() => setDialog('remove')}>
               {t('settings.machines.remove')}
@@ -292,9 +287,8 @@ export function MachineRow({ machine, controls = [], onChange, onSetUpAccount, o
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
-      {account !== undefined && <div className="ps-6"><MachineAccountFacts account={account} onSetUp={onSetUpAccount} /></div>}
       {notice && (
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 ps-6 pb-1.5">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <span dir="auto" className="typography-meta text-[var(--status-error-text)]">
             {notice === 'account-access-revoked'
               ? t('settings.machines.error.account_access_revoked', { machine: displayName })
@@ -310,34 +304,44 @@ export function MachineRow({ machine, controls = [], onChange, onSetUpAccount, o
           )}
         </div>
       )}
-      {expandable && hub && (
-        <CollapsibleContent className="space-y-1.5 pb-2 ps-6">
-          {hub.projects !== null && projects.length === 0 && checkoutByDirectory.size === 0 && hub.satellite.length === 0 && <p className="typography-meta text-muted-foreground">{t('settings.machines.projects.empty')}</p>}
-          {Array.from(checkoutByDirectory, ([directory, project]) => !keptDirectories.has(normalizePath(machinePathOf(directory))) && (
-            <Button key={directory} type="button" size="xs" variant="ghost" className="max-w-full justify-start gap-1.5" onClick={() => revealMachineCheckout(project.id, directory)}>
-              <Icon name="folders" className="size-3 shrink-0" />
+      {slots && <SlotMeter slots={slots} />}
+      {expandable && hub && hasVisibleProjects && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {visibleLinkedCheckouts.map(([directory, project]) => (
+            <button
+              key={directory}
+              type="button"
+              className="oc-tile-inset inline-flex h-6 max-w-full cursor-pointer items-center gap-1.5 rounded-md px-2 typography-meta text-foreground hover:text-foreground/80"
+              onClick={() => revealMachineCheckout(project.id, directory)}
+            >
+              <Icon name="folder" className="size-3.5 shrink-0 text-muted-foreground" />
               <span dir="auto" className="truncate">{getProjectLabel(project, null)}</span>
-            </Button>
+            </button>
           ))}
-          {projects.filter((project) => !linkedProjectPaths.has(normalizePath(project.directory))).map((project) => (
-            <div key={project.directory} className="flex items-baseline gap-2">
-              <span dir="auto" title={project.name} className="truncate typography-ui-label">{project.name}</span>
-              {project.identity && <span dir="auto" title={project.identity} className="truncate typography-meta text-muted-foreground">{project.identity}</span>}
-            </div>
+          {visibleUnlinkedProjects.map((project) => (
+            <span
+              key={project.directory}
+              title={project.identity ?? project.name}
+              className="oc-tile-inset inline-flex h-6 max-w-full items-center gap-1.5 rounded-md px-2 typography-meta text-muted-foreground"
+            >
+              <Icon name="folder" className="size-3.5 shrink-0" />
+              <span dir="auto" className="truncate">{project.name}</span>
+            </span>
           ))}
-          <SatelliteProjects machine={hub} onChange={onChange} />
-        </CollapsibleContent>
+        </div>
       )}
+      {expandable && hub && <SatelliteProjects machine={hub} onChange={onChange} />}
+      <MachineAccountNotice account={account} pending={accountPending} onSetUp={onSetUpAccount} />
       <Dialog open={dialog !== null} onOpenChange={(open) => { if (!open && !busy) setDialog(null); }}>
         <DialogContent className="sm:max-w-md" showCloseButton={!busy}>
           <DialogHeader>
             <DialogTitle>{dialog === 'remove' ? t('settings.machines.removeTitle', { name: displayName }) : dialog === 'slots' ? t('settings.machines.slotsEditTitle', { name: displayName }) : t('settings.machines.rename')}</DialogTitle>
             {dialog === 'remove' && <DialogDescription>{t(primary ? 'settings.machines.removeDescriptionWindow' : 'settings.machines.removeDescription')}</DialogDescription>}
-            {dialog === 'slots' && <DialogDescription>{t('settings.machines.slots.info')}</DialogDescription>}
+            {dialog === 'slots' && <DialogDescription>{t('settings.machines.slotsEditInfo', { name: displayName })}</DialogDescription>}
           </DialogHeader>
           <form className="space-y-4" onSubmit={submit}>
             {dialog === 'slots' && (
-              <NumberInput value={slotCount} min={1} max={64} disabled={busy} aria-label={t('settings.machines.slots.labelPlain')} onValueChange={(value) => setSlotCount(Math.round(value))} />
+              <NumberInput value={slotCount} min={1} max={64} disabled={busy} aria-label={t('settings.machines.slots.labelPlain')} className={SETTINGS_NUMBER_INPUT_CLASS} onValueChange={(value) => setSlotCount(Math.round(value))} />
             )}
             {dialog === 'rename' && (
               <Input value={name} onChange={(event) => setName(event.target.value)} aria-label={t('settings.machines.name')} maxLength={80} required disabled={busy} />
@@ -351,6 +355,22 @@ export function MachineRow({ machine, controls = [], onChange, onSetUpAccount, o
           </form>
         </DialogContent>
       </Dialog>
-    </Collapsible>
+    </div>
+  );
+}
+
+function SlotMeter({ slots }: { slots: NonNullable<Machine['slots']> }) {
+  const { t } = useI18n();
+  if (slots.busy === 0) {
+    return <div className="typography-meta text-muted-foreground">{t('settings.machines.slots.idle', { total: slots.total })}</div>;
+  }
+  const busyShare = Math.min(1, slots.busy / slots.total);
+  return (
+    <div className="flex items-center gap-2 typography-meta text-muted-foreground">
+      <span className="oc-tile-inset relative h-1.5 w-16 shrink-0 overflow-hidden rounded-full" aria-hidden="true">
+        <span className="absolute inset-y-0 start-0 w-full origin-left rounded-full bg-[var(--status-info)] rtl:origin-right" style={{ transform: `scaleX(${busyShare})` }} />
+      </span>
+      <span className="tabular-nums">{t('settings.machines.slots.running', { busy: slots.busy, total: slots.total })}</span>
+    </div>
   );
 }

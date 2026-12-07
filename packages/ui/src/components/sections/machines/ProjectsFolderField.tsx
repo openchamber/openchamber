@@ -16,7 +16,7 @@ export function ProjectsFolderField() {
         dir="ltr"
         maxLength={4096}
         aria-label={t('settings.machines.projectsFolder.label')}
-        className="w-full max-w-[24rem]"
+        className="w-full"
         onChange={(event) => setValue(event.target.value)}
         onBlur={() => void save()}
         onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur(); }}

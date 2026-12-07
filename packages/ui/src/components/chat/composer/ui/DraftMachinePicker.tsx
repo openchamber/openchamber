@@ -24,6 +24,7 @@ interface DraftMachinePickerProps {
     selectedValue: string;
     selectedLabel: string;
     selectedUnavailable?: boolean;
+    labelClassName: string;
     open: boolean;
     onOpenChange: (open: boolean, isKeydown: boolean) => void;
     onSelect: (machineId: string) => void;
@@ -37,6 +38,7 @@ export function DraftMachinePicker({
     selectedValue,
     selectedLabel,
     selectedUnavailable,
+    labelClassName,
     open,
     onOpenChange,
     onSelect,
@@ -65,10 +67,10 @@ export function DraftMachinePicker({
                         ref={triggerRef}
                         onKeyDown={onKeyDown}
                         aria-label={selectedLabel}
-                        className="h-7 min-w-0 w-fit max-w-[14rem] overflow-hidden bg-transparent dark:bg-transparent shadow-none px-1.5 hover:[background-image:none] data-[popup-open]:[background-image:none]"
+                        className="h-7 w-fit shrink-0 overflow-hidden bg-transparent dark:bg-transparent shadow-none px-1.5 hover:[background-image:none] data-[popup-open]:[background-image:none]"
                     >
                         <Icon name="server" className="size-3.5 shrink-0 text-muted-foreground" />
-                        <span className="hidden @[460px]/draft-targets:inline truncate">{selectedLabel}</span>
+                        <span dir="auto" data-fit-label="machine" className={labelClassName}>{selectedLabel}</span>
                         {selectedUnavailable ? (
                             <Icon name="alert" className="size-3.5 shrink-0 text-[var(--status-warning)]" aria-hidden={false} aria-label={t('chat.chatInput.machines.unavailable', { machine: selectedLabel })} role="img" />
                         ) : null}
@@ -219,7 +221,7 @@ export function DraftRemoteBranchContent({
                         {worktrees.map((worktree) => (
                             <SelectItem key={worktree.value} value={worktree.value} className="max-w-[24rem] truncate">
                                 <span className="inline-flex min-w-0 items-center gap-1.5">
-                                    <Icon name="git-branch" className="size-3.5 shrink-0 text-muted-foreground" />
+                                    <Icon name="worktree" className="size-3.5 shrink-0 text-muted-foreground" />
                                     <span dir="auto" className="truncate">{worktree.label}</span>
                                 </span>
                             </SelectItem>
@@ -233,7 +235,7 @@ export function DraftRemoteBranchContent({
 
 interface MobileDraftRemoteBranchSectionsProps extends DraftRemoteBranchContentProps {
     query: string;
-    renderRow: (value: string, label: React.ReactNode, key?: string, icon?: 'git-branch') => React.ReactNode;
+    renderRow: (value: string, label: React.ReactNode, key?: string, icon?: 'git-branch' | 'worktree') => React.ReactNode;
 }
 
 export function MobileDraftRemoteBranchSections({
@@ -274,13 +276,13 @@ export function MobileDraftRemoteBranchSections({
                         <MobileSheetRow icon="flashlight" onClick={() => { onClose(); onCreateWorktree(remoteRoot, 'quick'); }}>
                             {t('chat.chatInput.worktreeQuick')}
                         </MobileSheetRow>
-                        <MobileSheetRow icon="git-branch" onClick={() => { onClose(); onCreateWorktree(remoteRoot, 'custom'); }}>
+                        <MobileSheetRow icon="worktree" onClick={() => { onClose(); onCreateWorktree(remoteRoot, 'custom'); }}>
                             {t('chat.chatInput.worktreeCustom')}
                         </MobileSheetRow>
                     </>
                 ) : null}
                 {rankByQuery(worktrees, query, (option) => [option.label])
-                    .map((option) => renderRow(option.value, option.label, undefined, 'git-branch'))}
+                    .map((option) => renderRow(option.value, option.label, undefined, 'worktree'))}
             </MobileSheetSection>
         </>
     );

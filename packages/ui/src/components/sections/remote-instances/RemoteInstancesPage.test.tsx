@@ -106,7 +106,7 @@ for (const status of ['wrong-service', 'incompatible'] as const) {
     expect(directOptions).toHaveLength(1);
     expect(directOptions[0]).toMatchObject({ expectedServerId: host.relay!.serverId, clientToken: host.clientToken });
     expect(relayCalls).toBe(1);
-    expect(document.body.textContent).toContain('Connected');
+    expect(document.body.querySelector('[aria-label="Connected"]')).not.toBeNull();
     expect(document.body.textContent).not.toContain(status === 'wrong-service' ? 'Wrong service' : 'Incompatible');
   });
 }
