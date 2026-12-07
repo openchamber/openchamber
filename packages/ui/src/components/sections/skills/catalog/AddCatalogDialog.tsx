@@ -21,9 +21,11 @@ import { Icon } from "@/components/icon/Icon";
 import { SettingsInfoHint } from '@/components/sections/shared/SettingsInfoHint';
 
 import { isVSCodeRuntime } from '@/lib/desktop';
-import { loadDesktopSettings, updateDesktopSettings } from '@/lib/persistence';
+import { readCatalogSettings, readRemoteCatalogIdentities, writeCatalogSettings } from './catalogSettings';
+import { SettingsDirectoryContext } from '@/hooks/useSettingsDirectory';
+import { nodeIdOfLocation } from '@/lib/locations/location';
 import type { SkillCatalogConfig } from '@/lib/desktop';
-import { useSkillsCatalogStore } from '@/stores/useSkillsCatalogStore';
+import { useCatalogStore as useSkillsCatalogStore } from './settingsCatalogStore';
 import { useGitIdentitiesStore } from '@/stores/useGitIdentitiesStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { useI18n } from '@/lib/i18n';
@@ -69,12 +71,15 @@ interface AddCatalogDialogProps {
 export const AddCatalogDialog: React.FC<AddCatalogDialogProps> = ({ open, onOpenChange, catalogId = null }) => {
   const { t } = useI18n();
   const descriptorOf = useSourceControlDescriptorOf();
+  const directory = React.useContext(SettingsDirectoryContext);
+  const remote = nodeIdOfLocation(directory);
   const scanRepo = useSkillsCatalogStore((s) => s.scanRepo);
   const loadCatalog = useSkillsCatalogStore((s) => s.loadCatalog);
   const loadSource = useSkillsCatalogStore((s) => s.loadSource);
   const setSelectedSource = useSkillsCatalogStore((s) => s.setSelectedSource);
   const isScanning = useSkillsCatalogStore((s) => s.isScanning);
   const gitIdentityProfiles = useGitIdentitiesStore((s) => s.profiles);
+  const [remoteIdentities, setRemoteIdentities] = React.useState<Awaited<ReturnType<typeof readRemoteCatalogIdentities>>>([]);
   const loadGitIdentityProfiles = useGitIdentitiesStore((s) => s.loadProfiles);
 
   const [label, setLabel] = React.useState('');
@@ -107,11 +112,19 @@ export const AddCatalogDialog: React.FC<AddCatalogDialogProps> = ({ open, onOpen
     setScanCount(null);
     setScanOk(false);
     setGitIdentityId(null);
-    void loadGitIdentityProfiles();
+    if (!remote) void loadGitIdentityProfiles();
+    else if (directory) {
+      setRemoteIdentities([]);
+      void readRemoteCatalogIdentities(directory).then((identities) => {
+        if (identityLoadRequestIdRef.current === identityLoadRequestId) setRemoteIdentities(identities);
+      }).catch(() => {
+        if (identityLoadRequestIdRef.current === identityLoadRequestId) toast.error(t('common.unavailable'));
+      });
+    }
 
     setExistingCatalogs(null);
     void (async () => {
-      const settings = await loadDesktopSettings();
+      const settings = await readCatalogSettings(directory);
       if (identityLoadRequestIdRef.current !== identityLoadRequestId) return;
       const catalogs = settings ? settings.skillCatalogs ?? [] : null;
       setExistingCatalogs(catalogs);
@@ -129,18 +142,18 @@ export const AddCatalogDialog: React.FC<AddCatalogDialogProps> = ({ open, onOpen
       identityLoadRequestIdRef.current += 1;
       scanRequestIdRef.current += 1;
     };
-  }, [open, catalogId, loadGitIdentityProfiles]);
+  }, [open, catalogId, loadGitIdentityProfiles, directory, remote, t]);
 
   const availableIdentities = React.useMemo(
-    () => gitIdentityProfiles.filter(signsInOnItsOwn),
-    [gitIdentityProfiles],
+    () => remote ? remoteIdentities : gitIdentityProfiles.filter(signsInOnItsOwn),
+    [gitIdentityProfiles, remote, remoteIdentities],
   );
   const selectedIdentityValue = !gitIdentityId
     || gitIdentityId === GLOBAL_IDENTITY_ID
-    || gitIdentityProfiles.some((profile) => profile.id === gitIdentityId && identityTransport(profile) === 'system')
+    || (!remote && gitIdentityProfiles.some((profile) => profile.id === gitIdentityId && identityTransport(profile) === 'system'))
     ? 'none'
     : gitIdentityId;
-  const selectedIdentity = gitIdentityProfiles.find((identity) => identity.id === selectedIdentityValue);
+  const selectedIdentity = (remote ? remoteIdentities : gitIdentityProfiles).find((identity) => identity.id === selectedIdentityValue);
   const showIdentityPicker = (availableIdentities.length > 0 || selectedIdentityValue !== 'none') && !isVSCodeRuntime();
 
   const isDuplicate = React.useMemo(() => {
@@ -190,7 +203,7 @@ export const AddCatalogDialog: React.FC<AddCatalogDialogProps> = ({ open, onOpen
 
         if (!showIdentityPicker) {
           toast.error(t('settings.skills.catalog.add.toast.privateRepoNoIdentity'), {
-            action: {
+            action: remote ? undefined : {
               label: t('settings.skills.catalog.add.toast.setUpIdentity'),
               onClick: () => {
                 onOpenChange(false);
@@ -269,7 +282,7 @@ export const AddCatalogDialog: React.FC<AddCatalogDialogProps> = ({ open, onOpen
       : [...existingCatalogs, next];
 
     try {
-      const saved = await updateDesktopSettings({ skillCatalogs: updated });
+      const saved = await writeCatalogSettings(updated, directory);
       if (!saved.ok) {
         throw new Error(t('settings.skills.catalog.add.toast.saveFailed'));
       }
@@ -363,7 +376,7 @@ export const AddCatalogDialog: React.FC<AddCatalogDialogProps> = ({ open, onOpen
                     <SelectItem key={identity.id} value={identity.id}>
                       {identity.transport === 'ssh'
                         ? <Icon name="key" className="size-4" />
-                        : <ProviderIcon descriptor={descriptorOf(identity.account?.provider)} className="size-4" />}
+                        : <ProviderIcon descriptor={descriptorOf('account' in identity ? identity.account?.provider : undefined)} className="size-4" />}
                       <span className="flex min-w-0 flex-col">
                         <span className="typography-ui-label text-foreground">{identity.name}</span>
                         <span className="typography-meta text-muted-foreground">

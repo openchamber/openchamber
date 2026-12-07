@@ -17,7 +17,7 @@ test("credential writes go to the location the integration list is read from", (
 test("a page that names its project writes credentials there, whatever project the chat is in", () => {
   opencodeClient.setDirectory("/repo/chat-project")
   expect(getIntegrationClient("/repo/settings-project")).toBe(opencodeClient.getScopedSdkClient("/repo/settings-project"))
-  expect(getIntegrationClient(null)).toBe(opencodeClient.getScopedSdkClient("/repo/chat-project"))
+  expect(getIntegrationClient(null)).toBe(opencodeClient.getScopedSdkClient(null))
 })
 
 test("without a current directory, credential writes stay unscoped like the list read", () => {

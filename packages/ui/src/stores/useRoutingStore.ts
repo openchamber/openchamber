@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { captureRuntimeInstance } from '@/lib/runtime-switch';
 import {
   clearCustomEndpoint,
   clearGeminiKey,
@@ -49,9 +50,23 @@ interface RoutingStoreState extends RoutingState {
   clearCustomEndpoint: () => Promise<void>;
 }
 
-let loadGeneration = 0;
-
-export const useRoutingStore = create<RoutingStoreState>()((set, get) => ({
+export function createRoutingStore(directory?: string) {
+  let loadGeneration = 0;
+  let runtimeGeneration = 0;
+  let writeQueue = Promise.resolve();
+  return create<RoutingStoreState>()((set, get) => {
+  const mutate = (request: () => Promise<RoutingState>) => {
+    const runtime = runtimeGeneration;
+    const runtimeActive = captureRuntimeInstance();
+    const write = writeQueue.then(async () => {
+      if (runtime !== runtimeGeneration || !runtimeActive()) throw new Error('The selected server changed.');
+      const state = await request();
+      if (runtime === runtimeGeneration && runtimeActive()) get().applyState(state);
+    });
+    writeQueue = write.catch(() => {});
+    return write;
+  };
+  return ({
   ...ROUTING_UNAVAILABLE,
   loaded: false,
   loadError: null,
@@ -60,7 +75,7 @@ export const useRoutingStore = create<RoutingStoreState>()((set, get) => ({
   load: async () => {
     const generation = ++loadGeneration;
     try {
-      const state = await fetchRoutingState();
+      const state = await fetchRoutingState(directory);
       if (generation !== loadGeneration) return;
       set({ ...state, loaded: true, loadError: null });
     } catch (error) {
@@ -70,11 +85,14 @@ export const useRoutingStore = create<RoutingStoreState>()((set, get) => ({
   },
 
   resetForRuntime: () => {
+    runtimeGeneration += 1;
+    writeQueue = Promise.resolve();
     loadGeneration += 1;
     set({ ...ROUTING_UNAVAILABLE, loaded: false, loadError: null, decisions: {} });
   },
 
   applyState: (state) => {
+    loadGeneration += 1;
     set({ ...state, loaded: true, loadError: null });
   },
 
@@ -88,53 +106,37 @@ export const useRoutingStore = create<RoutingStoreState>()((set, get) => ({
   },
 
   saveConfig: async (config) => {
-    const generation = loadGeneration;
-    const state = await saveRoutingConfig(config);
-    if (generation === loadGeneration) get().applyState(state);
+    if (directory) throw new Error('Routing configuration belongs to the connected server');
+    await mutate(() => saveRoutingConfig(config));
   },
 
-  setToken: async (token) => {
-    const generation = loadGeneration;
-    const state = await saveRoutingToken(token);
-    if (generation === loadGeneration) get().applyState(state);
-  },
+  setToken: (token) => mutate(() => saveRoutingToken(token, directory)),
+  clearToken: () => mutate(() => clearRoutingToken(directory)),
+  setGeminiKey: (key) => mutate(() => saveGeminiKey(key, directory)),
+  clearGeminiKey: () => mutate(() => clearGeminiKey(directory)),
+  setClassifierSource: (source) => mutate(() => saveClassifierSource(source, directory)),
+  setCustomEndpoint: (endpoint) => mutate(() => saveCustomEndpoint(endpoint, directory)),
+  clearCustomEndpoint: () => mutate(() => clearCustomEndpoint(directory)),
+  });
+  });
+}
 
-  clearToken: async () => {
-    const generation = loadGeneration;
-    const state = await clearRoutingToken();
-    if (generation === loadGeneration) get().applyState(state);
-  },
+export const useRoutingStore = createRoutingStore();
 
-  setGeminiKey: async (key) => {
-    const generation = loadGeneration;
-    const state = await saveGeminiKey(key);
-    if (generation === loadGeneration) get().applyState(state);
-  },
+const machineStores = new Map<string, typeof useRoutingStore>();
+let currentRuntime = captureRuntimeInstance();
 
-  clearGeminiKey: async () => {
-    const generation = loadGeneration;
-    const state = await clearGeminiKey();
-    if (generation === loadGeneration) get().applyState(state);
-  },
-
-  setClassifierSource: async (source) => {
-    const generation = loadGeneration;
-    const state = await saveClassifierSource(source);
-    if (generation === loadGeneration) get().applyState(state);
-  },
-
-  setCustomEndpoint: async (endpoint) => {
-    const generation = loadGeneration;
-    const state = await saveCustomEndpoint(endpoint);
-    if (generation === loadGeneration) get().applyState(state);
-  },
-
-  clearCustomEndpoint: async () => {
-    const generation = loadGeneration;
-    const state = await clearCustomEndpoint();
-    if (generation === loadGeneration) get().applyState(state);
-  },
-}));
+export function routingStoreForMachine(nodeId: string) {
+  if (!currentRuntime()) {
+    machineStores.clear();
+    currentRuntime = captureRuntimeInstance();
+  }
+  const existing = machineStores.get(nodeId);
+  if (existing) return existing;
+  const store = createRoutingStore(`/nodes/${nodeId}@settings`);
+  machineStores.set(nodeId, store);
+  return store;
+}
 
 export const selectAutoReady = (state: RoutingStoreState): boolean => state.available && state.autoReady;
 

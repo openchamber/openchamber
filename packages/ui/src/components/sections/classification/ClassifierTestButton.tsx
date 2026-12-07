@@ -5,6 +5,7 @@ import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { testClassifier, type ClassifierTestResult, type CustomEndpointInput } from '@/lib/routing/routingApi';
 import { useClassifierSourceName } from './classifierSources';
+import { ClassificationTarget } from './classification-target';
 
 type TestState =
   | { kind: 'idle' }
@@ -15,8 +16,10 @@ type TestState =
 export const ClassifierTestButton: React.FC<{
   disabled?: boolean;
   draft?: () => CustomEndpointInput | null;
-}> = ({ disabled = false, draft }) => {
+  savedCustom?: boolean;
+}> = ({ disabled = false, draft, savedCustom }) => {
   const { t } = useI18n();
+  const { directory } = React.useContext(ClassificationTarget);
   const [state, setState] = React.useState<TestState>({ kind: 'idle' });
   const result = state.kind === 'done' ? state.result : null;
   const providerName = useClassifierSourceName(result?.source ?? null) ?? '';
@@ -26,7 +29,7 @@ export const ClassifierTestButton: React.FC<{
     if (custom === null) return;
     setState({ kind: 'running' });
     try {
-      setState({ kind: 'done', result: await testClassifier(custom) });
+      setState({ kind: 'done', result: await testClassifier(custom, directory, savedCustom) });
     } catch (error) {
       setState({ kind: 'failed', error: error instanceof Error ? error.message : String(error) });
     }

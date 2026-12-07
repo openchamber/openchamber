@@ -1,6 +1,6 @@
 import { directoryKeyOn, locationOf } from "@/lib/locations/location"
 import type { Project } from "@/lib/opencode/model"
-import { opencodeClient } from "@/lib/opencode/client"
+import { isOpencodeNotFound, opencodeClient } from "@/lib/opencode/client"
 import { retry } from "./retry"
 import type { GlobalState, State } from "./types"
 import { runtimeFetch } from "../lib/runtime-fetch"
@@ -121,7 +121,8 @@ async function initializeDirectory(input: DirectoryBootstrapInput, sessions: Pro
 
   const seededProject = projectID(directory, g.projects)
   if (seededProject) commit({ project: seededProject })
-  if (Object.keys(state.config ?? {}).length === 0 && Object.keys(g.config ?? {}).length > 0) {
+  const paired = locationOf(directory).kind === "node"
+  if (!paired && Object.keys(state.config ?? {}).length === 0 && Object.keys(g.config ?? {}).length > 0) {
     if (commit({ config: g.config })) emitSyncConfigChanged(directory, g.config)
   }
   commit({ status: "partial" })
@@ -175,6 +176,9 @@ async function initializeDirectory(input: DirectoryBootstrapInput, sessions: Pro
     }),
     read(() => opencodeClient.getConfig(directory).then((config) => {
       if (commit({ config })) emitSyncConfigChanged(directory, config)
+    }, (error: unknown) => {
+      // Older machines do not expose a secret-free config view.
+      if (!paired || !isOpencodeNotFound(error)) throw error
     })),
     read(() =>
       opencodeClient.getLocation(directory).then((location) => {

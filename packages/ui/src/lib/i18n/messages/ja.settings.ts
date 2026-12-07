@@ -1912,6 +1912,7 @@ export const settingsDict = {
   'settings.providers.page.custom.field.baseURL.placeholder': 'https://api.example.com/v1',
   'settings.providers.page.custom.field.baseURL.info': 'OpenAI 互換 API のベース URL。http:// または https:// で始めてください。',
   'settings.providers.page.custom.field.apiKey.label': 'API キー',
+  "settings.providers.page.custom.remoteCredentials": "API キーとヘッダーの値を直接入力してください。環境変数、証明書ファイル、または別のプロバイダーの既定値を使うには、選択したマシン上でこのプロバイダーを設定してください。",
   'settings.providers.page.custom.field.apiKey.placeholder': 'sk-... または {env:VAR_NAME}',
   'settings.providers.page.custom.field.apiKey.info': 'OpenChamber ではなく OpenCode の認証に保存されます。環境変数から読む場合は {env:VAR_NAME} を使います。',
   'settings.providers.page.custom.field.apiKey.editInfo': '空のままにすると既存の認証情報を保持します。新しいキーまたは {env:VAR_NAME} を入力することもできます。',

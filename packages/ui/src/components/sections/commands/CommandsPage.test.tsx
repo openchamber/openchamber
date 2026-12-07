@@ -39,6 +39,7 @@ const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(async (input, ini
 const { act } = await import('react');
 const { createRoot } = await import('react-dom/client');
 const { I18nProvider } = await import('@/lib/i18n');
+const { ThemeSystemProvider } = await import('@/contexts/ThemeSystemContext');
 // Match Vite's eager asset glob when the real model selector loads in Bun.
 plugin({
   name: 'command-settings-provider-logos',
@@ -84,7 +85,7 @@ test('a command refresh during save preserves the newer draft for the queued sav
       }, finish: (success = true) => resolve(success) });
     }),
   });
-  await act(async () => { root.render(<I18nProvider><CommandsPage /></I18nProvider>); });
+  await act(async () => { root.render(<ThemeSystemProvider><I18nProvider><CommandsPage /></I18nProvider></ThemeSystemProvider>); });
   const prompt = container.querySelector<HTMLTextAreaElement>('textarea[rows="12"]');
   if (!prompt) throw new Error('Missing command template');
   const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
@@ -139,7 +140,7 @@ test('a command refresh during save preserves the newer draft for the queued sav
 test('a command list that loads while a new command is written keeps what was typed', async () => {
   await act(async () => {
     useCommandsStore.setState({ selectedCommandName: 'new-command', commandDraft: { name: 'new-command', scope: 'user' } });
-    root.render(<I18nProvider><CommandsPage /></I18nProvider>);
+    root.render(<ThemeSystemProvider><I18nProvider><CommandsPage /></I18nProvider></ThemeSystemProvider>);
   });
   const template = () => container.querySelector<HTMLTextAreaElement>('textarea[rows="12"]');
   const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;

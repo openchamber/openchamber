@@ -1,3 +1,4 @@
+import { captureSettingsTarget } from '@/lib/settings/machine-target';
 import { create } from "zustand";
 import type { StoreApi, UseBoundStore } from "zustand";
 import { devtools, persist } from "zustand/middleware";
@@ -10,13 +11,14 @@ import {
 import { waitForOpenCodeConnection } from "@/stores/waitForOpenCodeConnection";
 import { createDeferredSafeJSONStorage } from "./utils/safeStorage";
 import { runtimeFetch } from "@/lib/runtime-fetch";
+import { captureRuntimeInstance } from '@/lib/runtime-switch';
 import { runBackgroundNetworkTask } from "@/lib/background-network";
 import { useProjectsStore } from "@/stores/useProjectsStore";
 
 import { opencodeClient } from '@/lib/opencode/client';
 import type { IntegrationPolicy } from '@/lib/opencode/projection';
 import { filterSkillsByRuntimeFlags } from './skillVisibility';
-import { supportingFileResponseSchema } from './skillSupportingFile';
+import { readSkillFile, skillDirectoryQuery } from './skillSupportingFile';
 import {
   applySkillSwitch,
   filterAvailableSkills,
@@ -118,7 +120,7 @@ interface RawSkillResponse {
   };
 }
 
-export interface SkillConfig {
+interface SkillConfig {
   name: string;
   description: string;
   instructions?: string;
@@ -166,7 +168,7 @@ interface SkillsStore {
   createSkill: (config: SkillConfig, directory?: string | null) => Promise<boolean>;
   updateSkill: (name: string, config: Partial<SkillConfig>, directory?: string | null) => Promise<boolean>;
   renameSkill: (name: string, newName: string, directory?: string | null) => Promise<boolean>;
-  deleteSkill: (name: string, directory?: string | null, location?: { scope: SkillScope; source: SkillSource }) => Promise<boolean>;
+  deleteSkill: (name: string, directory?: string | null, location?: { scope: SkillScope; source: SkillSource; installationId?: string }) => Promise<boolean>;
   getSkillByName: (name: string, directory?: string | null) => DiscoveredSkill | undefined;
   resetForRuntimeSwitch: () => void;
 
@@ -335,7 +337,7 @@ const writeSkillSwitch = async (
   enabled: boolean,
   directory: string | null,
 ): Promise<string[]> => {
-  const queryParams = directory ? `?directory=${encodeURIComponent(directory)}` : '';
+  const queryParams = skillDirectoryQuery(directory);
   const response = await runtimeFetch(`/api/config/skill-switch${queryParams}`, {
     method: 'PUT',
     // external: https://webidl.spec.whatwg.org/#es-ByteString Headers.set rejects non-Latin-1 directories before runtimeFetch can encode them.
@@ -441,7 +443,7 @@ export const useSkillsStore = create<SkillsStore>()(
             for (let attempt = 0; attempt < 3; attempt++) {
               if (generation !== skillsGeneration) return false;
               try {
-                const queryParams = directory ? `?directory=${encodeURIComponent(directory)}` : '';
+                const queryParams = skillDirectoryQuery(directory);
 
                 const response = await runBackgroundNetworkTask(() => runtimeFetch(`/api/config/skills${queryParams}`, {
                   priority: 'low',
@@ -569,7 +571,7 @@ export const useSkillsStore = create<SkillsStore>()(
         getSkillDetail: async (name: string, requestedDirectory?: string | null) => {
           try {
             const directory = resolveDirectory(requestedDirectory);
-            const queryParams = directory ? `?directory=${encodeURIComponent(directory)}` : '';
+            const queryParams = skillDirectoryQuery(directory);
             
             const response = await runtimeFetch(`/api/config/skills/${encodeURIComponent(name)}${queryParams}`, {
               headers: directory ? { 'x-opencode-directory': directory } : undefined,
@@ -585,6 +587,7 @@ export const useSkillsStore = create<SkillsStore>()(
         },
 
         createSkill: async (config: SkillConfig, requestedDirectory?: string | null) => {
+          const runtimeActive = captureRuntimeInstance();
           try {
             const skillConfig: Record<string, unknown> = {
               name: config.name,
@@ -598,7 +601,7 @@ export const useSkillsStore = create<SkillsStore>()(
             if (config.disableModelInvocation) skillConfig.disableModelInvocation = true;
 
             const directory = resolveDirectory(requestedDirectory);
-            const queryParams = directory ? `?directory=${encodeURIComponent(directory)}` : '';
+            const queryParams = skillDirectoryQuery(directory);
 
             const response = await runtimeFetch(`/api/config/skills/${encodeURIComponent(config.name)}${queryParams}`, {
               method: 'POST',
@@ -614,7 +617,7 @@ export const useSkillsStore = create<SkillsStore>()(
               const message = payload?.error || 'Failed to create skill';
               throw new Error(message);
             }
-
+            if (!runtimeActive()) return false;
             invalidateSkillsLoadCache(directory);
 
             if (payload?.requiresManualRestart) {
@@ -632,7 +635,7 @@ export const useSkillsStore = create<SkillsStore>()(
             }
 
             const loaded = await get().loadSkills(directory);
-            if (loaded) {
+            if (loaded && runtimeActive()) {
               emitConfigChange("skills", { source: CONFIG_EVENT_SOURCE });
             }
             return loaded;
@@ -652,7 +655,7 @@ export const useSkillsStore = create<SkillsStore>()(
             if (config.disableModelInvocation !== undefined) skillConfig.disableModelInvocation = config.disableModelInvocation;
 
             const directory = resolveDirectory(requestedDirectory);
-            const queryParams = directory ? `?directory=${encodeURIComponent(directory)}` : '';
+            const queryParams = skillDirectoryQuery(directory);
 
             const response = await runtimeFetch(`/api/config/skills/${encodeURIComponent(name)}${queryParams}`, {
               method: 'PATCH',
@@ -698,7 +701,7 @@ export const useSkillsStore = create<SkillsStore>()(
         renameSkill: async (name: string, newName: string, requestedDirectory?: string | null) => {
           try {
             const directory = resolveDirectory(requestedDirectory);
-            const queryParams = directory ? `?directory=${encodeURIComponent(directory)}` : '';
+            const queryParams = skillDirectoryQuery(directory);
             const switchedOff = switchedOffSkillNamed(get(), name, directory);
 
             const response = await runtimeFetch(`/api/config/skills/${encodeURIComponent(name)}${queryParams}`, {
@@ -741,14 +744,17 @@ export const useSkillsStore = create<SkillsStore>()(
           }
         },
 
-        deleteSkill: async (name: string, requestedDirectory?: string | null, location?: { scope: SkillScope; source: SkillSource }) => {
+        deleteSkill: async (name: string, requestedDirectory?: string | null, location?: { scope: SkillScope; source: SkillSource; installationId?: string }) => {
+          const targetActive = captureSettingsTarget();
           try {
             const directory = resolveDirectory(requestedDirectory);
             const params = new URLSearchParams();
             if (directory) params.set('directory', directory);
+            else params.set('machineOnly', '1');
             if (location) {
               params.set('scope', location.scope);
               params.set('source', location.source);
+              if (location.installationId) params.set('installationId', location.installationId);
             }
             const query = params.toString();
             const queryParams = query ? `?${query}` : '';
@@ -768,7 +774,7 @@ export const useSkillsStore = create<SkillsStore>()(
             invalidateSkillsLoadCache(directory);
 
             if (payload?.requiresManualRestart) {
-              removeSkillLocal(set, get, name);
+              if (targetActive()) removeSkillLocal(set, get, name);
               return true;
             }
 
@@ -790,7 +796,7 @@ export const useSkillsStore = create<SkillsStore>()(
               emitConfigChange("skills", { source: CONFIG_EVENT_SOURCE });
             }
 
-            if (get().selectedSkillName === name) {
+            if (targetActive() && get().selectedSkillName === name) {
               set({ selectedSkillName: null });
             }
 
@@ -805,28 +811,13 @@ export const useSkillsStore = create<SkillsStore>()(
         },
 
         readSupportingFile: async (skillName: string, filePath: string, requestedDirectory?: string | null) => {
-          const directory = resolveDirectory(requestedDirectory);
-          const queryParams = directory ? `&directory=${encodeURIComponent(directory)}` : '';
-
-          const response = await runtimeFetch(
-            `/api/config/skills/${encodeURIComponent(skillName)}/files/${encodeURIComponent(filePath)}?${queryParams.slice(1)}`,
-            { headers: directory ? { 'x-opencode-directory': directory } : undefined },
-          );
-          if (!response.ok) {
-            throw new Error(`Reading the skill file failed with status ${response.status}`);
-          }
-
-          const parsed = supportingFileResponseSchema.safeParse(await response.json());
-          if (!parsed.success) {
-            throw new Error('The skill file response has no content');
-          }
-          return parsed.data.content;
+          return readSkillFile(skillName, filePath, resolveDirectory(requestedDirectory));
         },
 
         writeSupportingFile: async (skillName: string, filePath: string, content: string, requestedDirectory?: string | null) => {
           try {
             const directory = resolveDirectory(requestedDirectory);
-            const queryParams = directory ? `?directory=${encodeURIComponent(directory)}` : '';
+            const queryParams = skillDirectoryQuery(directory);
             
             const response = await runtimeFetch(
               `/api/config/skills/${encodeURIComponent(skillName)}/files/${encodeURIComponent(filePath)}${queryParams}`,
@@ -849,7 +840,7 @@ export const useSkillsStore = create<SkillsStore>()(
         deleteSupportingFile: async (skillName: string, filePath: string, requestedDirectory?: string | null) => {
           try {
             const directory = resolveDirectory(requestedDirectory);
-            const queryParams = directory ? `?directory=${encodeURIComponent(directory)}` : '';
+            const queryParams = skillDirectoryQuery(directory);
             
             const response = await runtimeFetch(
               `/api/config/skills/${encodeURIComponent(skillName)}/files/${encodeURIComponent(filePath)}${queryParams}`,

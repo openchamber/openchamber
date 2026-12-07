@@ -1,3 +1,4 @@
+import { captureSettingsTarget } from '@/lib/settings/machine-target';
 import { create } from "zustand";
 import type { StoreApi, UseBoundStore } from "zustand";
 import { devtools, persist } from "zustand/middleware";
@@ -19,7 +20,7 @@ import { invalidateSkillsLoadCache, useSkillsStore } from "@/stores/useSkillsSto
 import { runtimeFetch } from "@/lib/runtime-fetch";
 import { z } from "zod";
 import { formatModelSelection, parseModelSelection } from "@/lib/modelIdentifier";
-import { getRuntimeKey } from "@/lib/runtime-switch";
+import { captureRuntimeInstance, getRuntimeKey } from "@/lib/runtime-switch";
 
 const getCurrentDirectory = (): string | null => {
   const opencodeDirectory = opencodeClient.getDirectory();
@@ -587,7 +588,7 @@ export const useAgentsStore = create<AgentsStore>()(
 
         createAgent: async (config: AgentConfig, requestedDirectory?: string | null) => {
           try {
-            console.log('[AgentsStore] Creating agent:', config.name);
+            const runtimeActive = captureRuntimeInstance();
 
             const agentConfig: Record<string, unknown> = {
               mode: config.mode || 'subagent',
@@ -602,8 +603,6 @@ export const useAgentsStore = create<AgentsStore>()(
             if (config.request) agentConfig.request = config.request;
             if (config.permissions?.length) agentConfig.permissions = config.permissions;
             if (config.scope) agentConfig.scope = config.scope;
-
-            console.log('[AgentsStore] Agent config to save:', agentConfig);
 
             const configDirectory = resolveDirectory(requestedDirectory);
             const queryParams = configDirectory ? `?directory=${encodeURIComponent(configDirectory)}` : '';
@@ -622,7 +621,7 @@ export const useAgentsStore = create<AgentsStore>()(
               const message = payload?.error || 'Failed to create agent';
               throw new Error(message);
             }
-
+            if (!runtimeActive()) return { ok: false };
             invalidateAgentsLoadCache(configDirectory);
 
             if (payload?.requiresManualRestart) {
@@ -631,7 +630,7 @@ export const useAgentsStore = create<AgentsStore>()(
             }
 
             const loaded = await get().loadAgents(configDirectory);
-            if (loaded) {
+            if (loaded && runtimeActive()) {
               emitConfigChange("agents", { source: CONFIG_EVENT_SOURCE });
             }
             return { ok: loaded };
@@ -696,6 +695,7 @@ export const useAgentsStore = create<AgentsStore>()(
         },
 
         deleteAgent: async (name: string, scope?: AgentScope, requestedDirectory?: string | null) => {
+          const targetActive = captureSettingsTarget();
           try {
             const configDirectory = resolveDirectory(requestedDirectory);
             const queryParams = configDirectory ? `?directory=${encodeURIComponent(configDirectory)}` : '';
@@ -717,7 +717,7 @@ export const useAgentsStore = create<AgentsStore>()(
 
             invalidateAgentsLoadCache(configDirectory);
 
-            if (get().selectedAgentName === name) {
+            if (targetActive() && get().selectedAgentName === name) {
               set({ selectedAgentName: null });
             }
 
@@ -726,7 +726,7 @@ export const useAgentsStore = create<AgentsStore>()(
             };
 
             if (payload?.requiresManualRestart) {
-              removeLocal();
+              if (targetActive()) removeLocal();
               return { ok: true, requiresManualRestart: true };
             }
 

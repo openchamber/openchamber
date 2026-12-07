@@ -70,6 +70,8 @@ type NodesState = {
 };
 
 const EMPTY: ReadonlyMap<string, NodeMark> = new Map();
+const reportedPaths = (mark: NodeMark) => mark.projectsKnown === false ? []
+  : mark.projects.flatMap((project) => [project.directory, ...project.worktrees]);
 const cacheKey = (runtime: string) => `oc.machine-projects.v1.${runtime}`;
 const restoredMarks = (runtime: string): ReadonlyMap<string, NodeMark> => {
   try {
@@ -116,8 +118,7 @@ export const useNodesStore = create<NodesState>((set) => ({
   loaded: false,
   applyMarks: (marks) => set((state) => ({
     nodes: new Map(marks.map((mark) => [mark.id, acceptedMark(mark, state.nodes.get(mark.id))])),
-    reportedCheckouts: new Map(marks.map((mark) => [mark.id, mark.projectsKnown === false ? []
-      : mark.projects.flatMap((project) => [project.directory, ...project.worktrees])])),
+    reportedCheckouts: new Map(marks.map((mark) => [mark.id, reportedPaths(mark)])),
     loaded: true,
   })),
   noteStream: (nodeId, status) => set((current) => {
@@ -169,15 +170,18 @@ const sameNodeMarks = (left: ReadonlyMap<string, NodeMark>, right: readonly Node
 
 export const applyNodeMarks = (marks: readonly NodeMark[] | null): void => {
   const state = useNodesStore.getState();
-  if (marks === null || (state.loaded && sameNodeMarks(state.nodes, marks))) return;
+  if (marks === null || (state.loaded && sameNodeMarks(state.nodes, marks)
+    && marks.every((mark) => JSON.stringify(state.reportedCheckouts.get(mark.id)) === JSON.stringify(reportedPaths(mark))))) return;
   state.applyMarks(marks);
 };
 
 export const applyMachineHeadMark = (mark: NodeMark) => {
-  const previous = useNodesStore.getState().nodes;
+  const { nodes: previous, reportedCheckouts } = useNodesStore.getState();
   const accepted = acceptedMark(mark, previous.get(mark.id));
-  if (JSON.stringify(previous.get(mark.id)) !== JSON.stringify(accepted)) {
-    useNodesStore.setState({ nodes: new Map(previous).set(mark.id, accepted) });
+  const paths = reportedPaths(mark);
+  if (JSON.stringify(previous.get(mark.id)) !== JSON.stringify(accepted)
+    || JSON.stringify(reportedCheckouts.get(mark.id)) !== JSON.stringify(paths)) {
+    useNodesStore.setState({ nodes: new Map(previous).set(mark.id, accepted), reportedCheckouts: new Map(reportedCheckouts).set(mark.id, paths) });
   }
 };
 

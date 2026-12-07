@@ -30,13 +30,13 @@ import { isLocationNotFoundError } from '@/lib/opencode/location-errors';
 export const createAgentCatalog: ConfigSlice<'loadAgents'> = (set, get) => ({
     loadAgents: async (options) => {
         const runtimeContext = captureConfigRuntimeContext();
-        const requestedDirectory = options?.directory ?? fromDirectoryKey(get().activeDirectoryKey);
+        const requestedDirectory = options?.directory === undefined ? fromDirectoryKey(get().activeDirectoryKey) : options.directory;
         const configDirectory = resolveConfigDirectory(requestedDirectory);
-        if (!configDirectory) {
+        if (!configDirectory && options?.directory !== null) {
             markStartupTrace('loadAgents:skippedUnknownDirectory', { requestedDirectory, source: options?.source ?? 'unknown' });
             return false;
         }
-        const effectiveDirectory = configDirectory ?? opencodeClient.getDirectory() ?? null;
+        const effectiveDirectory = configDirectory;
         const directoryKey = toDirectoryKey(configDirectory);
         const inFlightKey = getConfigLoadKey(runtimeContext, directoryKey);
         const source = options?.source ?? 'unknown';
@@ -79,8 +79,8 @@ export const createAgentCatalog: ConfigSlice<'loadAgents'> = (set, get) => ({
         for (let attempt = 0; attempt < 3; attempt++) {
             try {
                 const configDirectoryPath = fromDirectoryKey(directoryKey);
-                const initialSyncedOpencodeConfig = getSyncConfig(requestedDirectory ?? undefined)
-                    ?? getSyncConfig(configDirectoryPath ?? undefined);
+                const readScopedConfig = () => configDirectoryPath ? getSyncConfig(configDirectoryPath) : undefined;
+                const initialSyncedOpencodeConfig = readScopedConfig();
                 if (initialSyncedOpencodeConfig) {
                     markStartupTrace('loadAgents:syncConfigHit', { directoryKey, source });
                 }
@@ -98,8 +98,7 @@ export const createAgentCatalog: ConfigSlice<'loadAgents'> = (set, get) => ({
                     throw new Error('Session defaults are not available yet');
                 }
                 const safeAgents = Array.isArray(agents) ? agents : [];
-                const latestSyncedOpencodeConfig = getSyncConfig(requestedDirectory ?? undefined)
-                    ?? getSyncConfig(configDirectoryPath ?? undefined);
+                const latestSyncedOpencodeConfig = readScopedConfig();
                 const hasLatestSyncedOpencodeConfig = latestSyncedOpencodeConfig !== undefined;
                 const latestSyncedOpencodeDefaultAgent = hasLatestSyncedOpencodeConfig
                     ? normalizeOptionalString(latestSyncedOpencodeConfig.default_agent)
@@ -227,6 +226,7 @@ export const createAgentCatalog: ConfigSlice<'loadAgents'> = (set, get) => ({
                 }
 
                 const resolvedDefault = resolveDefaultAgentModelSelection({
+                    directory: configDirectoryPath,
                     agents: safeAgents,
                     providers,
                     catalogLoaded: hasLiveCatalog(get(), directoryKey),

@@ -1879,6 +1879,7 @@ export const settingsDict = {
   "settings.providers.page.custom.field.baseURL.placeholder": "https://api.example.com/v1",
   "settings.providers.page.custom.field.baseURL.info": "Базова URL-адреса OpenAI-сумісного API. Має починатися з http:// або https://.",
   "settings.providers.page.custom.field.apiKey.label": "API-ключ",
+  "settings.providers.page.custom.remoteCredentials": "Введи API-ключ і значення заголовків безпосередньо. Щоб використати змінні середовища, файли сертифікатів або типові налаштування іншого провайдера, налаштуй провайдера на вибраній машині.",
   "settings.providers.page.custom.field.apiKey.placeholder": "sk-... або {env:VAR_NAME}",
   "settings.providers.page.custom.field.apiKey.info": "Зберігається в автентифікації OpenCode, не OpenChamber. Використовуйте {env:VAR_NAME}, щоб читати ключ зі змінної середовища.",
   "settings.providers.page.custom.field.apiKey.editInfo": "Залиште порожнім, щоб зберегти наявні облікові дані, або введіть новий ключ / {env:VAR_NAME}.",

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { runtimeFetch } from './runtime-fetch';
+import { MagicPromptError, requestMagicPrompt as request } from './magicPromptRequest';
 import { getRuntimeKey } from './runtime-switch';
 
 export type MagicPromptId =
@@ -961,6 +961,7 @@ export interface MagicPromptScopesView {
 }
 
 interface MagicPromptScopeSelector {
+  directory?: string | null;
   scope: 'global' | 'project';
   projectId: string;
 }
@@ -979,16 +980,6 @@ interface ResolvedMagicPrompt {
 
 export interface MagicPromptSnapshot {
   render: (id: MagicPromptId, variables?: Record<string, string>) => string;
-}
-
-class MagicPromptError extends Error {
-  readonly code: string | null;
-
-  constructor(message: string, code: string | null = null) {
-    super(message);
-    this.name = 'MagicPromptError';
-    this.code = code;
-  }
 }
 
 const replaceTemplateVariables = (template: string, variables: Record<string, string>) => {
@@ -1041,57 +1032,21 @@ const scopesPayloadSchema = z.object({
   scopes: z.object({ global: scopeStateSchema, project: scopeStateSchema }),
 });
 
-const errorPayloadSchema = z.object({ error: z.string().min(1), code: z.string().optional() });
-
-const request = async <T>(
-  path: string,
-  init: {
-    method: 'GET' | 'PUT' | 'DELETE';
-    query?: { projectId: string; scope?: MagicPromptScopeSelector['scope'] } | { sessionDirectory: string };
-    body?: string;
-  },
-  schema: z.ZodType<T>,
-  failureMessage: string,
-): Promise<T> => {
-  const response = await runtimeFetch(path, {
-    method: init.method,
-    headers: init.body === undefined
-      ? { Accept: 'application/json' }
-      : { Accept: 'application/json', 'Content-Type': 'application/json' },
-    body: init.body,
-    query: init.query,
-    cache: 'no-store',
-  });
-  const payload = await response.json().catch(() => null);
-  if (!response.ok) {
-    const error = errorPayloadSchema.safeParse(payload);
-    throw new MagicPromptError(
-      error.success ? error.data.error : failureMessage,
-      error.success ? error.data.code ?? null : null,
-    );
-  }
-  const parsed = schema.safeParse(payload);
-  if (!parsed.success) {
-    throw new MagicPromptError(`${failureMessage}: unexpected response`);
-  }
-  return parsed.data;
-};
-
 const promptPath = (id: MagicPromptId) => `${API_ENDPOINT}/${encodeURIComponent(id)}`;
 
-const fetchOverrides = async (sessionDirectory?: string): Promise<MagicPromptOverrides> => (
+const fetchOverrides = async (sessionDirectory?: string, directory?: string | null): Promise<MagicPromptOverrides> => (
   (await request(
     API_ENDPOINT,
-    { method: 'GET', query: sessionDirectory ? { sessionDirectory } : undefined },
+    { method: 'GET', directory: directory ?? sessionDirectory, query: sessionDirectory ? { sessionDirectory } : undefined },
     globalPayloadSchema,
     'Failed to load magic prompts',
   )).overrides
 );
 
-export const fetchMagicPromptScopes = async (projectId: string): Promise<MagicPromptScopesView> => {
+export const fetchMagicPromptScopes = async (projectId: string, directory?: string | null): Promise<MagicPromptScopesView> => {
   const view = await request(
     API_ENDPOINT,
-    { method: 'GET', query: { projectId } },
+    { method: 'GET', directory, query: { projectId } },
     scopesPayloadSchema,
     'Failed to load magic prompts',
   );
@@ -1112,7 +1067,7 @@ const mutateScoped = async (
   assertMagicPromptRuntime(runtimeKey);
   const view = await request(
     path,
-    { method, query: { scope: selector.scope, projectId: selector.projectId }, body },
+    { method, directory: selector.directory, query: { scope: selector.scope, projectId: selector.projectId }, body },
     scopesPayloadSchema,
     failureMessage,
   );
@@ -1170,24 +1125,24 @@ export const loadMagicPrompts = async (directory: string | null): Promise<MagicP
 
 const toRecord = (overrides: MagicPromptOverrides): Record<string, string> => Object.fromEntries(overrides);
 
-const mutateGlobal = async (path: string, method: 'PUT' | 'DELETE', runtimeKey: string, failureMessage: string, body?: string): Promise<MagicPromptOverridesPayload> => {
+const mutateGlobal = async (path: string, method: 'PUT' | 'DELETE', runtimeKey: string, failureMessage: string, body?: string, directory?: string | null): Promise<MagicPromptOverridesPayload> => {
   assertMagicPromptRuntime(runtimeKey);
-  const payload = await request(path, { method, body }, globalPayloadSchema, failureMessage);
+  const payload = await request(path, { method, body, directory }, globalPayloadSchema, failureMessage);
   return { version: payload.version, overrides: toRecord(payload.overrides) };
 };
 
-export const fetchMagicPromptOverrides = async (): Promise<Record<string, string>> => (
-  toRecord(await fetchOverrides())
+export const fetchMagicPromptOverrides = async (directory?: string | null): Promise<Record<string, string>> => (
+  toRecord(await fetchOverrides(undefined, directory))
 );
 
-export const saveMagicPromptOverride = (id: MagicPromptId, text: string, runtimeKey: string): Promise<MagicPromptOverridesPayload> => (
-  mutateGlobal(promptPath(id), 'PUT', runtimeKey, 'Failed to save magic prompt', JSON.stringify({ text }))
+export const saveMagicPromptOverride = (id: MagicPromptId, text: string, runtimeKey: string, directory?: string | null): Promise<MagicPromptOverridesPayload> => (
+  mutateGlobal(promptPath(id), 'PUT', runtimeKey, 'Failed to save magic prompt', JSON.stringify({ text }), directory)
 );
 
-export const resetMagicPromptOverride = (id: MagicPromptId, runtimeKey: string): Promise<MagicPromptOverridesPayload> => (
-  mutateGlobal(promptPath(id), 'DELETE', runtimeKey, 'Failed to reset magic prompt')
+export const resetMagicPromptOverride = (id: MagicPromptId, runtimeKey: string, directory?: string | null): Promise<MagicPromptOverridesPayload> => (
+  mutateGlobal(promptPath(id), 'DELETE', runtimeKey, 'Failed to reset magic prompt', undefined, directory)
 );
 
-export const resetAllMagicPromptOverrides = (runtimeKey: string): Promise<MagicPromptOverridesPayload> => (
-  mutateGlobal(API_ENDPOINT, 'DELETE', runtimeKey, 'Failed to reset all magic prompts')
+export const resetAllMagicPromptOverrides = (runtimeKey: string, directory?: string | null): Promise<MagicPromptOverridesPayload> => (
+  mutateGlobal(API_ENDPOINT, 'DELETE', runtimeKey, 'Failed to reset all magic prompts', undefined, directory)
 );

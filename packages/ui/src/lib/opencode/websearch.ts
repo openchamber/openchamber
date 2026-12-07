@@ -1,6 +1,8 @@
 
 import type { IntegrationInfo } from "@opencode/client"
 import { z } from "zod"
+import { captureRuntimeInstance } from "@/lib/runtime-switch"
+import { mergeConfigDocuments } from "./projection"
 import { normalizeOpencodeError, opencodeClient, type OpenCodeClient } from "./client"
 import type { Config, FormRequest, Metadata } from "./model"
 
@@ -44,7 +46,7 @@ export interface WebSearchProviderAccess {
 export type WebSearchConnectAnswer = Record<string, string>
 
 const clientFor = (directory: string | null): OpenCodeClient =>
-  directory ? opencodeClient.getScopedSdkClient(directory) : opencodeClient.getSdkClient()
+  opencodeClient.getScopedSdkClient(directory)
 
 async function call<T>(operation: string, run: () => Promise<T>): Promise<T> {
   try {
@@ -65,6 +67,10 @@ export function readWebSearchSelection(config: Config): WebSearchSelection {
   if (value === false) return { kind: "off" }
   if (value.provider === "random") return { kind: "random" }
   return { kind: "provider", id: value.provider }
+}
+
+export async function loadWebSearchSelection(directory: string | null): Promise<WebSearchSelection> {
+  return readWebSearchSelection(directory ? await opencodeClient.getConfig(directory) : mergeConfigDocuments(await clientFor(null).config.get()))
 }
 
 export function webSearchSelectionToConfig(selection: WebSearchSelection): false | string | null {
@@ -177,9 +183,11 @@ export async function saveWebSearchCredential(
   )
 }
 
-export async function removeWebSearchKey(credentialIds: readonly string[]): Promise<void> {
-  const sdk = opencodeClient.getSdkClient()
+export async function removeWebSearchKey(directory: string | null, credentialIds: readonly string[]): Promise<void> {
+  const sdk = clientFor(directory)
+  const isCurrent = captureRuntimeInstance()
   for (const credentialID of credentialIds) {
+    if (!isCurrent()) throw new Error("The runtime changed before the credential could be removed")
     await call("credential.remove", () => sdk.credential.remove({ credentialID }))
   }
 }

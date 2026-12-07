@@ -14,7 +14,8 @@ import {
 import { useI18n } from '@/lib/i18n';
 import { reportSettingsSaveState } from '@/lib/persistence';
 import type { ClassifierSource } from '@/lib/routing/routingApi';
-import { useRoutingStore } from '@/stores/useRoutingStore';
+import { ClassificationTarget, useClassificationStore as useRoutingStore } from './classification-target';
+import { useEnterpriseMode } from '@/stores/useEnterprisePolicyStore';
 import { openExternalUrl } from '@/lib/url';
 import { useClassifierSourceName } from './classifierSources';
 import { CustomEndpointFields } from './CustomEndpointFields';
@@ -105,7 +106,10 @@ export const ClassificationProvidersPage: React.FC<ClassificationProvidersPagePr
   const classifier = useRoutingStore((state) => state.classifier);
   const tokenPresent = useRoutingStore((state) => state.tokenPresent);
   const customEndpoint = useRoutingStore((state) => state.customEndpoint);
-  const locked = useRoutingStore((state) => state.enterpriseMode);
+  const machineLocked = useRoutingStore((state) => state.enterpriseMode);
+  const hubLocked = useEnterpriseMode();
+  const remoteLocked = Boolean(React.useContext(ClassificationTarget).directory) && hubLocked;
+  const locked = hubLocked || machineLocked;
   const load = useRoutingStore((state) => state.load);
   const setClassifierSource = useRoutingStore((state) => state.setClassifierSource);
   const setToken = useRoutingStore((state) => state.setToken);
@@ -205,6 +209,7 @@ export const ClassificationProvidersPage: React.FC<ClassificationProvidersPagePr
             <SettingsRadioGroup aria-label={t('settings.classification.model.title')}>
               <SettingsRadioOption
                 selected={classifier.selected === 'off'}
+                disabled={remoteLocked}
                 onSelect={() => void pick('off')}
                 label={t('settings.classification.source.off.name')}
                 description={t('settings.classification.source.off.description')}
@@ -291,7 +296,7 @@ export const ClassificationProvidersPage: React.FC<ClassificationProvidersPagePr
                 <SettingsRadioOption
                   selected={classifier.selected === 'custom'}
                   onSelect={() => void pick('custom')}
-                  disabled={!customUsable}
+                  disabled={!customUsable || remoteLocked}
                   label={t('settings.classification.source.custom.name')}
                   description={customEndpoint && customUsable
                     ? t('settings.classification.source.custom.description', { url: customEndpoint.url })
@@ -331,7 +336,7 @@ export const ClassificationProvidersPage: React.FC<ClassificationProvidersPagePr
             {tokenError ? <p className={SETTINGS_DESCRIPTION_CLASS}>{tokenError}</p> : null}
             {locked ? null : <GeminiKeyField />}
             <SettingsFieldRow label={null}>
-              <ClassifierTestButton disabled={classifier.effective === null} />
+              <ClassifierTestButton disabled={remoteLocked || classifier.effective === null} />
             </SettingsFieldRow>
           </div>
         </SettingsSection>

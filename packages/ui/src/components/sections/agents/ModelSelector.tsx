@@ -10,6 +10,7 @@ import { Icon } from '@/components/icon/Icon';
 import { Spinner } from '@/components/ui/spinner';
 import { HoverTooltip } from '@/components/ui/row-tooltip';
 import { useModelLists } from '@/hooks/useModelLists';
+import { useProviderModelVisibility } from '@/hooks/useProviderModelVisibility';
 import { useOpenCodeReadiness } from '@/hooks/useOpenCodeReadiness';
 import { useDeviceInfo } from '@/lib/device';
 import { isRightToLeft, useI18n } from '@/lib/i18n';
@@ -19,6 +20,7 @@ import { selectProvidersForDirectory, useConfigStore } from '@/stores/useConfigS
 import { useUIStore } from '@/stores/useUIStore';
 import { ModelPickerList, type ModelPickerEntry, type ModelPickerProvider } from '@/components/model-picker/ModelPickerList';
 import { useRemoteCatalogDirectory } from '@/lib/locations/useRemoteCatalogDirectory';
+import { nodeIdOfLocation } from '@/lib/locations/location';
 import { useSpaceModelPicker } from '@/lib/spaces/useSpaceModelPicker';
 import { AUTO_MODEL_ID, AUTO_PROVIDER_ID, isAutoModel } from '@/lib/routing/autoModel';
 import { selectAutoReady, useRoutingStore } from '@/stores/useRoutingStore';
@@ -37,7 +39,7 @@ interface ModelSelectorProps {
     placeholder?: string;
     tooltipsEnabled?: boolean;
     dropdownPortalToBody?: boolean;
-    directory?: string;
+    directory?: string | null;
     spaceDirectory?: string | null;
     compact?: boolean;
     offerAuto?: boolean;
@@ -65,6 +67,7 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
     disabled = false,
 }) => {
     const { t } = useI18n();
+    const remote = Boolean(nodeIdOfLocation(directory));
     const spaceTarget = React.useMemo(() => {
         const chosenFor = spaceDirectory ?? directory ?? null;
         return chosenFor ? { requestId: null, directory: chosenFor } : null;
@@ -84,13 +87,13 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
         if (directory !== undefined) void loadProviders({ directory });
     }, [directory, loadProviders]);
     const isMobile = useUIStore((state) => state.isMobile);
-    const hiddenModels = useUIStore((state) => state.hiddenModels);
+    const { hiddenModels } = useProviderModelVisibility(directory ?? spaceDirectory ?? null);
     const toggleFavoriteModel = useUIStore((state) => state.toggleFavoriteModel);
     const isFavoriteModel = useUIStore((state) => state.isFavoriteModel);
     const addRecentModel = useUIStore((state) => state.addRecentModel);
     const providerOrder = useUIStore((state) => state.providerOrder);
     const setProviderOrder = useUIStore((state) => state.setProviderOrder);
-    const { favoriteModelsList, recentModelsList } = useModelLists(directory ?? spaceCatalog);
+    const { favoriteModelsList, recentModelsList } = useModelLists(directory === undefined ? spaceCatalog : directory);
     const { isMobile: deviceIsMobile } = useDeviceInfo();
     const isActuallyMobile = isMobile || deviceIsMobile;
 
@@ -201,9 +204,9 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
         if (onVariantChange && hasPending) {
             onVariantChange(nextVariant);
         }
-        if (!isAutoModel(entry.providerID, entry.modelID)) addRecentModel(entry.providerID, entry.modelID);
+        if (!remote && !isAutoModel(entry.providerID, entry.modelID)) addRecentModel(entry.providerID, entry.modelID);
         closePicker();
-    }, [addRecentModel, closePicker, onChange, onVariantChange, pendingVariants]);
+    }, [remote, addRecentModel, closePicker, onChange, onVariantChange, pendingVariants]);
 
     const handleSelectNone = React.useCallback(() => {
         onChange('', '');
@@ -245,9 +248,9 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
     const picker = (
         <ModelPickerList
             providers={providers}
-            providerOrder={providerOrder}
-            favoriteModels={favoriteModelsList}
-            recentModels={recentModelsList}
+            providerOrder={remote ? [] : providerOrder}
+            favoriteModels={remote ? [] : favoriteModelsList}
+            recentModels={remote ? [] : recentModelsList}
             searchQuery={searchQuery}
             onSearchQueryChange={setSearchQuery}
             onSelect={handleSelect}
@@ -264,8 +267,8 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
             onSelectNone={handleSelectNone}
             onEscape={closePicker}
             tooltipsEnabled={tooltipsEnabled && (isActuallyMobile ? isMobilePanelOpen : isDropdownOpen)}
-            isFavorite={(entry) => isFavoriteModel(entry.providerID, entry.modelID)}
-            onToggleFavorite={(entry) => toggleFavoriteModel(entry.providerID, entry.modelID)}
+            isFavorite={(entry) => !remote && isFavoriteModel(entry.providerID, entry.modelID)}
+            onToggleFavorite={remote ? undefined : (entry) => toggleFavoriteModel(entry.providerID, entry.modelID)}
             onVariantKey={onVariantChange ? handleVariantKey : undefined}
             renderRowEnd={onVariantChange ? renderThinkingSlot : undefined}
             renderVersion={renderVersion}
@@ -277,7 +280,7 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
             } : {
                 sectionRail: true,
                 stickyHeaders: false,
-                onReorderProvider: setProviderOrder,
+                onReorderProvider: remote ? undefined : setProviderOrder,
             })}
         />
     );

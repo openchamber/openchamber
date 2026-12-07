@@ -14,7 +14,7 @@ export const selectProvidersForDirectory = (
     state: Pick<ConfigStore, "providers" | "directoryScoped" | "activeDirectoryKey">,
     directory?: string | null,
 ): ProviderWithModelList[] => {
-    if (directory == null) return state.providers;
+    if (directory === undefined) return state.providers;
     const directoryKey = toConfigDirectoryKey(directory);
     if (directoryKey === state.activeDirectoryKey) {
         return state.providers;
@@ -32,7 +32,7 @@ export const selectIsModelMissingFromCatalog = (
     modelId: string,
 ): boolean => {
     if (!providerId || !modelId) return false;
-    const directoryKey = directory == null ? state.activeDirectoryKey : toConfigDirectoryKey(directory);
+    const directoryKey = directory === undefined ? state.activeDirectoryKey : toConfigDirectoryKey(directory);
     return isMissingFromCatalog(
         selectProvidersForDirectory(state, directory),
         hasLiveCatalog(state, directoryKey),
@@ -45,7 +45,7 @@ export const selectSettingsOnlyProvidersForDirectory = (
     state: Pick<ConfigStore, "settingsOnlyProviders" | "activeDirectoryKey">,
     directory?: string | null,
 ): ProviderWithModelList[] => {
-    const directoryKey = directory == null ? state.activeDirectoryKey : toConfigDirectoryKey(directory);
+    const directoryKey = directory === undefined ? state.activeDirectoryKey : toConfigDirectoryKey(directory);
     return state.settingsOnlyProviders[directoryKey] ?? EMPTY_PROVIDERS;
 };
 

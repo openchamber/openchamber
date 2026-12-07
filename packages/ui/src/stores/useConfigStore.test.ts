@@ -612,13 +612,11 @@ describe('useConfigStore provider persistence', () => {
     ]);
   });
 
-  test('Settings without a project reads the active catalog', () => {
-    // No project added: Settings has no directory, and the only catalog
-    // loaded is the one for the directory the app is on.
+  test('explicit Global excludes the active checkout catalog while ambient consumers keep it', () => {
     useConfigStore.setState({ providers: [provider('opencode-go')], directoryScoped: {}, activeDirectoryKey: '/home/user' });
     const state = useConfigStore.getState();
     const providers = state.providers;
-    expect(selectProvidersForDirectory(state, null)).toBe(providers);
+    expect(selectProvidersForDirectory(state, null)).toEqual([]);
     expect(selectProvidersForDirectory(state, undefined)).toBe(providers);
     expect(selectProvidersForDirectory(state, OTHER_DIRECTORY)).toEqual([]);
   });

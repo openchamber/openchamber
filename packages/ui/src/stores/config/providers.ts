@@ -127,13 +127,13 @@ export const createProviderCatalog: ConfigSlice<'invalidateProviderCache' | 'loa
 
     loadProviders: async (options) => {
         const runtimeContext = captureConfigRuntimeContext();
-        const requestedDirectory = options?.directory ?? fromDirectoryKey(get().activeDirectoryKey);
+        const requestedDirectory = options?.directory === undefined ? fromDirectoryKey(get().activeDirectoryKey) : options.directory;
         const configDirectory = resolveConfigDirectory(requestedDirectory);
-        if (!configDirectory) {
+        if (!configDirectory && options?.directory !== null) {
             markStartupTrace('loadProviders:skippedUnknownDirectory', { requestedDirectory, source: options?.source ?? 'unknown' });
             return;
         }
-        const effectiveDirectory = configDirectory ?? opencodeClient.getDirectory() ?? null;
+        const effectiveDirectory = configDirectory;
         const directoryKey = toDirectoryKey(configDirectory);
         const inFlightKey = getConfigLoadKey(runtimeContext, directoryKey);
         const source = options?.source ?? 'unknown';

@@ -209,7 +209,7 @@ describe('AddCatalogDialog Git identity', () => {
     const sourceId = 'custom:team';
     const item = (skillName: string, installed: boolean) => ({
       sourceId, repoSource: 'owner/team', skillDir: skillName, skillName,
-      installable: true, installed: { isInstalled: installed, scope: 'user' as const },
+      installable: true, installed: { isInstalled: installed, scope: 'user' as const, source: 'opencode' as const },
     });
     const store = useSkillsCatalogStore.getState();
     useSkillsCatalogStore.setState({

@@ -1857,6 +1857,7 @@ export const settingsDict = {
   'settings.providers.page.custom.field.baseURL.placeholder': 'https://api.example.com/v1',
   'settings.providers.page.custom.field.baseURL.info': 'OpenAI-kompatible API-Basis-URL. Muss mit http:// oder https:// beginnen.',
   'settings.providers.page.custom.field.apiKey.label': 'API-Schlüssel',
+  'settings.providers.page.custom.remoteCredentials': "API-Schlüssel und Headerwerte direkt eingeben. Um Umgebungsvariablen, Zertifikatsdateien oder Standardwerte eines anderen Anbieters zu verwenden, richte den Anbieter auf dem ausgewählten Rechner ein.",
   'settings.providers.page.custom.field.apiKey.placeholder': 'sk-... oder {env:VAR_NAME}',
   'settings.providers.page.custom.field.apiKey.info': 'Wird in der OpenCode-Authentifizierung gespeichert, nicht von OpenChamber. Verwenden Sie {env:VAR_NAME}, um einen Schlüssel aus der Umgebung zu lesen.',
   'settings.providers.page.custom.field.apiKey.editInfo': 'Leer lassen, um die vorhandenen Anmeldedaten zu behalten, oder einen neuen Schlüssel / {env:VAR_NAME} eingeben.',

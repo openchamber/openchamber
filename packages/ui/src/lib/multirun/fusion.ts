@@ -126,9 +126,6 @@ export async function startRunFusion(input: {
   const assertCurrent = () => {
     if (getRuntimeKey() !== runtimeKey || opencodeClient.getSdkClient() !== client) throw new Error('Runtime changed');
   };
-  const responseStyleInstruction = await fetchResponseStyleInstruction().catch(() => undefined);
-  assertCurrent();
-
   const sources = await loadFusionSources(run, input.sourceIds, input.sessionById, assertCurrent);
   if (sources.length === 0) throw new NoFusionOutputsError();
   const diffs = await Promise.all(sources.map(async (source) => (
@@ -140,6 +137,8 @@ export async function startRunFusion(input: {
   const project = sources.find((source) => source.location)?.location?.project ?? null;
   const first = sources[0];
   const projectDirectory = project?.path ?? first.session.directory;
+  const responseStyleInstruction = await fetchResponseStyleInstruction(projectDirectory).catch(() => undefined);
+  assertCurrent();
   const magicPrompts = await loadMagicPrompts(projectDirectory);
   assertCurrent();
 

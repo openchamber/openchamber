@@ -1,12 +1,13 @@
 import React from 'react';
+import { captureDraftGuard } from '@/lib/settings/draft-guard';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { CodeMirrorEditor } from '@/components/ui/CodeMirrorEditor';
 import { toast } from '@/components/ui';
-import { useSettingsDirectory } from '@/hooks/useSettingsDirectory';
-import { selectSkillsForDirectory, selectSkillsLoadedForDirectory, useSkillsStore, type SkillConfig, type SkillScope, type SupportingFile, type PendingFile } from '@/stores/useSkillsStore';
+import { hasSettingsCheckout, useSettingsDirectory } from '@/hooks/useSettingsDirectory';
+import { selectSkillsForDirectory, selectSkillsLoadedForDirectory, useSkillsStore, type SkillScope, type SupportingFile, type PendingFile } from '@/stores/useSkillsStore';
 import { useShallow } from 'zustand/react/shallow';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { SettingsPageLayout } from '@/components/sections/shared/SettingsPageLayout';
@@ -112,11 +113,6 @@ const parseSkillMarkdown = (value: string): SkillDocumentParseResult => {
     description,
     instructions: match[2].replace(/^\r?\n/, ''),
   };
-};
-
-const replaceSkillMarkdownDescription = (value: string, description: string): string => {
-  const parsed = parseSkillMarkdown(value);
-  return buildSkillMarkdown(description, parsed.instructions);
 };
 
 const SkillsInstalledPage: React.FC = () => {
@@ -315,7 +311,7 @@ const SkillsInstalledPage: React.FC = () => {
 
   const handleDescriptionChange = React.useCallback((nextDescription: string) => {
     setDescription(nextDescription);
-    setSkillMarkdown((current) => replaceSkillMarkdownDescription(current, nextDescription));
+    setSkillMarkdown((current) => buildSkillMarkdown(nextDescription, parseSkillMarkdown(current).instructions));
   }, []);
 
   const handleSkillMarkdownChange = React.useCallback((nextMarkdown: string) => {
@@ -407,8 +403,9 @@ const SkillsInstalledPage: React.FC = () => {
     }
 
     setIsCreating(true);
+    const { runtimeActive, draftActive } = captureDraftGuard(skillDraft, () => useSkillsStore.getState().skillDraft);
     try {
-      const config: SkillConfig = {
+      const success = await createSkill({
         name: skillName,
         description: description.trim(),
         instructions: instructions.trim() || undefined,
@@ -416,8 +413,8 @@ const SkillsInstalledPage: React.FC = () => {
         source: draftSource,
         supportingFiles: pendingFiles.length > 0 ? pendingFiles : undefined,
         disableModelInvocation,
-      };
-      const success = await createSkill(config, settingsDirectory);
+      }, settingsDirectory);
+      if (!draftActive() || useSkillsStore.getState().selectedSkillName !== selectedSkillName) return;
       if (success) {
         setSkillDraft(null);
         setPendingFiles([]);
@@ -427,6 +424,7 @@ const SkillsInstalledPage: React.FC = () => {
         toast.error(t('settings.skills.page.toast.createSkillFailed'));
       }
     } catch (error) {
+      if (!runtimeActive()) return;
       console.error('Error creating skill:', error);
       toast.error(t('settings.skills.page.toast.saveUnexpectedError'));
     } finally {
@@ -616,7 +614,7 @@ const SkillsInstalledPage: React.FC = () => {
                   </SelectTrigger>
                   <SelectContent align="start">
                     {SKILL_LOCATION_OPTIONS.map((option) => (
-                      <SelectItem key={option.value} value={option.value}>
+                      <SelectItem key={option.value} value={option.value} disabled={option.scope === 'project' && !hasSettingsCheckout(settingsDirectory)}>
                         <div className="flex flex-col gap-0.5">
                           <div className="flex items-center gap-2">
                             {option.scope === 'user' ? <Icon name="user-3" className="h-3.5 w-3.5" /> : <Icon name="folder" className="h-3.5 w-3.5" />}

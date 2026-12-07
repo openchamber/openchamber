@@ -1,3 +1,4 @@
+import { captureSettingsTarget } from '@/lib/settings/machine-target';
 import { create } from "zustand";
 import type { StoreApi, UseBoundStore } from "zustand";
 import { devtools, persist } from "zustand/middleware";
@@ -566,6 +567,7 @@ export const useCommandsStore = create<CommandsStore>()(
         },
 
         deleteCommand: async (name: string, requestedDirectory?: string | null) => {
+          const targetActive = captureSettingsTarget();
           const generation = commandsGeneration;
           try {
             const directory = resolveDirectory(requestedDirectory);
@@ -588,7 +590,7 @@ export const useCommandsStore = create<CommandsStore>()(
             invalidateCommandsLoadCache(directory);
 
             if (payload?.requiresManualRestart) {
-              removeCommandLocal(set, get, name, directory);
+              if (targetActive()) removeCommandLocal(set, get, name, directory);
               return true;
             }
 
@@ -607,7 +609,7 @@ export const useCommandsStore = create<CommandsStore>()(
               emitConfigChange("commands", { source: CONFIG_EVENT_SOURCE });
             }
 
-            if (get().selectedCommandName === name) {
+            if (targetActive() && get().selectedCommandName === name) {
               set({ selectedCommandName: null });
             }
 

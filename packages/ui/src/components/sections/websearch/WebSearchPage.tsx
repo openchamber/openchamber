@@ -28,6 +28,7 @@ import {
 } from '@/components/sections/shared/SettingsSection';
 import { getWebSearchScopeKey, useWebSearchStore, type WebSearchSnapshot } from '@/stores/useWebSearchStore';
 import { useEnterpriseMode } from '@/stores/useEnterprisePolicyStore';
+import { MachineCredentialLock } from '@/hooks/useMachineSettingsSupport';
 
 
 const sameSelection = (a: WebSearchSelection, b: WebSearchSelection): boolean =>
@@ -278,7 +279,9 @@ const ProviderKeyRow: React.FC<{ provider: WebSearchProvider; access: WebSearchP
 const ProviderDetail: React.FC<{ entry: ProviderEntry; snapshot: WebSearchSnapshot; onBack: () => void }> = ({ entry, snapshot, onBack }) => {
   const { t } = useI18n();
   const { choose, locked } = useChoose(snapshot);
-  const keysLocked = useEnterpriseMode();
+  const hubLocked = useEnterpriseMode();
+  const machineLock = React.useContext(MachineCredentialLock);
+  const keysLocked = hubLocked || Boolean(machineLock);
   const { provider, access, usable } = entry;
   const inUse = snapshot.selection.kind === 'provider' && snapshot.selection.id === provider.id;
   const connect = access?.connect ?? null;
@@ -314,7 +317,7 @@ const ProviderDetail: React.FC<{ entry: ProviderEntry; snapshot: WebSearchSnapsh
       </SettingsSection>
       <SettingsSection>
         <div className="space-y-4">
-          {keysLocked ? <p className={SETTINGS_HELPER_CLASS}>{t('settings.webSearch.keys.enterpriseMode')}</p> : null}
+          {keysLocked ? <p className={SETTINGS_HELPER_CLASS}>{machineLock && `${machineLock}: `}{t('settings.webSearch.keys.enterpriseMode')}</p> : null}
           {access === null ? (
             <p className={SETTINGS_HELPER_CLASS}>{t('settings.webSearch.state.keysUnavailable')}</p>
           ) : connect ? (
@@ -378,7 +381,7 @@ export const WebSearchPage: React.FC = () => {
       ) : state.kind === 'failed' ? (
         <SettingsSection>
           <div className="flex flex-wrap items-center gap-3">
-            <p className="typography-meta text-[var(--status-error)]">{t('settings.webSearch.state.loadFailed')}</p>
+            <p className="typography-meta text-[var(--status-error)]">{t(state.needsUpdate ? 'settings.machines.error.needs_update' : 'settings.webSearch.state.loadFailed')}</p>
             <Button variant="outline" size="xs" onClick={() => void load()}>
               {t('settings.webSearch.actions.retry')}
             </Button>

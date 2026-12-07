@@ -13,6 +13,7 @@ import {
 } from '@/lib/opencode/plugins';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 import { getRuntimeKey } from '@/lib/runtime-switch';
+import { nodeIdOfLocation } from '@/lib/locations/location';
 
 export type PluginScope = 'user' | 'project';
 export type PluginParsedKind = 'control' | 'npm' | 'path' | 'git';
@@ -166,8 +167,6 @@ export const getPluginsConfigDirectory = (): string | null => {
 const CLIENT_RELOAD_DELAY_MS = 800;
 const PLUGINS_LOAD_CACHE_TTL_MS = 5000;
 const DEFAULT_PLUGINS_CACHE_KEY = '__default__';
-const pluginsLastLoadedAt = new Map<string, number>();
-const pluginsLoadInFlight = new Map<string, Promise<boolean>>();
 const REGISTRY_SPECS_CHUNK_LIMIT = 1500;
 
 const getPluginCacheKey = (directory: string | null): string => {
@@ -178,13 +177,13 @@ export const getPluginsScopeKey = getPluginCacheKey;
 
 export const getPluginUpdateKey = (scope: string, target: string): string => JSON.stringify([scope, target]);
 
-let runtimeReadGeneration = 0;
-
-const invalidatePluginCache = (directory: string | null) => {
-  pluginsLastLoadedAt.delete(getPluginCacheKey(directory));
-};
-
-export const usePluginsStore = create<PluginsStore>()(
+export function createPluginsStore(getPluginsConfigDirectory: () => string | null, scoped = false) {
+  const pluginsLastLoadedAt = new Map<string, number>();
+  const pluginsLoadInFlight = new Map<string, Promise<boolean>>();
+  let runtimeReadGeneration = 0;
+  const runPluginMutation = (message: string, request: (directory: string | null) => Promise<Response>, get: () => PluginsStore) =>
+    applyPluginMutation(message, request, get, getPluginsConfigDirectory, pluginsLastLoadedAt);
+  return create<PluginsStore>()(
   devtools(
     persist(
       (set, get) => ({
@@ -500,13 +499,16 @@ export const usePluginsStore = create<PluginsStore>()(
       }),
       {
         name: 'plugins-store',
-        storage: createDeferredSafeJSONStorage(),
+        storage: scoped ? { getItem: () => null, setItem: () => {}, removeItem: () => {} } : createDeferredSafeJSONStorage(),
         partialize: (state) => ({ selectedId: state.selectedId }),
       },
     ),
     { name: 'plugins-store' },
   ),
 );
+}
+
+export const usePluginsStore = createPluginsStore(getPluginsConfigDirectory);
 
 function buildPluginsUrl(path: string, directory: string | null): string {
   const queryParams = directory ? `?directory=${encodeURIComponent(directory)}` : '';
@@ -569,10 +571,12 @@ function buildEntryBody(input: { spec?: string; options?: Record<string, unknown
   return body;
 }
 
-async function runPluginMutation(
+async function applyPluginMutation(
   progressMessage: string,
   request: (configDirectory: string | null) => Promise<Response>,
   get: () => PluginsStore,
+  getPluginsConfigDirectory: () => string | null,
+  loadedAt: Map<string, number>,
 ): Promise<PluginMutationResult> {
   try {
     const configDirectory = getPluginsConfigDirectory();
@@ -585,7 +589,7 @@ async function runPluginMutation(
       throw new Error(payload?.error || 'Failed to update plugin configuration');
     }
 
-    invalidatePluginCache(configDirectory);
+    loadedAt.delete(getPluginCacheKey(configDirectory));
 
     if (payload?.requiresManualRestart) {
       await get().loadPlugins({ force: true });
@@ -598,7 +602,7 @@ async function runPluginMutation(
       };
     }
 
-    if (payload?.requiresReload) {
+    if (payload?.requiresReload && !nodeIdOfLocation(configDirectory)) {
       startConfigUpdate(progressMessage);
       await refreshAfterOpenCodeRestart({
         message: payload.message,

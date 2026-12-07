@@ -9,16 +9,18 @@ import { useUIStore } from '@/stores/useUIStore';
 import { accountsAvailableIn, useOpenChamberAccountStore } from '@/stores/useOpenChamberAccountStore';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useSettingsDirectory } from '@/hooks/useSettingsDirectory';
+import { useSettingsTarget } from '@/lib/settings/machine-target';
+import { SettingsMachineTarget } from '@/components/sections/shared/SettingsMachineTarget';
+import { useConfirmSnippetReplacement } from '@/components/sections/snippets/useConfirmSnippetReplacement';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useAgentsStore } from '@/stores/useAgentsStore';
 import { useCommandsStore } from '@/stores/useCommandsStore';
 import { useMcpConfigStore } from '@/stores/useMcpConfigStore';
-import { useSnippetsStore } from '@/stores/useSnippetsStore';
+import { getSettingsSnippetsStore } from '@/stores/useSnippetsStore';
 import { projectSettingsTabForSearchTarget, useProjectSettingsTabStore } from '@/components/sections/projects/projectSettingsTabs';
 import { chatSettingsTabForSearchTarget, useChatSettingsTabStore } from '@/components/sections/openchamber/chatSettingsTabs';
 import { themeVariantForSearchTarget, useThemeVariantTabStore } from '@/components/sections/openchamber/themeVariantTab';
 import { useSkillsStore } from '@/stores/useSkillsStore';
-import { useSkillsCatalogStore } from '@/stores/useSkillsCatalogStore';
 import { Tooltip, TooltipTrigger } from '@/components/ui/tooltip';
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
@@ -32,7 +34,6 @@ import { CommandsSidebar } from '@/components/sections/commands/CommandsSidebar'
 import { CommandsPage } from '@/components/sections/commands/CommandsPage';
 import { McpPage } from '@/components/sections/mcp/McpPage';
 import { PluginsPage } from '@/components/sections/plugins';
-import { usePluginsStore } from '@/stores/usePluginsStore';
 import { SkillsSidebar } from '@/components/sections/skills/SkillsSidebar';
 import { SkillsPage } from '@/components/sections/skills/SkillsPage';
 import { ProjectsSidebar } from '@/components/sections/projects/ProjectsSidebar';
@@ -275,11 +276,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
   }, [isMobile, mobileStage, newSettingPages, settingsSlug, visiblePages, searchAvailabilityCtx]);
 
   const activeProjectId = useProjectsStore((state) => state.activeProjectId);
-  const settingsDirectory = useSettingsDirectory();
+  const legacyDirectory = useSettingsDirectory();
+  const target = useSettingsTarget();
+  const targeted = ['providers', 'web-search', 'snippets', 'behavior', 'magic-prompts', 'agents', 'commands', 'skills.installed', 'skills.catalog', 'plugins', 'mcp'].includes(settingsSlug) && !runtimeCtx.isVSCode;
+  const settingsDirectory = targeted ? target.routeDirectory : legacyDirectory;
   const catalogReloadRevision = useConfigStore((state) => state.catalogReloadRevision);
 
   React.useEffect(() => {
-    if (!isSettingsDialogOpen && !runtimeCtx.isVSCode && !isWindowed) {
+    if ((targeted && !target.available) || (!isSettingsDialogOpen && !runtimeCtx.isVSCode && !isWindowed)) {
       return;
     }
 
@@ -295,18 +299,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
       void useMcpConfigStore.getState().loadMcpConfigs({ directory: settingsDirectory });
       return;
     }
-    if (settingsSlug === 'plugins') {
-      void usePluginsStore.getState().loadPlugins();
-      return;
-    }
     if (settingsSlug === 'skills.installed' || settingsSlug === 'skills.catalog') {
       void useSkillsStore.getState().loadSkills(settingsDirectory);
-      void useSkillsCatalogStore.getState().loadCatalog();
     }
-    if (settingsSlug === 'snippets') {
-      void useSnippetsStore.getState().loadSnippets();
-    }
-  }, [activeProjectId, catalogReloadRevision, isSettingsDialogOpen, isWindowed, runtimeCtx.isVSCode, settingsDirectory, settingsSlug]);
+  }, [activeProjectId, catalogReloadRevision, isSettingsDialogOpen, isWindowed, runtimeCtx.isVSCode, settingsDirectory, settingsSlug, targeted, target.available]);
 
   const openPage = React.useCallback((slug: SettingsPageSlug) => {
     setSettingsPage(slug);
@@ -406,7 +402,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
     }
 
     if (result.id.startsWith('snippets.')) {
-      const store = useSnippetsStore.getState();
+      const store = getSettingsSnippetsStore().getState();
       const name = nextUniqueName('new-snippet', store.snippets.map((snippet) => snippet.name));
       store.setSnippetDraft({ name, scope: 'global' });
       store.setSelectedSnippet(name);
@@ -483,7 +479,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
     searchResultRefs.current.length = settingsSearchResults.length;
   }, [activeSearchResultIndex, settingsSearchResults.length]);
 
-  const openSearchResult = React.useCallback((result: SettingsSearchResult) => {
+  const { confirmReplacement, dialog: snippetDialog } = useConfirmSnippetReplacement();
+  const openSearchResult = React.useCallback(async (result: SettingsSearchResult) => {
+    if (result.id.startsWith('snippets.') && !await confirmReplacement()) return;
     const targetId = prepareSettingsSearchTarget(result);
     setPendingSearchItemId(targetId);
     openPage(result.page);
@@ -495,7 +493,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
         window.dispatchEvent(new CustomEvent('openchamber:settings-open-plugin-add'));
       }, 50);
     }
-  }, [isMobile, openPage, prepareSettingsSearchTarget]);
+  }, [confirmReplacement, isMobile, openPage, prepareSettingsSearchTarget]);
 
   const handleSettingsSearchKeyDown = React.useCallback((event: React.KeyboardEvent<HTMLInputElement>) => {
     if (!settingsSearchQuery.trim()) {
@@ -976,6 +974,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
     );
   };
 
+  const withMachineTarget = (content: React.ReactNode) => targeted
+    ? <SettingsMachineTarget>{content}</SettingsMachineTarget> : content;
+
   const renderMobileStage = () => {
     if (mobileStage === 'nav') {
       return (
@@ -1045,6 +1046,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
 
   return (
     <SettingsAvailabilityProvider value={searchAvailabilityCtx}>
+    {snippetDialog}
     <div ref={containerRef} data-settings-view="true" className={cn('relative flex h-full min-h-0 flex-col overflow-hidden bg-background')}>
       {isMobile ? (
         <div
@@ -1121,7 +1123,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
 
       <div className="flex flex-1 min-h-0 overflow-hidden">
         {isMobile ? (
-          renderMobileStage()
+          mobileStage === 'nav' ? renderMobileStage() : withMachineTarget(renderMobileStage())
         ) : (
           <>
             <div
@@ -1143,7 +1145,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
             </div>
 
             <div className="flex-1 overflow-hidden bg-background">
-              {renderDesktopContent()}
+              {withMachineTarget(renderDesktopContent())}
             </div>
           </>
         )}

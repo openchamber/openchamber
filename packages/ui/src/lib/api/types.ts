@@ -1730,6 +1730,7 @@ export interface SkillsCatalogSource {
 }
 
 interface SkillsCatalogItemInstalledBadge {
+  installationId?: string;
   isInstalled: boolean;
   scope?: 'user' | 'project';
   source?: 'opencode' | 'agents' | 'claude';

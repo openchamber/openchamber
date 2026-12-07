@@ -107,6 +107,7 @@ export const createDefaultSelection: ConfigSlice<
             modelId: resolvedModelId,
             variant: resolvedVariant,
         } = resolveDefaultAgentModelSelection({
+            directory: fromDirectoryKey(get().activeDirectoryKey),
             agents,
             providers,
             catalogLoaded: hasLiveCatalog(get(), get().activeDirectoryKey),
@@ -180,6 +181,7 @@ export const createDefaultSelection: ConfigSlice<
         const snapshot = state.directoryScoped[directoryKey];
         const isActive = state.activeDirectoryKey === directoryKey;
         const resolved = resolveDefaultAgentModelSelection({
+            directory: configDirectory,
             agents: isActive ? state.agents : (snapshot?.agents ?? []),
             providers: isActive ? state.providers : (snapshot?.providers ?? []),
             catalogLoaded: hasLiveCatalog(state, directoryKey),
@@ -258,6 +260,7 @@ export const createDefaultSelection: ConfigSlice<
             }
 
             const resolved = resolveDefaultAgentModelSelection({
+                directory: configDirectory,
                 agents,
                 providers,
                 catalogLoaded: hasLiveCatalog(state, directoryKey),

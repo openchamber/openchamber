@@ -23,14 +23,13 @@ import { Switch } from '@/components/ui/switch';
 import { SettingsInfoHint } from '@/components/sections/shared/SettingsInfoHint';
 import { useIntegrationPolicyState } from '@/components/sections/shared/useIntegrationPolicyBlock';
 import {
-  getPluginsConfigDirectory,
   getPluginsScopeKey,
   getPluginUpdateKey,
-  usePluginsStore,
   type PluginEntry,
   type PluginFile,
   type PluginParsedKind,
 } from '@/stores/usePluginsStore';
+import { PluginStoreContext, usePluginStore as usePluginsStore } from './settingsPluginStore';
 import {
   configEntryRuntimeTarget,
   findRuntimeMatches,
@@ -105,6 +104,7 @@ export const PluginsGrid: React.FC<{
   onAdd: () => void;
   onDelete: (target: PluginDeleteTarget) => void;
 }> = ({ onAdd, onDelete }) => {
+  const { directory: getPluginsConfigDirectory } = React.useContext(PluginStoreContext);
   const { t } = useI18n();
   const { entries, files, setSelected, loadPlugins } = usePluginsStore(useShallow((state) => ({
     entries: state.entries,

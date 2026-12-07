@@ -8,6 +8,7 @@ import { selectAutoReady, useRoutingStore } from '@/stores/useRoutingStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { type ModelRef } from '@/lib/settings/parsers';
 import { isPrimaryMode } from '@/components/chat/mobileControlsUtils';
+import { nodeIdOfLocation } from '@/lib/locations/location';
 import { isAgentHidden } from '../useAgentsStore';
 
 const FALLBACK_PROVIDER_ID = "opencode";
@@ -331,6 +332,7 @@ const resolveFallbackModel = (
 
 
 export const resolveDefaultAgentModelSelection = ({
+    directory,
     agents,
     providers,
     catalogLoaded,
@@ -345,6 +347,7 @@ export const resolveDefaultAgentModelSelection = ({
     allowFallback = true,
     fallbackPrefs,
 }: {
+    directory?: string | null;
     agents: Agent[];
     providers: ProviderWithModelList[];
     catalogLoaded: boolean;
@@ -381,7 +384,8 @@ export const resolveDefaultAgentModelSelection = ({
         }
     }
     if (!resolvedAgent) {
-        resolvedAgent = primaryAgents.find((agent) => agent.name === "build") || primaryAgents[0] || agents[0];
+        const preferred = nodeIdOfLocation(directory) ? primaryAgents[0] : primaryAgents.find((agent) => agent.name === "build");
+        resolvedAgent = preferred ?? primaryAgents[0] ?? agents[0];
     }
 
     const resolveAgentOrRememberedVariant = (): string | null | undefined => {

@@ -21,10 +21,12 @@ type CapturedRequest = { url: string; method: string; body: CapturedMcpBody };
 
 let captured: CapturedRequest[] = [];
 let listResponse: unknown[] = [];
+let delayedList: Promise<Response> | null = null;
 
 const runtimeFetchMock = async (url: string, init?: RequestInit) => {
   const method = init?.method ?? 'GET';
   if (method === 'GET') {
+    if (delayedList) return delayedList;
     return new Response(JSON.stringify(listResponse), { headers: { 'Content-Type': 'application/json' } });
   }
   captured.push({ url, method, body: JSON.parse(String(init?.body ?? '{}')) });
@@ -151,6 +153,37 @@ describe('useMcpConfigStore round trip', () => {
   beforeEach(() => {
     captured = [];
     listResponse = [];
+  });
+
+  test('a retired read cannot replace the new runtime catalog at the same directory', async () => {
+    const directory = '/same-directory';
+    const store = useMcpConfigStore.getState();
+    let finish!: (response: Response) => void;
+    delayedList = new Promise<Response>((resolve) => { finish = resolve; });
+    const oldRead = store.loadMcpConfigs({ directory, force: true });
+    await environment.settle();
+    store.resetForRuntimeSwitch();
+    delayedList = null;
+    listResponse = [{ name: 'new', type: 'local', command: [] }];
+    expect(await store.loadMcpConfigs({ directory })).toBe(true);
+    finish(Response.json([{ name: 'old', type: 'local', command: [] }]));
+    expect(await oldRead).toBe(false);
+    expect(store.getMcpServersForDirectory(directory).map(({ name }) => name)).toEqual(['new']);
+  });
+
+  test('a forced refresh supplies its result to earlier callers for the same directory', async () => {
+    const store = useMcpConfigStore.getState();
+    const directory = '/overlapping-refresh';
+    let finish!: (response: Response) => void;
+    delayedList = new Promise<Response>((resolve) => { finish = resolve; });
+    const oldRead = store.loadMcpConfigs({ directory });
+    await environment.settle();
+    delayedList = null;
+    listResponse = [{ name: 'replacement', type: 'local', command: [] }];
+    expect(await store.loadMcpConfigs({ directory, force: true })).toBe(true);
+    finish(Response.json([]));
+    expect(await oldRead).toBe(true);
+    expect(store.getMcpServersForDirectory(directory).map(({ name }) => name)).toEqual(['replacement']);
   });
 
   test('a stored entry exposes protocol and the metadata URL to the editor', async () => {

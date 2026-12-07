@@ -31,7 +31,7 @@ export function credentialReaderDirectories(): string[] {
 }
 
 const resolveDirectory = (directory?: string | null): string | null =>
-  directory || opencodeClient.getDirectory() || null
+  directory === undefined ? opencodeClient.getDirectory() || null : directory
 
 export function peekIntegrationCatalog(directory?: string | null): IntegrationCatalog | null {
   return snapshot?.runtimeKey === getRuntimeKey() && snapshot.directory === resolveDirectory(directory)
@@ -39,12 +39,12 @@ export function peekIntegrationCatalog(directory?: string | null): IntegrationCa
     : null
 }
 
-const clientFor = (directory: string | null): OpenCodeClient =>
-  directory ? opencodeClient.getScopedSdkClient(directory) : opencodeClient.getSdkClient()
+const clientFor = (directory: string | null | undefined): OpenCodeClient =>
+  directory === undefined ? opencodeClient.getSdkClient() : opencodeClient.getScopedSdkClient(directory)
 
 // external: https://github.com/anomalyco/opencode/blob/v2.4.1/packages/cli/src/services/plugin-startup.ts A cold location lists no integrations until its plugins load; reads wait for that, and credential writes need the same warmed location.
 export function getIntegrationClient(directory?: string | null): OpenCodeClient {
-  return clientFor(resolveDirectory(directory))
+  return clientFor(directory === undefined ? opencodeClient.getDirectory() : directory)
 }
 
 async function readIntegrations(client: OpenCodeClient): Promise<IntegrationInfo[]> {
@@ -62,7 +62,7 @@ export async function loadIntegrationCatalog(forDirectory?: string | null): Prom
   const read = ++latestRead
   const directory = resolveDirectory(forDirectory)
   const [integrations, webSearchProviders] = await Promise.all([
-    readIntegrations(clientFor(directory)),
+    readIntegrations(getIntegrationClient(forDirectory)),
     listWebSearchProviders(directory).catch(() => null),
   ])
   const catalog: IntegrationCatalog = {

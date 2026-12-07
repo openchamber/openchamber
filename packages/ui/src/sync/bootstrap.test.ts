@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test"
 import { createStore } from "zustand/vanilla"
-import { opencodeClient } from "@/lib/opencode/client"
+import { OpencodeApiError, opencodeClient } from "@/lib/opencode/client"
 import type { FormRequest, Session } from "@/lib/opencode/model"
 import { bootstrapDirectory } from "./bootstrap"
 import { INITIAL_STATE, type State } from "./types"
@@ -69,6 +69,13 @@ const sessionRecord = (id: string): Session => ({
 })
 
 describe("bootstrapDirectory", () => {
+  test("an older paired machine opens its sessions without importing the hub config", async () => {
+    const input = { ...inputFor(), directory: "/nodes/f0f00f5875a1/repo" }
+    input.global.config = { default_agent: "hub-only" }
+    config.mockRejectedValue(new OpencodeApiError("config.get", "Not found", { status: 404 }))
+    expect(await bootstrapDirectory(input).environment).toBe("complete")
+    expect(input.store.getState().config).toEqual({})
+  })
   test("a folder of another machine keeps its key; the machine's own paths in its answer become keys of that machine", async () => {
     const key = "/nodes/f0f00f5875a1/home/me/app/src"
     location.mockImplementation(async () => ({

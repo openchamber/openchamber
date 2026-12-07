@@ -55,6 +55,19 @@ const selectProject = (path: string) => {
 const { useCommandsStore, invalidateCommandsLoadCache, resolveCommandDirectory, selectCommandsForComposer, selectCommandsForDirectory, isCommandOfferedInComposer } = await import('./useCommandsStore');
 
 describe('useCommandsStore', () => {
+  test('a completed delete keeps the same-name selection on another settings target', async () => {
+    const { selectSettingsTarget } = await import('../lib/settings/machine-target');
+    const response = deferred<Response>();
+    runtimeFetchImpl = () => response.promise;
+    selectSettingsTarget(null, '/workspace/project');
+    const deleting = useCommandsStore.getState().deleteCommand('same', '/workspace/project');
+    selectSettingsTarget(null, '/workspace/other');
+    useCommandsStore.setState({ selectedCommandName: 'same' });
+    response.resolve(Response.json({ requiresManualRestart: true }));
+    expect(await deleting).toBe(true);
+    expect(useCommandsStore.getState().selectedCommandName).toBe('same');
+    selectSettingsTarget(null, null);
+  });
   beforeEach(() => {
     selectProject('/workspace/project');
     invalidateCommandsLoadCache(activeProjectPath);

@@ -28,7 +28,7 @@ interface AgentSelectorProps {
     className?: string;
     filter?: (agent: Agent) => boolean;
     dropdownPortalToBody?: boolean;
-    directory?: string;
+    directory?: string | null;
 }
 
 export const AgentSelector: React.FC<AgentSelectorProps> = ({

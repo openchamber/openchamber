@@ -1,11 +1,10 @@
 import React from 'react';
 import {
-  getPluginsConfigDirectory,
   getPluginsScopeKey,
   getPluginUpdateKey,
-  usePluginsStore,
   type PluginPackageUpdate,
 } from '@/stores/usePluginsStore';
+import { PluginStoreContext, usePluginStore as usePluginsStore } from './settingsPluginStore';
 import {
   findRuntimeMatches,
   resolveLoadState,
@@ -22,7 +21,7 @@ export type PluginRuntimeStatus =
 
 export function usePluginRuntimeStatus(target: PluginRuntimeTarget | null): PluginRuntimeStatus {
   const runtime = usePluginsStore((state) => state.runtime);
-  const scope = getPluginsScopeKey(getPluginsConfigDirectory());
+  const scope = getPluginsScopeKey(React.useContext(PluginStoreContext).directory());
   return React.useMemo((): PluginRuntimeStatus => {
     if (runtime.kind === 'idle' || runtime.scope !== scope) return { kind: 'loading' };
     if (runtime.kind === 'failed' || !target) return { kind: 'unknown' };
@@ -32,7 +31,7 @@ export function usePluginRuntimeStatus(target: PluginRuntimeTarget | null): Plug
 }
 
 export function usePluginPackageUpdate(target: PluginRuntimeTarget | null): PluginPackageUpdate | null {
-  const scope = getPluginsScopeKey(getPluginsConfigDirectory());
+  const scope = getPluginsScopeKey(React.useContext(PluginStoreContext).directory());
   const key = target?.kind === 'package' ? getPluginUpdateKey(scope, target.target) : null;
   return usePluginsStore((state) => (key ? state.packageUpdates[key] ?? null : null));
 }

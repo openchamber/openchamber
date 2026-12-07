@@ -9,7 +9,7 @@ import {
 } from '@/components/sections/shared/SettingsSection';
 import { useI18n } from '@/lib/i18n';
 import type { CustomEndpointInput } from '@/lib/routing/routingApi';
-import { useRoutingStore } from '@/stores/useRoutingStore';
+import { useClassificationStore as useRoutingStore } from './classification-target';
 import { ClassifierTestButton } from './ClassifierTestButton';
 
 const ROW_CLASS = 'flex w-full min-w-0 items-center gap-2';
@@ -21,16 +21,17 @@ export const CustomEndpointFields: React.FC = () => {
   const setCustomEndpoint = useRoutingStore((state) => state.setCustomEndpoint);
   const clearCustomEndpoint = useRoutingStore((state) => state.clearCustomEndpoint);
 
-  const [url, setUrl] = React.useState(saved?.url ?? '');
+  const editableUrl = saved?.urlRedacted ? '' : saved?.url ?? '';
+  const [url, setUrl] = React.useState(editableUrl);
   const [model, setModel] = React.useState(saved?.model ?? '');
   const [key, setKey] = React.useState('');
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
 
   React.useEffect(() => {
-    setUrl(saved?.url ?? '');
+    setUrl(editableUrl);
     setModel(saved?.model ?? '');
-  }, [saved?.url, saved?.model]);
+  }, [editableUrl, saved?.model]);
 
   const run = async (action: () => Promise<void>) => {
     setBusy(true);
@@ -90,7 +91,7 @@ export const CustomEndpointFields: React.FC = () => {
               value={url}
               onChange={(event) => setUrl(event.target.value)}
               onKeyDown={saveOnEnter}
-              placeholder="https://example.com/v1/systemone"
+              placeholder={saved?.urlRedacted ? `${saved.url}?…` : 'https://example.com/v1/systemone'}
               aria-label={t('settings.classification.custom.url.label')}
               className={INPUT_CLASS}
               disabled={busy}
@@ -141,7 +142,9 @@ export const CustomEndpointFields: React.FC = () => {
         </SettingsFieldRow>
         {error ? <p className={SETTINGS_DESCRIPTION_CLASS}>{error}</p> : null}
         <SettingsFieldRow label={null}>
-          <ClassifierTestButton disabled={busy || !canSave} draft={draftEndpoint} />
+          {saved?.urlRedacted && !url
+            ? <ClassifierTestButton disabled={busy || model !== saved.model || key !== ''} savedCustom />
+            : <ClassifierTestButton disabled={busy || !canSave} draft={draftEndpoint} />}
         </SettingsFieldRow>
       </div>
     </SettingsSection>

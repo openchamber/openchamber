@@ -270,7 +270,7 @@ const toOpenCodeDirectory = (directory: string): string =>
 
 type RuntimeOpencodeClientConfig = {
   baseUrl: string
-  directory?: string
+  directory?: string | null
   requestTimeoutMs?: number
 }
 
@@ -348,7 +348,8 @@ export const createRuntimeOpencodeClient = (config: RuntimeOpencodeClientConfig)
   }
   return OpenCode.make({
     baseUrl: toOpencodeClientRoot(config.baseUrl),
-    headers: config.directory ? { [OPENCODE_DIRECTORY_HEADER]: encodeURIComponent(toOpenCodeDirectory(config.directory)) } : undefined,
+    headers: config.directory === null ? { "x-openchamber-settings-global": "1" }
+      : config.directory ? { [OPENCODE_DIRECTORY_HEADER]: encodeURIComponent(toOpenCodeDirectory(config.directory)) } : undefined,
     fetch: async (input: string | URL | Request, init?: RequestInit) => {
       const retryInput = input instanceof Request ? input.clone() : input
       const response = await send(input, init)
@@ -358,7 +359,7 @@ export const createRuntimeOpencodeClient = (config: RuntimeOpencodeClientConfig)
       const directory = await openCodeTrustRefusalDirectory(response)
       if (!directory) return response
       const deliberate = isDeliberateOpenCodeRequest(requestMethodOf(input, init), requestUrlOf(input).pathname)
-      const trusted = await requestOpenCodeTrust(directory, { deliberate, alias: config.directory })
+      const trusted = await requestOpenCodeTrust(directory, { deliberate, alias: config.directory ?? undefined })
       if (!trusted) return response
       void response.body?.cancel().catch(() => undefined)
       return send(retryInput, init)
@@ -616,7 +617,7 @@ class OpencodeService {
     })
   }
 
-  getScopedSdkClient(directory: string): OpenCodeClient {
+  getScopedSdkClient(directory: string | null): OpenCodeClient {
     const normalized = this.normalizeCandidatePath(directory) ?? directory
     const key = normalized || ""
     const existing = this.scopedClients.get(key)
@@ -634,6 +635,7 @@ class OpencodeService {
   }
 
   private clientFor(directory?: string | null): OpenCodeClient {
+    if (directory === null) return this.getScopedSdkClient(null)
     const resolved = this.resolveDirectory(directory)
     return resolved ? this.getScopedSdkClient(resolved) : this.client
   }
@@ -1695,12 +1697,12 @@ class OpencodeService {
   }
 
   async getProviderPolicyConfig(directory: string | null) {
-    const entries = await call("config.get", () => this.clientFor(this.resolveDirectory(directory)).config.get())
+    const entries = await call("config.get", () => this.clientFor(directory).config.get())
     return readProviderPolicyConfig(entries)
   }
 
   async getIntegrationPolicies(directory?: string | null): Promise<IntegrationPolicy[]> {
-    const entries = await call("config.get", () => this.clientFor(this.resolveDirectory(directory)).config.get())
+    const entries = await call("config.get", () => this.clientFor(directory).config.get())
     return readIntegrationPolicies(entries)
   }
 
@@ -1752,7 +1754,7 @@ class OpencodeService {
 
   async getProvidersForConfig(directory?: string | null, options?: { fresh?: boolean }): Promise<ProviderCatalog> {
     const isCurrent = captureRuntimeInstance()
-    const effectiveDirectory = this.resolveDirectory(directory)
+    const effectiveDirectory = directory === null ? null : this.resolveDirectory(directory)
     const key = effectiveDirectory ?? ""
 
     let existing = this.providerCatalogInFlight.get(key)
@@ -1766,7 +1768,7 @@ class OpencodeService {
     }
 
     const request = (async () => {
-      const providerClient = traitsOf(effectiveDirectory).catalog === "host-project" ? this.hostClientOfSpace(effectiveDirectory) : this.clientFor(effectiveDirectory)
+      const providerClient = traitsOf(effectiveDirectory).catalog === "host-project" ? this.hostClientOfSpace(effectiveDirectory ?? undefined) : this.clientFor(effectiveDirectory)
       const client = isSpaceDirectoryStopped(effectiveDirectory) ? providerClient : this.clientFor(effectiveDirectory)
       await requireModelCatalogLocations([client, providerClient], isCurrent)
       const [models, fallback, providers] = await Promise.all([
@@ -1786,7 +1788,7 @@ class OpencodeService {
   }
 
   async listAgents(directory?: string | null): Promise<Agent[]> {
-    const effectiveDirectory = this.resolveDirectory(directory)
+    const effectiveDirectory = directory === null ? null : this.resolveDirectory(directory)
     const key = effectiveDirectory ?? ""
 
     const existing = this.listAgentsInFlight.get(key)

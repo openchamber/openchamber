@@ -27,6 +27,7 @@ const { ThemeSystemProvider } = await import('@/contexts/ThemeSystemContext');
 const { I18nProvider } = await import('@/lib/i18n');
 const { getDefaultMagicPromptTemplate } = await import('@/lib/magicPrompts');
 const { switchRuntimeEndpoint } = await import('@/lib/runtime-switch');
+const { selectSettingsTarget } = await import('@/lib/settings/machine-target');
 const { useMagicPromptsStore } = await import('@/stores/useMagicPromptsStore');
 const { useProjectsStore } = await import('@/stores/useProjectsStore');
 const { useUIStore } = await import('@/stores/useUIStore');
@@ -160,6 +161,7 @@ beforeEach(() => {
     return response;
   });
   switchRuntimeEndpoint({ apiBaseUrl: 'https://runtime-a.test', runtimeKey: 'runtime-a' });
+  selectSettingsTarget(null, null);
 
   initialProjects = useProjectsStore.getState();
   initialUI = useUIStore.getState();
@@ -180,7 +182,7 @@ afterEach(async () => {
 const useProjects = (projects: Array<{ id: string; path: string; label?: string }>, options: { active?: string; settings?: string | null } = {}) => {
   for (const project of projects) server.projects.set(project.id, { path: project.path, stored: { kind: 'missing' } });
   useProjectsStore.setState({ projects, activeProjectId: options.active ?? projects[0]?.id ?? null });
-  useUIStore.setState({ settingsProjectPath: options.settings ?? null });
+  selectSettingsTarget(null, options.settings ?? projects[0]?.path ?? null);
 };
 
 const mount = async () => {
@@ -253,7 +255,7 @@ test('opens on Global and edits the project the Settings selector names, never t
 
   // A worktree registered as a project of its own keeps its own identity.
   await act(async () => {
-    useUIStore.setState({ settingsProjectPath: '/work/parent/.worktrees/feature' });
+    selectSettingsTarget(null, '/work/parent/.worktrees/feature');
     await flush();
   });
   expect(lastCall()).toBe('GET /api/magic-prompts?projectId=parent-wt');

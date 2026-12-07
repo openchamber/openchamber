@@ -16,7 +16,9 @@ import { Icon } from '@/components/icon/Icon';
 import { SortableTabsStrip, type SortableTabsStripItem } from '@/components/ui/sortable-tabs-strip';
 import { cn } from '@/lib/utils';
 import { useI18n } from '@/lib/i18n';
-import { usePluginsStore, type PluginScope } from '@/stores/usePluginsStore';
+import type { PluginScope } from '@/stores/usePluginsStore';
+import { SettingsDirectoryContext, hasSettingsCheckout } from '@/hooks/useSettingsDirectory';
+import { usePluginStore as usePluginsStore } from './settingsPluginStore';
 
 type TabKey = 'npm' | 'path' | 'file';
 
@@ -48,6 +50,8 @@ export const AddPluginDialog: React.FC<AddPluginDialogProps> = ({
   defaultScope = 'user',
 }) => {
   const { t } = useI18n();
+  const directory = React.useContext(SettingsDirectoryContext);
+  const scopes: readonly PluginScope[] = directory === undefined || hasSettingsCheckout(directory) ? ['user', 'project'] : ['user'];
   const createEntry = usePluginsStore((s) => s.createEntry);
   const createFile = usePluginsStore((s) => s.createFile);
 
@@ -254,7 +258,7 @@ export const AddPluginDialog: React.FC<AddPluginDialogProps> = ({
               {t('settings.plugins.page.field.scope')}
             </span>
             <div className="flex items-center gap-4">
-              {(['user', 'project'] as const).map((value) => {
+              {scopes.map((value) => {
                 const selected = scope === value;
                 const label =
                   value === 'user'

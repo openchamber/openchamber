@@ -1,4 +1,5 @@
 import React from 'react';
+import { captureDraftGuard } from '@/lib/settings/draft-guard';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
@@ -29,7 +30,8 @@ import { useMcpSavedOAuthReconnect } from '@/hooks/useMcpSavedOAuthReconnect';
 import { StatusBadge } from './McpRuntimeStatusBadge';
 import { MCP_DRAFT_OAUTH_UNSET, normalizeMcpServerName, readCarriedOAuth, type McpOAuthCarried } from './mcpDraft';
 import { useIntegrationPolicyState } from '@/components/sections/shared/useIntegrationPolicyBlock';
-import { useSettingsDirectory } from '@/hooks/useSettingsDirectory';
+import { hasSettingsCheckout, useSettingsDirectory } from '@/hooks/useSettingsDirectory';
+import { nodeIdOfLocation } from '@/lib/locations/location';
 import { cn } from '@/lib/utils';
 import { SettingsPageLayout } from '@/components/sections/shared/SettingsPageLayout';
 import { SettingsBackButton } from '@/components/sections/shared/SettingsCards';
@@ -97,8 +99,6 @@ const isAbsoluteHttpUrl = (value: string): boolean => {
     return false;
   }
 };
-
-const readMcpStatusName = (server: McpServerStatus | undefined): string | undefined => server?.status.status;
 
 const readMcpStatusError = (server: McpServerStatus | undefined): string | undefined =>
   server?.status.status === 'failed' || server?.status.status === 'needs_auth' ? server.status.error : undefined;
@@ -836,10 +836,10 @@ export const McpPage: React.FC = () => {
       oauthAuthServerMetadataUrl: mcpType === 'remote' ? oauthAuthServerMetadataUrl : '', enabled,
     })) return AUTOSAVE_UNCHANGED;
 
-    if (mcpType === 'local' && command.filter(Boolean).length === 0) {
+    if (!nodeIdOfLocation(currentDirectory) && mcpType === 'local' && command.filter(Boolean).length === 0) {
       return autosaveFailed(t('settings.mcp.page.toast.localCommandRequired'));
     }
-    if (mcpType === 'remote' && !url.trim()) {
+    if (!nodeIdOfLocation(currentDirectory) && mcpType === 'remote' && !url.trim()) {
       return autosaveFailed(t('settings.mcp.page.toast.remoteUrlRequired'));
     }
     if (mcpType === 'remote' && authServerMetadataUrlError) {
@@ -883,11 +883,14 @@ export const McpPage: React.FC = () => {
     }
 
     setIsCreating(true);
+    const { runtimeActive, draftActive } = captureDraftGuard(mcpDraft, () => useMcpConfigStore.getState().mcpDraft);
     try {
       const result = await createMcp(buildDraft(name), currentDirectory);
+      if (!draftActive()) return;
       setMcpDraft(null);
       setSelectedMcp(name);
       await refreshStatus({ directory: currentDirectory, silent: true });
+      if (!runtimeActive()) return;
       if (result.reloadFailed) {
         toast.warning(result.message || t('settings.mcp.page.toast.serverCreatedReloadFailed'), {
           description: result.warning || t('settings.mcp.page.toast.retryRefreshHint'),
@@ -896,6 +899,7 @@ export const McpPage: React.FC = () => {
         toast.success(result.message || t('settings.mcp.page.toast.serverCreatedReloading'));
       }
     } catch (err) {
+      if (!runtimeActive()) return;
       toast.error(err instanceof Error ? err.message : t('settings.mcp.page.toast.unexpectedError'));
     } finally {
       setIsCreating(false);
@@ -925,7 +929,7 @@ export const McpPage: React.FC = () => {
   };
 
   const runtimeStatus = selectedMcpName ? mcpStatus[selectedMcpName] : undefined;
-  const runtimeStatusName = readMcpStatusName(runtimeStatus);
+  const runtimeStatusName = runtimeStatus?.status.status;
   const blocked = selectedMcpName ? isBlocked(`mcp:${selectedMcpName}`) : false;
   // external: #5934 Connected MCP transports can still require OAuth tool authorization.
   const oauthConfigured = selectedServer?.type === 'remote' && selectedServer.oauth !== false;
@@ -963,7 +967,7 @@ export const McpPage: React.FC = () => {
     skipReconnect();
     setIsConnecting(true);
     try {
-      const isConnected = readMcpStatusName(mcpStatus[selectedMcpName]) === 'connected';
+      const isConnected = mcpStatus[selectedMcpName]?.status.status === 'connected';
       if (isConnected) {
         await disconnectMcp(selectedMcpName, currentDirectory);
         toast.success(t('settings.mcp.page.toast.disconnected'));
@@ -971,7 +975,7 @@ export const McpPage: React.FC = () => {
         await connectMcp(selectedMcpName, currentDirectory);
         await refreshStatus({ directory: currentDirectory, silent: true });
         const nextStatus = useMcpStore.getState().getStatusForDirectory(currentDirectory)[selectedMcpName];
-        const nextStatusName = readMcpStatusName(nextStatus);
+        const nextStatusName = nextStatus?.status.status;
         if (nextStatusName === 'connected') {
           toast.success(t('settings.mcp.page.toast.connected'));
         } else if (nextStatusName === 'needs_auth') {
@@ -1029,7 +1033,7 @@ export const McpPage: React.FC = () => {
     setIsTestingConnection(true);
     try {
       const result = await testConnectionMcp(selectedMcpName, currentDirectory);
-      const nextStatusName = readMcpStatusName(result.status);
+      const nextStatusName = result.status?.status.status;
 
       if (result.warning) {
         toast.warning(result.warning);
@@ -1260,7 +1264,7 @@ export const McpPage: React.FC = () => {
                           <span>{t('settings.mcp.page.scope.everywhere')}</span>
                         </div>
                       </SelectItem>
-                      <SelectItem value="project">
+                      <SelectItem value="project" disabled={!hasSettingsCheckout(currentDirectory)}>
                         <div className="flex items-center gap-2">
                           <Icon name="folder" className="h-3.5 w-3.5" />
                           <span>{t('settings.mcp.page.scope.thisProject')}</span>

@@ -1911,6 +1911,7 @@ export const settingsDict = {
   'settings.providers.page.custom.field.baseURL.info': 'OpenAI-compatible API base URL. Must start with http:// or https://.',
   'settings.providers.page.custom.field.apiKey.label': 'API key',
   'settings.providers.page.custom.field.apiKey.placeholder': 'sk-... or {env:VAR_NAME}',
+  'settings.providers.page.custom.remoteCredentials': 'Enter the API key and header values directly. To use environment variables, certificate files, or defaults from another provider, configure this provider on the machine itself.',
   'settings.providers.page.custom.field.apiKey.info': 'Stored in OpenCode auth, not by OpenChamber. Use {env:VAR_NAME} to read a key from the environment instead.',
   'settings.providers.page.custom.field.apiKey.editInfo': 'Leave blank to keep the existing credential, or enter a new key / {env:VAR_NAME}.',
   'settings.providers.page.custom.field.apiKey.editPlaceholder': 'Leave blank to keep existing key',

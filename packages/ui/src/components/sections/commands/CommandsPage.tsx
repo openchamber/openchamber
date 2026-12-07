@@ -1,11 +1,12 @@
 import React from 'react';
+import { captureDraftGuard } from '@/lib/settings/draft-guard';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { toast } from '@/components/ui';
 import { useDraftFill } from '@/components/sections/skills/useDraftFill';
-import { useSettingsDirectory } from '@/hooks/useSettingsDirectory';
+import { hasSettingsCheckout, useSettingsDirectory } from '@/hooks/useSettingsDirectory';
 import { selectCommandsForDirectory, useCommandsStore, type CommandConfig, type CommandScope } from '@/stores/useCommandsStore';
 import { useShallow } from 'zustand/react/shallow';
 import { ModelSelector } from '../agents/ModelSelector';
@@ -249,8 +250,10 @@ export const CommandsPage: React.FC = () => {
     }
 
     setIsCreating(true);
+    const { runtimeActive, draftActive } = captureDraftGuard(commandDraft, () => useCommandsStore.getState().commandDraft);
     try {
       const success = await createCommand(buildConfig(commandName), settingsDirectory);
+      if (!draftActive()) return;
       if (success) {
         setCommandDraft(null);
         toast.success(t('settings.commands.page.toast.created'));
@@ -258,6 +261,7 @@ export const CommandsPage: React.FC = () => {
         toast.error(t('settings.commands.page.toast.createFailed'));
       }
     } catch (error) {
+      if (!runtimeActive()) return;
       console.error('Error creating command:', error);
       toast.error(t('settings.commands.page.toast.saveUnexpectedError'));
     } finally {
@@ -322,7 +326,7 @@ export const CommandsPage: React.FC = () => {
                     <span>{t('settings.common.scope.global')}</span>
                   </div>
                 </SelectItem>
-                <SelectItem value="project">
+                <SelectItem value="project" disabled={!hasSettingsCheckout(settingsDirectory)}>
                   <div className="flex items-center gap-2">
                     <Icon name="folder" className="h-3.5 w-3.5" />
                     <span>{t('settings.common.scope.project')}</span>
@@ -356,6 +360,7 @@ export const CommandsPage: React.FC = () => {
           label={t('settings.commands.page.field.overrideAgent')}
         >
           <AgentSelector
+            directory={settingsDirectory}
             agentName={agent}
             onChange={(agentName: string) => {
               setAgent(agentName);
@@ -370,6 +375,7 @@ export const CommandsPage: React.FC = () => {
           label={t('settings.agents.page.field.overrideModel')}
         >
           <ModelSelector
+            directory={settingsDirectory}
             providerId={parseModelIdentifier(model)?.providerId ?? ''}
             modelId={parseModelIdentifier(model)?.modelId ?? ''}
             onChange={(providerId: string, modelId: string) => {

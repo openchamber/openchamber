@@ -30,7 +30,7 @@ const jevSourceSchema = z.enum(['typesafe', 'zen-free']);
 
 const classifierSourceSchema = z.enum(['off', 'zen-promo', 'zen-key', 'openrouter', 'vercel', 'gemini', 'typesafe', 'custom']);
 
-const customEndpointSchema = z.object({ url: z.string().min(1), model: z.string().min(1), keyPresent: z.boolean(), pinned: z.boolean().default(false) });
+const customEndpointSchema = z.object({ url: z.string().min(1), urlRedacted: z.boolean().optional(), model: z.string().min(1), keyPresent: z.boolean(), pinned: z.boolean().default(false) });
 
 const knownSourceOrNullSchema = classifierSourceSchema.nullable().catch(null);
 
@@ -96,7 +96,8 @@ const readState = async (response: Response): Promise<RoutingState> => {
   return routingStateSchema.parse(payload);
 };
 
-export const fetchRoutingState = async (): Promise<RoutingState> => readState(await runtimeFetch('/api/routing'));
+const classifierPath = (directory?: string) => directory ? '/api/config/machine-classification' : '/api/routing';
+export const fetchRoutingState = async (directory?: string): Promise<RoutingState> => readState(await runtimeFetch(classifierPath(directory), { directory }));
 
 export const saveRoutingConfig = async (config: RoutingConfig): Promise<RoutingState> =>
   readState(await runtimeFetch('/api/routing', {
@@ -105,42 +106,46 @@ export const saveRoutingConfig = async (config: RoutingConfig): Promise<RoutingS
     body: JSON.stringify({ config }),
   }));
 
-export const saveRoutingToken = async (token: string): Promise<RoutingState> =>
-  readState(await runtimeFetch('/api/routing/token', {
+export const saveRoutingToken = async (token: string, directory?: string): Promise<RoutingState> =>
+  readState(await runtimeFetch(`${classifierPath(directory)}/token`, {
+    directory,
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ token }),
   }));
 
-export const clearRoutingToken = async (): Promise<RoutingState> =>
-  readState(await runtimeFetch('/api/routing/token', { method: 'DELETE' }));
+export const clearRoutingToken = async (directory?: string): Promise<RoutingState> =>
+  readState(await runtimeFetch(`${classifierPath(directory)}/token`, { directory, method: 'DELETE' }));
 
-export const saveGeminiKey = async (key: string): Promise<RoutingState> =>
-  readState(await runtimeFetch('/api/routing/classifier/gemini', {
+export const saveGeminiKey = async (key: string, directory?: string): Promise<RoutingState> =>
+  readState(await runtimeFetch(`${classifierPath(directory)}/classifier/gemini`, {
+    directory,
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ key }),
   }));
 
-export const clearGeminiKey = async (): Promise<RoutingState> =>
-  readState(await runtimeFetch('/api/routing/classifier/gemini', { method: 'DELETE' }));
+export const clearGeminiKey = async (directory?: string): Promise<RoutingState> =>
+  readState(await runtimeFetch(`${classifierPath(directory)}/classifier/gemini`, { directory, method: 'DELETE' }));
 
-export const saveClassifierSource = async (source: ClassifierSource): Promise<RoutingState> =>
-  readState(await runtimeFetch('/api/routing/classifier', {
+export const saveClassifierSource = async (source: ClassifierSource, directory?: string): Promise<RoutingState> =>
+  readState(await runtimeFetch(`${classifierPath(directory)}/classifier`, {
+    directory,
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ source }),
   }));
 
-export const saveCustomEndpoint = async (endpoint: CustomEndpointInput): Promise<RoutingState> =>
-  readState(await runtimeFetch('/api/routing/classifier/custom', {
+export const saveCustomEndpoint = async (endpoint: CustomEndpointInput, directory?: string): Promise<RoutingState> =>
+  readState(await runtimeFetch(`${classifierPath(directory)}/classifier/custom`, {
+    directory,
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(endpoint),
   }));
 
-export const clearCustomEndpoint = async (): Promise<RoutingState> =>
-  readState(await runtimeFetch('/api/routing/classifier/custom', { method: 'DELETE' }));
+export const clearCustomEndpoint = async (directory?: string): Promise<RoutingState> =>
+  readState(await runtimeFetch(`${classifierPath(directory)}/classifier/custom`, { directory, method: 'DELETE' }));
 
 const sourceSchema = classifierSourceSchema.exclude(['off']);
 const classifierTestSchema = z.discriminatedUnion('ok', [
@@ -158,11 +163,12 @@ export type ClassifierTestResult = z.infer<typeof classifierTestSchema>;
 
 export const parseClassifierTestResult = (payload: unknown): ClassifierTestResult => classifierTestSchema.parse(payload);
 
-export const testClassifier = async (custom?: CustomEndpointInput): Promise<ClassifierTestResult> => {
-  const response = await runtimeFetch('/api/routing/classifier/test', {
+export const testClassifier = async (custom?: CustomEndpointInput, directory?: string, savedCustom = false): Promise<ClassifierTestResult> => {
+  const response = await runtimeFetch(`${classifierPath(directory)}/classifier/test`, {
+    directory,
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(custom ? { custom } : {}),
+    body: JSON.stringify(custom ? { custom } : { savedCustom }),
   });
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) {

@@ -1908,6 +1908,7 @@ export const settingsDict = {
   'settings.providers.page.custom.field.baseURL.placeholder': 'https://api.example.com/v1',
   'settings.providers.page.custom.field.baseURL.info': 'URL הבסיס של API תואם OpenAI. חייב להתחיל ב-http:// או ב-https://.',
   'settings.providers.page.custom.field.apiKey.label': 'מפתח API',
+  "settings.providers.page.custom.remoteCredentials": "יש להזין ישירות את מפתח ה־API ואת ערכי הכותרות. כדי להשתמש במשתני סביבה, בקובצי תעודות או בברירות המחדל של ספק אחר, יש להגדיר את הספק הזה במחשב שנבחר.",
   'settings.providers.page.custom.field.apiKey.placeholder': 'sk-… או {env:VAR_NAME}',
   'settings.providers.page.custom.field.apiKey.info': 'נשמר באימות של OpenCode, לא ב-OpenChamber. אפשר להשתמש ב-{env:VAR_NAME} כדי לקרוא מפתח ממשתני הסביבה.',
   'settings.providers.page.custom.field.apiKey.editInfo': 'יש להשאיר ריק כדי לשמור את פרטי הגישה הקיימים, או להזין מפתח חדש / {env:VAR_NAME}.',

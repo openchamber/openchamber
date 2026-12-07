@@ -20,6 +20,9 @@ import {
 import { getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { useSettingsDirectory } from '@/hooks/useSettingsDirectory';
 import { useProjectsStore } from '@/stores/useProjectsStore';
+import { useSettingsTarget } from '@/lib/settings/machine-target';
+import { useNodesStore } from '@/lib/locations/nodes-store';
+import { isVSCodeRuntime } from '@/lib/desktop';
 import { useMagicPromptsStore } from '@/stores/useMagicPromptsStore';
 import { useThemeSystem } from '@/contexts/useThemeSystem';
 import { useI18n, type I18nKey } from '@/lib/i18n';
@@ -205,9 +208,9 @@ const isVisiblePromptId = (id: MagicPromptId): boolean => id.endsWith('.visible'
 type Scope = 'global' | 'project';
 type Overrides = ReadonlyMap<string, string>;
 
-type EditorContext =
+type EditorContext = { directory: string | null } & (
   | { key: string; runtimeKey: string; scope: 'global' }
-  | { key: string; runtimeKey: string; scope: 'project'; projectId: string };
+  | { key: string; runtimeKey: string; scope: 'project'; projectId: string });
 
 type ContextData =
   | { scope: 'global'; global: Overrides }
@@ -265,30 +268,30 @@ const editableOf = (data: ContextData): Editable => {
 
 const readContext = async (context: EditorContext): Promise<ContextData> => (
   context.scope === 'project'
-    ? { scope: 'project', view: await fetchMagicPromptScopes(context.projectId) }
-    : { scope: 'global', global: toOverrides(await fetchMagicPromptOverrides()) }
+    ? { scope: 'project', view: await fetchMagicPromptScopes(context.projectId, context.directory) }
+    : { scope: 'global', global: toOverrides(await fetchMagicPromptOverrides(context.directory)) }
 );
 
 const saveInContext = async (context: EditorContext, id: MagicPromptId, text: string): Promise<ContextData> => {
   if (context.scope === 'project') {
-    return { scope: 'project', view: await saveScopedMagicPromptOverride({ scope: 'project', projectId: context.projectId }, id, text, context.runtimeKey) };
+    return { scope: 'project', view: await saveScopedMagicPromptOverride(context, id, text, context.runtimeKey) };
   }
   const payload = text === getDefaultMagicPromptTemplate(id)
-    ? await resetMagicPromptOverride(id, context.runtimeKey)
-    : await saveMagicPromptOverride(id, text, context.runtimeKey);
+    ? await resetMagicPromptOverride(id, context.runtimeKey, context.directory)
+    : await saveMagicPromptOverride(id, text, context.runtimeKey, context.directory);
   return { scope: 'global', global: toOverrides(payload.overrides) };
 };
 
 const resetInContext = async (context: EditorContext, id: MagicPromptId): Promise<ContextData> => (
   context.scope === 'project'
-    ? { scope: 'project', view: await resetScopedMagicPromptOverride({ scope: 'project', projectId: context.projectId }, id, context.runtimeKey) }
-    : { scope: 'global', global: toOverrides((await resetMagicPromptOverride(id, context.runtimeKey)).overrides) }
+    ? { scope: 'project', view: await resetScopedMagicPromptOverride(context, id, context.runtimeKey) }
+    : { scope: 'global', global: toOverrides((await resetMagicPromptOverride(id, context.runtimeKey, context.directory)).overrides) }
 );
 
 const resetAllInContext = async (context: EditorContext): Promise<ContextData> => (
   context.scope === 'project'
-    ? { scope: 'project', view: await resetAllScopedMagicPromptOverrides({ scope: 'project', projectId: context.projectId }, context.runtimeKey) }
-    : { scope: 'global', global: toOverrides((await resetAllMagicPromptOverrides(context.runtimeKey)).overrides) }
+    ? { scope: 'project', view: await resetAllScopedMagicPromptOverrides(context, context.runtimeKey) }
+    : { scope: 'global', global: toOverrides((await resetAllMagicPromptOverrides(context.runtimeKey, context.directory)).overrides) }
 );
 
 const useRuntimeKey = (): string => React.useSyncExternalStore(subscribeRuntimeEndpointChanged, getRuntimeKey, getRuntimeKey);
@@ -309,11 +312,18 @@ export const MagicPromptsPage: React.FC = () => {
   const { currentTheme } = useThemeSystem();
   const selectedPromptId = useMagicPromptsStore((state) => state.selectedPromptId);
   const runtimeKey = useRuntimeKey();
-  const settingsDirectory = useSettingsDirectory();
+  const legacyDirectory = useSettingsDirectory();
+  const target = useSettingsTarget();
+  const directory = isVSCodeRuntime() ? null : target.routeDirectory;
+  const settingsDirectory = isVSCodeRuntime() ? legacyDirectory : target.directory;
+  const node = useNodesStore((state) => target.machine ? state.nodes.get(target.machine) : undefined);
   const projects = useProjectsStore((state) => state.projects);
   const project = React.useMemo(
-    () => projects.find((entry) => entry.path === settingsDirectory) ?? null,
-    [projects, settingsDirectory],
+    () => {
+      const owner = node?.projects.find((entry) => entry.directory === settingsDirectory || (settingsDirectory && entry.worktrees.includes(settingsDirectory)));
+      if (node) return owner?.projectId ? { id: owner.projectId, label: owner.name, path: owner.path } : null;
+      return projects.find((entry) => entry.path === settingsDirectory) ?? null;
+    }, [projects, settingsDirectory, node],
   );
   const projectId = project?.id ?? null;
   const [scope, setScope] = React.useState<Scope>('global');
@@ -341,11 +351,11 @@ export const MagicPromptsPage: React.FC = () => {
 
   const context = React.useMemo<EditorContext | null>(() => {
     if (scope === 'global') {
-      return { key: JSON.stringify([runtimeKey, 'global']), runtimeKey, scope: 'global' };
+      return { key: JSON.stringify([runtimeKey, directory, 'global']), directory, runtimeKey, scope: 'global' };
     }
     if (!projectId) return null;
-    return { key: JSON.stringify([runtimeKey, 'project', projectId]), runtimeKey, scope: 'project', projectId };
-  }, [projectId, runtimeKey, scope]);
+    return { key: JSON.stringify([runtimeKey, directory, 'project', projectId]), directory, runtimeKey, scope: 'project', projectId };
+  }, [directory, projectId, runtimeKey, scope]);
 
   const isLive = React.useCallback((target: EditorContext) => (
     mountedRef.current && getRuntimeKey() === target.runtimeKey

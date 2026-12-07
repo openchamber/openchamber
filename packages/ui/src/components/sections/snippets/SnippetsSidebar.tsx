@@ -4,7 +4,7 @@ import { toast } from '@/components/ui';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from '@/components/ui/context-menu';
-import { useSnippetsStore } from '@/stores/useSnippetsStore';
+import { useSettingsSnippetsStore } from '@/stores/useSnippetsStore';
 import { useShallow } from 'zustand/react/shallow';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { cn } from '@/lib/utils';
@@ -19,6 +19,7 @@ interface SnippetsSidebarProps {
 }
 
 export const SnippetsSidebar: React.FC<SnippetsSidebarProps> = ({ onItemSelect }) => {
+  const useSnippetsStore = useSettingsSnippetsStore();
   const { t } = useI18n();
   const [confirmDeleteSnippet, setConfirmDeleteSnippet] = React.useState<Snippet | null>(null);
   const [openMenuName, setOpenMenuName] = React.useState<string | null>(null);
@@ -27,7 +28,7 @@ export const SnippetsSidebar: React.FC<SnippetsSidebarProps> = ({ onItemSelect }
   const { selectedSnippetName, snippets, hasUnsavedChanges, setSelectedSnippet, setSnippetDraft, deleteSnippet, loadSnippets } = useSnippetsStore(useShallow((s) => ({
     selectedSnippetName: s.selectedSnippetName,
     snippets: s.snippets,
-    hasUnsavedChanges: s.hasUnsavedChanges,
+    hasUnsavedChanges: Boolean(s.editorDraft) || s.hasUnsavedChanges,
     setSelectedSnippet: s.setSelectedSnippet,
     setSnippetDraft: s.setSnippetDraft,
     deleteSnippet: s.deleteSnippet,

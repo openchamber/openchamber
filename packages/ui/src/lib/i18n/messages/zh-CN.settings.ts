@@ -1879,6 +1879,7 @@ export const settingsDict = {
   'settings.providers.page.custom.field.baseURL.placeholder': 'https://api.example.com/v1',
   'settings.providers.page.custom.field.baseURL.info': '兼容 OpenAI 的 API 基础 URL。必须以 http:// 或 https:// 开头。',
   'settings.providers.page.custom.field.apiKey.label': 'API 密钥',
+  'settings.providers.page.custom.remoteCredentials': "请直接输入 API 密钥和请求头的值。如需使用环境变量、证书文件或其他提供商的默认设置，请在所选机器上配置此提供商。",
   'settings.providers.page.custom.field.apiKey.placeholder': 'sk-... 或 {env:VAR_NAME}',
   'settings.providers.page.custom.field.apiKey.info': '保存在 OpenCode 认证中，而非 OpenChamber。使用 {env:VAR_NAME} 可从环境变量读取密钥。',
   'settings.providers.page.custom.field.apiKey.editInfo': '留空以保留现有凭据，或输入新密钥 / {env:VAR_NAME}。',

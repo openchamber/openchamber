@@ -10,7 +10,7 @@ export type WorkLocation =
 
 export type UpstreamKey = 'host' | `space:${string}` | `node:${string}`;
 
-const NODE_DIRECTORY = /^\/nodes\/([0-9a-f]{12})(\/.*)?$/;
+const NODE_DIRECTORY = /^\/nodes\/([0-9a-f]{12})(?:(\/.*)|@settings)?$/;
 const UPSTREAM_KEY = /^(?:host|(?:space|node):[0-9a-f]{12})$/;
 
 export const isUpstreamKey = (value: string): value is UpstreamKey => UPSTREAM_KEY.test(value);

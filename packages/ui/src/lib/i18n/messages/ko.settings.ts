@@ -1879,6 +1879,7 @@ export const settingsDict = {
   'settings.providers.page.custom.field.baseURL.placeholder': 'https://api.example.com/v1',
   'settings.providers.page.custom.field.baseURL.info': 'OpenAI 호환 API 기본 URL. http:// 또는 https://로 시작해야 합니다.',
   'settings.providers.page.custom.field.apiKey.label': 'API 키',
+  "settings.providers.page.custom.remoteCredentials": "API 키와 헤더 값을 직접 입력하세요. 환경 변수, 인증서 파일 또는 다른 제공자의 기본값을 사용하려면 선택한 컴퓨터에서 이 제공자를 설정하세요.",
   'settings.providers.page.custom.field.apiKey.placeholder': 'sk-... 또는 {env:VAR_NAME}',
   'settings.providers.page.custom.field.apiKey.info': 'OpenChamber가 아니라 OpenCode 인증에 저장됩니다. 환경 변수에서 읽으려면 {env:VAR_NAME}을 사용하세요.',
   'settings.providers.page.custom.field.apiKey.editInfo': '비워 두면 기존 자격 증명을 유지합니다. 새 키 또는 {env:VAR_NAME}을(를) 입력할 수도 있습니다.',

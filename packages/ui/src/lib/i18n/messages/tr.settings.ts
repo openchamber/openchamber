@@ -1771,6 +1771,7 @@ export const settingsDict = {
   'settings.providers.page.custom.field.baseURL.placeholder': 'https://api.example.com/v1',
   'settings.providers.page.custom.field.baseURL.info': 'OpenAI uyumlu API base URL\'si. http:// veya https:// ile başlamalıdır.',
   'settings.providers.page.custom.field.apiKey.label': 'API anahtarı',
+  "settings.providers.page.custom.remoteCredentials": "API anahtarını ve başlık değerlerini doğrudan girin. Ortam değişkenlerini, sertifika dosyalarını veya başka bir sağlayıcının varsayılanlarını kullanmak için bu sağlayıcıyı seçilen makinede yapılandırın.",
   'settings.providers.page.custom.field.apiKey.placeholder': 'sk-... veya {env:VAR_NAME}',
   'settings.providers.page.custom.field.apiKey.info': 'OpenCode auth içinde saklanır; OpenChamber tarafından saklanmaz. Bunun yerine anahtarı ortamdan okumak için {env:VAR_NAME} kullanın.',
   'settings.providers.page.custom.field.apiKey.editInfo': 'Mevcut kimlik bilgisini korumak için boş bırakın ya da yeni bir anahtar / {env:VAR_NAME} girin.',
