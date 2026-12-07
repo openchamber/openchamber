@@ -105,14 +105,21 @@ const createHarness = async ({ dataDir, relayFake = createFakeRelay(), available
 const share = (input) => parseShareRequest({ recipients: ['Юля', 'Denis'], ...input });
 
 describe('parseShareRequest', () => {
-  it('reads the documented shape and JSON text of it', () => {
+  it('reads the documented shape, JSON text of it, and fields sent as text', () => {
     expect(parseShareRequest('{"recipients":[" Yulia "],"expectAnswer":false}')).toEqual({
       recipients: ['Yulia'], summary: null, expectAnswer: false, expiresInHours: undefined,
     });
+    expect(parseShareRequest({ recipients: 'Yulia' }).recipients).toEqual(['Yulia']);
+    expect(parseShareRequest({ recipients: 'Yulia\n Denis \n\n' }).recipients).toEqual(['Yulia', 'Denis']);
+    expect(parseShareRequest({ recipients: '[" Yulia ", "Denis"]' }).recipients).toEqual(['Yulia', 'Denis']);
+    expect(parseShareRequest({ recipients: 'Yulia', expectAnswer: 'false', expiresInHours: '4' })).toMatchObject({ expectAnswer: false, expiresInHours: 4 });
   });
 
   it('refuses no one, too many, a name twice, and a bad expiry', () => {
     expect(() => parseShareRequest({ recipients: [] })).toThrow(/recipients is required/);
+    expect(() => parseShareRequest({ recipients: ' \n ' })).toThrow(/recipients is required/);
+    expect(() => parseShareRequest({ recipients: '[Yulia' })).toThrow(/recipients is required/);
+    expect(() => parseShareRequest({ recipients: 'Y', expiresInHours: '0' })).toThrow(/at least 1/);
     expect(() => parseShareRequest({ recipients: Array.from({ length: 11 }, (_, index) => `P${index}`) })).toThrow(/limit is 10/);
     expect(() => parseShareRequest({ recipients: ['Yulia', 'yulia'] })).toThrow(/twice/);
     expect(() => parseShareRequest({ recipients: ['Y'], expiresInHours: 0 })).toThrow(/at least 1/);
