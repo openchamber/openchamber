@@ -108,7 +108,7 @@ Each returns an unsubscribe function. State subscriptions replay the last known 
 
 `theme.tokens` includes `primaryText`, `successText`, `warningText`, `errorText`, and `infoText`. The host computes these for text on neutral surfaces and the UI kit's tinted controls. Keep using the base colors for fills and `primaryForeground` for text on a solid primary fill.
 
-`features` is optional and only advertises implemented host operations: `deviceStorage?: true`, `statusControls?: true`, `popovers?: true`, `microphone?: true`, `lateGenerateResults?: true`, and `openSessionAnchor?: true`. Optional syntax tokens are `syntaxKeyword`, `syntaxString`, `syntaxNumber`, `syntaxFunction`, `syntaxType`, `syntaxComment`, `syntaxVariable`, and `syntaxOperator`. `applyHostReady` exposes each as `--oc-syntax-*` and the matching legacy `--syntax-*` name, and clears a missing token on a later snapshot. Use a semantic-token fallback in guest CSS when supporting older hosts.
+`features` is optional and only advertises implemented host operations: `deviceStorage?: true`, `statusControls?: true`, `popovers?: true`, `microphone?: true`, `lateGenerateResults?: true`, `openSessionAnchor?: true`, and `serviceBytes?: true`. Optional syntax tokens are `syntaxKeyword`, `syntaxString`, `syntaxNumber`, `syntaxFunction`, `syntaxType`, `syntaxComment`, `syntaxVariable`, and `syntaxOperator`. `applyHostReady` exposes each as `--oc-syntax-*` and the matching legacy `--syntax-*` name, and clears a missing token on a later snapshot. Use a semantic-token fallback in guest CSS when supporting older hosts.
 
 `applyHostReady` exposes the computed colors as `--primary-text`, `--success-text`, `--warning-text`, `--error-text`, and `--info-text`, with matching `--oc-*-text` aliases. These are required theme fields. Apply each `onReady` snapshot to update them when the theme changes.
 
@@ -167,7 +167,7 @@ Access tokens never appear in `ready` or in request results.
 | `oauthStart`      | —                                 | `Promise<void>`                | Open provider authorize URL (or first-party Linear)                                   |
 | `oauthDisconnect` | —                                 | `Promise<void>`                | Drop guest tokens / Linear connection                                                 |
 | `request`         | `{ method, path, query?, body? }` | `Promise<{ status, body }>`    | HTTPS call on declared `apiOrigin`. Host attaches auth                                |
-| `serviceRequest`    | same shape as `request`           | `Promise<{ status, body }>`    | Proxy to this guest's local service on loopback                                         |
+| `serviceRequest`    | `{ method, path, query?, body? }`, or `bytes` in place of `body`, plus `responseType?` | `Promise<{ status, body }>`, or `Promise<{ status, bytes }>` with `responseType: 'bytes'` | Proxy to this guest's local service on loopback. `bytes` is a `Uint8Array` of up to 64 MiB each way; requires `features.serviceBytes` |
 | `serviceStatus`     | —                                 | `Promise<{ status }>`          | `stopped`                                                                             |
 | `readFile`        | `path: string`                    | `Promise<{ content }>`         | UTF-8 text. Relative = inside the open project (`files`); `/…` or `~/…` = declared `filesystem` pattern |
 | `writeFile`       | `path: string, content: string`   | `Promise<{ written: true }>`   | Atomic (temp + rename), creates parent folders. Same path rules                        |
@@ -341,6 +341,8 @@ The host keeps the file. It hands you the text (`onFileOpen`), asks for the edit
 
 `request` **/** `serviceRequest` **rules:** `method` is `GET` | `POST` | `PUT` | `PATCH` | `DELETE`. `path` must start with `/`, no scheme, stay on the declared origin (cloud API or service loopback). Guest parses `body` as JSON when needed.
 
+**Bytes to and from a service.** `serviceRequest` moves a whole file in one call. Pass `bytes` (a `Uint8Array`) in place of `body` and the service receives exactly those bytes as the request body, with `Content-Type: application/octet-stream`. Pass `responseType: 'bytes'` and the result is `{ status, bytes }` with the service's answer untouched, whatever its content type; without it the answer is decoded as UTF-8 text into `body`, as before. The two are independent: send bytes and read text, send text and read bytes, or both. Each direction carries at most `GUEST_SERVICE_BYTES_MAX` (67 108 864 bytes, 64 MiB): more `bytes` is `FILE_TOO_LARGE` before anything is sent, and a larger answer is `RESPONSE_TOO_LARGE`, dropped whole. `bytes` cannot go with `body` or with `GET` (`HOST_REJECTED`). A call that carries bytes either way waits up to `GUEST_SERVICE_BYTES_TIMEOUT_MS` (300 s) for the host and for the service, where a text call waits 20 s. Check `features.serviceBytes` in `onReady` first: an older host would drop the bytes and send the request without them, so the client refuses with `UNSUPPORTED`. A frame host newer than its OpenChamber server answers `HOST_REJECTED`. `request` stays text only.
+
 ### Toast buttons
 
 `ToastRequest.copy` is an optional boolean or `{ text: string }`. `true` copies the displayed message; an object supplies the clipboard value. `false` or omission adds no Copy button. The custom text must contain 1 to `GUEST_CLIPBOARD_TEXT_MAX` characters, with whitespace preserved. The displayed message is trimmed and must contain 1 to `GUEST_TOAST_MAX` characters. The client rejects invalid text lengths as `HOST_REJECTED` before sending; the host independently validates the wire payload.
@@ -417,14 +419,14 @@ Use `mountPopoverAnchor` from `@openchamber/sdk/ui` for DOM anchors. It measures
 | `NOT_GRANTED`      | The user has not approved this capability     |
 | `NO_DIRECTORY`     | Relative file path with no open project       |
 | `NOT_FOUND`        | A path does not exist, a session link target is missing or outside the frame's project, or no matching link belongs to the extension |
-| `FILE_TOO_LARGE`   | File or content over 2 000 000 characters     |
+| `FILE_TOO_LARGE`   | File or content over 2 000 000 characters, or `serviceRequest` `bytes` over 64 MiB |
 | `DENIED`           | The operating system refused the file access  |
 | `NO_MODEL`         | `generate` with no usable Small Model         |
 | `MODEL_FAILED`     | The Small Model returned an error             |
 | `UNSUPPORTED`      | This host surface cannot do that (for example `openCommit` without a Diff view, or `openWalkthrough` on the phone or in Mini Chat) |
 | `SERVICE_FAILED`     | Service crashed or never became ready           |
 | `REQUEST_FAILED`     | `serviceRequest` was sent but got no usable answer; the service may have acted on it |
-| `RESPONSE_TOO_LARGE` | `request` / `serviceRequest` answer over 8 000 000 bytes; the call ran, ask for a smaller page |
+| `RESPONSE_TOO_LARGE` | `request` / `serviceRequest` answer over 8 000 000 bytes, or over 64 MiB with `responseType: 'bytes'`; the call ran, ask for a smaller page |
 
 
 ### 1.4 Field limits (client clamps before send)
@@ -683,13 +685,13 @@ At least one of `label`, `title`, `status`, `fields`. Unknown keys are refused. 
 | `parseHostMessage` / `parseGuestMessage` (`@openchamber/sdk/schemas`)                                             | Host-side typed parse              |
 | `hostMessageSchema` / `guestMessageSchema` (`@openchamber/sdk/schemas`)                                           | Zod schemas for `postMessage` data |
 | `clampAttachRequest` / `clampStartSessionRequest` / `clampPromptRequest`                                          | Enforce field max lengths          |
-| `isGuestRequestPath` / `isGuestRequestResult` / `isStartSessionResult` / `isPromptResult` / `isServiceStatusResult` | Narrow result payloads             |
+| `isGuestRequestPath` / `isGuestRequestResult` / `isGuestServiceBytesResult` / `isStartSessionResult` / `isPromptResult` / `isServiceStatusResult` | Narrow result payloads             |
 | `isGuestAttachItem` / `isGuestMessageItem` / `isGuestSessionItem` / `isGuestLinkItem`                             | Narrow `ready.item`                |
 | `clampBadgeCount` / `guestActionsNeedConversation`                                                                | Badge range; whether declared actions need `conversation` |
 | `isHostRequestErrorCode` / `resolveHostRequestErrorCode`                                                          | Error code validation              |
 
 
-Constants: `OPENCHAMBER_SDK_CHANNEL`, `OPENCHAMBER_SDK_API_VERSION`, `HOST_LINEAR_API_ORIGIN`, `GUEST_*_MAX`, `GUEST_REQUEST_TIMEOUT_MS`, `GUEST_ACTIONS_MAX`, `GUEST_COMMANDS_MAX`, `GUEST_COMMAND_NAME`, `GUEST_TOOLS_MAX`, `GUEST_TOOL_MATCH`, `GUEST_TOOL_OUTPUTS`, `HOST_REQUEST_ERROR_CODES`, `SERVICE_STATUS_VALUES`, `SESSION_LIFECYCLE_PHASES`, `START_SESSION_SENT`.
+Constants: `OPENCHAMBER_SDK_CHANNEL`, `OPENCHAMBER_SDK_API_VERSION`, `HOST_LINEAR_API_ORIGIN`, `GUEST_*_MAX`, `GUEST_REQUEST_TIMEOUT_MS`, `GUEST_SERVICE_BYTES_TIMEOUT_MS`, `GUEST_ACTIONS_MAX`, `GUEST_COMMANDS_MAX`, `GUEST_COMMAND_NAME`, `GUEST_TOOLS_MAX`, `GUEST_TOOL_MATCH`, `GUEST_TOOL_OUTPUTS`, `HOST_REQUEST_ERROR_CODES`, `SERVICE_STATUS_VALUES`, `SESSION_LIFECYCLE_PHASES`, `START_SESSION_SENT`.
 
 Wire messages added for these: host → guest `resolve` (`{ id, payload: { command, args } }`), guest → host `resolve-result` (`{ id, payload: { item } | { error } }`, no `result` comes back) and `badge` (`{ count }`).
 
@@ -705,6 +707,7 @@ Panel → `serviceRequest` → host → `127.0.0.1:port` → service process →
 | Panel call                                      | Role                             |
 | ----------------------------------------------- | -------------------------------- |
 | `serviceRequest({ method, path, query?, body? })` | Proxy to this guest's service only |
+| `serviceRequest({ method, path, query?, bytes?, responseType: 'bytes' })` | The same call with a file in the request, the answer, or both |
 | `serviceStatus()`                                 | Lifecycle state                  |
 
 

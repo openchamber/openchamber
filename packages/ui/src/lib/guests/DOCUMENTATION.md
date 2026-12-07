@@ -185,6 +185,8 @@ The server route predates device storage and reads the old body. Removing `scope
 
 ### Why every extension frame gets a viewer id
 
+A `serviceRequest` with `bytes` or `responseType: 'bytes'` goes to `POST /api/guests/:id/service/transfer` as one `application/octet-stream` body through `runtimeFetch` (`proxyPanelServiceRequest` in `lib/guests/service.ts`), the transport an extension archive upload already uses. Every other call keeps the JSON route. The fetch is dropped after `GUEST_SERVICE_BYTES_TIMEOUT_MS`, the moment the frame's own wait ends, so the server sees the disconnect and ends the service call. The answer's bytes are copied into a buffer of their own size before they go to the frame. `PluginPane` sets `features.serviceBytes` on every frame.
+
 A page of a shared-surface extension sends its viewer id with every `serviceRequest`, and the host tells the service which viewer the call came from and whether that viewer holds control. The host validates the id against its live viewers, so a stale one only means the call goes out without it.
 
 ### Why guest prompts to an open subagent classify their own record

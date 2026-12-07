@@ -402,6 +402,7 @@ export {
 export type { GuestPopoverAnchor, GuestPopoverClosedEvent, GuestPopoverContext, GuestPopoverRequest, GuestPopoverSide } from './popover.ts';
 export { GUEST_COMMIT_SHA, GUEST_WALKTHROUGH_BASE_MAX, isGuestCommitSha, PROJECT_KNOWLEDGE_TABS } from './navigation.ts';
 export type { OpenCommitRequest, OpenSurfaceOptions, OpenWalkthroughRequest, ProjectKnowledgeTab } from './navigation.ts';
+export { GUEST_SERVICE_BYTES_MAX, GUEST_SERVICE_BYTES_TIMEOUT_MS, isGuestRequestResult, isGuestServiceBytesResult, type GuestServiceBytesResult, type GuestServiceRequest } from './service-bytes.ts';
 export type { GuestSessionLinkMessage, GuestSessionUnlinkMessage, SessionLinkRequest, SessionUnlinkRequest } from './session-links.ts';
 export {
   clampAttachRequest,
@@ -424,7 +425,6 @@ export {
   isGuestSessionItem,
   isServiceStatusResult,
   isGuestRequestPath,
-  isGuestRequestResult,
   isHostRequestErrorCode,
   isPromptResult,
   isStartSessionResult,

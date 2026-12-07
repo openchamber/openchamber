@@ -52,6 +52,7 @@ import { themedLogoSvg } from '../appearance/provider-logo-routes.js';
 import { guestUploadMaxBytes, readGuestUploadBody } from './upload.js';
 import { withGuestUpdate } from './updates.js';
 import { registerGuestUpdateRoutes } from './update-routes.js';
+import { registerGuestServiceTransferRoute, sendServiceRequestFailure } from './service-transfer-routes.js';
 import type { GuestUpdateErrorResponse } from './update-routes.js';
 import type { GuestGitAccounts } from './clone.js';
 import { extensionsPersistPath, readExtensionStore, setCapabilityGrants } from './persist.js';
@@ -799,14 +800,12 @@ export const registerGuestRoutes = (app: Application, {
       });
       res.json(result);
     } catch (error) {
-      if (error instanceof GuestServiceError) {
-        const status = ['SERVICE_FAILED', 'REQUEST_FAILED', 'RESPONSE_TOO_LARGE'].includes(error.code) ? 502 : 400;
-        return res.status(status).json({ error: error.code, message: error.message });
-      }
+      if (error instanceof GuestServiceError) return sendServiceRequestFailure(res, error);
       console.error('Failed to proxy guest service request:', error);
       res.status(500).json({ error: 'Failed to proxy guest service request' });
     }
   });
+  registerGuestServiceTransferRoute(app, { persistPath, panelIdleStopMs: PANEL_SERVICE_IDLE_MS, loadGuest, surfaceViewerHeaders });
 
   app.post('/api/guests/:id/storage', json80, async (req, res) => {
     const parsed = guestStorageRequestSchema.safeParse(req.body);
