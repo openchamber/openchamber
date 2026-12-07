@@ -150,7 +150,9 @@ export function createDispatchResultStore({ filePath, entries, readFile, version
     const local = entries.get(registered.id);
     if (local && !local.awaitingTurn) {
       local.awaitingTurn = true;
-      await persist([registered.id]).catch(() => undefined);
+      await persist([registered.id]).catch((cause: unknown) => {
+        console.warn(`[dispatch-results] could not mark ${entry.sessionId} as owing ${entry.parentSessionId} an answer; it may give its place before that answer:`, cause instanceof Error ? cause.message : cause);
+      });
     }
     return registered;
   };
