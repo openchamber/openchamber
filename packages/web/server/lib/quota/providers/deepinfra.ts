@@ -16,6 +16,7 @@ interface DeepInfraFields {
   token?: unknown;
   checklist?: unknown;
   stripe_balance?: unknown;
+  recent?: unknown;
 }
 
 const hasFields = (value: unknown): value is DeepInfraFields => value !== null && value !== undefined;
@@ -75,10 +76,13 @@ export const fetchQuota = async ({ readCredentials = readOpenCodeCredentials }: 
     }
 
     const payload = asFields(await response.json());
-    const rawBalance = asFields(payload?.checklist)?.stripe_balance;
+    const checklist = asFields(payload?.checklist);
+    const rawBalance = checklist?.stripe_balance;
     const stripeBalance = String(rawBalance ?? '').trim() === '' ? null : toNumber(rawBalance);
+    const rawRecent = checklist?.recent;
+    const recent = String(rawRecent ?? '').trim() === '' ? 0 : toNumber(rawRecent);
 
-    if (stripeBalance === null) {
+    if (stripeBalance === null || recent === null) {
       return buildResult({
         providerId,
         providerName,
@@ -88,7 +92,7 @@ export const fetchQuota = async ({ readCredentials = readOpenCodeCredentials }: 
       });
     }
 
-    const availableCredits = -stripeBalance;
+    const availableCredits = Math.round(-(stripeBalance + recent) * 100) / 100;
     const symbol = availableCredits < 0 ? '-$' : '$';
     const valueLabel = `${symbol}${formatMoney(Math.abs(availableCredits))}`;
 

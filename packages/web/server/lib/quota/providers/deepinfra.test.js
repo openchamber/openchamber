@@ -17,7 +17,8 @@ const mockResponse = (body, init = {}) => ({
 });
 
 // Documented payload shape from https://docs.deepinfra.com/api-reference/account/me
-// checklist.stripe_balance is negative when funds are ready to spend.
+// checklist.stripe_balance is negative when funds are ready to spend;
+// checklist.recent is the usage since the most recent invoice, not yet taken off it.
 const DOCUMENTED_PAYLOAD = {
   uid: 'test-user',
   checklist: {
@@ -28,7 +29,7 @@ const DOCUMENTED_PAYLOAD = {
 };
 
 describe('DeepInfra quota provider', () => {
-  it('builds credits_balance window from the documented negative stripe_balance', async () => {
+  it('takes the usage since the last invoice off the credit balance', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(mockResponse(DOCUMENTED_PAYLOAD)));
 
     const result = await fetchQuota();
@@ -39,10 +40,53 @@ describe('DeepInfra quota provider', () => {
 
     const window = result.usage.windows.credits_balance;
     expect(window).toBeDefined();
-    expect(window.valueLabel).toBe('$50.75');
+    expect(window.valueLabel).toBe('$21.31');
     expect(window.usedPercent).toBeNull();
     expect(window.windowSeconds).toBeNull();
     expect(window.resetAt).toBeNull();
+  });
+
+  it('counts a blank usage since the last invoice as 0', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(mockResponse({
+      checklist: { stripe_balance: -50.75, recent: '' },
+    })));
+
+    const result = await fetchQuota();
+
+    expect(result.ok).toBe(true);
+    expect(result.usage.windows.credits_balance.valueLabel).toBe('$50.75');
+  });
+
+  it('shows money owed once the usage since the last invoice exceeds the credit', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(mockResponse({
+      checklist: { stripe_balance: -10, recent: 12.5 },
+    })));
+
+    const result = await fetchQuota();
+
+    expect(result.ok).toBe(true);
+    expect(result.usage.windows.credits_balance.valueLabel).toBe('-$2.50');
+  });
+
+  it('treats an unreadable usage since the last invoice as missing data, not as 0', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(mockResponse({
+      checklist: { stripe_balance: -50.75, recent: 'n/a' },
+    })));
+
+    const result = await fetchQuota();
+
+    expect(result.ok).toBe(false);
+    expect(result.error).toBe('No quota data in response');
+  });
+
+  it('shows $0.00 without a minus when usage passes the credit by less than a cent', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(mockResponse({
+      checklist: { stripe_balance: -10, recent: 10.004 },
+    })));
+
+    const result = await fetchQuota();
+
+    expect(result.usage.windows.credits_balance.valueLabel).toBe('$0.00');
   });
 
   it('keeps a literal zero balance as a valid valueLabel', async () => {

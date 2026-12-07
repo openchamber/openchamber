@@ -2794,6 +2794,50 @@ describe('DeepInfra quota provider (VS Code parity)', () => {
     assert.equal(result.usage!.windows.credits_balance!.valueLabel, '$50.75');
   });
 
+  test('takes the usage since the last invoice off the credit balance', async () => {
+    stubFetchReturning(() => Promise.resolve(mockResponse({ checklist: { stripe_balance: -50.75, recent: 29.44 } })));
+
+    const result = await fetchQuotaForProvider('deepinfra');
+
+    assert.equal(result.ok, true);
+    assert.equal(result.usage!.windows.credits_balance!.valueLabel, '$21.31');
+  });
+
+  test('counts a blank usage since the last invoice as 0', async () => {
+    stubFetchReturning(() => Promise.resolve(mockResponse({ checklist: { stripe_balance: -50.75, recent: '' } })));
+
+    const result = await fetchQuotaForProvider('deepinfra');
+
+    assert.equal(result.ok, true);
+    assert.equal(result.usage!.windows.credits_balance!.valueLabel, '$50.75');
+  });
+
+  test('shows money owed once the usage since the last invoice exceeds the credit', async () => {
+    stubFetchReturning(() => Promise.resolve(mockResponse({ checklist: { stripe_balance: -10, recent: 12.5 } })));
+
+    const result = await fetchQuotaForProvider('deepinfra');
+
+    assert.equal(result.ok, true);
+    assert.equal(result.usage!.windows.credits_balance!.valueLabel, '-$2.50');
+  });
+
+  test('treats an unreadable usage since the last invoice as missing data, not as 0', async () => {
+    stubFetchReturning(() => Promise.resolve(mockResponse({ checklist: { stripe_balance: -50.75, recent: 'n/a' } })));
+
+    const result = await fetchQuotaForProvider('deepinfra');
+
+    assert.equal(result.ok, false);
+    assert.equal(result.error, 'No quota data in response');
+  });
+
+  test('shows $0.00 without a minus when usage passes the credit by less than a cent', async () => {
+    stubFetchReturning(() => Promise.resolve(mockResponse({ checklist: { stripe_balance: -10, recent: 10.004 } })));
+
+    const result = await fetchQuotaForProvider('deepinfra');
+
+    assert.equal(result.usage!.windows.credits_balance!.valueLabel, '$0.00');
+  });
+
   test('shows a positive stripe_balance as money owed', async () => {
     stubFetchReturning(() => Promise.resolve(mockResponse({ checklist: { stripe_balance: '5.50' } })));
 

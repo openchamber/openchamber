@@ -141,7 +141,9 @@ positive-balance filter needs only the null check. OpenRouter retains its
 own-property period lookup after converting the JSON field to its property key;
 inherited names remain unsupported. Mistral retains dictionary fallback and
 truthiness checks. DeepInfra interprets a negative Stripe balance as spendable
-funds and a positive balance as money owed, as documented by its account API.
+funds and a positive balance as money owed, as documented by its account API,
+and adds the usage since the most recent invoice (`recent`) before negating,
+because the balance does not include that usage until the invoice is cut.
 
 ### Why coding plan readers keep coercion and gift resets stay optional
 

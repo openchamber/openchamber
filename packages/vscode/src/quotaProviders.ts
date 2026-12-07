@@ -3002,11 +3002,12 @@ const fetchDeepinfraQuota = async ({ readAuth = readOpenCodeCredentials }: Deepi
     // SAFETY: every DeepinfraPayload field is optional and the balance is parsed
     // below, so an unexpected body ends as "No quota data in response".
     const payload = await response.json() as DeepinfraPayload;
-    // external: https://docs.deepinfra.com/api-reference/account/me stripe_balance is negative for spendable funds and positive for money owed.
+    // external: https://docs.deepinfra.com/api-reference/account/me stripe_balance is negative for spendable funds and positive for money owed; recent is the usage since the most recent invoice, not yet taken off it.
     const rawBalance = payload?.checklist?.stripe_balance;
     const stripeBalance = String(rawBalance ?? '').trim() === '' ? null : toNumber(rawBalance);
+    const recent = String(payload?.checklist?.recent ?? '').trim() === '' ? 0 : toNumber(payload?.checklist?.recent);
 
-    if (stripeBalance === null) {
+    if (stripeBalance === null || recent === null) {
       return buildResult({
         providerId: 'deepinfra',
         providerName: 'DeepInfra',
@@ -3016,14 +3017,13 @@ const fetchDeepinfraQuota = async ({ readAuth = readOpenCodeCredentials }: Deepi
       });
     }
 
-    const availableCredits = -stripeBalance;
-    const symbol = availableCredits < 0 ? '-$' : '$';
+    const availableCredits = Math.round(-(stripeBalance + recent) * 100) / 100;
     const windows = {
       credits_balance: toUsageWindow({
         usedPercent: null,
         windowSeconds: null,
         resetAt: null,
-        valueLabel: `${symbol}${formatMoney(Math.abs(availableCredits))}`,
+        valueLabel: `${availableCredits < 0 ? '-$' : '$'}${formatMoney(Math.abs(availableCredits))}`,
       }),
     };
 
