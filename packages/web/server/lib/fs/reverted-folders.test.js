@@ -133,6 +133,18 @@ describe('removeRevertedFolders', () => {
     expect(exists('node_modules/pkg/index.js')).toBe(true);
   });
 
+  it('keeps a folder the person made between turns once the turn\'s ignored folder inside it goes', async () => {
+    write('drafts/build/out.bin');
+    stamps.set('drafts', { birthtimeMs: TURN_END + 500, ctimeMs: TURN_END + 600 });
+    const turns = [{ since: TURN_START, until: TURN_END }, { since: TURN_END + 2_000, until: TURN_END + 3_000 }];
+    for (const made of [path.join('drafts', 'build'), path.join('drafts', 'build', 'out.bin')]) stamps.set(made, { birthtimeMs: TURN_END + 2_500, ctimeMs: TURN_END + 2_600 });
+
+    await remove([], repo, turns);
+
+    expect(exists('drafts/build')).toBe(false);
+    expect(exists('drafts')).toBe(true);
+  });
+
   it('counts a turn the revert stopped as running until now', async () => {
     write('build/out/o.bin');
     stamps.set('build', { birthtimeMs: TURN_END + 5_000, ctimeMs: TURN_END + 5_500 });

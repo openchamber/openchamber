@@ -97,15 +97,16 @@ export async function removeRevertedFolders({ directory, files, turns: reverted 
   const turns = reverted.map(({ since, until }) => ({ since, until: until ?? now }));
   const since = Math.min(...turns.map((turn) => turn.since));
   const removed: string[] = [];
-  const removeEmptyFolders = async (start: string) => {
+  const removeEmptyFolders = async (start: string, within: readonly Turn[]) => {
     let folder = start;
     while (isStrictlyInside(folder, directory, path)) {
-      if (!(await removeIfMadeWithin(folder, [{ since, until: Number.POSITIVE_INFINITY }], false, deps))) return;
+      if (!(await removeIfMadeWithin(folder, within, false, deps))) return;
       removed.push(folder);
       folder = path.dirname(folder);
     }
   };
-  for (const file of files) await removeEmptyFolders(path.dirname(path.resolve(root, file)));
+  const sinceFirstTurn = [{ since, until: Number.POSITIVE_INFINITY }];
+  for (const file of files) await removeEmptyFolders(path.dirname(path.resolve(root, file)), sinceFirstTurn);
 
   const { untracked, ignored } = await deps.listUntrackedFolders(directory);
   for (const [folders, withFiles] of [[ignored, true], [untracked, false]] as const) {
@@ -114,7 +115,7 @@ export async function removeRevertedFolders({ directory, files, turns: reverted 
       if (!isStrictlyInside(folder, directory, path)) continue;
       if (!(await removeIfMadeWithin(folder, turns, withFiles, deps))) continue;
       removed.push(folder);
-      await removeEmptyFolders(path.dirname(folder));
+      await removeEmptyFolders(path.dirname(folder), turns);
     }
   }
   return removed;
