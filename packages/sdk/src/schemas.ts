@@ -21,6 +21,7 @@ export {
   serviceTransferRequestHeadSchema,
   serviceTransferResponseHeadSchema,
 } from './service-bytes-schemas.ts';
+export type { ServiceTransferRequestHead } from './service-bytes-schemas.ts';
 export {
   guestItemSchema,
   guestMessageSchema,

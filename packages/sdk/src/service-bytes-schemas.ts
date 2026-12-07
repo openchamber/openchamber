@@ -36,7 +36,7 @@ export const serviceTransferResponseHeadSchema = z.object({
   status: z.number().int().min(100).max(599),
 });
 
-type ServiceTransferRequestHead = z.infer<typeof serviceTransferRequestHeadSchema>;
+export type ServiceTransferRequestHead = z.infer<typeof serviceTransferRequestHeadSchema>;
 type ServiceTransferResponseHead = z.infer<typeof serviceTransferResponseHeadSchema>;
 
 export const encodeServiceTransfer = (

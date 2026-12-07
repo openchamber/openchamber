@@ -14,9 +14,11 @@ import {
   decodeServiceTransfer,
   encodeServiceTransfer,
   serviceTransferResponseHeadSchema,
+  type ServiceTransferRequestHead,
 } from '@openchamber/sdk/schemas';
 
 import { runtimeFetch } from '@/lib/runtime-fetch';
+import { withAbortDeadline } from '@/lib/timing/withAbortDeadline';
 
 import type { GuestRequestProxyResult } from './oauth';
 
@@ -93,37 +95,32 @@ const proxyGuestServiceTransfer = async (
   viewerId: string | undefined,
   timeoutMs: number,
 ): Promise<GuestServiceProxyResult> => {
-  const waitOver = new AbortController();
-  const timer = setTimeout(() => waitOver.abort(), timeoutMs);
+  const head: ServiceTransferRequestHead = { ...request };
+  if (bytes) head.bytes = true;
+  if (viewerId) head.viewerId = viewerId;
   try {
-    const response = await runtimeFetch(`/api/guests/${guestId}/service/transfer`, {
+    const response = await withAbortDeadline(timeoutMs, (signal) => runtimeFetch(`/api/guests/${guestId}/service/transfer`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/octet-stream' },
-      signal: waitOver.signal,
-      body: new Blob(encodeServiceTransfer({
-        ...request,
-        ...(bytes ? { bytes: true as const } : {}),
-        ...(viewerId ? { viewerId } : {}),
-      }, bytes)),
-    });
+      signal,
+      body: new Blob(encodeServiceTransfer(head, bytes)),
+    }).then(async (answer) => ({ status: answer.status, ok: answer.ok, answer, body: answer.ok ? await answer.arrayBuffer() : null })));
     if (response.status === 413) {
       return requestFailed('FILE_TOO_LARGE', 'The server refused the bytes as too large.');
     }
-    if (!response.ok) {
-      return parseGuestServiceProxyFailure(response);
+    if (!response.body) {
+      return parseGuestServiceProxyFailure(response.answer);
     }
-    const frame = decodeServiceTransfer(new Uint8Array(await response.arrayBuffer()));
-    const head = frame ? serviceTransferResponseHeadSchema.safeParse(frame.head).data : undefined;
-    if (!frame || !head) {
+    const frame = decodeServiceTransfer(new Uint8Array(response.body));
+    const answered = frame ? serviceTransferResponseHeadSchema.safeParse(frame.head).data : undefined;
+    if (!frame || !answered) {
       return requestFailed('HOST_REJECTED', 'Request failed.');
     }
     return request.responseType === 'bytes'
-      ? { ok: true, result: { status: head.status, bytes: frame.bytes.slice() } }
-      : { ok: true, result: { status: head.status, body: new TextDecoder('utf-8', { ignoreBOM: true }).decode(frame.bytes) } };
+      ? { ok: true, result: { status: answered.status, bytes: frame.bytes.slice() } }
+      : { ok: true, result: { status: answered.status, body: new TextDecoder('utf-8', { ignoreBOM: true }).decode(frame.bytes) } };
   } catch {
     return requestFailed('HOST_REJECTED', 'Request failed.');
-  } finally {
-    clearTimeout(timer);
   }
 };
 
