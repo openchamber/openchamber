@@ -2423,6 +2423,8 @@ describe('pr.unwatch', () => {
         await expect(run('wait.start', { source: 'pr', args: { url: URL_9 } })).resolves.toMatchObject({ watching: { url: URL_9, number: 9 } });
         await run('wait.start', { source: 'pr', args: JSON.stringify({ url: URL_7 }) });
         await run('wait.start', { source: ' pr ', url: URL_8 });
+        await expect(run('wait.start', { source: 'pr', args: JSON.stringify({ url: URL_9, ulr: URL_8 }) }))
+          .rejects.toMatchObject({ statusCode: 400, message: 'Unknown argument "ulr"; a pull request wait takes url' });
         expect(watched()).toEqual([7, 8, 9]);
         expect(extensionWaits.startWait).not.toHaveBeenCalled();
         await expect(run('wait.start', { source: 'pr', args: {} })).rejects.toMatchObject({ statusCode: 400 });

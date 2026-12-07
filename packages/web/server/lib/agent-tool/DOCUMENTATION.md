@@ -260,9 +260,20 @@ both settings are `false`.
   wins on a conflict. Rejecting the flattened shape turned a call that plainly
   carried a `url` into "url is required", which reads as a broken tool rather
   than a malformed call. The schema declares the inputs only inside
-  `parameters`, and `additionalProperties: true` at the root lets flattened
-  inputs and unknown fields (a stale `wait` or `timeout`) through to the
-  adapter.
+  `parameters`. The input schema leaves fields open so OpenCode delivers
+  flattened inputs and unknown names to the adapter. The callback checks
+  names for the resolved action and in nested records before dispatching.
+  An error names the refused field and the expected keys. The action still
+  validates values, requirements, and source-specific objects such as wait
+  arguments. Empty fillers (`null`, `""`, `false`, `[]`, `{}`) for unused
+  fields in a tool's shared parameter list remain compatible: some models
+  fill the whole list. A misspelled name still fails, even with an empty
+  value. `secret.run` checks field names before requesting shell approval too.
+  Stale `wait` or `timeout` on session actions still explain how to get a
+  result without waiting inside the call.
+- A new action input needs both its declaration in the tool's shared schema
+  and its name in the action's allowlist. Cover the new field with a valid
+  call so it cannot be documented yet refused.
 
 ### Why scheduling is its own tool and not part of `openchamber`
 
