@@ -29,6 +29,9 @@
       "@/*": [
         "./src/*"
       ],
+      "@maduoduo/*": [
+        "../maduoduo/src/*"
+      ],
       "@openchamber/ui/*": [
         "./src/*"
       ]

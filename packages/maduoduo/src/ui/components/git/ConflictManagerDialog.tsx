@@ -14,11 +14,11 @@ import { Icon } from '@/components/icon/Icon';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
-import { getQuickPushAPI } from '@/lib/git/quick-push/api';
-import { markQuickPushTaskReadyToContinue } from '@/lib/git/quick-push/view-state';
+import { getQuickPushAPI } from '@maduoduo/ui/git/quick-push/api';
+import { markQuickPushTaskReadyToContinue } from '@maduoduo/ui/git/quick-push/view-state';
 import { useGitStore } from '@/stores/useGitStore';
-import { useGitConflictStore } from '@/stores/useGitConflictStore';
-import type { QuickPushConflictFileDetail, QuickPushConflictFileEntry } from '@/lib/api/quick-push';
+import { useGitConflictStore } from '@maduoduo/ui/stores/useGitConflictStore';
+import type { QuickPushConflictFileDetail, QuickPushConflictFileEntry } from '@maduoduo/shared/quick-push';
 import { ConflictMergeEditor } from './ConflictMergeEditor';
 
 type PendingDelete = {

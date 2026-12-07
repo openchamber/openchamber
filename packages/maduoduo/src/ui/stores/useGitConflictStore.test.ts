@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 
-import type { QuickPushConflictState } from '@/lib/api/quick-push';
+import type { QuickPushConflictState } from '@maduoduo/shared/quick-push';
 import { useGitConflictStore } from './useGitConflictStore';
 
 const state = (headInfo: string, paths: string[]): QuickPushConflictState => ({

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 
-import { useGitQuickPushStore, type GitQuickPushTask } from '@/stores/useGitQuickPushStore';
+import { useGitQuickPushStore, type GitQuickPushTask } from '@maduoduo/ui/stores/useGitQuickPushStore';
 import { markQuickPushTaskReadyToContinue } from './view-state';
 
 const task = (overrides: Partial<GitQuickPushTask> = {}): GitQuickPushTask => ({

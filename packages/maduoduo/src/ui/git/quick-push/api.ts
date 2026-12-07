@@ -1,5 +1,5 @@
 import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
-import type { QuickPushAPI } from '@/lib/api/quick-push';
+import type { QuickPushAPI } from '@maduoduo/shared/quick-push';
 
 export class QuickPushUnavailableError extends Error {
   constructor() {

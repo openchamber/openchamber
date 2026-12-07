@@ -16,7 +16,7 @@ import type {
   QuickPushPushTargetInput,
   QuickPushSyncInput,
   QuickPushSyncResult,
-} from '@openchamber/ui/lib/api/quick-push';
+} from '@maduoduo/shared/quick-push';
 
 const API_BASE = '/api/git/quick-push';
 

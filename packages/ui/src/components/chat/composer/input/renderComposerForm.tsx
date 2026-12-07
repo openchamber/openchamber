@@ -101,7 +101,7 @@ type Dependencies = {
     paste: Pick<ReturnType<typeof useComposerPaste>, 'handlePaste'>;
     dictation: Pick<ReturnType<typeof useComposerDictation>, 'handleDictationInsert' | 'handleDictationInsertAndSend' | 'markDictationStart' | 'recordingActive'>;
     selection: Pick<ReturnType<typeof useComposerSelection>, 'effectiveBtwSelection' | 'btwModelSelectorOpen' | 'setBtwModelSelectorOpen' | 'pinnedComposerSelection'>;
-    quickPush: { show: boolean; busy: boolean; onClick: () => void };
+    quickPush: { show: boolean; busy: boolean; disabled?: boolean; onClick: () => void };
 };
 
 export function renderComposerForm({

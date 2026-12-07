@@ -12,6 +12,7 @@ import { getRuntimeKey } from '@/lib/runtime-switch';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import { createInputHistorySubmission } from '@/stores/useInputHistoryStore';
 import { buildSkillMentionInstruction } from '@/lib/skillMentionInstruction';
+import { isQuickPushCardPinned, useGitQuickPushStore } from '@maduoduo/ui/stores/useGitQuickPushStore';
 
 type SessionStatusType = 'idle' | 'busy' | 'retry';
 
@@ -255,6 +256,11 @@ export function useQueuedMessageAutoSend(enabledOrOptions?: boolean | { enabled?
       const abortHoldUntil = getAbortHoldUntil(sessionId);
       if (abortHoldUntil !== null) {
         retryScheduler.schedule(abortHoldUntil);
+        return;
+      }
+
+      const quickPushTask = useGitQuickPushStore.getState().tasks[sessionId];
+      if (quickPushTask && isQuickPushCardPinned(quickPushTask.stage)) {
         return;
       }
 

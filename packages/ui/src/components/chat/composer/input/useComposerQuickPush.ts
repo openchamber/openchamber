@@ -2,18 +2,20 @@ import React from 'react';
 
 import { toast } from '@/components/ui';
 import { useI18n } from '@/lib/i18n';
-import { runGitQuickPush } from '@/lib/git/quick-push/controller';
-import { getQuickPushAPI } from '@/lib/git/quick-push/api';
+import { runGitQuickPush } from '@maduoduo/ui/git/quick-push/controller';
+import { getQuickPushAPI } from '@maduoduo/ui/git/quick-push/api';
 import {
   canShowQuickPush,
   resolveQuickPushSessionKey,
   startQuickPushFromDraft,
   type DraftQuickPushSelection,
-} from '@/lib/git/quick-push/entry';
+} from '@maduoduo/ui/git/quick-push/entry';
 import { useConfigStore } from '@/stores/useConfigStore';
-import { useGitQuickPushStore, isQuickPushCardPinned } from '@/stores/useGitQuickPushStore';
+import { useGitQuickPushStore, isQuickPushCardPinned } from '@maduoduo/ui/stores/useGitQuickPushStore';
+import { useSessionActivity } from '@/hooks/useSessionActivity';
 import { useIsGitRepo } from '@/stores/useGitStore';
 import { materializeOpenDraftSession } from '@/sync/session-ui-store';
+import { useInputStore } from '@/sync/input-store';
 import type { useComposerSessionScope } from './useComposerSessionScope';
 
 type Dependencies = {
@@ -72,6 +74,11 @@ export function useComposerQuickPush({ sessionScope }: Dependencies) {
   const apiAvailable = getQuickPushAPI() !== null;
 
   const task = useGitQuickPushStore((state) => (sessionKey ? state.tasks[sessionKey] : undefined));
+  const { phase: sessionPhase } = useSessionActivity(
+    currentSessionId,
+    currentSessionDirectoryForSync ?? currentDirectory ?? undefined,
+  );
+  const sessionRunning = sessionPhase !== 'idle';
   const [draftStarting, setDraftStarting] = React.useState(false);
   const draftStartingRef = React.useRef(false);
 
@@ -103,7 +110,13 @@ export function useComposerQuickPush({ sessionScope }: Dependencies) {
       const result = await startQuickPushFromDraft({
         directory: targetDirectory,
         selection,
-        materialize: (draftSelection) => materializeOpenDraftSession(draftSelection),
+        materialize: async (draftSelection) => {
+          const created = await materializeOpenDraftSession(draftSelection);
+          if (created?.syntheticParts?.length) {
+            useInputStore.getState().setPendingSyntheticParts(created.syntheticParts, created.sessionId);
+          }
+          return created;
+        },
         run: (createdDirectory, createdSessionId) => runGitQuickPush({
           directory: createdDirectory,
           sessionId: createdSessionId,
@@ -118,16 +131,18 @@ export function useComposerQuickPush({ sessionScope }: Dependencies) {
 
   const onClick = React.useCallback(() => {
     if (!sessionKey || !directory) return;
+    if (sessionRunning) return;
     if (sessionKey === 'draft') {
       void startRealSession(directory);
       return;
     }
     void runGitQuickPush({ directory, sessionId: sessionKey });
-  }, [directory, sessionKey, startRealSession]);
+  }, [directory, sessionKey, sessionRunning, startRealSession]);
 
   return {
     show,
     busy,
+    disabled: sessionRunning,
     locked,
     onClick,
     sessionKey,

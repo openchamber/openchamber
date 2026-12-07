@@ -11,6 +11,7 @@
    without resolving the relative `url(fonts/...)` references, leaving the
    KaTeX font files unbundled (openchamber/openchamber#1880). */
 @source "./**/*.{ts,tsx,css}";
+@source "../../maduoduo/src/**/*.{ts,tsx,css}";
 @source "../node_modules/streamdown/dist/**/*.js";
 @source "../node_modules/@streamdown/math/dist/**/*.js";
 @source "../node_modules/@streamdown/cjk/dist/**/*.js";

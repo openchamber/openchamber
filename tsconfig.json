@@ -17,7 +17,8 @@
     "resolveJsonModule": true,
     "paths": {
       "@openchamber/ui/*": ["./packages/ui/src/*"],
-      "@openchamber/web/*": ["./packages/web/src/*"]
+      "@openchamber/web/*": ["./packages/web/src/*"],
+      "@maduoduo/*": ["./packages/maduoduo/src/*"]
     }
   }
 }

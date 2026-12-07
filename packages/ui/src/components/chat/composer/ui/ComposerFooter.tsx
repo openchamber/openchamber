@@ -79,15 +79,16 @@ interface ComposerFooterProps {
     onRunInParallel?: () => void;
     parallelRun?: { runCount: number; launching: boolean; onLaunch: () => void } | null;
     waitingForOpenCode: boolean;
-    quickPush?: { show: boolean; busy: boolean; onClick: () => void };
+    quickPush?: { show: boolean; busy: boolean; disabled?: boolean; onClick: () => void };
 }
 
 function QuickPushButton({
-    footerIconButtonClass, iconSizeClass, busy, onClick, label,
+    footerIconButtonClass, iconSizeClass, busy, disabled, onClick, label,
 }: {
     footerIconButtonClass: string;
     iconSizeClass: string;
     busy: boolean;
+    disabled?: boolean;
     onClick: () => void;
     label: string;
 }) {
@@ -98,7 +99,7 @@ function QuickPushButton({
                     type="button"
                     className={footerIconButtonClass}
                     onClick={onClick}
-                    disabled={busy}
+                    disabled={busy || disabled}
                     aria-label={label}
                 >
                     {busy
@@ -238,6 +239,7 @@ function ComposerFooterView(props: ComposerFooterProps) {
                                 footerIconButtonClass={footerIconButtonClass}
                                 iconSizeClass={iconSizeClass}
                                 busy={quickPush.busy}
+                                disabled={quickPush.disabled}
                                 onClick={quickPush.onClick}
                                 label={t('gitView.quickPush.tooltip')}
                             /> : null}
@@ -317,6 +319,7 @@ function ComposerFooterView(props: ComposerFooterProps) {
                             footerIconButtonClass={footerIconButtonClass}
                             iconSizeClass={iconSizeClass}
                             busy={quickPush.busy}
+                            disabled={quickPush.disabled}
                             onClick={quickPush.onClick}
                             label={t('gitView.quickPush.tooltip')}
                         /> : null}

@@ -5,7 +5,22 @@ import { formatTimestampForDisplay } from '@/components/chat/message/timeFormat'
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { useUIStore } from '@/stores/useUIStore';
-import type { GitQuickPushRecord } from '@/stores/useGitQuickPushStore';
+import type { GitQuickPushRecord, GitQuickPushStepStatus } from '@maduoduo/ui/stores/useGitQuickPushStore';
+
+const STEP_LABEL_KEYS = {
+  check: 'gitView.quickPush.steps.check',
+  commit: 'gitView.quickPush.steps.commit',
+  sync: 'gitView.quickPush.steps.sync',
+  push: 'gitView.quickPush.steps.push',
+} as const;
+
+const stepIcon = (status: GitQuickPushStepStatus) => {
+  if (status === 'done') return <Icon name="checkbox-circle" className="size-3.5 text-[var(--status-success)]" />;
+  if (status === 'failed') return <Icon name="close-circle" className="size-3.5 text-[var(--status-error)]" />;
+  if (status === 'running') return <Icon name="loader-4" className="size-3.5 animate-spin text-muted-foreground" />;
+  if (status === 'skipped') return <Icon name="subtract" className="size-3.5 text-muted-foreground" />;
+  return <Icon name="checkbox-blank-circle-fill" className="size-3.5 text-muted-foreground/40" />;
+};
 
 export const GitQuickPushRecordRow = React.memo(function GitQuickPushRecordRow({
   record,
@@ -49,13 +64,30 @@ export const GitQuickPushRecordRow = React.memo(function GitQuickPushRecordRow({
               <Icon name="checkbox-circle" className="size-4 shrink-0 text-[var(--status-success)]" />
             ) : record.stage === 'failed' ? (
               <Icon name="error-warning" className="size-4 shrink-0 text-[var(--status-error)]" />
+            ) : record.stage === 'cancelled' ? (
+              <Icon name="alert" className="size-4 shrink-0 text-[var(--status-warning)]" />
             ) : (
               <Icon name="information" className="size-4 shrink-0 text-muted-foreground" />
             )}
             <p className="min-w-0 truncate typography-meta text-muted-foreground">
               {t(record.statusKey, record.statusParams)}
             </p>
+            {record.stage === 'cancelled' ? (
+              <span className="shrink-0 rounded-full border border-[var(--interactive-border)] px-1.5 py-0.5 typography-micro text-muted-foreground">
+                {t('gitView.quickPush.status.cancelled')}
+              </span>
+            ) : null}
           </div>
+          {record.stage === 'cancelled' && record.steps && record.steps.length > 0 ? (
+            <ul className="mt-1.5 flex flex-col gap-1">
+              {record.steps.map((step) => (
+                <li key={step.key} className="flex items-center gap-1.5 typography-micro text-muted-foreground">
+                  {stepIcon(step.status)}
+                  <span>{t(STEP_LABEL_KEYS[step.key])}</span>
+                </li>
+              ))}
+            </ul>
+          ) : null}
           {record.repoUrl || record.branch ? (
             <p className="mt-1 break-all typography-micro text-muted-foreground">
               {record.repoUrl}{record.repoUrl && record.branch ? ' · ' : ''}{record.branch}

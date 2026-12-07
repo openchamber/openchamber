@@ -12,6 +12,7 @@
   "include": [
     "src",
     "src/**/*.json",
+    "../maduoduo/src",
     "../sdk/src",
     "package.json"
   ],
@@ -23,6 +24,8 @@
     "src/**/*.fixture.tsx",
     "src/**/*.vitest.ts",
     "src/**/*.vitest.tsx",
+    "../maduoduo/src/**/*.test.ts",
+    "../maduoduo/src/**/*.test.tsx",
     "../sdk/src/**/*.test.ts",
     "../sdk/src/**/*.test.tsx"
   ]

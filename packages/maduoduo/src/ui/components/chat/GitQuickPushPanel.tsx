@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/icon/Icon';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
-import { useGitConflictStore } from '@/stores/useGitConflictStore';
+import { useGitConflictStore } from '@maduoduo/ui/stores/useGitConflictStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { useMobileAppActions } from '@/apps/mobileAppContext';
 import {
@@ -13,8 +13,8 @@ import {
   useGitQuickPushStore,
   type GitQuickPushStage,
   type GitQuickPushStepStatus,
-} from '@/stores/useGitQuickPushStore';
-import { runGitQuickPush } from '@/lib/git/quick-push/controller';
+} from '@maduoduo/ui/stores/useGitQuickPushStore';
+import { runGitQuickPush } from '@maduoduo/ui/git/quick-push/controller';
 
 const RUNNING_STAGES: GitQuickPushStage[] = ['checking', 'committing', 'syncing', 'pushing'];
 

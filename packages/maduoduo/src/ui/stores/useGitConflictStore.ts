@@ -4,7 +4,7 @@ import type {
   QuickPushConflictFileDetail,
   QuickPushConflictFileEntry,
   QuickPushConflictState,
-} from '@/lib/api/quick-push';
+} from '@maduoduo/shared/quick-push';
 
 interface GitConflictSession {
   directory: string;

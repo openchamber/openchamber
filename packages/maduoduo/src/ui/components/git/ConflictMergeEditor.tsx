@@ -14,14 +14,15 @@ import { codeHighlightExtension } from '@/lib/codemirror/codeHighlight';
 import { languageByExtension } from '@/lib/codemirror/languageByExtension';
 import { getCodeTokenTheme } from '@/lib/shiki/appThemeRegistry';
 import { useThemeSystem } from '@/contexts/useThemeSystem';
-import type { QuickPushConflictFileDetail } from '@/lib/api/quick-push';
+import type { QuickPushConflictFileDetail } from '@maduoduo/shared/quick-push';
 import {
   composeConflictMerge,
   countResolvedConflictBlocks,
   createConflictChoices,
+  hasUnresolvedConflictMarkers,
   type ConflictBlockChoice,
   type ConflictRange,
-} from '@/lib/git/quick-push/conflict-merge';
+} from '@maduoduo/ui/git/quick-push/conflict-merge';
 
 type ConflictSide = 'left' | 'right';
 
@@ -76,10 +77,6 @@ const createRangeHighlightExtension = (
     }
   }, { decorations: (value) => value.decorations });
 };
-
-const hasConflictMarkers = (text: string): boolean => text
-  .split(/\r?\n/)
-  .some((line) => /^<<<<<<<(?:\s|$)/.test(line) || /^>>>>>>>(?:\s|$)/.test(line));
 
 const splitTextLines = (text: string): string[] => (text.length === 0 ? [] : text.split('\n'));
 
@@ -413,7 +410,7 @@ export const ConflictMergeEditor: React.FC<ConflictMergeEditorProps> = ({
 
   const performApply = React.useCallback(async () => {
     setApplyError(null);
-    if (hasConflictMarkers(resultText)) {
+    if (hasUnresolvedConflictMarkers(resultText, detail)) {
       setApplyError(t('gitView.conflictManager.editor.markersRemaining'));
       return;
     }

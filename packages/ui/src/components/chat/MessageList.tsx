@@ -1,7 +1,7 @@
 import React from 'react';
 
 import { useUIStore } from '@/stores/useUIStore';
-import { useGitQuickPushStore } from '@/stores/useGitQuickPushStore';
+import { useGitQuickPushStore } from '@maduoduo/ui/stores/useGitQuickPushStore';
 import { FadeInDisabledProvider } from './message/FadeInOnReveal';
 import { streamPerfCount, streamPerfMark } from '@/stores/utils/streamDebug';
 import type { StreamPhase } from './message/types';

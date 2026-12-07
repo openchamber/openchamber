@@ -4,7 +4,7 @@ import { startDiagnosticCapture } from '@/lib/diagnostics/capture';
 import { AppStartupOverlay } from '@/components/ui/AppStartupOverlay';
 import { WindowLayout } from '@/components/layout/WindowLayout';
 import { AppLinkConfirmDialog } from '@/components/chat/AppLinkConfirmDialog';
-import { ConflictManagerDialog } from '@/components/views/git/ConflictManagerDialog';
+import { ConflictManagerDialog } from '@maduoduo/ui/components/git/ConflictManagerDialog';
 import { SnippetQuickCreateDialog } from '@/components/snippets/SnippetQuickCreateDialog';
 import { GlobalQuestionDialogs } from '@/components/layout/GlobalQuestionDialogs';
 import { OpenCodeTrustDialog } from '@/components/projects/OpenCodeTrustDialog';

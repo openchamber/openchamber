@@ -22,7 +22,7 @@ import type { useComposerAttachmentWork } from './useComposerAttachmentWork';
 import type { useComposerLargePasteState } from './useComposerLargePasteState';
 import React from 'react';
 import { useSessionUIStore } from '@/sync/session-ui-store';
-import { useGitQuickPushStore } from '@/stores/useGitQuickPushStore';
+import { useGitQuickPushStore } from '@maduoduo/ui/stores/useGitQuickPushStore';
 import type { SubmitOptions, ChatInputProps } from './chatInputProps';
 import { useComposerQueueActions } from './useComposerQueueActions';
 import { useComposerSubmission } from './useComposerSubmission';

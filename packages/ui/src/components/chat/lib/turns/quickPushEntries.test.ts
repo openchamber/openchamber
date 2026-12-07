@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import type { GitQuickPushRecord } from '@/stores/useGitQuickPushStore';
+import type { GitQuickPushRecord } from '@maduoduo/ui/stores/useGitQuickPushStore';
 import type { ChatMessageEntry } from './types';
 import type { TimelineEntry } from './timelineEntries';
 import { mergeQuickPushRecordEntries, timelineEntryEndTime } from './quickPushEntries';

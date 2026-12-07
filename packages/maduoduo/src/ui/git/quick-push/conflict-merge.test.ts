@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
-import type { QuickPushConflictFileDetail } from '@/lib/api/quick-push';
-import { composeConflictMerge, countResolvedConflictBlocks, createConflictChoices } from './conflict-merge';
+import type { QuickPushConflictFileDetail } from '@maduoduo/shared/quick-push';
+import { composeConflictMerge, countResolvedConflictBlocks, createConflictChoices, hasUnresolvedConflictMarkers } from './conflict-merge';
 
 const detail = (overrides: Partial<QuickPushConflictFileDetail> = {}): QuickPushConflictFileDetail => ({
   path: 'conflict.txt',
@@ -17,6 +17,26 @@ const detail = (overrides: Partial<QuickPushConflictFileDetail> = {}): QuickPush
   hasUnmergedStages: true,
   blocks: [],
   ...overrides,
+});
+
+describe('unresolved conflict marker detection', () => {
+  test('allows a literal marker line that already exists on every side', () => {
+    const literal = '<<<<<<< HEAD';
+    const mergeDetail = detail({
+      baseText: `intro\n${literal}\nbase-change`,
+      oursText: `intro\n${literal}\nlocal-change`,
+      theirsText: `intro\n${literal}\nremote-change`,
+    });
+
+    expect(hasUnresolvedConflictMarkers(`intro\n${literal}\nlocal-change`, mergeDetail)).toBe(false);
+  });
+
+  test('rejects a generated marker line that is not part of the source sides', () => {
+    const mergeDetail = detail();
+
+    expect(hasUnresolvedConflictMarkers('intro\n<<<<<<< ours\nremote-change', mergeDetail)).toBe(true);
+    expect(hasUnresolvedConflictMarkers('intro\nremote-change\n>>>>>>> theirs', mergeDetail)).toBe(true);
+  });
 });
 
 describe('conflict merge composition', () => {

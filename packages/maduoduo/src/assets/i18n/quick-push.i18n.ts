@@ -1,5 +1,7 @@
 export const quickPushI18n = {
   en: {
+    'gitView.quickPush.status.cancelled': 'Cancelled',
+    'gitView.quickPush.error.timeout': 'A push step timed out. Check the network, proxy or remote repository, then retry.',
     'gitView.quickPush.assistantName': 'Maduoduo',
     'gitView.quickPush.tooltip': 'Push to Git',
     'gitView.quickPush.userMessage': 'Push current project to Git',
@@ -45,6 +47,8 @@ export const quickPushI18n = {
     "gitView.quickPush.error.staleHead": "Git state changed during the push; retry",
   },
   nl: {
+    'gitView.quickPush.status.cancelled': 'Geannuleerd',
+    'gitView.quickPush.error.timeout': 'Een pushstap heeft een time-out. Controleer het netwerk, de proxy of het externe repository en probeer het opnieuw.',
     'gitView.quickPush.assistantName': 'Maduoduo',
     'gitView.quickPush.tooltip': 'Push to Git',
     'gitView.quickPush.userMessage': 'Push current project to Git',
@@ -90,6 +94,8 @@ export const quickPushI18n = {
     "gitView.quickPush.error.staleHead": "Git state changed during the push; retry",
   },
   uk: {
+    'gitView.quickPush.status.cancelled': 'Скасовано',
+    'gitView.quickPush.error.timeout': 'Крок надсилання перевищив час очікування. Перевірте мережу, проксі або віддалений репозиторій і повторіть спробу.',
     'gitView.quickPush.assistantName': 'Maduoduo',
     'gitView.quickPush.tooltip': 'Push to Git',
     'gitView.quickPush.userMessage': 'Push current project to Git',
@@ -135,6 +141,8 @@ export const quickPushI18n = {
     "gitView.quickPush.error.staleHead": "Git state changed during the push; retry",
   },
   de: {
+    'gitView.quickPush.status.cancelled': 'Abgebrochen',
+    'gitView.quickPush.error.timeout': 'Ein Push-Schritt hat das Zeitlimit überschritten. Prüfe Netzwerk, Proxy oder Remote-Repository und versuche es erneut.',
     'gitView.quickPush.assistantName': 'Maduoduo',
     'gitView.quickPush.tooltip': 'Push to Git',
     'gitView.quickPush.userMessage': 'Push current project to Git',
@@ -180,6 +188,8 @@ export const quickPushI18n = {
     "gitView.quickPush.error.staleHead": "Git state changed during the push; retry",
   },
   fr: {
+    'gitView.quickPush.status.cancelled': 'Annulé',
+    'gitView.quickPush.error.timeout': "L'étape du push a expiré. Vérifiez le réseau, le proxy ou le dépôt distant, puis réessayez.",
     'gitView.quickPush.assistantName': 'Maduoduo',
     'gitView.quickPush.tooltip': 'Pousser vers Git',
     'gitView.quickPush.userMessage': 'Pousser le projet actuel vers Git',
@@ -225,6 +235,8 @@ export const quickPushI18n = {
     "gitView.quickPush.error.staleHead": "Git state changed during the push; retry",
   },
   es: {
+    'gitView.quickPush.status.cancelled': 'Cancelado',
+    'gitView.quickPush.error.timeout': 'Una etapa del envío ha expirado. Revisa la red, el proxy o el repositorio remoto e inténtalo de nuevo.',
     'gitView.quickPush.assistantName': 'Maduoduo',
     'gitView.quickPush.tooltip': 'Push to Git',
     'gitView.quickPush.userMessage': 'Push current project to Git',
@@ -270,6 +282,8 @@ export const quickPushI18n = {
     "gitView.quickPush.error.staleHead": "Git state changed during the push; retry",
   },
   ja: {
+    'gitView.quickPush.status.cancelled': 'キャンセル済み',
+    'gitView.quickPush.error.timeout': 'プッシュの処理がタイムアウトしました。ネットワーク、プロキシ、リモートリポジトリを確認して再試行してください。',
     'gitView.quickPush.assistantName': 'Maduoduo',
     'gitView.quickPush.tooltip': 'Git にプッシュ',
     'gitView.quickPush.userMessage': '現在のプロジェクトを Git にプッシュ',
@@ -315,6 +329,8 @@ export const quickPushI18n = {
     "gitView.quickPush.error.staleHead": "Git state changed during the push; retry",
   },
   ko: {
+    'gitView.quickPush.status.cancelled': '취소됨',
+    'gitView.quickPush.error.timeout': '푸시 단계가 시간 초과되었습니다. 네트워크, 프록시 또는 원격 저장소를 확인한 후 다시 시도하세요.',
     'gitView.quickPush.assistantName': 'Maduoduo',
     'gitView.quickPush.tooltip': 'Git에 푸시',
     'gitView.quickPush.userMessage': '현재 프로젝트를 Git에 푸시',
@@ -360,6 +376,8 @@ export const quickPushI18n = {
     "gitView.quickPush.error.staleHead": "Git state changed during the push; retry",
   },
   pl: {
+    'gitView.quickPush.status.cancelled': 'Anulowano',
+    'gitView.quickPush.error.timeout': 'Krok wypychania przekroczył limit czasu. Sprawdź sieć, proxy lub zdalne repozytorium i spróbuj ponownie.',
     'gitView.quickPush.assistantName': 'Maduoduo',
     'gitView.quickPush.tooltip': 'Wypchnij do Git',
     'gitView.quickPush.userMessage': 'Wypchnij bieżący projekt do Git',
@@ -405,6 +423,8 @@ export const quickPushI18n = {
     "gitView.quickPush.error.staleHead": "Git state changed during the push; retry",
   },
   'pt-BR': {
+    'gitView.quickPush.status.cancelled': 'Cancelado',
+    'gitView.quickPush.error.timeout': 'Uma etapa do envio excedeu o tempo limite. Verifique a rede, o proxy ou o repositório remoto e tente novamente.',
     'gitView.quickPush.assistantName': 'Maduoduo',
     'gitView.quickPush.tooltip': 'Push to Git',
     'gitView.quickPush.userMessage': 'Push current project to Git',
@@ -450,6 +470,8 @@ export const quickPushI18n = {
     "gitView.quickPush.error.staleHead": "Git state changed during the push; retry",
   },
   tr: {
+    'gitView.quickPush.status.cancelled': 'İptal edildi',
+    'gitView.quickPush.error.timeout': "Bir push adımı zaman aşımına uğradı. Ağı, proxy'yi veya uzak depoyu kontrol edip yeniden deneyin.",
     'gitView.quickPush.assistantName': 'Maduoduo',
     'gitView.quickPush.tooltip': 'Push to Git',
     'gitView.quickPush.userMessage': 'Push current project to Git',
@@ -495,6 +517,8 @@ export const quickPushI18n = {
     "gitView.quickPush.error.staleHead": "Git state changed during the push; retry",
   },
   'zh-CN': {
+    'gitView.quickPush.status.cancelled': '已取消',
+    'gitView.quickPush.error.timeout': '推送步骤超时，请检查网络、代理或远端仓库后重试',
     'gitView.quickPush.assistantName': '码多多',
     'gitView.quickPush.tooltip': '推送 Git',
     'gitView.quickPush.userMessage': '推送当前项目到 Git',
@@ -540,6 +564,8 @@ export const quickPushI18n = {
     "gitView.quickPush.error.staleHead": "推送期间 Git 状态发生了变化，请重试",
   },
   'zh-TW': {
+    'gitView.quickPush.status.cancelled': '已取消',
+    'gitView.quickPush.error.timeout': '推送步驟逾時，請檢查網路、代理或遠端倉庫後重試',
     'gitView.quickPush.assistantName': '碼多多',
     'gitView.quickPush.tooltip': '推送 Git',
     'gitView.quickPush.userMessage': '推送目前專案到 Git',
@@ -585,6 +611,8 @@ export const quickPushI18n = {
     "gitView.quickPush.error.staleHead": "推送期間 Git 狀態發生變化，請重試",
   },
   ar: {
+    'gitView.quickPush.status.cancelled': 'تم الإلغاء',
+    'gitView.quickPush.error.timeout': 'انتهت مهلة خطوة الدفع. تحقق من الشبكة أو الوسيط أو المستودع البعيد ثم أعد المحاولة.',
     'gitView.quickPush.assistantName': 'Maduoduo',
     'gitView.quickPush.tooltip': 'Push to Git',
     'gitView.quickPush.userMessage': 'Push current project to Git',
@@ -630,6 +658,8 @@ export const quickPushI18n = {
     "gitView.quickPush.error.staleHead": "Git state changed during the push; retry",
   },
   he: {
+    'gitView.quickPush.status.cancelled': 'בוטל',
+    'gitView.quickPush.error.timeout': 'שלב ההעלאה חרג מזמן ההמתנה. בדוק את הרשת, את ה-proxy או את המאגר המרוחק ונסה שוב.',
     'gitView.quickPush.assistantName': 'Maduoduo',
     'gitView.quickPush.tooltip': 'Push to Git',
     'gitView.quickPush.userMessage': 'Push current project to Git',

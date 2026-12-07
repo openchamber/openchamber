@@ -1,0 +1,26 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "types": ["@types/dom-speech-recognition", "node"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "moduleDetection": "force",
+    "verbatimModuleSyntax": true,
+    "allowImportingTsExtensions": true,
+    "resolveJsonModule": true,
+    "jsx": "react-jsx",
+    "strict": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "paths": {
+      "@openchamber/sdk": ["../sdk/src/index.ts"],
+      "@openchamber/sdk/schemas": ["../sdk/src/schemas.ts"],
+      "@openchamber/ui/*": ["../ui/src/*"],
+      "@/*": ["../ui/src/*"],
+      "@maduoduo/*": ["./src/*"]
+    }
+  },
+  "include": ["src/ui", "src/shared", "src/assets", "../ui/src/**/*.d.ts"],
+  "exclude": ["src/server", "src/**/*.test.ts", "src/**/*.test.tsx", "src/**/__tests__/**/*"]
+}

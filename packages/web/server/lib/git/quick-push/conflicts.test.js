@@ -172,6 +172,22 @@ describe('quick push conflict service', () => {
     expect(detail.blocks[0].theirsStartLine).toBeGreaterThan(0);
   });
 
+  it('writes a merge result that keeps a literal conflict-marker line from every side', async () => {
+    const literal = '<<<<<<< HEAD\nkeep\nsame\n';
+    const repo = createMergeConflict({
+      file: 'deploy-steps.txt',
+      base: `intro\n${literal}base-change\nend\n`,
+      ours: `intro\n${literal}local-change\nend\n`,
+      theirs: `intro\n${literal}remote-change\nend\n`,
+    });
+    const content = `intro\n${literal}local-change\nend\n`;
+
+    await resolveQuickPushConflictFile(repo, 'deploy-steps.txt', { side: 'result', content });
+
+    expect(fs.readFileSync(path.join(repo, 'deploy-steps.txt'), 'utf8')).toBe(content);
+    expect(runGit(repo, ['ls-files', '-u']).trim()).toBe('');
+  });
+
   it('flags a binary conflict without exposing text', async () => {
     const repo = createMergeConflict({
       file: 'blob.bin',

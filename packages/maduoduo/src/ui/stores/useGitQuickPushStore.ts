@@ -41,7 +41,7 @@ export interface GitQuickPushTask {
   updatedAt: number;
 }
 
-export type GitQuickPushRecordStage = 'success' | 'noop' | 'failed';
+export type GitQuickPushRecordStage = 'success' | 'noop' | 'failed' | 'cancelled';
 
 export interface GitQuickPushRecord {
   id: string;
@@ -51,10 +51,12 @@ export interface GitQuickPushRecord {
   branch: string;
   statusKey: I18nKey;
   statusParams?: I18nParams;
+  steps?: GitQuickPushStep[];
   error: string | null;
   errorKey?: I18nKey;
   errorParams?: I18nParams;
   createdAt: number;
+  contextSharedAt?: number;
 }
 
 interface GitQuickPushStore {
@@ -63,6 +65,7 @@ interface GitQuickPushStore {
   upsertTask: (sessionId: string, task: GitQuickPushTask) => void;
   updateTask: (sessionId: string, patch: Partial<GitQuickPushTask>) => void;
   clearTask: (sessionId: string) => void;
+  markRecordsContextShared: (sessionId: string, recordIds: string[]) => void;
 }
 
 const RUNNING_STAGES: GitQuickPushStage[] = ['checking', 'committing', 'syncing', 'pushing'];
@@ -110,12 +113,29 @@ export const normalizePersistedGitQuickPushTasks = <Value>(
 ): Record<string, GitQuickPushTask | undefined> => normalizePersistedTasks(value);
 
 const isRecordStage = (value: unknown): value is GitQuickPushRecordStage => (
-  value === 'success' || value === 'noop' || value === 'failed'
+  value === 'success' || value === 'noop' || value === 'failed' || value === 'cancelled'
 );
 
 const normalizeI18nParams = (value: unknown): I18nParams | undefined => (
   value && typeof value === 'object' && !Array.isArray(value) ? value as I18nParams : undefined
 );
+
+const normalizeSteps = (value: unknown): GitQuickPushStep[] | undefined => {
+  if (!Array.isArray(value)) return undefined;
+  const steps: GitQuickPushStep[] = [];
+  for (const raw of value) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+    const candidate = raw as Partial<GitQuickPushStep>;
+    if (candidate.key !== 'check' && candidate.key !== 'commit' && candidate.key !== 'sync' && candidate.key !== 'push') continue;
+    if (candidate.status !== 'pending'
+      && candidate.status !== 'running'
+      && candidate.status !== 'done'
+      && candidate.status !== 'failed'
+      && candidate.status !== 'skipped') continue;
+    steps.push({ key: candidate.key, status: candidate.status });
+  }
+  return steps.length > 0 ? steps : undefined;
+};
 
 const normalizePersistedRecords = (value: unknown): Record<string, GitQuickPushRecord[]> => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
@@ -138,10 +158,12 @@ const normalizePersistedRecords = (value: unknown): Record<string, GitQuickPushR
         branch: typeof candidate.branch === 'string' ? candidate.branch : '',
         statusKey: candidate.statusKey as I18nKey,
         statusParams: normalizeI18nParams(candidate.statusParams),
+        steps: normalizeSteps(candidate.steps),
         error: typeof candidate.error === 'string' ? candidate.error : null,
         errorKey: typeof candidate.errorKey === 'string' ? candidate.errorKey as I18nKey : undefined,
         errorParams: normalizeI18nParams(candidate.errorParams),
         createdAt: candidate.createdAt,
+        contextSharedAt: typeof candidate.contextSharedAt === 'number' ? candidate.contextSharedAt : undefined,
       });
     }
     if (records.length > 0) normalized[sessionId] = records.slice(-MAX_RECORDS_PER_SESSION);
@@ -250,6 +272,7 @@ export const useGitQuickPushStore = create<GitQuickPushStore>()(
           branch: next.branch,
           statusKey: next.statusKey,
           statusParams: next.statusParams,
+          steps: next.steps,
           error: next.error,
           errorKey: next.errorKey,
           errorParams: next.errorParams,
@@ -268,10 +291,52 @@ export const useGitQuickPushStore = create<GitQuickPushStore>()(
         };
       }),
       clearTask: (sessionId) => set((state) => {
-        if (!state.tasks[sessionId]) return state;
-        const next = { ...state.tasks };
-        delete next[sessionId];
-        return { tasks: next };
+        const task = state.tasks[sessionId];
+        if (!task) return state;
+        const nextTasks = { ...state.tasks };
+        delete nextTasks[sessionId];
+        const shouldRecordCancelled = task.stage === 'conflict'
+          || task.stage === 'blocked'
+          || task.stage === 'ready-to-continue'
+          || task.stage === 'reconciling';
+        if (!shouldRecordCancelled) {
+          return { tasks: nextTasks };
+        }
+        const createdAt = Date.now();
+        const record: GitQuickPushRecord = {
+          id: `${sessionId}:${createdAt}:cancelled`,
+          stage: 'cancelled',
+          directory: task.directory,
+          repoUrl: task.repoUrl,
+          branch: task.branch,
+          statusKey: task.statusKey,
+          statusParams: task.statusParams,
+          steps: task.steps,
+          error: null,
+          createdAt,
+        };
+        const existing = state.records[sessionId] ?? [];
+        return {
+          tasks: nextTasks,
+          records: {
+            ...state.records,
+            [sessionId]: [...existing, record].slice(-MAX_RECORDS_PER_SESSION),
+          },
+        };
+      }),
+      markRecordsContextShared: (sessionId, recordIds) => set((state) => {
+        const records = state.records[sessionId];
+        if (!records || recordIds.length === 0) return state;
+        const ids = new Set(recordIds);
+        const now = Date.now();
+        let changed = false;
+        const next = records.map((record) => {
+          if (!ids.has(record.id) || record.contextSharedAt) return record;
+          changed = true;
+          return { ...record, contextSharedAt: now };
+        });
+        if (!changed) return state;
+        return { records: { ...state.records, [sessionId]: next } };
       }),
     }),
     {

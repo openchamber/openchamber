@@ -5,9 +5,9 @@ import type {
   QuickPushConflictFileDetail,
   QuickPushPreflightReadySnapshot,
   QuickPushPreflightResult,
-} from '@/lib/api/quick-push';
-import { useGitConflictStore } from '@/stores/useGitConflictStore';
-import { useGitQuickPushStore } from '@/stores/useGitQuickPushStore';
+} from '@maduoduo/shared/quick-push';
+import { useGitConflictStore } from '@maduoduo/ui/stores/useGitConflictStore';
+import { useGitQuickPushStore } from '@maduoduo/ui/stores/useGitQuickPushStore';
 import { runGitQuickPush } from './controller';
 
 const HEAD = 'a'.repeat(40);

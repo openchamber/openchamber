@@ -1,15 +1,15 @@
 import type { I18nKey } from '@/lib/i18n';
-import type { QuickPushAPI, QuickPushPreflightResult, QuickPushPreflightSnapshot } from '@/lib/api/quick-push';
+import type { QuickPushAPI, QuickPushPreflightResult, QuickPushPreflightSnapshot } from '@maduoduo/shared/quick-push';
 import type { GitAPI } from '@/lib/api/types';
 import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
 import { useConfigStore } from '@/stores/useConfigStore';
-import { useGitConflictStore } from '@/stores/useGitConflictStore';
+import { useGitConflictStore } from '@maduoduo/ui/stores/useGitConflictStore';
 import {
   useGitQuickPushStore,
   type GitQuickPushStep,
   type GitQuickPushStepStatus,
   type GitQuickPushTask,
-} from '@/stores/useGitQuickPushStore';
+} from '@maduoduo/ui/stores/useGitQuickPushStore';
 import { useSelectionStore } from '@/sync/selection-store';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { getQuickPushAPI, QuickPushUnavailableError } from './api';
@@ -86,6 +86,7 @@ const errorKeyForCode = (code: string): I18nKey | undefined => {
   if (code === 'STALE_HEAD') return 'gitView.quickPush.error.staleHead';
   if (code === 'UNRESOLVED_CONFLICTS') return 'gitView.quickPush.error.unresolvedConflicts';
   if (code === 'MERGE_COMMIT_FAILED') return 'gitView.quickPush.error.mergeCommitFailed';
+  if (code === 'QUICK_PUSH_TIMEOUT') return 'gitView.quickPush.error.timeout';
   if (code.startsWith('QUICK_PUSH_BINDING') || code === 'RUNTIME_UNSUPPORTED') {
     return 'gitView.quickPush.error.bindingUnavailable';
   }
@@ -93,6 +94,20 @@ const errorKeyForCode = (code: string): I18nKey | undefined => {
 };
 
 const failWithCode = (code: string): Error => Object.assign(new Error(code), { code });
+
+const STEP_TIMEOUT_MS = 120_000;
+
+const withStepTimeout = <T>(work: Promise<T>, timeoutMs: number = STEP_TIMEOUT_MS): Promise<T> => (
+  new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(Object.assign(new Error('Quick push step timed out'), { code: 'QUICK_PUSH_TIMEOUT' }));
+    }, timeoutMs);
+    work.then(
+      (value) => { clearTimeout(timer); resolve(value); },
+      (error) => { clearTimeout(timer); reject(error); },
+    );
+  })
+);
 
 const defaultResolveModel = (sessionId: string): QuickPushModel | null => {
   const choice = useSessionUIStore.getState().getLastUserChoice(sessionId)
@@ -177,8 +192,8 @@ export const runGitQuickPush = async (
   try {
     const model = resolveModel(sessionId);
 
-    const preflight = await api.preflight(directory);
-    const remotes = git.getRemotes ? await git.getRemotes(directory).catch(() => []) : [];
+    const preflight = await withStepTimeout(api.preflight(directory));
+    const remotes = git.getRemotes ? await withStepTimeout(git.getRemotes(directory).catch(() => [])) : [];
     const trackingRemote = parseTrackingRef(preflight.snapshot.tracking)?.remote;
     const repoUrl = (remotes.find((remote) => remote.name === trackingRemote) ?? remotes[0])?.fetchUrl ?? '';
     patch({ repoUrl });
@@ -202,7 +217,7 @@ export const runGitQuickPush = async (
     if (preflight.kind === 'merge-pending') {
       if (!git.continueMerge) throw new Error('Continue merge is unavailable');
       patch({ stage: 'committing', statusKey: 'gitView.quickPush.status.completingMerge', steps: updateSteps(steps, 'commit', 'running') });
-      const merged = await git.continueMerge(directory);
+      const merged = await withStepTimeout(git.continueMerge(directory));
       if (!merged.success || merged.conflict) {
         const afterMerge = await api.preflight(directory);
         if (afterMerge.kind === 'conflict') {
@@ -220,7 +235,7 @@ export const runGitQuickPush = async (
       }
       steps = updateSteps(steps, 'commit', 'done');
       continuedMerge = true;
-      ready = await api.preflight(directory);
+      ready = await withStepTimeout(api.preflight(directory));
     }
 
     if (ready.kind === 'conflict') {
@@ -263,7 +278,7 @@ export const runGitQuickPush = async (
       };
       if (model?.providerId) planInput.preferredProviderID = model.providerId;
       if (model?.modelId) planInput.preferredModelID = model.modelId;
-      const plan = await api.planCommit(planInput);
+      const plan = await withStepTimeout(api.planCommit(planInput));
       if (plan.files.length === 0 || !plan.subject) {
         steps = updateSteps(steps, 'commit', 'skipped');
       } else {
@@ -273,7 +288,7 @@ export const runGitQuickPush = async (
           files: plan.files,
         };
         if (snapshot.expectedHead !== undefined) commitInput.expectedHead = snapshot.expectedHead;
-        await api.commit(commitInput);
+        await withStepTimeout(api.commit(commitInput));
         committed = true;
         steps = updateSteps(steps, 'commit', 'done');
       }
@@ -286,12 +301,12 @@ export const runGitQuickPush = async (
     if (!tracking) {
       steps = updateSteps(steps, 'sync', 'skipped');
     } else {
-      const sync = await api.sync({
+      const sync = await withStepTimeout(api.sync({
         directory,
         localBranch: snapshot.branch,
         remoteBranch: tracking.branch,
         remoteName: tracking.remote,
-      });
+      }));
       if (sync.kind === 'conflict') {
         steps = updateSteps(steps, 'sync', 'failed');
         patch({
@@ -316,7 +331,7 @@ export const runGitQuickPush = async (
       steps = updateSteps(steps, 'sync', 'done');
     }
 
-    const after = await api.preflight(directory);
+    const after = await withStepTimeout(api.preflight(directory));
     if (after.kind === 'conflict') {
       patch({
         stage: 'conflict',
@@ -347,14 +362,14 @@ export const runGitQuickPush = async (
       };
       if (model?.providerId) targetInput.preferredProviderID = model.providerId;
       if (model?.modelId) targetInput.preferredModelID = model.modelId;
-      const target = await api.planPushTarget(targetInput);
+      const target = await withStepTimeout(api.planPushTarget(targetInput));
       if (!afterReady.expectedHead) throw new Error('Cannot publish without a HEAD commit');
-      const outcome = await api.publish({
+      const outcome = await withStepTimeout(api.publish({
         directory,
         localBranch: afterReady.branch,
         expectedHead: afterReady.expectedHead,
         target,
-      });
+      }));
       if (outcome.state === 'partial' || outcome.state === 'outcome-unknown') {
         patch({
           stage: 'reconciling',

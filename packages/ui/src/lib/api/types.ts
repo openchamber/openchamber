@@ -11,7 +11,7 @@ import type { PushAPI } from './push';
 import type { FilesAPI } from './files-api';
 import type { RemoteClientRecord } from './remote-client-record';
 export type { RemoteClientRecord } from './remote-client-record';
-import type { QuickPushAPI } from './quick-push';
+import type { QuickPushAPI } from '@maduoduo/shared/quick-push';
 import type { RepositoryReferenceReviewer } from './repositoryReferenceTypes';
 import type { RepositoryReferenceDetail } from './repository-reference-detail';
 import type { SetAssigneesInput, SetIssueStateInput } from '../source-control/mutation-writes';

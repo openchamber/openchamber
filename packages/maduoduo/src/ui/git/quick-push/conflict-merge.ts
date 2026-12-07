@@ -1,4 +1,4 @@
-import type { QuickPushConflictFileDetail } from '@/lib/api/quick-push';
+import type { QuickPushConflictFileDetail } from '@maduoduo/shared/quick-push';
 
 export interface ConflictBlockChoice {
   left: boolean;
@@ -70,3 +70,24 @@ export const countResolvedConflictBlocks = (choices: ConflictBlockChoice[]): num
 export const createConflictChoices = (detail: QuickPushConflictFileDetail): ConflictBlockChoice[] => (
   detail.blocks.map(() => ({ left: false, right: false }))
 );
+
+const markerLikeLine = (line: string): boolean => (
+  /^<<<<<<<(?:\s|$)/.test(line) || /^>>>>>>>(?:\s|$)/.test(line)
+);
+
+const normalizeMergeLine = (line: string): string => line.replace(/\r$/, '').replace(/\s+$/, '');
+
+export const hasUnresolvedConflictMarkers = (
+  text: string,
+  detail: QuickPushConflictFileDetail,
+): boolean => {
+  const literalLines = new Set([
+    ...splitLines(detail.baseText).map(normalizeMergeLine),
+    ...splitLines(detail.oursText).map(normalizeMergeLine),
+    ...splitLines(detail.theirsText).map(normalizeMergeLine),
+  ]);
+  return splitLines(text).some((line) => {
+    const normalized = normalizeMergeLine(line);
+    return markerLikeLine(normalized) && !literalLines.has(normalized);
+  });
+};

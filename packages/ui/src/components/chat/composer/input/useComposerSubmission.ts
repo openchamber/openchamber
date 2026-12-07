@@ -75,6 +75,7 @@ import { recordLinkedReferences } from './recordLinkedReferences';
 import { handleComposerSendFailure } from './handleComposerSendFailure';
 import { createComposerSubmitErrorMessage } from './createComposerSubmitErrorMessage';
 import { saveAttachmentsHeldForSend } from './saveAttachmentsHeldForSend';
+import { useGitQuickPushStore, isQuickPushCardPinned } from '@maduoduo/ui/stores/useGitQuickPushStore';
 
 type Dependencies = {
     i18n: Pick<ReturnType<typeof useI18n>, 't'>;
@@ -172,6 +173,9 @@ export function useComposerSubmission({
         if (isChatActionUnavailable() || isMobileCommentOpen()) return;
         if (newSessionDraftOpen && newSessionDraft.target !== 'chat' && unavailableMachineOf(useNodesStore.getState().nodes, useNodesStore.getState().loaded, newSessionDraft.directoryOverride, '') !== null) return;
         if (options?.startedInDraft !== undefined && options.startedInDraft !== draftKey) return;
+        const pinnedSessionId = mailboxTarget ?? currentSessionId;
+        const quickPushTask = pinnedSessionId ? useGitQuickPushStore.getState().tasks[pinnedSessionId] : undefined;
+        if (!isBtwActive && quickPushTask && isQuickPushCardPinned(quickPushTask.stage)) return;
         if (largeTextPasteOffer && !options?.queuedOnly) return;
         const pendingQueueItem = options?.pendingQueueItem;
         const resumed = { ...options, startedInDraft: draftKey };
@@ -524,6 +528,34 @@ export function useComposerSubmission({
         const actionsNote = isBtwActive ? null : planRunningActionsNote(currentSessionId ?? null, collectRunningActions(projectActionsRef.current));
         if (actionsNote?.text) additionalParts.push({ text: actionsNote.text, synthetic: true });
 
+        let failureContextSessionId: string | null = null;
+        let failureRecordIdsToShare: string[] = [];
+        if (!isBtwActive && currentSessionId) {
+            const quickPushRecords = useGitQuickPushStore.getState().records[currentSessionId] ?? [];
+            const unsharedFailures = quickPushRecords.filter((record) => (
+                record.stage === 'failed' && !record.contextSharedAt
+            ));
+            if (unsharedFailures.length > 0) {
+                const failureBlocks = unsharedFailures.map((record) => {
+                    const statusText = t(record.statusKey, record.statusParams);
+                    const errorText = record.errorKey
+                        ? t(record.errorKey, record.errorParams)
+                        : record.error;
+                    return [
+                        '<git-quick-push-failure>',
+                        `仓库: ${record.repoUrl || '(未知)'}`,
+                        `分支: ${record.branch || '(未知)'}`,
+                        `状态: ${statusText}`,
+                        ...(errorText ? [`错误: ${errorText}`] : []),
+                        '</git-quick-push-failure>',
+                    ].join('\n');
+                });
+                additionalParts.push({ text: failureBlocks.join('\n\n'), synthetic: true });
+                failureContextSessionId = currentSessionId;
+                failureRecordIdsToShare = unsharedFailures.map((record) => record.id);
+            }
+        }
+
         if (skillNames.length > 0) {
             sendMessageOptions = {
                 ...sendMessageOptions,
@@ -722,6 +754,12 @@ export function useComposerSubmission({
         );
         void sendPromise.catch(restoreTakenMessages);
         void sendPromise.then(() => {
+            if (failureContextSessionId && failureRecordIdsToShare.length > 0) {
+                useGitQuickPushStore.getState().markRecordsContextShared(
+                    failureContextSessionId,
+                    failureRecordIdsToShare,
+                );
+            }
             if (deferredQuestions.length > 0 && getRuntimeKey() === submitRuntimeKey) {
                 void sessionActions.deferQuestionsAfterSend(deferredQuestions, sent);
             }

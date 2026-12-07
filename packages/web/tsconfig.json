@@ -38,6 +38,9 @@
       "@openchamber/ui/*": [
         "../ui/src/*"
       ],
+      "@maduoduo/*": [
+        "../maduoduo/src/*"
+      ],
       "@openchamber/web/*": [
         "./src/*"
       ]

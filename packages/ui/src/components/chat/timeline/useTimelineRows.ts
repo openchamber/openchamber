@@ -6,7 +6,7 @@ import type { ChatMessageEntry } from '../lib/turns/types';
 import { useTurnRecords } from '../hooks/useTurnRecords';
 import { buildHistoryEntries, findFirstVisibleMessageId } from '../lib/turns/timelineEntries';
 import { mergeQuickPushRecordEntries } from '../lib/turns/quickPushEntries';
-import type { GitQuickPushRecord } from '@/stores/useGitQuickPushStore';
+import type { GitQuickPushRecord } from '@maduoduo/ui/stores/useGitQuickPushStore';
 import { useLiveRowEntry } from './useLiveRowEntry';
 import { isTurnHeld, useSupersededTurns } from './useSupersededTurns';
 import { withAllStepsOpen } from '../lib/turns/stepExpansion';

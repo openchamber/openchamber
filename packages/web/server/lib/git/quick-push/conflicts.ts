@@ -436,9 +436,19 @@ const runThreeWayMergeFile = async (
   }
 };
 
-const hasConflictMarkers = (text: string): boolean => String(text || '')
+const isConflictMarkerLine = (line: string): boolean => (
+  /^<<<<<<<(?:\s|$)/.test(line) || /^>>>>>>>(?:\s|$)/.test(line)
+);
+
+const EMPTY_LINES: ReadonlySet<string> = new Set();
+
+const hasConflictMarkers = (
+  text: string,
+  literalLines: ReadonlySet<string> = EMPTY_LINES,
+): boolean => String(text || '')
   .split(/\r?\n/)
-  .some((line) => /^<<<<<<<(?:\s|$)/.test(line) || /^>>>>>>>(?:\s|$)/.test(line));
+  .map(normalizeConflictLine)
+  .some((line) => isConflictMarkerLine(line) && !literalLines.has(line));
 
 const readWorkingTreeResult = async (
   absolutePath: string,
@@ -605,7 +615,16 @@ export const resolveQuickPushConflictFile = async (
       if (resolution.content === undefined) {
         throw new QuickPushConflictError('WRITE_FAILED', 'content is required when resolving the merge result');
       }
-      if (hasConflictMarkers(resolution.content)) {
+      const literalMarkerLines = new Set<string>();
+      for (const stage of stageNumbers) {
+        const staged = await runGitCommand(repoRoot, ['show', `:${stage}:${repoPath}`]);
+        if (!staged.success) continue;
+        for (const line of staged.stdout.split(/\r?\n/)) {
+          const normalized = normalizeConflictLine(line);
+          if (isConflictMarkerLine(normalized)) literalMarkerLines.add(normalized);
+        }
+      }
+      if (hasConflictMarkers(resolution.content, literalMarkerLines)) {
         throw new QuickPushConflictError('CONFLICT_MARKERS', 'Merge result still contains conflict markers');
       }
       if (Buffer.byteLength(resolution.content, 'utf8') > maxContentBytes) {

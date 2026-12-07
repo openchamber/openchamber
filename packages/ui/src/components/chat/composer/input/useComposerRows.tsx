@@ -36,6 +36,7 @@ import { useWorktreeBootstrapPending } from '@/hooks/useWorktreeBootstrapPending
 import { useShownAfter } from '@/hooks/useShownAfter';
 import { SessionGoalRow } from '@/components/chat/SessionGoalRow';
 import { MemoMobileModelButton, MemoMobileEffortButton, MemoMobileAgentButton } from './memoComposerControls';
+import type { useComposerQuickPush } from './useComposerQuickPush';
 
 const CREATING_SESSION_LINE_DELAY_MS = 300;
 
@@ -59,12 +60,13 @@ type Dependencies = {
     sessionLifecycle: Pick<ReturnType<typeof useComposerSessionLifecycle>, 'sessionPhase' | 'currentSessionPhase' | 'autoReviewRunning' | 'handleOpenMobilePanel'>;
     editorActions: Pick<ReturnType<typeof useComposerEditorActions>, 'handleCycleThinking' | 'handleOpenThinkingPanel' | 'handleCycleAgent'>;
     referencePicker: Pick<ReturnType<typeof useComposerReferencePicker>, 'handleOpenAgentPanel'>;
+    quickPush: Pick<ReturnType<typeof useComposerQuickPush>, 'locked'>;
 };
 
 export function useComposerRows({
     props, showAgentStatus, isLocalPrompt, draftText, editorState, i18n, preferences, mobileShell: mobile, inlineContext, referenceActions,
     sendAvailability, sessionScope, queueState, draftTarget, selection, queueActions, sessionLifecycle,
-    editorActions, referencePicker,
+    editorActions, referencePicker, quickPush,
 }: Dependencies) {
     const { setMessage } = draftText;
     const { composerRef } = editorState;
@@ -184,6 +186,7 @@ export function useComposerRows({
         <QueuedMessagesStrip
             target={parentMessageQueueTarget}
             composerAgentName={currentAgentName}
+            sendDisabled={quickPush.locked}
             onEditMessage={handleQueuedMessageEdit}
             onSendMessage={handleQueuedMessageSend}
         />

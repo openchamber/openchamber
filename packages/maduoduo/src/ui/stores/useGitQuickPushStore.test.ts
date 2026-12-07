@@ -113,6 +113,54 @@ describe('quick push history records', () => {
     expect(normalized.s1).toHaveLength(1);
     expect(normalized.s1[0].createdAt).toBe(2);
   });
+
+  test('records a cancelled round with step progress when a paused card is closed', () => {
+    useGitQuickPushStore.setState({
+      tasks: {
+        s1: task({
+          stage: 'conflict',
+          statusKey: 'gitView.quickPush.status.conflictFilesOne',
+        }),
+      },
+      records: {},
+    });
+
+    useGitQuickPushStore.getState().clearTask('s1');
+
+    const records = useGitQuickPushStore.getState().records.s1 ?? [];
+    expect(records).toHaveLength(1);
+    expect(records[0].stage).toBe('cancelled');
+    expect(records[0].steps).toHaveLength(4);
+    expect(useGitQuickPushStore.getState().tasks.s1).toBeUndefined();
+  });
+
+  test('does not add a cancelled record when closing a finished card', () => {
+    useGitQuickPushStore.setState({
+      tasks: { s1: task({ stage: 'success' }) },
+      records: {},
+    });
+
+    useGitQuickPushStore.getState().clearTask('s1');
+
+    expect(useGitQuickPushStore.getState().records.s1).toBeUndefined();
+    expect(useGitQuickPushStore.getState().tasks.s1).toBeUndefined();
+  });
+
+  test('marks failed records as context-shared once', () => {
+    useGitQuickPushStore.setState({
+      records: {
+        s1: [record(1, { stage: 'failed' }), record(2, { stage: 'success' })],
+      },
+    });
+
+    useGitQuickPushStore.getState().markRecordsContextShared('s1', ['s1:1']);
+    const [failed, success] = useGitQuickPushStore.getState().records.s1 ?? [];
+    expect(failed.contextSharedAt).toBeNumber();
+    expect(success.contextSharedAt).toBeUndefined();
+
+    useGitQuickPushStore.getState().markRecordsContextShared('s1', ['s1:1']);
+    expect(useGitQuickPushStore.getState().records.s1?.[0].contextSharedAt).toBe(failed.contextSharedAt);
+  });
 });
 
 describe('quick push persisted tasks', () => {

@@ -1,4 +1,4 @@
-import { useGitQuickPushStore } from '@/stores/useGitQuickPushStore';
+import { useGitQuickPushStore } from '@maduoduo/ui/stores/useGitQuickPushStore';
 
 export const markQuickPushTaskReadyToContinue = (sessionId: string | null): void => {
   if (!sessionId) return;

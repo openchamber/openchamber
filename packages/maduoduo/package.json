@@ -1,0 +1,49 @@
+{
+  "name": "@maduoduo/chamber",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./ui/*": {
+      "openchamber-source": "./src/ui/*",
+      "default": "./src/ui/*"
+    },
+    "./shared/*": {
+      "openchamber-source": "./src/shared/*",
+      "default": "./src/shared/*"
+    },
+    "./assets/*": {
+      "openchamber-source": "./src/assets/*",
+      "default": "./src/assets/*"
+    },
+    "./server": {
+      "types": "./dist/server/index.d.ts",
+      "openchamber-source": "./src/server/index.ts",
+      "default": "./dist/server/index.js"
+    },
+    "./server/*": {
+      "types": "./dist/server/*.d.ts",
+      "openchamber-source": "./src/server/*",
+      "default": "./dist/server/*"
+    }
+  },
+  "scripts": {
+    "build": "bun run build:server",
+    "build:server": "tsc -p tsconfig.server.json",
+    "type-check": "bun check -b && bun run type-check:server",
+    "type-check:server": "bun check -p tsconfig.server.json",
+    "test": "bun test --conditions=openchamber-source src",
+    "lint": "oxlint -c ../../oxlint.config.ts --report-unused-disable-directives src"
+  },
+  "dependencies": {
+    "@openchamber/ui": "workspace:*",
+    "@opencode/client": "2.4.3",
+    "react": "^19.1.1",
+    "zod": "^4.6.7",
+    "zustand": "^5.0.8"
+  },
+  "devDependencies": {
+    "@types/node": "^24.3.1",
+    "@types/react": "^19.1.10"
+  }
+}

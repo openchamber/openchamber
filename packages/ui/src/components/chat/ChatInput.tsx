@@ -5,7 +5,7 @@ import { useI18n } from '@/lib/i18n';
 import type { ChatInputProps } from './composer/input/chatInputProps';
 import { createComposerKeyHandler } from './composer/input/createComposerKeyHandler';
 import { renderComposerDialogs } from './composer/input/renderComposerDialogs';
-import { GitQuickPushPanel } from './GitQuickPushPanel';
+import { GitQuickPushPanel } from '@maduoduo/ui/components/chat/GitQuickPushPanel';
 import { renderComposerForm } from './composer/input/renderComposerForm';
 import { useComposerAbortPrompt } from './composer/input/useComposerAbortPrompt';
 import { useComposerAttachmentCompatibility } from './composer/input/useComposerAttachmentCompatibility';
@@ -190,7 +190,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     const rows = useComposerRows({
         props, draftText, editorState, i18n, preferences, mobileShell, inlineContext, referenceActions,
         sendAvailability, sessionScope, queueState, draftTarget, selection, queueActions: sending,
-        sessionLifecycle, editorActions, referencePicker,
+        sessionLifecycle, editorActions, referencePicker, quickPush,
         showAgentStatus: (!sendActions.localCommand || isLocalPrompt) && !parallelRun.parallel.isActive,
         isLocalPrompt,
     });

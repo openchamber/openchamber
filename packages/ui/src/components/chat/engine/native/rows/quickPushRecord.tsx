@@ -1,5 +1,5 @@
 import React from 'react';
-import { GitQuickPushRecordRow } from '../../../GitQuickPushRecordRow';
+import { GitQuickPushRecordRow } from '@maduoduo/ui/components/chat/GitQuickPushRecordRow';
 import { el } from '../dom';
 import type { IslandHandle } from '../islandHub';
 import type { NativeContext } from '../types';
