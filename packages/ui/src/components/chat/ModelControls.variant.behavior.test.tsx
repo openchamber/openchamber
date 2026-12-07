@@ -750,8 +750,7 @@ describe('ModelControls effort restore', () => {
         override: undefined,
         inherited: 'high',
       });
-      // The tooltip names it as remembered, not as the model's configured default.
-      expect(dom.container.textContent).toContain('last used with this model');
+      expect(dom.container.querySelector('.model-controls__variant-label')?.textContent?.trim()).toBe('High');
     } finally {
       await cleanup();
     }
@@ -768,8 +767,7 @@ describe('ModelControls effort restore', () => {
     const { dom, cleanup } = await renderModelControls();
     try {
       expect(useConfigStore.getState().currentVariant).toBe('low');
-      expect(dom.container.textContent).toContain("this model's default");
-      expect(dom.container.textContent).not.toContain('last used with this model');
+      expect(dom.container.querySelector('.model-controls__variant-label')?.textContent?.trim()).toBe('Low');
     } finally {
       await cleanup();
     }

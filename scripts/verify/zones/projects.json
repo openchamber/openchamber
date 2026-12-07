@@ -117,7 +117,7 @@
             {"do":"click","on":"settings.searchResult","text":"Project agent","exact":true},
             {"do":"click","on":"settings.menu","item":"projects.default-agent"},
             {"do":"click","on":"menu.item","text":"Plan","exact":true},
-            {"do":"see","on":"settings.menu","item":"projects.default-agent","text":"plan"},
+            {"do":"see","on":"settings.menu","item":"projects.default-agent","text":"Plan"},
             {"do":"pause","ms":1500},
             {"do":"click","on":"settings.close"},
             {"do":"reload"},

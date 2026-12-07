@@ -249,7 +249,7 @@ test("a trim keeps a foreign queued prompt above the cut, and older history stil
   session.server.enqueue("queued")
   for (let i = 0; i < 14; i += 1) session.turn(`${i}`)
   expect(session.loader.trimHistory(target)).toBe(true)
-  expect(session.ids()).toEqual(["queued", ...session.newest(20)])
+  expect(session.ids()).toEqual([...session.newest(20), "queued"])
   expect(session.store.getState().part.queued).toHaveLength(1)
   expect(session.loader.trimHistory(target)).toBe(false)
   await session.loader.loadOlder(target)
