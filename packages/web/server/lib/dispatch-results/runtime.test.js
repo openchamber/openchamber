@@ -381,7 +381,7 @@ describe('dispatch results runtime', () => {
   });
 
   const answeredFollowers = (count, parentSessionId = 'ses_lead') => Array.from({ length: count }, (_, index) => ({
-    id: `dispatch-${index}`, parentSessionId, sessionId: `ses_worker${index}`, dispatchedAt: 100 + index, afterIdleId: `msg_i${index}`, follow: true,
+    id: `dispatch-${index}`, parentSessionId, sessionId: `ses_worker${index}`, dispatchedAt: 100 + index, afterIdleId: `msg_i${String(index).padStart(3, '0')}`, follow: true,
   }));
   const storedIds = async (dataDir) => JSON.parse(await fs.readFile(path.join(dataDir, 'dispatch-results.json'), 'utf8')).entries.map((entry) => entry.id);
 
@@ -414,6 +414,24 @@ describe('dispatch results runtime', () => {
     expect(childEntry().awaitingTurn).toBe(true);
     const stored = JSON.parse(await fs.readFile(path.join(dataDir, 'dispatch-results.json'), 'utf8')).entries;
     expect(stored.find((entry) => entry.id === registered.id).awaitingTurn).toBe(true);
+  });
+
+  it('at the limit frees the session idle longest, skipping one this server is about to check and one another server changed', async () => {
+    const dataDir = await makeDataDir();
+    const followers = answeredFollowers(200);
+    followers[2].afterIdleId = 'msg_i999';
+    await fs.writeFile(path.join(dataDir, 'dispatch-results.json'), JSON.stringify({ version: 1, entries: followers }));
+    const { runtime, emit } = await createRuntime({ dataDir, quietMs: 60_000 });
+    await runtime.load();
+    emit({ type: 'session.status', properties: { sessionID: 'ses_worker0', status: { type: 'idle' } } });
+    const changedElsewhere = followers.map((entry) => (entry.id === 'dispatch-1' ? { ...entry, afterIdleId: 'msg_i001b' } : entry));
+    await fs.writeFile(path.join(dataDir, 'dispatch-results.json'), JSON.stringify({ version: 1, entries: changedElsewhere }));
+
+    await runtime.register({ parentSessionId: 'ses_parent', sessionId: 'ses_child', dispatchedAt: 700 });
+
+    const kept = await storedIds(dataDir);
+    expect(kept).toEqual(expect.arrayContaining(['dispatch-0', 'dispatch-1', 'dispatch-2']));
+    expect(kept).not.toContain('dispatch-3');
   });
 
   it('at the limit refuses the new entry while every session there still works or owes an answer', async () => {

@@ -94,8 +94,9 @@ coming. A failed write leaves the chain running for the next one. A missing file
 is nothing pending; a file that is not JSON or has no `entries` array is moved
 aside as `dispatch-results.json.corrupt-<timestamp>`; a failed read keeps writes off
 until a load succeeds; one malformed entry is dropped alone. At most 200
-entries. A registration that finds 200 frees the place of the oldest follower
-that owes nothing: its answer went out (`awaitingTurn` is set at registration
+entries. A registration that finds 200 frees the place of the follower that
+has been idle longest (oldest cursor, `afterIdleId`; message ids rise with
+time) and owes nothing: its answer went out (`awaitingTurn` is set at registration
 and on every new prompt to the pair, and cleared when a turn is delivered),
 nothing of it is held, minted or waiting, a check-in is not out, OpenCode does
 not list it as running, and no timer or tick of this server is on it. With no
@@ -116,7 +117,9 @@ make room broke that promise in silence: the parent never heard again, and
 only a server log said why (#7802). A follower whose answer already went out
 and that runs nothing has kept that promise; freeing its place lets the new
 dispatch work, at a price the maintainer accepted: a later turn of that
-session no longer reaches its parent on its own. A one-answer entry, a
+session no longer reaches its parent on its own, and the `pending` note the
+agent gets says so. The follower idle longest goes first because a worker the
+parent keeps prompting is the one most likely to end another turn soon. A one-answer entry, a
 follower that still owes an answer and one that still runs never give their
 place. When only those are left the registration is refused, a promise not
 yet made: the tool answers `not-scheduled` and tells the agent to read the
@@ -254,9 +257,12 @@ a server that finds an existing follower uses its cursor. When concurrent
 registrations are promoted, the oldest pending registration wins unless a
 registration is already following or has an in-flight message. The lock
 covers the local read, compare and atomic write only. Requests to OpenCode
-stay outside it: a full file's registration reads what runs first, then
-frees a place under the lock, and only a follower whose copy in this server
-matches the file, so a change not yet written cannot bring it back. Once a server has persisted a message ID, retries reuse
+stay outside it: a full file's registration reads what runs before it joins
+the write chain, then frees a place under the lock, and only a follower whose
+copy in this server matches the file, so a change not yet written cannot
+bring it back. A fold marks `awaitingTurn` through the same per-entry write
+as every other change, so a write of that entry already queued is not taken
+for a change by another server. Once a server has persisted a message ID, retries reuse
 that same ID.
 
 ## Delivery by status

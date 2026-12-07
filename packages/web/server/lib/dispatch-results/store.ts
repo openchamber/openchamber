@@ -20,6 +20,13 @@ const owesNothing = (entry: DispatchEntry) => Boolean(entry.follow)
   && !entry.awaitingTurn && !entry.messageId && !entry.targetIdleId && !entry.held && !entry.outgoing
   && !entry.watching && !entry.waiting && !entry.checkIn;
 
+const longestIdleFirst = (left: DispatchEntry, right: DispatchEntry) => {
+  const leftCursor = left.afterIdleId ?? '';
+  const rightCursor = right.afterIdleId ?? '';
+  if (leftCursor !== rightCursor) return leftCursor < rightCursor ? -1 : 1;
+  return left.dispatchedAt - right.dispatchedAt;
+};
+
 interface Change {
   id: string;
   before: DispatchEntry | undefined;
@@ -99,10 +106,13 @@ export function createDispatchResultStore({ filePath, entries, readFile, version
   };
 
   const register = async (entry: DispatchEntry) => {
+    const foldsHere = Array.from(entries.values()).some((candidate) => candidate.follow && samePair(candidate, entry));
+    const readBefore = !foldsHere && entries.size >= maxEntries ? await readCanYield() : undefined;
     const registered = await enqueue(async () => {
       const claim = (canYield: CanYield | null | undefined) => update((latest, next) => {
         const follower = Array.from(latest.values()).find((candidate) => candidate.follow && samePair(candidate, entry));
         if (follower) {
+          if (entries.has(follower.id)) return { follower, freed: [] };
           const asked = { ...follower, awaitingTurn: true as const };
           next.set(follower.id, asked);
           return { follower: asked, freed: [] };
@@ -115,14 +125,14 @@ export function createDispatchResultStore({ filePath, entries, readFile, version
         if (canYield === undefined) return 'read-activity' as const;
         const freed = Array.from(latest.values())
           .filter((candidate) => canYield?.(candidate) && isDeepStrictEqual(entries.get(candidate.id), candidate))
-          .sort((left, right) => left.dispatchedAt - right.dispatchedAt)
+          .sort(longestIdleFirst)
           .slice(0, needed);
         if (freed.length < needed) return null;
         for (const stale of freed) next.delete(stale.id);
         next.set(entry.id, entry);
         return { follower: entry, freed };
       });
-      let claimed = await claim(entries.size >= maxEntries ? await readCanYield() : undefined);
+      let claimed = await claim(readBefore);
       if (claimed === 'read-activity') claimed = await claim(await readCanYield());
       if (claimed === 'read-activity' || !claimed) return null;
       const { follower, freed } = claimed;
@@ -130,17 +140,17 @@ export function createDispatchResultStore({ filePath, entries, readFile, version
         adopt(stale.id, undefined);
         console.warn(`[dispatch-results] ${stale.sessionId} answered and is idle; it gave its place to ${entry.sessionId}, so its later turns no longer reach ${stale.parentSessionId}`);
       }
-      const local = entries.get(follower.id);
-      if (!local) adopt(follower.id, follower);
-      else {
-        local.awaitingTurn = true;
-        remember(follower.id, follower);
-      }
+      if (!entries.has(follower.id)) adopt(follower.id, follower);
       return { id: follower.id };
     });
     if (!registered) {
       console.warn(`[dispatch-results] ${maxEntries} sessions already report back; not registering ${entry.sessionId} for ${entry.parentSessionId}`);
       throw new Error('too many sessions are reporting back already');
+    }
+    const local = entries.get(registered.id);
+    if (local && !local.awaitingTurn) {
+      local.awaitingTurn = true;
+      await persist([registered.id]).catch(() => undefined);
     }
     return registered;
   };
