@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import {
+  GUEST_SERVICE_BYTES_TIMEOUT_MS,
   resolveHostRequestErrorCode,
   type ServiceStatus,
   type GuestRequest,
@@ -89,12 +90,14 @@ export const proxyGuestServiceRequest = async (
 const proxyGuestServiceTransfer = async (
   guestId: string,
   { bytes, ...request }: GuestServiceRequest,
-  viewerId?: string,
+  viewerId: string | undefined,
+  timeoutMs: number,
 ): Promise<GuestServiceProxyResult> => {
   try {
     const response = await runtimeFetch(`/api/guests/${guestId}/service/transfer`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/octet-stream' },
+      signal: AbortSignal.timeout(timeoutMs),
       body: new Blob(encodeServiceTransfer({
         ...request,
         ...(bytes ? { bytes: true as const } : {}),
@@ -124,9 +127,10 @@ export const proxyPanelServiceRequest = (
   guestId: string,
   request: GuestServiceRequest,
   viewerId?: string,
+  bytesTimeoutMs: number = GUEST_SERVICE_BYTES_TIMEOUT_MS,
 ): Promise<GuestServiceProxyResult> => (
   request.bytes !== undefined || request.responseType === 'bytes'
-    ? proxyGuestServiceTransfer(guestId, request, viewerId)
+    ? proxyGuestServiceTransfer(guestId, request, viewerId, bytesTimeoutMs)
     : proxyGuestServiceRequest(guestId, { method: request.method, path: request.path, query: request.query, body: request.body }, viewerId)
 );
 

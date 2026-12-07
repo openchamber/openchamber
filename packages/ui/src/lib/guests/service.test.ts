@@ -69,6 +69,21 @@ describe('a panel request to its service', () => {
     expect(JSON.parse(new TextDecoder().decode(calls[0].body))).toEqual({ method: 'POST', path: '/list', body: '{}' });
   });
 
+  test('a call the panel has stopped waiting for is dropped, so the server can end it', async () => {
+    let dropped = false;
+    globalThis.fetch = (_input, init) => new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => {
+        dropped = true;
+        reject(new Error('aborted'));
+      });
+    });
+
+    const result = await proxyPanelServiceRequest('archiver', { method: 'GET', path: '/export', responseType: 'bytes' }, undefined, 1);
+
+    expect(dropped).toBe(true);
+    expect(result).toMatchObject({ ok: false, code: 'HOST_REJECTED' });
+  });
+
   test('a refusal names its reason and never looks like an answer', async () => {
     const request = { method: 'PUT', path: '/import', bytes: new Uint8Array(4) } as const;
     globalThis.fetch = stubServer([], () => Response.json({ error: 'too-large' }, { status: 413 }));
