@@ -13,10 +13,11 @@ import { sessionTreeRowPaddingLeft } from './sessionTreeGeometry';
 type Props = {
   remote: RemoteSessionRef;
   depth: number;
+  insideMachineCheckout?: boolean;
   onOpened?: () => void;
 };
 
-export function RemoteSessionRow({ remote, depth, onOpened }: Props): React.ReactNode {
+export function RemoteSessionRow({ remote, depth, insideMachineCheckout, onOpened }: Props): React.ReactNode {
   const { t } = useI18n();
   const machine = useNodesStore(React.useCallback((state) => {
     if (!remote.serverId) return null;
@@ -43,8 +44,8 @@ export function RemoteSessionRow({ remote, depth, onOpened }: Props): React.Reac
       role="button"
       tabIndex={0}
       aria-disabled={!reachable}
-      aria-label={`${title}, ${status}`}
-      title={status}
+      aria-label={insideMachineCheckout ? title : `${title}, ${status}`}
+      title={insideMachineCheckout ? undefined : status}
       style={{ paddingInlineStart: sessionTreeRowPaddingLeft(depth) }}
       onClick={open}
       onKeyDown={(event) => {
@@ -59,14 +60,14 @@ export function RemoteSessionRow({ remote, depth, onOpened }: Props): React.Reac
       )}
     >
       <span className="inline-flex size-3.5 flex-shrink-0 items-center justify-center text-muted-foreground">
-        <Icon name="computer" className="h-3 w-3" />
+        {insideMachineCheckout ? null : <Icon name="computer" className="h-3 w-3" />}
       </span>
       <span dir="auto" className={cn('oc-ui-start-align min-w-0 flex-1 truncate typography-ui-label', reachable ? 'oc-title-rest' : 'text-muted-foreground')}>
         {title}
       </span>
-      <span className="min-w-0 max-w-[45%] flex-shrink truncate typography-micro text-muted-foreground">
+      {insideMachineCheckout ? null : <span className="min-w-0 max-w-[45%] flex-shrink truncate typography-micro text-muted-foreground">
         {reachable ? machineName : status}
-      </span>
+      </span>}
     </div>
   );
 }

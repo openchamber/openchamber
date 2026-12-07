@@ -57,10 +57,11 @@ type Args = {
   group: SessionGroup;
   projectId: string | null;
   collapsed: boolean;
+  insideMachineCheckout?: boolean;
   onNavigate: () => void;
 };
 
-export function useWorktreeWork({ group, projectId, collapsed, onNavigate }: Args) {
+export function useWorktreeWork({ group, projectId, collapsed, insideMachineCheckout, onNavigate }: Args) {
   const { t } = useI18n();
   const worktree = group.worktree;
   const space = group.space ?? null;
@@ -105,9 +106,10 @@ export function useWorktreeWork({ group, projectId, collapsed, onNavigate }: Arg
   const leadSession = React.useMemo(() => findWorkLead(group.sessions), [group.sessions]);
   const leadAvatar = getLeadAvatar(leadSession);
   const sessionToOpen = leadSession ?? latestSession;
-  const machineWorkTitle = machine?.worktree ? sessionToOpen?.title?.trim() || null : null;
-  const label = machine ? machineWorkTitle ?? group.label : (nameByBranch ? ownName ?? title : title ?? ownName) ?? group.label;
-  const secondName = machine ? (machine.worktree ? machine.name : null) : [title, ownName].find((name) => name && name !== label) ?? null;
+  const machineLocation = insideMachineCheckout ? null : machine;
+  const machineWorkTitle = machineLocation?.worktree ? sessionToOpen?.title?.trim() || null : null;
+  const label = machineLocation ? machineWorkTitle ?? group.label : (nameByBranch ? ownName ?? title : title ?? ownName) ?? group.label;
+  const secondName = machineLocation ? (machineLocation.worktree ? machineLocation.name : null) : [title, ownName].find((name) => name && name !== label) ?? null;
   const canRename = machine === null;
   const canNewChat = !spaceTakesNoNewSession && !machineOffline;
 
@@ -223,7 +225,7 @@ export function useWorktreeWork({ group, projectId, collapsed, onNavigate }: Arg
     worktree,
     space,
     spaceName,
-    machine,
+    machineLocation,
     canRename,
     canNewChat,
     directory,

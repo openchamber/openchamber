@@ -189,7 +189,7 @@ test("a machine's own checkout heads its sessions without work actions, while a 
     worktree: null,
   });
   const openLabel = () => host.querySelector('[aria-label^="Open "]')?.getAttribute('aria-label');
-  const machineRow = (directory: string, worktreeFolder: boolean) => (
+  const machineRow = (directory: string, worktreeFolder: boolean, insideMachineCheckout = false) => (
     <I18nProvider>
       <WorktreeWorkRow
         group={{
@@ -198,7 +198,7 @@ test("a machine's own checkout heads its sessions without work actions, while a 
           sessions: [sessionNode('m1', directory), sessionNode('m2', directory)],
         }}
         groupKey={`project-a:node:${directory}`} projectId="project-a" depth={0} detailed={false} mixed={false} inPinnedZone={false}
-        collapsed={false} empty={false} alwaysShowActions mobileVariant={false} onToggle={noop} setSessionSwitcherOpen={noop}
+        collapsed={false} empty={false} insideMachineCheckout={insideMachineCheckout} alwaysShowActions={false} mobileVariant={false} onToggle={noop} setSessionSwitcherOpen={noop}
       />
     </I18nProvider>
   );
@@ -218,4 +218,12 @@ test("a machine's own checkout heads its sessions without work actions, while a 
   expect(openLabel()).toBe('Open Fix login m1');
   expect(host.textContent).toContain('island');
   expect(host.textContent).not.toContain('app-fix');
+  expect(host.querySelector('[aria-label="Machine: island"]')).not.toBeNull();
+
+  await act(async () => root.render(machineRow('/nodes/f0f00f5875a1/home/me/app-fix', true, true)));
+  expect(workButtons()).toEqual(['Track as in work']);
+  expect(openLabel()).toBe('Open app-fix');
+  expect(host.textContent).not.toContain('island');
+  expect(host.querySelector('[aria-label="Machine: island"]')).toBeNull();
+  expect(host.querySelector('use[href="#oc-worktree"]')).not.toBeNull();
 });

@@ -457,7 +457,7 @@ function SessionProjectScrollerComponent({ model, view, actions }: SessionProjec
       return isGroupWork(row.group)
         ? <WorktreeWorkRow
           group={row.group} groupKey={row.groupKey} projectId={row.projectId} depth={row.depth} detailed={row.detailed} mixed={row.mixed} inPinnedZone={isPinnedZoneRowKey(row.key)}
-          collapsed={row.collapsed} empty={row.empty}
+          collapsed={row.collapsed} empty={row.empty} insideMachineCheckout={row.insideMachineCheckout}
           alwaysShowActions={view.alwaysShowActions} mobileVariant={view.mobileVariant}
           onToggle={actions.group.onToggleCollapsedGroup}
           setSessionSwitcherOpen={actions.setSessionSwitcherOpen}
@@ -546,7 +546,7 @@ function SessionProjectScrollerComponent({ model, view, actions }: SessionProjec
     if (row.kind === 'search-show-more') return <SidebarSearchShowMore section={row.section} hidden={row.hidden} onShow={model.search?.showMore} />;
     if (row.kind === 'search-more') return <SidebarSearchMore onLoadMore={() => model.search?.loadMore(row.section)} />;
     if (row.kind === 'remote-session') {
-      return <RemoteSessionRow remote={row.remote} depth={row.depth} onOpened={view.mobileVariant ? () => actions.setSessionSwitcherOpen(false) : undefined} />;
+      return <RemoteSessionRow remote={row.remote} depth={row.depth} insideMachineCheckout={row.insideMachineCheckout} onOpened={view.mobileVariant ? () => actions.setSessionSwitcherOpen(false) : undefined} />;
     }
     if (row.kind === 'draft') {
       return <SessionDraftRow

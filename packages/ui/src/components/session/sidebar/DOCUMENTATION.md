@@ -2129,7 +2129,10 @@ row. It remains visible in Settings → Machines.
 The group is a disclosure, so using its header keeps the current conversation
 and draft. Its root sessions still count as individual works in In work and the
 time list. Linked worktree works keep their identity and display inside the
-checkout group in the project tree. Ownership prefers the checkout the machine
+checkout group in the project tree. The checkout header names the machine;
+worktrees and sessions under it use their usual row marks. When a worktree or
+session appears outside the checkout, its row can name and mark the machine.
+Ownership prefers the checkout the machine
 lists the worktree under and then uses an unambiguous project id learned from
 sessions on that machine. Each session retains its own directory for requests.
 

@@ -57,9 +57,9 @@ export const MobileWorktreeRow: React.FC<{
   const { t } = useI18n();
   const actions = useMobileSidebarActions();
   const { revealed, renaming } = useMobileRowSwipe(row.key);
-  const work = useWorktreeWork({ group: row.group, projectId: row.projectId, collapsed: row.collapsed, onNavigate: actions.close });
-  const { worktree, space, spaceName, machine, project, refs, label, secondName, branch, title, inWork, selected, finishing, worktreeRemoving, activityState } = work;
-  const guestMarks = useWorkRowGuestMarks({ space: Boolean(space) || Boolean(machine), projectId: project?.id ?? row.projectId ?? null, projectPath: project?.path ?? null, directory: work.directory, branch });
+  const work = useWorktreeWork({ group: row.group, projectId: row.projectId, collapsed: row.collapsed, insideMachineCheckout: row.insideMachineCheckout, onNavigate: actions.close });
+  const { worktree, space, spaceName, machineLocation, project, refs, label, secondName, branch, title, inWork, selected, finishing, worktreeRemoving, activityState } = work;
+  const guestMarks = useWorkRowGuestMarks({ space: Boolean(space) || Boolean(row.group.machine), projectId: project?.id ?? row.projectId ?? null, projectPath: project?.path ?? null, directory: work.directory, branch });
   const marks = <MobileGuestMarks marks={guestMarks} onOpenRow={() => work.open()} />;
   const projectNamed = useZoneProjectNames();
   const mixedProject = useMixedRowProject(row.projectId, row.mixed && row.detailed);
@@ -84,8 +84,8 @@ export const MobileWorktreeRow: React.FC<{
     : activityState ? <CollapsedActivityIndicator state={activityState} /> : null;
   const branchMark = space ? (
     <Icon name="instance" className="size-3.5 shrink-0 text-muted-foreground" aria-hidden={false} role="img" aria-label={t('sessions.sidebar.group.space')} />
-  ) : machine ? (
-    <Icon name="computer" className="size-3.5 shrink-0 text-muted-foreground" aria-hidden={false} role="img" aria-label={t('sessions.sidebar.group.machineNamed', { machine: machine.name })} />
+  ) : machineLocation ? (
+    <Icon name="computer" className="size-3.5 shrink-0 text-muted-foreground" aria-hidden={false} role="img" aria-label={t('sessions.sidebar.group.machineNamed', { machine: machineLocation.name })} />
   ) : (
     <Icon
       name="git-branch"
@@ -145,7 +145,7 @@ export const MobileWorktreeRow: React.FC<{
     <span className="inline-flex shrink-0 items-center text-status-warning" role="img" aria-label={t('sessions.sidebar.group.worktreeMissing')}>
       <Icon name="alert" className="size-3" />
     </span>
-  ) : space ? <SpaceStatusMark spaceId={space.id} /> : machine ? <MachineStatusMark nodeId={machine.nodeId} /> : null;
+  ) : space ? <SpaceStatusMark spaceId={space.id} /> : machineLocation ? <MachineStatusMark nodeId={machineLocation.nodeId} /> : null;
   const directoryIndicator = row.group.directory ? <DirectoryActionIndicator directory={row.group.directory} /> : null;
   const pinMark = work.pinned && !isPinnedZoneRowKey(row.key)
     ? <Icon name="pushpin" className="size-3 shrink-0 text-muted-foreground" aria-label={t('sessions.sidebar.session.status.pinned')} />
@@ -184,8 +184,10 @@ export const MobileWorktreeRow: React.FC<{
           aria-label={t('sessions.sidebar.work.openAria', { label })}
           onClick={select}
         >
+          {machineLocation && toggle ? branchMark : null}
           {leadMark}
           {titleText}
+          {machineLocation && secondName ? <span dir="auto" className="min-w-0 max-w-24 truncate typography-micro text-muted-foreground">{secondName}</span> : null}
           {missing}
           {pinMark}
           {ref}
