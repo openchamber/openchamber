@@ -57,6 +57,7 @@ describe('machines offered as the place of a new session', () => {
     expect(unavailableMachineOf(offline, true, '/nodes/123456abcdef/srv/app', 'Unnamed')).toBe('Unnamed');
     expect(unavailableMachineOf(new Map(), true, `/nodes/${ATTIC}/srv/app`, 'Unnamed')).toBe('Unnamed');
     expect(unavailableMachineOf(new Map(), false, `/nodes/${ATTIC}/srv/app`, 'Unnamed')).toBeNull();
+    expect(unavailableMachineOf(nodesOf(machine(ATTIC, 'attic', 'checking')), false, `/nodes/${ATTIC}/srv/app`, 'Unnamed')).toBe('attic');
     expect(unavailableMachineOf(offline, true, '/Users/me/app', 'Unnamed')).toBeNull();
   });
 

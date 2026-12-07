@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { applyNodeMarks, parseNodeMarks, useNodesStore } from '@/lib/locations/nodes-store';
 import type { Session } from '@/lib/opencode/model';
 import { opencodeClient } from '@/lib/opencode/client';
 import { getRuntimeKey, switchRuntimeEndpoint } from '@/lib/runtime-switch';
@@ -86,6 +87,22 @@ afterEach(() => {
 });
 
 describe('persisted global session seed', () => {
+  test('restores machine projects only for their runtime, with reach unconfirmed until the hub answers', () => {
+    const id = '123456abcdef';
+    const runtimeKey = getRuntimeKey();
+    const project = { directory: `/nodes/${id}/repo`, path: '/repo', worktrees: [`/nodes/${id}/worktree`] };
+    applyNodeMarks(parseNodeMarks([{ id, state: 'complete', reach: 'online', projects: [project] }]));
+    useNodesStore.getState().resetForRuntimeSwitch('another-runtime');
+    expect(useNodesStore.getState().nodes.size).toBe(0);
+    useNodesStore.getState().resetForRuntimeSwitch(runtimeKey);
+    expect(useNodesStore.getState().loaded).toBe(false);
+    expect(useNodesStore.getState().nodes.get(id)).toMatchObject({ state: 'unknown', reach: 'checking', projects: [project] });
+    applyNodeMarks(parseNodeMarks([{ id, state: 'unknown', reach: 'checking', projectsKnown: false }]));
+    expect(useNodesStore.getState().nodes.get(id)?.projects).toMatchObject([project]);
+    applyNodeMarks(parseNodeMarks([]));
+    useNodesStore.getState().resetForRuntimeSwitch(runtimeKey);
+    expect(useNodesStore.getState().nodes.size).toBe(0);
+  });
   test('paints sessions of directories that have no directory store, without authority', () => {
     startFromSnapshot([worktree, otherProject]);
 

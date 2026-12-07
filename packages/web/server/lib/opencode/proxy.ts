@@ -18,7 +18,7 @@ import { markRefusedPrompt } from './prompt-delivery.js';
 import { createReadinessHold } from './readiness-hold.js';
 import { diagnosticApiRoute, diagnosticErrorMessage } from '../diagnostics/vocabulary.js';
 import { withUnreadBaseline } from '../openchamber-sessions/unread-baseline.js';
-import { rootsOnlyWhenAsked, sessionListRecords } from './session-list-records.js';
+import { planSessionPage, rootsOnlyWhenAsked, sessionListRecords } from './session-list-records.js';
 import { OPENCODE_TRUST_ROUTE, isGlobalRead, readMoveDestination, sessionMoveOf } from '../opencode-trust/index.js';
 import { createSessionDirectoryResolver } from '../opencode-trust/session-directory.js';
 import type { Application, Request, Response, NextFunction, RequestHandler } from '../shared/http-contracts.js';
@@ -54,7 +54,8 @@ export interface OpenCodeProxyDependencies {
   getArchivedSessions?: (() => Promise<Record<string, number | null>>) | null;
   getStoredSessionMetadata?: (() => Promise<Record<string, SessionMetadata>>) | null;
   getUnreadBaseline?: (() => Promise<number | null>) | null;
-  mergeSpaceSessionList?: (<Payload>(payload: Payload) => Promise<Payload | unknown[] | MergedSessionList>) | null;
+  mergeSpaceSessionList?: (<Payload>(payload: Payload, limit?: number, machineId?: string) => Promise<Payload | unknown[] | MergedSessionList>) | null;
+  machineAwareHostLimit?: (limit: number) => number;
   spaceEventHub?: Pick<ReturnType<typeof createGlobalMessageStreamHub>, 'subscribeEvent'> | null;
   hiddenSessions?: ReturnType<typeof createHiddenSessionRegistry> | null;
   openCodeTrust?: OpenCodeTrust | null;
@@ -410,6 +411,7 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
     getStoredSessionMetadata = null,
     getUnreadBaseline = null,
     mergeSpaceSessionList = null,
+    machineAwareHostLimit = (limit) => limit,
     spaceEventHub = null,
     hiddenSessions = null,
     openCodeTrust = null,
@@ -889,7 +891,8 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
     try {
       const signal = createUpstreamReadSignal({ res, timeoutMs: SESSION_UPSTREAM_TIMEOUT_MS });
       const upstreamPath = await getRequestUpstreamPath(req);
-      const result = await fetchSessionListPayload(upstreamPath, { req, signal });
+      const page = planSessionPage(req, upstreamPath, !!mergeSpaceSessionList, machineAwareHostLimit);
+      const result = await fetchSessionListPayload(page.path, { req, signal });
 
       res.status(result.upstream.status);
       applyForwardProxyResponseHeaders(result.upstream.headers, res);
@@ -909,10 +912,7 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
       res.setHeader('content-type', result.contentType);
       const visible = rootsOnlyWhenAsked(req.get('x-openchamber-roots-only'), hiddenSessions ? hiddenSessions.filterSessionList(result.payload) : result.payload);
       const hostList = await overlayOwnedStateOnList(sanitizeSessionListPayload(visible));
-      const listQuery = new URL(upstreamPath, 'http://localhost').searchParams;
-      const scopedToDirectory = Boolean(listQuery.get('directory') || req.get('x-opencode-directory'));
-      const wantsSpaces = mergeSpaceSessionList && !listQuery.get('cursor') && !scopedToDirectory && !isOwnOriginRequest(req);
-      res.json(wantsSpaces ? await mergeSpaceSessionList(hostList) : hostList);
+      res.json(page.merge && mergeSpaceSessionList ? await mergeSpaceSessionList(hostList, page.limit, page.machineId) : hostList);
     } catch (error) {
       const status = sessionRouteErrorStatus(error);
       if (status === null) {

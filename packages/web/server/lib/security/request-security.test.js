@@ -244,7 +244,8 @@ describe('client CORS headers', () => {
 
   test('keeps the fixed header list for the mobile origins', () => {
     for (const origin of ['capacitor://localhost', 'https://localhost']) {
-      const headers = preflight(origin, 'x-token');
+      const headers = preflight(origin, 'x-token,x-openchamber-machine-head');
+      expect(headers['Access-Control-Allow-Headers'].toLowerCase()).toContain('x-openchamber-machine-head');
       expect(headers['Access-Control-Allow-Origin']).toBe(origin);
       expect(headers['Access-Control-Allow-Headers']).not.toContain('x-token');
       expect(headers['Access-Control-Allow-Headers']).toContain('Authorization');

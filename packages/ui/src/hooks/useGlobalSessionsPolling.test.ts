@@ -319,6 +319,7 @@ describe('global sessions polling lifecycle', () => {
     let headChecks = 0;
     let finishRefresh: (success: boolean) => void = () => undefined;
     let visible: () => void = () => undefined;
+    let now = 0;
     const dispose = startGlobalSessionsPolling(
       async () => true,
       () => new Promise<boolean>((resolve) => { finishRefresh = resolve; }),
@@ -326,17 +327,21 @@ describe('global sessions polling lifecycle', () => {
       { isHidden: () => false, onVisible: (listener) => { visible = listener; return () => undefined; } },
       undefined,
       async () => { headChecks += 1; return true; },
-      Date.now,
+      () => now,
       (listener) => { gap = listener; return () => undefined; },
     );
     await flush();
     visible();
+    await flush();
+    expect(headChecks).toBe(1);
+    now += GLOBAL_SESSIONS_FULL_REFRESH_INTERVAL_MS;
+    visible();
     gap();
-    expect(headChecks).toBe(0);
+    expect(headChecks).toBe(1);
     finishRefresh(true);
     await flush();
     await flush();
-    expect(headChecks).toBe(1);
+    expect(headChecks).toBe(2);
     expect(clock.pending.size).toBe(1);
     dispose();
   });

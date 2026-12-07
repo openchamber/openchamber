@@ -185,7 +185,7 @@ import { createMemoryProjectResolver } from './lib/agent-memory/project-resoluti
 import { createSpacesHost } from './lib/spaces/host.js';
 import { assertSessionMoveWriteAllowed, createOpenCodeMoveAccess, guardMoveWriteUrl, machineWorkExtension } from './lib/machine-work/extension.js';
 import { createMachineAccess } from './lib/machine-work/machine-access.js';
-import { closeMachinesRuntimes, createMachinesRuntime, gateMachinePush, identifyHubCaller, machineOutbox, machineWork, mergeMachineSessions, openMachineFetch, readServerLabel, refusesHubClients, reserveAgentSlot, setWorkflowAgentResultHandler, stampOwnTurn, subscribeMachineTurnEnds } from './lib/nodes/wiring.js';
+import { closeMachinesRuntimes, createMachinesRuntime, gateMachinePush, identifyHubCaller, machineAwareHostLimit, machineOutbox, machineWork, mergeMachineSessions, openMachineFetch, readServerLabel, refusesHubClients, reserveAgentSlot, setWorkflowAgentResultHandler, stampOwnTurn, subscribeMachineTurnEnds } from './lib/nodes/wiring.js';
 import { machineAgentPort, workflowAgentResults } from './lib/nodes/workflow-agents.js';
 import { registerNodeWorkflowAgents } from './lib/node-self/workflow-agents.js';
 import { refuseNodeDirectory } from './lib/nodes/paths.js';
@@ -1558,7 +1558,8 @@ const serverUtilsRuntime = createServerUtilsRuntime({
   getArchivedSessions: () => openChamberSessionService.archiveStore.getAll(),
   getUnreadBaseline: () => unreadBaseline.get(),
   getStoredSessionMetadata: () => sessionMetadataStore.listUnmigrated(),
-  getMergeSpaceSessionList: () => async (payload) => mergeMachineSessions(spacesHost ? await spacesHost.mergeSessionList(payload) : payload),
+  getMergeSpaceSessionList: () => async (payload, limit, machineId) => mergeMachineSessions(spacesHost && !machineId ? await spacesHost.mergeSessionList(payload) : payload, limit, machineId),
+  machineAwareHostLimit,
   getSpaceEventHub: () => globalMessageStreamHub,
   hiddenSessions,
   openCodeTrust,

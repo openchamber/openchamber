@@ -79,6 +79,9 @@ describe('the nodes mark of the global session list', () => {
   test('polls skip a machine that is not online, and an unknown machine is not skipped', () => {
     const directory = `/nodes/${ID}/home/me/app`;
     expect(isDirectoryOffline(directory)).toBe(false);
+    applyNodeMarks(parseNodeMarks([wire({ reach: 'checking' })]));
+    expect(useNodesStore.getState().nodes.get(ID)?.reach).toBe('checking');
+    expect(isDirectoryOffline(directory)).toBe(false);
     applyNodeMarks(parseNodeMarks([wire({ reach: 'unreachable' })]));
     expect(isDirectoryOffline(directory)).toBe(true);
     applyNodeMarks(parseNodeMarks([wire({ reach: 'needs_update' })]));

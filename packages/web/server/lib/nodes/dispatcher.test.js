@@ -337,13 +337,16 @@ describe('credentials and answers', () => {
   it('turns the directories of session records into keys on the way out', async () => {
     const record = (id) => ({ id, location: { directory: '/Users/me/project', project: { id: 'p', directory: '/Users/me/project' } } });
     machine.answer = (req) => (req.url.startsWith('/api/session')
-      ? { status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify(req.url.startsWith('/api/session?') ? { data: [record('a')], cursor: null } : { data: record('b') }) }
+      ? { status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify(req.url.startsWith('/api/session?')
+        ? { data: [record(req.url.includes('cursor=older') ? 'older' : 'a')], cursor: { next: 'older' } } : { data: record('b') }) }
       : null);
     holders.set('ses_out', NODE);
     try {
       const list = (await send(`/api/session?${directory}`)).json();
       expect(list.data[0].location.directory).toBe(key('/Users/me/project'));
       expect(list.data[0].location.project).toEqual({ id: createProjectIdFromKey(key('/Users/me/project')), directory: key('/Users/me/project') });
+      const next = (await send(`/api/session?${directory}&cursor=${list.cursor.next}`)).json();
+      expect(next.data[0]).toMatchObject({ id: 'older', location: { directory: key('/Users/me/project') } });
       const one = (await send('/api/session/ses_out')).json();
       expect(one.data.location.directory).toBe(key('/Users/me/project'));
     } finally {

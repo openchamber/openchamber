@@ -162,8 +162,14 @@ export const startGlobalSessionsPolling = (
     if (disposed) return;
     if (timeoutId !== undefined) clearScheduledTimeout(timeoutId);
     timeoutId = undefined;
-    if (running) { fullRefreshPending = true; return; }
-    void run(refresh);
+    if (hasSucceeded && now() < fullDueAt()) {
+      if (running) gapDuringRun = true;
+      else void run(headCheck, false);
+    } else if (running) {
+      fullRefreshPending = true;
+    } else {
+      void run(refresh);
+    }
   });
   const stopReadyListening = subscribeServerReady(() => {
     if (disposed || hasSucceeded) return;

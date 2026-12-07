@@ -1121,7 +1121,7 @@ runtime switch or the switch turned off, empties the lists without deleting
 anything and forgets nothing.
 
 **Machines.** The first global page also carries the host's `nodes` mark: one
-entry per machine it forwards to, with its reach (`online`, `unreachable`,
+entry per machine it forwards to, with its reach (`checking`, `online`, `unreachable`,
 `needs_update`, `refused`), the state of its last list answer and its projects.
 `globalSessions.ts` hands it to `lib/locations/nodes-store.ts` on every global
 first page; a page without the field keeps the last known machines, an empty
@@ -1129,12 +1129,14 @@ list clears them, a runtime switch resets them. A machine's sessions and events
 arrive with `/nodes/<id>/…` directories, which route like a space's. The same
 rules as for a space follow from the mark through `lib/locations/liveness.ts`:
 cleanup skips a machine whose list is not `complete`, and polls, reconnect
-resync and prefetch skip a machine that is not `online`. `openchamber:node-stream`
+resync and prefetch skip a machine marked `unreachable`, `needs_update` or `refused`. A machine still checking can be read. `openchamber:node-stream`
 (`{ nodeId, state }`) marks a lost stream stale and the machine unreachable,
 reads the global head again (the mark changes only there) and, when the stream
 is back, marks it online again, re-reads that machine's loaded directories and
 its message queue. The live stream is the earliest word on reach; the head
 read that follows replaces the guess with the server's mark.
+
+A `list` hint reads up to 100 recent rows from the named machine's cache through the global session route with `x-openchamber-machine-head`. It updates only that machine. A complete slice may remove absent rows; partial, stale and unknown slices keep older active and archived rows. A hint received during initial pagination can commit once the first page has been applied. The full snapshot preserves those later mutations when the remaining hub pages arrive.
 
 The server-owned message queue has one owner per server (`upstreamKeyOf`): the
 host, each space and each machine number their own revisions. A snapshot, a

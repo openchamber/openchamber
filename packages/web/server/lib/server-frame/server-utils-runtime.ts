@@ -8,7 +8,7 @@ import { isString } from '../shared/object-guards.js';
 
 interface ServerUtilsDependencies extends Pick<OpenCodeProxyDependencies,
   'getRuntime' | 'getOpenCodeAuthHeaders' | 'buildOpenCodeUrl' | 'ensureOpenCodeApiPrefix'
-  | 'getArchivedSessions' | 'getUnreadBaseline' | 'hiddenSessions' | 'getStoredSessionMetadata'
+  | 'getArchivedSessions' | 'getUnreadBaseline' | 'hiddenSessions' | 'getStoredSessionMetadata' | 'machineAwareHostLimit'
   | 'openCodeTrust' | 'mcpOAuthSignIn' | 'registerAccountActivation' | 'chatsRoot' | 'getSessionDirectoryCanonicalizer'> {
   fs: NonNullable<OpenCodeProxyDependencies['fs']> & Pick<typeof import('node:fs'), 'existsSync'>;
   os: Pick<typeof import('node:os'), 'homedir'>;
@@ -63,6 +63,7 @@ export const createServerUtilsRuntime = (dependencies: ServerUtilsDependencies) 
     getArchivedSessions = null,
     getUnreadBaseline = null,
     getMergeSpaceSessionList = null,
+    machineAwareHostLimit,
     getSpaceEventHub = null,
     hiddenSessions = null,
     getStoredSessionMetadata = null,
@@ -244,6 +245,7 @@ export const createServerUtilsRuntime = (dependencies: ServerUtilsDependencies) 
       getUnreadBaseline,
       getStoredSessionMetadata,
       mergeSpaceSessionList: isCallback(getMergeSpaceSessionList) ? getMergeSpaceSessionList() : null,
+      ...(machineAwareHostLimit && { machineAwareHostLimit }),
       spaceEventHub: isCallback(getSpaceEventHub) ? getSpaceEventHub() : null,
       hiddenSessions,
       openCodeTrust,

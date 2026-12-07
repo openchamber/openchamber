@@ -2,12 +2,14 @@ import { create } from 'zustand';
 import { z } from 'zod';
 
 import { normalizePath } from '@/lib/pathNormalization';
+import { getRuntimeKey } from '@/lib/runtime-switch';
 import { locationOf, nodeIdOfLocation } from './location';
 import { createMachineProjectResolver, createMachineWorktreeIndex, machineRootsByNode } from './machineProjectResolver';
 
-export type NodeReach = 'online' | 'unreachable' | 'needs_update' | 'refused';
+export type NodeReach = NodeMark['reach'];
 
 const nodeProjectSchema = z.object({
+  projectId: z.string().optional(),
   directory: z.string(),
   path: z.string(),
   name: z.string().default(''),
@@ -25,16 +27,18 @@ const nodeMarkSchema = z.object({
   serverId: z.string().nullable().default(null),
   state: z.enum(['complete', 'partial', 'stale', 'unknown']),
   conflicts: z.number().int().nonnegative().default(0),
-  reach: z.enum(['online', 'unreachable', 'needs_update', 'refused']),
+  reach: z.enum(['checking', 'online', 'unreachable', 'needs_update', 'refused']),
   route: z.enum(['direct', 'ssh', 'relay']).nullable().default(null),
   slots: z.object({ total: z.number(), busy: z.number(), free: z.number() }).nullable().default(null),
   projects: z.array(z.unknown()).default([]),
+  projectsKnown: z.boolean().optional(),
+  clipped: z.boolean().optional(),
 });
 
 type NodeProject = z.infer<typeof nodeProjectSchema>;
 export type NodeMark = Omit<z.infer<typeof nodeMarkSchema>, 'projects'> & { projects: NodeProject[] };
 
-const parseNodeMark = (value: unknown): NodeMark | null => {
+const parseNodeMark = (value: unknown, fromCache = false): NodeMark | null => {
   const parsed = nodeMarkSchema.safeParse(value);
   if (!parsed.success) return null;
   const projects = parsed.data.projects.flatMap((entry) => {
@@ -42,11 +46,11 @@ const parseNodeMark = (value: unknown): NodeMark | null => {
     if (!project.success) return [];
     const location = locationOf(project.data.directory);
     if (location.kind !== 'node' || location.nodeId !== parsed.data.id) return [];
-    const worktrees = project.data.worktrees.flatMap((worktree) => {
+    const owned = (paths: string[]) => paths.flatMap((worktree) => {
       const key = normalizePath(worktree);
       return key && nodeIdOfLocation(key) === parsed.data.id ? [key] : [];
     });
-    return [{ ...project.data, worktrees, chosenWorktrees: [] }];
+    return [{ ...project.data, worktrees: owned(project.data.worktrees), chosenWorktrees: fromCache ? owned(project.data.chosenWorktrees) : [] }];
   });
   return { ...parsed.data, projects };
 };
@@ -58,13 +62,30 @@ export const parseNodeMarks = (value: unknown): NodeMark[] | null => {
 
 type NodesState = {
   nodes: ReadonlyMap<string, NodeMark>;
+  reportedCheckouts: ReadonlyMap<string, readonly string[]>;
   loaded: boolean;
   applyMarks: (marks: readonly NodeMark[]) => void;
   noteStream: (nodeId: string, status: 'connected' | 'disconnected') => void;
-  resetForRuntimeSwitch: () => void;
+  resetForRuntimeSwitch: (runtimeKey?: string) => void;
 };
 
 const EMPTY: ReadonlyMap<string, NodeMark> = new Map();
+const cacheKey = (runtime: string) => `oc.machine-projects.v1.${runtime}`;
+const restoredMarks = (runtime: string): ReadonlyMap<string, NodeMark> => {
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(cacheKey(runtime)) ?? 'null');
+    if (!Array.isArray(value)) return EMPTY;
+    const marks = value.flatMap((entry) => parseNodeMark(entry, true) ?? []);
+    for (const mark of marks) for (const project of mark.projects) {
+      if (project.chosenWorktrees.length) notedWorktrees.chosen.set(project.directory, new Set(project.chosenWorktrees));
+    }
+    return new Map(marks.map((mark) => [mark.id, {
+      ...mark, reach: 'checking', state: 'unknown', slots: null, route: null,
+    }]));
+  } catch {
+    return EMPTY;
+  }
+};
 
 const notedWorktrees = { listed: new Map<string, Set<string>>(), chosen: new Map<string, Set<string>>() };
 
@@ -86,25 +107,48 @@ const withNotedWorktrees = (mark: NodeMark): NodeMark => {
   return changed ? { ...mark, projects } : mark;
 };
 
+const acceptedMark = (mark: NodeMark, previous?: NodeMark) => withNotedWorktrees(mark.projectsKnown === false && previous
+  ? { ...mark, projects: previous.projects } : mark);
+
 export const useNodesStore = create<NodesState>((set) => ({
-  nodes: EMPTY,
+  nodes: restoredMarks(getRuntimeKey()),
+  reportedCheckouts: new Map(),
   loaded: false,
-  applyMarks: (marks) => set({ nodes: new Map(marks.map((mark) => [mark.id, withNotedWorktrees(mark)])), loaded: true }),
+  applyMarks: (marks) => set((state) => ({
+    nodes: new Map(marks.map((mark) => [mark.id, acceptedMark(mark, state.nodes.get(mark.id))])),
+    reportedCheckouts: new Map(marks.map((mark) => [mark.id, mark.projectsKnown === false ? []
+      : mark.projects.flatMap((project) => [project.directory, ...project.worktrees])])),
+    loaded: true,
+  })),
   noteStream: (nodeId, status) => set((current) => {
     const mark = current.nodes.get(nodeId);
     if (!mark) return current;
     if (status === 'connected') {
-      return mark.reach === 'unreachable' ? { nodes: new Map(current.nodes).set(nodeId, { ...mark, reach: 'online' }) } : current;
+      return mark.reach === 'unreachable' || mark.reach === 'checking' ? { nodes: new Map(current.nodes).set(nodeId, { ...mark, reach: 'online' }) } : current;
     }
     if (mark.state === 'stale' && mark.reach !== 'online') return current;
     return { nodes: new Map(current.nodes).set(nodeId, { ...mark, state: 'stale', reach: mark.reach === 'online' ? 'unreachable' : mark.reach }) };
   }),
-  resetForRuntimeSwitch: () => {
+  resetForRuntimeSwitch: (runtimeKey) => {
     notedWorktrees.listed.clear();
     notedWorktrees.chosen.clear();
-    set({ nodes: EMPTY, loaded: false });
+    set({ nodes: runtimeKey ? restoredMarks(runtimeKey) : EMPTY, reportedCheckouts: new Map(), loaded: false });
   },
 }));
+
+useNodesStore.subscribe((state, previous) => {
+  if (!state.loaded || state.nodes === previous.nodes) return;
+  const marks = [...state.nodes.values()];
+  if (previous.loaded && previous.nodes.size === marks.length && marks.every(({ id, name, serverId, projects }) => {
+    const old = previous.nodes.get(id);
+    return old && old.projects === projects && old.name === name && old.serverId === serverId;
+  })) return;
+  try {
+    localStorage.setItem(cacheKey(getRuntimeKey()), JSON.stringify(marks.map(({ id, name, serverId, projects }) => ({
+      id, name, serverId, projects, reach: 'checking', state: 'unknown',
+    }))));
+  } catch { return; }
+});
 
 export const nodeMarkOf = (nodes: ReadonlyMap<string, NodeMark>, directory: string | null | undefined): NodeMark | null => {
   const location = locationOf(directory);
@@ -114,12 +158,12 @@ export const nodeMarkOf = (nodes: ReadonlyMap<string, NodeMark>, directory: stri
 export const useNodeMark = (nodeId: string | null | undefined): NodeMark | null =>
   useNodesStore((state) => (nodeId ? state.nodes.get(nodeId) ?? null : null));
 
-export const isNodeUnreachable = (mark: NodeMark | null): boolean => mark !== null && mark.reach !== 'online';
+export const isNodeUnreachable = (mark: NodeMark | null): boolean => mark !== null && mark.reach !== 'online' && mark.reach !== 'checking';
 
 const sameNodeMarks = (left: ReadonlyMap<string, NodeMark>, right: readonly NodeMark[]): boolean => (
   left.size === right.length && right.every((mark) => {
     const known = left.get(mark.id);
-    return known !== undefined && JSON.stringify(known) === JSON.stringify(withNotedWorktrees(mark));
+    return known !== undefined && JSON.stringify(known) === JSON.stringify(acceptedMark(mark, known));
   })
 );
 
@@ -127,6 +171,14 @@ export const applyNodeMarks = (marks: readonly NodeMark[] | null): void => {
   const state = useNodesStore.getState();
   if (marks === null || (state.loaded && sameNodeMarks(state.nodes, marks))) return;
   state.applyMarks(marks);
+};
+
+export const applyMachineHeadMark = (mark: NodeMark) => {
+  const previous = useNodesStore.getState().nodes;
+  const accepted = acceptedMark(mark, previous.get(mark.id));
+  if (JSON.stringify(previous.get(mark.id)) !== JSON.stringify(accepted)) {
+    useNodesStore.setState({ nodes: new Map(previous).set(mark.id, accepted) });
+  }
 };
 
 export const noteMachineWorktrees = (checkout: string, worktrees: readonly string[], how: 'listed' | 'chosen' = 'listed'): void => {
@@ -157,8 +209,21 @@ export const nodeProjectsOn = (nodes: ReadonlyMap<string, NodeMark>, hubProjectD
 
 type SessionPlace = { directory?: string | null; projectID?: string | null };
 
+type MachineProjectResolver = (session: SessionPlace) => string | null;
+const resolversByMark = new WeakMap<NodeMark, WeakMap<Iterable<SessionPlace>, MachineProjectResolver>>();
+
+const machineProjectResolverOf = (mark: NodeMark, sessions: Iterable<SessionPlace>): MachineProjectResolver => {
+  const bySessions = resolversByMark.get(mark) ?? new WeakMap<Iterable<SessionPlace>, MachineProjectResolver>();
+  resolversByMark.set(mark, bySessions);
+  const cached = bySessions.get(sessions);
+  if (cached) return cached;
+  const resolver = createMachineProjectResolver(machineRootsByNode(mark.projects.map((project) => project.directory)), sessions, createMachineWorktreeIndex(mark.projects));
+  bySessions.set(sessions, resolver);
+  return resolver;
+};
+
 export const machineProjectOfSession = (mark: NodeMark | null, session: SessionPlace | null, sessions: Iterable<SessionPlace>): NodeProject | null => {
   if (!mark || !session) return null;
-  const root = createMachineProjectResolver(machineRootsByNode(mark.projects.map((project) => project.directory)), sessions, createMachineWorktreeIndex(mark.projects))(session);
+  const root = machineProjectResolverOf(mark, sessions)(session);
   return root ? mark.projects.find((project) => normalizePath(project.directory) === root) ?? null : null;
 };

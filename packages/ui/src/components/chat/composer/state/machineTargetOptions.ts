@@ -122,8 +122,9 @@ export const keptMachineProject = (projectId: string, directory: string | null):
 
 export const unavailableMachineOf = (nodes: ReadonlyMap<string, NodeMark>, loaded: boolean, directory: string | null, unnamed: string): string | null => {
   const location = locationOf(directory);
-  if (location.kind !== 'node' || !loaded) return null;
+  if (location.kind !== 'node') return null;
   const mark = nodes.get(location.nodeId);
+  if (!loaded && !mark) return null;
   if (mark?.reach === 'online') return null;
   return mark?.name || unnamed;
 };

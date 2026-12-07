@@ -27,7 +27,9 @@ import { captureRuntimeCleanup } from "@/lib/runtime-cleanup"
 import { clearOpenCodeTrustPause, forgetOpenCodeTrustDeclines, isDeliberateOpenCodeRequest, openCodeTrustRefusalDirectory, requestOpenCodeTrust } from "@/lib/opencodeTrust"
 import { isRelayModeActive } from "@/lib/relay/runtime-tunnel"
 import { traitsOf } from "@/lib/locations/traits"
-import { isSpaceDirectoryStopped, spaceMarkSchema, spaceProjectDirectoryOf } from "@/lib/spaces/spaces-store"
+import { isSpaceDirectoryStopped, spaceProjectDirectoryOf } from "@/lib/spaces/spaces-store"
+import { sessionPageMarksSchema, type SessionListOptions, type SessionPage } from "./session-page"
+export type { SessionListOptions, SessionPage } from "./session-page"
 import { captureRuntimeInstance, getRuntimeKey } from "@/lib/runtime-switch"
 import { getRegisteredRuntimeAPIs } from "@/contexts/runtimeAPIRegistry"
 import { markStartupTrace } from "@/lib/startupTrace"
@@ -402,24 +404,6 @@ export type MessagePage = {
 export type PendingInboxMessage = {
   info: UserMessage | SyntheticMessage
   parts: Part[] | null
-}
-
-const sessionPageMarksSchema = z.object({ spaces: z.array(spaceMarkSchema).optional(), nodes: z.unknown().optional() })
-
-export type SessionPage = z.infer<typeof sessionPageMarksSchema> & {
-  sessions: Session[]
-  cursor: { previous?: string; next?: string }
-}
-
-export type SessionListOptions = {
-  directory?: string | null
-  global?: boolean
-  limit?: number
-  order?: "asc" | "desc"
-  search?: string
-  cursor?: string
-  parentID?: string | null
-  rootsOnly?: boolean
 }
 
 export type { ProviderCatalog }
@@ -903,7 +887,7 @@ class OpencodeService {
         search: options.search,
         cursor: options.cursor,
         parentID: rootsOnly ? null : options.parentID,
-      }, headers ? { headers } : undefined),
+      }, options.machineId ? { headers: { ...headers, "x-openchamber-machine-head": options.machineId } } : headers ? { headers } : undefined),
     )
     let response: Awaited<ReturnType<typeof list>>
     if (rootsOnly && this.capabilities.has(ROOTS_ONLY_CAPABILITY)) {

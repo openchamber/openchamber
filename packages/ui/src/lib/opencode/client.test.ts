@@ -258,6 +258,10 @@ describe("request fidelity", () => {
     await opencodeClient.listSessionsPage({ global: true })
     expect(requests[0].url.searchParams.has("directory")).toBe(false)
     expect(requests[0].headers.has("x-opencode-directory")).toBe(false)
+    responses.push(json({ data: [], cursor: {} }))
+    await opencodeClient.listSessionsPage({ global: true, limit: 100, machineId: "a1b2c3d4e5f6" })
+    expect(requests[1].headers.get("x-openchamber-machine-head")).toBe("a1b2c3d4e5f6")
+    expect(requests[1].headers.has("x-opencode-directory")).toBe(false)
   })
 
   test("the active-session snapshot is the host's, except for a directory inside an isolated space", async () => {

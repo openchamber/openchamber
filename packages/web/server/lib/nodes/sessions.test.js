@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 
 import { createClaimsStore } from './claims-store.js';
 import { finalWritesSettled, trackFinalWrite } from './final-writes.js';
-import { createNodeSessions, upstreamKeyOfNode } from './sessions.js';
+import { createNodeSessions as startNodeSessions, upstreamKeyOfNode } from './sessions.js';
 
 const until = async (done) => {
   const deadline = Date.now() + 5_000;
@@ -19,6 +19,15 @@ const A = 'a1b2c3d4e5f6';
 const B = '0f0f0f0f0f0f';
 const node = (id, name) => ({ id, name, serverId: `srv-${id}`, source: 'ssh', routes: [], clientId: 'c', auto: true, satellite: [], addedAt: '', lastSeenAt: null, last: null });
 const record = (id, directory) => ({ id, title: id, location: { directory, project: { id: 'x', directory } }, secret: 'dropped' });
+
+const createNodeSessions = (options) => {
+  const sessions = startNodeSessions(options);
+  return { ...sessions, mergeSessionList: async (payload, limit) => {
+    await sessions.mergeSessionList(payload, limit);
+    await sessions.settleLists();
+    return sessions.mergeSessionList(payload, limit);
+  } };
+};
 
 const standIn = ({ lists, reach = {}, route = 'ssh', known = [node(A, 'island'), node(B, 'box')], blocked = false, holds = {}, paged = false, satellites = {} }) => {
   const requests = [];
@@ -53,6 +62,89 @@ const standIn = ({ lists, reach = {}, route = 'ssh', known = [node(A, 'island'),
 };
 
 describe('createNodeSessions', () => {
+  it('answers concurrent global pages while a machine is stalled and publishes each machine independently', async () => {
+    const { host } = standIn({ lists: { [A]: [record('slow', '/a')], [B]: [record('fast', '/b')] } });
+    const request = host.request;
+    const slow = Promise.withResolvers();
+    const changes = [];
+    let slowReads = 0;
+    host.request = async (id, req) => {
+      if (id === A) { slowReads++; await slow.promise; }
+      return request(id, req);
+    };
+    const sessions = startNodeSessions({ host, hubHolds: async () => false, readHubProjects: async () => [], onListChange: (id) => changes.push(id) });
+    const page = () => sessions.mergeSessionList({ data: [{ id: 'hub' }] });
+    const heads = await Promise.all([page(), page(), page()]);
+    expect(heads.every((head) => head.data[0].id === 'hub')).toBe(true);
+    expect(slowReads).toBe(1);
+    await until(() => changes.includes(B));
+    expect((await page()).data.map(({ id }) => id)).toEqual(['hub', 'fast']);
+    slow.resolve();
+    await sessions.settleLists();
+    expect(changes).toEqual([B, A]);
+    expect((await page()).data.map(({ id }) => id)).toEqual(['hub', 'slow', 'fast']);
+  });
+
+  it('backs off after the list deadline without retrying for each reader', async () => {
+    const { host } = standIn({ lists: {}, known: [node(A, 'slow')] });
+    let reads = 0;
+    let now = 0;
+    host.request = (_id, { signal }) => {
+      reads++;
+      return new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+    };
+    const sessions = startNodeSessions({ host, readHubProjects: async () => [], hubHolds: async () => false, now: () => now, listTimeoutMs: 5, logger: {} });
+    const read = () => sessions.mergeSessionList({ data: [] });
+    await read();
+    await sessions.settleLists();
+    await read();
+    expect(reads).toBe(1);
+    now += 11_000;
+    await read();
+    await sessions.settleLists();
+    expect(reads).toBe(2);
+  });
+
+  it('looks up an older id during background failure backoff', async () => {
+    const many = Array.from({ length: 120 }, (_, i) => record(`s${i}`, '/a'));
+    const { host, requests } = standIn({ lists: { [A]: many }, known: [node(A, 'a')], paged: true });
+    const request = host.request;
+    host.request = async () => { throw new Error('unavailable'); };
+    const sessions = startNodeSessions({ host, readHubProjects: async () => [], hubHolds: async () => false, logger: {} });
+    await sessions.mergeSessionList({ data: [] });
+    await sessions.settleLists();
+    host.request = request;
+    expect(await sessions.findHolder('s119')).toBe(A);
+    expect(requests).toHaveLength(2);
+  });
+
+  it('continues a pending first page for an older id under the same deadline', async () => {
+    const many = Array.from({ length: 120 }, (_, i) => record(`s${i}`, '/a'));
+    const { host } = standIn({ lists: { [A]: many }, known: [node(A, 'a')], paged: true });
+    const request = host.request;
+    const first = Promise.withResolvers();
+    const signals = [];
+    host.request = async (id, req) => {
+      signals.push(req.signal);
+      if (signals.length === 1) await first.promise;
+      return request(id, req);
+    };
+    const sessions = startNodeSessions({ host, readHubProjects: async () => [], hubHolds: async () => false });
+    await sessions.mergeSessionList({ data: [] });
+    const owner = sessions.findHolder('s119');
+    await new Promise((resolve) => setImmediate(resolve));
+    sessions.invalidate(A, 's33');
+    first.resolve();
+    expect(await owner).toBe(A);
+    expect(sessions.holderOf('s33')).toBeNull();
+    expect(signals).toHaveLength(2);
+    expect(signals[0]).toBe(signals[1]);
+    const page = await sessions.mergeSessionList({ data: many.map((_r, i) => ({ id: `host${i}` })) }, 100, A);
+    expect(page.data).toHaveLength(100);
+    expect(page.nodes[0].state).toBe('partial');
+    expect(page.data[0].id).toBe('s0');
+    expect(page.cursor).toEqual({});
+  });
   it('merges each machine\'s own list, keyed, with the nodes mark on the first page', async () => {
     const { host, requests } = standIn({ lists: { [A]: [record('s1', '/home/me/repo')] }, route: 'forward' });
     let now = 0;
@@ -158,12 +250,16 @@ describe('createNodeSessions', () => {
       expect(claimsAt(directory)).toEqual({});
     });
 
-    it('finishes a scan on a short last page, though OpenCode always sends a next cursor', async () => {
+    it('reads one recent page and leaves older sessions discoverable by id', async () => {
       const many = Array.from({ length: 250 }, (_, index) => record(`ses_${String(index).padStart(4, '0')}`, '/a'));
       const running = hub(tmp(), { lists: { [A]: many, [B]: [] }, paged: true });
       const merged = await running.sessions.mergeSessionList({ data: [] });
-      expect(merged.nodes.find((entry) => entry.id === A).state).toBe('complete');
-      expect(running.requests.filter((entry) => entry.nodeId === A)).toHaveLength(3);
+      expect(merged.nodes.find((entry) => entry.id === A).state).toBe('partial');
+      expect(merged.data).toHaveLength(100);
+      expect(running.requests.filter((entry) => entry.nodeId === A)).toHaveLength(1);
+      const head = await running.sessions.mergeSessionList({ data: Array.from({ length: 10 }, (_, i) => ({ id: `host${i}` })) }, 20);
+      expect(head.data).toHaveLength(20);
+      expect(await running.sessions.findHolder('ses_0249')).toBe(A);
     });
 
     it('checks a claim beyond a capped scan with its holder: kept while it answers, released only on 404', async () => {

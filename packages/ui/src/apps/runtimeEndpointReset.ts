@@ -84,7 +84,7 @@ export const resetAppForRuntimeEndpointChange = (detail: RuntimeEndpointChangedD
   useProjectContextStore.getState().reset();
   useGlobalSessionsStore.getState().resetForRuntimeSwitch();
   useSpacesStore.getState().resetForRuntimeSwitch();
-  useNodesStore.getState().resetForRuntimeSwitch();
+  useNodesStore.getState().resetForRuntimeSwitch(detail.runtimeKey);
   useSpaceArchivesStore.getState().resetForRuntimeSwitch();
   resetSpaceModelAccess();
   resetSpaceCreationRequests();

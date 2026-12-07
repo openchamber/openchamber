@@ -58,6 +58,11 @@ describe("following a machine's stream", () => {
     followUpstreamStream({ kind: "node", nodeId: MACHINE, status: "disconnected" }, getRuntimeKey())
     expect(isDirectoryOffline(machineDirectory)).toBe(true)
     expect(refreshedDirectories).toEqual([])
+    const first = readUpstreamStream({ type: "openchamber:node-stream", properties: { nodeId: MACHINE, state: "connected", wasReady: false } })
+    if (!first) throw new Error("Missing first connection")
+    followUpstreamStream(first, getRuntimeKey())
+    expect(refreshedDirectories).toEqual([])
+    expect(refreshedQueues).toEqual([])
 
     followUpstreamStream({ kind: "node", nodeId: MACHINE, status: "connected" }, getRuntimeKey())
     expect(isDirectoryOffline(machineDirectory)).toBe(false)

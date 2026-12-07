@@ -6,6 +6,7 @@ import { restoreDesktopRelayRuntime } from '@openchamber/ui/lib/desktopRelayRest
 import { getInjectedBootOutcome } from '@openchamber/ui/lib/desktopBoot';
 import { configureRuntimeUrlResolver } from '@openchamber/ui/lib/runtime-url';
 import { opencodeClient } from '@openchamber/ui/lib/opencode/client';
+import { useNodesStore } from '@openchamber/ui/lib/locations/nodes-store';
 import { createWebAPIs } from './api';
 
 
@@ -77,10 +78,12 @@ export const createConfiguredWebAPIs = () => {
     apiBaseUrl: apiBaseUrl || undefined,
     realtimeBaseUrl: apiBaseUrl || undefined,
   });
+  const before = getRuntimeKey();
   initializeRuntimeEndpoint({
     apiBaseUrl,
     runtimeKey: runtimeKey || (sameOrigin(apiBaseUrl, localOrigin) ? 'local' : (desktopHostId ? `host:${desktopHostId}` : null)),
   });
+  if (getRuntimeKey() !== before) useNodesStore.getState().resetForRuntimeSwitch(getRuntimeKey());
 
 
 

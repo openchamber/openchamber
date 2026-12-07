@@ -95,7 +95,7 @@ export const refusesHubClients = (kind: string) => kind === HUB_CLIENT_KIND && a
 const machineSettingsSchema = z.object({
   nodeAgentSlots: z.number().int().min(1).max(64).optional().catch(undefined),
   autoIncludesLocal: z.boolean().optional().catch(undefined),
-  projects: z.array(z.object({ path: z.string().min(1), label: z.string().optional() }).passthrough().nullable().catch(null)).optional().catch(undefined),
+  projects: z.array(z.object({ id: z.string().optional(), path: z.string().min(1), label: z.string().optional() }).passthrough().nullable().catch(null)).optional().catch(undefined),
   hiddenModels: z.array(z.object({ providerID: z.string(), modelID: z.string() }).passthrough().nullable().catch(null)).optional().catch(undefined),
 }).passthrough();
 
@@ -105,7 +105,7 @@ const readMachineSettings = async <Settings,>(readSettings: () => Promise<Settin
 };
 
 const projectEntries = (projects: z.infer<typeof machineSettingsSchema>['projects']) => (projects ?? []).flatMap((entry) => (
-  entry ? [{ path: entry.path, label: entry.label?.trim() || null }] : []
+  entry ? [{ ...(entry.id && { id: entry.id }), path: entry.path, label: entry.label?.trim() || null }] : []
 ));
 
 const readDefaultBranch = async (directory: string) => {
@@ -145,7 +145,8 @@ type ClientAuthentication = { client?: { clientKind: string | null; label?: stri
 type Metadata = SessionMetadata | undefined;
 
 interface ActiveMachines {
-  mergeSessionList: <Payload>(payload: Payload) => Promise<Payload | unknown[] | MergedSessionList>;
+  hostPageLimit: (limit: number) => number;
+  mergeSessionList: <Payload>(payload: Payload, limit?: number, machineId?: string) => Promise<Payload | unknown[] | MergedSessionList>;
   remoteFetch: (remoteKey: string) => ReturnType<ReturnType<typeof createSpaceFetch>> | null;
   gatePush: ReturnType<typeof createTurnPushGate>;
   machineWork: MachineWork;
@@ -154,8 +155,9 @@ interface ActiveMachines {
 }
 
 let active: ActiveMachines | null = null;
+export const machineAwareHostLimit = (limit: number) => active?.hostPageLimit(limit) ?? limit;
 
-export const mergeMachineSessions = <Payload,>(payload: Payload) => (active ? active.mergeSessionList(payload) : Promise.resolve(payload));
+export const mergeMachineSessions = <Payload,>(payload: Payload, limit?: number, machineId?: string) => (active ? active.mergeSessionList(payload, limit, machineId) : Promise.resolve(payload));
 export const openMachineFetch = (remoteKey: string) => active?.remoteFetch(remoteKey) ?? null;
 export const gateMachinePush = async <Stamp,>(sessionId: string, remoteKey: string | null, stamp: Stamp, kind: TurnKind, replyId: string | null) => (active ? active.gatePush(sessionId, remoteKey, stamp, kind, replyId) : pushNow);
 export const identifyHubCaller = (req: IncomingMessage) => active?.hubCallerOf(req) ?? Promise.resolve(null);
@@ -305,7 +307,12 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
     .then(() => openCodeClient().session.get({ sessionID: sessionId }, { signal }))
     .then(() => true, (error) => (isSessionNotFound(error) ? false : null));
   const projectSession = (nodeId: string, record: JsonValue) => projectDelegatedParent(record, parentOn(nodeId));
-  const sessions = createNodeSessions({ host, readHubProjects: hubProjects, hubHolds, claimsStore: createClaimsStore({ directory }), project: projectSession });
+  const sessions = createNodeSessions({
+    host, readHubProjects: hubProjects, hubHolds, claimsStore: createClaimsStore({ directory }), project: projectSession,
+    onListChange: (nodeId) => globalEventHub.injectEvent({
+      directory: 'global', nodeId, payload: { type: 'openchamber:node-stream', properties: { nodeId, state: 'list' } },
+    }),
+  });
   const dispatcher = createNodeDispatcher({
     project: projectSession,
     nodes: {
@@ -556,6 +563,7 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
 
   active = {
     mergeSessionList: sessions.mergeSessionList,
+    hostPageLimit: sessions.hostPageLimit,
     remoteFetch: (remoteKey) => {
       const nodeId = nodeIdOfUpstreamKey(remoteKey);
       return nodeId ? nodeFetch(nodeId) : null;

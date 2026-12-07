@@ -2,6 +2,7 @@ import { repositoryIdentityOfRemotes } from '../projects/repository-identity.js'
 import type { RepositoryRemote } from '../projects/repository-identity.js';
 
 export interface NodeProject {
+  projectId?: string;
   directory: string;
   name: string;
   identity: string | null;
@@ -10,7 +11,7 @@ export interface NodeProject {
 }
 
 export interface NodeProjectsDependencies {
-  readProjects: () => Promise<{ path: string; label: string | null }[]>;
+  readProjects: () => Promise<{ id?: string; path: string; label: string | null }[]>;
   readRemotes: (directory: string) => Promise<RepositoryRemote[]>;
   readDefaultBranch: (directory: string) => Promise<string | null>;
   readWorktrees: (directory: string) => Promise<{ path: string; branch: string }[]>;
@@ -21,7 +22,7 @@ const toForwardSlashes = (value: string) => value.replace(/\\/g, '/');
 const baseName = (directory: string) => toForwardSlashes(directory).replace(/\/+$/, '').split('/').pop() || directory;
 
 export function createNodeProjectsReader(dependencies: NodeProjectsDependencies) {
-  const readOne = async ({ path, label }: { path: string; label: string | null }): Promise<NodeProject> => {
+  const readOne = async ({ id, path, label }: { id?: string; path: string; label: string | null }): Promise<NodeProject> => {
     const [remotes, defaultBranch, worktrees] = await Promise.all([
       dependencies.readRemotes(path).catch(() => []),
       dependencies.readDefaultBranch(path).catch(() => null),
@@ -30,6 +31,7 @@ export function createNodeProjectsReader(dependencies: NodeProjectsDependencies)
     const root = toForwardSlashes(path);
     return {
       directory: root,
+      ...(id && { projectId: id }),
       name: label || baseName(path),
       identity: repositoryIdentityOfRemotes(remotes),
       defaultBranch,

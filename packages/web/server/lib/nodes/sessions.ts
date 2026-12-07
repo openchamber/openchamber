@@ -23,6 +23,7 @@ export const NODE_DROP_CODES = Object.freeze({
 });
 
 const LIST_TTL_MS = 2_000;
+const LIST_FAILURE_BACKOFF_MS = 10_000;
 const SESSION_PAGE_LIMIT = 100;
 const SESSION_MAX_PAGES = 10;
 const SESSION_LIST_TIMEOUT_MS = 10_000;
@@ -62,15 +63,12 @@ export interface HubProject {
   identity: string | null;
 }
 
-export type NodeMarkReach = 'online' | 'unreachable' | 'needs_update' | 'refused';
-
-const markReach = (reach: NodeReach): NodeMarkReach => (reach === 'checking' ? 'unreachable' : reach);
-
 const isRecord = (value: unknown): value is { [key: string]: unknown } => z.object({}).passthrough().safeParse(value).success;
+const sortTimeSchema = z.object({ time: z.object({ updated: z.number() }) });
 
 const fieldOf = (value: JsonValue | undefined, key: string) => (value !== undefined && isJsonObject(value) ? value[key] : undefined);
 
-export function createNodeSessions({ host, readHubProjects, hubHolds, claimsStore = null, project = (_nodeId, record) => record, hubProbeMs = HUB_PROBE_MS, hubLookupMs = HUB_LOOKUP_MS, findWaitMs = FIND_WAIT_MS, logger = console, now = Date.now }: {
+export function createNodeSessions({ host, readHubProjects, hubHolds, claimsStore = null, project = (_nodeId, record) => record, hubProbeMs = HUB_PROBE_MS, hubLookupMs = HUB_LOOKUP_MS, findWaitMs = FIND_WAIT_MS, listTimeoutMs = SESSION_LIST_TIMEOUT_MS, onListChange = () => undefined, logger = console, now = Date.now }: {
   host: NodeSessionsHost;
   claimsStore?: ClaimsStore | null;
   project?: (nodeId: string, record: JsonValue) => JsonValue;
@@ -79,6 +77,8 @@ export function createNodeSessions({ host, readHubProjects, hubHolds, claimsStor
   hubProbeMs?: number;
   hubLookupMs?: number;
   findWaitMs?: number;
+  listTimeoutMs?: number;
+  onListChange?: (nodeId: string) => void;
   logger?: { warn?: (message: string) => void };
   now?: () => number;
 }) {
@@ -93,6 +93,8 @@ export function createNodeSessions({ host, readHubProjects, hubHolds, claimsStor
     logger,
   });
   const readAt = new Map<string, number>();
+  const retryAt = new Map<string, number>();
+  const refreshing = new Map<string, { controller: AbortController; scan: { maxPages: number; changedIds: Set<string> }; done: Promise<boolean> }>();
   let durable: Promise<void> = Promise.resolve();
 
   const storedClaims = (without: string | null = null): SessionClaims => index.claimEntries().flatMap(([sessionId, key]) => {
@@ -130,19 +132,20 @@ export function createNodeSessions({ host, readHubProjects, hubHolds, claimsStor
 
   const forgetRemovedMachines = (nodes: NodeRecord[]) => {
     const known = new Set(nodes.map((node) => upstreamKeyOfNode(node.id)));
-    for (const key of index.claimKeys()) {
+    for (const key of new Set([...index.claimKeys(), ...Array.from(refreshing.keys(), upstreamKeyOfNode)])) {
       const nodeId = nodeIdOfUpstreamKey(key);
       if (nodeId !== null && !known.has(key)) forget(nodeId);
     }
   };
 
-  const readNodeSessions = async (nodeId: string) => {
+  const readNodeSessions = async (nodeId: string, signal: AbortSignal, scan: { maxPages: number }) => {
     const records: JsonValue[] = [];
     let cursor: string | null = null;
-    for (let page = 0; page < SESSION_MAX_PAGES; page += 1) {
+    for (let page = 0; page < scan.maxPages; page += 1) {
       const query = new URLSearchParams({ origin: 'own', limit: String(SESSION_PAGE_LIMIT) });
       if (cursor !== null) query.set('cursor', cursor);
-      const answer = await host.request(nodeId, { path: `/api/session?${query}`, headers: { accept: 'application/json' }, timeoutMs: SESSION_LIST_TIMEOUT_MS });
+      signal.throwIfAborted();
+      const answer = await host.request(nodeId, { path: `/api/session?${query}`, headers: { accept: 'application/json' }, signal });
       if (answer.status !== 200) {
         answer.body.resume();
         throw new Error(`status ${answer.status}`);
@@ -158,25 +161,57 @@ export function createNodeSessions({ host, readHubProjects, hubHolds, claimsStor
     return { records, complete: false };
   };
 
-  const refresh = async (node: NodeRecord) => {
+  const refresh = (node: NodeRecord, force = false): Promise<boolean> => {
     const key = upstreamKeyOfNode(node.id);
     host.want(node.id);
+    const running = refreshing.get(node.id);
     if (host.liveOf(node.id).reach !== 'online') {
+      running?.controller.abort();
+      refreshing.delete(node.id);
       index.markUnreachable(key);
       readAt.delete(node.id);
-      return;
+      return Promise.resolve(false);
     }
-    if (now() - (readAt.get(node.id) ?? -Infinity) < LIST_TTL_MS) return;
-    try {
-      const { records, complete } = await readNodeSessions(node.id);
-      index.acceptList(key, records, { complete, adapt: (record) => project(node.id, adaptSessionRecord(node.id, record)) });
-      readAt.set(node.id, now());
-      void reconcile(node.id, records);
-    } catch (error) {
-      logger.warn?.(`[nodes] the session list of machine ${node.id} did not come: ${failureCode(error) ?? (error instanceof Error ? error.message : 'error')}`);
-      index.markUnreachable(key);
-      readAt.delete(node.id);
+    if (running) {
+      if (force) running.scan.maxPages = SESSION_MAX_PAGES;
+      return running.done;
     }
+    if (!force && (retryAt.get(node.id) ?? -Infinity) > now()) return Promise.resolve(false);
+    if (!force && now() - (readAt.get(node.id) ?? -Infinity) < LIST_TTL_MS) return Promise.resolve(true);
+    const controller = new AbortController();
+    const scan = { maxPages: force ? SESSION_MAX_PAGES : 1, changedIds: new Set<string>() };
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(listTimeoutMs)]);
+    const done = Promise.resolve().then(async () => {
+      const previous = index.snapshot().find((entry) => entry.key === key);
+      try {
+        const { records, complete } = await readNodeSessions(node.id, signal, scan);
+        signal.throwIfAborted();
+        const unchanged = scan.changedIds.size === 0;
+        const valid = unchanged ? records : records.filter((record) => {
+          const id = fieldOf(record, 'id');
+          return !scan.changedIds.has(String(id));
+        });
+        const accepted = index.acceptList(key, valid, { complete: complete && unchanged, adapt: (record) => project(node.id, adaptSessionRecord(node.id, record)) });
+        if (unchanged) readAt.set(node.id, now());
+        retryAt.delete(node.id);
+        if (previous?.state !== accepted.state || previous.conflicts !== accepted.conflicts
+          || JSON.stringify(previous.records) !== JSON.stringify(accepted.records)) onListChange(node.id);
+        void reconcile(node.id, records);
+        return complete && unchanged;
+      } catch (error) {
+        if (controller.signal.aborted) return false;
+        logger.warn?.(`[nodes] the session list of machine ${node.id} did not come: ${failureCode(error) ?? (error instanceof Error ? error.message : 'error')}`);
+        const stale = index.markUnreachable(key);
+        readAt.delete(node.id);
+        retryAt.set(node.id, now() + LIST_FAILURE_BACKOFF_MS);
+        if (previous && previous.state !== stale.state) onListChange(node.id);
+        return false;
+      }
+    }).finally(() => {
+      if (refreshing.get(node.id)?.controller === controller) refreshing.delete(node.id);
+    });
+    refreshing.set(node.id, { controller, scan, done });
+    return done;
   };
 
   const checkedAt = new Map<string, number>();
@@ -236,13 +271,15 @@ export function createNodeSessions({ host, readHubProjects, hubHolds, claimsStor
         serverId: node.serverId,
         state: list?.state ?? 'unknown',
         conflicts: list?.conflicts ?? 0,
-        reach: markReach(live.reach),
+        reach: live.reach,
         route: live.route === null ? null : publicKind(live.route),
         slots: live.status?.slots ?? null,
+        ...(live.projects === null && { projectsKnown: false }),
         projects: (live.projects ?? []).flatMap((project) => {
           try {
             return [{
               directory: nodeKeyOf(node.id, project.directory),
+              ...(project.projectId && { projectId: project.projectId }),
               path: project.directory,
               name: project.name,
               identity: project.identity,
@@ -266,21 +303,31 @@ export function createNodeSessions({ host, readHubProjects, hubHolds, claimsStor
     });
   };
 
-  const mergeSessionList = async <Payload>(payload: Payload) => {
+  const mergeSessionList = async <Payload>(payload: Payload, limit = Infinity, machineId?: string) => {
     const hostRecords = Array.isArray(payload) ? payload : isRecord(payload) ? payload.data : undefined;
     if (Array.isArray(hostRecords)) index.observeHostRecords(hostRecords);
     if (host.isBlocked()) return payload;
     await restored;
     await durable;
-    const nodes = await host.known();
-    forgetRemovedMachines(nodes);
-    await Promise.all(nodes.map(refresh));
+    const registered = await host.known();
+    forgetRemovedMachines(registered);
+    const nodes = machineId ? registered.filter((node) => node.id === machineId) : registered;
+    for (const node of nodes) void refresh(node);
     const mark = nodes.length === 0 ? [] : await markOf(nodes);
-    const records = mark.flatMap((entry) => entry.records);
-    const marks = mark.map(({ records: _records, ...entry }) => entry);
-    if (Array.isArray(payload)) return [...payload, ...records];
+    const local = !machineId && Array.isArray(hostRecords) ? hostRecords : [];
+    const room = Math.max(0, limit - local.length);
+    const records = mark.flatMap((entry) => entry.records.slice(0, SESSION_PAGE_LIMIT))
+      .map((record) => ({ record, updated: sortTimeSchema.safeParse(record).data?.time.updated ?? 0 }))
+      .sort((a, b) => b.updated - a.updated).slice(0, room).map(({ record }) => record);
+    const included = new Set(records);
+    const marks = mark.map(({ records, ...entry }) => ({
+      ...entry,
+      ...(!machineId && records.slice(0, SESSION_PAGE_LIMIT).some((record) => !included.has(record)) && { clipped: true }),
+      state: entry.state === 'complete' && records.some((record) => !included.has(record)) ? 'partial' : entry.state,
+    }));
+    if (Array.isArray(payload)) return [...local, ...records];
     if (isRecord(payload) && Array.isArray(payload.data)) {
-      const merged: MergedSessionList = { ...payload, data: [...payload.data, ...records], nodes: marks };
+      const merged: MergedSessionList = { ...payload, ...(machineId && { cursor: {} }), data: [...local, ...records], nodes: marks };
       return merged;
     }
     return payload;
@@ -343,10 +390,9 @@ export function createNodeSessions({ host, readHubProjects, hubHolds, claimsStor
     scannedAt = now();
     const listeners = new Set<() => void>();
     const done = host.known().then(async (nodes) => {
-      for (const node of nodes) readAt.delete(node.id);
-      const read = await Promise.all(nodes.map((node) => refresh(node).then(() => {
+      const read = await Promise.all(nodes.map((node) => refresh(node, true).then((complete) => {
         for (const listener of listeners) listener();
-        return readAt.has(node.id);
+        return complete;
       })));
       return read.every(Boolean);
     }).catch(() => false).finally(() => { scan = null; });
@@ -400,8 +446,11 @@ export function createNodeSessions({ host, readHubProjects, hubHolds, claimsStor
   };
 
   const forget = (nodeId: string) => {
+    refreshing.get(nodeId)?.controller.abort();
+    refreshing.delete(nodeId);
     index.forget(upstreamKeyOfNode(nodeId));
     readAt.delete(nodeId);
+    retryAt.delete(nodeId);
   };
 
   const forgetInconclusiveOwners = () => {
@@ -409,7 +458,21 @@ export function createNodeSessions({ host, readHubProjects, hubHolds, claimsStor
     unknownUntil.clear();
   };
 
-  return { index, mergeSessionList, holderOf, confirmHolder, findHolder, forgetInconclusiveOwners, forget, restored, flushClaims: async () => { await durable; await claimsStore?.flush(); }, invalidate: (nodeId: string) => { readAt.delete(nodeId); } };
+  const hostPageLimit = (limit: number) => {
+    if (host.isBlocked()) return limit;
+    const count = index.snapshot().reduce((sum, entry) => sum + Math.min(SESSION_PAGE_LIMIT, entry.records.length), 0);
+    return limit - Math.min(count, Math.floor(limit / 2));
+  };
+
+  const settleLists = () => Promise.all([...refreshing.values()].map(({ done }) => done));
+  const invalidate = (nodeId: string, sessionID?: string) => {
+    readAt.delete(nodeId);
+    if (sessionID) {
+      index.invalidateRecord(upstreamKeyOfNode(nodeId), sessionID);
+      refreshing.get(nodeId)?.scan.changedIds.add(sessionID);
+    }
+  };
+  return { index, hostPageLimit, mergeSessionList, holderOf, confirmHolder, findHolder, forgetInconclusiveOwners, forget, restored, settleLists, flushClaims: async () => { await settleLists(); await durable; await claimsStore?.flush(); }, invalidate };
 }
 
 export type NodeSessions = ReturnType<typeof createNodeSessions>;

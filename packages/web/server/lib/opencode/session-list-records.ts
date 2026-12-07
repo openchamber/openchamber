@@ -1,5 +1,20 @@
 import { z } from 'zod';
 import { sessionParentId } from '../session-lineage.js';
+import type { Request } from '../shared/http-contracts.js';
+import { isOwnOriginRequest } from '../upstreams/own-origin.js';
+
+const machineIdSchema = z.string().regex(/^[0-9a-f]{12}$/);
+export function planSessionPage(req: Request, upstreamPath: string, canMerge: boolean, hostLimitFor: (limit: number) => number) {
+  const url = new URL(upstreamPath, 'http://localhost');
+  const query = url.searchParams;
+  const merge = canMerge && !query.get('cursor') && !query.get('directory') && !req.get('x-opencode-directory') && !isOwnOriginRequest(req);
+  const requested = Number(query.get('limit'));
+  const limit = Number.isSafeInteger(requested) && requested > 0 ? requested : 100;
+  const machineId = merge ? machineIdSchema.safeParse(req.get('x-openchamber-machine-head')).data : undefined;
+  const hostLimit = machineId ? 1 : merge ? hostLimitFor(limit) : limit;
+  if (hostLimit !== limit) query.set('limit', String(hostLimit));
+  return { merge, limit, machineId, path: hostLimit === limit ? upstreamPath : `${url.pathname}${url.search}` };
+}
 
 const sessionPageSchema = z.object({ data: z.array(z.unknown()) }).loose();
 const sessionRecordsPageSchema = z.object({ data: z.array(z.object({ parentID: z.unknown().optional(), metadata: z.unknown().optional() }).loose()) }).loose();

@@ -15,11 +15,11 @@ const refreshDirectoriesOf = (belongs: (directory: string) => boolean, extra: st
 }
 
 const followSpaceStream = ({ spaceId, status }: Extract<UpstreamStream, { kind: "space" }>): void => {
-  useSpacesStore.getState().noteStream(spaceId, status)
+  if (status !== "gap") useSpacesStore.getState().noteStream(spaceId, status)
   if (status === "connected" && isSpaceStopped(spaceId)) {
     void refreshSpacesJourney().catch(() => undefined)
   }
-  if (status !== "connected") {
+  if (status === "disconnected") {
     if (useSpacesStore.getState().journey?.get(spaceId)?.state === "running") {
       void refreshSpacesJourney().catch(() => undefined)
     }
@@ -28,13 +28,17 @@ const followSpaceStream = ({ spaceId, status }: Extract<UpstreamStream, { kind: 
   void refreshDirectoriesOf((directory) => spaceIdOfLocation(directory) === spaceId, useSpacesStore.getState().spaces.get(spaceId)?.directory)?.catch(() => undefined)
 }
 
-const followNodeStream = ({ nodeId, status }: Extract<UpstreamStream, { kind: "node" }>, runtimeKey: string): void => {
-  useNodesStore.getState().noteStream(nodeId, status)
-  const head = useGlobalSessionsStore.getState().refreshSessionHead().catch(() => undefined)
-  if (status !== "connected") return
+const followNodeStream = ({ nodeId, status, wasReady }: Extract<UpstreamStream, { kind: "node" }>, runtimeKey: string): void => {
+  if (status === "list") {
+    void useGlobalSessionsStore.getState().refreshSessionHead({ machineId: nodeId }).catch(() => undefined)
+    return
+  }
+  if (status !== "gap") useNodesStore.getState().noteStream(nodeId, status)
+  if (status === "disconnected" || wasReady === false) return
+  const head = useGlobalSessionsStore.getState().refreshSessionHead({ machineId: nodeId }).catch(() => undefined)
   const directories = refreshDirectoriesOf((directory) => nodeIdOfLocation(directory) === nodeId, null)
   void Promise.all([head, directories]).then(() => {
-    if (runtimeKey === getRuntimeKey()) return reseedGlobalSessionStatusFromHost()
+    if (runtimeKey === getRuntimeKey()) return reseedGlobalSessionStatusFromHost(nodeId)
   }).catch(() => undefined)
   void useMessageQueueStore.getState().refreshUpstreamQueue(`node:${nodeId}`)
 }
