@@ -313,7 +313,10 @@ Rejection sampling keeps all 6-digit PINs equally likely. Reducing every
 
 Models sometimes send the share object as JSON text. Parsing that form once
 accepts the same request while keeping malformed input a field-specific usage
-error.
+error. The same clients deliver `recipients`, `expectAnswer` and `expiresInHours`
+as text: the names as a JSON array or on separate lines, a boolean as `true` or
+`false`, a number as digits. `parseShareRequest` reads each of those, so a share
+whose fields arrive as text needs no retry.
 
 ### Why received pages belong to the server and not a project
 
