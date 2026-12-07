@@ -1,3 +1,6 @@
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { dirname } from 'node:path';
+import { isRecord } from '../shared/guards.js';
 import type { createApnsRuntime } from './apns-runtime.js';
 import type { JsonValue } from './contracts.js';
 import { hasErrorMessage, isJsonObject, isNumber, isString } from './inputs.js';
@@ -21,6 +24,22 @@ export interface PushTagsStore {
   read: () => Promise<JsonValue>;
   write: (state: PushTagsState) => Promise<void>;
 }
+
+export const createDiskPushTagsStore = (filePath: string): PushTagsStore => ({
+  read: async () => {
+    try {
+      const saved: JsonValue = JSON.parse(await readFile(filePath, 'utf8'));
+      return saved;
+    } catch (error) {
+      if (isRecord(error) && error.code === 'ENOENT') return null;
+      throw error;
+    }
+  },
+  write: async (state) => {
+    await mkdir(dirname(filePath), { recursive: true });
+    await writeFile(filePath, JSON.stringify({ version: 1, ...state }), { encoding: 'utf8', mode: 0o600 });
+  },
+});
 
 export const OPEN_PUSH_TAGS_LIMIT = 500;
 const RECENTLY_CLEARED_TAGS_LIMIT = 20;

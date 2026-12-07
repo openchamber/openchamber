@@ -9,7 +9,7 @@ import { loadAssistContext, newestContentId } from './context.js';
 import { buildAssistPrompt, buildAssistSystemPrompt } from './prompt.js';
 import type { AssistTargets } from './contracts.js';
 import type { createSessionLineage } from '../session-lineage.js';
-import type { TurnEndInput } from '../session-work/runtime.js';
+import type { TurnEndInput, TurnNotificationTargets, TurnNotificationVerdict } from '../session-work/runtime.js';
 import { fittingChars } from '../small-model/input-budget.js';
 import type { describeSmallModel, generateSmallModelText } from '../small-model/index.js';
 
@@ -27,7 +27,7 @@ export interface SessionAssistOptions {
     describeSmallModel: typeof describeSmallModel;
     generateSmallModelText: typeof generateSmallModelText;
   }>;
-  getTargets?: () => AssistTargets;
+  getTargets?: () => AssistTargets & Partial<TurnNotificationTargets>;
   quietMs?: number;
   persistSessionAssist?: ((sessionId: string, directory: string | undefined, assist: SessionAssist | null) => void) | null;
   isSessionArchived?: (sessionId: string) => Promise<boolean>;
@@ -85,6 +85,8 @@ const getSessionAssistTargets = () => {
   return {
     recap: settings.sessionRecapEnabled !== false,
     suggestion: settings.sessionSuggestionEnabled !== false,
+    workDone: settings.notifyOnWorkDone === true,
+    waitingOnYou: settings.notifyOnWaitingOnYou === true,
   };
 };
 
@@ -358,24 +360,37 @@ export const createSessionAssistRuntime = ({
 
   const ALL_FIELDS = { recap: true, suggestion: true };
 
-  const onTurnEnd = (sessionId: string, directory: string) => {
+  const onTurnEnd = (sessionId: string, directory: string, classifyForNotifications: boolean) => {
     clearTimer(sessionId);
     const armedAt = Date.now();
     const enabled = getTargets();
-    if (!enabled.recap && !enabled.suggestion) {
+    const notifications = classifyForNotifications ? {
+      workDone: enabled.workDone === true,
+      waitingOnYou: enabled.waitingOnYou === true,
+    } : null;
+    const classify = notifications && (notifications.workDone || notifications.waitingOnYou);
+    const hasAssist = enabled.recap || enabled.suggestion;
+    if (!hasAssist) {
       gates.delete(sessionId);
       announce(sessionId);
-      return;
+      if (!classify) return;
     }
     if (!evaluateTurn) {
-      armTimer(sessionId, directory, armedAt, ALL_FIELDS);
+      if (hasAssist) armTimer(sessionId, directory, armedAt, ALL_FIELDS);
       return;
     }
     const gate = { armedAt };
-    gates.set(sessionId, gate);
-    announce(sessionId, directory);
-    Promise.resolve()
-      .then(() => evaluateTurn({ sessionId, directory, assist: enabled }))
+    if (hasAssist) {
+      gates.set(sessionId, gate);
+      announce(sessionId, directory);
+    }
+    let verdict: TurnNotificationVerdict | null = null;
+    const input: TurnEndInput = { sessionId, directory, assist: { recap: enabled.recap, suggestion: enabled.suggestion } };
+    if (classify && notifications) {
+      input.notifications = notifications;
+      input.onVerdict = (result) => { verdict = result; };
+    }
+    const evaluated = evaluateTurn(input)
       .catch(() => null)
       .then((allowed) => {
         if (stopped || gates.get(sessionId) !== gate) return;
@@ -383,11 +398,13 @@ export const createSessionAssistRuntime = ({
         const fields = allowed ?? ALL_FIELDS;
         if (fields.recap || fields.suggestion) armTimer(sessionId, directory, armedAt, fields);
         announce(sessionId);
+        return;
       });
+    if (classify) return evaluated.then(() => verdict);
   };
 
   let parkedNoticeLogged = false;
-  const processPayload = (payload: AssistEvent | null | undefined, directoryHint = '') => {
+  const processPayload = (payload: AssistEvent | null | undefined, directoryHint = '', classifyForNotifications = false) => {
     if (stopped) return;
     if (!persistSessionAssist) {
       if (!parkedNoticeLogged) {
@@ -399,7 +416,7 @@ export const createSessionAssistRuntime = ({
     const status = extractSessionStatus(payload);
     if (status) {
       if (status.type === 'idle') {
-        if (lineage?.isChild(status.sessionId) !== true) onTurnEnd(status.sessionId, status.directory || directoryHint);
+        if (lineage?.isChild(status.sessionId) !== true) return onTurnEnd(status.sessionId, status.directory || directoryHint, classifyForNotifications);
       }
       else {
         invalidate(status.sessionId);

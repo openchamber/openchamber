@@ -167,6 +167,8 @@ export const createInitialUIState = (): Pick<UIStore,
   | 'mobileKeepScreenAwake'
   | 'questionsInChat'
   | 'notifyOnCompletion'
+  | 'notifyOnWorkDone'
+  | 'notifyOnWaitingOnYou'
   | 'notifyOnPullRequests'
   | 'notifyOnError'
   | 'notifyOnQuestion'
@@ -400,6 +402,8 @@ export const createInitialUIState = (): Pick<UIStore,
   mobileKeepScreenAwake: 'off',
   questionsInChat: false,
   notifyOnCompletion: true,
+  notifyOnWorkDone: false,
+  notifyOnWaitingOnYou: false,
   notifyOnPullRequests: true,
   notifyOnError: true,
   notifyOnQuestion: true,
@@ -408,6 +412,8 @@ export const createInitialUIState = (): Pick<UIStore,
     error: { ...EMPTY_NOTIFICATION_TEMPLATES.error },
     question: { ...EMPTY_NOTIFICATION_TEMPLATES.question },
     subtask: { ...EMPTY_NOTIFICATION_TEMPLATES.subtask },
+    workDone: { ...EMPTY_NOTIFICATION_TEMPLATES.workDone },
+    waitingOnYou: { ...EMPTY_NOTIFICATION_TEMPLATES.waitingOnYou },
   },
   summarizeLastMessage: false,
   summaryThreshold: 200,

@@ -349,6 +349,24 @@ export const NOTIFICATION_TEXT_BY_LOCALE = {
 
 const DEFAULT_NOTIFICATION_LOCALE = 'en';
 
+const TURN_NOTIFICATION_TITLES = {
+  en: { workDone: 'Work looks done', waitingOnYou: 'Waiting on you' },
+  de: { workDone: 'Die Arbeit scheint fertig', waitingOnYou: 'Der Agent wartet auf dich' },
+  fr: { workDone: 'Le travail semble terminé', waitingOnYou: 'L’agent attend votre réponse' },
+  nl: { workDone: 'Het werk lijkt klaar', waitingOnYou: 'De agent wacht op je' },
+  'zh-CN': { workDone: '工作似乎已完成', waitingOnYou: '智能体正在等你' },
+  'zh-TW': { workDone: '工作似乎已完成', waitingOnYou: '代理程式正在等你' },
+  uk: { workDone: 'Робота, схоже, завершена', waitingOnYou: 'Агент чекає на тебе' },
+  es: { workDone: 'El trabajo parece terminado', waitingOnYou: 'El agente espera tu respuesta' },
+  'pt-BR': { workDone: 'O trabalho parece concluído', waitingOnYou: 'O agente está esperando por você' },
+  ko: { workDone: '작업이 끝난 것 같아요', waitingOnYou: '에이전트가 응답을 기다려요' },
+  pl: { workDone: 'Praca wygląda na zakończoną', waitingOnYou: 'Agent czeka na Ciebie' },
+  ja: { workDone: '作業が完了したようです', waitingOnYou: 'エージェントがあなたの返答を待っています' },
+  tr: { workDone: 'İş tamamlanmış görünüyor', waitingOnYou: 'Ajan yanıtını bekliyor' },
+  ar: { workDone: 'يبدو أن العمل قد انتهى', waitingOnYou: 'الوكيل بانتظار ردّك' },
+  he: { workDone: 'נראה שהעבודה הסתיימה', waitingOnYou: 'הסוכן מחכה לתשובה שלך' },
+} satisfies Record<keyof typeof NOTIFICATION_TEXT_BY_LOCALE, { workDone: string; waitingOnYou: string }>;
+
 const isNotificationLocale = (value: string): value is keyof typeof NOTIFICATION_TEXT_BY_LOCALE =>
   Object.hasOwn(NOTIFICATION_TEXT_BY_LOCALE, value);
 
@@ -373,11 +391,14 @@ export function notificationTexts(locale: string | null | undefined) {
 
 export function defaultNotificationTemplates(locale: string | null | undefined) {
   const texts = notificationTexts(locale);
+  const turnTitles = TURN_NOTIFICATION_TITLES[normalizeNotificationLocale(locale)];
   return {
     completion: { title: texts.readyTitle, message: texts.readyMessage },
     error: { title: texts.errorTitle, message: '{last_message}' },
     question: { title: texts.questionTitle, message: '{last_message}' },
     subtask: { title: texts.readyTitle, message: texts.readyMessage },
+    workDone: { title: turnTitles.workDone, message: '{last_message}' },
+    waitingOnYou: { title: turnTitles.waitingOnYou, message: '{last_message}' },
   };
 }
 

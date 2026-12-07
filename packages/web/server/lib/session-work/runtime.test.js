@@ -419,6 +419,29 @@ describe('session work runtime: a turn ended', () => {
     expect(updateMetadata).toHaveBeenCalledTimes(2);
   });
 
+  it('classifies an opted-in notification with all composer hints off, and expires the verdict at the next turn', async () => {
+    stubOpenCode({ session: { location: { directory: '/home/me/.config/openchamber/chats/my-chat' } } });
+    const { runtime, jev, records } = makeRuntime({
+      settings: { enabled: false, reviewOffer: false },
+      answers: { ...looksDone, waits_reader: { noul: 0.95 } },
+    });
+    const onVerdict = vi.fn();
+    await runtime.evaluateTurnEnd({
+      sessionId: 'ses_1', directory: '/home/me/.config/openchamber/chats/my-chat',
+      assist: { recap: false, suggestion: false },
+      notifications: { workDone: true, waitingOnYou: true },
+      onVerdict,
+    });
+    expect(jev.ask).toHaveBeenCalledTimes(1);
+    expect(jev.ask.mock.calls[0][0].questions).toHaveProperty('waits_reader');
+    expect(onVerdict).toHaveBeenCalledWith(expect.objectContaining({ kind: 'waitingOnYou', messageId: 'msg_a2' }));
+    const [verdict] = onVerdict.mock.calls[0];
+    expect(verdict.isCurrent()).toBe(true);
+    runtime.processPayload(busy);
+    expect(verdict.isCurrent()).toBe(false);
+    expect(records.get('ses_1')).toEqual({});
+  });
+
   it('offers a review at once, and looks done replaces it after the quiet pause', async () => {
     vi.useFakeTimers();
     stubOpenCode();

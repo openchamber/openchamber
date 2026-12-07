@@ -10,6 +10,8 @@ export const EMPTY_NOTIFICATION_TEMPLATES = {
   error: { title: '', message: '' },
   question: { title: '', message: '' },
   subtask: { title: '', message: '' },
+  workDone: { title: '', message: '' },
+  waitingOnYou: { title: '', message: '' },
 } as const;
 
 const isSameTemplateValue = (

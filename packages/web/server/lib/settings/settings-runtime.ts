@@ -80,6 +80,8 @@ const EMPTY_NOTIFICATION_TEMPLATES = {
   error: { title: '', message: '' },
   question: { title: '', message: '' },
   subtask: { title: '', message: '' },
+  workDone: { title: '', message: '' },
+  waitingOnYou: { title: '', message: '' },
 };
 
 const emptyNotificationTemplates = () => Object.fromEntries(
@@ -863,26 +865,20 @@ export const createSettingsRuntime = (deps: SettingsRuntimeDependencies) => {
       next.notifyOnSubtasks = true;
       changed = true;
     }
-    if (!isBoolean(settings.notifyOnCompletion)) {
-      next.notifyOnCompletion = true;
-      changed = true;
-    }
-    if (settings.notifyOnPullRequests !== true && settings.notifyOnPullRequests !== false) {
-      next.notifyOnPullRequests = true;
-      changed = true;
-    }
-    if (!isBoolean(settings.notifyOnError)) {
-      next.notifyOnError = true;
-      changed = true;
-    }
-    if (!isBoolean(settings.notifyOnQuestion)) {
-      next.notifyOnQuestion = true;
+    for (const [key, enabled] of Object.entries({
+      notifyOnCompletion: true, notifyOnPullRequests: true, notifyOnError: true, notifyOnQuestion: true,
+      notifyOnWorkDone: false, notifyOnWaitingOnYou: false,
+    })) {
+      if (isBoolean(settings[key])) continue;
+      next[key] = enabled;
       changed = true;
     }
 
     const { templates, changed: templatesChanged } = normalizeNotificationTemplates(settings.notificationTemplates);
     const wasSeeded = isLegacySeededNotificationTemplates(templates);
-    const nextTemplates = wasSeeded ? emptyNotificationTemplates() : templates;
+    const nextTemplates = wasSeeded
+      ? { ...emptyNotificationTemplates(), workDone: templates.workDone, waitingOnYou: templates.waitingOnYou }
+      : templates;
     if (
       templatesChanged
       || wasSeeded
