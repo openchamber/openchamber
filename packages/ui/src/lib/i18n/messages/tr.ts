@@ -1856,6 +1856,7 @@ export const dict = {
   'planView.actions.implement': 'Uygula',
   'planView.actions.sendToNewSession': 'Yeni session\'a gönder',
   'planView.actions.sendToNewWorktreeSession': 'Yeni worktree session\'ına gönder',
+  'planView.actions.runOnSeveralModels': 'Birden çok modelde çalıştır',
   'planView.actions.copyPlanContents': 'Plan içeriğini kopyala',
   'planView.state.loading': 'Yükleniyor...',
   'diffView.binary.unavailable': 'Bu dosyanın içeriği görüntülenemiyor.',

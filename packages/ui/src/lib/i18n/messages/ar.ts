@@ -1871,6 +1871,7 @@ export const dict: Record<I18nKey, string> = {
   'planView.actions.implement': 'تنفيذ',
   'planView.actions.sendToNewSession': 'إرسال إلى جلسة جديدة',
   'planView.actions.sendToNewWorktreeSession': 'إرسال إلى جلسة جديدة في شجرة عمل (worktree)',
+  'planView.actions.runOnSeveralModels': 'التشغيل على عدة نماذج',
   'planView.actions.copyPlanContents': 'نسخ محتويات الخطة',
   'planView.state.loading': 'جارٍ التحميل…',
   'diffView.binary.unavailable': 'لا يمكن عرض محتوى هذا الملف.',

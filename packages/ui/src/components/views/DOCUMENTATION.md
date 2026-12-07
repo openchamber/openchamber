@@ -161,6 +161,18 @@ stores own durable state and shared caches.
 
 ## Decisions
 
+### Why a plan's run opens the multi-run composer and not its own dialog
+
+Implement's "Run on several models" puts the plan's Implement prompt and
+instructions into the ordinary multi-run composer, in the plan's project, with
+worktrees on. A dialog that launched `createMultiRun` directly would need its
+own model, variant, fusion and setup pickers, a second launcher to keep in step
+with the first. Through the composer the run gets every option a regular run
+has, and the text the lanes receive is visible before launch. The instructions
+travel as typed text rather than a hidden part, so they are also the run's
+title source, the goal objective, and what "Ask another model" replays to a lane
+added later. Phones get no item, since launching a run is off there.
+
 ### Why archive rows mount in batches and not a virtual list
 
 Batching bounds the initial DOM work for hundreds of archives while preserving

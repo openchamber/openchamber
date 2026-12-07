@@ -1939,6 +1939,7 @@ export const dict: Record<I18nKey, string> = {
   "planView.actions.implement": "Implementar",
   "planView.actions.sendToNewSession": "Enviar a nueva sesión",
   "planView.actions.sendToNewWorktreeSession": "Enviar a nueva sesión de worktree",
+  "planView.actions.runOnSeveralModels": "Ejecutar en varios modelos",
   "planView.actions.copyPlanContents": "Copiar contenido del plan",
   "planView.state.loading": "Cargando...",
   "diffView.binary.unavailable": "El contenido de este archivo no puede visualizarse.",

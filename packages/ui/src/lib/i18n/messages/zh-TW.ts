@@ -1966,6 +1966,7 @@ export const dict: Record<I18nKey, string> = {
   'planView.actions.implement': '執行',
   'planView.actions.sendToNewSession': '傳送到新會話',
   'planView.actions.sendToNewWorktreeSession': '傳送到新 worktree 會話',
+  'planView.actions.runOnSeveralModels': '在多個模型上執行',
   'planView.actions.copyPlanContents': '複製計畫內容',
   'planView.state.loading': '載入中...',
   'diffView.binary.unavailable': '該檔案內容無法查看。',

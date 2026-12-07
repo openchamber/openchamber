@@ -44,6 +44,7 @@ import { resolveExecutionForDirectory, type TodoSendExecution } from '@/componen
 import { useMessageTTS } from '@/hooks/useMessageTTS';
 import { toast } from '@/components/ui';
 import { loadMagicPrompts, type MagicPromptSnapshot } from '@/lib/magicPrompts';
+import { openPlanInParallelComposer, renderPlanSendPrompt, type PlanSendAction } from './planSendPrompt';
 import { useI18n } from '@/lib/i18n';
 import { ContextPanelHeaderToolbar } from '@/components/layout/contextPanelHeaderSlot';
 import { useInContextPanelHeader } from '@/components/layout/contextPanelHeaderSlotContext';
@@ -65,7 +66,6 @@ const NO_PROJECT = { id: '', path: '' };
 
 const LEADING_HEADING = /^\s*#\s+.+?(?:\n+|$)/;
 
-type PlanSendAction = 'improve' | 'implement';
 type PlanSendTarget = 'session' | 'worktree';
 
 type PendingPlanSend = {
@@ -142,6 +142,7 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
   const setSessionSwitcherOpen = useUIStore((state) => state.setSessionSwitcherOpen);
   const activeRuntimeKey = React.useSyncExternalStore(subscribeActiveRuntimeKey, getRuntimeKey, getRuntimeKey);
   const { isMobile } = useDeviceInfo();
+  const parallelRunOff = useUIStore((state) => state.isMobile);
   const { currentTheme } = useThemeSystem();
 
   const session = React.useMemo(() => {
@@ -597,28 +598,7 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
           toast.error(t('magicPrompts.toast.loadFailed'), { description: error instanceof Error ? error.message : undefined });
           return;
         }
-        const visiblePrompt = prompts.render(
-          pendingPlanSend.action === 'improve' ? 'plan.improve.visible' : 'plan.implement.visible',
-          {
-            plan_title: sendPromptTitle,
-          },
-        );
-        const instructionsText = prompts.render(
-          pendingPlanSend.action === 'improve' ? 'plan.improve.instructions' : 'plan.implement.instructions',
-          {
-            plan_title: sendPromptTitle,
-            plan_path: planFilePath ?? '',
-          },
-        );
-        const planSubstance = planFilePath
-          ? instructionsText
-          : [
-              instructionsText,
-              '',
-              'The plan is not stored as a file in the repository and has no file path. Its full current contents follow below this note and are the source of truth for the plan. Where the instructions above refer to the plan file, treat the plan as stored in OpenChamber project knowledge (it is edited through the OpenChamber UI): propose plan revisions as plan text in the chat rather than editing a file.',
-              '',
-              content,
-            ].join('\n');
+        const { visiblePrompt, planSubstance } = renderPlanSendPrompt(prompts, pendingPlanSend.action, { title: sendPromptTitle, path: planFilePath, content });
         const syntheticParts = [{ synthetic: true as const, text: planSubstance }];
 
         routeToChat();
@@ -725,6 +705,19 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
     });
   }, [commentText, deleteDraft, editingDraftId, handleCancelComment, handleSaveComment, isDragging, lineSelection, planFileDrafts, planFileLabel, setCommentText, startEdit]);
 
+  const handleRunOnSeveralModels = React.useCallback(async () => {
+    if (!savedPlanProjectRef || !savedPlanId || isManagedChatPlan) return;
+    let prompts: MagicPromptSnapshot;
+    try {
+      prompts = await loadMagicPrompts(savedPlanProjectRef.path);
+    } catch (error) {
+      toast.error(t('magicPrompts.toast.loadFailed'), { description: error instanceof Error ? error.message : undefined });
+      return;
+    }
+    routeToChat();
+    openPlanInParallelComposer(prompts, { title: sendPromptTitle, path: loadedProjectPlanPath, content }, { projectRef: savedPlanProjectRef, planId: savedPlanId });
+  }, [content, isManagedChatPlan, loadedProjectPlanPath, routeToChat, savedPlanId, savedPlanProjectRef, sendPromptTitle, t]);
+
   const sendMenu = (action: 'improve' | 'implement') => (
     <>
       <DropdownMenuItem
@@ -739,6 +732,11 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
       >
         {t('planView.actions.sendToNewWorktreeSession')}
       </DropdownMenuItem>
+      {action === 'implement' && !parallelRunOff ? (
+        <DropdownMenuItem onClick={() => void handleRunOnSeveralModels()} disabled={isManagedChatPlan}>
+          {t('planView.actions.runOnSeveralModels')}
+        </DropdownMenuItem>
+      ) : null}
     </>
   );
 

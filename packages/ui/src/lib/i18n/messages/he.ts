@@ -1870,6 +1870,7 @@ export const dict = {
   'planView.actions.implement': 'יישם',
   'planView.actions.sendToNewSession': 'שלח להפעלה חדשה',
   'planView.actions.sendToNewWorktreeSession': 'שלח להפעלה חדשה בעץ עבודה (worktree)',
+  'planView.actions.runOnSeveralModels': 'הרץ על כמה מודלים',
   'planView.actions.copyPlanContents': 'העתק את תוכן התוכנית',
   'planView.state.loading': 'טוען…',
   'diffView.binary.unavailable': 'אי אפשר להציג את התוכן של הקובץ הזה.',
