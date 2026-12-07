@@ -75,6 +75,25 @@ async function resolveMachineMove(requestedId: string) {
   return destination && { ...destination, key: null };
 }
 
+async function followMachineMove(requestedId: string, moveLookup: number, messageId: string | null) {
+  const isCurrent = captureRuntimeInstance();
+  const destination = await resolveMachineMove(requestedId);
+  if (!destination || !isCurrent() || moveLookup !== moveLookupRevision) return;
+  const current = useSessionUIStore.getState().currentSessionId;
+  if (current !== null && current !== requestedId) return;
+  if (!destination.key) {
+    toast.info(formatMessage(useI18nStore.getState().dictionary, 'machineWork.moved.text', { machine: destination.machine }));
+    return;
+  }
+  if (messageId) requestMessageFocus(destination.sessionId, messageId);
+  redirecting = true;
+  try {
+    await useSessionUIStore.getState().setCurrentSession(destination.sessionId, destination.key, { confirmedDirectory: true });
+  } finally {
+    redirecting = false;
+  }
+}
+
 export async function openSession(sessionId: string, options: SessionOpenOptions = {}): Promise<void> {
   const requestedId = sessionId.trim();
   if (!requestedId) return;
@@ -83,24 +102,7 @@ export async function openSession(sessionId: string, options: SessionOpenOptions
   const listed = useGlobalSessionsStore.getState().entityById.get(requestedId);
   if (!isVSCodeBootstrapPresent() && /^ses_[A-Za-z0-9]{8,64}$/.test(requestedId)
     && (!listed || movedToOf(listed.metadata, requestedId) || options.directory == null)) {
-    const isCurrent = captureRuntimeInstance();
-    const navigation = getAdmissionNavigationRevision();
-    const destination = await resolveMachineMove(requestedId);
-    if (!isCurrent() || moveLookup !== moveLookupRevision || navigation !== getAdmissionNavigationRevision()) return;
-    if (destination) {
-      if (!destination.key) {
-        toast.info(formatMessage(useI18nStore.getState().dictionary, 'machineWork.moved.text', { machine: destination.machine }));
-        return;
-      }
-      if (messageId) requestMessageFocus(destination.sessionId, messageId);
-      redirecting = true;
-      try {
-        await useSessionUIStore.getState().setCurrentSession(destination.sessionId, destination.key, { confirmedDirectory: true });
-      } finally {
-        redirecting = false;
-      }
-      return;
-    }
+    void followMachineMove(requestedId, moveLookup, messageId);
   }
   if (options.requireKnownSession) {
     const selectedBeforeLoad = useSessionUIStore.getState().currentSessionId;

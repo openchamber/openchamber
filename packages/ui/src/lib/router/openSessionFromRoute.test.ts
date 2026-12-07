@@ -108,6 +108,9 @@ describe('openSessionFromRoute', () => {
     });
     try {
       await openSessionLink(original, null);
+      for (let tick = 0; tick < 50 && useSessionUIStore.getState().currentSessionId !== returned; tick += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
       expect(useSessionUIStore.getState().currentSessionId).toBe(returned);
       expect(useSessionUIStore.getState().currentSessionDirectory).toBe(PROJECT_DIR);
     } finally {
