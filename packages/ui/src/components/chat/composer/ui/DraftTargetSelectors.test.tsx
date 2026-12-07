@@ -103,7 +103,7 @@ describe('draft machine targets', () => {
                 recordBody(JSON.parse(String(init?.body)));
                 return answer;
             };
-            const auto = button('Auto');
+            const auto = button('Auto machine selection');
             expect(auto).not.toBeNull();
             await act(async () => { auto?.click(); });
             expect(await requested).toEqual({ directory: '/repo', model: 'test-provider/test-model' });
