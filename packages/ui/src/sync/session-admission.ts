@@ -7,6 +7,7 @@ import { resolveGlobalSessionDirectory, useGlobalSessionsStore } from '@/stores/
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { getAdmissionNavigationRevision, useSessionUIStore } from './session-ui-store';
 import { subscribeGlobalSessionMoves } from './session-moves';
+import { setSessionReadDirectoryResolver } from './session-read-directory';
 import { isSessionDirectoryAdmitted, resolveAdmittedLineageDirectory } from './session-admission-rule';
 import { ensureChatsRootDirectory } from '@/lib/chatDirectories';
 import { isVSCodeRuntime } from '@/lib/desktop';
@@ -75,6 +76,12 @@ export const resolveProjectRefForWorktreeDirectory = (directory: string | null, 
 
 export const withAdmittedLineage = (sessionId: string, directory: string | null): string | null => (
   directory && !isSessionAdmitted(directory) ? admittedLineageDirectory(sessionId) ?? directory : directory
+);
+
+setSessionReadDirectoryResolver(withAdmittedLineage);
+
+export const detachedChildReadDirectory = (parentId: string | null | undefined, directory: string | null): string | null => (
+  parentId && directory && !isSessionAdmitted(directory) ? admittedLineageDirectory(parentId) : null
 );
 
 const ADMISSION_WAIT_MS = 10_000;
@@ -257,12 +264,24 @@ export const subscribeSessionAdmission = (): (() => void) => {
       parked = { id, revision: getAdmissionNavigationRevision() };
     }
   };
+  const followOpenChild = () => {
+    const { currentSessionId, currentSessionDirectory, setCurrentSession } = useSessionUIStore.getState();
+    const record = currentSessionId ? useGlobalSessionsStore.getState().entityById.get(currentSessionId) : null;
+    if (!current() || !currentSessionId || !record?.parentID) return;
+    const directory = withAdmittedLineage(currentSessionId, resolveGlobalSessionDirectory(record));
+    if (directory !== currentSessionDirectory && isSessionAdmitted(directory)) void setCurrentSession(currentSessionId, directory);
+  };
   const stopSessions = useGlobalSessionsStore.subscribe((state, previous) => {
     if (state.entityById !== previous.entityById) gateSelection();
   });
-  const stopProjects = useProjectsStore.subscribe((state, previous) => { if (state.projects !== previous.projects) gateSelection(); });
+  const stopProjects = useProjectsStore.subscribe((state, previous) => {
+    if (state.projects === previous.projects) return;
+    gateSelection();
+    followOpenChild();
+  });
   const stopUI = useSessionUIStore.subscribe((state, previous) => {
     if (state.currentSessionId !== previous.currentSessionId || state.currentSessionDirectory !== previous.currentSessionDirectory || state.availableWorktreesByProject !== previous.availableWorktreesByProject || state.nestedSessionOwners !== previous.nestedSessionOwners) gateSelection();
+    if (state.availableWorktreesByProject !== previous.availableWorktreesByProject) followOpenChild();
   });
   gateSelection();
   return () => {

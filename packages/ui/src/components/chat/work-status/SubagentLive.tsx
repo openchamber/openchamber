@@ -10,6 +10,7 @@ import { formatRetryCountdown, toRetryTargetTimestamp } from '@/lib/retryCountdo
 import { findAnsweringModelKey, findSessionModelKey, limitsForAnsweringModel } from '@/lib/routing/contextWindowLimits';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { findLatestContextFill } from '@/stores/utils/tokenUtils';
+import { sessionReadDirectory } from '@/sync/session-read-directory';
 import { useDirectorySync } from '@/sync/sync-context';
 import type { State } from '@/sync/types';
 import { DEFAULT_CONTEXT_LIMIT } from './contextUsage';
@@ -137,7 +138,7 @@ export const SubagentActivityText: React.FC<{ childId: string; directory: string
 
 export const SubagentContextValue: React.FC<{ child: Session; directory: string | null }> = ({ child, directory }) => {
   const { t } = useI18n();
-  const percent = useSubagentContextPercent(child, child.directory || directory);
+  const percent = useSubagentContextPercent(child, sessionReadDirectory(child.id, child.directory) || directory);
   if (percent === null) return null;
   const rounded = Math.round(percent);
   const tone = subagentContextTone(percent);

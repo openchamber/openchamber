@@ -8,6 +8,16 @@ export type SessionReadDirectorySources = {
   adopt: (sessionID: string, sourceDirectory: string, destinationDirectory: string) => void
 }
 
+type ReadDirectoryResolver = (sessionID: string, directory: string | null) => string | null
+
+let readDirectoryResolver: ReadDirectoryResolver = (_sessionID, directory) => directory
+
+export const setSessionReadDirectoryResolver = (resolver: ReadDirectoryResolver): void => {
+  readDirectoryResolver = resolver
+}
+
+export const sessionReadDirectory: ReadDirectoryResolver = (sessionID, directory) => readDirectoryResolver(sessionID, directory)
+
 export async function resolveSessionReadDirectory(
   sessionID: string,
   fallback: string,
