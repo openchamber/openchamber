@@ -181,6 +181,7 @@ const SessionTabItem: React.FC<{
                     <span className="relative me-1.5 inline-flex size-3.5 shrink-0 items-center justify-center">
                       <SessionProjectIcon
                         directory={resolveGlobalSessionDirectory(tab.session)}
+                        projectID={tab.session.projectID || null}
                         className={cn(!suppressControls && 'group-hover/session-tab:opacity-0 group-has-[:focus-visible]/session-tab:opacity-0')}
                       />
                       {!suppressControls ? (

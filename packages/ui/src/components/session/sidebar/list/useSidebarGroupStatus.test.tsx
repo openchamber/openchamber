@@ -164,6 +164,36 @@ test('unopened groups wait for the global list, expose failure, and settle after
   }
 });
 
+test('every failed folder of a merged group keeps its own status, so one failure does not hide another', async () => {
+  const dom = installHookTestDom();
+  const root = createRoot(dom.container);
+  const manager = new ChildStoreManager();
+  manager.configure({ onBootstrap: () => { throw new Error('list failed'); } });
+  const machine = '/nodes/f0f00f5875a1/srv/app';
+  const merged: ProjectSection[] = [{
+    project: projectSections[0].project,
+    groups: [{ ...projectGroup, folderScopes: [{ scopeKey: '/project', directory: '/project' }, { scopeKey: machine, directory: machine }] }],
+  }];
+  const captured = React.createRef<ReturnType<typeof useSidebarGroupStatus>>();
+  const Harness = () => {
+    captured.current = useSidebarGroupStatus({ childStores: manager, sections: merged, chatGroup: null, canGrantAccess: false });
+    return null;
+  };
+  try {
+    await act(async () => root.render(<Harness />));
+    await act(async () => manager.requestBootstrap({ directory: '/project', priority: 'selected', reason: 'current-directory' }));
+    await act(async () => manager.requestBootstrap({ directory: machine, priority: 'selected', reason: 'current-directory' }));
+    expect(captured.current?.groupStatusByKey.get('project:root')).toEqual({
+      state: 'load-failed', directory: '/project', canGrantAccess: false,
+      others: [{ state: 'load-failed', directory: machine, canGrantAccess: false }],
+    });
+  } finally {
+    await act(async () => root.unmount());
+    manager.disposeAll();
+    dom.restore();
+  }
+});
+
 test('a complete directory does not hide a global failure in an unrelated group', async () => {
   const dom = installHookTestDom();
   const root = createRoot(dom.container);

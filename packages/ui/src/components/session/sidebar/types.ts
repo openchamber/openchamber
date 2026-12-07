@@ -19,8 +19,6 @@ export type SidebarMachineWork = {
   nodeId: string;
   name: string;
   directory: string;
-  worktree: boolean;
-  checkoutDirectory?: string;
 };
 
 export type SessionGroup = {

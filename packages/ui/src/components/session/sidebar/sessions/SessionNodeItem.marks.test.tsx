@@ -284,3 +284,14 @@ test('a one-line row in a zone of a session on another machine carries the machi
   expect(mark?.compareDocumentPosition(host.querySelector('.oc-title-rest') ?? host) ?? 0).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
 });
 
+test('a parent row of a session on another machine keeps its chevron and carries the machine mark after the title', async () => {
+  const props = rowProps({ secondaryMeta: { branchLabel: 'island-sideboard', place: 'machine' } }, '/nodes/f0f00f5875a1/home/exedev/mh-proj');
+  const child = { ...props.node.session, id: 'ses_child', parentID: 'ses_row', title: 'Review' };
+  await render({ ...props, node: { ...props.node, children: [{ session: child, children: [], worktree: null }] } });
+  expect(host.querySelector('[aria-expanded]')).not.toBeNull();
+  const mark = host.querySelector('[aria-label="Machine: island-sideboard"]');
+  expect(mark).not.toBeNull();
+  expect(host.textContent).not.toContain('island-sideboard');
+  expect(mark?.compareDocumentPosition(host.querySelector('.oc-title-rest') ?? host) ?? 0).toBe(Node.DOCUMENT_POSITION_PRECEDING);
+});
+

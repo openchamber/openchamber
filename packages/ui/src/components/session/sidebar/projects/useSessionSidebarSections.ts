@@ -4,6 +4,7 @@ import type { SessionGroup } from '../types';
 import { dedupeSessionsById, normalizePath } from '../utils';
 import type { WorktreeMetadata } from '@/types/worktree';
 import { streamPerfCount } from '@/stores/utils/streamDebug';
+import { getSessionFolderScopes } from '../sessions/sessionFolderIdentity';
 
 type ProjectItem = {
   id: string;
@@ -196,12 +197,7 @@ export const useSessionSidebarSections = (args: Args) => {
       const nonArchivedGroups = section.groups.filter((group) => !group.isArchivedBucket);
       const archivedGroups = section.groups.filter((group) => group.isArchivedBucket);
       const sessions = nonArchivedGroups.flatMap((group) => group.sessions);
-      const folderScopes = nonArchivedGroups
-        .map((group) => ({
-          scopeKey: group.folderScopeKey ?? normalizePath(group.directory ?? null),
-          directory: group.directory ?? null,
-        }))
-        .filter((scope): scope is { scopeKey: string; directory: string | null } => Boolean(scope.scopeKey));
+      const folderScopes = nonArchivedGroups.flatMap((group) => getSessionFolderScopes(group));
       const rootGroup = nonArchivedGroups.find((group) => group.isMain) ?? null;
 
       const flatGroup: SessionGroup = {

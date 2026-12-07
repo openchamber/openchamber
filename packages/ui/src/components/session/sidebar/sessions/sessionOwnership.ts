@@ -277,7 +277,10 @@ export const createSessionOwnershipIndex = (
         && projectByRoot.get(association.projectRoot)?.id === association.projectId
         ? ownerByDirectory.get(association.projectRoot)
         : null;
-      const owner = exactOwner ?? associationOwner ?? resolveFallbackOwner(session, sessionDirectory);
+      const nestedWorktreeOwner = exactOwner?.kind === 'node' && sessionDirectory && machineWorktrees.rootOf(sessionDirectory)
+        ? resolveNodeWorktreeOwner(session, sessionDirectory)
+        : null;
+      const owner = nestedWorktreeOwner ?? exactOwner ?? associationOwner ?? resolveFallbackOwner(session, sessionDirectory);
       if (!owner) continue;
       bySessionId.set(session.id, owner);
       const projectSessions = target.get(owner.projectId);

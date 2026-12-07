@@ -35,6 +35,14 @@ export const unmatchedMachineProjects = (nodes: ReadonlyMap<string, NodeMark>, h
   }))
 );
 
+export const machineCheckoutScopesOf = (nodes: ReadonlyMap<string, NodeMark>, projectPaths: readonly string[], projectRoot: string): string[] => {
+  const hubRoots = new Set(projectPaths.flatMap((path) => normalizePath(path) ?? []));
+  return sortedNodes(nodes).flatMap((node) => node.projects.flatMap((project) => {
+    const key = normalizePath(project.directory);
+    return key && matchSidebarHubProject(project, hubRoots) === projectRoot ? [key] : [];
+  }));
+};
+
 type MachineWorks = {
   worksByProject: Map<string, SidebarMachineWork[]>;
   ownership: SidebarNodeWork[];
@@ -51,7 +59,7 @@ export const machineWorksOf = (nodes: ReadonlyMap<string, NodeMark>, hubRoots: R
       ownership.push({ nodeId: node.id, directory: key, projectDirectory: hubRoot ?? key, worktrees: project.worktrees, chosenWorktrees: project.chosenWorktrees });
       if (!hubRoot) continue;
       const works = worksByProject.get(hubRoot) ?? [];
-      works.push({ nodeId: node.id, name: node.name, directory: key, worktree: false });
+      works.push({ nodeId: node.id, name: node.name, directory: key });
       worksByProject.set(hubRoot, works);
     }
   }

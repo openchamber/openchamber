@@ -424,7 +424,7 @@ describe('useSessionGrouping malformed hierarchy fallbacks', () => {
     expect(grandchildGroups.find((group) => group.worktree)?.sessions).toEqual([]);
   });
 
-  test('lists a machine checkout and its linked worktree under the registered project, without machine-only rows', () => {
+  test('lists machine checkout sessions among the project root sessions and a machine worktree as a worktree beside them', () => {
     const island = 'a1b2c3d4e5f6';
     const machineRoot = `/nodes/${island}/home/me/app`;
     const machineWorktree = `/nodes/${island}/home/me/.wt/app-fix`;
@@ -465,26 +465,36 @@ describe('useSessionGrouping malformed hierarchy fallbacks', () => {
     renderToStaticMarkup(React.createElement(I18nProvider, null, React.createElement(Harness)));
     const groups = state.buildGroupedSessions?.(ownership.sessionsByProject.get(project.id) ?? [], project.normalizedPath, [], null, true) ?? [];
     expect(groups.map((group) => [group.label, group.machine?.name ?? null, collectIds(group.sessions)])).toEqual([
-      ['project root', null, ['local']],
-      ['island', 'island', ['on-island']],
+      ['project root', null, ['local', 'on-island']],
       ['app-fix', 'island', ['island-fix']],
     ]);
+    // The checkout's folders and its load failure belong to the project's root group now.
+    expect(groups[0]?.folderScopes).toEqual([{ scopeKey: '/workspace', directory: '/workspace' }, { scopeKey: machineRoot, directory: machineRoot }]);
     const sections = [{ project, groups }];
     const rowArgs = {
       mode: 'normal', sections, authoritativeSections: sections, chatGroup: null, foldersMap: {},
-      collapsedProjects: new Set<string>(), collapsedFolders: new Set<string>(), collapsedActivities: new Set<string>(),
-      expandedParents: new Set<string>(), visibleCountByContainer: new Map(), pinnedSessionIds: new Set<string>(), sessionOrderIndex: new Map(),
+      machineNodes: new Map([[island, { reach: 'online' as const, serverId: null, name: 'island' }]]),
+      collapsedProjects: new Set<string>(), collapsedFolders: new Set<string>(), collapsedActivities: new Set<string>(), collapsedGroups: new Set<string>(),
+      expandedParents: new Set<string>(), visibleCountByContainer: new Map(), pinnedSessionIds: new Set<string>(),
+      // Newest first: the island session, then the island worktree, then the local session.
+      sessionOrderIndex: new Map([['on-island', 0], ['island-fix', 1], ['local', 2]]),
       groupStatusByKey: new Map(), folderAuthorityByOwner: new Map(), sessionOwnerById: ownership.bySessionId,
       activeProjectId: project.id, singleProjectMode: false, singleProjectId: null, showOnlyMainWorkspace: false, hideDirectoryControls: false,
       projectsCaption: true,
-    } satisfies Omit<SessionSidebarRowModelArgs, 'collapsedGroups'>;
-    const open = buildSessionSidebarRowModel({ ...rowArgs, collapsedGroups: new Set() }).rows;
-    expect(open.flatMap((row) => row.kind === 'project-header' ? [row.section.project.id] : [])).toEqual([project.id]);
-    expect(open.flatMap((row) => row.kind === 'group-header' ? [[row.group.label, row.depth]] : [])).toEqual([['island', 0], ['app-fix', 1]]);
-    expect(open.flatMap((row) => row.kind === 'session' ? [[row.node.session.id, row.depth]] : [])).toEqual([['local', 0], ['on-island', 1], ['island-fix', 2]]);
-    const folded = buildSessionSidebarRowModel({ ...rowArgs, collapsedGroups: new Set([`${project.id}:node:${machineRoot}`]) }).rows;
-    expect(folded.flatMap((row) => row.kind === 'group-header' ? [[row.group.label, row.collapsed]] : [])).toEqual([['island', true]]);
-    expect(folded.flatMap((row) => row.kind === 'session' ? [row.node.session.id] : [])).toEqual(['local']);
+    } satisfies SessionSidebarRowModelArgs;
+    const listed = (rows: ReturnType<typeof buildSessionSidebarRowModel>['rows']) => rows.flatMap((row) => (
+      row.kind === 'group-header' ? [`worktree ${row.group.label} @${row.depth}`]
+        : row.kind === 'session' ? [`${row.node.session.id} @${row.depth}${row.secondaryMeta?.place ? ` ${row.secondaryMeta.place}:${row.secondaryMeta.branchLabel}` : ''}`]
+          : row.kind === 'show-control' ? ['show more'] : []
+    ));
+    expect(listed(buildSessionSidebarRowModel(rowArgs).rows)).toEqual([
+      'on-island @0 machine:island',
+      'worktree app-fix @0',
+      'island-fix @1',
+      'local @0',
+    ]);
+    // The project's own Show more caps machine sessions like any other.
+    expect(listed(buildSessionSidebarRowModel({ ...rowArgs, sessionBatchSize: 1 }).rows)).toEqual(['on-island @0 machine:island', 'show more']);
   });
 });
 

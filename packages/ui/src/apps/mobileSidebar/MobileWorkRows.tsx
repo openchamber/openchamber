@@ -57,7 +57,7 @@ export const MobileWorktreeRow: React.FC<{
   const { t } = useI18n();
   const actions = useMobileSidebarActions();
   const { revealed, renaming } = useMobileRowSwipe(row.key);
-  const work = useWorktreeWork({ group: row.group, projectId: row.projectId, collapsed: row.collapsed, insideMachineCheckout: row.insideMachineCheckout, onNavigate: actions.close });
+  const work = useWorktreeWork({ group: row.group, projectId: row.projectId, collapsed: row.collapsed, onNavigate: actions.close });
   const { worktree, space, spaceName, machineLocation, project, refs, label, secondName, branch, title, inWork, selected, finishing, worktreeRemoving, activityState } = work;
   const guestMarks = useWorkRowGuestMarks({ space: Boolean(space) || Boolean(row.group.machine), projectId: project?.id ?? row.projectId ?? null, projectPath: project?.path ?? null, directory: work.directory, branch });
   const marks = <MobileGuestMarks marks={guestMarks} onOpenRow={() => work.open()} />;

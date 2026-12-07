@@ -34,20 +34,24 @@ export const getWorkFolderOwnerKey = (directory: string): string => `${WORK_FOLD
 
 export const getGroupFolderOwnerKey = (
   projectId: string | null | undefined,
-  group: Pick<SessionGroup, 'isMain' | 'isArchivedBucket' | 'directory' | 'worktree' | 'space'>,
+  group: Pick<SessionGroup, 'isMain' | 'isArchivedBucket' | 'directory' | 'worktree' | 'space' | 'machine'>,
 ): string | null => {
   const directory = normalizePath(group.directory ?? null);
-  return !group.isMain && !group.isArchivedBucket && (group.worktree !== null || group.space) && directory
+  return !group.isMain && !group.isArchivedBucket && (group.worktree !== null || group.space || group.machine) && directory
     ? getWorkFolderOwnerKey(directory)
     : getSessionFolderOwnerKey(projectId, group.directory);
 };
+
+const isMachineCheckoutOwner = (owner: DirectoryOwner): boolean => (
+  owner.kind === 'node' && (!owner.checkoutDirectory || owner.scopeDirectory === owner.checkoutDirectory)
+);
 
 export const resolveSessionFolderOwnerKey = (
   session: Session,
   owner: DirectoryOwner | undefined,
   isRunLane: boolean,
 ): string | null => (
-  owner && owner.kind !== 'project' && !isRunLane
+  owner && owner.kind !== 'project' && !isRunLane && !isMachineCheckoutOwner(owner)
     ? getWorkFolderOwnerKey(owner.scopeDirectory)
     : getAuthoritativeSessionFolderOwnerKey(session, owner)
 );

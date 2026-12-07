@@ -1,5 +1,6 @@
 import React from 'react';
 import { FolderFailureText } from '@/components/session/sidebar/list/FolderFailureText';
+import { useResumeOpenCodeFolder } from '@/components/projects/useOpenCodeTrustPause';
 import { Icon } from '@/components/icon/Icon';
 import { toast } from '@/components/ui';
 import { Button } from '@/components/ui/button';
@@ -239,7 +240,11 @@ export const MobileStatusRow: React.FC<{
   onGrantAccess: () => void;
 }> = ({ row, indent, onRetry, onGrantAccess }) => {
   const { t } = useI18n();
-  const label = row.status.state === 'permission-denied'
+  const resumeFolder = useResumeOpenCodeFolder();
+  const pausedDirectory = row.status.state === 'trust-paused' ? row.status.directory : null;
+  const label = row.status.state === 'trust-paused'
+    ? t('sessions.sidebar.group.empty.trustPaused')
+    : row.status.state === 'permission-denied'
     ? t('sessions.sidebar.group.empty.permissionDenied')
     : row.status.state === 'load-failed'
       ? <FolderFailureText directory={row.status.directory} fallbackKey="sessions.sidebar.group.empty.loadFailed" />
@@ -251,7 +256,8 @@ export const MobileStatusRow: React.FC<{
       {row.status.state === 'loading' ? <Spinner className="size-3" /> : null}
       <span>{label}</span>
       {row.status.canGrantAccess ? <Button variant="link" size="xs" className="h-auto p-0 typography-micro" onClick={onGrantAccess}>{t('sessions.sidebar.group.empty.grantAccess')}</Button> : null}
-      {row.status.state !== 'loading' ? <Button variant="link" size="xs" className="h-auto p-0 typography-micro" onClick={onRetry}>{t('sessions.sidebar.group.empty.retry')}</Button> : null}
+      {pausedDirectory ? <Button variant="link" size="xs" className="h-auto p-0 typography-micro" onClick={() => void resumeFolder(pausedDirectory)}>{t('sessions.sidebar.group.empty.reviewTrust')}</Button> : null}
+      {row.status.state !== 'loading' && !pausedDirectory ? <Button variant="link" size="xs" className="h-auto p-0 typography-micro" onClick={onRetry}>{t('sessions.sidebar.group.empty.retry')}</Button> : null}
     </div>
   );
 };

@@ -93,11 +93,12 @@ export const useSessionGrouping = (args: Args) => {
         if (directory) spaceByDirectory.set(directory, space);
       }
 
-      const machineByDirectory = new Map<string, SidebarMachineWork>();
+      const machineCheckouts = new Set<string>();
       for (const work of (normalizedProjectRoot && !args.isVSCode ? args.machineWorksByProject?.get(normalizedProjectRoot) : undefined) ?? []) {
         const directory = normalizePath(work.directory);
-        if (directory) machineByDirectory.set(directory, work);
+        if (directory) machineCheckouts.add(directory);
       }
+      const machineByDirectory = new Map<string, SidebarMachineWork>();
 
       const getSessionWorktree = (session: Session): WorktreeMetadata | null => {
         const sessionDirectory = normalizePath((session as Session & { directory?: string | null }).directory ?? null);
@@ -172,8 +173,9 @@ export const useSessionGrouping = (args: Args) => {
         if (resolvedScope) {
           if (resolvedScope === normalizedProjectRoot) return normalizedProjectRoot ?? '__project_root__';
           if (resolvedOwner?.kind === 'node' && resolvedOwner.nodeId) {
+            if (resolvedScope === resolvedOwner.checkoutDirectory || machineCheckouts.has(resolvedScope)) return normalizedProjectRoot ?? '__project_root__';
             if (!machineByDirectory.has(resolvedScope)) {
-              machineByDirectory.set(resolvedScope, { nodeId: resolvedOwner.nodeId, name: args.machineNames?.get(resolvedOwner.nodeId) ?? '', directory: resolvedScope, worktree: true, checkoutDirectory: resolvedOwner.checkoutDirectory });
+              machineByDirectory.set(resolvedScope, { nodeId: resolvedOwner.nodeId, name: args.machineNames?.get(resolvedOwner.nodeId) ?? '', directory: resolvedScope });
             }
             return resolvedScope;
           }
@@ -209,6 +211,9 @@ export const useSessionGrouping = (args: Args) => {
         worktree: null,
         directory: normalizedProjectRoot,
         folderScopeKey: normalizedProjectRoot,
+        ...(machineCheckouts.size > 0 && normalizedProjectRoot ? {
+          folderScopes: [normalizedProjectRoot, ...machineCheckouts].map((directory) => ({ scopeKey: directory, directory })),
+        } : {}),
         sessions: groupedNodes.get(rootKey) ?? [],
       }];
 
@@ -297,7 +302,7 @@ export const useSessionGrouping = (args: Args) => {
         const machineName = machine.name || t('sessions.sidebar.grouping.machineUnnamed');
         groups.push({
           id: `node:${directory}`,
-          label: machine.worktree ? formatDirectoryName(machinePathOf(directory), null) || machineName : machineName,
+          label: formatDirectoryName(machinePathOf(directory), null) || machineName,
           branch: null,
           description: null,
           isMain: false,

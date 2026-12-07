@@ -15,7 +15,7 @@ import { getAuthoritativeSessionFolderOwnerKey, getGroupFolderOwnerKey, getSessi
 import type { SessionRowOrderEntry, SessionRowOrderWork } from './sessions/sessionRowOrder';
 import { computeSessionTreeGuides, type SessionTreeGuide } from './sessions/sessionTreeGeometry';
 import { EMPTY_MULTI_RUN_INDEX, type MultiRunIndex, type MultiRunSummary } from '@/lib/multirun/runs';
-import { isGroupWork, isOneWork, worktreeFolderMemberId } from './works/sidebarWorks';
+import { isGroupWork, worktreeFolderMemberId } from './works/sidebarWorks';
 import type { SessionDraft } from '@/stores/useSessionDraftsStore';
 import type { DirectoryOwner } from './sessions/sessionOwnership';
 import type { ConversationResult } from '@/hooks/useConversationSearch';
@@ -61,12 +61,26 @@ export type SessionSidebarGroupStatus = {
   state: 'ready' | 'loading' | 'load-failed' | 'initialization-failed' | 'permission-denied' | 'trust-paused';
   directory: string | null;
   canGrantAccess: boolean;
+  others?: readonly SessionSidebarGroupStatus[];
 };
+
+const statusRowsOf = (status: SessionSidebarGroupStatus): readonly SessionSidebarGroupStatus[] => (
+  status.others && status.others.length > 0 ? [status, ...status.others] : [status]
+);
+
+const statusRowKey = (base: string, status: SessionSidebarGroupStatus): string => (
+  status.directory && status.state !== 'loading' && status.state !== 'ready' ? `${base}:${status.directory}` : base
+);
 
 export type SessionSidebarOwnerAuthority = {
   scopeKeys: readonly string[];
   complete: boolean;
+  incompleteScopeKeys?: readonly string[];
 };
+
+export const canWriteFolderScope = (authority: SessionSidebarOwnerAuthority | undefined, scopeKey: string): boolean => (
+  authority?.complete === true && authority.scopeKeys.includes(scopeKey) && !authority.incompleteScopeKeys?.includes(scopeKey)
+);
 
 type RowBase = { key: string; estimateSize: number; treeGuides?: readonly SessionTreeGuide[] };
 
@@ -75,11 +89,11 @@ export type SessionSidebarRow =
   | (RowBase & { kind: 'project-header'; section: ProjectSection; collapsed: boolean; collapsedNodes?: readonly SessionNode[] })
   | (RowBase & { kind: 'caption'; caption: 'projects' | `section:${string}`; collapsed: boolean; label?: string; preview?: boolean; collapsedNodes?: readonly SessionNode[] })
   | (RowBase & { kind: 'date-header'; day: TimelineDay | null; detailed: boolean })
-  | (RowBase & { kind: 'group-header'; group: SessionGroup; groupKey: string; projectId: string | null; collapsed: boolean; empty: boolean; allSessions: readonly Session[]; collapsedNodes?: readonly SessionNode[]; depth: number; mixed: boolean; detailed: boolean; insideMachineCheckout?: boolean })
+  | (RowBase & { kind: 'group-header'; group: SessionGroup; groupKey: string; projectId: string | null; collapsed: boolean; empty: boolean; allSessions: readonly Session[]; depth: number; mixed: boolean; detailed: boolean })
   | (RowBase & { kind: 'folder-header'; depth: number; group: SessionGroup; folder: SessionFolder; displayName: string; scopeKey: string; scopeDirectory: string | null; ownerKey: string | null; nodes: readonly SessionNode[]; activityNodes: readonly SessionNode[]; projectId: string | null; archived: boolean; collapsed: boolean; empty: boolean; deleteSessions: readonly Session[]; subFolderCount: number; memberCount: number; dropEnabled: boolean; mixed: boolean })
   | (RowBase & { kind: 'session'; node: SessionNode; blockingBadgeSessionScopes?: readonly BlockingBadgeSessionScope[]; depth: number; ownsWork: boolean; projectId: string | null; ownerProjectId: string | null; groupDirectory: string | null; ownerKey: string | null; selectionScopeKey: string | null; archived: boolean; renderContext: SessionSidebarRenderContext; secondaryMeta: SessionSidebarActivityItem['secondaryMeta']; detailed?: boolean; expanded?: boolean; repeat?: boolean })
   | (RowBase & { kind: 'draft'; draft: SessionDraft; depth: number; projectId: string | null; mixed: boolean; detailed: boolean })
-  | (RowBase & { kind: 'remote-session'; remote: RemoteSessionRef; depth: number; mixed: boolean; insideMachineCheckout?: boolean })
+  | (RowBase & { kind: 'remote-session'; remote: RemoteSessionRef; depth: number; mixed: boolean })
   | (RowBase & { kind: 'run'; run: MultiRunSummary; depth: number; laneNodes: readonly SessionNode[]; blockingSessionIds: readonly string[]; projectId: string | null; projectLabel: string | null; groupDirectory: string | null; renderContext: SessionSidebarRenderContext; expansionKey: string; expanded: boolean; detailed: boolean })
   | (RowBase & { kind: 'empty'; emptyKind: 'sidebar' | 'search' | 'archived' | 'section' | 'section-loading' | 'section-failed'; depth?: number })
   | (RowBase & { kind: 'status'; status: SessionSidebarGroupStatus; group: SessionGroup; groupKey: string; depth?: number; flat?: boolean; detailed?: boolean })
@@ -136,7 +150,7 @@ export type SessionSidebarRowModelArgs = {
   detailedZoneRows?: boolean; showSubagentSessions?: boolean;
   foldersMap: SessionFoldersMap;
   remoteSessions?: RemoteSessionsByScope;
-  machineNodes?: ReadonlyMap<string, Pick<NodeMark, 'reach' | 'serverId'>>;
+  machineNodes?: ReadonlyMap<string, Pick<NodeMark, 'reach' | 'serverId'> & { name?: string }>;
   contentSearchResults?: readonly ConversationResult[];
   revealedSearchSections?: ReadonlySet<SearchResultSection>;
   searchSectionsWithMore?: ReadonlySet<SearchResultSection>;
@@ -296,7 +310,7 @@ export const resolveSessionSidebarStickyHeader = (
 };
 
 
-type GroupPlacement = { keyPrefix: string; depth: number; mixed: boolean; foldersOnly?: boolean; zoneScopeKey?: string; insideMachineCheckout?: boolean };
+type GroupPlacement = { keyPrefix: string; depth: number; mixed: boolean; foldersOnly?: boolean; zoneScopeKey?: string };
 const PROJECT_PLACEMENT: GroupPlacement = { keyPrefix: '', depth: 0, mixed: false };
 
 export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): SessionSidebarRowModel => {
@@ -354,8 +368,8 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
     }
     rows.push(Object.freeze(row));
   };
-  const appendRemoteSessions = (refs: readonly RemoteSessionRef[], containerKey: string, depth: number, mixed: boolean, insideMachineCheckout?: boolean): void => {
-    for (const remote of refs) push({ kind: 'remote-session', key: keyFor(`${containerKey}:remote:${remote.id}`), estimateSize: SESSION_ESTIMATE, remote, depth, mixed, insideMachineCheckout });
+  const appendRemoteSessions = (refs: readonly RemoteSessionRef[], containerKey: string, depth: number, mixed: boolean): void => {
+    for (const remote of refs) push({ kind: 'remote-session', key: keyFor(`${containerKey}:remote:${remote.id}`), estimateSize: SESSION_ESTIMATE, remote, depth, mixed });
   };
   const appendFoldedSelection = (
     nodes: readonly SessionNode[],
@@ -536,7 +550,7 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
     const selectionPoolOffset = selectionDescendantIds.length;
     selectionDescendantIds.push(...indexed.preorderIds);
     for (const [id, session] of indexed.sessionsById) sessionById.set(id, session);
-    if (projectId && isOneWork(group) && !selectionWorks.has(groupKey)) selectionWorks.set(groupKey, Object.freeze({ group, projectId }));
+    if (projectId && isGroupWork(group) && !selectionWorks.has(groupKey)) selectionWorks.set(groupKey, Object.freeze({ group, projectId }));
     const ownerKey = getGroupFolderOwnerKey(projectId, group);
     const storedCollapsed = args.collapsedGroups.has(groupKey);
     const contentDepth = hideHeader ? 0 : placement.depth + 1;
@@ -545,10 +559,12 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
     const groupDrafts = args.draftsByGroupKey?.get(groupKey) ?? EMPTY_DRAFTS;
     const detailedWorks = args.detailedZoneRows === true && group.isMain === true && limits?.renderContext !== 'tree-chat';
     const detailedMeta = detailedWorks && group.branch ? { branchLabel: group.branch } : undefined;
-    const insideWork = isOneWork(group);
-    const checkout = group.machine?.worktree === false;
-    const insideMachineCheckout = checkout || placement.insideMachineCheckout;
-    const empty = !checkout && sourceNodes.length === 0
+    const getSecondaryMeta = group.machine ? undefined : (sessionId: string): SessionSidebarActivityItem['secondaryMeta'] => {
+      const nodeId = nodeIdOfLocation(sessionById.get(sessionId)?.directory);
+      return nodeId ? { branchLabel: args.machineNodes?.get(nodeId)?.name || null, place: 'machine' } : detailedMeta ?? null;
+    };
+    const insideWork = isGroupWork(group);
+    const empty = sourceNodes.length === 0
       && groupDrafts.length === 0
       && groupLoaded
       && getSessionFolderScopes(group).every(({ scopeKey }) => (args.foldersMap[scopeKey] ?? EMPTY_FOLDERS).length === 0);
@@ -559,13 +575,9 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
     };
     if (!hideHeader) {
       const allSessions = indexed.preorderIds.flatMap((id) => indexed.sessionsById.get(id) ?? []);
-      const collapsedNodes = checkout && storedCollapsed
-        ? [...sourceNodes, ...listedWorktrees.flatMap(({ group: nested }) => nested.sessions.filter((node) => !isMovedToZone(node.session.id)))]
-        : undefined;
-      if (allSessions.length === 0 && collapsedNodes?.[0]) allSessions.push(collapsedNodes[0].session);
-      const detailed = args.detailedZoneRows === true && isGroupWork(group) && !checkout;
+      const detailed = args.detailedZoneRows === true && isGroupWork(group);
       const estimateSize = detailed ? TIMELINE_SESSION_ESTIMATE : isGroupWork(group) ? SESSION_ESTIMATE : HEADER_ESTIMATE;
-      push({ kind: 'group-header', key: `${rowKeyBase}:header`, estimateSize, group, groupKey, projectId, collapsed: storedCollapsed && !empty, empty, allSessions: Object.freeze(allSessions), collapsedNodes, depth: placement.depth, mixed: placement.mixed, detailed, insideMachineCheckout: placement.insideMachineCheckout });
+      push({ kind: 'group-header', key: `${rowKeyBase}:header`, estimateSize, group, groupKey, projectId, collapsed: storedCollapsed && !empty, empty, allSessions: Object.freeze(allSessions), depth: placement.depth, mixed: placement.mixed, detailed });
     }
     if (storedCollapsed && !empty) {
       if (placement.zoneScopeKey) appendFoldedSelection(sourceNodes, indexed, selectionPoolOffset, placement.zoneScopeKey, group.isArchivedBucket === true);
@@ -648,8 +660,7 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
       const dropEnabled = Boolean(ownerKey)
         && !group.isArchivedBucket
         && !isArchivedFolderScope(entry.scopeKey)
-        && authority?.complete === true
-        && authority.scopeKeys.includes(entry.scopeKey);
+        && canWriteFolderScope(authority, entry.scopeKey);
       push({
         kind: 'folder-header', key: folderKey, estimateSize: HEADER_ESTIMATE, depth: folderDepth, group,
         folder: entry.folder, displayName: entry.folder.name, scopeKey: entry.scopeKey, scopeDirectory: entry.scopeDirectory,
@@ -667,11 +678,11 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
         }
         return;
       }
-      appendSessions({ nodes: listedRoots(entry.nodes, args.showSubagentSessions ?? true), containerKey: folderKey, projectId, groupDirectory: entry.scopeDirectory ?? group.directory, selectionScopeKey: ownerKey, zoneScopeKey: placement.zoneScopeKey, archived: group.isArchivedBucket === true, renderContext: 'project', indexedNodes: indexed, selectionPoolOffset, baseDepth: folderDepth + 1, detailedRoots: detailedWorks, secondaryMeta: detailedMeta, insideWork });
-      appendRemoteSessions(entry.remote, folderKey, folderDepth + 1, false, insideMachineCheckout);
+      appendSessions({ nodes: listedRoots(entry.nodes, args.showSubagentSessions ?? true), containerKey: folderKey, projectId, groupDirectory: entry.scopeDirectory ?? group.directory, selectionScopeKey: ownerKey, zoneScopeKey: placement.zoneScopeKey, archived: group.isArchivedBucket === true, renderContext: 'project', indexedNodes: indexed, selectionPoolOffset, baseDepth: folderDepth + 1, detailedRoots: detailedWorks, secondaryMeta: detailedMeta, getSecondaryMeta, insideWork });
+      appendRemoteSessions(entry.remote, folderKey, folderDepth + 1, false);
       for (const worktree of folderWorktrees) {
         appendGroup(worktree.group, worktree.groupKey, projectId, false, undefined, {
-          keyPrefix: '', depth: folderDepth + 1, mixed: false, zoneScopeKey: placement.zoneScopeKey, insideMachineCheckout,
+          keyPrefix: '', depth: folderDepth + 1, mixed: false, zoneScopeKey: placement.zoneScopeKey,
         });
       }
       for (const child of childFolders.get(identity) ?? []) appendFolder(child, folderDepth + 1);
@@ -700,7 +711,7 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
     let pendingNodes: SessionNode[] = [];
     const flushSessions = (): void => {
       if (pendingNodes.length === 0) return;
-      appendSessions({ nodes: pendingNodes, containerKey: rowKeyBase, projectId, groupDirectory: group.directory, selectionScopeKey: ownerKey, zoneScopeKey: placement.zoneScopeKey, archived: group.isArchivedBucket === true, renderContext: limits?.renderContext ?? 'project', indexedNodes: indexed, selectionPoolOffset, baseDepth: contentDepth, detailedRoots: detailedWorks, secondaryMeta: detailedMeta, insideWork });
+      appendSessions({ nodes: pendingNodes, containerKey: rowKeyBase, projectId, groupDirectory: group.directory, selectionScopeKey: ownerKey, zoneScopeKey: placement.zoneScopeKey, archived: group.isArchivedBucket === true, renderContext: limits?.renderContext ?? 'project', indexedNodes: indexed, selectionPoolOffset, baseDepth: contentDepth, detailedRoots: detailedWorks, secondaryMeta: detailedMeta, getSecondaryMeta, insideWork });
       pendingNodes = [];
     };
     for (const entry of visibleEntries) {
@@ -710,7 +721,7 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
       }
       flushSessions();
       appendGroup(entry.listedWorktree.group, entry.listedWorktree.groupKey, projectId, false, undefined, {
-        keyPrefix: placement.keyPrefix, depth: contentDepth, mixed: placement.mixed, zoneScopeKey: placement.zoneScopeKey, insideMachineCheckout,
+        keyPrefix: placement.keyPrefix, depth: contentDepth, mixed: placement.mixed, zoneScopeKey: placement.zoneScopeKey,
       });
     }
     flushSessions();
@@ -736,11 +747,14 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
       push({ kind: 'show-control', key: `${rowKeyBase}:show`, estimateSize: STATUS_ESTIMATE, more, fewer, hiddenNodes, containerKey: groupKey, currentCount: limitedVisibleCount, requestedCount: requested, increment, depth: contentDepth, flat: false, detailed: detailedWorks });
     }
 
+    const pushStatus = (shown: SessionSidebarGroupStatus): void => {
+      statusRowsOf(shown).forEach((entry) => push({ kind: 'status', key: statusRowKey(`${rowKeyBase}:status`, entry), estimateSize: STATUS_ESTIMATE, status: entry, group, groupKey, depth: contentDepth, detailed: detailedWorks }));
+    };
     if (sourceNodes.length === 0 && visibleFolders.length === 0) {
-      if (status && status.state !== 'ready' && !(limits?.loadingInHeader && status.state === 'loading')) push({ kind: 'status', key: `${rowKeyBase}:status`, estimateSize: STATUS_ESTIMATE, status, group, groupKey, depth: contentDepth, detailed: detailedWorks });
+      if (status && status.state !== 'ready' && !(limits?.loadingInHeader && status.state === 'loading')) pushStatus(status);
       else if (group.isArchivedBucket) push({ kind: 'empty', key: `${rowKeyBase}:empty`, estimateSize: STATUS_ESTIMATE, emptyKind: 'archived', depth: contentDepth });
     } else if (status && status.state !== 'ready' && status.state !== 'loading') {
-      push({ kind: 'status', key: `${rowKeyBase}:status`, estimateSize: STATUS_ESTIMATE, status, group, groupKey, depth: contentDepth, detailed: detailedWorks });
+      pushStatus(status);
     }
   };
 
@@ -976,7 +990,7 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
       ? getSessionFolderScopes(rootGroup).flatMap(({ scopeKey }) => (args.foldersMap[scopeKey] ?? EMPTY_FOLDERS).flatMap((folder) => folder.sessionIds))
       : []);
     for (const descriptor of descriptors) {
-      const memberId = isGroupWork(descriptor.group) && descriptor.group.machine?.worktree !== false ? worktreeFolderMemberId(descriptor.group.directory) : null;
+      const memberId = isGroupWork(descriptor.group) ? worktreeFolderMemberId(descriptor.group.directory) : null;
       if (!memberId || !rootFolderMembers.has(memberId)) continue;
       if (movedGroupKeys.has(descriptor.groupKey)) movedFolderMembers.add(memberId);
       else worktreesByMemberId.set(memberId, { group: descriptor.group, groupKey: descriptor.groupKey });
@@ -1011,27 +1025,16 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
       if (projectCollapsed) continue;
       const worktreesByMemberId = collectFiledWorktrees(descriptors);
       const filedGroupKeys = new Set([...worktreesByMemberId.values()].map((entry) => entry.groupKey));
-      const checkoutWorktrees = new Map<string, WorktreeInFolder[]>();
-      for (const descriptor of descriptors) {
-        const checkout = descriptor.group.machine?.checkoutDirectory;
-        if (!checkout || movedGroupKeys.has(descriptor.groupKey) || filedGroupKeys.has(descriptor.groupKey)) continue;
-        const nested = checkoutWorktrees.get(checkout);
-        const member = { group: descriptor.group, groupKey: descriptor.groupKey };
-        if (nested) nested.push(member);
-        else checkoutWorktrees.set(checkout, [member]);
-      }
       const hasRootGroup = descriptors.some((descriptor) => descriptor.group.isMain);
       const listedWorktrees = hasRootGroup ? descriptors
         .filter((descriptor) => isGroupWork(descriptor.group)
-          && !descriptor.group.machine?.checkoutDirectory && descriptor.group.machine?.worktree !== false
           && !movedGroupKeys.has(descriptor.groupKey) && !filedGroupKeys.has(descriptor.groupKey))
         .map((descriptor): WorktreeInFolder => ({ group: descriptor.group, groupKey: descriptor.groupKey })) : [];
       const listedGroupKeys = new Set(listedWorktrees.map((entry) => entry.groupKey));
       for (const descriptor of descriptors) {
-        if (movedGroupKeys.has(descriptor.groupKey) || filedGroupKeys.has(descriptor.groupKey) || listedGroupKeys.has(descriptor.groupKey) || descriptor.group.machine?.checkoutDirectory) continue;
-        const nested = descriptor.group.machine?.worktree === false ? checkoutWorktrees.get(descriptor.group.machine.directory) : undefined;
+        if (movedGroupKeys.has(descriptor.groupKey) || filedGroupKeys.has(descriptor.groupKey) || listedGroupKeys.has(descriptor.groupKey)) continue;
         appendGroup(descriptor.group, descriptor.groupKey, descriptor.projectId, descriptor.hideGroupLabel, undefined, PROJECT_PLACEMENT,
-          descriptor.group.isMain ? worktreesByMemberId : undefined, descriptor.group.isMain ? listedWorktrees : nested);
+          descriptor.group.isMain ? worktreesByMemberId : undefined, descriptor.group.isMain ? listedWorktrees : undefined);
       }
     }
   };
@@ -1075,16 +1078,19 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
         const listedProjects = new Set(timeEntries.map((entry) => entry.kind === 'session' ? entry.item.projectId : entry.projectId));
         const shown = new Set<string>();
         for (const section of args.sections) {
-          if (listedProjects.has(section.project.id) || excluded?.has(section.project.id)) continue;
+          if (excluded?.has(section.project.id)) continue;
           const mainGroup = section.groups.find((group) => group.isMain);
           if (!mainGroup) continue;
           const groupKey = `${section.project.id}:${mainGroup.id}`;
           const status = args.groupStatusByKey.get(groupKey);
           if (!status || status.state === 'ready') continue;
-          const identity = status.state === 'loading' ? 'loading' : `${status.state}:${status.directory ?? ''}`;
-          if (shown.has(identity)) continue;
-          shown.add(identity);
-          push({ kind: 'status', key: `activity:timeline:status:${groupKey}`, estimateSize: STATUS_ESTIMATE, status, group: mainGroup, groupKey, flat: true });
+          for (const entry of statusRowsOf(status)) {
+            if (entry.state === 'loading' && listedProjects.has(section.project.id)) continue;
+            const identity = entry.state === 'loading' ? 'loading' : `${entry.state}:${entry.directory ?? ''}`;
+            if (shown.has(identity)) continue;
+            shown.add(identity);
+            push({ kind: 'status', key: keyFor(statusRowKey(`activity:timeline:status:${groupKey}`, entry)), estimateSize: STATUS_ESTIMATE, status: entry, group: mainGroup, groupKey, flat: true });
+          }
         }
       }
       return;

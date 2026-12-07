@@ -18,7 +18,7 @@ import { useCollapsedSessionActivityState } from '../sessions/collapsedActivityS
 import { useGroupRefs } from '../projects/useGroupRefs';
 import type { SessionGroup } from '../types';
 import { formatProjectLabel, isPathWithinProject, normalizePath } from '../utils';
-import { isOneWork } from './sidebarWorks';
+import { isGroupWork } from './sidebarWorks';
 import { refreshSpacesJourney, useSpaceTakesNoNewSession } from '@/lib/spaces/spaces-store';
 import { useDirectoryOffline } from '@/lib/locations/liveness';
 import { setSpaceTaskTitle } from '@/lib/spaces/spaces-api';
@@ -57,11 +57,10 @@ type Args = {
   group: SessionGroup;
   projectId: string | null;
   collapsed: boolean;
-  insideMachineCheckout?: boolean;
   onNavigate: () => void;
 };
 
-export function useWorktreeWork({ group, projectId, collapsed, insideMachineCheckout, onNavigate }: Args) {
+export function useWorktreeWork({ group, projectId, collapsed, onNavigate }: Args) {
   const { t } = useI18n();
   const worktree = group.worktree;
   const space = group.space ?? null;
@@ -80,7 +79,7 @@ export function useWorktreeWork({ group, projectId, collapsed, insideMachineChec
   const sessionWorkEnabled = useUIStore((state) => state.sessionWorkEnabled);
   const pinned = worktree?.pinnedAt !== undefined;
   const pinnedInWork = useSessionDisplayStore((state) => state.pinnedInWork);
-  const canBeInWork = sessionWorkEnabled && (!pinned || pinnedInWork) && isOneWork(group);
+  const canBeInWork = sessionWorkEnabled && (!pinned || pinnedInWork) && isGroupWork(group);
   const inWork = canBeInWork && isWorkInWork(sessions);
   const current = useSessionUIStore((state): string | null => {
     if (state.currentSessionId) return sessions.some((session) => session.id === state.currentSessionId) ? CURRENT_SESSION : null;
@@ -106,10 +105,8 @@ export function useWorktreeWork({ group, projectId, collapsed, insideMachineChec
   const leadSession = React.useMemo(() => findWorkLead(group.sessions), [group.sessions]);
   const leadAvatar = getLeadAvatar(leadSession);
   const sessionToOpen = leadSession ?? latestSession;
-  const machineLocation = insideMachineCheckout ? null : machine;
-  const machineWorkTitle = machineLocation?.worktree ? sessionToOpen?.title?.trim() || null : null;
-  const label = machineLocation ? machineWorkTitle ?? group.label : (nameByBranch ? ownName ?? title : title ?? ownName) ?? group.label;
-  const secondName = machineLocation ? (machineLocation.worktree ? machineLocation.name : null) : [title, ownName, sessionToOpen?.title?.trim()].find((name) => name && name !== label) ?? null;
+  const label = machine ? sessionToOpen?.title?.trim() || group.label : (nameByBranch ? ownName ?? title : title ?? ownName) ?? group.label;
+  const secondName = machine ? machine.name : [title, ownName, sessionToOpen?.title?.trim()].find((name) => name && name !== label) ?? null;
   const canRename = machine === null;
   const canNewChat = !spaceTakesNoNewSession && !machineOffline;
 
@@ -225,7 +222,7 @@ export function useWorktreeWork({ group, projectId, collapsed, insideMachineChec
     worktree,
     space,
     spaceName,
-    machineLocation,
+    machineLocation: machine,
     canRename,
     canNewChat,
     directory,

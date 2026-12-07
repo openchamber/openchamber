@@ -57,7 +57,7 @@ import { isCapacitorApp } from '@/lib/platform';
 import { deriveTimelineActivityItems } from '../recent/activitySections';
 import { resolveSidebarSessionLocations, type SidebarSessionLocation } from '../recent/sessionLocation';
 import type { SessionSidebarBlock } from '../sessionSidebarBlocks';
-import { buildSessionSidebarRowModel, PROJECTS_CAPTION_COLLAPSE_KEY, sidebarSectionActivityKey, type SearchResultSection, type SessionSidebarTimelineEntry, type SessionSidebarWorkEntry } from '../sessionSidebarRowModel';
+import { buildSessionSidebarRowModel, PROJECTS_CAPTION_COLLAPSE_KEY, sidebarSectionActivityKey, type SearchResultSection, type SessionSidebarOwnerAuthority, type SessionSidebarTimelineEntry, type SessionSidebarWorkEntry } from '../sessionSidebarRowModel';
 import { useSidebarBlockDragStore } from './blockDrag';
 import { retainSidebarRows } from '../retainSidebarRows';
 import { resolveSidebarSectionMembership, resolveVisibleSidebarSections } from '../sections/sectionMembership';
@@ -67,7 +67,7 @@ import { useSidebarClocks, useSidebarLiveFacts, useSidebarPlanSessions } from '.
 import { useSidebarSectionsUiStore, useSidebarSectionsView } from '../sections/sectionActions';
 import { DEFAULT_PIN_LIST, sidebarSectionReadsLiveState, sidebarSectionReadsPlans, type SidebarWorkFacts } from '@/lib/sidebarSections';
 import { useRemovingWorktreePaths } from '@/lib/worktrees/worktreeRemovalState';
-import { buildSessionRootIndex, buildSidebarWorkIndex, buildWorktreeArchiveAnchors, isFiledInFolder, isGroupWork, orderInWorkWorks, selectInWorkSessions, orderSidebarWorks, type SidebarFolderMembership, type SidebarWorkRef } from '../works/sidebarWorks';
+import { buildFolderMembershipIndex, buildSessionRootIndex, buildSidebarWorkIndex, buildWorktreeArchiveAnchors, isFiledInFolder, isGroupWork, orderInWorkWorks, selectInWorkSessions, orderSidebarWorks, type SidebarWorkRef } from '../works/sidebarWorks';
 import { buildTimelineEntries } from './timelineEntries';
 import { getSessionLifecycleOrderValue } from '@/sync/session-ordering';
 import { useSessionDraftsStore, type SessionDraft } from '@/stores/useSessionDraftsStore';
@@ -600,15 +600,10 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
     return { pinned, work: listed, all: [...unstarted.filter(leads), ...all, ...unstarted.filter((ref) => !leads(ref))] };
   }, [collection.orderedSessions, getTimeOrderedSessions, collection.nestedSessionIds, collection.pinnedSessionIds, customPinSections, customTimeSections, draftPlacement, focusSection, isPinnedWork, liveSpaceIds, openDraftDirectory, openDraftSpaceId, ownership.bySessionId, pinnedInWork, removingWorktreePaths, sessionRootIndex, showPinned, showSubagentSessions, showWork, workIndex, worktreeArchive]);
   const projectIds = React.useMemo(() => new Set(projectSections.map((section) => section.project.id)), [projectSections]);
-  const folderByMember = React.useMemo(() => {
-    const byMember = new Map<string, SidebarFolderMembership>();
-    for (const project of topology.projects) {
-      for (const folder of foldersMap[project.normalizedPath] ?? []) {
-        for (const memberId of folder.sessionIds) byMember.set(memberId, { folderId: folder.id, projectId: project.id });
-      }
-    }
-    return byMember;
-  }, [foldersMap, topology.projects]);
+  const folderByMember = React.useMemo(
+    () => buildFolderMembershipIndex(topology.projects, foldersMap, machineWorks.worksByProject),
+    [foldersMap, machineWorks.worksByProject, topology.projects],
+  );
   const membership = React.useMemo(() => {
     const context = { sessionById: collection.sessionById, childrenMap: collection.childrenMap, runKeyBySessionId, live: liveFacts, planSessionIds, folderByMember };
     const factsByKey = new Map<string, SidebarWorkFacts>();
@@ -1092,7 +1087,7 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
   ]);
   const folderAuthorityByOwner = React.useMemo(() => {
     void bootstrapSnapshot;
-    const nextFolderAuthorityByOwner = new Map<string, { scopeKeys: readonly string[]; complete: boolean }>();
+    const nextFolderAuthorityByOwner = new Map<string, SessionSidebarOwnerAuthority>();
     for (const section of orderedSectionsForRender) {
       for (const group of section.groups) {
         const ownerKey = getGroupFolderOwnerKey(section.project.id, group);
@@ -1100,11 +1095,11 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
         const scopes = getSessionFolderScopes(group);
         const current = nextFolderAuthorityByOwner.get(ownerKey);
         const scopeKeys = [...new Set([...(current?.scopeKeys ?? []), ...scopes.map((scope) => scope.scopeKey)])];
-        const complete = collection.hasAuthoritativeGlobalSessions && scopes.every((scope) => {
+        const incompleteScopeKeys = [...new Set([...(current?.incompleteScopeKeys ?? []), ...scopes.flatMap((scope) => {
           const directory = normalizePath(scope.directory);
-          return !directory || childStores.getBootstrapState(directory) === 'complete';
-        });
-        nextFolderAuthorityByOwner.set(ownerKey, { scopeKeys, complete: (current?.complete ?? true) && complete });
+          return directory && childStores.getBootstrapState(directory) !== 'complete' ? [scope.scopeKey] : [];
+        })])];
+        nextFolderAuthorityByOwner.set(ownerKey, { scopeKeys, complete: collection.hasAuthoritativeGlobalSessions, incompleteScopeKeys });
       }
     }
     if (chatGroup) {

@@ -181,7 +181,7 @@ test('a mark of an extension limited to folders shows only while the row or its 
   expect(drawn()).toEqual([]);
 });
 
-test("a machine's own checkout heads its sessions without work actions, while a machine worktree keeps them", async () => {
+test('a machine worktree reads as its session with work actions and the machine named and marked beside it', async () => {
   const sessionNode = (id: string, directory: string): SessionGroup['sessions'][number] => ({
     // SAFETY: the row reads only ids, folders, times and metadata of its sessions.
     session: { id, title: `Fix login ${id}`, directory, time: { created: 1, updated: 1 } } as SessionGroup['sessions'][number]['session'],
@@ -189,41 +189,29 @@ test("a machine's own checkout heads its sessions without work actions, while a 
     worktree: null,
   });
   const openLabel = () => host.querySelector('[aria-label^="Open "]')?.getAttribute('aria-label');
-  const machineRow = (directory: string, worktreeFolder: boolean, insideMachineCheckout = false) => (
-    <I18nProvider>
-      <WorktreeWorkRow
-        group={{
-          id: `node:${directory}`, label: worktreeFolder ? 'app-fix' : 'island', branch: null, description: null, isMain: false, worktree: null, directory,
-          machine: { nodeId: 'f0f00f5875a1', name: 'island', directory, worktree: worktreeFolder },
-          sessions: [sessionNode('m1', directory), sessionNode('m2', directory)],
-        }}
-        groupKey={`project-a:node:${directory}`} projectId="project-a" depth={0} detailed={false} mixed={false} inPinnedZone={false}
-        collapsed={false} empty={false} insideMachineCheckout={insideMachineCheckout} alwaysShowActions={false} mobileVariant={false} onToggle={noop} setSessionSwitcherOpen={noop}
-      />
-    </I18nProvider>
-  );
+  const directory = '/nodes/f0f00f5875a1/home/me/app-fix';
   const workButtons = () => Array.from(host.querySelectorAll('button')).flatMap((button) => {
     const label = button.getAttribute('aria-label') ?? '';
     return label === 'Track as in work' || label === 'Mark done' ? [label] : [];
   });
 
-  await act(async () => root.render(machineRow('/nodes/f0f00f5875a1/home/me/app', false)));
-  expect(workButtons()).toEqual([]);
-  // The checkout holds many sessions, so it is headed by the machine.
-  expect(openLabel()).toBe('Open island');
-
-  await act(async () => root.render(machineRow('/nodes/f0f00f5875a1/home/me/app-fix', true)));
+  await act(async () => root.render(
+    <I18nProvider>
+      <WorktreeWorkRow
+        group={{
+          id: `node:${directory}`, label: 'app-fix', branch: null, description: null, isMain: false, worktree: null, directory,
+          machine: { nodeId: 'f0f00f5875a1', name: 'island', directory },
+          sessions: [sessionNode('m1', directory), sessionNode('m2', directory)],
+        }}
+        groupKey={`project-a:node:${directory}`} projectId="project-a" depth={0} detailed={false} mixed={false} inPinnedZone={false}
+        collapsed={false} empty={false} alwaysShowActions={false} mobileVariant={false} onToggle={noop} setSessionSwitcherOpen={noop}
+      />
+    </I18nProvider>,
+  ));
   expect(workButtons()).toEqual(['Track as in work']);
   // A worktree is one work: it reads as its session, with the machine named beside it, not as its folder.
   expect(openLabel()).toBe('Open Fix login m1');
   expect(host.textContent).toContain('island');
   expect(host.textContent).not.toContain('app-fix');
   expect(host.querySelector('[aria-label="Machine: island"]')).not.toBeNull();
-
-  await act(async () => root.render(machineRow('/nodes/f0f00f5875a1/home/me/app-fix', true, true)));
-  expect(workButtons()).toEqual(['Track as in work']);
-  expect(openLabel()).toBe('Open app-fix');
-  expect(host.textContent).not.toContain('island');
-  expect(host.querySelector('[aria-label="Machine: island"]')).toBeNull();
-  expect(host.querySelector('use[href="#oc-worktree"]')).not.toBeNull();
 });

@@ -47,23 +47,25 @@ export const useSidebarGroupStatus = ({
     void bootstrapSnapshot;
     const pausedDirectories = new Set(pausedSnapshot ? pausedSnapshot.split('\u0001') : []);
     const statuses = new Map<string, SessionSidebarGroupStatus>();
+    const failureOf = (directory: string): SessionSidebarGroupStatus | null => {
+      const listFailed = childStores.getBootstrapState(directory) === 'failed';
+      if (!listFailed && childStores.getInitializationState(directory) !== 'failed') return null;
+      const failure = listFailed ? childStores.getBootstrapFailure(directory) : childStores.getInitializationFailure(directory);
+      return {
+        state: failure === 'os-permission' ? 'permission-denied' : listFailed ? 'load-failed' : 'initialization-failed',
+        directory,
+        canGrantAccess: failure === 'os-permission' && canGrantAccess,
+      };
+    };
     for (const { key, archived, directories: groupDirectories } of groups) {
-      const pausedDirectory = groupDirectories.find((directory) => pausedDirectories.has(directory));
-      if (pausedDirectory) {
-        statuses.set(key, { state: 'trust-paused', directory: pausedDirectory, canGrantAccess: false });
-        continue;
-      }
-      const failedDirectory = groupDirectories.find((directory) => (
-        childStores.getBootstrapState(directory) === 'failed' || childStores.getInitializationState(directory) === 'failed'
-      ));
-      if (failedDirectory) {
-        const listFailed = childStores.getBootstrapState(failedDirectory) === 'failed';
-        const failure = listFailed ? childStores.getBootstrapFailure(failedDirectory) : childStores.getInitializationFailure(failedDirectory);
-        statuses.set(key, {
-          state: failure === 'os-permission' ? 'permission-denied' : listFailed ? 'load-failed' : 'initialization-failed',
-          directory: failedDirectory,
-          canGrantAccess: failure === 'os-permission' && canGrantAccess,
-        });
+      const problems = [
+        ...groupDirectories.filter((directory) => pausedDirectories.has(directory))
+          .map((directory): SessionSidebarGroupStatus => ({ state: 'trust-paused', directory, canGrantAccess: false })),
+        ...groupDirectories.filter((directory) => !pausedDirectories.has(directory)).flatMap((directory) => failureOf(directory) ?? []),
+      ];
+      const [first, ...others] = problems;
+      if (first) {
+        statuses.set(key, others.length > 0 ? { ...first, others } : first);
       } else {
         const complete = hasLoadedGlobalSessions || (!archived && groupDirectories.length > 0
           && groupDirectories.every((directory) => childStores.getBootstrapState(directory) === 'complete'));

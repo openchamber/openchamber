@@ -247,9 +247,12 @@ mark it with the container icon the space's group carries, never with the
 branch icon. A session on another machine has the machine's name there and
 `place: 'machine'`, marked with the computer icon; the place comes from the
 session's own folder. A one-line zone row has no second line
-for the name, so the place icon sits in the row's lead slot (where a chevron or
-a lead's avatar would sit, which win over it), named in its tooltip ("Machine:
-<name>"). The phone lists the same rows (see The phone). VS Code excludes
+for the name, so the place icon sits in the row's lead slot, named in its
+tooltip ("Machine: <name>"). A chevron or a lead's avatar wins the lead slot;
+the place icon then moves to the row's end marks, so it never disappears. A
+two-line row shows the icon without the machine's name as text. The phone shows
+the same icon among a one-line row's end marks. The phone lists the same rows
+(see The phone). VS Code excludes
 worktrees and, when a workspace folder is open, managed Chats. Empty VS Code
 windows show Chats. Folder windows retain their workspace-scoped grouped list
 and inline archived buckets. In empty windows the archived toggle shows a Chats
@@ -2120,33 +2123,56 @@ group order reads those ranks too.
 
 ## Machines
 
-The Projects tree lists only registered projects. A matching machine checkout has
-an "On <machine>" group under its project, even before it has sessions. If the
-preferred hub checkout is gone, the first registered match in the machine mark
-owns the group. A checkout without a registered match has no project or group
-row. It remains visible in Settings → Machines.
+The Projects tree lists only registered projects. Sessions of a matching machine
+checkout are ordinary rows of their project's root group, ordered by time with
+the local sessions and capped by the same Show more. If the preferred hub
+checkout is gone, the first registered match in the machine mark owns the
+sessions. A checkout without a registered match has no project or row. It
+remains visible in Settings → Machines.
 
-The group is a disclosure, so using its header keeps the current conversation
-and draft. Its root sessions still count as individual works in In work and the
-time list. Linked worktree works keep their identity and display inside the
-checkout group in the project tree. The checkout header names the machine;
-worktrees and sessions under it use their usual row marks. When a worktree or
-session appears outside the checkout, its row can name and mark the machine.
-Ownership prefers the checkout the machine
-lists the worktree under and then uses an unambiguous project id learned from
-sessions on that machine. Each session retains its own directory for requests.
+The root group's folder scopes include every matched checkout next to the
+project root (`folderScopes`), so the checkout's folders, its filed sessions
+from other machines and its failure line ("Can't open this folder on
+<machine>") show under the project. Each failed or paused folder of a group
+keeps its own status row and Retry (`others` on the group status), so one
+folder's failure never hides another's. A checkout session's folder owner is
+the project (`resolveSessionFolderOwnerKey`), so it files into the project's
+folders; a machine worktree and its sessions own `work:<directory>`. Filing
+needs only the folder scopes the move changes to have loaded
+(`incompleteScopeKeys`, `canWriteFolderScope`): an unopened checkout blocks a
+move into or out of its own folders, never one between two local folders. The
+session menu's Move to folder reads and clears the same project scopes,
+checkouts included. A worktree
+the machine lists inside the checkout folder keeps its own group, while any
+other sub-folder of the checkout stays with the checkout. Each machine session row carries the server
+icon with the machine named in its tooltip, never as visible text (`place:
+'machine'` from the session's own folder; see the place mark above). A machine
+worktree is an ordinary worktree group, ranked among the local worktrees; its
+header carries the server icon and names the machine, and its sessions carry no
+mark of their own. Ownership prefers the checkout the machine lists the
+worktree under and then uses an unambiguous project id learned from sessions on
+that machine. Each session retains its own directory for requests.
 
 A session of another server (a space or a machine) is always a known session
 of the sidebar list (`list/sessionCollection.ts` asks `upstreamKeyOf`): its
 folder is never a registered project of this computer, so the registered-folder
 filter would otherwise drop every machine session before ownership sees it.
 
-A machine that is offline keeps the checkout label with an offline suffix and
-uses the existing read-only session behavior. VS Code shows no machine groups.
+A machine that is offline uses the existing read-only session behavior. VS Code
+shows no machine sessions or groups.
 
-### Why Settings opens the group in the project tree
+### Why machine sessions join the project's root group and not an "On <machine>" group
 
-The action locates a checkout rather than choosing a session. It shows the
-project tree, unfolds the checkout and its ancestors, and scrolls the shared
-sidebar list to the header without selecting a session or opening a draft.
+A separate checkout group per machine split one project's recent work across
+blocks with their own limits, so the newest session could sit below older ones
+and a busy machine pushed local sessions down. In the root group every session
+ranks by time and Show more caps them together; the server icon on each row
+keeps the machine visible.
+
+### Why Settings opens the project in the project tree
+
+The action locates a checkout rather than choosing a session. Its sessions live
+in the project's root group, so it shows the project tree, unfolds the project
+and its section, and scrolls the shared sidebar list to the project header
+without selecting a session or opening a draft.
 

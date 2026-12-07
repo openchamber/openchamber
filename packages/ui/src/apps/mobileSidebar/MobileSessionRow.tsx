@@ -145,6 +145,9 @@ export const MobileSessionRow: React.FC<{
     </span>
   ) : null);
   const place = row.secondaryMeta?.place ?? null;
+  const machineMark = place === 'machine'
+    ? <Icon name="server" className="size-3.5 shrink-0 text-muted-foreground" aria-hidden={false} role="img" aria-label={branch ? t('sessions.sidebar.group.machineNamed', { machine: branch }) : t('sessions.sidebar.group.machine')} />
+    : null;
   const projectRoot = useProjectsStore(React.useCallback(
     (state) => (row.projectId ? state.projects.find((entry) => entry.id === row.projectId)?.path ?? null : null),
     [row.projectId],
@@ -244,7 +247,7 @@ export const MobileSessionRow: React.FC<{
       <MobileProjectIcon project={project} size="xs" />
       {projectNamed ? <TimelineProjectName project={project} separated={false} /> : null}
     </> : null;
-    const hasSecondLine = Boolean(project || branch || getSessionGoal(session) || primaryRef || waitingOnUser);
+    const hasSecondLine = Boolean(project || branch || machineMark || getSessionGoal(session) || primaryRef || waitingOnUser);
     content = (
       <MobileTwoLineLayout
         indent={geometry.detailedLeft(depth)}
@@ -262,10 +265,11 @@ export const MobileSessionRow: React.FC<{
             {timeSlot}
           </>}
         secondLine={hasSecondLine ? <>
+          {machineMark}
           {lead}
-          {branch ? <>
+          {place === 'machine' ? null : branch ? <>
             {place
-              ? <Icon name={rowPlaceIcon(place)} className="size-3.5 shrink-0" aria-hidden={false} role="img" aria-label={place === 'space' ? t('sessions.sidebar.group.space') : t('sessions.sidebar.group.machine')} />
+              ? <Icon name={rowPlaceIcon(place)} className="size-3.5 shrink-0" aria-hidden={false} role="img" aria-label={t('sessions.sidebar.group.space')} />
               : <Icon name="git-branch" className="size-3.5 shrink-0" />}
             <span className="block min-w-0 truncate typography-micro">{branch}</span>
           </> : null}
@@ -300,6 +304,7 @@ export const MobileSessionRow: React.FC<{
           {doneHint}
           <MobileSessionGoalGlyph session={session} />
           {refMark(false)}
+          {machineMark}
           {marks}
           {pendingBadgeButtons ? null : <MobileSessionPendingBadges {...pendingRequests} />}
           {pinMarker}

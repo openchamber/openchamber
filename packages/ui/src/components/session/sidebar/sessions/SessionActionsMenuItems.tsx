@@ -55,6 +55,7 @@ import {
 } from '../sessionWorktreeMenu';
 import { normalizePath } from '../utils';
 import { getWorkFolderScope } from './sessionFolderIdentity';
+import { machineCheckoutScopesOf as machineCheckoutScopesOfNodes } from '../list/machineProjects';
 import { canShowSessionWorktreeMenu, getSessionWorktreeMenuDisabled } from './sessionNodeItemUtils';
 import { collectSessionMoveDescendants } from './sessionSubtreeActions';
 import { HandToLeadMenu, LeadAppearanceMenuItem } from './HandToLeadMenu';
@@ -337,6 +338,10 @@ export function SessionActionsMenuItems({
     );
   };
 
+  const machineCheckoutScopesOf = (projectRoot: string): string[] => (
+    machineCheckoutScopesOfNodes(useNodesStore.getState().nodes, useProjectsStore.getState().projects.map((entry) => entry.path), projectRoot)
+  );
+
   const renderFolderMenu = (placement: SessionMenuFolders, sessionDirectory: string) => {
     const workScope = getWorkFolderScope(placement.ownerKey);
     const scopes: string[] = [];
@@ -349,8 +354,10 @@ export function SessionActionsMenuItems({
       : undefined;
     const projectRoot = normalizePath(project?.path ?? null);
     if (workScope) pushScope(workScope);
-    else if (projectRoot) pushScope(projectRoot);
-    else {
+    else if (projectRoot) {
+      pushScope(projectRoot);
+      machineCheckoutScopesOf(projectRoot).forEach(pushScope);
+    } else {
       pushScope(getChatsRootFromDirectory(sessionDirectory));
       pushScope(sessionDirectory);
     }

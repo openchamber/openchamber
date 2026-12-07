@@ -1,4 +1,4 @@
-import type { SessionSidebarFolderTarget, SessionSidebarOwnerAuthority, SessionSidebarRow } from '../sessionSidebarRowModel';
+import { canWriteFolderScope, type SessionSidebarFolderTarget, type SessionSidebarOwnerAuthority, type SessionSidebarRow } from '../sessionSidebarRowModel';
 import { getSessionDragId, getSessionFolderDropId } from '../sessions/sessionFolderIdentity';
 
 type ApplySessionFolderDropArgs = {
@@ -6,6 +6,7 @@ type ApplySessionFolderDropArgs = {
   sessionOwnerKey: string | null;
   target: SessionSidebarFolderTarget | undefined;
   authority: SessionSidebarOwnerAuthority | undefined;
+  filedScopeKeys: readonly string[];
   removeSessionFromFolder: (scopeKey: string, sessionId: string) => void;
   addSessionToFolder: (scopeKey: string, folderId: string, sessionId: string) => void;
 };
@@ -36,15 +37,16 @@ export const applySessionFolderDrop = ({
   sessionOwnerKey,
   target,
   authority,
+  filedScopeKeys,
   removeSessionFromFolder,
   addSessionToFolder,
 }: ApplySessionFolderDropArgs): boolean => {
-  if (!sessionOwnerKey || target?.ownerKey !== sessionOwnerKey || !target.enabled || authority?.complete !== true) {
+  if (!sessionOwnerKey || target?.ownerKey !== sessionOwnerKey || !target.enabled || !authority || !canWriteFolderScope(authority, target.scopeKey)) {
     return false;
   }
-  for (const scopeKey of authority.scopeKeys) {
-    if (scopeKey !== target.scopeKey) removeSessionFromFolder(scopeKey, sessionId);
-  }
+  const leftScopeKeys = authority.scopeKeys.filter((scopeKey) => scopeKey !== target.scopeKey && filedScopeKeys.includes(scopeKey));
+  if (!leftScopeKeys.every((scopeKey) => canWriteFolderScope(authority, scopeKey))) return false;
+  for (const scopeKey of leftScopeKeys) removeSessionFromFolder(scopeKey, sessionId);
   addSessionToFolder(target.scopeKey, target.folderId, sessionId);
   return true;
 };

@@ -59,6 +59,7 @@ describe('session folder drop authority', () => {
       sessionOwnerKey: source?.ownerKey ?? null,
       target: currentTarget,
       authority: { scopeKeys: ['/project-b', folder.scopeKey], complete: true },
+      filedScopeKeys: ['/project-b'],
       removeSessionFromFolder: (scope, id) => writes.push(`remove:${scope}:${id}`),
       addSessionToFolder: (scope, folderId, id) => writes.push(`add:${scope}:${folderId}:${id}`),
     });
@@ -68,6 +69,24 @@ describe('session folder drop authority', () => {
       'remove:/project-b:child-b',
       `add:${folder.scopeKey}:${folder.folderId}:child-b`,
     ]);
+  });
+
+  test('a folder whose list has not loaded blocks only the moves that change it', () => {
+    const folder = target('project-b');
+    const machine = '/nodes/f0f00f5875a1/srv/app';
+    const move = (filedScopeKeys: string[]) => {
+      const writes: string[] = [];
+      const applied = applySessionFolderDrop({
+        sessionId: 'child-b', sessionOwnerKey: 'project-b', target: folder,
+        authority: { scopeKeys: ['/project-b', folder.scopeKey, machine], complete: true, incompleteScopeKeys: [machine] },
+        filedScopeKeys,
+        removeSessionFromFolder: (scope, id) => writes.push(`remove:${scope}:${id}`),
+        addSessionToFolder: (scope, folderId, id) => writes.push(`add:${scope}:${folderId}:${id}`),
+      });
+      return { applied, writes };
+    };
+    expect(move(['/project-b'])).toEqual({ applied: true, writes: ['remove:/project-b:child-b', `add:${folder.scopeKey}:${folder.folderId}:child-b`] });
+    expect(move([machine])).toEqual({ applied: false, writes: [] });
   });
 
   test('rejects a forged owner claim even when it matches the target', () => {
@@ -80,6 +99,7 @@ describe('session folder drop authority', () => {
       sessionOwnerKey: source?.ownerKey ?? null,
       target: claimedTarget,
       authority: { scopeKeys: ['/project-b'], complete: true },
+      filedScopeKeys: [],
       removeSessionFromFolder: (scope) => writes.push(`remove:${scope}`),
       addSessionToFolder: (scope) => writes.push(`add:${scope}`),
     });

@@ -4,7 +4,7 @@ import type { SessionGroup, SessionNode } from './types';
 import type { ProjectSection } from './projects/sessionProjectRender';
 import { getWorkFolderOwnerKey } from './sessions/sessionFolderIdentity';
 import type { SessionSidebarBlock } from './sessionSidebarBlocks';
-import { buildSessionSidebarRowModel, resolveSessionSidebarStickyHeader, runExpansionKey, type SessionSidebarActivityItem, type SessionSidebarRowModelArgs, type SessionSidebarTimelineEntry, type SessionSidebarWorkEntry } from './sessionSidebarRowModel';
+import { buildSessionSidebarRowModel, resolveSessionSidebarStickyHeader, runExpansionKey, type SessionSidebarActivityItem, type SessionSidebarGroupStatus, type SessionSidebarRowModelArgs, type SessionSidebarTimelineEntry, type SessionSidebarWorkEntry } from './sessionSidebarRowModel';
 import { deriveSessionRowBulkSelectAll } from './sessions/sessionRowOrder';
 import { buildMultiRunIndex } from '@/lib/multirun/runs';
 import { withMultiRunMembership } from '@/lib/multirun/identity';
@@ -579,6 +579,37 @@ describe('buildSessionSidebarRowModel', () => {
     }
   });
 
+  test('each failed folder of a project gets its own status row, in the project and in the list by time', () => {
+    const machine = '/nodes/f0f00f5875a1/srv/app';
+    const failed = { state: 'load-failed' as const, directory: '/repo', canGrantAccess: false, others: [{ state: 'initialization-failed' as const, directory: machine, canGrantAccess: false }] };
+    for (const retained of [false, true]) {
+      const input = args([project([group(retained ? [node('retained')] : [])])]);
+      input.groupStatusByKey = new Map([['project-a:main', failed]]);
+      const statuses = (rows: ReturnType<typeof buildSessionSidebarRowModel>['rows']) => rows.flatMap((row) => (row.kind === 'status' ? [`${row.status.state}:${row.status.directory}`] : []));
+      expect(statuses(buildSessionSidebarRowModel(input).rows)).toEqual(['load-failed:/repo', `initialization-failed:${machine}`]);
+      if (!retained) expect(statuses(buildSessionSidebarRowModel({ ...input, timeEntries: [] }).rows)).toEqual(['load-failed:/repo', `initialization-failed:${machine}`]);
+    }
+  });
+
+  test("a folder's status row keeps its key when another folder's failure clears", () => {
+    const machine = '/nodes/f0f00f5875a1/srv/app';
+    const machineFailure = { state: 'initialization-failed' as const, directory: machine, canGrantAccess: false };
+    const input = args([project([group([node('retained')])])]);
+    const keyOf = (status: SessionSidebarGroupStatus) => buildSessionSidebarRowModel({ ...input, groupStatusByKey: new Map([['project-a:main', status]]) })
+      .rows.find((row) => row.kind === 'status' && row.status.directory === machine)?.key;
+    expect(keyOf({ state: 'load-failed', directory: '/repo', canGrantAccess: false, others: [machineFailure] })).toBe(keyOf(machineFailure));
+  });
+
+  test('the list by time keeps a listed project\'s folder failures and drops only its loading row', () => {
+    const machine = '/nodes/f0f00f5875a1/srv/app';
+    const input = args([project([group([node('listed')])])]);
+    input.timeEntries = undatedTimeline(sessionWorks([timelineItem('listed')]));
+    const statuses = (status: SessionSidebarGroupStatus) => buildSessionSidebarRowModel({ ...input, groupStatusByKey: new Map([['project-a:main', status]]) })
+      .rows.flatMap((row) => (row.kind === 'status' ? [`${row.status.state}:${row.status.directory}`] : []));
+    expect(statuses({ state: 'loading', directory: null, canGrantAccess: false })).toEqual([]);
+    expect(statuses({ state: 'trust-paused', directory: machine, canGrantAccess: false })).toEqual([`trust-paused:${machine}`]);
+  });
+
   test('Chats failure stays visible beside retained sessions', () => {
     const input = args([]);
     input.chatGroup = group([node('retained-chat')], { id: 'managed-chats' });
@@ -849,19 +880,19 @@ describe('buildSessionSidebarRowModel', () => {
       ]);
     });
 
-    test("each root session in a machine's own checkout owns its work, while a machine worktree's sessions do not", () => {
+    test("a machine checkout's sessions are root sessions marked with the machine, and a machine worktree is listed like any worktree", () => {
       const checkout = '/nodes/f0f00f5875a1/home/me/app';
-      const machineGroup = (id: string, directory: string, worktreeFolder: boolean, sessions: SessionNode[]) => group(sessions, {
-        id, label: 'island', isMain: false, directory, folderScopeKey: directory,
-        machine: {
-          nodeId: 'f0f00f5875a1', name: 'island', directory, worktree: worktreeFolder,
-          // The ownership index supplies the parent checkout so its linked worktree nests under it.
-          checkoutDirectory: worktreeFolder ? checkout : undefined,
-        },
+      const onMachine = (id: string, children: SessionNode[] = [], directory = checkout): SessionNode => ({ ...node(id, children), session: { ...session(id), directory } });
+      const machineWorktree = group([onMachine('t1', [], `${checkout}-fix`)], {
+        id: `node:${checkout}-fix`, label: 'app-fix', isMain: false, directory: `${checkout}-fix`, folderScopeKey: `${checkout}-fix`,
+        machine: { nodeId: 'f0f00f5875a1', name: 'island', directory: `${checkout}-fix` },
       });
-      const checkoutGroup = machineGroup(`node:${checkout}`, checkout, false, [node('m1', [node('m1-child')]), node('m2')]);
-      const machineWorktree = machineGroup(`node:${checkout}-fix`, `${checkout}-fix`, true, [node('t1')]);
-      const input = args([project([group([]), checkoutGroup, machineWorktree])]);
+      const root = group([node('local'), onMachine('m1', [onMachine('m1-child')]), onMachine('m2')], {
+        folderScopes: [{ scopeKey: '/repo', directory: '/repo' }, { scopeKey: checkout, directory: checkout }],
+      });
+      const input = args([project([root, machineWorktree])]);
+      input.machineNodes = new Map([['f0f00f5875a1', { reach: 'online', serverId: 'server-island', name: 'island' }]]);
+      input.sessionOrderIndex = new Map([['m1', 0], ['t1', 1], ['local', 2], ['m2', 3]]);
       input.expandedParents = new Set(['project:active:m1']);
       input.foldersMap = { [checkout]: [{ id: 'remote-folder', name: 'Remote folder', createdAt: 1, sessionIds: ['uncached'] }] };
       input.remoteSessions = new Map([[checkout, new Map([['uncached', {
@@ -869,34 +900,56 @@ describe('buildSessionSidebarRowModel', () => {
       }]])]]);
 
       const model = buildSessionSidebarRowModel(input);
-      expect(model.rows.flatMap((row) => row.kind === 'group-header' ? [[row.group.id, row.depth, Boolean(row.insideMachineCheckout)]] : [])).toEqual([
-        [checkoutGroup.id, 0, false],
-        [machineWorktree.id, 1, true],
+      expect(model.rows.flatMap((row) => {
+        if (row.kind === 'folder-header') return [`folder ${row.displayName} @${row.depth}`];
+        if (row.kind === 'remote-session') return [`remote ${row.remote.id} @${row.depth}`];
+        if (row.kind === 'group-header') return [`worktree ${row.group.label} @${row.depth}`];
+        if (row.kind !== 'session') return [];
+        const place = row.secondaryMeta?.place ? ` ${row.secondaryMeta.place}:${row.secondaryMeta.branchLabel}` : '';
+        return [`${row.node.session.id} @${row.depth} owns:${row.ownsWork}${place}`];
+      })).toEqual([
+        'folder Remote folder @0',
+        'remote uncached @1',
+        'm1 @0 owns:true machine:island',
+        'm1-child @1 owns:false machine:island',
+        'worktree app-fix @0',
+        't1 @1 owns:false',
+        'local @0 owns:true',
+        'm2 @0 owns:true machine:island',
       ]);
-      const owners = model.rows.flatMap((row) => (
-        row.kind === 'session' ? [`${row.node.session.id}:${row.ownsWork}`] : []
-      ));
-      expect(owners).toEqual(['m1:true', 'm1-child:false', 'm2:true', 't1:false']);
-      expect(model.rows.flatMap((row) => row.kind === 'session' ? [row.secondaryMeta?.place ?? null] : [])).toEqual([null, null, null, null]);
-      expect(model.rows.find((row) => row.kind === 'remote-session')).toMatchObject({
-        insideMachineCheckout: true,
-        remote: { id: 'uncached' },
-      });
       expect(model.selectionWorks.map((entry) => entry.group.id)).toEqual([machineWorktree.id]);
+
+      // A checkout session belongs to the project's folders, so it can be dropped into the checkout's folder; a machine worktree's session keeps its worktree.
+      const owner = { projectId: 'project-a', projectRoot: '/repo', kind: 'node' as const, nodeId: 'f0f00f5875a1' };
+      input.sessionOwnerById = new Map([
+        ['m1', { ...owner, scopeDirectory: checkout }],
+        ['t1', { ...owner, scopeDirectory: `${checkout}-fix`, checkoutDirectory: checkout }],
+      ]);
+      input.folderAuthorityByOwner = new Map([['project-a', { scopeKeys: ['/repo', checkout], complete: true }]]);
+      const owned = buildSessionSidebarRowModel(input);
+      const ownerOf = (id: string) => owned.rows.find((row) => row.kind === 'session' && row.node.session.id === id);
+      expect(ownerOf('m1')).toMatchObject({ ownerKey: 'project-a' });
+      expect(ownerOf('t1')).toMatchObject({ ownerKey: getWorkFolderOwnerKey(`${checkout}-fix`) });
+      expect(owned.folderDropTargets).toMatchObject([{ scopeKey: checkout, folderId: 'remote-folder', ownerKey: 'project-a', enabled: true }]);
+      const unopenedCheckout = buildSessionSidebarRowModel({
+        ...input,
+        foldersMap: { ...input.foldersMap, '/repo': [{ id: 'local-folder', name: 'Local folder', createdAt: 1, sessionIds: [] }] },
+        folderAuthorityByOwner: new Map([['project-a', { scopeKeys: ['/repo', checkout], complete: true, incompleteScopeKeys: [checkout] }]]),
+      });
+      expect(unopenedCheckout.folderDropTargets.map((target) => [target.folderId, target.enabled])).toEqual([['local-folder', true], ['remote-folder', false]]);
 
       const outside = buildSessionSidebarRowModel({
         ...input,
         foldersMap: { ...input.foldersMap, '/repo': [{ id: 'folder', name: 'Folder', createdAt: 1, sessionIds: [`worktree:${machineWorktree.directory}`] }] },
         pinnedWorktrees: [{ kind: 'group', group: machineWorktree, groupKey: `project-a:${machineWorktree.id}`, projectId: 'project-a' }],
         pinnedItems: [{
-          node: checkoutGroup.sessions[0], projectId: 'project-a', groupDirectory: checkout,
+          node: root.sessions[1], projectId: 'project-a', groupDirectory: checkout,
           secondaryMeta: { branchLabel: 'island', place: 'machine' },
         }],
       });
-      const outsideWorktrees = outside.rows.filter((row) => row.kind === 'group-header' && row.group === machineWorktree);
-      expect(outsideWorktrees).toMatchObject([
-        { mixed: true, group: { machine: { name: 'island' } }, insideMachineCheckout: undefined },
-        { mixed: false, group: { machine: { name: 'island' } }, insideMachineCheckout: undefined },
+      expect(outside.rows.filter((row) => row.kind === 'group-header' && row.group === machineWorktree)).toMatchObject([
+        { mixed: true, group: { machine: { name: 'island' } } },
+        { mixed: false, group: { machine: { name: 'island' } } },
       ]);
       expect(outside.rows.find((row) => row.kind === 'session' && row.key.startsWith('activity:pinned:'))).toMatchObject({
         secondaryMeta: { branchLabel: 'island', place: 'machine' },

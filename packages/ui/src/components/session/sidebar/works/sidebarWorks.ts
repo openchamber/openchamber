@@ -21,11 +21,24 @@ export const isGroupWork = (group: SessionGroup): boolean => (
   !group.isMain && group.isArchivedBucket !== true && (Boolean(group.space) || Boolean(group.machine) || group.worktree !== null)
 );
 
-const holdsOwnWorks = (group: SessionGroup): boolean => group.machine?.worktree === false;
-
-export const isOneWork = (group: SessionGroup): boolean => isGroupWork(group) && !holdsOwnWorks(group);
-
 export type SidebarFolderMembership = { folderId: string; projectId: string };
+
+export const buildFolderMembershipIndex = (
+  projects: readonly { id: string; normalizedPath: string }[],
+  foldersMap: Readonly<Record<string, readonly { id: string; sessionIds: readonly string[] }[] | undefined>>,
+  machineCheckoutsByProject?: ReadonlyMap<string, readonly { directory: string }[]>,
+): Map<string, SidebarFolderMembership> => {
+  const byMember = new Map<string, SidebarFolderMembership>();
+  for (const project of projects) {
+    const scopes = [project.normalizedPath, ...(machineCheckoutsByProject?.get(project.normalizedPath) ?? []).map((work) => normalizePath(work.directory))];
+    for (const scope of scopes) {
+      for (const folder of (scope && foldersMap[scope]) || []) {
+        for (const memberId of folder.sessionIds) byMember.set(memberId, { folderId: folder.id, projectId: project.id });
+      }
+    }
+  }
+  return byMember;
+};
 
 export const findWorkFolderId = (ref: SidebarWorkRef, folderByMember: ReadonlyMap<string, SidebarFolderMembership>): string | null => {
   const memberId = ref.kind === 'group' ? worktreeFolderMemberId(ref.group.directory) : ref.rootSessionId;
@@ -74,7 +87,7 @@ export const buildSidebarWorkIndex = (sections: readonly ProjectSection[]): Side
     const projectId = section.project.id;
     for (const group of section.groups) {
       if (group.isArchivedBucket) continue;
-      if (isOneWork(group)) {
+      if (isGroupWork(group)) {
         const ref: SidebarGroupWorkRef = { kind: 'group', key: worktreeWorkGroupKey(projectId, group), projectId, group };
         groupWorks.push(ref);
         group.sessions.forEach((node) => claim(node, ref));

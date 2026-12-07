@@ -9,7 +9,7 @@ const REACH_TEXT = {
   unreachable: 'sessions.sidebar.machines.reach.unreachable',
   needs_update: 'sessions.sidebar.machines.reach.needsUpdate',
   refused: 'sessions.sidebar.machines.reach.refused',
-} satisfies Record<Exclude<NodeReach, 'online'>, I18nKey>;
+} satisfies Record<Exclude<NodeReach, 'online' | 'checking'>, I18nKey>;
 
 type MachineLine = { tone: 'warning' | 'error'; text: string };
 
@@ -17,10 +17,10 @@ const useMachineStatusLines = (nodeId: string): MachineLine[] => {
   const { t } = useI18n();
   const mark: NodeMark | null = useNodeMark(nodeId);
   return React.useMemo(() => {
-    if (!mark) return [];
+    if (!mark || mark.reach === 'checking') return [];
     const lines: MachineLine[] = [];
     if (mark.reach !== 'online') lines.push({ tone: mark.reach === 'refused' ? 'error' : 'warning', text: t(REACH_TEXT[mark.reach]) });
-    else if (mark.state !== 'complete') lines.push({ tone: 'warning', text: t('sessions.sidebar.machines.listStale') });
+    else if (mark.state === 'stale') lines.push({ tone: 'warning', text: t('sessions.sidebar.machines.listStale') });
     return lines;
   }, [mark, t]);
 };

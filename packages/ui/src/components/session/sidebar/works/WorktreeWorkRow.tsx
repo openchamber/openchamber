@@ -95,7 +95,6 @@ type Props = {
   detailed: boolean;
   mixed: boolean;
   inPinnedZone: boolean;
-  insideMachineCheckout?: boolean;
   collapsed: boolean;
   empty: boolean;
   alwaysShowActions: boolean;
@@ -113,7 +112,6 @@ export function WorktreeWorkRow(props: Props): React.ReactNode {
     detailed,
     mixed,
     inPinnedZone,
-    insideMachineCheckout,
     collapsed,
     empty,
     alwaysShowActions,
@@ -128,7 +126,6 @@ export function WorktreeWorkRow(props: Props): React.ReactNode {
     group,
     projectId,
     collapsed,
-    insideMachineCheckout,
     onNavigate: () => {
       if (mobileVariant) setSessionSwitcherOpen(false);
     },
@@ -513,7 +510,7 @@ export function WorktreeWorkRow(props: Props): React.ReactNode {
                 ) : null}
                 {space ? <SpaceStatusMark spaceId={space.id} /> : null}
                 {machineLocation ? <MachineStatusMark nodeId={machineLocation.nodeId} /> : null}
-                {!detailed && machineLocation?.worktree ? <span dir="auto" className="min-w-0 max-w-24 truncate typography-micro text-muted-foreground">{machineLocation.name}</span> : null}
+                {!detailed && machineLocation ? <span dir="auto" className="min-w-0 max-w-24 truncate typography-micro text-muted-foreground">{machineLocation.name}</span> : null}
                 {pinnedMark}
                 {detailed ? null : ref}
                 {detailed ? null : marks}

@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import type { Session } from '@/lib/opencode/model';
 import type { SessionGroup, SessionNode } from '../types';
 import type { ProjectSection } from '../projects/sessionProjectRender';
-import { buildSessionRootIndex, buildSidebarWorkIndex, buildWorktreeArchiveAnchors, isGroupWork, orderInWorkWorks, orderSidebarWorks, resolveWorkActivity } from './sidebarWorks';
+import { buildFolderMembershipIndex, buildSessionRootIndex, buildSidebarWorkIndex, buildWorktreeArchiveAnchors, isFiledInFolder, isGroupWork, orderInWorkWorks, orderSidebarWorks, resolveWorkActivity } from './sidebarWorks';
 import { findWorkLead, pickLatestWorkSession } from './workActions';
 
 // SAFETY: works read only ids, forks and metadata.
@@ -46,20 +46,29 @@ describe('sidebar works', () => {
     expect(index.groupWorks.map((ref) => ref.key)).toEqual(['p:wt', 'p:empty-wt', 'p:space:abc']);
   });
 
-  test("each session in a machine's own checkout is a work of its own, while a machine worktree is one work", () => {
-    const checkout: SessionGroup = {
-      id: 'node:/nodes/f0f00f5875a1/home/me/app', label: 'island', branch: null, description: null, isMain: false, directory: '/nodes/f0f00f5875a1/home/me/app', worktree: null,
-      machine: { nodeId: 'f0f00f5875a1', name: 'island', directory: '/nodes/f0f00f5875a1/home/me/app', worktree: false },
-      sessions: [node('m1', [node('m1-review')]), node('m2')],
-    };
+  test("each session in a machine's own checkout is a work of its own in the root group, while a machine worktree is one work", () => {
+    const checkoutDirectory = '/nodes/f0f00f5875a1/home/me/app';
+    const root = group('main', [node('root', [node('review')]), node('m1', [node('m1-review')], { directory: checkoutDirectory }), node('m2', [], { directory: checkoutDirectory })], false);
     const machineWorktree: SessionGroup = {
-      ...checkout, id: 'node:/nodes/f0f00f5875a1/home/me/app-fix', label: 'app-fix', directory: '/nodes/f0f00f5875a1/home/me/app-fix',
-      machine: { nodeId: 'f0f00f5875a1', name: 'island', directory: '/nodes/f0f00f5875a1/home/me/app-fix', worktree: true },
+      id: 'node:/nodes/f0f00f5875a1/home/me/app-fix', label: 'app-fix', branch: null, description: null, isMain: false, directory: '/nodes/f0f00f5875a1/home/me/app-fix', worktree: null,
+      machine: { nodeId: 'f0f00f5875a1', name: 'island', directory: '/nodes/f0f00f5875a1/home/me/app-fix' },
       sessions: [node('t1'), node('t2')],
     };
-    const index = buildSidebarWorkIndex([{ ...section, groups: [...section.groups, checkout, machineWorktree] }]);
+    const index = buildSidebarWorkIndex([{ ...section, groups: [root, ...section.groups.slice(1), machineWorktree] }]);
     expect(['m1-review', 'm2', 't2'].map((id) => index.bySessionId.get(id)?.key)).toEqual(['session:m1', 'session:m2', `p:${machineWorktree.id}`]);
     expect(index.groupWorks.map((ref) => ref.key)).toEqual(['p:wt', 'p:empty-wt', `p:${machineWorktree.id}`]);
+  });
+
+  test("a session filed in a folder of a machine checkout counts as filed in its project, like one in the project's own folder", () => {
+    const checkout = '/nodes/f0f00f5875a1/home/me/app';
+    const index = buildFolderMembershipIndex(
+      [{ id: 'p', normalizedPath: '/repo' }],
+      { '/repo': [{ id: 'local', sessionIds: ['lonely'] }], [checkout]: [{ id: 'remote', sessionIds: ['m1'] }] },
+      new Map([['/repo', [{ directory: checkout }]]]),
+    );
+    expect(index.get('lonely')).toEqual({ folderId: 'local', projectId: 'p' });
+    expect(index.get('m1')).toEqual({ folderId: 'remote', projectId: 'p' });
+    expect(isFiledInFolder({ kind: 'session', key: 'session:m1', projectId: 'p', rootSessionId: 'm1' }, index)).toBe(true);
   });
 
   test('works come once each, in the order of their first matching session', () => {
