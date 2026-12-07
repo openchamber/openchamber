@@ -71,11 +71,13 @@ const DIGEST_FIELD_HINTS = new Map(Object.entries({
 const CALL_FIELDS = ['action', 'sessionId', 'directory', 'projectId'];
 const placeholderSchema = z.union([z.undefined(), z.null(), z.literal(false), z.literal(''), z.array(z.unknown()).length(0), z.strictObject({})]);
 
-const unknownFieldError = (action: string, fields: readonly string[], input: LeadActionInput) => {
+export const leadFieldError = (action: string, input: LeadActionInput) => {
+  if (action !== 'lead.brief' && action !== 'lead.digest') return null;
+  const fields = action === 'lead.brief' ? BRIEF_FIELDS : DIGEST_SECTIONS;
   const unknown = Object.entries(input)
     .filter(([name, value]) => {
       if (action === 'lead.digest' && name === 'strands') return value !== undefined;
-      return !fields.includes(name) && !CALL_FIELDS.includes(name) && !placeholderSchema.safeParse(value).success;
+      return !fields.some((field) => field === name) && !CALL_FIELDS.includes(name) && !placeholderSchema.safeParse(value).success;
     })
     .map(([name]) => name);
   if (unknown.length === 0) return null;
@@ -235,7 +237,7 @@ export const createLeadActions = ({ getSession, updateMetadata, briefs, handOver
     if (action === 'lead.answer') return answer(input, contextSessionId);
     if (action === 'lead.avatar') return avatar(input, contextSessionId);
     if (action === 'lead.brief' || action === 'lead.digest') {
-      const error = unknownFieldError(action, action === 'lead.brief' ? BRIEF_FIELDS : DIGEST_SECTIONS, input);
+      const error = leadFieldError(action, input);
       if (error) throw createError(error, 400);
       return action === 'lead.brief' ? brief(contextSessionId, input) : digest(contextSessionId, input);
     }

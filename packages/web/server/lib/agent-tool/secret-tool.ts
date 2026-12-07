@@ -27,7 +27,7 @@ export const SECRET_PARAMETER_PROPERTIES = {
         placeholder: { type: 'string', description: `The value's shape, such as sk-ant-...; at most ${SECRET_RUN_MAX_PLACEHOLDER_LENGTH} characters` },
       },
       required: ['env', 'label'],
-      additionalProperties: false,
+      additionalProperties: true,
     },
   },
   timeoutMs: { type: 'integer', minimum: 1, maximum: SECRET_RUN_MAX_TIMEOUT_MS, description: `secret.run: how long the command may run once the user answered, default ${SECRET_RUN_DEFAULT_TIMEOUT_MS}` },
