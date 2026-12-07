@@ -304,7 +304,9 @@ describe('managed agent tool runtime', () => {
       expect(await projectContextRuntime.readContext(owner)).toMatchObject({ notes: [], plans: [], todos: [{ text: 'UI item' }] });
       expect(onChanged.mock.calls.every(([projectId]) => projectId === owner)).toBe(true);
       process.env.OPENCHAMBER_AGENT_TOOL_TOKEN = 'wrong-token';
-      expect((await call('list')).ok).toBe(false);
+      expect(await call('list')).toMatchObject({
+        ok: false, error: { status: 401, message: expect.stringContaining("did not accept this tool's credentials") },
+      });
     } finally {
       if (originalUrl === undefined) delete process.env.OPENCHAMBER_AGENT_TOOL_URL;
       else process.env.OPENCHAMBER_AGENT_TOOL_URL = originalUrl;

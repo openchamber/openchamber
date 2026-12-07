@@ -1,11 +1,13 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { OpenCodeClient } from '@opencode/client';
+import { z } from 'zod';
 import { createDynamicAgentToolPluginFragment } from '../agent-tool/external-plugin-fragment.js';
 import { isLimitFailoverConfigured } from '../limit-failover/policy.js';
 import { LIMIT_FAILOVER_PLUGIN_HELPERS, createLimitFailoverSetupCode } from '../limit-failover/runtime.js';
 import { createPermissionHookPluginHelpers, createPermissionHookSetupCode } from '../permission-auto-accept/hook.js';
 import { AGENT_SHELL_PLUGIN_HELPERS, createAgentShellSetupCode } from '../environment/agent-shell.js';
 import { isSharingAvailable } from '../share-pages/relay-client.js';
+import { readProcessInstance } from '../scheduled-tasks/process-instance.js';
 import { isRecord } from '../shared/guards.js';
 import { isString } from '../shared/object-guards.js';
 import type { Application } from '../shared/http-contracts.js';
@@ -22,6 +24,8 @@ export const EXTERNAL_PLUGIN_ID = 'openchamber';
 export const EXTERNAL_BRIDGE_FILE_NAME = 'runtime-bridge.json';
 export const EXTERNAL_PLUGIN_RPC = { rpcID: EXTERNAL_PLUGIN_ID, method: 'prove' } as const;
 const PROOF_TIMEOUT_MS = 2_000;
+
+const bridgeOwnerSchema = z.object({ pid: z.number().int().positive(), instance: z.string().nullable() });
 
 const bridgeProof = (token: string, nonce: string) => createHmac('sha256', token).update(nonce).digest('base64url');
 
@@ -89,6 +93,7 @@ export interface ExternalBridgeCommandEntry {
 export interface ExternalBridgePayload {
   version: 1;
   pid: number;
+  instance: string | null;
   url: string;
   token: string;
   failoverEnabled: boolean;
@@ -139,7 +144,8 @@ const resolveToolFlags = (settings: ManagedConfigSettings | null): ExternalBridg
 export const createExternalBridgePluginSource = (bridgeFilePath: string) => {
   const agentTool = createDynamicAgentToolPluginFragment();
 
-  return `import { createHmac } from "node:crypto"
+  return `import { execFile } from "node:child_process"
+import { createHmac } from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
 
@@ -155,6 +161,55 @@ const isPidAlive = (pid) => {
   } catch (error) {
     return error?.code === "EPERM"
   }
+}
+
+const runCommand = (file, args) => new Promise((resolve, reject) => {
+  execFile(file, args, { timeout: 2000, windowsHide: true, env: { ...process.env, LC_ALL: "C", TZ: "UTC" } }, (error, stdout) => {
+    if (error) reject(error)
+    else resolve(String(stdout).trim())
+  })
+})
+
+const digits = (value) => {
+  if (!/^\\d+$/.test(value ?? "")) throw new Error("no start time")
+  return value
+}
+
+const readProcessInstance = async (pid) => {
+  if (process.platform === "linux") {
+    const boot = (await fs.promises.readFile("/proc/sys/kernel/random/boot_id", "utf8")).trim().toLowerCase()
+    const stat = await fs.promises.readFile("/proc/" + pid + "/stat", "utf8")
+    return "linux:" + boot + ":" + digits(stat.slice(stat.lastIndexOf(")") + 1).trim().split(/\\s+/)[19])
+  }
+  if (process.platform === "darwin") {
+    const boot = (await runCommand("/usr/sbin/sysctl", ["-n", "kern.bootsessionuuid"])).toLowerCase()
+    const start = (await runCommand("/bin/ps", ["-p", String(pid), "-o", "lstart="])).replace(/\\s+/g, " ")
+    if (!start) throw new Error("no start time")
+    return "darwin:" + boot + ":" + start
+  }
+  if (process.platform === "win32") {
+    const binary = path.win32.join(process.env.SystemRoot || process.env.SYSTEMROOT || "C:\\\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+    const script = "$ErrorActionPreference = 'Stop'; $p = [System.Diagnostics.Process]::GetProcessById(" + pid + "); try { $p.StartTime.ToUniversalTime().Ticks.ToString([Globalization.CultureInfo]::InvariantCulture) } finally { $p.Dispose() }"
+    return "win32:" + digits(await runCommand(binary, ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")]))
+  }
+  throw new Error("unsupported platform")
+}
+
+const OWNER_RECHECK_MS = 60000
+let reusedOwner = null
+let checkedOwner = null
+let checkedAt = 0
+
+const verifyOwner = async () => {
+  let parsed = null
+  try { parsed = JSON.parse(fs.readFileSync(BRIDGE_FILE_PATH, "utf8")) } catch {}
+  if (!parsed || typeof parsed.instance !== "string" || !isPidAlive(parsed.pid)) return
+  const owner = parsed.pid + ":" + parsed.instance
+  if (owner === reusedOwner || (owner === checkedOwner && Date.now() - checkedAt < OWNER_RECHECK_MS)) return
+  checkedOwner = owner
+  checkedAt = Date.now()
+  const actual = await readProcessInstance(parsed.pid).catch(() => null)
+  if (actual && actual !== parsed.instance && isPidAlive(parsed.pid)) reusedOwner = owner
 }
 
 const exemptCallbackFromProxy = (endpoint) => {
@@ -177,7 +232,7 @@ const resolveConnection = () => {
     if (!parsed || typeof parsed !== "object") return null
     if (typeof parsed.url !== "string" || !URL.canParse(parsed.url)) return null
     if (typeof parsed.token !== "string" || !parsed.token) return null
-    if (!isPidAlive(parsed.pid)) return null
+    if (!isPidAlive(parsed.pid) || parsed.pid + ":" + parsed.instance === reusedOwner) return null
     if (!parsed.tools || typeof parsed.tools !== "object") return null
     exemptCallbackFromProxy(parsed.url)
     return parsed
@@ -227,6 +282,7 @@ ${SESSION_TITLE_PLUGIN_HELPERS}
 export default {
   id: ${JSON.stringify(EXTERNAL_PLUGIN_ID)},
   setup: async (ctx) => {
+    await verifyOwner()
     const initial = resolveConnection()
     let lastActive = Boolean(initial)
     let lastTools = toolsFingerprint(initial)
@@ -257,6 +313,7 @@ ${agentTool.transformBody}
       try {
         do {
           syncAgain = false
+          await verifyOwner()
           const current = resolveConnection()
           const nextActive = Boolean(current)
           const nextTools = toolsFingerprint(current)
@@ -398,16 +455,6 @@ const writeFileAtomic = async (
   }
 };
 
-const isLocalPidAlive = (pid: number) => {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return isRecord(error) && error.code === 'EPERM';
-  }
-};
-
 const parseSkillMarkdown = (raw: string, fallbackId: string, filePath: string): ExternalBridgeSkillEntry => {
   const match = raw.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/);
   let name = fallbackId;
@@ -499,13 +546,20 @@ export const createExternalPluginBridgeRuntime = ({
   };
 
   const isOwnedByAnotherLiveInstance = async () => {
+    let owner;
     try {
-      const raw = await fsPromises.readFile(bridgeFilePath, 'utf8');
-      const parsed: unknown = JSON.parse(raw);
-      return isRecord(parsed) && Number.isInteger(parsed.pid) && parsed.pid !== pid && isLocalPidAlive(Number(parsed.pid));
+      owner = bridgeOwnerSchema.safeParse(JSON.parse(await fsPromises.readFile(bridgeFilePath, 'utf8'))).data;
     } catch {
       return false;
     }
+    if (!owner || owner.pid === pid) return false;
+    let running;
+    try {
+      running = await readProcessInstance(owner.pid);
+    } catch {
+      return true;
+    }
+    return running !== null && (owner.instance === null || running === owner.instance);
   };
 
   let syncing: Promise<{ active: boolean }> | null = null;
@@ -543,6 +597,7 @@ export const createExternalPluginBridgeRuntime = ({
     const payload: ExternalBridgePayload = {
       version: 1,
       pid,
+      instance: await readProcessInstance(pid).catch(() => null),
       url: credentials.url,
       token: credentials.token,
       failoverEnabled: isLimitFailoverConfigured(settings),

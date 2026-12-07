@@ -1848,13 +1848,25 @@ does not spawn OpenCode and cannot pass `OPENCODE_CONFIG` or callback env vars.
   folder at `<dataDir>/plugins/openchamber/` combining OpenChamber's agent tools,
   limit-failover `retry` hook, `prompt`/compaction hooks, the
   `permission.evaluate` hook, and `session-title` transforms, plus an atomic `<dataDir>/runtime-bridge.json` file (mode `0600`)
-  holding `{ version, pid, url, token, failoverEnabled, tools }`.
+  holding `{ version, pid, instance, url, token, failoverEnabled, tools }`.
+  `instance` is the start identity of `pid` (`readProcessInstance` in
+  `../scheduled-tasks/process-instance.ts`).
 - **Invariants:**
   - The external plugin stays completely dormant (`ctx.tool.transform`,
     `ctx.agent.transform`, and hooks are no-ops) whenever
     `OPENCHAMBER_AGENT_TOOL_URL` is set in the OpenCode process env (managed
-    child), when `runtime-bridge.json` is absent, or when the recorded `pid` is
-    not alive.
+    child), when `runtime-bridge.json` is absent, when the recorded `pid` is
+    not alive, or when that `pid` no longer has the recorded `instance`. The
+    plugin computes the identity itself, when it first sees a bridge file and
+    once a minute while it is active; a file without `instance` or an identity
+    it cannot read is judged by the pid alone.
+  - The bridge file belongs to the OpenChamber whose `pid` still has the
+    recorded `instance`. A starting server leaves such a file alone, so two
+    running OpenChambers on one data folder do not take it from each other,
+    and replaces any other: a dead pid, a pid the OS gave to another process,
+    or a file without `instance`. An identity that cannot be read counts as
+    live: when the owner could not record its own (`instance: null`), a live
+    pid keeps the file, and so does an owner whose pid cannot be inspected.
   - While active, `ctx.tool.transform` registers enabled OpenChamber tools and
     removes replaced built-in OpenCode tools (`browser.*`,
     `generate_image` (`experimental_image_generate` before 2.4), `automation_*`, `opencode_worktree_create`,
@@ -1899,6 +1911,15 @@ does not spawn OpenCode and cannot pass `OPENCODE_CONFIG` or callback env vars.
   external local OpenCode as shared while OpenChamber is running and restoring
   native behavior as soon as OpenChamber exits keeps the contract simple and
   reliable.
+- **Why a start identity next to the pid and not a refresh time like the relay
+  host claim:** a refresh time needs the owner to rewrite or touch the file
+  every few seconds, and after a laptop wakes the file looks stale until the
+  next refresh, which would unload the tools in the middle of a turn. The bridge
+  file is written on start and on settings changes only, so it carries what
+  cannot go stale: which process wrote it. The plugin repeats the identity
+  format of `process-instance.ts` in its own source, because it runs inside
+  OpenCode; a change to that format needs a new field, since a plugin already
+  loaded in a running OpenCode keeps comparing the old one.
 
 ### Session title prompt
 
