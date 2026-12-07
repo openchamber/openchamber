@@ -1983,6 +1983,7 @@ export const dict = {
   'planView.actions.implement': 'Implement',
   'planView.actions.sendToNewSession': 'Send to new session',
   'planView.actions.sendToNewWorktreeSession': 'Send to new worktree session',
+  'planView.actions.runOnSeveralModels': 'Run on several models',
   'planView.actions.copyPlanContents': 'Copy plan contents',
   'planView.state.loading': 'Loading...',
   'diffView.binary.unavailable': 'Content of this file cannot be viewed.',

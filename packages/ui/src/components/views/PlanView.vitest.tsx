@@ -36,6 +36,7 @@ const withPlanView = async (run: (fixture: PlanFixture) => Promise<void>, option
     const url = new URL(input instanceof Request ? input.url : String(input), 'http://runtime.test');
     if (url.pathname === '/api/fs/home') return Response.json({ home: '/fixture' });
     if (url.pathname === '/api/config/settings') return Response.json({});
+    if (url.pathname === '/api/magic-prompts') return Response.json({ version: 1, overrides: {} });
     if (url.pathname.endsWith('/event')) return new Response(new ReadableStream(), { headers: { 'Content-Type': 'text/event-stream' } });
     if (url.pathname.endsWith('/plans/A')) {
       if (init?.method === 'PUT') {
@@ -132,6 +133,65 @@ test('a plan opens to read without repeating its title, and an empty one opens t
   await withPlanView(async ({ host }) => {
     expect(host.querySelector('.cm-editor')).not.toBeNull();
   }, { raw: '# Plan A\n' });
+});
+
+test('Run on several models opens the multi-run composer on the plan, in the plan\'s project, with separate worktrees', async () => {
+  const { useProjectsStore } = await import('@/stores/useProjectsStore');
+  const { useUIStore } = await import('@/stores/useUIStore');
+  const { useSessionUIStore } = await import('@/sync/session-ui-store');
+  const previousProjects = useProjectsStore.getState();
+  // Another project is active: the run still starts in the plan's own project.
+  useProjectsStore.setState({
+    projects: [
+      { id: 'other', path: '/other', label: 'Other', addedAt: 1 },
+      { id: 'plan-fixture', path: '/plan-fixture', label: 'Plan fixture', addedAt: 2 },
+    ],
+    activeProjectId: 'other',
+  });
+  try {
+    await withPlanView(async ({ host, wait }) => {
+      const implement = [...host.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.trim() === 'Implement');
+      if (!implement) throw new Error('Missing Implement');
+      await act(async () => { implement.click(); });
+      await wait(30);
+      const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((entry) => entry.textContent === 'Run on several models');
+      if (!item) throw new Error('Missing Run on several models');
+      await act(async () => { item.click(); });
+      await wait(50);
+
+      const request = useUIStore.getState().parallelComposerRequest;
+      expect(request?.isolate).toBe(true);
+      expect(request?.plan).toEqual({ projectRef: { id: 'plan-fixture', path: '/plan-fixture' }, planId: 'A' });
+      // The lanes get the Implement instructions and, with no plan file, the plan itself.
+      expect(request?.prompt.startsWith('Implement this plan: Plan A\n\n')).toBe(true);
+      expect(request?.prompt).toContain('The plan is already agreed; implement it end-to-end');
+      expect(request?.prompt.endsWith('# Plan A\n\nOriginal')).toBe(true);
+      const draft = useSessionUIStore.getState().newSessionDraft;
+      expect(draft.open).toBe(true);
+      expect(draft.selectedProjectId).toBe('plan-fixture');
+    });
+  } finally {
+    useUIStore.setState({ parallelComposerRequest: null });
+    useSessionUIStore.getState().closeNewSessionDraft();
+    useProjectsStore.setState({ projects: previousProjects.projects, activeProjectId: previousProjects.activeProjectId });
+  }
+});
+
+test('a phone, where runs are not launched, gets no Run on several models', async () => {
+  const { useUIStore } = await import('@/stores/useUIStore');
+  useUIStore.setState({ isMobile: true });
+  try {
+    await withPlanView(async ({ host, wait }) => {
+      const implement = [...host.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.trim() === 'Implement');
+      if (!implement) throw new Error('Missing Implement');
+      await act(async () => { implement.click(); });
+      await wait(30);
+      const labels = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].map((entry) => entry.textContent);
+      expect(labels).toEqual(['Send to new session', 'Send to new worktree session']);
+    });
+  } finally {
+    useUIStore.setState({ isMobile: false });
+  }
 });
 
 test('only the Implement send dialog offers Run as goal', async () => {

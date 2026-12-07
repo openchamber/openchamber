@@ -1978,6 +1978,7 @@ export const dict = {
   'planView.actions.implement': 'Implementeren',
   'planView.actions.sendToNewSession': 'Naar nieuwe sessie sturen',
   'planView.actions.sendToNewWorktreeSession': 'Naar nieuwe worktree-sessie sturen',
+  'planView.actions.runOnSeveralModels': 'Op meerdere modellen uitvoeren',
   'planView.actions.copyPlanContents': 'Inhoud van plan kopiëren',
   'planView.state.loading': 'Laden...',
   'diffView.binary.unavailable': 'De inhoud van dit bestand kan niet worden getoond.',

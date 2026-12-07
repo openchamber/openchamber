@@ -11,6 +11,8 @@ import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useSessionGoalArmStore } from '@/stores/useSessionGoalArmStore';
 import { useUIStore } from '@/stores/useUIStore';
 import type { CreateMultiRunParams } from '@/types/multirun';
+import type { ParallelRunPlan } from '@/stores/ui/types';
+import { useProjectContextStore } from '@/stores/useProjectContextStore';
 import { parallelRunPlaceOf } from '@/lib/spaces/parallel-run-place';
 import { stoppedSpaceOfTarget } from '@/lib/spaces/space-model-access';
 import { activeSpaceTarget } from '@/lib/spaces/space-model-offer';
@@ -41,6 +43,7 @@ export type ParallelComposerState = {
   baseBranch: string;
   setupCommands: string[] | null;
   fuse: ParallelFuseJudge | null;
+  plan: ParallelRunPlan | null;
 };
 
 export type ParallelComposerModelInput = Omit<ParallelModel, 'count'>;
@@ -68,7 +71,7 @@ export function useParallelComposer(input: {
   const [state, setState] = React.useState<ParallelComposerState | null>(null);
   const [isLaunching, setIsLaunching] = React.useState(false);
 
-  const enter = React.useCallback((text = '') => {
+  const enter = React.useCallback((text = '', isolate = false, plan: ParallelRunPlan | null = null) => {
     const config = useConfigStore.getState();
     const providerID = config.currentProviderId;
     const modelID = config.currentModelId;
@@ -77,7 +80,7 @@ export function useParallelComposer(input: {
       ? [{ providerID, modelID, displayName: displayName || undefined, variant: config.currentVariant || undefined, count: 1 }]
       : [];
     if (text) setMessage(text);
-    setState({ variants: [{ id: 'A', text: '', models: seed }], active: 0, isolate: false, baseBranch: '', setupCommands: null, fuse: null });
+    setState({ variants: [{ id: 'A', text: '', models: seed }], active: 0, isolate, baseBranch: '', setupCommands: null, fuse: null, plan });
   }, [setMessage]);
 
   const exit = React.useCallback(() => setState(null), []);
@@ -90,7 +93,7 @@ export function useParallelComposer(input: {
   React.useEffect(() => {
     if (!request || !enabled || !draftOpen) return;
     useUIStore.getState().consumeParallelComposerRequest(request.id);
-    enter(request.prompt);
+    enter(request.prompt, request.isolate, request.plan);
   }, [draftOpen, enabled, enter, request]);
 
   const update = React.useCallback((recipe: (current: ParallelComposerState) => ParallelComposerState) => {
@@ -252,6 +255,7 @@ export function useParallelComposer(input: {
         return;
       }
       if (result.failedCount > 0) toast.error(t('multirun.launcher.toast.partialFailure', { failed: result.failedCount }));
+      if (current.plan && result.firstSessionId) void useProjectContextStore.getState().linkPlanSession(current.plan.projectRef, current.plan.planId, result.firstSessionId);
       setMessage('');
       useInputStore.getState().clearAttachedFiles();
       setState(null);

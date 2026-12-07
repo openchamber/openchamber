@@ -1979,6 +1979,7 @@ export const dict: Record<I18nKey, string> = {
   'planView.actions.implement': '実装',
   'planView.actions.sendToNewSession': '新しいセッションに送信',
   'planView.actions.sendToNewWorktreeSession': '新しいワークツリーセッションに送信',
+  'planView.actions.runOnSeveralModels': '複数のモデルで実行',
   'planView.actions.copyPlanContents': '計画内容をコピー',
   'planView.state.loading': '読み込み中...',
   'diffView.binary.unavailable': 'このファイルの内容は表示できません。',

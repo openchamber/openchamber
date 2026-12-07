@@ -36,7 +36,7 @@ mock.module('@/stores/useProjectContextStore', () => ({
 }));
 mock.module('@/components/ui', () => ({ toast: { error: (message: string) => { errors.push(message); } } }));
 mock.module('@/lib/i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }));
-mock.module('@/lib/router/openSessionFromRoute', () => ({ openSessionLink: async () => {} }));
+mock.module('@/lib/multirun/openSessionOrRun', () => ({ openSessionOrRun: () => {} }));
 
 const { createRoot } = await import('react-dom/client');
 const { resolveProjectContextId } = await import('@/lib/projectContextApi');

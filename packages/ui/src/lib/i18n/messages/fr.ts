@@ -1734,6 +1734,7 @@ export const dict = {
   'planView.actions.implement': 'Mettre en œuvre',
   'planView.actions.sendToNewSession': 'Envoyer à une nouvelle session',
   'planView.actions.sendToNewWorktreeSession': 'Envoyer à une nouvelle session Worktree',
+  'planView.actions.runOnSeveralModels': 'Exécuter sur plusieurs modèles',
   'planView.actions.copyPlanContents': 'Copier le contenu du plan',
   'planView.state.loading': 'Chargement...',
   'diffView.binary.unavailable': 'Le contenu de ce fichier ne peut pas être visualisé.',

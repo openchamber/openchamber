@@ -81,9 +81,20 @@ mounted.
 ## Launching
 
 The composer's parallel mode (`components/chat/composer/parallel/`) and the
-overview's "Ask another model" launch lanes; `useMultiRunStore.createMultiRun`
-creates them and `dispatchRunPrompt` sends each lane its prompt with the
-project's session knowledge. The Auto routing model is never a lane.
+overview's "Ask another model" launch lanes. A saved plan's "Run on several
+models" opens that same composer (`openParallelComposer` with the plan's
+project and worktrees on), with the plan's Implement prompt and instructions as
+the typed text, so a plan's run is an ordinary run. Its first lane is linked to
+the plan, and the plan's session item (`openSessionOrRun`) finds the run by the
+linked lane's membership, archived or not: the overview while two lanes live,
+the kept lane's chat after Keep, whichever lane was linked.
+`useMultiRunStore.createMultiRun` creates the lanes and `dispatchRunPrompt`
+sends each lane its prompt with the project's session knowledge. The Auto
+routing model is never a lane. A lane's branch is `<title slug>/<model>`; when
+local branches already use that title slug (the same plan or prompt run
+again), the run takes `<slug>-2`, `<slug>-3` and so on, so a second run gets
+worktrees of its own. Without that check every lane hit "branch exists" and the
+launch failed with "Failed to create any sessions".
 With `goal` set, `dispatchRunPrompt` writes the lane's own goal before its
 prompt, the order of an ordinary send. A lane whose goal cannot be written is
 not sent and shows as not started. A rejected prompt clears the goal again: with

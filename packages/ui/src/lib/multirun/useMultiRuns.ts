@@ -13,7 +13,7 @@ export type MultiRunSessions = {
   sessionById: ReadonlyMap<string, Session>;
 };
 
-const resolveLegacyScope = (session: Session): string | null => normalizePath(
+export const resolveLegacyScope = (session: Session): string | null => normalizePath(
   useSessionUIStore.getState().getWorktreeMetadata(session.id)?.projectDirectory ?? session.directory,
 );
 

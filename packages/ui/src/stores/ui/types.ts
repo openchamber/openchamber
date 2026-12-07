@@ -16,6 +16,8 @@ import type { StateCreator } from 'zustand';
 
 export type PendingDiffScope = 'working' | 'staged' | 'turn' | 'branch' | 'commit' | 'pr';
 
+export type ParallelRunPlan = { projectRef: { id: string; path: string }; planId: string };
+
 type MermaidRenderingMode = 'svg' | 'ascii';
 
 type UserMessageRenderingMode = 'markdown' | 'plain';
@@ -111,7 +113,7 @@ export interface UIStore {
 
   theme: 'light' | 'dark' | 'system';
   runOverviewKey: string | null;
-  parallelComposerRequest: { id: number; prompt: string } | null;
+  parallelComposerRequest: { id: number; prompt: string; isolate: boolean; plan: ParallelRunPlan | null } | null;
   isSidebarOpen: boolean;
   sidebarFoldedForExpandedZone: boolean;
   sidebarWidth: number;
@@ -631,7 +633,7 @@ export interface UIStore {
   setViewPagerPage: (page: 'left' | 'center' | 'right') => void;
   toggleExpandedInput: () => void;
   setExpandedInput: (value: boolean) => void;
-  requestParallelComposer: (prompt?: string) => void;
+  requestParallelComposer: (prompt?: string, options?: { isolate?: boolean; plan?: ParallelRunPlan }) => void;
   consumeParallelComposerRequest: (id: number) => void;
   setReportUsage: (value: boolean) => void;
   setShortcutOverride: (actionId: string, combo: ShortcutCombo) => void;
