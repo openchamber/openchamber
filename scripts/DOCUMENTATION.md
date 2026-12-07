@@ -24,3 +24,24 @@ Knip 5.80.0 passes absolute package entry patterns to fast-glob with relative gi
 Checkouts without a dot-prefixed path segment run Knip in place. For hidden paths, the gate copies only the files listed by `git ls-files --cached --others --exclude-standard` into a system temporary directory and links root and package `node_modules` directories. Git metadata and ignored outputs, including `tmp`, `dist`, browser profiles and `packages/web/build`, stay out of the snapshot. The clean-tree and unused-export reports match an ordinary worktree without those outputs.
 
 Runtime sockets and other special filesystem entries are skipped because Knip analyzes files and they cannot be copied. Copy-on-write is requested where available, but the snapshot also stays source-sized on filesystems without it. No ignore rules or findings change, and the original checkout stays in place. POSIX uses `/tmp` so a hidden `TMPDIR` cannot reintroduce the failure.
+
+# Remote web deployment
+
+`bun run oc-dev remote-deploy-web --remote-id <id>` builds committed
+`bohdan/dev` in a detached worktree. `--ref` selects another commit. Repeat
+`--remote-id` to use one build on several Linux hosts. Configure each SSH host
+and its health port in `oc-dev.json`; `service` and `serviceScope` override
+automatic discovery of the user or system `openchamber.service`. Set
+`packageManager` to `bun` or `npm` when the service needs a different global
+installation than the command on the SSH user's PATH.
+
+The installer replaces the existing Bun or npm global package. The same
+archive carries the SDK from the source checkout and the portable bundled
+OpenCode server. The host package manager selects native dependencies for
+its CPU. The service owns bind address, authentication and environment.
+Without a service, the existing launcher must restart the app.
+
+`--rollback <version|latest>` installs a registry release and restarts the
+same service. It leaves application data and OpenCode configuration in place.
+If a source deploy fails on any host, use its printed `--ref` and `--archive`
+arguments to retry that host without rebuilding.

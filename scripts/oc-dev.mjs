@@ -31,7 +31,8 @@ import { fileURLToPath } from 'node:url';
 import { cancel, intro, isCancel, log, outro, select, text } from '@clack/prompts';
 import { RELEASE_PACKAGE_FILES } from './bump-version.mjs';
 import { pointSdkAtArchive } from './lib/sdk-override.mjs';
-import { installedWebCli, installedWebCliProbe } from './lib/installed-web-cli.mjs';
+import { installedWebCli } from './lib/installed-web-cli.mjs';
+import { deployGlobalWeb } from './lib/remote-web-package.mjs';
 import { installElectronScript } from './lib/install-electron-script.mjs';
 import { rebuildServerVerdict, rebuildServerWarning, waitForIdleServer } from './lib/rebuild-server-guard.mjs';
 import { serviceBuildId } from '../packages/electron/server-service/build-id.mjs';
@@ -45,7 +46,6 @@ const configPath = path.join(os.homedir(), '.config', 'openchamber', 'oc-dev.jso
 const GLOBAL_PORT = '2606';
 const TESTING_PORT = '1202';
 const TESTING_DIR = 'testing-dev';
-const REMOTE_RUNTIME_ENV = 'PATH=$HOME/.opencode/bin:$HOME/.local/bin:$HOME/.bun/bin:$PATH; if [ -z "${OPENCODE_BINARY:-}" ]; then OPENCODE_CANDIDATE=$(command -v opencode 2>/dev/null || true); if [ -n "$OPENCODE_CANDIDATE" ]; then export OPENCODE_BINARY="$OPENCODE_CANDIDATE"; fi; fi';
 
 const isTty = Boolean(process.stdout.isTTY) && Boolean(process.stdin.isTTY);
 const isMac = process.platform === 'darwin';
@@ -57,7 +57,7 @@ function printHelp() {
 
 Actions:
   build-deploy-web                 Build web package and deploy
-  remote-deploy-web                Deploy to configured remote target
+  remote-deploy-web                Replace the existing global install on remote targets
   start-web-dev                    Start web development loop
   mobile-tools                     Mobile build/sync/deploy helper menu
   start-electron-app               Start Electron app in dev mode
@@ -73,7 +73,10 @@ Actions:
 Options:
   -a, --action <action>
   --deployment-mode <global|testing>
-  --remote-id <id>                 Remote deployment id from ${configPath}
+  --remote-id <id>                 Remote deployment id (repeat to share one build)
+  --ref <git-ref>                   Source commit to build (default: bohdan/dev)
+  --archive <path>                 Reuse a packed remote source build of --ref
+  --rollback <version|latest>      Install that registry release without a source build
   --target <test-api|test-ui>      Compatibility alias for remote deployment selection
   --web-mode <hmr|hmr-react-scan|hmr-lan>
   --mobile-task <task>
@@ -118,7 +121,16 @@ function parseArgs(argv) {
         options.deploymentMode = readValue();
         break;
       case '--remote-id':
-        options.remoteId = readValue();
+        (options.remoteIds ??= []).push(readValue());
+        break;
+      case '--ref':
+        options.ref = readValue();
+        break;
+      case '--archive':
+        options.archive = readValue();
+        break;
+      case '--rollback':
+        options.rollback = readValue();
         break;
       case '--target':
         options.target = readValue();
@@ -172,7 +184,7 @@ function run(command, args, options = {}) {
   const result = spawnSync(command, args, {
     cwd: options.cwd || repoRoot,
     env: { ...process.env, ...(options.env || {}) },
-    stdio: options.capture ? 'pipe' : 'inherit',
+    stdio: options.capture ? 'pipe' : [options.stdin ?? 'inherit', 'inherit', 'inherit'],
     encoding: 'utf8',
     shell: options.shell || false,
   });
@@ -350,16 +362,13 @@ function packageWeb() {
   return { webFile, sdkFile };
 }
 
-/** Node one-liner that points the SDK dependency at a tarball; runs over ssh. */
-function sdkOverrideScript(sdkPath) {
-  return `node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync('package.json','utf8'));p.overrides={...(p.overrides||{}),'@openchamber/sdk':'file:${sdkPath}'};fs.writeFileSync('package.json',JSON.stringify(p,null,2)+'\\n')"`;
-}
-
-async function selectRemoteDeployment(config, options) {
-  if (options.remoteId) {
-    const remote = config.remoteDeployments.find((entry) => entry.id === options.remoteId);
-    if (!remote) throw new Error(`No remote deployment with id "${options.remoteId}" in ${configPath}`);
-    return remote;
+async function selectRemoteDeployments(config, options) {
+  if (options.remoteIds?.length) {
+    return [...new Set(options.remoteIds)].map((id) => {
+      const remote = config.remoteDeployments.find((entry) => entry.id === id);
+      if (!remote) throw new Error(`No remote deployment with id "${id}" in ${configPath}`);
+      return remote;
+    });
   }
 
   if (options.target) {
@@ -368,18 +377,19 @@ async function selectRemoteDeployment(config, options) {
     const withUi = ['test-ui', 'ui', 'with-ui'].includes(normalizedTarget);
     if (!apiOnly && !withUi) throw new Error('Invalid --target. Use test-api or test-ui.');
     const remote = config.remoteDeployments.find((entry) => Boolean(entry.apiOnly) === apiOnly || (!entry.apiOnly && withUi));
-    if (remote) return remote;
+    if (remote) return [remote];
   }
 
   if (config.remoteDeployments.length === 0) {
     throw new Error(`No remoteDeployments configured in ${configPath}`);
   }
 
-  return chooseValue(
+  const id = await chooseValue(
     '',
     config.remoteDeployments.map((remote) => ({ value: remote.id, label: remote.label || remote.id, hint: `${remote.host}:${remote.port}` })),
     'Select remote deployment',
-  ).then((id) => config.remoteDeployments.find((entry) => entry.id === id));
+  );
+  return [config.remoteDeployments.find((entry) => entry.id === id)];
 }
 
 async function deployWeb(options, config) {
@@ -431,33 +441,6 @@ async function deployWeb(options, config) {
     if (!cliPath) throw new Error('Global OpenChamber CLI was not installed by bun add -g');
     run('node', [cliPath, '--port', GLOBAL_PORT], { env: { OPENCHAMBER_UI_PASSWORD: process.env.OPENCHAMBER_PASSWORD || '', OPENCHAMBER_HOST: '0.0.0.0' } });
   });
-}
-
-async function deployRemoteWeb(options, config) {
-  const remote = await selectRemoteDeployment(config, options);
-  const { webFile: packageFile, sdkFile } = packageWeb();
-  const sdkBase = path.basename(sdkFile);
-  const host = remote.host;
-  const dir = remote.dir;
-  const port = String(remote.port);
-  const apiOnly = remote.apiOnly ? 'true' : 'false';
-  const bindHost = remote.lan === false ? '127.0.0.1' : '0.0.0.0';
-  const packageBase = path.basename(packageFile);
-
-  if (!host || !dir || !port) throw new Error(`Remote deployment ${remote.id} must define host, dir, and port.`);
-
-  step('Preparing remote directories', () => run('ssh', [host, `mkdir -p ~/${dir}/releases`]));
-  step(`Stopping remote instance on ${host}:${port}`, () => run('ssh', [host, `set -e; ${REMOTE_RUNTIME_ENV}; cd ~/${dir} 2>/dev/null || exit 0; PORT=${quote(port)}; TMPDIR=$(node -p "require('os').tmpdir()" 2>/dev/null || echo /tmp); PIDFILE="$TMPDIR/openchamber-${port}.pid"; INSTANCEFILE="$TMPDIR/openchamber-${port}.json"; CLI=$(node -e ${quote(installedWebCliProbe)}); if [ -n "$CLI" ]; then bun "$CLI" stop --port "$PORT" >/dev/null 2>&1 || node "$CLI" stop --port "$PORT" >/dev/null 2>&1 || true; fi; if command -v lsof >/dev/null 2>&1; then lsof -ti :"$PORT" | xargs -r kill >/dev/null 2>&1 || true; sleep 0.5; lsof -ti :"$PORT" | xargs -r kill -9 >/dev/null 2>&1 || true; fi; rm -f "$PIDFILE" "$INSTANCEFILE"`], { label: 'stop remote instance' }));
-  step('Copying package to remote', () => {
-    run('ssh', [host, `mkdir -p ~/${dir}/releases && rm -f ~/${dir}/releases/*.tgz`]);
-    run('scp', ['-q', packageFile, `${host}:~/${dir}/releases/${packageBase}`]);
-    run('scp', ['-q', sdkFile, `${host}:~/${dir}/releases/${sdkBase}`]);
-  });
-  step('Resetting remote install state', () => run('ssh', [host, `cd ~/${dir} && rm -f package.json package-lock.json pnpm-lock.yaml bun.lockb && rm -rf node_modules`]));
-  step('Preparing remote package manifest', () => run('ssh', [host, `set -e; cd ~/${dir}; ${REMOTE_RUNTIME_ENV}; if command -v bun >/dev/null 2>&1; then bun init -y; else npm init -y; fi; ${sdkOverrideScript(`./releases/${sdkBase}`)}`]));
-  step('Installing remote package', () => run('ssh', [host, `set -e; cd ~/${dir}; ${REMOTE_RUNTIME_ENV}; if command -v bun >/dev/null 2>&1; then bun add ./releases/${packageBase}; else npm install ./releases/${packageBase}; fi`]));
-  step(`Starting remote instance on ${host}:${port}`, () => run('ssh', [host, `set -e; cd ~/${dir}; ${REMOTE_RUNTIME_ENV}; CLI=$(node -e ${quote(installedWebCliProbe)}); test -n "$CLI"; PASSWORD_VALUE=$(grep '^export OPENCHAMBER_UI_PASSWORD=' ~/.bashrc 2>/dev/null | sed -E 's/.*=["“]?([^"”]+)["”]?/\\1/' || true); if [ -n "$PASSWORD_VALUE" ]; then export OPENCHAMBER_UI_PASSWORD="$PASSWORD_VALUE"; fi; if [ ${quote(apiOnly)} = 'true' ]; then export OPENCHAMBER_API_ONLY=true; fi; if command -v bun >/dev/null 2>&1; then OPENCHAMBER_HOST=${quote(bindHost)} bun "$CLI" --port ${quote(port)} >/dev/null 2>&1; else OPENCHAMBER_HOST=${quote(bindHost)} node "$CLI" --port ${quote(port)} >/dev/null 2>&1; fi; sleep 0.5; if command -v lsof >/dev/null 2>&1; then lsof -ti :${quote(port)} >/dev/null 2>&1 || exit 1; fi`]));
-  log.success(`Remote deployment ready: ${host}:${port}`);
 }
 
 async function startWebDev(options) {
@@ -774,7 +757,7 @@ async function main() {
       await deployWeb(options, config);
       break;
     case 'remote-deploy-web':
-      await deployRemoteWeb(options, config);
+      deployGlobalWeb(await selectRemoteDeployments(config, options), options, { run, step, quote, log });
       break;
     case 'start-web-dev':
       await startWebDev(options);

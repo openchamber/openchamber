@@ -13,8 +13,8 @@
       "label": "example API-only",
       "host": "example-host",
       "port": 3002,
-      "dir": "testing-dev",
-      "lan": false,
+      "service": "openchamber-api.service",
+      "serviceScope": "user",
       "apiOnly": true
     },
     {
@@ -22,8 +22,8 @@
       "label": "example with UI",
       "host": "example-host",
       "port": 3002,
-      "dir": "testing-dev",
-      "lan": true,
+      "service": "openchamber.service",
+      "serviceScope": "user",
       "apiOnly": false
     }
   ],

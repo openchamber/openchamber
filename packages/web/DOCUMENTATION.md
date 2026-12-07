@@ -33,8 +33,9 @@ This package owns the browser build, Vite plugins, development launchers and web
   SDK too and points the install at that tarball, because the web package
   depends on an SDK version that may not be on npm yet. Patches of UI
   dependencies need no entry: Vite bundles them into `dist`.
-- Local and remote `oc-dev` deployment resolves the installed executable from
-  the package's `bin.openchamber`, including when stopping the previous layout.
+- Local `oc-dev` deployment resolves the installed executable from the
+  package's `bin.openchamber`. Remote deployment uses the package manager's
+  existing global `openchamber` command and restarts the host's service.
 - Runtime JSON, text and CJS siblings are copied beside their emitted importers,
   including built-in extensions. Tests and test-support files are excluded.
   Paired handwritten declarations remain source-side; the 2 declaration-only
