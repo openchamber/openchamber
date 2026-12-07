@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import type { Agent, Config } from '@/lib/opencode/model';
 import type { ModelMetadata } from '@/types';
 import type { DesktopSettings } from '@/lib/desktop';
+import type { GitWorktreeBootstrapStatus } from '@/lib/api/types';
 import { getRuntimeKey, subscribeRuntimeEndpointChanged, switchRuntimeEndpoint } from '@/lib/runtime-switch';
 import { directoryEnvironment } from './test-support/directoryEnvironment';
 import { flushDeferredStorage } from './utils/safeStorage';
@@ -129,6 +130,7 @@ const deferred = <T,>() => {
 
 let directoryAvailability: 'available' | 'missing' | 'unknown' = 'available';
 let trustPendingDirectories = new Set<string>();
+let worktreeBootstrapStatuses = new Map<string, GitWorktreeBootstrapStatus>();
 const providerReads = new Map<string, { promise: Promise<TestProviderResponse>; remaining: number }>();
 environment.respondSettings(async (_url, init) => {
   if (init?.method === 'PUT' || init?.method === 'PATCH') {
@@ -170,6 +172,7 @@ environment.respond(async (url, init) => {
     } catch (error) {
       if (!(error instanceof Error)) throw error;
       if (error.cause instanceof Error && 'data' in error.cause) return Response.json({ name: error.cause.name, data: error.cause.data }, { status: 400 });
+      if ('status' in error && error.status === 503) return Response.json({ error: error.message }, { status: 503 });
       if ('status' in error && error.status === 403) {
         return Response.json(trustPendingDirectories.has(directory)
           ? { error: 'Folder is not trusted', code: 'opencode_trust_required', directory }
@@ -194,6 +197,7 @@ environment.respond(async (url, init) => {
     const { paths } = JSON.parse(String(init?.body));
     return Response.json({ results: paths.map((path: string) => ({ path, isDirectory: directoryAvailability === 'available', reason: directoryAvailability === 'missing' ? 'not-found' : 'unavailable' })) });
   }
+  if (url.pathname === '/api/git/worktrees/bootstrap-status') return Response.json(worktreeBootstrapStatuses.get(directory) ?? { status: 'ready', error: null, updatedAt: 1 });
   if (url.pathname === '/api/opencode/trust') return Response.json({ directory, trusted: !trustPendingDirectories.has(directory), fingerprint: null, items: [] });
   if (url.pathname === '/api/location' || url.pathname === '/api/session') return Response.json({}, { status: 401 });
   return Response.json({});
@@ -211,6 +215,8 @@ environment.cleanup(subscribeOpenCodeTrust(() => {
   trustPrompts.push(prompt.directory);
   void settleOpenCodeTrust('skip');
 }));
+const { clearWorktreeBootstrapState, getWorktreeBootstrapState } = await import('@/lib/worktrees/worktreeBootstrap');
+const { toast } = await import('@/components/ui');
 const { emitConfigChange } = await import('@/lib/configSync');
 const { invalidateSettingsCache, updateDesktopSettings } = await import('@/lib/persistence');
 
@@ -298,6 +304,8 @@ describe('useConfigStore provider persistence', () => {
     listAgentsImpl = null;
     getProvidersForConfigImpl = null;
     trustPendingDirectories = new Set<string>();
+    worktreeBootstrapStatuses = new Map<string, GitWorktreeBootstrapStatus>();
+    clearWorktreeBootstrapState(DIRECTORY);
     trustPrompts.length = 0;
     opencodeClient.setDirectory(DIRECTORY);
     persistedOpenChamberSettings = {};
@@ -2208,6 +2216,53 @@ describe('useConfigStore provider persistence', () => {
 
     expect(useConfigStore.getState().isInitialized).toBe(false);
     expect(useConfigStore.getState().lastInitFailure?.step).toBe('loadAgents');
+  }, 10_000);
+
+  test('a worktree whose setup failed does not block startup, and says why', async () => {
+    const refused = Object.assign(new Error('Worktree checkout hydration configuration is invalid'), { status: 503 });
+    listAgentsImpl = async () => {
+      throw refused;
+    };
+    worktreeBootstrapStatuses.set(DIRECTORY, {
+      status: 'failed',
+      phase: 'directory-created',
+      error: 'Worktree checkout hydration configuration is invalid',
+      errorCode: 'INVALID_REQUEST',
+      updatedAt: 1,
+    });
+    const toastsBefore = toast.getHistory().length;
+    await useConfigStore.getState().initializeApp();
+
+    expect(useConfigStore.getState().isInitialized).toBe(true);
+    expect(useConfigStore.getState().lastInitFailure).toBeNull();
+    expect(getWorktreeBootstrapState(DIRECTORY)?.status).toBe('failed');
+    expect(listAgentsCalls).toBe(1);
+    const shown = toast.getHistory().slice(toastsBefore);
+    expect(shown.map((entry) => ('title' in entry ? entry.title : undefined))).toEqual(['Worktree setup failed']);
+  }, 10_000);
+
+  test('a 503 from a folder whose setup did not fail still fails startup', async () => {
+    listAgentsImpl = async () => {
+      throw Object.assign(new Error('OpenCode is restarting'), { status: 503 });
+    };
+    await useConfigStore.getState().initializeApp();
+
+    expect(useConfigStore.getState().isInitialized).toBe(false);
+    expect(useConfigStore.getState().lastInitFailure?.step).toBe('loadAgents');
+    expect(getWorktreeBootstrapState(DIRECTORY)).toBeNull();
+  }, 10_000);
+
+  test('a worktree still being set up keeps retrying and is not reported as failed', async () => {
+    listAgentsImpl = async () => {
+      throw Object.assign(new Error('Timed out waiting for worktree checkout'), { status: 503 });
+    };
+    worktreeBootstrapStatuses.set(DIRECTORY, { status: 'pending', phase: 'directory-created', error: null, updatedAt: 1 });
+    const toastsBefore = toast.getHistory().length;
+    await useConfigStore.getState().loadAgents({ directory: DIRECTORY });
+
+    expect(listAgentsCalls).toBe(3);
+    expect(getWorktreeBootstrapState(DIRECTORY)).toBeNull();
+    expect(toast.getHistory().length).toBe(toastsBefore);
   }, 10_000);
 
   test('a failed agent load records its error text, and a later success clears it', async () => {

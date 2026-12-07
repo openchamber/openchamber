@@ -116,6 +116,7 @@ A hook here owns the lifetime of what it subscribes to. Mechanics that another m
 - A selected repository that no longer resolves is dropped and discovery runs again. Repositories that already failed a probe are not auto-picked again, which would loop probe and discovery.
 - An established root keeps its own data and offers its submodules in the picker. Only a root with no repository auto-selects a nested one. That guess is not persisted and yields once the root has its own commit.
 - A worktree whose creation has not finished looks dirty: its setup commands and initial git reset are still running. Surfaces that report uncommitted changes consult the pending state and show nothing instead of reporting bootstrap noise.
+- A worktree whose setup failed never gets a model or agent catalog, because the server refuses its OpenCode requests. `useOpenCodeReadiness` reports it unavailable, so the pickers stop showing a spinner.
 
 ### Every repository under a project root
 
