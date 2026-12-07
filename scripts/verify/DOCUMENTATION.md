@@ -225,6 +225,10 @@ The queue scenario allows 60 s for that request to start because the first fixtu
 
 Ctrl+Enter cleanup uses the same request precondition before Stop.
 
+### Why the waiting-notice scenario allows 45 s after Stop
+
+The user's Stop resumes with steered items still in OpenCode's inbox (`sync/DOCUMENTATION.md`), and the plugin notice in `chat.notices.waiting` is one. Stop therefore starts a new `think-30s` turn that reads the notice, and the session goes idle only after its silent 30 s.
+
 The request-control test keeps each streamed `Response` until teardown. An unreferenced response can be garbage-collected, closing its request before the test aborts it. `node --expose-gc --test scripts/verify/fixture-request.test.mjs` forces that collection while the follow-up must remain active.
 
 ### Why Windows stops process trees
