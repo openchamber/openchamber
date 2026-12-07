@@ -21,6 +21,7 @@ Keep `bridge.ts` as a thin orchestration layer that delegates message handling t
 - Editor comment bodies remain plain text because Markdown consumes underscores and asterisks that are literal code-related prose.
 - Context attachment paths use the same workspace-relative spelling as active-editor broadcasts so attachment deduplication recognizes the pin-selection suggestion.
 - Right-click actions prefer the focused session panel, then the most recently focused one. Callers verify that its id still identifies a live panel.
+- The opt-in session-tabs setting is read once per window activation so the sidebar and host commands agree. A visible session list does not count as a visible chat for notifications.
 - A single resolved Shiki theme supplies both variants when the opposite theme cannot be found, preserving the active editor's highlighting. Active-theme lookup wins for the current variant; preferred themes supply the opposite variant. Theme resolution also listens for configuration changes because `workbench.colorTheme` can update after the active-theme event.
 - The logo between the `brand:flat-logo` markers in `webviewHtml.ts` belongs to `scripts/brand/generate.mjs` and shares its drawing with `OpenChamberLogo.tsx`.
 
@@ -246,7 +247,7 @@ The webview build emits each worker as one self-contained file. VS Code webviews
 - `bridge-system-runtime.ts`
   - Cursor Enterprise quota shares `providers/cursor-summary.js` with the web server for individual dollar allowances when the older APIs expose no billing-cycle meter. Cookie handling, personal scope and cents conversion follow the quota module's "Cursor individual dollar allowance fallback" contract.
   - System/editor/provider/quota/notification/update-check message handlers.
-  - `openchamber.internal.openSession` reveals the sidebar chat and opens a session there; the Settings editor, which has no chat, uses it for a toast's Open session action.
+   - `openchamber.internal.openSession` and native notification actions share the host's open-session route. It opens an editor tab in session-tabs mode and otherwise reveals the sidebar chat. A reply target survives either route.
   - `api:notifications:show` hands the webview's notification to `openchamber.internal.showNotification` in `extension.ts`, which shows it through `sessionNotifications.ts` and answers `{ shown }`. Chromium never displays a `new Notification()` from a webview frame, so the extension host is the only place a VS Code notification can come from.
   - Includes session activity snapshot bridge handler used by webview parity routes (`/api/session-activity`, and `/api/sessions/status`, where busy phases become the host status seed the shared UI reads for unopened directories). A busy entry also carries how long its turn has been running, measured by the extension host, so a webview that attaches later counts the sidebar timer from the turn's start instead of from the moment it opened.
   - Includes Zen utility model parity handler used by shared notification settings (`/api/zen/models`).
@@ -404,6 +405,10 @@ Two webview hosts, both rendering `renderVSCodeApp` → `VSCodeApp`
 
 - `ChatViewProvider.ts` — sidebar view, `viewMode: 'sidebar'`.
 - `SessionEditorPanelProvider.ts` — editor tabs, `viewMode: 'editor'`. Session tabs use `panelType: 'chat'`. The singleton Settings tab uses `panelType: 'settings'`. A tab opened by `openchamber.openAgentManager` (titled "Run on Several Models"; the id predates multi-run and stays for existing keybindings) carries `initialComposer: 'parallel'`, so its new-session draft starts in parallel mode.
+
+### Why VS Code owns restoring session tabs
+
+VS Code restores a background tab before it loads the webview. The native read-only editor uses a virtual URI that is already visible in the tab list, so a sidebar click can reveal the saved tab in its own group even before its document opens. VS Code keeps the group and tab order. Workspace state maps the URI to a session id or draft target and keeps the mapping available to Reopen Closed Editor. The URI's label gives unloaded tabs a readable title until the live title arrives. Sending a draft updates the mapping without changing the tab URI or the surface id that owns its editor comments.
 
 The old Agent Manager panel (its own provider, `AgentManagerView` and group store) is gone. It listed worktree sessions it never bootstrapped into sync, so its chats missed live events; runs now use the shared sidebar rows, run overview and composer.
 

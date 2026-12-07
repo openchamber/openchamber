@@ -38,6 +38,10 @@ where the conversation lives (its project's icon, a folder for a directory
 outside every project, a chat bubble for a chat), ends with how long ago it
 changed, and shows the matching excerpt under the title.
 
+In VS Code session-tabs mode, the sidebar opens rows and new drafts through the
+extension host. It skips automatic project chat selection, so switching or
+expanding a project does not open a tab by itself.
+
 The search covers the global active and archived cache, which does not
 bootstrap directories or load transcripts. `resolveSidebarSearchScope` admits a
 conversation by its directory: any known directory, and any folder under a
@@ -1926,7 +1930,9 @@ marked and where it lives, what leaves the app, and removal. Similar items
 share a submenu only when there are two or more of them: `Open in` (side
 panel, Mini Chat, run overview) and `Export` (Markdown and extension actions)
 fall back to a plain item when only one applies, because a submenu of one only
-adds a hover. Open run overview shows only while the run has two active
+adds a hover. In VS Code's opt-in session-tab mode, the run overview opens in
+a member session's editor tab; a run row with a fusion opens its chat tab.
+Open run overview shows only while the run has two active
 members, as the run itself does; the survivor Keep leaves has no run to show.
 
 ### Why the session menu takes no new items

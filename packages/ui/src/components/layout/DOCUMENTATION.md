@@ -332,6 +332,9 @@ so it survives the sidebar closing and reopening. A folder change remounts the t
   bootstrap catches up with connection state posted before listener registration
   and completes only after live provider and agent loads; persisted catalogs
   cannot mark a cold start complete.
+- With VS Code session tabs enabled, the sidebar uses the compact session list
+  at every width and mounts no chat. The editor chat waits for its own session
+  directory before selecting the restored session or a notification's reply.
 
 ## Decisions
 

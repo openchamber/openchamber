@@ -1,8 +1,15 @@
+import type { VSCodeSessionDraft } from './vscodeSessionEditorState';
+
 export interface VSCodeBootstrapConfig {
   workspaceFolder?: string;
   workspaceFolders?: unknown;
   panelType?: 'chat' | 'settings';
+  viewMode?: 'sidebar' | 'editor';
+  sessionTabs?: boolean;
+  editorDraftId?: string;
   initialComposer?: unknown;
+  initialSessionId?: string | null;
+  initialDraft?: VSCodeSessionDraft;
   uriScheme?: string;
 }
 
@@ -15,6 +22,11 @@ export const getVSCodeBootstrapConfig = (): VSCodeBootstrapConfig | null => {
 
 export const getVSCodeBootstrapWorkspaceFolder = (): string | null => {
   return getVSCodeBootstrapConfig()?.workspaceFolder?.trim() || null;
+};
+
+export const sidebarOpensVSCodeSessionTabs = (): boolean => {
+  const config = getVSCodeBootstrapConfig();
+  return config?.viewMode === 'sidebar' && config.sessionTabs === true;
 };
 
 export const isVSCodeWithoutWorkspace = (): boolean => {

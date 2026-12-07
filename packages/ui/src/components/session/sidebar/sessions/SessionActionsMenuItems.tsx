@@ -6,6 +6,7 @@ import { GuestIcon } from '@/components/layout/GuestRailIcon';
 import { SessionAiRenameMenuItem } from '@/components/session/SessionAiRenameMenuItem';
 import { SessionReadMenuItem } from '@/components/session/SessionReadMenuItem';
 import { openSessionInSidePanel } from '@/components/session/sessionSidePanel';
+import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
 import { useGuestActions } from '@/hooks/useGuestSurfaces';
 import { copyTextToClipboard } from '@/lib/clipboard';
 import { canUseElectronDesktopIPC, getMiniChatRuntimeArgs, invokeDesktop, isVSCodeRuntime } from '@/lib/desktop';
@@ -25,6 +26,7 @@ import { formatShortcutForDisplay, getEffectiveShortcutCombo } from '@/lib/short
 import { DEFAULT_PIN_LIST } from '@/lib/sidebarSections';
 import { isSpaceDirectory } from '@/lib/spaces/space-route';
 import { formatDirectoryName } from '@/lib/utils';
+import { sidebarOpensVSCodeSessionTabs } from '@/lib/vscodeBootstrap';
 import {
   buildSessionTreeMoveMessages,
   requestSessionTreeMove,
@@ -112,6 +114,7 @@ export function SessionActionsMenuItems({
 }: SessionActionsMenuItemsProps): React.ReactNode {
   const { Item, Separator, Sub, SubTrigger, SubContent } = slots;
   const { t } = useI18n();
+  const vscodeApi = React.useContext(RuntimeAPIContext)?.vscode;
   const isVSCode = React.useMemo(() => isVSCodeRuntime(), []);
   const isElectron = React.useMemo(() => canUseElectronDesktopIPC(), []);
   const sessionTitle = session.title || t('sessions.sidebar.session.untitled');
@@ -453,7 +456,13 @@ export function SessionActionsMenuItems({
       targetLabel: t('sessions.sidebar.session.menu.openInRunOverviewTarget'),
       hint: t('sessions.sidebar.session.menuHint.openRunOverview'),
       disabled: false,
-      run: () => useUIStore.getState().setRunOverviewKey(multiRunKey),
+      run: () => {
+        if (vscodeApi && sidebarOpensVSCodeSessionTabs()) {
+          void vscodeApi.executeCommand('openchamber.openSessionInEditor', session.id, sessionTitle, { runKey: multiRunKey });
+        } else {
+          useUIStore.getState().setRunOverviewKey(multiRunKey);
+        }
+      },
     } : null,
   ].filter((target) => target !== null);
   const renderOpenTarget = (target: (typeof openTargets)[number], inSubmenu: boolean) => (
