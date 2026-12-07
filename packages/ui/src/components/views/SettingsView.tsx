@@ -1,3 +1,4 @@
+import { SETTINGS_DETAIL_HISTORY_KEY, getSettingsDetailHistoryEntry, getCurrentHistoryState } from './settings-detail-history';
 import React from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { cn } from '@/lib/utils';
@@ -86,7 +87,6 @@ import { MOBILE_HEADER_BUTTON_CLASS, MOBILE_HEADER_CLASS, MOBILE_HEADER_TITLE_CL
 
 const SETTINGS_SPLIT_SIDEBAR_WIDTH = 280;
 const SETTINGS_CLOSE_BUTTON_CLEARANCE = 32;
-const SETTINGS_DETAIL_HISTORY_KEY = '__openchamberSettingsDetail';
 const openSettingsTabFor = (itemId: string): void => {
   const chatTab = chatSettingsTabForSearchTarget(itemId);
   if (chatTab) useChatSettingsTabStore.getState().setTab(chatTab);
@@ -97,20 +97,6 @@ const openSettingsTabFor = (itemId: string): void => {
 const PENDING_ITEM_MAX_FRAMES = 30;
 
 type MobileStage = 'nav' | 'page-sidebar' | 'page-content';
-type SettingsDetailHistoryEntry = {
-  page: SettingsPageSlug;
-  stage: 'page-content';
-};
-
-interface SettingsDetailHistoryCandidate {
-  page?: string | null;
-  stage?: 'page-content' | null;
-}
-
-interface SettingsHistoryState {
-  [SETTINGS_DETAIL_HISTORY_KEY]?: SettingsDetailHistoryCandidate | null;
-}
-
 interface SettingsViewProps {
   onClose?: () => void;
   forceMobile?: boolean;
@@ -167,20 +153,6 @@ function nextUniqueName(baseName: string, existingNames: Iterable<string>): stri
     counter += 1;
   }
   return name;
-}
-
-function getSettingsDetailHistoryEntry(state: SettingsHistoryState | null): SettingsDetailHistoryEntry | null {
-  const detail = state?.[SETTINGS_DETAIL_HISTORY_KEY];
-  if (detail?.page == null || detail.stage !== 'page-content') {
-    return null;
-  }
-
-  return { page: resolveSettingsSlug(detail.page), stage: detail.stage };
-}
-
-function getCurrentHistoryState(): SettingsHistoryState {
-  const state: SettingsHistoryState | null = window.history.state;
-  return state ?? {};
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile, isWindowed, visiblePageSlugs, initialMobileStage = 'nav', registerBackHandler }) => {

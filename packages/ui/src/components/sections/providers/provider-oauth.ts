@@ -27,7 +27,7 @@ const remoteAttemptSchema = z.object({ data: z.object({
 export async function startMachineSignIn(directory: string, integrationId: string, methodID: string, answer: Record<string, FormValue>) {
   const response = await runtimeFetch(`/api/integration/${encodeURIComponent(integrationId)}/connect/oauth`, {
     method: 'POST', headers: { ...remoteDirectoryHeaders(directory), 'Content-Type': 'application/json' },
-    body: JSON.stringify({ methodID, ...(Object.keys(answer).length ? { answer } : {}) }),
+    body: JSON.stringify({ methodID, answer: Object.keys(answer).length ? answer : undefined }),
   });
   if (!response.ok) throw new Error('The selected machine could not start sign-in.');
   return remoteAttemptSchema.parse(await response.json());

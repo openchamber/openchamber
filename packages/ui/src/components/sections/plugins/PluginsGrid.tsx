@@ -29,7 +29,7 @@ import {
   type PluginFile,
   type PluginParsedKind,
 } from '@/stores/usePluginsStore';
-import { PluginStoreContext, usePluginStore as usePluginsStore } from './settingsPluginStore';
+import { PluginStoreContext, usePluginStore as usePluginsStore } from '@/hooks/usePluginPageStore';
 import {
   configEntryRuntimeTarget,
   findRuntimeMatches,

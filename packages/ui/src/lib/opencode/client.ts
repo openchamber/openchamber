@@ -1,3 +1,4 @@
+import { directoryHeaders, toOpenCodeDirectory } from "./directory-headers"
 
 import { AgentUnavailableError } from "./agent-unavailable-error"
 import { isWindowedChildSession } from "@/lib/windowedChildSession"
@@ -262,12 +263,6 @@ const OPENCODE_STATS_REQUEST_TIMEOUT_MS = 4 * 60_000
 const isEventStreamUrl = (url: URL): boolean => url.pathname.endsWith("/event") || url.pathname.endsWith("/log")
 const isUsageStatsUrl = (url: URL): boolean => url.pathname.endsWith("/experimental/session/stats")
 
-const OPENCODE_DIRECTORY_HEADER = "x-opencode-directory"
-
-// external: https://github.com/anomalyco/opencode/tree/v2.3.0/packages/core/src OpenCode treats slash-prefixed Windows UNC paths as POSIX paths; backslashes preserve the share.
-const toOpenCodeDirectory = (directory: string): string =>
-  /^\/\/[^/]/.test(directory) ? directory.replace(/\//g, "\\") : directory
-
 type RuntimeOpencodeClientConfig = {
   baseUrl: string
   directory?: string | null
@@ -348,8 +343,7 @@ export const createRuntimeOpencodeClient = (config: RuntimeOpencodeClientConfig)
   }
   return OpenCode.make({
     baseUrl: toOpencodeClientRoot(config.baseUrl),
-    headers: config.directory === null ? { "x-openchamber-settings-global": "1" }
-      : config.directory ? { [OPENCODE_DIRECTORY_HEADER]: encodeURIComponent(toOpenCodeDirectory(config.directory)) } : undefined,
+    headers: directoryHeaders(config.directory),
     fetch: async (input: string | URL | Request, init?: RequestInit) => {
       const retryInput = input instanceof Request ? input.clone() : input
       const response = await send(input, init)
@@ -606,7 +600,7 @@ class OpencodeService {
     return (sessionID) => cleanup(async ({ fetch, baseUrl }) => {
       const client = OpenCode.make({
         baseUrl: ensureAbsoluteBaseUrl(baseUrl || "/"),
-        headers: directory ? { [OPENCODE_DIRECTORY_HEADER]: encodeURIComponent(toOpenCodeDirectory(directory)) } : undefined,
+        headers: directoryHeaders(directory || undefined),
         fetch,
       })
       try {

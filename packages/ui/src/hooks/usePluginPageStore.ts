@@ -1,4 +1,5 @@
-import { createContext, useContext, useMemo } from 'react';
+import { createContext, useContext, useEffect, useMemo } from 'react';
+import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useStore } from 'zustand';
 import { SettingsDirectoryContext } from '@/hooks/useSettingsDirectory';
 import { captureSettingsDirectory } from '@/lib/settings/machine-target';
@@ -10,11 +11,15 @@ export const PluginStoreContext = createContext(ambient);
 
 export function usePluginPageStore(): PluginPageStore {
   const directory = useContext(SettingsDirectoryContext);
-  return useMemo(() => {
+  const page = useMemo(() => {
     if (directory === undefined) return ambient;
     const destination = captureSettingsDirectory(directory);
     return { store: createPluginsStore(destination, true), directory: destination };
   }, [directory]);
+  useProjectsStore((state) => state.activeProjectId);
+  const configDirectory = page.directory();
+  useEffect(() => { void page.store.getState().loadPlugins(); }, [page, configDirectory]);
+  return page;
 }
 
 export function usePluginStore<T>(selector: Parameters<typeof usePluginsStore<T>>[0]) {

@@ -52,7 +52,7 @@ import { registerProviderIcons } from '../appearance/provider-icon-routes.js';
 import { registerThemeRoutes, type ThemeRoutesRuntime } from '../appearance/theme-routes.js';
 import { identifyHubCaller } from '../nodes/wiring.js';
 import { registerProjectIconRoutes } from '../appearance/project-icon-routes.js';
-import { registerProviderLogoRoutes } from '../appearance/provider-logo-routes.js';
+import { registerAppearanceRoutes } from '../appearance/routes.js';
 import { registerScheduledTaskRoutes } from '../scheduled-tasks/routes.js';
 import { fillScheduledWorktreeBridge } from '../scheduled-tasks/worktree-bridge.js';
 import { shareWorktreeCreation } from '../node-self/satellite.js';
@@ -431,7 +431,7 @@ export const createFeatureRoutesRuntime = (dependencies: FeatureRuntimeDependenc
       getOpenCodeAuthHeaders,
     });
 
-    registerProjectIconRoutes(app, {
+    registerAppearanceRoutes(app, {
       fsPromises,
       path,
       crypto,
@@ -442,15 +442,6 @@ export const createFeatureRoutesRuntime = (dependencies: FeatureRuntimeDependenc
       persistResolvedSettings,
       createFsSearchRuntime,
       resolveGitBinaryForSpawn,
-    });
-
-    registerProviderLogoRoutes(app, {
-      fsPromises,
-      path,
-      crypto,
-      openchamberDataDir,
-      readSettingsFromDiskMigrated,
-      persistResolvedSettings,
     });
 
     registerScheduledTaskRoutes(app, {

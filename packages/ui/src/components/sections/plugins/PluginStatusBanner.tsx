@@ -4,7 +4,7 @@ import { toast } from '@/components/ui';
 import { Icon } from '@/components/icon/Icon';
 import { Spinner } from '@/components/ui/spinner';
 import { useI18n } from '@/lib/i18n';
-import { usePluginStore as usePluginsStore } from './settingsPluginStore';
+import { usePluginStore as usePluginsStore } from '@/hooks/usePluginPageStore';
 import type { PluginRuntimeTarget } from './pluginLoadState';
 import { usePluginPackageUpdate, usePluginRuntimeStatus } from './usePluginRuntimeStatus';
 

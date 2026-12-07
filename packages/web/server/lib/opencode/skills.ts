@@ -1,3 +1,18 @@
+import {
+  ensureProjectSkillDir,
+  getProjectSkillDir,
+  getProjectSkillPath,
+  getUserSkillDir,
+  getUserSkillPath,
+  getClaudeSkillDir,
+  getClaudeSkillPath,
+  getUserClaudeSkillDir,
+  getUserClaudeSkillPath,
+  getUserAgentsSkillDir,
+  getUserAgentsSkillPath,
+  getProjectAgentsSkillDir,
+  getProjectAgentsSkillPath,
+} from './skill-paths.js';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
@@ -74,74 +89,6 @@ const hasSkillPaths = (value: unknown): value is { paths?: unknown } => value !=
 const isMutableFrontmatter = (value: unknown): value is Record<string, unknown> =>
   value !== null && (typeof value === 'object' || typeof value === 'function');
 const isUnknownList = (value: unknown): value is readonly unknown[] => Array.isArray(value);
-
-function ensureProjectSkillDir(workingDirectory: string) {
-  const projectSkillDir = path.join(workingDirectory, '.opencode', 'skills');
-  if (!fs.existsSync(projectSkillDir)) {
-    fs.mkdirSync(projectSkillDir, { recursive: true });
-  }
-  return projectSkillDir;
-}
-
-function getProjectSkillDir(workingDirectory: string, skillName: string) {
-  const pluralPath = path.join(workingDirectory, '.opencode', 'skills', skillName);
-  const legacyPath = path.join(workingDirectory, '.opencode', 'skill', skillName);
-  if (fs.existsSync(legacyPath) && !fs.existsSync(pluralPath)) return legacyPath;
-  return pluralPath;
-}
-
-async function getProjectSkillPath(workingDirectory: string, skillName: string) {
-  const pluralPath = path.join(workingDirectory, '.opencode', 'skills', skillName, 'SKILL.md');
-  const legacyPath = path.join(workingDirectory, '.opencode', 'skill', skillName, 'SKILL.md');
-  if (await pathExists(legacyPath) && !(await pathExists(pluralPath))) return legacyPath;
-  return pluralPath;
-}
-
-function getUserSkillDir(skillName: string) {
-  const pluralPath = path.join(SKILL_DIR, skillName);
-  const legacyPath = path.join(OPENCODE_CONFIG_DIR, 'skill', skillName);
-  if (fs.existsSync(legacyPath) && !fs.existsSync(pluralPath)) return legacyPath;
-  return pluralPath;
-}
-
-async function getUserSkillPath(skillName: string) {
-  const pluralPath = path.join(SKILL_DIR, skillName, 'SKILL.md');
-  const legacyPath = path.join(OPENCODE_CONFIG_DIR, 'skill', skillName, 'SKILL.md');
-  if (await pathExists(legacyPath) && !(await pathExists(pluralPath))) return legacyPath;
-  return pluralPath;
-}
-
-function getClaudeSkillDir(workingDirectory: string, skillName: string) {
-  return path.join(workingDirectory, '.claude', 'skills', skillName);
-}
-
-function getClaudeSkillPath(workingDirectory: string, skillName: string) {
-  return path.join(getClaudeSkillDir(workingDirectory, skillName), 'SKILL.md');
-}
-
-function getUserClaudeSkillDir(skillName: string) {
-  return path.join(os.homedir(), '.claude', 'skills', skillName);
-}
-
-function getUserClaudeSkillPath(skillName: string) {
-  return path.join(getUserClaudeSkillDir(skillName), 'SKILL.md');
-}
-
-function getUserAgentsSkillDir(skillName: string) {
-  return path.join(os.homedir(), '.agents', 'skills', skillName);
-}
-
-function getUserAgentsSkillPath(skillName: string) {
-  return path.join(getUserAgentsSkillDir(skillName), 'SKILL.md');
-}
-
-function getProjectAgentsSkillDir(workingDirectory: string, skillName: string) {
-  return path.join(workingDirectory, '.agents', 'skills', skillName);
-}
-
-function getProjectAgentsSkillPath(workingDirectory: string, skillName: string) {
-  return path.join(getProjectAgentsSkillDir(workingDirectory, skillName), 'SKILL.md');
-}
 
 async function getSkillScope(skillName: string, workingDirectory: Directory): Promise<SkillSelection> {
   const discovered = (await discoverSkills(workingDirectory)).find((skill) => skill.name === skillName);

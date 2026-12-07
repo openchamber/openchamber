@@ -17,9 +17,12 @@ export const requestMagicPrompt = async <T>(
   schema: z.ZodType<T>,
   failureMessage: string,
 ): Promise<T> => {
+  const headers = new Headers(remoteDirectoryHeaders(init.directory) ?? undefined);
+  headers.set('Accept', 'application/json');
+  if (init.body !== undefined) headers.set('Content-Type', 'application/json');
   const response = await runtimeFetch(path, {
     method: init.method,
-    headers: { ...remoteDirectoryHeaders(init.directory), Accept: 'application/json', ...(init.body === undefined ? {} : { 'Content-Type': 'application/json' }) },
+    headers,
     body: init.body,
     query: init.query,
     cache: 'no-store',

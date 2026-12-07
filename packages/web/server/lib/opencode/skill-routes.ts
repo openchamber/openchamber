@@ -1,3 +1,4 @@
+import { listGitIdentitiesForResponse, registerCatalogIdentityRoute } from './catalog-git-identities.js';
 import { createSkillClientFactory, withSkillBody } from './skill-body.js';
 import { buildAppliedResponse } from './config-mutation-response.js';
 import { OPENCODE_CONFIG_DIR } from './config-files.js';
@@ -389,15 +390,6 @@ export const registerSkillRoutes = (app: Application, dependencies: SkillRouteOp
     }
   };
 
-  const listGitIdentitiesForResponse = () => {
-    try {
-      const profiles = getProfiles();
-      return profiles.map((p) => ({ id: p.id, name: p.name }));
-    } catch {
-      return [];
-    }
-  };
-
   const resolveSkillsDirectory = async (req: Pick<Request, 'get' | 'query'>) => {
     const optional = await resolveOptionalProjectDirectory(req);
     if (optional.error || optional.directory || req.query?.machineOnly === '1') return optional;
@@ -506,15 +498,7 @@ export const registerSkillRoutes = (app: Application, dependencies: SkillRouteOp
     }
   });
 
-  app.get('/api/config/skills/catalog/identities', (_req, res) => {
-    try {
-      const profiles = getProfiles().filter((profile) => (profile.transport === 'account' && profile.account)
-        || (profile.transport === 'ssh' && profile.sshCredentialId));
-      return res.json(profiles.map(({ id, name, transport }) => ({ id, name: isString(name) ? name : id, transport })));
-    } catch {
-      return res.sendStatus(500);
-    }
-  });
+  registerCatalogIdentityRoute(app, getProfiles);
 
   app.get('/api/config/skills/catalog/source', async (req, res) => {
     try {
@@ -572,7 +556,7 @@ export const registerSkillRoutes = (app: Application, dependencies: SkillRouteOp
       if (!resolvedIdentity.ok) {
         return res.status(401).json({
           ok: false,
-          error: { ...resolvedIdentity.error, identities: listGitIdentitiesForResponse() },
+          error: { ...resolvedIdentity.error, identities: listGitIdentitiesForResponse(getProfiles) },
         });
       }
 
@@ -593,7 +577,7 @@ export const registerSkillRoutes = (app: Application, dependencies: SkillRouteOp
         if (hasKind(scanResult.error) && scanResult.error.kind === 'authRequired') {
           return res.status(401).json({
             ok: false,
-            error: { ...scanResult.error, identities: listGitIdentitiesForResponse() },
+            error: { ...scanResult.error, identities: listGitIdentitiesForResponse(getProfiles) },
           });
         }
         return res.status(500).json({ ok: false, error: scanResult.error });
@@ -633,7 +617,7 @@ export const registerSkillRoutes = (app: Application, dependencies: SkillRouteOp
       if (!resolvedIdentity.ok) {
         return res.status(401).json({
           ok: false,
-          error: { ...resolvedIdentity.error, identities: listGitIdentitiesForResponse() },
+          error: { ...resolvedIdentity.error, identities: listGitIdentitiesForResponse(getProfiles) },
         });
       }
 
@@ -650,7 +634,7 @@ export const registerSkillRoutes = (app: Application, dependencies: SkillRouteOp
             ok: false,
             error: {
               ...result.error,
-              identities: listGitIdentitiesForResponse(),
+              identities: listGitIdentitiesForResponse(getProfiles),
             },
           });
         }
@@ -695,7 +679,7 @@ export const registerSkillRoutes = (app: Application, dependencies: SkillRouteOp
       if (!resolvedIdentity.ok) {
         return res.status(401).json({
           ok: false,
-          error: { ...resolvedIdentity.error, identities: listGitIdentitiesForResponse() },
+          error: { ...resolvedIdentity.error, identities: listGitIdentitiesForResponse(getProfiles) },
         });
       }
 
@@ -727,7 +711,7 @@ export const registerSkillRoutes = (app: Application, dependencies: SkillRouteOp
             ok: false,
             error: {
               ...result.error,
-              identities: listGitIdentitiesForResponse(),
+              identities: listGitIdentitiesForResponse(getProfiles),
             },
           });
         }

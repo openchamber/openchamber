@@ -3,7 +3,7 @@ import { Button } from '@/components/ui/button';
 import { toast } from '@/components/ui';
 import { Icon } from '@/components/icon/Icon';
 import { useI18n } from '@/lib/i18n';
-import { usePluginStore as usePluginsStore } from './settingsPluginStore';
+import { usePluginStore as usePluginsStore } from '@/hooks/usePluginPageStore';
 
 interface RegistryBannerProps {
   entryId: string;

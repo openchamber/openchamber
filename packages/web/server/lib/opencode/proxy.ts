@@ -1,3 +1,5 @@
+import { createUpstreamReadSignal } from './upstream-read-signal.js';
+export { createUpstreamReadSignal, type UpstreamReadOptions } from './upstream-read-signal.js';
 import http from 'node:http';
 import https from 'node:https';
 
@@ -102,28 +104,6 @@ const isObject = (value: unknown): value is Record<string, unknown> => Boolean(v
 const isFunction = (value: unknown): value is (...args: never[]) => void => typeof value === 'function';
 const hasResponseFields = (value: unknown): value is { status?: unknown } => value != null;
 const isProxyResponse = (value: Response | Socket): value is Response => Boolean(value && hasResponseFields(value) && isFunction(value.status));
-
-export interface UpstreamReadOptions {
-  res?: Pick<Response, 'writableEnded' | 'destroyed' | 'once' | 'off'> | null;
-  timeoutMs: number;
-}
-
-export const createUpstreamReadSignal = ({ res = null, timeoutMs }: UpstreamReadOptions) => {
-  const timeout = timeoutMs > 0 ? AbortSignal.timeout(timeoutMs) : null;
-  const client = new AbortController();
-  const abort = () => {
-    if (res?.writableEnded) return;
-    client.abort();
-  };
-  if (res?.destroyed) {
-    abort();
-  } else {
-    res?.once?.('close', abort);
-  }
-  const signal = timeout ? AbortSignal.any([timeout, client.signal]) : client.signal;
-  signal.addEventListener('abort', () => res?.off?.('close', abort), { once: true });
-  return signal;
-};
 
 const DEFAULT_SSE_HEARTBEAT_INTERVAL_MS = 20_000;
 

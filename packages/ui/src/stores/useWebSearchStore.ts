@@ -62,7 +62,7 @@ const readChoice = async (directory: string | null) => {
   const remote = nodeIdOfLocation(directory) !== null;
   const machineOnly = !isVSCodeRuntime() && settingsTarget().directory === null;
   const response = await runtimeFetch('/api/config/websearch', {
-    query: { ...(directory ? { directory } : {}), ...(machineOnly ? { scope: 'machine' } : {}), ...(remote ? { view: 'selection' } : {}) },
+    query: { directory: directory || undefined, scope: machineOnly ? 'machine' : undefined, view: remote ? 'selection' : undefined },
   });
   if (!response.ok) throw new Error(`Web search settings returned HTTP ${response.status}`);
   const body = await response.json();
@@ -141,8 +141,8 @@ export const useWebSearchStore = create<WebSearchStore>()((set, get) => ({
       const response = await runtimeFetch('/api/config/websearch', {
          method: 'PUT',
         query: {
-          ...(current.snapshot.directory ? { directory: current.snapshot.directory } : {}),
-          ...(!isVSCodeRuntime() && settingsTarget().directory === null ? { scope: 'machine' } : {}),
+          directory: current.snapshot.directory || undefined,
+          scope: !isVSCodeRuntime() && settingsTarget().directory === null ? 'machine' : undefined,
         },
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify({ selection: webSearchSelectionToConfig(selection) }),

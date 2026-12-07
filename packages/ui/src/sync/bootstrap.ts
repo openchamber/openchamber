@@ -177,7 +177,6 @@ async function initializeDirectory(input: DirectoryBootstrapInput, sessions: Pro
     read(() => opencodeClient.getConfig(directory).then((config) => {
       if (commit({ config })) emitSyncConfigChanged(directory, config)
     }, (error: unknown) => {
-      // Older machines do not expose a secret-free config view.
       if (!paired || !isOpencodeNotFound(error)) throw error
     })),
     read(() =>

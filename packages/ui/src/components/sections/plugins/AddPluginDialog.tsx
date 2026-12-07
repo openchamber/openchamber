@@ -18,7 +18,7 @@ import { cn } from '@/lib/utils';
 import { useI18n } from '@/lib/i18n';
 import type { PluginScope } from '@/stores/usePluginsStore';
 import { SettingsDirectoryContext, hasSettingsCheckout } from '@/hooks/useSettingsDirectory';
-import { usePluginStore as usePluginsStore } from './settingsPluginStore';
+import { usePluginStore as usePluginsStore } from '@/hooks/usePluginPageStore';
 
 type TabKey = 'npm' | 'path' | 'file';
 

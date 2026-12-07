@@ -28,8 +28,7 @@ import {
   type AutosaveResult,
 } from '@/components/sections/shared/SettingsAutosave';
 import { getRuntimeKey } from '@/lib/runtime-switch';
-import { useProjectsStore } from '@/stores/useProjectsStore';
-import { PluginStoreContext, usePluginPageStore } from './settingsPluginStore';
+import { PluginStoreContext, usePluginPageStore } from '@/hooks/usePluginPageStore';
 import { RegistryBanner } from './RegistryBanner';
 import { PluginStatusBanner } from './PluginStatusBanner';
 import { configEntryRuntimeTarget, pluginFileRuntimeTarget } from './pluginLoadState';
@@ -121,9 +120,7 @@ export const PluginsPage: React.FC = () => {
 const PluginEditor: React.FC = () => {
   const { t } = useI18n();
   const { store: usePluginsStore, directory: getPluginsConfigDirectory } = React.useContext(PluginStoreContext);
-  useProjectsStore((state) => state.activeProjectId);
   const configDirectory = getPluginsConfigDirectory();
-  React.useEffect(() => { void usePluginsStore.getState().loadPlugins(); }, [usePluginsStore, configDirectory]);
   const loadedDirectory = usePluginsStore((state) => state.loadedDirectory);
   const loadedRuntimeKey = usePluginsStore((state) => state.loadedRuntimeKey);
   const catalogIsCurrent = loadedDirectory === configDirectory && loadedRuntimeKey === getRuntimeKey();

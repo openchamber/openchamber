@@ -51,7 +51,7 @@ export function useProviderModelVisibility(directory: string | null) {
         const result = refs.parse(await res.json());
         if (request === sequence && generation.current === revision) setSnapshot({ key, models: result });
       } catch {
-        // A failed refresh says nothing about which models the machine hides.
+        return;
       }
     };
     const channel = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel(channelName);
