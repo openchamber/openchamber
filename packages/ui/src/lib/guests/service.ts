@@ -4,8 +4,16 @@ import {
   resolveHostRequestErrorCode,
   type ServiceStatus,
   type GuestRequest,
+  type GuestRequestResult,
+  type GuestServiceBytesResult,
+  type GuestServiceRequest,
   type HostRequestErrorCode,
 } from '@openchamber/sdk';
+import {
+  decodeServiceTransfer,
+  encodeServiceTransfer,
+  serviceTransferResponseHeadSchema,
+} from '@openchamber/sdk/schemas';
 
 import { runtimeFetch } from '@/lib/runtime-fetch';
 
@@ -25,25 +33,35 @@ const serviceStatusSchema = z.object({
   status: z.enum(['stopped', 'starting', 'ready', 'failed']),
 });
 
+type GuestServiceProxyFailure = { ok: false; code: HostRequestErrorCode; message: string };
+
+export type GuestServiceProxyResult =
+  | { ok: true; result: GuestRequestResult | GuestServiceBytesResult }
+  | GuestServiceProxyFailure;
+
 const requestFailed = (
   code: HostRequestErrorCode,
   message: string,
-): GuestRequestProxyResult => ({ ok: false, code, message });
+): GuestServiceProxyFailure => ({ ok: false, code, message });
+
+const parseGuestServiceProxyFailure = async (response: Response): Promise<GuestServiceProxyFailure> => {
+  const parsed = requestFailureSchema.safeParse(await response.json().catch(() => null));
+  if (!parsed.success) {
+    return requestFailed('HOST_REJECTED', 'Request failed.');
+  }
+  return requestFailed(
+    resolveHostRequestErrorCode(parsed.data.error),
+    parsed.data.message ?? parsed.data.error,
+  );
+};
 
 const parseGuestServiceProxyResponse = async (
   response: Response,
 ): Promise<GuestRequestProxyResult> => {
-  const body = await response.json().catch(() => null);
   if (!response.ok) {
-    const parsed = requestFailureSchema.safeParse(body);
-    if (!parsed.success) {
-      return requestFailed('HOST_REJECTED', 'Request failed.');
-    }
-    return requestFailed(
-      resolveHostRequestErrorCode(parsed.data.error),
-      parsed.data.message ?? parsed.data.error,
-    );
+    return parseGuestServiceProxyFailure(response);
   }
+  const body = await response.json().catch(() => null);
   const parsed = requestResultSchema.safeParse(body);
   if (!parsed.success) {
     return requestFailed('HOST_REJECTED', 'Request failed.');
@@ -67,6 +85,50 @@ export const proxyGuestServiceRequest = async (
     return requestFailed('HOST_REJECTED', 'Request failed.');
   }
 };
+
+const proxyGuestServiceTransfer = async (
+  guestId: string,
+  { bytes, ...request }: GuestServiceRequest,
+  viewerId?: string,
+): Promise<GuestServiceProxyResult> => {
+  try {
+    const response = await runtimeFetch(`/api/guests/${guestId}/service/transfer`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body: new Blob(encodeServiceTransfer({
+        ...request,
+        ...(bytes ? { bytes: true as const } : {}),
+        ...(viewerId ? { viewerId } : {}),
+      }, bytes)),
+    });
+    if (response.status === 413) {
+      return requestFailed('FILE_TOO_LARGE', 'The bytes are over the size limit.');
+    }
+    if (!response.ok) {
+      return parseGuestServiceProxyFailure(response);
+    }
+    const frame = decodeServiceTransfer(new Uint8Array(await response.arrayBuffer()));
+    const head = frame ? serviceTransferResponseHeadSchema.safeParse(frame.head).data : undefined;
+    if (!frame || !head) {
+      return requestFailed('HOST_REJECTED', 'Request failed.');
+    }
+    return request.responseType === 'bytes'
+      ? { ok: true, result: { status: head.status, bytes: frame.bytes.slice() } }
+      : { ok: true, result: { status: head.status, body: new TextDecoder('utf-8', { ignoreBOM: true }).decode(frame.bytes) } };
+  } catch {
+    return requestFailed('HOST_REJECTED', 'Request failed.');
+  }
+};
+
+export const proxyPanelServiceRequest = (
+  guestId: string,
+  request: GuestServiceRequest,
+  viewerId?: string,
+): Promise<GuestServiceProxyResult> => (
+  request.bytes !== undefined || request.responseType === 'bytes'
+    ? proxyGuestServiceTransfer(guestId, request, viewerId)
+    : proxyGuestServiceRequest(guestId, { method: request.method, path: request.path, query: request.query, body: request.body }, viewerId)
+);
 
 export const loadGuestServiceStatus = async (
   guestId: string,

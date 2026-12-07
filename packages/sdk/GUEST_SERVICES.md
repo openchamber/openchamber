@@ -102,7 +102,7 @@ Extra keys still drop, not forward.
 
 | Method | Role |
 |---|---|
-| `serviceRequest` | `{ method, path, query?, body? }` → `{ status, body }`. Proxy to this guest's service loopback only. `path` starts with `/`, no scheme. |
+| `serviceRequest` | `{ method, path, query?, body? }` → `{ status, body }`. Proxy to this guest's service loopback only. `path` starts with `/`, no scheme. `bytes` in place of `body` sends a file, `responseType: 'bytes'` returns one as `{ status, bytes }` (*Files in one call*, below). |
 | `serviceStatus` | `stopped` \| `starting` \| `ready` \| `failed`. |
 
 Do not add: raw unix socket from the panel, arbitrary `spawn`, arbitrary filesystem, `host.docker`.
@@ -113,17 +113,41 @@ Error codes:
 - `DISABLED` — extension paused in Settings → Extensions (service stopped; tokens/grants stay)
 - `SERVICE_FAILED` — process crashed or never became ready; nothing was sent to it
 - `REQUEST_FAILED` — the request was sent but got no usable answer (timeout, dropped connection); the service may have acted on it
-- `RESPONSE_TOO_LARGE` — the service answered with more than `GUEST_REQUEST_RESPONSE_MAX` bytes; it acted on the request, the answer is dropped whole
+- `RESPONSE_TOO_LARGE` — the service answered with more than `GUEST_REQUEST_RESPONSE_MAX` bytes, or more than `GUEST_SERVICE_BYTES_MAX` for `responseType: 'bytes'`; it acted on the request, the answer is dropped whole
+- `FILE_TOO_LARGE` — `bytes` over `GUEST_SERVICE_BYTES_MAX`; nothing was sent
+- `UNSUPPORTED` — `bytes` or `responseType: 'bytes'` on a host without `features.serviceBytes`; nothing was sent
 - Existing: `HOST_TIMEOUT`, `HOST_REJECTED`, `HOST_UNAVAILABLE`, `BAD_PATH`
 
 Server routes (authenticated UI session):
 
 - `POST /api/guests/:id/service/request`
+- `POST /api/guests/:id/service/transfer` — the same call when it carries bytes
 - `GET /api/guests/:id/service/status`
 - `PUT /api/guests/:id/capabilities` — `{ granted }`, the full requested list or `[]` to withdraw
 - `PUT /api/guests/:id/service/sockets` — `{ id, path }` (`path` empty or null clears the override). Stops a running service so the next request respawns with the new env.
 
 The panel never receives `OPENCHAMBER_SERVICE_TOKEN` and never dials the port itself. Opaque iframe origin stays. Only the host proxy talks to loopback.
+
+### Files in one call
+
+A panel and its service exchange a file (a session archive, an image, a folder packed as a zip) in one `serviceRequest`, in either direction:
+
+```ts
+// Panel → service: the service reads the request body as it would any upload.
+const zip = new Uint8Array(await file.arrayBuffer());
+const saved = await host.serviceRequest({ method: 'PUT', path: '/sessions/import', query: { name: file.name }, bytes: zip });
+
+// Service → panel: the answer's bytes, whatever Content-Type the service set.
+const { status, bytes } = await host.serviceRequest({ method: 'GET', path: '/sessions/export', query: { id }, responseType: 'bytes' });
+const url = URL.createObjectURL(new Blob([bytes], { type: 'application/zip' }));
+```
+
+- The service sees `bytes` as the raw request body with `Content-Type: application/octet-stream` and no other framing. Names, types and options travel in `query`.
+- `responseType: 'bytes'` hands back the service's answer untouched. Without it the answer is decoded as UTF-8 text, so binary content would not survive.
+- Each direction carries up to `GUEST_SERVICE_BYTES_MAX`, 64 MiB. The whole file is held in memory in the panel, in the app and on the server while it moves, which is what the limit is for. A service that needs more reads and writes the file on disk itself and passes a path.
+- A call with bytes in either direction waits up to `GUEST_SERVICE_BYTES_TIMEOUT_MS` (300 s), for a service that packs an archive before answering. A text call keeps 20 s.
+- `bytes` cannot go with `body` or with `GET`.
+- Feature-gate on `features.serviceBytes` from `onReady`. A host without it knows only text bodies of 64 000 characters and text answers of 8 000 000 bytes.
 
 VS Code stays `unsupported` for the guest catalog. Hosted mobile and Capacitor mobile load the catalog from the connected OpenChamber server. None of them spawn services.
 
@@ -183,7 +207,7 @@ Ship `service/main.js` already built. Same packaging rule as `panel/main.js`.
 
 ## Example
 
-`examples/service-echo` is a checked-in service extension: a Node HTTP server on loopback that the panel calls through `serviceRequest` and whose status it shows. Bundle the service with `--node`, install the folder from Settings → Extensions, allow the local service in the approval dialog, then open the rail panel. Streaming from a service to the panel (shell into a container, log tails) is deferred; it needs a streaming call on the SDK first.
+`examples/service-echo` is a checked-in service extension: a Node HTTP server on loopback that the panel calls through `serviceRequest` and whose status it shows. Bundle the service with `--node`, install the folder from Settings → Extensions, allow the local service in the approval dialog, then open the rail panel. Streaming from a service to the panel (shell into a container, log tails) is deferred; it needs a streaming call on the SDK first. A whole file moves in one call today (*Files in one call*).
 
 ## Calling OpenChamber
 

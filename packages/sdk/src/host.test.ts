@@ -12,9 +12,11 @@ import {
   GUEST_CLIPBOARD_TEXT_MAX,
   GUEST_TOAST_MAX,
   type GuestMessage,
+  type GuestRequestResult,
   type HostMessage,
   type SessionSnapshot,
 } from './contract.ts';
+import { GUEST_SERVICE_BYTES_MAX, type GuestServiceBytesResult } from './service-bytes.ts';
 import { GUEST_SHELL_OUTPUT_TAIL_MAX } from './shells.ts';
 
 type Listener = (event: Event) => void;
@@ -1469,5 +1471,66 @@ describe('openMicrophone', () => {
     } finally {
       audio.restore();
     }
+  });
+});
+
+describe('bytes between a panel and its service', () => {
+  const open = (features?: { serviceBytes: true }) => {
+    const parent = createFrame();
+    const guest = createFrame();
+    guest.parent = parent.parent;
+    const host = connectHost({ target: guest, acceptSource: () => true });
+    guest.dispatch(new MessageEvent('message', { data: { ...ready, payload: { ...ready.payload, features } } }));
+    const answer = (payload: GuestRequestResult | GuestServiceBytesResult) => {
+      const request = parent.posted.at(-1);
+      if (request?.type !== 'service-request') throw new Error('expected service-request');
+      guest.dispatch(new MessageEvent('message', {
+        data: { channel: OPENCHAMBER_SDK_CHANNEL, v: 1, type: 'result', id: request.id, ok: true, payload },
+      }));
+      return request;
+    };
+    return { parent, host, answer };
+  };
+
+  test('a host that moves text only refuses bytes instead of dropping them', async () => {
+    const { parent, host, answer } = open();
+    await expect(host.serviceRequest({ method: 'PUT', path: '/import', bytes: new Uint8Array([1, 2]) }))
+      .rejects.toMatchObject({ code: 'UNSUPPORTED' });
+    await expect(host.serviceRequest({ method: 'GET', path: '/export', responseType: 'bytes' }))
+      .rejects.toMatchObject({ code: 'UNSUPPORTED' });
+    expect(parent.posted.filter((message) => message.type === 'service-request')).toEqual([]);
+    const text = host.serviceRequest({ method: 'GET', path: '/list' });
+    answer({ status: 200, body: '[]' });
+    expect(await text).toEqual({ status: 200, body: '[]' });
+    host.dispose();
+  });
+
+  test('bytes go to the host as given and the answer comes back as bytes', async () => {
+    const { host, answer } = open({ serviceBytes: true });
+    const zip = new Uint8Array([80, 75, 3, 4, 0, 255]);
+    const upload = host.serviceRequest({ method: 'PUT', path: '/import', bytes: zip });
+    expect(answer({ status: 201, body: '{"ok":true}' }).payload.bytes).toBe(zip);
+    expect(await upload).toEqual({ status: 201, body: '{"ok":true}' });
+
+    const download = host.serviceRequest({ method: 'GET', path: '/export', responseType: 'bytes' });
+    answer({ status: 200, bytes: zip });
+    expect((await download).bytes).toEqual(zip);
+
+    const mismatched = host.serviceRequest({ method: 'GET', path: '/export', responseType: 'bytes' });
+    answer({ status: 200, body: 'text' });
+    await expect(mismatched).rejects.toMatchObject({ code: 'HOST_REJECTED' });
+    host.dispose();
+  });
+
+  test('bytes the host would drop are refused before they are sent', async () => {
+    const { parent, host } = open({ serviceBytes: true });
+    await expect(host.serviceRequest({ method: 'PUT', path: '/import', bytes: new Uint8Array(GUEST_SERVICE_BYTES_MAX + 1) }))
+      .rejects.toMatchObject({ code: 'FILE_TOO_LARGE' });
+    await expect(host.serviceRequest({ method: 'PUT', path: '/import', bytes: new Uint8Array(1), body: 'x' }))
+      .rejects.toMatchObject({ code: 'HOST_REJECTED' });
+    await expect(host.serviceRequest({ method: 'GET', path: '/import', bytes: new Uint8Array(1) }))
+      .rejects.toMatchObject({ code: 'HOST_REJECTED' });
+    expect(parent.posted.filter((message) => message.type === 'service-request')).toEqual([]);
+    host.dispose();
   });
 });

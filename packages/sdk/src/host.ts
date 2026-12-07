@@ -6,6 +6,7 @@ import type { GuestBlockCall, JsonValue } from './contract.ts';
 import { isGuestPopoverRequest, type GuestPopoverClosedEvent, type GuestPopoverRequest } from './popover.ts';
 import { guestNavigationCalls, type GuestNavigationClient } from './navigation.ts';
 import { guestSessionLinkCalls, type GuestSessionLinkClient } from './session-links.ts';
+import { guestServiceRequestCall, isGuestRequestResult, type GuestServiceRequestCall } from './service-bytes.ts';
 import {
   GUEST_FILE_EDITOR_CONTENT_MAX,
   GUEST_FILE_EDITOR_VERSION_MAX,
@@ -74,7 +75,6 @@ import {
   isJsonValue,
   isFileWriteResult,
   isServiceStatusResult,
-  isGuestRequestResult,
   isPromptResult,
   isStartSessionResult,
 } from './contract.ts';
@@ -146,7 +146,7 @@ export type HostClient = {
   oauthStart: () => Promise<void>;
   oauthDisconnect: () => Promise<void>;
   request: (request: GuestRequest) => Promise<GuestRequestResult>;
-  serviceRequest: (request: GuestRequest) => Promise<GuestRequestResult>;
+  serviceRequest: GuestServiceRequestCall;
   serviceStatus: () => Promise<ServiceStatusResult>;
   readFile: (path: string) => Promise<FileReadResult>;
   writeFile: (path: string, content: string) => Promise<FileWriteResult>;
@@ -998,18 +998,8 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
       }
       return result;
     }),
-    serviceRequest: (payload) => (isGuestRequestPath(payload.path) ? send({
-      channel: OPENCHAMBER_SDK_CHANNEL,
-      v: OPENCHAMBER_SDK_API_VERSION,
-      type: 'service-request',
-      id: nextId(ids),
-      payload,
-    }) : rejectBadPath()).then((result) => {
-      if (!isGuestRequestResult(result)) {
-        throw new HostRequestError('HOST_REJECTED', 'Host service request result was empty.');
-      }
-      return result;
-    }),
+    serviceRequest: guestServiceRequestCall(send, () => nextId(ids), (code, message) => Promise.reject(new HostRequestError(code, message)),
+      rejectBadPath, () => lastReady?.features?.serviceBytes === true),
     serviceStatus: () => send({
       channel: OPENCHAMBER_SDK_CHANNEL,
       v: OPENCHAMBER_SDK_API_VERSION,

@@ -60,7 +60,7 @@ Access tokens never appear here or in a `request` result.
 | `oauthStart()` | open the provider's authorize page, or the Linear one for a `host: { provider: "linear" }` integration |
 | `oauthDisconnect()` | forget the stored token, or the Linear connection |
 | `request({ method, path, query?, body? })` | call your integration's `apiOrigin` with the user's token attached |
-| `serviceRequest({ method, path, query?, body? })` | call your extension's local service (see `GUEST_SERVICES.md`) |
+| `serviceRequest({ method, path, query?, body? })` | call your extension's local service (see `GUEST_SERVICES.md`); `bytes` and `responseType: "bytes"` move a file |
 | `serviceStatus()` | `stopped`, `starting`, `ready`, or `failed` |
 | `readFile(path)` | read a text file. Returns `{ content }`. |
 | `writeFile(path, content)` | write a text file atomically, creating parent folders. Returns `{ written: true }`. |
@@ -270,6 +270,21 @@ const result = await host.serviceRequest({ method: "GET", path: "/containers" })
 ```
 
 `path` follows the same rules as `request`. Declaring a service adds `service` to the capabilities the user approves at install; until then every `serviceRequest` is `NO_SERVICE`. Full contract: the package file `GUEST_SERVICES.md`.
+
+### Files in one call
+
+To send a file to your service, pass `bytes` (a `Uint8Array`) in place of `body`. To get one back, pass `responseType: "bytes"` and read `bytes` from the result.
+
+```ts
+const zip = new Uint8Array(await file.arrayBuffer());
+await host.serviceRequest({ method: "PUT", path: "/sessions/import", bytes: zip });
+
+const { bytes } = await host.serviceRequest({ method: "GET", path: "/sessions/export", responseType: "bytes" });
+```
+
+The service receives the bytes as the raw request body with `Content-Type: application/octet-stream`, and its answer comes back untouched. Each direction carries up to 64 MiB (`GUEST_SERVICE_BYTES_MAX`): more `bytes` is `FILE_TOO_LARGE`, a larger answer is `RESPONSE_TOO_LARGE`. A call with bytes waits up to 300 seconds. `bytes` cannot go with `body` or with `GET`.
+
+Check `features.serviceBytes` in `onReady` first. An OpenChamber without it moves text only, and the call rejects with `UNSUPPORTED`.
 
 ## Session events
 
@@ -565,7 +580,7 @@ Failed calls throw `HostRequestError`. `code` is one of these; `message` says mo
 | `SERVICE_FAILED` | the service crashed or never became ready |
 | `NO_DIRECTORY` | a relative file path was used with no open project, `openCommit` with no open project, or `openSurface` before any chat or project is open |
 | `NOT_FOUND` | `readFile` on a file that does not exist, or `openCommit` on a commit that is not in the project |
-| `FILE_TOO_LARGE` | file content over the limit, on read or write |
+| `FILE_TOO_LARGE` | file content over the limit, on read or write, or `serviceRequest` `bytes` over 64 MiB |
 | `DENIED` | the operating system refused the file operation |
 | `NO_MODEL` | `generate` with no Small Model available |
 | `MODEL_FAILED` | the Small Model returned an error |
