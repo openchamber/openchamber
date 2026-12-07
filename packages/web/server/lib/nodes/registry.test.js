@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import crypto from 'node:crypto';
 
@@ -21,6 +21,25 @@ const enrollment = (overrides = {}) => ({
 });
 
 describe('machines registry', () => {
+  it('serves repeated tokens without rereading JSON and sees another writer rotate or remove them', async () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-registry-version-'));
+    const reader = createNodeRegistry({ directory });
+    const writer = createNodeRegistry({ directory });
+    const { node } = await writer.add(enrollment());
+    expect(await reader.tokenOf(node.id)).toBe('oc_client_first');
+    const reads = vi.spyOn(fs.promises, 'readFile');
+    try {
+      await Promise.all(Array.from({ length: 20 }, () => reader.tokenOf(node.id)));
+      expect(reads).not.toHaveBeenCalled();
+      await writer.add(enrollment({ token: 'oc_client_second' }));
+      expect(await reader.tokenOf(node.id)).toBe('oc_client_second');
+      await writer.remove(node.id);
+      expect(await reader.tokenOf(node.id)).toBeNull();
+    } finally {
+      reads.mockRestore();
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
+  });
   it('keeps one row per server: adding it again updates the token and keeps the name the user gave', async () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-nodes-'));
     const registry = createNodeRegistry({ directory });

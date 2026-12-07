@@ -579,7 +579,7 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
         blockedMessage: REMOTE_MACHINES_BLOCKED_ERROR,
         isKnown: host.isKnown,
         reachOf: host.reachOf,
-        want: host.want,
+        want: host.open,
         openSocket: host.openSocket,
         authorize: composeSocketAdmission(admitTerminal, authorizeOther),
       });

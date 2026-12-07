@@ -63,10 +63,25 @@ const enrollment = (relay) => createNodeEnrollment({
 const linkWith = (candidates) => `openchamber://connect?v=2&p=${Buffer.from(JSON.stringify({ v: 2, pairingId: 'p1', secret: 's1', candidates })).toString('base64url')}`;
 
 describe('enrollment', () => {
+  it('redeems once at a working address while an earlier direct address is still silent', async () => {
+    const silent = http.createServer(() => undefined);
+    await new Promise((resolve) => silent.listen(0, '127.0.0.1', resolve));
+    try {
+      const good = await startTarget('srv');
+      const link = linkWith([{ type: 'lan', url: `http://127.0.0.1:${silent.address().port}`, priority: 1 }, { type: 'lan', url: good.url, priority: 2 }]);
+      const result = await enrollment(fakeRelay(false)).enroll({ method: 'pairing', link });
+      expect(result.route.url).toBe(good.url);
+      expect(good.seen.map(({ path }) => path)).toEqual(['/health', '/api/client-auth/pairing/redeem', '/api/openchamber/node/status']);
+      result.connection.close();
+    } finally {
+      silent.closeAllConnections();
+      await new Promise((resolve) => silent.close(resolve));
+    }
+  });
   it('skips a direct address that answers for another server and enrolls through the relay', async () => {
     const url = await startMachine('someone-else');
     const relay = fakeRelay(true);
-    const enrolled = await enrollment(relay).enroll({ method: 'pairing', link: linkWith([{ type: 'lan', url, priority: 10 }, relayCandidate]) });
+    const { enrollment: enrolled } = await enrollment(relay).enroll({ method: 'pairing', link: linkWith([{ type: 'lan', url, priority: 10 }, relayCandidate]) });
     expect(enrolled.serverId).toBe('srv');
     expect(enrolled.routes.map((route) => route.kind)).toEqual(['relay']);
   });
@@ -79,14 +94,12 @@ describe('enrollment', () => {
       .rejects.toMatchObject({ code: 'relay_not_allowed' });
   });
 
-  it('saves the relay a machine lists only when the policy allows that relay', async () => {
+  it('returns the verified address without waiting for relay discovery', async () => {
     const url = await startMachine('srv', [relayCandidate]);
     const allowed = fakeRelay(true);
-    expect((await enrollment(allowed).enroll({ method: 'password', url, password: null })).routes.map((route) => route.kind)).toEqual(['direct', 'relay']);
-    expect(allowed.requests).toEqual(['/api/openchamber/node/status']);
-    const refused = fakeRelay(false);
-    expect((await enrollment(refused).enroll({ method: 'password', url, password: null })).routes.map((route) => route.kind)).toEqual(['direct']);
-    expect(refused.requests).toEqual([]);
+    const result = await enrollment(allowed).enroll({ method: 'password', url, password: null });
+    expect(result).toMatchObject({ route: { kind: 'direct', url }, status: { serverId: 'srv' } });
+    expect(allowed.requests).toEqual([]);
   });
 
   const startTarget = (serverId, { knowsHubs = true, exchangeRefusal = null } = {}) => {
@@ -117,7 +130,7 @@ describe('enrollment', () => {
       serverId: '',
       windows: [{ window: { hostId: 'host-1', url: `${target.url}/`, apiUrl: `${target.url}/` }, secrets: { clientToken: 'oc_client_device', requestHeaders: { 'CF-Access-Client-Id': 'access' } } }],
     });
-    expect(enrolled).toMatchObject({ serverId: 'srv-window', token: 'oc_client_hub', routes: [{ kind: 'direct', url: target.url, headers: { 'CF-Access-Client-Id': 'access' } }] });
+    expect(enrolled.enrollment).toMatchObject({ serverId: 'srv-window', token: 'oc_client_hub', routes: [{ kind: 'direct', url: target.url, headers: { 'CF-Access-Client-Id': 'access' } }] });
     expect(target.seen.find((entry) => entry.path === '/api/client-auth/clients/hub-exchange')).toEqual({ path: '/api/client-auth/clients/hub-exchange', authorization: 'Bearer oc_client_device', access: 'access' });
   });
 

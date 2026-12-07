@@ -46,6 +46,33 @@ const startMachine = (serverId) => new Promise((resolve) => {
 
 const fakeRelay = { allows: () => false, connection: () => { throw new Error('no relay'); }, wake: () => undefined, retire: () => undefined, close: () => undefined };
 
+it('forwards through a verified route while the last-seen record is being saved', async () => {
+  const machine = await startMachine('srv');
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-route-status-'));
+  const registry = createNodeRegistry({ directory });
+  const { node } = await registry.add({ name: 'studio', serverId: 'srv', source: 'pairing', routes: [{ kind: 'direct', url: machine.url }], clientId: 'hub', token: 'oc_client_fixture', last: null });
+  const host = createNodesHost({ registry, hubIdentity: async () => ({ serverId: 'hub', label: 'hub', version: '1' }), controlDirectory: null, installSpec: () => '', relayClient: { appVersion: '1', platform: 'test' }, relay: fakeRelay, isBlocked: () => false });
+  const writing = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const rename = fs.promises.rename.bind(fs.promises);
+  const spy = vi.spyOn(fs.promises, 'rename').mockImplementation(async (from, to) => {
+    await rename(from, to);
+    if (path.dirname(to) === directory) { writing.resolve(); await release.promise; }
+  });
+  try {
+    await host.retry(node.id);
+    await writing.promise;
+    const answer = await host.request(node.id, { method: 'GET', path: '/api/session/example', timeoutMs: 1000 });
+    expect(answer.status).toBe(200);
+  } finally {
+    release.resolve();
+    await registry.update(node.id, (record) => record);
+    spy.mockRestore();
+    host.close();
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 it('reports the account link refusal when retrying a saved window with or without a previously linked hub', async () => {
   const studio = await startMachine('srv-studio');
   studio.exchangeRefused = true;

@@ -459,7 +459,7 @@ describe('terminating a relay socket', () => {
 });
 
 describe('joinSockets as a state machine', () => {
-  const harness = ({ maxQueuedBytes } = {}) => {
+  const harness = ({ maxQueuedBytes, highWaterBytes = 1 } = {}) => {
     const log = [];
     const timers = manualTimers();
     const clientSends = [];
@@ -484,7 +484,7 @@ describe('joinSockets as a state machine', () => {
       pause() { log.push('machine.pause'); },
       resume() { log.push('machine.resume'); },
     };
-    const limits = { ...timers };
+    const limits = { ...timers, highWaterBytes };
     if (maxQueuedBytes !== undefined) limits.maxQueuedBytes = maxQueuedBytes;
     const join = joinSockets(client, upstream, limits);
     const actions = {
@@ -503,6 +503,13 @@ describe('joinSockets as a state machine', () => {
 
   const open = { client: 'open', machine: 'open' };
   const cases = [
+    {
+      name: 'terminal input below the byte watermark leaves its source reading',
+      limits: { highWaterBytes: 1024 },
+      steps: [['clientSays', 'a'], ['clientSays', 'b'], ['machineTakes'], ['machineTakes']],
+      client: [], machine: ['a', 'b'], calls: [],
+      state: { endpoints: open, directions: { toMachine: 'open', toClient: 'open' } },
+    },
     {
       name: 'the machine closes after its output: the output, then its close code, reach the client',
       steps: [['machineSays', 'out'], ['machineCloses', 1000], ['clientTakes']],

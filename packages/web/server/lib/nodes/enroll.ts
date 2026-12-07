@@ -13,6 +13,7 @@ import type { RemoteOpenChamber, RunRemote } from '../ssh/remote-openchamber.js'
 import { ACCOUNT_API_URL_ENV, resolveAccountApiUrl } from '../openchamber-account/endpoint.js';
 import { parseRelayRoute } from './registry.js';
 import type { MachineWindow, NodeEnrollment, NodeRecord, NodeRoute, RelayRoute, WindowSecrets } from './registry.js';
+import { chooseRoute } from './route-choice.js';
 import { windowRoutes } from './windows.js';
 import { isPrivateAddress, openRouteConnection, parseJsonAnswer, sendToNode, sshArgs } from './transport.js';
 import type { RouteConnection, RouteContext } from './transport.js';
@@ -96,7 +97,7 @@ const normalizeBaseUrl = (value: string) => {
 const readHealth = async (connection: RouteConnection) => {
   const answer = await sendToNode(connection, { path: '/health', timeoutMs: ENROLL_TIMEOUT_MS });
   const health = answer.status === 200 ? parseJsonAnswer(answer, healthSchema) : null;
-  if (!health) throw new NodeError('not_openchamber', 'No OpenChamber answered at this address');
+  if (!health || (!health.serverId && !health.openchamberVersion)) throw new NodeError('not_openchamber', 'No OpenChamber answered at this address');
   if (!health.serverId) throw new NodeError('needs_update', 'This OpenChamber is too old to be added as a machine; update it first');
   return { serverId: health.serverId, version: health.openchamberVersion ?? null };
 };
@@ -196,15 +197,20 @@ const runSsh = (args: string[], timeoutMs = SSH_COMMAND_TIMEOUT_MS) => new Promi
   });
 });
 
-const enrollOver = async (route: NodeRoute, connection: RouteConnection, hub: HubIdentity, obtain: () => Promise<{ clientId: string; clientKind: string | null; token: string }>, expectedServerIds: string[], source: string, label: string | null = null) => {
+const verifyHealth = async (connection: RouteConnection, hub: HubIdentity, expectedServerIds: string[]) => {
   const health = await readHealth(connection);
   if (expectedServerIds.length > 0 && !expectedServerIds.includes(health.serverId)) {
     throw new NodeError('server_mismatch', 'A different OpenChamber answered at this address than the one the link was made on');
   }
   if (health.serverId === hub.serverId) throw new NodeError('own_server', 'This is the computer you are on');
+  return health;
+};
+
+const enrollOver = async (route: NodeRoute, connection: RouteConnection, health: Awaited<ReturnType<typeof verifyHealth>>, obtain: () => Promise<ObtainedClient>, source: string, label: string | null = null) => {
   const client = await obtain();
   if (client.clientKind !== 'hub') throw new NodeError('needs_update', 'That OpenChamber is too old to know hubs; update it first');
   const status = await readStatus(connection, client.token);
+  if (status && status.serverId !== health.serverId) throw new NodeError('server_mismatch', 'A different OpenChamber answered the status request');
   const enrollment: NodeEnrollment = {
     name: status?.name ?? label ?? new URL(`http://${connection.host}`).hostname,
     serverId: health.serverId,
@@ -218,10 +224,10 @@ const enrollOver = async (route: NodeRoute, connection: RouteConnection, hub: Hu
     const proof = await sendToNode(connection, { path: MACHINE_FILE_KEY_ROUTE, headers: { authorization: `Bearer ${client.token}` }, timeoutMs: ENROLL_TIMEOUT_MS }).catch(() => null);
     if (proof?.status === 200) enrollment.fileKey = await verifyFileKeyAnswer(proof.text, enrollment);
   }
-  return enrollment;
+  return { enrollment, route, connection, status };
 };
 
-const readRelayCandidate = async (connection: RouteConnection, token: string, serverId: string) => {
+export const readRelayCandidate = async (connection: RouteConnection, token: string, serverId: string) => {
   const answer = await sendToNode(connection, { path: '/api/client-auth/connection/candidates', headers: { authorization: `Bearer ${token}` }, timeoutMs: ENROLL_TIMEOUT_MS }).catch(() => null);
   const parsed = answer?.status === 200 ? parseJsonAnswer(answer, candidatesSchema) : null;
   const routes = (parsed?.candidates ?? []).flatMap((candidate) => {
@@ -234,12 +240,16 @@ const readRelayCandidate = async (connection: RouteConnection, token: string, se
 
 export function createNodeEnrollment({ hubIdentity, context, installSpec }: { hubIdentity: () => Promise<HubIdentity>; context: RouteContext; installSpec: () => string }) {
   const { controlDirectory } = context;
-  const withConnection = async <Result,>(route: NodeRoute, work: (connection: RouteConnection) => Promise<Result>) => {
+  type VerifiedEnrollment = Awaited<ReturnType<typeof enrollOver>>;
+  const withConnection = async <Result extends VerifiedEnrollment | { joins: string },>(route: NodeRoute, work: (connection: RouteConnection) => Promise<Result>) => {
     const connection = openRouteConnection(route, context);
     try {
-      return await work(connection);
-    } finally {
+      const result = await work(connection);
+      if ('joins' in result) connection.close();
+      return result;
+    } catch (error) {
       connection.close();
+      throw error;
     }
   };
 
@@ -247,21 +257,68 @@ export function createNodeEnrollment({ hubIdentity, context, installSpec }: { hu
     const base = normalizeBaseUrl(url);
     await assertSafeToSendSecret(base);
     const route: NodeRoute = { kind: 'direct', url: base };
-    return withConnection(route, async (connection) => withRelayFallback(await enrollOver(route, connection, hub, () => createClientWithPassword(connection, password, hub), [], 'password'), connection, null));
+    return withConnection(route, async (connection) => enrollOver(route, connection, await verifyHealth(connection, hub, []), () => createClientWithPassword(connection, password, hub), 'password'));
   };
 
-  const confirmThroughRelay = async (route: RelayRoute, token: string) => {
-    await withConnection(route, (connection) => readStatus(connection, token)).catch(() => null);
+  const keepLinkRelay = (result: Awaited<ReturnType<typeof enrollOver>>, relay: RelayRoute | null) => {
+    if (result.route.kind !== 'relay' && relay?.serverId === result.enrollment.serverId && context.relay.allows(relay)) {
+      result.enrollment.routes.push(relay);
+    }
+    return result;
   };
 
-  const withRelayFallback = async (enrollment: NodeEnrollment, connection: RouteConnection, linkRelay: RelayRoute | null) => {
-    if (enrollment.routes.some((route) => route.kind === 'relay')) return enrollment;
-    const listed = await readRelayCandidate(connection, enrollment.token, enrollment.serverId);
-    const relay = [listed, linkRelay?.serverId === enrollment.serverId ? linkRelay : null]
-      .find((candidate) => candidate !== null && context.relay.allows(candidate)) ?? null;
-    if (!relay) return enrollment;
-    await confirmThroughRelay(relay, enrollment.token);
-    return { ...enrollment, routes: [...enrollment.routes, relay] };
+  const withVerifiedRoute = async (routes: NodeRoute[], hub: HubIdentity, expected: string[], work: (route: NodeRoute, connection: RouteConnection, health: Awaited<ReturnType<typeof verifyHealth>>) => Promise<VerifiedEnrollment>, canTryNext: (error: Error) => boolean) => {
+    const connections = new Set<RouteConnection>();
+    const checks = new Map<NodeRoute, Promise<{ connection: RouteConnection; health: Awaited<ReturnType<typeof verifyHealth>> }>>();
+    let finished = false;
+    const verify = async (route: NodeRoute) => {
+      if (route.kind === 'direct') await assertSafeToSendSecret(route.url);
+      if (finished) throw new NodeError('node_unreachable', 'The route is no longer being tried');
+      const connection = openRouteConnection(route, context);
+      connections.add(connection);
+      return { connection, health: await verifyHealth(connection, hub, expected) };
+    };
+    const remaining = [...routes];
+    let lastError: unknown;
+    try {
+      while (remaining.length > 0) {
+        const { winner, failures } = await chooseRoute({ routes: remaining, includeRelay: true, probe: (route) => {
+          const check = checks.get(route) ?? verify(route);
+          checks.set(route, check);
+          return check;
+        } });
+        if (!winner) {
+          const failed = new Set(failures.map(({ route }) => route));
+          const next = remaining.filter((route) => !failed.has(route));
+          const decisive = failures.find(({ error }) => !canTryNext(error)) ?? failures.find(({ error }) => failureCode(error) === 'server_mismatch');
+          if (next.length && next.length < remaining.length && (!decisive || canTryNext(decisive.error))) {
+            lastError = decisive?.error ?? lastError ?? failures.at(-1)?.error;
+            remaining.splice(0, remaining.length, ...next);
+            continue;
+          }
+          throw decisive?.error ?? lastError ?? failures.at(-1)?.error ?? new NodeError('node_unreachable', 'No route to this machine answered');
+        }
+        try {
+          const { connection, health } = winner.result;
+          const current = lastError ? await verifyHealth(connection, hub, expected) : health;
+          const result = await work(winner.route, connection, current);
+          if (winner.route.kind === 'relay') {
+            const rejected = new Set(failures.map(({ route }) => route));
+            result.enrollment.routes.push(...remaining.filter((route) => route.kind === 'direct' && !rejected.has(route)));
+          }
+          connections.delete(result.connection);
+          return result;
+        } catch (error) {
+          if (!(error instanceof Error) || !canTryNext(error)) throw error;
+          lastError = error;
+          remaining.splice(winner.index, 1);
+        }
+      }
+      throw lastError ?? new NodeError('node_unreachable', 'No route to this machine answered');
+    } finally {
+      finished = true;
+      for (const connection of connections) connection.close();
+    }
   };
 
   const byPairing = async (link: string, hub: HubIdentity) => {
@@ -276,29 +333,11 @@ export function createNodeEnrollment({ hubIdentity, context, installSpec }: { hu
       if (linkRelays.length > 0) throw new NodeError('relay_not_allowed', 'This link reaches the machine only through a relay your administrator does not allow');
       throw new NodeError('invalid_link', 'This link names no address or relay the hub can use');
     }
-    const redeemOver = (route: NodeRoute) => withConnection(route, async (connection) => {
-      const enrollment = await enrollOver(route, connection, hub, () => redeemPairing(connection, pairing, hub), pairing.serverId ? [pairing.serverId] : pairing.relayServerIds, 'pairing', pairing.label);
-      return withRelayFallback(enrollment, connection, relays[0] ?? null);
-    });
-    let lastError: Error | null = null;
-    let mismatch: NodeError | null = null;
-    const attempt = async (route: NodeRoute) => {
-      try {
-        if (route.kind === 'direct') await assertSafeToSendSecret(route.url);
-        return await redeemOver(route);
-      } catch (error) {
-        if (error instanceof NodeError && !SKIPPED_CANDIDATE_CODES.has(error.code)) throw error;
-        if (error instanceof NodeError && error.code === 'server_mismatch') mismatch = error;
-        lastError = error instanceof Error ? error : new Error(String(error));
-        return null;
-      }
-    };
     const candidates: NodeRoute[] = [...pairing.directUrls.map((url): NodeRoute => ({ kind: 'direct', url })), ...relays];
-    for (const route of candidates) {
-      const enrolled = await attempt(route);
-      if (enrolled) return enrolled;
-    }
-    throw mismatch ?? lastError ?? new NodeError('node_unreachable', 'No address in the link answered');
+    return withVerifiedRoute(candidates, hub, pairing.serverId ? [pairing.serverId] : pairing.relayServerIds, async (route, connection, health) => {
+      const result = await enrollOver(route, connection, health, () => redeemPairing(connection, pairing, hub), 'pairing', pairing.label);
+      return keepLinkRelay(result, relays[0] ?? null);
+    }, (error) => !(error instanceof NodeError) || SKIPPED_CANDIDATE_CODES.has(error.code));
   };
 
   const ensureInstalled = async (destination: string, port: number, hub: HubIdentity) => {
@@ -334,24 +373,21 @@ export function createNodeEnrollment({ hubIdentity, context, installSpec }: { hu
     if (!pairing) throw new NodeError('enroll_failed', 'The machine handed out a link the hub cannot read');
     const route: NodeRoute = { kind: 'ssh', destination: destination.trim(), port };
     if (command) route.command = remoteCommand;
-    return withConnection(route, async (connection) => withRelayFallback(await enrollOver(route, connection, hub, () => redeemPairing(connection, pairing, hub), pairing.serverId ? [pairing.serverId] : pairing.relayServerIds, 'ssh'), connection, pairing.relays.map(parseRelayRoute).find((route) => route !== null && context.relay.allows(route)) ?? null));
+    return withConnection(route, async (connection) => {
+      const health = await verifyHealth(connection, hub, pairing.serverId ? [pairing.serverId] : pairing.relayServerIds);
+      const result = await enrollOver(route, connection, health, () => redeemPairing(connection, pairing, hub), 'ssh');
+      return keepLinkRelay(result, pairing.relays.map(parseRelayRoute).find((candidate) => candidate?.serverId === health.serverId && context.relay.allows(candidate)) ?? null);
+    });
   };
 
   const byExternal = async (request: ExternalEnrollRequest, hub: HubIdentity) => {
     const listedRelays = request.routes.filter((candidate): candidate is RelayRoute => candidate.kind === 'relay' && candidate.serverId === request.serverId && context.relay.allows(candidate));
-    let lastError: Error | null = null;
-    for (const route of request.routes) {
-      if (route.kind === 'relay' && !context.relay.allows(route)) continue;
-      try {
-        const enrollment = await withConnection(route, async (connection) => enrollOver(route, connection, hub, () => request.obtain(connection, route, hub), [request.serverId], request.source, request.label));
-        const relays = listedRelays.filter((relay) => !enrollment.routes.some((saved) => saved.kind === 'relay' && saved.relayUrl === relay.relayUrl));
-        return { ...enrollment, routes: [...enrollment.routes, ...relays] };
-      } catch (error) {
-        if (failureCode(error) === 'already_added') throw error;
-        lastError = error instanceof Error ? error : new Error(String(error));
-      }
-    }
-    throw lastError ?? new NodeError('node_unreachable', 'No route to this machine answered');
+    const routes = request.routes.filter((route) => route.kind !== 'relay' || listedRelays.includes(route));
+    return withVerifiedRoute(routes, hub, [request.serverId], async (route, connection, health) => {
+      const result = await enrollOver(route, connection, health, () => request.obtain(connection, route, hub), request.source, request.label);
+      result.enrollment.routes.push(...listedRelays.filter((relay) => route.kind !== 'relay' || route.relayUrl !== relay.relayUrl));
+      return result;
+    }, (error) => failureCode(error) !== 'already_added');
   };
 
   const enroll = async (request: EnrollRequest) => {
@@ -364,7 +400,7 @@ export function createNodeEnrollment({ hubIdentity, context, installSpec }: { hu
     }
   };
 
-  const link = async (saved: SavedWindows, joins: (serverId: string) => boolean = () => false): Promise<NodeEnrollment | { joins: string }> => {
+  const link = async (saved: SavedWindows, joins: (serverId: string) => boolean = () => false): Promise<Awaited<ReturnType<typeof enrollOver>> | { joins: string }> => {
     const hub = await hubIdentity();
     let lastError: Error | null = null;
     for (const { window, secrets } of saved.windows) {
@@ -372,10 +408,10 @@ export function createNodeEnrollment({ hubIdentity, context, installSpec }: { hu
       for (const route of windowRoutes(window, secrets).filter((candidate) => candidate.kind !== 'relay' || context.relay.allows(candidate))) {
         try {
           return await withConnection(route, async (connection) => {
-            const { serverId } = await readHealth(connection);
-            if (serverId !== hub.serverId && (!saved.serverId || saved.serverId === serverId) && joins(serverId)) return { joins: serverId };
+            const health = await verifyHealth(connection, hub, saved.serverId ? [saved.serverId] : []);
+            if (joins(health.serverId)) return { joins: health.serverId };
             const obtain = () => (deviceToken ? exchangeDeviceToken(connection, deviceToken, hub) : createClientWithPassword(connection, null, hub));
-            return withRelayFallback(await enrollOver(route, connection, hub, obtain, saved.serverId ? [saved.serverId] : [], 'desktop', saved.name), connection, null);
+            return enrollOver(route, connection, health, obtain, 'desktop', saved.name);
           });
         } catch (error) {
           if (error instanceof NodeError && !SKIPPED_CANDIDATE_CODES.has(error.code)) throw error;

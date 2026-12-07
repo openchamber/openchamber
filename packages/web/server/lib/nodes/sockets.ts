@@ -50,7 +50,7 @@ export interface NodeSocketsOptions {
   blockedMessage: string;
   isKnown: (nodeId: string) => Promise<boolean>;
   reachOf: (nodeId: string) => NodeReachState | null;
-  want: (nodeId: string) => void;
+  want: (nodeId: string) => void | Promise<void>;
   openSocket: (nodeId: string, target: Omit<SocketTarget, 'headers'>) => Promise<UpstreamSocket>;
   authorize: (req: IncomingMessage, innerPath: string) => Promise<SocketAdmission>;
   logger?: { warn?: (message: string) => void };
@@ -77,7 +77,7 @@ export function createNodeSockets({ isBlocked, blockedMessage, isKnown, reachOf,
     socket.once('close', admission.release);
     if (socket.destroyed) admission.release();
     if (!NODE_ID.test(nodeId) || !await isKnown(nodeId)) return refuse(socket, { status: 404, code: 'node_not_found', message: 'There is no such machine.' });
-    want(nodeId);
+    await want(nodeId);
     const reach = reachOf(nodeId);
     if (reach !== null && reach !== 'online' && reach !== 'checking') return refuse(socket, { status: 503, code: 'node_unreachable', message: 'The machine cannot be reached right now.' });
     if (!translateQuery(nodeId, url.searchParams)) return refuse(socket, { status: 400, code: 'directory_outside_node', message: 'A request to a machine may name directories of that machine only.' });

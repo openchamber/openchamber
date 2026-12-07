@@ -36,6 +36,7 @@ export interface NodeRequest {
   headers?: OutgoingHttpHeaders;
   body?: string | null;
   timeoutMs: number;
+  signal?: AbortSignal | undefined;
 }
 
 export interface StreamRequest {
@@ -250,11 +251,11 @@ export const readAnswerText = async (body: Readable, limit = MAX_ANSWER_BYTES) =
   return Buffer.concat(chunks).toString('utf8');
 };
 
-export const sendToNode = async (connection: RouteConnection, { method = 'GET', path: requestPath, headers = {}, body = null, timeoutMs }: NodeRequest): Promise<NodeAnswer> => {
+export const sendToNode = async (connection: RouteConnection, { method = 'GET', path: requestPath, headers = {}, body = null, timeoutMs, signal }: NodeRequest): Promise<NodeAnswer> => {
   const payload = body === null ? null : Buffer.from(body, 'utf8');
   const requestHeaders: OutgoingHttpHeaders = { ...headers };
   if (payload) requestHeaders['content-type'] = 'application/json';
-  const answer = await connection.request({ method, path: requestPath, headers: requestHeaders, body: payload, timeoutMs });
+  const answer = await connection.request({ method, path: requestPath, headers: requestHeaders, body: payload, timeoutMs, signal });
   return { status: answer.status, headers: answer.headers, text: await readAnswerText(answer.body) };
 };
 

@@ -3,11 +3,16 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
+import express from 'express';
+import request from 'supertest';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { NodeError } from './errors.js';
-import { createNodesHost } from './host.js';
+import { createNodesHost, NODE_SESSION_READ_TIMEOUT_MS } from './host.js';
+import { registerNodesRoutes } from './http.js';
+import { createRelayTunnels } from './routes/relay.js';
+import { startRelayFixture } from '../relay/relay-fixture.test-support.js';
 import { createNodeRegistry } from './registry.js';
 import { chooseRoute } from './route-choice.js';
 import { autoCandidates } from './auto.js';
@@ -48,6 +53,15 @@ const controlled = (routes) => {
 };
 
 describe('route choice', () => {
+  it('uses a working second address while the preferred one is still silent', async () => {
+    const preferred = deferred();
+    const result = await chooseRoute({
+      routes: [ssh, direct], includeRelay: false,
+      probe: (route) => route === ssh ? preferred.promise : Promise.resolve('ready'),
+    });
+    expect(result.winner.route).toEqual(direct);
+    preferred.resolve('late');
+  });
   it('takes the first route in stored order that answers, even when a later one answers sooner, and leaves the relay alone', async () => {
     const run = controlled([ssh, direct, relay]);
     const choice = run.choose();
@@ -103,9 +117,15 @@ describe('route choice', () => {
 const statusOf = (serverId) => ({ v: 1, serverId, name: 'island', version: '9.9.9', platform: 'linux', capabilities: ['node.hub.v1'], slots: { total: 2, busy: 0, free: 2 } });
 
 const startMachine = async (serverId) => {
-  const machine = { serverId, hang: false, heard: deferred() };
+  const machine = { serverId, hang: false, heard: deferred(), requests: [] };
   const server = http.createServer((req, res) => {
     machine.heard.resolve(req.url);
+    machine.requests.push(req.url);
+    if (machine.down) { req.socket.destroy(); return; }
+    if (machine.candidates && req.url === '/api/client-auth/connection/candidates') {
+      return void machine.candidates.then((candidates) => res.end(JSON.stringify({ candidates })));
+    }
+    if (req.url === '/api/client-auth/clients') return res.writeHead(201).end(JSON.stringify({ client: { id: 'c1', clientKind: 'hub' }, token: 'oc_client_fixture' }));
     if (machine.hang) return;
     if (req.url === '/api/openchamber/control' && machine.control) return machine.control(res);
     if (req.url === '/health') res.end(JSON.stringify({ serverId: machine.serverId }));
@@ -151,17 +171,16 @@ afterEach(async () => {
   for (const close of opened.splice(0)) await close();
 });
 
-const hostWith = async (routes, relayAnswer, headstart = () => new Promise(() => undefined)) => {
+const hostWith = async (routes, relayAnswer, headstart = () => new Promise(() => undefined), tunnels = fakeRelay(relayAnswer)) => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-nodes-'));
   const registry = createNodeRegistry({ directory });
-  const relayFake = fakeRelay(relayAnswer);
   const host = createNodesHost({
     registry,
     hubIdentity: async () => ({ serverId: 'hub', label: 'hub', version: '9.9.9' }),
     controlDirectory: null,
     installSpec: () => '@openchamber/web',
     relayClient: { appVersion: '9.9.9', platform: 'test' },
-    relay: relayFake,
+    relay: tunnels,
     headstart,
     isBlocked: () => false,
     logger: { warn: () => undefined },
@@ -170,18 +189,101 @@ const hostWith = async (routes, relayAnswer, headstart = () => new Promise(() =>
     host.close();
     fs.rmSync(directory, { recursive: true, force: true });
   });
-  const { node } = await registry.add({ name: 'island', serverId: 'machine-1', source: 'pairing', routes, clientId: 'c1', token: 'oc_client_test', last: null });
-  return { host, node, relayFake };
+  const node = routes ? (await registry.add({ name: 'island', serverId: 'machine-1', source: 'pairing', routes, clientId: 'c1', token: 'oc_client_test', last: null })).node : null;
+  return { host, node, relayFake: tunnels, directory };
 };
 
 describe('machine probing across routes', () => {
+  it('adds over LAN before relay discovery finishes and adopts the verified fallback in the background', async () => {
+    const machine = await startMachine('machine-1');
+    opened.push(machine.stop);
+    const candidates = deferred();
+    machine.candidates = candidates.promise;
+    const { host, relayFake } = await hostWith(null, {});
+    try {
+      const { node } = await host.add({ method: 'password', url: machine.url, password: null });
+      expect(node).toMatchObject({ route: 'direct', reach: 'online' });
+      expect(machine.requests.filter((path) => path === '/health' || path.endsWith('/node/status'))).toEqual(['/health', '/api/openchamber/node/status']);
+      candidates.resolve([{ ...relay, type: 'relay', serverId: 'machine-1' }]);
+      await vi.waitFor(() => expect(relayFake.requests).toEqual(['/health', '/api/openchamber/node/status']));
+      expect((await host.list())[0].routes.map(({ kind }) => kind)).toEqual(['direct', 'relay']);
+    } finally {
+      candidates.resolve([]);
+    }
+  });
+  it('publishes a newly added relay machine before projects answer, with one identity and status read', async () => {
+    const projects = deferred();
+    const requests = [];
+    const projectRequest = deferred();
+    const fixture = await startRelayFixture(async (req, res) => {
+      requests.push(req.url);
+      if (req.url === '/health') return res.end(JSON.stringify({ serverId: 'fixture' }));
+      if (req.url === '/api/client-auth/pairing/redeem') return res.end(JSON.stringify({ client: { id: 'c1', clientKind: 'hub' }, clientToken: 'oc_client_fixture' }));
+      if (req.headers.authorization !== 'Bearer oc_client_fixture') return res.writeHead(401).end();
+      if (req.url === '/api/openchamber/node/status') return res.end(JSON.stringify(statusOf('fixture')));
+      projectRequest.resolve();
+      await projects.promise;
+      res.end(JSON.stringify({ projects: [] }));
+    });
+    const tunnels = createRelayTunnels({ appVersion: '1', platform: 'test' });
+    const { host } = await hostWith(null, {}, undefined, tunnels);
+    opened.push(fixture.close);
+    const candidate = { ...fixture.route, type: 'relay' };
+    const payload = Buffer.from(JSON.stringify({ v: 2, pairingId: 'p1', secret: 's1', candidates: [candidate] })).toString('base64url');
+    const notified = [];
+    host.onChange((id, reread) => { if (reread) notified.push([id, host.isWanted(id), host.liveOf(id).reach]); });
+    const app = express();
+    registerNodesRoutes(app, { express, getHost: () => host });
+    try {
+      const { body: { node } } = await request(app).post('/api/openchamber/nodes').send({ method: 'pairing', link: `openchamber://connect?v=2&p=${payload}` }).expect(201);
+      expect(node).toMatchObject({ route: 'relay', reach: 'online', projects: null });
+      expect(notified).toContainEqual([node.id, true, 'online']);
+      await projectRequest.promise;
+      expect(requests).toEqual(['/health', '/api/client-auth/pairing/redeem', '/api/openchamber/node/status', '/api/openchamber/node/projects']);
+      expect(fixture.clientUrls).toHaveLength(1);
+    } finally {
+      projects.resolve();
+    }
+  });
   it('stays on a direct route that answers and opens no relay tunnel', async () => {
     const machine = await startMachine('machine-1');
     opened.push(machine.stop);
-    const { host, node, relayFake } = await hostWith([{ kind: 'direct', url: machine.url }, { ...relay, serverId: 'machine-1' }], {});
+    const { host, node, relayFake, directory } = await hostWith([{ kind: 'direct', url: machine.url }, { ...relay, serverId: 'machine-1' }], {});
     const view = await host.retry(node.id);
     expect(view).toMatchObject({ reach: 'online', route: 'direct' });
     expect(relayFake.requests).toEqual([]);
+    const file = path.join(directory, 'nodes.json');
+    const before = fs.statSync(file, { bigint: true });
+    await host.retry(node.id);
+    expect(fs.statSync(file, { bigint: true }).ctimeNs).toBe(before.ctimeNs);
+  });
+
+  it('promotes a startup probe to try the relay when an open arrives during a failed direct check', async () => {
+    const machine = await startMachine('machine-1');
+    machine.hang = true;
+    const { host, node, relayFake } = await hostWith([{ kind: 'direct', url: machine.url }, { ...relay, serverId: 'machine-1' }], {});
+    await host.start();
+    await machine.heard.promise;
+    const opening = host.open(node.id);
+    await machine.stop();
+    await opening;
+    expect(host.liveOf(node.id)).toMatchObject({ reach: 'online', route: 'relay' });
+    expect(relayFake.requests.filter((path) => path === '/health')).toHaveLength(1);
+  });
+
+  it('shares a direct probe during backoff, limits repeated opens, and lets Retry reconnect', async () => {
+    const machine = await startMachine('machine-1');
+    opened.push(machine.stop);
+    machine.down = true;
+    const { host, node } = await hostWith([{ kind: 'direct', url: machine.url }], {});
+    await Promise.all(Array.from({ length: 8 }, () => host.open(node.id)));
+    expect(machine.requests).toEqual(['/health']);
+    expect(host.reachOf(node.id)).toBe('unreachable');
+    await host.open(node.id);
+    expect(machine.requests).toEqual(['/health']);
+    machine.down = false;
+    expect(await host.retry(node.id)).toMatchObject({ reach: 'online' });
+    expect(machine.requests.filter((path) => path === '/health')).toHaveLength(2);
   });
 
   it('moves to the relay when the direct route answers for another server, and back once it answers for this one', async () => {
@@ -269,6 +371,54 @@ describe('machine probing across routes', () => {
       await expect(chunks.next()).rejects.toThrow();
       await closed.promise;
     } finally {
+      timeout.mockRestore();
+    }
+  });
+
+  it('ends a slow relay probe before the session GET waiting for it times out', async () => {
+    const health = deferred();
+    const checkingHealth = deferred();
+    const checkingStatus = deferred();
+    const tunnels = fakeRelay({});
+    const connect = tunnels.connection;
+    tunnels.connection = (route) => {
+      const connection = connect(route);
+      return { ...connection, request: async (request) => {
+        if (request.path === '/health') {
+          checkingHealth.resolve();
+          await health.promise;
+        }
+        if (request.path.endsWith('/node/status')) {
+          checkingStatus.resolve(request.signal);
+          await new Promise((_, reject) => request.signal.addEventListener('abort', () => reject(new NodeError('node_unreachable', 'relay probe expired')), { once: true }));
+        }
+        return connection.request(request);
+      } };
+    };
+    const { host, node } = await hostWith([{ ...relay, serverId: 'machine-1' }], {}, undefined, tunnels);
+    let now = 0;
+    const deadlines = [];
+    const advance = (ms) => {
+      now += ms;
+      for (const { at, controller } of deadlines) if (at <= now) controller.abort();
+    };
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+      const controller = new AbortController();
+      deadlines.push({ at: now + ms, controller });
+      return controller.signal;
+    });
+    const read = host.request(node.id, { method: 'GET', path: '/api/session/fixture', timeoutMs: NODE_SESSION_READ_TIMEOUT_MS }).catch((error) => error);
+    try {
+      await checkingHealth.promise;
+      advance(14_000);
+      health.resolve();
+      const probeSignal = await checkingStatus.promise;
+      advance(11_000);
+      expect(probeSignal.aborted).toBe(true);
+      expect(await read).toMatchObject({ code: 'node_unreachable', message: 'relay probe expired' });
+    } finally {
+      health.resolve();
+      advance(NODE_SESSION_READ_TIMEOUT_MS);
       timeout.mockRestore();
     }
   });

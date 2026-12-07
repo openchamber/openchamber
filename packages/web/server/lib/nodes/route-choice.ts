@@ -1,4 +1,5 @@
 export const RELAY_HEADSTART_MS = 1_500;
+const ROUTE_PREFERENCE_MS = 150;
 
 export interface RouteFailure<Route> {
   route: Route;
@@ -23,11 +24,12 @@ export const waitHeadstart = (ms = RELAY_HEADSTART_MS) => new Promise<void>((res
   setTimeout(resolve, ms).unref?.();
 });
 
-export async function chooseRoute<Route extends { kind: string }, Result>({ routes, probe, includeRelay, headstart = waitHeadstart }: {
+export async function chooseRoute<Route extends { kind: string }, Result>({ routes, probe, includeRelay, headstart = waitHeadstart, preference = () => waitHeadstart(ROUTE_PREFERENCE_MS) }: {
   routes: readonly Route[];
   probe: (route: Route, index: number) => Promise<Result>;
   includeRelay: boolean;
   headstart?: (() => Promise<void>) | undefined;
+  preference?: () => Promise<void>;
 }): Promise<RouteChoice<Route, Result>> {
   const candidates = routes.map((route, index) => ({ route, index }));
   const direct = candidates.filter((candidate) => candidate.route.kind !== 'relay');
@@ -39,17 +41,36 @@ export async function chooseRoute<Route extends { kind: string }, Result>({ rout
     (error) => ({ ok: false, error: error instanceof Error ? error : new Error(String(error)) }),
   );
 
-  const directChain = async (): Promise<RouteWinner<Route, Result> | null> => {
-    const started = direct.map((candidate) => ({ candidate, outcome: attempt(candidate) }));
-    for (const { candidate, outcome } of started) {
-      const settled = await outcome;
-      if (settled.ok) return { ...candidate, result: settled.result };
-      failures.push({ ...candidate, error: settled.error });
+  const firstDirect = () => new Promise<RouteWinner<Route, Result> | null>((resolve) => {
+    const pending = new Set(direct.map(({ index }) => index));
+    let best: RouteWinner<Route, Result> | null = null;
+    let finished = false;
+    let waitingForPreference = false;
+    const finish = () => {
+      finished = true;
+      resolve(best);
+    };
+    if (pending.size === 0) finish();
+    for (const candidate of direct) {
+      void attempt(candidate).then((outcome) => {
+        if (finished) return;
+        pending.delete(candidate.index);
+        if (outcome.ok) {
+          if (!best || candidate.index < best.index) best = { ...candidate, result: outcome.result };
+        } else {
+          failures.push({ ...candidate, error: outcome.error });
+        }
+        const firstPending = pending.values().next().value;
+        if (firstPending === undefined || (best && firstPending > best.index)) finish();
+        else if (best && !waitingForPreference) {
+          waitingForPreference = true;
+          void preference().then(finish);
+        }
+      });
     }
-    return null;
-  };
+  });
 
-  if (!relay) return { winner: await directChain(), failures };
+  if (!relay) return { winner: await firstDirect(), failures };
 
   return new Promise((resolve) => {
     let finished = false;
@@ -83,7 +104,7 @@ export async function chooseRoute<Route extends { kind: string }, Result>({ rout
       return;
     }
     void headstart().then(startRelay);
-    void directChain().then((winner) => {
+    void firstDirect().then((winner) => {
       directDone = true;
       if (winner) finish(winner);
       else if (!relayStarted) startRelay();

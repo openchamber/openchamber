@@ -214,6 +214,28 @@ export function createNodeRegistry({ directory, now = () => new Date().toISOStri
   };
 
   const readState = async () => parseState(parseFiles(parsedOrNull(storeSchema, await readJson(files.nodesFile)), parsedOrNull(credentialsSchema, await readJson(files.credentialsFile)), files), logger);
+  const fileVersion = async (file: string) => {
+    try {
+      const stat = await fs.promises.stat(file, { bigint: true });
+      return `${stat.ino}:${stat.ctimeNs}`;
+    } catch (error) {
+      if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return '';
+      throw error;
+    }
+  };
+  const version = async () => (await Promise.all([fileVersion(files.nodesFile), fileVersion(files.credentialsFile)])).join('/');
+  let cached: { version: string; state: RegistryState } | null = null;
+  let writingStatusFrom: RegistryState | null = null;
+  const snapshot = async () => {
+    const current = await version();
+    if (writingStatusFrom) return writingStatusFrom;
+    if (cached?.version === current) return cached.state;
+    return serialized(async () => {
+      const locked = await version();
+      if (cached?.version !== locked) cached = { version: locked, state: await readState() };
+      return cached.state;
+    });
+  };
 
   const writeState = async (state: RegistryState, previous: RegistryState) => {
     if (JSON.stringify(state.credentials) !== JSON.stringify(previous.credentials)) await writePrivate(files.credentialsFile, state.credentials);
@@ -222,27 +244,36 @@ export function createNodeRegistry({ directory, now = () => new Date().toISOStri
     await writePrivate(files.nodesFile, stored);
   };
 
-  const mutate = <Result,>(change: (state: RegistryState) => { state: RegistryState; result: Result }) => serialized(async () => {
+  const mutate = <Result,>(change: (state: RegistryState) => { state: RegistryState; result: Result }, keepPublishedStatus = false) => serialized(async () => {
     const previous = await readState();
     const { state, result } = change(structuredClone(previous));
     for (const node of state.nodes) {
       if (!recordSchema.safeParse(node).success) throw new Error('The machine record is not valid, so it was not saved');
     }
-    if (JSON.stringify(state) !== JSON.stringify(previous)) await writeState(state, previous);
+    if (JSON.stringify(state) !== JSON.stringify(previous)) {
+      cached = null;
+      if (keepPublishedStatus) writingStatusFrom = previous;
+      try {
+        await writeState(state, previous);
+        cached = { version: await version(), state: structuredClone(state) };
+      } finally {
+        writingStatusFrom = null;
+      }
+    }
     return result;
   });
 
-  const machines = () => serialized(async () => {
+  const machines = async () => {
     const hidden = hiddenSources();
-    const { nodes } = await readState();
-    return hidden.size === 0 ? nodes : nodes.filter((node) => !hidden.has(node.source));
-  });
+    const { nodes } = await snapshot();
+    return structuredClone(hidden.size === 0 ? nodes : nodes.filter((node) => !hidden.has(node.source)));
+  };
 
   const list = async () => (await machines()).filter((node) => isHubLinked(node) && node.removal !== 'pending');
 
-  const tokenOf = async (nodeId: string) => (await serialized(readState)).credentials[nodeId]?.token ?? null;
+  const tokenOf = async (nodeId: string) => (await snapshot()).credentials[nodeId]?.token ?? null;
 
-  const windowSecretsOf = async (nodeId: string) => (await serialized(readState)).credentials[nodeId]?.windows ?? {};
+  const windowSecretsOf = async (nodeId: string) => structuredClone((await snapshot()).credentials[nodeId]?.windows ?? {});
 
   const add = (enrollment: NodeEnrollment, { recordId }: { recordId?: string } = {}) => {
     if (!z.array(routeSchema).safeParse(enrollment.routes).success) return Promise.reject(new Error('A machine route is not valid, so the machine was not saved'));
@@ -283,12 +314,12 @@ export function createNodeRegistry({ directory, now = () => new Date().toISOStri
     });
   };
 
-  const update = (nodeId: string, change: (node: NodeRecord) => NodeRecord) => mutate((state) => {
+  const update = (nodeId: string, change: (node: NodeRecord) => NodeRecord, keepPublishedStatus = false) => mutate((state) => {
     const node = state.nodes.find((entry) => entry.id === nodeId);
     if (!node || hiddenSources().has(node.source)) return { state, result: null };
     const next = change(node);
     return { state: { ...state, nodes: state.nodes.map((entry) => (entry.id === nodeId ? next : entry)) }, result: next };
-  });
+  }, keepPublishedStatus);
 
   const remove = (nodeId: string) => mutate((state) => {
     if (!state.nodes.some((node) => node.id === nodeId)) return { state, result: false };
