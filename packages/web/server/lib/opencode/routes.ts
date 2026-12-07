@@ -23,6 +23,7 @@ import {
   isProviderConnectRequest,
 } from '../enterprise-mode.js';
 import { discoverProviderModels } from './model-discovery.js';
+import { renewProviderAccount } from './login-exchange.js';
 import { readDisabledProviders, setProviderDisabled } from './providers.js';
 import { vcsInitRefusal, vcsInitRefusalBody } from '../git/repository-root.js';
 import { isString, isBoolean } from '../shared/object-guards.js';
@@ -507,6 +508,20 @@ export const registerOpenCodeRoutes = <Settings extends { opencodeBinary?: unkno
       const status = isNumber(failure?.statusCode) ? failure.statusCode : 500;
       console.error('Failed to upsert provider config:', error);
       return res.status(status).json({ error: errorFields(error).message || 'Failed to save provider config' });
+    }
+  });
+
+  app.post<unknown, { credentialId: string }>('/api/provider/accounts/:credentialId/renew', refuseInEnterpriseMode, async (req, res) => {
+    const credentialId = isString(req.params?.credentialId) ? req.params.credentialId.trim() : '';
+    if (!credentialId) {
+      return res.status(400).json({ error: 'Credential ID is required' });
+    }
+    try {
+      const result = await renewProviderAccount(credentialId);
+      return res.json(result);
+    } catch (error) {
+      console.error('Failed to renew provider account:', error);
+      return res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to renew provider account' });
     }
   });
 
