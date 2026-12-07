@@ -26,7 +26,7 @@ export const HeaderPlaceMark: React.FC<{ directory: string | null; branch: strin
   const machineName = nodeId === null ? null : machine?.name || t('sessions.sidebar.grouping.machineUnnamed');
   const machineMark = machineName === null ? null : (
     <span className="inline-flex min-w-0 items-center gap-0.5" title={t('sessions.sidebar.group.machine')}>
-      <Icon name="computer" className={iconClass} />
+      <Icon name="server" className={iconClass} />
       <span dir="auto" className={textClass}>{machineName}</span>
     </span>
   );

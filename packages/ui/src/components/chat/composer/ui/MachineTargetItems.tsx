@@ -69,7 +69,7 @@ export function MachineTargetGroup({ machines, worktrees, onCreate, onAuto, onCl
                         <SelectItem value={option.value} className="max-w-[24rem] truncate">
                             <span className="flex min-w-0 flex-col">
                                 <span className="inline-flex min-w-0 items-center gap-1.5">
-                                    <Icon name="computer" className="size-3.5 shrink-0 text-muted-foreground" />
+                                    <Icon name="server" className="size-3.5 shrink-0 text-muted-foreground" />
                                     <span dir="auto" className="truncate">{option.label}</span>
                                     {option.unavailable ? <Icon name="alert" className="size-3.5 shrink-0 text-[var(--status-warning)]" aria-hidden={false} aria-label={t('chat.chatInput.machines.unavailable', { machine: option.label })} role="img" /> : null}
                                     {option.missing ? <span className="shrink-0 typography-micro text-muted-foreground">{t('machineWork.move.projectMissing')}</span> : null}
@@ -107,7 +107,7 @@ export function MachineTargetSection({ machines, worktrees, query, onCreate, onA
     onCreate?: CreateMachineWorktree;
     onAuto?: () => void;
     onClose: () => void;
-    renderRow: (value: string, label: React.ReactNode, key?: string, icon?: 'computer' | 'git-branch') => React.ReactNode;
+    renderRow: (value: string, label: React.ReactNode, key?: string, icon?: 'server' | 'git-branch') => React.ReactNode;
 }) {
     const { t } = useI18n();
     if (machines.length === 0) return null;
@@ -132,7 +132,7 @@ export function MachineTargetSection({ machines, worktrees, query, onCreate, onA
                                 ? t('machineWork.move.projectMissing')
                                 : t('chat.chatInput.machines.startsInWorktree', { machine: option.label })}</span>}
                         </>
-                    ), undefined, 'computer')}
+                    ), undefined, 'server')}
                     {shown.map((worktree) => renderRow(worktree.value, worktree.label, undefined, 'git-branch'))}
                     {onCreate && !option.unavailable && !option.missing ? <>
                         <MobileSheetRow icon="flashlight" onClick={() => { onClose(); onCreate(option.value, 'quick'); }}>

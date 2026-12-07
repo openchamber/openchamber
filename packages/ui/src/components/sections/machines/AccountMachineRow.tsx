@@ -33,7 +33,7 @@ export function AccountMachineRow({ machine, busy, onConnect, accountWindow, acc
   return (
     <div>
       <div className="flex min-h-11 items-center gap-2 py-1.5">
-        <Icon name="computer" className="size-4 shrink-0 text-muted-foreground" />
+        <Icon name="server" className="size-4 shrink-0 text-muted-foreground" />
         <div className="min-w-0 flex-1 space-y-0.5">
           <span dir="auto" className="block truncate typography-ui-label" title={machine.name}>{machine.name}</span>
           <span className="block truncate typography-meta text-muted-foreground" title={machine.error ?? undefined}>

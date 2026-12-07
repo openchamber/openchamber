@@ -13,7 +13,7 @@ export function MachinePicker({ onPick }: { onPick: (machine: NodeMark) => void 
     <div className="flex flex-col gap-0.5">
       {machines.map((machine) => (
         <button key={machine.id} type="button" className={ROW_CLASS} disabled={machine.reach !== 'online'} onClick={() => onPick(machine)}>
-          <Icon name="computer" className="size-4 shrink-0 text-muted-foreground" />
+          <Icon name="server" className="size-4 shrink-0 text-muted-foreground" />
           <span dir="auto" className="min-w-0 flex-1 truncate typography-ui-label text-foreground">{machine.name}</span>
           {machine.reach !== 'online' && <span className="shrink-0 typography-micro text-muted-foreground">{t('machineWork.picker.offline')}</span>}
         </button>

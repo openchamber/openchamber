@@ -133,7 +133,7 @@ export const MobileMachines: React.FC<{
             return (
               <MobileSheetRow
                 key={row.key}
-                icon={surface === 'desktop' ? 'macbook' : surface ? 'server' : 'computer'}
+                icon={surface === 'desktop' ? 'macbook' : 'server'}
                 disabled={disabled || connectState?.phase === 'connecting'}
                 meta={own?.phase === 'connecting' ? <Icon name="loader-4" className="size-4 animate-spin" /> : undefined}
                 onClick={row.connect ? () => openRow(row) : undefined}

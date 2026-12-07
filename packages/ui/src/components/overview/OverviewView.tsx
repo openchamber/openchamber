@@ -354,7 +354,7 @@ export function OverviewPage({ layout, onLeave }: { layout: Layout; onLeave: () 
         {project ? <ProjectLabel label={entry.label} color={entry.color} /> : null}
         {machine ? (
           <span className="inline-flex max-w-32 items-center gap-1">
-            <Icon name="computer" className="size-3 shrink-0" aria-hidden="true" />
+            <Icon name="server" className="size-3 shrink-0" aria-hidden="true" />
             <span dir="auto" className="truncate">{machine}</span>
           </span>
         ) : null}

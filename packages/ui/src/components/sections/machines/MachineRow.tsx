@@ -216,7 +216,7 @@ export function MachineRow({ machine, controls = [], onChange, onSetUpAccount, o
           </CollapsibleTrigger>
         ) : (
           <>
-            <Icon name="computer" className="size-4 shrink-0 text-muted-foreground" />
+            <Icon name="server" className="size-4 shrink-0 text-muted-foreground" />
             {summary}
           </>
         )}

@@ -85,7 +85,7 @@ export const MobileWorktreeRow: React.FC<{
   const branchMark = space ? (
     <Icon name="instance" className="size-3.5 shrink-0 text-muted-foreground" aria-hidden={false} role="img" aria-label={t('sessions.sidebar.group.space')} />
   ) : machineLocation ? (
-    <Icon name="computer" className="size-3.5 shrink-0 text-muted-foreground" aria-hidden={false} role="img" aria-label={t('sessions.sidebar.group.machineNamed', { machine: machineLocation.name })} />
+    <Icon name="server" className="size-3.5 shrink-0 text-muted-foreground" aria-hidden={false} role="img" aria-label={t('sessions.sidebar.group.machineNamed', { machine: machineLocation.name })} />
   ) : (
     <Icon
       name="git-branch"

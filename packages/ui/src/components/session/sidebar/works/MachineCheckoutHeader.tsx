@@ -32,7 +32,7 @@ export function MachineCheckoutHeader({
       onClick={() => onToggle(row.groupKey)}
     >
       <FileTreeChevron expanded={!row.collapsed} />
-      <Icon name="computer" className="size-3 shrink-0" />
+      <Icon name="server" className="size-3 shrink-0" />
       <span className="min-w-0 truncate typography-ui-label" title={label}>{label}</span>
       {!offline && row.group.machine && <MachineStatusMark nodeId={row.group.machine.nodeId} />}
       {activity && <CollapsedActivityIndicator state={activity} />}

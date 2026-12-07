@@ -12,7 +12,7 @@ export function ScheduledTaskRunnerLine({ task, devices }: RunnerProps) {
   if (!runner) return null;
   return (
     <div className="typography-micro flex min-w-0 items-center gap-1 text-muted-foreground">
-      <Icon name="computer" className="h-3 w-3 shrink-0" />
+      <Icon name="server" className="h-3 w-3 shrink-0" />
       <span className="truncate">
         {runner.name ? t('sessions.scheduledTasks.dialog.runsOn.device', { device: runner.name }) : t('sessions.scheduledTasks.dialog.runsOn.unknown')}
       </span>
@@ -25,7 +25,7 @@ export function RunHereButton({ task, devices, disabled, onRunHere }: RunnerProp
   if (!otherRunnerOf(task, devices)) return null;
   return (
     <Button variant="ghost" size="sm" onClick={onRunHere} disabled={disabled}>
-      <Icon name="computer" className="h-4 w-4" /> {t('sessions.scheduledTasks.dialog.actions.runHere')}
+      <Icon name="server" className="h-4 w-4" /> {t('sessions.scheduledTasks.dialog.actions.runHere')}
     </Button>
   );
 }

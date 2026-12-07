@@ -319,7 +319,7 @@ export const WorkStatusPrimaryGroup: React.FC<Props> = ({ sessionId, directory, 
           {attentionLabel ? <WorkStatusCallout>{attentionLabel}</WorkStatusCallout> : null}
 
           {spaceName ? <WorkStatusRow icon="instance" label={spaceName} labelDir="auto" tooltip={t('sessions.sidebar.group.space')} /> : null}
-          {machineName ? <WorkStatusRow icon="computer" label={machineName} labelDir="auto" tooltip={t('sessions.sidebar.group.machine')} /> : null}
+          {machineName ? <WorkStatusRow icon="server" label={machineName} labelDir="auto" tooltip={t('sessions.sidebar.group.machine')} /> : null}
 
           {branch ? (
             <WorkStatusRow

@@ -46,7 +46,7 @@ export function conversationContextItems(context: ConversationResultContext, kin
       key: 'machine',
       text: context.machineLabel,
       dir: 'auto',
-      icon: React.createElement(Icon, { name: 'computer', className: 'h-3 w-3' }),
+      icon: React.createElement(Icon, { name: 'server', className: 'h-3 w-3' }),
       iconLabel: kindLabels.machine,
     });
   } else if (context.branchLabel) {

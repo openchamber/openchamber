@@ -1,9 +1,71 @@
-import { locationOf, machinePathOf, machineProjectOf } from '@/lib/locations/location';
+import { locationOf, machinePathOf, machineProjectOf, nodeIdOfLocation } from '@/lib/locations/location';
 import { traitsOf } from '@/lib/locations/traits';
 import { formatDirectoryName } from '@/lib/utils';
 import { nodeProjectsOn, type NodeMark } from '@/lib/locations/nodes-store';
 import { normalizePath } from '@/lib/pathNormalization';
-import { unmatchedMachineProjects } from '@/components/session/sidebar/list/machineProjects';
+import { createProjectIdFromPath } from '@/lib/projectId';
+import { matchSidebarHubProject, unmatchedMachineProjects } from '@/components/session/sidebar/list/machineProjects';
+import type { DraftTargetProject } from './useDraftTarget';
+
+export const LOCAL_MACHINE_ID = 'local';
+
+export type DraftMachineOption = {
+  id: string;
+  label: string;
+  isLocal?: true;
+  unavailable?: true;
+};
+
+export const draftMachineOptions = (
+  nodes: ReadonlyMap<string, NodeMark>,
+  selectedMachineId: string | null,
+  thisComputerLabel: string,
+  unnamed: string,
+): DraftMachineOption[] => {
+  if (nodes.size === 0 && !selectedMachineId) return [];
+  const remotes = Array.from(nodes.values())
+    .sort((left, right) => left.name.localeCompare(right.name) || left.id.localeCompare(right.id))
+    .flatMap((node): DraftMachineOption[] => {
+      const label = node.name || unnamed;
+      if (node.reach === 'online') return [{ id: node.id, label }];
+      return node.id === selectedMachineId ? [{ id: node.id, label, unavailable: true }] : [];
+    });
+  if (selectedMachineId && !remotes.some((option) => option.id === selectedMachineId)) {
+    remotes.push({ id: selectedMachineId, label: unnamed, unavailable: true });
+  }
+  if (remotes.length === 0) return [];
+  return [{ id: LOCAL_MACHINE_ID, label: thisComputerLabel, isLocal: true }, ...remotes];
+};
+
+export const projectsForMachine = (
+  nodes: ReadonlyMap<string, NodeMark>,
+  machineId: string | null,
+  configuredProjects: readonly DraftTargetProject[],
+  chatProject: DraftTargetProject,
+): DraftTargetProject[] => {
+  if (!machineId) return [chatProject, ...configuredProjects];
+  const node = nodes.get(machineId);
+  if (!node) return [];
+  const hubByRoot = new Map<string, DraftTargetProject>();
+  for (const project of configuredProjects) {
+    const root = normalizePath(project.path);
+    if (root) hubByRoot.set(root, project);
+  }
+  const hubRoots = new Set(hubByRoot.keys());
+  return node.projects.flatMap((project): DraftTargetProject[] => {
+    const key = normalizePath(project.directory);
+    if (!key) return [];
+    const hubRoot = matchSidebarHubProject(project, hubRoots);
+    const hub = hubRoot ? hubByRoot.get(hubRoot) : undefined;
+    if (hub) return [{ ...hub, path: key }];
+    return [{
+      id: createProjectIdFromPath(key),
+      path: key,
+      label: project.name || formatDirectoryName(project.path, null) || project.path,
+      kind: 'project',
+    }];
+  });
+};
 
 export type MachineTargetOption = { value: string; label: string; unavailable?: true; missing?: true; startsInWorktree?: true };
 
@@ -69,3 +131,26 @@ export const unavailableMachineOf = (nodes: ReadonlyMap<string, NodeMark>, loade
 export const spaceHostProjectOf = (project: { id: string; path: string; kind?: 'chat' | 'project' } | null): { id: string; path: string } | null => (
   project && project.kind !== 'chat' && !traitsOf(project.path).foreignDisk ? { id: project.id, path: project.path } : null
 );
+
+export const resolveDraftMachineState = (
+  selectedMachineId: string | null,
+  machineOptions: readonly DraftMachineOption[],
+  machineBranchOptions: readonly MachineTargetOption[],
+  machineWorktreeOptions: readonly MachineWorktreeOption[],
+  projectPath: string,
+  thisComputerLabel: string,
+) => {
+  const selectedMachineValue = selectedMachineId ?? LOCAL_MACHINE_ID;
+  const selectedMachineOption = machineOptions.find((option) => option.id === selectedMachineValue) ?? null;
+  const selectedMachineLabel = selectedMachineOption?.label ?? thisComputerLabel;
+  const selectedRemoteTarget = selectedMachineId !== null
+    ? machineBranchOptions.find((option) => nodeIdOfLocation(option.value) === selectedMachineId) ?? null
+    : null;
+  const fallbackRoot = selectedMachineId !== null ? normalizePath(projectPath) : null;
+  const selectedRemoteRoot = selectedRemoteTarget?.value
+    ?? (fallbackRoot && nodeIdOfLocation(fallbackRoot) === selectedMachineId ? fallbackRoot : null);
+  const selectedRemoteWorktrees = selectedRemoteRoot
+    ? machineWorktreeOptions.filter((option) => option.root === selectedRemoteRoot)
+    : [];
+  return { selectedMachineValue, selectedMachineOption, selectedMachineLabel, selectedRemoteTarget, selectedRemoteRoot, selectedRemoteWorktrees };
+};

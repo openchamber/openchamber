@@ -10,7 +10,7 @@ type ComposerDraftTargetsProps = Omit<DraftTargetProps, 'selectedProject'> & {
     showSelectors: boolean;
     exiting: boolean;
     presentationClassName: string;
-    onOpenPicker: (picker: 'project' | 'branch') => void;
+    onOpenPicker: (picker: 'machine' | 'project' | 'branch') => void;
 };
 
 export function ComposerDraftTargets({ selectedProject, isVSCode, isMobile, showSelectors, exiting, presentationClassName, onOpenPicker, ...target }: ComposerDraftTargetsProps) {

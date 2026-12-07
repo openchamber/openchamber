@@ -40,6 +40,9 @@ export function useComposerDraftTarget({
 
     const {
         projects: draftProjects,
+        selectedMachineId,
+        machineOptions,
+        handleDraftMachineChange,
         selectedDraftProject,
         draftProjectLabel,
         selectedDraftDirectory,
@@ -61,7 +64,7 @@ export function useComposerDraftTarget({
 
     const draftHeading = useDraftHeading(draftProjectLabel);
 
-    const handleMobileDraftPickerChange = React.useCallback((picker: 'project' | 'branch' | null) => {
+    const handleMobileDraftPickerChange = React.useCallback((picker: 'machine' | 'project' | 'branch' | null) => {
         if (picker === 'branch') {
             refreshDraftTarget();
         }
@@ -160,6 +163,7 @@ export function useComposerDraftTarget({
     return {
         showDraftTargetSelectors, messageWaitsForSpace, showDesktopDraftPresentation,
         draftPresentationClassName, draftHeading, draftProjectLabel, selectedDraftProject, draftProjects,
+        selectedMachineId, machineOptions, handleDraftMachineChange,
         selectedDraftDirectory, selectedDraftBranchLabel, selectedDraftBranchIsKnown,
         selectedDraftDirectoryHasUncommittedChanges, projectRootBranchOption, worktreeBranchOptions,
         spaceBranchOptions, machineBranchOptions, machineWorktreeOptions, unavailableDraftMachine, draftBranchItems, shouldShowDraftBranchSelector, handleDraftProjectChange,

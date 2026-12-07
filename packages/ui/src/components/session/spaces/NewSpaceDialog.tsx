@@ -238,7 +238,7 @@ export const NewSpaceDialog: React.FC<NewSpaceDialogProps> = ({ open, onOpenChan
       return (
         <div className="space-y-2">
           <div className="flex items-start gap-2 typography-ui-label text-foreground">
-            <Icon name="computer" className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+            <Icon name="server" className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
             <span>
               {placeName(place)}
               {place.available && place.version ? <span className="ms-2 whitespace-nowrap typography-meta text-muted-foreground">{`Docker ${place.version}`}</span> : null}

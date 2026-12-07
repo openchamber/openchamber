@@ -25,7 +25,7 @@ import { traitsOf } from '@/lib/locations/traits';
 import { draftSpaceTarget, isSpaceCreationRequest, spaceOfCreationRequest } from '@/lib/spaces/space-creation-requests';
 import { spacesOfProject, useSpacesStore } from '@/lib/spaces/spaces-store';
 import { noteMachineWorktrees, useNodesStore, type NodeMark } from '@/lib/locations/nodes-store';
-import { keptMachineProject, machineDraftProjects, machineTargetOptions, sendFirstMachineOf, unavailableMachineOf } from './machineTargetOptions';
+import { draftMachineOptions, keptMachineProject, LOCAL_MACHINE_ID, machineDraftProjects, machineTargetOptions, projectsForMachine, sendFirstMachineOf, unavailableMachineOf } from './machineTargetOptions';
 import { useMachineWorktreeOptions } from './useMachineWorktreeOptions';
 import { openMachineWorkDialog } from '@/components/machine-work/machineWorkDialogState';
 import { isVSCodeRuntime } from '@/lib/desktop';
@@ -305,10 +305,27 @@ export function useDraftTarget(enabled: boolean) {
         [draftSpaceDirectory, newSessionDraft?.bootstrapPendingDirectory, newSessionDraft?.directoryOverride, selectedDraftProjectPath],
     );
 
-    const machineBranchOptions = React.useMemo(
-        () => machineTargetOptions(machineNodes, selectedDraftProjectPath, selectedDraftDirectory, t('sessions.sidebar.grouping.machineUnnamed')),
-        [machineNodes, selectedDraftDirectory, selectedDraftProjectPath, t],
+    const selectedMachineId = nodeIdOfLocation(selectedDraftDirectory);
+
+    const machineOptions = React.useMemo(
+        () => draftMachineOptions(machineNodes, selectedMachineId, t('chat.chatInput.machines.thisComputer'), t('sessions.sidebar.grouping.machineUnnamed')),
+        [machineNodes, selectedMachineId, t],
     );
+
+    const visibleProjects = React.useMemo(
+        () => projectsForMachine(machineNodes, selectedMachineId, configuredProjects, chatProject),
+        [chatProject, configuredProjects, machineNodes, selectedMachineId],
+    );
+
+    const machineBranchOptions = React.useMemo(() => {
+        const base = machineTargetOptions(machineNodes, selectedDraftProjectPath, selectedDraftDirectory, t('sessions.sidebar.grouping.machineUnnamed'));
+        if (selectedMachineId && selectedDraftProjectPath && nodeIdOfLocation(selectedDraftProjectPath) === selectedMachineId && !base.some((option) => option.value === selectedDraftProjectPath)) {
+            const node = machineNodes.get(selectedMachineId);
+            const label = node?.name || t('sessions.sidebar.grouping.machineUnnamed');
+            return [...base, { value: selectedDraftProjectPath, label, ...(node?.reach !== 'online' ? { unavailable: true as const } : {}) }];
+        }
+        return base;
+    }, [machineNodes, selectedDraftDirectory, selectedDraftProjectPath, selectedMachineId, t]);
 
     const machineWorktreeOptions = useMachineWorktreeOptions(
         enabled && selectedDraftProject?.kind !== 'chat',
@@ -433,6 +450,9 @@ export function useDraftTarget(enabled: boolean) {
     }, [newSessionDraft?.open, newSessionDraft?.preserveDirectoryOverride, selectedDraftBranchIsKnown, selectedDraftDirectory]);
 
     const shouldShowDraftBranchSelector = React.useMemo(() => {
+        if (selectedMachineId !== null) {
+            return Boolean(selectedDraftProject && selectedDraftProject.kind !== 'chat');
+        }
         if (selectedDraftProjectIsGitRepo !== true) {
             return false;
         }
@@ -443,14 +463,60 @@ export function useDraftTarget(enabled: boolean) {
             return true;
         }
         return worktreeBranchOptions.length > 0;
-    }, [isDiscoveringDraftBranches, projectRootBranchOption, selectedDraftProjectIsGitRepo, worktreeBranchOptions.length]);
+    }, [isDiscoveringDraftBranches, projectRootBranchOption, selectedDraftProject, selectedDraftProjectIsGitRepo, selectedMachineId, worktreeBranchOptions.length]);
+
+    const handleDraftMachineChange = React.useCallback((machineId: string) => {
+        const draft = useSessionUIStore.getState().newSessionDraft;
+        if (draft?.pendingWorktreeRequestId || draft?.bootstrapPendingDirectory) {
+            return;
+        }
+        if (machineId === LOCAL_MACHINE_ID) {
+            if (selectedMachineId === null) return;
+            releaseDraftDirectoryPin();
+            const localMatch = selectedDraftProject
+                ? configuredProjects.find((entry) => entry.id === selectedDraftProject.id)
+                : undefined;
+            const activeMatch = activeProjectId
+                ? configuredProjects.find((entry) => entry.id === activeProjectId)
+                : undefined;
+            const target = localMatch ?? activeMatch ?? configuredProjects[0] ?? chatProject;
+            if (target.kind === 'chat') {
+                setNewSessionDraftTarget({ projectId: CHAT_DRAFT_PROJECT_ID, directoryOverride: null }, { force: true });
+                return;
+            }
+            if (activeProjectId !== target.id) setActiveProjectIdOnly(target.id);
+            setNewSessionDraftTarget({ projectId: target.id, directoryOverride: target.path }, { force: true });
+            return;
+        }
+        if (selectedMachineId === machineId) return;
+        const remoteProjects = projectsForMachine(machineNodes, machineId, configuredProjects, chatProject);
+        const match = selectedDraftProject
+            ? remoteProjects.find((entry) => entry.id === selectedDraftProject.id) ?? null
+            : null;
+        const target = match ?? remoteProjects[0] ?? null;
+        if (target) {
+            releaseDraftDirectoryPin();
+            setNewSessionDraftTarget({ projectId: target.id, directoryOverride: target.path }, { force: true });
+            return;
+        }
+        if (selectedDraftProject && selectedDraftProject.kind !== 'chat' && draft) {
+            openMachineWorkDialog({
+                kind: 'use-project',
+                directory: selectedDraftProject.path,
+                label: draftProjectLabel ?? selectedDraftProject.path,
+                machineId,
+                next: { kind: 'draft', projectId: selectedDraftProject.id, draftId: draft.draftId },
+            });
+        }
+    }, [activeProjectId, chatProject, configuredProjects, draftProjectLabel, machineNodes, selectedDraftProject, selectedMachineId, setActiveProjectIdOnly, setNewSessionDraftTarget]);
 
     const handleDraftProjectChange = React.useCallback((projectId: string) => {
         const draft = useSessionUIStore.getState().newSessionDraft;
         if (draft?.pendingWorktreeRequestId || draft?.bootstrapPendingDirectory) {
             return;
         }
-        const project = projects.find((entry) => entry.id === projectId);
+        const project = visibleProjects.find((entry) => entry.id === projectId)
+            ?? projects.find((entry) => entry.id === projectId);
         if (!project) {
             return;
         }
@@ -462,14 +528,14 @@ export function useDraftTarget(enabled: boolean) {
             setNewSessionDraftTarget({ projectId: CHAT_DRAFT_PROJECT_ID, directoryOverride: null }, { force: true });
             return;
         }
-        if (activeProjectId !== projectId) {
+        if (selectedMachineId === null && activeProjectId !== projectId) {
             setActiveProjectIdOnly(projectId);
         }
         setNewSessionDraftTarget({
             projectId,
             directoryOverride: project.path,
         }, { force: true });
-    }, [activeProjectId, projects, selectedDraftProject?.id, setActiveProjectIdOnly, setNewSessionDraftTarget]);
+    }, [activeProjectId, projects, selectedDraftProject?.id, selectedMachineId, setActiveProjectIdOnly, setNewSessionDraftTarget, visibleProjects]);
 
     const handleDraftDirectoryChange = React.useCallback((directory: string) => {
         const draft = useSessionUIStore.getState().newSessionDraft;
@@ -497,7 +563,10 @@ export function useDraftTarget(enabled: boolean) {
         if (traitsOf(directory).isolated) useSessionUIStore.getState().setDraftPreserveDirectoryOverride(true);
     }, [draftProjectLabel, machineWorktreeOptions, selectedDraftDirectory, selectedDraftProject, setNewSessionDraftTarget]);
     return {
-        projects,
+        projects: visibleProjects,
+        selectedMachineId,
+        machineOptions,
+        handleDraftMachineChange,
         selectedDraftProject,
         selectedDraftProjectPath,
         draftProjectLabel,

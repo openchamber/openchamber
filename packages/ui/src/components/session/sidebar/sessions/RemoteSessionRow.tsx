@@ -60,7 +60,7 @@ export function RemoteSessionRow({ remote, depth, insideMachineCheckout, onOpene
       )}
     >
       <span className="inline-flex size-3.5 flex-shrink-0 items-center justify-center text-muted-foreground">
-        {insideMachineCheckout ? null : <Icon name="computer" className="h-3 w-3" />}
+        {insideMachineCheckout ? null : <Icon name="server" className="h-3 w-3" />}
       </span>
       <span dir="auto" className={cn('oc-ui-start-align min-w-0 flex-1 truncate typography-ui-label', reachable ? 'oc-title-rest' : 'text-muted-foreground')}>
         {title}

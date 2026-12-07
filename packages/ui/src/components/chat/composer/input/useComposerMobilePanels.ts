@@ -8,7 +8,7 @@ export function useComposerMobilePanels() {
 
     const [mobileAttachMenuOpen, setMobileAttachMenuOpen] = React.useState(false);
 
-    const [mobileDraftPicker, setMobileDraftPicker] = React.useState<'project' | 'branch' | null>(null);
+    const [mobileDraftPicker, setMobileDraftPicker] = React.useState<'machine' | 'project' | 'branch' | null>(null);
 
     return {
     mobileControlsPanel, setMobileControlsPanel, mobileAttachMenuOpen, setMobileAttachMenuOpen,

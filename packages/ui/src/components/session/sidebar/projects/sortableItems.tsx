@@ -280,7 +280,7 @@ export const SortableProjectItem: React.FC<SortableProjectItemProps> = ({
       )}
       {canSendToMachine && projectDirectory && (
         <Item onClick={() => openMachineWorkDialog({ kind: 'use-project', directory: projectDirectory, label: projectLabel })}>
-          <Icon name="computer" className="me-1.5 h-4 w-4" />
+          <Icon name="server" className="me-1.5 h-4 w-4" />
           {t('machineWork.send.menu')}
         </Item>
       )}

@@ -37,7 +37,7 @@ export function HubOwnedMark({ hub }: { hub: string }): React.ReactNode {
   return (
     <RowMarkTooltip label={label}>
       <span className="inline-flex flex-shrink-0 items-center" aria-label={label}>
-        <Icon name="computer" className="h-3 w-3 text-muted-foreground" />
+        <Icon name="server" className="h-3 w-3 text-muted-foreground" />
       </span>
     </RowMarkTooltip>
   );
