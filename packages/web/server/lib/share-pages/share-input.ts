@@ -25,11 +25,33 @@ const planSchema = z.object({
   })).min(1).max(PLAN_MAX_STEPS),
 });
 
+const recipientList = z.array(z.string().trim()).min(1);
+
+const jsonNames = (text: string): string[] | null => {
+  try {
+    const parsed = recipientList.safeParse(JSON.parse(text));
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+};
+
+const namesFromText = z.string().transform((text, ctx) => {
+  const names = text.trimStart().startsWith('[')
+    ? jsonNames(text)
+    : text.split(/\r?\n/).map((name) => name.trim()).filter(Boolean);
+  if (!names) {
+    ctx.addIssue({ code: 'custom', message: 'share.recipients: not a JSON array of names' });
+    return z.NEVER;
+  }
+  return names;
+}).pipe(recipientList);
+
 const shareInputSchema = z.object({
-  recipients: z.array(z.string().trim()).min(1),
+  recipients: z.union([recipientList, namesFromText]),
   summary: z.string().optional(),
-  expectAnswer: z.boolean().optional(),
-  expiresInHours: z.number().finite().min(SHARE_MIN_HOURS).optional(),
+  expectAnswer: z.union([z.boolean(), z.literal('true').transform(() => true), z.literal('false').transform(() => false)]).optional(),
+  expiresInHours: z.union([z.number(), z.string().trim().regex(/^\d+$/).transform(Number)]).pipe(z.number().finite().min(SHARE_MIN_HOURS)).optional(),
   message: z.string().max(SHARE_MAX_MESSAGE_LENGTH).optional(),
   plan: planSchema.optional(),
 });
