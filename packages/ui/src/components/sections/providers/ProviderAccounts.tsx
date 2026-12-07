@@ -72,6 +72,9 @@ const AccountSubtitle: React.FC<{
   renewState?: AccountRenewState;
 }> = ({ connection, fallback, renewState }) => {
   const { t } = useI18n();
+  if (connectionNeedsAuth(connection) && connection.status && renewState?.status === 'renewed') {
+    return <div className="typography-micro text-[var(--status-warning)] break-words">{connection.status.message}</div>;
+  }
   if (renewState) {
     if (renewState.status === 'renewed') {
       return <div className="typography-micro text-[var(--status-success)] break-words">{t('settings.providers.accounts.renew.renewed')}</div>;

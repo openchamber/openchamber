@@ -297,4 +297,15 @@ test('an OAuth account offers Check / renew, shows renewal results, and swaps to
     onRenew: () => {},
   });
   expect(enterpriseView.button('Check / renew')).toBe(undefined);
+
+  // Live needs_auth status overrides a stale local "renewed" state.
+  const staleRenewedView = await render({
+    credentials: [{ ...consoleAccount, status: { status: 'needs_auth', message: 'Session expired' } }],
+    activeId: 'cred_console',
+    renewStates: { cred_console: { status: 'renewed' } },
+    onRenew: () => {},
+  });
+  await staleRenewedView.click(staleRenewedView.card('OpenCode Console account'));
+  expect(staleRenewedView.host.textContent).toContain('Session expired');
+  expect(staleRenewedView.host.textContent).not.toContain('Sign-in renewed.');
 });

@@ -151,6 +151,7 @@ export const ProviderAuthMethodCards: React.FC<ProviderAuthMethodCardsProps> = (
             key={`${signInIntegrationId}:replace:${target.id}`}
             integrationId={signInIntegrationId}
             methods={methods}
+            directory={directory}
             label={target.label}
             autoStart={methods.length === 1}
             showStartButton={methods.length > 1}
