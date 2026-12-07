@@ -18,7 +18,15 @@ for (const [key, value] of Object.entries({
   Object.defineProperty(globalThis, key, { value, configurable: true });
 }
 const originalFetch = globalThis.fetch;
-globalThis.fetch = async () => Response.json({ data: [], project: { directory: '/project' } });
+// Returning a 200 JSON body for settings writes makes applyServerSettings reset
+// omitted instance fields (such as overviewFeatureAvailable) after the 200ms debounce.
+globalThis.fetch = Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
+  const url = input instanceof Request ? input.url : String(input);
+  if (url.includes('/api/config/settings') || init?.method === 'PUT') {
+    return new Response(null, { status: 204 });
+  }
+  return Response.json({ data: [], project: { directory: '/project' } });
+}, originalFetch);
 const { createRoot } = await import('react-dom/client');
 const { I18nProvider } = await import('@/lib/i18n');
 const { getEffectiveShortcutCombo, shortcutRegistry, ShortcutDispatcher, UNASSIGNED_SHORTCUT } = await import('@/lib/shortcuts');
