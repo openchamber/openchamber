@@ -3,7 +3,7 @@ import type nodePath from 'node:path';
 import { z } from 'zod';
 
 import { containedPathOrChatFolder } from './workspace-target.js';
-import { removeRevertedFolders, revertedFoldersBodySchema } from './reverted-folders.js';
+import { removeRevertedFolders, revertedFoldersBodySchema, type UntrackedFolders } from './reverted-folders.js';
 import { isRecord, isString } from '../shared/object-guards.js';
 import type { Application, Request, Response } from '../shared/http-contracts.js';
 
@@ -18,6 +18,7 @@ type RemovalRouteDependencies = {
   resolveProjectDirectory: (req: Request) => Promise<{ directory: string | null; error?: string | null }>;
   isOsPermissionError: (error: unknown) => error is { code: 'EACCES' | 'EPERM' };
   sendOsPermissionDenied: (res: Response, message: string) => Response;
+  listUntrackedFolders: (directory: string) => Promise<UntrackedFolders>;
 };
 
 const fsErrorSchema = z.object({ code: z.string().optional(), message: z.string().optional() });
@@ -31,6 +32,7 @@ export const registerRemovalRoutes = (app: Application, {
   resolveProjectDirectory,
   isOsPermissionError,
   sendOsPermissionDenied,
+  listUntrackedFolders,
 }: RemovalRouteDependencies) => {
   app.post('/api/fs/delete', async (req, res) => {
     const targetPath = isRecord(req.body) ? req.body.path : undefined;
@@ -67,13 +69,13 @@ export const registerRemovalRoutes = (app: Application, {
   app.post('/api/fs/reverted-folders/remove', async (req, res) => {
     const input = revertedFoldersBodySchema.safeParse(req.body);
     if (!input.success) {
-      return res.status(400).json({ error: 'files and since are required' });
+      return res.status(400).json({ error: 'files and turns are required' });
     }
     const project = await resolveProjectDirectory(req);
     if (!project.directory) {
       return res.status(400).json({ error: project.error || 'Directory is required' });
     }
-    const removed = await removeRevertedFolders({ directory: project.directory, ...input.data }, { fsPromises, path });
+    const removed = await removeRevertedFolders({ directory: project.directory, ...input.data }, { fsPromises, path, listUntrackedFolders });
     return res.json({ removed });
   });
 };

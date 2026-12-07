@@ -544,13 +544,13 @@ restored files, or whose turns all have snapshots and edited nothing, stays sile
 about files.
 
 OpenCode's restore deletes a file a reverted turn created and keeps the folder it
-was in. After each stage, in the session and in each descendant it cascades to,
-`revert-stage.ts` sends the staged revert's `deleted` paths and the start of the
-first reverted turn to `POST /api/fs/reverted-folders/remove`, which removes the
-parents that are empty and were created since (`packages/web/server/lib/fs`). A
-failed request is logged and leaves the folders; the revert stands. A folder the
-turn made without a file in it, and one that still holds ignored files, never
-appear in OpenCode's answer and stay.
+was in, and it never touches a folder made without files or the ignored files a
+turn wrote. After each stage, in the session and in each descendant it cascades
+to, `revert-stage.ts` sends the staged revert's `deleted` paths and each reverted
+turn's span (its prompt to its last reply, open for a turn the revert stopped) to
+`POST /api/fs/reverted-folders/remove`, which removes the folders the turns made
+(`packages/web/server/lib/fs`). A failed request is logged and
+leaves the folders; the revert stands.
 
 ### Why the reverted turns are read again from OpenCode
 
