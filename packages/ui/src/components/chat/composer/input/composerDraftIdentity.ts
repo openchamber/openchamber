@@ -5,13 +5,15 @@ import { CHAT_DRAFT_PROJECT_ID } from '@/lib/chatDirectories';
 import { type ChatColumnSession } from '../../chatColumnSession';
 import { getSettingsSurface } from '@/lib/settings/surface';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
+import { getVSCodeBootstrapConfig } from '@/lib/vscodeBootstrap';
 
 export const NEW_CHAT_DRAFT_DIRECTORY = CHAT_DRAFT_PROJECT_ID;
 
 export const resolveWorkDraftComposerKey = (draft: NewSessionDraftState | null | undefined): string | null => {
-    return draft?.open && (draft.target === 'project' || workDraftKeepsOwnSlot(draft.workDraftId)) && draft.workDraftId && getSettingsSurface() !== 'vscode'
-        ? workDraftComposerKey(draft.workDraftId)
-        : null;
+    if (!draft?.open || !draft.workDraftId) return null;
+    const keepsOwnSlot = workDraftKeepsOwnSlot(draft.workDraftId);
+    if (getSettingsSurface() === 'vscode' && draft.workDraftId !== getVSCodeBootstrapConfig()?.editorDraftId) return null;
+    return draft.target === 'project' || keepsOwnSlot ? workDraftComposerKey(draft.workDraftId) : null;
 };
 
 const newSessionDraftDirectory = (draft: NewSessionDraftState | null | undefined): string | null => (

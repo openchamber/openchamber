@@ -38,9 +38,18 @@
     "onCommand:openchamber.openSidebar",
     "onCommand:openchamber.attachExplorerToChat",
     "onCommand:openchamber.generateCommitMessage",
-    "onView:openchamber.chatView"
+    "onView:openchamber.chatView",
+    "onCustomEditor:openchamber.sessionTab"
   ],
   "contributes": {
+    "customEditors": [
+      {
+        "viewType": "openchamber.sessionTab",
+        "displayName": "%views.chat.name%",
+        "selector": [{ "filenamePattern": "**/openchamber-session-editor/*" }],
+        "priority": "option"
+      }
+    ],
     "viewsContainers": {
       "activitybar": [
         {
@@ -303,6 +312,12 @@
           "default": "",
           "scope": "machine-overridable",
           "description": "%configuration.opencodeBinary.description%"
+        },
+        "openchamber.openSessionsInEditorTabs": {
+          "type": "boolean",
+          "default": false,
+          "scope": "window",
+          "description": "%configuration.openSessionsInEditorTabs.description%"
         },
         "openchamber.lineCommentPlacement": {
           "type": "string",

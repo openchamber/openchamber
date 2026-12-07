@@ -1,12 +1,14 @@
 import { z } from 'zod';
 import { vscodeSettingsNavigationSchema, type VSCodeSettingsNavigation } from '../../ui/src/lib/settings/vscodeNavigation';
 import { isAppLinkScheme } from '../../ui/src/lib/appLinkSchemes';
+import { vscodeSessionDraftSchema } from '../../ui/src/lib/vscodeSessionEditorState';
 
 const sessionIdSchema = z.string().trim().min(1).max(512);
 const sessionTitleSchema = z.string().transform((value) => value.slice(0, 4096));
 
 type ShowSettingsArgs = [] | [VSCodeSettingsNavigation];
-type OpenSessionInEditorArgs = [string] | [string, string];
+const openRunOverviewArgsSchema = z.strictObject({ runKey: z.string().trim().min(1).max(4096) });
+type OpenSessionInEditorArgs = [string] | [string, string] | [string, string | null, z.infer<typeof openRunOverviewArgsSchema>];
 
 const showSettingsArgsSchema = z.union([
   z.tuple([]),
@@ -21,12 +23,19 @@ const setActiveSessionArgsSchema = z.union([
   z.tuple([sessionIdSchema.nullish(), sessionTitleSchema.nullish()]),
 ]);
 
-const openSessionInEditorArgsSchema = z.union([
+export const openSessionInEditorArgsSchema = z.union([
   z.tuple([sessionIdSchema]),
   z.tuple([sessionIdSchema, sessionTitleSchema.nullish()]),
-]).transform((args): OpenSessionInEditorArgs => (args[1] == null ? [args[0]] : [args[0], args[1]]));
+  z.tuple([sessionIdSchema, sessionTitleSchema.nullish(), openRunOverviewArgsSchema]),
+]).transform((args): OpenSessionInEditorArgs => {
+  const [sessionId, title, overview] = args;
+  if (overview) return [sessionId, title ?? null, overview];
+  return title == null ? [sessionId] : [sessionId, title];
+});
 
 const openSessionArgsSchema = z.tuple([sessionIdSchema]);
+
+export const newSessionTabArgsSchema = z.tuple([vscodeSessionDraftSchema]);
 
 export const commandEnvelopeSchema = z.object({
   command: z.string(),
@@ -48,6 +57,10 @@ export const allowedVSCodeCommandSchema = z.discriminatedUnion('command', [
   z.object({
     command: z.literal('openchamber.openSessionInEditor'),
     args: openSessionInEditorArgsSchema,
+  }),
+  z.object({
+    command: z.literal('openchamber.newSessionTab'),
+    args: newSessionTabArgsSchema,
   }),
   z.object({
     command: z.literal('openchamber.internal.openSession'),

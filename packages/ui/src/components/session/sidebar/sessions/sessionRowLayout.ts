@@ -1,4 +1,5 @@
 import { isMultiLineTimelineContext, type SessionSidebarRenderContext } from '../sessionSidebarRowModel';
+import { sidebarOpensVSCodeSessionTabs } from '@/lib/vscodeBootstrap';
 
 export const resolveSessionRowLines = (renderContext: SessionSidebarRenderContext, detailed: boolean) => {
   const isOneLineTimelineRow = renderContext === 'tree-chat' || renderContext === 'mixed-compact';
@@ -63,7 +64,7 @@ export const resolveSessionRowActionLayout = ({
   const hideOnHoverClass = isVSCode
     ? 'group-hover:opacity-0'
     : 'group-hover:opacity-0 group-has-[:focus-visible]:opacity-0';
-  const showOpenInEditorAction = isVSCode;
+  const showOpenInEditorAction = isVSCode && !sidebarOpensVSCodeSessionTabs();
   const showQuickArchiveAction = !archivedBucket && !mobileVariant;
   const showWorkAction = canTrackWork && !alwaysShowActions;
   const extraHoverActions = (showWorkAction ? 1 : 0) + (showQuickArchiveAction ? 1 : 0) + (showOpenInEditorAction ? 1 : 0);

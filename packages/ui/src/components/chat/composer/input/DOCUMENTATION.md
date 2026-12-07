@@ -39,7 +39,9 @@ preferences are inputs to these owners.
 
 - New Chat text keys on its Chats bucket while its prepared directory changes,
   so the first keystroke's directory preparation cannot clear or strand text.
-  VS Code keeps per-folder drafts because it has no shared draft list.
+  VS Code's sidebar chat keeps per-folder drafts. Native editor drafts use the
+  tab's own id for text and comments, so two draft tabs in one folder stay
+  independent when VS Code restores them.
 - Draft restoration precedes pending-input consumption. Deferred focus is
   replaceable and cancelled when history search opens, so an old frame cannot
   steal search focus; pinned chats focus only when already being worked in.

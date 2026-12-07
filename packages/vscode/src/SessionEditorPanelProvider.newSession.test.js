@@ -16,7 +16,31 @@ const postMessages = [];
 
 let panel;
 const panels = [];
-const executeCommand = mock(async () => undefined);
+let nativeEditor;
+let onTabsChanged;
+const editorGroups = [];
+const TabInputCustom = class {
+  constructor(uri, viewType) {
+    this.uri = uri;
+    this.viewType = viewType;
+  }
+};
+const executeCommand = mock(async (command, uri, viewType, options) => {
+  if (command !== 'vscode.openWith') return;
+  const group = editorGroups.find((entry) => entry.viewColumn === options.viewColumn);
+  assert.ok(group);
+  let tab = group.tabs.find((entry) => entry.input.uri.toString() === uri.toString());
+  if (!tab) {
+    tab = { input: new TabInputCustom(uri, viewType), label: 'Session' };
+    group.tabs.push(tab);
+  }
+  if (!tab.panel) {
+    const document = await nativeEditor.openCustomDocument(uri);
+    tab.panel = createWebviewPanel(viewType, tab.label, group.viewColumn);
+    await nativeEditor.resolveCustomEditor(document, tab.panel);
+  }
+  tab.panel.reveal(group.viewColumn);
+});
 
 const createWebviewPanel = mock((viewType, title, viewColumn) => {
   const disposeListeners = [];
@@ -68,6 +92,12 @@ mock.module('vscode', () => ({
     activeColorTheme: { kind: 2 }, // Dark
     showInformationMessage: mock(() => undefined),
     createWebviewPanel,
+    tabGroups: {
+      get all() { return editorGroups; },
+      get activeTabGroup() { return editorGroups[0]; },
+      onDidChangeTabs: (listener) => { onTabsChanged = listener; return { dispose() {} }; },
+    },
+    registerCustomEditorProvider: (_viewType, provider) => { nativeEditor = provider; return { dispose() {} }; },
     onDidChangeActiveTextEditor: () => ({ dispose() {} }),
     onDidChangeTextEditorSelection: () => ({ dispose() {} }),
     state: { focused: true },
@@ -76,6 +106,7 @@ mock.module('vscode', () => ({
   Uri: {
     joinPath: (base, ...segments) => ({ fsPath: [base.fsPath, ...segments].join('/') }),
     file: (fsPath) => ({ fsPath }),
+    from: ({ scheme, authority, path }) => ({ scheme, authority, path, toString: () => `${scheme}://${authority}${path}` }),
   },
   commands: {
     executeCommand,
@@ -84,6 +115,7 @@ mock.module('vscode', () => ({
   ExtensionMode: { Development: 1, Production: 2 },
   l10n: { t: (value) => value },
   ViewColumn: { One: 1, Beside: 2, Active: -1 },
+  TabInputCustom,
 }));
 
 const { SessionEditorPanelProvider } = await import('./SessionEditorPanelProvider.ts');
@@ -100,15 +132,36 @@ fs.writeFileSync(path.join(extensionDir, 'dist', 'webview', 'manifest.json'), JS
 }));
 afterAll(() => fs.rmSync(extensionDir, { recursive: true, force: true }));
 
-const createContext = () => ({
+const createContext = (storage = new Map(), beforeStorageUpdate) => ({
   extensionMode: 2, // Production: no dev-server HMR URL
   subscriptions: [],
   extension: {
     packageJSON: { version: '1.0.0-test' },
   },
+  workspaceState: {
+    get: (key) => storage.get(key),
+    keys: () => [...storage.keys()],
+    update: async (key, value) => {
+      if (beforeStorageUpdate) await beforeStorageUpdate(key, value);
+      if (value === undefined) storage.delete(key);
+      else storage.set(key, value);
+    },
+  },
 });
 
-const createProvider = () => new SessionEditorPanelProvider(createContext(), { fsPath: extensionDir });
+const createProvider = (sessionTabs = false, storage, beforeStorageUpdate) => {
+  const provider = new SessionEditorPanelProvider(createContext(storage, beforeStorageUpdate), { fsPath: extensionDir }, undefined, sessionTabs);
+  if (sessionTabs) provider.registerSessionTabs();
+  return provider;
+};
+
+const readBootstrap = (entry) => {
+  const window = {};
+  const script = entry.webview.html.match(/window\.__VSCODE_CONFIG__ = \{[\s\S]*?\n    \};/)?.[0];
+  assert.ok(script);
+  runInNewContext(script, { window });
+  return window.__VSCODE_CONFIG__;
+};
 
 describe('VS Code webview content security policy', () => {
   const extensionUri = { fsPath: extensionDir };
@@ -233,6 +286,151 @@ describe('SessionEditorPanelProvider.createOrShowNewSession', () => {
   });
 });
 
+describe('VS Code session tabs', () => {
+  beforeEach(() => {
+    createWebviewPanel.mockClear();
+    workspaceFolders = [{ name: 'alpha', uri: { fsPath: '/work/alpha' } }];
+    editorGroups.splice(0, editorGroups.length, { viewColumn: 3, tabs: [] }, { viewColumn: 1, tabs: [] });
+  });
+
+  it('opens in the active group and reveals the same tab on a repeated click', async () => {
+    await createProvider().createOrShow('session-a', 'Chat A');
+    expect(panel.viewColumn).toBe(2);
+
+    const provider = createProvider(true);
+    await Promise.all([provider.createOrShow('session-a', 'Chat A'), provider.createOrShow('session-a')]);
+    const chat = panel;
+    expect(chat.viewColumn).toBe(3);
+    editorGroups.reverse();
+    await provider.createOrShow('session-a');
+    expect(createWebviewPanel).toHaveBeenCalledTimes(2);
+    expect(chat.title).toBe('Chat A');
+    expect(chat.reveal).toHaveBeenCalledWith(3);
+  });
+
+  it('reveals a lazily restored tab in its original group before the webview exists', async () => {
+    const storage = new Map();
+    await createProvider(true, storage).createOrShow('session-a', 'Chat A');
+    const restoredTab = editorGroups[0].tabs[0];
+    restoredTab.panel.dispose();
+    restoredTab.panel = undefined;
+    editorGroups.reverse();
+
+    const restarted = createProvider(false, storage);
+    await restarted.createOrShow('session-a', 'Chat A');
+    expect(createWebviewPanel).toHaveBeenCalledTimes(2);
+    expect(editorGroups[0].tabs).toEqual([]);
+    expect(editorGroups[1].tabs).toEqual([restoredTab]);
+    expect(restoredTab.panel.viewColumn).toBe(3);
+    expect(readBootstrap(restoredTab.panel).initialSessionId).toBe('session-a');
+  });
+
+  it('retains open and recently closed tabs and prunes older closed tabs', async () => {
+    const storage = new Map();
+    const provider = createProvider(true, storage);
+    await provider.createOrShow('session-open', 'Open Chat');
+    const closedTabs = [];
+    for (let index = 0; index < 21; index++) {
+      await provider.createOrShow(`session-${index}`, `Chat ${index}`);
+      const tab = editorGroups[0].tabs.pop();
+      tab.panel.dispose();
+      closedTabs.push(tab);
+      await onTabsChanged({ closed: [tab] });
+    }
+
+    const open = editorGroups[0].tabs[0];
+    expect((await nativeEditor.openCustomDocument(open.input.uri)).state.sessionId).toBe('session-open');
+    expect(() => nativeEditor.openCustomDocument(closedTabs[0].input.uri)).toThrow('Missing OpenChamber session tab state');
+    for (const tab of closedTabs.slice(1)) expect((await nativeEditor.openCustomDocument(tab.input.uri)).state.kind).toBe('session');
+  });
+
+  it('reopens both tabs when a second close arrives before the first is saved', async () => {
+    const firstWrite = Promise.withResolvers();
+    const allowWrite = Promise.withResolvers();
+    const provider = createProvider(true, new Map(), (key, value) => {
+      if (key === 'recentlyClosedSessionEditorTabs' && value.length === 1) {
+        firstWrite.resolve();
+        return allowWrite.promise;
+      }
+    });
+    await provider.createOrShow('session-a', 'Chat A');
+    await provider.createOrShow('session-b', 'Chat B');
+    const closeFirstTab = () => {
+      const tab = editorGroups[0].tabs.shift();
+      tab.panel.dispose();
+      return { tab, saved: onTabsChanged({ closed: [tab] }) };
+    };
+
+    const first = closeFirstTab();
+    await firstWrite.promise;
+    const second = closeFirstTab();
+    allowWrite.resolve();
+    await Promise.all([first.saved, second.saved]);
+
+    expect((await nativeEditor.openCustomDocument(first.tab.input.uri)).state.sessionId).toBe('session-a');
+    expect((await nativeEditor.openCustomDocument(second.tab.input.uri)).state.sessionId).toBe('session-b');
+  });
+
+  it('preserves a notification reply target whether its tab is new or still starting', async () => {
+    const provider = createProvider(true);
+    await provider.createOrShow('session-a', undefined, { messageId: 'reply-a' });
+
+    await provider.createOrShow('session-a', undefined, { messageId: 'reply-b' });
+    expect(createWebviewPanel).toHaveBeenCalledTimes(1);
+    expect(panel.messages.filter((message) => message.command === 'focusSessionMessage')).toEqual([]);
+    await panel.receive({ type: 'webview:ready' });
+    expect(panel.messages.filter((message) => message.command === 'focusSessionMessage')).toEqual([]);
+    await panel.receive({
+      id: 'session-selected', type: 'vscode:command',
+      payload: { command: 'openchamber.updateSessionEditorTitle', args: ['session-a', 'Chat A'] },
+    });
+    expect(panel.messages.filter((message) => message.command === 'focusSessionMessage')).toEqual([
+      { type: 'command', command: 'focusSessionMessage', payload: { sessionId: 'session-a', messageId: 'reply-b' } },
+    ]);
+  });
+
+  it('opens a run overview after its tab has selected the session, and reveals chat on a plain reopen', async () => {
+    const provider = createProvider(true);
+    await provider.createOrShow('session-a', 'Chat A', { runKey: 'run-a' });
+    await panel.receive({ type: 'webview:ready' });
+    const views = () => panel.messages.filter((message) => message.command === 'openRunOverview').map((message) => message.payload);
+    expect(views()).toEqual([]);
+    await panel.receive({
+      id: 'session-selected', type: 'vscode:command',
+      payload: { command: 'openchamber.updateSessionEditorTitle', args: ['session-a', 'Chat A'] },
+    });
+    expect(views()).toEqual([{ runKey: 'run-a' }]);
+    await provider.createOrShow('session-a', 'Chat A');
+    expect(views()).toEqual([{ runKey: 'run-a' }, { runKey: null }]);
+    expect(createWebviewPanel).toHaveBeenCalledTimes(1);
+  });
+
+  it('restores a submitted draft as its session in the same native tab', async () => {
+    const storage = new Map();
+    const provider = createProvider(true, storage);
+    await provider.createOrShowNewSession('/work/alpha', { targetFolderId: 'folder-a', lead: true });
+    expect(panel.viewColumn).toBe(3);
+    expect(readBootstrap(panel).initialDraft).toEqual({
+      directory: '/work/alpha', targetFolderId: 'folder-a', lead: true,
+    });
+
+    await panel.receive({
+      id: 'session-created', type: 'vscode:command',
+      payload: { command: 'openchamber.updateSessionEditorTitle', args: ['session-new', 'Write tests'] },
+    });
+    await provider.createOrShow('session-new');
+    expect(createWebviewPanel).toHaveBeenCalledTimes(1);
+    expect(panel.title).toBe('Write tests');
+
+    const restoredTab = editorGroups[0].tabs[0];
+    restoredTab.panel.dispose();
+    restoredTab.panel = undefined;
+    await createProvider(true, storage).createOrShow('session-new', 'Write tests');
+    expect(readBootstrap(restoredTab.panel).initialSessionId).toBe('session-new');
+    expect(editorGroups[0].tabs).toEqual([restoredTab]);
+  });
+});
+
 describe('Settings editor panel', () => {
   beforeEach(() => {
     createWebviewPanel.mockClear();
@@ -285,16 +483,16 @@ describe('Settings editor panel', () => {
     expect(context.injected).toBeUndefined();
   });
 
-  it('does not count Settings as an attended chat or send attachments there', () => {
+  it('does not count Settings as an attended chat or send attachments there', async () => {
     const provider = createProvider();
     provider.showSettings();
     const settings = panel;
     expect(provider.hasVisiblePanel()).toBe(false);
-    expect(provider.addContextSelectionToActivePanel({ filePath: '/work/a.ts', filename: 'a.ts', text: 'selected' })).toBe(false);
+    expect(await provider.addContextSelectionToActivePanel({ filePath: '/work/a.ts', filename: 'a.ts', text: 'selected' })).toBe(false);
     provider.createOrShow('session-a', 'Chat A');
     const chat = panel;
     provider.showSettings();
-    expect(provider.addContextSelectionToActivePanel({ filePath: '/work/a.ts', filename: 'a.ts', text: 'selected' })).toBe(true);
+    expect(await provider.addContextSelectionToActivePanel({ filePath: '/work/a.ts', filename: 'a.ts', text: 'selected' })).toBe(true);
     expect(chat.messages.some((message) => message.command === 'addContextSelection')).toBe(true);
     expect(settings.messages.some((message) => message.command === 'addContextSelection')).toBe(false);
   });
