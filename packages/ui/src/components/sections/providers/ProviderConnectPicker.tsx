@@ -29,7 +29,7 @@ interface ProviderConnectPickerProps {
   providers: readonly ConnectableProvider[] | null;
   loadFailed: boolean;
   onSelect: (providerId: string) => void;
-  onSelectCustom: () => void;
+  onSelectCustom: (() => void) | null;
 }
 
 export const ProviderConnectPicker: React.FC<ProviderConnectPickerProps> = ({ providers, loadFailed, onSelect, onSelectCustom }) => {
@@ -57,7 +57,7 @@ export const ProviderConnectPicker: React.FC<ProviderConnectPickerProps> = ({ pr
 
   if (query.trim().length > 0) {
     const matches = rankByQuery(providers, query, (provider) => [provider.name, provider.id]);
-    const customMatches = matchesRankQuery([customLabel, 'other', 'custom', 'openai-compatible'], query);
+    const customMatches = onSelectCustom && matchesRankQuery([customLabel, 'other', 'custom', 'openai-compatible'], query);
     return (
       <>
         {search}
@@ -95,7 +95,7 @@ export const ProviderConnectPicker: React.FC<ProviderConnectPickerProps> = ({ pr
               onOpen={() => onSelect(provider.id)}
             />
           ))}
-          <SettingsAddCard label={customLabel} hint={t('settings.providers.connect.customHint')} onClick={onSelectCustom} />
+          {onSelectCustom && <SettingsAddCard label={customLabel} hint={t('settings.providers.connect.customHint')} onClick={onSelectCustom} />}
         </div>
       </SettingsSection>
 

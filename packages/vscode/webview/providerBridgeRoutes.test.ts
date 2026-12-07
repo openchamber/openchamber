@@ -18,6 +18,19 @@ const remove = (query: string, send: ReturnType<typeof hostAnswering>['send']) =
   return handleProviderBridgeRequest(url, url, { method: 'DELETE' }, 'DELETE', send);
 };
 
+test('discovery uses the checkout from the route, including an explicit machine-only selection', async () => {
+  const host = hostAnswering(async () => ({ success: true, removed: false }));
+  for (const query of ['?directory=%2Fcheckout', '']) {
+    const url = new URL(`http://localhost/api/provider/discover-models${query}`);
+    await handleProviderBridgeRequest(url, url, {
+      method: 'POST', body: JSON.stringify({ providerID: 'example', directory: '/other' }),
+    }, 'POST', host.send);
+  }
+  expect(host.sent.map(({ payload }) => payload)).toEqual([
+    { providerID: 'example', directory: '/checkout' }, { providerID: 'example', directory: null },
+  ]);
+});
+
 describe('DELETE /api/provider/:id/auth in VS Code', () => {
   test('asks the extension host to remove the provider from every layer', async () => {
     const host = hostAnswering(async () => ({ success: true, removed: true }));

@@ -1,5 +1,5 @@
 import React from 'react';
-import { fetchDisabledProviders, setProviderDisabled } from '@/lib/disabledProviders';
+import { fetchDisabledProviderState, setProviderDisabled } from '@/lib/disabledProviders';
 import { opencodeClient } from '@/lib/opencode/client';
 import type { IntegrationCatalog } from '@/lib/opencode/integration-catalog';
 import type { Provider } from '@/lib/opencode/model';
@@ -16,15 +16,17 @@ export interface DisabledProviderList {
   ids: readonly string[];
   status: DisabledProviderStatus;
   enabling?: readonly string[];
+  enterpriseMode?: boolean;
 }
 
 const PENDING_DISABLED_PROVIDERS: DisabledProviderList = { ids: [], status: 'pending' };
 const UNSUPPORTED_DISABLED_PROVIDERS: DisabledProviderList = { ids: [], status: 'unsupported' };
 
 export const readDisabledProviderList = (
-  fetchIds: () => Promise<string[] | null> = fetchDisabledProviders,
-): Promise<DisabledProviderList> => fetchIds()
-  .then((ids): DisabledProviderList => (ids === null ? UNSUPPORTED_DISABLED_PROVIDERS : { ids, status: 'ready' }))
+  fetchState: typeof fetchDisabledProviderState = fetchDisabledProviderState,
+): Promise<DisabledProviderList> => fetchState()
+  .then((state): DisabledProviderList => state === null ? UNSUPPORTED_DISABLED_PROVIDERS
+    : { ids: state.providers, status: 'ready', enterpriseMode: state.enterpriseMode === true })
   .catch((error) => {
     console.warn('[providers] could not read disabled providers:', error);
     return { ids: [], status: 'failed' };
@@ -46,12 +48,13 @@ export function useDisabledProviders(directory: string | null, runtimeKey: strin
       setRead((previous) => previous?.runtimeKey === runtimeKey && previous.status === 'ready'
         ? { ...previous, status: 'pending' }
         : previous);
-      void readDisabledProviderList().then((list) => {
+      void readDisabledProviderList(() => fetchDisabledProviderState(directory)).then((list) => {
         if (requested !== readRevision.current || !isCurrentRuntime()) return;
         setRead((previous) => ({
           runtimeKey,
           ...list,
           ids: list.status === 'failed' && previous?.runtimeKey === runtimeKey ? previous.ids : list.ids,
+          enterpriseMode: list.status === 'failed' && previous?.runtimeKey === runtimeKey ? previous.enterpriseMode : list.enterpriseMode,
         }));
       });
     };
@@ -62,8 +65,9 @@ export function useDisabledProviders(directory: string | null, runtimeKey: strin
 
   const updateDisabledProvider = React.useCallback(async (providerId: string, disabled: boolean) => {
     const isCurrentRuntime = captureRuntimeInstance();
-    const ids = await setProviderDisabled(providerId, disabled);
-    if (!isCurrentRuntime()) return false;
+    const revision = readRevision.current;
+    const ids = await setProviderDisabled(providerId, disabled, directory);
+    if (!isCurrentRuntime() || revision !== readRevision.current) return false;
     readRevision.current += 1;
     setRead((previous) => ({
       runtimeKey,
@@ -72,7 +76,7 @@ export function useDisabledProviders(directory: string | null, runtimeKey: strin
       enabling: disabled ? [] : [...(previous?.runtimeKey === runtimeKey ? previous.enabling ?? [] : []), providerId],
     }));
     return true;
-  }, [runtimeKey]);
+  }, [runtimeKey, directory]);
 
   return { disabledProviders, updateDisabledProvider };
 }

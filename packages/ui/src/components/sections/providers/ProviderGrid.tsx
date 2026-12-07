@@ -2,6 +2,7 @@ import React from 'react';
 import type { IntegrationCatalog } from '@/lib/opencode/integration-catalog';
 import { SettingsPageLayout } from '@/components/sections/shared/SettingsPageLayout';
 import { SettingsProjectSelector } from '@/components/sections/shared/SettingsProjectSelector';
+import { SettingsDirectoryContext } from '@/hooks/useSettingsDirectory';
 import { ProviderLogo } from '@/components/ui/ProviderLogo';
 import { Icon } from '@/components/icon/Icon';
 import { useI18n, type I18nKey } from '@/lib/i18n';
@@ -22,7 +23,8 @@ import { SETTINGS_CALLOUT_TITLE_CLASS, SettingsSection } from '@/components/sect
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { useEnterpriseMode, useEnterprisePolicyStore } from '@/stores/useEnterprisePolicyStore';
-import { useRoutingStore } from '@/stores/useRoutingStore';
+import { MachineCredentialLock } from '@/hooks/useMachineSettingsSupport';
+import { useClassificationStore } from '@/components/sections/classification/classification-target';
 import { openExternalUrl } from '@/lib/url';
 import { SettingsInlineLink } from '@/components/sections/classification/JevAccessNote';
 import { listBlockedProviders, useProviderPolicyConfig, type DisabledProviderList } from './providerPolicy';
@@ -74,9 +76,9 @@ const EnterpriseProvidersNotice: React.FC<{ restricted: boolean | null }> = ({ r
 
 const ClassificationCard: React.FC<{ onOpen: () => void }> = ({ onOpen }) => {
   const { t } = useI18n();
-  const available = useRoutingStore((state) => state.available);
-  const jevAvailable = useRoutingStore((state) => state.jevAvailable);
-  const off = useRoutingStore((state) => state.classifier?.selected === 'off');
+  const available = useClassificationStore((state) => state.available);
+  const jevAvailable = useClassificationStore((state) => state.jevAvailable);
+  const off = useClassificationStore((state) => state.classifier?.selected === 'off');
   if (!available) return null;
   return (
     <SettingsCard
@@ -111,8 +113,9 @@ interface ProviderGridProps {
   reloadRevision: number;
   onSelect: (providerId: string) => void;
   onConnect: () => void;
-  onOpenClassification: () => void;
+  onOpenClassification: (() => void) | null;
   disabledProviders: DisabledProviderList;
+  toggleLockReason?: string;
   onEnableProvider?: (providerId: string) => void;
 }
 
@@ -121,7 +124,7 @@ const useProjectProviderIds = (providers: readonly GridProvider[], directory: st
 
   React.useEffect(() => {
     let cancelled = false;
-    const query = directory ? `?directory=${encodeURIComponent(directory)}` : '';
+    const query = directory ? `?directory=${encodeURIComponent(directory)}` : '?machineOnly=1';
     void Promise.all(providers.map(async (provider) => {
       try {
         const response = await runtimeFetch(`/api/provider/${encodeURIComponent(provider.id)}/source${query}`, {
@@ -165,11 +168,12 @@ const StatusPill: React.FC<{ status: ProviderCardStatus }> = ({ status }) => {
   return <SettingsCardPill tone={tone}>{label}</SettingsCardPill>;
 };
 
-export const ProviderGrid: React.FC<ProviderGridProps> = ({ providers, catalog, directory, runtimeKey, reloadRevision, onSelect, onConnect, onOpenClassification, disabledProviders, onEnableProvider }) => {
+export const ProviderGrid: React.FC<ProviderGridProps> = ({ providers, catalog, directory, runtimeKey, reloadRevision, onSelect, onConnect, onOpenClassification, disabledProviders, onEnableProvider, toggleLockReason }) => {
   const { t } = useI18n();
   const [query, setQuery] = React.useState('');
   const integrations = catalog?.integrations ?? null;
   const policyConfig = useProviderPolicyConfig(directory, runtimeKey, reloadRevision);
+  const targeted = React.useContext(SettingsDirectoryContext) !== undefined;
   const blocked = React.useMemo(() => listBlockedProviders(policyConfig, catalog, providers, disabledProviders),
     [policyConfig, catalog, providers, disabledProviders]);
   const projectIds = useProjectProviderIds(providers, directory);
@@ -180,6 +184,7 @@ export const ProviderGrid: React.FC<ProviderGridProps> = ({ providers, catalog, 
   const hasProviders = providers.length > 0 || blocked.length > 0;
   const hasQuery = query.trim().length > 0;
   const locked = useEnterpriseMode();
+  const machineLock = React.useContext(MachineCredentialLock);
 
   return (
     <SettingsPageLayout
@@ -192,9 +197,10 @@ export const ProviderGrid: React.FC<ProviderGridProps> = ({ providers, catalog, 
           restricted={policyConfig?.policies.some((policy) => policy.effect === 'deny') ?? null}
         />
       ) : null}
+      {machineLock && <p className="typography-meta text-muted-foreground">{machineLock}: {t('settings.providers.enterpriseMode')}</p>}
       <SettingsCardToolbar
         search={hasProviders ? { value: query, onChange: setQuery, placeholder: t('settings.providers.grid.searchPlaceholder') } : null}
-        actions={<SettingsProjectSelector className="min-w-0 w-56" />}
+        actions={targeted ? null : <SettingsProjectSelector className="min-w-0 w-56" />}
       />
 
       {!hasProviders ? (
@@ -230,14 +236,14 @@ export const ProviderGrid: React.FC<ProviderGridProps> = ({ providers, catalog, 
       ) : null}
 
       <div className={SETTINGS_CARD_GRID_CLASS}>
-        {hasQuery || locked ? null : (
+        {hasQuery || locked || machineLock ? null : (
           <SettingsAddCard
             label={t('settings.providers.grid.connect')}
             hint={t('settings.providers.grid.connectHint')}
             onClick={onConnect}
           />
         )}
-        {hasQuery ? null : <ClassificationCard onOpen={onOpenClassification} />}
+        {!hasQuery && onOpenClassification ? <ClassificationCard onOpen={onOpenClassification} /> : null}
         {filtered.map((provider) => {
           const status = getProviderCardStatus({
             integrations,
@@ -276,12 +282,13 @@ export const ProviderGrid: React.FC<ProviderGridProps> = ({ providers, catalog, 
               <div key={providerId} className="flex items-center gap-2 py-1">
                 <ProviderLogo providerId={providerId} className="size-4 shrink-0 opacity-60" />
                 <span className="min-w-0 flex-1 truncate typography-ui-label text-muted-foreground">{providerId}</span>
-                <Button size="xs" variant="outline" className="!font-normal" onClick={() => onEnableProvider(providerId)}>
+                <Button size="xs" variant="outline" className="!font-normal" disabled={Boolean(toggleLockReason)} title={toggleLockReason} onClick={() => onEnableProvider(providerId)}>
                   {t('settings.providers.disabled.enable')}
                 </Button>
               </div>
             ))}
           </div>
+          {toggleLockReason ? <p className="typography-meta text-muted-foreground">{toggleLockReason}</p> : null}
         </SettingsSection>
       ) : null}
     </SettingsPageLayout>

@@ -12,6 +12,7 @@ import {
   upsertProviderConfig,
 } from './opencodeConfig';
 import { removeProviderFromAllLayers } from './providerRemoval';
+import { getProviderDiscoveryEndpoint } from './model-discovery';
 import { validateCustomProviderConfig } from '../../web/server/lib/opencode/providers.js';
 import { OPENCODE_CONFIG_DIR } from './opencodeConfigPaths';
 
@@ -31,6 +32,22 @@ describe('custom provider config persistence (VS Code parity)', () => {
 
   afterEach(() => {
     fs.rmSync(projectDir, { recursive: true, force: true });
+  });
+
+  test('label overrides inherit the discovery endpoint, later endpoint overrides do not', () => {
+    const globalFile = path.join(OPENCODE_CONFIG_DIR, 'opencode.json');
+    try {
+      writeJson(globalFile, { providers: { fixture: { settings: { baseURL: 'https://global.invalid' } } } });
+      writeJson(path.join(projectDir, 'opencode.json'), { providers: { fixture: { name: 'Checkout' } } });
+      assert.equal(getProviderDiscoveryEndpoint('fixture', projectDir), 'https://global.invalid');
+      writeJson(path.join(projectDir, 'opencode.jsonc'), { providers: { fixture: { settings: { baseURL: 'https://checkout.invalid' } } } });
+      assert.equal(getProviderDiscoveryEndpoint('fixture', projectDir), 'https://checkout.invalid');
+      assert.equal(getProviderDiscoveryEndpoint('fixture'), 'https://global.invalid');
+      writeJson(globalFile, { provider: { fixture: { api: 'https://unused.invalid', options: { baseURL: 'https://legacy.invalid' } } } });
+      assert.equal(getProviderDiscoveryEndpoint('fixture'), 'https://legacy.invalid');
+    } finally {
+      fs.rmSync(globalFile, { force: true });
+    }
   });
 
   test('validateCustomProviderConfig rejects invalid endpoint and credentials shape', () => {

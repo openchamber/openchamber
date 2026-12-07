@@ -741,7 +741,7 @@ describe('ModelControls effort restore', () => {
 
   test('a draft starts on the level its model was last sent with', async () => {
     useSessionUIStore.setState({ currentSessionId: null });
-    useUIStore.setState({ lastUsedEfforts: { [`${PROVIDER_ID}/${MODEL_ID}`]: 'high' } });
+    useUIStore.setState({ isMobile: true, lastUsedEfforts: { [`${PROVIDER_ID}/${MODEL_ID}`]: 'high' } });
 
     const { dom, cleanup } = await renderModelControls();
     try {
@@ -750,8 +750,7 @@ describe('ModelControls effort restore', () => {
         override: undefined,
         inherited: 'high',
       });
-      // The tooltip names it as remembered, not as the model's configured default.
-      expect(dom.container.textContent).toContain('last used with this model');
+      expect(dom.container.querySelector('.model-controls__variant-trigger')?.getAttribute('aria-label')).toContain('last used with this model');
     } finally {
       await cleanup();
     }
@@ -763,13 +762,14 @@ describe('ModelControls effort restore', () => {
       settingsDefaultModel: `${PROVIDER_ID}/${MODEL_ID}`,
       settingsDefaultVariant: 'low',
     });
-    useUIStore.setState({ lastUsedEfforts: { [`${PROVIDER_ID}/${MODEL_ID}`]: 'high' } });
+    useUIStore.setState({ isMobile: true, lastUsedEfforts: { [`${PROVIDER_ID}/${MODEL_ID}`]: 'high' } });
 
     const { dom, cleanup } = await renderModelControls();
     try {
       expect(useConfigStore.getState().currentVariant).toBe('low');
-      expect(dom.container.textContent).toContain("this model's default");
-      expect(dom.container.textContent).not.toContain('last used with this model');
+      const label = dom.container.querySelector('.model-controls__variant-trigger')?.getAttribute('aria-label');
+      expect(label).toContain("this model's default");
+      expect(label).not.toContain('last used with this model');
     } finally {
       await cleanup();
     }

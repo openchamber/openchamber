@@ -3,7 +3,7 @@ import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { randomUUID } from 'crypto';
-import { getProviderSources, getStoredProviderConfig, readConfig, readConfigLayers, upsertProviderConfig } from './opencodeConfig';
+import { getProviderSources, getStoredProviderConfig, readConfigLayers, upsertProviderConfig } from './opencodeConfig';
 import { providerRemovePayloadSchema, removeProviderFromAllLayers } from './providerRemoval';
 import { readInheritedProviderCanonical } from '../../web/server/lib/opencode/inherited-canonical.js';
 import { getProviderAuth } from './opencodeAuth';
@@ -21,7 +21,7 @@ import { fileSidesFromFullPatch, isFileDeletionPatch, reconstructOriginalContent
 import type { BridgeContext, BridgeResponse } from './bridge';
 import { ENTERPRISE_MODE_ERROR, isEnterpriseMode, publicEnterprisePolicy } from '../../web/server/lib/enterprise-mode.js';
 import { isDoNotTrackSet, isUsageReportingAllowed } from '../../web/server/lib/usage-reporting.js';
-import { discoverProviderModels } from './model-discovery';
+import { discoverProviderModels, getProviderDiscoveryEndpoint } from './model-discovery';
 import { openCodeTrust } from './opencodeTrust';
 import {
   ALLOWED_VSCODE_COMMANDS,
@@ -30,14 +30,6 @@ import {
   decideExternalUrl,
   externalUrlPayloadSchema,
 } from './bridge-vscode-policy';
-
-const readStoredProviderBaseURL = (providerID: string): string | undefined => {
-  const provider = readConfig().provider;
-  if (!provider || typeof provider !== 'object') return undefined;
-  const entry = (provider as Record<string, { options?: { baseURL?: unknown } } | undefined>)[providerID];
-  const baseURL = entry?.options?.baseURL;
-  return typeof baseURL === 'string' ? baseURL : undefined;
-};
 
 const isSessionNotFound = (error: Error): boolean => error.name === 'SessionNotFoundError';
 
@@ -603,8 +595,13 @@ export async function handleSystemBridgeMessage(
         const storedApiKey = storedAuth?.type === 'api' && typeof storedAuth.key === 'string'
           ? storedAuth.key
           : null;
-        const storedBaseURL = providerID ? readStoredProviderBaseURL(providerID) : undefined;
-        return { id, type, success: true, data: await discoverProviderModels(payload, { storedApiKey, storedBaseURL }) };
+        const directory = payload && typeof payload === 'object' && 'directory' in payload && typeof payload.directory === 'string'
+          ? payload.directory : undefined;
+        const storedBaseURL = providerID ? getProviderDiscoveryEndpoint(providerID) : undefined;
+        const checkoutBaseURL = directory && providerID ? getProviderDiscoveryEndpoint(providerID, directory) : storedBaseURL;
+        return { id, type, success: true, data: await discoverProviderModels(payload, {
+          storedApiKey: storedBaseURL && checkoutBaseURL === storedBaseURL ? storedApiKey : null, storedBaseURL: checkoutBaseURL, storedKeyIsLiteral: true,
+        }) };
       } catch (error) {
         return { id, type, success: false, error: error instanceof Error ? error.message : String(error) };
       }

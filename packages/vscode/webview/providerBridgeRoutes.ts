@@ -68,7 +68,13 @@ export async function handleProviderBridgeRequest(
   if (pathname === '/api/provider/discover-models' && method === 'POST') {
     try {
       const body = await extractJsonBody(input, init, method);
-      const data = await send('api:provider:discover-models', body);
+      if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        return jsonResponse({ error: 'Expected provider discovery settings' }, 400);
+      }
+      const data = await send('api:provider:discover-models', {
+        ...body,
+        directory: url.searchParams.get('directory'),
+      });
       if (data && typeof data === 'object' && 'success' in data && (data as { success?: boolean }).success === false) {
         return jsonResponse({ error: (data as { error?: string }).error || 'Failed to discover provider models' }, 400);
       }

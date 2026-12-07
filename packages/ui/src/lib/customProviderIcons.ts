@@ -1,4 +1,5 @@
 import type { IconName } from '@/components/icon/icons';
+import { runtimeFetch } from '@/lib/runtime-fetch';
 
 export const CUSTOM_PROVIDER_ICONS = [
   { id: 'server', icon: 'server' },
@@ -20,3 +21,10 @@ export const isCustomProviderIcon = (value: string): value is CustomProviderIcon
 export const customProviderIconName = (value: CustomProviderIcon): IconName => (
   CUSTOM_PROVIDER_ICONS.find((entry) => entry.id === value)?.icon ?? 'server'
 );
+
+export async function writeMachineProviderIcon(directory: string, providerId: string, icon: CustomProviderIcon | null) {
+  const res = await runtimeFetch(`/api/config/provider-icon/${encodeURIComponent(providerId)}`, {
+    directory, method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ icon }),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+}

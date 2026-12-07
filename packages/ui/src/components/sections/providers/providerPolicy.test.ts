@@ -136,11 +136,11 @@ describe('blocked providers in Settings', () => {
   });
 
   test('Disable is offered only after a successful read from a runtime with the route', async () => {
-    const empty = await readDisabledProviderList(async () => []);
+    const empty = await readDisabledProviderList(async () => ({ providers: [], enterpriseMode: true }));
     const failed = await readDisabledProviderList(async () => { throw new Error('Could not read disabled providers (503)'); });
     const unsupported = await readDisabledProviderList(async () => null);
 
-    expect(empty).toEqual({ ids: [], status: 'ready' });
+    expect(empty).toEqual({ ids: [], status: 'ready', enterpriseMode: true });
     expect(failed).toEqual({ ids: [], status: 'failed' });
     expect(unsupported).toEqual({ ids: [], status: 'unsupported' });
     expect([empty, failed, unsupported].map(canDisableProviders)).toEqual([true, false, false]);

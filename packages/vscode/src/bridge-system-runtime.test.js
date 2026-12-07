@@ -76,6 +76,7 @@ mock.module('vscode', () => ({
 mock.module('./opencodeConfig', () => ({
   readConfig: mock(() => ({})),
   readConfigLayers: mock(() => ({ userConfig: {}, projectConfig: {}, customConfig: {}, mergedConfig: {}, paths: {} })),
+  readConfigSources: mock(() => []),
   removeProviderConfig: mock(),
   getProviderSources: mock(),
   getStoredProviderConfig: mock(),

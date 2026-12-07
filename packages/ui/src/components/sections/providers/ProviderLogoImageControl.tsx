@@ -8,12 +8,13 @@ const ACCEPTED_FILES = 'image/png,image/jpeg,image/webp,image/svg+xml,.png,.jpg,
 
 type ProviderLogoImageControlProps = {
   preview: React.ReactNode | null;
+  exists?: boolean;
   busy?: boolean;
   onPick: (file: File) => void;
   onRemove: () => void;
 };
 
-export const ProviderLogoImageControl: React.FC<ProviderLogoImageControlProps> = ({ preview, busy = false, onPick, onRemove }) => {
+export const ProviderLogoImageControl: React.FC<ProviderLogoImageControlProps> = ({ preview, exists = Boolean(preview), busy = false, onPick, onRemove }) => {
   const { t } = useI18n();
   const inputRef = React.useRef<HTMLInputElement>(null);
 
@@ -37,7 +38,7 @@ export const ProviderLogoImageControl: React.FC<ProviderLogoImageControlProps> =
       <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => inputRef.current?.click()}>
         {t('settings.providers.page.logo.upload')}
       </Button>
-      {preview ? (
+      {exists ? (
         <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={onRemove}>
           {t('settings.providers.page.logo.remove')}
         </Button>

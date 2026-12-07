@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { runtimeFetch } from '@/lib/runtime-fetch';
+import { captureRuntimeInstance } from '@/lib/runtime-switch';
 import { useRuntimeObjectUrl, type RuntimeObjectUrl } from '@/lib/runtimeObjectUrl';
 
 const CUSTOM_PROVIDER_LOGO_MIMES = ['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml'] as const;
@@ -55,13 +56,17 @@ const errorOf = async (response: Response): Promise<Error> => {
   return new Error(message ?? `HTTP ${response.status}`);
 };
 
-export const uploadProviderLogo = async (providerId: string, file: File): Promise<CustomProviderLogo> => {
+export const uploadProviderLogo = async (providerId: string, file: File, directory?: string | null): Promise<CustomProviderLogo> => {
   const mime = logoMimeOf(file);
   if (!mime) throw new Error('Logo must be PNG, JPEG, WebP or SVG');
+  const current = captureRuntimeInstance();
+  const dataUrl = await readAsDataUrl(file, mime);
+  if (!current()) throw new Error('The connected server changed');
   const response = await runtimeFetch(logoPath(providerId), {
+    directory,
     method: 'PUT',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-    body: JSON.stringify({ dataUrl: await readAsDataUrl(file, mime) }),
+    body: JSON.stringify({ dataUrl }),
   });
   if (!response.ok) throw await errorOf(response);
   const parsed = z.object({ logo: customProviderLogoSchema }).safeParse(await response.json().catch(() => null));
@@ -69,10 +74,18 @@ export const uploadProviderLogo = async (providerId: string, file: File): Promis
   return parsed.data.logo;
 };
 
-export const removeProviderLogo = async (providerId: string): Promise<void> => {
-  const response = await runtimeFetch(logoPath(providerId), { method: 'DELETE', headers: { Accept: 'application/json' } });
+export const removeProviderLogo = async (providerId: string, directory?: string | null): Promise<void> => {
+  const response = await runtimeFetch(logoPath(providerId), { directory, method: 'DELETE', headers: { Accept: 'application/json' } });
   if (!response.ok) throw await errorOf(response);
 };
+
+export async function readMachineLogo(providerId: string, directory: string, theme: string, signal: AbortSignal) {
+  const res = await runtimeFetch(logoPath(providerId), { directory, signal, cache: 'no-store', query: { theme, format: 'preview' }, headers: { Accept: 'application/json' } });
+  if (res.status === 404) return null;
+  if (!res.ok) throw await errorOf(res);
+  const preview = z.object({ mime: logoMimeSchema, base64: z.base64().max(2 * CUSTOM_PROVIDER_LOGO_MAX_BYTES) }).safeParse(await res.json().catch(() => null));
+  return { url: preview.success ? `data:${preview.data.mime};base64,${preview.data.base64}` : null };
+}
 
 export const useUploadedProviderLogoUrl = (
   providerId: string,

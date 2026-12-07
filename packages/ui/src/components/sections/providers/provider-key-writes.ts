@@ -1,12 +1,12 @@
 import { getIntegrationClient } from '@/lib/opencode/integration-catalog';
-import { opencodeClient } from '@/lib/opencode/client';
+import { captureRuntimeInstance } from '@/lib/runtime-switch';
 import type { Integration } from '@/lib/opencode/model';
 import { findIntegrationForProvider, getCredentialConnections } from './providerAuth';
 
 type KeyRequest = { integrationID: string; key: string };
 
-export async function removeProviderCredentials(integrations: readonly Integration[] | null, providerId: string): Promise<void> {
-  const sdk = opencodeClient.getSdkClient();
+export async function removeProviderCredentials(directory: string | null, integrations: readonly Integration[] | null, providerId: string): Promise<void> {
+  const sdk = getIntegrationClient(directory);
   for (const credential of getCredentialConnections(findIntegrationForProvider(integrations ?? [], providerId))) {
     await sdk.credential.remove({ credentialID: credential.id });
   }
@@ -39,5 +39,9 @@ export async function storeKeyAfterConfigWrite(
 }
 
 export function storeCustomProviderKey(directory: string | null, request: KeyRequest): Promise<void> {
-  return storeKeyAfterConfigWrite(() => connectProviderKey(directory, request));
+  const current = captureRuntimeInstance();
+  return storeKeyAfterConfigWrite(() => {
+    if (!current()) throw new Error('The connected server changed');
+    return connectProviderKey(directory, request);
+  });
 }

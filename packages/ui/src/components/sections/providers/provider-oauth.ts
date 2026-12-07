@@ -1,6 +1,9 @@
 
 import type { FormField, FormValue, FormWhen } from '@/lib/opencode/model';
 import type { I18nKey, I18nParams } from '@/lib/i18n';
+import { z } from 'zod';
+import { runtimeFetch } from '@/lib/runtime-fetch';
+import { remoteDirectoryHeaders } from '@/lib/locations/location';
 
 export type OAuthCompletionMode = 'auto' | 'code';
 
@@ -12,6 +15,30 @@ export interface OAuthAttempt {
   url: string;
   instructions: string;
   paste: boolean;
+  machineOnly?: boolean;
+  machineCallback?: boolean;
+}
+
+const remoteAttemptSchema = z.object({ data: z.object({
+  attemptID: z.string(), mode: z.enum(['auto', 'code']), url: z.string(), instructions: z.string(),
+  paste: z.boolean().optional(), machineCallback: z.boolean().optional(),
+}) });
+
+export async function startMachineSignIn(directory: string, integrationId: string, methodID: string, answer: Record<string, FormValue>) {
+  const response = await runtimeFetch(`/api/integration/${encodeURIComponent(integrationId)}/connect/oauth`, {
+    method: 'POST', headers: { ...remoteDirectoryHeaders(directory), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ methodID, ...(Object.keys(answer).length ? { answer } : {}) }),
+  });
+  if (!response.ok) throw new Error('The selected machine could not start sign-in.');
+  return remoteAttemptSchema.parse(await response.json());
+}
+
+export function loopbackCallbackMode(value: string): 'query' | 'fragment' | null {
+  const url = URL.parse(value);
+  const redirect = URL.parse(url?.searchParams.get('redirect_uri') ?? '');
+  if (!redirect || !['localhost', '127.0.0.1', '[::1]'].includes(redirect.hostname)) return null;
+  const mode = url?.searchParams.get('response_mode');
+  return mode === 'fragment' || (!mode && /(?:^|\s)(?:id_token|token)(?:$|\s)/.test(url?.searchParams.get('response_type') ?? '')) ? 'fragment' : 'query';
 }
 
 export const shouldOpenAuthorizationUrl = (providerId: string, url?: string): boolean =>

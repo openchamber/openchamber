@@ -7,6 +7,7 @@ import { useAgentMissingFromCatalog, useModelMissingFromCatalog } from './agentA
 import { formatCost, formatDate, formatKnowledge, formatTokens } from './modelControlsFormat';
 import { useSpaceModelPicker } from '@/lib/spaces/useSpaceModelPicker';
 import { useActiveSpaceTarget } from '@/lib/spaces/space-model-offer';
+import { useConnectProviderAction } from './useConnectProviderAction';
 import type { EditPermissionMode } from '@/stores/types/sessionTypes';
 import type { ModelMetadata } from '@/types';
 import type { Agent, Message, PermissionRuleset, Session } from '@/lib/opencode/model';
@@ -55,6 +56,7 @@ import { useSync } from '@/sync/use-sync';
 import { useUIStore } from '@/stores/useUIStore';
 import { carryColumnLevelToAgent } from './columnAgentLevel';
 import { useModelLists } from '@/hooks/useModelLists';
+import { useProviderModelVisibility } from '@/hooks/useProviderModelVisibility';
 import { useIsTextTruncated } from '@/hooks/useIsTextTruncated';
 import { formatEffortLabel, getCycledPrimaryAgentName, getEffortTone, getEffortToneClass, isPrimaryMode, type MobileControlsPanel } from './mobileControlsUtils';
 import { isRightToLeft, useI18n } from '@/lib/i18n';
@@ -355,7 +357,6 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
     const modelSelectionReady = Boolean(currentModelId) || (selection ? isReady : defaultsLoaded && providersResolved && agentsResolved);
     const agentSelectionReady = Boolean(currentAgentName) || (selection ? canSelectAgent : defaultsLoaded && agentsResolved);
     const setProvider = useConfigStore((state) => state.setProvider);
-    const requestProviderConnect = useUIStore((state) => state.setSettingsProvidersConnectRequested);
     const setModel = useConfigStore((state) => state.setModel);
     const setCurrentVariant = useConfigStore((state) => state.setCurrentVariant);
     const setCurrentVariantOverride = useConfigStore((state) => state.setCurrentVariantOverride);
@@ -437,16 +438,15 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
     const [localModelSelectorOpen, setLocalModelSelectorOpen] = React.useState(false);
     const isModelSelectorOpen = selection ? controlledModelSelectorOpen ?? localModelSelectorOpen : globalModelSelectorOpen;
     const setModelSelectorOpen = useUIStore((state) => state.setModelSelectorOpen);
-    const setSettingsDialogOpen = useUIStore((state) => state.setSettingsDialogOpen);
-    const setSettingsPage = useUIStore((state) => state.setSettingsPage);
-    const hiddenModels = useUIStore((state) => state.hiddenModels);
+    const activeTarget = useActiveSpaceTarget();
+    const { hiddenModels } = useProviderModelVisibility(selection ? columnDirectory ?? null : activeTarget?.directory ?? columnDirectory ?? null);
     const cycleAgentShortcutOverride = useUIStore((state) => state.shortcutOverrides.cycle_agent);
     const cycleAgentShortcut = React.useMemo(() => (
         getEffectiveShortcutCombo('cycle_agent', cycleAgentShortcutOverride ? { cycle_agent: cycleAgentShortcutOverride } : undefined)
     ), [cycleAgentShortcutOverride]);
 
     const [isAgentSelectorOpen, setIsAgentSelectorOpen] = React.useState(false);
-    const { favoriteModelsList, recentModelsList } = useModelLists(catalogDirectory);
+    const { favoriteModelsList, recentModelsList } = useModelLists(catalogDirectory, hiddenModels);
     const autoReady = useRoutingStore(selectAutoReady);
     const autoEntry = React.useMemo<ModelPickerEntry | null>(() => (autoReady
         ? { providerID: AUTO_PROVIDER_ID, modelID: AUTO_MODEL_ID, model: { id: AUTO_MODEL_ID, name: t('chat.modelControls.autoModel') } }
@@ -482,14 +482,10 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
     const setAgentMenuOpen = selection ? onModelSelectorOpenChange ?? setLocalModelSelectorOpen : setModelSelectorOpen;
     const handleModelMenuOpenChange = useOpenWhenReady(controlledSessionId ?? currentSessionId, isReady, isUnavailable, setAgentMenuOpen);
     const handleAgentMenuOpenChange = useOpenWhenReady(controlledSessionId ?? currentSessionId, canSelectAgent, agentsUnavailable, setIsAgentSelectorOpen);
-    const openAddProviderSettings = React.useCallback(() => {
-        requestProviderConnect(true);
-        setSettingsPage('providers');
-        setSettingsDialogOpen(true);
+    const connectProvider = useConnectProviderAction(columnDirectory ?? activeTarget?.directory, () => {
         setAgentMenuOpen(false);
         closeMobilePanel();
-    }, [requestProviderConnect, setSettingsPage, setSettingsDialogOpen, setAgentMenuOpen, closeMobilePanel]);
-    const activeTarget = useActiveSpaceTarget();
+    });
     const spaceTarget = React.useMemo(() => {
         if (!selection) return activeTarget;
         return columnDirectory ? { requestId: null, directory: columnDirectory } : null;
@@ -1737,7 +1733,7 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
                     labels={modelPickerLabels}
                     selectedModel={currentProviderId && currentModelId ? { providerID: currentProviderId, modelID: currentModelId } : null}
                     leadingEntry={autoEntry}
-                    searchAction={selection ? null : { label: t('chat.modelControls.addNewProvider'), icon: 'add', onSelect: openAddProviderSettings, iconOnly: true }}
+                    searchAction={selection ? null : { ...connectProvider, iconOnly: true }}
                     isFavorite={(entry) => isFavoriteModel(entry.providerID, entry.modelID)}
                     onToggleFavorite={(entry) => toggleFavoriteModel(entry.providerID, entry.modelID)}
                     onEntryDetails={(entry) => {
@@ -2215,7 +2211,7 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
                                 leadingEntry={autoEntry}
                                 sectionRail
                                 stickyHeaders={false}
-                                searchAction={selection ? null : { label: t('chat.modelControls.addNewProvider'), icon: 'add', onSelect: openAddProviderSettings }}
+                                searchAction={selection ? null : connectProvider}
                                 leadingAction={onRunInParallel ? {
                                     label: t('chat.modelControls.runInParallel'),
                                     icon: <ArrowsMerge className="h-3.5 w-3.5 flex-shrink-0" />,
