@@ -475,6 +475,7 @@ Prompt origins and subagent runs resolve the latest live session across
 directories, with the saved origin title and message time as fallbacks. The
 column shares that lookup, surface mode, and session actions across its notices.
 Changes to session activity timestamps alone leave the environment unchanged.
+Dispatched results show their place only while the hub has paired machines.
 Canonical HTML fixtures preserve notice markup. Delegated tooltip labels
 replace Base UI's private trigger marker and generated trigger ID.
 

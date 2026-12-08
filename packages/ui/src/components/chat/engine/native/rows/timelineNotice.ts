@@ -155,7 +155,8 @@ export class TimelineNoticeView {
             const wake = readWake(info, t);
             if (!wake) return;
             const answer = data.kind === 'dispatched' || data.kind === 'called';
-            const place = data.kind === 'dispatched' ? machinePlaceLabel(t, data.dispatched.machine?.name, data.dispatched.chosenByAuto) : undefined;
+            const place = data.kind === 'dispatched' && context.notices?.hasPairedMachines
+                ? machinePlaceLabel(t, data.dispatched.machine?.name, data.dispatched.chosenByAuto) : undefined;
             const workflow = data.kind === 'workflow';
             const share = data.kind === 'share' ? data.share : undefined;
             const summary = share && (share.summary?.replace(/\s+/g, ' ') ?? share.title.trim());

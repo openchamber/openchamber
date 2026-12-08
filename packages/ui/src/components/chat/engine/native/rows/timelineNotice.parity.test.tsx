@@ -16,6 +16,7 @@ const { keepCommandSubagentReports } = await import('@/lib/opencode/subagent-run
 const { useUIStore } = await import('@/stores/useUIStore');
 const { useSessionUIStore } = await import('@/sync/session-ui-store');
 const { useChildStoreManager } = await import('@/sync/directory-sync-hooks');
+const { parseNodeMarks, useNodesStore } = await import('@/lib/locations/nodes-store');
 const { loadMarkdownRendererModule } = await import('../../../markdownRendererLoader');
 await loadMarkdownRendererModule();
 
@@ -45,6 +46,8 @@ const user: ChatMessageEntry = {
 };
 const subagent = synthetic('subagent', { source: 'subagent', childID: 'child', state: 'completed', agent: 'explore' });
 const called = synthetic('called', subagent.metadata);
+const STUDIO = { kind: 'node', id: 'f0f00f5875a1', name: 'studio' };
+const studioMarks = parseNodeMarks([{ ...STUDIO, state: 'complete', reach: 'online' }]) ?? [];
 keepCommandSubagentReports([{
     info: { id: 'answer', role: 'assistant', sessionID, time, agent: 'build', modelID: 'model', providerID: 'provider', finish: 'stop' },
     parts: [{ type: 'tool', tool: 'subagent', id: 'tool', callID: 'tool', sessionID, messageID: 'answer', state: {
@@ -85,10 +88,12 @@ const cases: [string, Message][] = [
 let harness: InstanceType<typeof ParityHarness>;
 let view: InstanceType<typeof RowView>;
 const settings = useUIStore.getState();
+const nodes = useNodesStore.getState();
 
 afterEach(async () => {
     view?.dispose();
     await harness?.dispose();
+    useNodesStore.setState(nodes, true);
     useUIStore.setState({ isMobile: settings.isMobile, expandReasoningWhileStreaming: settings.expandReasoningWhileStreaming });
 });
 afterAll(async () => { await dom.restore(); });
@@ -136,6 +141,7 @@ for (const [name, info] of cases) {
     for (const inTurn of [false, true]) {
         test(`${name} ${inTurn ? 'in a turn' : 'as the first row'}`, async () => {
             useUIStore.setState({ isMobile: false, expandReasoningWhileStreaming: false });
+            if (name === 'dispatched session') useNodesStore.getState().applyMarks(studioMarks);
             const now = Date.now;
             Date.now = () => time.completed;
             try {
@@ -229,7 +235,6 @@ for (const { label, status, output, truncated, shown, hidden } of [
     });
 }
 
-const STUDIO = { kind: 'node', id: 'f0f00f5875a1', name: 'studio' };
 const dispatchedResult = (origin: typeof STUDIO | undefined, chosenByAuto: boolean) => synthetic('dispatched', {
     source: 'openchamber-session', sessionID: 'child', state: 'completed', title: 'README heading',
     ...(origin ? { origin } : {}), ...(chosenByAuto ? { chosenByAuto } : {}),
@@ -241,11 +246,15 @@ for (const { origin, auto, place } of [
     { origin: STUDIO, auto: true, place: 'Least busy machine: studio' },
     { origin: undefined, auto: true, place: 'Least busy machine: this computer' },
 ]) {
-    test(`a dispatched result shows "${place}" beside its title`, async () => {
-        await draw(firstRow(dispatchedResult(origin, auto), true));
+    test(`a dispatched result shows "${place}" beside its title only when the hub has machines`, async () => {
+        const result = firstRow(dispatchedResult(origin, auto), true);
+        await draw(result);
         const row = harness.native.querySelector('[role="button"]');
         const title = Array.from(row?.querySelectorAll('span') ?? []).find((element) =>
             element.textContent === 'Session finished: README heading');
+        expect(row?.textContent).not.toContain(place);
+        await act(async () => useNodesStore.getState().applyMarks(studioMarks));
+        await harness.commit(() => view.update(result, env, harness.context()));
         expect(title?.nextElementSibling?.textContent).toBe(place);
     });
 }
