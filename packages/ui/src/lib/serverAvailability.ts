@@ -56,7 +56,7 @@ const readHealth = async (): Promise<HealthVerdict> => {
 };
 
 let cancelPending: (() => void) | null = null;
-let endpointGeneration = 0;
+let verdictGeneration = 0;
 let inFlight: Promise<void> | null = null;
 
 const isWindowHidden = (): boolean => globalThis.document?.visibilityState === 'hidden';
@@ -68,6 +68,8 @@ const scheduleCheck = (delayMs: number): void => {
     void checkServerAvailability();
   });
 };
+
+const scheduleNextCheck = (): void => scheduleCheck(useServerAvailabilityStore.getState().unavailable ? 0 : GRACE_MS);
 
 const settleConnected = (): void => {
   cancelPending?.();
@@ -87,10 +89,10 @@ export const checkServerAvailability = (): Promise<void> => {
     return Promise.resolve();
   }
   const runtimeKey = getRuntimeKey();
-  const generation = endpointGeneration;
+  const generation = verdictGeneration;
   useServerAvailabilityStore.setState({ checking: true });
   inFlight = readHealth().then((verdict) => {
-    if (runtimeKey !== getRuntimeKey() || generation !== endpointGeneration) return;
+    if (runtimeKey !== getRuntimeKey() || generation !== verdictGeneration) return;
     if (useConfigStore.getState().isConnected) {
       settleConnected();
       return;
@@ -101,7 +103,7 @@ export const checkServerAvailability = (): Promise<void> => {
   }).finally(() => {
     inFlight = null;
     useServerAvailabilityStore.setState({ checking: false });
-    if (runtimeKey !== getRuntimeKey() || generation !== endpointGeneration) followConnection(useConfigStore.getState().isConnected);
+    if (runtimeKey !== getRuntimeKey() || generation !== verdictGeneration) followConnection(useConfigStore.getState().isConnected);
   });
   return inFlight;
 };
@@ -110,7 +112,7 @@ function followConnection(connected: boolean): void {
   if (connected && isDesktopLocalOriginActive()) serverAnswered = true;
   if (connected) void warnWhenOpenCodeCannotUseProxy();
   if (connected) settleConnected();
-  else if (!cancelPending && !inFlight) scheduleCheck(GRACE_MS);
+  else if (!cancelPending && !inFlight) scheduleNextCheck();
 }
 
 export const startServerAvailabilityWatch = (): (() => void) => {
@@ -119,18 +121,20 @@ export const startServerAvailabilityWatch = (): (() => void) => {
     if (state.isConnected !== previous.isConnected) followConnection(state.isConnected);
   });
   const stopRuntime = subscribeRuntimeEndpointChanged(() => {
-    endpointGeneration += 1;
+    verdictGeneration += 1;
     settleConnected();
     followConnection(useConfigStore.getState().isConnected);
   });
-  const onVisible = () => {
-    if (!isWindowHidden() && !useConfigStore.getState().isConnected) scheduleCheck(0);
+  const onVisibilityChange = () => {
+    verdictGeneration += 1;
+    if (isWindowHidden() || useConfigStore.getState().isConnected) return;
+    scheduleNextCheck();
   };
-  globalThis.document?.addEventListener('visibilitychange', onVisible);
+  globalThis.document?.addEventListener('visibilitychange', onVisibilityChange);
   return () => {
     stopConnection();
     stopRuntime();
-    globalThis.document?.removeEventListener('visibilitychange', onVisible);
+    globalThis.document?.removeEventListener('visibilitychange', onVisibilityChange);
     settleConnected();
   };
 };
