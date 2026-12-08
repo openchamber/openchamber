@@ -1236,6 +1236,7 @@ export const settingsDict = {
   "settings.openchamber.spaces.idleStop.resetAria": "Voltar para 4 horas",
   "settings.openchamber.spaces.idleStop.loadFailed": "Não foi possível carregar esta configuração.",
   "settings.openchamber.tools.title": "Ferramentas do OpenChamber",
+  "settings.openchamber.tools.restartHint": "Reinicie o servidor do OpenChamber após ativar ou desativar ferramentas.",
   "settings.openchamber.tools.field.agentControlTool": "Ferramenta de controle para agentes",
   "settings.openchamber.tools.field.agentControlToolAria": "Ativar a ferramenta de controle para agentes",
   "settings.openchamber.tools.field.agentControlToolSummary": "Criar e conduzir sessões e worktrees, sem nunca excluí-los.",

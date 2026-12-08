@@ -1268,6 +1268,7 @@ export const settingsDict = {
   'settings.openchamber.spaces.idleStop.resetAria': 'אפס ל-4 שעות',
   'settings.openchamber.spaces.idleStop.loadFailed': 'לא ניתן היה לטעון את ההגדרה הזו.',
   'settings.openchamber.tools.title': 'הכלים של OpenChamber',
+  'settings.openchamber.tools.restartHint': 'יש להפעיל מחדש את שרת OpenChamber אחרי הפעלה או השבתה של כלים.',
   'settings.openchamber.tools.field.agentControlTool': 'כלי שליטה בסוכנים',
   'settings.openchamber.tools.field.agentControlToolAria': 'הפעל את כלי השליטה בסוכנים',
   "settings.openchamber.tools.field.agentControlToolSummary": "יצירה וניהול של הפעלות ועצי עבודה, בלי למחוק אותם.",

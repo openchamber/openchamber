@@ -1241,6 +1241,7 @@ export const settingsDict = {
   'settings.openchamber.spaces.idleStop.resetAria': '4 saate sıfırla',
   'settings.openchamber.spaces.idleStop.loadFailed': 'Bu ayar yüklenemedi.',
   'settings.openchamber.tools.title': 'OpenChamber Araçları',
+  'settings.openchamber.tools.restartHint': 'Araçları açtıktan veya kapattıktan sonra OpenChamber sunucusunu yeniden başlatın.',
   'settings.openchamber.tools.field.agentControlTool': 'Agent kontrol aracı',
   'settings.openchamber.tools.field.agentControlToolAria': 'Agent kontrol aracını etkinleştir',
   "settings.openchamber.tools.field.agentControlToolSummary": "Oturumları ve worktree'leri oluşturup yönetir, ama asla silmez.",

@@ -1269,6 +1269,7 @@ export const settingsDict = {
   'settings.openchamber.spaces.field.enabledAria': 'Agents in geïsoleerde ruimtes laten werken',
   'settings.openchamber.spaces.field.enabledInfo': 'De agent werkt aan uw project in een Docker-container. Hij kan niet bij uw bestanden, andere projecten of sleutels. U kunt zijn wijzigingen toepassen of weggooien. De eerste start downloadt ongeveer 1,6 GB.',
   'settings.openchamber.tools.title': 'OpenChamber-tools',
+  'settings.openchamber.tools.restartHint': 'Start de OpenChamber-server opnieuw nadat je tools hebt in- of uitgeschakeld.',
   'settings.openchamber.tools.field.agentControlTool': 'Besturingstool voor agents',
   'settings.openchamber.tools.field.agentControlToolAria': 'Besturingstool voor agents aanzetten',
   "settings.openchamber.tools.field.agentControlToolSummary": "Sessies en worktrees maken en sturen, maar nooit verwijderen.",
