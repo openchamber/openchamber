@@ -136,7 +136,7 @@ const UserTextPart: React.FC<UserTextPartProps> = ({
         const skill = skillByName.get(name);
         if (!skill) return;
         if (!isSkillFilePath(skill.path)) {
-            openSkillSettings(skill.name);
+            openSkillSettings(skill.name, effectiveDirectory);
             return;
         }
         openContextFile(effectiveDirectory || getDirectoryForFilePath('', skill.path) || '/', skill.path);

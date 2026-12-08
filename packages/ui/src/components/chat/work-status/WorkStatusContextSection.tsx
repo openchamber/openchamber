@@ -200,7 +200,7 @@ export const WorkStatusContextSection: React.FC<Props> = ({ sessionId, directory
   const openLoadedSkill = (skill: LoadedSkill) => {
     const target = resolveLoadedSkillTarget(skill, installedSkills);
     if (target.kind === 'settings') {
-      openSkillSettings(target.name);
+      openSkillSettings(target.name, directory);
       leaveWorkStatus?.();
       return;
     }

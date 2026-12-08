@@ -31,6 +31,7 @@ import { useMcpStore } from '@/stores/useMcpStore';
 import type { McpServerStatus } from '@/lib/opencode/model';
 import { usePluginsStore, type PluginEntry, type RegistryResult } from '@/stores/usePluginsStore';
 import { useSkillsStore, type DiscoveredSkill } from '@/stores/useSkillsStore';
+import { openSkillSettings } from '@/components/sections/skills/openSkillSettings';
 import { useSkillsCatalogStore } from '@/stores/useSkillsCatalogStore';
 import { useGuestsStore } from '@/lib/guests/store';
 import { installGuest, uninstallGuest } from '@/lib/guests/install';
@@ -370,6 +371,7 @@ export function IntegrationsCatalogView(): React.ReactNode {
   }, [pluginEntries, setSettingsDialogOpen, setSelectedMcp, setSelectedPlugin, setSettingsPage]);
 
   const configureComponent = React.useCallback((entry: CatalogEntry, component: CatalogComponent) => {
+    if (component.kind === 'skill') return openSkillSettings(skillReportedName(component), currentDirectory);
     if (component.kind === 'mcp') {
       setSettingsPage('mcp');
       setSelectedMcp(entry.id);
@@ -377,14 +379,11 @@ export function IntegrationsCatalogView(): React.ReactNode {
       setSettingsPage('plugins');
       const installed = pluginEntries.find((candidate) => catalogPluginPackageName(candidate.spec) === catalogPluginPackageName(component.spec));
       setSelectedPlugin(installed?.id ?? null);
-    } else if (component.kind === 'skill') {
-      setSettingsPage('skills.installed');
-      useSkillsStore.getState().setSelectedSkill(skillReportedName(component));
     } else {
       setSettingsPage('extensions');
     }
     setSettingsDialogOpen(true);
-  }, [pluginEntries, setSettingsDialogOpen, setSelectedMcp, setSelectedPlugin, setSettingsPage]);
+  }, [currentDirectory, pluginEntries, setSettingsDialogOpen, setSelectedMcp, setSelectedPlugin, setSettingsPage]);
 
   const installEntry = React.useCallback(async (entry: CatalogEntry, only?: CatalogComponent) => {
     setBusyId(entry.id);

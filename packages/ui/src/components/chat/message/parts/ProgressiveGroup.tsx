@@ -310,7 +310,7 @@ const StaticToolRowInner: React.FC<{
                             event.preventDefault();
                             event.stopPropagation();
                             if (entry.path) handleFileClick(entry.path);
-                            else openSkillSettings(entry.name);
+                            else openSkillSettings(entry.name, currentDirectory);
                         }}
                         className={cn('!min-h-0 min-w-0 flex-1 truncate whitespace-nowrap text-start hover:opacity-90', TOOL_ROW_DESCRIPTION_CLASS)}
                         style={{ color: 'var(--tools-title)' }}

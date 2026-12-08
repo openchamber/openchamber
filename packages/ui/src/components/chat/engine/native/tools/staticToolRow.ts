@@ -125,7 +125,7 @@ function skillEntry() {
     node.onclick = (event) => {
         stopClick(event);
         if (current.path) openStaticToolFile(context.directory ?? '', context.toolRows?.runtime ?? null, context.toolRows?.mobileActions ?? null, current.path);
-        else openSkillSettings(current.name);
+        else openSkillSettings(current.name, context.directory);
     };
     return (entry: typeof current, nextContext: NativeContext) => {
         current = entry;

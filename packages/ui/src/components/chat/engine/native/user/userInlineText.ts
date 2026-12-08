@@ -55,7 +55,7 @@ export function openSkill(context: NativeContext, name: string): void {
     if (!paths?.has(name)) return;
     const path = paths.get(name);
     if (!isSkillFilePath(path)) {
-        openSkillSettings(name);
+        openSkillSettings(name, context.directory);
         return;
     }
     useUIStore.getState().openContextFile(context.directory || getDirectoryForFilePath('', path) || '/', path);
