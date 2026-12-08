@@ -70,6 +70,31 @@ describe('computeRollup', () => {
     expect(result.totalCost).toBeNull();
   });
 
+  test('leaves the total unknown while a child the tree lists has no record', () => {
+    const loaded = treeOf([makeSession('root', 1), makeSession('a', 2, 'root')]);
+    const tree: SessionTree = {
+      readSession: loaded.readSession,
+      childIdsOf: (id) => (id === 'root' ? ['a', 'unloaded'] : loaded.childIdsOf(id)),
+    };
+    const result = computeRollup(tree, 'root');
+    expect(result.totalCost).toBeNull();
+    expect(result.subagentCost).toBe(0);
+    expect(result.subagentCount).toBe(2);
+    expect([...result.perChildCost]).toEqual([['a', 2]]);
+  });
+
+  test('an unloaded grandchild leaves its own branch unknown and the other branches known', () => {
+    const loaded = treeOf([makeSession('root', 1), makeSession('a', 2, 'root'), makeSession('b', 3, 'root')]);
+    const tree: SessionTree = {
+      readSession: loaded.readSession,
+      childIdsOf: (id) => (id === 'a' ? ['unloaded'] : loaded.childIdsOf(id)),
+    };
+    const result = computeRollup(tree, 'root');
+    expect(result.totalCost).toBeNull();
+    expect([...result.perChildCost]).toEqual([['b', 3]]);
+    expect(computeRollup(tree, 'b').totalCost).toBe(3);
+  });
+
   test('sum of perChildCost plus root cost equals totalCost', () => {
     const result = computeRollup(sessions, 'root');
     const childSum = Array.from(result.perChildCost.values()).reduce((sum, v) => sum + v, 0);

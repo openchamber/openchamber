@@ -89,6 +89,19 @@ export const withDirectorySessions = (
   }
 }
 
+export const withUnloadedChildren = (
+  tree: SessionTree,
+  unloadedChildIdsOf: (sessionId: string) => readonly string[],
+): SessionTree => ({
+  readSession: tree.readSession,
+  childIdsOf: (sessionId) => {
+    const held = tree.childIdsOf(sessionId)
+    const unloaded = unloadedChildIdsOf(sessionId).filter((childId) => !tree.readSession(childId))
+    if (unloaded.length === 0) return held
+    return held ? [...held, ...unloaded] : unloaded
+  },
+})
+
 export const readDirectorySession = (
   sessionId: string,
   slices: Iterable<readonly [string, SessionSlice]>,
