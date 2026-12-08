@@ -24,7 +24,11 @@ import { withUnreadBaseline } from '../openchamber-sessions/unread-baseline.js';
 import { planSessionPage, rootsOnlyWhenAsked, sessionListRecords } from './session-list-records.js';
 import { OPENCODE_TRUST_ROUTE, isGlobalRead, readMoveDestination, sessionMoveOf } from '../opencode-trust/index.js';
 import { createSessionDirectoryResolver } from '../opencode-trust/session-directory.js';
-import type { Application, Request, Response, NextFunction, RequestHandler } from '../shared/http-contracts.js';
+import {
+  CUSTOMER_PROVIDER_NOT_ALLOWED,
+  getMaduoduoBuildProfile,
+  isCustomerProviderAllowed,
+} from '../maduoduo/customer-provider-policy.js';import type { Application, Request, Response, NextFunction, RequestHandler } from '../shared/http-contracts.js';
 import type { OpenCodeLifecycleState } from './lifecycle.js';
 import type { OpenCodeTrust, OpenCodeTrustAnswer } from '../opencode-trust/index.js';
 import type { createHiddenSessionRegistry } from './hidden-sessions.js';
@@ -1151,6 +1155,98 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
   });
 
   app.use('/api', applyProxyResponseDeadline);
+
+  const readUpstreamSessionProviderID = async (
+    sessionID: string,
+    directoryHeaders: Record<string, string> = {},
+  ): Promise<string | null> => {
+    try {
+      const response = await fetch(buildOpenCodeUrl(`/api/session/${encodeURIComponent(sessionID)}`, ''), {
+        headers: {
+          ...getOpenCodeAuthHeaders(),
+          accept: 'application/json',
+          'accept-encoding': 'identity',
+          ...directoryHeaders,
+        },
+        signal: AbortSignal.timeout(5_000),
+      });
+      if (!response.ok) return null;
+      const payload: unknown = await response.json().catch(() => null);
+      if (!isObject(payload)) return null;
+      const record = isObject(payload.data) ? payload.data : payload;
+      const model = record.model;
+      if (!isObject(model) || !isString(model.providerID)) return null;
+      return model.providerID.trim() || null;
+    } catch {
+      return null;
+    }
+  };
+
+  const rejectCustomerProvider = (_req: Request, res: Response) => {
+    res.status(403).json({
+      error: 'This build only allows customer model providers.',
+      code: CUSTOMER_PROVIDER_NOT_ALLOWED,
+    });
+  };
+
+  const enforceCustomerProviderPolicy: RequestHandler = (req, res, next) => {
+    const profile = getMaduoduoBuildProfile();
+    if (profile === 'internal') {
+      next();
+      return;
+    }
+    const match = /^\/session\/([^/]+)\/(prompt|model)$/.exec(req.path);
+    if (!match) {
+      next();
+      return;
+    }
+    const sessionID = match[1] ?? '';
+    if (match[2] === 'model') {
+      parseJsonBody(req, res, (error?: Error | null) => {
+        if (error) {
+          next(error);
+          return;
+        }
+        const body = isObject(req.body) ? req.body : null;
+        const model = body && isObject(body.model) ? body.model : null;
+        const providerID = model && isString(model.providerID) ? model.providerID.trim() : '';
+        if (!providerID || isCustomerProviderAllowed(providerID, profile).allowed) {
+          next();
+          return;
+        }
+        rejectCustomerProvider(req, res);
+      });
+      return;
+    }
+    void (async () => {
+      const rawDirectory = req.get('x-opencode-directory');
+      let directory = rawDirectory;
+      if (rawDirectory && (req.get('x-opencode-directory-encoding') === 'uri' || PERCENT_ESCAPE.test(rawDirectory))) {
+        try {
+          directory = decodeURIComponent(rawDirectory);
+        } catch {
+          directory = rawDirectory;
+        }
+      }
+      if (!directory) {
+        try {
+          directory = new URL(req.originalUrl, 'http://localhost').searchParams.get('directory') ?? undefined;
+        } catch {
+          directory = undefined;
+        }
+      }
+      const directoryHeaders = directory ? { 'x-opencode-directory': directory } : {};
+      const providerID = await readUpstreamSessionProviderID(sessionID, directoryHeaders);
+      if (!providerID || isCustomerProviderAllowed(providerID, profile).allowed) {
+        next();
+        return;
+      }
+      rejectCustomerProvider(req, res);
+    })().catch(() => next());
+  };
+
+  app.use('/api', enforceCustomerProviderPolicy);
+
   mcpOAuthSignIn?.registerStartRoutes(app, { readBody });
   registerAccountActivation?.(app);
   app.use('/api', (req, _res, next) => {

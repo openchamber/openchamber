@@ -129,7 +129,7 @@ export const useSessionDisplayStore = create<SessionDisplayStore>()(
       setListSessionGrouping: (grouping) => set({ listSessionGrouping: grouping }),
       sidebarGrouping: null,
       setSidebarGrouping: (grouping) => set({ sidebarGrouping: grouping }),
-      keepWorkInPlace: false,
+      keepWorkInPlace: true,
       setKeepWorkInPlace: (keep) => set({ keepWorkInPlace: keep }),
       keepPinnedInPlace: true,
       setKeepPinnedInPlace: (keep) => set({ keepPinnedInPlace: keep }),
