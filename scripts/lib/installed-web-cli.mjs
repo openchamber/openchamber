@@ -12,7 +12,3 @@ export function installedWebCli(directory) {
   }
   return fs.existsSync(cli) ? cli : '';
 }
-
-// The remote host has Node but not this checkout's development scripts.
-// Serialize the same resolver so local and remote deployment follow one rule.
-export const installedWebCliProbe = `const fs = require('node:fs'); const path = require('node:path'); process.stdout.write((${installedWebCli.toString()})('.'));`;

@@ -53,14 +53,8 @@ export const machineDetails = (machine: Machine, t: Translate) => {
   const online = machine.reach === 'online';
   const active = online ? machine.routes.find((route) => route.kind === machine.route) : undefined;
   const words = [...new Set((active ? [active] : machine.routes).map((route) => t(routeWord(route))))];
-  const slots = online && machine.auto && machine.slots
-    ? machine.slots.free === 0
-      ? t('settings.machines.slots.noneFree')
-      : t(machine.slots.free === 1 ? 'settings.machines.slots.canRunOne' : 'settings.machines.slots.canRunMany', { count: machine.slots.free })
-    : null;
   const baseParts = [...words, machine.last?.version].filter(Boolean);
   return {
-    text: [...baseParts, slots].filter(Boolean).join(' · '),
     compactText: baseParts.join(' · '),
     title: machine.routes.map((route) => `${t(routeWord(route))}: ${route.label}`).join('\n'),
   };

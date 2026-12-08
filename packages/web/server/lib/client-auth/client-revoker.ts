@@ -1,3 +1,4 @@
+import { isAccountMachineIdentity } from './remote-clients.js';
 import type { RemoteClient } from './contracts.js';
 import { clientConnections } from './client-connections.js';
 
@@ -69,10 +70,9 @@ export const createClientRevoker = ({
     return revoked.map((client) => client.id);
   };
 
-  const revokeAccountMachineClients = async (isAccountMachineClient: (client: RemoteClient) => Promise<boolean>): Promise<string[]> => {
+  const revokeAccountMachineClients = async (): Promise<string[]> => {
     const clients = await remoteClients.listClients();
-    const ids = (await Promise.all(clients.map(async (client) =>
-      !client.revokedAt && await isAccountMachineClient(client) ? [client.id] : []))).flat();
+    const ids = clients.filter((client) => !client.revokedAt && isAccountMachineIdentity(client)).map((client) => client.id);
     const revoked = await revoke(ids, 'other machines may no longer use this computer');
     return revoked.map((client) => client.id);
   };

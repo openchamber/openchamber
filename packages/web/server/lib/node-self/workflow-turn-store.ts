@@ -1,6 +1,6 @@
-import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { writePrivateFileAtomic } from '../opencode/atomic-write.js';
 import { z } from 'zod';
 
 const turnSchema = z.object({
@@ -27,14 +27,7 @@ export const openMachineWorkflowTurn = async (dataDir: string, key: string) => {
     const next = writing.then(async () => {
       const state = turnSchema.parse({ ...saved, ...patch });
       await fs.mkdir(directory, { recursive: true, mode: 0o700 });
-      const temporary = `${file}.${crypto.randomUUID()}.tmp`;
-      try {
-        await fs.writeFile(temporary, JSON.stringify(state), { mode: 0o600 });
-        await fs.rename(temporary, file);
-      } catch (error) {
-        await fs.rm(temporary, { force: true }).catch(() => undefined);
-        throw error;
-      }
+      writePrivateFileAtomic(file, JSON.stringify(state));
       saved = state;
     });
     writing = next.catch(() => undefined);

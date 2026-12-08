@@ -12,7 +12,7 @@ export const WRAP_MODE_SEALED = 0x01;
 const WRAP_MODE_CODE_BOUND = 0x02;
 const WRAP_PREFIX_BYTES = 2 + PUBLIC_KEY_BYTES + 12;
 
-type WrapPurpose = 'device-key' | 'recovery-key' | 'org-admin-private' | 'sealed-record' | 'page-key';
+type WrapPurpose = 'device-key' | 'recovery-key' | 'org-admin-private' | 'page-key';
 type WrapMode = 'sealed' | 'code-bound';
 
 type WrapContext = {

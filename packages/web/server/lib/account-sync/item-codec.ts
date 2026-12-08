@@ -36,6 +36,3 @@ export const decodeStoredItem = (bytes: Uint8Array): ItemBody => {
   const meta = storedMetaSchema.parse(JSON.parse(buffer.subarray(4, 4 + length).toString('utf8')));
   return { contentType: meta.ct, meta: meta.m, body: new Uint8Array(buffer.subarray(4 + length)) };
 };
-
-export const sameItem = (left: ItemBody, right: ItemBody): boolean =>
-  left.contentType === right.contentType && canonicalMeta(left) === canonicalMeta(right) && Buffer.from(left.body).equals(Buffer.from(right.body));

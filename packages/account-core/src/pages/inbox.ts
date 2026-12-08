@@ -3,7 +3,7 @@ import type { JsonValue } from '../json.ts';
 import { pageContextDigest, pageAnswerMessage, openPageDocument, parsePageContext, sealPageAnswer, unwrapPageKey, verifyPageManifest, type PageContext } from '../page.ts';
 import type { VerifiedContact } from '../people.ts';
 import type { PageIdentity } from '../keys/runtime.ts';
-import { fetchPageShare, postPageAnswer, type PageEndpoint, type PageGone, type PageShare, type SignedPageAnswer } from './relay.ts';
+import { postPageAnswer, type PageEndpoint, type PageShare, type SignedPageAnswer } from './relay.ts';
 
 export class PageRefusedError extends Error {
   constructor(reason: string) {
@@ -52,15 +52,6 @@ export const openReceivedPage = async ({ share, shareId, fromAccountId, identity
   } catch (error) {
     return refuse(error instanceof Error ? error.message : 'it did not open');
   }
-};
-
-export const receivePage = async <Sender extends { contact: VerifiedContact }>({ relay, identity, shareId, fromAccountId, checkSender }: {
-  relay: PageEndpoint; identity: PageIdentity; shareId: string; fromAccountId: string; checkSender: (accountId: string) => Promise<Sender>;
-}): Promise<PageGone | { gone: null; opened: OpenedPage; sender: Sender }> => {
-  const share = await fetchPageShare(relay, shareId);
-  if ('gone' in share) return share;
-  const sender = await checkSender(fromAccountId);
-  return { gone: null, opened: await openReceivedPage({ share, shareId, fromAccountId, identity, sender: sender.contact }), sender };
 };
 
 export const signPageReply = async (identity: PageIdentity, page: ReceivedPageKeys, answer: { data: JsonValue; summary: string; submittedAt: number }): Promise<SignedPageAnswer> => {

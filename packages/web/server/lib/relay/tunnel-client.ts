@@ -71,38 +71,6 @@ export interface TunnelWireSocket {
   onerror: (() => void) | null;
 }
 
-export const openGlobalWebSocket = (url: string): TunnelWireSocket => {
-  const ws = new WebSocket(url);
-  ws.binaryType = 'arraybuffer';
-  const wire: TunnelWireSocket = {
-    get readyState() {
-      return ws.readyState;
-    },
-    get bufferedAmount() {
-      return ws.bufferedAmount;
-    },
-    send(data) {
-      ws.send(data);
-    },
-    close(code, reason) {
-      ws.close(code, reason);
-    },
-    onopen: null,
-    onmessage: null,
-    onclose: null,
-    onerror: null,
-  };
-  ws.onopen = () => wire.onopen?.();
-  ws.onmessage = (event: MessageEvent<string | ArrayBuffer>) => {
-    const { data } = event;
-    if (isText(data)) wire.onmessage?.({ data });
-    else if (data instanceof ArrayBuffer) wire.onmessage?.({ data: new Uint8Array(data) });
-  };
-  ws.onclose = (event) => wire.onclose?.({ code: event.code, reason: event.reason });
-  ws.onerror = () => wire.onerror?.();
-  return wire;
-};
-
 export type RelayTunnelState = 'idle' | 'connecting' | 'connected' | 'reconnecting' | 'error';
 
 export interface RelayTunnelStatus {

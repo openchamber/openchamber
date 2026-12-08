@@ -101,7 +101,6 @@ export function createDelegations({ directory, now = Date.now, logger = console 
     nodeOf: (sessionId: string) => items.findLast((entry) => entry.sessionId === sessionId)?.nodeId ?? null,
     openFor: (nodeId: string) => items.filter((entry) => entry.nodeId === nodeId && entry.closedAt === null && entry.returnResult !== false),
     ownedBy: (parentSessionId: string) => items.filter((entry) => entry.closedAt === null && entry.owned !== false && entry.recipient.kind === 'session' && entry.parentSessionId === parentSessionId),
-    forgetNode: (nodeId: string) => change((current) => ({ next: current.filter((entry) => entry.nodeId !== nodeId), result: undefined })),
   };
 }
 

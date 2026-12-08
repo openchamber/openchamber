@@ -73,7 +73,7 @@ Before journaling a prepared checkout, the destination also syncs the patch's re
 
 ### Why redirects are separate from session metadata
 
-An old link needs the last destination after OpenCode's session is deleted. Legacy redirects from `moved-sessions.json` or `openchamber.movedTo` stay readable. Legacy stub sessions are kept because that format does not establish that the old copy still exists and is the right one.
+An old link needs the last destination after OpenCode's session is deleted. Legacy redirects from `openchamber.movedTo` stay readable. Legacy stub sessions are kept because that format does not establish that the old copy still exists and is the right one.
 
 ### Why the hub drives provisioning through the machine's own routes and not a provisioning API of its own
 

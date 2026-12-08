@@ -37,7 +37,7 @@ This module owns the two stores behind trusted-device access to an OpenChamber s
 
 ### Why an account device's type is recorded separately from its client kind
 
-The account service verifies the device behind the grant and supplies its kind. The caller's requested kind describes the client it wants and cannot identify the device. Old tokens look up the proving device in the account service's device list, and bearer authentication saves the resolved kind for later use. An unclassified account credential is treated as machine access until its device is known. A hub credential always counts as machine access, even when its grant came from a desktop device.
+The account service verifies the device behind the grant and supplies its kind. The caller's requested kind describes the client it wants and cannot identify the device. An unclassified account credential is treated as machine access until its device is known. A hub credential always counts as machine access, even when its grant came from a desktop device.
 
 ### Why a hub is a client kind with a dedupe key the machine makes
 

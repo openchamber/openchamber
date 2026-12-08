@@ -1,7 +1,8 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { writePrivateFileAtomic } from './atomic-write.js';
 import { openCodeCredentials } from './auth.js';
 
 const digest = (parts: string[]) => createHash('sha256').update(JSON.stringify(parts)).digest('hex');
@@ -20,13 +21,7 @@ export async function projectProviderEndpoint(directory: string, providerId: str
     matches: () => fs.existsSync(file) && fs.readFileSync(file, 'utf8') === endpoint,
     confirm: () => {
       fs.mkdirSync(root, { recursive: true, mode: 0o700 });
-      const temporary = `${file}.${randomUUID()}`;
-      try {
-        fs.writeFileSync(temporary, endpoint, { flag: 'wx', mode: 0o600 });
-        fs.renameSync(temporary, file);
-      } finally {
-        fs.rmSync(temporary, { force: true });
-      }
+      writePrivateFileAtomic(file, endpoint);
     },
   };
 }

@@ -20,8 +20,15 @@ function resolveWriteTarget(filePath: string) {
 }
 
 export function writeFileAtomic(filePath: string, content: string, { requireAtomic = false, privateFile = false } = {}) {
-  const target = resolveWriteTarget(filePath);
-  const exists = fs.existsSync(target);
+  writeTarget(resolveWriteTarget(filePath), content, { checkExisting: true, requireAtomic, privateFile });
+}
+
+export function writePrivateFileAtomic(filePath: string, content: string) {
+  writeTarget(filePath, content, { checkExisting: false, requireAtomic: true, privateFile: true });
+}
+
+function writeTarget(target: string, content: string, { checkExisting, requireAtomic, privateFile }: { checkExisting: boolean; requireAtomic: boolean; privateFile: boolean }) {
+  const exists = checkExisting && fs.existsSync(target);
   if (exists) {
     fs.accessSync(target, fs.constants.W_OK);
   }

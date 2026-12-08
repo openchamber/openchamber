@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { writePrivateFileAtomic } from '../opencode/atomic-write.js';
 
 import { z } from 'zod';
 
@@ -88,10 +89,8 @@ export function createDispatchOutboxStore({ dataDir, onWrite = () => undefined, 
   };
 
   const save = async (entries: OutboxEntry[]) => {
-    const temporary = `${filePath}.${process.pid}.tmp`;
     await fs.mkdir(dataDir, { recursive: true });
-    await fs.writeFile(temporary, JSON.stringify({ version: 1, entries }), { encoding: 'utf8', mode: 0o600 });
-    await fs.rename(temporary, filePath);
+    writePrivateFileAtomic(filePath, JSON.stringify({ version: 1, entries }));
   };
 
   const pruned = (entries: OutboxEntry[]) => entries.filter((entry) => {

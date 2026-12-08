@@ -20,7 +20,7 @@ import {
   PageRefusedError,
   fetchPageShare,
   randomBytes,
-  receivePage,
+  openReceivedPage,
   sealPageDocument,
   signHead,
   softwareDeviceKeys,
@@ -128,13 +128,14 @@ describe('received pages on any platform', () => {
 
     const [entry] = await fetchPageInbox(relay);
     if (!entry) throw new Error('no entry');
-    const received = await receivePage({ relay, identity, shareId: entry.shareId, fromAccountId: entry.fromAccountId, checkSender: async (accountId) => ({ contact: await verifyContact(accountId, sender.heads, null) }) });
-    if (received.gone) throw new Error('gone');
-    expect(received.opened.document).toEqual({ v: 1, title: 'Hi', html: '<p>Hi</p>' });
-    expect(received.opened.context.from.name).toBe('Bohdan');
+    const share = await fetchPageShare(relay, entry.shareId);
+    if ('gone' in share) throw new Error('gone');
+    const opened = await openReceivedPage({ share, identity, shareId: entry.shareId, fromAccountId: entry.fromAccountId, sender: await verifyContact(entry.fromAccountId, sender.heads, null) });
+    expect(opened.document).toEqual({ v: 1, title: 'Hi', html: '<p>Hi</p>' });
+    expect(opened.context.from.name).toBe('Bohdan');
 
-    expect(await answerReceivedPage(relay, identity, entry.shareId, received.opened, { data: { reply: 'Yes' }, summary: 'Yes', submittedAt: 5 })).toEqual({ ok: true });
-    expect(await answerReceivedPage(relay, identity, entry.shareId, received.opened, { data: null, summary: 'Again', submittedAt: 6 })).toEqual({ ok: false, status: 'answered' });
+    expect(await answerReceivedPage(relay, identity, entry.shareId, opened, { data: { reply: 'Yes' }, summary: 'Yes', submittedAt: 5 })).toEqual({ ok: true });
+    expect(await answerReceivedPage(relay, identity, entry.shareId, opened, { data: null, summary: 'Again', submittedAt: 6 })).toEqual({ ok: false, status: 'answered' });
     const stored = relayFake.answers.get(entry.shareId);
     if (!stored) throw new Error('no answer');
     const blob = Buffer.from(stored.answer, 'base64url');
@@ -151,9 +152,10 @@ describe('received pages on any platform', () => {
     const relayFake = fakeRelay(new Map([[sent.context.shareId, sent.wire]]), recipient);
     const identity = identityOf(recipient);
     const relay = { base: RELAY, token: identity.credential.token, fetch: relayFake.fetchImpl };
-    const checkSender = async (accountId: string) => ({ contact: await verifyContact(accountId, sender.heads, null) });
-    await expect(receivePage({ relay, identity, shareId: sent.context.shareId, fromAccountId: sender.accountId, checkSender })).rejects.toBeInstanceOf(PageRefusedError);
-    expect(await receivePage({ relay, identity, shareId: newPageShareId(), fromAccountId: sender.accountId, checkSender })).toEqual({ gone: 'missing' });
+    const share = await fetchPageShare(relay, sent.context.shareId);
+    if ('gone' in share) throw new Error('gone');
+    await expect(openReceivedPage({ share, identity, shareId: sent.context.shareId, fromAccountId: sender.accountId, sender: await verifyContact(sender.accountId, sender.heads, null) })).rejects.toBeInstanceOf(PageRefusedError);
+    expect(await fetchPageShare(relay, newPageShareId())).toEqual({ gone: 'missing' });
   });
 
   test('a page whose fields do not decode is malformed, while a failed request is not', async () => {

@@ -14,7 +14,6 @@ export interface RemoteClientDependencies extends StoreDependencies {
   accountAccessHolds?: ((accountId: string, proofDeviceId: string | null) => boolean) | undefined;
   accountAccessPending?: ((accountId: string) => boolean) | undefined;
   accountHubsAllowed?: (() => boolean) | undefined;
-  readAccountDeviceKinds?: ((accountId: string) => Promise<ReadonlyMap<string, string>>) | undefined;
 }
 
 export interface ClientInput {

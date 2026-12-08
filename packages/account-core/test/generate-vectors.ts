@@ -31,7 +31,6 @@ import {
   sealKeyGrant,
   sealKeyring,
   sealObject,
-  sealRecord,
   sealRecoveryBox,
   sealWrap,
   signHead,
@@ -453,28 +452,6 @@ const generateCutover = async () => {
   });
 };
 
-const generateOrgAdmin = async () => {
-  const keyspace = 'org:org_01JVECTORS:admin';
-  const org = await newDeviceFixture('org_vectors_0000000001');
-  const ephemeral = await newDeviceFixture('eph_vectors_00000000001');
-  const input = {
-    keyspace, incarnation: INCARNATION, generation: 2, kind: 'usage', account: 'user_01JMEMBER', device: DEVICE_B,
-    key: 'usage/2026-12', contentType: 'application/json', at: 1796400000000, body: utf8('{"tokens":1200}'),
-  };
-  const contentKey = randomBytes(32);
-  const recordId = randomBytes(16);
-  const wrapNonce = randomBytes(12);
-  const nonce = randomBytes(12);
-  const record = await sealRecord({
-    ...input, orgEncPub: Buffer.from(org.encPub, 'base64url'), ephemeral: await ephemeralPair(ephemeral.encJwk), contentKey, recordId, wrapNonce, nonce,
-  });
-  write('org-admin', {
-    ...input, body: b64(input.body), org, ephemeral: ephemeral.encJwk, contentKey: b64(contentKey), recordId: b64(recordId),
-    wrapNonce: b64(wrapNonce), nonce: b64(nonce), record: b64(record),
-    tampered: [{ name: 'record body changed', record: b64(flipByte(record, record.length - 2)), expect: 'bad-ciphertext' }],
-  });
-};
-
 const generateMerge = () => {
   const side = (value: JsonObject, t: number, device: string) => ({ value, t, device });
   const fieldCase = (name: string, base: JsonObject | null, local: ReturnType<typeof side>, remote: ReturnType<typeof side>, sets?: string[]) => ({ name, base, local, remote, sets: sets ?? [] });
@@ -538,7 +515,6 @@ const main = async () => {
   await generateEnrolmentMatch();
   await generateRecovery();
   await generateCutover();
-  await generateOrgAdmin();
   generateMerge();
 };
 

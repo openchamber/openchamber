@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { writePrivateFileAtomic } from '../opencode/atomic-write.js';
 
 import { z } from 'zod';
 
@@ -48,7 +49,7 @@ const recordFields = {
   removal: z.literal('pending').optional(),
 };
 const recordSchema = z.object(recordFields);
-const storedRecordSchema = z.object({ ...recordFields, routes: z.array(z.unknown()), window: windowSchema.optional() });
+const storedRecordSchema = z.object({ ...recordFields, routes: z.array(z.unknown()) });
 
 const storeSchema = z.object({ version: z.literal(1), nodes: z.array(z.unknown()), importedDesktopHosts: z.array(z.string()).optional() });
 const windowSecretsSchema = z.object({
@@ -59,7 +60,6 @@ const windowSecretsSchema = z.object({
 const credentialsSchema = z.record(z.string(), z.object({
   token: z.string().startsWith('oc_client_').optional(),
   windows: z.record(z.string(), windowSecretsSchema).optional(),
-  window: windowSecretsSchema.optional(),
 }));
 
 export type NodeRoute = z.infer<typeof routeSchema>;
@@ -116,10 +116,7 @@ type StoredFile = StoredNodes | { version: 1; claims: Record<string, string> } |
 
 export const writePrivate = async (filePath: string, value: StoredFile) => {
   await fs.promises.mkdir(path.dirname(filePath), { recursive: true, mode: 0o700 });
-  const temporary = `${filePath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-  await fs.promises.writeFile(temporary, JSON.stringify(value, null, 2), { mode: 0o600 });
-  await fs.promises.rename(temporary, filePath);
-  await fs.promises.chmod(filePath, 0o600).catch(() => undefined);
+  writePrivateFileAtomic(filePath, JSON.stringify(value, null, 2));
 };
 
 export const readJson = async (filePath: string) => {
@@ -165,14 +162,7 @@ const parseState = ({ store, credentials }: ReturnType<typeof parseFiles>, logge
       logger.warn?.(`[nodes] a saved route of machine ${parsed.data.id} could not be read and is left out`);
       return [];
     });
-    const { window: legacyWindow, ...record } = parsed.data;
-    if (legacyWindow && !record.windows) {
-      record.windows = [legacyWindow];
-      const entry = credentials[record.id];
-      if (entry?.window) entry.windows = { [legacyWindow.hostId]: entry.window };
-    }
-    delete credentials[record.id]?.window;
-    return [{ ...record, routes }];
+    return [{ ...parsed.data, routes }];
   });
   return { nodes, credentials, importedDesktopHosts: store.importedDesktopHosts ?? [] };
 };

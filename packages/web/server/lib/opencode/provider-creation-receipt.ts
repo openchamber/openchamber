@@ -1,7 +1,8 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { writePrivateFileAtomic } from './atomic-write.js';
 import { z } from 'zod';
 import type { ProviderEntity } from './config-v2.js';
 
@@ -25,13 +26,7 @@ export function providerCreationReceipt(id: string) {
       const previous = read();
       if (previous && previous.attempt !== attempt) retire(previous.attempt);
       fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
-      const temp = `${file}.${randomUUID()}.tmp`;
-      try {
-        fs.writeFileSync(temp, JSON.stringify({ attempt, request, entry: creationDigest(JSON.stringify(entry)), completed }), { mode: 0o600, flag: 'wx', flush: true });
-        fs.renameSync(temp, file);
-      } finally {
-        fs.rmSync(temp, { force: true });
-      }
+      writePrivateFileAtomic(file, JSON.stringify({ attempt, request, entry: creationDigest(JSON.stringify(entry)), completed }));
     },
     clear: () => {
       const previous = read();

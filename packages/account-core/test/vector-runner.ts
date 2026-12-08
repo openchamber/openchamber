@@ -19,7 +19,6 @@ import {
   envelopeDigest,
   formatRecoveryKit,
   fromBase64Url,
-  importEcdhPrivateJwk,
   isAccountCoreError,
   keyCommit,
   logicalKey,
@@ -32,24 +31,20 @@ import {
   openKeyGrant,
   openKeyring,
   openObject,
-  openRecord,
   openRecoveryBox,
   parseCutover,
   parseRecoveryKit,
-  publicKeyFromPrivateJwk,
   recoveryAdmission,
   recoveryAdmissionHash,
   sealKeyGrant,
   sealKeyring,
   sealObject,
-  sealRecord,
   sealRecoveryBox,
   toBase64Url,
   uint32,
   verifyChainFromFirst,
   verifyFirstHead,
   verifyNextHead,
-  ecdhSharedSecret,
   type Compression,
   type SharedSecretSource,
   type VerifiedHead,
@@ -64,7 +59,6 @@ import kdfVectors from '../vectors/kdf.json' with { type: 'json' };
 import keyringVectors from '../vectors/keyring.json' with { type: 'json' };
 import mergeVectors from '../vectors/merge.json' with { type: 'json' };
 import objectIdVectors from '../vectors/object-id.json' with { type: 'json' };
-import orgAdminVectors from '../vectors/org-admin.json' with { type: 'json' };
 import recoveryVectors from '../vectors/recovery.json' with { type: 'json' };
 import wrapVectors from '../vectors/wrap.json' with { type: 'json' };
 import { deviceKeysOf, ephemeralPair } from './vector-helpers.ts';
@@ -334,29 +328,6 @@ const cutoverCases = (): Case[] => [
   } })),
 ];
 
-const orgAdminCases = (compression: Compression): Case[] => {
-  const v = orgAdminVectors;
-  const orgKeyFor = async (): Promise<SharedSecretSource> => {
-    const orgJwk = toEcPrivateJwk(v.org.encJwk);
-    const privateKey = await importEcdhPrivateJwk(orgJwk);
-    return { encPublicKey: await publicKeyFromPrivateJwk(orgJwk, 'ecdh'), deriveSharedSecret: (peer) => ecdhSharedSecret(privateKey, peer) };
-  };
-  return [
-    { suite: 'org-admin', name: 'sealed record', run: async () => {
-      const record = await sealRecord({
-        keyspace: v.keyspace, incarnation: v.incarnation, generation: v.generation, orgEncPub: u(v.org.encPub), kind: v.kind, account: v.account,
-        device: v.device, key: v.key, contentType: v.contentType, at: v.at, body: u(v.body), ephemeral: await ephemeralPair(toEcPrivateJwk(v.ephemeral)),
-        contentKey: u(v.contentKey), recordId: u(v.recordId), wrapNonce: u(v.wrapNonce), nonce: u(v.nonce),
-      });
-      same(b(record), v.record, 'record bytes');
-      const opened = await openRecord({ record: u(v.record), keyspace: v.keyspace, incarnation: v.incarnation, orgKeyFor, compression });
-      same(opened.account, v.account, 'account');
-      same(b(opened.body), v.body, 'body');
-    } },
-    ...v.tampered.map((entry) => ({ suite: 'org-admin', name: `rejects ${entry.name}`, run: () => rejects(() => openRecord({ record: u(entry.record), keyspace: v.keyspace, incarnation: v.incarnation, orgKeyFor, compression }), entry.expect) })),
-  ];
-};
-
 const mergeCases = (): Case[] => [
   ...mergeVectors.fields.map((entry) => ({ suite: 'merge', name: `fields: ${entry.name}`, run: async () => sameJson(mergeFields(mergeInputSchema.parse(entry)), entry.expected, 'merge') })),
   ...mergeVectors.diff3.map((entry) => ({ suite: 'merge', name: `diff3: ${entry.name}`, run: async () => sameJson(diff3(entry.base, entry.local, entry.remote), entry.expected, 'diff3') })),
@@ -365,7 +336,7 @@ const mergeCases = (): Case[] => [
 export const runVectors = async (compression: Compression): Promise<VectorResult[]> => {
   const cases = [
     ...bytesCases(), ...kdfCases(), ...objectIdCases(), ...envelopeCases(compression), ...wrapCases(), ...headCases(),
-    ...keyringCases(), ...enrolmentCases(), ...enrolmentMatchCases(), ...recoveryCases(), ...cutoverCases(), ...orgAdminCases(compression), ...mergeCases(),
+    ...keyringCases(), ...enrolmentCases(), ...enrolmentMatchCases(), ...recoveryCases(), ...cutoverCases(), ...mergeCases(),
   ];
   const results: VectorResult[] = [];
   for (const entry of cases) {

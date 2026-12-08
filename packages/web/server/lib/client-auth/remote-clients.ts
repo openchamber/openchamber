@@ -95,22 +95,9 @@ type ClientAuthentication = { ok: boolean; clientId: string; sessionToken: strin
 export const isAccountMachineIdentity = (client: AccountMachineIdentity) => client.authMethod === 'account-grant'
   && (isAccountHubClient(client) || !isPersonAccountDeviceKind(client.accountDeviceKind ?? null));
 
-export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storePath, accountAccessHolds = () => true, accountAccessPending = () => false, accountHubsAllowed = () => true, readAccountDeviceKinds, refusesClientKind = () => false }: RemoteClientDependencies & { refusesClientKind?: (kind: string) => boolean }) => {
-  const pendingDeviceKinds = new Map<string, Promise<ReadonlyMap<string, string>>>();
-  const accountDeviceKindOf = async (client: AccountMachineIdentity) => {
-    if (client.accountDeviceKind || !client.accountId || !client.proofDeviceId || !readAccountDeviceKinds) return client.accountDeviceKind ?? null;
-    const accountId = client.accountId;
-    const request = pendingDeviceKinds.get(accountId) ?? readAccountDeviceKinds(accountId).finally(() => pendingDeviceKinds.delete(accountId));
-    pendingDeviceKinds.set(accountId, request);
-    return (await request).get(client.proofDeviceId) ?? null;
-  };
-  const isAccountMachineClient = async (client: AccountMachineIdentity) => {
-    if (client.authMethod !== 'account-grant') return false;
-    if (isAccountHubClient(client)) return true;
-    return !isPersonAccountDeviceKind(await accountDeviceKindOf(client));
-  };
+export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storePath, accountAccessHolds = () => true, accountAccessPending = () => false, accountHubsAllowed = () => true, refusesClientKind = () => false }: RemoteClientDependencies & { refusesClientKind?: (kind: string) => boolean }) => {
   const violatesKindPolicy = (client: StoredClient) => Boolean(client.clientKind && refusesClientKind(client.clientKind));
-  const refused = async (client: StoredClient) => violatesKindPolicy(client) || (!accountHubsAllowed() && await isAccountMachineClient(client));
+  const refused = (client: StoredClient) => violatesKindPolicy(client) || (!accountHubsAllowed() && isAccountMachineIdentity(client));
   const hashToken = (token: string) => crypto.createHash('sha256').update(token).digest('hex');
   const nowIso = () => new Date().toISOString();
   const generateId = () => crypto.randomBytes(12).toString('hex');
@@ -212,11 +199,11 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
   const listClients = async (includeUsability = false) => {
     return withStoreMutation(async () => {
       const store = await readStore();
-      return Promise.all(store.clients.map(async (client) => {
+      return store.clients.map((client) => {
         const result = publicClient(client);
-        if (includeUsability) result.usable = isAuthorized(client, store.clients) && canUseAccount(client, store.clients) && !await refused(client);
+        if (includeUsability) result.usable = isAuthorized(client, store.clients) && canUseAccount(client, store.clients) && !refused(client);
         return result;
-      }));
+      });
     });
   };
 
@@ -365,7 +352,7 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
     if (isDesktopLocalClientRequest(token, req)) return { ok: true, clientId: DESKTOP_LOCAL_CLIENT_ID, sessionToken: DESKTOP_LOCAL_CLIENT_ID, client: desktopLocalClient() };
     const transport = hasRelayProvenance(req) ? 'relay' : 'direct';
     const tokenHash = hashToken(token);
-    const authenticate = (verifiedKind?: string | null) => withStoreMutation(async (): Promise<ClientAuthentication | { legacyClient: AccountMachineIdentity } | null> => {
+    return withStoreMutation(async () => {
       const store = await readStore();
       const client = store.clients.find((entry) => !entry.revokedAt && constantTimeEqual(entry.tokenHash, tokenHash, crypto));
       if (!client || !isAuthorized(client, store.clients)) return null;
@@ -374,14 +361,7 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
         return null;
       }
       if (violatesKindPolicy(client)) return null;
-      const legacy = client.authMethod === 'account-grant' && !isAccountHubClient(client) && !client.accountDeviceKind;
-      if (legacy && verifiedKind === undefined && readAccountDeviceKinds && client.accountId && client.proofDeviceId) {
-        return { legacyClient: client };
-      }
-      const learnedKind = Boolean(legacy && verifiedKind);
-      if (legacy && verifiedKind) client.accountDeviceKind = verifiedKind;
       if (!accountHubsAllowed() && isAccountMachineIdentity(client)) {
-        if (learnedKind) await writeStore(store);
         return null;
       }
       const now = Date.now();
@@ -396,13 +376,9 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
         client.lastUsedAt = new Date(now).toISOString();
         client.lastTransport = transport;
       }
-      if (recordUsage || learnedKind) await writeStore(store);
+      if (recordUsage) await writeStore(store);
       return { ok: true, clientId: client.id, sessionToken: client.id, client: publicClient(client), hubServerId: hubServerIdOf(client) };
     });
-    const result = await authenticate();
-    if (!result || !('legacyClient' in result)) return result;
-    const resolved = await authenticate(await accountDeviceKindOf(result.legacyClient));
-    return resolved && !('legacyClient' in resolved) ? resolved : null;
   };
 
   const subscribeRevoked = (listener: (clientId: string) => void) => {
@@ -417,13 +393,12 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
     return withStoreMutation(async () => {
       const { clients } = await readStore();
       const client = clients.find((entry) => entry.id === id);
-      return client !== undefined && isAuthorized(client, clients) && canUseAccount(client, clients) && !await refused(client);
+      return client !== undefined && isAuthorized(client, clients) && canUseAccount(client, clients) && !refused(client);
     });
   };
 
   return {
     accountHubsAllowed,
-    isAccountMachineClient,
     authenticateBearerToken,
     subscribeRevoked,
     isClientUsable,

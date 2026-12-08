@@ -94,13 +94,7 @@ export const createAccountStore = ({ dataDir, now = Date.now }: { dataDir: strin
     fs.mkdirSync(dataDir, { recursive: true });
     const { unreadable } = readFile();
     if (unreadable) fs.renameSync(filePath, `${filePath}.unreadable-${now()}`);
-    try {
-      fs.writeFileSync(filePath, '', { mode: 0o600, flag: 'wx' });
-    } catch (error) {
-      if (!hasCode(error) || error.code !== 'EEXIST') throw error;
-    }
-    writeFileAtomic(filePath, `${JSON.stringify(file, null, 2)}\n`);
-    if (process.platform !== 'win32') fs.chmodSync(filePath, 0o600);
+    writeFileAtomic(filePath, `${JSON.stringify(file, null, 2)}\n`, { privateFile: true });
   };
 
   return {

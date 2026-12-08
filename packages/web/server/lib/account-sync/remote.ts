@@ -1,4 +1,4 @@
-import { AccountCoreError, acceptObject, fromBase64Url, isReservedKey, parseCutover, RESERVED_KEYS, type JsonObject, type RejectReason, type SyncItem } from '@openchamber/account-core';
+import { AccountCoreError, acceptObject, fromBase64Url, parseCutover, RESERVED_KEYS, type JsonObject, type RejectReason, type SyncItem } from '@openchamber/account-core';
 import { z } from 'zod';
 
 import { SyncTransportError, type ItemBody, type SyncTransport } from './contracts.js';
@@ -122,8 +122,6 @@ export const pullRemote = async (
   state.cutover = cutover;
   return outcome;
 };
-
-export const isEngineKey = isReservedKey;
 
 export const RETIREMENT_META = 'retired';
 

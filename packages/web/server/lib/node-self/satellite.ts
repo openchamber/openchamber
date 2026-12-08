@@ -1,7 +1,7 @@
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { writePrivateFileAtomic } from '../opencode/atomic-write.js';
 
 import { z } from 'zod';
 
@@ -105,14 +105,8 @@ export function createSatellites({ storeFile, projectsRoot, knownProjects, regis
     const saved = writes.then(async () => {
       const next = edit(store);
       await fs.promises.mkdir(path.dirname(storeFile), { recursive: true, mode: 0o700 });
-      const temporary = `${storeFile}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-      try {
-        await fs.promises.writeFile(temporary, JSON.stringify(next, null, 2), { mode: 0o600 });
-        await fs.promises.rename(temporary, storeFile);
-        store = next;
-      } finally {
-        await fs.promises.unlink(temporary).catch(() => undefined);
-      }
+      writePrivateFileAtomic(storeFile, JSON.stringify(next, null, 2));
+      store = next;
     });
     writes = saved.catch((error: Error) => logger.warn?.(`[satellite] the satellite list could not be saved: ${error.message}`));
     return saved;

@@ -26,7 +26,7 @@ export {
 export type { PageContext } from './page.ts';
 export { safetyCode, ContactError, verifyContact, assertContactDevice } from './people.ts';
 export type { ContactPin, VerifiedContact, ContactProblem } from './people.ts';
-export { PageRefusedError, openReceivedPage, receivePage, signPageReply, answerReceivedPage } from './pages/inbox.ts';
+export { PageRefusedError, openReceivedPage, signPageReply, answerReceivedPage } from './pages/inbox.ts';
 export {
   accountRelayOrigin, PageEndpointError, PageMalformedError, fetchAccountHeads,
   fetchAccountPageDelivery, fetchPageInbox, fetchPageShare, postPageAnswer,
@@ -50,7 +50,6 @@ export { diff3 } from './merge/diff3.ts';
 export type { ConflictRegion } from './merge/diff3.ts';
 export { jsonEqual, mergeFields } from './merge/fields.ts';
 export { RESERVED_KEYS, logicalKey, logicalKeyComponents, isReservedKey, objectId } from './object-id.ts';
-export { sealRecord, openRecord } from './org-admin.ts';
 export {
   syncOverviewSchema, pullPageSchema, snapshotPageSchema, commitRequestSchema, commitResponseSchema,
   blobUploadResponseSchema, syncErrorSchema, keysStatusSchema, channelMessageSchema,

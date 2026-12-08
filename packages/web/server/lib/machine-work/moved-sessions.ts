@@ -12,7 +12,6 @@ export const movedSchema = z.object({
   nodeId, machine: z.string(), sessionId: moveSessionId, directory: z.string(), key: z.string().nullable(), at: z.number(),
 });
 export type MovedTo = z.infer<typeof movedSchema>;
-const legacyFile = z.object({ version: z.literal(1), sessions: z.record(z.string(), movedSchema) });
 
 const jobBase = z.object({ sessionId: moveSessionId, source: nodeId, target: nodeId, copyId: moveSessionId });
 const jobSchema = z.discriminatedUnion('phase', [
@@ -75,12 +74,11 @@ const holdsSession = (participant: MoveParticipant) =>
 
 export function createMovedSessions(dataDir: string) {
   const file = path.join(dataDir, 'machine-work', 'session-moves.json');
-  const legacy = readFile(path.join(path.dirname(file), 'moved-sessions.json'), legacyFile);
   const restored = readFile(file, stateSchema);
   let state = restored ?? { version: 1, redirects: {}, hubRedirects: {}, jobs: {}, participants: {} };
   let writeFailed = false;
   const locked = new Set(Object.values(state.participants).filter(holdsSession).map(({ sessionId }) => sessionId));
-  const getLocal = (sessionId: string): MovedTo | null => state.redirects[sessionId] ?? legacy?.sessions[sessionId] ?? null;
+  const getLocal = (sessionId: string): MovedTo | null => state.redirects[sessionId] ?? null;
 
   const update = (edit: (next: MoveState) => void) => {
     if (writeFailed) throw new MoveJournalWriteError('Restart this computer to recover the session move journal');
