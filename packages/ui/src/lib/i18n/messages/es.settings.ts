@@ -21,6 +21,8 @@ export const settingsDict = {
   'settings.machines.requestFailed': "No se pudo completar la solicitud a la máquina.",
   'settings.machines.thisComputer': "Este equipo",
   'settings.view.nav.machineOffline': "sin conexión",
+  'settings.view.nav.machinePickerHint': "Editando la configuración de OpenCode en {machine}. Haz clic para cambiar de máquina.",
+  'settings.view.nav.machineScopeHint': "Biblioteca en {machine}. Sigue la máquina elegida junto a OpenCode.",
   'settings.machines.slots.label': "Agentes a la vez",
   "settings.machines.slots.info": "Cuántas sesiones pueden trabajar aquí a la vez. Bájalo si las pruebas o compilaciones en paralelo ralentizan este equipo.",
   'settings.machines.slots.loadFailed': "No se pudo leer cuántos agentes pueden trabajar aquí a la vez.",

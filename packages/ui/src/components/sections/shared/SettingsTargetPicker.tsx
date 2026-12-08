@@ -76,7 +76,7 @@ function SettingsMachinePicker({ machine }: { machine: string | null }) {
             </button>
           </DropdownMenuTrigger>
         </TooltipTrigger>
-        <TooltipContent side="top" sideOffset={6}>{name(machine)}</TooltipContent>
+        <TooltipContent side="top" sideOffset={6}>{t('settings.view.nav.machinePickerHint', { machine: name(machine) })}</TooltipContent>
       </Tooltip>
       <DropdownMenuContent align="end" className="w-max min-w-44 max-w-[min(20rem,calc(100vw-2rem))]">
         <DropdownMenuRadioGroup value={machine ?? 'local'} onValueChange={(value) => choose(String(value))}>
@@ -98,16 +98,17 @@ export function SettingsMachineMark({ machine }: { machine: string }) {
 }
 
 function SettingsMachineScope({ machine }: { machine: string | null }) {
+  const { t } = useI18n();
   const name = useMachineName()(machine);
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <span className="-me-1 inline-flex min-w-0 items-center gap-1 px-1 normal-case tracking-normal font-normal">
+        <span className="-me-1 inline-flex min-w-0 cursor-default select-none items-center gap-1 px-1 normal-case tracking-normal font-normal">
           <MachineLabel machine={machine} name={name} />
           <Icon name="arrow-down-s" className="invisible -ms-0.5 size-3 shrink-0" />
         </span>
       </TooltipTrigger>
-      <TooltipContent side="top" sideOffset={6}>{name}</TooltipContent>
+      <TooltipContent side="top" sideOffset={6}>{t('settings.view.nav.machineScopeHint', { machine: name })}</TooltipContent>
     </Tooltip>
   );
 }

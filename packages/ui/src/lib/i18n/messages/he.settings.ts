@@ -21,6 +21,8 @@ export const settingsDict = {
   'settings.machines.requestFailed': "לא ניתן להשלים את הבקשה למחשב.",
   'settings.machines.thisComputer': "מחשב זה",
   'settings.view.nav.machineOffline': "לא מחובר",
+  'settings.view.nav.machinePickerHint': "עריכת הגדרות OpenCode ב־{machine}. לחצו כדי להחליף מכונה.",
+  'settings.view.nav.machineScopeHint': "הספרייה ב־{machine}. עוקבת אחרי המכונה שנבחרה ליד OpenCode.",
   'settings.machines.slots.label': "סוכנים במקביל",
   "settings.machines.slots.info": "כמה הפעלות יכולות לעבוד כאן בו בזמן. כדאי להוריד אם בדיקות או בניות במקביל מאטות את המחשב הזה.",
   'settings.machines.slots.loadFailed': "לא ניתן לקרוא כמה סוכנים יכולים לעבוד כאן במקביל.",

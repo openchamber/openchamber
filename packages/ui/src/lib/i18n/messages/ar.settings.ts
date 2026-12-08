@@ -21,6 +21,8 @@ export const settingsDict = {
   'settings.machines.requestFailed': "تعذّر إكمال طلب الجهاز.",
   'settings.machines.thisComputer': "هذا الكمبيوتر",
   'settings.view.nav.machineOffline': "غير متصل",
+  'settings.view.nav.machinePickerHint': "تعديل إعدادات OpenCode على {machine}. انقر لتبديل الجهاز.",
+  'settings.view.nav.machineScopeHint': "المكتبة على {machine}. تتبع الجهاز المختار بجانب OpenCode.",
   'settings.machines.slots.label': "الوكلاء في وقت واحد",
   "settings.machines.slots.info": "عدد الجلسات التي يمكنها العمل هنا في الوقت نفسه. خفّضه إذا كانت الاختبارات أو عمليات البناء المتوازية تبطئ هذا الجهاز.",
   'settings.machines.slots.loadFailed': "تعذّرت قراءة عدد الوكلاء الذين يمكنهم العمل هنا في وقت واحد.",

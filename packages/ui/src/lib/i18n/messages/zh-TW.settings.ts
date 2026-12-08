@@ -21,6 +21,8 @@ export const settingsDict = {
   'settings.machines.requestFailed': "無法完成機器請求。",
   'settings.machines.thisComputer': "這台電腦",
   'settings.view.nav.machineOffline': "離線",
+  'settings.view.nav.machinePickerHint': "正在編輯 {machine} 上的 OpenCode 設定。點擊以切換機器。",
+  'settings.view.nav.machineScopeHint': "{machine} 上的資料庫。跟隨 OpenCode 旁選擇的機器。",
   'settings.machines.slots.label': "同時執行的代理",
   "settings.machines.slots.info": "這裡同時能執行多少個工作階段。如果平行的測試或建置讓這台電腦變慢，就調低它。",
   'settings.machines.slots.loadFailed': "無法讀取這裡同時能執行多少個代理。",

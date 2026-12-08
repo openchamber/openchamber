@@ -21,6 +21,8 @@ export const settingsDict = {
   'settings.machines.requestFailed': "Makine isteği tamamlanamadı.",
   'settings.machines.thisComputer': "Bu bilgisayar",
   'settings.view.nav.machineOffline': "çevrimdışı",
+  'settings.view.nav.machinePickerHint': "{machine} üzerindeki OpenCode ayarları düzenleniyor. Makineyi değiştirmek için tıklayın.",
+  'settings.view.nav.machineScopeHint': "{machine} üzerindeki kitaplık. OpenCode'un yanında seçilen makineyi izler.",
   'settings.machines.slots.label': "Aynı anda ajan sayısı",
   "settings.machines.slots.info": "Burada aynı anda kaç oturumun çalışabileceği. Paralel testler veya derlemeler bu bilgisayarı yavaşlatıyorsa düşür.",
   'settings.machines.slots.loadFailed': "Burada aynı anda kaç ajanın çalışabileceği okunamadı.",
