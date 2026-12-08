@@ -27,6 +27,7 @@ const { act } = await import('react');
 const { opencodeClient } = await import('@/lib/opencode/client');
 const { createRoot } = await import('react-dom/client');
 const { I18nProvider } = await import('@/lib/i18n');
+const { ThemeSystemProvider } = await import('@/contexts/ThemeSystemContext');
 const { usePluginsStore, getPluginsScopeKey } = await import('@/stores/usePluginsStore');
 const { useProjectsStore } = await import('@/stores/useProjectsStore');
 const { getRuntimeKey } = await import('@/lib/runtime-switch');
@@ -36,6 +37,9 @@ const { catalogRefreshTasks } = await import('@/stores/catalogRefresh');
 const container = document.createElement('div');
 document.body.appendChild(container);
 const root = createRoot(container);
+const render = (page: React.ReactNode) => root.render(
+  <ThemeSystemProvider><I18nProvider>{page}</I18nProvider></ThemeSystemProvider>,
+);
 afterAll(async () => {
   await act(async () => root.unmount());
   fetchSpy.mockRestore();
@@ -55,7 +59,7 @@ test('one card opens the configured options editor, also when runtime status bec
     runtime: { kind: 'ready', scope: getPluginsScopeKey('/project'), plugins: [{ source: { kind: 'local', path: '/config/plugins/memory/index.js' }, state: { kind: 'active' } }] },
     registryInfo: {},
   });
-  await act(async () => root.render(<I18nProvider><PluginsPage /></I18nProvider>));
+  await act(async () => render(<PluginsPage />));
   expect(container.querySelectorAll('[title="memory"]')).toHaveLength(1);
   expect(container.querySelectorAll('[title="secret-input"]')).toHaveLength(1);
   expect(container.querySelectorAll('[title="strip-read-images"]')).toHaveLength(1);
@@ -135,7 +139,7 @@ test('a declared local file keeps its editor and file delete action', async () =
       files: [{ id: 'memory-file', kind: 'file', scope: 'user', fileName: 'memory.ts', absolutePath: '/config/plugins/memory.ts' }],
       selectedId: null, draft: null,
     });
-    root.render(<I18nProvider><PluginsGrid onAdd={() => {}} onDelete={(target) => deleted.push(target)} /></I18nProvider>);
+    render(<PluginsGrid onAdd={() => {}} onDelete={(target) => deleted.push(target)} />);
   });
   const titles = container.querySelectorAll('[title="memory.ts"]');
   expect(titles).toHaveLength(2);
@@ -168,7 +172,7 @@ test('switches follow OpenChamber state, not a deny in the OpenCode config', asy
       loadedDirectory: '/project',
       loadedRuntimeKey: getRuntimeKey(),
     });
-    root.render(<I18nProvider><PluginsGrid onAdd={() => {}} onDelete={() => {}} /></I18nProvider>);
+    render(<PluginsGrid onAdd={() => {}} onDelete={() => {}} />);
   });
   // Let the policy read land: an empty config denies nothing.
   await act(async () => {});
@@ -198,7 +202,7 @@ test('keeps each switch disabled until its own request finishes', async () => {
       loadedRuntimeKey: getRuntimeKey(),
       setEntryEnabled: () => new Promise((resolve) => { replies.push(resolve); }),
     });
-    root.render(<I18nProvider><PluginsGrid onAdd={() => {}} onDelete={() => {}} /></I18nProvider>);
+    render(<PluginsGrid onAdd={() => {}} onDelete={() => {}} />);
   });
   await act(async () => {});
 
@@ -234,7 +238,7 @@ test('an allow that beats the denial never reads as off, and the reason opens on
       loadedDirectory: '/project',
       loadedRuntimeKey: getRuntimeKey(),
     });
-    root.render(<I18nProvider><PluginsGrid onAdd={() => {}} onDelete={() => {}} /></I18nProvider>);
+    render(<PluginsGrid onAdd={() => {}} onDelete={() => {}} />);
   });
   // The grid stays mounted between tests, so ask it to read the policies again.
   await act(async () => usePluginsStore.getState().bumpPolicyRevision());
@@ -274,7 +278,7 @@ test('OpenChamber\'s own old denial never reads as a rule, and the policy re-rea
       loadedDirectory: '/project',
       loadedRuntimeKey: getRuntimeKey(),
     });
-    root.render(<I18nProvider><PluginsPage /></I18nProvider>);
+    render(<PluginsPage />);
   });
   await act(async () => usePluginsStore.getState().bumpPolicyRevision());
   await act(async () => {});

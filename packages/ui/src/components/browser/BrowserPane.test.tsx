@@ -269,6 +269,9 @@ test('a machine preview the hub could not open shows the failure with a retry, n
   const asked: string[] = [];
   const fetchStub = spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
     const url = String(input instanceof Request ? input.url : input);
+    if (url.includes('/api/dev-servers')) {
+      return Response.json({ servers: [{ port: 5173, url: 'http://localhost:5173/', command: 'vite' }] });
+    }
     if (!url.includes('/api/openchamber/nodes/preview-listeners')) return new Response('{}', { status: 404 });
     asked.push(url);
     return answers.shift() ?? new Response('{}', { status: 503 });

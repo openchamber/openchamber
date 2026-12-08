@@ -1,6 +1,6 @@
 import React, { act } from 'react';
 import { Window } from 'happy-dom';
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import type { FileManager } from '@/lib/api/files-api';
 
 const REVEAL_LABEL = /Finder|Explorer|file manager/i;
@@ -37,9 +37,15 @@ const ProjectItem = ({ onOpenFolder, fileManager, isRepo = false, onOpenSourceBo
 
 const renderOpenProjectMenu = async (options: ProjectMenuOptions = {}) => {
   const win = new Window({ url: 'http://localhost' });
-  const values = { window: win, document: win.document, navigator: win.navigator, localStorage: win.localStorage, requestAnimationFrame: win.requestAnimationFrame.bind(win), cancelAnimationFrame: win.cancelAnimationFrame.bind(win), ResizeObserver: win.ResizeObserver, MutationObserver: win.MutationObserver, Node: win.Node, Element: win.Element, HTMLElement: win.HTMLElement, Event: win.Event, MouseEvent: win.MouseEvent, PointerEvent: win.PointerEvent, KeyboardEvent: win.KeyboardEvent, getComputedStyle: win.getComputedStyle.bind(win), IS_REACT_ACT_ENVIRONMENT: true };
+  const values = { window: win, document: win.document, navigator: win.navigator, localStorage: win.localStorage, requestAnimationFrame: win.requestAnimationFrame.bind(win), cancelAnimationFrame: win.cancelAnimationFrame.bind(win), ResizeObserver: win.ResizeObserver, MutationObserver: win.MutationObserver, Node: win.Node, Element: win.Element, HTMLElement: win.HTMLElement, Event: win.Event, CustomEvent: win.CustomEvent, MouseEvent: win.MouseEvent, PointerEvent: win.PointerEvent, KeyboardEvent: win.KeyboardEvent, getComputedStyle: win.getComputedStyle.bind(win), IS_REACT_ACT_ENVIRONMENT: true };
   const previous = new Map(Object.keys(values).map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
   for (const [key, value] of Object.entries(values)) Object.defineProperty(globalThis, key, { configurable: true, value });
+  const fetchStub = spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    const url = new URL(input instanceof Request ? input.url : String(input), win.location.href);
+    if (url.pathname === '/api/fs/home') return Response.json({ home: '/home/test', chatsRoot: '/home/test/chats' });
+    if (url.pathname === '/api/config/settings') return Response.json({});
+    return new Response(null, { status: 404 });
+  });
   const copied: string[] = [];
   Object.defineProperty(win.navigator, 'clipboard', {
     configurable: true,
@@ -69,6 +75,7 @@ const renderOpenProjectMenu = async (options: ProjectMenuOptions = {}) => {
   const sourceBoardItem = () => menuItem(SOURCE_BOARD_LABEL);
   const cleanup = async () => {
     await act(async () => root.unmount());
+    fetchStub.mockRestore();
     for (const [key, descriptor] of previous) {
       if (descriptor) Object.defineProperty(globalThis, key, descriptor);
       else Reflect.deleteProperty(globalThis, key);

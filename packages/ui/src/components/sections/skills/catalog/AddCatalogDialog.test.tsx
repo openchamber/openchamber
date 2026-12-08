@@ -224,12 +224,13 @@ describe('AddCatalogDialog Git identity', () => {
       const { createRoot } = await import('react-dom/client');
       const { SkillsCatalogPage } = await import('./SkillsCatalogPage');
       const { I18nProvider } = await import('@/lib/i18n');
+      const { ThemeSystemProvider } = await import('@/contexts/ThemeSystemContext');
       const { TooltipProvider } = await import('@/components/ui/tooltip');
       root = createRoot(container);
       await act(async () => {
-        root?.render(<I18nProvider><TooltipProvider>
+        root?.render(<ThemeSystemProvider><I18nProvider><TooltipProvider>
           <SkillsCatalogPage mode="external" onModeChange={() => {}} showModeTabs={false} />
-        </TooltipProvider></I18nProvider>);
+        </TooltipProvider></I18nProvider></ThemeSystemProvider>);
       });
       const boxes = [...document.querySelectorAll('[role="checkbox"]')];
       expect(boxes.length).toBe(4);

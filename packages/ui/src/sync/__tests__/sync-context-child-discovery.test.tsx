@@ -76,6 +76,7 @@ mock.module('@/lib/opencode/client', () => ({
     setDirectory: () => undefined,
     clearConfigCache: () => undefined,
     learnMessagePageShellsSupport: () => undefined,
+    supportsSessionWindow: async () => false,
     listProjects: async () => [],
     getFilesystemHome: async () => '/home',
     getLocation: async () => ({
@@ -530,7 +531,9 @@ describe('SyncProvider active-session watchdog status poll', () => {
         const manager = getSyncChildStores()
         const store = manager.getChild(DIRECTORY)
         if (!store) throw new Error('Directory store was not created')
-        const otherDirectory = '/repo/healthy'
+        // Active status reads share one request per machine. A healthy machine
+        // must keep polling while the host backs off.
+        const otherDirectory = '/nodes/a1b2c3d4e5f6/repo/healthy'
         const other = manager.ensureChild(otherDirectory)
         for (const { directory, child } of [{ directory: DIRECTORY, child: store }, { directory: otherDirectory, child: other }]) {
           const id = directory === DIRECTORY ? 'ses_parent' : 'ses_healthy'
