@@ -2,7 +2,7 @@
   "name": "openchamber",
   "displayName": "OpenChamber",
   "description": "%extension.description%",
-  "version": "2.9.0",
+  "version": "2.9.1",
   "publisher": "fedaykindev",
   "private": true,
   "repository": {
@@ -46,7 +46,11 @@
       {
         "viewType": "openchamber.sessionTab",
         "displayName": "%views.chat.name%",
-        "selector": [{ "filenamePattern": "**/openchamber-session-editor/*" }],
+        "selector": [
+          {
+            "filenamePattern": "**/openchamber-session-editor/*"
+          }
+        ],
         "priority": "option"
       }
     ],

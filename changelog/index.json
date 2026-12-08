@@ -1,5 +1,103 @@
 [
   {
+    "version": "2.9.1",
+    "date": "2026-12-08",
+    "title": "Back to following replies",
+    "intro": null,
+    "app": {
+      "new": [
+        "**Panel rail: dock the rail along the bottom edge.** Pick Bottom in Settings > General > Panel rail position to open panels under the chat, which helps on portrait monitors and narrow windows. Panels you moved by hand stay where you put them (thanks to @yulia-ivashko).",
+        "**Usage: keep a local usage history on the Usage page.** See daily or weekly totals across providers, models and projects, including cost estimates for providers that report none. Usage stays in the history after you delete a session, and checkouts of the same repository count as one project.",
+        "**Notifications: get notified when work looks done or the agent is waiting.** Turn on Work looks done and Waiting on you in Settings > Notifications, and turn off Agent completion if you only want those alerts (thanks to @yulia-ivashko).",
+        "Plans: run a saved plan on several models at once from its Implement menu, with separate worktrees and the plan's prompt already filled in (thanks to @yulia-ivashko).",
+        "Settings/Providers: check and renew a provider's OAuth sign-in from its row in Settings > Providers without adding a duplicate account (thanks to @yulia-ivashko).",
+        "Themes: built-in Linear Dark and Linear Light themes.",
+        "Pages: a Waiting for answers section lists every shared page still waiting on a recipient across all sessions, with actions to copy the link or PIN, make a new link, or stop waiting.",
+        "Projects: checkouts of the same Git repository share their notes, todos, plans, memory, personal setup and environment variables automatically.",
+        "VS Code: turn on Open Sessions In Editor Tabs in VS Code settings to open chats as editor tabs beside your code while the sidebar stays on the session list (thanks to @yulia-ivashko).",
+        "Chat: turn on Keep text between steps or Keep all steps open in Settings > Chat when you want step text and tool rows to stay expanded."
+      ],
+      "improvements": [
+        "**Chat: the view follows streaming replies again and opens at your first unread reply.** A sent prompt glides smoothly to the end while keeping the previous answer in view, and stops only at the top of a reply taller than the screen. Sessions with unread replies open at the start of the first unread one.",
+        "**Model picker: sortable provider rail and inline thinking levels.** Reorder providers along the icon rail, pick thinking levels inline without an extra menu, and use the same compact pickers in Settings.",
+        "Git: multi-repo workspaces indent files under each repository, add a repository switcher to the panel header, and let you filter Changes to the active repository.",
+        "Chat: clicking a file chip under a reply opens the file even after its changes have been committed (thanks to @yulia-ivashko).",
+        "Chat: pressing Stop while a steered message is waiting stops the current step and delivers that message right away (thanks to @yulia-ivashko).",
+        "Chat: Revert from here also removes empty folders and build output created by the agent (thanks to @yulia-ivashko).",
+        "Composer: a clock icon shows when your message will queue behind a running reply (thanks to @yulia-ivashko).",
+        "Chat: the expand arrow on Detailed rows is visible without hovering, and the cancel tool row shows what it stopped (thanks to @yulia-ivashko).",
+        "Spaces: provider grant dialogs explain when a host sign-in needs an API key, and report clearly when a host does not offer OpenCode Go.",
+        "Desktop: the recovery screen on a remote window lets you switch to another instance (thanks to @yulia-ivashko).",
+        "Desktop: the bundled OpenCode server includes ripgrep so agent searches work without a system install or first-run download.",
+        "Windows: agent chats pick up PowerShell 7 installed from the Microsoft Store (thanks to @yulia-ivashko).",
+        "CLI: update notices show how to run the update when npm needs administrator permissions (thanks to @yulia-ivashko)."
+      ],
+      "fixes": [
+        "**Desktop: Windows shutdown or reboot no longer leaves a broken OpenChamber install behind.** Install-on-quit is skipped while the operating system is shutting down.",
+        "Desktop: the detached Context Panel no longer blinks when it sits over the main window on macOS (thanks to @yulia-ivashko).",
+        "Chat: Scroll to bottom keeps the end of a reply in view, and reports arriving mid-turn stay inside the running turn without jerking the scroll (thanks to @yulia-ivashko).",
+        "Chat: a page opened full screen no longer stays over the next session you switch to (thanks to @yulia-ivashko).",
+        "Chat: currency prices like `HK$158` stay plain text, and tildes stay visible in chat blocks (thanks to @yulia-ivashko).",
+        "Chat: shell permission prompts show the full multiline command with scroll fade, and answered permission cards stay closed (thanks to @yulia-ivashko).",
+        "Chat: long collapsed form answers stay on one line, and asked questions show in their row even when sent as text or a single item (thanks to @yulia-ivashko).",
+        "Chat: an old failed compaction no longer reappears below the newest reply after a reconnect (thanks to @yulia-ivashko).",
+        "Composer: the permission shield works with external OpenCode servers and explains when it is locked (thanks to @yulia-ivashko).",
+        "Composer: agent suggestions appear when you type `@` right after picking a skill (thanks to @yulia-ivashko).",
+        "Permissions: Safety net no longer holds commands that your permission rules already allow, and the permission shield works when the app is older than its server (thanks to @yulia-ivashko).",
+        "Usage: a session with subagents shows its full cost after a reload or partial load, DeepInfra balance subtracts usage since the last invoice, and Claude usage appears only when Claude is connected in OpenCode (thanks to @yulia-ivashko).",
+        "Accounts: a spare OpenCode Go key no longer fails with a workspace access error after hitting a usage limit (thanks to @yulia-ivashko).",
+        "Agents: agent tools work again after a reboot without failing with 401, and dispatching no longer stalls or drops answers once 200 idle sessions have reported back (thanks to @yulia-ivashko).",
+        "Agents: archived agents wake up when their lead sends work, and goals no longer hang on \"Evaluating…\" when a subagent stops (thanks to @yulia-ivashko).",
+        "Agents: `openchamber_report` no longer rejects longer summaries, and OpenChamber tools tell the agent which parameter was wrong (thanks to @yulia-ivashko).",
+        "Scheduled tasks: tasks run on time after the computer wakes from sleep, and a Once task keeps trying until its prompt reaches the session (thanks to @yulia-ivashko).",
+        "Sessions: old OpenCode 1.x sessions touched after moving to 2.x show up again, and updating from 2.8.2 no longer marks old sessions as just used (thanks to @yulia-ivashko).",
+        "Sidebar: archived child sessions are listed once, archived workflow agents stay hidden from the top level, and moving a session out of a worktree folder leaves that folder (thanks to @yulia-ivashko).",
+        "Worktrees: a failed worktree setup shows the error so it does not spin forever (thanks to @yulia-ivashko).",
+        "Git: reopening the Changes panel on a folder that lost its `.git` directory no longer crashes the app (thanks to @yulia-ivashko).",
+        "GitLab: issues and merge requests load on GitLab servers that report HTTP project URLs (thanks to @yulia-ivashko).",
+        "Mobile: paired phones stay on the relay when the server's LAN address points at an authenticating proxy, and the current connection card stays readable on Android (thanks to @yulia-ivashko).",
+        "Web: open tabs show a Reload banner when an update lands, and \"Connect to this server\" works through a tunnel (thanks to @yulia-ivashko).",
+        "Settings: agent edits made while a save is still running are no longer lost, settings save after clearing a default model by hand, tool switches say when a restart is needed, and the MCP sign-in paste field stays open after a disconnect (thanks to @yulia-ivashko).",
+        "UI: hover icons appear on Windows devices with touchscreens, extension status rows with many chips no longer cover neighbouring rows, dragging context rail icons stays on the rail, and session and Settings labels keep the tails of letters (thanks to @yulia-ivashko).",
+        "Translations: the Arabic label for the built-in browser displays cleanly (thanks to @yulia-ivashko).",
+        "Server: relay requests require a paired device token even when no UI password is set.",
+        "Server: OpenChamber keeps working when another app's prerelease OpenCode holds the shared service (thanks to @yulia-ivashko)."
+      ],
+      "sdk": [
+        "Services: `host.serviceRequest` accepts `bytes` (`Uint8Array`) and `responseType: \"bytes\"` to move files up to 64 MiB between a panel and its service in one call (thanks to @yulia-ivashko)."
+      ],
+      "misc": [
+        "Bundled OpenCode updated to 2.4.6.",
+        "Electron updated to 45.6.1 (thanks to @yulia-ivashko)."
+      ]
+    },
+    "vscode": {
+      "new": [
+        "**Sessions: open chats in editor tabs.** Turn on Open Sessions In Editor Tabs in VS Code settings and reload the window to open chats beside your code while the sidebar stays on the session list (thanks to @yulia-ivashko).",
+        "Chat: turn on Keep text between steps or Keep all steps open in Settings > Chat when you want step text and tool rows to stay expanded."
+      ],
+      "improvements": [
+        "**Chat: the view follows streaming replies again and opens at your first unread reply.** A sent prompt glides smoothly to the end while keeping the previous answer in view, and stops only at the top of a reply taller than the screen.",
+        "Model picker: sortable provider rail and inline thinking levels.",
+        "Source Control: the folder trust warning now has a Review and Trust button that opens the trust dialog in the OpenChamber sidebar (thanks to @yulia-ivashko).",
+        "Connection: outages on an external OpenCode server are shown directly in VS Code (thanks to @yulia-ivashko).",
+        "Chat: pressing Stop while a steered message is waiting stops the current step and delivers that message right away (thanks to @yulia-ivashko).",
+        "Composer: a clock icon shows when your message will queue behind a running reply (thanks to @yulia-ivashko).",
+        "Chat: the expand arrow on Detailed rows is visible without hovering (thanks to @yulia-ivashko)."
+      ],
+      "fixes": [
+        "Chat: Scroll to bottom keeps the end of a reply in view, and currency prices like `HK$158` and tildes stay plain text (thanks to @yulia-ivashko).",
+        "Chat: shell permission prompts show the full multiline command with scroll fade, answered permission cards stay closed, and asked questions show in their row when sent as text or one item (thanks to @yulia-ivashko).",
+        "Chat: an old failed compaction no longer reappears below the newest reply after a reconnect (thanks to @yulia-ivashko).",
+        "Composer: agent suggestions appear when you type `@` right after picking a skill (thanks to @yulia-ivashko).",
+        "Usage: DeepInfra balance subtracts usage since the last invoice, and Claude usage appears only when Claude is connected in OpenCode (thanks to @yulia-ivashko).",
+        "Settings: agent edits made while a save is still running are no longer lost, and settings save after clearing a default model by hand (thanks to @yulia-ivashko).",
+        "UI: hover icons appear on Windows devices with touchscreens, and session and Settings labels keep the tails of letters (thanks to @yulia-ivashko)."
+      ],
+      "misc": []
+    }
+  },
+  {
     "version": "2.9.0",
     "date": "2026-12-04",
     "title": "Quit the app, keep the agents",
