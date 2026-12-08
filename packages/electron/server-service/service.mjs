@@ -198,6 +198,7 @@ try {
     distDir: launch.distDir,
     registryId: launch.registryId,
     opencodeCwd: launch.opencodeCwd || os.homedir(),
+    isPackaged: launch.packaged,
   });
   const chosenPort = await chooseLocalServerPort(config.storedPort, config.bindHost);
   const { startWebUiServer } = await import('@openchamber/web/server/index.js');

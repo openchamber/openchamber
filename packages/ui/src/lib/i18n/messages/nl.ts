@@ -9,6 +9,7 @@ import { projectKnowledgeI18n } from './project-knowledge.i18n';
 import { linearPanelI18n } from './linear-panel.i18n';
 import { routingI18n } from './routing.i18n';
 import { quickPushI18n } from '@maduoduo/assets/i18n/quick-push.i18n';
+import { customerModelsI18n } from '@maduoduo/assets/i18n/customer-models.i18n';
 import { conflictManagerI18n } from '@maduoduo/assets/i18n/conflict-manager.i18n';
 import { pluginPanelI18n } from './plugin-panel.i18n';
 import { surfacePanelI18n } from './surface-panel.i18n';
@@ -246,6 +247,7 @@ export const dict: LocaleDictionary = {
   ...linearPanelI18n.nl,
   ...routingI18n.nl,
   ...quickPushI18n.nl,
+  ...customerModelsI18n.nl,
   ...conflictManagerI18n.nl,
   ...pluginPanelI18n.nl,
   ...surfacePanelI18n.nl,

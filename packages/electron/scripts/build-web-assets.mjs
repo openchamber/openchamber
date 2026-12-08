@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { isMaduoduoBuildProfileId } from '../maduoduo-build-profile.mjs';
 
 import { compactWebServer } from './compact-web-server.mjs';
 
@@ -16,6 +17,15 @@ const electronDir = path.join(repoRoot, 'packages', 'electron');
 const resourcesDir = path.join(electronDir, 'resources');
 const resourcesWebDistDir = path.join(resourcesDir, 'web-dist');
 const webDistDir = path.join(webDir, 'dist');
+const profilePath = process.env.MADUODUO_BUILD_CONFIG
+  ? path.resolve(repoRoot, process.env.MADUODUO_BUILD_CONFIG)
+  : path.join(electronDir, 'build-profiles', 'internal.json');
+
+const buildProfile = JSON.parse(await fs.readFile(profilePath, 'utf8'));
+if (!isMaduoduoBuildProfileId(buildProfile?.id)) {
+  throw new Error(`[electron] Invalid build profile: ${profilePath}`);
+}
+process.env.VITE_MADUODUO_BUILD_PROFILE = buildProfile.id;
 
 const quoteWindowsCommandArg = (value) => `"${String(value).replace(/"/g, '""')}"`;
 
@@ -101,4 +111,10 @@ try {
   throw error;
 }
 
-console.log(`[electron] web assets ready: ${resourcesWebDistDir}`);
+await fs.writeFile(
+  path.join(resourcesWebDistDir, 'build-profile.json'),
+  `${JSON.stringify(buildProfile, null, 2)}\n`,
+  'utf8',
+);
+
+console.log(`[electron] web assets ready: ${resourcesWebDistDir} (profile: ${buildProfile.id})`);

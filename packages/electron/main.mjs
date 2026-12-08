@@ -1301,6 +1301,7 @@ const localServerPaths = () => ({
   distDir: resolveWebDistDir(),
   registryId: desktopManagedProcessRegistryId(app),
   opencodeCwd: resolveManagedOpenCodeCwd({ env: process.env, homedir: () => os.homedir() }),
+  isPackaged: app.isPackaged,
   builtInExtensionsDir: app.isPackaged
     ? path.join(app.getAppPath().endsWith('.asar') ? `${app.getAppPath()}.unpacked` : app.getAppPath(), 'node_modules/@openchamber/web/build/server/built-in-extensions')
     : undefined,

@@ -9,14 +9,14 @@
     "sourceMap": true,
     "inlineSources": true,
     "composite": true,
-    "rootDir": "src/server",
-    "outDir": "dist/server",
+    "rootDir": "src",
+    "outDir": "dist",
     "skipLibCheck": true,
     "preserveSymlinks": true,
     "erasableSyntaxOnly": true,
     "types": ["node"]
   },
-  "include": ["src/server/**/*.ts"],
+  "include": ["src/server/**/*.ts", "src/shared/**/*.ts"],
   "exclude": [
     "**/*.test.*",
     "**/*.spec.*",

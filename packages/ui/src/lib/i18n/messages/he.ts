@@ -8,6 +8,7 @@ import { projectKnowledgeI18n } from './project-knowledge.i18n';
 import { linearPanelI18n } from './linear-panel.i18n';
 import { routingI18n } from './routing.i18n';
 import { quickPushI18n } from '@maduoduo/assets/i18n/quick-push.i18n';
+import { customerModelsI18n } from '@maduoduo/assets/i18n/customer-models.i18n';
 import { conflictManagerI18n } from '@maduoduo/assets/i18n/conflict-manager.i18n';
 import { pluginPanelI18n } from './plugin-panel.i18n';
 import { surfacePanelI18n } from './surface-panel.i18n';
@@ -4063,6 +4064,7 @@ export const dict = {
   ...linearPanelI18n.he,
   ...routingI18n.he,
   ...quickPushI18n.he,
+  ...customerModelsI18n.he,
   ...conflictManagerI18n.he,
   ...pluginPanelI18n.he,
   ...surfacePanelI18n.he,

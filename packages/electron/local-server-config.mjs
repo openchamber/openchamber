@@ -1,6 +1,7 @@
 import net from 'node:net';
 import { z } from 'zod';
 import { assignInjectedEnv } from '@openchamber/web/server/lib/injected-env.js';
+import { readMaduoduoBuildProfileId } from './maduoduo-build-profile.mjs';
 
 export const DEFAULT_DESKTOP_PORT = 57123;
 export const LOOPBACK_BIND_HOST = '127.0.0.1';
@@ -64,7 +65,7 @@ export const lanBlockedWarning = (reason) => (
       : null
 );
 
-export const applyLocalServerEnv = (env, config, { distDir, registryId, opencodeCwd }) => {
+export const applyLocalServerEnv = (env, config, { distDir, registryId, opencodeCwd, isPackaged = true }) => {
   if (!config.lanBlockedReason) delete env.OPENCHAMBER_DESKTOP_LAN_ACCESS_BLOCKED_REASON;
   if (!config.uiPassword) delete env.OPENCHAMBER_UI_PASSWORD;
   assignInjectedEnv(env, {
@@ -78,6 +79,10 @@ export const applyLocalServerEnv = (env, config, { distDir, registryId, opencode
     OPENCHAMBER_DESKTOP_NOTIFY: 'true',
     OPENCHAMBER_UI_PASSWORD: config.uiPassword ?? undefined,
     OPENCHAMBER_SKIP_API_COMPRESSION: env.OPENCHAMBER_SKIP_API_COMPRESSION || 'true',
+    MADUODUO_BUILD_PROFILE: readMaduoduoBuildProfileId({
+      webDistDir: distDir,
+      isPackaged,
+    }),
     NO_PROXY: env.NO_PROXY || 'localhost,127.0.0.1',
     no_proxy: env.no_proxy || 'localhost,127.0.0.1',
   });
