@@ -162,6 +162,7 @@ export function useComposerControls({
                 effectiveDirectory,
                 refreshLock: async (directory) => {
                     await usePermissionHookStore.getState().refresh(directory, { force: true });
+                    // Returns null on a runtime switch; onUnlocked re-checks runtimeKey before cycling.
                     if (runtimeKey !== getRuntimeKey()) return null;
                     return selectPermissionModesLock(directory)(usePermissionHookStore.getState());
                 },
