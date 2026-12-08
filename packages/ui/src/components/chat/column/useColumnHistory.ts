@@ -98,7 +98,7 @@ export const useColumnHistory = ({
     }, [handleHistoryScroll, scrollNode]);
 
     const resumeToLatestInstant = React.useCallback(() => {
-        goToBottom('instant');
+        goToBottom('instant', { takeViewport: true });
     }, [goToBottom]);
 
     const showLoadOlderButton = timelineController.historySignals.canLoadEarlier && nearContentStart;

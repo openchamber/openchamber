@@ -51,6 +51,7 @@ import {
     isFollowReleaseKey,
     isMiddleButtonPan,
     nestedScrollableConsumesWheelUp,
+    dispatchNavigationRelease,
     onFrameScroll,
     dispatchPageWaiting,
     findWaitingPage,
@@ -309,7 +310,10 @@ export const useChatTimelineScroll = ({
     }, [clearGoToBottomReasserts, resumeFollow]);
 
     const goToBottom = React.useCallback<UseChatTimelineScrollResult['goToBottom']>((mode = 'instant', options) => {
-        if (options?.takeViewport) takeViewport();
+        if (options?.takeViewport) {
+            takeViewport();
+            if (scrollRef.current) dispatchNavigationRelease(scrollRef.current);
+        }
         jumpToEnd(mode, !isLiveFollowActive());
     }, [isLiveFollowActive, jumpToEnd, takeViewport]);
 
