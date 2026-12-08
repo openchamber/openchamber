@@ -17,6 +17,8 @@ import { createDispatchOutboxStore, DISPATCH_OUTBOX_HINT } from '../node-self/ou
 import type { OutboxEntry } from '../node-self/outbox.js';
 import { createNodeProjectsReader } from '../node-self/projects.js';
 import type { NodeProject } from '../node-self/projects.js';
+import { registerNodeWorkflowAgents } from '../node-self/workflow-agents.js';
+import type { NodeWorkflowAgentsOptions } from '../node-self/workflow-agents.js';
 import { registerNodeSelfRoutes } from '../node-self/routes.js';
 import type { HubCaller } from '../node-self/routes.js';
 import { createSlotReservations } from '../node-self/slots.js';
@@ -167,7 +169,6 @@ export const writeOutboxEntry = (entry: OutboxEntry) => {
   const outbox = machineOutbox();
   return outbox ? outbox.write(entry) : Promise.reject(new Error('The outbox for other machines is not ready yet'));
 };
-export const reserveAgentSlot = () => machineWork.reserveSlot();
 
 let workflowAgentResults: WorkflowAgentResults | null = null;
 export const setWorkflowAgentResultHandler = (handler: WorkflowAgentResults | null) => { workflowAgentResults = handler; };
@@ -234,7 +235,8 @@ export interface MachinesExtension {
   hiddenSources?: readonly string[];
 }
 
-export function createMachinesRuntime<Settings>({ dataDir, version, readSettings, readSessionStates, openCodeClient, getServerId, getRelayIdentity, authenticateClientToken, readSessionMetadata, updateSessionMetadata, globalEventHub, broadcastUiEvent, publishedStatus, seedPendingRequests = () => undefined, isSpaceSessionId = () => false, buildOpenCodeUrl, getOpenCodeAuthHeaders, isSessionArchived = () => false, writeSlotSetting = async () => { throw new Error('This server cannot change its agent slots'); }, updateSettings = async () => { throw new Error('This server cannot register projects'); }, desktopForward = null, extend }: {
+export function createMachinesRuntime<Settings>({ dataDir, pendingWorkflowNodes, version, readSettings, readSessionStates, openCodeClient, getServerId, getRelayIdentity, authenticateClientToken, readSessionMetadata, updateSessionMetadata, globalEventHub, broadcastUiEvent, publishedStatus, seedPendingRequests = () => undefined, isSpaceSessionId = () => false, buildOpenCodeUrl, getOpenCodeAuthHeaders, isSessionArchived = () => false, writeSlotSetting = async () => { throw new Error('This server cannot change its agent slots'); }, updateSettings = async () => { throw new Error('This server cannot register projects'); }, desktopForward = null, extend }: {
+  pendingWorkflowNodes?: () => Promise<Set<string>>;
   updateSettings?: UpdateSettingsFromDisk;
   desktopForward?: DesktopForward | null;
   isSpaceSessionId?: (sessionId: string) => boolean;
@@ -338,6 +340,7 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
     readIdentity: async (projectDirectory) => repositoryIdentityOfRemotes(await getRemotes(projectDirectory)),
   });
   const outboxReader = createOutboxReader({
+    pendingWorkflowNodes,
     host,
     delegations,
     callJson: delegation.callJson,
@@ -534,7 +537,9 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
     return { target: { kind: 'node' as const, nodeId: first.node.id, name: first.node.name }, directory: folder ? nodeKeyOf(first.node.id, folder.directory) : null, passed };
   };
 
-  const registerRoutes = (app: Application, express: ExpressFactory, tunnelScope: { classifyRequestScope: (req: Request) => string }) => {
+  let workflowAgents: ReturnType<typeof registerNodeWorkflowAgents> | undefined;
+  const registerRoutes = (app: Application, express: ExpressFactory, tunnelScope: { classifyRequestScope: (req: Request) => string }, workflow: Pick<NodeWorkflowAgentsOptions, 'sessions' | 'schemaEnabled' | 'holdAnswer'>) => {
+    workflowAgents = registerNodeWorkflowAgents(app, { ...workflow, dataDir, hubOf: hubCallerOf, outbox: () => outbox, reserveSlot });
     registerNodeSelfRoutes(app, { readStatus: status.read, readProjects: projects, isActiveClientToken: async (token, req) => Boolean(await authenticateClientToken(token, req)), hubOf: hubCallerOf, outbox, writeSlotSetting });
     registerNodesRoutes(app, {
       express,
@@ -559,6 +564,7 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
     extension?.close?.();
     setHubIdentifier(null);
     attachMachineAgentPort(null);
+    workflowAgents?.close();
     outboxReader.close();
     previews.closeAll();
     closeSockets();

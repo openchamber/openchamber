@@ -5,6 +5,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { createOutboxReader } from '../nodes/outbox-reader.js';
 import { workflowAgentResults } from '../nodes/workflow-agents.js';
+import { createNodeWorkflowAgents } from '../node-self/workflow-agents.js';
+import { createDispatchOutboxStore } from '../node-self/outbox.js';
 import { OpenChamberControlError } from '../openchamber-control/error.js';
 import { readAgentOptions } from './agent-call.js';
 import { createLimiter } from './limiter.js';
@@ -231,7 +233,7 @@ describe('workflow agent router', () => {
   });
 });
 
-const setupRun = async (machine, dataDir, { fsPromises = fs, maxConcurrentAgents, maxAgentsPerRun, local = fakeLocal(), slotRetryMs } = {}) => {
+const setupRun = async (machine, dataDir, { fsPromises = fs, maxConcurrentAgents, maxAgentsPerRun, local = fakeLocal(), slotRetryMs, rearmMs } = {}) => {
   const store = createWorkflowRunStore({ fsPromises, path, dataDir });
   const saves = [];
   const save = store.save;
@@ -246,7 +248,7 @@ const setupRun = async (machine, dataDir, { fsPromises = fs, maxConcurrentAgents
   };
   const reported = deferred();
   const reports = [];
-  const router = createWorkflowAgentRouter({ local, machines: () => machine.port, slotRetryMs });
+  const router = createWorkflowAgentRouter({ local, machines: () => machine.port, slotRetryMs, rearmMs });
   const runtime = createWorkflowRuntime({
     store,
     agentSessions: router,
@@ -297,6 +299,46 @@ const startRemoteRun = async (machine, { script = remoteScript, ...options } = {
 const readRunFile = async (dataDir, runId) => JSON.parse(await fs.readFile(path.join(dataDir, 'workflow-runs', `${runId}.json`), 'utf8'));
 
 describe('workflow agent results from a machine', () => {
+  it('keeps an offline turn pending and returns null with a reason after the machine confirms its session is gone', async () => {
+    const machine = fakeMachine();
+    const dataDir = await newDataDirectory();
+    const outbox = createDispatchOutboxStore({ dataDir });
+    const node = createNodeWorkflowAgents({
+      dataDir, outbox: () => outbox,
+      sessions: { sessionGone: async () => true, readUsage: async () => null },
+    });
+    const offline = deferred();
+    let online = false;
+    const call = machine.port.call;
+    machine.port.call = async (id, request) => {
+      if (request.action !== 'workflow-agent.attach') return call(id, request);
+      if (online) return node.execute(request, { hub: 'hub-server-id', hubLabel: 'hub' });
+      offline.resolve();
+      throw new Error('Relay disconnected');
+    };
+    const { first, runId } = await startRemoteRun(machine, { rearmMs: 10 });
+    await offline.promise;
+    expect((await first.store.get(runId)).agents[0].state).toBe('running');
+    const reader = createOutboxReader({
+      host: { known: async () => [NODE] }, delegations: { load: async () => {} },
+      callJson: async (_, request) => request.method === 'GET' ? outbox.page('hub-server-id', null) : { acknowledged: await outbox.ack('hub-server-id', request.body.ids) },
+      deliver: workflowAgentResults(first.runtime.receiveAgentTurn),
+    });
+    machine.port.drain = (id) => { void reader.drain(id); };
+    online = true;
+    try {
+      await first.reported;
+      expect(await first.store.get(runId)).toMatchObject({
+        result: null, agents: [{ state: 'failed' }],
+        logs: expect.arrayContaining([{ at: expect.any(Number), message: expect.stringMatching(/failed: Session ses_m1 no longer exists/) }]),
+      });
+    } finally {
+      await reader.drain(NODE.id);
+      reader.close();
+      node.close();
+      await first.store.flush();
+    }
+  });
   it('leaves a receipt whose write failed for the next delivery to write', async () => {
     let fail = false;
     const rename = async (from, to) => {
@@ -325,6 +367,7 @@ describe('workflow agent results from a machine', () => {
     const acks = [];
     let failAck = true;
     const reader = createOutboxReader({
+      pendingWorkflowNodes: first.runtime.pendingWorkflowNodes,
       host: { known: async () => [NODE], reachOf: () => 'online', want: () => undefined },
       delegations: { openFor: () => [], pendingCloses: () => [], close: async () => undefined, load: async () => undefined },
       callJson: async (_nodeId, request) => {
@@ -344,7 +387,7 @@ describe('workflow agent results from a machine', () => {
     });
     closers.push(() => reader.close());
 
-    await reader.drain(NODE.id);
+    await reader.sweep();
     expect(acks).toEqual([{ ids: [entry.id], stored: 'ses_m1:' }]);
     acks.length = 0;
     const again = createOutboxReader({
@@ -536,14 +579,15 @@ describe('placement in a workflow run', () => {
     const restarted = await setupRun(machine, dataDir);
     await restarted.runtime.start();
     const prompted = restarted.savedWhen((run) => run.agents[0]?.afterIdleId === 'idle_1');
-    await restarted.runtime.resumeInterrupted();
-    await prompted;
-    const calls = machine.calls.filter(({ action }) => action === 'workflow-agent.follow-up');
-    expect(calls.map(({ input }) => input)).toEqual([correction, correction]);
     const outcome = outboxEntry(runId, agentKey);
     outcome.id = 'msg_abcdef0123456789abcdef0123456789abcdef01';
     outcome.metadata.outcome.turn = 'ses_m1:idle_1';
     outcome.metadata.outcome.requestId = correction.requestId;
+    await expect(workflowAgentResults(restarted.runtime.receiveAgentTurn)(outcome, NODE)).resolves.toBe('skipped');
+    await restarted.runtime.resumeInterrupted();
+    await prompted;
+    const calls = machine.calls.filter(({ action }) => action === 'workflow-agent.follow-up');
+    expect(calls.map(({ input }) => input)).toEqual([correction, correction]);
     await workflowAgentResults(restarted.runtime.receiveAgentTurn)(outcome, NODE);
     await workflowAgentResults(restarted.runtime.receiveAgentTurn)(invalid, NODE);
     await restarted.reported;

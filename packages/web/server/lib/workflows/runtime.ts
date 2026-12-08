@@ -274,6 +274,20 @@ export const createWorkflowRuntime = ({
     };
   };
 
+  const pendingWorkflowNodes = async () => {
+    const nodes = new Set<string>();
+    for (const runId of active.keys()) {
+      const run = await store.get(runId);
+      if (!run) continue;
+      for (const agent of run.agents) {
+        if (agent.state !== 'running' && agent.state !== 'queued') continue;
+        const machine = parseNodeKey(agentDirectory(run, agent));
+        if (machine) nodes.add(machine.nodeId);
+      }
+    }
+    return nodes;
+  };
+
   const receiveAgentTurn = async ({ runId, agentKey, nodeId, requestId, turn, outcome, usage }: DeliveredTurn) => {
     const run = isWorkflowRunId(runId) ? await store.get(runId) : null;
     const record = run?.agents.find((agent) => agent.key === agentKey);
@@ -716,5 +730,5 @@ export const createWorkflowRuntime = ({
     }
   };
 
-  return { executeAction, approve, decline, stop, resume, answer: answerQuestion, holdAnswer, receiveAgentTurn, remove, list, listByDirectory, listSaved, startSaved, startTriggered, rerun, openTriggeredRuns, saved, detail, agentDetail, start, deliverPending, resumeInterrupted, hasLiveRun: () => active.size > 0, shutdown: engine.shutdown };
+  return { executeAction, approve, decline, stop, resume, answer: answerQuestion, holdAnswer, receiveAgentTurn, pendingWorkflowNodes, remove, list, listByDirectory, listSaved, startSaved, startTriggered, rerun, openTriggeredRuns, saved, detail, agentDetail, start, deliverPending, resumeInterrupted, hasLiveRun: () => active.size > 0, shutdown: engine.shutdown };
 };

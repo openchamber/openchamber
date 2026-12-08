@@ -70,7 +70,7 @@ const promptedSchema = z.object({ afterIdleId: z.string().nullable() });
 const usageAnswerSchema = z.object({ gone: z.boolean(), read: turnUsageSchema });
 const ADMISSION_REFUSALS = new Set([
   'no_free_slot', 'workflow_schema_unavailable', 'invalid_workflow_model', 'invalid_request', 'no_transit',
-  'hub_only', 'node_refused', 'node_removed', 'refused_by_policy', 'enterprise_mode',
+  'hub_only', 'node_refused', 'node_removed', 'refused_by_policy', 'enterprise_mode', 'workflow_session_gone',
 ]);
 
 const addressOf = ({ runId, agentKey, schema }: { runId?: string | undefined; agentKey?: string | undefined; schema?: WorkflowSchema | undefined }, directory: string) => {

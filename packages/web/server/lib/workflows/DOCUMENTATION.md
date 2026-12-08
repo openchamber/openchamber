@@ -229,7 +229,11 @@ saved turn that matches its session and idle record. If that result arrived
 before the start response, repeating the admission recovers the receipt it
 needs to match. While it
 waits, the router asks the machine to follow the turn again and collects the
-outbox every minute, so a machine restart or a lost hint costs a minute.
+outbox every minute, including machines with only workflow placements. The hub
+leaves a declined entry in the outbox and retries it after recovering the
+admission receipt. On reattach, a machine that confirms the session is gone
+writes a failed turn under the same outbox ID. An already saved result wins;
+a disconnected machine stays pending.
 
 Every machine agent starts with `requireSlot`. A machine with no free slot
 answers `no_free_slot`; the router then tries the next Auto candidate, and
@@ -250,9 +254,6 @@ Known residuals (double faults this code does not cover):
   agent admitted in that window runs its turn to the end.
 - A cancellation that reaches the machine before the start it cancels
   (reordered requests) does not prevent that start.
-- A schema correction whose turn ends before the hub saved its admission
-  receipt, followed by a hub restart, waits for a turn the machine already
-  reported.
 - A machine crash in the moment between OpenCode forking a session and the
   machine saving the fork's id leaves an unused fork; the retry forks again.
 - Parallel machine agents check the run's start budget before placement, so

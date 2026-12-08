@@ -286,7 +286,7 @@ Known residuals of delegation, each needing two faults or a narrow race:
 - A child deleted on the machine whose 404 the hub sees before it drains the final result: the delegation closes, and the result waits on the machine until the next drain of that machine.
 - A machine renamed between a delivery and its lost ack: the repeated delivery keeps the old name in the parent.
 - **Workflow agents** (`workflow-agents.ts`). The port the workflow router (`../workflows/machine-agents.ts`) uses: `candidates` resolves a target to a placement on a machine (the folder matched as for a session, Auto through `autoCandidates`, `null` for this computer), and answers an empty list while every candidate that fits is out of slots so the run waits; `call` posts `{ action, input }` to the machine's `/api/openchamber/node/workflow-agent`; `drain` collects its outbox. `workflowAgentResults` is the handler `../../runtime.ts` sets with `setWorkflowAgentResultHandler`: it reads the turn from the entry and answers only after the run has saved it. Unlike a session, every workflow agent on a machine takes a slot, since a run fans out many agents at once and the slot is what keeps them from overfilling the machine.
-- Small named hooks for the later steps: `writeOutboxEntry` and `reserveAgentSlot` (machine side), `setWorkflowAgentResultHandler` (hub side), `setSatelliteHooks({ stateOf })` (Auto).
+- Small named hooks for the later steps: `writeOutboxEntry` (machine side), `setWorkflowAgentResultHandler` (hub side), `setSatelliteHooks({ stateOf })` (Auto).
 
 ## Decisions
 

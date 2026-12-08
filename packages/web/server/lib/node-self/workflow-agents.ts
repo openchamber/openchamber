@@ -7,6 +7,7 @@ import { capAnswerText } from '../dispatch-results/result-text.js';
 import { NO_TRANSIT } from '../nodes/no-transit.js';
 import { isSpaceKey, isUnderNodesRoot } from '../nodes/paths.js';
 import { OpenChamberControlError } from '../openchamber-control/error.js';
+import { isSessionNotFound } from '../openchamber-sessions/session-metadata-store.js';
 import type { Application, Request } from '../shared/http-contracts.js';
 import { WORKFLOW_PARKED, WorkflowAgentStopped } from '../workflows/agent-session.js';
 import type { AnswerSlot, PromptAdmission, WorkflowAgentSessions, WorkflowSchema, WorkflowTurnOutcome } from '../workflows/contracts.js';
@@ -66,6 +67,7 @@ const cancelledAdmission = () => new OpenChamberControlError('The hub cancelled 
 export function createNodeWorkflowAgents({ dataDir, sessions, holdAnswer, outbox, reserveSlot, schemaEnabled, now = Date.now, logger = console }: NodeWorkflowAgentsOptions) {
   const armed = new Map<string, AbortController>();
   const controllers = new Set<AbortController>();
+  const lifetime = new AbortController();
   const admitting = new Map<string, { ready: Promise<AdmissionReceipt>; controller: AbortController }>();
 
   const holdSchemaAnswer = (sessionId: string, schema: WorkflowSchema | undefined, file: TurnFile | null) => {
@@ -147,6 +149,7 @@ export function createNodeWorkflowAgents({ dataDir, sessions, holdAnswer, outbox
   });
 
   const watchTurn = (turn: Turn, receipt: AdmissionReceipt, file: TurnFile | null) => {
+    if (lifetime.signal.aborted) throw new WorkflowAgentStopped();
     if (armed.has(watchKey(turn.hub, receipt.sessionId, receipt.afterIdleId))) return;
     const signal = controller();
     const release = holdSchemaAnswer(receipt.sessionId, turn.schema, file);
@@ -217,6 +220,9 @@ export function createNodeWorkflowAgents({ dataDir, sessions, holdAnswer, outbox
       reservation?.release();
       controllers.delete(signal);
       if (signal.signal.aborted) throw cancelledAdmission();
+      if (request.action === 'workflow-agent.follow-up' && isSessionNotFound(error)) {
+        throw new OpenChamberControlError(`Session ${request.input.sessionId} no longer exists on the machine`, 404, { code: 'workflow_session_gone' });
+      }
       throw error;
     }
   };
@@ -232,8 +238,19 @@ export function createNodeWorkflowAgents({ dataDir, sessions, holdAnswer, outbox
   };
 
   const attach = async (input: AttachInput, caller: HubCaller) => {
+    const gone = await sessions.sessionGone({ directory: input.directory, sessionId: input.sessionId, signal: lifetime.signal });
     const file = input.requestId ? await openMachineWorkflowTurn(dataDir, storageKey(caller.hub, input.requestId)) : null;
     const turn: Turn = { hub: caller.hub, runId: input.runId, agentKey: input.agentKey, directory: input.directory, title: '', schema: input.schema, requestId: input.requestId };
+    if (lifetime.signal.aborted) throw new WorkflowAgentStopped();
+    if (gone) {
+      const key = agentTurnKey(input.sessionId, input.afterIdleId);
+      const answer = file?.saved?.answer;
+      const outcome = failure(new Error(`Session ${input.sessionId} no longer exists on the machine`));
+      if (answer) outcome.answer = answer;
+      await report(turn, input.sessionId, key, outcome);
+      armed.get(watchKey(caller.hub, input.sessionId, input.afterIdleId))?.abort(WORKFLOW_PARKED);
+      return { armed: false };
+    }
     watchTurn(turn, input, file);
     return { armed: true };
   };
@@ -260,6 +277,7 @@ export function createNodeWorkflowAgents({ dataDir, sessions, holdAnswer, outbox
   };
 
   const execute = async (request: AgentRequest, caller: HubCaller): Promise<object> => {
+    if (lifetime.signal.aborted) throw new WorkflowAgentStopped();
     const directory = request.input.directory.trim();
     if (isUnderNodesRoot(directory) || isSpaceKey(directory)) {
       throw new OpenChamberControlError(NO_TRANSIT.message, NO_TRANSIT.status, { code: NO_TRANSIT.code });
@@ -278,6 +296,7 @@ export function createNodeWorkflowAgents({ dataDir, sessions, holdAnswer, outbox
   };
 
   const close = () => {
+    lifetime.abort(WORKFLOW_PARKED);
     for (const pending of admitting.values()) pending.controller.abort(WORKFLOW_PARKED);
     for (const each of controllers) each.abort(WORKFLOW_PARKED);
     controllers.clear();

@@ -32,11 +32,10 @@ const deliveredTurnOf = (entry: OutboxEntry, nodeId: string): DeliveredTurn | nu
 export const workflowAgentResults = (receive: (turn: DeliveredTurn) => Promise<boolean>): WorkflowAgentResults => async (entry, node) => {
   const delivered = deliveredTurnOf(entry, node.id);
   if (!delivered) {
-    console.warn(`[nodes] dropped a workflow agent result from ${node.name} that this hub does not read`);
-    return 'delivered';
+    console.warn(`[nodes] could not read workflow agent result ${entry.id} from ${node.name}`);
+    return 'skipped';
   }
-  await receive(delivered);
-  return 'delivered';
+  return await receive(delivered) ? 'delivered' : 'skipped';
 };
 
 type SlotsHolder = { slots: { total: number; busy: number; free: number } };

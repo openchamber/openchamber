@@ -7,7 +7,7 @@ import request from 'supertest';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { createWorkflowAgentSessions } from '../workflows/agent-session.js';
-import { MACHINE_AGENT_PATH, machineAgentRequestSchema } from '../workflows/machine-agents.js';
+import { createWorkflowAgentRouter, MACHINE_AGENT_PATH, machineAgentRequestSchema } from '../workflows/machine-agents.js';
 import { createWorkflowRuntime } from '../workflows/runtime.js';
 import { createWorkflowRunStore } from '../workflows/store.js';
 import { createDispatchOutboxStore } from './outbox.js';
@@ -81,6 +81,40 @@ const setup = async ({ dataDir, reserveSlot, schemaEnabled = async () => true, r
 const startRequest = machineAgentRequestSchema.parse({ action: 'workflow-agent.start', input: { runId: 'wf_run0000000001', agentKey: 'key1', requestId: 'request1', directory: '/home/u/project', title: 'Check', text: 'go', schema: { type: 'object' }, requireSlot: true } });
 
 describe('workflow agents run for a hub', () => {
+  it('does not start another watcher when a session check finishes after node shutdown', async () => {
+    const { agents, options, calls, written } = await setup();
+    const probing = deferred();
+    const result = deferred();
+    options.sessions.sessionGone = () => { probing.resolve(); return result.promise; };
+    const attached = agents.execute({ action: 'workflow-agent.attach', input: { ...startRequest.input, sessionId: 'ses_1', afterIdleId: null } }, HUB);
+    await probing.promise;
+    agents.close();
+    result.resolve(false);
+    await expect(attached).rejects.toThrow();
+    expect(calls).toEqual([]);
+    expect(written).toEqual([]);
+  });
+  it.each([false, true])('reports a vanished session and preserves any accepted answer: %s', async (accepted) => {
+    const { agents, options, written, workflow } = await setup();
+    const receipt = await agents.execute(startRequest, HUB);
+    if (accepted) await workflow.executeAction('workflow.answer', { answer: { ok: true } }, { sessionId: receipt.sessionId });
+    options.sessions.sessionGone = async () => true;
+    await agents.execute({ action: 'workflow-agent.attach', input: { ...startRequest.input, ...receipt } }, HUB);
+    expect(written).toMatchObject([{ metadata: { state: 'error', outcome: { errorMessage: expect.stringContaining('ses_1') } } }]);
+    expect(written[0].metadata.outcome.answer).toEqual(accepted ? { value: { ok: true } } : undefined);
+    agents.close();
+  });
+
+  it('stops retrying a correction when OpenCode says its session is gone before admission', async () => {
+    const { agents, options } = await setup();
+    options.sessions.followUp = async () => { throw Object.assign(new Error('Session not found'), { _tag: 'SessionNotFoundError' }); };
+    const router = createWorkflowAgentRouter({ local: options.sessions, machines: () => ({ call: (_, request) => agents.execute(request, HUB) }) });
+    const signal = AbortSignal.timeout(1000);
+    await expect(router.followUp({
+      ...startRequest.input, directory: '/nodes/a1b2c3d4e5f6/home/u/project', sessionId: 'ses_1', signal,
+    })).rejects.toMatchObject({ code: 'workflow_session_gone' });
+    agents.close();
+  });
   it('keeps a large workflow answer and later results deliverable on the same outbox page', async () => {
     const { options, dataDir, turnEnds } = await setup();
     const wrote = deferred();
