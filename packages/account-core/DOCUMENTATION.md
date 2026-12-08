@@ -28,6 +28,13 @@ It also owns the key ceremonies and the key runtime both the server and the phon
 
 ## Decisions
 
+### Why the workspace install builds account-core
+
+The UI and server import the package's compiled entry point. The root
+`postinstall` builds it so tests and dev servers can run from a fresh checkout.
+The production server build also compiles it before vendoring the output,
+which lets Docker install dependencies with `--ignore-scripts`.
+
 ### Why the package entry lists its exports
 
 `src/index.ts` lists the symbols consumers import and the types their generated
