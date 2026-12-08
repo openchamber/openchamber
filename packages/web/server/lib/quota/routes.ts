@@ -4,6 +4,8 @@ import { importCursorCredential, validateCursorCredential } from './providers/cu
 import { fetchExeDevUsage } from './providers/exe-dev.js';
 import { aliases as zaiAliases, giftResetTypes as zaiGiftResetTypes, useZaiGiftReset } from './providers/zai.js';
 import { asNonEmptyString } from '../shared/guards.js';
+import { ENTERPRISE_MODE_ERROR, isEnterpriseMode } from '../enterprise-mode.js';
+import { isHubRequest } from '../upstreams/own-origin.js';
 import { fetchQuota as fetchZenmuxQuota } from './providers/zenmux.js';
 import { listExtensionQuotaProviders } from './extension-registry.js';
 import { QuotaRouteError } from './route-error.js';
@@ -81,6 +83,11 @@ const credentialError = (res: Response, cause: unknown) => res.status(400).json(
 });
 
 export function registerQuotaRoutes(app: Application, { getQuotaProviders }: QuotaRoutesDependencies) {
+  app.use('/api/quota/credentials', (req, res, next) => {
+    if (!isHubRequest(req)) return next();
+    res.status(403).json({ code: 'host_only_route', error: 'Set up usage credentials in OpenChamber on this machine itself.' });
+  });
+
   app.get('/api/quota/extensions', (_req, res) => {
     res.json({ extensions: listExtensionQuotaProviders() });
   });
@@ -158,6 +165,7 @@ export function registerQuotaRoutes(app: Application, { getQuotaProviders }: Quo
   });
 
   app.post('/api/quota/:providerId/gift-reset/use', express.json({ limit: '16kb' }), async (req, res) => {
+    if (isHubRequest(req) && isEnterpriseMode()) return res.status(403).json({ code: 'enterprise_mode', error: ENTERPRISE_MODE_ERROR });
     try {
       const providerId = req.params.providerId;
       if (!providerId || !zaiAliases.includes(providerId)) {

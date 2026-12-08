@@ -27,7 +27,7 @@ import {
   resolveGlobalSessionDirectory,
 } from '@/stores/useGlobalSessionsStore';
 import { createSessionLineage } from '@/stores/sessionLineage';
-import { refreshTrayQuotas, useQuotaStore } from '@/stores/useQuotaStore';
+import { quotaDropdownProviderIds, quotaScopeOf, refreshTrayQuotas, useQuotaStore } from '@/stores/useQuotaStore';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { formatWindowLabel, formatQuotaWindowValueLabel, quotaProviderList } from '@/lib/quota';
 import { formatMessage, useI18nStore } from '@/lib/i18n';
@@ -188,7 +188,10 @@ const resolveSessionSubtitle = (
 const buildUsage = (): TrayUsage => {
   const { dictionary } = useI18nStore.getState();
   const t = (key: Parameters<typeof formatMessage>[1], params?: Parameters<typeof formatMessage>[2]) => formatMessage(dictionary, key, params);
-  const { results, dropdownProviderIds, displayMode, extensionProviders } = useQuotaStore.getState();
+  const quotas = useQuotaStore.getState();
+  const { results, extensionProviders } = quotaScopeOf(quotas);
+  const dropdownProviderIds = quotaDropdownProviderIds(quotas);
+  const { displayMode } = quotas;
   const mode: TrayUsage['mode'] = displayMode === 'remaining' ? 'remaining' : 'usage';
   if (!dropdownProviderIds.length) return { mode, groups: [] };
 

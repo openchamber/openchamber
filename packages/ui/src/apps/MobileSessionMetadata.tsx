@@ -11,7 +11,8 @@ import { useUsageProviderGroups, type UsageProviderGroup } from '@/components/us
 import { cn } from '@/lib/utils';
 import { findLatestContextFill } from '@/stores/utils/tokenUtils';
 import { useConfigStore } from '@/stores/useConfigStore';
-import { useQuotaAutoRefresh, useQuotaStore } from '@/stores/useQuotaStore';
+import { useQuotaAutoRefresh, useQuotaDropdownProviderIds, useQuotaScope, useQuotaStore } from '@/stores/useQuotaStore';
+import { nodeIdOfLocation } from '@/lib/locations/location';
 import { useUIStore, type TimeFormatPreference } from '@/stores/useUIStore';
 import { useSelectionStore } from '@/sync/selection-store';
 import { useSessionMessages } from '@/sync/sync-context';
@@ -112,8 +113,9 @@ const SessionMetadataOverlay: React.FC<{
   usageGroups: UsageProviderGroup[];
   usageDisplayMode: 'usage' | 'remaining';
   isUsageLoading: boolean;
+  isUsageStale: boolean;
   timeFormatPreference: TimeFormatPreference;
-}> = ({ open, onClose, anchorRef, contextDisplay, usageGroups, usageDisplayMode, isUsageLoading, timeFormatPreference }) => {
+}> = ({ open, onClose, anchorRef, contextDisplay, usageGroups, usageDisplayMode, isUsageLoading, isUsageStale, timeFormatPreference }) => {
   const { t } = useI18n();
   const panelRef = React.useRef<HTMLDivElement>(null);
   const [shouldRender, setShouldRender] = React.useState(open);
@@ -245,6 +247,7 @@ const SessionMetadataOverlay: React.FC<{
             groups={usageGroups}
             displayMode={usageDisplayMode}
             isLoading={isUsageLoading}
+            stale={isUsageStale}
             timeFormatPreference={timeFormatPreference}
           />
         </div>
@@ -267,8 +270,9 @@ const MobileUsageLimits: React.FC<{
   groups: UsageProviderGroup[];
   displayMode: 'usage' | 'remaining';
   isLoading: boolean;
+  stale: boolean;
   timeFormatPreference: TimeFormatPreference;
-}> = ({ groups, displayMode, isLoading, timeFormatPreference }) => {
+}> = ({ groups, displayMode, isLoading, stale, timeFormatPreference }) => {
   const { t } = useI18n();
   const modeLabel = displayMode === 'remaining' ? t('header.services.remaining') : t('header.services.used');
 
@@ -293,7 +297,7 @@ const MobileUsageLimits: React.FC<{
         </span>
         <span className="inline-flex min-w-0 flex-1 items-center justify-end gap-1.5 typography-ui-label text-muted-foreground">
           {isLoading ? <Icon name="refresh" className="size-3.5 animate-spin" /> : null}
-          <span className="truncate">{modeLabel}</span>
+          <span className="truncate">{stale ? t('header.services.lastKnown') : modeLabel}</span>
         </span>
       </div>
 
@@ -333,12 +337,14 @@ export const MobileSessionMetadataButton = React.memo(function MobileSessionMeta
       [currentSessionId],
     ),
   );
-  const isQuotaLoading = useQuotaStore((state) => state.isLoading);
+  const quotaMachine = nodeIdOfLocation(effectiveDirectory);
+  const isQuotaLoading = useQuotaScope(quotaMachine, (scope) => scope.isLoading);
+  const isQuotaStale = useQuotaScope(quotaMachine, (scope) => scope.unavailable !== null);
   const quotaDisplayMode = useQuotaStore((state) => state.displayMode);
-  const dropdownProviderIds = useQuotaStore((state) => state.dropdownProviderIds);
+  const dropdownProviderIds = useQuotaDropdownProviderIds(quotaMachine);
   const timeFormatPreference = useUIStore((state) => state.timeFormatPreference);
 
-  useQuotaAutoRefresh(open);
+  useQuotaAutoRefresh(open, false, quotaMachine);
 
 
   React.useEffect(() => {
@@ -389,7 +395,7 @@ export const MobileSessionMetadataButton = React.memo(function MobileSessionMeta
     };
   }, [contextFill, contextLimit, isNewSessionDraftOpen]);
 
-  const usageGroups = useUsageProviderGroups();
+  const usageGroups = useUsageProviderGroups(quotaMachine);
 
   React.useEffect(() => {
     if (!open || usageGroups.length === 0) return;
@@ -421,6 +427,7 @@ export const MobileSessionMetadataButton = React.memo(function MobileSessionMeta
         usageGroups={usageGroups}
         usageDisplayMode={quotaDisplayMode}
         isUsageLoading={isQuotaLoading}
+        isUsageStale={isQuotaStale}
         timeFormatPreference={timeFormatPreference}
       />
     </>

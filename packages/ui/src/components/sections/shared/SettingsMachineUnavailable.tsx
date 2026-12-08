@@ -17,6 +17,11 @@ const COPY = {
   failed: { title: 'settings.machineUnavailable.failed.title', description: 'settings.machineUnavailable.failed.description' },
 } as const;
 
+const USAGE_DESCRIPTION: Partial<Record<MachineUnavailableReason, 'settings.machineUnavailable.outdated.usageDescription' | 'settings.machineUnavailable.forbidden.usageDescription'>> = {
+  outdated: 'settings.machineUnavailable.outdated.usageDescription',
+  forbidden: 'settings.machineUnavailable.forbidden.usageDescription',
+};
+
 export function SettingsMachineUnavailable({ area, machine, name, reason, onRetry }: {
   area: SettingsTargetArea;
   machine: string | null;
@@ -37,7 +42,7 @@ export function SettingsMachineUnavailable({ area, machine, name, reason, onRetr
           </span>
         )}
         title={<span role="status" className="font-medium">{reason === 'checkout' && !machine ? t('settings.machineUnavailable.checkout.titleLocal') : t(COPY[reason].title, { machine: name })}</span>}
-        description={t(COPY[reason].description, { machine: name })}
+        description={t((area === 'usage' ? USAGE_DESCRIPTION[reason] : undefined) ?? COPY[reason].description, { machine: name })}
         actions={(
           <>
             {machine && (reason === 'outdated' || reason === 'offline') && <MachineUpdateCall machineId={machine} />}

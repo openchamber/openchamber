@@ -6,7 +6,10 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Icon } from "@/components/icon/Icon";
 import { cn } from '@/lib/utils';
 import { resolveUsageTone } from '@/lib/quota';
-import { useQuotaAutoRefresh, useQuotaProviders, useQuotaStore } from '@/stores/useQuotaStore';
+import { useQuotaAutoRefresh, useQuotaProviders, useQuotaScope, useQuotaStore } from '@/stores/useQuotaStore';
+import { isVSCodeRuntime } from '@/lib/desktop';
+import { SettingsMachinePicker } from '@/components/sections/shared/SettingsTargetPicker';
+import { useUsageMachine } from './useUsageMachine';
 import { updateDesktopSettings } from '@/lib/persistence';
 import { useI18n } from '@/lib/i18n';
 import { SETTINGS_SECTION_TITLE_CLASS } from '@/components/sections/shared/SettingsSection';
@@ -28,15 +31,16 @@ const getUsagePercent = (usage: { windows?: Record<string, { usedPercent: number
 
 export const UsageSidebar: React.FC<UsageSidebarProps> = ({ onItemSelect }) => {
   const { t } = useI18n();
-  const results = useQuotaStore((state) => state.results);
+  const { machine, online } = useUsageMachine();
+  const results = useQuotaScope(machine, (scope) => scope.results);
   const selectedProviderId = useQuotaStore((state) => state.selectedProviderId);
   const setSelectedProvider = useQuotaStore((state) => state.setSelectedProvider);
   const fetchAllQuotas = useQuotaStore((state) => state.fetchAllQuotas);
-  const isLoading = useQuotaStore((state) => state.isLoading);
+  const isLoading = useQuotaScope(machine, (scope) => scope.isLoading);
   const usageDisplayMode = useQuotaStore((state) => state.displayMode);
   const setUsageDisplayMode = useQuotaStore((state) => state.setDisplayMode);
-  const providers = useQuotaProviders();
-  useQuotaAutoRefresh(true, true);
+  const providers = useQuotaProviders(machine);
+  useQuotaAutoRefresh(online, true, machine);
 
   const persistUsageSettings = React.useCallback(async (changes: { usageDisplayMode?: 'usage' | 'remaining'; usageDropdownProviders?: string[] }) => {
     try {
@@ -59,17 +63,20 @@ export const UsageSidebar: React.FC<UsageSidebarProps> = ({ onItemSelect }) => {
   return (
     <div className={cn('flex h-full flex-col', bgClass)}>
       <div className="border-b px-3 pt-4 pb-3">
-        <h2 className={`${SETTINGS_SECTION_TITLE_CLASS} mb-3`}>{t('settings.usage.sidebar.title')}</h2>
+        <div className="mb-3 flex min-w-0 items-center justify-between gap-2">
+          <h2 className={cn(SETTINGS_SECTION_TITLE_CLASS, 'shrink-0')}>{t('settings.usage.sidebar.title')}</h2>
+          {!isVSCodeRuntime() && <span className="flex min-w-0 typography-ui-label text-muted-foreground"><SettingsMachinePicker area="usage" /></span>}
+        </div>
         <div className="flex items-center justify-between gap-2">
           <span className="typography-meta text-muted-foreground">{t('settings.usage.sidebar.total', { count: providers.length })}</span>
           <div className="flex items-center gap-2">
             <Button size="sm"
               variant="ghost"
               className="h-7 w-7 px-0 text-muted-foreground"
-              onClick={() => fetchAllQuotas()}
+              onClick={() => fetchAllQuotas(machine)}
               aria-label={t('settings.usage.sidebar.actions.refreshAria')}
               title={t('settings.usage.sidebar.actions.refreshTitle')}
-              disabled={isLoading}
+              disabled={isLoading || !online}
             >
               <Icon name="refresh" className={cn('h-3.5 w-3.5', isLoading && 'animate-spin')} />
             </Button>

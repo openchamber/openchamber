@@ -34,14 +34,15 @@ afterAll(async () => {
 
 const { createRoot } = await import('react-dom/client');
 const { I18nProvider } = await import('@/lib/i18n');
-const { useQuotaStore } = await import('@/stores/useQuotaStore');
+const { quotaScopeKey, quotaScopeOf, useQuotaStore } = await import('@/stores/useQuotaStore');
 const { UsagePage } = await import('./UsagePage');
 
 test('attributes fallback Go meters and Console sign-in budgets to their own sources', async () => {
   const previous = useQuotaStore.getState();
   const fetchedAt = Date.now();
-  useQuotaStore.setState({
-    selectedProviderId: 'opencode-go',
+  useQuotaStore.setState({ selectedProviderId: 'opencode-go' });
+  useQuotaStore.setState((state) => ({ scopes: { ...state.scopes, [quotaScopeKey(null)]: {
+    ...quotaScopeOf(state),
     lastUpdated: fetchedAt,
     results: [{
       providerId: 'opencode-go',
@@ -67,7 +68,7 @@ test('attributes fallback Go meters and Console sign-in budgets to their own sou
         },
       },
     }],
-  });
+  } } }));
 
   const container = document.createElement('div');
   document.body.append(container);

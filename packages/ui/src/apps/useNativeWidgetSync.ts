@@ -7,7 +7,7 @@ import { formatTimeForPreference } from '@/lib/timeFormat';
 import type { Theme } from '@/types/theme';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
-import { useQuotaStore } from '@/stores/useQuotaStore';
+import { quotaDropdownProviderIds, quotaScopeOf, useQuotaStore } from '@/stores/useQuotaStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { useGlobalSessionStatusStore } from '@/sync/global-session-status';
 import { useSessionUIStore } from '@/sync/session-ui-store';
@@ -81,7 +81,8 @@ export const useNativeWidgetSync = ({ enabled }: { enabled: boolean }): void => 
 
     const write = async () => {
       const sessionsKnown = installed.sessions && useGlobalSessionsStore.getState().hasLoaded;
-      const quotas = useQuotaStore.getState();
+      const store = useQuotaStore.getState();
+      const quotas = { ...quotaScopeOf(store), displayMode: store.displayMode, selectedModels: store.selectedModels, dropdownProviderIds: quotaDropdownProviderIds(store) };
       const usageKnown = installed.usage && quotas.loadedRuntimeKey !== null;
       if (!sessionsKnown && !usageKnown) return;
       const time = (at: number) => formatTimeForPreference(at, timeFormatPreference);
@@ -111,12 +112,12 @@ export const useNativeWidgetSync = ({ enabled }: { enabled: boolean }): void => 
     };
 
     const refreshPlaced = async (): Promise<boolean> => {
-      const quotasBefore = useQuotaStore.getState().lastUpdated;
+      const quotasBefore = quotaScopeOf(useQuotaStore.getState()).lastUpdated;
       const [, sessions] = await Promise.allSettled([
         loadQuotas(true),
         installed.sessions ? useGlobalSessionsStore.getState().refreshSessionHead() : Promise.resolve(true),
       ]);
-      const quotasAfter = useQuotaStore.getState().lastUpdated;
+      const quotasAfter = quotaScopeOf(useQuotaStore.getState()).lastUpdated;
       const sessionsOk = sessions.status === 'fulfilled' && sessions.value;
       const quotasOk = !installed.usage || (quotasAfter !== null && quotasAfter !== quotasBefore);
       await write();
@@ -159,7 +160,7 @@ export const useNativeWidgetSync = ({ enabled }: { enabled: boolean }): void => 
     const onVisible = () => {
       if (document.visibilityState !== 'visible') return;
       void syncInstalled().then(() => {
-        const lastUpdated = useQuotaStore.getState().lastUpdated;
+        const lastUpdated = quotaScopeOf(useQuotaStore.getState()).lastUpdated;
         if (installed.usage && (lastUpdated === null || Date.now() - lastUpdated > QUOTA_STALE_MS)) {
           void loadQuotas(true).catch(() => undefined).finally(schedule);
         }

@@ -6,13 +6,16 @@ import { createJSONStorage } from 'zustand/middleware';
 import { I18nProvider } from '@/lib/i18n';
 import { getBackgroundNetworkState, runBackgroundNetworkTask } from '@/lib/background-network';
 import { useConfigStore } from '@/stores/useConfigStore';
-import { useQuotaStore } from '@/stores/useQuotaStore';
+import { quotaScopeKey, quotaScopeOf, useQuotaStore, type QuotaScope } from '@/stores/useQuotaStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { installHookTestDom } from '@/components/session/sidebar/test-utils/testDom';
 import type { ProviderResult } from '@/types';
 
 // Base UI reads the DOM environment when its module loads, so the section is
 // imported after a test installs its DOM, never at file load.
+const seedScope = (partial: Partial<QuotaScope>) => useQuotaStore.setState((state) => ({
+  scopes: { ...state.scopes, [quotaScopeKey(null)]: { ...quotaScopeOf(state), ...partial } },
+}));
 const loadUsageSection = async () => (await import('./WorkStatusUsageSection')).WorkStatusUsageSection;
 
 const mountUsage = () => {
@@ -61,8 +64,8 @@ test('the collapsed headline shows the compacted count the row shows', async () 
   const load = spyOn(useQuotaStore.getState(), 'ensureLoadedForRuntime').mockImplementation(async () => {});
   try {
     useConfigStore.setState({ currentProviderId: 'github-copilot' });
-    useQuotaStore.setState({
-      dropdownProviderIds: ['github-copilot'],
+    useQuotaStore.setState({ savedDropdownProviderIds: ['github-copilot'] });
+    seedScope({
       results: [{
         providerId: 'github-copilot',
         providerName: 'GitHub Copilot',
@@ -82,14 +85,14 @@ test('the collapsed headline shows the compacted count the row shows', async () 
         } } },
       }],
     });
-    await act(async () => root.render(<I18nProvider><WorkStatusUsageSection /></I18nProvider>));
+    await act(async () => root.render(<I18nProvider><WorkStatusUsageSection directory={null} /></I18nProvider>));
     const heading = container.querySelector('[data-work-status-heading]')?.textContent ?? '';
     expect(heading).toContain('AI Credits4.1K / 20K');
     expect(heading).not.toContain('used');
   } finally {
     await close();
     load.mockRestore();
-    useQuotaStore.setState({ dropdownProviderIds: previousQuota.dropdownProviderIds, results: previousQuota.results });
+    useQuotaStore.setState({ savedDropdownProviderIds: previousQuota.savedDropdownProviderIds, scopes: previousQuota.scopes });
     useConfigStore.setState({ currentProviderId: previousProvider });
   }
 });
@@ -149,8 +152,9 @@ test('provider folds are independent, remembered, and leave the active headline 
   try {
     useUIStore.setState({ workStatusExpandedSections: {} });
     useConfigStore.setState({ currentProviderId: 'openai' });
-    useQuotaStore.setState({ dropdownProviderIds, results, displayMode: 'usage' });
-    await act(async () => root.render(<I18nProvider><WorkStatusUsageSection visible={false} /></I18nProvider>));
+    useQuotaStore.setState({ savedDropdownProviderIds: dropdownProviderIds, displayMode: 'usage' });
+    seedScope({ results });
+    await act(async () => root.render(<I18nProvider><WorkStatusUsageSection visible={false} directory={null} /></I18nProvider>));
     await click(usage());
 
     const codexButton = provider('Codex');
@@ -209,10 +213,10 @@ test('provider folds are independent, remembered, and leave the active headline 
     expect(bodyFor(provider('Codex')).hidden).toBe(true);
     expect(bodyFor(provider('Claude')).hidden).toBe(false);
 
-    await act(async () => useQuotaStore.setState({ results: results.map((entry) => entry === codex ? { ...codex, usage: null } : entry) }));
+    await act(async () => seedScope({ results: results.map((entry) => entry === codex ? { ...codex, usage: null } : entry) }));
     expect(findProviderButton('Codex')).toBeUndefined();
     expect(container.textContent).toContain('CodexNo rate limits reported.');
-    await act(async () => useQuotaStore.setState({ results }));
+    await act(async () => seedScope({ results }));
     expect(bodyFor(provider('Codex')).hidden).toBe(true);
     expect(headline()).toBe('5-Hour42%');
   } finally {
@@ -243,7 +247,7 @@ test('initial visible usage waits for readiness, then runs ahead of queued backg
   });
   try {
     useConfigStore.setState({ isInitialized: false });
-    await act(async () => root.render(<I18nProvider><WorkStatusUsageSection /></I18nProvider>));
+    await act(async () => root.render(<I18nProvider><WorkStatusUsageSection directory={null} /></I18nProvider>));
     expect(load.mock.calls.length).toBe(0);
     await act(async () => useConfigStore.setState({ isInitialized: true }));
     expect(load.mock.calls.length).toBe(0);

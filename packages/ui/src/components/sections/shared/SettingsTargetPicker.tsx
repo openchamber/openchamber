@@ -25,7 +25,7 @@ export function SettingsTargetSelectionProvider({ children }: { children: React.
     if (area === 'library') {
       if (!await confirmReplacement() || !active()) return;
       useSkillsStore.setState({ selectedSkillName: null, skillDraft: null });
-    } else {
+    } else if (area === 'opencode') {
       useAgentsStore.setState({ selectedAgentName: null, agentDraft: null });
       useCommandsStore.setState({ selectedCommandName: null, commandDraft: null });
       useMcpConfigStore.setState({ selectedMcpName: null, mcpDraft: null });
@@ -53,9 +53,10 @@ function MachineLabel({ machine, name }: { machine: string | null; name: string 
 const PICKER_HINT_KEYS = {
   opencode: 'settings.view.nav.machinePickerHint',
   library: 'settings.view.nav.libraryMachinePickerHint',
+  usage: 'settings.usage.sidebar.machinePickerHint',
 } as const;
 
-function SettingsMachinePicker({ area }: { area: SettingsTargetArea }) {
+export function SettingsMachinePicker({ area }: { area: SettingsTargetArea }) {
   const { t } = useI18n();
   const { machine } = useSettingsTarget(area);
   const nodes = useMachines();

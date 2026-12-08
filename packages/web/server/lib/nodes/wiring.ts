@@ -482,6 +482,7 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
     },
     marksHub: (method, pathname) => admittedSessionOf(method, pathname) !== null || isMachineSignInRoute(method, pathname) || isProviderToggle(method, pathname)
       || /^\/api\/routing(?:\/|$)/i.test(pathname)
+      || /^\/api\/quota\/(?:credentials(?:\/|$)|[^/]+\/gift-reset(?:\/|$))/i.test(pathname)
       || /^\/api\/config\/plugins(?:\/|$)/i.test(pathname)
       || /^\/api\/(?:provider\/[^/]+\/source|config(?:\/mcp(?:\/[^/]+)?)?)\/?$/i.test(pathname),
   });

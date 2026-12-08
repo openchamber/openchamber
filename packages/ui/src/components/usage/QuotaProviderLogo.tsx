@@ -15,7 +15,9 @@ import { useQuotaStore } from '@/stores/useQuotaStore';
  */
 export const QuotaProviderLogo: React.FC<{ providerId: string; className?: string; tint?: boolean }> = ({ providerId, className, tint }) => {
   const extension = useQuotaStore((state) => (
-    isExtensionQuotaProviderId(providerId) ? state.extensionProviders.find((entry) => entry.id === providerId) ?? null : null
+    isExtensionQuotaProviderId(providerId)
+      ? Object.values(state.scopes).flatMap((scope) => scope.extensionProviders).find((entry) => entry.id === providerId) ?? null
+      : null
   ));
   const iconSrc = React.useMemo(
     () => (extension ? guestPackageIconSrc(extension.guestId, extension.icon, getRuntimeUrlResolver().authenticatedAsset) : undefined),

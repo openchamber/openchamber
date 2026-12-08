@@ -1,14 +1,41 @@
 import { createContext, useSyncExternalStore } from 'react';
 import { create } from 'zustand';
+import { z } from 'zod';
 import { locationOf } from '@/lib/locations/location';
 import { useNodesStore } from '@/lib/locations/nodes-store';
 import { captureRuntimeInstance, getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { useProjectsStore } from '@/stores/useProjectsStore';
+import { getSafeStorage } from '@/stores/utils/safeStorage';
 import { captureDraftGuard } from './draft-guard';
 
-export type SettingsTargetArea = 'opencode' | 'library';
+export type SettingsTargetArea = 'opencode' | 'library' | 'usage';
 type Choice = { runtime: string; machine: string | null; directory: string | null };
-const useChoice = create<Partial<Record<SettingsTargetArea, Choice>>>(() => ({}));
+
+const USAGE_TARGET_KEY = 'openchamber.settings.usageMachine.v1';
+const usageChoiceSchema = z.object({ runtime: z.string(), machine: z.string().regex(/^[0-9a-f]{12}$/) });
+
+const readUsageChoice = (): Choice | undefined => {
+  try {
+    const parsed = usageChoiceSchema.safeParse(JSON.parse(getSafeStorage().getItem(USAGE_TARGET_KEY) ?? 'null'));
+    return parsed.success ? { ...parsed.data, directory: null } : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+const writeUsageChoice = (choice: Choice) => {
+  try {
+    if (choice.machine) getSafeStorage().setItem(USAGE_TARGET_KEY, JSON.stringify({ runtime: choice.runtime, machine: choice.machine }));
+    else getSafeStorage().removeItem(USAGE_TARGET_KEY);
+  } catch {
+    return;
+  }
+};
+
+const useChoice = create<Partial<Record<SettingsTargetArea, Choice>>>(() => {
+  const usage = readUsageChoice();
+  return usage ? { usage } : {};
+});
 export const SettingsTargetSelection = createContext<((area: SettingsTargetArea, machine: string | null, directory: string | null) => void) | null>(null);
 export const SettingsTargetAreaContext = createContext<SettingsTargetArea>('opencode');
 
@@ -19,7 +46,9 @@ export function settingsTargetArea(group: string | undefined): SettingsTargetAre
 }
 
 export function selectSettingsTarget(area: SettingsTargetArea, machine: string | null, directory: string | null) {
-  useChoice.setState({ [area]: { runtime: getRuntimeKey(), machine, directory } });
+  const choice = { runtime: getRuntimeKey(), machine, directory };
+  useChoice.setState({ [area]: choice });
+  if (area === 'usage') writeUsageChoice(choice);
 }
 
 export function captureSettingsTarget(area: SettingsTargetArea) {

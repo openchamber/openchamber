@@ -7,7 +7,8 @@ import { useI18n } from '@/lib/i18n';
 import { QuotaProviderLogo } from '@/components/usage/QuotaProviderLogo';
 import { preloadProviderLogos } from '@/hooks/useProviderLogo';
 import { compactQuotaValueLabel, formatQuotaResetLabel, formatQuotaResetShort, formatQuotaWindowValueLabel, isExtensionQuotaProviderId } from '@/lib/quota';
-import { useQuotaAutoRefresh, useQuotaStore } from '@/stores/useQuotaStore';
+import { useQuotaAutoRefresh, useQuotaDropdownProviderIds, useQuotaScope, useQuotaStore, type QuotaMachine } from '@/stores/useQuotaStore';
+import { nodeIdOfLocation } from '@/lib/locations/location';
 import { useUIStore } from '@/stores/useUIStore';
 import { useUsageProviderGroups, type UsageProviderGroup } from '@/components/usage/usageGroups';
 import { UsageGiftResetButton } from '@/components/usage/UsageGiftResetButton';
@@ -59,18 +60,20 @@ const UsageProviderRows: React.FC<React.PropsWithChildren<{
   );
 };
 
-export const WorkStatusUsageSection: React.FC<{ visible?: boolean }> = ({ visible = true }) => {
+export const WorkStatusUsageSection: React.FC<{ visible?: boolean; directory: string | null }> = ({ visible = true, directory }) => {
   const { t } = useI18n();
-  const groups = useUsageProviderGroups();
+  const machine: QuotaMachine = nodeIdOfLocation(directory);
+  const groups = useUsageProviderGroups(machine);
   const displayMode = useQuotaStore((state) => state.displayMode);
-  const isLoading = useQuotaStore((state) => state.isLoading);
-  const loadedRuntimeKey = useQuotaStore((state) => state.loadedRuntimeKey);
-  const dropdownProviderIds = useQuotaStore((state) => state.dropdownProviderIds);
+  const isLoading = useQuotaScope(machine, (scope) => scope.isLoading);
+  const loadedRuntimeKey = useQuotaScope(machine, (scope) => scope.loadedRuntimeKey);
+  const stale = useQuotaScope(machine, (scope) => scope.unavailable !== null);
+  const dropdownProviderIds = useQuotaDropdownProviderIds(machine);
   const fetchQuotas = useQuotaStore((state) => state.fetchQuotas);
   const timeFormatPreference = useUIStore((state) => state.timeFormatPreference);
   const currentProviderId = useConfigStore((state) => state.currentProviderId);
 
-  useQuotaAutoRefresh(visible && (groups.length > 0 || loadedRuntimeKey === null));
+  useQuotaAutoRefresh(visible && (groups.length > 0 || loadedRuntimeKey === null), false, machine);
 
   React.useEffect(() => {
     if (groups.length === 0) return;
@@ -102,7 +105,7 @@ export const WorkStatusUsageSection: React.FC<{ visible?: boolean }> = ({ visibl
       icon="timer"
       summary={(
         <span className="flex min-w-0 items-center justify-end gap-1.5">
-          {headline && headlineMetric && headlineMetric !== '-' ? (
+          {stale ? t('header.services.lastKnown') : headline && headlineMetric && headlineMetric !== '-' ? (
             <>
               <span className="min-w-0 shrink-[9999] truncate">{headline.row.label}</span>
               <span className="min-w-0 truncate">
@@ -120,7 +123,7 @@ export const WorkStatusUsageSection: React.FC<{ visible?: boolean }> = ({ visibl
                 size="icon"
                 variant="ghost"
                 className="size-6 shrink-0 text-muted-foreground"
-                onClick={() => void fetchQuotas(dropdownProviderIds)}
+                onClick={() => void fetchQuotas(dropdownProviderIds, { machine })}
                 aria-label={t('settings.usage.sidebar.actions.refreshAria')}
                 disabled={isLoading}
               >
@@ -168,7 +171,7 @@ export const WorkStatusUsageSection: React.FC<{ visible?: boolean }> = ({ visibl
                 ) : undefined}
                 value={metricLabel === '-' ? undefined : (
                   <span className="inline-flex items-center gap-1">
-                    <UsageGiftResetButton window={row.window} providerId={group.providerId} />
+                    <UsageGiftResetButton window={row.window} providerId={group.providerId} machine={machine} />
                     <WorkStatusValue tone={usageValueTone(row.window)}>{shownMetric}</WorkStatusValue>
                   </span>
                 )}

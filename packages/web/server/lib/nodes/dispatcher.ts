@@ -10,10 +10,10 @@ import { bodyRouteOf, machinePathFor, translateBody, translateQuery } from './pa
 import { createAnswerRewriter, createLineRewriter } from './answer-rewriter.js';
 import type { AnswerPath } from './answer-rewriter.js';
 import { adaptSessionRecord, isUnderNodesRoot, keyOnNode, parseNodeKey, SESSION_ID_ROUTE } from './paths.js';
-import { classifyNodeRoute, INTERNAL_NODE_REFUSAL, machineReadPath, machineUpdatePath } from './policy.js';
+import { classifyNodeRoute, INTERNAL_NODE_REFUSAL, isQuotaRoute, machineReadPath, machineUpdatePath } from './policy.js';
 import { admittedSessionOf, promptMessageIdOf, VIA_MESSAGE_HEADER } from './push-rule.js';
 import { NODE_ID } from './registry.js';
-import { NODE_UPDATE_CAPABILITY } from '../node-self/status.js';
+import { NODE_QUOTA_CAPABILITY, NODE_UPDATE_CAPABILITY } from '../node-self/status.js';
 import { isSettingsSdkRoute } from '../opencode/settings-sdk-scope.js';
 
 export const MAX_TRANSLATED_BODY_BYTES = 50 * 1024 * 1024;
@@ -322,6 +322,10 @@ export function createNodeDispatcher({ nodes, sessions, project = (_, record) =>
       const updatePath = machineUpdatePath(method, url.pathname);
       if (updatePath && !(await nodes.capabilitiesOf(nodeId)).includes(NODE_UPDATE_CAPABILITY)) {
         answerFailure(res, 409, 'needs_update', 'Update OpenChamber on this machine itself once; after that it can be updated from here.');
+        return;
+      }
+      if (isQuotaRoute(url.pathname) && !(await nodes.capabilitiesOf(nodeId)).includes(NODE_QUOTA_CAPABILITY)) {
+        answerFailure(res, 409, 'needs_update', 'Update OpenChamber on this machine to see its usage here.');
         return;
       }
       if (updatePath) {

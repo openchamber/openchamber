@@ -27,7 +27,7 @@ export const WorkStatusSectionList: React.FC<{
   useSessionRecordDemand(sessionId, visible && sectionVisible('contextSources'));
 
   const secondarySections = {
-    usage: <WorkStatusUsageSection visible={visible} />,
+    usage: <WorkStatusUsageSection visible={visible} directory={directory} />,
     telemetry: <WorkStatusTelemetrySection sessionId={sessionId} directory={directory} />,
     subagents: <WorkStatusSubagentsSection sessionId={sessionId} directory={directory} />,
     tasks: <WorkStatusTasksSection sessionId={sessionId} />,

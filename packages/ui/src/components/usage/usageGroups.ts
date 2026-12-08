@@ -1,7 +1,7 @@
 import React from 'react';
 import { useI18n } from '@/lib/i18n';
 import { formatWindowLabel } from '@/lib/quota';
-import { useQuotaProviders, useQuotaStore } from '@/stores/useQuotaStore';
+import { useQuotaDropdownProviderIds, useQuotaProviders, useQuotaScope, useQuotaStore, type QuotaMachine } from '@/stores/useQuotaStore';
 import type { QuotaProviderId, UsageWindow } from '@/types';
 import { selectVisibleModelEntries } from './usageModelSelection';
 
@@ -33,13 +33,13 @@ export type UsageProviderGroup = {
  * Include selected, configured providers and first-load failures whose
  * configuration is still unknown. Confirmed unconfigured providers stay hidden.
  */
-export const useUsageProviderGroups = (): UsageProviderGroup[] => {
+export const useUsageProviderGroups = (machine: QuotaMachine): UsageProviderGroup[] => {
   const { t } = useI18n();
-  const quotaResults = useQuotaStore((state) => state.results);
-  const refreshErrors = useQuotaStore((state) => state.refreshErrors);
-  const dropdownProviderIds = useQuotaStore((state) => state.dropdownProviderIds);
+  const quotaResults = useQuotaScope(machine, (scope) => scope.results);
+  const refreshErrors = useQuotaScope(machine, (scope) => scope.refreshErrors);
+  const dropdownProviderIds = useQuotaDropdownProviderIds(machine);
   const selectedQuotaModels = useQuotaStore((state) => state.selectedModels);
-  const providers = useQuotaProviders();
+  const providers = useQuotaProviders(machine);
 
   return React.useMemo<UsageProviderGroup[]>(() => {
     const resultsByProvider = new Map(quotaResults.map((result) => [result.providerId, result]));

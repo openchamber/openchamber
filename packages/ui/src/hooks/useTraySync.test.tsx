@@ -18,7 +18,11 @@ import { useI18nStore } from '@/lib/i18n';
 import { dict as germanDictionary } from '@/lib/i18n/messages/de';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useUIStore } from '@/stores/useUIStore';
-import { useQuotaStore } from '@/stores/useQuotaStore';
+import { quotaScopeKey, quotaScopeOf, useQuotaStore, type QuotaScope } from '@/stores/useQuotaStore';
+
+const seedScope = (partial: Partial<QuotaScope>) => useQuotaStore.setState((state) => ({
+  scopes: { ...state.scopes, [quotaScopeKey(null)]: { ...quotaScopeOf(state), ...partial } },
+}));
 import type { ProviderResult } from '@/types/quota';
 import { applyBackgroundShellEvents } from '@/sync/background-shells';
 import { replaceGlobalSessionStatusById, setSessionParentResolver } from '@/sync/global-session-status';
@@ -578,7 +582,8 @@ describe('tray usage names the account its meters belong to', () => {
       IS_REACT_ACT_ENVIRONMENT: true,
     });
     // Already loaded for this runtime, so mounting the tray starts no quota read.
-    useQuotaStore.setState({ loadedRuntimeKey: getRuntimeKey(), dropdownProviderIds: ['opencode-go'], results: [] });
+    seedScope({ loadedRuntimeKey: getRuntimeKey(), results: [] });
+    useQuotaStore.setState({ savedDropdownProviderIds: ['opencode-go'] });
     groups.length = 0;
     root = createRoot(document.createElement('div'));
   });
@@ -592,19 +597,19 @@ describe('tray usage names the account its meters belong to', () => {
 
   test('a switch between accounts with equal meters still reaches the tray', async () => {
     await act(async () => root.render(<Harness />));
-    useQuotaStore.setState({ results: [goResult('outlook')] });
+    seedScope({ results: [goResult('outlook')] });
     await flush();
     expect(groups.at(-1)).toMatchObject([{ provider: 'OpenCode Go', account: 'outlook' }]);
 
-    useQuotaStore.setState({ results: [goResult('solar tool')] });
+    seedScope({ results: [goResult('solar tool')] });
     await flush();
     expect(groups.at(-1)).toMatchObject([{ provider: 'OpenCode Go', account: 'solar tool' }]);
   });
 
   test('a Codex sign-in email stays out of the tray heading', async () => {
-    useQuotaStore.setState({ dropdownProviderIds: ['codex'] });
+    useQuotaStore.setState({ savedDropdownProviderIds: ['codex'] });
     await act(async () => root.render(<Harness />));
-    useQuotaStore.setState({ results: [{ ...goResult('cli@example.com'), providerId: 'codex', providerName: 'Codex' }] });
+    seedScope({ results: [{ ...goResult('cli@example.com'), providerId: 'codex', providerName: 'Codex' }] });
     await flush();
     expect(groups.at(-1)).toMatchObject([{ provider: 'Codex', account: null }]);
   });

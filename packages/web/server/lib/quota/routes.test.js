@@ -6,6 +6,7 @@ import { configureOpenCodeCredentials } from '../opencode/auth.js';
 import { attachExtensionQuotaProvider, detachExtensionQuotaProvider } from './extension-registry.js';
 import { QuotaRouteError } from './route-error.js';
 import { registerQuotaRoutes } from './routes.js';
+import { markHubRequest } from '../upstreams/own-origin.js';
 
 const app = (providers) => {
   const server = express();
@@ -42,6 +43,37 @@ describe('quota routes with extension providers', () => {
     })).get('/api/quota/codex');
     expect(plain.status).toBe(500);
     expect(plain.body).toEqual({ error: 'upstream said no' });
+  });
+});
+
+describe('requests from a paired hub', () => {
+  const fromHub = () => {
+    const server = express();
+    server.use((req, _res, next) => {
+      markHubRequest(req, 'hub-server');
+      next();
+    });
+    registerQuotaRoutes(server, { getQuotaProviders: async () => ({ listConfiguredQuotaProviders: async () => ['codex'] }) });
+    return server;
+  };
+
+  it('reads usage but refuses every usage credential route', async () => {
+    const server = fromHub();
+    expect((await request(server).get('/api/quota/providers')).body).toEqual({ providers: ['codex'] });
+    for (const [method, route] of [['get', '/api/quota/credentials/cursor'], ['put', '/api/quota/credentials/cursor'], ['delete', '/api/quota/credentials/zenmux'], ['post', '/api/quota/credentials/cursor/import']]) {
+      const response = await request(server)[method](route);
+      expect([route, response.status, response.body.code]).toEqual([route, 403, 'host_only_route']);
+    }
+  });
+
+  it('refuses a gift reset in enterprise mode', async () => {
+    vi.stubEnv('OPENCHAMBER_ENTERPRISE_MODE', '1');
+    try {
+      const response = await request(fromHub()).post('/api/quota/zai-coding-plan/gift-reset/use').send({ recordId: 1, resetType: 'FIVE_HOUR' });
+      expect([response.status, response.body.code]).toEqual([403, 'enterprise_mode']);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
 

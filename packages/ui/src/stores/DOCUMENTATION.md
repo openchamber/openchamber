@@ -161,6 +161,42 @@ OpenCode requests while retaining refresh for a Work status quota that stays on
 screen. Settings and first-load readiness share the same store loader so opening
 multiple readouts coalesces provider requests.
 
+#### Usage per machine
+
+Usage is read from one machine at a time: this computer (`null`) or a paired
+machine by id, through the `/nodes/<id>@settings` route directory. Everything a
+read produces (results, extension providers, loading, errors, the in-flight
+requests, the provider-list request, runtime loads and the freshness window)
+lives in that machine's scope, `scopes[quotaScopeKey(machine)]`, keyed by runtime
+and machine. One machine's numbers, account labels or failures therefore never
+show for another, and the same provider on two machines is two requests. The
+display settings (mode, shown providers, selected models) stay global: they are
+how this window shows usage, not a fact of a machine.
+
+Readouts name their machine: Work status and the phone's session metadata use
+the machine of the session they show (`nodeIdOfLocation` of its directory),
+Settings → Usage its own picker (`useUsageMachine`), the desktop tray and the
+Android widget this computer. `useQuotaAutoRefresh(visible, allProviders,
+machine)` registers demand per machine; each visible machine refreshes on the
+shared interval with its own freshness window.
+
+A machine that answers the provider list with `needs_update`, a refusal or an
+unreachable machine sets its scope's `unavailable` (`outdated`, `forbidden`,
+`offline`) and keeps its last figures; the next successful read clears it.
+Readouts show those figures as last known, and Settings → Usage shows the
+machine-unavailable state instead, never this computer's figures in their place.
+Credential events and the Claude home change come from this computer's own event
+stream, so `reconcileClaudeSelection` touches only this computer's scope; a
+credential change clears every scope's samples because the provider pages can
+edit a machine's accounts.
+
+##### Why keyed scopes and not a second store per machine
+
+A store instance per machine would need its own lifecycle (creation, eviction,
+runtime reset) and every readout would pick an instance before reading. One store
+with keyed scopes keeps one runtime reset, one generation check against stale
+answers, and lets a readout switch machines by changing a selector argument.
+
 #### Usage model selection
 
 `selectedModels[provider]` (persisted as `usageSelectedModels`) lists the model

@@ -310,6 +310,61 @@ describe('policy', () => {
     }
   });
 
+  const machineOnly = `directory=${encodeURIComponent(`/nodes/${NODE}@settings`)}`;
+
+  it('opens exactly the machine\'s usage reads and its gift reset, never its usage credentials', async () => {
+    capabilities = ['node.hub.v1', 'node.quota.v1'];
+    try {
+      for (const [method, route] of [
+        ['GET', '/api/quota/providers'],
+        ['GET', '/api/quota/extensions'],
+        ['GET', '/api/quota/zai-coding-plan'],
+        ['GET', '/api/quota/ext-teapot-usage'],
+        ['POST', '/api/quota/zai-coding-plan/gift-reset/use'],
+      ]) {
+        const answer = await send(`${route}?${machineOnly}`, { method, headers: method === 'POST' ? { 'content-type': 'application/json' } : {}, body: method === 'POST' ? '{}' : undefined });
+        expect([route, answer.status]).toEqual([route, 200]);
+        expect(machine.seen.map((request) => `${request.method} ${request.url}`)).toEqual([`${method} ${route}`]);
+      }
+      for (const [method, route] of [
+        ['GET', '/api/quota/credentials'],
+        ['GET', '/api/quota/credentials/cursor'],
+        ['PUT', '/api/quota/credentials/cursor'],
+        ['DELETE', '/api/quota/credentials/zenmux'],
+        ['POST', '/api/quota/credentials/cursor/import'],
+        ['POST', '/api/quota/credentials%2Fcursor/import'],
+        ['POST', '/api/quota/codex'],
+        ['GET', '/api/quota/zai-coding-plan/gift-reset/use'],
+        ['POST', '/api/quota/credentials/gift-reset/use'],
+      ]) {
+        const answer = await send(`${route}?${machineOnly}`, { method });
+        expect([route, answer.status, answer.json().code]).toEqual([route, 403, 'host_only_route']);
+        expect(machine.seen).toHaveLength(0);
+      }
+      expect((await send(`/api/quota/providers?${machineOnly}`, { method: 'HEAD' })).status).toBe(403);
+      expect(machine.seen).toHaveLength(0);
+    } finally {
+      capabilities = ['node.hub.v1', 'node.update.v1'];
+    }
+  });
+
+  it('asks an older machine to be updated before its usage is read, and refuses its gift reset in enterprise mode', async () => {
+    const before = await send(`/api/quota/providers?${machineOnly}`);
+    expect([before.status, before.json().code]).toEqual([409, 'needs_update']);
+    expect(machine.seen).toHaveLength(0);
+    capabilities = ['node.hub.v1', 'node.quota.v1'];
+    vi.stubEnv('OPENCHAMBER_ENTERPRISE_MODE', '1');
+    try {
+      const reset = await send(`/api/quota/zai-coding-plan/gift-reset/use?${machineOnly}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+      expect([reset.status, reset.json().code]).toEqual([403, 'enterprise_mode']);
+      expect(machine.seen).toHaveLength(0);
+      expect((await send(`/api/quota/providers?${machineOnly}`)).status).toBe(200);
+    } finally {
+      vi.unstubAllEnvs();
+      capabilities = ['node.hub.v1', 'node.update.v1'];
+    }
+  });
+
   it('refuses a machine\'s update in enterprise mode', async () => {
     vi.stubEnv('OPENCHAMBER_ENTERPRISE_MODE', '1');
     try {

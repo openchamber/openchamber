@@ -2,7 +2,9 @@ import { expect, spyOn, test } from 'bun:test';
 import { getRuntimeApiBaseUrl, getRuntimeKey, initializeRuntimeEndpoint } from '@/lib/runtime-switch';
 import { settingsClientId } from '@/lib/settings/surface';
 import { useConfigStore } from './useConfigStore';
-import { useQuotaStore } from './useQuotaStore';
+import { quotaScopeOf, useQuotaStore } from './useQuotaStore';
+
+const scope = () => quotaScopeOf(useQuotaStore.getState());
 
 test('Electron dev loads usage through its same-origin proxy before Settings opens', async () => {
   const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
@@ -53,8 +55,8 @@ test('Electron dev loads usage through its same-origin proxy before Settings ope
     expect(requests).toEqual([settingsPath, '/api/quota/extensions', '/api/quota/providers', '/api/quota/codex']);
     expect(getRuntimeKey()).toBe('local');
     expect(getRuntimeApiBaseUrl()).toBe('');
-    expect(useQuotaStore.getState().loadedRuntimeKey).toBe('local');
-    expect(useQuotaStore.getState().results[0]?.usage?.windows['5h'].remainingPercent).toBe(58);
+    expect(scope().loadedRuntimeKey).toBe('local');
+    expect(scope().results[0]?.usage?.windows['5h'].remainingPercent).toBe(58);
 
     await useQuotaStore.getState().ensureLoadedForRuntime();
     expect(requests).toHaveLength(4);

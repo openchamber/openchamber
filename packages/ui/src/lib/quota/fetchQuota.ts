@@ -42,12 +42,34 @@ export type QuotaGiftResetType = 'FIVE_HOUR' | 'WEEK';
 
 const PROVIDER_LIST_TIMEOUT_MS = 10_000;
 
-export const fetchConfiguredQuotaProviders = async (timeoutMs = PROVIDER_LIST_TIMEOUT_MS): Promise<ReadonlySet<string> | null> => {
+export type QuotaMachineUnavailable = 'offline' | 'outdated' | 'forbidden';
+
+export type ConfiguredQuotaProviders =
+  | { kind: 'listed'; providers: ReadonlySet<string> }
+  | { kind: 'unavailable'; reason: QuotaMachineUnavailable }
+  | null;
+
+export const quotaDirectory = (machine: string | null) => (machine ? `/nodes/${machine}@settings` : null);
+
+const failureCodeSchema = z.object({ code: z.string() });
+
+const machineUnavailable = async (response: Response): Promise<QuotaMachineUnavailable | null> => {
+  const code = failureCodeSchema.safeParse(await response.json().catch(() => null)).data?.code;
+  if (code === 'needs_update') return 'outdated';
+  if (code === 'node_refused' || code === 'enterprise_mode' || code === 'host_only_route' || response.status === 401 || response.status === 403) return 'forbidden';
+  if (code === 'node_unreachable' || code === 'node_not_found' || response.status === 503) return 'offline';
+  return null;
+};
+
+export const fetchConfiguredQuotaProviders = async (machine: string | null, timeoutMs = PROVIDER_LIST_TIMEOUT_MS): Promise<ConfiguredQuotaProviders> => {
   const controller = new AbortController();
-  const read = async () => {
-    const response = await runtimeFetch('/api/quota/providers', { signal: controller.signal });
-    if (!response.ok) return null;
-    return new Set(z.object({ providers: z.array(z.string()) }).parse(await response.json()).providers);
+  const read = async (): Promise<ConfiguredQuotaProviders> => {
+    const response = await runtimeFetch('/api/quota/providers', { signal: controller.signal, directory: quotaDirectory(machine) });
+    if (!response.ok) {
+      const reason = machine ? await machineUnavailable(response) : null;
+      return reason ? { kind: 'unavailable', reason } : null;
+    }
+    return { kind: 'listed', providers: new Set(z.object({ providers: z.array(z.string()) }).parse(await response.json()).providers) };
   };
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<null>((resolve) => {
@@ -65,7 +87,7 @@ export const fetchConfiguredQuotaProviders = async (timeoutMs = PROVIDER_LIST_TI
 
 export const fetchQuota = async (
   providerId: QuotaProviderId,
-  { signal, timeoutMs = 30_000 }: { signal?: AbortSignal; timeoutMs?: number } = {},
+  { signal, timeoutMs = 30_000, machine = null }: { signal?: AbortSignal; timeoutMs?: number; machine?: string | null } = {},
 ): Promise<ProviderResult> => {
   const controller = new AbortController();
   const abort = () => controller.abort(new DOMException('The operation was aborted.', 'AbortError'));
@@ -80,7 +102,7 @@ export const fetchQuota = async (
   });
   const readResult = async () => {
     controller.signal.throwIfAborted();
-    const response = await runtimeFetch(`/api/quota/${encodeURIComponent(providerId)}`, { signal: controller.signal });
+    const response = await runtimeFetch(`/api/quota/${encodeURIComponent(providerId)}`, { signal: controller.signal, directory: quotaDirectory(machine) });
     const payload = await response.json();
     if (!response.ok) {
       const failure = z.object({ error: z.string() }).safeParse(payload);
@@ -117,7 +139,7 @@ export const activateGiftReset = async (
   recordId: number,
   resetType: QuotaGiftResetType,
   grantType?: string,
-  { signal, timeoutMs = 30_000 }: { signal?: AbortSignal; timeoutMs?: number } = {},
+  { signal, timeoutMs = 30_000, machine = null }: { signal?: AbortSignal; timeoutMs?: number; machine?: string | null } = {},
 ): Promise<void> => {
   const controller = new AbortController();
   const abort = () => controller.abort(new DOMException('The operation was aborted.', 'AbortError'));
@@ -137,6 +159,7 @@ export const activateGiftReset = async (
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ recordId, resetType, grantType }),
       signal: controller.signal,
+      directory: quotaDirectory(machine),
     });
     const payload = await response.json();
     if (!response.ok) {

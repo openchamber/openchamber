@@ -4,6 +4,7 @@ import { isOpenCodeProviderId, QUOTA_PROVIDERS_MAX } from '@openchamber/sdk';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 import type { ExtensionQuotaProviderId, QuotaProviderId } from '@/types';
 
+import { quotaDirectory } from './fetchQuota';
 import { QUOTA_PROVIDERS, type QuotaProviderMeta } from './providers';
 
 export type ExtensionQuotaProvider = {
@@ -26,8 +27,8 @@ const extensionQuotaProviderSchema = z.object({
 });
 const providersAnswerSchema = z.object({ extensions: z.array(extensionQuotaProviderSchema).max(64) });
 
-export const fetchExtensionQuotaProviders = async ({ signal }: { signal?: AbortSignal } = {}): Promise<ExtensionQuotaProvider[]> => {
-  const response = await runtimeFetch('/api/quota/extensions', { signal });
+export const fetchExtensionQuotaProviders = async ({ signal, machine = null }: { signal?: AbortSignal; machine?: string | null } = {}): Promise<ExtensionQuotaProvider[]> => {
+  const response = await runtimeFetch('/api/quota/extensions', { signal, directory: quotaDirectory(machine) });
   if (!response.ok) throw new Error(`Failed to list usage providers (${response.status})`);
   return providersAnswerSchema.parse(await response.json()).extensions;
 };

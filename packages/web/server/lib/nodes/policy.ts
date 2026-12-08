@@ -70,6 +70,17 @@ export const isClassifierWrite = (method: string, pathname: string) =>
 export const isMachineProviderSetup = (method: string, pathname: string) =>
   method === 'POST' && (pathname === '/api/provider/discover-models/machine' || pathname === '/api/provider/create/machine' || pathname === '/api/provider/edit-connection/machine');
 
+const QUOTA_FAMILY = /^api\/quota(?:\/|$)/i;
+const QUOTA_READ = /^\/api\/quota\/(?!credentials$)[a-z0-9][a-z0-9.-]{0,63}$/i;
+const QUOTA_GIFT_RESET = /^\/api\/quota\/(?!credentials\/)[a-z0-9][a-z0-9.-]{0,63}\/gift-reset\/use$/i;
+
+export const isQuotaRoute = (pathname: string) =>
+  QUOTA_FAMILY.test(routeSegments(pathname)?.join('/') ?? '') || pathname.toLowerCase().startsWith('/api/quota');
+
+export const isQuotaGiftReset = (method: string, pathname: string) => method.toUpperCase() === 'POST' && QUOTA_GIFT_RESET.test(pathname);
+
+const isMachineQuotaRead = (method: string, pathname: string) => method.toUpperCase() === 'GET' && QUOTA_READ.test(pathname);
+
 export const isPluginContentWrite = (method: string, pathname: string) =>
   /^(?:POST|PATCH|PUT)$/i.test(method) && /^\/api\/config\/plugins\/(?:file|entry)(?:\/|$)/i.test(pathname)
   && !(method === 'PUT' && /^\/api\/config\/plugins\/(?:file|entry)\/[^/]+\/enabled\/?$/i.test(pathname));
@@ -115,6 +126,11 @@ export const classifyNodeRoute = (method: string, pathname: string): NodeRouteRe
   }
   if (MACHINE_UPDATE_FAMILY.test(pathname)) {
     return { status: 403, code: 'host_only_route', message: 'Check for and start a machine\'s update with GET node/update-check and POST node/update-install.' };
+  }
+  if (isQuotaRoute(pathname)) {
+    if (isQuotaGiftReset(method, pathname)) return isEnterpriseMode() ? { status: 403, code: 'enterprise_mode', message: ENTERPRISE_MODE_ERROR } : null;
+    if (isMachineQuotaRead(method, pathname)) return null;
+    return { status: 403, code: 'host_only_route', message: 'Set up usage credentials in OpenChamber on that machine itself.' };
   }
   if (isProviderLogoWrite(method, pathname)) return null;
   if (isProviderToggle(method, pathname) || isClassifierWrite(method, pathname) || isMachineProviderSetup(method, pathname) || (method === 'POST' && pathname === '/api/provider/edit/machine')

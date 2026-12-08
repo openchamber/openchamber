@@ -4,9 +4,14 @@ import { createRoot } from 'react-dom/client';
 import { installHookTestDom } from '@/components/session/sidebar/test-utils/testDom';
 import { initializeRuntimeEndpoint } from '@/lib/runtime-switch';
 import { useConfigStore } from '@/stores/useConfigStore';
-import { useQuotaAutoRefresh, useQuotaStore } from '@/stores/useQuotaStore';
+import { quotaScopeKey, quotaScopeOf, useQuotaAutoRefresh, useQuotaStore, type QuotaScope } from '@/stores/useQuotaStore';
 import type { ProviderResult } from '@/types';
 import { useQuotaProviderSync } from './useQuotaProviderSync';
+
+const scope = () => quotaScopeOf(useQuotaStore.getState());
+const seedScope = (partial: Partial<QuotaScope>) => useQuotaStore.setState((state) => ({
+  scopes: { ...state.scopes, [quotaScopeKey(null)]: { ...quotaScopeOf(state), ...partial } },
+}));
 
 const claudeA: ProviderResult = { providerId: 'claude', providerName: 'Claude', ok: true, configured: true, usage: null, fetchedAt: 1, selection: 'home-a' };
 const codex: ProviderResult = { providerId: 'codex', providerName: 'Codex', ok: true, configured: true, usage: null, fetchedAt: 1 };
@@ -33,7 +38,7 @@ test('a reconnect or home change reconciles only Claude, by its selection revisi
   const initialized = useConfigStore.getState().isInitialized;
   useConfigStore.setState({ isInitialized: true });
   useQuotaStore.getState().resetForRuntimeSwitch();
-  useQuotaStore.setState({ dropdownProviderIds: ['claude', 'codex'] });
+  useQuotaStore.setState({ savedDropdownProviderIds: ['claude', 'codex'] });
   let claudeResponse: ProviderResult = claudeA;
   const requested: string[] = [];
   let heldProviders: Promise<string[]> | null = null;
@@ -53,11 +58,11 @@ test('a reconnect or home change reconciles only Claude, by its selection revisi
     });
   };
   const ReadoutSync = ({ readout = true }: { readout?: boolean }) => { useQuotaProviderSync(); useQuotaAutoRefresh(readout); return null; };
-  const claude = () => useQuotaStore.getState().results.find((entry) => entry.providerId === 'claude');
+  const claude = () => scope().results.find((entry) => entry.providerId === 'claude');
   try {
     await act(async () => { root.render(<ReadoutSync />); await flush(); });
     expect(sources).toHaveLength(1);
-    useQuotaStore.setState({ results: [claudeA, codex], loadedRuntimeKey: 'local' });
+    seedScope({ results: [claudeA, codex], loadedRuntimeKey: 'local' });
     requested.length = 0;
 
     // Same home, failed refresh: the numbers stay as a transient failure.
@@ -71,15 +76,15 @@ test('a reconnect or home change reconciles only Claude, by its selection revisi
     claudeResponse = unavailable;
     await send('openchamber:event-stream-ready');
     expect(claude()).toEqual(unavailable);
-    expect(useQuotaStore.getState().results.find((entry) => entry.providerId === 'codex')).toEqual(codex);
+    expect(scope().results.find((entry) => entry.providerId === 'codex')).toEqual(codex);
 
     // An announced home change drops Claude at once and reads the new home; other providers stay.
-    useQuotaStore.setState({ results: [claudeA, codex] });
+    seedScope({ results: [claudeA, codex] });
     requested.length = 0;
     await send('openchamber:quota-credentials-changed');
     expect(requested).toEqual(['claude']);
     expect(claude()).toEqual(unavailable);
-    expect(useQuotaStore.getState().results.find((entry) => entry.providerId === 'codex')).toEqual(codex);
+    expect(scope().results.find((entry) => entry.providerId === 'codex')).toEqual(codex);
 
     // A provider list requested before the home change cannot erase the new home's result when it lands.
     const claudeB: ProviderResult = { ...claudeA, selection: 'home-b', fetchedAt: 2 };
@@ -96,13 +101,13 @@ test('a reconnect or home change reconciles only Claude, by its selection revisi
 
     // A home change while nothing shows usage leaves Claude to the next readout that opens.
     await act(async () => { root.render(<ReadoutSync readout={false} />); await flush(); });
-    useQuotaStore.setState({ results: [claudeA, codex], loadedRuntimeKey: 'local' });
+    seedScope({ results: [claudeA, codex], loadedRuntimeKey: 'local' });
     requested.length = 0;
     await send('openchamber:quota-credentials-changed');
     expect(requested).toEqual([]);
     expect(claude()).toBeUndefined();
-    expect(useQuotaStore.getState().results.find((entry) => entry.providerId === 'codex')).toEqual(codex);
-    expect(useQuotaStore.getState().loadedRuntimeKey).toBeNull();
+    expect(scope().results.find((entry) => entry.providerId === 'codex')).toEqual(codex);
+    expect(scope().loadedRuntimeKey).toBeNull();
     await act(async () => { root.render(<ReadoutSync />); await flush(); });
     await act(async () => { await flush(); });
     expect(requested).toContain('claude');

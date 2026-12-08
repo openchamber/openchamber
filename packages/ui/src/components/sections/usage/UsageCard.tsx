@@ -1,7 +1,7 @@
 import type { QuotaProviderId, UsageWindow } from '@/types';
 import { formatQuotaWindowValueLabel, formatQuotaResetLabel, formatWindowLabel } from '@/lib/quota';
 import { UsageProgressBar } from './UsageProgressBar';
-import { useQuotaStore } from '@/stores/useQuotaStore';
+import { useQuotaStore, type QuotaMachine } from '@/stores/useQuotaStore';
 import { Checkbox } from '@/components/ui/checkbox';
 import { useUIStore } from '@/stores/useUIStore';
 import { UsageGiftResetButton } from '@/components/usage/UsageGiftResetButton';
@@ -17,6 +17,7 @@ interface UsageCardProps {
   onToggle?: (enabled: boolean) => void;
   providerId?: QuotaProviderId;
   showGiftReset?: boolean;
+  machine?: QuotaMachine;
 }
 
 export const UsageCard: React.FC<UsageCardProps> = ({
@@ -29,6 +30,7 @@ export const UsageCard: React.FC<UsageCardProps> = ({
   onToggle,
   providerId,
   showGiftReset = false,
+  machine = null,
 }) => {
   const { t } = useI18n();
   const displayMode = useQuotaStore((state) => state.displayMode);
@@ -68,7 +70,7 @@ export const UsageCard: React.FC<UsageCardProps> = ({
           </div>
         </div>
         <div className="flex items-center justify-end gap-1">
-          {showGiftReset && providerId && <UsageGiftResetButton window={window} providerId={providerId} />}
+          {showGiftReset && providerId && <UsageGiftResetButton window={window} providerId={providerId} machine={machine} />}
           <div className="typography-ui-label text-foreground tabular-nums">
             {percentLabel === '-' ? '' : percentLabel}
           </div>
