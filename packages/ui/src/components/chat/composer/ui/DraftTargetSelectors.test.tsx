@@ -1,12 +1,14 @@
 import React, { act } from 'react';
 import { Window } from 'happy-dom';
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import { createRoot } from 'react-dom/client';
 
 import { I18nProvider } from '@/lib/i18n';
+import { git } from '@/lib/gitApi';
 import { themes } from '@/lib/theme/themes';
 
 import type { DraftTargetProject } from '../state/useDraftTarget';
+import { useMachineWorktreeOptions } from '../state/useMachineWorktreeOptions';
 import { sessionEvents } from '@/lib/sessionEvents';
 import { MobileDraftTargetSheets } from './DraftTargetSelectors';
 import { DraftFolderTarget } from './DraftFolderTarget';
@@ -133,25 +135,40 @@ describe('draft machine targets', () => {
         const created: string[] = [];
         const chosen: string[] = [];
         let pickerOpen: string | null = 'branch';
-        await act(async () => root.render(
-            <I18nProvider>
+        const branches = [
+            { value: machineRoot, label: 'island', startsInWorktree: true as const },
+            { value: 'machine-send:abcdef012345', label: 'other', missing: true as const },
+        ];
+        const fetchStub = spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 404 }));
+        let listingStarted!: () => void;
+        const listing = new Promise<void>((resolve) => { listingStarted = resolve; });
+        const listWorktrees = spyOn(git.worktree, 'list').mockImplementation(async () => {
+            listingStarted();
+            return [{ path: `${machineRoot}-fix`, name: 'fix', branch: 'fix-login', head: 'abc' }];
+        });
+        const Sheet = () => {
+            const worktrees = useMachineWorktreeOptions(true, project.id, branches, null);
+            return (
                 <MobileDraftTargetSheets
                     projects={[project]} selectedProject={project} selectedDirectory={machineRoot} selectedBranchLabel="island" selectedBranchIsKnown
                     hasUncommittedChanges={false} projectRootBranchOption={{ value: '/repo', label: 'main' }} worktreeBranchOptions={[]} spaceBranchOptions={[]}
                     selectedMachineId="f0f00f5875a1"
                     machineOptions={[{ id: 'local', label: 'This computer', isLocal: true }, { id: 'f0f00f5875a1', label: 'island' }]}
                     onMachineChange={() => {}}
-                    machineBranchOptions={[{ value: machineRoot, label: 'island', startsInWorktree: true }]}
-                    machineWorktreeOptions={[{ value: `${machineRoot}-fix`, label: 'fix-login', root: machineRoot }]}
+                    machineBranchOptions={branches}
+                    machineWorktreeOptions={worktrees}
                     onCreateMachineWorktree={(target, kind) => { created.push(`${kind}:${target}`); }}
                     branchItems={[{ value: '/repo', label: 'main' }]} showBranchSelector
                     onProjectChange={() => {}} onDirectoryChange={(directory) => { chosen.push(directory); }} theme={themes[0]}
                     openPicker="branch" onOpenPickerChange={(next) => { pickerOpen = next; }}
                 />
-            </I18nProvider>,
-        ));
+            );
+        };
         const button = (label: string) => [...document.body.querySelectorAll('button')].find((node) => node.textContent?.trim() === label) ?? null;
         try {
+            await act(async () => root.render(<I18nProvider><Sheet /></I18nProvider>));
+            await act(async () => listing);
+            expect(listWorktrees.mock.calls).toEqual([[machineRoot]]);
             expect(document.body.textContent).toContain('Starts in a new worktree on island');
             await act(async () => { button('fix-login')?.click(); });
             await act(async () => { button('Quick worktree')?.click(); });
@@ -161,6 +178,8 @@ describe('draft machine targets', () => {
             expect(pickerOpen).toBeNull();
         } finally {
             await act(async () => root.unmount());
+            listWorktrees.mockRestore();
+            fetchStub.mockRestore();
         }
     });
 });
