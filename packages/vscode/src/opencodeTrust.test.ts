@@ -13,6 +13,7 @@ import {
 } from '../../web/server/lib/opencode/project-start-command.js';
 import {
   assertOpenCodeDirectoryTrusted,
+  createTrustReviewDelivery,
   guardProjectStartCommandSource,
   offerOpenCodeTrustReview,
   OpenCodeTrustRefusedError,
@@ -192,5 +193,45 @@ describe('the warning a refused extension-host action shows', () => {
 
     assert.deepEqual(shown, [{ message: 'OpenCode is paused for this folder', actions: [] }]);
     assert.deepEqual(reviewed, []);
+  });
+});
+
+describe('a trust review sent to the sidebar', () => {
+  const deliveryTo = () => {
+    const sent: string[] = [];
+    return { sent, delivery: createTrustReviewDelivery((directory) => sent.push(directory)) };
+  };
+
+  test('waits for a sidebar that is still loading and arrives once', () => {
+    const { sent, delivery } = deliveryTo();
+
+    delivery.webviewOpening();
+    delivery.request('/work/repo');
+    assert.deepEqual(sent, []);
+
+    delivery.webviewReady();
+    delivery.webviewReady();
+    assert.deepEqual(sent, ['/work/repo']);
+  });
+
+  test('goes straight to a sidebar that is already loaded', () => {
+    const { sent, delivery } = deliveryTo();
+
+    delivery.webviewReady();
+    delivery.request('/work/repo');
+
+    assert.deepEqual(sent, ['/work/repo']);
+  });
+
+  test('is dropped when the sidebar closes before it loaded', () => {
+    const { sent, delivery } = deliveryTo();
+
+    delivery.webviewOpening();
+    delivery.request('/work/repo');
+    delivery.webviewClosed();
+    delivery.webviewOpening();
+    delivery.webviewReady();
+
+    assert.deepEqual(sent, []);
   });
 });

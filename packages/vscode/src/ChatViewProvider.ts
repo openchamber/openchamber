@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { createTrustReviewDelivery } from './opencodeTrust';
 import { scheduleCachedStateRetries } from './webviewCachedStateRetry';
 import { clearSettingsShortcutFocus, handleSettingsShortcutFocus } from './settingsShortcutFocus';
 import { handleBridgeMessage, type BridgeRequest, type BridgeResponse } from './bridge';
@@ -56,8 +57,13 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 
   private readonly _pendingMessages = new Set<string>();
   private readonly _messageTimeouts = new Map<string, NodeJS.Timeout>();
-  private _webviewReady = false;
-  private _trustReviewDirectory: string | undefined;
+  private readonly _trustReview = createTrustReviewDelivery((directory) => {
+    void this._view?.webview.postMessage({
+      type: 'command',
+      command: 'reviewOpenCodeTrust',
+      payload: { directory },
+    });
+  });
   private readonly _MESSAGE_TIMEOUT = 5000;
   private readonly _MAX_RETRIES = 3;
 
@@ -101,7 +107,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   ) {
     this._clearPendingMessages();
     this._view = webviewView;
-    this._webviewReady = false;
+    this._trustReview.webviewOpening();
     const webview = webviewView.webview;
 
     const distUri = vscode.Uri.joinPath(this._extensionUri, 'dist');
@@ -144,7 +150,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       }
       this._lastActiveEditorFilePayload = null;
       this._clearPendingMessages();
-      this._trustReviewDirectory = undefined;
+      this._trustReview.webviewClosed();
       this._view = undefined;
     });
 
@@ -160,8 +166,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         if (this._view === webviewView) {
           this._clearPendingMessages();
           this._sendCachedState();
-          this._webviewReady = true;
-          this._sendTrustReview();
+          this._trustReview.webviewReady();
         }
         return;
       }
@@ -373,18 +378,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   }
 
   public reviewOpenCodeTrust(directory: string) {
-    this._trustReviewDirectory = directory;
-    this._sendTrustReview();
-  }
-
-  private _sendTrustReview() {
-    if (!this._view || !this._webviewReady || !this._trustReviewDirectory) return;
-    this._view.webview.postMessage({
-      type: 'command',
-      command: 'reviewOpenCodeTrust',
-      payload: { directory: this._trustReviewDirectory },
-    });
-    this._trustReviewDirectory = undefined;
+    this._trustReview.request(directory);
   }
 
   public postMessage(message: unknown): void {

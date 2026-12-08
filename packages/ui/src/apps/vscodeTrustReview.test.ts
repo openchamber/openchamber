@@ -10,8 +10,11 @@ const listen = () => {
   return { reviewed, stop };
 };
 
+const forgetWaitingReview = () => listen().stop();
+
 describe('a folder trust review asked for from VS Code', () => {
   test('reaches the panel in the spelling its projects use', () => {
+    forgetWaitingReview();
     const { reviewed, stop } = listen();
 
     requestVSCodeTrustReview({ directory: 'c:\\work\\repo' });
@@ -21,6 +24,7 @@ describe('a folder trust review asked for from VS Code', () => {
   });
 
   test('waits for a panel that is still loading and is shown once', () => {
+    forgetWaitingReview();
     requestVSCodeTrustReview({ directory: '/work/repo' });
 
     const first = listen();
