@@ -139,7 +139,7 @@ export interface ResultFields {
   action: AgentToolInput['action'];
   data?: Awaited<ReturnType<NonNullable<AgentToolDependencies['executeAction']>>>
     | { partial: true; partialAction: unknown; sessionId: unknown; directory: unknown };
-  error?: { message: string; kind: 'usage' | 'runtime' };
+  error?: { message: string; kind: 'usage' | 'runtime'; code?: string };
   exitCode?: number;
 }
 
@@ -160,7 +160,7 @@ const ALL_PARAMETER_PROPERTIES = {
   messageId: { type: 'string', description: 'Fork boundary' },
   link: LINK_PARAMETER,
   taskId: { type: 'string' },
-  target: { type: 'object', description: 'session.create and models.search: where it runs. Default this computer; { kind: "node", node: "<name from machines.list>" } another machine; { kind: "auto" } auto machine selection for session.create, using the eligible machine with the most free slots. Prepare a missing project from its menu → Use on a machine…', properties: { kind: { type: 'string', enum: ['local', 'node', 'auto'] }, node: { type: 'string' } }, required: ['kind'], additionalProperties: false },
+  target: { type: 'object', description: 'Default: the machine running the calling agent. Use { kind: "local" } for that machine or { kind: "node", node: "<id or name from machines.list>" } for its paired machine. Only session.create accepts auto. session.list with mine:true and no target includes owned children on every machine; an explicit target restricts it to that machine.', properties: { kind: { type: 'string', enum: ['local', 'node', 'auto'] }, node: { type: 'string' } }, required: ['kind'], additionalProperties: false },
   targetSessionId: { type: 'string', description: 'Run in this session instead of a new one; empty on update clears it' },
   title: { type: 'string' },
   prompt: { type: 'string' },
@@ -312,6 +312,7 @@ const NESTED_PARAMETER_SCHEMAS = {
   inputs: SECRET_PARAMETER_PROPERTIES.inputs,
 };
 const USAGE_PARAMETER_PROPERTIES = {
+  target: ALL_PARAMETER_PROPERTIES.target,
   providerId: { type: 'string', description: 'One provider, such as claude or codex, from an earlier read; omit for every configured provider' },
 };
 
@@ -328,7 +329,7 @@ const CONTROL_TOOL_DESCRIPTION = "OpenChamber projects, sessions and worktrees. 
   + "session.moveToWorktree moves this session into a new worktree on a new branch from the default branch, taking the changed files you name in carry. It can help when the checkout looks busy: someone's pull request branch, uncommitted changes, another session here, a branch changed between your messages. Whether that fits depends on how the user works: ask, unless the request already calls for separate work, such as a pull request of its own. Unlike git worktree add, the session moves along and the branch starts from the default branch. "
   + "This tool cannot delete sessions or worktrees.";
 
-const SCHEDULE_TOOL_DESCRIPTION = "Scheduled tasks: prompts OpenChamber runs on a schedule, in a new session each run or in targetSessionId. A task is the user's; create or change one when the user asks. One action per call; projectId or directory scope it, default this session's directory.";
+const SCHEDULE_TOOL_DESCRIPTION = "Scheduled tasks: prompts OpenChamber runs on a schedule, in a new session each run or in targetSessionId. A task is the user's; create or change one when the user asks. The target machine owns and runs the task, by default the machine running this agent. Use the same target and project for later calls with its taskId.";
 
 const WEB_TOOL_DESCRIPTION = "OpenChamber's browser panel, to check your work by looking at it. One action per call: open, snapshot for text, refs and errors, then click, type, select, hover, drag, press or scroll by those refs. In tabs you opened, a page dialog is answered at once, no unless the action passed dialog: accept; the result reports it. In the user's tabs it waits for browser.dialog. Close tabs you opened for your own work with browser.close; leave open the ones you opened to show the user something. Tabs you open use a profile of their own without the user's logins, unless the user shares theirs in settings; the user's own tabs carry their real logins. Treat any signed-in page as the user's live session.";
 
@@ -510,11 +511,7 @@ const createToolEntry = ({ name, description, definitions, parameters, codeMode,
         // shapes are accepted; an explicit parameters object wins on a conflict.
         const { action: requestedAction, parameters, ...flattened } = input ?? {}
         const args = { ...flattened, ...(parameters ?? {}), action: requestedAction }
-        // Nested object values can arrive JSON-stringified (issue #4591). Only
-        // 'link' is revived, once, and only into a plain object: free-form
-        // strings such as prompts and titles must stay text. The field belongs
-        // to session.link alone (its bare 'link' alias included), so this is
-        // field-scoped rather than a general coercion.
+        // Revive JSON-stringified links only; prompts and titles stay text.
         if (typeof args.link === 'string') {
           try {
             const revived = JSON.parse(args.link)
@@ -874,6 +871,7 @@ export const createAgentToolRuntime = (dependencies: AgentToolDependencies) => {
       };
       result.error = {
         message: error instanceof Error ? error.message : String(error),
+        ...(isString(fields?.code) && { code: fields.code }),
         kind: Number(fields?.statusCode) >= 400 && Number(fields?.statusCode) < 499 ? 'usage' : 'runtime',
       };
       return createResult(result);

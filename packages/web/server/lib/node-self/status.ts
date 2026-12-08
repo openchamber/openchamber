@@ -3,12 +3,13 @@ import type { SlotReservations } from './slots.js';
 import type { SatelliteStatus } from './satellite.js';
 
 import { SEALED_PROJECT_FILES_CAPABILITY } from './file-seal.js';
+import { NODE_AGENT_TOOLS_CAPABILITY } from '../nodes/agent-actions.js';
 
 export const NODE_UPDATE_CAPABILITY = 'node.update.v1';
 
 export const NODE_QUOTA_CAPABILITY = 'node.quota.v1';
 
-export const NODE_CAPABILITIES = Object.freeze(['node.hub.v1', 'node.delegation.v1', 'node.satellite.v1', SEALED_PROJECT_FILES_CAPABILITY, NODE_UPDATE_CAPABILITY, NODE_QUOTA_CAPABILITY]);
+export const NODE_CAPABILITIES = Object.freeze(['node.hub.v1', 'node.delegation.v1', 'node.satellite.v1', SEALED_PROJECT_FILES_CAPABILITY, NODE_UPDATE_CAPABILITY, NODE_QUOTA_CAPABILITY, NODE_AGENT_TOOLS_CAPABILITY]);
 
 const GIB = 1024 ** 3;
 

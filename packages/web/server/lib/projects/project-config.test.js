@@ -56,8 +56,10 @@ describe('project-config runtime', () => {
       expect(await runtime.importScheduledTask('project-test', 'preserved', incoming, empty, () => true, () => true)).toBe('applied');
       expect(await runtime.importScheduledTask('project-test', 'preserved', null, empty, () => true, () => true)).toBe('changed');
       expect(await runtime.listSyncTasks('project-test')).toMatchObject([{ id: 'preserved', enabled: false, runsOn: 'device_a' }]);
+      expect(runtime.ownsScheduledTask((await runtime.listSyncTasks('project-test'))[0])).toBe(false);
       await runtime.upsertScheduledTask('project-test', { ...incoming.input, id: 'preserved', enabled: true }, { origin: 'user' });
       expect(await runtime.listSyncTasks('project-test')).toMatchObject([{ enabled: true, runsOn: 'device_b' }]);
+      expect(runtime.ownsScheduledTask((await runtime.listSyncTasks('project-test'))[0])).toBe(true);
       expect(hints).toEqual([undefined, { origin: 'user' }]);
     } finally {
       stop();

@@ -22,7 +22,7 @@ type ProjectConfig = ReturnType<typeof createProjectConfigRuntime>;
 export interface ScheduledTaskServiceDependencies {
   readSettingsFromDiskMigrated: () => Promise<ScheduledTaskSettings | null>;
   sanitizeProjects: (projects: ScheduledTaskSettings['projects']) => SessionProject[];
-  projectConfigRuntime: Pick<ScheduledTaskStore, 'listScheduledTasks' | 'upsertScheduledTask'> & Pick<ProjectConfig, 'deleteScheduledTask' | 'setLoopApproval'>;
+  projectConfigRuntime: Pick<ScheduledTaskStore, 'listScheduledTasks' | 'upsertScheduledTask'> & Pick<ProjectConfig, 'deleteScheduledTask' | 'setLoopApproval' | 'ownsScheduledTask'>;
   scheduledTasksRuntime: Pick<Scheduler, 'syncProject' | 'validateTarget' | 'cancelWaitingPrompt' | 'runNow'> & Partial<Pick<Scheduler, 'getStatus'>>;
   chatsScope?: ReturnType<typeof createChatsScope> | null;
   resolvePrimaryWorktreeRoot?: typeof resolveGitWorktreeRoot | null;
@@ -134,6 +134,18 @@ export const createScheduledTaskService = (dependencies: ScheduledTaskServiceDep
       }
     }
     return project.path;
+  };
+
+  const assertPeerAccess = async (projectID: string, taskId: string | null, targetSessionId: ScheduledTaskInput['targetSessionId'], trusted?: ((directory: string) => Promise<boolean>) | null) => {
+    const { path } = await findProjectByID(projectID);
+    if (!await trusted?.(path)) throw new OpenChamberControlError('Trust this project on the selected machine before using its scheduler', 403);
+    const task = taskId ? (await projectConfigRuntime.listScheduledTasks(projectID)).find((entry) => entry.id === taskId) : null;
+    if (task && !projectConfigRuntime.ownsScheduledTask(task)) throw new OpenChamberControlError('This task belongs to another machine', 409);
+    const session = targetSessionId === undefined ? task?.targetSessionId : targetSessionId;
+    if (session) {
+      const directory = await resolveExecutionDirectory(projectID, session);
+      if (!directory || !await trusted?.(directory)) throw new OpenChamberControlError('Trust the scheduled session folder on the selected machine', 403);
+    }
   };
 
   const assertNamedModelKnown = async (projectID: string, task: Pick<ScheduledTaskInput, 'execution' | 'targetSessionId'>, previous?: ScheduledTask | null, resolvedDirectory?: string) => {
@@ -335,6 +347,7 @@ export const createScheduledTaskService = (dependencies: ScheduledTaskServiceDep
   };
 
   return {
+    assertPeerAccess,
     listProjects,
     resolveProjectID,
     resolveExecutionDirectory,

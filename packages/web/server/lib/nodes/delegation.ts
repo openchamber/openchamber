@@ -6,6 +6,7 @@ import { OpenChamberControlError } from '../openchamber-control/error.js';
 import type { ControlInput } from '../openchamber-control/contracts.js';
 import type { Delegations } from './delegations.js';
 import { failureCode, isRouteRefusal } from './errors.js';
+import { NODE_AGENT_ROUTE, TARGETED_AGENT_ACTIONS, HOLDER_AGENT_ACTIONS } from './agent-actions.js';
 import type { NodeLiveStatus, NodeProjectEntry, NodeReach } from './host.js';
 import { nodeKeyOf, parseNodeKey } from './paths.js';
 import type { NodeRecord, NodeRoute } from './registry.js';
@@ -108,7 +109,8 @@ export function createDelegation({ host, delegations, readIdentity }: {
   };
 
   const control = async (nodeId: string, action: string, input: ControlInput | MachineCreateInput, timeoutMs = CONTROL_TIMEOUT_MS): Promise<JsonObject> => {
-    const answer = await callJson(nodeId, { method: 'POST', path: '/api/openchamber/control', body: { action, input }, timeoutMs });
+    const path = TARGETED_AGENT_ACTIONS.has(action) || HOLDER_AGENT_ACTIONS.has(action) ? NODE_AGENT_ROUTE : '/api/openchamber/control';
+    const answer = await callJson(nodeId, { method: 'POST', path, body: { action, input }, timeoutMs });
     if (answer === null || !isJsonObject(answer)) throw new MachineCallError('The machine answered in a shape this hub does not read', 502, null);
     return answer;
   };
@@ -200,7 +202,7 @@ export function createDelegation({ host, delegations, readIdentity }: {
     return { ...answer, resultDelivery: { status: 'pending', note: owned ? RESULT_PENDING_NOTE : 'The result of this turn will be delivered automatically when it ends.' } };
   };
 
-  return { control, callJson, resolveNode, projectsOf, callerIdentity, matchingFolders, start };
+  return { control, callJson, resolveNode, projectsOf, callerIdentity, matchingFolders, folderOn, start };
 }
 
 export type Delegation = ReturnType<typeof createDelegation>;

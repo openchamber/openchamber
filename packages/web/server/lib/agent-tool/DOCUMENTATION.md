@@ -8,17 +8,20 @@ the user can want independently:
 
 - `openchamber` — projects, sessions, worktrees, and showing a file to the
   user (`file.open`). Enabled while the persisted `agentControlToolEnabled`
-  setting is not `false`. `session.create` and `models.search` take `target`
-  (`{ kind: 'local' | 'node' | 'auto', node? }`) to start a session on, or read
-  the catalog of, another machine, and `machines.list` names those machines;
-  the server side is `../nodes/machine-work.ts`.
+  setting is not `false`. `machines.list` names the machines available to this
+  agent. Session creation, model and project reads, session listing, usage and
+  schedules accept `target: { kind: 'node', node: '<id or name>' }`. Omitting
+  it uses the caller's machine. `session.list` with `mine: true` lists owned
+  children on all machines unless a target is explicit. Only `session.create`
+  accepts `auto`. Session actions by ID go to the machine holding that session.
 - `openchamber_schedule` — the `schedule.*` actions of the same control
   service, for scheduled tasks. Enabled while `agentScheduleToolEnabled` is not
   `false`. It used to be part of `openchamber`; reading settings sets it to
   `false` once for someone who had switched the control tool off
   (`settings-runtime.js`), so the split hands nobody a tool they turned off.
-  Like the control tool, a stale plugin is not refused: the CLI runs the same
-  actions, so the service cannot tell an agent call from a CLI one.
+  The owner machine stores and runs the task. A paired hub must use the
+  authenticated agent route; the destination checks its tool setting and
+  project trust before calling its scheduler.
 - `openchamber_web` — looking at and interacting with the page in OpenChamber's
   browser panel. Enabled while `agentWebToolEnabled` is not `false`.
 - `openchamber_notify` — `notify.send`, a notification to the user through

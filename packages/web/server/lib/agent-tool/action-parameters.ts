@@ -17,18 +17,18 @@ const project = ['projectId', 'directory'];
 const session = [...project, 'sessionId'];
 const dispatch = ['prompt', 'model', 'agent', 'variant', 'goal', 'goalTokenBudget', 'returnResult'];
 const checkout = ['worktree', 'branch', 'startRef', 'existingBranch', 'folder'];
-const task = [...project, 'taskId'];
+const task = [...project, 'taskId', 'target'];
 const target = ['ref', 'selector'];
 const browser = ['tabId', 'dialog'];
 
 export const SECRET_RUN_FIELDS = ['program', 'args', 'reason', 'inputs', 'timeoutMs'];
 
 export const ACTION_PARAMETER_NAMES = new Map(Object.entries({
-  'projects.list': [],
-  'models.list': [],
+  'projects.list': ['target'],
+  'models.list': ['target'],
   'models.search': ['directory', 'query', 'provider', 'all', 'limit', 'offset', 'target'],
   'machines.list': [],
-  'session.list': [...project, 'limit', 'all', 'query', 'inWork', 'busy', 'mine', 'leads', 'children', 'withStatus'],
+  'session.list': [...project, 'limit', 'all', 'query', 'inWork', 'busy', 'mine', 'leads', 'children', 'withStatus', 'target'],
   'session.archive': ['sessionId'],
   'session.markDone': ['sessionId'],
   'session.track': ['sessionId'],
@@ -50,7 +50,7 @@ export const ACTION_PARAMETER_NAMES = new Map(Object.entries({
   'folder.list': project,
   'folder.create': [...project, 'name', 'parentId'],
   'folder.move': [...session, 'folder'],
-  'schedule.list': project,
+  'schedule.list': [...project, 'target'],
   'schedule.create': SCHEDULE_PARAMETER_NAMES.filter((name) => name !== 'taskId'),
   'schedule.update': SCHEDULE_PARAMETER_NAMES,
   'schedule.run': task,
@@ -88,7 +88,7 @@ export const ACTION_PARAMETER_NAMES = new Map(Object.entries({
   'secret.run': SECRET_RUN_FIELDS,
   'secret.request': ['label', 'reason', 'placeholder'],
   'secret.forget': ['saved'],
-  'usage.read': ['providerId'],
+  'usage.read': ['providerId', 'target'],
   'terminal.list': ['directory'],
   'terminal.read': ['sessionId', 'maxBytes'],
   'actions.list': [],

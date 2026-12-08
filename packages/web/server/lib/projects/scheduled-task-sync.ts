@@ -31,7 +31,7 @@ export const createScheduledTaskSync = <Snapshot extends { scheduledTasks: Sched
       if (device && localRunState && existing?.enabled && !task.runsOn) task.runsOn = device;
       return;
     }
-    const tookOwnership = task.enabled && (!existing?.enabled || !existing.runsOn);
+    const tookOwnership = !existing || (task.enabled && (!existing.enabled || !existing.runsOn));
     const runsOn = tookOwnership ? device : existing?.runsOn;
     if (runsOn) task.runsOn = runsOn;
     task.syncEnabled = runsOn === device ? task.enabled : (existing?.syncEnabled ?? false);
@@ -67,5 +67,6 @@ export const createScheduledTaskSync = <Snapshot extends { scheduledTasks: Sched
     }
     return 'applied';
   });
-  return { assignOwnership, notifyTasks, methods: { configureTaskSyncDevice, listSyncTasks, importScheduledTask, subscribeTasks } };
+  const ownsScheduledTask = (task: ScheduledTask) => !task.runsOn || task.runsOn === device;
+  return { assignOwnership, notifyTasks, methods: { configureTaskSyncDevice, ownsScheduledTask, listSyncTasks, importScheduledTask, subscribeTasks } };
 };

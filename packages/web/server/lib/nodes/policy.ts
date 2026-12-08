@@ -1,5 +1,6 @@
 import { ENTERPRISE_MODE_ERROR, isEnterpriseMode, isProviderConnectRequest, routeSegments } from '../enterprise-mode.js';
 import { isProviderLogoWrite, matchesProviderAction } from '../appearance/provider-logo-id.js';
+import { NODE_AGENT_ROUTE } from './agent-actions.js';
 
 export const HOST_ONLY_ROUTES = Object.freeze([
   '/api/auth',
@@ -28,6 +29,7 @@ export const REFUSED_ACROSS_BOUNDARY_ROUTES = Object.freeze(['/api/fs/preview', 
 export const LOCAL_DESKTOP_ROUTES = Object.freeze(['/api/fs/reveal']);
 
 const INTERNAL_NODE_ROUTES = [
+  NODE_AGENT_ROUTE,
   '/api/openchamber/node/workflow-agent',
   '/api/openchamber/node/outbox',
   '/api/openchamber/node/slots',

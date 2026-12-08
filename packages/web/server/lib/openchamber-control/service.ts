@@ -16,9 +16,10 @@ import { createSecretRequests } from './secret-request.js';
 import { createUsageReadAction } from './usage-read.js';
 import { createTerminalReadAction } from './terminal-read.js';
 import { runWaitAction } from './waits.js';
-import { createModelSearch } from './model-search.js';
+import { createModelSearch, modelPreferences } from './model-search.js';
 import { createRemoteChildren, NOT_REMOTE, type MachineWork, type RemoteCreateOptions } from './remote-children.js';
 import type { HubCaller } from '../node-self/routes.js';
+import { HOLDER_AGENT_ACTIONS, TARGETED_AGENT_ACTIONS, SCHEDULER_ACTIONS } from '../nodes/agent-actions.js';
 import { createWorkNamer } from '../openchamber-sessions/work-naming.js';
 import { CHATS_SCOPE_PUBLIC_ID } from '../scheduled-tasks/chats-scope.js';
 import { readWorkSettings } from '../session-work/settings.js';
@@ -70,6 +71,8 @@ interface ControlSettings {
   agentImageToolEnabled?: unknown;
   agentImageModel?: unknown;
   agentUsageToolEnabled?: unknown;
+  agentScheduleToolEnabled?: unknown;
+  agentControlToolEnabled?: unknown;
   agentTerminalToolEnabled?: unknown;
 }
 
@@ -359,17 +362,6 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
   const readTerminal = createTerminalReadAction({ readSettings: readSettingsFromDiskMigrated, getTerminalRuntime });
 
   const searchModels = createModelSearch({ getClient, readSettings: readSettingsFromDiskMigrated });
-
-  const models = async () => {
-    const settings = await readSettingsFromDiskMigrated();
-    return {
-      defaultModel: asNonEmptyString(settings?.defaultModel),
-      defaultVariant: asNonEmptyString(settings?.defaultVariant),
-      defaultAgent: asNonEmptyString(settings?.defaultAgent),
-      favoriteModels: Array.isArray(settings?.favoriteModels) ? settings.favoriteModels : [],
-      recentModels: Array.isArray(settings?.recentModels) ? settings.recentModels : [],
-    };
-  };
 
   const activeSessions = async (client: ControlClient) => {
     const statuses = await client.session.active();
@@ -958,6 +950,11 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
       if (!CONTROL_ACTIONS.has(action)) {
         throw new OpenChamberControlError(`Unsupported OpenChamber action: ${action || 'missing'}`, 400);
       }
+      if (options.hubCaller && action !== 'usage.read' && (TARGETED_AGENT_ACTIONS.has(action) || HOLDER_AGENT_ACTIONS.has(action) || action === 'session.status')) {
+        const settings = await readSettingsFromDiskMigrated();
+        const key = SCHEDULER_ACTIONS.has(action) ? 'agentScheduleToolEnabled' : 'agentControlToolEnabled';
+        if (!settings || settings[key] === false) throw new OpenChamberControlError('The agent tool is turned off on this machine', 403);
+      }
       const remote = await remoteChildren.run(action, input, options.hubCaller, (create) => executeSessionAction(action, input, contextDirectory, options.signal, options.contextSessionId, options.startedByExtension, create));
       if (remote !== NOT_REMOTE) return remote;
       if (OPENCHAMBER_KNOWLEDGE_ACTIONS.includes(action)) {
@@ -1036,7 +1033,7 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
         });
       }
       if (action === 'projects.list') return { projects: await projects() };
-      if (action === 'models.list') return models();
+      if (action === 'models.list') return modelPreferences(await readSettingsFromDiskMigrated());
       if (action === 'models.search') return searchModels(input, contextDirectory);
       if (action === 'schedule.status') return scheduledTaskService.status();
       if (action.startsWith('schedule.')) {
@@ -1046,13 +1043,13 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
         }
         const explicitProjectID = asNonEmptyString(input.projectId);
         const explicitDirectory = asNonEmptyString(input.directory);
-        const contextDirectoryFallback = explicitProjectID
-          ? undefined
-          : asNonEmptyString(contextDirectory) || undefined;
         const projectID = await scheduledTaskService.resolveProjectID({
           projectId: explicitProjectID || undefined,
-          directory: explicitDirectory || contextDirectoryFallback,
+          directory: explicitDirectory || (!explicitProjectID && asNonEmptyString(contextDirectory)) || undefined,
         });
+        if (options.hubCaller) {
+          await scheduledTaskService.assertPeerAccess(projectID, taskID, input.targetSessionId, isOpenCodeDirectoryTrusted);
+        }
         switch (action) {
           case 'schedule.list':
             return { scheduler: await scheduledTaskService.status(), tasks: await scheduledTaskService.list(projectID) };

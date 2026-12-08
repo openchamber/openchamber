@@ -20,6 +20,7 @@ export interface ExistingSessionDependencies {
   chatsScope?: ReturnType<typeof createChatsScope> | null;
   resolvePrimaryWorktreeRoot?: typeof resolvePrimaryWorktreeRoot | null;
   isSessionArchived?: (sessionID: string) => boolean | Promise<boolean>;
+  isTrustedDirectory?: ((directory: string) => Promise<boolean>) | undefined;
   emitTaskRunEvent?: (event: ExistingSessionTaskRunEvent) => void;
   runCheckCommand?: RunCheckCommand | null;
   assertCheckAllowed?: (projectId: string, task: ScheduledTask) => Promise<void>;
@@ -53,7 +54,7 @@ const hasReadableError = (value: unknown): value is {
 const isFiniteNumber = (value: unknown): value is number => Number.isFinite(value);
 const isTargetCandidate = (value: unknown): value is { sessionId?: unknown; directory?: unknown } => value !== null && value !== undefined;
 
-export const createExistingSessionTasks = ({ projectConfigRuntime, messageQueueRuntime, createClient, listProjects, chatsScope, resolvePrimaryWorktreeRoot, isSessionArchived, emitTaskRunEvent, runCheckCommand = null, assertCheckAllowed }: ExistingSessionDependencies) => {
+export const createExistingSessionTasks = ({ projectConfigRuntime, messageQueueRuntime, createClient, listProjects, chatsScope, resolvePrimaryWorktreeRoot, isSessionArchived, emitTaskRunEvent, runCheckCommand = null, assertCheckAllowed, isTrustedDirectory }: ExistingSessionDependencies) => {
   const admissions = new Set<string>();
 
   const ownsDirectory = async (project: SessionProject | undefined, directory: string) => {
@@ -91,6 +92,7 @@ export const createExistingSessionTasks = ({ projectConfigRuntime, messageQueueR
     if (chatsScope && projectId === chatsScope.id) belongs = chatsScope.contains(directory);
     else if (project && directory) belongs = await ownsDirectory(project, directory);
     if (!belongs) throw new OpenChamberControlError('Scheduled target is outside the task project', 409);
+    if (isTrustedDirectory && !await isTrustedDirectory(directory)) throw new OpenChamberControlError('Trust the scheduled session folder on this machine', 403);
     return { session, directory };
   };
 

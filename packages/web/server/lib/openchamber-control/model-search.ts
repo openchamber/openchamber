@@ -3,6 +3,7 @@ import { asNonEmptyString } from '../shared/guards.js';
 import type { ModelInfo } from '@opencode/client';
 import type { ControlClient } from './opencode-client.js';
 import type { ControlInput } from './contracts.js';
+import { z } from 'zod';
 
 interface ModelSettings {
   favoriteModels?: unknown;
@@ -11,6 +12,16 @@ interface ModelSettings {
 }
 
 const PREFERENCE_BY_RANK = new Map([[2, 'favorite'], [1, 'recent']]);
+const modelRef = z.object({ providerID: z.string().min(1), modelID: z.string().min(1) });
+const modelRefs = z.array(modelRef.nullable().catch(null)).catch([]).transform((refs) => refs.filter((ref) => ref !== null));
+
+export const modelPreferences = (settings: (ModelSettings & { defaultModel?: unknown; defaultVariant?: unknown; defaultAgent?: unknown }) | null) => ({
+  defaultModel: asNonEmptyString(settings?.defaultModel),
+  defaultVariant: asNonEmptyString(settings?.defaultVariant),
+  defaultAgent: asNonEmptyString(settings?.defaultAgent),
+  favoriteModels: modelRefs.parse(settings?.favoriteModels),
+  recentModels: modelRefs.parse(settings?.recentModels),
+});
 const isSafeInteger = (value: unknown): value is number => Number.isSafeInteger(value);
 
 export const createModelSearch = ({ getClient, readSettings }: {

@@ -388,7 +388,7 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
     host,
     delegation,
     delegations,
-    holderOf: sessions.holderOf,
+    holderOf: sessions.findHolder,
     autoSources,
     reserveLocalSlot: reserveSlot,
     localName: readServerLabel,

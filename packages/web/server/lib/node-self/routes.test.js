@@ -104,4 +104,19 @@ describe('the control route on a machine', () => {
     expect(execute.mock.calls[0][3]).toMatchObject({ hubCaller: { hub: 'hub-a-server-id-000000', hubLabel: 'Laptop' } });
     expect(execute.mock.calls[1][3]).not.toHaveProperty('hubCaller');
   });
+
+  it('admits only paired hubs and only the agent actions at the peer endpoint', async () => {
+    const execute = vi.fn(async () => ({ tasks: [] }));
+    const app = express();
+    registerOpenChamberControlRoutes(app, { controlService: { execute }, hubCallerOf: hubOf });
+    const peer = '/api/openchamber/node/agent-action';
+    const call = (url, action, input = {}) => request(app).post(url).set('authorization', 'Bearer oc_client_a').send({ action, input });
+    await call(peer, 'schedule.list', { projectId: 'repo' }).expect(200);
+    await request(app).post(peer).send({ action: 'schedule.list' }).expect(403);
+    await request(app).post('/api/openchamber/control').send({ action: 'schedule.run', input: { target: { kind: 'node', node: 'fixture' } } }).expect(403);
+    await call(peer, 'secret.request').expect(403);
+    await call('/api/openchamber/control', 'schedule.create').expect(403);
+    await call(peer, 'schedule.run', { target: { kind: 'node', node: 'next' } }).expect(400);
+    expect(execute).toHaveBeenCalledTimes(1);
+  });
 });

@@ -306,6 +306,7 @@ describe('existing session scheduling', () => {
     const foreign = () => ({ session: { get: async () => ({ id: 'ses_target', location: { directory: '/worktree' } }) } });
     await expect(setup({ createClient: foreign }).runtime.validateTarget('project-1', 'ses_target')).rejects.toMatchObject({ statusCode: 409 });
     await expect(setup({ createClient: foreign, resolvePrimaryWorktreeRoot: async () => ({ root: '/repo' }) }).runtime.validateTarget('project-1', 'ses_target')).resolves.toMatchObject({ directory: '/worktree' });
+    await expect(setup({ createClient: foreign, resolvePrimaryWorktreeRoot: async () => ({ root: '/repo' }), isTrustedDirectory: async (directory) => directory === '/repo' }).runtime.validateTarget('project-1', 'ses_target')).rejects.toMatchObject({ statusCode: 403 });
   });
 
   it.each(['removed', 'retargeted', 'moved'])('refuses a %s target/task before send with 409', async (change) => {

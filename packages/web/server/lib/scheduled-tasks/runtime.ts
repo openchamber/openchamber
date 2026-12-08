@@ -251,7 +251,7 @@ export const createScheduledTasksRuntime = (deps: ScheduledTasksDependencies) =>
   if (messageQueueRuntime) {
     const existingDependencies: ExistingSessionDependencies = {
       projectConfigRuntime, messageQueueRuntime,
-      createClient: createScopedClient, listProjects, chatsScope,
+      createClient: createScopedClient, listProjects, chatsScope, isTrustedDirectory: deps.isTrustedDirectory,
     };
     if (resolvePrimaryWorktreeRoot !== undefined) existingDependencies.resolvePrimaryWorktreeRoot = resolvePrimaryWorktreeRoot;
     if (isSessionArchived !== undefined) existingDependencies.isSessionArchived = isSessionArchived;
@@ -621,9 +621,8 @@ export const createScheduledTasksRuntime = (deps: ScheduledTasksDependencies) =>
     const startedAt = Date.now();
     const title = formatScheduledSessionTitle(task, startedAt);
     const projectPath = projectPathByID.get(projectID);
-    if (!projectPath) {
-      throw new Error('project path is unavailable');
-    }
+    if (!projectPath) throw new Error('project path is unavailable');
+    if (deps.isTrustedDirectory && !await deps.isTrustedDirectory(projectPath)) throw new Error('Trust the task project on this machine before running it');
 
     await assertLoopCheckApproved(projectID, task);
     const checkContext = await checkBeforeNewSession(runCheckCommand, task.execution.check, projectPath);
@@ -680,15 +679,15 @@ export const createScheduledTasksRuntime = (deps: ScheduledTasksDependencies) =>
     const baseUrl = openCodeOrigin();
     const authHeaders = getOpenCodeAuthHeaders();
     const client = createScopedClient(runDirectory);
-    let selection = await resolveRunSelection(projectID, task, client);
-    const autoRun = isAutoModel(selection);
-
+    let selection: Awaited<ReturnType<typeof resolveRunSelection>>;
+    let autoRun: boolean;
     let sessionID;
     let cleanupRecord;
     try {
-      if (autoRun && !resolveAutoSelection) {
-        throw new Error('Auto routing is not available on this server. Choose a model.');
-      }
+      if (runDirectory !== projectPath && deps.isTrustedDirectory && !await deps.isTrustedDirectory(runDirectory)) throw new Error('Trust the scheduled run folder on this machine');
+      selection = await resolveRunSelection(projectID, task, client);
+      autoRun = isAutoModel(selection);
+      if (autoRun && !resolveAutoSelection) throw new Error('Auto routing is not available on this server. Choose a model.');
       const sessionInput: ScheduledSessionInput = {
         title,
         location: { directory: runDirectory },

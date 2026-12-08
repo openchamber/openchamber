@@ -2,6 +2,9 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
+import crypto from 'node:crypto';
+import express from 'express';
+import request from 'supertest';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createNodeStatusReader } from '../node-self/status.js';
@@ -12,6 +15,9 @@ import { createDelegation, parseWorkTarget } from './delegation.js';
 import { createDelegations } from './delegations.js';
 import { createMachineWork } from './machine-work.js';
 import { projectDelegatedEvent, projectDelegatedParent } from './projection.js';
+import { createAgentToolRuntime } from '../agent-tool/runtime.js';
+import { classifyNodeRoute } from './policy.js';
+import { NODE_AGENT_ROUTE } from './agent-actions.js';
 
 const ISLAND = { id: 'a1b2c3d4e5f6', name: 'island', auto: true, routes: [{ kind: 'relay' }] };
 const DESK = { id: 'f6e5d4c3b2a1', name: 'desk', auto: true };
@@ -85,7 +91,41 @@ const createFakeMachine = ({ total = 1, promptDispatched = true, sendDispatched 
 
 const LIVE_STATUS = { v: 1, serverId: 'x', name: 'x', version: '1', platform: 'linux', capabilities: [], slots: { total: 1, busy: 0, free: 1 }, models: ['zai/glm'] };
 
-const createHub = async ({ machines = { [ISLAND.id]: createFakeMachine() }, nodes = [ISLAND], local = { included: false, free: 0, total: 1, models: null }, reach = () => 'online', liveStatus = () => LIVE_STATUS } = {}) => {
+describe('paired agent actions', () => {
+  it('sends the authenticated agent callback to the selected machine once, leaving the project write routes closed', async () => {
+    const capabilities = ['node.agent-tools.v1', 'node.quota.v1'];
+    const sent = [];
+    const machine = { projects: [], handle: async (req) => {
+      const { action, input } = JSON.parse(req.body.toString());
+      sent.push({ path: req.path, action, project: input.projectId });
+      return answer(200, { machine: 'island' });
+    } };
+    let blocked = false;
+    const hub = await createHub({ machines: { [ISLAND.id]: machine }, liveStatus: () => ({ ...LIVE_STATUS, capabilities }), isBlocked: () => blocked });
+    const runtime = createAgentToolRuntime({
+      crypto, fsPromises: fs, path, instanceDir: await makeDirectory(), getActivePort: () => 3901,
+      executeAction: (action, input) => hub.work.route(action, input, hub.context, async () => ({ machine: 'local' })),
+    });
+    const app = express();
+    runtime.registerRoutes(app, express);
+    const token = runtime.createChildEnv().OPENCHAMBER_AGENT_TOOL_TOKEN;
+    const call = async (tool, input) => (await request(app).post('/api/openchamber/agent-tool')
+      .set('authorization', `Bearer ${token}`).send({ tool, input, sessionID: 'ses_caller' }).expect(200)).body;
+    const target = { kind: 'node', node: 'island' };
+    expect(await call('openchamber_schedule', { action: 'schedule.run', target, projectId: 'repo', taskId: 'fixture' })).toMatchObject({ ok: true, data: { machine: 'island' } });
+    expect(await call('openchamber_usage', { action: 'usage.read', target })).toMatchObject({ ok: true, data: { machine: 'island' } });
+    capabilities.pop();
+    expect(await call('openchamber_usage', { action: 'usage.read', target })).toMatchObject({ ok: false, error: { code: 'needs_update' } });
+    blocked = true;
+    expect(await call('openchamber_schedule', { action: 'schedule.run', target, projectId: 'repo', taskId: 'fixture' })).toMatchObject({ ok: false, error: { code: 'enterprise_mode' } });
+    expect(await call('openchamber', { action: 'models.list' })).toMatchObject({ ok: true, data: { machine: 'local' } });
+    expect(sent).toEqual([{ path: NODE_AGENT_ROUTE, action: 'schedule.run', project: 'repo' }, { path: NODE_AGENT_ROUTE, action: 'usage.read', project: undefined }]);
+    expect(classifyNodeRoute('POST', NODE_AGENT_ROUTE)?.code).toBe('hub_internal_only');
+    expect(classifyNodeRoute('POST', '/api/projects/repo/scheduled-tasks')?.code).toBe('node_read_only_route');
+  });
+});
+
+const createHub = async ({ machines = { [ISLAND.id]: createFakeMachine() }, nodes = [ISLAND], local = { included: false, free: 0, total: 1, models: null }, reach = () => 'online', liveStatus = () => ({ ...LIVE_STATUS, capabilities: ['node.agent-tools.v1'] }), isBlocked = () => false } = {}) => {
   const delegations = createDelegations({ directory: await makeDirectory() });
   const host = {
     known: async () => nodes,
@@ -101,7 +141,7 @@ const createHub = async ({ machines = { [ISLAND.id]: createFakeMachine() }, node
       return machines[nodeId].handle(request);
     },
     want: () => undefined,
-    isBlocked: () => false,
+    isBlocked,
     acceptStatus: () => true,
   };
   const delegation = createDelegation({ host, delegations, readIdentity: async () => IDENTITY });
@@ -297,9 +337,15 @@ describe('starting a session on a machine', () => {
 
   it('applies query, busy and a single limit to the combined list, preserving an unreachable status', async () => {
     let online = true;
-    const hub = await createHub({ reach: () => online ? 'online' : 'unreachable' });
+    const hub = await createHub({
+      reach: () => online ? 'online' : 'unreachable',
+      liveStatus: () => ({ ...LIVE_STATUS, capabilities: ['node.agent-tools.v1'] }),
+    });
     await hub.work.route('session.create', { prompt: 'x', ownWork: true, title: 'Find the toolbar', target: { kind: 'node', node: 'island' } }, hub.context, hub.here);
     const list = (input, sessions = []) => hub.work.route('session.list', { mine: true, ...input }, hub.context, async () => ({ sessions }));
+    const local = [{ id: 'ses_local_child' }];
+    expect((await list({ target: { kind: 'local' } }, local)).sessions).toEqual(local);
+    expect((await list({ target: { kind: 'node', node: 'island' } }, local)).sessions.map(({ id }) => id)).toEqual(['ses_island1']);
     expect((await list({ query: 'toolbar' })).sessions.map(({ id }) => id)).toEqual(['ses_island1']);
     expect((await list({ query: 'different' })).sessions).toEqual([]);
     expect((await list({ limit: 1 }, [{ id: 'ses_local_child', updated: 10 }])).sessions).toEqual([{ id: 'ses_local_child', updated: 10 }]);

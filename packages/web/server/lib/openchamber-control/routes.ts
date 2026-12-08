@@ -1,6 +1,11 @@
 import express from 'express';
 import { OPENCHAMBER_PROJECT_ACTIONS_ACTIONS, OPENCHAMBER_TERMINAL_ACTIONS } from './actions.js';
 import { asControlError } from './error.js';
+import { NODE_AGENT_ROUTE, TARGETED_AGENT_ACTIONS, HOLDER_AGENT_ACTIONS, SCHEDULER_ACTIONS } from '../nodes/agent-actions.js';
+import { parseWorkTarget } from '../nodes/delegation.js';
+import { areRemoteMachinesBlocked, REMOTE_MACHINES_BLOCKED_ERROR } from '../enterprise-mode.js';
+import { isUnderNodesRoot, isSpaceKey } from '../nodes/paths.js';
+import { asNonEmptyString } from '../shared/guards.js';
 import type { Application, Request } from '../shared/http-contracts.js';
 import type { HubCaller } from '../node-self/routes.js';
 import type { ControlInput } from './contracts.js';
@@ -29,7 +34,7 @@ const AGENT_TOOL_ONLY_ACTIONS = new Map<string, string>([
 ]);
 
 export const registerOpenChamberControlRoutes = (app: Application, { controlService, laterPages = null, hubCallerOf = async () => null }: ControlRoutesOptions) => {
-  app.post('/api/openchamber/control', express.json({ limit: '1mb' }), async (req, res) => {
+  app.post(['/api/openchamber/control', NODE_AGENT_ROUTE], express.json({ limit: '1mb' }), async (req, res) => {
     const controller = new AbortController();
     const abortOnDisconnect = () => {
       if (!res.writableEnded) controller.abort();
@@ -48,6 +53,22 @@ export const registerOpenChamberControlRoutes = (app: Application, { controlServ
         ? requestInput
         : {};
       const hubCaller = await hubCallerOf(req);
+      if (!hubCaller && SCHEDULER_ACTIONS.has(action) && parseWorkTarget(input.target)?.kind === 'node') {
+        return res.status(403).json({ error: 'Only the agent scheduler tool can schedule on another machine.' });
+      }
+      const peerAction = TARGETED_AGENT_ACTIONS.has(action) || HOLDER_AGENT_ACTIONS.has(action);
+      if (req.path.toLowerCase().replace(/\/$/, '') === NODE_AGENT_ROUTE) {
+        if (!hubCaller || !peerAction) return res.status(403).json({ error: 'This route accepts paired hub agent actions only.' });
+      } else if (hubCaller && peerAction) {
+        return res.status(403).json({ error: 'Use the paired hub agent route for this action.' });
+      }
+      if (hubCaller && peerAction) {
+        if (areRemoteMachinesBlocked()) return res.status(403).json({ code: 'enterprise_mode', error: REMOTE_MACHINES_BLOCKED_ERROR });
+        const directory = asNonEmptyString(input.directory);
+        if (input.target != null || body?.contextDirectory != null || (directory && (isUnderNodesRoot(directory) || isSpaceKey(directory)))) {
+          return res.status(400).json({ code: 'no_transit', error: 'A paired hub can act only on this machine.' });
+        }
+      }
       const data = await controlService.execute(action, input, body?.contextDirectory, hubCaller ? { signal: controller.signal, hubCaller } : { signal: controller.signal });
       return res.json(data);
     } catch (error) {

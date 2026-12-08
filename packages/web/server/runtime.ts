@@ -1894,6 +1894,7 @@ const triggerHealthCheck = () => openCodeLifecycleRuntime.triggerHealthCheck();
 const scheduledChatsScope = createChatsScope(OPENCHAMBER_CHATS_DIR);
 const scheduledWorktreeBridge = createUnregisteredScheduledWorktreeBridge();
 const scheduledTasksRuntime = createScheduledTasksRuntime({
+  isTrustedDirectory: openCodeTrust.isTrusted,
   projectConfigRuntime,
   runCheckCommand: createRunCheckCommand({
     spawn,
@@ -1906,9 +1907,7 @@ const scheduledTasksRuntime = createScheduledTasksRuntime({
   isSessionArchived: (sessionID) => openChamberSessionService.sessionArchive.isArchived(sessionID),
   createTaskWorktree: (input) => {
     const create = scheduledWorktreeBridge.create;
-    if (!create) {
-      return Promise.reject(new Error('worktree creation is unavailable'));
-    }
+    if (!create) return Promise.reject(new Error('worktree creation is unavailable'));
     return create(input);
   },
   removeTaskWorktree: (input) => scheduledWorktreeBridge.remove(input),

@@ -271,6 +271,16 @@ An agent on the hub starts a session on a machine with `session.create` and `tar
 - **Results** (`outbox-reader.ts`, `result-delivery.ts`). One drain at a time per machine. Each page is delivered and acknowledged before the next. OpenCode 2.4.5 answers a repeated synthetic id in the same session with the input it already holds, so a delivery repeated after a lost ack lands once; its 409 means the id belongs to another session or kind and stays unacknowledged. 404 means the parent is gone. A workflow result stays unacknowledged until its workflow handler saves it.
 - **Unsent prompts and listing.** A refused first prompt returns the created session ID and machine directory, with `not-scheduled` if a result was requested. The machine frees the slot and drops the follower and keeps the owner, so an owned child is recorded and nests without a promised result. `session.list mine` applies one filter set and one limit across local and machine sessions.
 
+### Why schedules run on the selected machine
+
+The hub sends a single authenticated request to `/api/openchamber/node/agent-action`.
+The destination applies its own project trust, loop approvals and session checks.
+It stores the task, runs its timer and resolves the task ID within its own project.
+An unreachable machine leaves the action failed; a hub timer would risk a second run.
+The route also handles explicit-target reads and session actions by holder.
+It requires `node.agent-tools.v1`, plus `node.quota.v1` for usage. A browser request
+through the machine dispatcher cannot use it.
+
 Known residuals of delegation, each needing two faults or a narrow race:
 - A hub stopped between acknowledging a final result and closing its delegation leaves the delegation open until it is listed or archived.
 - A child deleted on the machine whose 404 the hub sees before it drains the final result: the delegation closes, and the result waits on the machine until the next drain of that machine.
