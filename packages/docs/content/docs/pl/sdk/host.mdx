@@ -169,7 +169,7 @@ const model = await host.pickModel({ current: saved });
 if (model) save(model.providerID, model.modelID);
 ```
 
-Gdy użytkownik zamknie wybór, wywołanie zwraca `null`. Czeka na użytkownika do 24 godzin. `current` zaznacza model, który rozszerzenie już ma. Najpierw sprawdź `features.modelPicker` w `onReady`; starsze wersje OpenChamber odpowiadają `UNSUPPORTED`. Otwarty może być tylko jeden wybór naraz, więc drugie wywołanie w tym czasie kończy się `HOST_REJECTED`.
+Gdy użytkownik zamknie wybór, wywołanie zwraca `null`. Czeka na użytkownika do 24 godzin. `current` zaznacza model, który rozszerzenie już ma. Wywołuj je z kliknięcia w swojej ramce; bez kliknięcia wywołanie kończy się `HOST_REJECTED`. Najpierw sprawdź `features.modelPicker` w `onReady`; starsze wersje OpenChamber odpowiadają `UNSUPPORTED`. Otwarty może być tylko jeden wybór naraz, więc drugie wywołanie w tym czasie kończy się `HOST_REJECTED`.
 
 ## request
 

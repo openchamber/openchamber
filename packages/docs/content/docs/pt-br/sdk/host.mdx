@@ -169,7 +169,7 @@ const model = await host.pickModel({ current: saved });
 if (model) save(model.providerID, model.modelID);
 ```
 
-A chamada retorna `null` quando o usuário fecha o seletor, e espera por ele por até 24 horas. `current` marca como selecionado o modelo que você já tem. Verifique antes `features.modelPicker` em `onReady`; versões anteriores do OpenChamber respondem `UNSUPPORTED`. Só um seletor fica aberto por vez, então uma segunda chamada enquanto ele está aberto dá `HOST_REJECTED`.
+A chamada retorna `null` quando o usuário fecha o seletor, e espera por ele por até 24 horas. `current` marca como selecionado o modelo que você já tem. Chame a partir de um clique dentro do seu frame; sem clique a chamada dá `HOST_REJECTED`. Verifique antes `features.modelPicker` em `onReady`; versões anteriores do OpenChamber respondem `UNSUPPORTED`. Só um seletor fica aberto por vez, então uma segunda chamada enquanto ele está aberto dá `HOST_REJECTED`.
 
 ## request
 

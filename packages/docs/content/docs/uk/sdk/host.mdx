@@ -169,7 +169,7 @@ const model = await host.pickModel({ current: saved });
 if (model) save(model.providerID, model.modelID);
 ```
 
-Якщо користувач закриває вибір, виклик повертає `null`. Він чекає на користувача до 24 годин. `current` позначає модель, яка у вас уже є, як обрану. Спершу перевірте `features.modelPicker` в `onReady`; старіші версії OpenChamber відповідають `UNSUPPORTED`. Одночасно відкритий лише один вибір, тому другий виклик у цей час дає `HOST_REJECTED`.
+Якщо користувач закриває вибір, виклик повертає `null`. Він чекає на користувача до 24 годин. `current` позначає модель, яка у вас уже є, як обрану. Викликайте його з кліку у вашому фреймі; без кліку виклик дає `HOST_REJECTED`. Спершу перевірте `features.modelPicker` в `onReady`; старіші версії OpenChamber відповідають `UNSUPPORTED`. Одночасно відкритий лише один вибір, тому другий виклик у цей час дає `HOST_REJECTED`.
 
 ## request
 

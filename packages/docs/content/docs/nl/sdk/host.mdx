@@ -193,7 +193,7 @@ const model = await host.pickModel({ current: saved });
 if (model) save(model.providerID, model.modelID);
 ```
 
-De aanroep geeft `null` wanneer de gebruiker de kiezer sluit, en wacht tot 24 uur op de gebruiker. `current` markeert het model dat u al hebt als geselecteerd. Controleer eerst `features.modelPicker` in `onReady`; oudere versies van OpenChamber antwoorden met `UNSUPPORTED`. Er is één kiezer tegelijk open, dus een tweede aanroep terwijl hij open is geeft `HOST_REJECTED`.
+De aanroep geeft `null` wanneer de gebruiker de kiezer sluit, en wacht tot 24 uur op de gebruiker. `current` markeert het model dat u al hebt als geselecteerd. Roep het aan vanuit een klik in uw frame; zonder klik geeft de aanroep `HOST_REJECTED`. Controleer eerst `features.modelPicker` in `onReady`; oudere versies van OpenChamber antwoorden met `UNSUPPORTED`. Er is één kiezer tegelijk open, dus een tweede aanroep terwijl hij open is geeft `HOST_REJECTED`.
 
 ## request
 

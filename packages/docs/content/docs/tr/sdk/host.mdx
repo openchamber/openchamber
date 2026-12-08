@@ -178,7 +178,7 @@ const model = await host.pickModel({ current: saved });
 if (model) save(model.providerID, model.modelID);
 ```
 
-Kullanıcı seçiciyi kapatırsa çağrı `null` döner. Çağrı, kullanıcıyı 24 saate kadar bekler. `current`, elinizdeki modeli seçili olarak işaretler. Önce `onReady` içinde `features.modelPicker` değerine bakın; eski OpenChamber sürümleri `UNSUPPORTED` yanıtı verir. Aynı anda tek bir seçici açık olur, bu yüzden açıkken yapılan ikinci çağrı `HOST_REJECTED` olur.
+Kullanıcı seçiciyi kapatırsa çağrı `null` döner. Çağrı, kullanıcıyı 24 saate kadar bekler. `current`, elinizdeki modeli seçili olarak işaretler. Çağrıyı çerçevenizdeki bir tıklamadan yapın; tıklama olmadan çağrı `HOST_REJECTED` olur. Önce `onReady` içinde `features.modelPicker` değerine bakın; eski OpenChamber sürümleri `UNSUPPORTED` yanıtı verir. Aynı anda tek bir seçici açık olur, bu yüzden açıkken yapılan ikinci çağrı `HOST_REJECTED` olur.
 
 ## request
 

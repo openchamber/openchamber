@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 
 import { requestGuestModelPick, useGuestModelPickStore, type GuestModelPickFrame } from './model-pick.ts';
 
-const frame = (supported = true): GuestModelPickFrame => ({ guestId: 'workflow', supported: () => supported, holds: new Map() });
+const frame = (supported = true, clicked = true): GuestModelPickFrame => ({ guestId: 'workflow', supported: () => supported, clicked: () => clicked, holds: new Map() });
 const ask = (from: GuestModelPickFrame) => requestGuestModelPick(from, null, null);
 const refusal = (pick: Promise<{ providerID: string; modelID: string } | null>) => pick.then(() => null, (error: { code: string }) => error.code);
 const releaseHolds = (from: GuestModelPickFrame) => { for (const release of from.holds.values()) release(); };
@@ -29,6 +29,7 @@ describe('requestGuestModelPick', () => {
   test('a frame that cannot show the picker, or no frame at all, is told so and nothing opens', async () => {
     expect(await refusal(ask(frame(false)))).toBe('UNSUPPORTED');
     expect(await refusal(requestGuestModelPick(undefined, null, null))).toBe('UNSUPPORTED');
+    expect(await refusal(ask(frame(true, false)))).toBe('HOST_REJECTED');
     expect(useGuestModelPickStore.getState().request).toBeNull();
   });
 

@@ -169,7 +169,7 @@ const model = await host.pickModel({ current: saved });
 if (model) save(model.providerID, model.modelID);
 ```
 
-用户关闭选择器时，调用返回 `null`。调用最多等待用户 24 小时。`current` 把你已有的模型标记为已选。请先在 `onReady` 中检查 `features.modelPicker`；较旧的 OpenChamber 会返回 `UNSUPPORTED`。同一时间只能打开一个选择器，打开期间的第二次调用会得到 `HOST_REJECTED`。
+用户关闭选择器时，调用返回 `null`。调用最多等待用户 24 小时。`current` 把你已有的模型标记为已选。请在框架内的点击中调用它；没有点击时调用会得到 `HOST_REJECTED`。请先在 `onReady` 中检查 `features.modelPicker`；较旧的 OpenChamber 会返回 `UNSUPPORTED`。同一时间只能打开一个选择器，打开期间的第二次调用会得到 `HOST_REJECTED`。
 
 ## request
 

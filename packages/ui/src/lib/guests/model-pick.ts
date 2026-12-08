@@ -1,7 +1,7 @@
 import { HostRequestError, type GuestModelRef } from '@openchamber/sdk';
 import { create } from 'zustand';
 
-import { useConfigStore } from '@/stores/useConfigStore';
+import { selectCatalogLoadedForDirectory, useConfigStore } from '@/stores/useConfigStore';
 
 type GuestModelPickRequest = {
   guestId: string;
@@ -13,12 +13,13 @@ type GuestModelPickRequest = {
 export type GuestModelPickFrame = {
   guestId: string;
   supported: () => boolean;
+  clicked: () => boolean;
   holds: Map<string, () => void>;
 };
 
 const PICK_HOLD = '';
 
-export const useGuestModelPickStore = create<{ request: GuestModelPickRequest | null }>(() => ({ request: null }));
+export const useGuestModelPickStore = create<{ request: GuestModelPickRequest | null; loadFailed: boolean }>(() => ({ request: null, loadFailed: false }));
 
 export const requestGuestModelPick = (
   frame: GuestModelPickFrame | undefined,
@@ -26,6 +27,7 @@ export const requestGuestModelPick = (
   current: GuestModelRef | null,
 ): Promise<GuestModelRef | null> => {
   if (!frame?.supported()) return Promise.reject(new HostRequestError('UNSUPPORTED', 'This frame cannot open the model picker.'));
+  if (!frame.clicked()) return Promise.reject(new HostRequestError('HOST_REJECTED', 'pickModel works only from a click in the frame.'));
   if (useGuestModelPickStore.getState().request) {
     return Promise.reject(new HostRequestError('HOST_REJECTED', 'A model picker is already open.'));
   }
@@ -42,7 +44,11 @@ export const requestGuestModelPick = (
       },
     };
     frame.holds.set(PICK_HOLD, () => request.settle(null));
-    if (directory) void useConfigStore.getState().loadProviders({ directory });
-    useGuestModelPickStore.setState({ request });
+    useGuestModelPickStore.setState({ request, loadFailed: false });
+    if (!directory) return;
+    void useConfigStore.getState().loadProviders({ directory }).then(() => {
+      if (useGuestModelPickStore.getState().request !== request) return;
+      useGuestModelPickStore.setState({ loadFailed: !selectCatalogLoadedForDirectory(useConfigStore.getState(), 'models', directory) });
+    });
   });
 };

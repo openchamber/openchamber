@@ -169,7 +169,7 @@ const model = await host.pickModel({ current: saved });
 if (model) save(model.providerID, model.modelID);
 ```
 
-ユーザーがピッカーを閉じると `null` が返ります。呼び出しはユーザーの操作を最大 24 時間待ちます。`current` は、すでに持っているモデルを選択済みとして示します。先に `onReady` で `features.modelPicker` を確認してください。古い OpenChamber は `UNSUPPORTED` を返します。開けるピッカーは一度に 1 つで、開いている間の 2 回目の呼び出しは `HOST_REJECTED` になります。
+ユーザーがピッカーを閉じると `null` が返ります。呼び出しはユーザーの操作を最大 24 時間待ちます。`current` は、すでに持っているモデルを選択済みとして示します。フレーム内のクリックから呼び出してください。クリックなしの呼び出しは `HOST_REJECTED` になります。先に `onReady` で `features.modelPicker` を確認してください。古い OpenChamber は `UNSUPPORTED` を返します。開けるピッカーは一度に 1 つで、開いている間の 2 回目の呼び出しは `HOST_REJECTED` になります。
 
 ## request
 

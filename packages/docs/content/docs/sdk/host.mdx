@@ -237,7 +237,7 @@ const model = await host.pickModel({ current: saved });
 if (model) save(model.providerID, model.modelID);
 ```
 
-The call resolves with `null` when the user closes the picker, and it waits for them for up to 24 hours. `current` marks the model you already have as selected. Check `features.modelPicker` in `onReady` first; older versions of OpenChamber answer `UNSUPPORTED`. One picker is open at a time, so a second call while it's open is `HOST_REJECTED`.
+The call resolves with `null` when the user closes the picker, and it waits for them for up to 24 hours. `current` marks the model you already have as selected. Call it from a click inside your frame; without one the call is `HOST_REJECTED`. Check `features.modelPicker` in `onReady` first; older versions of OpenChamber answer `UNSUPPORTED`. One picker is open at a time, so a second call while it's open is `HOST_REJECTED`.
 
 ## Persistent extension data
 

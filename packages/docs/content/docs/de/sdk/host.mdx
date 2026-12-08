@@ -169,7 +169,7 @@ const model = await host.pickModel({ current: saved });
 if (model) save(model.providerID, model.modelID);
 ```
 
-Schließt der Nutzer die Auswahl, liefert der Aufruf `null`. Er wartet bis zu 24 Stunden auf den Nutzer. `current` markiert das Modell, das du schon hast, als ausgewählt. Prüfe zuerst `features.modelPicker` in `onReady`; ältere OpenChamber-Versionen antworten mit `UNSUPPORTED`. Es ist immer nur eine Auswahl offen, ein zweiter Aufruf währenddessen ist `HOST_REJECTED`.
+Schließt der Nutzer die Auswahl, liefert der Aufruf `null`. Er wartet bis zu 24 Stunden auf den Nutzer. `current` markiert das Modell, das du schon hast, als ausgewählt. Ruf es aus einem Klick in deinem Frame auf; ohne Klick ist der Aufruf `HOST_REJECTED`. Prüfe zuerst `features.modelPicker` in `onReady`; ältere OpenChamber-Versionen antworten mit `UNSUPPORTED`. Es ist immer nur eine Auswahl offen, ein zweiter Aufruf währenddessen ist `HOST_REJECTED`.
 
 ## request
 

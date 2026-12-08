@@ -28,7 +28,10 @@ export const GuestModelPicker: React.FC = () => {
   ));
   const directory = request?.directory ?? undefined;
   const providers: ModelPickerProvider[] = useConfigStore((state) => selectProvidersForDirectory(state, directory));
-  const { isReady, isUnavailable } = useOpenCodeReadiness('models', directory, true);
+  const readiness = useOpenCodeReadiness('models', directory, true);
+  const loadFailed = useGuestModelPickStore((state) => state.loadFailed);
+  const isReady = readiness.isReady;
+  const isUnavailable = readiness.isUnavailable || loadFailed;
   const hiddenModels = useUIStore((state) => state.hiddenModels);
   const toggleFavoriteModel = useUIStore((state) => state.toggleFavoriteModel);
   const isFavoriteModel = useUIStore((state) => state.isFavoriteModel);
@@ -86,11 +89,14 @@ export const GuestModelPicker: React.FC = () => {
         autoFocus: false,
         maxHeightClassName: 'min-h-0 flex-1',
         providersStartCollapsed: true,
+        sheetCaptions: true,
+        tooltipsEnabled: false,
         showKeyboardHints: false,
       } : {
         sectionRail: true,
         stickyHeaders: false,
         onReorderProvider: setProviderOrder,
+        reorderProviderTitle: t('chat.modelControls.reorderProviderTitle'),
       })}
     />
   );
