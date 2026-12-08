@@ -2155,7 +2155,8 @@ icon with the machine named in its tooltip, never as visible text (`place:
 worktree is an ordinary worktree group, ranked among the local worktrees; its
 row is laid out like a local worktree's (worktree icon before the branch, the
 same "Name worktrees by branch" naming) with the server icon added: it takes the
-one-line row's leading slot and leads the detailed meta line, and the tooltip
+one-line row's leading slot, with the local worktree icon right after it so the
+row still reads as a worktree, and leads the detailed meta line; the tooltip
 names the machine and the branch. A machine worktree keeps no task name of its
 own, so its session's title stands in for one (a local worktree's task name is
 seeded from its session's title the same way). Its sessions carry no mark of

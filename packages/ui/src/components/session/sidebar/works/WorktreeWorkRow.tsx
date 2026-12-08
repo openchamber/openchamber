@@ -484,6 +484,8 @@ export function WorktreeWorkRow(props: Props): React.ReactNode {
       >
         <div className={cn('flex w-full min-w-0 flex-1 items-center gap-1.5', detailed && 'h-5')}>
         {detailed ? null : slot}
+        {!detailed && machineLocation && expandable && alwaysShowActions ? <span className="inline-flex size-3.5 flex-shrink-0 items-center justify-center">{machineMark('h-3.5 w-3.5')}</span> : null}
+        {!detailed && machineLocation ? <span className="inline-flex size-3.5 flex-shrink-0 items-center justify-center">{workMark('h-3.5 w-3.5')}</span> : null}
         <Tooltip>
           <TooltipTrigger asChild closeDelay={SIDEBAR_REF_TOOLTIP_CLOSE_DELAY_MS}>
             <div
@@ -511,7 +513,6 @@ export function WorktreeWorkRow(props: Props): React.ReactNode {
                 ) : null}
                 {space ? <SpaceStatusMark spaceId={space.id} /> : null}
                 {machineLocation ? <MachineStatusMark nodeId={machineLocation.nodeId} /> : null}
-                {!detailed && expandable && alwaysShowActions ? machineMark('h-3 w-3') : null}
                 {pinnedMark}
                 {detailed ? null : ref}
                 {detailed ? null : marks}

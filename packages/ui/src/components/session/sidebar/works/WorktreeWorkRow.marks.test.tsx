@@ -226,6 +226,7 @@ test('a machine worktree is named like a local one, with the machine only as a m
       await act(async () => root.render(machineRow(false)));
       expect(workButtons()).toEqual(['Track as in work']);
       expect(openLabel()).toBe(`Open ${name}`);
+      expect(host.querySelector('[aria-label="Worktree"]')).not.toBeNull();
       expect(host.textContent).not.toContain('app-fix');
       expect(host.textContent).not.toContain('island');
       expect(host.querySelector('[aria-label="Machine: island"]')).not.toBeNull();

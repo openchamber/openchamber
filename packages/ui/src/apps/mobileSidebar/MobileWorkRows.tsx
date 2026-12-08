@@ -187,6 +187,7 @@ export const MobileWorktreeRow: React.FC<{
           onClick={select}
         >
           {toggle ? machineMark : null}
+          {machineMark ? branchMark : null}
           {leadMark}
           {titleText}
           {missing}
