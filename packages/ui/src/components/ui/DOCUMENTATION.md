@@ -65,6 +65,7 @@ This folder owns runtime-independent controls and their Base UI integration, inc
 - Exact Ctrl+N/P remain dropdown navigation commands during composition; other composing keys pass through. Physical key codes preserve those commands on non-Latin layouts.
 - Dates use local ISO dates, and a date picker that becomes disabled closes its calendar so an answer from another device cannot change a frozen field. Mobile sheet search stays above the list and avoids autofocus so the keyboard does not cover the choices.
 - CodeMirror read-only mode disables both direct editing and state-changing commands. Widget containers belong to the editor instance and survive viewport disposal; detached edits map the remembered scroll snapshot through document changes.
+- KeepAlive gives every entry an overlay container in `document.body` (`useOverlayContainer`, `OverlayContainerContext`) that is hidden with the entry and removed with it. A dialog or full-window preview inside a retained entry portals into that container (`DialogContent`, `OverlayPortal`), never straight into `document.body`.
 - KeepAlive hides a null key without creating a cache entry. Cache updates stay in component state so an abandoned concurrent render cannot evict committed entries or replace their stored JSX; recency promotion preserves DOM order because moving an iframe can reload it.
 - Code, JSON and file paths stay left-to-right in every locale. JSON chevrons follow the tree's local direction; an HTML-level RTL rotation would point them upward. Palette paths retain direction marks so leading dots and trailing slashes survive start truncation.
 - Context usage after compaction is unknown until a response reports tokens. Displayed percentages remain unrounded to agree with work status, while colour thresholds use the store's rounded value.
@@ -85,6 +86,18 @@ React wheel events from a tab's portalled context menu bubble through the strip 
 `Tooltip` is the base, for anything that is not a plain button, such as a whole row or a label. `ButtonTooltip` (`action-toolbar.tsx`) is one button that sits alone, disabled or not: its span takes the hover a disabled button refuses, and a menu trigger goes inside it. `HoverTooltip` (`row-tooltip.tsx`) is a button repeated in a list that mounts and unmounts rows, such as the transcript: it mounts a root only while hovered, adds no DOM, and needs no provider. `DelegatedTooltip` (`row-tooltip.tsx`) is the buttons of a list that keeps its rows mounted: controls carry `data-row-tooltip`, and one tooltip listens on the list. A `Tooltip` per row in either list would keep thousands of roots for a label that shows at most once.
 
 `HoverTooltip` and `DelegatedTooltip` run their own delay, 300 ms as in the app's `TooltipProvider`, because a tooltip with no trigger of its own never reads the provider.
+
+### Why a KeepAlive entry owns an overlay container, and its dialogs are not closed on hide
+
+React hides a hidden Activity's own DOM and disconnects its effects, but what the
+entry portalled into `document.body` stays on screen. A dialog left open there
+covered the next session with Escape, outside press and its close button dead:
+Base UI applies a close from an effect, and a hidden tree runs none (issue 8370).
+Hiding the entry's container in the same commit treats the portal like the rest
+of the entry: gone while hidden, back as it was when the entry returns, an
+iframe inside it not reloaded. Closing the dialog on hide instead cannot finish
+while the tree is hidden, so it would need each owner to unmount its dialog and
+would lose what the user typed in a page opened full screen.
 
 ### Why KeepAlive snapshots before hiding
 

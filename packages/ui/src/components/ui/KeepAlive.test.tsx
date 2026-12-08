@@ -92,6 +92,16 @@ test('evicts the least recently visited entry, includes active in capacity, and 
   expect(connected).toEqual(new Set(['B']));
 });
 
+test('an evicted or unmounted entry leaves nothing of its own in the document', async () => {
+  const outside = () => [...document.body.children].filter((node) => node !== host).length;
+  await render('A', 'A', 1);
+  const retained = outside();
+  await render('B', 'B', 1);
+  expect(outside()).toBe(retained);
+  await act(async () => root.render(null));
+  expect(outside()).toBe(0);
+});
+
 test('an empty foreground hides retained entries without replacing them', async () => {
   await render('A');
   const a = host.querySelector('[data-session="A"]');
