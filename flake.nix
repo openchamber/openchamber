@@ -77,6 +77,8 @@
                       {
                         "v2.4.6" = {
                           aarch64-darwin = "sha256-w3z9w6CSGx3U8BQ7lI4d2GpJvQoyjdd/48qkr1RRJ+A=";
+                          aarch64-linux = "sha256-ouxcV9Z8h2r6VlaXk95TZDzusWt3ODiiIkKBMbLs7TQ=";
+                          x86_64-linux = "sha256-a/ywqCM2zDe9l/otOtD+sap5uxYa3DjOotpPiZeEXp4=";
                         };
                       }.${opencodeTag}.${system}
                         or (builtins.fromJSON (builtins.readFile "${opencode}/nix/hashes.json")).nodeModules.${system};
