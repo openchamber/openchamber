@@ -683,7 +683,16 @@ nearest admitted ancestor's folder (`resolveAdmittedLineageDirectory` in
 `session-admission-rule.ts`): the sidebar lists it under that parent, opening
 it from the sidebar or Work Status selects it with the ancestor's folder,
 `gateSelection` keeps it, a pinned column reads it there, and `useSync` reads
-its transcript there. Its own folder is never registered and no OpenCode
+its transcript there. `handleEvent` writes its live state (status, messages,
+requests) to that folder's store as well, whichever folder the event names, so a
+reader of that state resolves the folder with `sessionReadDirectory`. The global
+status and request indexes keep it under its own folder: a snapshot of the
+ancestor's folder settles the entries indexed under that folder, and it does not
+cover the child. OpenCode lists pending requests per folder, so a refresh of the
+ancestor's store asks the child's own folder for the child's requests, and only
+while the child runs or waits: listing a folder starts OpenCode in it. Reading
+through the ancestor is not a move, so `useSync` adopts no folder from it. Its
+own folder is never registered and no OpenCode
 location starts in it, so its chat takes no prompts whatever the subagent
 setting says (`resolveChatPromptReadOnly`): a prompt runs in the session's own
 folder. Its banner names the folder and says whether it no longer exists

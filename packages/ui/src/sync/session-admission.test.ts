@@ -13,6 +13,18 @@ import { applySessionEventsToGlobalSessions } from './session-event-router';
 import type { SyncEvent } from '@/lib/opencode/events';
 import { z } from 'zod';
 import { useGlobalSyncStore } from './global-sync-store';
+import { ChildStoreManager } from './child-store';
+import { createEventRoutingIndex, handleEvent } from './sync-context';
+import { replaceGlobalSessionStatusById, useGlobalSessionStatusStore } from './global-session-status';
+import { resetGlobalBlockingRequests, useGlobalBlockingRequestsStore } from './global-blocking-requests';
+import { resyncBlockingRequestsForDirectory, resyncDetachedChildRequests } from './blocking-request-recovery';
+import { recoverDirectoriesAfterGap, resyncDirectoryAfterReconnect } from './session-reconnect-recovery';
+import { detachedChildren, heldDetachedRequests } from './detached-child';
+import { findBlockingRequestTarget } from './session-request-hooks';
+import { setSyncRefs } from './sync-refs';
+import { noteSessionChildEvent } from './session-children-window';
+import { opencodeClient } from '@/lib/opencode/client';
+import { getRuntimeKey } from '@/lib/runtime-switch';
 import { startNestedSessionOwnerDiscovery } from '@/components/session/sidebar/sessions/nestedSessionOwnerDiscovery';
 
 const session = (id: string, directory: string): Session => ({
@@ -173,6 +185,164 @@ describe('session admission', () => {
     expect(nestedLineageProject(child.id, root.directory)?.id).toBe('kept');
     expect(nestedLineageProject(child.id, child.directory)).toBeNull();
     expect(isSessionAdmitted(child.directory)).toBe(false);
+  });
+  test('a child in a folder outside the projects shows its turn where its chat reads it', () => {
+    const child = { ...session('worker', '/elsewhere'), parentID: 'lead' };
+    useGlobalSessionsStore.getState().upsertSession(session('lead', '/kept'));
+    const stores = new ChildStoreManager();
+    const chat = stores.ensureChild('/kept', { bootstrap: false });
+    const own = stores.ensureChild('/elsewhere', { bootstrap: false });
+    const send = (event: SyncEvent) => handleEvent('/elsewhere', event, stores, createEventRoutingIndex(), getRuntimeKey());
+    try {
+      send({ type: 'session.created', properties: { info: child } });
+      useGlobalSessionsStore.getState().upsertSession(child);
+      // A copy left in the child's own folder must not draw the turn away from the chat.
+      own.setState({ session_status: { worker: { type: 'idle' } } });
+      send({ type: 'session.status', properties: { sessionID: 'worker', status: { type: 'busy' } } });
+      expect(chat.getState().session.map(({ id }) => id)).toEqual(['worker']);
+      expect(chat.getState().session_status.worker).toEqual({ type: 'busy' });
+      expect(useGlobalSessionStatusStore.getState().statusById.get('worker')?.directory).toBe('/elsewhere');
+      send({ type: 'session.idle', properties: { sessionID: 'worker' } });
+      expect(chat.getState().session_status.worker).toEqual({ type: 'idle' });
+    } finally {
+      stores.disposeAll();
+      replaceGlobalSessionStatusById(new Map());
+    }
+  });
+  describe('a child in a folder outside the projects waits for an answer', () => {
+    const request = { id: 'per_1', sessionID: 'worker', action: 'bash', resources: ['x'], save: [] };
+    const originalLists = { forms: opencodeClient.listPendingForms, permissions: opencodeClient.listPendingPermissions, active: opencodeClient.getActiveSessionStatuses };
+    let pending: (typeof request)[] = [];
+    let listed: string[] = [];
+    let stores: ChildStoreManager;
+    const routing = createEventRoutingIndex();
+    const send = (event: SyncEvent, directory = '/elsewhere') => handleEvent(directory, event, stores, routing, getRuntimeKey());
+    const held = (directory: string) => stores.getChild(directory)?.getState().permission.worker?.map(({ id }) => id) ?? [];
+    const reconnect = async () => {
+      const runs: Promise<unknown>[] = [];
+      recoverDirectoriesAfterGap(stores, (directory) => {
+        const store = stores.getChild(directory);
+        if (store) runs.push(resyncDirectoryAfterReconnect(directory, store, routing, 'stream-replayed', () => false));
+      });
+      await Promise.all(runs);
+    };
+    beforeEach(() => {
+      globalThis.requestAnimationFrame ??= (run) => { run(0); return 0; };
+      pending = [request];
+      listed = [];
+      opencodeClient.listPendingForms = async () => [];
+      opencodeClient.listPendingPermissions = async (options) => {
+        const directories = options?.directories?.flatMap((directory) => directory ?? []) ?? [];
+        listed.push(...directories);
+        return directories.includes('/elsewhere') ? pending : [];
+      };
+      opencodeClient.getActiveSessionStatuses = async () => ({ worker: { type: 'busy' } });
+      stores = new ChildStoreManager();
+      stores.ensureChild('/kept', { bootstrap: false });
+      stores.ensureChild('/elsewhere', { bootstrap: false });
+      const child = { ...session('worker', '/elsewhere'), parentID: 'lead' };
+      useGlobalSessionsStore.getState().upsertSession(session('lead', '/kept'));
+      send({ type: 'session.created', properties: { info: child } });
+      useGlobalSessionsStore.getState().upsertSession(child);
+      send({ type: 'session.status', properties: { sessionID: 'worker', status: { type: 'busy' } } });
+    });
+    afterEach(() => {
+      opencodeClient.listPendingForms = originalLists.forms;
+      opencodeClient.listPendingPermissions = originalLists.permissions;
+      opencodeClient.getActiveSessionStatuses = originalLists.active;
+      stores.disposeAll();
+      replaceGlobalSessionStatusById(new Map());
+      resetGlobalBlockingRequests();
+    });
+    test('the card survives a reconnect, a wake and a reload of the parent folder, and an answer clears it', async () => {
+      send({ type: 'permission.asked', properties: request });
+      expect(held('/kept')).toEqual(['per_1']);
+      await reconnect();
+      expect([held('/kept'), held('/elsewhere')]).toEqual([['per_1'], []]);
+      const parent = stores.ensureChild('/kept', { bootstrap: false });
+      await resyncBlockingRequestsForDirectory('/kept', parent);
+      expect(held('/kept')).toEqual(['per_1']);
+      expect(heldDetachedRequests('/kept', parent.getState().permission)).toEqual(parent.getState().permission.worker);
+      send({ type: 'permission.replied', properties: { sessionID: 'worker', requestID: 'per_1' } });
+      expect([held('/kept'), held('/elsewhere')]).toEqual([[], []]);
+      expect(useGlobalBlockingRequestsStore.getState().bySession.has('worker')).toBe(false);
+    });
+    test('a request answered or asked during a gap is caught up', async () => {
+      await reconnect();
+      expect(held('/kept')).toEqual(['per_1']);
+      expect(useGlobalBlockingRequestsStore.getState().bySession.get('worker')).toMatchObject({ directory: '/elsewhere', permissions: [{ id: 'per_1' }] });
+      pending = [];
+      await reconnect();
+      expect(held('/kept')).toEqual([]);
+      expect(useGlobalBlockingRequestsStore.getState().bySession.has('worker')).toBe(false);
+    });
+    test('an answer clears the card from the parent folder after the child folder becomes a project', () => {
+      send({ type: 'permission.asked', properties: request });
+      stores.ensureChild('/elsewhere', { bootstrap: false }).setState({ session: [{ ...session('worker', '/elsewhere'), parentID: 'lead' }] });
+      useProjectsStore.setState({ projects: [{ id: 'kept', path: '/kept' }, { id: 'added', path: '/elsewhere' }] });
+      send({ type: 'permission.replied', properties: { sessionID: 'worker', requestID: 'per_1' } });
+      expect(held('/kept')).toEqual([]);
+    });
+    test('opening the parent folder shows it', async () => {
+      expect(detachedChildren('/kept', ['lead', 'worker']).map(({ id }) => id)).toEqual(['worker']);
+      await resyncDetachedChildRequests('/kept', stores.ensureChild('/kept', { bootstrap: false }));
+      expect(held('/kept')).toEqual(['per_1']);
+    });
+    test('the badge follows the answer when the folder stopped being a project while it waited', () => {
+      setSyncRefs(opencodeClient.getSdkClient(), stores, '/kept', () => {});
+      const badge = () => findBlockingRequestTarget([{ sessionID: 'worker', directory: '/elsewhere' }], 'permission')?.reveal ?? null;
+      useProjectsStore.setState({ projects: [{ id: 'kept', path: '/kept' }, { id: 'left', path: '/elsewhere' }] });
+      stores.ensureChild('/elsewhere', { bootstrap: false }).setState({ session: [{ ...session('worker', '/elsewhere'), parentID: 'lead' }] });
+      send({ type: 'permission.asked', properties: request });
+      expect(held('/elsewhere')).toEqual(['per_1']);
+      useProjectsStore.setState({ projects: [{ id: 'kept', path: '/kept' }] });
+      expect(badge()).toEqual({ kind: 'request', requestID: 'per_1' });
+      send({ type: 'permission.replied', properties: { sessionID: 'worker', requestID: 'per_1' } });
+      expect(badge()).toBeNull();
+    });
+    test('a child folder that cannot be read does not fail the refresh of its parent folder', async () => {
+      const list = opencodeClient.listPendingPermissions;
+      opencodeClient.listPendingPermissions = async (options) => {
+        if (options?.directories?.includes('/elsewhere')) throw new Error('403');
+        return list(options);
+      };
+      send({ type: 'permission.asked', properties: request });
+      expect(await resyncBlockingRequestsForDirectory('/kept', stores.ensureChild('/kept', { bootstrap: false }), ['lead', 'worker'])).toBe(true);
+      expect(held('/kept')).toEqual(['per_1']);
+    });
+    test('the folder of a finished child is left alone', async () => {
+      send({ type: 'session.idle', properties: { sessionID: 'worker' } });
+      await resyncBlockingRequestsForDirectory('/kept', stores.ensureChild('/kept', { bootstrap: false }));
+      expect(listed).not.toContain('/elsewhere');
+    });
+  });
+  test('an open child follows its folder out of the projects and back in', async () => {
+    const child = { ...session('worker', '/elsewhere'), parentID: 'lead' };
+    useProjectsStore.setState({ projects: [{ id: 'kept', path: '/kept' }, { id: 'left', path: '/elsewhere' }] });
+    useGlobalSessionsStore.getState().upsertSession(session('lead', '/kept'));
+    useGlobalSessionsStore.getState().upsertSession(child);
+    useSessionUIStore.setState({ currentSessionId: 'worker', currentSessionDirectory: '/elsewhere' });
+    const stop = subscribeSessionAdmission();
+    const selected = () => [useSessionUIStore.getState().currentSessionId, useSessionUIStore.getState().currentSessionDirectory];
+    useProjectsStore.setState({ projects: [{ id: 'kept', path: '/kept' }] });
+    await settle();
+    expect(selected()).toEqual(['worker', '/kept']);
+    useProjectsStore.setState({ projects: [{ id: 'kept', path: '/kept' }, { id: 'left', path: '/elsewhere' }] });
+    await settle();
+    stop();
+    expect(selected()).toEqual(['worker', '/elsewhere']);
+    expect(useGlobalSessionsStore.getState().entityById.get('worker')?.directory).toBe('/elsewhere');
+  });
+  test('an event that names no folder reaches a child known only to its folder', () => {
+    const child = { ...session('inside', '/kept'), parentID: 'lead' };
+    useGlobalSessionsStore.getState().upsertSession(session('lead', '/kept'));
+    noteSessionChildEvent({ type: 'session.created', properties: { info: child } });
+    const stores = new ChildStoreManager();
+    const store = stores.ensureChild('/kept', { bootstrap: false });
+    store.setState({ session: [child] });
+    handleEvent('global', { type: 'session.patched', properties: { sessionID: 'inside', patch: { time: { archived: 5 } } } }, stores, createEventRoutingIndex(), getRuntimeKey());
+    expect(store.getState().session).toEqual([]);
+    stores.disposeAll();
   });
   test('a cold open waits for a nested checkout association without adding a project', async () => {
     runsCode = false;
