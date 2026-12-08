@@ -127,11 +127,30 @@ describe('agent tool action allowlist', () => {
     ['folder.list', { projectId: 'project-1' }],
     ['folder.create', { name: 'Current' }],
     ['folder.move', { folder: null }],
+    ['machines.list', {}],
+    ['session.create', { prompt: 'Fix it', ownWork: true, target: { kind: 'node', node: 'island' } }],
+    ['session.create', { prompt: 'Fix it', target: { kind: 'auto' } }],
+    ['models.search', { query: 'glm', directory: '/nodes/a1b2c3d4e5f6/srv/app', target: { kind: 'node', node: 'island' } }],
   ])('delegates %s to the shared control service', async (action, parameters) => {
     const { runtime, executeAction } = await createRuntime();
     const input = { action, ...parameters };
     await runtime.execute({ input, contextDirectory: '/work/project' });
     expect(executeAction).toHaveBeenCalledWith(action, input, '/work/project', {});
+  });
+
+  it('passes waitingOn of report.send through', async () => {
+    const { runtime, executeAction } = await createRuntime();
+    const input = { action: 'report.send', state: 'waiting', summary: 'Build runs', waitingFor: 'the build', minutes: 5, waitingOn: ['sh_build'] };
+    const result = await runtime.execute({ tool: 'openchamber_report', input, sessionID: 'ses_1' });
+    expect(result.ok).toBe(true);
+    expect(executeAction).toHaveBeenCalledWith('report.send', input, undefined, { contextSessionId: 'ses_1' });
+  });
+
+  it('refuses a misspelled field inside target before dispatch', async () => {
+    const { runtime, executeAction } = await createRuntime();
+    const result = await runtime.execute({ input: { action: 'session.create', prompt: 'x', target: { kind: 'node', machine: 'island' } } });
+    expect(result).toMatchObject({ ok: false, error: { kind: 'usage', message: expect.stringContaining('target has no field "machine"') } });
+    expect(executeAction).not.toHaveBeenCalled();
   });
 
   it.each([

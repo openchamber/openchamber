@@ -12,7 +12,7 @@ import type { AutoLive, AutoSources } from './auto.js';
 import { MachineCallError, RESULT_NOT_SCHEDULED, RESULT_PENDING_NOTE, parseWorkTarget } from './delegation.js';
 import type { Delegation, ResolvedTarget } from './delegation.js';
 import type { Delegations } from './delegations.js';
-import { nodeKeyOf } from './paths.js';
+import { nodeKeyOf, parseNodeKey } from './paths.js';
 import type { NodeRecord } from './registry.js';
 
 export const MACHINE_ACTIONS = new Set(['machines.list']);
@@ -78,6 +78,15 @@ const asKeyed = (nodeId: string, answer: JsonObject): JsonObject => {
 };
 
 const textOf = (value: ControlInput['model']) => z.string().trim().min(1).safeParse(value).data ?? null;
+
+const CAPABILITY_ID = /^[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)+$/;
+const MAX_CAPABILITIES = 32;
+const lastReportedStatus = (node: NodeRecord) => (node.last?.platform ? node.last : null);
+const sanitizedCapabilities = (reported: readonly string[] | undefined) => {
+  if (!reported) return null;
+  return reported.filter((name) => name.length <= 64 && CAPABILITY_ID.test(name)).slice(0, MAX_CAPABILITIES);
+};
+
 const missingSession = (error: MachineCallError) => error.statusCode === 404 && error.code === 'session_not_found';
 
 export function createMachineWork(dependencies: MachineWorkDependencies) {
@@ -103,6 +112,7 @@ export function createMachineWork(dependencies: MachineWorkDependencies) {
           reach: live.reach === 'checking' ? 'unreachable' : live.reach,
           route: live.route,
           slots: live.status?.slots ?? null,
+          capabilities: sanitizedCapabilities(live.status?.capabilities ?? lastReportedStatus(node)?.capabilities),
           auto: node.auto,
           hasProject: identity ? folders.length > 0 : null,
           directories: folders.map((folder) => nodeKeyOf(node.id, folder.directory)),
@@ -180,7 +190,12 @@ export function createMachineWork(dependencies: MachineWorkDependencies) {
     if (target.kind === 'auto') throw new OpenChamberControlError('models.search reads one catalog: target this computer or a machine, not auto', 400);
     refuseWhenBlocked();
     const node = await delegation.resolveNode(target.node);
-    return delegation.control(node.id, 'models.search', withoutFields(input, ['target', 'directory', 'projectId']));
+    const forwarded = withoutFields(input, ['target', 'directory', 'projectId']);
+    const named = textOf(input.directory);
+    const key = named ? parseNodeKey(named) : null;
+    if (key && key.nodeId !== node.id) throw new OpenChamberControlError(`${named} is a folder of another machine`, 400);
+    if (key) forwarded.directory = key.path;
+    return delegation.control(node.id, 'models.search', forwarded);
   };
 
   const ownedDelegation = (nodeId: string, sessionId: string, context: MachineWorkContext) => {
@@ -267,7 +282,7 @@ export function createMachineWork(dependencies: MachineWorkDependencies) {
 
   const route = async <Answer,>(action: string, input: ControlInput, context: MachineWorkContext, here: Here<Answer>): Promise<Answer | MachineAnswer> => {
     try {
-      if (input.target !== undefined && !TARGETED_ACTIONS.has(action)) throw new OpenChamberControlError('target applies only to session.create and models.search', 400);
+      if (input.target != null && !TARGETED_ACTIONS.has(action)) throw new OpenChamberControlError('target applies only to session.create and models.search', 400);
       if (action === 'machines.list') return await machinesList(context);
       if (action === 'session.create') return await sessionCreate(input, context, here);
       if (action === 'models.search') return await modelsSearch(input, here);

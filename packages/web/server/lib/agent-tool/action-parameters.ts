@@ -26,12 +26,13 @@ export const SECRET_RUN_FIELDS = ['program', 'args', 'reason', 'inputs', 'timeou
 export const ACTION_PARAMETER_NAMES = new Map(Object.entries({
   'projects.list': [],
   'models.list': [],
-  'models.search': ['directory', 'query', 'provider', 'all', 'limit', 'offset'],
+  'models.search': ['directory', 'query', 'provider', 'all', 'limit', 'offset', 'target'],
+  'machines.list': [],
   'session.list': [...project, 'limit', 'all', 'query', 'inWork', 'busy', 'mine', 'leads', 'children', 'withStatus'],
   'session.archive': ['sessionId'],
   'session.markDone': ['sessionId'],
   'session.track': ['sessionId'],
-  'session.create': [...project, ...dispatch, ...checkout, 'title', 'setUpstream', 'pullRequest', 'ownWork', 'lead'],
+  'session.create': [...project, ...dispatch, ...checkout, 'title', 'setUpstream', 'pullRequest', 'ownWork', 'lead', 'target'],
   'session.send': [...session, ...dispatch],
   'session.fork': [...session, ...dispatch, 'messageId'],
   'session.status': session,
@@ -103,7 +104,7 @@ export const ACTION_PARAMETER_NAMES = new Map(Object.entries({
   'workflow.save': ['script', 'overwrite'],
   'workflow.list': [],
   'workflow.answer': ['answer'],
-  'report.send': ['state', 'summary', 'waitingFor', 'minutes', 'question'],
+  'report.send': ['state', 'summary', 'waitingFor', 'waitingOn', 'minutes', 'question'],
 }));
 
 const DISPATCH_ACTIONS = new Set(['session.create', 'session.send', 'session.fork']);
