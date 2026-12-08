@@ -5,6 +5,10 @@ import { locationOf } from '@/lib/locations/location';
 import { useNodesStore } from '@/lib/locations/nodes-store';
 import { captureRuntimeInstance, getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { useProjectsStore } from '@/stores/useProjectsStore';
+import { useAgentsStore } from '@/stores/useAgentsStore';
+import { useCommandsStore } from '@/stores/useCommandsStore';
+import { useMcpConfigStore } from '@/stores/useMcpConfigStore';
+import { useSkillsStore } from '@/stores/useSkillsStore';
 import { getSafeStorage } from '@/stores/utils/safeStorage';
 import { captureDraftGuard } from './draft-guard';
 
@@ -46,10 +50,35 @@ export function settingsTargetArea(group: string | undefined): SettingsTargetAre
 }
 
 export function selectSettingsTarget(area: SettingsTargetArea, machine: string | null, directory: string | null) {
-  const choice = { runtime: getRuntimeKey(), machine, directory };
+  const nodes = useNodesStore.getState();
+  const unpaired = machine !== null && nodes.loaded && !nodes.nodes.has(machine);
+  const choice = { runtime: getRuntimeKey(), machine: unpaired ? null : machine, directory: unpaired ? null : directory };
+  const previous = useChoice.getState()[area];
+  if (previous?.runtime === choice.runtime && previous.machine === choice.machine && previous.directory === choice.directory) return;
+  if (area === 'library') {
+    useSkillsStore.setState({ selectedSkillName: null, skillDraft: null });
+  } else if (area === 'opencode') {
+    useAgentsStore.setState({ selectedAgentName: null, agentDraft: null });
+    useCommandsStore.setState({ selectedCommandName: null, commandDraft: null });
+    useMcpConfigStore.setState({ selectedMcpName: null, mcpDraft: null });
+  }
   useChoice.setState({ [area]: choice });
   if (area === 'usage') writeUsageChoice(choice);
 }
+
+function clearUnpairedTargets(nodes: ReturnType<typeof useNodesStore.getState>) {
+  if (!nodes.loaded) return;
+  const runtime = getRuntimeKey();
+  for (const area of ['opencode', 'library', 'usage'] as const) {
+    const choice = useChoice.getState()[area];
+    if (choice?.runtime === runtime && choice.machine && !nodes.nodes.has(choice.machine)) {
+      selectSettingsTarget(area, null, null);
+    }
+  }
+}
+
+clearUnpairedTargets(useNodesStore.getState());
+useNodesStore.subscribe(clearUnpairedTargets);
 
 export function captureSettingsTarget(area: SettingsTargetArea) {
   const current = () => useChoice.getState()[area] ?? null;
@@ -66,7 +95,8 @@ function resolveTarget(saved: Choice | undefined, runtime: string, nodes: Return
   const directory = scope === 'machine' ? null : choice?.directory ?? null;
   const available = (!machine || (node?.reach === 'online' && (!directory || node.projectsKnown !== false)))
     && (!directory || directories.includes(directory));
-  return { machine, directory, directories, available, routeDirectory: directory ?? (machine ? `/nodes/${machine}@settings` : null) };
+  const pending = machine !== null && !node && !nodes.loaded;
+  return { machine, directory, directories, available, pending, routeDirectory: directory ?? (machine ? `/nodes/${machine}@settings` : null) };
 }
 
 export function useSettingsTarget(area: SettingsTargetArea, scope: 'checkout' | 'machine' = 'checkout') {

@@ -28,7 +28,7 @@ function MachineTargetGate({ area, children, scope }: { area: SettingsTargetArea
     }} />
   );
   if (!target.available) {
-    if (machine && node?.reach === 'checking') return null;
+    if (target.pending || (machine && node?.reach === 'checking')) return null;
     if (machine && node?.reach !== 'online') return unavailable(node?.reach === 'needs_update' ? 'outdated' : node?.reach === 'refused' ? 'forbidden' : 'offline');
     return unavailable(machine && node?.projectsKnown === false ? 'failed' : 'checkout');
   }

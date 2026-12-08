@@ -7,5 +7,5 @@ export function useUsageMachine(): { machine: QuotaMachine; online: boolean; nam
   const target = useSettingsTarget('usage', 'machine');
   const node = useNodesStore((state) => (target.machine ? state.nodes.get(target.machine) : undefined));
   if (isVSCodeRuntime() || !target.machine) return { machine: null, online: true, name: null, reach: null };
-  return { machine: target.machine, online: target.available, name: node?.name || target.machine, reach: node?.reach ?? null };
+  return { machine: target.machine, online: target.available, name: node?.name ?? null, reach: target.pending ? 'checking' : node?.reach ?? null };
 }

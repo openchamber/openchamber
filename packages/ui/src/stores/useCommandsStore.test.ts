@@ -55,6 +55,25 @@ const selectProject = (path: string) => {
 const { useCommandsStore, invalidateCommandsLoadCache, resolveCommandDirectory, selectCommandsForComposer, selectCommandsForDirectory, isCommandOfferedInComposer } = await import('./useCommandsStore');
 
 describe('useCommandsStore', () => {
+  test('forgetting an unpaired machine does not move its command draft to this computer', async () => {
+    const { selectSettingsTarget, settingsTarget } = await import('../lib/settings/machine-target');
+    const { useNodesStore } = await import('../lib/locations/nodes-store');
+    const previous = useNodesStore.getState();
+    const machine = 'abcd12345678';
+    try {
+      previous.resetForRuntimeSwitch();
+      selectSettingsTarget('opencode', machine, null);
+      useCommandsStore.getState().setCommandDraft({ name: 'remote-command', scope: 'user' });
+      expect(settingsTarget('opencode')).toMatchObject({ pending: true, available: false, machine });
+      useNodesStore.getState().applyMarks([]);
+      expect(settingsTarget('opencode')).toMatchObject({ machine: null, available: true });
+      expect(useCommandsStore.getState().commandDraft).toBeNull();
+    } finally {
+      selectSettingsTarget('opencode', null, null);
+      useNodesStore.setState(previous);
+    }
+  });
+
   test('a completed delete keeps the same-name selection on another settings target', async () => {
     const { selectSettingsTarget } = await import('../lib/settings/machine-target');
     const response = deferred<Response>();

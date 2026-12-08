@@ -22,7 +22,7 @@ import { useI18n } from '@/lib/i18n';
 import { CrossfadeZoneHeader } from './CrossfadeZoneHeaders';
 import { useProjectFolderMissing } from './useProjectFolderMissing';
 import { openMachineWorkDialog } from '@/components/machine-work/machineWorkDialogState';
-import { useNodesStore } from '@/lib/locations/nodes-store';
+import { useHasPairedMachines } from '@/hooks/useMachines';
 import { traitsOf } from '@/lib/locations/traits';
 
 type ProjectIdentityProps = {
@@ -244,7 +244,7 @@ export const SortableProjectItem: React.FC<SortableProjectItemProps> = ({
       .catch(() => toast.error(t('sessions.sidebar.project.copyPath.error')));
   }, [projectDirectory, t]);
 
-  const hasMachines = useNodesStore((state) => state.nodes.size > 0);
+  const hasMachines = useHasPairedMachines();
   const canSendToMachine = hasMachines && !hideDirectoryControls && Boolean(projectDirectory) && !traitsOf(projectDirectory).ownServer;
   const renderProjectMenuItems = (Item: React.ElementType) => (
     <>

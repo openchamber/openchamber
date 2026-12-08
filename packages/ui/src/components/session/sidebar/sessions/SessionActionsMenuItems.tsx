@@ -19,6 +19,7 @@ import { nodeIdOfLocation } from '@/lib/locations/location';
 import { movedToOf } from '@/lib/locations/machine-work-api';
 import { useIsGitRepo } from '@/stores/useGitStore';
 import { useNodesStore } from '@/lib/locations/nodes-store';
+import { useHasPairedMachines } from '@/hooks/useMachines';
 import { getMultiRunIdentity } from '@/lib/multirun/identity';
 import { useMultiRunMemberIds } from '@/lib/multirun/useMultiRuns';
 import type { Session } from '@/lib/opencode/model';
@@ -130,7 +131,7 @@ export function SessionActionsMenuItems({
   const renameShortcut = formatShortcutForDisplay(getEffectiveShortcutCombo('rename_current_session', shortcutOverrides), '');
   const archiveShortcut = formatShortcutForDisplay(getEffectiveShortcutCombo('archive_current_session', shortcutOverrides), '');
   const isStreaming = useSessionTurnActivity(session.id) !== null;
-  const hasMachines = useNodesStore((state) => state.nodes.size > 0);
+  const hasMachines = useHasPairedMachines();
   const directoryIsRepo = useIsGitRepo(directory || null);
   const isMovingToWorktree = useIsSessionWorktreeMovePending(session.id);
   const inLiveRun = useMultiRunMemberIds(session.id).length > 0;
