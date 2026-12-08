@@ -31,13 +31,29 @@ describe('clicking a locked composer permission shield', () => {
     await handleLockedPermissionModeClick({
       lock: 'pluginMissing',
       effectiveDirectory: '/repo',
-      refreshLock: async () => null,
+      refreshLock: async () => 'unlocked',
       onStillLocked: (lock) => shown.push(lock),
       onUnlocked: () => { unlocked += 1; },
     });
 
     expect(shown).toEqual([]);
     expect(unlocked).toBe(1);
+  });
+
+  test('does nothing when the refresh completes after a runtime switch', async () => {
+    const shown: PermissionModesLock[] = [];
+    let unlocked = 0;
+
+    await handleLockedPermissionModeClick({
+      lock: 'pluginMissing',
+      effectiveDirectory: '/repo',
+      refreshLock: async () => 'stale',
+      onStillLocked: (lock) => shown.push(lock),
+      onUnlocked: () => { unlocked += 1; },
+    });
+
+    expect(shown).toEqual([]);
+    expect(unlocked).toBe(0);
   });
 
   test('reports the lock reason without refreshing when there is no directory', async () => {
@@ -50,7 +66,7 @@ describe('clicking a locked composer permission shield', () => {
       effectiveDirectory: null,
       refreshLock: async () => {
         refreshed += 1;
-        return null;
+        return 'unlocked';
       },
       onStillLocked: (lock) => shown.push(lock),
       onUnlocked: () => { unlocked += 1; },

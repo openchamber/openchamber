@@ -1,10 +1,12 @@
 import { nextPermissionMode, type PermissionMode } from '@/stores/utils/permissionAutoAccept';
 import type { PermissionModesLock } from '@/stores/usePermissionHookStore';
 
+type LockedPermissionRefreshResult = PermissionModesLock | 'unlocked' | 'stale';
+
 type LockedPermissionModeClickArgs = {
     lock: PermissionModesLock;
     effectiveDirectory: string | null;
-    refreshLock: (directory: string) => Promise<PermissionModesLock | null>;
+    refreshLock: (directory: string) => Promise<LockedPermissionRefreshResult>;
     onStillLocked: (lock: PermissionModesLock) => void;
     onUnlocked: () => void;
 };
@@ -21,7 +23,8 @@ export const handleLockedPermissionModeClick = async ({
         return;
     }
     const nextLock = await refreshLock(effectiveDirectory);
-    if (nextLock) {
+    if (nextLock === 'stale') return;
+    if (nextLock !== 'unlocked') {
         onStillLocked(nextLock);
         return;
     }
