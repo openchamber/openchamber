@@ -1,19 +1,15 @@
-import { isCapacitorApp } from '@/lib/platform';
 import { isPluginContextPanelMode, type PluginContextPanelMode } from '@/lib/surfaces/modes';
 
 const ALL_BUILT_IN_MOBILE_WORKSPACE_TABS = ['status', 'changes', 'files', 'terminal', 'preview', 'notes'] as const;
 
 export type BuiltInMobileWorkspaceTab = (typeof ALL_BUILT_IN_MOBILE_WORKSPACE_TABS)[number];
 
-const builtInMobileWorkspaceTabs = (): readonly BuiltInMobileWorkspaceTab[] => (
-  isCapacitorApp() ? ALL_BUILT_IN_MOBILE_WORKSPACE_TABS : ALL_BUILT_IN_MOBILE_WORKSPACE_TABS.filter((id) => id !== 'preview')
-);
 export type MobileWorkspaceTab = OrderedMobileWorkspaceTab | 'pages' | 'workflows';
 
 type OrderedMobileWorkspaceTab = BuiltInMobileWorkspaceTab | PluginContextPanelMode;
 
 const isBuiltInMobileWorkspaceTab = (id: string): id is BuiltInMobileWorkspaceTab =>
-  (builtInMobileWorkspaceTabs() as readonly string[]).includes(id);
+  (ALL_BUILT_IN_MOBILE_WORKSPACE_TABS as readonly string[]).includes(id);
 
 const NO_EXTENSION_TABS: readonly PluginContextPanelMode[] = [];
 
@@ -24,7 +20,7 @@ export const orderMobileWorkspaceTabs = (
   const known = (id: string): id is OrderedMobileWorkspaceTab => isBuiltInMobileWorkspaceTab(id)
     || (isPluginContextPanelMode(id) && extensions.includes(id));
   const ordered = order.filter(known).filter((id, index, all) => all.indexOf(id) === index);
-  const builtIns = builtInMobileWorkspaceTabs();
+  const builtIns = ALL_BUILT_IN_MOBILE_WORKSPACE_TABS;
   builtIns.forEach((id, index) => {
     if (ordered.includes(id)) return;
     const followers = builtIns.slice(index + 1)

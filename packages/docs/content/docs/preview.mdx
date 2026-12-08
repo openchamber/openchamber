@@ -29,7 +29,25 @@ The OpenChamber app for iOS and Android does the same: open the **Browser** tab 
 
 Open the session from its [machine's group in the sidebar](/sidebar/#sessions-on-other-machines), open the **Browser** panel, and pick the running dev server. The desktop and native phone apps can show the preview through the connection to the machine.
 
-A web browser can open the preview only on the computer running the OpenChamber server that the machine was added to. Open that server at its local address, such as `http://localhost:3000`. From another computer or through a forwarded address, the browser can't show the preview. If you try to open its address, the panel names both computers. For example, **studio's dev server can't open in this browser** and **A machine's dev server opens only in a browser on Work laptop. Open this session there to preview it.** OpenChamber in a phone's browser has no Browser tab in the workspace drawer.
+A browser on the hub computer can open the preview when connected to the hub at its local address, such as `http://localhost:3000`. To open it in a browser on another computer or phone, configure a preview domain on the hub. The desktop and native phone apps work without a preview domain.
+
+### Configure a preview domain
+
+1. Choose a separate HTTPS domain for previews. For example, use `preview.example.net` for a hub at `app.example.com`. Use a separate registered domain so the app and its sign-in proxy never share cookies with preview pages.
+2. Point wildcard DNS for `*.preview.example.net` to the hub's reverse proxy. Install a certificate valid for `*.preview.example.net` on that proxy. Each machine and port gets a stable hostname, so Reload keeps the dev app’s browser storage.
+3. Forward the wildcard host to `127.0.0.1:49642` on the hub, preserving the original `Host`, URL paths and WebSocket upgrades. This port accepts only preview traffic. Do not forward the wildcard to the app or use the preview host for other services. Keep the launch URL and its one-use ticket out of proxy access logs.
+4. In **Settings → Machines → This computer**, set **Preview domain** to `https://preview.example.net`. Leave out the wildcard. Open a machine session and choose its dev server in **Browser**.
+
+For example, with a wildcard certificate already installed, a Caddy configuration on the hub is:
+
+```caddyfile
+*.preview.example.net {
+    tls /etc/caddy/certs/preview.pem /etc/caddy/certs/preview.key
+    reverse_proxy 127.0.0.1:49642
+}
+```
+
+The hub opens the loopback listener when a remote browser asks for a preview. Each launch link can be used once within a minute. The preview uses a secure, host-only partitioned cookie; neither that cookie nor an app credential is sent to the machine's dev server. The dev app’s session cookies stay on its preview hostname and are partitioned by the browser. Clearing the setting stops new requests to that domain.
 
 ## Annotate the page
 

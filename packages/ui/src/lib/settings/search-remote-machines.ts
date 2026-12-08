@@ -64,6 +64,13 @@ export const REMOTE_MACHINE_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     isAvailable: (ctx) => !ctx.isVSCode && ctx.remoteMachines !== false && ctx.accountsAvailable,
   },
   {
+    id: 'machines.preview-domain',
+    page: 'remote-instances',
+    titleKey: 'settings.machines.previewDomain',
+    keywords: ['preview', 'dev server', 'domain', 'browser', 'HTTPS'],
+    isAvailable: (ctx) => !ctx.isVSCode && ctx.remoteMachines !== false,
+  },
+  {
     id: 'machines.projects-folder',
     page: 'remote-instances',
     titleKey: 'settings.machines.projectsFolder.label',

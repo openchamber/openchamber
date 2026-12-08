@@ -6,6 +6,7 @@ import type { NodesHost } from './host.js';
 import { parseNodeKey } from './paths.js';
 import { PREVIEW_HOSTNAME } from './preview-listeners.js';
 import type { PreviewListeners } from './preview-listeners.js';
+import type { createDomainPreviews } from './preview-domain.js';
 import { NODE_ID } from './registry.js';
 
 export const NODES_ROUTE = '/api/openchamber/nodes';
@@ -64,12 +65,14 @@ interface AutoChoice {
   passed: { name: string; reason: string }[];
 }
 
-export function registerNodesRoutes(app: Application, { express, getHost, blockedMessage, previews, setSlots, chooseAuto, isHubComputer, localName, renewAccountNode }: {
+export function registerNodesRoutes(app: Application, { express, getHost, blockedMessage, previews, domainPreviews, isHubCaller, setSlots, chooseAuto, isHubComputer, localName, renewAccountNode }: {
   express: ExpressFactory;
   localName: () => string;
   getHost: () => NodesHost | null;
   blockedMessage: string;
   previews: PreviewListeners;
+  domainPreviews: ReturnType<typeof createDomainPreviews>;
+  isHubCaller: (req: Request) => Promise<boolean>;
   setSlots: (nodeId: string, total: number) => Promise<void>;
   chooseAuto: (directory: string, model: string | null) => Promise<AutoChoice>;
   isHubComputer: (req: Request) => Promise<boolean>;
@@ -116,7 +119,8 @@ export function registerNodesRoutes(app: Application, { express, getHost, blocke
   }));
 
   app.post(`${NODES_ROUTE}/preview-listeners`, express.json({ limit: '8kb' }), (req, res) => withHost(res, async (host) => {
-    if (!await isHubComputer(req)) {
+    const local = await isHubComputer(req);
+    if (!local && (!domainPreviews || await isHubCaller(req))) {
       res.status(403).json({ error: 'A machine\'s dev server opens in a browser tab only on the computer this OpenChamber runs on', code: 'preview_not_local', hub: localName() });
       return;
     }
@@ -133,6 +137,15 @@ export function registerNodesRoutes(app: Application, { express, getHost, blocke
     const reach = host.reachOf(nodeId);
     if (reach !== null && reach !== 'online' && reach !== 'checking') {
       res.status(503).json({ error: 'The machine cannot be reached right now', code: 'node_unreachable' });
+      return;
+    }
+    if (!local) {
+      const launchUrl = await domainPreviews.open(nodeId, parsed.data.port, req.hostname);
+      if (!launchUrl) {
+        res.status(403).json({ code: 'preview_not_local', hub: localName() });
+        return;
+      }
+      res.json({ launchUrl });
       return;
     }
     const localPort = await previews.open(nodeId, parsed.data.port);

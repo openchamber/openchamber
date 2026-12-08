@@ -98,17 +98,26 @@ const mergeListenersByPort = (listeners: DevServerListener[]) => {
 const withProcessDirectories = async (spawn: typeof nodeSpawn, listeners: DevServerListener[]) => {
   const pids = [...new Set(listeners.map((entry) => entry.pid).filter((pid) => Number.isInteger(pid)))];
   if (pids.length === 0) return listeners;
-  const output = await runCommand(spawn, 'lsof', ['-a', '-d', 'cwd', '-p', pids.join(','), '-F', 'pn'], SCAN_TIMEOUT_MS);
-  if (output === null) return listeners;
+  const [output, processes] = await Promise.all([
+    runCommand(spawn, 'lsof', ['-a', '-d', 'cwd', '-p', pids.join(','), '-F', 'pn'], SCAN_TIMEOUT_MS),
+    runCommand(spawn, 'ps', ['-ww', '-p', pids.join(','), '-o', 'pid=,args='], SCAN_TIMEOUT_MS),
+  ]);
+  const serverPids = new Set<number>();
+  for (const line of (processes ?? '').split('\n')) {
+    const match = /^\s*(\d+)\s+(.+)$/.exec(line);
+    if (match && /(?:^|[\s/])(?:(?:openchamber|opencode)\s+(?:serve|web)\b|(?:@openchamber\/web|openchamber\/packages\/web)\/(?:build\/)?bin\/cli\.js\s+serve\b|opencode-server\/serve\.mjs\b)/i.test(match[2] ?? '')) {
+      serverPids.add(Number(match[1]));
+    }
+  }
   const cwdByPid = parseLsofCwds(output);
-  return listeners.map((entry) => {
+  return listeners.filter((entry) => entry.pid === null || !serverPids.has(entry.pid)).map((entry) => {
     const directory = entry.pid === null ? undefined : cwdByPid.get(entry.pid);
     return directory ? { ...entry, directory } : entry;
   });
 };
 
 export const createDevServerScanner = ({ spawn, platform, readFile = fsPromises.readFile }: DevServerScannerOptions): DevServerScanner => {
-  let cache: { at: number; value: DevServerDiscoveryResult } | null = null;
+  let cache: { at: number; listeners: DevServerListener[] } | null = null;
 
   const scan = async (): Promise<ScanResult> => {
     const isWindows = platform === 'win32';
@@ -132,14 +141,13 @@ export const createDevServerScanner = ({ spawn, platform, readFile = fsPromises.
   return {
     async discover({ ownPorts = [] }: DiscoverOptions = {}): Promise<DevServerDiscoveryResult> {
       const now = Date.now();
-      if (cache && now - cache.at < CACHE_TTL_MS) return cache.value;
-
-      const result = await scan();
-      if (!result.ok) {
-        return result;
+      if (!cache || now - cache.at >= CACHE_TTL_MS) {
+        const result = await scan();
+        if (!result.ok) return result;
+        cache = { at: now, listeners: result.listeners };
       }
 
-      const servers = selectDevServerCandidates(result.listeners, {
+      const servers = selectDevServerCandidates(cache.listeners, {
         ownPorts,
         ownPids: [process.pid],
       }).map((entry) => ({
@@ -147,9 +155,7 @@ export const createDevServerScanner = ({ spawn, platform, readFile = fsPromises.
         url: `http://localhost:${entry.port}/`,
       }));
 
-      const value: DevServerDiscoveryResult = { ok: true, servers };
-      cache = { at: now, value };
-      return value;
+      return { ok: true, servers };
     },
   };
 };

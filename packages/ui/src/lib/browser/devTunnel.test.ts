@@ -55,12 +55,17 @@ mock.module('@/lib/relay/runtime-tunnel', () => ({
 }));
 mock.module('@/lib/relay/runtime-socket', () => ({ openRuntimeWebSocket: (url: string) => { openedRelayUrl = url; return relaySocket; } }));
 mock.module('@/lib/runtime-auth', () => ({
-  buildRuntimeAuthHeaders: async () => ({}),
+  buildRuntimeAuthHeaders: async (headers: Headers) => headers,
   getRuntimeBearerTokenSync: () => 'token',
   getRuntimeExtraHeadersSync: () => ({}),
   refreshRuntimeUrlAuthToken: (baseUrl: string) => refreshUrlAuth(baseUrl),
 }));
-mock.module('@/lib/runtime-url', () => ({ getRuntimeUrlResolver: () => ({ websocket: (path: string) => `openchamber-ui://app${path}&oc_url_token=test` }) }));
+mock.module('@/lib/runtime-url', () => ({ getRuntimeUrlResolver: () => ({
+  api: (path: string) => path === '/api/dev-servers'
+    ? `data:application/json,${encodeURIComponent(JSON.stringify({ servers: [{ port: 4311, url: 'http://localhost:4311/', command: 'vite' }] }))}`
+    : path,
+  websocket: (path: string) => `openchamber-ui://app${path}&oc_url_token=test`,
+}) }));
 mock.module('@/lib/runtime-switch', () => ({
   getRuntimeApiBaseUrl: () => apiBaseUrl,
   getRuntimeKey: () => relayActive ? 'host:exe' : `url:${apiBaseUrl}`,
@@ -433,19 +438,22 @@ describe('loopback navigations against a remote instance', () => {
     expect(frameExternalUrl('http://localhost:4325/a', 'http://openchamber-preview.localhost:49155/a', MACHINE, offline)).rejects.toBeInstanceOf(DevTunnelUnavailableError);
   });
 
-  test('a browser elsewhere sees a machine\'s dev servers as out of reach', () => {
+  test('a remote browser opens the machine through its HTTPS launch URL', async () => {
     apiBaseUrl = '';
     Object.defineProperty(globalThis, 'window', {
       configurable: true,
       value: { location: { href: 'https://openchamber.example.test/', origin: 'https://openchamber.example.test' } },
     });
-    expect(tunnelsInThisBrowser('http://localhost:4320/', MACHINE)).toBe(false);
-    expect(isPreviewUnreachableFromHere(MACHINE)).toBe(true);
+    expect(tunnelsInThisBrowser('http://localhost:4320/', MACHINE)).toBe(true);
+    expect(isPreviewUnreachableFromHere(MACHINE)).toBe(false);
+    const open = async () => Response.json({ launchUrl: 'https://fixture.preview.example.net/launch' });
+    const url = await resolveBrowsableUrl('http://localhost:4320/assets?a=1#top', MACHINE, open);
+    expect(new URL(url).searchParams.get('to')).toBe('/assets?a=1#top');
     expect(opensPreviewOutsideTheApp(MACHINE)).toBe(false);
     expect(resolveIframeBrowserUrl('http://localhost:4320/', MACHINE)).toBe('');
   });
 
-  test('a browser that only looks like the hub\'s own computer stops asking once the hub refuses, with no retry offered', async () => {
+  test('a missing domain names the hub and a later navigation can pick up a configured domain', async () => {
     apiBaseUrl = '';
     asDesktop(false);
     expect(tunnelsInThisBrowser('http://localhost:4320/', MACHINE)).toBe(true);
@@ -454,8 +462,8 @@ describe('loopback navigations against a remote instance', () => {
     expect(refused instanceof DevTunnelUnavailableError ? { onlyOnHub: refused.onlyOnHub, retryable: refused.retryable } : 'other')
       .toEqual({ onlyOnHub: 'laptop', retryable: false });
     expect(hubThatRefusedPreview()).toBe('laptop');
-    expect(tunnelsInThisBrowser('http://localhost:4320/', MACHINE)).toBe(false);
-    expect(isPreviewUnreachableFromHere(MACHINE)).toBe(true);
+    expect(tunnelsInThisBrowser('http://localhost:4320/', MACHINE)).toBe(true);
+    expect(isPreviewUnreachableFromHere(MACHINE)).toBe(false);
     expect(opensPreviewOutsideTheApp(MACHINE)).toBe(false);
   });
 

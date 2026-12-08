@@ -57,6 +57,7 @@ import type { RelayRoute } from './registry.js';
 import { registerNodesRoutes } from './http.js';
 import { createNoTransitGuard, skipRemotesForHub } from './no-transit.js';
 import { createPreviewListeners, isOnHubComputer } from './preview-listeners.js';
+import { createDomainPreviews } from './preview-domain.js';
 import { composeSocketAdmission, createNodeSockets } from './sockets.js';
 import { createTerminalAdmission } from '../terminal/socket-upgrade.js';
 import type { TerminalAdmissionOptions } from '../terminal/socket-upgrade.js';
@@ -527,6 +528,10 @@ export function createMachinesRuntime<Settings>({ dataDir, pendingWorkflowNodes,
     openSocket: (nodeId, target) => (areRemoteMachinesBlocked() ? Promise.reject(new NodeError('enterprise_mode', REMOTE_MACHINES_BLOCKED_ERROR)) : host.openSocket(nodeId, target)),
     want: host.want,
   });
+  const domainPreviews = createDomainPreviews(previews, async () => {
+    const settings = await readSettings();
+    return z.object({ machinePreviewDomain: z.string() }).safeParse(settings).data?.machinePreviewDomain;
+  });
 
   const chooseAuto = async (project: string, model: string | null) => {
     const identity = await delegation.callerIdentity(project);
@@ -546,6 +551,8 @@ export function createMachinesRuntime<Settings>({ dataDir, pendingWorkflowNodes,
       getHost: () => (areRemoteMachinesBlocked() ? null : host),
       blockedMessage: REMOTE_MACHINES_BLOCKED_ERROR,
       previews,
+      domainPreviews,
+      isHubCaller: async (req) => urlTokenClientOf(req)?.client?.clientKind === HUB_CLIENT_KIND || Boolean(await noTransit.identify(req)),
       setSlots: async (nodeId, total) => { await delegation.callJson(nodeId, { method: 'PUT', path: '/api/openchamber/node/slots', body: { total }, timeoutMs: METADATA_TIMEOUT_MS }); },
       chooseAuto,
       localName: readServerLabel,
@@ -567,6 +574,7 @@ export function createMachinesRuntime<Settings>({ dataDir, pendingWorkflowNodes,
     workflowAgents?.close();
     outboxReader.close();
     previews.closeAll();
+    domainPreviews.close();
     closeSockets();
     events.close();
     publisher.close();

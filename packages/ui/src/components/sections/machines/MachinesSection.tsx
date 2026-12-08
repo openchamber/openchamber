@@ -27,6 +27,7 @@ import { AddMachineDialog } from './AddMachineDialog';
 import { MachineAccountDialog } from './MachineAccountDialog';
 import { MachineRow, type MachineWindowControls } from './MachineRow';
 import { ProjectsFolderField } from './ProjectsFolderField';
+import { PreviewDomainField } from './PreviewDomainField';
 import { machineRequestErrorText } from './machine-error';
 import { joinMachineRows } from './machine-rows';
 import { useAccountWindows } from './useAccountWindows';
@@ -107,6 +108,7 @@ export function ThisComputerSection() {
       <div className="grid grid-cols-1 gap-4 @3xl:grid-cols-[auto_minmax(0,24rem)] @3xl:gap-10">
         <AgentSlotsField />
         <ProjectsFolderField />
+        <PreviewDomainField />
       </div>
       <AutoIncludesLocalField />
     </SettingsSection>

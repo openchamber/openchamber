@@ -13,6 +13,7 @@ import { traitsOf } from '@/lib/locations/traits';
 import { DEV_TUNNEL_HOSTNAME, framableUrl, isLoopbackUrl } from './url';
 import { isCapacitorApp } from '@/lib/platform';
 import { openMobileDevTunnel, closeMobileDevTunnels } from './mobileDevTunnel';
+import { fetchDevServers } from './devServers';
 
 type TunnelResult = { localPort: number };
 
@@ -113,7 +114,7 @@ const isHubOnThisComputer = (): boolean => (
 );
 
 const opensMachinePreviewInThisBrowser = (directory: string | null | undefined): boolean => (
-  traitsOf(directory).preview === 'tunnel' && !isDesktopRuntime() && isHubOnThisComputer()
+  traitsOf(directory).preview === 'tunnel' && !isDesktopRuntime() && !isCapacitorApp()
 );
 
 export const tunnelsInThisBrowser = (url: string, directory?: string | null): boolean => (
@@ -182,15 +183,20 @@ export class DevTunnelUnavailableError extends Error {
 const FINAL_LISTENER_REFUSALS = new Set([400, 403, 404]);
 
 const previewListenerSchema = z.object({ url: z.string().url() });
+const domainLaunchSchema = z.object({ launchUrl: z.string().url() });
 const previewRefusalSchema = z.object({ code: z.literal('preview_not_local'), hub: z.string().min(1) });
 
 type PreviewListenerRequest = (directory: string, port: number) => Promise<Response>;
 
-const requestHubPreviewListener: PreviewListenerRequest = (directory, port) => runtimeFetch('/api/openchamber/nodes/preview-listeners', {
-  method: 'POST',
-  headers: { 'Content-Type': 'application/json' },
-  body: JSON.stringify({ directory, port }),
-});
+const requestHubPreviewListener: PreviewListenerRequest = async (directory, port) => {
+  const response = await runtimeFetch('/api/openchamber/nodes/preview-listeners', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ directory, port }),
+  });
+  if (response.ok) await confirmMachinePort(`http://localhost:${port}`, directory, port);
+  return response;
+};
 
 const openHubPreviewListener = async (url: string, directory: string, port: number, request: PreviewListenerRequest): Promise<string> => {
   const response = await request(directory, port).catch(() => null);
@@ -200,11 +206,28 @@ const openHubPreviewListener = async (url: string, directory: string, port: numb
     hubRefusingThisBrowser = refusal.data.hub;
     throw new DevTunnelUnavailableError(url, { onlyOnHub: refusal.data.hub });
   }
+  const launch = response?.ok ? domainLaunchSchema.safeParse(body).data : null;
+  if (launch) {
+    const destination = new URL(launch.launchUrl);
+    if (destination.protocol !== 'https:' || destination.origin === window.location.origin || destination.username || destination.password) {
+      throw new DevTunnelUnavailableError(url, { retryable: false });
+    }
+    const original = new URL(url);
+    destination.searchParams.set('to', original.pathname + original.search + original.hash);
+    return destination.href;
+  }
   const answer = response?.ok ? previewListenerSchema.safeParse(body) : null;
   const localPort = answer?.success ? loopbackPort(answer.data.url) : 0;
   if (!localPort) throw new DevTunnelUnavailableError(url, { retryable: !response || !FINAL_LISTENER_REFUSALS.has(response.status) });
   rememberOriginalOrigin(url, localPort);
   return rewriteToLocalPort(url, localPort);
+};
+
+const confirmMachinePort = async (url: string, directory: string, port: number) => {
+  const discovery = await fetchDevServers(undefined, directory);
+  if (discovery.kind !== 'ready' || !discovery.servers.some((server) => server.port === port)) {
+    throw new DevTunnelUnavailableError(url);
+  }
 };
 
 export const resolveBrowsableUrl = async (url: string, directory?: string | null, requestListener = requestHubPreviewListener): Promise<string> => {
@@ -222,6 +245,7 @@ export const resolveBrowsableUrl = async (url: string, directory?: string | null
   if (!port) return url;
 
   const upstream = upstreamKeyOf(directory);
+  if (directory && traitsOf(directory).preview === 'tunnel' && isCapacitorApp()) await confirmMachinePort(url, directory, port);
   const key = `${baseUrl}|${upstream}|${port}`;
   const cached = localPortByTarget.get(key);
   if (cached) {

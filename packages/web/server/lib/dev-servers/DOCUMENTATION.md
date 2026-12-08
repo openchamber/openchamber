@@ -15,8 +15,7 @@ allowlist.
 - Only wildcard and loopback binds are offered through localhost; a listener
   bound solely to a LAN address would not answer that URL. Known service-port
   exclusions stay short so discovery does not hide real development servers.
-- OpenChamber's own listeners are excluded so previews cannot offer the app
-  itself. Failed scans are not cached, so the next request can recover.
+- Discovery excludes the current app and OpenCode ports on each request, including cached scans. On macOS and Linux it also checks the listening PIDs for recognizable OpenChamber and OpenCode server commands before offering those ports to either the panel or the tunnel. A port without a visible owner can only be excluded by port number. Failed scans are not cached.
 - A failed scan answers 503, never an empty list.
 - Linux merges `lsof` and `/proc/net/tcp*` listeners by port. The `lsof` pid and command take priority so own-process exclusions still apply. A successful command does not prove that its listener list is complete.
 - `directory` is optional. It is present only where `lsof` named the process's

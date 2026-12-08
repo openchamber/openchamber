@@ -5,6 +5,7 @@ import { useDraftRemoteTarget } from '@/lib/locations/useDraftRemoteTarget';
 import { panelContentDirectory } from '@/lib/spaces/space-creation-requests';
 import { SpacePreparing } from '@/components/session/spaces/SpacePreparing';
 import { previewFramesIsolated } from '@/lib/browser/mobileDevTunnel';
+import { isCapacitorApp } from '@/lib/platform';
 import { useI18n } from '@/lib/i18n';
 
 export const MobileBrowserSurface: React.FC<{
@@ -17,6 +18,10 @@ export const MobileBrowserSurface: React.FC<{
   const siteDirectory = panelContentDirectory(draftSpace, ownDirectory);
   const [isolated, setIsolated] = React.useState<boolean | null>(null);
   React.useEffect(() => {
+    if (!isCapacitorApp()) {
+      setIsolated(true);
+      return;
+    }
     let cancelled = false;
     void previewFramesIsolated().then((value) => {
       if (!cancelled) setIsolated(value);
