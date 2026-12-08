@@ -1225,7 +1225,19 @@ children would read as their deletion and clear their tabs, folders and drafts.
   whose session saw an event after its read began is read again, and an
   otherwise fresh record corrects the map (parent, archived state). Probe
   rejections are forgotten when the sidebar's filter changes or the session
-  changes.
+  changes. A held child restored from the saved session list has no cost,
+  tokens or permissions, and no roots-only list replaces it, so a load for
+  demand or for an action reads it like a child that is not held and replaces
+  it (`isLoaded`), the open session and its ancestors included; it stays held
+  afterwards. The open session's subtree
+  load is tried again after 1, 2, 4, 8, 15 and 30 seconds when it fails (a
+  failed read, a record that changed twice during its read), until the session
+  changes (`session-load-retry.ts`; a load that fails because the map is not
+  ready is left to the map's own retry, which applies the demand again): its
+  cost readout shows nothing while a child is unread
+  (`getUnloadedChildIds`, `components/chat/work-status/DOCUMENTATION.md`), and
+  a load that failed once used to leave the session at the cost of the few
+  children already held.
 - **What loads everything it acts on.** A lineage action loads its lineage
   first and stops when that fails. `ensureChildrenLoaded` resolves true only
   when every indexed child down the tree is held (false for a failed list, a

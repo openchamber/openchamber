@@ -1,5 +1,4 @@
 import React from "react"
-import { z } from "zod"
 import { normalizePath } from "@/lib/pathNormalization"
 import { afterDelay } from "@/lib/timing/afterDelay"
 import type { SyncEvent } from "@/lib/opencode/events"
@@ -7,7 +6,6 @@ import type { Session } from "@/lib/opencode/model"
 import { isOpencodeNotFound, opencodeClient } from "@/lib/opencode/client"
 import { sessionParentID } from "@/lib/opencode/projection"
 import { runSessionListNetworkTask } from "@/lib/background-network"
-import { runtimeFetch } from "@/lib/runtime-fetch"
 import { isWindowedChildSession } from "@/lib/windowedChildSession"
 import { isSpaceDirectory } from "@/lib/spaces/space-route"
 import { captureRuntimeInstance, getRuntimeKey, subscribeRuntimeEndpointChanged } from "@/lib/runtime-switch"
@@ -21,14 +19,11 @@ import { useGlobalBlockingRequestsStore } from "./global-blocking-requests"
 import { subscribeStreamGap } from "./stream-gap"
 import { reconcileExternallyDeletedSession } from "./session-actions"
 import { setSessionLineageLoaders } from "./session-lineage-loader"
-import { ChildLinkMap, type ChildLink } from "./session-child-links"
+import { ChildLinkMap } from "./session-child-links"
+import { readChildLinks } from "./session-child-index"
+import { createLoadRetry } from "./session-load-retry"
 import { collectDirectSubtree } from "./session-children-fallback"
-
-const LINKED_KINDS = new Set(["workflow-agent", "operator-child"])
-
-const linksSchema = z.object({
-  children: z.record(z.string(), z.object({ parentID: z.string().min(1), directory: z.string().optional(), kind: z.string().nullish(), archived: z.boolean() })),
-})
+import { hasKnownCost } from "@/components/chat/work-status/subagentCost"
 
 const LINK_RETRY_MS = [1_000, 2_000, 4_000, 8_000, 15_000, 30_000]
 const CHILD_PAGE_SIZE = 200
@@ -110,6 +105,8 @@ const current = (): WindowState => {
 
 const heldSession = (sessionId: string): Session | undefined => useGlobalSessionsStore.getState().entityById.get(sessionId)
 
+const isLoaded = (sessionId: string): boolean => hasKnownCost(heldSession(sessionId))
+
 const reconcileGoneEvicted = async (target: WindowState) => {
   const isCurrent = captureRuntimeInstance()
   for (const [sessionId, directory] of [...target.evicted]) {
@@ -134,19 +131,6 @@ const forgetUnlinkedChildren = (target: WindowState) => {
   if (stale.length > 0) useGlobalSessionsStore.getState().removeSessions(stale)
 }
 
-const readLinks = async (): Promise<Map<string, ChildLink> | null> => {
-  const response = await runtimeFetch("/api/openchamber/session-index/children", { headers: { Accept: "application/json" }, cache: "no-store" })
-  if (!response.ok) return null
-  const parsed = linksSchema.safeParse(await response.json())
-  if (!parsed.success) return null
-  return new Map(Object.entries(parsed.data.children).map(([childId, entry]) => [childId, {
-    parentID: entry.parentID,
-    directory: entry.directory,
-    archived: entry.archived,
-    linked: LINKED_KINDS.has(entry.kind ?? ""),
-  }]))
-}
-
 const scheduleLinkRetry = (target: WindowState) => {
   if (target.cancelRetry || target.retryAttempt > LINK_RETRY_MS.length) return
   const wait = LINK_RETRY_MS[target.retryAttempt]
@@ -166,7 +150,7 @@ function loadSessionChildLinks(): Promise<boolean> {
   const gap = target.gap
   target.linksLoadGap = gap
   target.links.beginRead()
-  const load: Promise<boolean> = readLinks()
+  const load: Promise<boolean> = readChildLinks()
     .catch(() => null)
     .then((links): boolean | Promise<boolean> => {
       if (!isCurrent() || state !== target) return false
@@ -198,6 +182,12 @@ export const getIndexedParentId = (sessionId: string): string | null => current(
 export const isChildPlacementPending = (): boolean => !current().links.ready && state.retryAttempt <= LINK_RETRY_MS.length && (!isChildSessionsWindowDecided() || areChildSessionsWindowed())
 
 const getIndexedChildIds = (parentId: string): readonly string[] => current().links.childrenOf(parentId)
+
+export const getUnloadedChildIds = (parentId: string): readonly string[] => {
+  if (!areChildSessionsWindowed()) return []
+  const { links } = current()
+  return links.childrenOf(parentId).filter((id) => !links.get(id)?.archived && !heldSession(id))
+}
 
 const touch = (target: WindowState, sessionId: string) => {
   target.touchSeq += 1
@@ -241,7 +231,9 @@ export function noteSessionChildEvent(event: SyncEvent): void {
     }
   }
   if (patch.directory !== undefined) target.links.apply({ kind: "move", childId: sessionID, directory: patch.directory })
-  if (patch.time && "archived" in patch.time) target.links.apply({ kind: "archive", childId: sessionID, archived: Boolean(patch.time.archived) })
+  if (!patch.time || !("archived" in patch.time)) return
+  target.links.apply({ kind: "archive", childId: sessionID, archived: Boolean(patch.time.archived) })
+  notifyChildLinksChanged()
 }
 
 const listChildPages = (options: { parentID?: string; pageSize: number }) => listGlobalSessionPages(
@@ -263,13 +255,14 @@ const readWindowChildRecord = (target: WindowState, id: string, isCurrent: () =>
 const readRecords = async (target: WindowState, ids: readonly string[], isCurrent: () => boolean, startedAt: number): Promise<Session[] | null> => {
   const records: Session[] = []
   for (const id of ids) {
-    if (heldSession(id)) continue
+    if (isLoaded(id)) continue
     const record = await runSessionListNetworkTask(() => opencodeClient.getSessionUnscoped(id))
       .then((found) => found ?? null, (error) => (isOpencodeNotFound(error) ? "gone" as const : null))
     if (!isCurrent() || record === undefined) return null
     if (record === "gone") {
       if ((target.touched.get(id) ?? 0) > startedAt) return null
       target.links.apply({ kind: "remove", childId: id })
+      notifyChildLinksChanged()
       continue
     }
     if (record === null) {
@@ -317,7 +310,7 @@ const publishOnce = (reader: Reader, records: readonly Session[]): string[] => {
   for (const session of records) {
     const held = heldSession(session.id)
     if (held) {
-      if (!reader.refresh || !differs(held, session) || (session.time?.updated ?? 0) < (held.time?.updated ?? 0)) continue
+      if (hasKnownCost(held) && (!reader.refresh || !differs(held, session) || (session.time?.updated ?? 0) < (held.time?.updated ?? 0))) continue
       if ((target.touched.get(session.id) ?? 0) > reader.startedAt) stale.push(session.id)
       else refreshed.push(session)
       continue
@@ -372,7 +365,7 @@ const publish = async (reader: Reader, records: readonly Session[]): Promise<boo
 
 const loadChildrenOf = async (target: WindowState, parentId: string, keep: boolean): Promise<boolean> => {
   const reader = startReading(target, keep)
-  const missing = getIndexedChildIds(parentId).filter((id) => !heldSession(id))
+  const missing = getIndexedChildIds(parentId).filter((id) => !isLoaded(id))
   if (missing.length === 0) return true
   const listed = await listChildPages({ parentID: parentId, pageSize: CHILD_PAGE_SIZE }).catch(() => null)
   if (!listed || !reader.isCurrent()) return false
@@ -383,7 +376,7 @@ const loadChildrenOf = async (target: WindowState, parentId: string, keep: boole
     ? await readListedRecords(target, unlisted, reader.isCurrent, reader.startedAt)
     : await readRecords(target, unlisted, reader.isCurrent, reader.startedAt)
   if (!linked || !(await publish(reader, [...children, ...linked]))) return false
-  return getIndexedChildIds(parentId).every((id) => heldSession(id) !== undefined)
+  return getIndexedChildIds(parentId).every(isLoaded)
 }
 
 const ensureParent = (target: WindowState, parentId: string, keep = false): Promise<boolean> => {
@@ -673,7 +666,7 @@ const holdWithAncestors = async (ids: Iterable<string>) => {
     for (const candidate of [id, ...ancestorsOf(id)]) {
       const held = heldSession(candidate)
       const link = target.links.get(candidate)
-      if (link && (!held || Boolean(held.time?.archived) !== link.archived
+      if (link && (!held || !isLoaded(candidate) || Boolean(held.time?.archived) !== link.archived
         || (link.directory && normalizePath(held.directory) !== normalizePath(link.directory)))) wanted.add(candidate)
     }
   }
@@ -742,10 +735,17 @@ async function readDirectoryWindowChildren(
   return result
 }
 
+const openSessionLoad = createLoadRetry(LINK_RETRY_MS)
+
 const loadOpenSession = (sessionId: string | null) => {
+  openSessionLoad.cancel()
   if (!sessionId || !areChildSessionsWindowed()) return
+  const target = current()
   void holdWithAncestors([sessionId])
-  void loadSubtrees([sessionId], false)
+  openSessionLoad.start(
+    () => loadSubtrees([sessionId], false),
+    () => state === target && target.links.ready && useSessionUIStore.getState().currentSessionId === sessionId,
+  )
 }
 
 const loadDemand = () => {

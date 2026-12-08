@@ -16,6 +16,7 @@ import {
 } from "./directory-recovery-snapshots"
 import { noteQuestionFormSnapshot } from "./recoverable-questions"
 import { readDirectoryWindowChildren } from "./session-lineage-loader"
+import { hasKnownCost } from "@/components/chat/work-status/subagentCost"
 import { streamGapRevision } from "./stream-gap"
 
 const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
@@ -147,10 +148,15 @@ async function initializeDirectory(input: DirectoryBootstrapInput, sessions: Pro
           if (children.length > 0) {
             const current = store.getState()
             const sessions = new Map(current.session.map((session) => [session.id, session]))
+            let merged = false
             for (const child of children) {
-              if (!sessions.has(child.id) && (current.sessionDeletedRevision?.[child.id] ?? 0) <= baselineRevision) sessions.set(child.id, child)
+              const listed = sessions.get(child.id)
+              if (listed && (hasKnownCost(listed) || !hasKnownCost(child))) continue
+              if ((current.sessionDeletedRevision?.[child.id] ?? 0) > baselineRevision) continue
+              sessions.set(child.id, child)
+              merged = true
             }
-            if (sessions.size !== current.session.length) {
+            if (merged) {
               const session = [...sessions.values()].sort((a, b) => cmp(a.id, b.id))
               commit({ session, limit: Math.max(session.length, current.limit) })
             }
