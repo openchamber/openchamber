@@ -25,6 +25,7 @@ import { machineErrorText, machineRequestErrorText } from './machine-error';
 import { browserCanOpen, machineDetails, machineNotice, visibleProjects } from './machine-row-text';
 import { satelliteSummaryOf, satelliteTone } from './satellite-readiness';
 import { SatelliteProjects } from './SatelliteProjects';
+import { MachineUpdateAction, MachineUpdateStatus } from './MachineUpdateAction';
 import { AccountWindowNotice } from './AccountWindowNotice';
 import { MachineAccountMenuItems, MachineAccountNotice, type MachineAccount } from './MachineAccountFacts';
 import type { AccountWindowAction } from './useAccountWindows';
@@ -210,9 +211,11 @@ export function MachineRow({ machine, controls = [], onChange, onSetUpAccount, o
           {machine?.removal === 'pending' && <div dir="auto" className="typography-meta text-[var(--status-warning-text)]">{t('settings.machines.removalPending', { name: displayName })}</div>}
           {sshNotConnected && <div dir="auto" className="typography-meta text-[var(--status-warning-text)]">{t('settings.machines.connectForSessions')}</div>}
           {needsUpdate && <div dir="auto" className="typography-meta text-[var(--status-warning-text)]">{t('settings.machines.updateForSessions', { name: displayName })}</div>}
+          {hub && <MachineUpdateStatus machine={hub} />}
           {error?.diagnostic && <div className="truncate typography-micro text-muted-foreground" dir="ltr" title={error.diagnostic}>{error.diagnostic}</div>}
           <AccountWindowNotice action={accountWindow} name={displayName} />
         </div>
+        {hub && <MachineUpdateAction machine={hub} variant="row" className="mt-0.5" onMachineChange={(next) => onChange(hub.id, () => next)} />}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button type="button" size={isMobile ? 'icon' : 'xs'} variant="ghost" className="-me-1.5 shrink-0" disabled={busy} aria-label={t('settings.machines.actions', { name: displayName })}>

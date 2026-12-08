@@ -35,6 +35,7 @@ const createApp = ({
   openCodeVersion = '2.2.6',
   uid = 1000,
   openchamberDataDir = '/tmp/openchamber',
+  isHubCaller = async () => false,
 } = {}) => {
   const app = express();
   const dependencies = {
@@ -83,6 +84,7 @@ const createApp = ({
     getCachedZenModels: vi.fn(),
     desktopUpdater,
     getOpenCodeCompatibility: vi.fn(async () => ({ version: openCodeVersion })),
+    isHubCaller,
   };
 
   registerOpenChamberRoutes(app, dependencies);
@@ -108,6 +110,37 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.clearAllMocks();
+});
+
+describe('OpenChamber update requested by a paired hub', () => {
+  const fromHub = async (req) => req.headers.authorization === 'Bearer oc_client_hub';
+
+  it('checks without reporting usage', async () => {
+    const { app } = createApp({ storedOptions: { launchMode: 'daemon' }, isHubCaller: fromHub });
+    await request(app).get('/api/openchamber/update-check?appType=web&reportUsage=true').set('Authorization', 'Bearer oc_client_hub').expect(200);
+    expect(packageManager.checkForUpdates).toHaveBeenLastCalledWith(expect.objectContaining({ reportUsage: false }));
+    await request(app).get('/api/openchamber/update-check?appType=web&reportUsage=true').expect(200);
+    expect(packageManager.checkForUpdates).toHaveBeenLastCalledWith(expect.objectContaining({ reportUsage: true }));
+  });
+
+  it('refuses a hub in enterprise mode and keeps the local update', async () => {
+    vi.stubEnv('OPENCHAMBER_ENTERPRISE_MODE', '1');
+    try {
+      const { app } = createApp({ storedOptions: { launchMode: 'daemon' }, isHubCaller: fromHub });
+      for (const call of [
+        request(app).get('/api/openchamber/update-check?appType=web'),
+        request(app).post('/api/openchamber/update-install'),
+      ]) {
+        const answer = await call.set('Authorization', 'Bearer oc_client_hub').expect(403);
+        expect(answer.body.code).toBe('enterprise_mode');
+      }
+      expect(packageManager.checkForUpdates).not.toHaveBeenCalled();
+      expect(childProcess.spawn).not.toHaveBeenCalled();
+      await request(app).get('/api/openchamber/update-check?appType=web').expect(200);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 });
 
 describe('OpenChamber desktop host update route', () => {

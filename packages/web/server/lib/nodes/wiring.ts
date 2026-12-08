@@ -320,6 +320,7 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
     nodes: {
       isKnown: host.isKnown,
       reachOf: host.reachOf,
+      capabilitiesOf: async (nodeId) => host.liveOf(nodeId).status?.capabilities ?? (await host.known()).find((node) => node.id === nodeId)?.last?.capabilities ?? [],
       tokenOf: host.tokenOf,
       want: host.want,
       requester: {

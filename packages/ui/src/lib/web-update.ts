@@ -22,7 +22,8 @@ type AppliedResult =
   | { status: 'applied' }
   | { status: 'timeout' }
   | { status: 'failed'; error: string }
-  | { status: 'install-failed'; currentVersion?: string };
+  | { status: 'install-failed'; currentVersion?: string }
+  | { status: 'unchanged'; currentVersion: string };
 
 export async function installWebUpdate(fetchUpdate = runtimeFetch): Promise<InstallResult> {
   try {
@@ -51,10 +52,11 @@ export async function installWebUpdate(fetchUpdate = runtimeFetch): Promise<Inst
 export async function waitForUpdateApplied(
   target: UpdateTarget,
   previousVersion?: string,
-  { fetchUpdate = runtimeFetch, maxWaitMs = 10 * 60 * 1000, intervalMs = 2000 } = {},
+  { fetchUpdate = runtimeFetch, maxWaitMs = 10 * 60 * 1000, intervalMs = 2000, unchangedAfterDownCode, signal: cancel }: { fetchUpdate?: typeof runtimeFetch; maxWaitMs?: number; intervalMs?: number; unchangedAfterDownCode?: string; signal?: AbortSignal } = {},
 ): Promise<AppliedResult> {
   const deadline = Date.now() + maxWaitMs;
-  while (Date.now() < deadline) {
+  let wentDown = false;
+  while (Date.now() < deadline && !cancel?.aborted) {
     const signal = AbortSignal.timeout(Math.max(1, Math.min(10_000, deadline - Date.now())));
     try {
       const response = await fetchUpdate('/api/openchamber/update-check?appType=web&reportUsage=false&updateStatus=true', {
@@ -68,9 +70,13 @@ export async function waitForUpdateApplied(
             ? data.currentVersion === target.version
             : data.available === false || (previousVersion !== undefined && data.currentVersion !== undefined && data.currentVersion !== previousVersion);
           if (applied) return { status: 'applied' };
+          if (wentDown && data.currentVersion !== undefined && data.currentVersion === previousVersion) {
+            return { status: 'unchanged', currentVersion: data.currentVersion };
+          }
         }
       } else {
         const parsed = errorResponse.safeParse(await response.json().catch(() => null));
+        if (unchangedAfterDownCode !== undefined && parsed.success && parsed.data.code === unchangedAfterDownCode) wentDown = true;
         if (parsed.success && parsed.data.code === 'DESKTOP_UPDATE_RESTART_FAILED') {
           return { status: 'failed', error: parsed.data.error };
         }

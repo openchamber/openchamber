@@ -94,4 +94,26 @@ describe('browser host updates', () => {
     });
     expect(result).toEqual({ status: 'applied' });
   });
+
+  test('settles when the server was reported down and came back on the version it ran before', async () => {
+    const answers = (down: () => Response) => {
+      let requests = 0;
+      return async () => {
+        requests += 1;
+        if (requests === 2) return down();
+        return Response.json({ available: true, currentVersion: '1.22.2' });
+      };
+    };
+    const unreachable = () => Response.json({ code: 'node_unreachable', error: 'down' }, { status: 502 });
+    expect(await waitForUpdateApplied({ owner: 'package-manager' }, '1.22.2', {
+      intervalMs: 1, maxWaitMs: 1000, unchangedAfterDownCode: 'node_unreachable', fetchUpdate: answers(unreachable),
+    })).toEqual({ status: 'unchanged', currentVersion: '1.22.2' });
+    // A slow or failed check is not proof of a restart, and the local flow never settles this way.
+    expect(await waitForUpdateApplied({ owner: 'package-manager' }, '1.22.2', {
+      intervalMs: 1, maxWaitMs: 30, unchangedAfterDownCode: 'node_unreachable', fetchUpdate: answers(() => Response.json({ error: 'slow feed' }, { status: 500 })),
+    })).toEqual({ status: 'timeout' });
+    expect(await waitForUpdateApplied({ owner: 'package-manager' }, '1.22.2', {
+      intervalMs: 1, maxWaitMs: 30, fetchUpdate: answers(unreachable),
+    })).toEqual({ status: 'timeout' });
+  });
 });

@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button';
 import { ContentState } from '@/components/ui/content-state';
 import { useI18n } from '@/lib/i18n';
 import { SettingsTargetSelection, type SettingsTargetArea } from '@/lib/settings/machine-target';
+import { MachineUpdateCall } from '@/components/sections/machines/MachineUpdateAction';
 import { SettingsProjectSelector } from './SettingsProjectSelector';
 
 export type MachineUnavailableReason = 'offline' | 'outdated' | 'forbidden' | 'checkout' | 'failed';
@@ -39,6 +40,7 @@ export function SettingsMachineUnavailable({ area, machine, name, reason, onRetr
         description={t(COPY[reason].description, { machine: name })}
         actions={(
           <>
+            {machine && (reason === 'outdated' || reason === 'offline') && <MachineUpdateCall machineId={machine} />}
             <Button type="button" variant="outline" size="sm" onClick={onRetry}>
               <Icon name="refresh" className="size-4" />
               {t('settings.machineUnavailable.retry')}

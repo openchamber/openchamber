@@ -10,9 +10,10 @@ import { bodyRouteOf, machinePathFor, translateBody, translateQuery } from './pa
 import { createAnswerRewriter, createLineRewriter } from './answer-rewriter.js';
 import type { AnswerPath } from './answer-rewriter.js';
 import { adaptSessionRecord, isUnderNodesRoot, keyOnNode, parseNodeKey, SESSION_ID_ROUTE } from './paths.js';
-import { classifyNodeRoute, INTERNAL_NODE_REFUSAL, machineReadPath } from './policy.js';
+import { classifyNodeRoute, INTERNAL_NODE_REFUSAL, machineReadPath, machineUpdatePath } from './policy.js';
 import { admittedSessionOf, promptMessageIdOf, VIA_MESSAGE_HEADER } from './push-rule.js';
 import { NODE_ID } from './registry.js';
+import { NODE_UPDATE_CAPABILITY } from '../node-self/status.js';
 import { isSettingsSdkRoute } from '../opencode/settings-sdk-scope.js';
 
 export const MAX_TRANSLATED_BODY_BYTES = 50 * 1024 * 1024;
@@ -33,6 +34,7 @@ export type NodeReachState = 'checking' | 'online' | 'unreachable' | 'needs_upda
 export interface NodeDispatcherNodes {
   isKnown(nodeId: string): Promise<boolean>;
   reachOf(nodeId: string): NodeReachState | null;
+  capabilitiesOf(nodeId: string): Promise<readonly string[]>;
   tokenOf(nodeId: string): Promise<string | null>;
   requester: UpstreamRequester;
   want(nodeId: string): void;
@@ -317,7 +319,16 @@ export function createNodeDispatcher({ nodes, sessions, project = (_, record) =>
         if (!isJsonObject(projected) || projected.metadata === undefined || projected.metadata === payload.metadata) return payload;
         return { ...payload, viewMetadata: projected.metadata };
       };
-      const pathname = method === 'GET' && url.pathname === '/api/openchamber/node/version' ? '/api/version' : machineReadPath(method, url.pathname);
+      const updatePath = machineUpdatePath(method, url.pathname);
+      if (updatePath && !(await nodes.capabilitiesOf(nodeId)).includes(NODE_UPDATE_CAPABILITY)) {
+        answerFailure(res, 409, 'needs_update', 'Update OpenChamber on this machine itself once; after that it can be updated from here.');
+        return;
+      }
+      if (updatePath) {
+        for (const field of ['directory', 'location[directory]', 'installId', 'currentVersion']) url.searchParams.delete(field);
+        if (method === 'GET') url.searchParams.set('reportUsage', 'false');
+      }
+      const pathname = updatePath ?? (method === 'GET' && url.pathname === '/api/openchamber/node/version' ? '/api/version' : machineReadPath(method, url.pathname));
       if (pathname === null) return answerFailure(res, 400, 'invalid_path', 'Invalid machine request path.');
       await forwarder.forward(req, res, nodeId, pathname, url.search, {
         body,

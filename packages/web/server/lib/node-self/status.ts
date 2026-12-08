@@ -4,7 +4,9 @@ import type { SatelliteStatus } from './satellite.js';
 
 import { SEALED_PROJECT_FILES_CAPABILITY } from './file-seal.js';
 
-export const NODE_CAPABILITIES = Object.freeze(['node.hub.v1', 'node.delegation.v1', 'node.satellite.v1', SEALED_PROJECT_FILES_CAPABILITY]);
+export const NODE_UPDATE_CAPABILITY = 'node.update.v1';
+
+export const NODE_CAPABILITIES = Object.freeze(['node.hub.v1', 'node.delegation.v1', 'node.satellite.v1', SEALED_PROJECT_FILES_CAPABILITY, NODE_UPDATE_CAPABILITY]);
 
 const GIB = 1024 ** 3;
 

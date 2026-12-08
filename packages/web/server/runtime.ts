@@ -2606,6 +2606,7 @@ async function main(options: WebUiServerOptions = {}) {
     runtimeName: process.env.OPENCHAMBER_RUNTIME || 'web',
     serverStartedAt,
     gracefulShutdown,
+    isHubCaller: async (req) => (await identifyHubCaller(req)) !== null,
     readOpenCodeLoad: () => readOpenCodeLoad({ buildOpenCodeUrl, getOpenCodeAuthHeaders }),
     getHealthSnapshot: () => {
       const launchSpec = resolvedOpencodeBinary && !useWslForOpencode && !isExternalOpenCode

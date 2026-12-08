@@ -98,7 +98,13 @@ A request under `/api/` goes to machine `N` when its `directory` or `location[di
 
 `GET /api/openchamber/node/version` with a machine directory forwards to that
 machine's `/api/version`. The hub's own version route runs before machine
-routing. A transcript read can join a demand probe after an unreachable mark;
+routing.
+
+`GET /api/openchamber/node/update-check` and `POST /api/openchamber/node/update-install`
+with a machine directory forward to that machine's own `/api/openchamber/update-check`
+and `/api/openchamber/update-install` (see *Policy*). The hub drops the directory and
+the check's `installId` and `currentVersion`, and asks with `reportUsage=false`, so a
+check from the hub never counts as a use of the machine. A transcript read can join a demand probe after an unreachable mark;
 its 30-second deadline covers the probe and the response. Refused machines
 and machines requiring an update still reject the request.
 
@@ -127,6 +133,30 @@ replacement removes the old accounts and request overrides before signing
 in with the newly entered key. The form never reads the saved key or headers.
 
 `policy.ts`, the counterpart of the spaces lists. Hub only, 403 `host_only_route`: auth, client auth, settings, themes, push, notifications, guests, system, voice, TTS, dictation, credentials, integrations, the tunnel, and the hub's own machines and spaces routes. Read only, 403 `node_read_only_route` for anything but GET and HEAD: providers and projects, which change in the machine's own window. Refused, 403 `refused_across_boundary`: `/api/fs/preview`, `/api/fs/serve`, `/api/preview/proxy`, so a machine's file never renders as a page under the hub's origin, and `/api/fs/reveal`, which opens a file manager on the computer the server runs on. Open in editor is a desktop call with no server route; the UI leaves it out for a machine directory. Everything else is forwarded, the machine's own sign-ins for GitHub, Linear and trackers included.
+
+Updating a machine is first-hop management on the same trust decision: the
+hub may already run an agent with the machine's shell there. Exactly two
+requests are open, `GET node/update-check` and `POST node/update-install`
+(`machineUpdatePath`); any other method or path of that family, and the
+hub's own `update-check` and `update-install` paths with a machine directory,
+are 403 `host_only_route`. Enterprise mode refuses both with 403
+`enterprise_mode`, on the hub before anything is sent and on the machine
+(`../self-update/`), which also never reports usage for a hub's check. A
+machine that answers these routes says so with the `node.update.v1`
+capability, and the hub forwards either request only to such a machine
+(409 `needs_update` otherwise), because an older machine does not refuse a
+hub in enterprise mode itself; the UI offers the update only then, and tells the user to update
+an older machine on that computer once. After the update starts, the UI polls
+the machine's check through the dispatcher until the new version answers,
+then retries the machine so the hub reads its new version and capabilities.
+
+### Why the hub uses aliases and not the machine's own update paths
+
+The hub registers its own `/api/openchamber/update-check` and
+`update-install` before machine routing, as it does `/api/version`, so a
+request to those paths with a machine directory would check or update the
+hub. The `node/` aliases cannot reach the hub's own update by mistake, and the
+policy can list exactly which management requests leave the hub.
 
 Internal machine routes return 403 `hub_internal_only` through the client
 dispatcher: workflow agents, the outbox and its acknowledgement, slot

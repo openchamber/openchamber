@@ -5,7 +5,7 @@ import http from 'node:http';
 import { Readable } from 'node:stream';
 
 import express from 'express';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { MAX_TRANSLATED_BODY_BYTES, createNodeDispatcher } from './dispatcher.js';
 import { BODY_PATH_FIELDS } from './path-fields.js';
@@ -46,6 +46,7 @@ let machineServer;
 let hubServer;
 let hubUrl;
 let reach = 'online';
+let capabilities = ['node.hub.v1', 'node.update.v1'];
 const foundLater = new Map();
 const holders = new Map();
 const conflicts = new Set();
@@ -72,6 +73,7 @@ beforeAll(async () => {
     nodes: {
       isKnown: async (nodeId) => nodeId === NODE,
       reachOf: () => reach,
+      capabilitiesOf: async () => capabilities,
       tokenOf: async () => TOKEN,
       want: () => undefined,
       requester,
@@ -272,6 +274,54 @@ describe('policy', () => {
     expect(JSON.parse(machine.seen[0].body.toString('utf8'))).toEqual(body);
   });
   const directory = `directory=${encodeURIComponent(key('/a'))}`;
+
+  it('opens exactly the machine\'s update check and update start, without usage reporting', async () => {
+    const check = await send(`/api/openchamber/node/update-check?appType=web&reportUsage=true&installId=abc&${directory}`);
+    expect(check.status).toBe(200);
+    expect(machine.seen.map((request) => `${request.method} ${request.url}`)).toEqual(['GET /api/openchamber/update-check?appType=web&reportUsage=false']);
+    const install = await send(`/api/openchamber/node/update-install?${directory}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+    expect(install.status).toBe(200);
+    expect(machine.seen.map((request) => `${request.method} ${request.url}`)).toEqual(['POST /api/openchamber/update-install']);
+    expect(machine.seen[0].headers.authorization).toBe(`Bearer ${TOKEN}`);
+    for (const [method, route] of [
+      ['POST', '/api/openchamber/node/update-check'],
+      ['GET', '/api/openchamber/node/update-install'],
+      ['PUT', '/api/openchamber/node/update-install'],
+      ['POST', '/api/openchamber/node/update-install/now'],
+      ['GET', '/api/openchamber/update-check'],
+      ['POST', '/api/openchamber/update-install'],
+    ]) {
+      const answer = await send(`${route}?${directory}`, { method });
+      expect([route, answer.status, answer.json().code]).toEqual([route, 403, 'host_only_route']);
+      expect(machine.seen).toHaveLength(0);
+    }
+  });
+
+  it('refuses to update a machine that does not refuse a hub in enterprise mode itself', async () => {
+    capabilities = ['node.hub.v1'];
+    try {
+      for (const [method, route] of [['GET', '/api/openchamber/node/update-check'], ['POST', '/api/openchamber/node/update-install']]) {
+        const answer = await send(`${route}?${directory}`, { method });
+        expect([route, answer.status, answer.json().code]).toEqual([route, 409, 'needs_update']);
+        expect(machine.seen).toHaveLength(0);
+      }
+    } finally {
+      capabilities = ['node.hub.v1', 'node.update.v1'];
+    }
+  });
+
+  it('refuses a machine\'s update in enterprise mode', async () => {
+    vi.stubEnv('OPENCHAMBER_ENTERPRISE_MODE', '1');
+    try {
+      for (const [method, route] of [['GET', '/api/openchamber/node/update-check'], ['POST', '/api/openchamber/node/update-install']]) {
+        const answer = await send(`${route}?${directory}`, { method });
+        expect([route, answer.status, answer.json().code]).toEqual([route, 403, 'enterprise_mode']);
+        expect(machine.seen).toHaveLength(0);
+      }
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 
   it('keeps hub-only routes on the hub', async () => {
     for (const route of ['/api/config/settings', '/api/client-auth/clients', '/api/openchamber/nodes', '/api/push/subscribe']) {

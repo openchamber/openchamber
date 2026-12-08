@@ -38,6 +38,15 @@ const INTERNAL_NODE_ROUTES = [
 
 const READ_METHODS = new Set(['GET', 'HEAD']);
 
+const MACHINE_UPDATE_ROUTES: ReadonlyMap<string, string> = new Map([
+  ['GET /api/openchamber/node/update-check', '/api/openchamber/update-check'],
+  ['POST /api/openchamber/node/update-install', '/api/openchamber/update-install'],
+]);
+
+const MACHINE_UPDATE_FAMILY = /^\/api\/openchamber\/(?:node\/)?update-(?:check|install)(?:\/|$)/i;
+
+export const machineUpdatePath = (method: string, pathname: string) => MACHINE_UPDATE_ROUTES.get(`${method.toUpperCase()} ${pathname}`) ?? null;
+
 const SIGN_IN_ROUTES: ReadonlyArray<readonly [string, RegExp]> = [
   ['GET', /^\/api\/integration(?:\/[\w.-]+)?$/],
   ['POST', /^\/api\/integration\/[\w.-]+\/connect\/(?:key|external|oauth)$/],
@@ -100,6 +109,12 @@ export function machineReadPath(method: string, pathname: string) {
 export const classifyNodeRoute = (method: string, pathname: string): NodeRouteRefusal | null => {
   if (/^api\/routing(?:\/|$)/i.test(routeSegments(pathname)?.join('/') ?? '')) {
     return { status: 403, code: 'host_only_route', message: 'Use machine classification settings for a paired machine.' };
+  }
+  if (machineUpdatePath(method, pathname)) {
+    return isEnterpriseMode() ? { status: 403, code: 'enterprise_mode', message: ENTERPRISE_MODE_ERROR } : null;
+  }
+  if (MACHINE_UPDATE_FAMILY.test(pathname)) {
+    return { status: 403, code: 'host_only_route', message: 'Check for and start a machine\'s update with GET node/update-check and POST node/update-install.' };
   }
   if (isProviderLogoWrite(method, pathname)) return null;
   if (isProviderToggle(method, pathname) || isClassifierWrite(method, pathname) || isMachineProviderSetup(method, pathname) || (method === 'POST' && pathname === '/api/provider/edit/machine')

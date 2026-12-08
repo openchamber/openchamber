@@ -80,6 +80,7 @@ export const createBootstrapRuntime = (dependencies: BootstrapDependencies) => {
       runtimeName,
       serverStartedAt,
       gracefulShutdown,
+      isHubCaller,
       getHealthSnapshot,
       readOpenCodeLoad,
       getServerPort,
@@ -277,6 +278,7 @@ export const createBootstrapRuntime = (dependencies: BootstrapDependencies) => {
       desktopUpdater,
       getOpenCodeCompatibility,
       gracefulShutdown,
+      isHubCaller,
     });
 
     registerExternalBridgeRoutes?.(app);

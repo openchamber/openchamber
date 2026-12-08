@@ -22,6 +22,11 @@ This module owns OpenChamber's own update routes: the update check, release note
   `process.exit` left that OpenCode running after the server was gone. The
   process exits after the spawn either way, with code 1 if the script could
   not start, so a closed server never stays up without a listener.
+- A paired hub may call the update check and the install route
+  (`isHubCaller`, the hub's client token). Its check never reports usage, and
+  in enterprise mode both answer it 403 `enterprise_mode` while this
+  computer's own window still checks and updates. The hub reaches these routes
+  through its `node/update-*` aliases (`../nodes/DOCUMENTATION.md`, *Policy*).
 - Restarted OpenChamber servers receive the existing UI password through the update child's environment because flags appear in process lists and logs. Batch log text escapes command syntax and percent expansion, and restart commands double literal percent characters so cmd preserves them.
 
 ## Modules
