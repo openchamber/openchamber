@@ -8,14 +8,15 @@ import { captureRuntimeInstance, getRuntimeKey, subscribeRuntimeEndpointChanged 
 
 const capability = z.object({ machineSettings: z.literal(1), enterpriseMode: z.boolean().optional() });
 export const MachineCredentialLock = createContext<string | null>(null);
-type Support = { status: 'supported' | 'unsupported' | 'failed'; enterpriseMode?: boolean };
+type Support = { status: 'supported' | 'unsupported' | 'forbidden' | 'failed'; enterpriseMode?: boolean };
 
 async function readSupport(machine: string, signal: AbortSignal): Promise<Support> {
   const directory = `/nodes/${machine}@settings`;
   const response = await runtimeFetch('/api/openchamber/settings/capability', { directory, signal });
   if (response.status === 404) return { status: 'unsupported' };
+  if (response.status === 401 || response.status === 403) return { status: 'forbidden' };
   if (!response.ok) return { status: 'failed' };
-  const result = capability.safeParse(await response.json());
+  const result = capability.safeParse(await response.json().catch(() => null));
   if (!result.success) return { status: 'unsupported' };
   const enterpriseMode = result.data.enterpriseMode ?? (await fetchDisabledProviderState(directory, signal))?.enterpriseMode;
   return typeof enterpriseMode === 'boolean' ? { status: 'supported', enterpriseMode } : { status: 'unsupported' };
