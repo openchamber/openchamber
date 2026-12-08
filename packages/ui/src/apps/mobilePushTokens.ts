@@ -96,7 +96,7 @@ const requestSavedConnection = async (
       const health = await requestWithTimeout(`${url}/health`, { method: 'GET', headers: candidateHeaders, redirect });
       if (!health?.ok) continue;
       const reported = await readHealthServerId(health);
-      if (reported && reported !== expectedServerId) continue;
+      if (reported !== expectedServerId) continue;
     }
     if (prepared.token) candidateHeaders.set('Authorization', `Bearer ${prepared.token}`);
     const response = await requestWithTimeout(`${url}${path}`, { ...init, headers: candidateHeaders, redirect });

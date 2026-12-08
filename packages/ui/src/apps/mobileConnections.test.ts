@@ -758,6 +758,62 @@ describe('relay probe while the runtime is on the relay', () => {
     expect(await dialedWithin('direct', 300)).toBe(0);
   }, 20_000);
 
+  test('a LAN address that answers with a proxy sign-in page keeps the device on the relay', async () => {
+    // An authenticating reverse proxy in front of the server: without its own
+    // cookie it redirects every request to a sign-in page that answers 200.
+    const proxy = await serveTestHttp((request, response) => {
+      if (request.url?.startsWith('/login')) {
+        response.setHeader('Content-Type', 'text/html');
+        response.end('<!doctype html><title>Sign in</title>');
+        return;
+      }
+      response.writeHead(307, { Location: '/login' });
+      response.end();
+    });
+    try {
+      installRelayWindow();
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify([
+        {
+          id: 'relay-device', label: 'Relay', lastUsedAt: 1, clientToken: 'relay-token',
+          candidates: [{ kind: 'direct', url: proxy.url.toString().replace(/\/$/, '') }, { kind: 'relay', relay: liveRelay }],
+        },
+      ]));
+      connectThroughRuntimeTunnel(async () => Response.json({ authenticated: true, scope: 'client' }));
+      switchRuntimeEndpoint({ apiBaseUrl: 'https://localhost', clientToken: 'relay-token', runtimeKey: `relay:${liveRelay.serverId}@${liveRelay.relayUrl}`, relay: liveRelay });
+
+      expect(await reprobeActiveConnection({ fast: false })).toBe('unchanged');
+      expect(getActiveRelayTunnel()?.getStatus().state).toBe('connected');
+    } finally {
+      proxy.close();
+      restoreRelayGlobals();
+    }
+  });
+
+  test('a push token skips a proxy sign-in page and reaches the server over the relay', async () => {
+    try {
+      installRelayWindow();
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify([
+        {
+          id: 'relay-device', label: 'Relay', lastUsedAt: 1, clientToken: 'relay-token',
+          candidates: [{ kind: 'direct', url: 'https://proxy.example' }, { kind: 'relay', relay: liveRelay }],
+        },
+      ]));
+      const directCalls: string[] = [];
+      Object.defineProperty(globalThis, 'fetch', { configurable: true, value: async (input: RequestInfo | URL) => {
+        directCalls.push(String(input));
+        return new Response('<!doctype html><title>Sign in</title>', { headers: { 'Content-Type': 'text/html' } });
+      } });
+      const runtime = connectThroughRuntimeTunnel(async () => Response.json({ ok: true }));
+
+      await syncPushTokenToSavedConnections({ token: 'device-token' }, 'register');
+
+      expect(directCalls).not.toContain('https://proxy.example/api/push/apns-token');
+      expect(runtime.requests).toContain('/api/push/apns-token');
+    } finally {
+      restoreRelayGlobals();
+    }
+  });
+
   test('a relay refusal for another reason stays unreachable', async () => {
     try {
       installRelayWindow();
@@ -789,6 +845,7 @@ describe('push notifications across saved instances', () => {
       const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
         const url = String(input);
         calls.push({ url, method: init?.method || 'GET', token: new Headers(init?.headers).get('Authorization') ?? '' });
+        if (url.endsWith('/health')) return Response.json({ status: 'ok', serverId: url.startsWith('https://a.example') ? 'srv-a' : 'srv-b' });
         return Response.json({ ok: true });
       });
       const pushCalls = () => calls
@@ -948,7 +1005,7 @@ describe('push notifications across saved instances', () => {
     }
   });
 
-  test('does not hand the token to a direct address that reports another server', async () => {
+  test('does not hand the token to a direct address that reports another server or none', async () => {
     try {
       installTestWindow();
       await upsertMobileConnection({
@@ -959,6 +1016,10 @@ describe('push notifications across saved instances', () => {
         label: 'Server B', serverId: 'srv-b',
         candidates: [{ kind: 'direct', url: 'https://b.example' }], clientToken: 'token-b',
       });
+      await upsertMobileConnection({
+        label: 'Server C', serverId: 'srv-c',
+        candidates: [{ kind: 'direct', url: 'https://proxy.example' }], clientToken: 'token-c',
+      });
       switchRuntimeEndpoint({ apiBaseUrl: 'https://b.example', runtimeKey: 'server:srv-b', clientToken: 'token-b' });
       const calls: string[] = [];
       const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
@@ -966,11 +1027,14 @@ describe('push notifications across saved instances', () => {
         calls.push(url);
         if (url.startsWith('https://a.example/health')) return Response.json({ status: 'ok', serverId: 'srv-other' });
         if (url.startsWith('https://b.example/health')) return Response.json({ status: 'ok', serverId: 'srv-b' });
+        // An authenticating proxy answers every path with its sign-in page.
+        if (url.startsWith('https://proxy.example/')) return new Response('<!doctype html><title>Sign in</title>', { headers: { 'Content-Type': 'text/html' } });
         return Response.json({ ok: true });
       });
       try {
         await syncPushTokenToSavedConnections({ token: 'device-token' }, 'register');
         expect(calls).not.toContain('https://a.example/api/push/apns-token');
+        expect(calls).not.toContain('https://proxy.example/api/push/apns-token');
         expect(calls).toContain('https://b.example/api/push/apns-token');
       } finally {
         fetchSpy.mockRestore();
@@ -1000,6 +1064,7 @@ describe('push notifications across saved instances', () => {
         if (url.endsWith('/api/push/apns-token')) pushes.push(url);
         if (url.startsWith('https://b.example/health') && activeAnswer === 'down') return new Response(null, { status: 503 });
         if (url === 'https://b.example/api/push/apns-token') return Response.json({ ok: true, localOnly: true });
+        if (url.endsWith('/health')) return Response.json({ status: 'ok', serverId: url.startsWith('https://a.example') ? 'srv-a' : 'srv-b' });
         return Response.json({ ok: true });
       });
       try {
