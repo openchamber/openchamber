@@ -27,3 +27,13 @@ limit on this computer; `limit auto` restores the hardware default. Lowering
 the limit allows current work to finish. Memory pressure can delay even the
 first queued job. Shell commands started outside the wrapper do not reserve
 capacity.
+
+## Checking that admission wakes an agent
+
+On an isolated OpenCode stand, set the limit to one and start a labelled
+holder. Give a real agent the queue instructions and one request to run a
+command that leaves an observable result. Wait for the agent to name the
+holder and for its session history to show an idle event while its request
+is still queued. Only then stop the holder by PID. Without sending another
+prompt, check for the completed background-shell notification, the agent's
+claim, the running queue entry and the command's result.
