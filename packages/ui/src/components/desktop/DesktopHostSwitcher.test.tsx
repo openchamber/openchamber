@@ -139,8 +139,8 @@ test('Add instance in a switcher opened by a screen that covers the app asks for
         </I18nProvider>,
       );
     });
-    const addInstance = [...document.body.querySelectorAll<HTMLElement>('button')].find((element) => element.textContent?.includes('Add instance'));
-    await act(async () => addInstance!.click());
+    const addMachine = [...document.body.querySelectorAll<HTMLElement>('button')].find((element) => element.textContent?.trim() === 'Use another machine from here');
+    await act(async () => addMachine!.click());
 
     expect(settingsOpen).toBe(true);
     expect(useSettingsOverlayContainer.getState().container === overlays).toBe(true);
