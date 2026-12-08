@@ -10,7 +10,7 @@ import type { createUiAuth } from '../ui-auth/ui-auth.js';
 import { DictationStreamManager } from './stream-manager.js';
 import { createDictationService } from './service.js';
 import { createTranscriptCorrector } from './transcript-correction.js';
-import { isOpaqueOriginRequest, isPasswordlessSocketOriginAllowed } from '../security/request-security.js';
+import { isOpaqueOriginRequest, isPasswordlessSocketOriginAllowed, needsSocketAuth } from '../security/request-security.js';
 
 const DICTATION_WS_PATH = '/api/dictation/ws';
 
@@ -407,11 +407,11 @@ export function createDictationRuntime({
           rejectWebSocketUpgrade(socket, 403, 'Invalid origin');
           return;
         }
-        if (!uiAuthController?.enabled && !await isPasswordlessSocketOriginAllowed(req, isRequestOriginAllowed)) {
+        if (!needsSocketAuth(uiAuthController?.enabled, req) && !await isPasswordlessSocketOriginAllowed(req, isRequestOriginAllowed)) {
           rejectWebSocketUpgrade(socket, 403, 'Invalid origin');
           return;
         }
-        if (uiAuthController?.enabled) {
+        if (needsSocketAuth(uiAuthController?.enabled, req)) {
           const sessionToken = await uiAuthController?.ensureSessionToken?.(req, null);
           if (!sessionToken) {
             rejectWebSocketUpgrade(socket, 401, 'UI authentication required');

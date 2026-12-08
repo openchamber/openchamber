@@ -6,7 +6,7 @@ import type { RequestOriginChecker, createRequestSecurityRuntime } from '../secu
 import type { createUiAuth } from '../ui-auth/ui-auth.js';
 import type { BridgeOptions, EventRouting, StreamSocket, UpstreamConnection } from './contracts.js';
 import type { GlobalMessageStreamHub } from './global-hub.js';
-import { isOpaqueOriginRequest, isPasswordlessSocketOriginAllowed } from '../security/request-security.js';
+import { isOpaqueOriginRequest, isPasswordlessSocketOriginAllowed, needsSocketAuth } from '../security/request-security.js';
 
 import { parseRequestPathname } from '../terminal/terminal-ws-protocol.js';
 import {
@@ -175,11 +175,11 @@ export function createMessageStreamWsRuntime({
           rejectWebSocketUpgrade(socket, 403, 'Invalid origin');
           return;
         }
-        if (!uiAuthController?.enabled && !await isPasswordlessSocketOriginAllowed(req, isRequestOriginAllowed)) {
+        if (!needsSocketAuth(uiAuthController?.enabled, req) && !await isPasswordlessSocketOriginAllowed(req, isRequestOriginAllowed)) {
           rejectWebSocketUpgrade(socket, 403, 'Invalid origin');
           return;
         }
-        if (uiAuthController?.enabled) {
+        if (needsSocketAuth(uiAuthController?.enabled, req)) {
           const sessionToken = await uiAuthController?.ensureSessionToken?.(req, null);
           if (!sessionToken) {
             rejectWebSocketUpgrade(socket, 401, 'UI authentication required');

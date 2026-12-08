@@ -2,7 +2,7 @@ import net from 'node:net';
 import type { IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { WebSocketServer } from 'ws';
-import { isOpaqueOriginRequest, isPasswordlessSocketOriginAllowed } from '../security/request-security.js';
+import { isOpaqueOriginRequest, isPasswordlessSocketOriginAllowed, needsSocketAuth } from '../security/request-security.js';
 import type { DevTunnelRuntimeOptions } from './contracts.js';
 
 const DEV_TUNNEL_WS_PATH = '/api/dev-tunnel';
@@ -158,12 +158,12 @@ export function createDevTunnelRuntime({
           refuse(403, 'Invalid origin');
           return;
         }
-        if (!uiAuthController?.enabled && !await isPasswordlessSocketOriginAllowed(req, isRequestOriginAllowed)) {
+        if (!needsSocketAuth(uiAuthController?.enabled, req) && !await isPasswordlessSocketOriginAllowed(req, isRequestOriginAllowed)) {
           refuse(403, 'Invalid origin');
           return;
         }
-        if (uiAuthController?.enabled) {
-          const auth = await uiAuthController.resolveAuthContext(req, null, { allowUrlToken: true });
+        if (needsSocketAuth(uiAuthController?.enabled, req)) {
+          const auth = await uiAuthController?.resolveAuthContext(req, null, { allowUrlToken: true });
           if (!auth) {
             refuse(401, 'UI authentication required');
             return;

@@ -1,5 +1,6 @@
 import type http from 'node:http';
 import { sessionCookieNameForRequest } from '../ui-auth/session-cookie.js';
+import { hasRelayProvenance } from '../relay/provenance.js';
 import { readAdvertisedLanUrl } from './bind-host.js';
 import { guardServerHosts } from './host-guard.js';
 import type { Socket } from 'node:net';
@@ -90,6 +91,8 @@ export const resolveClientCorsHeaders = (
     Vary: 'Origin, Access-Control-Request-Headers',
   };
 };
+
+export const needsSocketAuth = (uiAuthEnabled: boolean | undefined, req: SecurityRequest) => uiAuthEnabled === true || hasRelayProvenance(req);
 
 export const isPasswordlessSocketOriginAllowed = async (req: SecurityRequest, isRequestOriginAllowed: RequestOriginChecker) => {
   const header = req?.headers?.origin;

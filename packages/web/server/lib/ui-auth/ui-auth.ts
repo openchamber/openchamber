@@ -4,6 +4,7 @@ import type { Request, Response, NextFunction, RequestHandler } from '../shared/
 import { rateLimitKey } from '../security/client-address.js';
 import type { BearerRequest, ClientInput, CreatedClient, RemoteClient } from '../client-auth/contracts.js';
 import type { PasskeyOptions } from './ui-passkeys.js';
+import { hasRelayProvenance } from '../relay/provenance.js';
 
 type AuthRequest = Pick<IncomingMessage, 'headers' | 'method' | 'url'> & Partial<Pick<Request, 'query' | 'originalUrl' | 'baseUrl' | 'path' | 'secure'>>;
 type CookieResponse = { setHeader: (name: string, value: string) => void } | null;
@@ -603,13 +604,10 @@ export const createUiAuth = ({
       return token;
     };
 
+    const clientAuthRequired = (req: AuthRequest) => requireClientAuth || hasRelayProvenance(req);
+
     const requireAuth: RequestHandler = async (req, res, next) => {
-      if (!requireClientAuth) {
-        return next();
-      }
-      if (req.method === 'OPTIONS') {
-        return next();
-      }
+      if (!clientAuthRequired(req) || req.method === 'OPTIONS') return next();
       const clientAuth = await authenticateClientRequest(req);
       if (clientAuth) {
         return next();
@@ -618,26 +616,21 @@ export const createUiAuth = ({
     };
 
     const requireSessionAuth: RequestHandler = async (req, res, next) => {
-      if (!requireClientAuth) {
-        return next();
-      }
-      if (req.method === 'OPTIONS') {
-        return next();
-      }
+      if (!clientAuthRequired(req) || req.method === 'OPTIONS') return next();
       return res.status(401).json({ error: 'UI session authentication required', locked: true });
     };
 
     const resolveAuthContext = async (req: AuthRequest, res: CookieResponse, { allowClientAuth = true, allowUrlToken = true } = {}): Promise<AuthContext | null> => {
       const cookies = parseCookies(req.headers.cookie);
       const name = sessionCookieNameForRequest(req, cookieName);
-      if (cookies[name]) {
+      if (cookies[name] && !hasRelayProvenance(req)) {
         return { type: 'session', token: cookies[name] };
       }
       if (allowClientAuth) {
         const clientAuth = await authenticateClientRequest(req, { allowUrlToken });
         if (clientAuth) return clientAuthContext(clientAuth);
       }
-      if (!requireClientAuth) {
+      if (!clientAuthRequired(req)) {
         const token = await ensureSessionToken(req, res);
         return { type: 'session', token };
       }
@@ -650,7 +643,7 @@ export const createUiAuth = ({
       requireSessionAuth,
       resolveAuthContext,
       handleSessionStatus: async (req: Request, res: Response) => {
-        if (requireClientAuth) {
+        if (clientAuthRequired(req)) {
           const clientAuth = await authenticateClientRequest(req);
           if (clientAuth) {
             return res.json({ authenticated: true, disabled: true, scope: 'client' });
@@ -672,7 +665,7 @@ export const createUiAuth = ({
           res.setHeader('Cache-Control', 'no-store');
           return res.json(issueUrlAuthTokenForSession(clientSessionToken(clientAuth), scope));
         }
-        if (requireClientAuth) {
+        if (clientAuthRequired(req)) {
           return res.status(401).json({ error: 'Client authentication required', locked: true, clientAuthRequired: true });
         }
         const sessionToken = await ensureSessionToken(req, res);
@@ -706,7 +699,7 @@ export const createUiAuth = ({
       ensureSessionToken: async (req: AuthRequest, res: CookieResponse) => {
         const clientAuth = await authenticateClientRequest(req);
         if (clientAuth) return clientSessionToken(clientAuth);
-        return ensureSessionToken(req, res);
+        return clientAuthRequired(req) ? null : ensureSessionToken(req, res);
       },
       dispose: () => {
 
