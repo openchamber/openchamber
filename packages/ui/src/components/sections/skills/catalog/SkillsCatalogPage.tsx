@@ -1,4 +1,5 @@
 import { rankByQuery } from '@/lib/search/fuzzySearch';
+import { SettingsProjectSelector } from '@/components/sections/shared/SettingsProjectSelector';
 import React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -380,6 +381,7 @@ const CatalogContent: React.FC<SkillsCatalogPageProps> = ({ mode, onModeChange, 
         showSaveStatus={false}
         namedBySidebar
       >
+      <SettingsProjectSelector className="ms-auto mb-4 w-56 max-w-full" />
       {showModeTabs && (
             <div className="mb-4">
               <div className="h-7">

@@ -1,4 +1,5 @@
 import React from 'react';
+import { SettingsProjectSelector } from '@/components/sections/shared/SettingsProjectSelector';
 import { useShallow } from 'zustand/react/shallow';
 import { Button } from '@/components/ui/button';
 import {
@@ -182,6 +183,7 @@ export const McpGrid: React.FC = () => {
             >
               <Icon name="refresh" className={cn('size-4', isRefreshing && 'animate-spin')} />
             </Button>
+            <SettingsProjectSelector className="min-w-0 w-56" />
           </>
         )}
       />

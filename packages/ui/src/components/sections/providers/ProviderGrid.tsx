@@ -2,7 +2,6 @@ import React from 'react';
 import type { IntegrationCatalog } from '@/lib/opencode/integration-catalog';
 import { SettingsPageLayout } from '@/components/sections/shared/SettingsPageLayout';
 import { SettingsProjectSelector } from '@/components/sections/shared/SettingsProjectSelector';
-import { SettingsDirectoryContext } from '@/hooks/useSettingsDirectory';
 import { ProviderLogo } from '@/components/ui/ProviderLogo';
 import { Icon } from '@/components/icon/Icon';
 import { useI18n, type I18nKey } from '@/lib/i18n';
@@ -173,7 +172,6 @@ export const ProviderGrid: React.FC<ProviderGridProps> = ({ providers, catalog, 
   const [query, setQuery] = React.useState('');
   const integrations = catalog?.integrations ?? null;
   const policyConfig = useProviderPolicyConfig(directory, runtimeKey, reloadRevision);
-  const targeted = React.useContext(SettingsDirectoryContext) !== undefined;
   const blocked = React.useMemo(() => listBlockedProviders(policyConfig, catalog, providers, disabledProviders),
     [policyConfig, catalog, providers, disabledProviders]);
   const projectIds = useProjectProviderIds(providers, directory);
@@ -200,7 +198,7 @@ export const ProviderGrid: React.FC<ProviderGridProps> = ({ providers, catalog, 
       {machineLock && <p className="typography-meta text-muted-foreground">{machineLock}: {t('settings.providers.enterpriseMode')}</p>}
       <SettingsCardToolbar
         search={hasProviders ? { value: query, onChange: setQuery, placeholder: t('settings.providers.grid.searchPlaceholder') } : null}
-        actions={targeted ? null : <SettingsProjectSelector className="min-w-0 w-56" />}
+        actions={<SettingsProjectSelector className="min-w-0 w-56" />}
       />
 
       {!hasProviders ? (

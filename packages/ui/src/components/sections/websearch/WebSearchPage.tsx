@@ -1,4 +1,5 @@
 import React from 'react';
+import { SettingsProjectSelector } from '@/components/sections/shared/SettingsProjectSelector';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { toast } from '@/components/ui';
@@ -356,6 +357,7 @@ export const WebSearchPage: React.FC = () => {
       namedBySidebar
       showSaveStatus
     >
+      <SettingsProjectSelector className="ms-auto mb-4 w-56 max-w-full" />
       {snapshot ? (
         <>
           <ModeSection snapshot={snapshot} />

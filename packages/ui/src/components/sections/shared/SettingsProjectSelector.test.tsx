@@ -8,6 +8,7 @@ import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { SettingsProjectSelector } from './SettingsProjectSelector';
+import { selectSettingsTarget, settingsTarget, SettingsTargetSelection } from '@/lib/settings/machine-target';
 
 test('mobile picker lists every project in the sidebar order and changes only the Settings directory', async () => {
   const win = new Window({ url: 'http://localhost' });
@@ -18,6 +19,8 @@ test('mobile picker lists every project in the sidebar order and changes only th
   const initialProjects = useProjectsStore.getState();
   const initialUI = useUIStore.getState();
   const initialDisplay = useSessionDisplayStore.getState();
+  const initialTarget = settingsTarget();
+  selectSettingsTarget(null, null);
   // The sidebar sorts A to Z, so the reversed stored order must come out ascending.
   useSessionDisplayStore.setState({ sidebarViewMode: 'projects', projectSortOrder: 'a-z' });
   useProjectsStore.setState({ projects: [...projects].reverse(), activeProjectId: projects[0].id });
@@ -26,7 +29,11 @@ test('mobile picker lists every project in the sidebar order and changes only th
   document.body.append(container);
   const root = createRoot(container);
   try {
-    await act(async () => root.render(<ThemeSystemProvider><I18nProvider><SettingsProjectSelector /></I18nProvider></ThemeSystemProvider>));
+    await act(async () => root.render(
+      <ThemeSystemProvider><I18nProvider>
+        <SettingsTargetSelection.Provider value={selectSettingsTarget}><SettingsProjectSelector /></SettingsTargetSelection.Provider>
+      </I18nProvider></ThemeSystemProvider>,
+    ));
     const trigger = container.querySelector<HTMLButtonElement>('[aria-label="Switch project"]');
     expect(trigger).not.toBeNull();
     await act(async () => trigger?.click());
@@ -36,15 +43,19 @@ test('mobile picker lists every project in the sidebar order and changes only th
     expect(rows[0].textContent).toBe('Project 00');
     expect(rows[54].textContent).toBe('Project 54');
     await act(async () => rows[54].click());
-    expect(useUIStore.getState().settingsProjectPath).toBe('/projects/54');
+    expect(settingsTarget().directory).toBe('/projects/54');
     expect(useProjectsStore.getState().activeProjectId).toBe('project-0');
     expect(document.querySelector('[role="dialog"]')).toBeNull();
     expect(trigger?.textContent).toBe('Project 54');
-    await act(async () => useProjectsStore.setState({ projects: [] }));
+    await act(async () => {
+      selectSettingsTarget(null, null);
+      useProjectsStore.setState({ projects: [] });
+    });
     expect(container.textContent).toBe('');
   } finally {
     await act(async () => root.unmount());
     useProjectsStore.setState(initialProjects);
+    selectSettingsTarget(initialTarget.machine, initialTarget.directory);
     useUIStore.setState(initialUI);
     useSessionDisplayStore.setState(initialDisplay);
     for (const [key, descriptor] of previous) {

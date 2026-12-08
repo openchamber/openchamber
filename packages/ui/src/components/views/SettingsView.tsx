@@ -12,6 +12,7 @@ import { useConfigStore } from '@/stores/useConfigStore';
 import { useSettingsDirectory } from '@/hooks/useSettingsDirectory';
 import { useSettingsTarget } from '@/lib/settings/machine-target';
 import { SettingsMachineTarget } from '@/components/sections/shared/SettingsMachineTarget';
+import { SettingsMachineMark, SettingsNavGroup, SettingsTargetSelectionProvider } from '@/components/sections/shared/SettingsTargetPicker';
 import { useConfirmSnippetReplacement } from '@/components/sections/snippets/useConfirmSnippetReplacement';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useAgentsStore } from '@/stores/useAgentsStore';
@@ -249,8 +250,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
 
   const activeProjectId = useProjectsStore((state) => state.activeProjectId);
   const legacyDirectory = useSettingsDirectory();
-  const target = useSettingsTarget();
-  const targeted = ['providers', 'web-search', 'snippets', 'behavior', 'magic-prompts', 'agents', 'commands', 'skills.installed', 'skills.catalog', 'plugins', 'mcp'].includes(settingsSlug) && !runtimeCtx.isVSCode;
+  const scope = settingsSlug === 'behavior' ? 'machine' : 'checkout';
+  const target = useSettingsTarget(scope);
+  const pageGroup = getSettingsPageMeta(settingsSlug)?.group;
+  const targeted = (pageGroup === 'opencode' || pageGroup === 'content') && !runtimeCtx.isVSCode;
   const settingsDirectory = targeted ? target.routeDirectory : legacyDirectory;
   const catalogReloadRevision = useConfigStore((state) => state.catalogReloadRevision);
 
@@ -891,16 +894,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
                 .filter((entry) => entry.pages.length > 0);
 
               return visibleGroups.map(({ group, pages }, groupIndex) => (
-                <div key={group} className="space-y-0.5">
-                  <div
-                    className={cn(
-                      'px-3 pb-1 text-muted-foreground sm:px-2 sm:pb-0.5',
-                      isMobile ? 'typography-micro font-semibold uppercase tracking-wide' : 'typography-ui-label font-medium',
-                      groupIndex === 0 ? 'pt-1' : 'pt-4 sm:pt-3',
-                    )}
-                  >
-                    {t(`settings.view.nav.group.${group}`)}
-                  </div>
+                <SettingsNavGroup key={group} group={group} first={groupIndex === 0} mobile={isMobile} machine={target.machine}>
                   {pages.map((page) => {
                     const selected = settingsSlug === page.slug && !(isMobile && mobileStage === 'nav');
                     const iconName = getSettingsNavIcon(page.slug);
@@ -937,7 +931,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
                       </Tooltip>
                     );
                   })}
-                </div>
+                </SettingsNavGroup>
               ));
             })()}
           </div>
@@ -947,7 +941,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
   };
 
   const withMachineTarget = (content: React.ReactNode) => targeted
-    ? <SettingsMachineTarget>{content}</SettingsMachineTarget> : content;
+    ? <SettingsMachineTarget scope={scope}>{content}</SettingsMachineTarget> : content;
 
   const renderMobileStage = () => {
     if (mobileStage === 'nav') {
@@ -1018,6 +1012,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
 
   return (
     <SettingsAvailabilityProvider value={searchAvailabilityCtx}>
+    <SettingsTargetSelectionProvider>
     {snippetDialog}
     <div ref={containerRef} data-settings-view="true" className={cn('relative flex h-full min-h-0 flex-col overflow-hidden bg-background')}>
       {isMobile ? (
@@ -1045,6 +1040,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
                 ? t('settings.view.home.title')
                 : (activePageMeta ? getPageTitle(activePageMeta.slug) : t('settings.view.home.title'))}
             </span>
+            {mobileStage !== 'nav' && targeted && target.machine && <SettingsMachineMark machine={target.machine} />}
             {(mobileStage === 'nav' && hasNewSettings) && (
               <SettingsBadge>{t('settings.view.badge.new')}</SettingsBadge>
             )}
@@ -1123,6 +1119,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
         )}
       </div>
     </div>
+    </SettingsTargetSelectionProvider>
     </SettingsAvailabilityProvider>
   );
 };

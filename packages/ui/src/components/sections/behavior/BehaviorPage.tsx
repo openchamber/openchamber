@@ -91,7 +91,7 @@ const RESPONSE_STYLE_OPTION_LABEL_KEYS: Record<ResponseStylePreset, I18nKey> = {
 
 export const BehaviorPage: React.FC = () => {
   const { t } = useI18n();
-  const target = useSettingsTarget();
+  const target = useSettingsTarget('machine');
   const directory = isVSCodeRuntime() ? null : target.routeDirectory;
   const remoteHeaders = React.useMemo(() => remoteDirectoryHeaders(directory), [directory]);
   const currentRuntime = React.useMemo(captureRuntimeInstance, [remoteHeaders]);

@@ -1,4 +1,5 @@
 import React from 'react';
+import { SettingsProjectSelector } from '@/components/sections/shared/SettingsProjectSelector';
 import { useShallow } from 'zustand/react/shallow';
 import { Button } from '@/components/ui/button';
 import { toast } from '@/components/ui';
@@ -300,12 +301,6 @@ export const PluginsGrid: React.FC<{
         search={items.length > 0 ? { value: query, onChange: setQuery, placeholder: t('settings.plugins.grid.searchPlaceholder') } : null}
         actions={(
           <>
-            {runtimeUnavailable ? (
-              <span className="inline-flex items-center gap-1 typography-meta text-muted-foreground">
-                <Icon name="question" className="size-3.5" />
-                {t('settings.plugins.status.sidebar.unavailable')}
-              </span>
-            ) : null}
             <Button
               variant="ghost"
               size="sm"
@@ -317,9 +312,16 @@ export const PluginsGrid: React.FC<{
             >
               <Icon name="refresh" className={cn('size-4', refreshing && 'animate-spin')} />
             </Button>
+            <SettingsProjectSelector className="min-w-0 w-56" />
           </>
         )}
       />
+      {runtimeUnavailable ? (
+        <p role="status" className="mb-3 inline-flex items-center gap-1 typography-meta text-muted-foreground">
+          <Icon name="question" className="size-3.5" />
+          {t('settings.plugins.status.sidebar.unavailable')}
+        </p>
+      ) : null}
       <p className={cn(SETTINGS_DESCRIPTION_CLASS, 'mb-4')}>{t('settings.plugins.grid.description')}</p>
 
       {items.length === 0 ? (

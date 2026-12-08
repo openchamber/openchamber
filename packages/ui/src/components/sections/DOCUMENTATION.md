@@ -1062,6 +1062,8 @@ that deletes the tunnels the page never read.
 
 ### Drafts, selection and policies
 
+- The machine picker in Settings navigation scopes the OpenCode and Library groups. Checkout-aware pages keep the project picker in their own toolbar or sidebar so its options belong to the machine named in navigation. Behavior has only machine-wide settings.
+- Settings reads the recent session page when machine marks have not loaded yet. Mobile can open Settings before the sessions list, and cached marks alone cannot confirm a machine is online or a checkout is still available.
 - Settings project selection leaves the chat, session list and file tree in place. Provider detail selection is page-local because the chat's provider selection records a manual model choice.
 - An agent override without a stored mode keeps its resolved mode, so an unrelated edit cannot turn a built-in agent into a subagent. Duplicating carries the stored permission rules into creation.
 - The last agent available to a chat cannot be switched off. Disabled custom agents remain manageable while OpenCode removes them from its runtime list.

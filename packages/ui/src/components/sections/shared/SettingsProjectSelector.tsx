@@ -9,7 +9,9 @@ import {
 import { ProjectLabel, ProjectPickerSheet } from '@/components/chat/composer/ui/DraftTargetSelectors';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useUIStore } from '@/stores/useUIStore';
-import { useSettingsDirectory } from '@/hooks/useSettingsDirectory';
+import { SettingsTargetSelection, useSettingsTarget } from '@/lib/settings/machine-target';
+import { locationOf } from '@/lib/locations/location';
+import { useNodesStore } from '@/lib/locations/nodes-store';
 import { dropdownTriggerVariants } from '@/components/ui/dropdown-trigger';
 import { useThemeSystem } from '@/contexts/useThemeSystem';
 import { Icon } from '@/components/icon/Icon';
@@ -24,22 +26,22 @@ export const SettingsProjectSelector: React.FC<{ className?: string }> = ({ clas
   const isMobile = useUIStore((state) => state.isMobile);
   const [sheetOpen, setSheetOpen] = React.useState(false);
   const sortedProjects = useProjectsInSidebarOrder(useProjectsStore((state) => state.projects));
-  const settingsDirectory = useSettingsDirectory();
-  const setSettingsProjectPath = useUIStore((state) => state.setSettingsProjectPath);
+  const target = useSettingsTarget();
+  const node = useNodesStore((state) => target.machine ? state.nodes.get(target.machine) : null);
+  const select = React.useContext(SettingsTargetSelection);
+  if (isVSCodeRuntime() || (!target.directories.length && !target.directory)) return null;
 
-  const isVSCode = React.useMemo(() => isVSCodeRuntime(), []);
-
-  const activeProject = React.useMemo(() => {
-    return sortedProjects.find((p) => p.path === settingsDirectory) ?? sortedProjects[0] ?? null;
-  }, [settingsDirectory, sortedProjects]);
-
-  if (isVSCode || !activeProject) {
-    return null;
-  }
-
-  const handleSelect = (projectId: string) => {
-    const project = sortedProjects.find((entry) => entry.id === projectId);
-    if (project) setSettingsProjectPath(project.path);
+  const checkout = (path: string) => ({
+    id: path, path, label: node?.projects.find((project) => project.directory === path)?.name || locationOf(path).path,
+  });
+  const global = { id: 'machine-only', path: '', label: t('settings.common.scope.global') };
+  const projects = [global, ...(target.machine
+    ? [...new Set(target.directories)].map(checkout)
+    : sortedProjects.filter((project) => locationOf(project.path).kind === 'local'))];
+  const activeProject = target.directory ? projects.find((p) => p.path === target.directory) ?? checkout(target.directory) : global;
+  const handleSelect = (id: string) => {
+    const project = projects.find((entry) => entry.id === id);
+    if (project) select?.(target.machine, project.path || null);
   };
 
   if (isMobile) {
@@ -67,7 +69,7 @@ export const SettingsProjectSelector: React.FC<{ className?: string }> = ({ clas
         <ProjectPickerSheet
           open={sheetOpen}
           onClose={() => setSheetOpen(false)}
-          projects={sortedProjects}
+          projects={projects}
           selectedProjectId={activeProject.id}
           onSelectProject={handleSelect}
           theme={currentTheme}
@@ -97,7 +99,7 @@ export const SettingsProjectSelector: React.FC<{ className?: string }> = ({ clas
           </SelectValue>
         </SelectTrigger>
         <SelectContent fitContent>
-          {sortedProjects.map((project) => (
+          {projects.map((project) => (
             <SelectItem key={project.id} value={project.id} className="max-w-[24rem] truncate">
               <ProjectLabel project={project} theme={currentTheme} />
             </SelectItem>
