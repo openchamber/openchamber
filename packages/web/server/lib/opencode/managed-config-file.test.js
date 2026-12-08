@@ -578,8 +578,8 @@ describe('managed OpenCode config file', () => {
     expect(agentToolRuntime.materializePlugin.mock.lastCall?.[0]).toMatchObject({ includeActions: true });
   });
 
-  it('leaves a config file the user owns alone and keeps the restart requirement', async () => {
-    const { dataDir, runtime, titleDirectory, shellDirectory, hookDirectory } = await createHarness({
+  it('leaves a config file the user owns alone and still rewrites the plugin on a tool switch', async () => {
+    const { dataDir, runtime, current, titleDirectory, shellDirectory, hookDirectory } = await createHarness({
       settings: {},
       env: { OPENCODE_CONFIG: '/home/user/opencode.json', OPENCODE_CONFIG_CONTENT: '{"model":"test/model"}' },
     });
@@ -592,10 +592,19 @@ describe('managed OpenCode config file', () => {
       plugins: ['-opencode.browser', '-opencode.tool.codemode-agents', '-opencode.tool.automation', path.join(dataDir, 'agent-tool', 'openchamber-agent-tool'), hookDirectory, titleDirectory, shellDirectory],
       skills: [path.join(dataDir, 'skills')],
       commands: { 'new-extension': expect.any(Object) },
-      permissions: [{ action: 'openchamber_report', resource: '*', effect: 'deny' }],
+      // The content cannot change later, so it denies the gated tools a switch may add.
+      permissions: [
+        { action: 'openchamber_workflow_answer', resource: '*', effect: 'deny' },
+        { action: 'openchamber_report', resource: '*', effect: 'deny' },
+      ],
     });
-    await expect(fs.stat(path.join(dataDir, MANAGED_CONFIG_FILE_NAME))).rejects.toThrow();
+
+    current.settings = { agentWorkflowToolEnabled: true };
     expect(await runtime.refreshManagedConfigFile()).toEqual({ updated: false, reason: 'external-config' });
+
+    const flags = JSON.parse(await fs.readFile(path.join(dataDir, 'agent-tool', 'openchamber-agent-tool', 'flags.json'), 'utf8'));
+    expect(flags.includeWorkflow).toBe(true);
+    await expect(fs.stat(path.join(dataDir, MANAGED_CONFIG_FILE_NAME))).rejects.toThrow();
   });
 
   it('leaves no temp file behind and never publishes a partial list', async () => {

@@ -265,7 +265,8 @@ lists the plugin only while `isLimitFailoverConfigured` holds, and both
 settings are in `MANAGED_PLUGIN_SETTINGS_KEYS` (`../settings/settings-runtime.js`),
 so turning one on rewrites the watched config and OpenCode loads the plugin
 without a restart (checked live on 2.0.32). Installs where the user's own
-environment sets `OPENCODE_CONFIG` need a restart, like the agent tools.
+environment sets `OPENCODE_CONFIG` need a restart: their config is fixed until
+OpenCode restarts and cannot list a new plugin.
 
 ### Why a move is for the provider, and not one session
 

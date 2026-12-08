@@ -1269,7 +1269,6 @@ export const settingsDict = {
   'settings.openchamber.spaces.idleStop.resetAria': '4 時間に戻す',
   'settings.openchamber.spaces.idleStop.loadFailed': 'この設定を読み込めませんでした。',
   'settings.openchamber.tools.title': 'OpenChamber ツール',
-  'settings.openchamber.tools.restartHint': 'ツールのオン・オフを切り替えたら、OpenChamber サーバーを再起動してください。',
   'settings.openchamber.tools.field.agentControlTool': 'エージェント制御ツール',
   'settings.openchamber.tools.field.agentControlToolAria': 'エージェント制御ツールを有効にする',
   "settings.openchamber.tools.field.agentControlToolSummary": "セッションとワークツリーを作成・操作します。削除はしません。",

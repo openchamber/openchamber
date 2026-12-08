@@ -1268,7 +1268,6 @@ export const settingsDict = {
   'settings.openchamber.spaces.idleStop.resetAria': 'Reset to 4 hours',
   'settings.openchamber.spaces.idleStop.loadFailed': 'Could not load this setting.',
   'settings.openchamber.tools.title': 'OpenChamber Tools',
-  'settings.openchamber.tools.restartHint': 'Restart the OpenChamber server after turning tools on or off.',
   'settings.openchamber.tools.field.agentControlTool': 'Agent control tool',
   'settings.openchamber.tools.field.agentControlToolAria': 'Enable the agent control tool',
   "settings.openchamber.tools.field.agentControlToolSummary": "Create and steer sessions and worktrees, but never delete them.",
