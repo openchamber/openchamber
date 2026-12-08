@@ -69,7 +69,7 @@ import { IntegrateCommitsDialog } from './git/IntegrateCommitsDialog';
 import { useIntegrateConflicts } from './git/useIntegrateConflicts';
 
 import { GitHeader } from './git/GitHeader';
-import { gitRequestErrorMessage } from './git/gitRequestErrorMessage';
+import { formatGitMutationBlockingReason, gitRequestErrorMessage } from './git/gitRequestErrorMessage';
 import { StashesDialog } from './git/StashesDialog';
 import { CommitSection } from './git/CommitSection';
 import { GitEmptyState } from './git/GitEmptyState';
@@ -1024,22 +1024,12 @@ const GitViewBody: React.FC<GitViewProps> = ({
     onGenerated: scrollActionPanelToBottom,
   });
 
-  const formatBlockingReason = (reason: ReturnType<typeof getMutationBlockingReasons>[number]): string => {
-    if (reason.reason === 'attention') {
-      return `${reason.attentionReason} in progress`;
-    }
-    if (reason.reason === 'missing') {
-      return 'worktree is missing';
-    }
-    return 'worktree is invalid';
-  };
-
   const handleCreateBranch = async (branchName: string) => {
     if (!gitDirectory || !status) return;
 
     const blockingReasons = getMutationBlockingReasons(worktreeAttachment);
     if (blockingReasons.length > 0) {
-      toast.error(t('gitView.toast.cannotCreateBranch', { reason: formatBlockingReason(blockingReasons[0]) }));
+      toast.error(t('gitView.toast.cannotCreateBranch', { reason: formatGitMutationBlockingReason(blockingReasons[0]) }));
       return;
     }
 
@@ -1067,7 +1057,7 @@ const GitViewBody: React.FC<GitViewProps> = ({
 
     const blockingReasons = getMutationBlockingReasons(worktreeAttachment);
     if (blockingReasons.length > 0) {
-      toast.error(t('gitView.toast.cannotRenameBranch', { reason: formatBlockingReason(blockingReasons[0]) }));
+      toast.error(t('gitView.toast.cannotRenameBranch', { reason: formatGitMutationBlockingReason(blockingReasons[0]) }));
       return;
     }
 
@@ -1088,7 +1078,7 @@ const GitViewBody: React.FC<GitViewProps> = ({
 
     const blockingReasons = getMutationBlockingReasons(worktreeAttachment);
     if (blockingReasons.length > 0) {
-      toast.error(t('gitView.toast.cannotCheckout', { reason: formatBlockingReason(blockingReasons[0]) }));
+      toast.error(t('gitView.toast.cannotCheckout', { reason: formatGitMutationBlockingReason(blockingReasons[0]) }));
       return;
     }
 
