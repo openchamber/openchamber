@@ -130,6 +130,7 @@ import {
 import { createContextMenuLabels, menuLabel, normalizeMenuLocale, roleMenuItem } from './menu-locales.mjs';
 import { menuAccelerator, normalizeMenuShortcuts } from './menu-shortcuts.mjs';
 import { contextMenuItems, createCopyLinkMenuHook } from './context-menu-clipboard.mjs';
+import { cancelInterruptedDownloads } from './download-interrupt.mjs';
 import { createCopyMenuAction } from './menu-copy-action.mjs';
 import {
   CANARY_MIRROR_UPDATER_FEED,
@@ -4907,6 +4908,7 @@ contextMenu({
   showInspectElement: isDev,
   ...contextMenuItems,
 });
+cancelInterruptedDownloads(app, session);
 
 app.on('web-contents-created', (_event, contents) => {
   if (contents.getType() === 'window') {

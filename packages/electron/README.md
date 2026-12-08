@@ -198,6 +198,13 @@ handler preserves menu order, visibility and live translations. Copy failures ar
 logged without clipboard data. `showFileUrlItems` keeps Copy Link on `file://`
 links, which the library hides by default since 5.0.
 
+Save Image As downloads through `electron-dl`, which since 5.0 resumes an
+interrupted download whenever Chromium reports it resumable. A server that
+answers the image with an error is asked again on every resume, thousands of
+times a second, until the app quits. `download-interrupt.mjs` cancels a download
+as soon as it is interrupted. With 4.x nothing resumed it either: the download
+stayed interrupted.
+
 Linux exposes a second clipboard, PRIMARY, that the web Clipboard API cannot
 reach. The local-page preload bridge publishes `clipboard.selection` only on
 Linux, with `readText` and `writeText` for terminal selection and middle-click
@@ -205,8 +212,10 @@ paste. Both commands stay out of `COMMANDS_SAFE_FOR_REMOTE`; remote pages never
 receive the bridge.
 
 `scripts/smoke-context-menu.mjs`, run with Electron on an isolated display and
-clipboard, checks the real dependency's menu identity, translations and native
-clipboard writes. On Linux, run it inside a disposable container with its own Xvfb
+clipboard, checks the real dependency's menu identity, translations, native
+clipboard writes and Save Image As: a window reloaded before the image arrives
+still saves it without a main-process error, and an image server that answers
+500 is asked once. On Linux, run it inside a disposable container with its own Xvfb
 display; it writes synthetic data to that display's clipboard and selection.
 The fixture clicks the built menu item programmatically. A live right-click,
 menu selection and paste in the app still need a separate interaction check.

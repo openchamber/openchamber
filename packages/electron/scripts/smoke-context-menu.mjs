@@ -1,12 +1,14 @@
 // Run with Electron on an isolated display/clipboard, not the user's desktop.
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { app, BrowserWindow, clipboard, ClipboardItem } from 'electron';
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, session } from 'electron';
 import contextMenu from 'electron-context-menu';
 import { contextMenuItems, createCopyLinkMenuHook } from '../context-menu-clipboard.mjs';
 import { createContextMenuLabels } from '../menu-locales.mjs';
+import { cancelInterruptedDownloads } from '../download-interrupt.mjs';
 
 const profile = mkdtempSync(path.join(os.tmpdir(), 'openchamber-copy-link-'));
 app.setPath('userData', profile);
@@ -15,11 +17,30 @@ const timeout = setTimeout(() => {
   app.exit(1);
 }, 20_000);
 app.on('window-all-closed', () => {});
+const mainProcessErrors = [];
+process.on('uncaughtException', (error) => mainProcessErrors.push(error.message));
+dialog.showErrorBox = (title, content) => mainProcessErrors.push(`${title}: ${content}`);
+const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+let imageRequests = 0;
+const imageServer = http.createServer((request, response) => {
+  imageRequests += 1;
+  if (request.url.startsWith('/failing')) {
+    response.writeHead(500);
+    response.end();
+    return;
+  }
+  setTimeout(() => {
+    response.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'no-store' });
+    response.end(png);
+  }, 1_500);
+});
 
 const run = async () => {
   let exitCode = 0;
   try {
     await app.whenReady();
+    cancelInterruptedDownloads(app, session);
+    await new Promise((resolve) => imageServer.listen(0, '127.0.0.1', resolve));
     const win = new BrowserWindow({ width: 800, height: 500, webPreferences: { sandbox: true } });
     const { labels, apply } = createContextMenuLabels();
     let nextMenu;
@@ -108,13 +129,43 @@ const run = async () => {
       }
     }
     assert.equal(writes, 2);
+
+    let nextDownload;
+    let downloads = 0;
+    session.defaultSession.prependListener('will-download', (_event, item) => {
+      downloads += 1;
+      item.setSavePath(path.join(profile, `saved-${downloads}.png`));
+      item.once('done', (_done, state) => nextDownload.resolve({ state, savePath: item.getSavePath() }));
+    });
+    const imageOrigin = `http://127.0.0.1:${imageServer.address().port}`;
+    const saveImageAs = async (selector, afterClick = () => {}) => {
+      nextDownload = Promise.withResolvers();
+      (await openMenu(selector)).getMenuItemById('saveImageAs').click();
+      afterClick();
+      return nextDownload.promise;
+    };
+    await win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(`
+      <img id="slow" width="32" height="32" src="${imageOrigin}/slow.png">
+      <img id="failing" width="32" height="32" src="${imageOrigin}/failing.png">
+    `)}`);
+    const reloaded = new Promise((resolve) => win.webContents.once('did-finish-load', resolve));
+    const saved = await saveImageAs('#slow', () => win.webContents.reload());
+    assert.equal(saved.state, 'completed');
+    assert.ok(existsSync(saved.savePath));
+    await reloaded;
+    imageRequests = 0;
+    assert.equal((await saveImageAs('#failing')).state, 'cancelled');
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    assert.equal(imageRequests, 1);
+    assert.deepEqual(mainProcessErrors, []);
     dispose();
-    console.log(`PASS: real native menus, visibility/order, live locale, successive URL writes and clipboard formats on ${process.platform}, Electron ${process.versions.electron}`);
+    console.log(`PASS: real native menus, visibility/order, live locale, successive URL writes, clipboard formats and image saves on ${process.platform}, Electron ${process.versions.electron}`);
   } catch (error) {
     console.error(error);
     exitCode = 1;
   } finally {
     clearTimeout(timeout);
+    imageServer.close();
     for (const win of BrowserWindow.getAllWindows()) win.destroy();
     try {
       rmSync(profile, { recursive: true, force: true });
