@@ -267,6 +267,9 @@
     "nodeProjectsRoot": {
       "scope": "instance"
     },
+    "machinePreviewDomain": {
+      "scope": "instance"
+    },
     "sessionRetentionOnlyArchived": {
       "scope": "instance"
     },
