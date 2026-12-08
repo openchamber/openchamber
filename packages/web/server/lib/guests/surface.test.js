@@ -4,6 +4,8 @@ import http from 'node:http';
 import { SURFACE_FRAME_PATH, SURFACE_INPUT_PATH, SURFACE_CONTROL_PATH, SURFACE_RESIZE_PATH, SURFACE_CLIPBOARD_PATH } from '@openchamber/sdk';
 import WebSocket from 'ws';
 
+import { consumeRelayProof, relayProofHeaders } from '../relay/provenance.js';
+import { createUiAuth } from '../ui-auth/ui-auth.js';
 import { GuestServiceError } from './service.js';
 import { createGuestSurfaceRuntime, isSurfaceGuest } from './surface.js';
 
@@ -107,8 +109,8 @@ const listen = (server) => new Promise((resolve) => {
   server.listen(0, '127.0.0.1', () => resolve(server.address().port));
 });
 
-const openViewer = (port, guestId = 'sim') => new Promise((resolve, reject) => {
-  const ws = new WebSocket(`ws://127.0.0.1:${port}/api/guests/${guestId}/surface/ws`);
+const openViewer = (port, guestId = 'sim', headers = {}) => new Promise((resolve, reject) => {
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/api/guests/${guestId}/surface/ws`, { headers });
   ws.binaryType = 'arraybuffer';
   const inbox = [];
   const waiting = [];
@@ -146,14 +148,16 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup();
 });
 
-const createHarness = async ({ guest = surfaceGuest(), rejectUpgradeAuth = false } = {}) => {
+const createHarness = async ({ guest = surfaceGuest(), rejectUpgradeAuth = false, uiAuthController = null } = {}) => {
   const server = http.createServer((_req, res) => { res.statusCode = 404; res.end(); });
+  // The relay service marks its requests the same way, before any upgrade handler runs.
+  server.prependListener('upgrade', consumeRelayProof);
   const service = createFakeService();
   const holds = [];
   const rejected = [];
   const runtime = createGuestSurfaceRuntime({
     server,
-    uiAuthController: rejectUpgradeAuth ? { enabled: true, ensureSessionToken: async () => null } : null,
+    uiAuthController: rejectUpgradeAuth ? { enabled: true, ensureSessionToken: async () => null } : uiAuthController,
     isRequestOriginAllowed: async () => true,
     rejectWebSocketUpgrade: (socket, status, message) => {
       rejected.push({ status, message });
@@ -198,6 +202,25 @@ describe('guest surface runtime', () => {
     const { port, rejected } = await createHarness({ rejectUpgradeAuth: true });
     await expect(openViewer(port)).rejects.toThrow('upgrade 401');
     expect(rejected[0]).toMatchObject({ status: 401 });
+  });
+
+  test('without a UI password, a relay upgrade needs a valid device token and a local one does not', async () => {
+    const uiAuthController = createUiAuth({
+      clientAuthController: {
+        authenticateBearerToken: async (token) => (token === 'client-token' ? { ok: true, clientId: 'device-1' } : null),
+      },
+    });
+    const { port, rejected } = await createHarness({ uiAuthController });
+    await expect(openViewer(port, 'sim', relayProofHeaders())).rejects.toThrow('upgrade 401');
+    await expect(openViewer(port, 'sim', { ...relayProofHeaders(), authorization: 'Bearer invalid' })).rejects.toThrow('upgrade 401');
+    await expect(openViewer(port, 'sim', { ...relayProofHeaders(), cookie: 'oc_ui_session=forged' })).rejects.toThrow('upgrade 401');
+    expect(rejected.map(({ status }) => status)).toEqual([401, 401, 401]);
+    const relayed = await openViewer(port, 'sim', { ...relayProofHeaders(), authorization: 'Bearer client-token' });
+    relayed.ws.close();
+    await relayed.closed;
+    const local = await openViewer(port);
+    local.ws.close();
+    await local.closed;
   });
 
   test('delivers frames one at a time per viewer and skips to the newest after an ack', async () => {

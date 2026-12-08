@@ -12,6 +12,7 @@ import { createApiAuthGate } from '../server-frame/api-auth-gate.js';
 import { createTunnelAuth } from '../tunnels/tunnel-auth.js';
 import { createUiAuth } from './ui-auth.js';
 import { createTerminalSocketUpgradeHandler } from '../terminal/socket-upgrade.js';
+import { createUpgradeAuthorizer } from '../upstreams/sockets.js';
 import { createLiveMembers } from '../openchamber-account/live-members.js';
 
 const dirs = [];
@@ -138,5 +139,20 @@ describe('relay requests on a server without a UI password', () => {
     consumeRelayProof(req);
     handler(req, {}, Buffer.alloc(0));
     await vi.waitFor(() => expect(rejected).toEqual([401]));
+  });
+
+  it('refuse a forwarded upgrade (upstreams, spaces, machines) through the relay without a client token', async () => {
+    const { uiAuth, clients } = await createStand();
+    const phone = await clients.createClient({ label: 'Phone' });
+    const authorize = createUpgradeAuthorizer({ uiAuthController: uiAuth, isRequestOriginAllowed: async () => true });
+    const upgrade = (relay, headers = {}) => {
+      const req = { headers: { ...(relay ? relayProofHeaders() : {}), ...headers }, url: '/api/event/ws', method: 'GET' };
+      consumeRelayProof(req);
+      return authorize(req, '/global/event');
+    };
+    expect(await upgrade(true)).toMatchObject({ status: 401 });
+    expect(await upgrade(true, { authorization: 'Bearer invalid' })).toMatchObject({ status: 401 });
+    expect(await upgrade(true, { authorization: `Bearer ${phone.token}` })).toBeNull();
+    expect(await upgrade(false)).toBeNull();
   });
 });
