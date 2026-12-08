@@ -820,6 +820,7 @@ describe('push notifications across saved instances', () => {
       const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
         const url = String(input);
         calls.push({ url, method: init?.method || 'GET', token: new Headers(init?.headers).get('Authorization') ?? '' });
+        if (url.endsWith('/health')) return Response.json({ status: 'ok', serverId: url.startsWith('https://a.example') ? 'srv-a' : 'srv-b' });
         return Response.json({ ok: true });
       });
       const pushCalls = () => calls
@@ -979,7 +980,7 @@ describe('push notifications across saved instances', () => {
     }
   });
 
-  test('does not hand the token to a direct address that reports another server', async () => {
+  test('does not hand the token to a direct address that reports another server or none', async () => {
     try {
       installTestWindow();
       await upsertMobileConnection({
@@ -990,6 +991,10 @@ describe('push notifications across saved instances', () => {
         label: 'Server B', serverId: 'srv-b',
         candidates: [{ kind: 'direct', url: 'https://b.example' }], clientToken: 'token-b',
       });
+      await upsertMobileConnection({
+        label: 'Server C', serverId: 'srv-c',
+        candidates: [{ kind: 'direct', url: 'https://proxy.example' }], clientToken: 'token-c',
+      });
       switchRuntimeEndpoint({ apiBaseUrl: 'https://b.example', runtimeKey: 'server:srv-b', clientToken: 'token-b' });
       const calls: string[] = [];
       const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
@@ -997,11 +1002,14 @@ describe('push notifications across saved instances', () => {
         calls.push(url);
         if (url.startsWith('https://a.example/health')) return Response.json({ status: 'ok', serverId: 'srv-other' });
         if (url.startsWith('https://b.example/health')) return Response.json({ status: 'ok', serverId: 'srv-b' });
+        // An authenticating proxy answers every path with its sign-in page.
+        if (url.startsWith('https://proxy.example/')) return new Response('<!doctype html><title>Sign in</title>', { headers: { 'Content-Type': 'text/html' } });
         return Response.json({ ok: true });
       });
       try {
         await syncPushTokenToSavedConnections({ token: 'device-token' }, 'register');
         expect(calls).not.toContain('https://a.example/api/push/apns-token');
+        expect(calls).not.toContain('https://proxy.example/api/push/apns-token');
         expect(calls).toContain('https://b.example/api/push/apns-token');
       } finally {
         fetchSpy.mockRestore();
@@ -1031,6 +1039,7 @@ describe('push notifications across saved instances', () => {
         if (url.endsWith('/api/push/apns-token')) pushes.push(url);
         if (url.startsWith('https://b.example/health') && activeAnswer === 'down') return new Response(null, { status: 503 });
         if (url === 'https://b.example/api/push/apns-token') return Response.json({ ok: true, localOnly: true });
+        if (url.endsWith('/health')) return Response.json({ status: 'ok', serverId: url.startsWith('https://a.example') ? 'srv-a' : 'srv-b' });
         return Response.json({ ok: true });
       });
       try {
