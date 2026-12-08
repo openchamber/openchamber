@@ -1256,3 +1256,21 @@ test('a diff on its way is not read again when its repository becomes active and
   expect(view.fileReads.filter((read) => read === '/web src/index.ts')).toEqual([]);
   expect(diffReads()).toEqual(['/api/git/diff /web']);
 }, 120_000);
+
+test('turning off Show all repositories keeps only the active repository in the list and keeps the header picker', async () => {
+  const { useUIStore } = await import('@/stores/useUIStore');
+  const root = '/project-single-mode';
+  const web = `${root}/web`;
+  const view = await mountGitView({
+    root, nested: [web], complete: true,
+    statuses: [[root, status('main', [changed('README.md')])], [web, status('feat', [changed('src/index.ts')])]],
+  });
+  await view.until(() => view.repositoryRows().length === 2);
+  expect(view.container.querySelector('[data-git-header-repository]')?.tagName).toBe('BUTTON');
+
+  await act(async () => { useUIStore.getState().setGitShowAllRepositories(false); });
+  await view.until(() => view.repositoryRows().length === 0);
+  expect(view.container.querySelector('[data-git-header-repository]')?.tagName).toBe('BUTTON');
+  expect(view.container.querySelector('[data-git-header-repository]')?.textContent).toBe('project-single-mode');
+  await act(async () => { useUIStore.getState().setGitShowAllRepositories(true); });
+}, 90_000);

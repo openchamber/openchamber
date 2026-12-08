@@ -635,6 +635,7 @@ export const LOCAL_DEVICE_KEYS = [
   'contextEditorVisible',
   'contextEditorTreeWidth',
   'gitSidebarWidth',
+  'gitShowAllRepositories',
   'workflowsSidebarWidth',
   'lastGitPanelScope',
   'workStatusExpandedSections',

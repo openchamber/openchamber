@@ -1067,6 +1067,10 @@
       "scope": "device",
       "local": true
     },
+    "gitShowAllRepositories": {
+      "scope": "device",
+      "local": true
+    },
     "workflowsSidebarWidth": {
       "scope": "device",
       "local": true

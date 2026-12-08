@@ -45,10 +45,11 @@ export const NestedRepoPicker: React.FC<NestedRepoPickerProps> = ({
       <Tooltip>
         <TooltipTrigger asChild>
           <SelectTrigger
-            className="max-w-[13rem] gap-1.5 px-2 py-1"
+            data-git-header-repository=""
+            className="min-w-0 max-w-[13rem] gap-1.5 px-2 py-1"
             aria-label={t('gitView.empty.selectRepositoryPlaceholder')}
           >
-            <Icon name="folder-3" className="size-4 text-muted-foreground" />
+            <Icon name="git-repository" className="size-3.5 shrink-0 text-muted-foreground" />
             <span className="grid min-w-0 grid-cols-[minmax(0,max-content)]">
               <span className="truncate font-medium text-start">
                 {selectedRepository ? relativePath(selectedRepository) : ''}
