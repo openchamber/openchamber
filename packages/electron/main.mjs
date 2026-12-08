@@ -70,7 +70,7 @@ import {
   readSettingsRoot,
   readPreferredLocale,
   readThemeSource,
-  resolveMainWindowBounds,
+  resolveMainWindowBounds, resolveRestoredWindowBounds,
   resolveBrowserPanelPreloadPath,
   resolvePreloadPath,
   resolveSplashBackgroundColor,
@@ -3501,7 +3501,7 @@ const closeAllDevTunnels = () => {
 const trayLocaleRouter = createTrayLocaleRouter((locale) => state.trayController?.setLocale(locale));
 
 const clientTokenSharing = createClientTokenSharing({ readLocalServer: () => ({ url: state.localOrigin || state.sidecarUrl || '', clientToken: readDesktopLocalClientToken() }), readHostsConfig: readDesktopHostsConfig, writeHostsConfig: writeDesktopHostsConfig, appWindows: () => BrowserWindow.getAllWindows().filter((window) => !window.isDestroyed() && isLocalSender(window.webContents)), emitToWindow });
-const contextWindows = createContextWindowController({ BrowserWindow, createBrowserWindow, nextWindowLabel, resolveRuntimeConfig: resolveMiniChatRuntimeConfig, mutateSettingsRoot, emitToWindow, isQuitting: () => state.quitRequested, isMainWindow: (browserWindow) => browserWindow === state.mainWindow, isBrowserPanelPopup: (browserWindow) => isBrowserPanelPopup(browserWindow), log });
+const contextWindows = createContextWindowController({ BrowserWindow, createBrowserWindow, nextWindowLabel, resolveRuntimeConfig: resolveMiniChatRuntimeConfig, mutateSettingsRoot, emitToWindow, isQuitting: () => state.quitRequested, isMainWindow: (browserWindow) => browserWindow === state.mainWindow, isBrowserPanelPopup: (browserWindow) => isBrowserPanelPopup(browserWindow), readSettingsRoot, resolveRestoredWindowBounds, minWindowWidth: MIN_WINDOW_WIDTH, minWindowHeight: MIN_WINDOW_HEIGHT, log });
 
 const handleInvoke = async (browserWindow, command, args = {}) => {
   if (command.startsWith('desktop_server_')) return serverServiceCommands(command, args);

@@ -1,21 +1,9 @@
-import { expect, mock, test } from 'bun:test';
+import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
+import test from 'node:test';
 
-const workArea = { x: 0, y: 0, width: 1440, height: 1000 };
-
-mock.module('electron', () => ({
-  app: { isPackaged: false, getAppPath: () => '' },
-  BrowserWindow: class {},
-  nativeTheme: {},
-  protocol: {},
-  screen: {
-    getDisplayMatching: () => ({ workArea }),
-    getPrimaryDisplay: () => ({ workArea }),
-  },
-}));
-
-const { createContextWindowController } = await import('./context-window-controller.mjs');
-const { hideWindow, showWindow } = await import('./window-hide.mjs');
+import { createContextWindowController } from './context-window-controller.mjs';
+import { hideWindow, showWindow } from './window-hide.mjs';
 
 const OWNER_ID = '6f1c2a7e-8b1d-4c3a-9f00-123456789abc';
 
@@ -86,6 +74,8 @@ const setup = ({ platform }) => {
     isQuitting: () => false,
     isMainWindow: (win) => win === owner,
     isBrowserPanelPopup: () => false,
+    readSettingsRoot: () => ({}),
+    resolveRestoredWindowBounds: (bounds) => bounds,
     log: { warn: () => {} },
     platform,
   });
@@ -102,20 +92,20 @@ test('on macOS, owner occlusion hide/show events do not hide or flicker the deta
   owner.emit('hide');
   owner.emit('show');
 
-  expect(panel.calls).toEqual([]);
-  expect(panel.isVisible()).toBe(true);
+  assert.deepEqual(panel.calls, []);
+  assert.equal(panel.isVisible(), true);
 });
 
 test('on macOS, explicit hideWindow and showWindow hide and restore the detached panel', () => {
   const { owner, panel } = setup({ platform: 'darwin' });
 
   hideWindow(owner, 'darwin');
-  expect(panel.calls).toEqual(['hide']);
-  expect(panel.isVisible()).toBe(false);
+  assert.deepEqual(panel.calls, ['hide']);
+  assert.equal(panel.isVisible(), false);
 
   showWindow(owner);
-  expect(panel.calls).toEqual(['hide', 'showInactive']);
-  expect(panel.isVisible()).toBe(true);
+  assert.deepEqual(panel.calls, ['hide', 'showInactive']);
+  assert.equal(panel.isVisible(), true);
 });
 
 test('on macOS, showWindow does not showInactive a panel that was not hidden with owner', () => {
@@ -124,7 +114,7 @@ test('on macOS, showWindow does not showInactive a panel that was not hidden wit
 
   showWindow(owner);
 
-  expect(panel.calls).toEqual([]);
+  assert.deepEqual(panel.calls, []);
 });
 
 test('on macOS, closing the panel stops following owner visibility changes', () => {
@@ -135,7 +125,7 @@ test('on macOS, closing the panel stops following owner visibility changes', () 
   hideWindow(owner, 'darwin');
   showWindow(owner);
 
-  expect(panel.calls).toEqual([]);
+  assert.deepEqual(panel.calls, []);
 });
 
 test('on Windows and Linux, the detached panel still follows owner hide and show events', () => {
@@ -143,9 +133,9 @@ test('on Windows and Linux, the detached panel still follows owner hide and show
     const { owner, panel } = setup({ platform });
 
     owner.emit('hide');
-    expect(panel.calls).toEqual(['hide']);
+    assert.deepEqual(panel.calls, ['hide']);
 
     owner.emit('show');
-    expect(panel.calls).toEqual(['hide', 'showInactive']);
+    assert.deepEqual(panel.calls, ['hide', 'showInactive']);
   }
 });

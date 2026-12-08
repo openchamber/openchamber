@@ -10,7 +10,7 @@ const notifyVisibility = (browserWindow, event) => {
 };
 
 export const onWindowVisibility = (browserWindow, listener) => {
-  if (!browserWindow || typeof listener !== 'function') return () => {};
+  if (!browserWindow || !listener) return () => {};
   let listeners = visibilityListeners.get(browserWindow);
   if (!listeners) {
     listeners = new Set();

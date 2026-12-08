@@ -1,4 +1,3 @@
-import { MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, readSettingsRoot, resolveRestoredWindowBounds } from './early-startup.mjs';
 import { getWindowStateSnapshot } from './window-state.mjs';
 import { createWindowGeometryState } from './window-geometry-state.mjs';
 import { onWindowVisibility, showWindow } from './window-hide.mjs';
@@ -16,6 +15,10 @@ export const createContextWindowController = ({
   isQuitting,
   isMainWindow,
   isBrowserPanelPopup,
+  readSettingsRoot,
+  resolveRestoredWindowBounds,
+  minWindowWidth = 960,
+  minWindowHeight = 640,
   log,
   platform = process.platform,
 }) => {
@@ -30,7 +33,7 @@ export const createContextWindowController = ({
 
   const geometry = createWindowGeometryState({
     persist: async (panel) => {
-      const bounds = getWindowStateSnapshot(panel, { minWidth: MIN_WINDOW_WIDTH, minHeight: MIN_WINDOW_HEIGHT });
+      const bounds = getWindowStateSnapshot(panel, { minWidth: minWindowWidth, minHeight: minWindowHeight });
       if (bounds) saveState({ bounds });
     },
   });
