@@ -116,6 +116,7 @@ export const MobileDeleteWorktreeDialog: React.FC<MobileDeleteWorktreeDialogProp
 
   const removeWorktree = React.useCallback(async (target: WorktreeMetadata, skipTeardown: boolean): Promise<boolean> => {
     await removeProjectWorktree(project, target, {
+      discardChanges: uncommittedCheck === 'dirty' || uncommittedCheck === 'failed',
       deleteRemoteBranch: canDeleteBranch && deleteRemoteBranch,
       deleteLocalBranch: canDeleteBranch && deleteLocalBranch,
       remoteName: remoteName ?? undefined,
@@ -130,7 +131,7 @@ export const MobileDeleteWorktreeDialog: React.FC<MobileDeleteWorktreeDialogProp
       useDirectoryStore.getState().setDirectory(normalizePath(project.path), { showOverlay: false });
     }
     return true;
-  }, [deleteLocalBranch, deleteRemoteBranch, git, canDeleteBranch, project, remoteName, sourceControl, worktreePath]);
+  }, [deleteLocalBranch, deleteRemoteBranch, git, canDeleteBranch, project, remoteName, sourceControl, uncommittedCheck, worktreePath]);
   const removeWorktreeInBackground = React.useCallback((target: WorktreeMetadata, sessionIds: string[], keepInProject: boolean) => {
     const name = getWorktreeDisplayName(target);
     const run = async (skipTeardown: boolean, attemptSessionIds: string[]): Promise<void> => {

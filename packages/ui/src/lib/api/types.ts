@@ -978,6 +978,7 @@ export interface GitCheckoutTrustInspection {
 
 export interface RemoveGitWorktreePayload {
   directory: string;
+  discardChanges?: boolean;
   deleteLocalBranch?: boolean;
   teardownCommand?: string;
 }

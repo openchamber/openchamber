@@ -20,6 +20,7 @@ import { LeadAvatarIcon } from '@/components/session/LeadAvatarIcon';
 import { openLeadAppearance } from '@/components/session/leadAppearanceRequest';
 import { SpaceStatusMark } from '@/components/session/spaces/SpaceStatus';
 import { MachineStatusMark } from '@/components/session/sidebar/works/MachineStatus';
+import { MenuAvailability } from '@/components/ui/menu-availability';
 import { useSpacesStore } from '@/lib/spaces/spaces-store';
 import { useI18n } from '@/lib/i18n';
 import { refTintStyle } from '@/lib/source-control/prVisualState';
@@ -205,7 +206,7 @@ export const MobileWorktreeRow: React.FC<{
   const slots = (work.workAction ? 1 : 0) + (work.canRename ? 1 : 0) + (space ? 1 : 0) + (work.canPin ? 1 : 0) + (work.canArchive ? 1 : 0) + (worktree && !worktreeRemoving ? 1 : 0);
   const pinWork = () => requestPinTo({ current: work.pinList, pin: (list) => { void work.setPin(true, list); }, unpin: () => { void work.setPin(false); } });
   const menu = (
-    <>
+    <MenuAvailability reason={work.unavailable}>
       {work.canMarkUnread ? (
         <ContextMenuItem onClick={work.toggleRead}>
           <Icon name={work.hasUnread ? 'chat-check' : 'checkbox-circle'} className="me-1 size-4" />
@@ -243,13 +244,17 @@ export const MobileWorktreeRow: React.FC<{
           {t('sessions.sidebar.work.menu.archive')}
         </ContextMenuItem>
       ) : null}
-    </>
+      {worktree && project && <ContextMenuItem onClick={() => actions.requestWorktreeDelete({ id: project.id, path: worktree.projectDirectory }, worktree)}>
+        <Icon name="delete-bin" className="me-1 size-4" />
+        {t('sessions.sidebar.group.actions.deleteWorktree')}
+      </ContextMenuItem>}
+    </MenuAvailability>
   );
 
   return (
     <MobileRowMenu disabled={revealed || renaming || worktreeRemoving} menu={menu}>
     <MobileSwipeActionsRow
-      actionsWidth={slots * ROW_ACTION_SLOT_WIDTH}
+      actionsWidth={work.unavailable ? 0 : slots * ROW_ACTION_SLOT_WIDTH}
       revealed={revealed}
       onRevealedChange={setRevealed}
       dataActiveSession={selected}
@@ -305,7 +310,7 @@ export const MobileWorktreeRow: React.FC<{
             label={t('sessions.sidebar.group.actions.deleteWorktree')}
             revealed={revealed}
             onClick={after(() => {
-              if (project) actions.requestWorktreeDelete({ id: project.id, path: project.path }, worktree);
+              if (project) actions.requestWorktreeDelete({ id: project.id, path: worktree.projectDirectory }, worktree);
             })}
           />
         ) : null}

@@ -60,6 +60,7 @@ import { worktreeFolderMemberId } from './sidebarWorks';
 import { SpaceMenuItems } from '@/components/session/spaces/SpaceActions';
 import { SpaceStatusLines, SpaceStatusMark } from '@/components/session/spaces/SpaceStatus';
 import { MachineStatusLines, MachineStatusMark } from './MachineStatus';
+import { MenuAvailability } from '@/components/ui/menu-availability';
 
 const NO_FOLDERS: never[] = [];
 
@@ -332,7 +333,11 @@ export function WorktreeWorkRow(props: Props): React.ReactNode {
   const actionIconClass = alwaysShowActions ? 'h-3.5 w-3.5' : 'h-2.5 w-2.5';
 
   const renderMenuItems = (Slots: WorkMenuSlots): React.ReactNode => (
-    <>
+    <MenuAvailability reason={work.unavailable}>
+      {workAction && <Slots.Item disabled={finishing || worktreeRemoving} onClick={work.toggleWork}>
+        <Icon name={inWork ? 'check' : 'eye'} className="h-4 w-4" />
+        <span>{inWork ? t('sessions.sidebar.session.work.markDone') : t('sessions.sidebar.session.work.track')}</span>
+      </Slots.Item>}
       {canRename ? (
         <Slots.Item onClick={startRename}>
           <Icon name="edit" className="h-4 w-4" />
@@ -405,7 +410,7 @@ export function WorktreeWorkRow(props: Props): React.ReactNode {
           <span>{shiftHeld ? t('sessions.sidebar.group.actions.deleteWorktreeAndBranch') : t('sessions.sidebar.group.actions.deleteWorktree')}</span>
         </Slots.Item>
       </> : null}
-    </>
+    </MenuAvailability>
   );
   const titleNode = renaming ? (
     <form
@@ -588,7 +593,7 @@ export function WorktreeWorkRow(props: Props): React.ReactNode {
                     type="button"
                     className={cn(actionButtonClass, inWork && 'text-status-success hover:text-status-success')}
                     aria-label={inWork ? t('sessions.sidebar.session.work.markDone') : t('sessions.sidebar.session.work.track')}
-                    disabled={finishing || worktreeRemoving}
+                    disabled={Boolean(work.unavailable) || finishing || worktreeRemoving}
                     onPointerDown={(event) => event.stopPropagation()}
                     onClick={toggleWork}
                     onKeyDown={(event) => event.stopPropagation()}
@@ -608,7 +613,7 @@ export function WorktreeWorkRow(props: Props): React.ReactNode {
                     type="button"
                     className={actionButtonClass}
                     aria-label={t('sessions.sidebar.work.menu.archive')}
-                    disabled={finishing}
+                    disabled={Boolean(work.unavailable) || finishing}
                     onPointerDown={(event) => event.stopPropagation()}
                     onClick={(event) => {
                       event.stopPropagation();

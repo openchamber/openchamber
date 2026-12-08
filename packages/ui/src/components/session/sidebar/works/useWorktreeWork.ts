@@ -20,7 +20,7 @@ import type { SessionGroup } from '../types';
 import { formatProjectLabel, isPathWithinProject, normalizePath } from '../utils';
 import { isGroupWork } from './sidebarWorks';
 import { refreshSpacesJourney, useSpaceTakesNoNewSession } from '@/lib/spaces/spaces-store';
-import { useDirectoryOffline } from '@/lib/locations/liveness';
+import { useMachineActionUnavailable } from './useMachineActionUnavailable';
 import { setSpaceTaskTitle } from '@/lib/spaces/spaces-api';
 import { spaceOfCreationRequest } from '@/lib/spaces/space-creation-requests';
 import { useMachineBranch } from '@/hooks/useMachineBranch';
@@ -68,13 +68,14 @@ export function useWorktreeWork({ group, projectId, collapsed, onNavigate }: Arg
   const machine = group.machine ?? null;
   const directory = normalizePath(group.directory ?? null);
   const spaceTakesNoNewSession = useSpaceTakesNoNewSession(space?.id);
-  const machineOffline = useDirectoryOffline(machine ? directory : null);
+  const unavailable = useMachineActionUnavailable(directory);
   const worktreeRemoving = useWorktreeRemoving(worktree ? worktree.path : null);
   const sessions = React.useMemo(() => collectWorkSessions(group.sessions), [group.sessions]);
-  const project = useProjectsStore(React.useCallback(
+  const registeredProject = useProjectsStore(React.useCallback(
     (state) => projectId ? state.projects.find((entry) => entry.id === projectId) ?? null : null,
     [projectId],
   ));
+  const project = registeredProject ?? (machine && worktree && projectId ? { id: projectId, path: worktree.projectDirectory, label: machine.name } : null);
   const projectLabel = project ? formatProjectLabel(project.label?.trim() || project.path) : null;
   const refs = useGroupRefs(group, sessions, true);
   const sessionWorkEnabled = useUIStore((state) => state.sessionWorkEnabled);
@@ -104,15 +105,15 @@ export function useWorktreeWork({ group, projectId, collapsed, onNavigate }: Arg
   const machineBranch = useMachineBranch(machine ? directory : null);
   const title = space
     ? space.taskTitle?.title?.trim() || null
-    : machine ? sessionToOpen?.title?.trim() || null : worktree?.title?.trim() || null;
+    : worktree?.title?.trim() || (machine ? sessionToOpen?.title?.trim() : null) || null;
   const branch = group.branch?.trim() || worktree?.branch?.trim() || machineBranch;
   const spaceName = space ? group.label : null;
   const nameByBranch = useSessionDisplayStore((state) => state.worktreeNameByBranch);
   const ownName = space ? spaceName : branch;
   const label = (nameByBranch ? ownName ?? title : title ?? ownName) ?? group.label;
   const secondName = [title, ownName, sessionToOpen?.title?.trim()].find((name) => name && name !== label) ?? null;
-  const canRename = machine === null;
-  const canNewChat = !spaceTakesNoNewSession && !machineOffline;
+  const canRename = machine === null || Boolean(worktree?.branch);
+  const canNewChat = !spaceTakesNoNewSession && !unavailable;
 
   const prepare = (): void => {
     useUIStore.getState().closeMainSurfaces();
@@ -137,7 +138,7 @@ export function useWorktreeWork({ group, projectId, collapsed, onNavigate }: Arg
   const pinList = pinned ? worktree?.pinList ?? DEFAULT_PIN_LIST : null;
   const canPin = Boolean(group.directory && worktree?.branch?.trim()) && !worktreeRemoving;
   const setPin = async (pin: boolean, list: string | null = null): Promise<void> => {
-    if (!group.directory || !canPin) return;
+    if (!group.directory || !canPin || unavailable) return;
     try {
       await setGitWorktreePinned(group.directory, pin, list);
     } catch (error) {
@@ -147,7 +148,7 @@ export function useWorktreeWork({ group, projectId, collapsed, onNavigate }: Arg
     }
   };
   const saveTitle = async (next: string): Promise<void> => {
-    if (!group.directory || !next.trim() || next.trim() === (title ?? '')) return;
+    if (unavailable || !group.directory || !next.trim() || next.trim() === (title ?? '')) return;
     try {
       if (space) {
         await setSpaceTaskTitle(space.id, next.trim());
@@ -163,13 +164,13 @@ export function useWorktreeWork({ group, projectId, collapsed, onNavigate }: Arg
   const archiveOnDone = useUIStore((state) => state.worktreeArchiveOnDoneEnabled);
   const finishWork = (archive: boolean) => {
     if (!project) return null;
-    if (worktree) return finishWorktreeWork({ sessions, worktree, project: { id: project.id, path: project.path }, title: label, archive: archive && canArchive });
+    if (worktree) return finishWorktreeWork({ sessions, worktree, project: { id: project.id, path: worktree.projectDirectory }, title: label, archive: archive && canArchive });
     if (space && directory) return finishSpaceWork({ sessions, spaceId: space.id, directory, projectId: project.id });
     if (machine && directory) return finishFolderWork({ sessions, directory, projectId: project.id });
     return null;
   };
   const finish = async (archive: boolean): Promise<void> => {
-    if (finishing) return;
+    if (unavailable || finishing) return;
     const pending = finishWork(archive);
     if (!pending) return;
     setFinishing(true);
@@ -181,6 +182,7 @@ export function useWorktreeWork({ group, projectId, collapsed, onNavigate }: Arg
   };
   const workAction = canBeInWork && (inWork || sessions.length > 0);
   const toggleWork = (): void => {
+    if (unavailable) return;
     if (inWork) {
       void finish(archiveOnDone && !pinned);
       return;
@@ -198,6 +200,7 @@ export function useWorktreeWork({ group, projectId, collapsed, onNavigate }: Arg
   ), [workSessionIds]));
 
   const toggleRead = (): void => {
+    if (unavailable) return;
     const records = useGlobalSessionsStore.getState().entityById;
     if (unreadSessionId) {
       for (const id of workSessionIds) {
@@ -227,6 +230,7 @@ export function useWorktreeWork({ group, projectId, collapsed, onNavigate }: Arg
     space,
     spaceName,
     machineLocation: machine,
+    unavailable,
     canRename,
     canNewChat,
     directory,

@@ -4,6 +4,7 @@ import { createProjectIdFromPath } from '@/lib/projectId';
 import { formatDirectoryName } from '@/lib/utils';
 import type { SidebarNodeWork } from '../sessions/sessionOwnership';
 import type { SidebarMachineWork } from '../types';
+import type { WorktreeMetadata } from '@/types/worktree';
 
 type MachineProjectEntry = {
   id: string;
@@ -46,15 +47,22 @@ export const machineCheckoutScopesOf = (nodes: ReadonlyMap<string, NodeMark>, pr
 type MachineWorks = {
   worksByProject: Map<string, SidebarMachineWork[]>;
   ownership: SidebarNodeWork[];
+  worktrees: Map<string, WorktreeMetadata>;
 };
 
 export const machineWorksOf = (nodes: ReadonlyMap<string, NodeMark>, hubRoots: ReadonlySet<string>): MachineWorks => {
   const worksByProject = new Map<string, SidebarMachineWork[]>();
   const ownership: SidebarNodeWork[] = [];
+  const worktrees = new Map<string, WorktreeMetadata>();
   for (const node of sortedNodes(nodes)) {
     for (const project of node.projects) {
       const key = normalizePath(project.directory);
       if (!key) continue;
+      for (const item of project.worktreeDetails ?? []) {
+        const path = item.directory;
+        const label = formatDirectoryName(path, null) || path;
+        worktrees.set(path, { path, projectDirectory: key, label, branch: item.branch ?? '', title: item.title, pinnedAt: item.pinnedAt, pinList: item.pinList });
+      }
       const hubRoot = matchSidebarHubProject(project, hubRoots);
       ownership.push({ nodeId: node.id, directory: key, projectDirectory: hubRoot ?? key, worktrees: project.worktrees, chosenWorktrees: project.chosenWorktrees });
       if (!hubRoot) continue;
@@ -63,5 +71,5 @@ export const machineWorksOf = (nodes: ReadonlyMap<string, NodeMark>, hubRoots: R
       worksByProject.set(hubRoot, works);
     }
   }
-  return { worksByProject, ownership };
+  return { worksByProject, ownership, worktrees };
 };

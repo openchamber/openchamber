@@ -52,6 +52,8 @@ import { useSessionMarkedUnread, useSessionUnread } from '@/sync/session-unread'
 import { getSessionDirectory } from '../mobileSessionFields';
 import { MobileProjectIcon } from '../MobileProjectIcon';
 import { MobileSessionRenameForm } from '../MobileSessionRenameForm';
+import { useMachineActionUnavailable } from '@/components/session/sidebar/works/useMachineActionUnavailable';
+import { MenuAvailability } from '@/components/ui/menu-availability';
 import { MobileSessionGoalGlyph, MobileSessionPendingBadgeButtons, MobileSessionPendingBadges } from '../MobileSessionStateBadges';
 import { MobileSessionRowActions, MobileSwipeActionsRow, ROW_ACTION_SLOT_WIDTH, ROW_ACTIONS_WIDTH } from '../MobileSessionSwipe';
 import { mobileSessionTitleClass } from '../mobileSessionTitle';
@@ -90,6 +92,7 @@ export const MobileSessionRow: React.FC<{
   const { node, depth } = row;
   const session = node.session;
   const directory = getSessionDirectory(session);
+  const unavailable = useMachineActionUnavailable(directory);
   const { revealed, armed, renaming } = useMobileRowSwipe(row.key);
   const title = session.title?.trim() || t('mobile.sessions.untitled');
   const aiRename = useSessionAiRenameAction(session.id, session.directory, revealed || renaming);
@@ -322,7 +325,7 @@ export const MobileSessionRow: React.FC<{
   }
 
   const menu = (
-    <>
+    <MenuAvailability reason={unavailable}>
       <SessionReadMenuItem sessionId={session.id} Item={ContextMenuItem} showShortcut={false} />
       <ContextMenuItem onClick={() => useMobileSidebarRowsStore.getState().startRename(row.key)}>
         <Icon name="edit" className="me-1 size-4" />
@@ -370,13 +373,13 @@ export const MobileSessionRow: React.FC<{
           {entry.action.label}
         </ContextMenuItem>
       ))}
-    </>
+    </MenuAvailability>
   );
 
   return (
     <MobileRowMenu disabled={renaming || revealed} menu={menu}>
     <MobileSwipeActionsRow
-      actionsWidth={ROW_ACTIONS_WIDTH + (work ? ROW_ACTION_SLOT_WIDTH : 0) + (pin ? ROW_ACTION_SLOT_WIDTH : 0)}
+      actionsWidth={unavailable ? 0 : ROW_ACTIONS_WIDTH + (work ? ROW_ACTION_SLOT_WIDTH : 0) + (pin ? ROW_ACTION_SLOT_WIDTH : 0)}
       revealed={revealed}
       onRevealedChange={setRevealed}
       dataActiveSession={highlighted}

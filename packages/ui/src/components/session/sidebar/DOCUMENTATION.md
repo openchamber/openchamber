@@ -2187,9 +2187,9 @@ row is laid out like a local worktree's (worktree icon before the branch, the
 same "Name worktrees by branch" naming) with the server icon added: it takes the
 one-line row's leading slot, with the local worktree icon right after it so the
 row still reads as a worktree, and leads the detailed meta line; the tooltip
-names the machine and the branch. A machine worktree keeps no task name of its
-own, so its session's title stands in for one (a local worktree's task name is
-seeded from its session's title the same way). Its sessions carry no mark of
+names the machine and the branch. The owning machine reports the worktree's
+task name, branch and pin. Git actions address the project on that machine;
+a remembered session directory alone does not enable worktree removal. Its sessions carry no mark of
 their own. Ownership prefers the checkout the machine lists the
 worktree under and then uses an unambiguous project id learned from sessions on
 that machine. Each session retains its own directory for requests.

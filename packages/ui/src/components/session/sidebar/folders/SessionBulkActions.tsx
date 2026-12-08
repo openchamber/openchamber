@@ -70,6 +70,7 @@ export function SessionBulkActions({ getFolderScopesForProject, isInlineEditing,
       onRestore={bulk.handleBulkRestore}
       showMarkDone={bulk.bulkShowsMarkDone}
       canMarkDone={bulk.bulkCanMarkDone}
+      unavailable={bulk.unavailable}
       onMarkDone={bulk.handleBulkMarkDone}
       onArchive={bulk.handleBulkArchive}
       onDelete={bulk.handleBulkHardDelete}

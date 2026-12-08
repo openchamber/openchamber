@@ -332,26 +332,21 @@ export const SessionDialogs: React.FC = () => {
         deleteLocalBranch: boolean,
         toastId: string | number | undefined,
         skipTeardown: boolean,
+        discardChanges: boolean,
     ): Promise<boolean> => {
         const shouldRemoveRemote = deleteDialogShouldRemoveRemote && canRemoveRemoteBranches;
         const projectRef = getProjectRefForWorktree(worktree);
         const normalizedWorktreePath = normalizeProjectDirectory(worktree.path);
         const normalizedProjectPath = normalizeProjectDirectory(projectRef.path);
         try {
-            await removeProjectWorktree(
-                projectRef,
-                worktree,
-                {
-                    deleteRemoteBranch: shouldRemoveRemote,
-                    deleteLocalBranch,
-                    remoteName: worktree.status?.upstream?.split('/')[0]?.trim(),
-                    network: {
-                        git,
-                        sourceControl,
-                    },
-                    skipTeardown,
-                }
-            );
+            await removeProjectWorktree(projectRef, worktree, {
+                deleteRemoteBranch: shouldRemoveRemote,
+                deleteLocalBranch,
+                remoteName: worktree.status?.upstream?.split('/')[0]?.trim(),
+                network: { git, sourceControl },
+                skipTeardown,
+                discardChanges,
+            });
 
             const isInRemovedWorktree = (directory: string): boolean => Boolean(
                 normalizedWorktreePath
@@ -392,6 +387,7 @@ export const SessionDialogs: React.FC = () => {
         sessionIds: string[],
         deleteLocalBranch: boolean,
         keepSessionsInProject: boolean,
+        discardChanges = false,
     ): Promise<void> => {
         const shouldRemoveRemote = deleteDialogShouldRemoveRemote && canRemoveRemoteBranches;
         const run = async (skipTeardown: boolean, attemptSessionIds: string[]): Promise<void> => {
@@ -405,7 +401,7 @@ export const SessionDialogs: React.FC = () => {
                         worktreePath: worktree.path,
                         projectDirectory: getProjectRefForWorktree(worktree).path,
                         readSessions,
-                        removeWorktree: () => removeSelectedWorktree(worktree, deleteLocalBranch, toastId, skipTeardown),
+                        removeWorktree: () => removeSelectedWorktree(worktree, deleteLocalBranch, toastId, skipTeardown, discardChanges),
                     });
                     if (!kept.removed) return;
                     leaveFinishedSessions(keptIds, { projectId: getProjectRefForWorktree(worktree).id });
@@ -419,7 +415,7 @@ export const SessionDialogs: React.FC = () => {
                 }
                 const result = await archiveWorktreeSessionsThenRemove(worktree.path, {
                     sessionIds: attemptSessionIds,
-                    removeWorktree: () => removeSelectedWorktree(worktree, deleteLocalBranch, toastId, skipTeardown),
+                    removeWorktree: () => removeSelectedWorktree(worktree, deleteLocalBranch, toastId, skipTeardown, discardChanges),
                     restoreSessions: (ids) => unarchiveSessions(ids, { undo: true }),
                     archiveSessions: async (ids) => {
                         if (ids.length === 1) {
@@ -526,6 +522,7 @@ export const SessionDialogs: React.FC = () => {
                     deleteDialog.sessions.map((session) => session.id),
                     deleteDialogShouldDeleteLocalBranch && canDeleteBranch,
                     keepSessions,
+                    uncommittedCheck === 'dirty' || uncommittedCheck === 'failed',
                 );
                 closeDeleteDialog();
                 return;

@@ -2985,11 +2985,29 @@ describe('createWorktree', () => {
       const link = path.join(worktreeRoot, fs.readdirSync(worktreeRoot)[0], 'cow');
       expect(fs.lstatSync(link).isSymbolicLink()).toBe(true);
 
-      await removeWorktree(repo, { directory: created.path, deleteLocalBranch: true });
+      const checkedRemoval = { directory: created.path, deleteLocalBranch: true, keepUncommittedChanges: true };
+      await expect(removeWorktree(repo, checkedRemoval)).rejects.toThrow();
+      expect(runGit(repo, ['worktree', 'list', '--porcelain'])).toContain('locked');
+      expect(fs.readFileSync(path.join(created.path, 'SETUP_RAN'), 'utf8')).toBe('setup\n');
+      fs.unlinkSync(path.join(created.path, 'SETUP_RAN'));
+      await removeWorktree(repo, checkedRemoval);
       expect(fs.existsSync(created.path)).toBe(false);
       expect(branchExists(repo, 'feature/cow')).toBe(false);
       // The tool's link goes with the worktree, so the name is free again.
       expect(() => fs.lstatSync(link)).toThrow();
+    });
+
+    it('preserves a replacement lock on a worktree created by a command', async () => {
+      if (!canRunGit() || process.platform === 'win32') return;
+      const repo = createRepo();
+      const created = await createWorktree(repo, {
+        mode: 'new', branchName: 'replacement-lock', worktreeName: 'replacement-lock',
+        createCommand: 'git worktree add "$WORKTREE_PATH" "$WORKTREE_BRANCH" && git worktree lock "$WORKTREE_PATH"',
+      });
+      runGit(repo, ['worktree', 'unlock', created.path]);
+      runGit(repo, ['worktree', 'lock', '--reason', 'someone else', created.path]);
+      await expect(removeWorktree(repo, { directory: created.path })).rejects.toThrow();
+      expect(runGit(repo, ['worktree', 'list', '--porcelain'])).toContain('locked someone else');
     });
 
     it('checks out an existing branch through the command', async () => {

@@ -707,6 +707,7 @@ export async function archiveProjectWorktree(
 }
 
 export async function removeProjectWorktree(project: ProjectRef, worktree: WorktreeMetadata, options?: {
+  discardChanges?: boolean;
   deleteRemoteBranch?: boolean;
   deleteLocalBranch?: boolean;
   remoteName?: string;
@@ -744,6 +745,7 @@ export async function removeProjectWorktree(project: ProjectRef, worktree: Workt
     }
     const raw = await git.worktree.remove(projectDirectory, {
       directory: worktree.path,
+      ...(options?.discardChanges && { discardChanges: true }),
       deleteLocalBranch,
       teardownCommand,
     });

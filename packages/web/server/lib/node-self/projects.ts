@@ -7,14 +7,14 @@ export interface NodeProject {
   name: string;
   identity: string | null;
   defaultBranch: string | null;
-  worktrees: { directory: string; branch: string | null }[];
+  worktrees: { directory: string; branch: string | null; title?: string; pinnedAt?: number; pinList?: string }[];
 }
 
 export interface NodeProjectsDependencies {
   readProjects: () => Promise<{ id?: string; path: string; label: string | null }[]>;
   readRemotes: (directory: string) => Promise<RepositoryRemote[]>;
   readDefaultBranch: (directory: string) => Promise<string | null>;
-  readWorktrees: (directory: string) => Promise<{ path: string; branch: string }[]>;
+  readWorktrees: (directory: string) => Promise<{ path: string; branch: string; title?: string; pinnedAt?: number; pinList?: string }[]>;
 }
 
 const toForwardSlashes = (value: string) => value.replace(/\\/g, '/');
@@ -36,7 +36,7 @@ export function createNodeProjectsReader(dependencies: NodeProjectsDependencies)
       identity: repositoryIdentityOfRemotes(remotes),
       defaultBranch,
       worktrees: worktrees
-        .map((worktree) => ({ directory: toForwardSlashes(worktree.path), branch: worktree.branch || null }))
+        .map(({ path, branch, ...details }) => ({ directory: toForwardSlashes(path), branch: branch || null, ...details }))
         .filter((worktree) => worktree.directory !== root),
     };
   };

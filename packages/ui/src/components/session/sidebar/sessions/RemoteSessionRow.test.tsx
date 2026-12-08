@@ -62,7 +62,7 @@ afterEach(async () => {
 });
 
 const renderRow = async (onOpened: () => void) => {
-  await act(async () => root.render(<I18nProvider><RemoteSessionRow remote={remote} depth={0} onOpened={onOpened} /></I18nProvider>));
+  await act(async () => root.render(<I18nProvider><RemoteSessionRow row={{ key: remote.id, kind: 'remote-session', remote, depth: 0, mixed: false, estimateSize: 32 }} onOpened={onOpened} /></I18nProvider>));
   const row = host.querySelector<HTMLElement>('[role="button"]');
   if (!row) throw new Error('Missing remote session row');
   return row;

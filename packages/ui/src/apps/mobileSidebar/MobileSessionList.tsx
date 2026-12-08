@@ -113,7 +113,7 @@ export const MobileSessionList: React.FC<SessionProjectListProps> = ({ model, vi
       case 'draft':
         return <MobileDraftRow row={row} geometry={geometry} />;
       case 'remote-session':
-        return <RemoteSessionRow remote={row.remote} depth={row.depth} onOpened={phone.close} />;
+        return <RemoteSessionRow row={row} renderRow={renderRow} onOpened={phone.close} />;
       case 'show-control':
         return <MobileShowControl
           more={row.more}

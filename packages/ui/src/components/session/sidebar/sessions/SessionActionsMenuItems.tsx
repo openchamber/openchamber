@@ -16,6 +16,8 @@ import { getChatsRootFromDirectory } from '@/lib/chatDirectories';
 import { useI18n } from '@/lib/i18n';
 import { traitsOf } from '@/lib/locations/traits';
 import { nodeIdOfLocation } from '@/lib/locations/location';
+import { MenuAvailability } from '@/components/ui/menu-availability';
+import { useMachineActionUnavailable } from '../works/useMachineActionUnavailable';
 import { movedToOf } from '@/lib/locations/machine-work-api';
 import { useIsGitRepo } from '@/stores/useGitStore';
 import { useNodesStore } from '@/lib/locations/nodes-store';
@@ -120,6 +122,7 @@ export function SessionActionsMenuItems({
   onDelete,
 }: SessionActionsMenuItemsProps): React.ReactNode {
   const { Item, Separator, Sub, SubTrigger, SubContent } = slots;
+  const unavailable = useMachineActionUnavailable(directory);
   const { t } = useI18n();
   const vscodeApi = React.useContext(RuntimeAPIContext)?.vscode;
   const isVSCode = React.useMemo(() => isVSCodeRuntime(), []);
@@ -504,7 +507,7 @@ export function SessionActionsMenuItems({
   );
 
   return (
-    <>
+    <MenuAvailability reason={unavailable}>
       {openTargets.length > 1 ? (
         <Sub>
           <SubTrigger className="[&>svg]:me-1">
@@ -640,6 +643,6 @@ export function SessionActionsMenuItems({
           {t('sessions.sidebar.bulkActions.delete')}
         </Item>
       </SessionMenuItemHint>
-    </>
+    </MenuAvailability>
   );
 }

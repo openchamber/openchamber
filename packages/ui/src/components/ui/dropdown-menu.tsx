@@ -1,4 +1,5 @@
 import * as React from "react"
+import { useMenuDisabledReason } from './menu-disabled-reason';
 import { Menu as BaseMenu } from "@base-ui/react/menu"
 
 import { cn } from "@/lib/utils"
@@ -251,6 +252,7 @@ function DropdownMenuItem({
     onClick?.(event);
     if (!event.defaultPrevented) onSelect?.(event);
   };
+  const reason = useMenuDisabledReason();
   return (
     <BaseMenu.Item
       data-slot="dropdown-menu-item"
@@ -262,6 +264,7 @@ function DropdownMenuItem({
       )}
       {...props}
       onClick={handleClick}
+      disabled={Boolean(reason) || props.disabled}
       {...r}
     />
   )
@@ -368,6 +371,7 @@ function DropdownMenuSubTrigger({
 }: React.ComponentProps<typeof BaseMenu.SubmenuTrigger> & {
   inset?: boolean
 }) {
+  const reason = useMenuDisabledReason();
   return (
     <BaseMenu.SubmenuTrigger
       data-slot="dropdown-menu-sub-trigger"
@@ -377,6 +381,7 @@ function DropdownMenuSubTrigger({
         className
       )}
       {...props}
+      disabled={Boolean(reason) || props.disabled}
     >
       {children}
       <Icon name="arrow-right-s" className="ms-auto size-3.5" />

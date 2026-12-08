@@ -54,7 +54,7 @@ const projectSchema = z.object({
   name: z.string(),
   identity: z.string().nullable(),
   defaultBranch: z.string().nullable(),
-  worktrees: z.array(z.object({ directory: z.string(), branch: z.string().nullable() })),
+  worktrees: z.array(z.object({ directory: z.string(), branch: z.string().nullable(), title: z.string().optional(), pinnedAt: z.number().optional(), pinList: z.string().optional() })),
 });
 const projectsSchema = z.object({ projects: z.array(projectSchema) });
 

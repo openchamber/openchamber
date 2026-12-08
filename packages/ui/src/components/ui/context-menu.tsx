@@ -16,6 +16,7 @@ import { usePopupScrollerRef } from "./popup-scroller-ref";
 import { handleDropdownNavigationKey } from "./dropdown-navigation";
 import { useMenuWindowDismiss } from "./menu-window-dismiss";
 import { openContextMenuFromKeyboard } from "./contextMenuKeyboard";
+import { useMenuDisabledReason } from "./menu-disabled-reason";
 
 function ContextMenu({ open, defaultOpen, onOpenChange, ...props }: Omit<React.ComponentProps<typeof BaseContextMenu.Root>, "actionsRef">) {
   const [uncontrolledOpen, setUncontrolledOpen] = React.useState(defaultOpen ?? false);
@@ -92,7 +93,8 @@ function ContextMenuContent({ className, positionerClassName, children, style, o
 }
 
 function ContextMenuItem({ className, ...props }: Omit<React.ComponentProps<typeof BaseContextMenu.Item>, "onSelect"> & { onSelect?: never }) {
-  return <BaseContextMenu.Item className={cn(dropdownMenuItemClass, className)} {...props} />;
+  const reason = useMenuDisabledReason();
+  return <BaseContextMenu.Item className={cn(dropdownMenuItemClass, className)} {...props} disabled={Boolean(reason) || props.disabled} />;
 }
 
 function ContextMenuSeparator({ className, ...props }: React.ComponentProps<typeof BaseContextMenu.Separator>) {
@@ -102,8 +104,9 @@ function ContextMenuSeparator({ className, ...props }: React.ComponentProps<type
 const ContextMenuSub = BaseContextMenu.SubmenuRoot;
 
 function ContextMenuSubTrigger({ className, children, ...props }: React.ComponentProps<typeof BaseContextMenu.SubmenuTrigger>) {
+  const reason = useMenuDisabledReason();
   return (
-    <BaseContextMenu.SubmenuTrigger className={cn(dropdownMenuSubTriggerClass, className)} {...props}>
+    <BaseContextMenu.SubmenuTrigger className={cn(dropdownMenuSubTriggerClass, className)} {...props} disabled={Boolean(reason) || props.disabled}>
       {children}
       <Icon name="arrow-right-s" className="ms-auto size-3.5" />
     </BaseContextMenu.SubmenuTrigger>

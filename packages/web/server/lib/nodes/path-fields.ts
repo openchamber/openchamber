@@ -39,7 +39,7 @@ export const BODY_PATH_FIELDS: readonly BodyPathRoute[] = Object.freeze([
   route('POST', /^\/api\/git\/(?:stage|unstage|diffs)$/, FILE_LIST_FIELDS),
   route('POST', /^\/api\/git\/commit$/, Object.freeze(['files', 'stageFiles'])),
   route('POST', /^\/api\/git\/worktrees(?:\/validate|\/preview)?$/, WORKTREE_FIELDS),
-  route('DELETE', /^\/api\/git\/worktrees$/, WORKTREE_FIELDS),
+  route('DELETE', /^\/api\/git\/worktrees(?:\/checked)?$/, WORKTREE_FIELDS),
   route('POST', /^\/api\/git\/worktrees\/(?:teardown|archives)$/, DIRECTORY_FIELD),
   route('POST', /^\/api\/git\/validate-directory$/, Object.freeze(['directory', 'worktreeRoot'])),
   route('POST', /^\/api\/git\/canonicalize-worktree-state$/, DIRECTORY_FIELD),

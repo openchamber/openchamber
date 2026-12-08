@@ -18,6 +18,7 @@ const nodeProjectSchema = z.object({
   hubProjectDirectories: z.array(z.string()).default([]),
   startsInWorktree: z.literal(true).optional(),
   worktrees: z.array(z.string()).default([]),
+  worktreeDetails: z.array(z.object({ directory: z.string(), branch: z.string().nullable(), title: z.string().optional(), pinnedAt: z.number().optional(), pinList: z.string().optional() })).optional(),
   chosenWorktrees: z.array(z.string()).default([]),
 });
 
@@ -50,7 +51,8 @@ const parseNodeMark = (value: unknown, fromCache = false): NodeMark | null => {
       const key = normalizePath(worktree);
       return key && nodeIdOfLocation(key) === parsed.data.id ? [key] : [];
     });
-    return [{ ...project.data, worktrees: owned(project.data.worktrees), chosenWorktrees: fromCache ? owned(project.data.chosenWorktrees) : [] }];
+    const worktreeDetails = project.data.worktreeDetails?.filter((entry) => nodeIdOfLocation(entry.directory) === parsed.data.id && entry.directory !== project.data.directory);
+    return [{ ...project.data, worktreeDetails, worktrees: owned(project.data.worktrees), chosenWorktrees: fromCache ? owned(project.data.chosenWorktrees) : [] }];
   });
   return { ...parsed.data, projects };
 };

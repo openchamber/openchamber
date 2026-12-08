@@ -1,4 +1,4 @@
-import { machinePathOf, upstreamKeyOf } from '@/lib/locations/location';
+import { machinePathOf, nodeIdOfLocation, upstreamKeyOf } from '@/lib/locations/location';
 import { keyOnUpstreamOf, networkRequestOnServer, projectOverviewBody, routeOfOperation, worktreeResultOnUpstreamOf } from './gitUpstreamPaths';
 import { parseGitStatus, readGitStatus } from './git-status/batch';
 import { z } from 'zod';
@@ -1600,7 +1600,8 @@ export async function createGitWorktree(directory: string, payload: CreateGitWor
 }
 
 export async function deleteGitWorktree(directory: string, payload: RemoveGitWorktreePayload): Promise<{ success: boolean }> {
-  const response = await runtimeFetch(buildUrl(`${API_BASE}/worktrees`, directory), {
+  const route = nodeIdOfLocation(directory) ? `${API_BASE}/worktrees/checked` : `${API_BASE}/worktrees`;
+  const response = await runtimeFetch(buildUrl(route, directory), {
     method: 'DELETE',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload ?? {}),

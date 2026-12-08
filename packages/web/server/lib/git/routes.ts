@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { removalSafety } from './create-command-lock.js';
 import { registerGitStatusBatchRoute, type NonRepositoryStatus } from './status-batch.js';
 import { registerGitRangeRoutes } from './range-routes.js';
 import { isPlainObject, isString } from '../shared/guards.js';
@@ -60,7 +61,7 @@ type UncheckedFields = {
   readonly branch?: unknown; readonly message?: unknown; readonly addAll?: unknown; readonly files?: unknown;
   readonly stageFiles?: unknown; readonly branches?: unknown; readonly name?: unknown; readonly startPoint?: unknown;
   readonly force?: unknown; readonly oldName?: unknown; readonly newName?: unknown; readonly hash?: unknown;
-  readonly mode?: unknown; readonly deleteLocalBranch?: unknown; readonly teardownCommand?: unknown;
+  readonly mode?: unknown; readonly deleteLocalBranch?: unknown; readonly teardownCommand?: unknown; readonly discardChanges?: unknown;
   readonly ref?: unknown; readonly id?: unknown; readonly sessionIds?: unknown; readonly title?: unknown;
   readonly deleteBranch?: unknown; readonly worktreeRoot?: unknown; readonly user?: unknown;
   readonly login?: unknown; readonly username?: unknown;
@@ -1800,13 +1801,11 @@ export function registerGitRoutes(app: Application, {
     }
   });
 
-  app.delete('/api/git/worktrees', userAction(async (req, res) => {
+  app.delete(['/api/git/worktrees', '/api/git/worktrees/checked'], userAction(async (req, res) => {
     const { removeWorktree } = await getGitLibraries();
     try {
-      const directory = req.query.directory;
-      if (!directory || !isString(directory)) {
-        return res.status(400).json({ error: 'directory parameter is required' });
-      }
+      const directory = resolveDirectoryQuery(req.query.directory);
+      if (!directory) return res.status(400).json({ error: 'directory parameter is required' });
 
       const worktreeDirectory = textOf(fieldsOf(req.body)?.directory) ?? '';
       if (!worktreeDirectory) {
@@ -1818,6 +1817,7 @@ export function registerGitRoutes(app: Application, {
 
       const result = await removeWorktree(directory, {
         directory: worktreeDirectory,
+        ...removalSafety(req.path, fieldsOf(req.body)?.discardChanges === true),
         deleteLocalBranch: fieldsOf(req.body)?.deleteLocalBranch === true,
         teardownCommand: z.string().safeParse(fieldsOf(req.body)?.teardownCommand).data,
         isContributorCheckout,

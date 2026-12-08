@@ -439,7 +439,7 @@ describe('useSessionGrouping malformed hierarchy fallbacks', () => {
     const machineWorks = machineWorksOf(new Map([[island, {
       id: island, name: 'island', state: 'complete', reach: 'online', route: 'ssh', serverId: null, slots: null, conflicts: 0,
       projects: [
-        { directory: machineRoot, path: '/home/me/app', name: 'app', identity: null, hubProjectDirectory: '/closed-clone', hubProjectDirectories: ['/workspace'], worktrees: [machineWorktree], chosenWorktrees: [] },
+        { directory: machineRoot, path: '/home/me/app', name: 'app', identity: null, hubProjectDirectory: '/closed-clone', hubProjectDirectories: ['/workspace'], worktrees: [machineWorktree, `${machineRoot}/old`], worktreeDetails: [{ directory: machineWorktree, branch: 'fix', title: 'My fix' }], chosenWorktrees: [] },
         { directory: unmatchedCheckout, path: '/home/me/other', name: 'other', identity: null, hubProjectDirectory: null, hubProjectDirectories: [], worktrees: [], chosenWorktrees: [] },
       ],
     }]]), new Set([project.normalizedPath]));
@@ -455,6 +455,7 @@ describe('useSessionGrouping malformed hierarchy fallbacks', () => {
         isVSCode: false,
         sessionOwners: ownership.bySessionId,
         machineWorksByProject: machineWorks.worksByProject,
+        machineWorktrees: machineWorks.worktrees,
         machineNames: new Map([[island, 'island']]),
         sessionById: new Map(records.map((record) => [record.id, record])),
         childrenMap: new Map(),
@@ -469,6 +470,8 @@ describe('useSessionGrouping malformed hierarchy fallbacks', () => {
       ['app-fix', 'island', ['island-fix']],
     ]);
     // The checkout's folders and its load failure belong to the project's root group now.
+    expect(groups.find((group) => group.directory === machineWorktree)?.worktree).toMatchObject({ projectDirectory: machineRoot, branch: 'fix', title: 'My fix' });
+    expect(machineWorks.worktrees.has(`${machineRoot}/old`)).toBe(false);
     expect(groups[0]?.folderScopes).toEqual([{ scopeKey: '/workspace', directory: '/workspace' }, { scopeKey: machineRoot, directory: machineRoot }]);
     const sections = [{ project, groups }];
     const rowArgs = {

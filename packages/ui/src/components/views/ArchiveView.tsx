@@ -24,7 +24,7 @@ import { useListedArchivedSessions, selectActiveArchiveSessions, selectArchivePa
 import { createSessionOwnershipIndex } from '@/components/session/sidebar/sessions/sessionOwnership';
 import { formatProjectLabel } from '@/components/session/sidebar/utils';
 import { resolveSidebarSessionLocations, type SidebarSessionLocation } from '@/components/session/sidebar/recent/sessionLocation';
-import { useProjectsStore } from '@/stores/useProjectsStore';
+import { archivedSessionRoots, useArchiveProjects } from './archive/useArchiveProjects';
 import { useGitAllBranches } from '@/stores/useGitStore';
 import { useGlobalSyncStore } from '@/sync/global-sync-store';
 import { useSidebarSpaces } from '@/lib/spaces/spaces-store';
@@ -141,7 +141,7 @@ export function ArchiveSessionsView({ layout, onLeave }: {
   const setCurrentSession = useSessionUIStore((state) => state.setCurrentSession);
   const unarchiveSession = useSessionUIStore((state) => state.unarchiveSession);
   const homeDirectory = useDirectoryStore((state) => state.homeDirectory);
-  const projects = useProjectsStore((state) => state.projects);
+  const projects = useArchiveProjects();
   const worktreesByProject = useSessionUIStore((state) => state.availableWorktreesByProject);
   const gitBranches = useGitAllBranches(true);
   const spaceList = useSidebarSpaces();
@@ -288,22 +288,21 @@ export function ArchiveSessionsView({ layout, onLeave }: {
         projectId: project?.id,
       }));
     };
+    const archiveRoots = archivedSessionRoots(archivesByProject);
     for (const session of sortedSessions) {
       const directory = normalizePath(resolveGlobalSessionDirectory(session)) ?? '';
       if (directory && spaceArchives?.has(directory)) {
         bucketFor(directory, () => ({ key: directory, kind: 'space', label: labelOf(directory), directory })).sessions.push(session);
         continue;
       }
-      const projectRoot = normalizePath(ownership.bySessionId.get(session.id)?.projectRoot ?? null);
+      const projectRoot = archiveRoots.get(session.id) ?? normalizePath(ownership.bySessionId.get(session.id)?.projectRoot ?? null);
       if (projectRoot) {
         projectBucket(projectRoot).sessions.push(session);
         continue;
       }
       bucketFor(OTHER_BUCKET_KEY, () => ({ key: OTHER_BUCKET_KEY, kind: 'other', label: t('sessions.archivePage.other'), directory: '' })).sessions.push(session);
     }
-    for (const [root, entry] of archivesByProject) {
-      if (entry.archives.length > 0) projectBucket(root);
-    }
+    for (const [root, entry] of archivesByProject) if (entry.archives.length > 0) projectBucket(root);
     const order = { project: 0, space: 1, other: 2 } as const;
     return [...byKey.values()].sort((a, b) => order[a.kind] - order[b.kind] || a.label.localeCompare(b.label));
   }, [archivesByProject, labelOf, ownership, projects, sortedSessions, spaceArchives, t]);

@@ -1,15 +1,10 @@
 import React from 'react';
 
 import { Icon } from '@/components/icon/Icon';
-import { useI18n, type I18nKey } from '@/lib/i18n';
-import { useNodeMark, type NodeMark, type NodeReach } from '@/lib/locations/nodes-store';
+import { useI18n } from '@/lib/i18n';
+import { useNodeMark, type NodeMark } from '@/lib/locations/nodes-store';
 import { cn } from '@/lib/utils';
-
-const REACH_TEXT = {
-  unreachable: 'sessions.sidebar.machines.reach.unreachable',
-  needs_update: 'sessions.sidebar.machines.reach.needsUpdate',
-  refused: 'sessions.sidebar.machines.reach.refused',
-} satisfies Record<Exclude<NodeReach, 'online' | 'checking'>, I18nKey>;
+import { REACH_TEXT } from './useMachineActionUnavailable';
 
 type MachineLine = { tone: 'warning' | 'error'; text: string };
 

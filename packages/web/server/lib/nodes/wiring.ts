@@ -302,7 +302,8 @@ export function createMachinesRuntime<Settings>({ dataDir, pendingWorkflowNodes,
     readProjects: async () => projectEntries((await readMachineSettings(readSettings)).projects),
     readRemotes: async (projectDirectory) => (await getRemotes(projectDirectory)).map((remote) => ({ name: remote.name, fetchUrl: remote.fetchUrl })),
     readDefaultBranch,
-    readWorktrees: async (projectDirectory) => (await getWorktrees(projectDirectory)).map((worktree) => ({ path: worktree.path ?? '', branch: worktree.branch })),
+    readWorktrees: async (projectDirectory) => (await getWorktrees(projectDirectory)).flatMap(({ path, branch, title, pinnedAt, pinList }) =>
+      path ? [{ path, branch, ...(title && { title }), ...(pinnedAt !== undefined && { pinnedAt }), ...(pinList && { pinList }) }] : []),
   });
   const hubProjects = cached<NodeProject[]>(HUB_PROJECTS_TTL_MS, projects);
   const delegations = createDelegations({ directory });

@@ -2,37 +2,43 @@ import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { useI18n } from '@/lib/i18n';
 import { nodeIdOfLocation } from '@/lib/locations/location';
+import { useReportedMachineSession } from '@/hooks/useReportedMachineSession';
+import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from '@/components/ui/context-menu';
+import type { SessionSidebarRow } from '../sessionSidebarRowModel';
 import { useNodesStore } from '@/lib/locations/nodes-store';
 import { openSessionOnMachine } from '@/lib/router/openSessionFromRoute';
-import type { RemoteSessionRef } from '@/lib/sessionFolders/remoteSessions';
 import { cn } from '@/lib/utils';
-import { resolveGlobalSessionDirectory, useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
+import { resolveGlobalSessionDirectory } from '@/stores/useGlobalSessionsStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { RowMarkTooltip } from './RowMarkTooltip';
 import { sessionTreeRowPaddingLeft } from './sessionTreeGeometry';
 
 type Props = {
-  remote: RemoteSessionRef;
-  depth: number;
+  row: Extract<SessionSidebarRow, { kind: 'remote-session' }>;
+  renderRow?: (row: SessionSidebarRow) => React.ReactNode;
   onOpened?: () => void;
 };
 
-export function RemoteSessionRow({ remote, depth, onOpened }: Props): React.ReactNode {
+export function RemoteSessionRow({ row, renderRow, onOpened }: Props): React.ReactNode {
+  const { remote, depth } = row;
   const { t } = useI18n();
   const machine = useNodesStore(React.useCallback((state) => {
     if (!remote.serverId) return null;
     for (const node of state.nodes.values()) if (node.serverId === remote.serverId) return node;
     return null;
   }, [remote.serverId]));
-  const cachedTitle = useGlobalSessionsStore((state) => {
-    const session = state.entityById.get(remote.id);
-    return machine && session && nodeIdOfLocation(resolveGlobalSessionDirectory(session)) === machine.id ? session.title : null;
-  });
+  const cached = useReportedMachineSession(remote.id, machine?.id, Boolean(renderRow) && machine?.reach === 'online');
   const selected = useSessionUIStore((state) => machine !== null && state.currentSessionId === remote.id
     && nodeIdOfLocation(state.currentSessionDirectory) === machine.id);
   const machineName = machine?.name || remote.machineName;
   const reachable = machine?.reach === 'online';
-  const title = cachedTitle || remote.title;
+  const title = cached?.title || remote.title;
+  if (cached && renderRow) return renderRow({
+    ...row, kind: 'session', node: { session: cached, children: [], worktree: null }, ownsWork: !cached.parentID,
+    projectId: null, ownerProjectId: null, groupDirectory: resolveGlobalSessionDirectory(cached), ownerKey: null, selectionScopeKey: null,
+    archived: Boolean(cached.time?.archived), renderContext: row.mixed ? 'mixed-compact' : 'project',
+    secondaryMeta: { place: 'machine', machineName },
+  });
   const machineLabel = t('sessions.sidebar.group.machineNamed', { machine: machineName });
   const status = reachable ? t('sessions.sidebar.machines.remoteOpen', { machine: machineName }) : t('sessions.sidebar.machines.remoteOffline', { machine: machineName });
   const open = (): void => {
@@ -41,7 +47,7 @@ export function RemoteSessionRow({ remote, depth, onOpened }: Props): React.Reac
   };
 
   return (
-    <div
+    <ContextMenu><ContextMenuTrigger render={<div />}
       role="button"
       tabIndex={0}
       aria-disabled={!reachable}
@@ -69,6 +75,11 @@ export function RemoteSessionRow({ remote, depth, onOpened }: Props): React.Reac
         {title}
       </span>
       {reachable ? null : <span className="min-w-0 max-w-[45%] flex-shrink truncate typography-micro text-muted-foreground">{status}</span>}
-    </div>
+    </ContextMenuTrigger>
+    <ContextMenuContent>
+      <div className="px-2 py-1 typography-meta text-muted-foreground">{status}</div>
+      {(['sessions.sidebar.session.menu.rename', 'sessions.sidebar.session.menu.pin', 'sessions.sidebar.session.work.markDone', 'sessions.sidebar.bulkActions.archive', 'sessions.sidebar.bulkActions.delete'] as const)
+        .map((key) => <ContextMenuItem key={key} disabled>{t(key)}</ContextMenuItem>)}
+    </ContextMenuContent></ContextMenu>
   );
 }

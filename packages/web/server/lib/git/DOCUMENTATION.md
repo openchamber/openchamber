@@ -397,8 +397,12 @@ reaches `createWorktree` as `input.createCommand` and replaces
 - Contributor-fork worktrees never use it: their population must run no
   repository hooks or content filters, which a command cannot promise.
 - The worktree's admin folder (`<common dir>/worktrees/<id>`) gets an
-  `openchamber-created-by-command` mark. `removeWorktree` passes git's second
-  `--force` for a locked worktree only when it carries the mark. The mark holds
+  `openchamber-created-by-command` mark. If the command left a Git lock,
+  a hard link records that specific lock. Removal lifts only the matching lock
+  and restores it if Git refuses. A replacement lock, or a lock from an older
+  installation whose ownership cannot be verified, stays in place. The checked
+  machine route requires a registered worktree and preserves uncommitted files
+  unless the caller explicitly confirms discarding them. The mark holds
   the path the command was given when the tool left a symlink there; removal
   deletes that symlink while it still names the removed worktree, so the name
   is free for the next worktree.

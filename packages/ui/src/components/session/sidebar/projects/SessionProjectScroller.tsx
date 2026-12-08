@@ -543,7 +543,7 @@ function SessionProjectScrollerComponent({ model, view, actions }: SessionProjec
     if (row.kind === 'search-show-more') return <SidebarSearchShowMore section={row.section} hidden={row.hidden} onShow={model.search?.showMore} />;
     if (row.kind === 'search-more') return <SidebarSearchMore onLoadMore={() => model.search?.loadMore(row.section)} />;
     if (row.kind === 'remote-session') {
-      return <RemoteSessionRow remote={row.remote} depth={row.depth} onOpened={view.mobileVariant ? () => actions.setSessionSwitcherOpen(false) : undefined} />;
+      return <RemoteSessionRow row={row} renderRow={renderRow} onOpened={view.mobileVariant ? () => actions.setSessionSwitcherOpen(false) : undefined} />;
     }
     if (row.kind === 'draft') {
       return <SessionDraftRow

@@ -189,7 +189,8 @@ export const finishBulkDoneWork = (
   alreadyDone: ReadonlySet<string>,
   archiveOnDone: boolean,
 ): Promise<FinishWorktreeWorkOutcome> | null => {
-  const project = useProjectsStore.getState().projects.find((entry) => entry.id === work.projectId);
+  const project = useProjectsStore.getState().projects.find((entry) => entry.id === work.projectId)
+    ?? (work.group.machine && work.group.worktree ? { id: work.projectId, path: work.group.worktree.projectDirectory } : null);
   if (!project) return null;
   const { group } = work;
   const sessions = collectWorkSessions(group.sessions);
@@ -197,7 +198,7 @@ export const finishBulkDoneWork = (
   if (worktree) {
     const title = bulkDoneWorkLabel(group);
     const archive = archiveOnDone && canArchiveWorktrees() && !isWorktreeRemoving(worktree.path);
-    return finishWorktreeWork({ sessions, worktree, project: { id: project.id, path: project.path }, title, archive, alreadyDone });
+    return finishWorktreeWork({ sessions, worktree, project: { id: project.id, path: worktree.projectDirectory }, title, archive, alreadyDone });
   }
   const directory = normalizePath(group.directory ?? null);
   if (group.space && directory) return finishSpaceWork({ sessions, spaceId: group.space.id, directory, projectId: project.id, alreadyDone });

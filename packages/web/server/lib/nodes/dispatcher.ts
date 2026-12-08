@@ -103,6 +103,7 @@ const REWRITTEN_ANSWERS: readonly { pattern: RegExp; paths: readonly AnswerPath[
   { pattern: /^\/api\/message-queue(?:\/|$)/, paths: [['session', 'directory'], ['sessions', '*', 'directory']] },
   { pattern: /^\/api\/git\/status\/batch$/, paths: [['directory']], lines: true },
   { pattern: /^\/api\/git\/(?:projects|project-worktrees)$/, paths: [['projects', '*', 'directory'], ['projects', '*', 'root'], ['projects', '*', 'worktrees', '*', 'path']] },
+  { pattern: /^\/api\/git\/worktrees\/archives$/, paths: [['path'], ['archives', '*', 'path']] },
   { pattern: /^\/api\/dev-servers$/, paths: [['servers', '*', 'directory']] },
   {
     pattern: /^\/api\/git\/integrate\/[a-z-]+$/,
