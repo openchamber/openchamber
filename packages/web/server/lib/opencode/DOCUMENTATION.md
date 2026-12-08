@@ -326,7 +326,7 @@ OpenCode 2 loads the user config, then `OPENCODE_CONFIG`, then project `opencode
 - `packages/web/server/lib/opencode/upgrade-capability.js`: authoritative upgrade ownership policy for the active OpenCode runtime. Bundled, external, and unresolved runtimes fail closed; only managed non-bundled runtimes delegate upgrades to OpenCode.
 - `packages/web/server/lib/agent-tool/runtime.js`: managed OpenCode custom-tool materialization, environment injection, same-machine authentication (loopback, or the bound address for a concrete bind), and fixed CLI action dispatch.
 - `packages/web/server/lib/opencode/managed-plugin-config.js`: the `OPENCODE_CONFIG_CONTENT` merge used only on the fallback path, when the user's own environment owns `OPENCODE_CONFIG`; it appends managed plugin directories, plugin-switch policies and permission rules.
-- `packages/web/server/lib/opencode/managed-config-file.js`: the managed OpenCode config layer — materializes the enabled OpenChamber plugins (agent tools, the limit failover reporter from `../limit-failover/` while a fallback model or an account switch is set, the permission hook from `../permission-auto-accept/hook.ts`, always, and the session title prompt, always), writes the plugin-switch denials into `policies`, and publishes them in a file OpenCode watches.
+- `packages/web/server/lib/opencode/managed-config-file.js`: the managed OpenCode config layer — materializes the enabled OpenChamber plugins (agent tools, the limit failover reporter from `../limit-failover/` while a fallback model or an account switch is set, the permission hook from `../permission-auto-accept/hook.ts`, always, and the session title prompt, always), writes the plugin-switch denials into `policies`, and publishes them in a file OpenCode watches. When the user's own environment sets `OPENCODE_CONFIG` there is no such file and the lists travel in `OPENCODE_CONFIG_CONTENT`, fixed until OpenCode restarts; a refresh still rewrites the plugins, because OpenCode watches a local plugin's own files and reloads it, so a tool switch applies without a restart there too.
 - `packages/web/server/lib/opencode/plugin-switches.js`: OpenChamber's own record of the plugins switched off in its UI, stored under `<data-dir>/plugin-switches.json` and applied only to the managed OpenCode child.
 - `packages/web/server/lib/opencode/session-title-plugin.ts`: the plugin that gives OpenCode's hidden `title` agent OpenChamber's title style and names a session started with attached context alone from that context. See "Session title prompt" below.
 - `packages/web/server/lib/opencode/directory-canonicalization.ts`: the session-directory canonicalizer for the write paths (proxy create/move bodies, control-tool creates, worktree moves, workflow agent starts), active only while OpenCode shares this filesystem, and the proxy's `directory=` read rewrite. See "Why session-directory writes resolve and reads keep their spelling" above.
@@ -356,8 +356,10 @@ The managed config file also carries `permissions` a managed tool needs
 rules after the agent's, so a rule here adds to the user's rules and replaces
 none, and a session can allow what this layer denies. A user rule after ours
 (such as a project-wide allow-all) wins, which only puts the declaration back
-in that user's sessions. On the fallback path the same rules are merged into
-`OPENCODE_CONFIG_CONTENT` (`appendManagedPermissions`).
+in that user's sessions. On the fallback path the rules of every gated tool are
+merged into `OPENCODE_CONFIG_CONTENT` (`appendManagedPermissions`), whether
+the tool is on or not: that content is fixed until OpenCode restarts, while a
+tool switch rewrites the plugin and can add the tool later.
 - `packages/web/server/lib/opencode/model-discovery.ts`: bounded custom-provider `/models` discovery and optional models.dev enrichment. It accepts only http(s), does not follow redirects, filters transport headers, never returns credentials, and treats models.dev failure as unenriched success. Edit requests may name the provider so the host can fall back to a stored credential when the form leaves the key blank — the key from OpenCode's credential store or, failing that, the provider's stored config entry (`settings.apiKey`, else the first `env` variable name that is set in the server environment) — but only while the form's base URL still matches the saved one, so a changed URL never receives the stored credential; an explicitly entered replacement key wins. A model's declared `cost` travels with it in the shape a custom model stores (`input`, `output`, and an optional `cache` of `read` and `write`), read from `input`/`output` and from the `cacheRead`/`cache_read`/`cache.read` and `cacheWrite`/`cache_write`/`cache.write` spellings a gateway may choose.
 - `packages/web/server/lib/opencode/skill-routes.ts`: route registration for skill config CRUD, supporting files, and skills catalog scan/install flows.
 - `packages/web/server/lib/opencode/external-skill-switches.ts`: builds the skill-list response, with the switch that turns off `.claude` skills read from the managed OpenCode's launch environment, for the web route and the VS Code bridge alike.
@@ -1766,8 +1768,10 @@ under a running child.
 - Fallback: when the user's own environment already sets `OPENCODE_CONFIG`,
   OpenChamber does not take it over. It merges its plugin directories, the
   extensions' plugin folders among them, into `OPENCODE_CONFIG_CONTENT`
-  instead, and those installs keep the old behavior: a managed-tool toggle or
-  an extension change needs an OpenCode restart to take effect. The extension
+  instead, which is fixed until OpenCode restarts: an extension change needs an
+  OpenCode restart to take effect there. A managed-tool toggle does not, since
+  a refresh still rewrites the plugin files OpenCode watches, one write at a
+  time with the start's own. The extension
   card then says so and offers "Add to global config" (`guests/DOCUMENTATION.md`),
   which writes the folder into the user's global `opencode.json(c)` through
   `plugins.js` `addGlobalPluginEntry`; OpenCode watches that file, so the

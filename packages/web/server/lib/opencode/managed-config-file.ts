@@ -214,6 +214,7 @@ export const createManagedConfigRuntime = ({
         writeAgain = false;
         const targetDir = managedDir;
         const enabled = await materializeEnabledPlugins(targetDir);
+        if (!ownsConfigFile()) continue;
         await writeConfigFile(targetDir, enabled);
         const previous = writtenExtensionPlugins.get(targetDir);
         writtenExtensionPlugins.set(targetDir, enabled.extensionPlugins);
@@ -236,13 +237,13 @@ export const createManagedConfigRuntime = ({
       cancelPluginReload();
       return { ...childEnv, OPENCODE_CONFIG: path.join(instanceDir, MANAGED_CONFIG_FILE_NAME) };
     }
-    const enabled = await materializeEnabledPlugins(instanceDir);
+    const enabled = await mutateConfigFile(() => materializeEnabledPlugins(instanceDir));
     let content = env.OPENCODE_CONFIG_CONTENT;
     for (const directory of [...enabled.disabled, ...enabled.directories, ...enabled.extensionPlugins]) {
       content = appendManagedPlugin(content, directory, 'managed plugin');
     }
     if (enabled.policies.length > 0) content = appendManagedPolicies(content, enabled.policies);
-    if (enabled.permissions.length > 0) content = appendManagedPermissions(content, enabled.permissions);
+    if (agentToolRuntime) content = appendManagedPermissions(content, managedPermissionRules({ includeControl: true, includeWorkflow: true }));
     content = appendManagedSkills(content, enabled.skills);
     for (const [name, command] of Object.entries(enabled.commands)) content = appendManagedCommand(content, name, command);
     return { ...childEnv, OPENCODE_CONFIG_CONTENT: content };
@@ -303,9 +304,8 @@ export const createManagedConfigRuntime = ({
 
   const refreshManagedConfigFile = async () => {
     await externalBridge?.syncBridge().catch(() => {});
-    if (!ownsConfigFile()) return { updated: false, reason: 'external-config' };
     await writeLatestConfigFile();
-    return { updated: true };
+    return ownsConfigFile() ? { updated: true } : { updated: false, reason: 'external-config' };
   };
 
   return {

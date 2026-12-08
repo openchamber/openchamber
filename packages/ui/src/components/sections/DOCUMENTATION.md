@@ -1135,7 +1135,6 @@ that deletes the tunnels the page never read.
 - Walkthrough models exclude only an explicit lack of structured output; missing metadata keeps a model eligible because the catalog omits capabilities for working models.
 - A memory-organizing model missing from the catalog stays named. A removed browser-provider extension shows the built-in provider because the server already falls back to it.
 - Memory refresh follows the persisted setting write; refreshing on the optimistic toggle can read the earlier disabled state and leave the tab hidden.
-- OpenChamber Tools shows a restart hint only when the connected server's plugin delivery is `restart`. The same catalog read that supplies browser providers reports this mode even with no extensions installed. The mode is shared by both kinds of managed plugin, so tool settings use it without adding another setting or inferring config ownership on the client. VS Code does not render the section.
 - Compaction rollback restores only fields untouched by newer writes. Hand-written values outside the offered steps stay selectable so the saved choice remains visible.
 - Retention fields remain editable with automatic cleanup off because manual cleanup uses them too. The In work block never includes archived sessions.
 - Message-search status reads continue beyond an initially settled answer after a switch because the debounced save can start indexing later.

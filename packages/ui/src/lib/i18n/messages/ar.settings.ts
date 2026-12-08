@@ -1268,7 +1268,6 @@ export const settingsDict = {
   'settings.openchamber.spaces.idleStop.resetAria': 'إعادة التعيين إلى 4 ساعات',
   'settings.openchamber.spaces.idleStop.loadFailed': 'تعذّر تحميل هذا الإعداد.',
   'settings.openchamber.tools.title': 'أدوات OpenChamber',
-  'settings.openchamber.tools.restartHint': 'أعِد تشغيل خادم OpenChamber بعد تفعيل الأدوات أو تعطيلها.',
   'settings.openchamber.tools.field.agentControlTool': 'أداة التحكم بالوكيل',
   'settings.openchamber.tools.field.agentControlToolAria': 'تفعيل أداة التحكم بالوكيل',
   "settings.openchamber.tools.field.agentControlToolSummary": "إنشاء الجلسات وأشجار العمل وتوجيهها، دون حذفها أبدًا.",

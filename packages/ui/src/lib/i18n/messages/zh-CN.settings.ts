@@ -1236,7 +1236,6 @@ export const settingsDict = {
   'settings.openchamber.spaces.idleStop.resetAria': '恢复为 4 小时',
   'settings.openchamber.spaces.idleStop.loadFailed': '无法加载此设置。',
   'settings.openchamber.tools.title': 'OpenChamber 工具',
-  'settings.openchamber.tools.restartHint': '启用或停用工具后，请重启 OpenChamber 服务器。',
   'settings.openchamber.tools.field.agentControlTool': '智能体控制工具',
   'settings.openchamber.tools.field.agentControlToolAria': '启用智能体控制工具',
   "settings.openchamber.tools.field.agentControlToolSummary": "创建并驱动会话和工作树，但不会删除它们。",
