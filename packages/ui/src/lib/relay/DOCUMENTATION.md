@@ -67,6 +67,10 @@ Auth failures, a duplicate-client eviction, and the limit refusal also occur tra
 
 While the page is offline or hidden, recovery arrives through the `online` and `visibilitychange` events, so probing a dead network on the normal schedule only burns attempts. The longer cap holds the timed retry until that wake.
 
+### Why reopening the app starts the backoff over
+
+Failures from the background say little about the network the user came back to, and Android blocks a backgrounded app's network, so they pile up on every longer absence. Resetting only on a healthy channel left the first failed attempt after a return waiting up to 30 s. The wake listeners stay on until a channel is established, so a return in the middle of an attempt counts too. The wait still grows back to the cap, so a relay or host that is down is not hammered; an `online` wake keeps the count, because a flapping network fires it repeatedly.
+
 ### Why the pong deadline is a separate one-shot timer
 
 A pong wait that shares the ping interval is only noticed on the next cycle. A dedicated deadline catches a dead socket roughly `pingTimeoutMs` after an unanswered ping, and any received frame clears it.
