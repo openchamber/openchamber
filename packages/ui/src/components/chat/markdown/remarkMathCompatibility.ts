@@ -190,13 +190,37 @@ const tokenizeBackslashMath: Tokenizer = function (effects, ok, nok) {
   return start;
 };
 
+const CURRENCY_PREFIX_CODES =
+  'US|HK|AU|CA|NZ|SG|NT|TW|MX|AR|CL|CO|RD|TT|EC|JM|BZ|FJ|KY|BM|BB|BS|BN|GY|LR|NA|SR|WS|SB|ZW'
+  + '|USD|HKD|AUD|CAD|NZD|SGD|TWD|MXN|ARS|CLP|COP|BRL|XCD|JMD|BZD|FJD|KYD|BMD|BBD|BSD|BND|GYD|LRD|NAD|SRD|WST|SBD|TTD';
+const AMOUNT_CURRENCY_SUFFIX_RE = new RegExp(`(?:^|[^A-Za-z0-9])\\d[\\d.,]*\\s+(?:${CURRENCY_PREFIX_CODES})$`);
+const SPACED_CURRENCY_SUFFIX_RE = new RegExp(`(?:^|[^A-Za-z0-9\\\\])(?:${CURRENCY_PREFIX_CODES}|R|A|C)$`);
+
+const spaceThenDigit: Construct = {
+  partial: true,
+  tokenize(effects, ok, nok) {
+    let sawSpace = false;
+    return step;
+    function step(code: Code): State | undefined {
+      if (code === 32 || code === 160 || code === -1 || code === -2) {
+        sawSpace = true;
+        effects.consume(code);
+        return step;
+      }
+      return sawSpace && code !== null && code >= 48 && code <= 57 ? ok(code) : nok(code);
+    }
+  },
+};
+
 const tokenizeDollarMath: Tokenizer = function (effects, ok, nok) {
   const previous = this.previous;
   const angleConstructs = this.parser.constructs.text[60];
   let value = '';
   return start;
   function start(code: number | null) {
-    if (previous !== null && previous >= 48 && previous <= 57) return nok(code);
+    if (previous !== null && ((previous >= 48 && previous <= 57)
+      || (previous >= 65 && previous <= 90)
+      || (previous >= 97 && previous <= 122))) return nok(code);
     effects.enter('ocMath');
     effects.consume(code);
     return inside;
@@ -208,7 +232,8 @@ const tokenizeDollarMath: Tokenizer = function (effects, ok, nok) {
     if (!value && /\s/.test(String.fromCharCode(code))) return nok(code);
     if (code === 36) {
       if (!value || /^\s|\s$/.test(value) || /^[\d.,\s]+$/.test(value)
-        || /^\d[\d.,]*(?:[;:]|\s+(?:and|to)\b)/.test(value)) return nok(code);
+        || /^\d[\d.,]*(?:[;:]|\s+(?:and|to)\b)/.test(value)
+        || AMOUNT_CURRENCY_SUFFIX_RE.test(value)) return nok(code);
       effects.consume(code);
       return after;
     }
@@ -220,8 +245,15 @@ const tokenizeDollarMath: Tokenizer = function (effects, ok, nok) {
     effects.consume(code);
     return inside;
   }
-  function after(code: number | null) {
+  function after(code: number | null): State | undefined {
     if (code !== null && code >= 48 && code <= 57) return nok(code);
+    if (value.length > 1 && SPACED_CURRENCY_SUFFIX_RE.test(value)
+      && (code === 32 || code === 160 || code === -1 || code === -2)) {
+      return effects.check(spaceThenDigit, nok, done)(code);
+    }
+    return done(code);
+  }
+  function done(code: Code) {
     effects.exit('ocMath');
     return ok(code);
   }
@@ -277,8 +309,11 @@ function dollarMathIsFormula(node: InlineMath | MathNode, source: string): boole
   if (start === undefined || end === undefined) return true;
   const raw = source.slice(start, end);
   if (!raw.startsWith('$') || raw.startsWith('$$')) return true;
-  return !/^[\d.,\s]+$/.test(node.value)
+  return !(start > 0 && /[A-Za-z0-9]/.test(source.slice(start - 1, start)))
+    && !/^[\d.,\s]+$/.test(node.value)
     && !/^\s|\s$/.test(node.value)
+    && !AMOUNT_CURRENCY_SUFFIX_RE.test(node.value)
+    && !(node.value.length > 1 && SPACED_CURRENCY_SUFFIX_RE.test(node.value) && /^[ \t\u00a0]+\d/.test(source.slice(end)))
     && !/\d/.test(source.slice(end, end + 1));
 }
 
