@@ -577,8 +577,10 @@ describe("GitHub PR status cache ownership", () => {
 
   test("throttles repeated non-forced refreshes after a failure", async () => {
     let requestCount = 0
+    const retry = deferred<ChangeRequestStatus>()
     const loadStatus = async (): Promise<ChangeRequestStatus> => {
       requestCount += 1
+      if (requestCount > 1) return retry.promise
       throw new Error("GitHub rate limited")
     }
     const key = getGitHubPrStatusKey("/repo", "main", "origin")
@@ -590,6 +592,11 @@ describe("GitHub PR status cache ownership", () => {
 
     expect(requestCount).toBe(1)
     expect(useGitHubPrStatusStore.getState().entries[key]?.error).toBe("GitHub rate limited")
+    const refresh = useGitHubPrStatusStore.getState().refresh(key, { force: true, silent: true })
+    expect(useGitHubPrStatusStore.getState().entries[key]?.error).toBe("GitHub rate limited")
+    retry.resolve(loadedStatus())
+    await refresh
+    expect(useGitHubPrStatusStore.getState().entries[key]?.error).toBeNull()
   })
 
   test("does not throttle replacement params when a queued request becomes stale", async () => {

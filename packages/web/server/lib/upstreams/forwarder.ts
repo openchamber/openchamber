@@ -193,6 +193,7 @@ interface ForwardTarget {
 
 interface UpstreamAnswer {
   statusCode: number;
+  credentialAccepted?: boolean;
   headers: IncomingHttpHeaders;
   body: Readable;
 }
@@ -338,7 +339,7 @@ export function createUpstreamForwarder({ connections = null, requester = null, 
       finish('done');
       return;
     }
-    if (upstream.statusCode === 401) {
+    if (upstream.statusCode === 401 && !upstream.credentialAccepted) {
       upstream.body.resume();
       upstream.body.on('end', () => finish('unauthorized'));
       upstream.body.on('error', () => finish('unauthorized'));
@@ -429,9 +430,15 @@ export function createUpstreamForwarder({ connections = null, requester = null, 
     }
     const body = replaced ?? (hasBody(req) ? req : null);
     const { finish, fail } = settleOnce<ForwardOutcome>(resolve, reject);
-    sender.request(id, { method: req.method ?? 'GET', path: `${innerPath}${search}`, headers, body }).then((answer) => {
-      deliver({ statusCode: answer.status, headers: answer.headers, body: answer.body }, res, innerPath, options, finish, fail);
-    }, (error) => {
+    sender.request(id, { method: req.method ?? 'GET', path: `${innerPath}${search}`, headers, body }).then(async (answer) => {
+      try {
+        const credentialAccepted = answer.status === 401 && Boolean(await auth.accepts?.(id, credential));
+        deliver({ statusCode: answer.status, headers: answer.headers, body: answer.body, credentialAccepted }, res, innerPath, options, finish, fail);
+      } catch (error) {
+        answer.body.destroy();
+        throw error;
+      }
+    }).catch((error) => {
       if (res.destroyed) {
         finish('done');
         return;

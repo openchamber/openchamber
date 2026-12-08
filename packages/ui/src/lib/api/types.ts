@@ -1542,15 +1542,15 @@ export interface SourceControlAPI extends SourceControlBranchWrites, SourceContr
   resetRepositoryBinding(intent: SourceControlRepositoryBindingResetIntent): Promise<SourceControlBindingRead>;
   repositoryProviderBindingMutate(input: SourceControlProviderBindingMutation): Promise<SourceControlBindingRead>;
   authInstances(): Promise<SourceControlIdentity[]>;
-  capabilities(identity: SourceControlIdentity): Promise<SourceControlCapabilities>;
-  authStatus(identity: SourceControlIdentity): Promise<SourceControlAuthStatus>;
+  capabilities(identity: SourceControlIdentity, directory?: string): Promise<SourceControlCapabilities>;
+  authStatus(identity: SourceControlIdentity, directory?: string): Promise<SourceControlAuthStatus>;
   authStart(identity: SourceControlIdentity): Promise<SourceControlDeviceFlowStart>;
   authComplete(identity: SourceControlIdentity, flowId: string): Promise<SourceControlDeviceFlowComplete>;
   authSetToken(identity: SourceControlIdentity, token: string, options?: { username?: string }): Promise<SourceControlAuthStatus>;
   authSetSshUrl(identity: SourceControlIdentity, sshUrl: string | null): Promise<{ sshUrl: string | null }>;
   setInstanceAliases(identity: SourceControlIdentity, aliases: string[]): Promise<{ aliases: string[] }>;
   authDisconnect(identity: SourceControlIdentity, accountId: string): Promise<{ removed: boolean }>;
-  authActivate(identity: SourceControlIdentity, accountId: string): Promise<SourceControlAuthStatus>;
+  authActivate(identity: SourceControlIdentity, accountId: string, directory?: string): Promise<SourceControlAuthStatus>;
   authSetCliDisabled(identity: SourceControlIdentity, disabled: boolean): Promise<{ disabled: boolean }>;
 
   changeRequestStatus(

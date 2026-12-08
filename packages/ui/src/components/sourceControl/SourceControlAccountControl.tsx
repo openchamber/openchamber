@@ -11,6 +11,7 @@ import {
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import type { SourceControlAuthAccount, SourceControlAuthStatus, SourceControlIdentity } from '@/lib/api/types';
 import { useI18n } from '@/lib/i18n';
+import { nodeIdOfLocation } from '@/lib/locations/location';
 import { cn } from '@/lib/utils';
 import { getManagedCredentialSourceLabelKey } from '@/lib/source-control/identity';
 import { useSourceControlProvider } from '@/lib/source-control/providers/registry';
@@ -26,13 +27,16 @@ const AVATAR_CLASS = 'flex h-6 w-6 items-center justify-center overflow-hidden r
  * nothing while that host is disconnected — connecting happens in Settings →
  * Integrations.
  */
-export const SourceControlAccountControl: React.FC<{ className?: string; identity: SourceControlIdentity }> = ({
+export const SourceControlAccountControl: React.FC<{ className?: string; identity: SourceControlIdentity; directory?: string }> = ({
   className,
   identity,
+  directory,
 }) => {
   const { t } = useI18n();
   const { sourceControl } = useRuntimeAPIs();
-  const entry = useSourceControlAuthEntry(identity);
+  const scope = nodeIdOfLocation(directory) ? directory : undefined;
+  const scopedIdentity = React.useMemo(() => ({ ...identity, directory: scope }), [identity, scope]);
+  const entry = useSourceControlAuthEntry(scopedIdentity);
   const descriptor = useSourceControlProvider(identity.provider);
   const provider = descriptor.label;
   const status: SourceControlAuthStatus | null = entry?.status ?? null;
@@ -43,13 +47,13 @@ export const SourceControlAccountControl: React.FC<{ className?: string; identit
     if (!accountId || isSwitching) return;
     setIsSwitching(true);
     try {
-      setStatus(identity, await sourceControl.authActivate(identity, accountId));
+      setStatus(scopedIdentity, await sourceControl.authActivate(identity, accountId, scope));
     } catch (error) {
       console.error('Failed to switch source control account:', error);
     } finally {
       setIsSwitching(false);
     }
-  }, [identity, isSwitching, setStatus, sourceControl]);
+  }, [identity, isSwitching, scope, scopedIdentity, setStatus, sourceControl]);
 
   if (status?.status !== 'connected') {
     return null;

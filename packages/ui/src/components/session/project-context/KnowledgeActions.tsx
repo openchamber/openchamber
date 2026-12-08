@@ -9,6 +9,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from '@/components/ui/context-menu';
 import { useI18n } from '@/lib/i18n';
+import { usePinAttachLabel } from './useSessionKnowledgePins';
 import { cn } from '@/lib/utils';
 import { KNOWLEDGE_ICON_BUTTON_CLASS, useKnowledgeRevealClass } from './knowledgeRowStyle';
 
@@ -20,9 +21,10 @@ export const KnowledgePinToggle: React.FC<{
   const { t } = useI18n();
   const hoverReveal = useKnowledgeRevealClass();
   const reveal = alwaysVisible ? '' : hoverReveal;
+  const attach = usePinAttachLabel();
   const label = pinned
     ? t('rightSidebar.contextNotesTodo.pin.detach')
-    : t('rightSidebar.contextNotesTodo.pin.attach');
+    : attach;
   return (
     <button
       type="button"

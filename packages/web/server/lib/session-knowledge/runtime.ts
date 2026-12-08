@@ -14,10 +14,15 @@ import type {
   SessionPins,
 } from './contracts.js';
 import { hasMessage, isNonEmptyString, isOpenChamberMetadata, isSessionMetadata, isStoredPins } from './guards.js';
+import { z } from 'zod';
+import type { PinCopy } from './contracts.js';
+
 import { UI_BLOCKS_GUIDANCE } from './ui-blocks-guidance.js';
 import { LEAD_GUIDANCE, leadBriefEntry } from '../session-lead/guidance.js';
 import { readLead } from '../session-lead/metadata.js';
+import { createKeyedSerializer } from '../fs/text-write.js';
 
+const pinCopies = z.array(z.object({ kind: z.enum(['note', 'plan']), id: z.string(), body: z.string(), title: z.string() }));
 const PINS_METADATA_KEY = 'project_context_pins';
 
 export const KNOWLEDGE_ENTRY_KEYS = {
@@ -301,7 +306,8 @@ export const createSessionKnowledgeRuntime = (dependencies: SessionKnowledgeDepe
     const metadata = isSessionMetadata(session?.metadata) ? session.metadata : {};
     const openchamber = isOpenChamberMetadata(metadata.openchamber) ? metadata.openchamber : {};
     const pins = isStoredPins(openchamber[PINS_METADATA_KEY]) ? openchamber[PINS_METADATA_KEY] : {};
-    return {
+    const copies = pinCopies.safeParse(pins.copies);
+    const result: SessionPins = {
       notes: Array.isArray(pins.notes)
         ? [...new Set(pins.notes.filter(isNonEmptyString).map((entry) => entry.trim()))]
         : [],
@@ -309,6 +315,8 @@ export const createSessionKnowledgeRuntime = (dependencies: SessionKnowledgeDepe
         ? [...new Set(pins.plans.filter(isNonEmptyString).map((entry) => entry.trim()))]
         : [],
     };
+    if (copies.success) result.copies = copies.data;
+    return result;
   };
 
   const collect = async (directory: string, pins: SessionPins | null = { notes: [], plans: [] }) => {
@@ -340,6 +348,10 @@ export const createSessionKnowledgeRuntime = (dependencies: SessionKnowledgeDepe
       }
     }
 
+    for (const copy of pins?.copies ?? []) {
+      if (copy.kind === 'note') notes?.push({ ...copy, createdAt: 0 });
+      else plans?.push(copy);
+    }
     const toolHost = await Promise.resolve(isToolHost(directory)).catch(() => null);
     const hasTools = toolHost === true;
 
@@ -424,7 +436,13 @@ export const createSessionKnowledgeRuntime = (dependencies: SessionKnowledgeDepe
 
   const collectSummaryForSession = async (sessionId: string, directory: string) => {
     const session = await readStoredSession(sessionId).catch(() => null);
-    return collectSummary(directory, readPins(session));
+    const pins = readPins(session);
+    const summary = await collectSummary(directory, pins);
+    for (const copy of pins.copies ?? []) {
+      if (copy.kind === 'note') summary.notes.push({ id: copy.id, body: copy.body });
+      else summary.plans.push({ id: copy.id, title: copy.title });
+    }
+    return summary;
   };
 
   const syncOnce = async (sessionId: string, directory: string, responseStyleInstruction?: string | null) => {
@@ -479,18 +497,26 @@ export const createSessionKnowledgeRuntime = (dependencies: SessionKnowledgeDepe
     });
   };
 
-  const setPin = async (sessionId: string, directory: string, kind: 'note' | 'plan', id: string, pinned: boolean): Promise<SessionPins> => {
+  const serializePin = createKeyedSerializer();
+  const setPin = (sessionId: string, directory: string, kind: 'note' | 'plan', id: string, pinned: boolean, copy?: Pick<PinCopy, 'body' | 'title'>): Promise<SessionPins> => serializePin(sessionId, async () => {
     const { persistSessionMetadata } = requireMetadataStore();
     const pins = readPins(await readStoredSession(sessionId));
     const key = kind === 'note' ? 'notes' : 'plans';
     const next = new Set(pins[key]);
-    if (pinned) next.add(id);
+    if (pinned && !copy) next.add(id);
     else next.delete(id);
+    const copies = pins.copies?.filter((item) => item.id !== id || item.kind !== kind) ?? [];
+    if (pinned && copy) copies.push({ ...copy, id, kind });
+    const stored = { ...pins, [key]: [...next] };
+    if (copies.length || pins.copies) stored.copies = copies;
     await persistSessionMetadata(sessionId, directory, {
-      openchamber: { [PINS_METADATA_KEY]: { ...pins, [key]: [...next] } },
+      openchamber: { [PINS_METADATA_KEY]: stored },
     });
-    return { ...pins, [key]: [...next] };
-  };
+    return {
+      notes: [...stored.notes, ...copies.filter((item) => item.kind === 'note').map((item) => item.id)],
+      plans: [...stored.plans, ...copies.filter((item) => item.kind === 'plan').map((item) => item.id)],
+    };
+  });
 
   return {
     collect,

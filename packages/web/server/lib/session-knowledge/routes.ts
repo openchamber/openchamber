@@ -55,7 +55,9 @@ export const registerSessionKnowledgeRoutes = (app: Application, dependencies: S
       return res.status(400).json({ error: 'sessionId, directory, kind, id and pinned are required' });
     }
     try {
-      return res.json({ pins: await sessionKnowledgeRuntime.setPin(sessionId, directory, kind, id, body.pinned) });
+      const copy = z.object({ body: z.string(), title: z.string() }).optional().safeParse(body.copy);
+      if (!copy.success) return res.status(400).json({ error: 'Invalid pin copy' });
+      return res.json({ pins: await sessionKnowledgeRuntime.setPin(sessionId, directory, kind, id, body.pinned, copy.data) });
     } catch (error) {
       return res.status(500).json({ error: (hasMessage(error) ? error.message : undefined) ?? 'Unable to update pin' });
     }

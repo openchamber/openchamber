@@ -7,6 +7,10 @@ frames, file tree, project-action controls and extension hosts. The tab store,
 its scopes and seeding belong to `stores/DOCUMENTATION.md`
 (`useSessionTabsStore`); surface implementations own their content and editors.
 
+## Project knowledge on a machine
+
+Project knowledge in a machine session uses the same Git identity match as the session's project icon. The hub reads and writes the matched project's notes, todos and plans in its existing store. The machine keeps its own knowledge; opening its session in the hub does not copy or overwrite either store.
+
 ## Context panel file tab menu
 
 The menu of a file tab in `ContextPanel.tsx` acts on the right-clicked tab,

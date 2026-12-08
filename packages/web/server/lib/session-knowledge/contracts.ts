@@ -37,7 +37,10 @@ export interface MemoryIndexMeasurement {
 export interface SessionPins {
   notes: string[];
   plans: string[];
+  copies?: PinCopy[];
 }
+
+export interface PinCopy { kind: 'note' | 'plan'; id: string; body: string; title: string }
 
 export interface Checkout {
   directory: string;
@@ -139,6 +142,7 @@ export interface OpenChamberMetadata {
 }
 
 export interface StoredPins {
+  copies?: unknown;
   notes?: unknown;
   plans?: unknown;
 }

@@ -436,6 +436,21 @@ describe('policy', () => {
 });
 
 describe('credentials and answers', () => {
+  it('preserves a provider refusal and reports a revoked hub credential separately', async () => {
+    const refusal = { status: 401, headers: { 'content-type': 'application/json' }, body: '{"error":"GitHub account is unavailable"}' };
+    const path = `/api/source-control/github/pr/status?directory=${key('/repo')}`;
+    try {
+      machine.answer = (req) => req.url === '/api/openchamber/node/status' ? null : refusal;
+      const provider = await send(path);
+      expect(provider.status).toBe(401);
+      expect(provider.json().error).toBe('GitHub account is unavailable');
+      machine.answer = () => refusal;
+      const revoked = await send(path);
+      expect(revoked.json().code).toBe('node_refused');
+    } finally {
+      machine.answer = null;
+    }
+  });
   const directory = `directory=${encodeURIComponent(key('/a'))}`;
 
   it('sends the hub\'s bearer and never the user\'s credentials', async () => {
@@ -611,6 +626,7 @@ describe('bodies', () => {
 
   const ARRAY_FIELDS = new Set(['paths', 'directories', 'files', 'stageFiles']);
   const PATHNAMES = [
+    'POST /api/session-knowledge/pin', 'POST /api/session-knowledge/sync',
     'POST /api/session', 'POST /api/session/ses_1/fork', 'POST /api/session/ses_1/prompt', 'POST /api/session/ses_1/command', 'POST /api/session/ses_1/move', 'POST /api/terminal/create', 'POST /api/terminal/force-kill', 'POST /api/terminal/term_1/restart',
     'POST /api/message-queue/sessions/ses_1/items', 'POST /api/openchamber/sessions/ses_1/send', 'POST /api/openchamber/sessions/ses_1/fork',
     'POST /api/fs/write', 'POST /api/fs/create', 'POST /api/fs/mkdir', 'POST /api/fs/delete',

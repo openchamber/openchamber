@@ -21,6 +21,7 @@ const route = (method: string, pattern: RegExp, fields: readonly string[]): Body
 
 export const BODY_PATH_FIELDS: readonly BodyPathRoute[] = Object.freeze([
   route('POST', /^\/api\/session$/, SESSION_LOCATION_FIELDS),
+  route('POST', /^\/api\/session-knowledge\/(?:pin|sync)$/, DIRECTORY_FIELD),
   route('POST', /^\/api\/session\/[^/]+\/fork$/, SESSION_LOCATION_FIELDS),
   route('POST', /^\/api\/session\/[^/]+\/move$/, DIRECTORY_FIELD),
   route('POST', /^\/api\/openchamber\/sessions\/[^/]+\/(?:send|fork)$/, DIRECTORY_FIELD),

@@ -328,7 +328,7 @@ export function createMachinesRuntime<Settings>({ dataDir, pendingWorkflowNodes,
       tokenOf: host.tokenOf,
       want: host.want,
       requester: {
-        request: (nodeId, request) => host.request(nodeId, request.method === 'GET' && /^\/api\/(?:version|session\/[^/?]+(?:\/(?:message|inbox))?)(?:\?|$)/.test(request.path)
+        request: (nodeId, request) => host.request(nodeId, request.method === 'GET' && /^\/api\/(?:openchamber\/node\/status|version|session\/[^/?]+(?:\/(?:message|inbox))?)(?:\?|$)/.test(request.path)
           ? { ...request, timeoutMs: NODE_SESSION_READ_TIMEOUT_MS } : request),
         hostFor: host.hostOf,
         close: () => undefined,

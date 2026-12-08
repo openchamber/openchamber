@@ -82,6 +82,7 @@ import type {
 } from '@openchamber/ui/lib/api/types';
 import { SourceControlInstanceAliasError, SourceControlInstanceOtherProviderError } from '@openchamber/ui/lib/api/types';
 import { runtimeFetch } from '@openchamber/ui/lib/runtime-fetch';
+import { boundReadQuery, machineScopeQuery } from './source-control-queries';
 import { branchWriteFlags, createItemWrites, writeFlags } from './source-control-item-writes';
 import type { RuntimeFetchOptions } from '@openchamber/ui/lib/runtime-fetch';
 import { parseBindingResponse, resolveBindingReadiness } from '../../server/lib/source-control/binding-contract.js';
@@ -411,18 +412,6 @@ const request = async <TResult extends ErrorResponse | null>(
   return payload;
 };
 
-const boundReadQuery = (context: SourceControlReadContext): URLSearchParams => {
-  const query = new URLSearchParams({
-    directory: context.directory,
-    repositoryId: context.repositoryId,
-    accountId: context.accountId,
-    bindingRevision: String(context.bindingRevision),
-    primaryRemote: context.primaryRemote,
-  });
-  if (context.linked) query.set('linked', '1');
-  return query;
-};
-
 
 const parseIncompleteProjectIds = (ids: PageResult<never>['incompleteProjectIds']): string[] | undefined => {
   if (ids === undefined) return undefined;
@@ -437,11 +426,12 @@ export const post = <TResult extends ErrorResponse>(
   identity: SourceControlIdentity,
   path: string,
   body: PostBody,
+  query?: URLSearchParams,
 ): Promise<TResult> => request<TResult>(fetch, identity, path, {
   method: 'POST',
   headers: { 'Content-Type': 'application/json' },
   body: JSON.stringify(body),
-});
+}, query);
 
 export function mutationBody(
   payload: SourceControlMutationContext<SourceControlCreateMutationTarget>,
@@ -1222,8 +1212,8 @@ export const createWebSourceControlAPI = (options: WebSourceControlAPIOptions = 
       if (!response.ok) throw new Error(payload.error || response.statusText || 'Failed to list source control instances');
       return payload.instances.map(normalizeIdentity);
     },
-    capabilities: async (identity): Promise<SourceControlCapabilities> => {
-      const payload = await request<SourceControlCapabilities & ErrorResponse>(fetch, identity, '/capabilities');
+    capabilities: async (identity, directory): Promise<SourceControlCapabilities> => {
+      const payload = await request<SourceControlCapabilities & ErrorResponse>(fetch, identity, '/capabilities', {}, machineScopeQuery(directory));
       return {
         identity: normalizeIdentity(payload.identity),
         authentication: payload.authentication,
@@ -1239,9 +1229,9 @@ export const createWebSourceControlAPI = (options: WebSourceControlAPIOptions = 
         ci: payload.ci,
       };
     },
-    authStatus: async (identity) => {
+    authStatus: async (identity, directory) => {
       const normalized = normalizeIdentity(identity);
-      return parseProviderAuthStatus(await request<ProviderAuthStatusDTO & ErrorResponse>(fetch, normalized, '/auth/status'), normalized);
+      return parseProviderAuthStatus(await request<ProviderAuthStatusDTO & ErrorResponse>(fetch, normalized, '/auth/status', {}, machineScopeQuery(directory)), normalized);
     },
     authStart: async (identity): Promise<SourceControlDeviceFlowStart> => {
       const payload = await request<DeviceFlowStartDTO & ErrorResponse>(fetch, identity, '/auth/start', {
@@ -1330,9 +1320,9 @@ export const createWebSourceControlAPI = (options: WebSourceControlAPIOptions = 
       }
       return { removed: payload.removed };
     },
-    authActivate: async (identity, accountId) => {
+    authActivate: async (identity, accountId, directory) => {
       const normalized = normalizeIdentity(identity);
-      return parseProviderAuthStatus(await post<ProviderAuthStatusDTO & ErrorResponse>(fetch, normalized, '/auth/activate', { accountId }), normalized);
+      return parseProviderAuthStatus(await post<ProviderAuthStatusDTO & ErrorResponse>(fetch, normalized, '/auth/activate', { accountId }, machineScopeQuery(directory)), normalized);
     },
     authSetCliDisabled: async (identity, disabled) => {
       const normalized = normalizeIdentity(identity);

@@ -12,6 +12,9 @@ import type { ProjectRef } from '@/lib/projectContextApi';
 import { useI18n } from '@/lib/i18n';
 import { NodePlanView } from '@/components/views/NodePlanView';
 import { useViewedNodePlan } from '@/lib/viewedNodePlan';
+import { nodeIdOfLocation } from '@/lib/locations/location';
+import { useMachineHubProject } from './useMachineHubProject';
+import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 
 export const ProjectContextPanel: React.FC<{
   visible?: boolean;
@@ -23,11 +26,15 @@ export const ProjectContextPanel: React.FC<{
   const gitDirectories = useGitStore((state) => state.directories);
   const chatSessionDirectory = useSessionUIStore((state) => state.currentSessionDirectory);
 
-  const projectRef = useProjectContextOwner(chatSessionDirectory);
   const sessionId = useSessionUIStore((state) => state.currentSessionId);
   const plan = useViewedNodePlan((state) => state.plan);
 
   const projects = useProjectsStore((state) => state.projects);
+  const node = nodeIdOfLocation(chatSessionDirectory);
+  const projectID = useGlobalSessionsStore((state) => node && sessionId ? state.entityById.get(sessionId)?.projectID : null);
+  const hubRoot = useMachineHubProject(chatSessionDirectory, projectID);
+  const projectRef = useProjectContextOwner(hubRoot ?? chatSessionDirectory);
+  const executionDirectory = node ? chatSessionDirectory : projectRef?.path;
   const labeledProject = React.useMemo(
     () => (projectRef ? projects.find((project) => project.id === projectRef.id) ?? null : null),
     [projectRef, projects],
@@ -49,14 +56,15 @@ export const ProjectContextPanel: React.FC<{
     if (!projectRef || projectRef.id === CHAT_DRAFT_PROJECT_ID) {
       return false;
     }
-    return gitDirectories.get(projectRef.path)?.isGitRepo === true;
-  }, [gitDirectories, projectRef]);
+    return Boolean(executionDirectory && gitDirectories.get(executionDirectory)?.isGitRepo);
+  }, [executionDirectory, gitDirectories, projectRef]);
 
   if (plan && sessionId === plan.sessionId && chatSessionDirectory === plan.directory) return <NodePlanView plan={plan} />;
   return (
     <div className="h-full min-h-0 overflow-hidden bg-background">
       <ProjectNotesTodoPanel
         projectRef={projectRef}
+        executionDirectory={executionDirectory ?? undefined}
         visible={visible}
         projectLabel={projectLabel}
         canCreateWorktree={canCreateWorktree}

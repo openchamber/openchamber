@@ -77,7 +77,7 @@ import { runBackgroundNetworkTask } from '@/lib/background-network';
 import { normalizePath } from '@/lib/pathNormalization';
 import { countChangedFiles } from '@/lib/projectRepositories';
 import { sessionEvents } from '@/lib/sessionEvents';
-import { getSourceControlAuthKey, useSourceControlAuthStore } from '@/stores/useSourceControlAuthStore';
+import { getSourceControlAuthKey, hasConnectedSourceControlAccount, useSourceControlAuthStore } from '@/stores/useSourceControlAuthStore';
 import { useSourceControlProvider, useSourceControlProviders } from '@/lib/source-control/providers/registry';
 import type { SourceControlProviderDescriptor } from '@/lib/source-control/providers/descriptor';
 import { PROVIDER_FALLBACK_ICON, providerIconSrc, providerSpriteName } from '@/components/sourceControl/providerIconSprite';
@@ -254,10 +254,9 @@ export const ContextPanelRail: React.FC = () => {
   const providers = useSourceControlProviders();
   const defaultInstanceAuthChecked = useSourceControlAuthStore((state) => providers.some((descriptor) => (
     descriptor.instances.defaultInstance !== null
-    && state.entries[getSourceControlAuthKey({ provider: descriptor.id, instance: descriptor.instances.defaultInstance })]?.hasChecked === true
+    && state.entries[getSourceControlAuthKey({ provider: descriptor.id, instance: descriptor.instances.defaultInstance, directory: directoryKey || undefined })]?.hasChecked === true
   )));
-  const sourceControlConnected = useSourceControlAuthStore((state) => Object.values(state.entries)
-    .some((entry) => entry.status?.status === 'connected'));
+  const sourceControlConnected = useSourceControlAuthStore((state) => hasConnectedSourceControlAccount(state.entries, directoryKey || undefined));
   const repositoryProvider = useRepositoryHostProvider(directoryKey || null);
   const trackerDescriptor = useSourceControlProvider(repositoryProvider === 'none' ? null : repositoryProvider ?? providers[0]?.id);
   const changeRequestTerm = repositoryProvider === 'none' ? 'pullRequest' : trackerDescriptor.terminology.changeRequest;

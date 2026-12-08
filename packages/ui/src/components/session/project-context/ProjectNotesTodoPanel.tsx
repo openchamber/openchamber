@@ -38,6 +38,7 @@ const ROW_TOOLTIP_CLASS = 'transition-none data-[starting-style]:opacity-100 dat
 const PlanView = lazyWithChunkRecovery(() => import('@/components/views/PlanView').then((module) => ({ default: module.PlanView })));
 
 interface ProjectNotesTodoPanelProps {
+  executionDirectory?: string;
   projectRef: ProjectRef | null;
   visible?: boolean;
   projectLabel?: string | null;
@@ -54,6 +55,7 @@ const SPLIT_MIN_WIDTH = 1040;
 
 export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
   projectRef,
+  executionDirectory = projectRef?.path,
   visible = true,
   projectLabel,
   canCreateWorktree = false,
@@ -69,7 +71,7 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
     (state) => (projectContextId ? state.entries[projectContextId] : undefined) ?? EMPTY_PROJECT_CONTEXT_ENTRY,
   );
   const saveTodos = useProjectContextStore((state) => state.saveTodos);
-  const { pinnedNoteIds, pinnedPlanIds, togglePin: toggleSessionPin } = useSessionKnowledgePins();
+  const { pinnedNoteIds, pinnedPlanIds, togglePin: toggleSessionPin } = useSessionKnowledgePins(projectRef);
 
   const memoryEnabled = useUIStore((state) => (
     state.agentMemoryFeatureAvailable && state.agentMemoryToolEnabled
@@ -215,7 +217,7 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
     [globalMemory, globalViewedAt, projectMemory, projectViewedAt],
   );
 
-  const send = useProjectTodoSend({ projectRef, canCreateWorktree, onActionComplete });
+  const send = useProjectTodoSend({ directory: executionDirectory, canCreateWorktree, onActionComplete });
 
   React.useEffect(() => {
     if (!projectRef || !visible) {
@@ -551,7 +553,7 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
           }
         }}
         target={send.pendingSendTarget?.kind ?? 'session'}
-        projectDirectory={projectRef.path}
+        projectDirectory={executionDirectory ?? projectRef.path}
         submitting={send.isSubmitting}
         onConfirm={send.confirmSend}
       />

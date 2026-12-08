@@ -29,6 +29,7 @@ import { projectPathForCheckoutFolder } from '@/lib/worktrees/worktreePaths';
 import { normalizePath } from '@/lib/pathNormalization';
 import { resolveProjectForDirectory } from '@/lib/projectResolution';
 import { nodeIdOfLocation } from '@/lib/locations/location';
+import { createProjectIdFromPath } from '@/lib/projectId';
 
 const waitForWorktreeBootstrapIfEnabled = async (project: ProjectRef, directory: string): Promise<void> => {
   if (await getWorktreeSetupWaitEnabled(project)) {
@@ -287,7 +288,9 @@ export async function createWorktreeSessionForNewBranch(
 
     const kind = options?.kind ?? 'standard';
 
-    const projectRef = resolveProjectRef(projectDirectory);
+    const projectRef = nodeIdOfLocation(projectDirectory)
+      ? { id: createProjectIdFromPath(projectDirectory), path: projectDirectory }
+      : resolveProjectRef(projectDirectory);
     if (!projectRef) {
       throw new Error('Project is not registered in OpenChamber');
     }

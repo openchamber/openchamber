@@ -23,7 +23,7 @@ import { defaultSourceControlIdentities, gitRemoteOf, resolveSourceControlIdenti
 import { unknownProviderDescriptor, type SourceControlProviderDescriptor } from '@/lib/source-control/providers/descriptor';
 import { useSourceControlProvider, useSourceControlProviderRegistry, useSourceControlProviders } from '@/lib/source-control/providers/registry';
 import { useRepositoryUrlMatcher } from '@/lib/source-control/repositoryUrlMatcher';
-import { getSourceControlAuthKey, useSourceControlAuthStore } from '@/stores/useSourceControlAuthStore';
+import { getSourceControlAuthKey, hasConnectedSourceControlAccount, useSourceControlAuthStore } from '@/stores/useSourceControlAuthStore';
 import { useRepositoryBinding, useRepositoryBindings } from '@/lib/source-control/repository-binding';
 import { currentTrackerAccountId, useTrackerAuthStore } from '@/stores/useTrackerAuthStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
@@ -134,7 +134,7 @@ function useFolderReadStates(directories: readonly string[]): Array<{ directory:
             const binding = bindings[index];
             if (!binding || providersPending) return { directory, state: null };
             const hostPending = repositoryHostsOf(binding.read, knownIdentities, defaultIdentities)
-                .some((host) => !authEntries[getSourceControlAuthKey(host)]?.hasChecked);
+                .some((host) => !authEntries[getSourceControlAuthKey({ ...host, directory })]?.hasChecked);
             return { directory, state: pickReadContext(binding, hostPending, descriptors) };
         });
     }, [authEntries, bindings, descriptors, directories, knownIdentities, providersPending]);
@@ -179,7 +179,7 @@ export function useRepositoryHostProvider(directory: string | null): SourceContr
 export function useRepositoryReadContext(directory: string | null): SourceControlReadContext | 'missing' | null {
     const { binding, hosts, descriptors } = useRepositoryHosts(directory);
     const hostPending = useSourceControlAuthStore((state) => hosts
-        .some((host) => !state.entries[getSourceControlAuthKey(host)]?.hasChecked));
+        .some((host) => !state.entries[getSourceControlAuthKey({ ...host, directory: directory ?? undefined })]?.hasChecked));
     const providersPending = useProvidersPending();
     if (providersPending) return null;
     return pickReadContext(binding, hostPending, descriptors);
@@ -213,10 +213,9 @@ export function useRepositorySourceStatus(directory: string | null): ReferenceSo
     const { runtime } = useRuntimeAPIs();
     const context = useRepositoryReadContext(directory);
     const { hosts, defaultIdentities } = useRepositoryHosts(directory);
-    const anyConnected = useSourceControlAuthStore((state) => Object.values(state.entries)
-        .some((entry) => entry.status?.connected === true));
+    const anyConnected = useSourceControlAuthStore((state) => hasConnectedSourceControlAccount(state.entries, directory ?? undefined));
     const defaultChecked = useSourceControlAuthStore((state) => defaultIdentities
-        .some((identity) => state.entries[getSourceControlAuthKey(identity)]?.hasChecked));
+        .some((identity) => state.entries[getSourceControlAuthKey({ ...identity, directory: directory ?? undefined })]?.hasChecked));
     if (runtime.isVSCode) return 'unsupported';
     if (context !== 'missing') return 'ready';
     return hosts.length > 0 || (defaultChecked && !anyConnected) ? 'disconnected' : 'ready';

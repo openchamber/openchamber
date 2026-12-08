@@ -202,6 +202,15 @@ export function createNodeDispatcher({ nodes, sessions, project = (_, record) =>
         if (!token) throw new NodeError('node_refused', 'The hub holds no token for this machine');
         return { authorization: `Bearer ${token}` };
       },
+      accepts: async (nodeId, credential) => {
+        const answer = await nodes.requester.request(nodeId, {
+          method: 'GET', path: '/api/openchamber/node/status', headers: credential, body: null,
+        });
+        answer.body.resume();
+        if (answer.status === 401 || answer.status === 403) return false;
+        if (answer.status !== 200) throw new NodeError('node_unreachable', `The machine answered its status with ${answer.status}`);
+        return true;
+      },
       renew: async () => { throw new NodeError('node_refused', 'The machine no longer accepts the hub\'s token; add it again'); },
       close: () => undefined,
     },

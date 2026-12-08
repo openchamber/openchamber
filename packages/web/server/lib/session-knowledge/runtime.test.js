@@ -91,6 +91,20 @@ const pinnedStore = () => createMetadataStub({
   ses_a: { openchamber: { project_context_pins: PINS } },
 });
 
+test('a machine session includes the selected hub copies on send and drops them on unpin', async () => {
+  const instructionEntries = createEntriesStub();
+  const runtime = createRuntime({ ...createMetadataStub(), instructionEntries });
+  await runtime.setPin('ses_a', DIRECTORY, 'note', 'hub:n1', true, { title: '', body: 'Hub note' });
+  await runtime.setPin('ses_a', DIRECTORY, 'plan', 'hub:p1', true, { title: 'Hub plan', body: 'Only on the hub' });
+  await runtime.sync('ses_a', DIRECTORY);
+  expect(instructionEntries.held.get(PINNED)).toContain('Hub note');
+  expect(instructionEntries.held.get(PINNED)).toContain('Only on the hub');
+  expect(instructionEntries.held.get(PINNED)).not.toContain('Pinned note body.');
+  await runtime.setPin('ses_a', DIRECTORY, 'plan', 'hub:p1', false);
+  await runtime.sync('ses_a', DIRECTORY);
+  expect(instructionEntries.held.get(PINNED)).not.toContain('Only on the hub');
+});
+
 describe('writing the knowledge into a session', () => {
   test('only a managed local shell receives this installation’s heavy-run helper path', async () => {
     let managed = false;

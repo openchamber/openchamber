@@ -17,7 +17,7 @@ for (const [name, value] of Object.entries({
 
 type DirectoryDefaults = { agentName?: string; providerId: string; modelId: string; variant?: string | null };
 
-const projectRef = { id: 'project-1', path: '/repo' };
+const sessionDirectory = '/nodes/a1b2c3d4e5f6/repo';
 const worktreeDirectory = '/repo/.oc/worktrees/quiet-otter/app';
 
 let directoryDefaults: Record<string, DirectoryDefaults | null> = {};
@@ -103,7 +103,7 @@ const root = createRoot(host);
 let latest: Send | null = null;
 
 function Probe() {
-  latest = useProjectTodoSend({ projectRef, canCreateWorktree: true });
+  latest = useProjectTodoSend({ directory: sessionDirectory, canCreateWorktree: true });
   return null;
 }
 
@@ -173,6 +173,6 @@ test('a session in the project itself sends what the dialog shows', async () => 
   await send('session', capturedElsewhere({ model: false, variant: false, agent: false }));
 
   expect(resolvedDirectories).toEqual([]);
-  expect(createdSessions).toEqual(['/repo']);
+  expect(createdSessions).toEqual([sessionDirectory]);
   expect(sends).toEqual([{ providerID: 'other', modelID: 'stale-model', agent: 'build', variant: 'low' }]);
 });

@@ -3,11 +3,8 @@ import { Icon } from '@/components/icon/Icon';
 import { useThemeSystem } from '@/contexts/useThemeSystem';
 import { isChatDirectoryForHome } from '@/lib/chatDirectories';
 import { nodeIdOfLocation } from '@/lib/locations/location';
-import { machineProjectOfSession, useNodeMark } from '@/lib/locations/nodes-store';
-import { useMachineSessionEvidence } from '@/lib/locations/useMachineSessionEvidence';
-import { normalizePath } from '@/lib/pathNormalization';
 import { PROJECT_ICON_MAP, resolveProjectColor, ProjectIconImage } from '@/lib/projectMeta';
-import { matchSidebarHubProject } from '@/components/session/sidebar/list/machineProjects';
+import { useMachineHubProject } from './useMachineHubProject';
 import { resolveProjectForSessionDirectory } from '@/lib/projectResolution';
 import { useSpaceProjectDirectory } from '@/lib/spaces/spaces-store';
 import { cn } from '@/lib/utils';
@@ -24,16 +21,7 @@ export function SessionProjectIcon({ directory, projectID = null, className }: {
   const spaceProject = useSpaceProjectDirectory(directory);
   // A session on another machine has that machine's path; its checkout names the local project it belongs to.
   const nodeId = nodeIdOfLocation(directory);
-  const machineMark = useNodeMark(nodeId);
-  const machineEvidence = useMachineSessionEvidence(machineMark !== null);
-  const machineProject = React.useMemo(
-    () => machineProjectOfSession(machineMark, { directory, projectID }, machineEvidence),
-    [directory, machineEvidence, machineMark, projectID],
-  );
-  const machineHubProject = React.useMemo(
-    () => (machineProject ? matchSidebarHubProject(machineProject, new Set(projects.flatMap((entry) => normalizePath(entry.path) ?? []))) : null),
-    [machineProject, projects],
-  );
+  const machineHubProject = useMachineHubProject(directory, projectID);
   const anchorProject = spaceProject ?? machineHubProject;
   const isChat = isChatDirectoryForHome(directory, homeDirectory);
   const project = React.useMemo(

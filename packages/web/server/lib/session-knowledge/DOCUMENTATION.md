@@ -21,6 +21,11 @@ creates the session. `setPin` writes a merge patch of that one list, so the
 session's other metadata is left alone, and the next send writes the changed pin
 set into the instruction entries.
 
+An explicit pin from a hub project sends a copy of that one note or plan to the
+machine session. The copy belongs to session metadata, not the machine project:
+it remains available when the hub is offline. Unpinning removes it; pinning again
+captures the latest saved text.
+
 Directories beneath the managed `~/.config/openchamber/chats` root resolve to that root before project context and project memory are read. Every ordinary chat therefore shares one Chats knowledge owner instead of creating an unreachable context store for each dated session directory.
 
 ## Why the JSON parser sits on each route

@@ -64,7 +64,7 @@ describe('session knowledge routes', () => {
     expect((await request(app).post('/api/session-knowledge/pin').send({ ...pin, pinned: 'true' })).status).toBe(400);
     expect((await request(app).post('/api/session-knowledge/pin').send({ ...pin, pinned: false })).body)
       .toEqual({ pins: { notes: ['constructor'], plans: [] } });
-    expect(calls).toEqual([['session', '/project', 'note', 'constructor', false]]);
+    expect(calls).toEqual([['session', '/project', 'note', 'constructor', false, undefined]]);
     for (const failure of [null, 'failure', { message: 17 }, { message: '' }, new Error('failed')]) {
       const response = await request(createApp({ setPin: async () => { throw failure; } }))
         .post('/api/session-knowledge/pin').send({ ...pin, pinned: true });

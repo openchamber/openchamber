@@ -35,6 +35,7 @@ export interface UpstreamConnections {
 
 export interface UpstreamAuth {
   headersFor(id: string): Promise<OutgoingHttpHeaders>;
+  accepts?(id: string, credential: OutgoingHttpHeaders): Promise<boolean>;
   renew(id: string): Promise<OutgoingHttpHeaders>;
   close(): void;
 }

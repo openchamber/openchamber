@@ -117,13 +117,14 @@ export const setSessionProjectContextPin = async (
   kind: 'note' | 'plan',
   id: string,
   pinned: boolean,
+  copy?: { body: string; title: string },
 ): Promise<SessionProjectContextPins | null> => {
   invalidateSummary(directory, sessionId);
   try {
     const response = await runtimeFetch('/api/session-knowledge/pin', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ directory, sessionId, kind, id, pinned }),
+      body: JSON.stringify({ directory, sessionId, kind, id, pinned, copy }),
       directory,
     });
     if (!response.ok) return null;

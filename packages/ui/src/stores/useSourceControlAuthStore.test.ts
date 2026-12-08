@@ -48,6 +48,18 @@ beforeEach(() => {
 });
 
 describe('source-control auth store', () => {
+  test('each machine reads its own accounts even when the hub is already connected', async () => {
+    const store = useSourceControlAuthStore.getState();
+    store.setStatus(identity, connectedStatus);
+    const machine = { ...identity, directory: '/nodes/a1b2c3d4e5f6/repo' };
+    const authStatus = async (_identity: SourceControlIdentity, directory?: string): Promise<SourceControlAuthStatus> => directory === machine.directory ? {
+      ...identity, status: 'disconnected', connected: false, accounts: [],
+    } : connectedStatus;
+    await store.refreshStatus({ authStatus }, machine);
+    const { entries } = useSourceControlAuthStore.getState();
+    expect(entries[getSourceControlAuthKey(identity)]?.status?.connected).toBe(true);
+    expect(entries[getSourceControlAuthKey({ ...machine, directory: '/nodes/a1b2c3d4e5f6/worktree' })]?.status?.connected).toBe(false);
+  });
   test('requires the bound account to be valid in the checked inventory', () => {
     const context = {
       provider: 'github' as const,

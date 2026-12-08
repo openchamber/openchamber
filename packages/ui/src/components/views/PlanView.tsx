@@ -176,7 +176,7 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
     return state.entries[resolveProjectContextId(savedPlanProjectRef)]?.plans.find((plan) => plan.id === savedPlanId) ?? null;
   });
   const planActions = usePlanActions(savedPlanProjectRef ?? NO_PROJECT);
-  const { pinnedPlanIds, togglePin } = useSessionKnowledgePins();
+  const { pinnedPlanIds, togglePin, copyPin } = useSessionKnowledgePins(savedPlanProjectRef);
   const togglePlanPin = React.useCallback(async (planId: string, pinned: boolean) => {
     if (!await togglePin('plan', planId, pinned)) toast.error(t('rightSidebar.contextNotesTodo.toast.updatePlanFailed'));
   }, [t, togglePin]);
@@ -750,7 +750,7 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
       id: 'pin',
       label: pinnedPlanIds.has(planLink.id)
         ? t('rightSidebar.contextNotesTodo.pin.detach')
-        : t('rightSidebar.contextNotesTodo.pin.attach'),
+        : t(copyPin ? 'rightSidebar.contextNotesTodo.pin.copy' : 'rightSidebar.contextNotesTodo.pin.attach'),
       icon: pinnedPlanIds.has(planLink.id) ? 'pushpin-2-fill' : 'pushpin-2',
       onSelect: () => void togglePlanPin(planLink.id, !pinnedPlanIds.has(planLink.id)),
     },

@@ -1138,7 +1138,6 @@ export const useGitHubPrStatusStore = create<SourceControlStatusStore>()(
             nextEntries[signatureKey] = {
               ...current,
               isLoading: options?.silent ? current.isLoading : true,
-              error: null,
             };
           });
           return {
