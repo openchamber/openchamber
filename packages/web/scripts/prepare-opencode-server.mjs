@@ -104,10 +104,10 @@ const mcpPoolCwdPlugin = (rewritten) => ({
         if (!code.includes(warning)) throw new Error('Cannot find MCP unfixed cwd warning');
         code = code.replace(warning, `${warning} && globalThis.__openchamberIsChatDirectory?.(input.spec.directory) !== true`);
       }
-      const keyCwd = 'McpStdio.resolveCwd(spec.directory, spec.target.config.cwd)';
+      const keyCwd = 'resolveCwd(spec.directory, configuredCwd)';
       if (code.includes(keyCwd)) {
         rewritten.add('pool-key');
-        code = code.replace(keyCwd, `McpStdio.resolveCwd(${sharedDirectory}, spec.target.config.cwd)`);
+        code = code.replace(keyCwd, `resolveCwd(${sharedDirectory}, configuredCwd)`);
       }
       const anchor = 'const makeEntry = (name, config, started) => {';
       const pooledLine = 'const pooled = config.pool === true && config.protocol !== "legacy" && (config.type === "remote" || environment.local === true);';
