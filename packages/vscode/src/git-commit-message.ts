@@ -1,8 +1,11 @@
+import { normalizeWindowsDriveLetter } from './pathUtils';
 
 export const COMMIT_DIFF_FILE_LIMIT = 30;
 export const COMMIT_DIFF_TOTAL_CHAR_LIMIT = 120_000;
 export const COMMIT_STYLE_SAMPLE_COUNT = 10;
 const COMMIT_STYLE_SUBJECT_CHAR_LIMIT = 200;
+
+export const commitRepositoryDirectory = (repositoryFsPath: string): string => normalizeWindowsDriveLetter(repositoryFsPath);
 
 export type GitStatusFileLike = {
   path: string;

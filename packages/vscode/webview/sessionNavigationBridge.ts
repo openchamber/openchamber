@@ -1,4 +1,5 @@
 import { applyVSCodeSessionNavigation, vscodeSessionNavigationSchema } from '@openchamber/ui/apps/vscodeSessionNavigation';
+import { requestVSCodeTrustReview, vscodeTrustReviewSchema } from '@openchamber/ui/apps/vscodeTrustReview';
 import { requestMessageFocus } from '@openchamber/ui/lib/router/messageFocus';
 import { hostViewerStateSchema, reportHostViewerState } from '@openchamber/ui/lib/surfaceAttention';
 import { useUIStore } from '@openchamber/ui/stores/useUIStore';
@@ -23,6 +24,11 @@ export function registerSessionNavigation(): void {
   onCommand('openRunOverview', (payload) => {
     const parsed = runOverviewSchema.safeParse(payload);
     if (parsed.success) useUIStore.getState().setRunOverviewKey(parsed.data.runKey);
+  });
+
+  onCommand('reviewOpenCodeTrust', (payload) => {
+    const review = vscodeTrustReviewSchema.safeParse(payload);
+    if (review.success) requestVSCodeTrustReview(review.data);
   });
 
   onCommand('viewerStateChanged', (payload) => {

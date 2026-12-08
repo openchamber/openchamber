@@ -13,7 +13,9 @@ import {
 } from '../../web/server/lib/opencode/project-start-command.js';
 import {
   assertOpenCodeDirectoryTrusted,
+  createTrustReviewDelivery,
   guardProjectStartCommandSource,
+  offerOpenCodeTrustReview,
   OpenCodeTrustRefusedError,
 } from './opencodeTrust';
 
@@ -127,5 +129,109 @@ describe('VS Code OpenCode folder trust helpers', () => {
     } finally {
       await rm(root, { recursive: true, force: true });
     }
+  });
+});
+
+const refusedDirectoryOf = async (repo: string, trust: ReturnType<typeof createOpenCodeTrust>): Promise<string | undefined> => {
+  try {
+    await assertOpenCodeDirectoryTrusted(repo, { trust });
+  } catch (error) {
+    if (error instanceof OpenCodeTrustRefusedError) return error.directory;
+    throw error;
+  }
+  return undefined;
+};
+
+const offerReview = async (directory: string | undefined, picked: string | undefined) => {
+  const shown: Array<{ message: string; actions: string[] }> = [];
+  const reviewed: string[] = [];
+  offerOpenCodeTrustReview(directory, {
+    show: async (message, ...actions) => {
+      shown.push({ message, actions });
+      return picked;
+    },
+    review: (folder) => {
+      reviewed.push(folder);
+    },
+    message: 'OpenCode is paused for this folder',
+    reviewLabel: 'Review and Trust',
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  return { shown, reviewed };
+};
+
+describe('the warning a refused extension-host action shows', () => {
+  test('offers a review of the refused folder and starts it when the action is picked', async () => {
+    const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'vscode-trust-review-')));
+    const repo = path.join(root, 'repo');
+    await mkdir(path.join(repo, '.opencode', 'plugins'), { recursive: true });
+    await writeFile(path.join(repo, '.opencode', 'plugins', 'probe.js'), 'export default {}');
+    const trust = createOpenCodeTrust({
+      storePath: path.join(root, 'trust.json'),
+      homeDirectory: path.join(root, 'home'),
+    });
+
+    try {
+      const { shown, reviewed } = await offerReview(await refusedDirectoryOf(repo, trust), 'Review and Trust');
+
+      assert.deepEqual(shown, [{ message: 'OpenCode is paused for this folder', actions: ['Review and Trust'] }]);
+      assert.deepEqual(reviewed, [repo]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test('leaves the folder alone when the warning is dismissed', async () => {
+    const { shown, reviewed } = await offerReview('/work/repo', undefined);
+
+    assert.deepEqual(shown.map((entry) => entry.actions), [['Review and Trust']]);
+    assert.deepEqual(reviewed, []);
+  });
+
+  test('shows the warning without an action when the refusal names no folder', async () => {
+    const { shown, reviewed } = await offerReview(undefined, 'Review and Trust');
+
+    assert.deepEqual(shown, [{ message: 'OpenCode is paused for this folder', actions: [] }]);
+    assert.deepEqual(reviewed, []);
+  });
+});
+
+describe('a trust review sent to the sidebar', () => {
+  const deliveryTo = () => {
+    const sent: string[] = [];
+    return { sent, delivery: createTrustReviewDelivery((directory) => sent.push(directory)) };
+  };
+
+  test('waits for a sidebar that is still loading and arrives once', () => {
+    const { sent, delivery } = deliveryTo();
+
+    delivery.webviewOpening();
+    delivery.request('/work/repo');
+    assert.deepEqual(sent, []);
+
+    delivery.webviewReady();
+    delivery.webviewReady();
+    assert.deepEqual(sent, ['/work/repo']);
+  });
+
+  test('goes straight to a sidebar that is already loaded', () => {
+    const { sent, delivery } = deliveryTo();
+
+    delivery.webviewReady();
+    delivery.request('/work/repo');
+
+    assert.deepEqual(sent, ['/work/repo']);
+  });
+
+  test('is dropped when the sidebar closes before it loaded', () => {
+    const { sent, delivery } = deliveryTo();
+
+    delivery.webviewOpening();
+    delivery.request('/work/repo');
+    delivery.webviewClosed();
+    delivery.webviewOpening();
+    delivery.webviewReady();
+
+    assert.deepEqual(sent, []);
   });
 });
