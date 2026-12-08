@@ -39,6 +39,7 @@ export interface SessionJob extends RunningSessionJob {
 export type SessionActivityProbe = ReturnType<typeof createSessionActivityProbe>;
 
 const hasTag = (value: unknown): value is { _tag?: unknown } => value != null;
+const isSubagentJob = (job: RunningSessionJob): job is RunningSessionJob & { childSessionID: string } => job.kind === 'subagent' && Boolean(job.childSessionID);
 
 const IMAGE_JOB_LIFETIME_MS = 31 * 60 * 1000;
 const MAX_SUBAGENT_DEPTH = 8;
@@ -163,7 +164,12 @@ export const createSessionActivityProbe = ({ buildOpenCodeUrl, getOpenCodeAuthHe
     if (!response.ok) return null;
     const parsed = backgroundJobsSchema.safeParse(unwrapOpenCodeResponse(body));
     if (!parsed.success) return null;
-    return parsed.data.map((job) => ({ id: job.id, kind: job.kind, status: job.status, title: job.title, sessionID: job.sessionID, command: job.command, childSessionID: job.childSessionID, startedAt: job.time.started }));
+    const jobs = parsed.data.map((job) => ({ id: job.id, kind: job.kind, status: job.status, title: job.title, sessionID: job.sessionID, command: job.command, childSessionID: job.childSessionID, startedAt: job.time.started }));
+    const runningSubagent = (job: SessionJob) => job.status === 'running' && isSubagentJob(job);
+    if (!jobs.some(runningSubagent)) return jobs;
+    const statuses = await fetchActiveSessionStatuses();
+    if (!statuses) return null;
+    return jobs.filter((job) => !runningSubagent(job) || !job.childSessionID || Boolean(statuses[job.childSessionID]));
   };
 
   const runningOnly = (jobs: SessionJob[] | null | undefined): RunningSessionJob[] | null | undefined => {

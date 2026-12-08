@@ -50,7 +50,7 @@ For indefinite SSE/WebSocket reconnect loops:
 - Use the long backoff cap while `navigator.onLine` is false or `document.visibilityState` is hidden.
 - Treat permanent 4xx responses as long-backoff failures; keep 408 and 429 retryable.
 - Make waits interruptible by `online`, visibility becoming visible, and the pipeline abort signal.
-- Reset failure state only after a genuinely healthy connection.
+- Reset failure state only after a genuinely healthy connection. One exception: the relay tunnel also resets it when the app returns to the foreground, because background failures say nothing about the network the user came back to. An `online` wake keeps the count.
 
 Blind short retries on hidden, offline, unauthorized, or stale-path clients waste battery and flood server logs.
 

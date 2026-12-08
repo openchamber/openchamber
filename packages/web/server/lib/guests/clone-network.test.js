@@ -2,9 +2,24 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { cloneGitRepository, isGitAuthFailure, runGit, runGitNetwork } from './clone.js';
 import { checkGuestUpdate } from './updates.js';
+
+// Git identity profiles live in the data dir, with a legacy copy under the
+// home directory: point both at a throwaway folder so the tests never write
+// into the real ~/.config/openchamber.
+const isolatedHome = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-clone-network-home-'));
+const savedEnv = { HOME: process.env.HOME, OPENCHAMBER_DATA_DIR: process.env.OPENCHAMBER_DATA_DIR };
+process.env.HOME = isolatedHome;
+process.env.OPENCHAMBER_DATA_DIR = path.join(isolatedHome, 'data');
+afterAll(() => {
+  for (const [name, value] of Object.entries(savedEnv)) {
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  }
+  fs.rmSync(isolatedHome, { recursive: true, force: true });
+});
 
 const dirs = [];
 afterEach(() => {

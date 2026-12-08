@@ -21,6 +21,7 @@ let listOffsets: number[];
 let loads: number;
 let missing: number;
 let checkLinkedMessage: (() => Promise<'exists' | 'missing'>) | undefined;
+let loadLinkedHistory: NonNullable<Parameters<typeof useChatTimelineScroll>[0]['loadHistoryUntilMessage']>;
 let contentLength: number;
 let lastRowBottom: number | null;
 let working: boolean;
@@ -33,7 +34,10 @@ function Harness() {
         currentSessionId: 'session', currentSessionKey: 'runtime\n/repo\nsession', composerOverlayHeight: 0,
         messageListRef: { current: { alignViewportAnchor: (anchor) => alignAnchor(anchor) } }, sessionIsWorking: working,
         checkLinkedMessage,
-        loadHistoryUntilMessage: async () => { loads += 1; return false; },
+        loadHistoryUntilMessage: (messageId, options) => {
+            loads += 1;
+            return loadLinkedHistory(messageId, options);
+        },
         onLinkedMessageMissing: () => { missing += 1; },
     });
     const { registerList } = scroll;
@@ -69,6 +73,7 @@ const frame = async () => {
 beforeEach(() => {
     dom = new Window({ url: 'https://app.test' });
     frames = new Map(); subscribers = new Set(); writes = 0; listOffsets = []; loads = 0; missing = 0; checkLinkedMessage = undefined; contentLength = 2000; lastRowBottom = null; working = true; alignAnchor = () => 'missing';
+    loadLinkedHistory = async () => false;
     let nextFrame = 0;
     const request = (callback: FrameRequestCallback) => { frames.set(++nextFrame, callback); return nextFrame; };
     const cancel = (id: number) => { frames.delete(id); };
@@ -246,6 +251,41 @@ test('clears return-to-end reassert timers across a hidden interval', async () =
     expect(writes).toBe(before + 1);
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 850)); });
     expect(writes).toBe(before + 4);
+});
+
+test('an explicit scroll to the bottom ends an unfinished message alignment', async () => {
+    await render('visible'); await frame();
+    const alignments: number[] = [];
+    alignAnchor = () => {
+        alignments.push(node.scrollTop);
+        node.scrollTop = 200;
+        return 'aligned';
+    };
+    act(() => requestMessageFocus('session', 'linked-message'));
+    expect(node.scrollTop).toBe(200);
+
+    act(() => scroll.goToBottom('instant', { takeViewport: true }));
+    node.scrollTop = 1500;
+    await frame();
+    expect(alignments).toHaveLength(1);
+});
+
+test('keeping the end pinned during a prepend leaves an older message link in flight', async () => {
+    let finishPrepend!: () => void;
+    const prepended = new Promise<void>((resolve) => { finishPrepend = resolve; });
+    loadLinkedHistory = async (_messageId, { shouldContinue }) => {
+        await prepended;
+        if (!shouldContinue?.()) return false;
+        alignAnchor = () => { node.scrollTop = 200; return 'aligned'; };
+        return true;
+    };
+    await render('visible'); await frame();
+    await act(async () => requestMessageFocus('session', 'old-message'));
+    expect(loads).toBe(1);
+
+    act(() => scroll.goToBottom('instant'));
+    await act(async () => finishPrepend());
+    expect(node.scrollTop).toBe(200);
 });
 
 test('a return-to-end reassert leaves a follow glide still heading to the end', async () => {

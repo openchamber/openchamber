@@ -625,16 +625,12 @@ const GitViewBody: React.FC<GitViewProps> = ({
   }, [panelDirectory, isMobile, navigateToDiff, openContextDiff]);
   const {
     changeGroups, listing: repositoryListing, contentRevisionOf, diffStatsOf: workingDiffStatsOf, selectEntry: selectWorkingEntry,
-    revealEntry: revealWorkingEntry, describeResult, picksByHand,
+    revealEntry: revealWorkingEntry, activateRepository: selectHeaderRepository, describeResult, picksByHand, pickerRepositories, allRepositoryDirectories, showAllRepositories, setShowAllRepositories,
     revertAll: handleRevertAll, revertDirectory: handleRevertDirectory, revertPaths, hasPendingIndexMutation: hasPendingIndexMutationIn,
     activeName: activeRepositoryName, headerName: headerRepositoryName,
   } = useGitPanelRepositories({
-    owner: repositoriesOwner,
-    root: currentDirectory ?? null,
-    visible: isActive,
-    onViewDiff: handleViewChangeDiff,
-    setSelectedEntry: setSelectedWorkingEntry,
-    onChoice: dropFocusRequest,
+    owner: repositoriesOwner, root: currentDirectory ?? null, visible: isActive,
+    onViewDiff: handleViewChangeDiff, setSelectedEntry: setSelectedWorkingEntry, onChoice: dropFocusRequest,
   });
   const [integrateRefreshKey, setIntegrateRefreshKey] = React.useState(0);
   const hasPendingIndexMutation = hasPendingIndexMutationIn(gitDirectory);
@@ -1704,6 +1700,7 @@ const GitViewBody: React.FC<GitViewProps> = ({
     workingCount: totalWorkingFileCount, stagedCount, turnCount: lastTurnCount, showBranchOption: Boolean(branches?.all?.length),
     changeRequestTerm: prChangeRequestTerm, onScopeChange: handleScopeChange,
     unreviewedOnly: changeGroups.length > 0 ? unreviewedOnly : undefined, onChangeUnreviewedOnly: setUnreviewedOnly,
+    showAllRepositories, onChangeShowAllRepositories: setShowAllRepositories,
     diffWrapLines, onToggleWrapLines: () => setDiffWrapLines(!diffWrapLines),
     diffHideWhitespace, onToggleHideWhitespace: () => setDiffHideWhitespace(!diffHideWhitespace),
     layoutForAllFiles: effectiveDiffLayout, onLayoutChange: handleHeaderLayoutChange,
@@ -1722,6 +1719,7 @@ const GitViewBody: React.FC<GitViewProps> = ({
     openUpdateBranch: () => setIsUpdateBranchDialogOpen(true), openReintegrateCommits: () => setIsIntegrateCommitsDialogOpen(true),
     startReview: () => setReviewDialogOpen(true), openWalkthrough: openWorkingWalkthrough,
     openPullRequest: () => { if (gitDirectory) openContextPanelTab(panelDirectory ?? gitDirectory, { mode: 'pr' }); },
+    selectRepository: selectHeaderRepository,
   });
 
   if (draftSpace?.kind === 'preparing') {
@@ -1878,7 +1876,7 @@ const GitViewBody: React.FC<GitViewProps> = ({
             prChecks={prChipStatus?.ci?.summary ?? prChipStatus?.checks ?? null}
             pullRequestStack={prChipStatus?.stack ?? null}
             onOpenPullRequest={gitDirectory ? headerActions.onOpenPullRequest : undefined}
-            repositoryName={headerRepositoryName}
+            repositoryName={headerRepositoryName} repositoryOptions={pickerRepositories} repositoryRoot={currentDirectory} onSelectRepository={headerActions.onSelectRepository}
           />
 
           <GitOperationStatus className="mx-4 mt-3" entry={operationRecovery.entry} onRefresh={() => void operationRecovery.refresh()} onCancel={() => void operationRecovery.cancel()} />
@@ -1898,7 +1896,7 @@ const GitViewBody: React.FC<GitViewProps> = ({
             />
           )}
 
-          {(repositoryListing || hasWorkingChanges) && gitDirectory ? (
+          {(repositoryListing || hasWorkingChanges || Boolean(focusRequest)) && gitDirectory ? (
             <UnifiedWorkingChangesBody
               unreviewedOnly={unreviewedOnly}
               onChangeUnreviewedOnly={setUnreviewedOnly}
@@ -1907,7 +1905,7 @@ const GitViewBody: React.FC<GitViewProps> = ({
               visible={isActive}
               isWide={isWide}
               groups={changeGroups}
-              repositories={repositoryListing}
+              repositories={repositoryListing} knownRepositories={allRepositoryDirectories}
               activeRepository={gitDirectory}
               diffStatsOf={workingDiffStatsOf}
               hasPendingIndexMutation={hasPendingIndexMutation}
@@ -1944,8 +1942,9 @@ const GitViewBody: React.FC<GitViewProps> = ({
           isWide={isWide}
           rootDirectory={currentDirectory}
           effectiveDirectory={gitDirectory ?? currentDirectory}
-          repositoryOptions={repositoryOptions ?? undefined}
+          repositoryOptions={pickerRepositories ?? repositoryOptions ?? undefined}
           repositoryName={headerRepositoryName}
+          onSelectRepository={pickerRepositories ? selectHeaderRepository : undefined}
           activeDiffScope={activeScope}
           onScopeChange={handleScopeChange}
           totalWorkingFileCount={totalWorkingFileCount}

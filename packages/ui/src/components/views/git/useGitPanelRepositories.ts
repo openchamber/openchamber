@@ -7,6 +7,7 @@ import { useI18n } from '@/lib/i18n';
 import { awaitsAutoNestedRepo } from '@/lib/nestedRepositories';
 import { activatesRepository, type RepositoryFileAction } from '@/lib/projectRepositories';
 import { useGitStore, useStaleClearedSelections } from '@/stores/useGitStore';
+import { useUIStore } from '@/stores/useUIStore';
 import type { GitIndexMutationDirection } from './gitIndexMutationQueue';
 import type { RepositoryListing } from './RepositoryRows';
 import { useRepositoryChangeGroups } from './useRepositoryChangeGroups';
@@ -23,6 +24,8 @@ export function useGitPanelRepositories(options: {
   onChoice: () => void;
 }) {
   const { owner, root, visible, onViewDiff, setSelectedEntry, onChoice } = options;
+  const showAllRepositories = useUIStore((state) => state.gitShowAllRepositories);
+  const setShowAllRepositories = useUIStore((state) => state.setGitShowAllRepositories);
   const { t } = useI18n();
   const { activate, refresh, retryDiscovery, repositories, withFiles, withoutChanges, withoutCleanRead, discovery, active } = owner;
   const { moveChangePaths, revertFile, revertPaths, revertingOf, hasPendingIndexMutation } = useWorkingChangeActions();
@@ -53,9 +56,14 @@ export function useGitPanelRepositories(options: {
   const picksByHand = listed > 0 && !active && owner.rootIsGitRepo === false
     && !awaitsAutoNestedRepo({ root, rootIsGitRepo: owner.rootIsGitRepo, nestedRepos: owner.nestedRepos, nestedRepoSelection: owner.nestedRepoSelection, staleCleared });
   const discoveryFailed = discovery.kind === 'failed';
-  const listsRepositories = listed > 1 || picksByHand || (discoveryFailed && listed > 0);
+  const hasMultipleRepositories = listed > 1;
+  const listsRepositories = (showAllRepositories && hasMultipleRepositories) || picksByHand || (discoveryFailed && listed > 0);
+  const displayedWithFiles = React.useMemo(() => {
+    if (listsRepositories || !active) return withFiles;
+    return active.files.length > 0 ? [active] : [];
+  }, [active, listsRepositories, withFiles]);
   const changeGroups = useRepositoryChangeGroups({
-    repositories: withFiles, named: listsRepositories, revertingOf, t, onMove: move, onRevertFile: revertOne, onViewDiff,
+    repositories: displayedWithFiles, named: listsRepositories, revertingOf, t, onMove: move, onRevertFile: revertOne, onViewDiff,
   });
 
   const directories = React.useMemo(() => repositories.map((repository) => repository.directory), [repositories]);
@@ -105,10 +113,18 @@ export function useGitPanelRepositories(options: {
     onRetryDiscovery: retryDiscovery,
   } : null), [actIn, activateRepository, active, directories, discoveryFailed, incomplete, listsRepositories, refresh, retryDiscovery, withFiles, withoutChanges, withoutCleanRead]);
 
+  const pickerRepositories = React.useMemo(() => {
+    const eligible = repositories
+      .filter((repository) => repository.read.kind !== 'not-repository')
+      .map((repository) => repository.directory);
+    return eligible.length > 1 ? eligible : null;
+  }, [repositories]);
   return {
-    changeGroups, listing, contentRevisionOf, diffStatsOf, selectEntry, revealEntry, revertAll, revertDirectory, revertPaths, hasPendingIndexMutation,
-    describeResult, picksByHand,
+    changeGroups, listing, contentRevisionOf, diffStatsOf, selectEntry, revealEntry, activateRepository, revertAll, revertDirectory, revertPaths, hasPendingIndexMutation,
+    describeResult, picksByHand, pickerRepositories, allRepositoryDirectories: directories,
+    showAllRepositories: hasMultipleRepositories ? showAllRepositories : undefined,
+    setShowAllRepositories,
     activeName: listsRepositories ? active?.label ?? null : null,
-    headerName: active && (listsRepositories || !active.isRoot) ? active.label : null,
+    headerName: active && (hasMultipleRepositories || listsRepositories || !active.isRoot) ? active.label : null,
   };
 }

@@ -92,6 +92,22 @@ test('evicts the least recently visited entry, includes active in capacity, and 
   expect(connected).toEqual(new Set(['B']));
 });
 
+test('an evicted or unmounted entry leaves nothing of its own in the document', async () => {
+  const outside = () => [...document.body.children].filter((node) => node !== host).length;
+  await render('A', 'A', 1);
+  const retained = outside();
+  expect(retained).toBe(1);
+  await render('B', 'B', 1);
+  expect(outside()).toBe(retained);
+  const DropHidden = ({ visible, children }: { visible: boolean; children: React.ReactNode }) => (visible ? children : null);
+  for (const name of ['C', 'D']) {
+    await act(async () => root.render(<KeepAlive cacheKey={name} capacity={4} retention={DropHidden}><Content name={name} text={name} /></KeepAlive>));
+  }
+  expect(outside()).toBe(retained);
+  await act(async () => root.render(null));
+  expect(outside()).toBe(0);
+});
+
 test('an empty foreground hides retained entries without replacing them', async () => {
   await render('A');
   const a = host.querySelector('[data-session="A"]');

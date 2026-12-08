@@ -1,6 +1,5 @@
 import { Suspense } from 'react';
 import { lazyWithChunkRecovery } from '@/lib/chunkLoadRecovery';
-import { useUIStore } from '@/stores/useUIStore';
 import type { ToolPopupContent } from '../../message/types';
 import type { OverlayHandle } from './islandHub';
 import type { NativeContext } from './types';
@@ -28,7 +27,6 @@ export function createMessagePopup(row: HTMLElement) {
     const onOpenChange = (open: boolean) => {
         if (!content?.open || open) return;
         content = { ...content, open: false };
-        useUIStore.getState().setImagePreviewOpen(false);
         if (context) overlay?.update(render(content, context.device.isMobile));
     };
     const render = (popup: ToolPopupContent, isMobile: boolean) => (
@@ -49,7 +47,6 @@ export function createMessagePopup(row: HTMLElement) {
             const dialog = render(popup, context.device.isMobile);
             if (overlay) overlay.update(dialog);
             else overlay = context.overlays.open(row, dialog);
-            useUIStore.getState().setImagePreviewOpen(true);
         },
         update(next: NativeContext) {
             if (content && context?.device.isMobile !== next.device.isMobile) {
@@ -60,7 +57,6 @@ export function createMessagePopup(row: HTMLElement) {
         dispose() {
             context = undefined;
             previousKind = undefined;
-            if (content?.open) useUIStore.getState().setImagePreviewOpen(false);
             release();
         },
     };

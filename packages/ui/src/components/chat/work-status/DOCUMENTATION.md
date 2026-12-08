@@ -61,6 +61,15 @@ own data fetching and reconciliation; the layout's right slot owns column width.
   directory-only part reads a per-folder index that a usage update reuses
   (same ids and parents in the same order), so another session's spend never
   rebuilds an index over every mounted session.
+- A total is shown only when every session under it has a known cost. A child
+  the server's index lists and the window has not loaded, and a record restored
+  from the saved session list (it carries no cost), make the total unknown
+  (`isSubtreeCostKnown`): the readouts then show no cost, as for a session with
+  no spend, until the child window has read those children
+  (`sync/DOCUMENTATION.md`, *Child sessions on demand*). A subagent row whose
+  own subtree is unknown shows no cost either. Summing the unread children as
+  zero showed a session at a fraction of its spend with nothing to tell it
+  from the real total.
 - Context fill stays neutral below its warning band, because green denotes
   completion. A subagent cost split appears only when subagents exist, when it
   explains spend beyond the displayed session.

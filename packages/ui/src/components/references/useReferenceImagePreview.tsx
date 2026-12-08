@@ -3,7 +3,6 @@ import * as React from 'react';
 import type { ToolPopupContent } from '@/components/chat/message/types';
 import { lazyWithChunkRecovery } from '@/lib/chunkLoadRecovery';
 import { useDeviceInfo } from '@/lib/device';
-import { useUIStore } from '@/stores/useUIStore';
 
 const ToolOutputDialog = lazyWithChunkRecovery(() => import('@/components/chat/message/ToolOutputDialog'));
 
@@ -28,10 +27,8 @@ const CLOSED: ToolPopupContent = { open: false, title: '', content: '' };
 
 export const useReferenceImagePreview = () => {
     const { isMobile } = useDeviceInfo();
-    const setImagePreviewOpen = useUIStore((state) => state.setImagePreviewOpen);
     const [popup, setPopup] = React.useState<ToolPopupContent>(CLOSED);
     const [mounted, setMounted] = React.useState(false);
-    const openRef = React.useRef(false);
 
     const onClick = React.useCallback((event: React.MouseEvent<HTMLElement>) => {
         const image = imageGalleryAt(event.target, event.currentTarget);
@@ -39,15 +36,11 @@ export const useReferenceImagePreview = () => {
         event.preventDefault();
         setMounted(true);
         setPopup({ open: true, title: image.filename ?? '', content: '', image });
-        openRef.current = true;
-        setImagePreviewOpen(true);
-    }, [setImagePreviewOpen]);
+    }, []);
 
     const onOpenChange = React.useCallback((open: boolean) => {
         setPopup((previous) => ({ ...previous, open }));
-        openRef.current = open;
-        setImagePreviewOpen(open);
-    }, [setImagePreviewOpen]);
+    }, []);
 
     React.useEffect(() => {
         if (!popup.open) return;
@@ -60,10 +53,6 @@ export const useReferenceImagePreview = () => {
         window.addEventListener('keydown', onKeyDown, true);
         return () => window.removeEventListener('keydown', onKeyDown, true);
     }, [onOpenChange, popup.open]);
-
-    React.useEffect(() => () => {
-        if (openRef.current) setImagePreviewOpen(false);
-    }, [setImagePreviewOpen]);
 
     const viewer = mounted ? (
         <React.Suspense fallback={null}>

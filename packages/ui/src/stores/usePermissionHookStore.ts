@@ -19,10 +19,10 @@ const STALE_AFTER_MS = 30_000;
 
 export type PermissionModesLock = 'pluginMissing' | 'remoteOpenCode';
 
-export const permissionModesLockOf = ({ delivery, inGlobalConfig, bridgeActive, loadedInDirectory }: PluginStatus): PermissionModesLock | null => {
+export const permissionModesLockOf = ({ delivery, inGlobalConfig, loadedInDirectory }: PluginStatus): PermissionModesLock | null => {
   if (delivery === 'file' || delivery === 'restart') return null;
   if (delivery === 'remote') return 'remoteOpenCode';
-  const loaded = loadedInDirectory === true || loadedInDirectory === false ? loadedInDirectory : inGlobalConfig && bridgeActive;
+  const loaded = loadedInDirectory === true || loadedInDirectory === false ? loadedInDirectory : inGlobalConfig;
   return loaded ? null : 'pluginMissing';
 };
 

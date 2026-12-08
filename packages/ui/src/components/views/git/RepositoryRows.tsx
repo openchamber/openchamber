@@ -1,11 +1,11 @@
 import React from 'react';
 
+import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
 import { useI18n } from '@/lib/i18n';
 import type { ProjectRepository, RepositoryFileAction } from '@/lib/projectRepositories';
 import { cn } from '@/lib/utils';
 import { FileTreeChevron } from '../files/FileTreeRowParts';
-import { fileTreeRowStateClassName } from '../files/fileTreeRow';
 
 export type RepositoryListing = {
   shown: readonly ProjectRepository[];
@@ -22,13 +22,15 @@ export type RepositoryListing = {
 };
 
 const ROW_STYLE: React.CSSProperties = { blockSize: 'calc(max(1lh, 1rem) + 0.5rem)' };
-const ROW_CLASS = 'flex w-full min-w-0 items-center rounded-md typography-meta select-none';
+const ROW_CLASS = 'group relative flex w-full min-w-0 items-center rounded-md typography-meta select-none';
 const TOGGLE_CLASS = 'flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:bg-interactive-hover';
 const PICK_CLASS = 'flex min-w-0 flex-1 items-center gap-1.5 self-stretch text-start focus-visible:outline-none';
 const NESTED_ROW_CLASS = 'ps-6';
 
 const rowFill = (isActive: boolean): string => (
-  isActive ? cn(fileTreeRowStateClassName(true), 'transition-none') : fileTreeRowStateClassName(false)
+  isActive
+    ? 'text-foreground hover:bg-interactive-hover'
+    : 'text-foreground/90 hover:bg-interactive-hover hover:text-foreground'
 );
 
 const Dot: React.FC = () => <span aria-hidden className="shrink-0 text-muted-foreground/60">·</span>;
@@ -66,17 +68,19 @@ export const RepositoryRow = React.memo<{
   follows: boolean;
   onToggle: (directory: string) => void;
   onActivate: (directory: string) => void;
-}>(({ repository, shownCount, expanded, follows, onToggle, onActivate }) => {
+  onStageAll?: () => void;
+}>(({ repository, shownCount, expanded, follows, onToggle, onActivate, onStageAll }) => {
   const { t } = useI18n();
   const count = shownCount ?? repository.files.length;
   const changed = count === 1
     ? t('gitView.repositories.changedFilesSingle', { count })
     : t('gitView.repositories.changedFilesPlural', { count });
+  const stageAllLabel = t('gitView.repositories.stageAllIn', { name: repository.label });
   return (
     <div
       data-repository-row={repository.directory}
       aria-current={repository.isActive ? 'true' : undefined}
-      className={cn(ROW_CLASS, follows && 'mt-1.5', rowFill(repository.isActive))}
+      className={cn(ROW_CLASS, follows && 'mt-2', rowFill(repository.isActive))}
       style={ROW_STYLE}
       title={repository.directory}
     >
@@ -92,15 +96,42 @@ export const RepositoryRow = React.memo<{
         </button>
       ) : <span aria-hidden className="size-6 shrink-0" />}
       <button type="button" onClick={() => onActivate(repository.directory)} className={PICK_CLASS}>
+        <Icon
+          name="git-repository"
+          className={cn('size-3.5 shrink-0', repository.isActive ? 'text-[var(--primary-text)]' : 'text-muted-foreground')}
+        />
         <RepositoryName repository={repository} strong />
         <RepositoryFacts repository={repository} />
         <span className="min-w-2 flex-1" />
         {repository.files.length > 0 ? (
-          <span className="shrink-0 pe-2 typography-micro tabular-nums text-muted-foreground" aria-label={changed} title={changed}>{count}</span>
+          <span
+            className={cn(
+              'shrink-0 pe-2 typography-micro tabular-nums text-muted-foreground',
+              onStageAll && 'transition-opacity [@media(hover:hover)]:group-hover:opacity-0 [@media(hover:hover)]:group-has-[:focus-visible]:opacity-0',
+            )}
+            aria-label={changed}
+            title={changed}
+          >
+            {count}
+          </span>
         ) : (
           <span className="shrink-0 pe-2 typography-micro text-muted-foreground">{t('gitView.repositories.noChanges')}</span>
         )}
       </button>
+      {onStageAll ? (
+        <button
+          type="button"
+          onClick={(event) => {
+            event.stopPropagation();
+            onStageAll();
+          }}
+          aria-label={stageAllLabel}
+          data-row-tooltip={stageAllLabel}
+          className="flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground transition-opacity hover:text-foreground focus-visible:outline-none focus-visible:bg-interactive-hover [@media(hover:hover)]:pointer-events-none [@media(hover:hover)]:absolute [@media(hover:hover)]:end-1 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:pointer-events-auto [@media(hover:hover)]:group-hover:opacity-100 [@media(hover:hover)]:group-has-[:focus-visible]:pointer-events-auto [@media(hover:hover)]:group-has-[:focus-visible]:opacity-100 [@media(hover:hover)]:focus-visible:pointer-events-auto [@media(hover:hover)]:focus-visible:opacity-100"
+        >
+          <Icon name="add" className="size-3.5" />
+        </button>
+      ) : null}
     </div>
   );
 });
@@ -141,7 +172,7 @@ const CleanRepositoriesRow = React.memo<{
     ? t(single ? 'gitView.repositories.moreWithoutChangesSingle' : 'gitView.repositories.moreWithoutChangesPlural', { count })
     : t(single ? 'gitView.repositories.withoutChangesSingle' : 'gitView.repositories.withoutChangesPlural', { count });
   return (
-    <div data-clean-repositories="" className="mt-1.5">
+    <div data-clean-repositories="" className="mt-2">
       <button
         type="button"
         onClick={() => setExpanded((previous) => !previous)}
@@ -162,6 +193,10 @@ const CleanRepositoriesRow = React.memo<{
           className={cn(ROW_CLASS, NESTED_ROW_CLASS, 'gap-1.5 pe-2 text-start focus-visible:outline-none', rowFill(repository.isActive))}
           style={ROW_STYLE}
         >
+          <Icon
+            name="git-repository"
+            className={cn('size-3.5 shrink-0', repository.isActive ? 'text-[var(--primary-text)]' : 'text-muted-foreground')}
+          />
           <RepositoryName repository={repository} />
           <RepositoryFacts repository={repository} />
         </button>

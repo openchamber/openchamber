@@ -239,6 +239,7 @@ describe('session goal session-read recovery', () => {
     ['active session', { active: { ses_missing: { status: 'running' } } }],
     ['background jobs', { jobs: null }],
     ['shells', { shellStatus: 503 }],
+    ['messages', { messageRead: async () => { throw new Error('fetch failed'); } }],
   ])('blocks after repeated unknown %s without auditing or continuing', async (_name, options) => {
     const test = setup(vi.fn(async () => {}), options);
     await test.start();
@@ -1182,7 +1183,13 @@ describe('session goal and the job list of OpenCode 2.2.6+', () => {
   const userRecord = { id: 'msg_u1', sessionID: SESSION_ID, type: 'user', text: 'Run the tests', time: { created: 5 } };
   const job = (kind, startedAt, sessionID = SESSION_ID) => ({
     id: `job_${kind}_${startedAt}`, kind, sessionID, status: 'running', time: { started: startedAt }, command: 'bun test',
+    childSessionID: kind === 'subagent' ? 'ses_sub' : undefined,
   });
+  // A subagent two levels down: its job is listed for the whole tree, and it is no direct child.
+  const liveSubagent = {
+    active: { ses_sub: { type: 'running' } },
+    childPages: [[{ id: 'ses_sub', parentID: 'ses_mid' }, { id: 'ses_mid', parentID: SESSION_ID }]],
+  };
 
   it('waits for a command a subagent started this round, which the folder list missed', async () => {
     quiet();
@@ -1210,7 +1217,7 @@ describe('session goal and the job list of OpenCode 2.2.6+', () => {
     let reads = 0;
     // Empty when the tick starts; the job shows up by the time the reply is read.
     const jobs = () => (reads++ === 0 ? [] : [job(kind, 7)]);
-    v2OpenCode({ messages: [userRecord, assistantRecord()], jobs });
+    v2OpenCode({ messages: [userRecord, assistantRecord()], jobs, ...liveSubagent });
     vi.spyOn(Date, 'now').mockReturnValue(1_000);
     const seam = wired({ openchamber: { goal: activeGoal() } });
     const generate = vi.fn();
@@ -1238,13 +1245,24 @@ describe('session goal and the job list of OpenCode 2.2.6+', () => {
 
   it.each(['subagent', 'image'])('waits while a background %s runs', async (kind) => {
     quiet();
-    v2OpenCode({ messages: [userRecord, assistantRecord()], jobs: [job(kind, Date.now())] });
+    v2OpenCode({ messages: [userRecord, assistantRecord()], jobs: [job(kind, Date.now())], ...liveSubagent });
     const seam = wired({ openchamber: { goal: activeGoal() } });
     const generate = vi.fn();
     const { runtime } = makeRuntime({ ...seam, getSmallModelService: async () => ({ generateSmallModelText: generate }), recheckMs: 1_000 });
 
     await runTick(runtime);
     expect(generate).not.toHaveBeenCalled();
+  });
+
+  it('does not wait for a subagent OpenCode still lists as running after its session stopped', async () => {
+    quiet();
+    v2OpenCode({ messages: [userRecord, assistantRecord()], jobs: [job('subagent', 7)] });
+    const seam = wired({ openchamber: { goal: activeGoal() } });
+    const generate = vi.fn(async () => ({ text: smallModelSays({ all_done: true }) }));
+    const { runtime } = makeRuntime({ ...seam, getSmallModelService: async () => ({ generateSmallModelText: generate }), recheckMs: 1_000 });
+
+    await runTick(runtime);
+    expect(generate).toHaveBeenCalledTimes(1);
   });
 
   it('does not wait for a command from an earlier round', async () => {
@@ -1544,7 +1562,7 @@ describe('session goal recovery after an unchecked continuation', () => {
     expect(test.prompts).toHaveLength(0);
     expect(test.store.goal).toMatchObject({
       status: 'blocked',
-      statusReason: 'The continuation produced no reply to check. Send a message, or Resume to check again.',
+      statusReason: 'The last turn left no reply to check. Send a message, or Resume to check again.',
       turnsUsed: 1,
       auditFailStreak: 0,
     });
@@ -1557,8 +1575,49 @@ describe('session goal recovery after an unchecked continuation', () => {
     expect(test.prompts).toHaveLength(0);
     expect(test.store.goal).toMatchObject({
       status: 'blocked',
-      statusReason: 'The continuation produced no reply to check. Send a message, or Resume to check again.',
+      statusReason: 'The last turn left no reply to check. Send a message, or Resume to check again.',
     });
+  });
+
+  it.each([
+    ['a prompt nobody answered', { id: 'msg_u2', sessionID: SESSION_ID, type: 'user', text: 'Go on', time: { created: 30 } }],
+    ['a reply that never finished', assistantRecord({ id: 'msg_a2', finish: undefined, time: { created: 30 } })],
+  ])('blocks with a reason when a turn that died left %s, though no continuation was pending', async (_name, tail) => {
+    const goal = activeGoal({ turnsUsed: 1, lastAccountedMessageID: 'msg_a1' });
+    const test = setup({
+      messages: [assistantRecord(), tail],
+      goal,
+      listed: () => [{ id: SESSION_ID, location: { directory: '/repo' }, metadata: { openchamber: { goal } } }],
+    });
+
+    await test.runtime.recoverActiveGoals();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(test.store.goal).toMatchObject({ status: 'active' });
+    await vi.advanceTimersByTimeAsync(50);
+
+    expect(test.generate).not.toHaveBeenCalled();
+    expect(test.prompts).toHaveLength(0);
+    expect(test.store.goal).toMatchObject({
+      status: 'blocked',
+      statusReason: 'The last turn left no reply to check. Send a message, or Resume to check again.',
+      turnsUsed: 1,
+    });
+  });
+
+  it('leaves the goal active when the tail is a note that woke nobody', async () => {
+    const goal = activeGoal({ turnsUsed: 1, lastAccountedMessageID: 'msg_a1' });
+    const test = setup({
+      messages: [assistantRecord(), { id: 'msg_s2', sessionID: SESSION_ID, type: 'synthetic', text: 'The child waits on its timer.', time: { created: 30 } }],
+      goal,
+      listed: () => [{ id: SESSION_ID, location: { directory: '/repo' }, metadata: { openchamber: { goal } } }],
+    });
+
+    await test.runtime.recoverActiveGoals();
+    await vi.advanceTimersByTimeAsync(400);
+
+    expect(test.generate).not.toHaveBeenCalled();
+    expect(test.prompts).toHaveLength(0);
+    expect(test.store.goal).toMatchObject({ status: 'active', turnsUsed: 1 });
   });
 
   it('rechecks when the tail cannot be read before the continuation, without sending it', async () => {

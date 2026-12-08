@@ -277,20 +277,27 @@ operation contracts belong to the runtime APIs and source-control modules.
   a separator. Two repositories that both change `src/index.ts` are four
   different entries at most, never one.
 - **Repositories of a project.** The desktop panel shows every repository
-  `useProjectRepositories` lists, each as one row (name, branch, ahead and
-  behind, changed-file count) over its own Staged and Changes sections
-  (`RepositoryRows.tsx`, `useGitPanelRepositories`). Nested repositories
+  `useProjectRepositories` lists, each as one row (icon, name, branch, ahead
+  and behind, changed-file count, and a hover stage-all button when it has
+  unstaged files) over its indented tree (`RepositoryRows.tsx`,
+  `useGitPanelRepositories`). When a listed repository has only unstaged files,
+  the redundant `Changes` header is omitted and files sit directly under the
+  repository row; once a repository has staged files, quiet non-sticky
+  indented `Staged` and `Changes` sub-headers appear. Nested repositories
   without changes are one collapsed row at the end, a repository whose read
   failed is a row with Retry, one still loading is not shown, and one line
-  says when discovery stopped before it had looked everywhere. A project
-  with one listed repository gets no repository row and looks as it did
-  before the list existed, unless discovery failed: then the root repository
-  is listed with its row, and a quiet row under the list says the search for
-  other repositories failed, with Retry (`retryDiscovery`). A failure is no
-  empty answer, so it never looks like a project that has only its root. A
-  discovered folder whose read says it is no repository does not count
-  towards "more than one". Linked worktrees of the root repository are never
-  discovered (`packages/web/server/lib/fs/DOCUMENTATION.md`).
+  says when discovery stopped before it had looked everywhere. A View Options
+  toggle (`gitShowAllRepositories`, on by default) lets projects with more than
+  one repository switch the working-changes list between all repositories and
+  the active repository only. A project with one listed repository gets no
+  repository row and looks as it did before the list existed, unless discovery
+  failed: then the root repository is listed with its row, and a quiet row
+  under the list says the search for other repositories failed, with Retry
+  (`retryDiscovery`). A failure is no empty answer, so it never looks like a
+  project that has only its root. A discovered folder whose read says it is no
+  repository does not count towards "more than one". Linked worktrees of the
+  root repository are never discovered
+  (`packages/web/server/lib/fs/DOCUMENTATION.md`).
 - One repository is active: the header's branch, identity, sync and pull
   request, the commit box, Walkthrough and the Branch, Commit and PR scopes
   all work in it. Selecting or opening a file, staging or unstaging a file,
@@ -358,11 +365,13 @@ operation contracts belong to the runtime APIs and source-control modules.
   for with their files, operation and branch. The conflict dialog shows that
   repository's conflict, and its abort, the stash, the retried merge or rebase
   and the refresh afterwards go to it, whichever repository is active by then.
-- The header names the active repository as text when more than one is listed,
-  and whenever the active repository is not the project root itself (a folder
-  with one repository inside). A project that is one repository at its root
-  shows no name. The commit box and Revert all name a repository only when
-  several are listed.
+- The header renders an interactive repository picker (`NestedRepoPicker`)
+  across every Git panel scope (Changed, Branch, Commit, PR, Turn) whenever
+  more than one repository is listed, and names the active repository as plain
+  text when a single nested repository is active inside a non-repository root.
+  A project that is one repository at its root shows neither. The commit box
+  and Revert all name a repository only when several are listed in the working
+  changes view.
 - The question before a file is discarded names its repository when several
   are listed (`revertFileQuestion`); two repositories can hold the same path.
 - With repositories listed, Revert all reverts the active repository only.

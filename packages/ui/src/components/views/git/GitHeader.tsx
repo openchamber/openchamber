@@ -11,6 +11,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { Icon } from "@/components/icon/Icon";
 import type { IconName } from "@/components/icon/icons";
 import { BranchSelector } from './BranchSelector';
+import { NestedRepoPicker } from './NestedRepoPicker';
 import { WorktreeBranchDisplay } from './WorktreeBranchDisplay';
 import { SyncActions } from './SyncActions';
 import { hasUncommittedTrackedChanges } from './changeStatus';
@@ -90,6 +91,9 @@ interface GitHeaderProps {
   pullRequestStack?: PullRequestStack | null;
   onOpenPullRequest?: () => void;
   repositoryName?: string | null;
+  repositoryOptions?: string[] | null;
+  repositoryRoot?: string | null;
+  onSelectRepository?: (directory: string) => void;
 }
 
 const IDENTITY_ICON_MAP: Record<string, IconName> = {
@@ -355,6 +359,9 @@ const GitHeaderBody: React.FC<GitHeaderProps> = ({
   pullRequestStack,
   onOpenPullRequest,
   repositoryName,
+  repositoryOptions,
+  repositoryRoot,
+  onSelectRepository,
 }) => {
   const inPanelHeader = useInContextPanelHeader();
   const { t } = useI18n();
@@ -596,8 +603,17 @@ const GitHeaderBody: React.FC<GitHeaderProps> = ({
     />
   );
 
+  const showRepositoryPicker = Boolean(repositoryOptions && repositoryOptions.length > 1 && onSelectRepository);
   const branchControls = (
     <div data-git-header-pickers="" className="flex min-w-0 flex-1 items-center gap-1">
+      {showRepositoryPicker && repositoryOptions && onSelectRepository ? (
+        <NestedRepoPicker
+          repositories={repositoryOptions}
+          selectedRepository={directory}
+          onSelectRepository={onSelectRepository}
+          repositoryRoot={repositoryRoot ?? undefined}
+        />
+      ) : null}
       {isWorktreeMode && !isMobile ? (
         <WorktreeBranchDisplay
           currentBranch={status.current}
@@ -616,7 +632,7 @@ const GitHeaderBody: React.FC<GitHeaderProps> = ({
           switchBlockedNotice={(status.files?.length ?? 0) > 0 ? t('gitView.branch.switchBlockedNotice') : null}
         />
       )}
-      {repositoryName ? (
+      {!showRepositoryPicker && repositoryName ? (
         <span dir="ltr" data-git-header-repository="" className="min-w-0 shrink-[100] truncate typography-ui-label text-muted-foreground">{repositoryName}</span>
       ) : null}
     </div>

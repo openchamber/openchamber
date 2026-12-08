@@ -108,6 +108,10 @@ Electron owns native windows, privileged IPC, desktop host credentials, browser-
 
 ## Decisions
 
+### Why the detached panel follows explicit macOS window changes
+
+On macOS, covering a window can emit `hide` while it is still visible, and hiding an already covered window may emit no event. The detached panel ignores the first case, follows `minimize` and `restore` directly, and receives the app's own window visibility changes from `window-hide.mjs` so it also follows a hidden or reopened owner when AppKit reports no occlusion change.
+
 ### Why the local window gets its token from main and never asks for the password
 
 The UI password guards the server against browsers and other devices on the

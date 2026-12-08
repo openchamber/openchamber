@@ -300,7 +300,8 @@ function parseCachedSessions(records: readonly unknown[]): Session[] {
     // keeps its remaining keys, which is all a stale-while-revalidate seed
     // needs. Usage and permissions are dropped as `toPersistedSession` drops
     // them, also from records an older build wrote with them; the
-    // authoritative list replaces every seeded record before they matter.
+    // authoritative list replaces every seeded record before they matter, and
+    // the child window reads a windowed child, which no list carries, again.
     return [seed as Session]
   })
 }

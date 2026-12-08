@@ -1,6 +1,6 @@
 {
   "name": "@openchamber/electron",
-  "version": "2.9.0",
+  "version": "2.9.1",
   "private": true,
   "description": "Electron desktop runtime for OpenChamber",
   "author": "OpenChamber",
@@ -9,7 +9,7 @@
   "main": "./dist-bundle/entry.mjs",
   "dependencies": {
     "@openchamber/web": "workspace:*",
-    "electron-context-menu": "^4.1.2",
+    "electron-context-menu": "^5.1.0",
     "electron-log": "^5.4.3",
     "electron-updater": "^6.8.3",
     "zod": "^4.3.6"
@@ -22,7 +22,7 @@
     "@opencode/server": "2.4.6",
     "@opencode/util": "2.4.6",
     "effect": "4.1.0",
-    "electron": "^45.0.0",
+    "electron": "^45.6.1",
     "electron-builder": "^26.0.0",
     "node-abi": "^4.40.0"
   },

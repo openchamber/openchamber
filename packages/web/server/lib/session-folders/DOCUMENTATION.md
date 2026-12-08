@@ -55,8 +55,14 @@ owns the local cache, the queue of unsent changes and when to read again.
   still holds the folder cannot bring it back with its whole copy. A `create`
   with the same id clears the tombstone; only fixed ids (the archive's
   `archived:<scope>:<name>`) are ever created twice.
+- A member (a chat id or a `worktree:<directory>` id) that leaves every folder
+  of a scope, by `unassign`, `forget-sessions`, a deleted folder (an
+  import's tombstone included) or a forgotten scope, is kept in `removedMemberIds[scope]` with the time for 30
+  days. An `assign` in that scope clears it. `import` never files a member kept
+  there, so a device's copy from before it shared cannot put back what another
+  device took out.
 - A stored snapshot written before tombstones existed, with no
-  `deletedFolderIds`, is valid and holds no deletions.
+  `deletedFolderIds` or `removedMemberIds`, is valid and holds no deletions.
 - A change carries ids up to 32,768 characters because a scope key is a
   directory path.
 - `import` places parents before their children. A copy with a parent cycle,
@@ -65,6 +71,8 @@ owns the local cache, the queue of unsent changes and when to read again.
 - `import` keeps what the server already has: its folders keep id, name and
   place, and a chat it already files stays where it is. The only thing it
   removes is a folder the device itself deleted, sent as a tombstone.
+- The older clients' whole copy keeps the stored `removedMemberIds` as they
+  are and does not apply them to the folders it sends.
 - A file that exists but cannot be read is never treated as empty: `GET` and
   `PATCH` answer 500 and nothing is written. Only the older clients' whole-copy
   `POST` replaces it, since a valid copy is all such a file can be repaired from.
@@ -166,10 +174,26 @@ already has is what the other devices show, so it wins; a local folder with
 the same name under the same parent in the same scope joins it instead of
 becoming a duplicate, any other local folder is added, and a chat only the
 device had filed goes into the matching folder. Nothing on either side is
-dropped except folders deleted elsewhere within the last 30 days. The client
+dropped except folders deleted elsewhere within the last 30 days, and a chat or
+worktree taken out of the scope's folders in that time stays out. The client
 sends `import` and waits for the answer without applying it to its own copy, so
 the merge happens only here. A deletion the device sends also removes that folder
 from scopes the device no longer sent.
+
+### Why removed members are remembered instead of the import skipping members
+
+A device imports once, before it has read the server, so its copy can predate
+another device taking a chat or a worktree out of a folder. Membership has no
+time of its own, and the device has no revision to compare with, so without a
+record the import put the member back. The record also keeps the import's
+purpose. Importing folders without their members, or only into an empty
+server, would lose the chats only that device had filed. The cost is that a
+chat the device filed after another device took it out stays out, and the
+record lives 30 days like a folder tombstone.
+
+The older clients' whole copy does not apply the record: it cannot tell a
+member it filed again from one it never saw leave, and those clients predate
+shared folders.
 
 ### Why collapsing a folder is not shared
 

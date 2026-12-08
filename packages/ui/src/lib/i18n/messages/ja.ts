@@ -2283,6 +2283,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.goal.dialog.evaluationModelLabel': '評価モデル',
   'chat.goal.status.active': '進行中',
   'chat.goal.status.evaluating': '評価中…',
+  'chat.goal.status.waitingForSubagents': 'サブエージェントを待機中…',
   'chat.goal.status.paused': '一時停止',
   'chat.goal.status.blocked': 'ブロック',
   'chat.goal.status.budgetLimited': '予算上限に到達',

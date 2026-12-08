@@ -1166,7 +1166,7 @@
         {
           "id": "timeline",
           "kind": "path",
-          "title": "A click on the first prompt in the Conversation Timeline scrolls the chat to it",
+          "title": "The Conversation Timeline jumps to the first prompt and Latest takes the chat back to the end",
           "steps": [
             {"do": "session.create", "as": "s", "title": "Chat prompts"},
             {"do": "session.send", "session": "s", "prompt": "First turn", "model": "perf/code-20000cps"},
@@ -1179,7 +1179,13 @@
             {"do": "press", "key": "t"},
             {"do": "click", "on": "timeline.entry", "text": "First turn"},
             {"do": "gone", "on": "dialog"},
-            {"do": "see", "on": "chat.userBubble", "text": "First turn", "inView": true}
+            {"do": "see", "on": "chat.userBubble", "text": "First turn", "inView": true},
+            {"do": "press", "key": "k", "mods": ["mod"]},
+            {"do": "press", "key": "t"},
+            {"do": "click", "on": "dialog.button", "text": "LATEST", "exact": true},
+            {"do": "gone", "on": "dialog"},
+            {"do": "see", "on": "chat.message", "text": "Each function is independent", "inView": true},
+            {"do": "steady", "on": "chat.message", "text": "Each function is independent", "inView": true, "count": 1}
           ]
         },
         {
@@ -1706,7 +1712,8 @@
             {"do": "session.send", "session": "s", "prompt": "Long one", "model": "perf/code-20000cps"},
             {"do": "open", "session": "s"},
             {"do": "click", "on": "chat.scrollToBottom"},
-            {"do": "see", "on": "chat.message", "text": "Fixture code", "inView": true},
+            {"do": "see", "on": "chat.message", "text": "Each function is independent", "inView": true},
+            {"do": "steady", "on": "chat.message", "text": "Each function is independent", "inView": true, "count": 1},
             {"do": "see", "on": "chat.userBubble", "text": "Long one", "inView": true}
           ]
         }

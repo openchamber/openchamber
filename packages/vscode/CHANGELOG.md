@@ -1,3 +1,30 @@
+## [2.9.1] - 2026-12-08
+
+### New
+
+- **Sessions: open chats in editor tabs.** Turn on Open Sessions In Editor Tabs in VS Code settings and reload the window to open chats beside your code while the sidebar stays on the session list (thanks to @yulia-ivashko).
+- Chat: turn on Keep text between steps or Keep all steps open in Settings > Chat when you want step text and tool rows to stay expanded.
+
+### Improvements
+
+- **Chat: the view follows streaming replies again and opens at your first unread reply.** A sent prompt glides smoothly to the end while keeping the previous answer in view, and stops only at the top of a reply taller than the screen.
+- Model picker: sortable provider rail and inline thinking levels.
+- Source Control: the folder trust warning now has a Review and Trust button that opens the trust dialog in the OpenChamber sidebar (thanks to @yulia-ivashko).
+- Connection: outages on an external OpenCode server are shown directly in VS Code (thanks to @yulia-ivashko).
+- Chat: pressing Stop while a steered message is waiting stops the current step and delivers that message right away (thanks to @yulia-ivashko).
+- Composer: a clock icon shows when your message will queue behind a running reply (thanks to @yulia-ivashko).
+- Chat: the expand arrow on Detailed rows is visible without hovering (thanks to @yulia-ivashko).
+
+### Fixes
+
+- Chat: Scroll to bottom keeps the end of a reply in view, and currency prices like `HK$158` and tildes stay plain text (thanks to @yulia-ivashko).
+- Chat: shell permission prompts show the full multiline command with scroll fade, answered permission cards stay closed, and asked questions show in their row when sent as text or one item (thanks to @yulia-ivashko).
+- Chat: an old failed compaction no longer reappears below the newest reply after a reconnect (thanks to @yulia-ivashko).
+- Composer: agent suggestions appear when you type `@` right after picking a skill (thanks to @yulia-ivashko).
+- Usage: DeepInfra balance subtracts usage since the last invoice, and Claude usage appears only when Claude is connected in OpenCode (thanks to @yulia-ivashko).
+- Settings: agent edits made while a save is still running are no longer lost, and settings save after clearing a default model by hand (thanks to @yulia-ivashko).
+- UI: hover icons appear on Windows devices with touchscreens, and session and Settings labels keep the tails of letters (thanks to @yulia-ivashko).
+
 ## [2.9.0] - 2026-12-04
 
 ### Improvements

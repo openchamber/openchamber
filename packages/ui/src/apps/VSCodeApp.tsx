@@ -12,6 +12,7 @@ import { AppLinkConfirmDialog } from '@/components/chat/AppLinkConfirmDialog';
 import { SnippetQuickCreateDialog } from '@/components/snippets/SnippetQuickCreateDialog';
 import { GlobalQuestionDialogs } from '@/components/layout/GlobalQuestionDialogs';
 import { OpenCodeTrustDialog } from '@/components/projects/OpenCodeTrustDialog';
+import { VSCodeTrustReviewListener } from './VSCodeTrustReviewListener';
 import { VSCodeLayout } from '@/components/layout/VSCodeLayout';
 import { useEnterprisePolicySync } from '@/hooks/useEnterprisePolicySync';
 import { usePushVisibilityBeacon } from '@/hooks/usePushVisibilityBeacon';
@@ -144,6 +145,7 @@ export function VSCodeApp({ apis }: VSCodeAppProps) {
                   <>
                     <SyncAppEffects backgroundWorkEnabled />
                     <VSCodeLayout />
+                    <VSCodeTrustReviewListener />
                   </>
                 )}
                 <AppLinkConfirmDialog />

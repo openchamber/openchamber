@@ -61,6 +61,8 @@ async function createGoalRowFixture() {
     export const useGoalObjectiveContent = () => goal.objective;
     export const useSessionStatus = () => ({ type: 'idle' });
     export const setSessionGoalStatus = async () => {};
+    export const hasActiveSubagent = () => false;
+    export const useGlobalSessionStatusStore = (select) => select({ activeSessionIds: new Set() });
   `);
   const imports = LOCALES.map((locale, index) => `import { dict as d${index} } from '@/lib/i18n/messages/${locale}';`).join('\n');
   writeFileSync(path.join(fixture, 'fixture.tsx'), `
@@ -124,6 +126,7 @@ async function createGoalRowFixture() {
     { find: /^@\/hooks\/useSessionGoal$/, replacement: stub },
     { find: /^@\/sync\/sync-context$/, replacement: stub },
     { find: /^@\/lib\/sessionGoalActions$/, replacement: stub },
+    { find: /^@\/sync\/global-session-status$/, replacement: stub },
   ] }) };
 }
 

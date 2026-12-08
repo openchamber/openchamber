@@ -711,7 +711,7 @@ const probeConnectionCandidates = async (
       logConnect('probe:direct:health', { url, ok: health?.ok === true, status: health?.status ?? null, source: health?.source ?? null });
       if (!health?.ok) continue;
       const reportedServerId = await readHealthServerId(health);
-      if (expectedServerId && reportedServerId && reportedServerId !== expectedServerId) {
+      if (expectedServerId && reportedServerId !== expectedServerId) {
         logConnect('probe:server-id-mismatch', { url });
         continue;
       }
@@ -1102,7 +1102,7 @@ const establishLiveTransport = async (
     logConnect('establish:direct:health', { ok: health?.ok === true, status: health?.status ?? null });
     if (!health?.ok) continue;
     const serverId = await readHealthServerId(health);
-    if (expectedServerId && (requiredServerId ? serverId !== requiredServerId : serverId && serverId !== expectedServerId)) {
+    if (expectedServerId && serverId !== expectedServerId) {
       logConnect('establish:server-id-mismatch', { url });
       continue;
     }
@@ -1182,7 +1182,7 @@ export const reprobeActiveConnection = async (options?: { fast?: boolean }): Pro
     return 'unreachable';
   }
   const beforeRelay = accountRelayWake(active.instanceId);
-  const better = await probeConnectionCandidates(higher, token, { fast, requestHeaders, beforeRelay });
+  const better = await probeConnectionCandidates(higher, token, { fast, requestHeaders, beforeRelay, expectedServerId: relayCandidateOf(active)?.serverId });
   logConnect('reprobe:better', { status: better.status, probed: higher.length });
   if (better.status === 'ok') {
     if (selectionSuperseded(selectionGeneration)) {
@@ -1216,7 +1216,7 @@ export const reprobeActiveConnection = async (options?: { fast?: boolean }): Pro
   }
 
   const lower = currentIndex >= 0 ? active.candidates.slice(currentIndex + 1) : [];
-  const fallback = await probeConnectionCandidates(lower, token, { fast, requestHeaders, beforeRelay });
+  const fallback = await probeConnectionCandidates(lower, token, { fast, requestHeaders, beforeRelay, expectedServerId: relayCandidateOf(active)?.serverId });
   logConnect('reprobe:fallback', { status: fallback.status, probed: lower.length });
   if (fallback.status === 'ok') {
     if (selectionSuperseded(selectionGeneration)) {

@@ -20,6 +20,8 @@ export interface MachineSessions {
 }
 
 export type MachineSessionsMap = Record<string, Record<string, MachineSessions>>;
+
+export type MemberTombstones = Record<string, FolderTombstones>;
 export type FolderChange = z.infer<typeof folderChangesBodySchema>['changes'][number];
 
 export interface StoredFolderSnapshot {
@@ -29,6 +31,7 @@ export interface StoredFolderSnapshot {
   deletedFolderIds?: FolderTombstones | undefined;
   folderOrder?: Record<string, string[]> | undefined;
   machineSessions?: MachineSessionsMap | undefined;
+  removedMemberIds?: MemberTombstones | undefined;
   updatedAt?: unknown;
 }
 

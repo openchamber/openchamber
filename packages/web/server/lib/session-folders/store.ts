@@ -5,6 +5,7 @@ import type {
   FolderSnapshot,
   FolderTombstones,
   MachineSessionsMap,
+  MemberTombstones,
   SessionFolder,
   SessionFoldersDependencies,
   SessionFoldersMap,
@@ -60,6 +61,12 @@ const isFolderTombstones = (tombstones: unknown): tombstones is FolderTombstones
     && Object.values(tombstones).every(isDeletionTime))
 );
 
+const isMemberTombstones = (tombstones: unknown): tombstones is MemberTombstones | undefined => (
+  tombstones === undefined
+  || (isObjectRecord(tombstones)
+    && Object.values(tombstones).every((members) => members !== undefined && isFolderTombstones(members)))
+);
+
 export const isStoredFolderSnapshot = (snapshot: unknown): snapshot is StoredFolderSnapshot => (
   isObjectRecord(snapshot)
   && 'version' in snapshot && snapshot.version === 1
@@ -69,6 +76,7 @@ export const isStoredFolderSnapshot = (snapshot: unknown): snapshot is StoredFol
   && (!('deletedFolderIds' in snapshot) || isFolderTombstones(snapshot.deletedFolderIds))
   && (!('folderOrder' in snapshot) || snapshot.folderOrder === undefined || (isObjectRecord(snapshot.folderOrder)
     && Object.values(snapshot.folderOrder).every((order) => Array.isArray(order) && order.every(isSessionId))))
+  && (!('removedMemberIds' in snapshot) || isMemberTombstones(snapshot.removedMemberIds))
 );
 
 const EMPTY_SNAPSHOT: FolderSnapshot = Object.freeze({ version: 1, foldersMap: {}, collapsedFolderIds: [], updatedAt: 0 });

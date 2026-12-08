@@ -18,6 +18,8 @@ export const gitRepositoriesI18n = {
     'gitView.repositories.revertAllIn': 'Revert all in {name}',
     'gitView.repositories.revertAllInDescriptionSingle': 'Revert {count} changed file in {name}? This cannot be undone.',
     'gitView.repositories.revertAllInDescriptionPlural': 'Revert {count} changed files in {name}? This cannot be undone.',
+    'gitView.repositories.showAllRepositories': 'Show all repositories',
+    'gitView.repositories.stageAllIn': 'Stage all in {name}',
     'gitView.commit.titleInRepository': 'Commit to {name}',
   },
   de: {
@@ -38,6 +40,8 @@ export const gitRepositoriesI18n = {
     'gitView.repositories.revertAllIn': 'Alle in {name} rückgängig machen',
     'gitView.repositories.revertAllInDescriptionSingle': '{count} geänderte Datei in {name} rückgängig machen? Dies kann nicht rückgängig gemacht werden.',
     'gitView.repositories.revertAllInDescriptionPlural': '{count} geänderte Dateien in {name} rückgängig machen? Dies kann nicht rückgängig gemacht werden.',
+    'gitView.repositories.showAllRepositories': 'Alle Repositorys anzeigen',
+    'gitView.repositories.stageAllIn': 'Alle in {name} stagen',
     'gitView.commit.titleInRepository': 'Commit in {name}',
   },
   fr: {
@@ -58,6 +62,8 @@ export const gitRepositoriesI18n = {
     'gitView.repositories.revertAllIn': 'Tout rétablir dans {name}',
     'gitView.repositories.revertAllInDescriptionSingle': 'Rétablir {count} fichier modifié dans {name} ? Cette action est irréversible.',
     'gitView.repositories.revertAllInDescriptionPlural': 'Rétablir {count} fichiers modifiés dans {name} ? Cette action est irréversible.',
+    'gitView.repositories.showAllRepositories': 'Afficher tous les dépôts',
+    'gitView.repositories.stageAllIn': 'Tout indexer dans {name}',
     'gitView.commit.titleInRepository': 'Commit dans {name}',
   },
   nl: {
@@ -78,6 +84,8 @@ export const gitRepositoriesI18n = {
     'gitView.repositories.revertAllIn': 'Alles terugdraaien in {name}',
     'gitView.repositories.revertAllInDescriptionSingle': '{count} gewijzigd bestand in {name} terugdraaien? Dit kan niet ongedaan worden gemaakt.',
     'gitView.repositories.revertAllInDescriptionPlural': '{count} gewijzigde bestanden in {name} terugdraaien? Dit kan niet ongedaan worden gemaakt.',
+    'gitView.repositories.showAllRepositories': 'Alle repositories tonen',
+    'gitView.repositories.stageAllIn': 'Alles stagen in {name}',
     'gitView.commit.titleInRepository': 'Commit naar {name}',
   },
   'zh-CN': {
@@ -98,6 +106,8 @@ export const gitRepositoriesI18n = {
     'gitView.repositories.revertAllIn': '还原 {name} 中的全部更改',
     'gitView.repositories.revertAllInDescriptionSingle': '这将丢弃 {name} 中 {count} 个文件的本地更改。',
     'gitView.repositories.revertAllInDescriptionPlural': '这将丢弃 {name} 中 {count} 个文件的本地更改。',
+    'gitView.repositories.showAllRepositories': '显示所有仓库',
+    'gitView.repositories.stageAllIn': '暂存 {name} 中的全部更改',
     'gitView.commit.titleInRepository': '提交到 {name}',
   },
   'zh-TW': {
@@ -118,6 +128,8 @@ export const gitRepositoriesI18n = {
     'gitView.repositories.revertAllIn': '還原 {name} 中的全部變更',
     'gitView.repositories.revertAllInDescriptionSingle': '這將捨棄 {name} 中 {count} 個檔案的本地變更。',
     'gitView.repositories.revertAllInDescriptionPlural': '這將捨棄 {name} 中 {count} 個檔案的本地變更。',
+    'gitView.repositories.showAllRepositories': '顯示所有儲存庫',
+    'gitView.repositories.stageAllIn': '暫存 {name} 中的全部變更',
     'gitView.commit.titleInRepository': '提交到 {name}',
   },
   uk: {
@@ -138,6 +150,8 @@ export const gitRepositoriesI18n = {
     'gitView.repositories.revertAllIn': 'Скасувати все в {name}',
     'gitView.repositories.revertAllInDescriptionSingle': 'Скасувати зміни у {count} файлі в {name}? Цю дію не можна відмінити.',
     'gitView.repositories.revertAllInDescriptionPlural': 'Скасувати зміни у файлах {name}? Змінених файлів: {count}. Цю дію не можна відмінити.',
+    'gitView.repositories.showAllRepositories': 'Показувати всі репозиторії',
+    'gitView.repositories.stageAllIn': 'Додати все до індексу в {name}',
     'gitView.commit.titleInRepository': 'Коміт у {name}',
   },
   es: {
@@ -158,6 +172,8 @@ export const gitRepositoriesI18n = {
     'gitView.repositories.revertAllIn': 'Revertir todo en {name}',
     'gitView.repositories.revertAllInDescriptionSingle': 'Se descartarán los cambios locales de {count} archivo en {name}.',
     'gitView.repositories.revertAllInDescriptionPlural': 'Se descartarán los cambios locales de {count} archivos en {name}.',
+    'gitView.repositories.showAllRepositories': 'Mostrar todos los repositorios',
+    'gitView.repositories.stageAllIn': 'Preparar todo en {name}',
     'gitView.commit.titleInRepository': 'Commit en {name}',
   },
   'pt-BR': {
@@ -178,6 +194,8 @@ export const gitRepositoriesI18n = {
     'gitView.repositories.revertAllIn': 'Reverter tudo em {name}',
     'gitView.repositories.revertAllInDescriptionSingle': 'As alterações locais de {count} arquivo em {name} serão descartadas.',
     'gitView.repositories.revertAllInDescriptionPlural': 'As alterações locais de {count} arquivos em {name} serão descartadas.',
+    'gitView.repositories.showAllRepositories': 'Mostrar todos os repositórios',
+    'gitView.repositories.stageAllIn': 'Preparar tudo em {name}',
     'gitView.commit.titleInRepository': 'Commit em {name}',
   },
   ko: {
@@ -198,6 +216,8 @@ export const gitRepositoriesI18n = {
     'gitView.repositories.revertAllIn': '{name}에서 모두 되돌리기',
     'gitView.repositories.revertAllInDescriptionSingle': '{name}의 파일 {count}개의 변경 사항을 되돌립니다.',
     'gitView.repositories.revertAllInDescriptionPlural': '{name}의 파일 {count}개의 변경 사항을 되돌립니다.',
+    'gitView.repositories.showAllRepositories': '모든 저장소 표시',
+    'gitView.repositories.stageAllIn': '{name}의 변경 사항 모두 스테이징',
     'gitView.commit.titleInRepository': '{name}에 커밋',
   },
   pl: {
@@ -218,6 +238,8 @@ export const gitRepositoriesI18n = {
     'gitView.repositories.revertAllIn': 'Cofnij wszystko w {name}',
     'gitView.repositories.revertAllInDescriptionSingle': 'Zmiany w {count} pliku w {name} zostaną odrzucone.',
     'gitView.repositories.revertAllInDescriptionPlural': 'Zmiany w plikach w {name} zostaną odrzucone. Zmienione pliki: {count}.',
+    'gitView.repositories.showAllRepositories': 'Pokaż wszystkie repozytoria',
+    'gitView.repositories.stageAllIn': 'Dodaj wszystko w {name}',
     'gitView.commit.titleInRepository': 'Commit do {name}',
   },
   ja: {
@@ -238,6 +260,8 @@ export const gitRepositoriesI18n = {
     'gitView.repositories.revertAllIn': '{name} のすべてを元に戻す',
     'gitView.repositories.revertAllInDescriptionSingle': '{name} の変更ファイル {count} 件を元に戻しますか？この操作は元に戻せません。',
     'gitView.repositories.revertAllInDescriptionPlural': '{name} の変更ファイル {count} 件を元に戻しますか？この操作は元に戻せません。',
+    'gitView.repositories.showAllRepositories': 'すべてのリポジトリを表示',
+    'gitView.repositories.stageAllIn': '{name} のすべてをステージ',
     'gitView.commit.titleInRepository': '{name} にコミット',
   },
   tr: {
@@ -258,6 +282,8 @@ export const gitRepositoriesI18n = {
     'gitView.repositories.revertAllIn': '{name} içindeki tümünü geri al',
     'gitView.repositories.revertAllInDescriptionSingle': '{name} içindeki {count} değişen dosya geri alınsın mı? Bu işlem geri alınamaz.',
     'gitView.repositories.revertAllInDescriptionPlural': '{name} içindeki {count} değişen dosya geri alınsın mı? Bu işlem geri alınamaz.',
+    'gitView.repositories.showAllRepositories': 'Tüm depoları göster',
+    'gitView.repositories.stageAllIn': '{name} içindeki tümünü hazırla',
     'gitView.commit.titleInRepository': '{name} deposuna commit',
   },
   ar: {
@@ -278,6 +304,8 @@ export const gitRepositoriesI18n = {
     'gitView.repositories.revertAllIn': 'تراجع عن الكل في {name}',
     'gitView.repositories.revertAllInDescriptionSingle': 'التراجع عن تغييرات ملف واحد في {name}؟ لا يمكن التراجع عن هذا الإجراء.',
     'gitView.repositories.revertAllInDescriptionPlural': 'التراجع عن التغييرات في {name}؟ عدد الملفات المتغيّرة: {count}. لا يمكن التراجع عن هذا الإجراء.',
+    'gitView.repositories.showAllRepositories': 'إظهار جميع المستودعات',
+    'gitView.repositories.stageAllIn': 'تجهيز الكل في {name}',
     'gitView.commit.titleInRepository': 'إيداع في {name}',
   },
   he: {
@@ -298,6 +326,8 @@ export const gitRepositoriesI18n = {
     'gitView.repositories.revertAllIn': 'ביטול כל השינויים ב-{name}',
     'gitView.repositories.revertAllInDescriptionSingle': 'לבטל את השינויים ב-{count} קובץ ב-{name}? אי אפשר לשחזר את הפעולה.',
     'gitView.repositories.revertAllInDescriptionPlural': 'לבטל את השינויים בקבצים ב-{name}? קבצים שהשתנו: {count}. אי אפשר לשחזר את הפעולה.',
+    'gitView.repositories.showAllRepositories': 'הצגת כל המאגרים',
+    'gitView.repositories.stageAllIn': 'הוספת הכול לשלב ב-{name}',
     'gitView.commit.titleInRepository': 'Commit אל {name}',
   },
 } as const;
