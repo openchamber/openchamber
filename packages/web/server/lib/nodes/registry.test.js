@@ -89,14 +89,27 @@ describe('machines registry', () => {
     const warnings = [];
     const registry = createNodeRegistry({ directory, logger: { warn: (line) => warnings.push(line) } });
     const { node } = await registry.add(enrollment({ routes: [{ kind: 'direct', url: 'http://192.168.1.20:3002' }] }));
-    const stored = JSON.parse(fs.readFileSync(path.join(directory, 'nodes.json'), 'utf8'));
-    stored.nodes[0].routes.push({ kind: 'relay', relayUrl: 'wss://relay.example/ws#stale', serverId: 'srv', hostEncPubJwk: relayKey() });
-    fs.writeFileSync(path.join(directory, 'nodes.json'), JSON.stringify(stored));
-    const nodes = await registry.list();
-    expect(nodes).toHaveLength(1);
-    expect(nodes[0]).toMatchObject({ id: node.id, routes: [{ kind: 'direct', url: 'http://192.168.1.20:3002' }] });
-    expect(warnings).toHaveLength(1);
-    expect(await registry.tokenOf(node.id)).toBe('oc_client_first');
+    const file = path.join(directory, 'nodes.json');
+    const before = fs.statSync(file, { bigint: true });
+    const stat = fs.promises.stat.bind(fs.promises);
+    const spy = vi.spyOn(fs.promises, 'stat').mockImplementation(async (target, options) => {
+      const result = await stat(target, options);
+      // A rewrite within one filesystem clock tick can leave ctime unchanged.
+      return target === file ? Object.assign(result, { ctimeNs: before.ctimeNs }) : result;
+    });
+    try {
+      const stored = JSON.parse(fs.readFileSync(file, 'utf8'));
+      stored.nodes[0].routes.push({ kind: 'relay', relayUrl: 'wss://relay.example/ws#stale', serverId: 'srv', hostEncPubJwk: relayKey() });
+      fs.writeFileSync(file, JSON.stringify(stored));
+      const nodes = await registry.list();
+      expect(nodes).toHaveLength(1);
+      expect(nodes[0]).toMatchObject({ id: node.id, routes: [{ kind: 'direct', url: 'http://192.168.1.20:3002' }] });
+      expect(warnings).toHaveLength(1);
+      expect(await registry.tokenOf(node.id)).toBe('oc_client_first');
+    } finally {
+      spy.mockRestore();
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
   });
 
   it('refuses to save a relay address with a fragment, on add and on update', async () => {

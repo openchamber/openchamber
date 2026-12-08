@@ -53,22 +53,35 @@ it('forwards through a verified route while the last-seen record is being saved'
   const registry = createNodeRegistry({ directory });
   const { node } = await registry.add({ name: 'studio', serverId: 'srv', source: 'pairing', routes: [{ kind: 'direct', url: machine.url }], clientId: 'hub', token: 'oc_client_fixture', last: null });
   const host = createNodesHost({ registry, hubIdentity: async () => ({ serverId: 'hub', label: 'hub', version: '1' }), controlDirectory: null, installSpec: () => '', relayClient: { appVersion: '1', platform: 'test' }, relay: fakeRelay, isBlocked: () => false });
-  const writing = Promise.withResolvers();
+  const recordFile = path.join(directory, 'nodes.json');
+  let published = false;
+  let settling = false;
   const release = Promise.withResolvers();
-  const rename = fs.promises.rename.bind(fs.promises);
-  const spy = vi.spyOn(fs.promises, 'rename').mockImplementation(async (from, to) => {
-    await rename(from, to);
-    if (path.dirname(to) === directory) { writing.resolve(); await release.promise; }
+  const renameSync = fs.renameSync.bind(fs);
+  const rename = vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+    renameSync(from, to);
+    if (to === recordFile) published = true;
+  });
+  const originalStat = fs.promises.stat.bind(fs.promises);
+  const stat = vi.spyOn(fs.promises, 'stat').mockImplementation(async (file, options) => {
+    // Hold the writer's post-rename read while the request reads the same registry.
+    if (file === recordFile && published && !settling) {
+      settling = true;
+      await release.promise;
+    }
+    return originalStat(file, options);
   });
   try {
     await host.retry(node.id);
-    await writing.promise;
+    await vi.waitFor(() => expect(settling).toBe(true));
     const answer = await host.request(node.id, { method: 'GET', path: '/api/session/example', timeoutMs: 1000 });
     expect(answer.status).toBe(200);
+    answer.body.resume();
   } finally {
     release.resolve();
     await registry.update(node.id, (record) => record);
-    spy.mockRestore();
+    stat.mockRestore();
+    rename.mockRestore();
     host.close();
     fs.rmSync(directory, { recursive: true, force: true });
   }

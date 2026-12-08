@@ -207,7 +207,7 @@ export function createNodeRegistry({ directory, now = () => new Date().toISOStri
   const fileVersion = async (file: string) => {
     try {
       const stat = await fs.promises.stat(file, { bigint: true });
-      return `${stat.ino}:${stat.ctimeNs}`;
+      return `${stat.ino}:${stat.ctimeNs}:${stat.size}`;
     } catch (error) {
       if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return '';
       throw error;
