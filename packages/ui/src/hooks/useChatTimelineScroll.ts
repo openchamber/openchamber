@@ -51,6 +51,7 @@ import {
     isFollowReleaseKey,
     isMiddleButtonPan,
     nestedScrollableConsumesWheelUp,
+    dispatchNavigationRelease,
     onFrameScroll,
     dispatchPageWaiting,
     findWaitingPage,
@@ -118,7 +119,7 @@ interface UseChatTimelineScrollResult {
     userOwnsScroll: boolean;
     nearContentStart: boolean;
     isFollowingProgrammatically: boolean;
-    goToBottom: (mode?: 'instant' | 'smooth') => void;
+    goToBottom: (mode?: 'instant' | 'smooth', options?: { takeViewport: true }) => void;
     scrollToBottomOnSend: () => void;
     restoreSnapshot: () => Promise<boolean>;
 }
@@ -308,14 +309,13 @@ export const useChatTimelineScroll = ({
         }
     }, [clearGoToBottomReasserts, resumeFollow]);
 
-    const goToBottom = React.useCallback((mode: 'instant' | 'smooth' = 'instant') => {
+    const goToBottom = React.useCallback<UseChatTimelineScrollResult['goToBottom']>((mode = 'instant', options) => {
+        if (options?.takeViewport) {
+            takeViewport();
+            if (scrollRef.current) dispatchNavigationRelease(scrollRef.current);
+        }
         jumpToEnd(mode, !isLiveFollowActive());
-    }, [isLiveFollowActive, jumpToEnd]);
-
-    const focusEnd = React.useCallback(() => {
-        takeViewport();
-        goToBottom();
-    }, [goToBottom, takeViewport]);
+    }, [isLiveFollowActive, jumpToEnd, takeViewport]);
 
     const followEnd = React.useCallback(() => {
         const node = scrollRef.current;
@@ -905,7 +905,7 @@ export const useChatTimelineScroll = ({
         if (scrollRef.current === scrollNode && (handledEntryRef.current?.key !== currentSessionKey || rebuilt)) {
             handledEntryRef.current = { key: currentSessionKey, node: new WeakRef(scrollNode) };
             const linkRequest = peekMessageFocus(currentSessionIdRef.current, pinned);
-            if (linkRequest?.messageId === null) focusEnd();
+            if (linkRequest?.messageId === null) goToBottom('instant', { takeViewport: true });
             const pageRequested = !pinned && isWaitingPageRevealPending(currentSessionIdRef.current);
             const remembered = pageRequested ? null : readSessionScrollPosition(currentSessionKey);
             const target: PositionTarget | null = linkRequest
@@ -930,7 +930,7 @@ export const useChatTimelineScroll = ({
             cancelSettle();
             releaseReveal?.();
         };
-    }, [currentSessionKey, focusEnd, messageListRef, pinned, revealGate, scrollNode, showPositionTarget]);
+    }, [currentSessionKey, goToBottom, messageListRef, pinned, revealGate, scrollNode, showPositionTarget]);
 
     React.useEffect(() => {
         if (!scrollNode || !currentSessionKey) return;
@@ -942,11 +942,11 @@ export const useChatTimelineScroll = ({
             if (served?.key === currentSessionKey && served.serial === request.serial) return;
             const target = messageFocusTarget(request, scrollNode);
             if (target) showPositionTarget(target, scrollNode, currentSessionKey, null, null);
-            else focusEnd();
+            else goToBottom('instant', { takeViewport: true });
         };
         showRequested();
         return subscribeMessageFocus(showRequested);
-    }, [currentSessionKey, focusEnd, pinned, scrollNode, showPositionTarget]);
+    }, [currentSessionKey, goToBottom, pinned, scrollNode, showPositionTarget]);
 
     React.useEffect(() => {
         if (pinned || !scrollNode || !currentSessionKey) return;
