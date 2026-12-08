@@ -158,6 +158,38 @@ describe('VoiceSettings endpoint paths', () => {
     expect(host.querySelector('[data-settings-item="voice.stt-prompt"]')).toBeNull();
     expect(results()).not.toContain('voice.stt-prompt');
   });
+
+  test('lists Cohere Transcribe 2.0 Nano only when the server reports it, and shows the language hint when picked', async () => {
+    let advertisedModels = [
+      { id: 'parakeet-ultra-int8', installed: false, downloading: false, downloadProgress: null, downloadError: null },
+      { id: 'cohere-transcribe-2.0-nano-q4', installed: false, downloading: false, downloadProgress: null, downloadError: null },
+    ];
+    Object.assign(globalThis, {
+      fetch: async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/api/dictation/status')) {
+          return Response.json({ provider: 'local', available: false, activeModel: 'parakeet-ultra-int8', models: advertisedModels, ttsModels: [] });
+        }
+        return Response.json({}, { status: 503 });
+      },
+    });
+    useConfigStore.setState({ dictationEnabled: true, sttProvider: 'local', sttLocalModel: 'cohere-transcribe-2.0-nano-q4' });
+    await act(async () => root.render(<I18nProvider><VoiceSettings /></I18nProvider>));
+    await act(async () => { await Promise.resolve(); });
+
+    expect(host.textContent).toContain('Cohere Transcribe Nano (14 languages)');
+    expect(inputWithPlaceholder('auto')).toBeDefined();
+
+    advertisedModels = [
+      { id: 'parakeet-ultra-int8', installed: false, downloading: false, downloadProgress: null, downloadError: null },
+    ];
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await act(async () => root.render(<I18nProvider><VoiceSettings /></I18nProvider>));
+    await act(async () => { await Promise.resolve(); });
+
+    expect(host.textContent).not.toContain('Cohere Transcribe Nano (14 languages)');
+  });
 });
 
 describe('VoiceSettings custom server voice list', () => {

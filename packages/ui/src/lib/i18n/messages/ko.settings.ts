@@ -2266,6 +2266,7 @@ export const settingsDict = {
   'settings.voice.page.stt.model.parakeetUltra': 'Parakeet Ultra (유럽 25개 언어)',
   'settings.voice.page.stt.model.whisperTurbo': 'Whisper large-v3 turbo (99개 언어)',
   'settings.voice.page.stt.model.qwen3Asr': 'Qwen3-ASR 0.6B (30개 언어)',
+  'settings.voice.page.stt.model.cohereTranscribeNano': 'Cohere Transcribe Nano (14개 언어)',
   'settings.voice.page.stt.model.whisperTiny': 'Whisper tiny (다국어)',
   'settings.voice.page.stt.badge.bestForEnglish': '영어에 최적',
   'settings.voice.page.stt.badge.bestForMultilingual': '다국어에 최적',

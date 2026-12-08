@@ -2,8 +2,9 @@
 import path from 'path';
 
 export interface LocalModelCatalogEntry {
-  type: 'nemo_transducer' | 'whisper' | 'qwen3_asr' | 'kokoro' | 'vits';
+  type: 'nemo_transducer' | 'whisper' | 'qwen3_asr' | 'cohere_transcribe_2' | 'kokoro' | 'vits';
   archiveUrl: string;
+  archiveFormat?: 'tar.bz2' | 'file';
   extractedDir: string;
   files: Record<string, string>;
   description: string;
@@ -80,6 +81,17 @@ export const LOCAL_STT_MODEL_CATALOG: LocalModelCatalog = {
       tokenizer: 'tokenizer',
     },
     description: 'Qwen3-ASR 0.6B (30 languages, auto-detected)',
+  },
+  'cohere-transcribe-2.0-nano-q4': {
+    type: 'cohere_transcribe_2',
+    archiveUrl:
+      'https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf/resolve/main/cohere-transcribe-2.0-nano-Q4_K_M.gguf',
+    archiveFormat: 'file',
+    extractedDir: 'cohere-transcribe-2.0-nano-q4',
+    files: {
+      model: 'cohere-transcribe-2.0-nano-Q4_K_M.gguf',
+    },
+    description: 'Cohere Transcribe 2.0 Nano (14 languages, auto-detected)',
   },
   'whisper-tiny-int8': {
     type: 'whisper',

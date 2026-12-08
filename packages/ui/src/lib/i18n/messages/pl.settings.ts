@@ -2702,6 +2702,7 @@ export const settingsDict = {
   'settings.voice.page.stt.model.parakeetUltra': 'Parakeet Ultra (25 języków europejskich)',
   'settings.voice.page.stt.model.whisperTurbo': 'Whisper large-v3 turbo (99 języków)',
   'settings.voice.page.stt.model.qwen3Asr': 'Qwen3-ASR 0.6B (30 języków)',
+  'settings.voice.page.stt.model.cohereTranscribeNano': 'Cohere Transcribe Nano (14 języków)',
   'settings.voice.page.stt.model.whisperTiny': 'Whisper tiny (wielojęzyczny)',
   'settings.voice.page.stt.badge.bestForEnglish': 'Najlepszy do angielskiego',
   'settings.voice.page.stt.badge.bestForMultilingual': 'Najlepszy wielojęzyczny',

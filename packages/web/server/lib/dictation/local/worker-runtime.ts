@@ -4,6 +4,8 @@ import {
   SherpaOfflineRecognizerEngine,
   SherpaSegmentTranscriptionSession,
 } from './sherpa-recognizer.js';
+import type { OfflineSpeechEngine } from './sherpa-recognizer.js';
+import { TranscribeCppRecognizerEngine } from './transcribe-cpp-recognizer.js';
 import { SherpaTtsEngine } from './sherpa-tts.js';
 import type { SherpaTtsConfig } from './sherpa-tts.js';
 import { getLocalSttModelDir, getLocalSttModelSpec } from './model-catalog.js';
@@ -17,9 +19,11 @@ process.title = 'OpenChamber Dictation';
 
 const ENGINE_THREADS = resolveEngineThreads();
 
-const engines = new Map<string, SherpaOfflineRecognizerEngine>();
+const engines = new Map<string, OfflineSpeechEngine>();
+const pendingEngines = new Map<string, Promise<OfflineSpeechEngine>>();
 const ttsEngines = new Map<string, SherpaTtsEngine<string>>();
 const sessions = new Map<string, SherpaSegmentTranscriptionSession>();
+const creatingSessions = new Set<string>();
 let ipcClosing = false;
 
 type ParentMessage =
@@ -49,7 +53,34 @@ function sendOk(requestId: string, result?: WorkerResult) {
   sendToParent(message);
 }
 
-function getEngine(modelsDir: string, modelId: string, language: string | undefined) {
+async function createEngine(modelsDir: string, modelId: string, language: string | undefined): Promise<OfflineSpeechEngine> {
+  const spec = getLocalSttModelSpec(modelId);
+  const modelDir = getLocalSttModelDir(modelsDir, modelId);
+  if (spec.type === 'cohere_transcribe_2') {
+    const modelFile = spec.files.model;
+    if (modelFile === undefined) {
+      throw new Error(`Local speech model ${modelId} names no model file`);
+    }
+    return TranscribeCppRecognizerEngine.create({
+      modelId,
+      type: spec.type,
+      modelDir,
+      modelFile,
+      language,
+      numThreads: ENGINE_THREADS,
+    });
+  }
+  return new SherpaOfflineRecognizerEngine({
+    modelId,
+    type: spec.type,
+    modelDir,
+    files: spec.files,
+    language,
+    numThreads: ENGINE_THREADS,
+  });
+}
+
+async function getEngine(modelsDir: string, modelId: string, language: string | undefined): Promise<OfflineSpeechEngine> {
   const spec = getLocalSttModelSpec(modelId);
   const modelKey = `${modelsDir}:${modelId}`;
   const key = `${modelKey}:${resolveModelLanguage(modelId, spec.type, language)}`;
@@ -57,26 +88,38 @@ function getEngine(modelsDir: string, modelId: string, language: string | undefi
   if (existing) {
     return existing;
   }
-  const inUse = new Set(Array.from(sessions.values(), (session) => session.engine));
-  for (const [otherKey, engine] of engines) {
-    if (otherKey.startsWith(`${modelKey}:`) && !inUse.has(engine)) {
-      engine.free();
-      engines.delete(otherKey);
-    }
+  const inFlight = pendingEngines.get(key);
+  if (inFlight) {
+    return inFlight;
   }
-  const created = new SherpaOfflineRecognizerEngine({
-    modelId,
-    type: spec.type,
-    modelDir: getLocalSttModelDir(modelsDir, modelId),
-    files: spec.files,
-    language,
-    numThreads: ENGINE_THREADS,
-  });
-  engines.set(key, created);
-  return created;
+  const loading = createEngine(modelsDir, modelId, language).then(
+    (created) => {
+      pendingEngines.delete(key);
+      if (ipcClosing) {
+        created.free();
+        throw new Error('Dictation worker disconnected');
+      }
+      const inUse = new Set(Array.from(sessions.values(), (session) => session.engine));
+      for (const [otherKey, engine] of engines) {
+        if (otherKey.startsWith(`${modelKey}:`) && otherKey !== key && !inUse.has(engine)) {
+          engine.free();
+          engines.delete(otherKey);
+        }
+      }
+      engines.set(key, created);
+      return created;
+    },
+    (error) => {
+      pendingEngines.delete(key);
+      throw error;
+    },
+  );
+  pendingEngines.set(key, loading);
+  return loading;
 }
 
 function cleanupSession(sessionId: string) {
+  creatingSessions.delete(sessionId);
   const session = sessions.get(sessionId);
   sessions.delete(sessionId);
   try {
@@ -161,7 +204,12 @@ async function handleRequest<Raw>(raw: Raw) {
     }
     case 'session.create': {
       cleanupSession(message.sessionId);
-      const engine = getEngine(message.modelsDir, message.modelId, message.language);
+      creatingSessions.add(message.sessionId);
+      const engine = await getEngine(message.modelsDir, message.modelId, message.language);
+      if (!creatingSessions.delete(message.sessionId)) {
+        sendOk(message.requestId, { requiredSampleRate: engine.sampleRate });
+        return;
+      }
       const session = new SherpaSegmentTranscriptionSession({ engine });
       session.on('committed', (payload: CommittedPayload) => {
         sendToParent({ type: 'session.committed', sessionId: message.sessionId, payload });
@@ -198,7 +246,7 @@ async function handleRequest<Raw>(raw: Raw) {
       if (pending) {
         setImmediate(() => {
           try {
-            session.decodeSegment(pending);
+            void session.decodeSegment(pending);
           } catch (err) {
             sendToParent({
               type: 'session.error',

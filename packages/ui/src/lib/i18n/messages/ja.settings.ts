@@ -2299,6 +2299,7 @@ export const settingsDict = {
   'settings.voice.page.stt.model.parakeetUltra': 'Parakeet Ultra（ヨーロッパ25言語）',
   'settings.voice.page.stt.model.whisperTurbo': 'Whisper large-v3 turbo（99言語）',
   'settings.voice.page.stt.model.qwen3Asr': 'Qwen3-ASR 0.6B（30言語）',
+  'settings.voice.page.stt.model.cohereTranscribeNano': 'Cohere Transcribe Nano（14言語）',
   'settings.voice.page.stt.model.whisperTiny': 'Whisper tiny（多言語）',
   'settings.voice.page.stt.badge.bestForEnglish': '英語に最適',
   'settings.voice.page.stt.badge.bestForMultilingual': '多言語に最適',

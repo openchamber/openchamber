@@ -41,6 +41,12 @@ export interface SherpaRecognizerConfig {
   numThreads?: number;
 }
 
+export interface OfflineSpeechEngine {
+  sampleRate: number;
+  decodePcm16(pcm16: Buffer): string | Promise<string>;
+  free(): void;
+}
+
 export interface PendingSegment {
   segmentId: string;
   previousSegmentId: string | null;
@@ -68,6 +74,15 @@ function replaceC0(text: string, replace: (char: string) => string) {
     start = i + 1;
   }
   return result + text.slice(start);
+}
+
+export function sanitizeTranscriptText(text: string) {
+  const lines = text.replace(/\r\n/g, '\n');
+  return replaceC0(lines, (char) => char === '\t' || char === '\n' || char === '\r' ? ' ' : '').trim();
+}
+
+function isStringResult(value: string | Promise<string>): value is string {
+  return typeof value === 'string';
 }
 
 function hasWaveformInput(stream: OfflineStream | null | undefined): stream is OfflineStream {
@@ -210,8 +225,7 @@ export class SherpaOfflineRecognizerEngine {
       this.recognizer.decode(stream);
       const result = this.recognizer.getResult(stream);
       const text = hasTextField(result) ? result.text : result;
-      const lines = String(text ?? '').replace(/\r\n/g, '\n');
-      return replaceC0(lines, (char) => char === '\t' || char === '\n' || char === '\r' ? ' ' : '').trim();
+      return sanitizeTranscriptText(String(text ?? ''));
     } finally {
       freeQuietly(stream);
     }
@@ -223,14 +237,14 @@ export class SherpaOfflineRecognizerEngine {
 }
 
 export class SherpaSegmentTranscriptionSession extends EventEmitter {
-  engine: Pick<SherpaOfflineRecognizerEngine, 'sampleRate' | 'decodePcm16'>;
+  engine: Pick<OfflineSpeechEngine, 'sampleRate' | 'decodePcm16'>;
   requiredSampleRate: number;
   connected: boolean;
   currentSegmentId: string | null;
   previousSegmentId: string | null;
   pcm16: Buffer;
 
-  constructor({ engine }: { engine: Pick<SherpaOfflineRecognizerEngine, 'sampleRate' | 'decodePcm16'> }) {
+  constructor({ engine }: { engine: Pick<OfflineSpeechEngine, 'sampleRate' | 'decodePcm16'> }) {
     super();
     this.engine = engine;
     this.requiredSampleRate = engine.sampleRate;
@@ -278,14 +292,27 @@ export class SherpaSegmentTranscriptionSession extends EventEmitter {
   }
 
   decodeSegment(pending: Pick<PendingSegment, 'segmentId' | 'pcm16'>) {
-    let transcript: string;
+    let result: string | Promise<string>;
     try {
-      transcript = this.engine.decodePcm16(pending.pcm16);
+      result = this.engine.decodePcm16(pending.pcm16);
     } catch (err) {
       this.emit('error', err instanceof Error ? err : new Error(String(err)));
       return;
     }
-    this.emit('transcript', { segmentId: pending.segmentId, transcript, isFinal: true });
+    if (isStringResult(result)) {
+      this.emit('transcript', { segmentId: pending.segmentId, transcript: result, isFinal: true });
+      return;
+    }
+    return result.then(
+      (transcript) => {
+        if (!this.connected) return;
+        this.emit('transcript', { segmentId: pending.segmentId, transcript, isFinal: true });
+      },
+      (err) => {
+        if (!this.connected) return;
+        this.emit('error', err instanceof Error ? err : new Error(String(err)));
+      },
+    );
   }
 
   commit() {

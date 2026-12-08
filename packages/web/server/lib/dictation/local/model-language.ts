@@ -22,6 +22,10 @@ const QWEN3_LANGUAGES: ModelLanguageNames = {
   fil: 'Filipino', fa: 'Persian', el: 'Greek', hu: 'Hungarian', mk: 'Macedonian', ro: 'Romanian',
 };
 
+const COHERE_TRANSCRIBE_2_LANGUAGES = new Set([
+  'en', 'fr', 'de', 'it', 'es', 'pt', 'el', 'nl', 'pl', 'zh', 'ja', 'ko', 'vi', 'ar',
+]);
+
 export function resolveModelLanguage(modelId: string | undefined, modelType: string, language: string | undefined) {
   const code = String(language ?? '').trim().toLowerCase().split(/[-_]/)[0];
   if (!code) return '';
@@ -30,5 +34,6 @@ export function resolveModelLanguage(modelId: string | undefined, modelType: str
     return known ? code : '';
   }
   if (modelType === 'qwen3_asr') return QWEN3_LANGUAGES[code] ?? '';
+  if (modelType === 'cohere_transcribe_2') return COHERE_TRANSCRIBE_2_LANGUAGES.has(code) ? code : '';
   return '';
 }

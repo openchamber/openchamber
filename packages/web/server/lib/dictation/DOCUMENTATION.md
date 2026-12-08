@@ -44,9 +44,12 @@ response carries `X-Speech-Model` and `X-Speech-Language`.
   splitting inside pauses, silence suppression by PCM peak, partial-transcript
   concatenation, adaptive finalization timeout.
 - `service.ts` — provider resolution and readiness. Providers:
-  - `local` (default): a sherpa-onnx model from `local/model-catalog.js`
-    (Parakeet TDT, Whisper, Qwen3-ASR) in a forked worker process. A saved
-    model id the catalog no longer has counts as no pick (see Decisions).
+  - `local` (default): a local speech model from `local/model-catalog.ts`
+    (Parakeet TDT, Whisper and Qwen3-ASR via `sherpa-onnx-node`; Cohere
+    Transcribe 2.0 Nano via `transcribe-cpp` where its native package exists)
+    in a forked worker process. A saved model id the catalog no longer has, or
+    one the current platform lacks a native library for, counts as no pick (see
+    Decisions).
     Models auto-download in the background on first use; while missing, the
     stream fails with `reasonCode: 'model_download_in_progress'` and the
     status route reports per-model install/download state.
@@ -175,7 +178,7 @@ the user is still speaking, so only the tail is left to transcribe on stop.
   registers the source resolver before loading `worker-runtime.js`. Forked
   processes have their own resolver state even when the parent loaded the hook.
 
-- Never load `sherpa-onnx-node` or `piper-phonemize-node` in the main server process.
+- Never load `sherpa-onnx-node`, `piper-phonemize-node` or `transcribe-cpp` in the main server process.
 - Transcription happens on commit only; sessions never emit non-final
   transcripts. The `partial` messages a client receives are the concatenation
   of already-committed segments, and exist so a dictation that fails partway

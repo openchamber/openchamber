@@ -23,6 +23,14 @@ describe('resolveModelLanguage', () => {
     expect(resolveModelLanguage('qwen3-asr-0.6b-int8', 'qwen3_asr', 'uk')).toBe('');
   });
 
+  it('passes Cohere Transcribe 2 supported codes and drops unsupported ones', () => {
+    expect(resolveModelLanguage('cohere-transcribe-2.0-nano-q4', 'cohere_transcribe_2', 'en-US')).toBe('en');
+    expect(resolveModelLanguage('cohere-transcribe-2.0-nano-q4', 'cohere_transcribe_2', 'zh-CN')).toBe('zh');
+    expect(resolveModelLanguage('cohere-transcribe-2.0-nano-q4', 'cohere_transcribe_2', ' ar ')).toBe('ar');
+    expect(resolveModelLanguage('cohere-transcribe-2.0-nano-q4', 'cohere_transcribe_2', 'uk')).toBe('');
+    expect(resolveModelLanguage('cohere-transcribe-2.0-nano-q4', 'cohere_transcribe_2', 'auto')).toBe('');
+  });
+
   it('gives Parakeet and an empty setting no hint', () => {
     expect(resolveModelLanguage('parakeet-tdt-0.6b-v3-int8', 'nemo_transducer', 'uk')).toBe('');
     expect(resolveModelLanguage('whisper-tiny-int8', 'whisper', '')).toBe('');

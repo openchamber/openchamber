@@ -31,10 +31,11 @@ Modele lokalne:
 - **Parakeet v3** zna te same 25 języków. Wybierz go, aby zostać przy v3.
 - **Parakeet v2** zna tylko angielski.
 - **Whisper large-v3 turbo** zna 99 języków. Jest około dziewięciu razy wolniejszy od Parakeet, więc długie dyktowania pojawiają się dopiero po kilku sekundach.
+- **Cohere Transcribe 2.0 Nano** zna 14 języków, w tym polski, angielski, francuski, niemiecki, hiszpański, chiński, japoński, koreański i arabski, i zwraca oczyszczony tekst bez wtrąceń.
 - **Qwen3-ASR 0.6B** zna 30 języków, w tym chiński, japoński, koreański i arabski. Nie zna ukraińskiego.
 - **Whisper tiny** to najmniejszy plik do pobrania, dla wolnych komputerów.
 
-Modele Whisper i Qwen3-ASR same rozpoznają język i przy krótkiej frazie mogą wybrać zły. Wpisz kod swojego języka w polu **Język** pod listą modeli, na przykład `uk` lub `en`, a przestaną zgadywać.
+Modele Whisper, Qwen3-ASR i Cohere Transcribe 2.0 Nano same rozpoznają język i przy krótkiej frazie mogą wybrać zły. Wpisz kod swojego języka w polu **Język** pod listą modeli, na przykład `uk` lub `en`, a przestaną zgadywać.
 
 Włącz **Poprawiaj źle usłyszane słowa**, a Twój Small Model (Ustawienia → Sesje → Small Model) przejrzy tekst po zakończeniu dyktowania. Zastępuje słowa, które model mowy źle usłyszał, i usuwa wtrącenia takie jak "yyy". Tekst trafia wtedy do dostawcy Small Model i pojawia się sekundę lub dwie później. Bez Small Model tekst jest wstawiany tak, jak został usłyszany.
 

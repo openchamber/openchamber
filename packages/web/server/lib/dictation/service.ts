@@ -26,6 +26,7 @@ import {
   isLocalTtsModelId,
 } from './local/model-catalog.js';
 import { ensureLocalSttModel, isLocalSttModelInstalled } from './local/model-downloader.js';
+import { isTranscribeCppAvailable } from './local/transcribe-cpp-loader.js';
 import type { LocalModelCatalog } from './local/model-catalog.js';
 import type { DictationSessionResult, DictationStartOptions } from './stream-manager.js';
 
@@ -60,7 +61,13 @@ function hasMessage(value: unknown): value is { message?: unknown } {
   return value !== null && value !== undefined;
 }
 
-export function createDictationService({ modelsDir }: { modelsDir: string }) {
+export function createDictationService({
+  modelsDir,
+  isTranscribeCppSupported = isTranscribeCppAvailable,
+}: {
+  modelsDir: string;
+  isTranscribeCppSupported?: () => boolean;
+}) {
   for (const dir of RETIRED_LOCAL_MODEL_DIRS) {
     void rm(path.join(modelsDir, dir), { recursive: true, force: true }).catch(() => undefined);
   }
@@ -69,6 +76,17 @@ export function createDictationService({ modelsDir }: { modelsDir: string }) {
   const downloadErrors = new Map<string, unknown>();
   const downloadPromises = new Map<string, Promise<void>>();
   const downloadProgress = new Map<string, number | null>();
+
+  const isLocalSttModelSupported = (modelId: string) => {
+    const spec = LOCAL_STT_MODEL_CATALOG[modelId];
+    if (!spec) {
+      return false;
+    }
+    if (spec.type === 'cohere_transcribe_2') {
+      return isTranscribeCppSupported();
+    }
+    return true;
+  };
 
   const startModelDownload = (modelId: string) => {
     const existing = downloadPromises.get(modelId);
@@ -104,7 +122,7 @@ export function createDictationService({ modelsDir }: { modelsDir: string }) {
   };
 
   const resolveLocalModelId = async (requested: DictationStartOptions['localModel']) => {
-    if (isLocalSttModelId(requested)) {
+    if (isLocalSttModelId(requested) && isLocalSttModelSupported(requested)) {
       return requested;
     }
     if (await isLocalSttModelInstalled(modelsDir, PREVIOUS_DEFAULT_LOCAL_STT_MODEL)) {
@@ -220,7 +238,7 @@ export function createDictationService({ modelsDir }: { modelsDir: string }) {
     };
 
     const models = await Promise.all(
-      LOCAL_STT_MODEL_IDS.map((id) => describeModel(id, LOCAL_STT_MODEL_CATALOG)),
+      LOCAL_STT_MODEL_IDS.filter(isLocalSttModelSupported).map((id) => describeModel(id, LOCAL_STT_MODEL_CATALOG)),
     );
     const ttsModels = await Promise.all(
       LOCAL_TTS_MODEL_IDS.map((id) => describeModel(id, LOCAL_TTS_MODEL_CATALOG)),
@@ -310,6 +328,9 @@ export function createDictationService({ modelsDir }: { modelsDir: string }) {
   const requestModelDownload = async (modelId: string | undefined) => {
     if (!isLocalModelId(modelId)) {
       return { ok: false, error: 'Unknown model id' };
+    }
+    if (isLocalSttModelId(modelId) && !isLocalSttModelSupported(modelId)) {
+      return { ok: false, error: 'Model is not supported on this platform' };
     }
     if (await isLocalSttModelInstalled(modelsDir, modelId)) {
       return { ok: true, installed: true };

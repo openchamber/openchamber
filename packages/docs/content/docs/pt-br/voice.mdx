@@ -31,10 +31,11 @@ Modelos locais:
 - **Parakeet v3** reconhece os mesmos 25 idiomas. Escolha-o para continuar no v3.
 - **Parakeet v2** reconhece só inglês.
 - **Whisper large-v3 turbo** reconhece 99 idiomas. Ele é cerca de nove vezes mais lento que o Parakeet, então ditados longos levam alguns segundos para aparecer.
+- **Cohere Transcribe 2.0 Nano** reconhece 14 idiomas, incluindo português, inglês, francês, alemão, espanhol, chinês, japonês, coreano e árabe, e gera texto limpo sem palavras de preenchimento.
 - **Qwen3-ASR 0.6B** reconhece 30 idiomas, incluindo chinês, japonês, coreano e árabe. Ele não reconhece ucraniano.
 - **Whisper tiny** é o menor download, para computadores lentos.
 
-Os modelos Whisper e Qwen3-ASR detectam o idioma sozinhos e, em uma frase curta, podem escolher o errado. Digite o código do seu idioma em **Idioma**, abaixo da lista de modelos, por exemplo `uk` ou `en`, e eles param de adivinhar.
+Os modelos Whisper, Qwen3-ASR e Cohere Transcribe 2.0 Nano detectam o idioma sozinhos e, em uma frase curta, podem escolher o errado. Digite o código do seu idioma em **Idioma**, abaixo da lista de modelos, por exemplo `uk` ou `en`, e eles param de adivinhar.
 
 Ative **Corrigir palavras mal entendidas** para que seu Small Model (Configurações → Sessões → Small Model) revise o texto depois que você parar de ditar. Ele substitui palavras que o modelo de fala entendeu errado e remove sons de hesitação como "hã". O texto então vai para o provedor do Small Model e aparece um ou dois segundos depois. Sem um Small Model, o texto é inserido como foi ouvido.
 

@@ -30,11 +30,12 @@ Local models:
 - **Parakeet Ultra** is the default when you haven't picked a model. It is Moondream's version of Parakeet v3, with the same 25 European languages and speed, and fewer mistakes. If Parakeet v2 is installed, you stay on v2 until you pick another model. Otherwise, if Parakeet v3 is installed, you keep dictating with v3 while Ultra downloads, then move to Ultra.
 - **Parakeet v3** knows the same 25 languages. Pick it to stay on v3.
 - **Parakeet v2** knows English only.
+- **Cohere Transcribe 2.0 Nano** knows 14 languages, including English, French, German, Spanish, Chinese, Japanese, Korean and Arabic, and writes cleaned text without filler words.
 - **Whisper large-v3 turbo** knows 99 languages. It is about nine times slower than Parakeet, so long dictations take a few seconds to appear.
 - **Qwen3-ASR 0.6B** knows 30 languages, including Chinese, Japanese, Korean and Arabic. It has no Ukrainian.
 - **Whisper tiny** is the smallest download, for slow computers.
 
-The Whisper and Qwen3-ASR models detect the language on their own, and on a short phrase they can pick the wrong one. Enter your language code in **Language** below the model list, for example `uk` or `en`, and they stop guessing.
+The Whisper, Qwen3-ASR and Cohere Transcribe 2.0 Nano models detect the language on their own, and on a short phrase they can pick the wrong one. Enter your language code in **Language** below the model list, for example `uk` or `en`, and they stop guessing.
 
 Turn on **Fix misheard words** to have your Small Model (Settings → Sessions → Small Model) go over the text after you stop. It replaces words the speech model misheard and drops filler sounds such as "uh". The text then goes to the Small Model's provider and appears a second or two later. Without a Small Model the text is inserted as heard.
 
