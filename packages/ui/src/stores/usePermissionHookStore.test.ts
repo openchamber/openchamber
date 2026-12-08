@@ -12,9 +12,11 @@ describe('whether OpenCode applies the permission modes', () => {
 
   test('an OpenCode the user started on this computer has it only with the OpenChamber plugin loaded', () => {
     expect(permissionModesLockOf({ delivery: 'none', inGlobalConfig: false, bridgeActive: true })).toBe('pluginMissing');
+    expect(permissionModesLockOf({ delivery: 'none', inGlobalConfig: false, bridgeActive: false, loadedInDirectory: null })).toBe('pluginMissing');
     expect(permissionModesLockOf({ delivery: 'none', inGlobalConfig: true, bridgeActive: true, loadedInDirectory: false })).toBe('pluginMissing');
     expect(permissionModesLockOf({ delivery: 'none', inGlobalConfig: false, bridgeActive: true, loadedInDirectory: true })).toBeNull();
     expect(permissionModesLockOf({ delivery: 'none', inGlobalConfig: true, bridgeActive: true, loadedInDirectory: null })).toBeNull();
+    expect(permissionModesLockOf({ delivery: 'none', inGlobalConfig: true, bridgeActive: false, loadedInDirectory: null })).toBeNull();
   });
 
   test('an OpenCode on another machine never applies them, whatever its plugin list says', () => {
