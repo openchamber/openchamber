@@ -1,4 +1,32 @@
 import { nextPermissionMode, type PermissionMode } from '@/stores/utils/permissionAutoAccept';
+import type { PermissionModesLock } from '@/stores/usePermissionHookStore';
+
+type LockedPermissionModeClickArgs = {
+    lock: PermissionModesLock;
+    effectiveDirectory: string | null;
+    refreshLock: (directory: string) => Promise<PermissionModesLock | null>;
+    onStillLocked: (lock: PermissionModesLock) => void;
+    onUnlocked: () => void;
+};
+
+export const handleLockedPermissionModeClick = async ({
+    lock,
+    effectiveDirectory,
+    refreshLock,
+    onStillLocked,
+    onUnlocked,
+}: LockedPermissionModeClickArgs): Promise<void> => {
+    if (!effectiveDirectory) {
+        onStillLocked(lock);
+        return;
+    }
+    const nextLock = await refreshLock(effectiveDirectory);
+    if (nextLock) {
+        onStillLocked(nextLock);
+        return;
+    }
+    onUnlocked();
+};
 
 type PermissionModeCycleArgs = {
     permissionScopeSessionId: string | null;

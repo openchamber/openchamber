@@ -18,10 +18,11 @@ import { useBtwStore } from '@/stores/useBtwStore';
 import { cn } from '@/lib/utils';
 import { toast } from '@/components/ui';
 import { useSessionPermissionMode } from '@/sync/use-session-permission-mode';
-import { usePermissionHookStore } from '@/stores/usePermissionHookStore';
+import { permissionModesLockLabelKey, selectPermissionModesLock, usePermissionHookStore } from '@/stores/usePermissionHookStore';
 import { usePermissionModesLock } from '@/hooks/usePermissionModesLock';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
-import { cyclePermissionMode } from '../../permissionAutoAccept';
+import { cyclePermissionMode, handleLockedPermissionModeClick } from '../../permissionAutoAccept';
+import { getRuntimeKey } from '@/lib/runtime-switch';
 import { displayedPermissionMode, nextPermissionMode } from '@/stores/utils/permissionAutoAccept';
 import { selectSafetyNetAvailable, useRoutingStore } from '@/stores/useRoutingStore';
 import { useEnterprisePolicyStore } from '@/stores/useEnterprisePolicyStore';
@@ -135,27 +136,48 @@ export function useComposerControls({
     const isPermissionAutoAcceptInteractive = Boolean(permissionScopeSessionId || newSessionDraftOpen);
 
     const handlePermissionModeCycle = React.useCallback(() => {
+        const cycle = () => {
+            if (isBtwActive && !btwSessionId && currentSessionId) {
+                useBtwStore.getState().setPanelState(currentSessionId, {
+                    pendingPermissionMode: nextPermissionMode(permissionMode, safetyNetAvailable, allowedPermissionModes),
+                });
+                return;
+            }
+            cyclePermissionMode({
+                permissionScopeSessionId,
+                newSessionDraftOpen,
+                currentMode: permissionMode,
+                safetyAvailable: safetyNetAvailable,
+                allowedModes: allowedPermissionModes,
+                setDraftPermissionMode,
+                setSessionMode,
+                onOpenSessionFirst: () => toast.error(t('chat.chatInput.toast.openSessionFirst')),
+                onToggleFailed: () => toast.error(t('chat.chatInput.toast.togglePermissionAutoAcceptFailed')),
+            });
+        };
         if (permissionModesLock) {
-            if (effectiveDirectory) void usePermissionHookStore.getState().refresh(effectiveDirectory, { force: true });
-            return;
-        }
-        if (isBtwActive && !btwSessionId && currentSessionId) {
-            useBtwStore.getState().setPanelState(currentSessionId, {
-                pendingPermissionMode: nextPermissionMode(permissionMode, safetyNetAvailable, allowedPermissionModes),
+            const runtimeKey = getRuntimeKey();
+            void handleLockedPermissionModeClick({
+                lock: permissionModesLock,
+                effectiveDirectory,
+                refreshLock: async (directory) => {
+                    await usePermissionHookStore.getState().refresh(directory, { force: true });
+                    if (runtimeKey !== getRuntimeKey()) return null;
+                    return selectPermissionModesLock(directory)(usePermissionHookStore.getState());
+                },
+                onStillLocked: (lock) => {
+                    if (runtimeKey !== getRuntimeKey()) return;
+                    toast.info(t(permissionModesLockLabelKey(lock)), { id: 'permission-modes-lock' });
+                },
+                onUnlocked: () => {
+                    if (runtimeKey !== getRuntimeKey()) return;
+                    if (displayedPermissionMode(permissionMode, safetyNetAvailable, allowedPermissionModes) !== 'ask') return;
+                    cycle();
+                },
             });
             return;
         }
-        cyclePermissionMode({
-            permissionScopeSessionId,
-            newSessionDraftOpen,
-            currentMode: permissionMode,
-            safetyAvailable: safetyNetAvailable,
-            allowedModes: allowedPermissionModes,
-            setDraftPermissionMode,
-            setSessionMode,
-            onOpenSessionFirst: () => toast.error(t('chat.chatInput.toast.openSessionFirst')),
-            onToggleFailed: () => toast.error(t('chat.chatInput.toast.togglePermissionAutoAcceptFailed')),
-        });
+        cycle();
     }, [
         permissionModesLock,
         effectiveDirectory,
