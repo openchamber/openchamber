@@ -4,6 +4,7 @@ import type {
   FolderChange,
   FolderSnapshot,
   FolderTombstones,
+  MemberTombstones,
   SessionFolder,
   SessionFoldersDependencies,
   SessionFoldersMap,
@@ -55,6 +56,12 @@ const isFolderTombstones = (tombstones: unknown): tombstones is FolderTombstones
     && Object.values(tombstones).every(isDeletionTime))
 );
 
+const isMemberTombstones = (tombstones: unknown): tombstones is MemberTombstones | undefined => (
+  tombstones === undefined
+  || (isObjectRecord(tombstones)
+    && Object.values(tombstones).every((members) => members !== undefined && isFolderTombstones(members)))
+);
+
 export const isStoredFolderSnapshot = (snapshot: unknown): snapshot is StoredFolderSnapshot => (
   isObjectRecord(snapshot)
   && 'version' in snapshot && snapshot.version === 1
@@ -62,6 +69,7 @@ export const isStoredFolderSnapshot = (snapshot: unknown): snapshot is StoredFol
   && 'collapsedFolderIds' in snapshot && Array.isArray(snapshot.collapsedFolderIds)
   && snapshot.collapsedFolderIds.every(isSessionId)
   && (!('deletedFolderIds' in snapshot) || isFolderTombstones(snapshot.deletedFolderIds))
+  && (!('removedMemberIds' in snapshot) || isMemberTombstones(snapshot.removedMemberIds))
 );
 
 const EMPTY_SNAPSHOT: FolderSnapshot = Object.freeze({ version: 1, foldersMap: {}, collapsedFolderIds: [], updatedAt: 0 });
@@ -136,7 +144,7 @@ const mergeSnapshots = (current: StoredFolderSnapshot, incoming: StoredFolderSna
     hasFiniteRevision(current.updatedAt) ? current.updatedAt : 0,
     hasFiniteRevision(incoming.updatedAt) ? incoming.updatedAt : 0,
   );
-  return { version: 1, foldersMap: mergedScopes, collapsedFolderIds, deletedFolderIds, updatedAt };
+  return { version: 1, foldersMap: mergedScopes, collapsedFolderIds, deletedFolderIds, removedMemberIds: current.removedMemberIds, updatedAt };
 };
 
 const isMissingFileError = (error: unknown): error is { code: 'ENOENT' } => (
