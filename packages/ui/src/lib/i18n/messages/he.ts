@@ -2141,6 +2141,7 @@ export const dict = {
   'chat.goal.dialog.evaluationModelLabel': 'מודל הערכה',
   'chat.goal.status.active': 'פעיל',
   'chat.goal.status.evaluating': 'מעריך…',
+  'chat.goal.status.waitingForSubagents': 'ממתין לסוכני המשנה…',
   'chat.goal.status.paused': 'מושהה',
   'chat.goal.status.blocked': 'חסום',
   'chat.goal.status.budgetLimited': 'התקציב נוצל',

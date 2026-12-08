@@ -2263,6 +2263,7 @@ export const dict = {
   'chat.goal.dialog.evaluationModelLabel': 'Evaluatiemodel',
   'chat.goal.status.active': 'Actief',
   'chat.goal.status.evaluating': 'Evalueren…',
+  'chat.goal.status.waitingForSubagents': 'Wacht op subagents…',
   'chat.goal.status.paused': 'Gepauzeerd',
   'chat.goal.status.blocked': 'Geblokkeerd',
   'chat.goal.status.budgetLimited': 'Budget bereikt',

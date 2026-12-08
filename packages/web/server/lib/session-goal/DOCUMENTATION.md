@@ -38,6 +38,14 @@ the UI owns arming goals and presenting their state.
 - The job list is read again after the message tail so work started by that
   turn, including subagent shells and images, holds the audit before it nudges
   the agent over running work.
+- A wait on other work is a wait on work OpenCode reports live. A subagent
+  job counts only while its child session is in `/api/session/active`
+  (`../opencode/session-activity.js`), so a job record left `running` by an
+  OpenCode that stopped mid-subagent holds no goal.
+- No tick ends on an active goal without either an armed recheck or an event
+  that is certain to follow. Unknown state rechecks a bounded number of times
+  and then blocks with a reason; the dormant cases are listed under
+  *Why a note at the tail leaves the goal dormant*.
 - A wakeup received during an in-flight tick remains pending until that tick
   ends. Mid-goal edits leave its pending read intact. An abort invalidates the
   tick and pauses the goal even when a resumed tick is in flight, unless it is
@@ -156,7 +164,9 @@ before touching the filesystem). Rationale: metadata rides every
       no job list. The loop rechecks after
       another quiet window so a missed parent idle event cannot strand the
        goal when the child finishes. Historical children are never paged.
-       Unknown status, child, job or shell activity skips the audit and
+       The wait has no upper bound: a subagent may work for hours, and the
+       strip says "Waiting for subagents…" for it (*UI consumers*).
+       Unknown status, child, job, shell or message-list activity skips the audit and
        continuation and retries after 15, 30, then 60 seconds. A fourth failure
        blocks the goal with a resumable reason. Confirmed running work or a
        complete activity check resets this separate activity-failure counter;
@@ -170,9 +180,13 @@ before touching the filesystem). Rationale: metadata rides every
      stamps `time.completed` from it: every "finished" check in the tick reads
      `time.completed`, and without it a compaction looks still running. Other
      plumbing roles are dropped from the view;
-   - quiescence check via the message tail (trailing user message or
-     unfinished assistant reply → bail; the next idle transition re-arms,
-     except after an unchecked continuation, below);
+   - quiescence check via the message tail. A trailing prompt or an
+     unfinished assistant reply on an idle session is a turn that died, such
+     as an OpenCode killed mid-turn: no idle event follows, so the tick
+     rechecks after 15, 30 and 60 seconds and then blocks the goal with a
+     resumable reason ("The last turn left no reply to check"). A trailing
+     synthetic note bails without a timer unless a continuation is pending
+     (below);
    - background commands: the shells in the job list, read again after the
      messages so a command of the turn just read is listed; it includes the
      commands the session's subagents started. An OpenCode without the job
@@ -279,7 +293,7 @@ before touching the filesystem). Rationale: metadata rides every
      after a restart, from the persisted streak alone. An idle session whose
      tail is the continuation itself, or an unfinished reply, is waited on
      after 15, 30 and 60 seconds, then the goal is `blocked` with a resumable
-     reason ("The continuation produced no reply to check"); Resume on the
+     reason ("The last turn left no reply to check"); Resume on the
      same stuck tail waits and blocks again the same way. Recovery never
      sends a second continuation, and an unreadable message list during it
      follows the activity-failure backoff. A healthy checker arms none of
@@ -363,7 +377,10 @@ session or a settled goal costs one read.
 - `components/chat/SessionGoalButton.tsx` — composer target button
   (arm / status color / cancel confirm); `SessionGoalRow.tsx` — goal row
   among the composer's top rows; `SessionGoalDialog.tsx` — manage dialog
-  (edit/pause/resume/complete/clear).
+  (edit/pause/resume/complete/clear). The row's spinner label is
+  "Evaluating…" for an active goal on an idle session, and "Waiting for
+  subagents…" while a session under it runs, read from the live status index
+  (`hasActiveSubagent` in `sync/global-session-status.ts`).
 - Sidebar glyph next to the date in `SessionNodeItem`.
 - `components/sections/openchamber/SessionGoalCheckerField.tsx` — Settings →
   Chat → Goal: Jev or the small model checks progress
@@ -516,6 +533,29 @@ Archive, so the loop must not prompt an archived session. Skipping it while
 archived was rejected: the goal would stay active, and the first idle event
 after a restore would continue it without the user asking. A pause keeps the
 goal and its counters, shows as paused after a restore, and Resume continues it.
+
+### Why a subagent job needs a running child session and not only its job record
+
+OpenCode stores a background job's row when it starts and clears it when the
+job settles. The OpenCode that OpenChamber manages runs no restart sweep
+(`../opencode/DOCUMENTATION.md`, *Why restart recovery has one continuation
+per user turn*), so a subagent job whose OpenCode stopped mid-run stays listed
+as `running` for good, and the goal waited on it through every restart until
+the user deleted the child session (#8350). The running-session list is live
+state of the current OpenCode process, so the job counts only while its child
+is on it. A time limit on the wait was rejected: a real subagent can outlast
+any limit, and a stale record would still hold the goal until it expired.
+
+### Why a note at the tail leaves the goal dormant
+
+A synthetic message that wakes nobody (a child's silent status, a stopped
+workflow) leaves an idle session with a user-shaped tail, and the session
+continues when the work the note belongs to reports back. Blocking there would
+stop goals that wait on a child's timer or pull request. A trailing prompt or
+unfinished reply has no such later event, so only those are bounded. A goal
+on a session with no reply yet is dormant the same way until its first turn,
+and so is one whose objective file is unreadable with no inline text, until
+the next idle event reads the file again.
 
 ### Why failed session and activity reads retry before blocking
 

@@ -2142,6 +2142,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.goal.dialog.evaluationModelLabel': 'نموذج التقييم',
   'chat.goal.status.active': 'نشط',
   'chat.goal.status.evaluating': 'جارٍ التقييم…',
+  'chat.goal.status.waitingForSubagents': 'بانتظار الوكلاء الفرعيين…',
   'chat.goal.status.paused': 'متوقف مؤقتًا',
   'chat.goal.status.blocked': 'محظور',
   'chat.goal.status.budgetLimited': 'بلغ الميزانية',
