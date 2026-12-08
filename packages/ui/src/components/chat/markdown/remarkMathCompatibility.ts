@@ -194,7 +194,7 @@ const CURRENCY_PREFIX_CODES =
   'US|HK|AU|CA|NZ|SG|NT|TW|MX|AR|CL|CO|RD|TT|EC|JM|BZ|FJ|KY|BM|BB|BS|BN|GY|LR|NA|SR|WS|SB|ZW'
   + '|USD|HKD|AUD|CAD|NZD|SGD|TWD|MXN|ARS|CLP|COP|BRL|XCD|JMD|BZD|FJD|KYD|BMD|BBD|BSD|BND|GYD|LRD|NAD|SRD|WST|SBD|TTD';
 const AMOUNT_CURRENCY_SUFFIX_RE = new RegExp(`(?:^|[^A-Za-z0-9])\\d[\\d.,]*\\s+(?:${CURRENCY_PREFIX_CODES})$`);
-const SPACED_CURRENCY_SUFFIX_RE = new RegExp(`(?:^|[^A-Za-z0-9\\\\])(?:${CURRENCY_PREFIX_CODES}|R)$`);
+const SPACED_CURRENCY_SUFFIX_RE = new RegExp(`(?:^|[^A-Za-z0-9\\\\])(?:${CURRENCY_PREFIX_CODES}|R|A|C)$`);
 
 const spaceThenDigit: Construct = {
   partial: true,
