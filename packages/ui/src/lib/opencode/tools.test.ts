@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 
+import { askedQuestions } from "./questionInput"
 import {
   patchInputFiles,
   isQuestionTool,
@@ -196,6 +197,17 @@ describe("tool row description", () => {
       .toEqual({ kind: "questions", count: 2 })
     expect(toolDescription("question", { questions: [{ question: "a" }] }, undefined))
       .toEqual({ kind: "questions", count: 1 })
+  })
+
+  test("question counts what OpenCode asked after repairing the model's input", () => {
+    expect(askedQuestions({ questions: JSON.stringify([{ question: "a", header: "A", options: [{ label: "x" }, null] }, null]) }))
+      .toEqual([{ question: "a", header: "A", options: [{ label: "x" }] }])
+    expect(toolDescription("question", { questions: { question: "a" } }, undefined))
+      .toEqual({ kind: "questions", count: 1 })
+    expect(toolDescription("question", { questions: JSON.stringify({ question: "a" }) }, undefined))
+      .toEqual({ kind: "questions", count: 1 })
+    expect(toolDescription("question", { questions: "not json" }, undefined)).toBeNull()
+    expect(toolDescription("question", { question: "a" }, undefined)).toBeNull()
   })
 
   test("todowrite counts done items and names the one in progress", () => {

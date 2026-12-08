@@ -3104,7 +3104,7 @@ describe('fs stat directory error handling', () => {
       await mkdir(path.join(directory, 'fs'));
       await mkdir(path.join(directory, 'git'));
       await mkdir(path.join(directory, 'shared'));
-      const helpers = ['routes', 'canonical-path', 'workspace-target', 'byte-range', 'preview-bridge', 'workspace-file-names', 'content-search', 'search', 'windows-shell-open', 'exec-jobs', 'exec-output', 'exec-command', 'text-encoding', 'text-read', 'text-write', 'text-file-routes', 'git-directories', 'reveal-routes'];
+      const helpers = ['routes', 'canonical-path', 'workspace-target', 'byte-range', 'preview-bridge', 'workspace-file-names', 'content-search', 'search', 'windows-shell-open', 'exec-jobs', 'exec-output', 'exec-command', 'text-encoding', 'text-read', 'text-write', 'text-file-routes', 'git-directories', 'reveal-routes', 'reverted-folders', 'removal-routes'];
       const require = createRequire(import.meta.url);
       const compiler = path.join(path.dirname(require.resolve('typescript/package.json')), 'bin/tsc');
       execFileSync(process.execPath, [

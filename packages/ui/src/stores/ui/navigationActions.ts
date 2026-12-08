@@ -319,9 +319,9 @@ export const createNavigationActions: UIStoreSlice<
       : { runOverviewKey: null });
   },
 
-  requestParallelComposer: (prompt = '') => {
+  requestParallelComposer: (prompt = '', options) => {
     set((state) => ({
-      parallelComposerRequest: { id: (state.parallelComposerRequest?.id ?? 0) + 1, prompt },
+      parallelComposerRequest: { id: (state.parallelComposerRequest?.id ?? 0) + 1, prompt, isolate: options?.isolate === true, plan: options?.plan ?? null },
       isSessionSwitcherOpen: false,
     }));
   },

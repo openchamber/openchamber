@@ -101,11 +101,11 @@ const takeBackPrompt = async (sessionId: string, promptID: string, isCurrentRunt
 
 export async function stopCurrentOperation(sessionId: string): Promise<void> {
   const promptID = canTakeBack(sessionId) ? readUnansweredPrompt(sessionId)?.id : undefined;
-  if (!promptID) return abortCurrentOperation(sessionId);
+  if (!promptID) return abortCurrentOperation(sessionId, { resume: true });
   const isCurrentRuntime = captureRuntimeInstance();
   const { directory } = dirStoreForSession(sessionId);
   try {
-    if (!await opencodeClient.abortSession(sessionId, directory)) return;
+    if (!await opencodeClient.abortSession(sessionId, directory, { resume: true })) return;
   } catch (error) {
     console.error('[session-actions] abort failed', error);
     return;

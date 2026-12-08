@@ -19,6 +19,13 @@ describe('browser host updates', () => {
     expect(await installWebUpdate(async () => Response.json({}))).toEqual({ success: false });
   });
 
+  test('preserves the denied npm directory for localized update guidance', async () => {
+    const error = "Can't write to /usr/local/bin.\nRun the update as root: sudo openchamber update";
+    expect(await installWebUpdate(async () => Response.json({
+      code: 'UPDATE_NPM_PERMISSION_DENIED', directory: '/usr/local/bin', error,
+    }, { status: 409 }))).toEqual({ success: false, error, unwritableDirectory: '/usr/local/bin' });
+  });
+
   test('keeps native polling on the web host route until the target is installed', async () => {
     let requests = 0;
     const result = await waitForUpdateApplied({ owner: 'electron', version: '1.22.3' }, '1.22.2', {

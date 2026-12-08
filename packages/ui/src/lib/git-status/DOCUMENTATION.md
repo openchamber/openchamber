@@ -18,6 +18,10 @@ through `runtimeFetch`, including relay. VS Code uses its existing native Git br
   back to the queue and are sent as single GETs through the same two slots, and
   that runtime and space context skip the batch route from then on. Any other
   failure stays an error.
+- A single answer and each batch line pass the same status schema before they
+  resolve. A body without the status shape (an older server answered a folder
+  that stopped being a repository without `current`) rejects that read; it never
+  reaches a store whose readers trust `GitStatus`.
 - Each successful line resolves its directory immediately. A per-directory
   failure rejects only that directory. A truncated or malformed stream rejects
   remaining reads and preserves completed results.

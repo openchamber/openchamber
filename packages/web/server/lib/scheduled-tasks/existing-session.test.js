@@ -383,41 +383,256 @@ describe('existing session scheduling', () => {
     expect(messageQueueRuntime.cancelScheduledTask).toHaveBeenCalledWith('project-1', task.id);
   });
 
-  it.each([
-    { missing: false, claimed: true, consumeFails: false },
-    { missing: true, claimed: true, consumeFails: false },
-    { missing: false, claimed: false, consumeFails: false },
-    { missing: false, claimed: true, consumeFails: true },
-  ])('consumes only a claimed once attempt, missing=$missing claimed=$claimed consumeFails=$consumeFails', async ({ missing, claimed, consumeFails }) => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date('2026-10-07T08:00:00Z'));
-    const { projectConfigRuntime, messageQueueRuntime, stored } = setup();
-    if (!claimed) projectConfigRuntime.updateScheduledTaskStateIf = async () => ({ task: stored(), updated: false });
-    await projectConfigRuntime.upsertScheduledTask('project-1', { ...task, schedule: { kind: 'once', date: '2026-10-07', time: '08:01', timezone: 'UTC' } });
-    if (consumeFails) projectConfigRuntime.upsertScheduledTask = async () => { throw new Error('disk write failed'); };
-    const warn = vi.fn();
-    vi.stubGlobal('fetch', async () => missing
-      ? Response.json({ name: 'NotFoundError', message: 'Not found' }, { status: 404 })
-      : Response.json({ data: { id: 'ses_target', location: { directory: '/repo' } } }));
-    const scheduler = createScheduledTasksRuntime({
-      projectConfigRuntime, messageQueueRuntime, logger: { warn },
-      listProjects: async () => [{ id: 'project-1', path: '/repo' }],
-      chatsScope: { id: 'project-1', root: '/repo', contains: () => true },
-      buildOpenCodeUrl: (route) => `http://opencode.test${route}`, getOpenCodeAuthHeaders: () => ({}),
-    });
-    try {
+  describe('a once task', () => {
+    const ONCE = { ...task, schedule: { kind: 'once', date: '2026-10-07', time: '08:01', timezone: 'UTC' } };
+    const PROVENANCE = { projectId: 'project-1', taskId: task.id };
+    const found = (url) => Response.json({ data: { id: new URL(url).pathname.split('/').at(-1), location: { directory: '/repo' } } });
+    const notFound = () => Response.json({ name: 'NotFoundError', message: 'Not found' }, { status: 404 });
+
+    // One minute before the task is due, with the scheduler started on a store that holds it.
+    const startOnce = async ({ answer = (_call, url) => found(url), stub = () => {} } = {}) => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2026-10-07T08:00:00Z'));
+      const fixture = setup();
+      await fixture.projectConfigRuntime.upsertScheduledTask('project-1', ONCE);
+      stub(fixture);
+      const lookups = vi.fn((url) => answer(lookups.mock.calls.length, url));
+      vi.stubGlobal('fetch', async (url) => lookups(url));
+      const warn = vi.fn();
+      const createScheduler = () => createScheduledTasksRuntime({
+        projectConfigRuntime: fixture.projectConfigRuntime, messageQueueRuntime: fixture.messageQueueRuntime, logger: { warn },
+        listProjects: async () => [{ id: 'project-1', path: '/repo' }],
+        chatsScope: { id: 'project-1', root: '/repo', contains: () => true },
+        buildOpenCodeUrl: (route) => `http://opencode.test${route}`, getOpenCodeAuthHeaders: () => ({}),
+        sendRetry: { maxAttempts: 3, delayMs: () => 10_000, leaseMs: 120_000 },
+      });
+      const scheduler = createScheduler();
       await scheduler.start();
+      return { ...fixture, scheduler, createScheduler, lookups, warn };
+    };
+
+    it('stays on while its prompt waits in the queue and turns off once the prompt is sent', async () => {
+      const { scheduler, messageQueueRuntime, stored, warn } = await startOnce();
+      try {
+        await vi.advanceTimersByTimeAsync(65_000);
+        expect(messageQueueRuntime.enqueue).toHaveBeenCalledOnce();
+        expect(stored()).toMatchObject({ enabled: true, state: { lastStatus: 'queued' } });
+        expect(stored().state.nextRunAt).toBeUndefined();
+        await scheduler.onScheduledTaskResult(PROVENANCE, 'queued', 'OpenCode POST /prompt failed with 500');
+        expect(stored()).toMatchObject({ enabled: true, state: { lastStatus: 'queued', lastError: 'OpenCode POST /prompt failed with 500. Trying again.' } });
+        await scheduler.onScheduledTaskResult(PROVENANCE, 'sent');
+        expect(stored()).toMatchObject({ enabled: false, state: { lastStatus: 'sent' } });
+        expect(stored().state.lastError).toBeUndefined();
+        expect(scheduler.getStatus().enabledScheduledTasksCount).toBe(0);
+        expect(warn).not.toHaveBeenCalled();
+      } finally {
+        scheduler.stop();
+      }
+    });
+
+    it.each(['failed', 'cancelled'])('turns off when the queue reports its prompt %s', async (status) => {
+      const { scheduler, stored } = await startOnce();
+      try {
+        await vi.advanceTimersByTimeAsync(65_000);
+        await scheduler.onScheduledTaskResult(PROVENANCE, status, status === 'failed' ? 'Scheduled target is archived' : undefined);
+        expect(stored()).toMatchObject({ enabled: false, state: { lastStatus: status } });
+        if (status === 'failed') expect(stored().state.lastError).toBe('Scheduled target is archived');
+      } finally {
+        scheduler.stop();
+      }
+    });
+
+    it('stays on when a Run now prompt is sent before the due time', async () => {
+      const { scheduler, messageQueueRuntime, stored } = await startOnce();
+      try {
+        expect(await scheduler.runNow('project-1', task.id)).toMatchObject({ ok: true });
+        await scheduler.onScheduledTaskResult(PROVENANCE, 'sent');
+        expect(stored()).toMatchObject({ enabled: true, state: { lastStatus: 'sent' } });
+        await vi.advanceTimersByTimeAsync(65_000);
+        expect(messageQueueRuntime.enqueue).toHaveBeenCalledTimes(2);
+      } finally {
+        scheduler.stop();
+      }
+    });
+
+    it('stays on and logs when turning it off after the send fails to save', async () => {
+      const { scheduler, projectConfigRuntime, stored, warn } = await startOnce();
+      try {
+        await vi.advanceTimersByTimeAsync(65_000);
+        projectConfigRuntime.upsertScheduledTask = async () => { throw new Error('disk write failed'); };
+        await scheduler.onScheduledTaskResult(PROVENANCE, 'sent');
+        expect(stored().enabled).toBe(true);
+        expect(warn).toHaveBeenCalledWith('[ScheduledTasks] failed to consume one-time task', { projectID: 'project-1', taskID: task.id, error: 'disk write failed' });
+      } finally {
+        scheduler.stop();
+      }
+    });
+
+    it('does nothing when another server claimed the occurrence', async () => {
+      const { scheduler, messageQueueRuntime, stored, warn } = await startOnce({
+        stub: (fixture) => { fixture.projectConfigRuntime.updateScheduledTaskStateIf = async () => ({ task: fixture.stored(), updated: false }); },
+      });
+      try {
+        await vi.advanceTimersByTimeAsync(65_000);
+        expect(stored().enabled).toBe(true);
+        expect(stored().state.lastStatus).toBeUndefined();
+        expect(messageQueueRuntime.enqueue).not.toHaveBeenCalled();
+        expect(warn).not.toHaveBeenCalled();
+      } finally {
+        scheduler.stop();
+      }
+    });
+
+    it('tries again while its session does not answer and queues the prompt once it does', async () => {
+      const { scheduler, messageQueueRuntime, stored, lookups } = await startOnce({
+        answer: (call, url) => (call <= 2 ? Response.json({ message: 'OpenCode is starting' }, { status: 503 }) : found(url)),
+      });
+      try {
+        await vi.advanceTimersByTimeAsync(65_000);
+        expect(lookups).toHaveBeenCalledOnce();
+        expect(stored()).toMatchObject({ enabled: true, state: { lastStatus: 'queued', sendRetry: { attempts: 1 } } });
+        expect(stored().state.lastError).toMatch(/\. Trying again\.$/);
+        expect(stored().state.nextRunAt).toBeGreaterThan(Date.now());
+        expect(messageQueueRuntime.enqueue).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(lookups).toHaveBeenCalledTimes(3);
+        expect(messageQueueRuntime.enqueue).toHaveBeenCalledOnce();
+        expect(stored()).toMatchObject({ enabled: true, state: { lastStatus: 'queued' } });
+        expect(stored().state.sendRetry).toBeUndefined();
+        expect(stored().state.lastError).toBeUndefined();
+        await vi.advanceTimersByTimeAsync(120_000);
+        expect(messageQueueRuntime.enqueue).toHaveBeenCalledOnce();
+      } finally {
+        scheduler.stop();
+      }
+    });
+
+    it('fails and turns off after the attempt limit when its session is gone', async () => {
+      const { scheduler, messageQueueRuntime, stored, lookups } = await startOnce({ answer: notFound });
+      try {
+        await vi.advanceTimersByTimeAsync(65_000);
+        expect(stored()).toMatchObject({ enabled: true, state: { lastStatus: 'queued', lastError: 'Scheduled target not found. Trying again.' } });
+        await vi.advanceTimersByTimeAsync(120_000);
+        expect(lookups).toHaveBeenCalledTimes(3);
+        expect(stored()).toMatchObject({ enabled: false, state: { lastStatus: 'failed', lastError: 'Scheduled target not found' } });
+        expect(stored().state.sendRetry).toBeUndefined();
+        expect(scheduler.getStatus().enabledScheduledTasksCount).toBe(0);
+        expect(messageQueueRuntime.enqueue).not.toHaveBeenCalled();
+      } finally {
+        scheduler.stop();
+      }
+    });
+
+    it('goes on trying after a server restart', async () => {
+      const { scheduler, createScheduler, messageQueueRuntime, stored } = await startOnce({
+        answer: (call, url) => (call === 1 ? notFound() : found(url)),
+      });
       await vi.advanceTimersByTimeAsync(65_000);
-      expect(stored().enabled).toBe(!claimed || consumeFails);
-      expect(scheduler.getStatus().enabledScheduledTasksCount).toBe(claimed && !consumeFails ? 0 : 1);
-      expect(stored().state.lastStatus).toBe(claimed ? (missing ? 'failed' : 'queued') : undefined);
-      expect(messageQueueRuntime.enqueue).toHaveBeenCalledTimes(claimed && !missing ? 1 : 0);
-      expect(messageQueueRuntime.cancelScheduledTask).not.toHaveBeenCalled();
-      if (consumeFails) expect(warn).toHaveBeenCalledWith('[ScheduledTasks] failed to consume one-time task', { projectID: 'project-1', taskID: task.id, error: 'disk write failed' });
-      else expect(warn).not.toHaveBeenCalled();
-    } finally {
+      expect(stored().state.sendRetry).toMatchObject({ attempts: 1 });
       scheduler.stop();
-    }
+      const restarted = createScheduler();
+      try {
+        await restarted.start();
+        await vi.advanceTimersByTimeAsync(15_000);
+        expect(messageQueueRuntime.enqueue).toHaveBeenCalledOnce();
+        expect(stored().state.sendRetry).toBeUndefined();
+      } finally {
+        restarted.stop();
+      }
+    });
+
+    it('counts an attempt cut short by a restart as failed and tries again', async () => {
+      const { scheduler, createScheduler, messageQueueRuntime, stored, lookups } = await startOnce({
+        answer: (call, url) => (call === 1 ? notFound() : call === 2 ? new Promise(() => {}) : found(url)),
+      });
+      await vi.advanceTimersByTimeAsync(75_000);
+      expect(lookups).toHaveBeenCalledTimes(2);
+      expect(stored().state).toMatchObject({ lastScheduledFor: Date.parse('2026-10-07T08:01:00Z'), sendRetry: { attempts: 2 } });
+      scheduler.stop();
+      const restarted = createScheduler();
+      try {
+        await restarted.start();
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(lookups).toHaveBeenCalledTimes(2);
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(stored()).toMatchObject({ enabled: true, state: { lastStatus: 'queued', lastError: 'The last attempt did not finish. Trying again.' } });
+        await vi.advanceTimersByTimeAsync(15_000);
+        expect(lookups).toHaveBeenCalledTimes(3);
+        expect(messageQueueRuntime.enqueue).toHaveBeenCalledOnce();
+        expect(stored().state.sendRetry).toBeUndefined();
+      } finally {
+        restarted.stop();
+      }
+    });
+
+    it('looks again later when the write that ends a cut-short attempt fails', async () => {
+      const { scheduler, createScheduler, projectConfigRuntime, messageQueueRuntime, stored, warn } = await startOnce({
+        answer: (call, url) => (call === 1 ? notFound() : call === 2 ? new Promise(() => {}) : found(url)),
+      });
+      await vi.advanceTimersByTimeAsync(75_000);
+      scheduler.stop();
+      const restarted = createScheduler();
+      try {
+        await restarted.start();
+        const write = projectConfigRuntime.updateScheduledTaskStateIf;
+        projectConfigRuntime.updateScheduledTaskStateIf = async () => { throw new Error('lock timeout'); };
+        await vi.advanceTimersByTimeAsync(125_000);
+        expect(warn).toHaveBeenCalledWith('[ScheduledTasks] one-time task retry state write failed', { projectID: 'project-1', taskID: task.id, error: 'lock timeout' });
+        projectConfigRuntime.updateScheduledTaskStateIf = write;
+        await vi.advanceTimersByTimeAsync(140_000);
+        expect(messageQueueRuntime.enqueue).toHaveBeenCalledOnce();
+        expect(stored().state.sendRetry).toBeUndefined();
+      } finally {
+        restarted.stop();
+      }
+    });
+
+    it('leaves an attempt in flight alone when the task list is read', async () => {
+      const { scheduler, messageQueueRuntime, stored, lookups } = await startOnce({
+        answer: (call, url) => (call === 1 ? notFound() : call === 2 ? new Promise(() => {}) : found(url)),
+      });
+      try {
+        await vi.advanceTimersByTimeAsync(75_000);
+        expect(lookups).toHaveBeenCalledTimes(2);
+        for (let read = 0; read < 5; read += 1) {
+          await scheduler.syncProject('project-1');
+          await vi.advanceTimersByTimeAsync(1_000);
+        }
+        expect(lookups).toHaveBeenCalledTimes(2);
+        expect(stored().state.lastStatus).toBe('queued');
+        expect(stored().state.nextRunAt).toBeGreaterThan(Date.now());
+        expect(messageQueueRuntime.enqueue).not.toHaveBeenCalled();
+      } finally {
+        scheduler.stop();
+      }
+    });
+
+    it.each([
+      { change: 'pausing', edit: (current) => ({ ...current, enabled: false }) },
+      { change: 'retargeting', edit: (current) => ({ ...current, targetSessionId: 'ses_another' }) },
+    ])('stops trying after $change', async ({ edit }) => {
+      const { scheduler, projectConfigRuntime, messageQueueRuntime, stored, lookups } = await startOnce({
+        answer: (call, url) => (call === 1 ? notFound() : found(url)),
+      });
+      try {
+        await vi.advanceTimersByTimeAsync(65_000);
+        expect(stored().state.sendRetry).toMatchObject({ attempts: 1 });
+        const service = createScheduledTaskService({
+          projectConfigRuntime, scheduledTasksRuntime: scheduler,
+          readSettingsFromDiskMigrated: async () => ({ projects: [{ id: 'project-1', path: '/repo' }] }), sanitizeProjects: (projects) => projects,
+        });
+        await service.upsert('project-1', edit(stored()));
+        const lookupsAfterChange = lookups.mock.calls.length;
+        expect(stored()).toMatchObject({ enabled: false, state: { lastStatus: 'cancelled' } });
+        expect(stored().state.sendRetry).toBeUndefined();
+        expect(stored().state.lastError).toBeUndefined();
+        await vi.advanceTimersByTimeAsync(120_000);
+        expect(lookups).toHaveBeenCalledTimes(lookupsAfterChange);
+        expect(messageQueueRuntime.enqueue).not.toHaveBeenCalled();
+      } finally {
+        scheduler.stop();
+      }
+    });
   });
 });
 

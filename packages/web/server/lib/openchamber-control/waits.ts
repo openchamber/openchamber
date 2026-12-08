@@ -26,11 +26,15 @@ const jsonTextSchema = z.string().transform((text, context) => {
     return z.NEVER;
   }
 });
-const prWaitArgsSchema = z.object({ url: z.unknown() });
+const prWaitArgsSchema = z.strictObject({ url: z.unknown() });
 
 const readPrWaitUrl = (input: ControlInput) => {
   const text = jsonTextSchema.safeParse(input.args);
   const args = prWaitArgsSchema.safeParse(text.success ? text.data : input.args);
+  if (!args.success) {
+    const unknown = args.error.issues.find((issue) => issue.code === 'unrecognized_keys');
+    if (unknown) throw new OpenChamberControlError(`Unknown argument ${JSON.stringify(unknown.keys[0])}; a pull request wait takes url`, 400);
+  }
   return (args.success ? args.data.url : undefined) ?? input.url;
 };
 

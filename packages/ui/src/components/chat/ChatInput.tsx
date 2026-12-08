@@ -128,7 +128,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     });
     const sendActions = useComposerSendActions({
         inlineContext, sendAvailability, sendHandlers: sending, sessionScope, sessionLifecycle,
-        queueState, queueActions: sending, editorState, draftText,
+        queueState, queueActions: sending, editorState, draftText, language,
     });
     const dictation = useComposerDictation({
         draftText, i18n, dictationState, editorState, draftHistory, sendHandlers: sending, sessionScope,
@@ -155,7 +155,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         referenceDrafts, editorActions, preferences, largePasteScope, fileIntake, mobileShell,
     });
     const completions = useComposerCompletions({
-        editorState, autocompleteState, draftText, i18n, mentionPaths, language, editorActions,
+        editorState, autocompleteState, draftText, i18n, mentionPaths, language,
         referenceDrafts, sessionScope, sendHandlers: sending,
     });
     useComposerFocus({ props, sessionScope, preferences, column, editorState, mobilePanels });

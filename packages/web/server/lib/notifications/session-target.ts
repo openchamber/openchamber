@@ -41,6 +41,7 @@ export const resolveReplyTarget = async (info: { id?: unknown } | null | undefin
 export const createTurnReplies = (limit: number) => {
   const replyBySession = new Map<string, string>();
   return {
+    peek: (sessionId: string) => replyBySession.get(sessionId),
     remember(sessionId: string, messageId: string) {
       if (!sessionId) return;
       replyBySession.delete(sessionId);

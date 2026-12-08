@@ -74,11 +74,11 @@ type Dependencies = {
     draftText: Pick<ReturnType<typeof useComposerDraftText>, 'composerText' | 'editorValueRevision' | 'editorHistoryRevision'>;
     mobilePanels: Pick<ReturnType<typeof useComposerMobilePanels>, 'mobileControlsPanel' | 'setMobileControlsPanel'>;
     sessionScope: Pick<ReturnType<typeof useComposerSessionScope>, 'isBtwActive' | 'claimAttachmentSlot' | 'messageSelectionActive' | 'currentSessionId' | 'currentSessionDirectoryForSync' | 'currentDirectory' | 'newSessionDraftOpen' | 'inputMode' | 'btwComposerSessionId' | 'isBtwPanelVisible' | 'hasPendingPermission' | 'btwPanel'>;
-    sessionLifecycle: Pick<ReturnType<typeof useComposerSessionLifecycle>, 'handleExitBtw'>;
+    sessionLifecycle: Pick<ReturnType<typeof useComposerSessionLifecycle>, 'handleExitBtw' | 'currentSessionPhase' | 'autoReviewRunning'>;
     draftHistory: Pick<ReturnType<typeof useComposerDraftHistory>, 'isPromptHistorySearchOpen' | 'historyValues'>;
     mobileActions: Pick<ReturnType<typeof useComposerMobileActions>, 'mobileCommentActive' | 'mobileComment' | 'pickPromptHistoryCandidate' | 'closePromptHistorySearch' | 'handleDictationSendStart' | 'handleDictationActiveChange'>;
     inlineContext: Pick<ReturnType<typeof useComposerInlineContext>, 'attachMobileCommentRef'>;
-    sendActions: Pick<ReturnType<typeof useComposerSendActions>, 'handlePrimaryAction' | 'handlePresetChipSubmit'>;
+    sendActions: Pick<ReturnType<typeof useComposerSendActions>, 'handlePrimaryAction' | 'handlePresetChipSubmit' | 'localCommand'>;
     expansion: Pick<ReturnType<typeof useComposerExpansion>, 'isDesktopExpanded' | 'isMobileExpanded' | 'isComposerExpanded'>;
     preferences: Pick<ReturnType<typeof useComposerPreferences>, 'isMobile' | 'inputBarOffset' | 'currentTheme' | 'chatInputRadius' | 'hasHardwareKeyboard' | 'mobileReturnKeySends' | 'inputSpellcheckEnabled'>;
     draftTarget: Pick<ReturnType<typeof useComposerDraftTarget>, 'showDesktopDraftPresentation' | 'draftPresentationClassName' | 'draftHeading' | 'draftProjectLabel' | 'showDraftTargetSelectors' | 'selectedDraftProject' | 'draftProjects' | 'selectedMachineId' | 'machineOptions' | 'handleDraftMachineChange' | 'selectedDraftDirectory' | 'selectedDraftBranchLabel' | 'selectedDraftBranchIsKnown' | 'selectedDraftDirectoryHasUncommittedChanges' | 'projectRootBranchOption' | 'worktreeBranchOptions' | 'spaceBranchOptions' | 'machineBranchOptions' | 'machineWorktreeOptions' | 'handleCreateMachineWorktree' | 'draftBranchItems' | 'shouldShowDraftBranchSelector' | 'handleDraftProjectChange' | 'handleDraftDirectoryChange' | 'refreshDraftTarget' | 'handleCreateSpace' | 'handleCreateCustomWorktree' | 'handleMobileDraftPickerChange' | 'unavailableDraftMachine'>;
@@ -86,7 +86,7 @@ type Dependencies = {
     props: Pick<ChatInputProps, 'draftPresentationExiting' | 'onOpenSettings'>;
     mobileShell: Pick<ReturnType<typeof useComposerMobileShell>, 'mobileComposerExpanded' | 'mobileShell'>;
     language: Pick<ReturnType<typeof useComposerLanguage>, 'attachmentFilenames' | 'languageContext'>;
-    sendAvailability: Pick<ReturnType<typeof useComposerSendAvailability>, 'hasContent' | 'pendingFirstSend' | 'canAbort' | 'canSend'>;
+    sendAvailability: Pick<ReturnType<typeof useComposerSendAvailability>, 'hasContent' | 'pendingFirstSend' | 'canAbort' | 'canSend' | 'isPageWaiting'>;
     runtime: Pick<ReturnType<typeof useComposerRuntime>, 'isVSCode'>;
     referenceActions: Pick<ReturnType<typeof useComposerReferenceActions>, 'trackerPickers' | 'guestAttachItems' | 'openGuestAttach'>;
     rows: Pick<ReturnType<typeof useComposerRows>, 'composerTopRows' | 'contextRows' | 'mobileModelAgentRow'>;
@@ -126,14 +126,14 @@ export function renderComposerForm({
         currentSessionDirectoryForSync, currentDirectory, newSessionDraftOpen, inputMode,
         btwComposerSessionId, isBtwPanelVisible, hasPendingPermission, btwPanel,
     } = sessionScope;
-    const { handleExitBtw } = sessionLifecycle;
+    const { handleExitBtw, currentSessionPhase, autoReviewRunning } = sessionLifecycle;
     const { isPromptHistorySearchOpen, historyValues } = draftHistory;
     const {
         mobileCommentActive, mobileComment, pickPromptHistoryCandidate, closePromptHistorySearch,
         handleDictationSendStart, handleDictationActiveChange,
     } = mobileActions;
     const { attachMobileCommentRef } = inlineContext;
-    const { handlePrimaryAction, handlePresetChipSubmit } = sendActions;
+    const { handlePrimaryAction, handlePresetChipSubmit, localCommand } = sendActions;
     const { isDesktopExpanded, isMobileExpanded, isComposerExpanded } = expansion;
     const {
         isMobile, inputBarOffset, currentTheme, chatInputRadius, hasHardwareKeyboard,
@@ -158,7 +158,10 @@ export function renderComposerForm({
     const { draftPresentationExiting, onOpenSettings } = props;
     const { mobileComposerExpanded, mobileShell } = mobile;
     const { attachmentFilenames, languageContext } = language;
-    const { hasContent, pendingFirstSend, canAbort, canSend } = sendAvailability;
+    const { hasContent, pendingFirstSend, canAbort, canSend, isPageWaiting } = sendAvailability;
+    const canQueueFollowUp = !pendingFirstSend && hasContent && Boolean(currentSessionId)
+        && !isBtwActive && !isPageWaiting && inputMode === 'normal'
+        && (currentSessionPhase !== 'idle' || autoReviewRunning) && !localCommand;
     const { isVSCode } = runtime;
     const { trackerPickers, guestAttachItems, openGuestAttach } = referenceActions;
     const { composerTopRows, contextRows, mobileModelAgentRow } = rows;
@@ -296,6 +299,7 @@ export function renderComposerForm({
                         hasContent={Boolean(hasContent) && !pendingFirstSend}
                         isVSCode={isVSCode}
                         canAbort={canAbort}
+                        canQueueFollowUp={canQueueFollowUp}
                         footerIconButtonClass={footerIconButtonClass}
                         iconSizeClass={iconSizeClass}
                         sendIconSizeClass={sendIconSizeClass}
@@ -504,6 +508,7 @@ export function renderComposerForm({
                         stopIconSizeClass={stopIconSizeClass}
                         canSend={canSend && !(draftTarget.showDraftTargetSelectors && draftTarget.unavailableDraftMachine !== null)}
                         canAbort={canAbort}
+                        canQueueFollowUp={canQueueFollowUp}
                         hasContent={Boolean(hasContent)}
                         permissionMode={shownPermissionMode}
                         permissionModesLock={permissionModesLock}

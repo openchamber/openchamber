@@ -9,8 +9,6 @@ const PLUGIN_ID = 'openchamber-permission-hook';
 const ROUTE = '/api/openchamber/permission-evaluate';
 const HOOK_TIMEOUT_MS = 6000;
 
-const ALWAYS_JUDGED_ACTIONS = ['shell', 'edit', 'webfetch'];
-
 const PLUGIN_PACKAGE_JSON = `${JSON.stringify({
   name: PLUGIN_ID,
   version: '0.0.0',
@@ -24,7 +22,6 @@ export const createPermissionHookPluginHelpers = (limitFiles: readonly string[] 
 const PERMISSION_EVALUATE_ROUTE = ${JSON.stringify(ROUTE)}
 const PERMISSION_HOOK_TIMEOUT_MS = ${HOOK_TIMEOUT_MS}
 const PERMISSION_MODES = new Set(["ask", "safety", "auto"])
-const ALWAYS_JUDGED_ACTIONS = new Set(${JSON.stringify(ALWAYS_JUDGED_ACTIONS)})
 const PERMISSION_LIMIT_FILES = ${JSON.stringify(limitFiles)}
 
 // permissionModes of one limits file: undefined when the file or the key is absent; a file that
@@ -81,14 +78,6 @@ const permissionModeOf = async (ctx, sessionID) => {
   return null
 }
 
-// MCP tools ask with their arguments under metadata.input.
-const isMcpPermission = (event) => {
-  const input = event.metadata?.input
-  return Boolean(input) && typeof input === "object" && !Array.isArray(input)
-}
-
-const isAlwaysJudged = (event) => ALWAYS_JUDGED_ACTIONS.has(event.action) || isMcpPermission(event)
-
 const askSafetyNet = async (target, event) => {
   const response = await fetch(target.url, {
     method: "POST",
@@ -110,21 +99,15 @@ const askSafetyNet = async (target, event) => {
 `;
 
 export const createPermissionHookSetupCode = ({ callbackExpr, isActiveExpr = 'true' }: { callbackExpr: string; isActiveExpr?: string }) => `    await ctx.permission.hook("evaluate", async (event) => {
-      if (event.effect !== "allow" && event.effect !== "ask") return
+      if (event.effect !== "ask") return
       if (!(${isActiveExpr})) return
-      let mode = null
-      try {
-        mode = limitPermissionMode(await permissionModeOf(ctx, event.sessionID))
-      } catch {
-        if (isAlwaysJudged(event)) event.effect = "ask"
-        return
-      }
+      // A chain that cannot be read leaves the request to the rules: it asks.
+      const mode = await permissionModeOf(ctx, event.sessionID).then(limitPermissionMode, () => null)
       if (mode === "auto") {
         event.effect = "allow"
         return
       }
       if (mode !== "safety") return
-      if (event.effect === "allow" && !isAlwaysJudged(event)) return
       let answer = null
       try {
         const target = (${callbackExpr})
@@ -198,6 +181,7 @@ export const registerPermissionEvaluateRoute = (app: Application, express: Pick<
     if (!authorizeRequest(req)) return res.status(401).json({ error: 'Unauthorized' });
     const event = permissionHookEventSchema.safeParse(req.body);
     if (!event.success) return res.status(400).json({ error: 'Invalid permission event' });
+    if (event.data.effect === 'allow') return res.json({ effect: 'allow' });
     try {
       return res.json(await evaluate(event.data));
     } catch {

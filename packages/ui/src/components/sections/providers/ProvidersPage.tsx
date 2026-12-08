@@ -21,7 +21,6 @@ import { formatCompactNumber } from '@/lib/numberFormat';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 import { captureRuntimeInstance, getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { updateDesktopSettings } from '@/lib/persistence';
-import { useProviderAccountActions } from './useProviderAccountActions';
 import { useProviderModelVisibility } from '@/hooks/useProviderModelVisibility';
 import { listCanonicalProviders, listConnectableProviders } from './connectableProviders';
 import { fetchProviderSource, type ProviderSources } from './providerSource';
@@ -47,6 +46,7 @@ import {
   readProviderApiKeySetting,
   type CredentialConnection,
 } from './providerAuth';
+import { useProviderAccountRenewal } from './useProviderAccountRenewal';
 import { ProviderGrid } from './ProviderGrid';
 import { canDisableProviders, useDisabledProviders } from './providerPolicy';
 import { useProviderIntegrations } from './useProviderIntegrations';
@@ -420,8 +420,20 @@ export const ProvidersPage: React.FC = () => {
     void loadProviders({ directory: settingsDirectory, source: 'settings:providers', fresh: true });
   };
 
-  const { accountBusyId, handleActivateAccount, handleRenameAccount, handleRemoveAccount } =
-    useProviderAccountActions(settingsDirectory, refreshIntegrations, refreshProviderSources);
+  const {
+    accountBusyId,
+    renewingAccountId,
+    accountRenewStates,
+    handleActivateAccount,
+    handleRenameAccount,
+    handleRemoveAccount,
+    handleRenewAccount,
+    handleReplacedAccount,
+  } = useProviderAccountRenewal({
+    providerId: selectedProviderId,
+    refreshIntegrations,
+    refreshProviderSources,
+  });
 
   const backToGrid = () => {
     setCandidateProviderId('');
@@ -737,10 +749,16 @@ export const ProvidersPage: React.FC = () => {
               activeId: activeAccountId,
               unusedIds: unusedAccountIds,
               busyId: accountBusyId,
+              renewingId: renewingAccountId,
+              renewStates: accountRenewStates,
               ...getAccountSwitching(providerConnections, unusedAccountIds),
               onActivate: (account) => void handleActivateAccount(account),
               onRename: (account, label) => void handleRenameAccount(account, label),
               onRemove: (account) => void handleRemoveAccount(account),
+              onRenew: !enterpriseLocked ? (account) => void handleRenewAccount(account) : undefined,
+              onReplacedAccount: !enterpriseLocked
+                ? (oldAccount) => handleReplacedAccount(oldAccount, activeAccountId)
+                : undefined,
             }}
             inUseWithoutCredential={inUseWithoutCredential}
             canAdd={!enterpriseLocked}

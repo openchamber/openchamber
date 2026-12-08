@@ -38,16 +38,24 @@ async function createTabsFixture() {
   writeFileSync(path.join(fixture, 'fixture.tsx'), `
     import React from 'react';
     import { createRoot } from 'react-dom/client';
+    import { SessionTabsStrip } from '@/components/layout/SessionTabsStrip';
     import { SortableTabsStrip } from '@/components/ui/sortable-tabs-strip';
     import { I18nProvider } from '@/lib/i18n';
+    import { useSessionUIStore } from '@/sync/session-ui-store';
     import '@/index.css';
 
     const tabs = ['github.com', 'typography.css', 'fixture-page.mjs'].map((label) => ({ id: label, label }));
     const long = [{ id: 'long', label: 'a-very-long-typography-page-name-that-does-not-fit.mjs' }, { id: 'short', label: 'jpg' }];
+    useSessionUIStore.setState({ currentSessionId: 'pending-session' });
     createRoot(document.getElementById('root')).render(
       <I18nProvider>
         <div data-strip="scroll" style={{ height: 40, width: 600 }}><SortableTabsStrip items={tabs} activeId="github.com" onSelect={() => {}} /></div>
         <div data-strip="fit" style={{ height: 40, width: 220 }}><SortableTabsStrip items={long} activeId="long" onSelect={() => {}} layoutMode="fit" /></div>
+        <div data-strip="pending" style={{ height: 40, width: 600 }}>
+          <SessionTabsStrip renderMenu={() => null}>
+            <span data-pending-title className="block">A long session title while the tabs are still loading</span>
+          </SessionTabsStrip>
+        </div>
       </I18nProvider>,
     );
   `);
@@ -57,7 +65,7 @@ async function createTabsFixture() {
 // Pixels of each label's ink cut off by a box that clips it, and every tab's box.
 const MEASURE = `document.fonts.ready.then(() => {
   const context = document.createElement('canvas').getContext('2d');
-  const labels = [...document.querySelectorAll('[role=tab]')].map((tab) => {
+  const labels = [...document.querySelectorAll('[data-strip]:not([data-strip=pending]) [role=tab]')].map((tab) => {
     const label = [...tab.querySelectorAll('span')].find((span) => span.children.length === 0 && span.textContent.trim());
     const style = getComputedStyle(label);
     context.font = style.fontWeight + ' ' + style.fontSize + ' ' + style.fontFamily;
@@ -108,8 +116,20 @@ test('tab labels keep the tails of g, p and y in a font taller than their line, 
     await client.send('Page.navigate', { url: fixture.url });
     await loaded;
     const deadline = Date.now() + 30_000;
-    while (Date.now() < deadline && (await evaluate('document.querySelectorAll("[role=tab]").length')) < 5) await wait(50);
+    while (Date.now() < deadline && (await evaluate('document.querySelectorAll("[role=tab]").length')) < 6) await wait(50);
     assert.ok(await evaluate(`document.fonts.load('12px "${FONT_FAMILY}"').then((faces) => faces.length > 0)`), 'the test font loads');
+    const pending = await evaluate(`(() => {
+      const title = document.querySelector('[data-pending-title]');
+      const tab = title.closest('[role=tab]');
+      const range = document.createRange();
+      range.selectNodeContents(title);
+      return {
+        lines: range.getClientRects().length,
+        overflowsTitle: title.scrollWidth > title.clientWidth,
+        overflowsTab: tab.scrollWidth > tab.clientWidth,
+      };
+    })()`);
+    assert.deepEqual(pending, { lines: 1, overflowsTitle: true, overflowsTab: false }, 'a long pending title clips on one line');
     await evaluate(`(() => {
       const style = document.createElement('style');
       style.textContent = '[role=tab] span { font-size: 24px !important; line-height: 0.8 !important }';

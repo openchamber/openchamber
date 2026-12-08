@@ -2,16 +2,17 @@ import { createRealpathCache } from '../path-realpath-cache.js';
 import { whileReachable } from '../directory-reachability/while-reachable.js';
 import { canonicalDirectoryPath } from './canonical-path.js';
 import { findGitDirectories } from './git-directories.js';
-import { containedMkdirPath, containedPathOrChatFolder, containedRenamePaths, isPathWithinRoot } from './workspace-target.js';
+import { containedMkdirPath, containedRenamePaths, isPathWithinRoot } from './workspace-target.js';
 import { redactGitText } from '../git/redaction.js';
 import { resolveByteRange } from './byte-range.js';
 import { registerTextFileRoutes } from './text-file-routes.js';
+import { registerRemovalRoutes } from './removal-routes.js';
 import { readTextFile } from './text-read.js';
 import { injectPreviewBridge } from './preview-bridge.js';
 import { registerRevealRoutes } from './reveal-routes.js';
 import { createWorkspaceFileNameIndex } from './workspace-file-names.js';
 import { runCommandInDirectory, type CapturedCommandResult, type CommandOptions } from './exec-command.js';
-import { createFsSearchRuntime, createGitCheckIgnoreTimeoutMs, listGitIgnoredNames, readIgnoredFoldersWithin } from './search.js';
+import { createFsSearchRuntime, createGitCheckIgnoreTimeoutMs, listGitIgnoredNames, listUntrackedFolders, readIgnoredFoldersWithin } from './search.js';
 import { createExecJobStore, type CommandResult } from './exec-jobs.js';
 import { EXEC_JOB_MAX_OUTPUT_BYTES } from './exec-output.js';
 import {
@@ -1287,6 +1288,7 @@ export const registerFsRoutes = (app: Application, dependencies: FsRouteDependen
   });
 
   registerTextFileRoutes(app, { fsPromises, path, os, resolveWorkspaceTarget, isOsPermissionError, sendOsPermissionDenied });
+  registerRemovalRoutes(app, { fsPromises, path, os, chatsRoots, resolveWorkspaceTarget, resolveProjectDirectory, isOsPermissionError, sendOsPermissionDenied, listUntrackedFolders: (directory) => listUntrackedFolders(startGit, resolveGitBinaryForSpawn(), directory, gitCheckIgnoreTimeoutMs) });
 
   app.post('/api/fs/upload', async (req, res) => {
     const filePath = isStringInput(req.query?.path) ? req.query.path.trim() : '';
@@ -1400,48 +1402,6 @@ export const registerFsRoutes = (app: Application, dependencies: FsRouteDependen
       }
       console.error('Failed to upload file:', error);
       return res.status(500).json({ error: (error && errorFields(error)?.message) || 'Failed to upload file' });
-    }
-  });
-
-  app.post('/api/fs/delete', async (req, res) => {
-    const { path: targetPath } = hasBodyFields(req.body) ? req.body : {};
-    if (!targetPath || !isStringInput(targetPath)) {
-      return res.status(400).json({ error: 'Path is required' });
-    }
-
-    try {
-      const resolved = await resolveWorkspacePathFromContext({
-        fsPromises,
-        req,
-        targetPath,
-        resolveProjectDirectory,
-        path,
-        os,
-        normalizeDirectoryPath,
-        managedRoots,
-        chatsRoots,
-      });
-      if (!resolved.ok) {
-        return res.status(400).json({ error: resolved.error });
-      }
-
-      const deletePath = await containedPathOrChatFolder(resolved, chatsRoots, { fsPromises, path, os });
-      if (!deletePath) {
-        return res.status(403).json({ error: 'Access denied' });
-      }
-
-      await fsPromises.rm(deletePath, { recursive: true, force: true });
-      return res.json({ success: true, path: resolved.resolved });
-    } catch (error) {
-      const err = error;
-      if (isErrorObject(err) && err.code === 'ENOENT') {
-        return res.status(404).json({ error: 'File or directory not found' });
-      }
-      if (isOsPermissionError(err)) {
-        return sendOsPermissionDenied(res, 'Access denied');
-      }
-      console.error('Failed to delete path:', error);
-      return res.status(500).json({ error: (error && errorFields(error)?.message) || 'Failed to delete path' });
     }
   });
 

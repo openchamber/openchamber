@@ -16,6 +16,7 @@ const statusSchema = z.object({
   rebaseInProgress: z.object({ headName: z.string(), onto: z.string() }).nullable().optional(),
   attentionReason: z.enum(['merge', 'rebase', 'cherry-pick', 'revert', 'bisect']).nullable().optional(),
 });
+export const parseGitStatus = (body: unknown): GitStatus => statusSchema.parse(body);
 const entrySchema = z.union([
   z.object({ directory: z.string(), status: statusSchema, isGitRepository: z.boolean() }),
   z.object({ directory: z.string(), error: z.string(), code: z.string().nullable().optional() }),

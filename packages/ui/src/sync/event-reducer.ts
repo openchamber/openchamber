@@ -20,7 +20,7 @@ import {
   findMessageIndex,
   insertMessageAboveWaiting,
   insertMessageInEventOrder,
-  isSameCompletedCompaction,
+  findSettledCompactionTwin,
 } from "./message-ordering"
 
 type DedupeMetadata = {
@@ -478,8 +478,7 @@ export function applyDirectoryEvent(
       if (running && running.time.created <= info.time.created) {
         info = { ...info, id: running.id, time: { ...running.time } }
       } else if (info.role === "compaction" && findMessageIndex(messages, info.id) < 0) {
-        const settled = info
-        const twin = messages.find((message) => isSameCompletedCompaction(message, settled))
+        const twin = findSettledCompactionTwin(info, messages)
         if (twin) info = { ...twin, ...info, id: twin.id, time: { ...twin.time } }
       }
       const messageIndex = findMessageIndex(messages, info.id)

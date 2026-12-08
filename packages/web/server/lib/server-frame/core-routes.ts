@@ -6,6 +6,7 @@ import { candidateUrlType, isLocalOnlyCandidateSet, isLoopbackCandidateUrl, norm
 import { isBoolean, isString } from '../shared/object-guards.js';
 import { resolveClientCreation } from '../client-auth/hub-clients.js';
 import { createApiAuthGate, isRouteGatedApiRequest } from './api-auth-gate.js';
+import { createBrowserSessionAuth } from './browser-session-auth.js';
 import { registerHealthRoute } from './health-route.js';
 import type { Application, ExpressFactory, NextFunction, Request, RequestHandler, Response } from '../shared/http-contracts.js';
 import type { DiagnosticJournal, OpenCodeLoad } from '../diagnostics/contracts.js';
@@ -486,18 +487,7 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
   });
   const redeemRateLimiter = createRedeemRateLimiter();
 
-  const runWithUiAuth = async (req: Request, res: Response, next: NextFunction, handler: () => Promise<void | Response>, options: { sessionOnly?: boolean } = {}) => {
-    try {
-      const requireAuth = options.sessionOnly === true && uiAuthController.requireSessionAuth
-        ? uiAuthController.requireSessionAuth
-        : uiAuthController.requireAuth;
-      await requireAuth(req, res, async () => {
-        await handler();
-      });
-    } catch (error) {
-      next(error);
-    }
-  };
+  const requireBrowserSession = createBrowserSessionAuth({ tunnelAuthController, uiAuthController });
 
   const runWithClientManagementAuth = async (req: Request, res: Response, next: NextFunction, handler: (context: ManagementAuthContext) => Promise<void | Response>) => {
     try {
@@ -512,7 +502,7 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
         }
       }
 
-      await runWithUiAuth(req, res, next, () => handler({ type: 'session' }), { sessionOnly: true });
+      await requireBrowserSession(req, res, () => handler({ type: 'session' }));
     } catch (error) {
       next(error);
     }
@@ -542,7 +532,7 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
         }
       }
 
-      await runWithUiAuth(req, res, next, () => run({ type: 'session' }), { sessionOnly: true });
+      await requireBrowserSession(req, res, () => run({ type: 'session' }));
     } catch (error) {
       next(error);
     }

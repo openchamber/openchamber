@@ -38,6 +38,10 @@ where the conversation lives (its project's icon, a folder for a directory
 outside every project, a chat bubble for a chat), ends with how long ago it
 changed, and shows the matching excerpt under the title.
 
+In VS Code session-tabs mode, the sidebar opens rows and new drafts through the
+extension host. It skips automatic project chat selection, so switching or
+expanding a project does not open a tab by itself.
+
 The search covers the global active and archived cache, which does not
 bootstrap directories or load transcripts. `resolveSidebarSearchScope` admits a
 conversation by its directory: any known directory, and any folder under a
@@ -410,7 +414,7 @@ A ready event that arrives while the page is hidden waits for the first visible 
 
 The shared project tree checks parent presence against the global active and archived cache plus the merged active session list. Child expansion uses the lifecycle-ordered global graph. A child whose parent is known renders only beneath that parent, even when its own directory belongs to another project or worktree. An archived parent or intermediate never allows an active descendant to become an independent root. Project buckets contain roots only, so children do not consume root pagination or make a child-only worktree expandable. Temporary `/btw` forks and archived children remain hidden. Workflow agents (`metadata.openchamber.kind === 'workflow-agent'`) stay in the tree but get no rows, and neither does what they started (`listedChildren`): one run can start a hundred, and the run's card and Workflows panel list them. Their pending requests and activity still count for the row above, so an expanded parent's badge scope includes them (`selectBlockingBadgeSessionScopes`). The display option `showSubagentSessions` (sidebar display menu, Settings → Sessions) withholds the same way: every session an agent spawned (`parentID`, `isSubagentSession`) loses its row, and a parent left with no listed children loses the expander, while reviews and promoted btw sessions keep their rows; under a hidden subagent its whole branch goes with it, folders and Pinned included. A row's badge covers its own session and every descendant without a row of its own (`collectRowBadgeNodes`), so a hidden subagent's permission or question shows on the nearest visible parent, expanded or not, on desktop and phone alike, and a listed child still reports its own. Clicking the badge opens the session that holds a request of that kind, in tree order: the row's own session first, then its descendants without a row (`findBlockingRequestTarget` reads the same stores the badge reads). It opens that session in its own directory, which for a worker in another worktree differs from the parent's, and brings the request (`revealRequest`) or the waiting page (`revealWaitingPage`) into view, as a request toast does. While multi-select is on, the badges stay plain marks and a click on them toggles the row. When the open session has no row of its own (a hidden subagent, or a child under a collapsed row), the nearest visible row above it takes the selected look, as a folded work does (`useShowsOpenHiddenSession`); the row's own unread mark and hover prefetch still go by its own session, and the phone's drawer scrolls to that row when it opens, ahead of the worktree header above it; the header stands in only while its group is folded (`apps/mobileSidebar/mobileCurrentRow.ts`). Selection still uses each session's own directory. VS Code applies the same rule after its exact workspace filter.
 
-Bucket-local lineage promoted cross-project subagents to independent rows and left their parent without an expansion control. The missing-parent fallback applies only while both active and archived sources lack the parent, and clears when either parent arrives. The project-section cache tracks each project's visible ancestors and descendants, including their order and record identity, so a lineage or same-ID semantic change rebuilds the affected trees without replacing unrelated project sections.
+Bucket-local lineage promoted cross-project subagents to independent rows and left their parent without an expansion control. The missing-parent fallback applies only while both active and archived sources lack the parent, and clears when either parent arrives. When children are windowed (`sync/DOCUMENTATION.md`, *Child sessions on demand*) the server's child index counts as a source too: a parent the window does not hold, such as an archived run whose workflow agents stay active, is still a parent while the index lists it, and until the list load has decided windowing and the index has loaded, a held child of an unknown parent is no root either (`nestedSessionIds` in `list/sessionCollection.ts`, `isChildPlacementPending`). That wait ends when the index read has used up its retries, so an index that stays unavailable gives such a child the missing-parent fallback instead of hiding it until the next list load. Before that, the agents of a run archived while another project was open showed as top-level rows, through every reload, because no list carries an archived child. The project-section cache tracks each project's visible ancestors and descendants, including their order and record identity, so a lineage or same-ID semantic change rebuilds the affected trees without replacing unrelated project sections.
 
 ### Why hiding spawned sessions keeps them in the tree
 
@@ -481,6 +485,9 @@ one session the user may want to open.
   working through `parentID`, as a subagent does; the workers themselves sit
   in the row's subtree. A separate running/finished counter was removed: its
   spinner icon read as a reload button and repeated what the row already shows.
+  What says a row has workers under it is its chevron, drawn at rest on a
+  one-line row and on a detailed one (see "Why a detailed row's chevron shows
+  at rest").
 - **Take over.** Only the session's menu (Take over) or its worktree's menu
   (Take over the agent's sessions, for every worker living in that worktree)
   hands a worker to the user. Opening it or writing in it changes nothing.
@@ -953,13 +960,14 @@ the same Mark all as read.
   the two-line `'timeline-mixed'` row. It opens to what nests under it like
   the one-line row does, which stays one-line zone rows (`'mixed-compact'`)
   under it. It reserves no slot for that: its state sits at the end of the
-  first line, and its chevron takes the place of the second line's first icon
-  (the project's, else the branch's or the space's) while the row is hovered
-  or focused, always on touch layouts (`leadToggle` in
-  `SessionTimelineRowBody`). A row used to stay flat, carrying the requests
+  first line, and a row with something under it draws its chevron in the
+  place of the second line's first icon (the project's, else the space's),
+  with or without the pointer on it (`leadToggle` in
+  `SessionTimelineRowBody`). A row with nothing under it keeps the icon and
+  has no chevron. A row used to stay flat, carrying the requests
   under it as badges; next to a worktree row that opens, that read as a
-  missing chevron, and the maintainer chose the hover swap over a column
-  reserved for it (2026-10-24).
+  missing chevron, and the maintainer chose the chevron in the icon's place
+  over a column reserved for it (2026-10-24).
   A worktree work in a zone is its work row
   naming its project (`mixed`), with its sessions under it; with Detailed
   rows it takes their two lines too (`detailed`): the second names the
@@ -1348,8 +1356,10 @@ own row once the machine is reachable here, or on that machine.
   since they share the work's branch and reference. Every detailed row,
   under a project or in a zone, is laid out the same way: no slot, its text
   10px in at the first level (`sessionDetailedRowPaddingLeft`), the state at
-  the end of the first line, and the chevron over the second line's first
-  icon on hover. Under a project that line names the branch (the project
+  the end of the first line, and the chevron in the place of the second
+  line's first icon: always on a session row that has something under it, on
+  hover or focus on a worktree work and a run, whose marks already say they
+  hold sessions. Under a project that line names the branch (the project
   root's, passed as `secondaryMeta`) but not the project, which its header
   already does; in a zone it opens with the project's icon. A worktree's
   first icon there is the worktree mark tinted by its PR. In a zone, after the
@@ -1357,11 +1367,8 @@ own row once the machine is reachable here, or on that machine.
   name reads as a branch there; a worktree's branch carries the worktree mark,
   which is what tells the work from a session, and a space's name its
   instance mark. Under a project a session's line opens with the branch name
-  itself, with no icon; the hover chevron then sits over the name's start,
-  which fades under it (`oc-lead-mask`), and sits above the name, whose mask
-  makes it a layer that would otherwise take the chevron's clicks. Touch
-  layouts show the chevron always, so there it takes its own place before
-  the name. A draft's line
+  itself, with no icon; the chevron then takes its own place before the
+  name. A draft's line
   opens with a pen and names the branch its session will go to once that
   directory's git status is known. A draft without a project icon, branch or
   attachment mark uses one line.
@@ -1379,6 +1386,26 @@ own row once the machine is reachable here, or on that machine.
   the branch as the name, the two names would squeeze each other, and the
   tooltip still opens with the task's name (maintainer, 2026-11-12). Under its
   project, and with one project, the task's name stays on the line.
+
+### Why a detailed row's chevron shows at rest
+
+A detailed session row with sessions under it draws its chevron whether or
+not the pointer is on it, as the one-line row and the phone's rows do. It
+used to appear on hover or focus only, in the place of the second line's
+first icon. An agent's `ownWork` session sits folded under the agent's row,
+so at rest that row looked like a row with nothing under it: a user could not
+find the session and had the agent make it again without `ownWork` (#7758).
+The row still shows no count of what is under it (maintainer, 2026-12-06).
+Where the second line opens with an icon (in a zone), the chevron takes the
+icon's place, so those lines stay aligned. Under a project the line opens
+with the branch name, so the chevron stands before it and a row with
+sessions under it starts its branch name 16px further in than a row without.
+No row reserves a column for the chevron, so a row with nothing under it
+gives up no room; with several projects the project's name stays printed beside it. On a touch layout the
+chevron keeps its 12px place and takes a larger hit area from a
+pseudo-element (`oc-row-lead-toggle` in `styles/mobile.css`): the 36px
+minimum touch layouts give buttons grew it down out of the row's box, which
+clipped the glyph away and left nothing to tap.
 
 ### Why the project's name truncates before the branch
 
@@ -1705,7 +1732,8 @@ rest it is as quiet as the button was.
   `'mixed-compact'`, session and run rows) take the same geometry at level 0,
   so titles read down one edge from the zones into the projects. Detailed
   rows have no slot: their state is on the right too and
-  their chevron swaps in for the second line's first icon. Session, run and draft titles rest a step below full strength
+  their chevron takes the second line's first icon's place: at rest on a
+  session row, on hover or focus on worktree and run rows. Session, run and draft titles rest a step below full strength
   (`oc-title-rest`). Everything
   else on a row (time, branch, counts, icons, a PR's number) is metadata in the
   muted text colour at full strength, never a fraction of it. Only the mark of
@@ -1938,7 +1966,9 @@ marked and where it lives, what leaves the app, and removal. Similar items
 share a submenu only when there are two or more of them: `Open in` (side
 panel, Mini Chat, run overview) and `Export` (Markdown and extension actions)
 fall back to a plain item when only one applies, because a submenu of one only
-adds a hover. Open run overview shows only while the run has two active
+adds a hover. In VS Code's opt-in session-tab mode, the run overview opens in
+a member session's editor tab; a run row with a fusion opens its chat tab.
+Open run overview shows only while the run has two active
 members, as the run itself does; the survivor Keep leaves has no run to show.
 
 ### Why the session menu takes no new items
@@ -2187,3 +2217,18 @@ in the project's root group, so it shows the project tree, unfolds the project
 and its section, and scrolls the shared sidebar list to the project header
 without selecting a session or opening a draft.
 
+### Why archived children get a list of their own and walks push one child at a time
+
+The children of a session come from two sources: the active tree, built once
+per structure and kept while the structure key holds, and the archived list,
+which changes on every archive, restore or update of an archived record.
+`withArchivedChildren` (`list/sessionCollection.ts`) copies a parent's active
+list before it adds that parent's archived children, so the active tree stays
+as built and each archived child is listed once however often the archived
+list changes. Rejected: appending to the active lists in place, which listed
+every archived child again on each change; with 500 archived children under
+one parent, 123 changes made a list of 123,001 entries. The walks over
+`childrenMap` (`buildSessionRootIndex`, `collectWorkSessions`) push one child
+per call, because `stack.push(...children)` passes every child as an argument
+and the engine throws `RangeError: Maximum call stack size exceeded` past
+about 120,000 of them in Chromium.

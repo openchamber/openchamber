@@ -622,7 +622,7 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
     return { dispatchResults, parentSessionID };
   };
 
-  const RESULT_PENDING_NOTE = 'The session runs in the background. Its answer will be delivered to you automatically as a message when its turn ends, and you will continue from there; a session you run with ownWork keeps sending each later answer the same way until it is archived. Do not poll, sleep, or call session.messages to wait for it; carry on with other work or end your turn.';
+  const RESULT_PENDING_NOTE = 'The session runs in the background. Its answer will be delivered to you automatically as a message when its turn ends, and you will continue from there; a session you run with ownWork keeps sending each later answer the same way until it is archived, or until it sits idle after answering while 200 sessions report back and gives its place to a newer one; then read its later answers with session.messages. Do not poll, sleep, or call session.messages to wait for it; carry on with other work or end your turn.';
 
   const scheduleResultDelivery = async (result: SessionActionResult, delivery: ReturnType<typeof assertReturnResult>, dispatchedAt: number, chosenByAuto?: true) => {
     const { dispatchResults, parentSessionID } = delivery;
@@ -647,7 +647,7 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
     } catch (error) {
       return {
         status: 'not-scheduled',
-        reason: `The session runs, but its result will not be delivered: ${error instanceof Error ? error.message : String(error)}. Read it later with session.messages if the user asks.`,
+        reason: `The session runs, but its result will not be delivered and nothing will wake you for it: ${error instanceof Error ? error.message : String(error)}. Do not wait for it: when you need its answer, read it yourself with session.messages.`,
       };
     }
   };
@@ -671,7 +671,7 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
     if (ownWork && !parentSessionID) throw new OpenChamberControlError('ownWork needs a calling session to nest the new session under', 400);
     const returnResult = input.returnResult === true
       || (ownWork && input.returnResult === undefined && input.wait !== true && Boolean(dispatchResults) && Boolean(asNonEmptyString(input.prompt)));
-    const delivery = returnResult ? assertReturnResult(action, input, parentSessionID) : null;
+    let delivery = returnResult ? assertReturnResult(action, input, parentSessionID) : null;
     let directory = asNonEmptyString(input.directory) || (!input.projectId ? asNonEmptyString(contextDirectory) : null);
     if (sessionID && action !== 'session.create' && !asNonEmptyString(input.directory) && !input.projectId) {
       const resolvedSessionDirectory = await resolveSessionDirectory(sessionID);
@@ -719,23 +719,22 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
     } else {
       if (!sessionID) throw new OpenChamberControlError('sessionId is required', 400);
       if (action === 'session.send') {
-        result = await sessionService.send(sessionID, payload);
+        const { resumedOwnWork, ...sent } = parentSessionID
+          ? await sessionService.send(sessionID, payload, parentSessionID)
+          : await sessionService.send(sessionID, payload);
+        result = sent;
+        if (resumedOwnWork && input.returnResult === undefined && input.wait !== true && dispatchResults) {
+          delivery = assertReturnResult(action, input, parentSessionID);
+        }
       } else {
         result = await sessionService.fork(sessionID, payload);
       }
     }
-    if (delivery) {
-      const publicResult = { ...result, resultDelivery: await scheduleResultDelivery(result, delivery, startedAt, chosenByAuto) };
-      delete publicResult.baselineAssistantMessageId;
-      delete publicResult.baselineIdleRecordId;
-      return publicResult;
-    }
-    if (input.wait !== true) {
-      const publicResult = { ...result };
-      delete publicResult.baselineAssistantMessageId;
-      if (input.remoteOwner === undefined) delete publicResult.baselineIdleRecordId;
-      return publicResult;
-    }
+    const publicResult = { ...result };
+    delete publicResult.baselineAssistantMessageId;
+    if (delivery || input.remoteOwner === undefined) delete publicResult.baselineIdleRecordId;
+    if (delivery) return { ...publicResult, resultDelivery: await scheduleResultDelivery(result, delivery, startedAt, chosenByAuto) };
+    if (input.wait !== true) return publicResult;
     const client = await getClient(result.directory);
     const status = await waitForIdle({
       client,
@@ -747,13 +746,10 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
       startedAt,
       signal,
     });
-    const publicResult: SessionActionResult & { sessionStatus: typeof status } = { ...result, sessionStatus: status };
-    delete publicResult.baselineAssistantMessageId;
-    delete publicResult.baselineIdleRecordId;
     if (input.lastAssistant === true) {
       publicResult.lastAssistantMessage = (await sessionMessages(client, result.sessionId, 'assistant', 1))[0] || null;
     }
-    return publicResult;
+    return { ...publicResult, sessionStatus: status };
   };
 
   const browserAction = async (browserControl: NonNullable<ControlDependencies['browserControl']>, action: string, input: ControlInput, signal: AbortSignal | undefined, contextDirectory: ControlInput['directory'], contextSessionId: string | undefined) => {

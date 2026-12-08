@@ -70,6 +70,8 @@ import { resolveProjectRef } from '@/lib/worktreeSessionCreator';
 import type { SearchScope } from '@/lib/search/omniQuery';
 import { effectiveSearchScope, useSearchScopes } from '@/components/search/searchScopes';
 import type { ContentSearchStatus } from '@/hooks/useConversationSearch';
+import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
+import { sidebarOpensVSCodeSessionTabs } from '@/lib/vscodeBootstrap';
 
 
 const PROJECT_ACTIVE_SESSION_STORAGE_KEY = 'oc.sessions.activeSessionByProject';
@@ -187,17 +189,26 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
   const worktreeMetadata = useSessionUIStore((state) => state.worktreeMetadata);
   const availableWorktreesByProject = useSessionUIStore((state) => state.availableWorktreesByProject);
   const openNewSessionDraft = useSessionUIStore((state) => state.openNewSessionDraft);
+  const vscodeApi = React.useContext(RuntimeAPIContext)?.vscode;
   const knownSessionDirectories = React.useMemo(
     () => buildKnownSessionDirectories(projects, availableWorktreesByProject, { includeWorktrees: !isVSCode }),
     [availableWorktreesByProject, isVSCode, projects],
   );
   const openNewSessionDraftFromTree = React.useCallback<typeof openNewSessionDraft>((options) => {
+    if (vscodeApi && sidebarOpensVSCodeSessionTabs()) {
+      void vscodeApi.executeCommand('openchamber.newSessionTab', {
+        directory: options?.directoryOverride ?? undefined,
+        targetFolderId: options?.targetFolderId,
+        lead: options?.lead,
+      });
+      return;
+    }
     useUIStore.getState().closeMainSurfaces();
     openNewSessionDraft(options);
     if (isVSCode) {
       window.dispatchEvent(new CustomEvent('openchamber:navigate', { detail: { view: 'chat' } }));
     }
-  }, [isVSCode, openNewSessionDraft]);
+  }, [isVSCode, openNewSessionDraft, vscodeApi]);
   const updateStore = useUpdateStore(useShallow((s) => ({
     checkForUpdates: s.checkForUpdates,
     available: s.available,

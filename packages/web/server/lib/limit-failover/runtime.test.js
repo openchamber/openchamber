@@ -741,6 +741,33 @@ describe('limit failover plugin', () => {
     });
   });
 
+  it('sends a borrowed account with its own workspace, never the active account\'s', async () => {
+    const signIn = (access, orgID) => ({ type: 'oauth', access, metadata: { orgID } });
+    const key = (secret) => ({ type: 'key', key: secret });
+    for (const { active, borrowed, sentWith, expected } of [
+      // The Console's config adds the active sign-in's workspace to every model request.
+      { active: signIn('secret-a', 'org_a'), borrowed: key('secret-b'), sentWith: 'org_a', expected: null },
+      { active: signIn('secret-a', 'org_a'), borrowed: signIn('secret-b', 'org_b'), sentWith: 'org_a', expected: 'org_b' },
+      // An active key sends no workspace; a borrowed sign-in still names its own.
+      { active: key('secret-a'), borrowed: signIn('secret-b', 'org_b'), sentWith: null, expected: 'org_b' },
+    ]) {
+      const plugin = await loadPlugin();
+      const { ctx, hooks } = consoleContext();
+      ctx.integration.connection.resolve.mockImplementation(async (connection) => (connection.id === ACCOUNT_B.id ? borrowed : active));
+      await plugin.setup(ctx);
+      await withCallbackEnv(async () => {
+        vi.stubGlobal('fetch', useAccountB('b10'));
+        await hooks.retry(goLimit());
+        const sent = modelRequest();
+        if (sentWith) sent.request.headers.set('x-opencode-org-id', sentWith);
+        await hooks['http.request'](sent);
+        expect(sent.request.headers.get('authorization')).toBe('Bearer secret-b');
+        expect(sent.request.headers.get('x-opencode-org-id')).toBe(expected);
+        expect(sent.request.headers.get('x-client')).toBe('openchamber');
+      });
+    }
+  });
+
   it('borrows nothing from an account of another Console, or one without a secret', async () => {
     for (const other of [{ type: 'key', key: 'secret-b', metadata: { server: 'https://console.example.test' } }, { type: 'external' }]) {
       const plugin = await loadPlugin();

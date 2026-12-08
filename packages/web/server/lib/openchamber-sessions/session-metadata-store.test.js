@@ -222,8 +222,23 @@ describe('createSessionMetadataStore', () => {
     expect(openCode.write).toHaveBeenCalledTimes(1);
   });
 
+  it('counts fields another module still holds as part of the record: reads show them and the next write stores them', async () => {
+    const openCode = createFakeOpenCode({ ses_1: { a: 1 }, ses_2: { a: 1 } });
+    const withStoredFields = async (sessionID, metadata) => (sessionID === 'ses_1' ? { ...metadata, held: true } : metadata);
+    const store = createSessionMetadataStore({ dataDir: makeDataDir(), openCode, withStoredFields });
+
+    await expect(store.get('ses_1')).resolves.toEqual({ a: 1, held: true });
+    await expect(store.updateSessionMetadata('ses_1', () => null)).resolves.toEqual({ metadata: { a: 1, held: true }, changed: false });
+    expect(openCode.write).not.toHaveBeenCalled();
+
+    await store.setSessionMetadata('ses_1', { b: 2 });
+    await store.setSessionMetadata('ses_2', { b: 2 });
+    expect(openCode.sessions.get('ses_1')).toEqual({ a: 1, b: 2, held: true });
+    expect(openCode.sessions.get('ses_2')).toEqual({ a: 1, b: 2 });
+  });
+
   describe('legacy sessions-metadata.json', () => {
-    it('serves and migrates only object entries from a mixed legacy file', async () => {
+    it('serves only object entries from a mixed legacy file and writes none of them by itself', async () => {
       const openCode = createFakeOpenCode({
         ses_ok: {}, ses_list: { keep: true }, ses_text: { keep: true }, ses_null: { keep: true },
       });
@@ -232,10 +247,8 @@ describe('createSessionMetadataStore', () => {
       const { store } = makeStore(openCode, dataDir);
 
       await expect(store.listUnmigrated()).resolves.toEqual({ ses_ok: { a: 1 } });
-      await expect(store.migrateLegacy()).resolves.toBe(0);
-      expect(Object.fromEntries(openCode.sessions)).toEqual({
-        ses_ok: { a: 1 }, ses_list: { keep: true }, ses_text: { keep: true }, ses_null: { keep: true },
-      });
+      await expect(store.get('ses_ok')).resolves.toEqual({ a: 1 });
+      expect(openCode.write).not.toHaveBeenCalled();
     });
 
     it('serves a legacy entry over the OpenCode record until it is migrated', async () => {
@@ -265,46 +278,36 @@ describe('createSessionMetadataStore', () => {
       await expect(store.listUnmigrated()).resolves.toEqual({ ses_2: { notes: ['n'] } });
     });
 
-    it('pushes every entry, drops sessions OpenCode no longer has, and retires the file', async () => {
+    it('retires the file once the last entry moved with a write to its session', async () => {
       const openCode = createFakeOpenCode({ ses_1: { stale: true }, ses_2: { stale: true } });
       const dataDir = makeDataDir();
       // `{}` is a cleared record: it must clear OpenCode's copy too.
-      writeLegacy(dataDir, { ses_1: { openchamber: { goal: { id: 'g1' } } }, ses_2: {}, ses_gone: { a: 1 } });
+      writeLegacy(dataDir, { ses_1: { openchamber: { goal: { id: 'g1' } } }, ses_2: {} });
       const { store } = makeStore(openCode, dataDir);
 
-      await expect(store.migrateLegacy()).resolves.toBe(0);
+      await store.setSessionMetadata('ses_1', { a: 1 });
+      await store.updateSessionMetadata('ses_2', () => ({ b: 2 }));
 
-      expect(openCode.sessions.get('ses_1')).toEqual({ openchamber: { goal: { id: 'g1' } } });
-      expect(openCode.sessions.get('ses_2')).toEqual({});
+      expect(openCode.sessions.get('ses_1')).toEqual({ openchamber: { goal: { id: 'g1' } }, a: 1 });
+      expect(openCode.sessions.get('ses_2')).toEqual({ b: 2 });
       expect(fs.existsSync(legacyFile(dataDir))).toBe(false);
-      expect(JSON.parse(fs.readFileSync(`${legacyFile(dataDir)}.migrated`, 'utf8'))).toMatchObject({ ses_gone: { a: 1 } });
-      await expect(store.get('ses_1')).resolves.toEqual({ openchamber: { goal: { id: 'g1' } } });
+      expect(fs.existsSync(`${legacyFile(dataDir)}.migrated`)).toBe(true);
+      await expect(store.listUnmigrated()).resolves.toEqual({});
     });
 
-    it('keeps an entry OpenCode could not take for the next sweep', async () => {
+    it('keeps an entry OpenCode could not take for the next write', async () => {
       const openCode = createFakeOpenCode({ ses_1: {} });
       const dataDir = makeDataDir();
       writeLegacy(dataDir, { ses_1: { a: 1 } });
       const { store } = makeStore(openCode, dataDir);
 
       openCode.failWrite = new Error('connection refused');
-      await expect(store.migrateLegacy()).resolves.toBe(1);
+      await expect(store.setSessionMetadata('ses_1', { b: 2 })).rejects.toThrow('connection refused');
       expect(JSON.parse(fs.readFileSync(legacyFile(dataDir), 'utf8'))).toEqual({ ses_1: { a: 1 } });
       await expect(store.get('ses_1')).resolves.toEqual({ a: 1 });
 
       openCode.failWrite = null;
-      await expect(store.migrateLegacy()).resolves.toBe(0);
-      expect(openCode.sessions.get('ses_1')).toEqual({ a: 1 });
-    });
-
-    it('does not push a legacy entry over a write that migrated it first', async () => {
-      const openCode = createFakeOpenCode({ ses_1: {} });
-      const dataDir = makeDataDir();
-      writeLegacy(dataDir, { ses_1: { a: 1 } });
-      const { store } = makeStore(openCode, dataDir);
-
-      await Promise.all([store.setSessionMetadata('ses_1', { b: 2 }), store.migrateLegacy()]);
-
+      await store.setSessionMetadata('ses_1', { b: 2 });
       expect(openCode.sessions.get('ses_1')).toEqual({ a: 1, b: 2 });
     });
 

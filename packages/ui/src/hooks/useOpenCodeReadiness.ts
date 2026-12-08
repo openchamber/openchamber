@@ -1,5 +1,6 @@
 import { selectCatalogLoadedForDirectory, useConfigStore } from '@/stores/useConfigStore';
-import { toConfigDirectoryKey } from '@/stores/config/directories';
+import { fromDirectoryKey, toConfigDirectoryKey } from '@/stores/config/directories';
+import { useWorktreeBootstrapFailed } from '@/hooks/useWorktreeBootstrapPending';
 
 type ReadinessState = ReturnType<typeof useConfigStore.getState>;
 
@@ -14,8 +15,10 @@ export function useOpenCodeReadiness(resource: 'models' | 'agents' = 'models', d
   const lastDisconnectReason = useConfigStore((s) => s.lastDisconnectReason);
   const isLoaded = useConfigStore((s) => selectCatalogLoadedForDirectory(s, resource, directory));
   const holdsList = useConfigStore((s) => !(confirmedOnly && directory !== undefined) && holdsCatalog(s, resource, directory));
+  const activeDirectory = useConfigStore((s) => fromDirectoryKey(s.activeDirectoryKey));
+  const worktreeSetupFailed = useWorktreeBootstrapFailed(directory ?? activeDirectory);
   const isReady = isLoaded || holdsList;
-  const isUnavailable = !isReady && lastDisconnectReason === 'init_error';
+  const isUnavailable = !isReady && (lastDisconnectReason === 'init_error' || worktreeSetupFailed);
 
   return {
     isReady,

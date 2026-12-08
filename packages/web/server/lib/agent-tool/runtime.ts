@@ -1,7 +1,7 @@
 import os from 'node:os';
 import path from 'node:path';
 
-import { asNonEmptyString, isBoolean } from '../shared/guards.js';
+import { asNonEmptyString, isBoolean, isRecord, isString } from '../shared/guards.js';
 import {
   AGENT_TOOL_ACTION_TITLES,
   OPENCHAMBER_AGENT_TOOL_ACTION_DEFINITIONS,
@@ -54,30 +54,18 @@ import {
 import { keepResponseAlive } from './keep-alive.js';
 import { SECRET_PARAMETER_PROPERTIES, SECRET_TOOL_DESCRIPTION } from './secret-tool.js';
 import { ACTIONS_PARAMETER_PROPERTIES, ACTIONS_TOOL_DESCRIPTION } from './actions-tool.js';
+import { ACTION_PARAMETER_NAMES, agentOnlyUsageError, LINK_PARAMETER, SECRET_RUN_FIELDS, unknownParameterError } from './action-parameters.js';
+import type { ParameterSchema } from './action-parameters.js';
 import { createProjectActionsTool } from '../openchamber-control/project-actions.js';
 import type { ProjectActionsDependencies } from '../openchamber-control/project-actions.js';
 import { createCallbackAddress } from './callback-address.js';
-import { LEAD_COMPACTION_HOOK, refusalThrownInScript, undeclaredOnlyForLead } from '../session-lead/agent-tool-plugin.js';
+import { LEAD_COMPACTION_HOOK, refusalThrownInScript } from '../session-lead/agent-tool-plugin.js';
+import { leadFieldError } from '../session-lead/actions.js';
 import { KNOWLEDGE_TOOL_DESCRIPTION, PLAN_SAVE_NOTE_HELPER } from './knowledge-guidance.js';
 import { controlErrorFields } from '../openchamber-control/error.js';
 import type { ControlInput } from '../openchamber-control/contracts.js';
 import type { ControlOptions, createOpenChamberControlService } from '../openchamber-control/service.js';
 import type { Application, ExpressFactory, Request } from '../shared/http-contracts.js';
-
-interface ParameterSchema {
-  type: string | string[];
-  description?: string;
-  enum?: string[];
-  properties?: Record<string, ParameterSchema>;
-  items?: ParameterSchema;
-  required?: string[];
-  additionalProperties?: boolean;
-  minimum?: number;
-  maximum?: number;
-  minItems?: number;
-  maxItems?: number;
-  maxLength?: number;
-}
 
 interface ActionDefinition {
   action: string;
@@ -156,7 +144,6 @@ export interface ResultFields {
 }
 
 const PLUGIN_ID = 'openchamber-agent-tool';
-const ACTIONS = new Set(Object.keys(AGENT_TOOL_ACTION_TITLES));
 
 const WEB_PARAMETER_NAMES = ['url', 'ref', 'selector', 'text', 'value', 'submit', 'direction', 'viewport', 'label', 'tabId', 'to', 'toSelector', 'key', 'paths', 'accept', 'dialog', 'gone', 'timeoutMs'];
 const MEMORY_ONLY_PARAMETER_NAMES = ['body', 'scope', 'memoryId', 'type'];
@@ -171,17 +158,7 @@ const ALL_PARAMETER_PROPERTIES = {
   directory: { type: 'string', description: "Absolute path; default: this session's directory" },
   sessionId: { type: 'string' },
   messageId: { type: 'string', description: 'Fork boundary' },
-  link: {
-    type: 'object',
-    properties: {
-      url: { type: 'string' },
-      title: { type: 'string' },
-      kind: { type: 'string', enum: ['change', 'issue'], description: 'change: pull, merge or change request. issue: task or ticket' },
-      identifier: { type: 'string', description: 'Short label such as !42 or OPS-7' },
-    },
-    required: ['url', 'title', 'kind'],
-    additionalProperties: false,
-  },
+  link: LINK_PARAMETER,
   taskId: { type: 'string' },
   target: { type: 'object', description: 'session.create and models.search: where it runs. Default this computer; { kind: "node", node: "<name from machines.list>" } another machine; { kind: "auto" } auto machine selection for session.create, using the eligible machine with the most free slots. Prepare a missing project from its menu → Use on a machine…', properties: { kind: { type: 'string', enum: ['local', 'node', 'auto'] }, node: { type: 'string' } }, required: ['kind'], additionalProperties: false },
   targetSessionId: { type: 'string', description: 'Run in this session instead of a new one; empty on update clears it' },
@@ -325,6 +302,15 @@ const RENDER_PARAMETER_PROPERTIES = {
   answerLater: { type: 'boolean', description: RENDER_PAGE_LATER_DESCRIPTION },
 };
 
+const NESTED_PARAMETER_SCHEMAS = {
+  link: ALL_PARAMETER_PROPERTIES.link,
+  edits: CONTROL_ONLY_PARAMETER_PROPERTIES.edits,
+  strands: CONTROL_ONLY_PARAMETER_PROPERTIES.strands,
+  tracks: CONTROL_ONLY_PARAMETER_PROPERTIES.tracks,
+  questions: CONTROL_ONLY_PARAMETER_PROPERTIES.questions,
+  share: SHARE_TOOL_PARAMETER,
+  inputs: SECRET_PARAMETER_PROPERTIES.inputs,
+};
 const USAGE_PARAMETER_PROPERTIES = {
   providerId: { type: 'string', description: 'One provider, such as claude or codex, from an earlier read; omit for every configured provider' },
 };
@@ -389,24 +375,21 @@ const BOOLEAN_PARAMETER_NAMES = [...new Set([
   .filter((entry): entry is [keyof AgentToolInput, typeof entry[1]] => entry[1].type === 'boolean')
   .map(([name]) => name)))];
 
+const SHARED_PARAMETER_NAMES = new Map([
+  ['openchamber', Object.keys(CONTROL_PARAMETER_PROPERTIES)],
+  ['openchamber_schedule', Object.keys(SCHEDULE_PARAMETER_PROPERTIES)],
+  ['openchamber_web', Object.keys(WEB_PARAMETER_PROPERTIES)],
+  ['openchamber_memory', Object.keys(MEMORY_PARAMETER_PROPERTIES)],
+  ['openchamber_knowledge', Object.keys(KNOWLEDGE_PARAMETER_PROPERTIES)],
+  ['openchamber_secret', Object.keys(SECRET_PARAMETER_PROPERTIES)],
+  ['openchamber_terminal', Object.keys(TERMINAL_PARAMETER_PROPERTIES)],
+  ['openchamber_actions', Object.keys(ACTIONS_PARAMETER_PROPERTIES)],
+  ['openchamber_workflow', Object.keys(WORKFLOW_PARAMETER_PROPERTIES)],
+]);
+
 const nonBooleanParameterError = (input: AgentToolInput) => {
   const field = BOOLEAN_PARAMETER_NAMES.find((name) => input[name] !== undefined && !isBoolean(input[name]));
   return field ? `${field} must be a boolean` : null;
-};
-
-const DISPATCH_ACTIONS = new Set(['session.create', 'session.send', 'session.fork']);
-
-const agentOnlyUsageError = (action: string, input: AgentToolInput) => {
-  if (!action.startsWith('session.')) return null;
-  if (input.wait === true || input.timeout !== undefined) {
-    return action === 'session.messages'
-      ? 'session.messages does not wait: it returns the current messages and sessionStatus. To get a session\'s answer when it finishes, dispatch the prompt with returnResult'
-      : 'wait is not available to agents: a dispatch returns at once. Set returnResult to have the session\'s final answer delivered to you when it finishes';
-  }
-  if (input.lastAssistant === true && DISPATCH_ACTIONS.has(action)) {
-    return 'lastAssistant belongs to session.messages. To get a dispatched session\'s answer when it finishes, set returnResult';
-  }
-  return null;
 };
 
 const isInteger = (value: ResultFields['exitCode']): value is number => Number.isInteger(value);
@@ -480,6 +463,8 @@ const singleActionSchema = (definition: ActionDefinition) => ({
 });
 
 const SECRET_RUN_PERMISSION = String.raw`        if (args.action === "secret.run") {
+          const fieldError = (${unknownParameterError.toString()})(args, ${JSON.stringify(SECRET_RUN_FIELDS)}, ${JSON.stringify({ inputs: SECRET_PARAMETER_PROPERTIES.inputs })}, args.action, { isRecord: ${isRecord.toString()}, isString: ${isString.toString()} }, ${JSON.stringify(SHARED_PARAMETER_NAMES.get('openchamber_secret'))})
+          if (fieldError) return failure({ schemaVersion: ${TOOL_SCHEMA_VERSION}, ok: false, action: args.action, error: { message: fieldError, kind: "usage" } })
           const command = secretRunCommand(args)
           if (command.error) return failure({ schemaVersion: ${TOOL_SCHEMA_VERSION}, ok: false, action: args.action, error: { message: command.error, kind: "usage" } })
           if (typeof ctx.permission?.assert !== "function") {
@@ -511,7 +496,7 @@ const createToolEntry = ({ name, description, definitions, parameters, codeMode,
         type: "object",
         properties: {
           action: ${JSON.stringify(actionSchema.property)},
-          parameters: { type: "object", properties: ${JSON.stringify(parameters)}, additionalProperties: ${name === 'openchamber' || name === 'openchamber_render'}, description: "Inputs for the action; use an empty object when none are needed" },
+          parameters: { type: "object", properties: ${JSON.stringify(parameters)}, additionalProperties: true, description: "Inputs for the action; use an empty object when none are needed" },
         },
         required: ${JSON.stringify(actionSchema.required)},
         // Models routinely put the inputs next to the action; the schema has to
@@ -536,7 +521,7 @@ const createToolEntry = ({ name, description, definitions, parameters, codeMode,
             if (revived !== null && typeof revived === 'object' && !Array.isArray(revived)) args.link = revived
           } catch {}
         }
-${reviveDependsOn}${actionSchema.normalize}${shareFoldBlock(shareFields)}${secretRunNormalize}${name === 'openchamber' ? undeclaredOnlyForLead(Object.keys(parameters)) : ''}${normalizeBooleans}        const actionTitles = ${JSON.stringify(AGENT_TOOL_ACTION_TITLES)}
+${reviveDependsOn}${actionSchema.normalize}${shareFoldBlock(shareFields)}${secretRunNormalize}${normalizeBooleans}        const actionTitles = ${JSON.stringify(AGENT_TOOL_ACTION_TITLES)}
         const title = Object.hasOwn(actionTitles, args.action) ? actionTitles[args.action] : args.action
         const progress = (extra) => context.progress({
           ${name}: {
@@ -557,6 +542,14 @@ ${name === 'openchamber' ? refusalThrownInScript : ''}        const failure = (p
           content: JSON.stringify(payload),
           metadata: { openchamber: { schemaVersion: ${TOOL_SCHEMA_VERSION}, action: args.action, description: title, ok: false } },
         })
+        const badParameters = parameters != null && (typeof parameters !== "object" || Array.isArray(parameters))
+        const conflictingAction = parameters && Object.hasOwn(parameters, "action") && parameters.action !== requestedAction && parameters.action !== args.action
+        if (badParameters || conflictingAction) {
+          return failure({ schemaVersion: ${TOOL_SCHEMA_VERSION}, ok: false, action: typeof args.action === "string" ? args.action : "unknown", error: {
+            message: badParameters ? "parameters must be an object." : "parameters.action conflicts with action. Put action beside parameters once.",
+            kind: "usage",
+          } })
+        }
         if (!endpoint || !token) {
           return failure({ schemaVersion: ${TOOL_SCHEMA_VERSION}, ok: false, action: args.action, error: { message: "OpenChamber managed tool connection is unavailable" } })
         }
@@ -581,7 +574,7 @@ ${secretRun ? SECRET_RUN_PERMISSION : ''}${answers ? answerWaitSetup(answers.wai
           const valid = result?.schemaVersion === ${TOOL_SCHEMA_VERSION} && typeof result?.ok === "boolean" && typeof result?.action === "string"
           await progress({ ok: valid && result.ok === true })
           ${name === 'openchamber' ? 'if (valid) refusedInScript(result)\n          ' : ''}if (valid) return { content, metadata: { openchamber: { schemaVersion: ${TOOL_SCHEMA_VERSION}, action: args.action, description: title, ok: result.ok === true${answers ? ANSWER_METADATA : ''} } } }
-          return failure({ schemaVersion: ${TOOL_SCHEMA_VERSION}, ok: false, action: args.action, error: { message: "OpenChamber returned an invalid response", kind: "runtime", status: response.status } })
+          return failure({ schemaVersion: ${TOOL_SCHEMA_VERSION}, ok: false, action: args.action, error: { message: response.status === 401 ? "OpenChamber did not accept this tool's credentials. Try again; if it repeats, tell the user that restarting OpenChamber usually fixes it." : "OpenChamber returned an invalid response", kind: "runtime", status: response.status } })
         } catch (error) {
           // A stopped call stays a stopped call. Since OpenCode 2.3.0 a tool
           // that reads context.signal stops cooperatively, and what it returns
@@ -827,15 +820,22 @@ export const createAgentToolRuntime = (dependencies: AgentToolDependencies) => {
 
   const execute = async (payload: AgentToolPayload = {}, options: ControlOptions = {}) => {
     const requested = asNonEmptyString(payload.input?.action);
-    const resolution = resolveAgentToolAction(requested, asNonEmptyString(payload.tool));
+    const tool = asNonEmptyString(payload.tool);
+    const resolution = resolveAgentToolAction(requested, tool);
     if (resolution.error !== undefined) {
       return createResult({ ok: false, action: requested, error: { message: resolution.error, kind: 'usage' } });
     }
     const action = resolution.action;
-    if (!ACTIONS.has(action)) {
+    const names = ACTION_PARAMETER_NAMES.get(action);
+    if (!names) {
       return createResult({ ok: false, action, error: { message: `Unsupported OpenChamber action: ${action}`, kind: 'usage' } });
     }
-    const usageError = nonBooleanParameterError(payload.input ?? {}) ?? agentOnlyUsageError(action, payload.input ?? {});
+    const input = { ...payload.input, action };
+    const allowed = action === 'wait.start' && asNonEmptyString(input.source) === 'pr' ? [...names, 'url'] : names;
+    const usageError = agentOnlyUsageError(action, input)
+      ?? leadFieldError(action, input)
+      ?? unknownParameterError(input, allowed, NESTED_PARAMETER_SCHEMAS, action, { isRecord, isString }, SHARED_PARAMETER_NAMES.get(tool ?? ''))
+      ?? nonBooleanParameterError(input);
     if (usageError) {
       return createResult({ ok: false, action, error: { message: usageError, kind: 'usage' } });
     }
@@ -858,7 +858,6 @@ export const createAgentToolRuntime = (dependencies: AgentToolDependencies) => {
       if (action === 'secret.run' && payload.tool === 'openchamber_secret') actionOptions.secretRunAuthorized = true;
       if (contextSessionId) actionOptions.contextSessionId = contextSessionId;
       if (contextCallId) actionOptions.contextCallId = contextCallId;
-      const input = { ...payload.input, action };
       if (OPENCHAMBER_PROJECT_ACTIONS_ACTIONS.includes(action) && !projectActions) throw new Error('Project actions are not available on this server');
       const data = projectActions && OPENCHAMBER_PROJECT_ACTIONS_ACTIONS.includes(action)
         ? await projectActions.execute(action, input, { directory: contextDirectory ?? null, sessionId: contextSessionId ?? null, signal: options.signal })

@@ -291,6 +291,55 @@ describe("materializeSessionSnapshots", () => {
     expect(result.message.ses_1.map((message) => message.id)).toEqual(["msg_c1", "msg_a", "msg_c2"])
   })
 
+  const failedCompaction = (id: string, created: number): Message => ({
+    id, sessionID: "ses_1", role: "compaction", time: { created }, status: "failed", reason: "auto", summary: "",
+    error: { type: "aborted", message: "Compaction was aborted" },
+  })
+  const promptAt = (id: string, created: number): Message => ({ id, sessionID: "ses_1", role: "user", time: { created } })
+
+  test("a compaction settled by its failed event alone takes the page's record id without a second card", () => {
+    const earlier = failedCompaction("msg_c1", 2)
+    const live = failedCompaction("msg_evt_9", 9)
+    const stored = failedCompaction("msg_c2", 8)
+    const page = [earlier, promptAt("msg_u", 5), stored]
+
+    const result = materializeSessionSnapshots(
+      { message: { ses_1: [earlier, promptAt("msg_u", 5), live] }, part: {} },
+      "ses_1",
+      page.map((info) => ({ info, parts: [] })),
+    )
+
+    expect(result.message.ses_1).toEqual(page)
+  })
+
+  test("an older page keeps a newer failed compaction that failed the same way", () => {
+    const newer = failedCompaction("msg_evt_9", 9)
+    const older = failedCompaction("msg_c1", 2)
+
+    const result = materializeSessionSnapshots(
+      { message: { ses_1: [promptAt("msg_u", 5), newer] }, part: {} },
+      "ses_1",
+      [{ info: older, parts: [] }],
+      { mode: "prepend" },
+    )
+
+    expect(result.message.ses_1.map((message) => message.id)).toEqual(["msg_c1", "msg_u", "msg_evt_9"])
+  })
+
+  test("an older page holding only the previous attempt keeps the failed attempt that ran right after it", () => {
+    const newer = failedCompaction("msg_c2", 9)
+    const older = failedCompaction("msg_c1", 2)
+
+    const result = materializeSessionSnapshots(
+      { message: { ses_1: [newer, promptAt("msg_u", 12)] }, part: {} },
+      "ses_1",
+      [{ info: older, parts: [] }],
+      { mode: "prepend" },
+    )
+
+    expect(result.message.ses_1.map((message) => message.id)).toEqual(["msg_c1", "msg_c2", "msg_u"])
+  })
+
   test("replaces a locally aborted assistant message with the authoritative completed snapshot", () => {
     const unfinishedMessage = message("msg_1")
     if (unfinishedMessage.role !== "assistant") throw new Error("Expected assistant fixture")

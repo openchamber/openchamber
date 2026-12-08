@@ -76,6 +76,7 @@ const CONSOLE_INTEGRATION_ID = "opencode"
 const GO_PROVIDER_ID = "opencode-go"
 const CONSOLE_DEFAULT_SERVER = "https://opencode.ai/console"
 const CONSOLE_RETIRED_SERVER = "https://console.opencode.ai"
+const CONSOLE_WORKSPACE_HEADER = "x-opencode-org-id"
 
 // Location-scoped reads answer { location, data }.
 const failoverAccounts = async (ctx, providerID) => {
@@ -123,7 +124,8 @@ const borrowedSecrets = async (ctx, accounts, credentialID) => {
   ])
   const secret = (value) => (value?.type === "key" ? value.key : value?.type === "oauth" ? value.access : undefined)
   if (!secret(from) || !secret(to) || consoleServer(from) !== consoleServer(to)) return undefined
-  return { from: secret(from), to: secret(to) }
+  const workspace = (value) => (typeof value.metadata?.orgID === "string" && value.metadata.orgID ? value.metadata.orgID : undefined)
+  return { from: secret(from), to: secret(to), fromWorkspace: workspace(from), toWorkspace: workspace(to) }
 }
 
 // OpenCode builds every request with the active account. This puts the borrowed account's secret where the
@@ -137,7 +139,13 @@ const borrowCredentials = async (ctx, borrowedAccounts, event) => {
   if (!secrets) return
   for (const [name, value] of [...event.request.headers]) {
     if (value.includes(secrets.from)) event.request.headers.set(name, value.replaceAll(secrets.from, secrets.to))
+    // The Console's config pins the active account's workspace in a header, and refuses a credential of another
+    // workspace sent with it.
+    else if (value === secrets.fromWorkspace) event.request.headers.delete(name)
   }
+  // The request names the borrowed account's workspace the way the Console's config would for it: an account
+  // signed in to a workspace sends it, and one without (a key belongs to one already) sends none.
+  if (secrets.toWorkspace) event.request.headers.set(CONSOLE_WORKSPACE_HEADER, secrets.toWorkspace)
 }
 `;
 

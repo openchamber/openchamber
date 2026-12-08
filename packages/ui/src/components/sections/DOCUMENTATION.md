@@ -68,8 +68,13 @@ The contract, implemented by `shared/SettingsAutosave.tsx`:
   reports through the page: `agents/AgentPermissionsEditor.tsx` hands its save
   routine to `AgentsPage` via `registerSave`, and the page's save runs it, so a
   failure is reported once.
-- Saves run serially. A save request received during a write queues one follow-up
-  using the latest committed form state. Unmounting prevents that follow-up.
+- Saves run serially. A save request received during a write queues one follow-up,
+  which runs the save routine of the latest render that asked, so it writes the
+  values the user had when they asked. Unmounting prevents that follow-up.
+  A page that switches between entities passes the selection as the hook's
+  `scope`: follow-ups are then queued one per scope, so an edit made on an
+  entity the user has since left still lands in that entity's file (#8163).
+  Agents passes it.
 
 Do not route these pages through `reportSettingsSaveState` / `showSaveStatus`.
 That indicator belongs to settings persisted by `updateDesktopSettings`, and it
@@ -89,7 +94,22 @@ Behavior only normalizes the submitted prompt if the user has not changed it.
 
 Scope reconciliation to the selected entity and Settings directory. Selecting
 another entity hydrates its form, and an older save completion must not replace
-its baseline. Until the newly selected agent's config has been read, its
+its baseline. Agents keeps one baseline (the form as last read or written, and
+the stored entity) per selection, so a save of the agent the user left compares
+and writes against that agent's file, never the newly read one. The permission
+editor is keyed by the selection and registers one save handle per instance,
+which carries the instance's unsaved change. An instance that unmounts with an
+unsaved change is kept for its agent; an instance that mounts again
+(StrictMode) takes its handle back. A new instance for that agent takes the
+kept change over when it has read the file, so the change and any later one
+are written together and the change shows at once. A save that runs before
+that writes the kept change itself; when the instance on screen then had
+nothing to write, the editor remounts so it reads the file again. When the agent is on screen, a
+save advances its baseline only if the form still shows what was written. Coming
+back to an agent while its write is held reads the file before the write lands;
+leaving the baseline at that read lets the re-read after the write bring the form
+up to date, where an advanced baseline would mark the stale form dirty and write
+it back on the next blur. Until the newly selected agent's config has been read, its
 form stays disabled: the fields still show the previous agent, a save has no
 baseline to compare against, and the read would overwrite whatever was typed, so
 an edit made then was lost or written next to stale values (the
@@ -224,7 +244,14 @@ connected provider's page, where they are always on screen. A card names its
 kind, says in one line how it works, and carries a pill: In use, Not in use,
 Sign in again or Not connected. Opened, it lists the stored accounts of its
 kind with their Use, Rename and Remove actions, then the field or button that
-adds another. Under a stored account that field or button waits behind "Add
+adds another. An OAuth account also offers Check / renew (`POST /api/provider/accounts/:credentialId/renew`),
+which exchanges the stored refresh token when OpenChamber supports that method
+(OpenAI's ChatGPT and Codex methods) and reports the outcome in the row's status
+line; when the refresh credential is gone or the method cannot be renewed here,
+the action switches to Sign in again, which runs the OAuth flow with the
+account's existing label and removes the old credential on completion (restoring
+the previously active account if an inactive one was replaced) so re-signing in
+never adds a duplicate account. Under a stored account that field or button waits behind "Add
 account": an empty key field under a key reads as "replace this key" and a bare
 Connect as "reconnect", while both add another account that becomes active. A
 provider with one kind starts with its card
@@ -498,6 +525,13 @@ scoped to the selected server's directory and stops after 9 reads spaced
 750 ms apart, including when a header/token-auth remote server has no OAuth
 integration. Leaving the selection discards the result.
 
+### Why only paste attempts retry a lost status read
+
+Only paste attempts back off and retry a lost status read because the user needs
+to return from the browser with the redirect address while the server is still
+waiting for it. A server reply that says the attempt failed, expired, or is
+missing ends the wait immediately because it settles the attempt, as does Cancel.
+
 ### Why opening an OAuth server can retry the connection
 
 A separate OpenCode process can save an OAuth credential without updating
@@ -551,10 +585,14 @@ and desktop, not by mobile or VS Code; those use the shared MCP Settings page.
 ### Claude sign-in on Usage
 
 Claude usage reads Claude Code's own login on the server machine, which the
-Providers page cannot add. When Claude reports not configured, the Usage page
-shows `usage/ClaudeCodeSignIn.tsx` in its warning instead of the "go to
-Providers" text. With the opencode-claude plugin installed it mounts the
-plugin's `claude-code` integration sign-in through the shared
+Providers page cannot add. When Claude reports not configured and a Claude
+provider (`anthropic`, `claude`, `claude-agent`, `claude-code`) has a
+connection in OpenCode, the Usage page shows `usage/ClaudeCodeSignIn.tsx` in
+its warning instead of the "go to Providers" text. With no such connection the
+server never reads the Claude Code login, so the page keeps the "go to
+Providers" text: signing in to Claude Code would change nothing. With the
+opencode-claude plugin installed it mounts the plugin's `claude-code`
+integration sign-in through the shared
 `providers/ProviderOAuthMethods.tsx` and re-reads Claude usage once it
 finishes. Without the plugin, or when the integration list cannot be read, it
 shows the `claude auth login` command, which works in both cases.
@@ -1129,6 +1167,7 @@ that deletes the tunnels the page never read.
 - Binary selection owns OpenCode restart because other configuration is watched live. Process environment changes reach OpenCode on restart and Git, terminals and project actions on their next run.
 - Project environment never reaches shared managed OpenCode because it serves every project. A changed environment command runs immediately to expose its result.
 - Passkeys are web-only because the other shells do not display the login screen. Capacitor uses native notification permission, suppresses focused notifications and uses generic notification text.
+- The Notifications page offers two classified events beside Agent completion. Their controls and templates are absent in VS Code, which has no server classifier. The classifier setup note tells which provider reads a turn, and the organization policy can disable both events.
 - Classification, goal automation and per-session warming require an OpenChamber server. VS Code offers OpenCode's global warming and renders existing goal state.
 - Unavailable classification shows the server's effective safety-mode and goal-checker fallback without erasing the saved choice. Administrator-pinned endpoints remain read-only; empty custom-endpoint keys keep the saved key, including draft tests.
 - Server-persisted language survives lost browser storage and reaches other clients. Enterprise font previews show the effective system font where a stored font needs a CDN.

@@ -89,6 +89,20 @@ describe('workflow triggers', () => {
     expect(started).toHaveLength(2);
   });
 
+  it('starts the run on its schedule after the machine slept before it (#8196)', async () => {
+    vi.setSystemTime(new Date('2026-12-02T18:45:00Z'));
+    const { triggers, started, write, directory } = await setup();
+    await write('nightly', CRON);
+    await enable(triggers, directory, 'nightly');
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    vi.setSystemTime(new Date('2026-12-03T08:42:00Z'));
+    await vi.advanceTimersByTimeAsync(18 * 60_000);
+    await triggers.flush();
+    expect(started).toHaveLength(1);
+    expect(started[0].args.trigger.scheduledFor).toBe('2026-12-03T09:00:00.000Z');
+  });
+
   it('refuses to approve a file that changed after the user saw it', async () => {
     const { triggers, write, directory } = await setup();
     await write('nightly', CRON);

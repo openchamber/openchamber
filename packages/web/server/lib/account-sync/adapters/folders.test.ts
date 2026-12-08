@@ -37,7 +37,7 @@ const setup = async (name: string, present = true) => {
       const before = sessions.get(id) ?? null;
       const after = {
         id, parentID: null, kind: null, directory, title, created: 1, updated: 1, idle: 1, archived,
-        pinned: pin !== null, pin, inWork: false, hidden: false, leadDirectory: null,
+        pinned: pin !== null, pin, inWork: false, hidden: false, permissionMode: null, leadDirectory: null,
       };
       sessions.set(id, after);
       for (const listener of index.listeners) listener({ before, after });

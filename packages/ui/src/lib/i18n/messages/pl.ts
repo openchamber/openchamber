@@ -22,6 +22,7 @@ import { updateDialogCanaryI18n } from './update-dialog-canary.i18n'; import { u
 import { aboutReleaseNotesI18n } from './about-release-notes.i18n';
 import { themePackageI18n } from './theme-package.i18n';
 import { connectionUnavailableI18n } from './connection-unavailable.i18n';
+import { partLoadFailedI18n } from './part-load-failed.i18n';
 import { updateCheckErrorsI18n } from './update-check-errors.i18n';
 import { secretRequestI18n } from './secret-request.i18n';
 import { questionsInChatI18n } from './questions-in-chat.i18n';
@@ -252,6 +253,7 @@ export const dict: Record<I18nKey, string> = {
   ...aboutReleaseNotesI18n.pl,
   ...themePackageI18n.pl,
   ...connectionUnavailableI18n.pl,
+  ...partLoadFailedI18n.pl,
   ...updateCheckErrorsI18n.pl,
   ...secretRequestI18n.pl,
   ...questionsInChatI18n.pl,
@@ -3226,6 +3228,7 @@ export const dict: Record<I18nKey, string> = {
   'planView.actions.improve': 'Ulepsz',
   'planView.actions.sendToNewSession': 'Wyślij do nowej sesji',
   'planView.actions.sendToNewWorktreeSession': 'Wyślij do nowej sesji drzewa pracy',
+  'planView.actions.runOnSeveralModels': 'Uruchom na kilku modelach',
   'planView.error.previewUnavailable': 'Podgląd jest niedostępny',
   'planView.error.saveFailed': 'Nie udało się zapisać',
   'planView.error.loadFailed': 'Nie udało się wczytać tego planu',
@@ -3622,6 +3625,8 @@ export const dict: Record<I18nKey, string> = {
   'mobileUpdate.toast.available.description': 'Wersja {version} jest gotowa dla Androida.',
   'mobileUpdate.toast.actions.download': 'Pobierz',
   'updateDialog.fallback.updateViaTerminal': 'Lub zaktualizuj przez terminal:',
+  'updateDialog.fallback.runAsRoot': 'Uruchom na serwerze jako root:',
+  'updateDialog.error.npmPermissionDenied': 'Brak prawa zapisu do {directory}.',
   'updateDialog.desktopHostInstall': 'OpenChamber {version} jest dostępny. Zaktualizuj go na komputerze, na którym działa.',
   'updateDialog.openCodeTooOld': 'OpenChamber {version} wymaga OpenCode {required}. Ten serwer ma {current}. Najpierw zaktualizuj OpenCode.',
   'updateDialog.header.updateAvailable': 'Dostępna aktualizacja',

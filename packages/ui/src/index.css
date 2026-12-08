@@ -53,6 +53,26 @@
 
 @custom-variant dark (&:is(.dark *));
 
+/* Tailwind applies hover: styles only under @media (hover: hover), which
+   describes the primary pointer. Chromium on Windows answers hover: none on
+   a touch-first machine while a mouse is hovering, so everything a row
+   reveals on hover stayed invisible there. On a device laid out as desktop
+   (lib/device.ts) an element under the pointer gets its hover styles
+   whatever the media query says. Phones and tablets keep the media check,
+   so a tap leaves no stuck hover. With two rules here Tailwind cannot
+   negate the variant, so not-hover: compiles to nothing. Do not use
+   not-hover: without reworking this variant first. */
+@custom-variant hover {
+  &:hover {
+    @media (hover: hover) {
+      @slot;
+    }
+  }
+  &:hover:where(:root.device-desktop *) {
+    @slot;
+  }
+}
+
 /* The interface's own start edge and the way toward its end. Text whose
    direction differs from the interface (a dir="auto" title, a path truncated
    from its start with direction: rtl) aligns with oc-ui-start-align, so it lines up
@@ -89,13 +109,6 @@
     mask-image: none;
     padding-inline-start: calc(var(--oc-actions-reserve, 0px) * var(--padding-scale, 1));
   }
-}
-
-/* A detailed sidebar row whose second line opens with text, not an icon:
-   the hover chevron sits over the line's start, and the text's first letters
-   fade away under it. */
-@utility oc-lead-mask {
-  mask-image: linear-gradient(var(--oc-to-inline-end), transparent 0.875rem, #000 1.5rem);
 }
 
 /* File tree rows keep the whole name on one line, and a tree wider than its
@@ -688,6 +701,30 @@ div[data-chat-input-footer="true"] {
   background-image: linear-gradient(to bottom, transparent, var(--scroll-fade-surface));
 }
 
+/* A horizontal scroller's bands stand at its inline edges. Its `left` and
+   `right` attributes mean the start and the end of the line, so the bands
+   mirror with the scroller in a right-to-left interface. */
+.scroll-fade-band--inline-start,
+.scroll-fade-band--inline-end {
+  inset-block: 0;
+  inset-inline: auto;
+  width: min(var(--scroll-shadow-size), 50%);
+}
+
+.scroll-fade-band--inline-start {
+  inset-inline-start: 0;
+  background-image: linear-gradient(var(--oc-to-inline-end), var(--scroll-fade-surface), transparent);
+}
+
+.scroll-fade-band--inline-end {
+  inset-inline-end: 0;
+  background-image: linear-gradient(var(--oc-to-inline-end), transparent, var(--scroll-fade-surface));
+}
+
+[data-scroll-fade-bands][data-left-scroll="true"] ~ .scroll-fade-band--inline-start,
+[data-scroll-fade-bands][data-left-right-scroll="true"] ~ .scroll-fade-band--inline-start,
+[data-scroll-fade-bands][data-right-scroll="true"] ~ .scroll-fade-band--inline-end,
+[data-scroll-fade-bands][data-left-right-scroll="true"] ~ .scroll-fade-band--inline-end,
 [data-scroll-fade-bands][data-top-scroll="true"] ~ .scroll-fade-band--top,
 [data-scroll-fade-bands][data-top-bottom-scroll="true"] ~ .scroll-fade-band--top,
 [data-scroll-fade-bands][data-bottom-scroll="true"] ~ .scroll-fade-band--end,
@@ -3045,8 +3082,12 @@ html.desktop-runtime:not(.oc-dialog-open, .oc-menu-open) .session-tabs-scroll[da
    clutter next to the tab's status dot and hover controls. Short titles
    never reach the fade zone (the span spans the tab, not the text). The
    fade follows the title's available width, including when hover controls
-   or an open menu reserve space at its end. */
+   or an open menu reserve space at its end. Extend the mask above and below
+   the 13px text, borrowing the room back with a negative margin as oc-truncate
+   does, so the line stays centered and the fade does not cut letter tails. */
 .session-tab-title {
+  padding-block: calc(0.8125rem / 4);
+  margin-block: calc(-0.8125rem / 4);
   -webkit-mask-image: linear-gradient(to right, black calc(100% - 14px), transparent);
   mask-image: linear-gradient(to right, black calc(100% - 14px), transparent);
 }

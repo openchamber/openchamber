@@ -21,6 +21,7 @@ import { updateDialogCanaryI18n } from './update-dialog-canary.i18n'; import { u
 import { aboutReleaseNotesI18n } from './about-release-notes.i18n';
 import { themePackageI18n } from './theme-package.i18n';
 import { connectionUnavailableI18n } from './connection-unavailable.i18n';
+import { partLoadFailedI18n } from './part-load-failed.i18n';
 import { updateCheckErrorsI18n } from './update-check-errors.i18n';
 import { secretRequestI18n } from './secret-request.i18n';
 import { questionsInChatI18n } from './questions-in-chat.i18n';
@@ -190,6 +191,7 @@ export const dict = {
   ...aboutReleaseNotesI18n.tr,
   ...themePackageI18n.tr,
   ...connectionUnavailableI18n.tr,
+  ...partLoadFailedI18n.tr,
   ...updateCheckErrorsI18n.tr,
   ...secretRequestI18n.tr,
   ...questionsInChatI18n.tr,
@@ -1881,6 +1883,7 @@ export const dict = {
   'planView.actions.implement': 'Uygula',
   'planView.actions.sendToNewSession': 'Yeni session\'a gönder',
   'planView.actions.sendToNewWorktreeSession': 'Yeni worktree session\'ına gönder',
+  'planView.actions.runOnSeveralModels': 'Birden çok modelde çalıştır',
   'planView.actions.copyPlanContents': 'Plan içeriğini kopyala',
   'planView.state.loading': 'Yükleniyor...',
   'diffView.binary.unavailable': 'Bu dosyanın içeriği görüntülenemiyor.',
@@ -3399,6 +3402,8 @@ export const dict = {
   'updateDialog.status.waitingForServer': 'Sunucu bekleniyor...',
   'updateDialog.status.autoReloadHint': 'Güncelleme tamamlandığında sayfa otomatik olarak yeniden yüklenecek.',
   'updateDialog.fallback.updateViaTerminal': 'Ya da terminalden güncelleyin:',
+  'updateDialog.fallback.runAsRoot': 'Sunucuda root olarak çalıştırın:',
+  'updateDialog.error.npmPermissionDenied': '{directory} dizinine yazılamıyor.',
   'updateDialog.desktopHostInstall': 'OpenChamber {version} kullanılabilir. Çalıştığı bilgisayarda güncelleyin.',
   'updateDialog.openCodeTooOld': 'OpenChamber {version}, OpenCode {required} gerektirir. Bu sunucuda {current} var. Önce OpenCode’u güncelleyin.',
   'updateDialog.actions.copyCommand': 'Komutu kopyala',

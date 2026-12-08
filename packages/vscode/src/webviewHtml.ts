@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { getThemeKindName } from './theme';
 import type { ConnectionStatus } from './opencode';
 import type { WorkspaceFolderCandidate } from './workspaceResolver';
+import type { VSCodeSessionDraft } from '../../ui/src/lib/vscodeSessionEditorState';
 
 export interface WebviewHtmlOptions {
   webview: vscode.Webview;
@@ -17,6 +18,9 @@ export interface WebviewHtmlOptions {
   initialComposer?: 'parallel';
   viewMode?: 'sidebar' | 'editor';
   panelType?: 'chat' | 'settings';
+  sessionTabs?: boolean;
+  initialDraft?: VSCodeSessionDraft;
+  editorDraftId?: string;
   devServerUrl?: string | null;
   extensionVersion?: string;
 }
@@ -81,11 +85,16 @@ export function getWebviewHtml(options: WebviewHtmlOptions): string {
     initialComposer,
     viewMode = 'sidebar',
     panelType = 'chat',
+    sessionTabs = false,
+    initialDraft,
+    editorDraftId,
     devServerUrl,
     extensionVersion = '',
   } = options;
   const workspaceFolderJson = JSON.stringify(workspaceFolder).replace(/</g, '\\u003c');
   const workspaceFoldersJson = JSON.stringify(workspaceFolders).replace(/</g, '\\u003c');
+  const initialDraftJson = JSON.stringify(initialDraft ?? null).replace(/</g, '\\u003c');
+  const initialSessionIdJson = JSON.stringify(initialSessionId ?? null).replace(/</g, '\\u003c');
 
   const normalizedDevServerUrl = asCspToken(devServerUrl)?.replace(/\/$/, '') ?? null;
   const prodEntryUrl = normalizedDevServerUrl
@@ -200,8 +209,11 @@ export function getWebviewHtml(options: WebviewHtmlOptions): string {
       viewMode: "${viewMode}",
       panelType: "${panelType}",
       uriScheme: ${JSON.stringify(vscode.env.uriScheme)},
-      initialSessionId: ${initialSessionId ? `"${initialSessionId.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"` : 'null'},
+      initialSessionId: ${initialSessionIdJson},
       initialComposer: ${initialComposer ? `"${initialComposer}"` : 'null'},
+      sessionTabs: ${sessionTabs},
+      initialDraft: ${initialDraftJson},
+      editorDraftId: ${JSON.stringify(editorDraftId ?? null)},
     };
     window.__OPENCHAMBER_HOME__ = ${workspaceFolderJson};
     // VS Code's display language. The UI bundle uses it as the default locale

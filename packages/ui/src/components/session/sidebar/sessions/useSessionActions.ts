@@ -9,6 +9,9 @@ import type { DeleteSessionConfirmState } from '../shell/ConfirmDialogs';
 import { collectSessionSubtreeIds, resolveSessionSubtreeIds, runSessionSubtreeAction } from './sessionSubtreeActions';
 import { areChildSessionsWindowed } from '@/stores/childSessionsWindow';
 import { describeSessionActionError } from './sessionActionError';
+import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
+import { sidebarOpensVSCodeSessionTabs } from '@/lib/vscodeBootstrap';
+import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 
 type DeleteSessionSource = {
   archivedBucket?: boolean;
@@ -35,6 +38,7 @@ type Args = {
 
 export const useSessionActions = (args: Args) => {
   const { t } = useI18n();
+  const vscodeApi = React.useContext(RuntimeAPIContext)?.vscode;
   const editingIdRef = React.useRef(args.editingId);
   const editTitleRef = React.useRef(args.editTitle);
   const deleteSessionConfirmRef = React.useRef(args.deleteSessionConfirm);
@@ -68,6 +72,11 @@ export const useSessionActions = (args: Args) => {
   const handleSessionSelect = React.useCallback(
     (sessionId: string, sessionDirectory?: string | null) => {
       streamPerfMark('navigation.session_select');
+      if (vscodeApi && sidebarOpensVSCodeSessionTabs()) {
+        const title = useGlobalSessionsStore.getState().entityById.get(sessionId)?.title;
+        void vscodeApi.executeCommand('openchamber.openSessionInEditor', sessionId, title);
+        return;
+      }
       useUIStore.getState().closeMainSurfaces();
       if (mobileVariant) {
         setSessionSwitcherOpen(false);
@@ -83,7 +92,7 @@ export const useSessionActions = (args: Args) => {
       setCurrentSession(sessionId, sessionDirectory ?? null);
       onSessionSelected?.(sessionId);
     },
-    [allowReselect, mobileVariant, onSessionSelected, setCurrentSession, setSessionSwitcherOpen],
+    [allowReselect, mobileVariant, onSessionSelected, setCurrentSession, setSessionSwitcherOpen, vscodeApi],
   );
 
   const handleSessionDoubleClick = React.useCallback((sessionId: string, sessionTitle: string) => {

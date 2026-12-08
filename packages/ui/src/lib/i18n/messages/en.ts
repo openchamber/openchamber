@@ -21,6 +21,7 @@ import { updateDialogCanaryI18n } from './update-dialog-canary.i18n'; import { u
 import { aboutReleaseNotesI18n } from './about-release-notes.i18n';
 import { themePackageI18n } from './theme-package.i18n';
 import { connectionUnavailableI18n } from './connection-unavailable.i18n';
+import { partLoadFailedI18n } from './part-load-failed.i18n';
 import { updateCheckErrorsI18n } from './update-check-errors.i18n';
 import { secretRequestI18n } from './secret-request.i18n';
 import { questionsInChatI18n } from './questions-in-chat.i18n';
@@ -251,6 +252,7 @@ export const dict = {
   ...aboutReleaseNotesI18n.en,
   ...themePackageI18n.en,
   ...connectionUnavailableI18n.en,
+  ...partLoadFailedI18n.en,
   ...updateCheckErrorsI18n.en,
   ...secretRequestI18n.en,
   ...questionsInChatI18n.en,
@@ -2008,6 +2010,7 @@ export const dict = {
   'planView.actions.implement': 'Implement',
   'planView.actions.sendToNewSession': 'Send to new session',
   'planView.actions.sendToNewWorktreeSession': 'Send to new worktree session',
+  'planView.actions.runOnSeveralModels': 'Run on several models',
   'planView.actions.copyPlanContents': 'Copy plan contents',
   'planView.state.loading': 'Loading...',
   'diffView.binary.unavailable': 'Content of this file cannot be viewed.',
@@ -3587,6 +3590,8 @@ export const dict = {
   'updateDialog.status.waitingForServer': 'Waiting for server...',
   'updateDialog.status.autoReloadHint': 'The page will reload automatically when the update is complete.',
   'updateDialog.fallback.updateViaTerminal': 'Or update via terminal:',
+  'updateDialog.fallback.runAsRoot': 'Run on the server as root:',
+  'updateDialog.error.npmPermissionDenied': "Can't write to {directory}.",
   'updateDialog.desktopHostInstall': 'OpenChamber {version} is available. Update it on the computer it runs on.',
   'updateDialog.openCodeTooOld': 'OpenChamber {version} needs OpenCode {required}. This server has {current}. Update OpenCode first.',
   'updateDialog.actions.copyCommand': 'Copy command',

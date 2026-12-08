@@ -308,11 +308,12 @@ it then shows up in OpenChamber, and the CLI sees it under the drive letter.
 
 ## Entrypoints and structure
 - `packages/web/server/lib/opencode/index.js`: public entrypoint (currently baseline placeholder).
-- `packages/web/server/lib/opencode/auth.js`: provider authentication file operations.
+- `packages/web/server/lib/opencode/auth.js`: provider authentication file operations, including `getStoredCredential` and `renewStoredCredential` for per-account OAuth renewal (preserving label and active state, creating the replacement row before removing the old one, and dropping exchanged tokens when OpenCode already refreshed the row meanwhile).
+- `packages/web/server/lib/opencode/login-exchange.js`: OAuth refresh-token exchange (`createLoginExchange`, `exchangeRequestOf`, `exchangedLoginOf`) and `renewProviderAccount`, shared by Settings (`POST /api/provider/accounts/:credentialId/renew`), the isolated-spaces login keeper, and the VS Code extension host. Concurrent renewals for the same credential ID coalesce so rotating refresh tokens are never exchanged twice in parallel.
 - `packages/web/server/lib/opencode/project-start-command.js`: the project's start command (`commands.start`) that the web server and the VS Code extension host run in every worktree they create. OpenCode 2.x keeps it on its project record, so the reader asks the running OpenCode in the directory the worktree is requested from (the contributor trust prompt asks in the primary checkout, never inside the fork's checkout): `GET /api/location` names the project, whose ID 2.x derives from the origin remote and so differs from OpenChamber's root-commit worktree ID, and `GET /api/project` holds the record. A failed read runs no command and logs a warning; the worktree is still created. Wired once per runtime with `configureProjectStartCommandSource`, the way `auth.js` is.
 - `packages/web/server/lib/opencode/auth-state-runtime.js`: managed OpenCode server auth password/header runtime.
 - `packages/web/server/lib/opencode/routes.js`: OpenCode/provider settings and auth-related route registration.
-- `packages/web/server/lib/opencode/v1-migration-topup.js`: re-arms OpenCode's own V1 -> V2 session import for V1 sessions changed by 1.x after the last completed import; runs only before a managed spawn. See "v1-migration-topup.js" below.
+- `packages/web/server/lib/opencode/v1-migration-topup.ts`: imports V1 sessions changed by 1.x after the last completed import, by running the managed OpenCode's own import on a copy of the database that holds only those sessions (`v1-migration-import.ts`); runs only before a managed spawn. See "v1-migration-topup.ts and v1-migration-import.ts" below.
 - `packages/web/server/lib/opencode/lifecycle.js`: OpenCode process lifecycle runtime (startup, restart, readiness, health monitoring). It records each lifecycle transition (launch, ready, exit, restart, health failure and recovery, external connect) as a fixed action in the process-local diagnostic journal (`../diagnostics/server-journal.js`), which the diagnostic timeline exports; the journal never holds stderr, paths or error text. A configured external server that misses the startup readiness window is re-probed every five seconds until it answers, because the health monitor only speaks for a process OpenChamber started. The interval stays fixed rather than backing off, so a very late start is still found within seconds. One probe runs at a time, its timeout covers the response body, and an answer that arrives after shutdown began or the endpoint changed is dropped. After readiness it warms the last-used directory only (first entry of the `getWarmupDirectories` dep, best-effort) because OpenCode initializes each directory lazily on first request and that cost would otherwise be paid by the user's first interactive session open. It warms no other projects: on OpenCode 2 the first directory-scoped read boots that location's whole MCP fleet. The warmed directory is also `getDefaultOpenCodeDirectory()`, the scope for server-side reads that have no directory of their own (integrations in `auth.js`, the small model's model and provider lists, the agent check after a restart): v2 answers a location read without one for its own working directory, the user's home for a managed OpenCode, and would start an MCP fleet there. While no warmed directory is usable (no project open), the getter answers the `noProjectDirectory` dep instead, the managed chats root, which the UI also works in then. Once the UI saves the directory it moved to (`lastDirectory`, reported by the settings runtime's `onLastDirectoryChanged`), `noteCurrentDirectory` makes that directory the default: the UI runs it anyway, and the one used last at startup may be a chat the user left, whose location the UI stops; a read there, such as the quota's integration list every 3 minutes, started it again. The getter is asynchronous and revalidates that directory on every read through `../directory-reachability`, so a folder on an offline share counts as unusable without blocking: once it is no longer a readable directory (deleted, moved, replaced by a file, or stripped of read/execute permission) it is never sent, and the lifecycle advances to another directory the warm pass validated or re-reads `getWarmupDirectories` (coalesced, with a short cooldown) so a currently-valid `lastDirectory` replaces the stale one. A stale cached path would otherwise make every directory-scoped read answer `500 FileSystem.realPath ... ENOENT` — the failure that took the quota credential read down with it.
 - The managed OpenCode's environment also carries the user's variables from Settings and from `opencode service set env` (`getUserEnvironment`, see `../environment`), over the inherited environment and under everything OpenChamber sets for OpenCode itself; enterprise mode passes none. `getManagedOpenCodeProcessEnv()` therefore includes them, so a provider key given this way is visible to the credential reader like any other variable OpenCode reports.
 - `packages/web/server/lib/opencode/provider-env-aliases.js`: mirrors known provider credential env aliases into the managed OpenCode process environment (for example `GEMINI_API_KEY` → `GOOGLE_GENERATIVE_AI_API_KEY`) so OpenCode connection detection and the upstream AI SDK agree on the same key names. Canonical implementation shared by web lifecycle and the VS Code managed spawn path (`packages/vscode/src/provider-env-aliases.ts` re-exports this module).
@@ -493,61 +494,80 @@ The VS Code extension host uses this same module through
 `packages/vscode/src/opencodeAuth.ts`, which only builds the source from its
 OpenCode manager (`getManagedLaunchEnvironment()` there).
 
-### v1-migration-topup.js
+### v1-migration-topup.ts and v1-migration-import.ts
 
 OpenCode 2.x imports the legacy `session`/`message`/`part` tables into
 `session_v2`/`session_message` once and then records `{"phase":"completed"}`
-under `migration.v1-v2` in the `kv` table. Anyone who kept using a bundled
-OpenCode 1.x beside a v2 install created V1 sessions after that point, and
-OpenCode never looks at them again — they are simply missing from the session
-list. `topUpV1Migration()` hands OpenCode a resume cursor so its own migration
-picks them up. OpenChamber never writes session rows itself.
+under `migration.v1-v2` in the `kv` table. Anyone who kept using OpenCode 1.x
+beside a v2 install created or continued V1 sessions after that point, and
+OpenCode never looks at them again: they are missing from the session list.
+`topUpV1Migration()` imports them before the managed OpenCode starts.
 
-It runs from `lifecycle.js` immediately before the MANAGED OpenCode is spawned:
+It runs from `lifecycle.ts` immediately before the MANAGED OpenCode is spawned:
 never for an external, user-started OpenCode, and never while a managed one is
-running, because the write would race OpenCode's own loop. Failure is never
-fatal to startup. It opens `<data>/opencode.db` (or `OPENCODE_DB`), resolved
-from the environment the managed process starts with, read-write through `node:sqlite` on Node or `bun:sqlite` on Bun, and skips silently on
+running. Failure is never fatal to startup. It opens `<data>/opencode.db` (or
+`OPENCODE_DB`), resolved from the environment the managed process starts with,
+through `node:sqlite` on Node or `bun:sqlite` on Bun, and skips silently on
 neither. It returns
-`{ status: 'skipped' | 'scheduled' | 'unsafe' | 'unavailable', missing, revisited, reason? }`
+`{ status: 'skipped' | 'imported' | 'unavailable', missing, imported, reason? }`
 and logs one line; there is no HTTP route and no UI.
 
-What it does: when the migration row says `completed` and some `session` rows
-have no `session_v2` twin AND were changed by 1.x after the last completed
-import (`session.time_updated` past the row's `time_updated`, which OpenCode
-stamps on completion), it sets the row to `{"phase":"sessions","cursor":…}`.
-The time test matters because a v2 delete leaves the legacy row behind
+What counts as missing: a `session` row with no `session_v2` twin that 1.x
+changed after the last completed import (`session.time_updated` past the
+migration row's `time_updated`, which OpenCode stamps on completion). The time
+test matters because a v2 delete leaves the legacy row behind
 (`Session.remove` publishes `session.deleted`, `bus.remove` then wipes that
 session's durable events, `session_v2` cascades), and only OpenCode 1.x writes
-the legacy table: when nobody ran 1.x since the last import, nothing qualifies
-and the top-up skips, so sessions deleted in v2 stay deleted.
-The cursor is the largest missing id plus `U+FFFF`, because OpenCode's loop
-walks `id < cursor` in descending id order and ids are fixed width, so nothing
-real can fall between an id and that cursor. Ids are compared the way SQLite
-does (BINARY/memcmp; neither id column declares a collation). Session ids
-encode time descending in a field that wraps, so id order is **not** time
-order — an August session can sort far below a newer one, and the code never
-assumes otherwise.
+the legacy table: a session deleted in v2 and not touched by 1.x since stays
+deleted (maintainer, 2026-09-24).
 
-Hard rules, verified against v2.0.8 (the completion stamp against v2.0.16)
-`packages/core/src/database/v1-migration.bun.ts`:
+How it imports (`v1-migration-import.ts`): it builds an empty database with
+the live schema in a temporary folder, copies in the `migration` and `project`
+rows and the legacy rows of the missing sessions only, and sets that copy's
+migration row to `{"phase":"sessions"}`. It then starts the same OpenCode the
+managed start is about to launch (`resolveManagedOpenCodeLaunchSpec`) with
+`XDG_DATA_HOME` and `OPENCODE_DB` pointing at the copy, on a random port with
+`--stdio` and its own password, polls `GET /api/experimental/migration/v1`
+until it answers `completed` or `error`, or the route answers 404 on an OpenCode that no longer has it (60 seconds at most), and stops it by
+closing stdin. Every session OpenCode imported on the copy (`session_v2`,
+its `session_message` rows and its `event_sequence` row) is then added to the
+live database in one transaction; a project the transform resolved comes along
+with `INSERT OR IGNORE`. The temporary folder is removed.
 
-- **Never clear or delete the `migration.v1-v2` row.** With no row at all
+Invariants:
+
+- **The live migration row is never cleared or deleted.** With no row at all
   OpenCode treats the database as pre-migration and DELETEs the whole `event`
-  table, v2's durable event log.
-- **Never make OpenCode revisit a session that has v2 activity.** Every session
-  the loop visits gets its `session_message` rows deleted and replaced by the
-  V1 transform. Before writing a cursor, the top-up lists the already-migrated
-  sessions below it and looks for a message created after the migration
-  completed, a `session_v2.time_updated` after it, or a message `type` the V1
-  transform never emits (it only produces `user`, `assistant`, `synthetic`,
-  `compaction`). Any hit and nothing is written: the outcome is `unsafe`
-  (`revisited-sessions-have-v2-activity`) and a single warning names how many
-  sessions stay missing.
-- **Only 1.x activity triggers an import** (maintainer, 2026-09-24). When 1.x
-  was used again, OpenCode's loop still walks every legacy row under the
-  cursor, so a deleted session sorting below a fresh one comes back with it;
-  avoiding that needs an upstream import route that takes explicit ids.
+  table, v2's durable event log. Its value stays `{"phase":"completed"}`; only
+  its `time_updated` moves forward, in the copy-back transaction and only when
+  every missing session was imported, to the newest `time_updated` among them.
+  Without that, a session the top-up brought back and the user then deleted in
+  v2 would count as missing again on every start.
+- **OpenCode never walks a session that already has a v2 twin.** Its import
+  deletes every walked session's `session_message` rows and replaces them with
+  the V1 transform, so a session continued in v2 would lose its newer turns.
+  The copy holds only the missing sessions, and the copy-back skips any id the
+  live `session_v2` already has.
+- **Only rows OpenCode wrote are added.** OpenChamber does not transform
+  sessions; it copies rows between two databases with the same schema. When
+  OpenCode upgraded the copy's schema past the live one (its `migration` table
+  gained an id the live one lacks), nothing is added: the live database gets
+  the same upgrade on this start, and the next start imports.
+- **A partial run keeps what finished.** OpenCode commits each session in its
+  own transaction, so after a timeout or an error the sessions already imported
+  are added, the stamp stays where it was, and the rest are found missing again
+  on the next start. The log names the session the run stopped at.
+
+### Why a copy and not OpenCode's resume cursor
+
+Earlier the top-up rewound the live migration row to a cursor above the
+largest missing id. OpenCode walks every legacy session below the cursor in id
+order, and ids do not follow time, so that walk revisited sessions migrated
+long ago, rewrote their messages, and brought back sessions deleted in v2 that
+sorted below the cursor. The top-up then refused whenever a revisited session
+had v2 activity, which left the missing sessions invisible for good (#6770).
+On a copy that holds only the missing sessions, OpenCode imports exactly those
+ids with its own transform, and nothing else in the user's database is touched.
 
 ## Public exports (providers.js)
 - `getProviderSources(providerId, workingDirectory)`: Resolves which OpenCode config layers define a provider. The user layer is both global files: when `opencode.jsonc` sits beside `opencode.json`, OpenCode loads both and the `.jsonc` wins, so `user.path` is the file that holds the provider (the `.jsonc` when the entry lives there, else the primary file). `upsertProviderConfig` and `removeProviderConfig` with scope `user` edit that same file, so a provider defined only in `opencode.jsonc` gets Edit in Settings and is changed in place; a new provider still goes to the primary file. Saving such a provider also takes it off `disabled_providers` in the primary file, where `setProviderDisabled` records it. `inheritedCanonical` is the `canonical` a layer under the one holding the entry sets, with that file's path (`readInheritedProviderCanonical`): OpenCode folds provider layers and has no way to unset `canonical` from a higher one, so the edit form says which provider still applies with None there. The VS Code bridge sends the same field.
@@ -1651,7 +1671,7 @@ setting; VS Code's separate extension bridge does not.
 - Session archive state: on OpenCode's record (`PATCH /api/session/{id}` with `archived`) through `lib/openchamber-sessions/session-archive.js`. Since 2.2 that PATCH writes the record without building the session's location, so it works for a session whose directory is gone and starts no MCP servers. `sessions-archive.json` under the OpenChamber data dir only drains: it holds entries written before 2.1, and for sessions of deleted directories before 2.2, until the migration after OpenCode starts pushes them; archiving or restoring a session drops its entry.
 - Unread baseline: `sessions-unread.json` (`{ since }`) under the OpenChamber data dir, created once on the first start that reads it and never replaced; an unreadable file is left alone and the proxy serves records as they are. The VS Code extension reads and creates the same file.
 - Turn length: `lib/openchamber-sessions/turn-duration.js` watches the translated event stream and, when a top-level session's turn ends, writes `openchamber.turn = { endedAt, durationMs }` into its metadata, both in OpenCode's event time. Only a turn seen from its first busy event is recorded; starts are in memory and a stream reconnect forgets them, since it may have hidden an end. The UI shows the length while the session is unread.
-- Session metadata (goal progress, the assist recap, the obligatory-context cursor, pinned notes) lives on the OpenCode session record, written with `PATCH /api/session/{id}`. OpenCode 2.0.15 added metadata writes through this API; `compatibility.js` enforces a minimum of 2.2.4. OpenCode replaces the whole object, so `sessionMetadataStore.setSessionMetadata` reads the record, applies the JSON Merge Patch and writes the result, one write per session at a time; a record that cannot be read stops the write. Since 2.2 the write also works for a session whose folder is gone. Every reader and writer (routes, goal loop, session assist, session knowledge, obligatory context, notifications) goes through `sessionMetadataStore.get` / `setSessionMetadata`. Older OpenChamber versions kept this state in `sessions-metadata.json` under the data dir. Its entries are the newest metadata their sessions have: the proxy lays them over OpenCode's records, a session's next write pushes its entry, and a sweep after OpenCode starts pushes the rest (a session OpenCode no longer knows is dropped, any other failure waits for the next write or start). The emptied file is renamed to `sessions-metadata.json.migrated`. Archive changes run one at a time per session, so the migration sweep cannot overwrite a user's newer archive or unarchive.
+- Session metadata (goal progress, the assist recap, the obligatory-context cursor, pinned notes) lives on the OpenCode session record, written with `PATCH /api/session/{id}`. OpenCode 2.0.15 added metadata writes through this API; `compatibility.js` enforces a minimum of 2.2.4. OpenCode replaces the whole object, so `sessionMetadataStore.setSessionMetadata` reads the record, applies the JSON Merge Patch and writes the result, one write per session at a time; a record that cannot be read stops the write. Since 2.2 the write also works for a session whose folder is gone. Every reader and writer (routes, goal loop, session assist, session knowledge, obligatory context, notifications) goes through `sessionMetadataStore.get` / `setSessionMetadata`. Older OpenChamber versions kept this state in `sessions-metadata.json` under the data dir. Its entries are the newest metadata their sessions have: the proxy lays them over OpenCode's records (`stored-session-state.ts`, which also shows a permission mode still saved in settings on a session without one, `../permission-auto-accept/DOCUMENTATION.md`) and a session's next write pushes its entry (a failed write keeps it for the next one). Nothing pushes them on start: a metadata write stamps the session's `time.updated` (`../openchamber-sessions/DOCUMENTATION.md`). The emptied file is renamed to `sessions-metadata.json.migrated`. Archive changes run one at a time per session, so the archive migration sweep cannot overwrite a user's newer archive or unarchive.
 - User config: `<config dir>/opencode.json(c)` where the config dir is `OPENCODE_CONFIG_DIR`, else `$XDG_CONFIG_HOME/opencode`, else `~/.config/opencode`. The v1 `config.json` is not read.
 - Project config: `<workingDirectory>/.opencode/opencode.json(c)` first, else `<workingDirectory>/opencode.json(c)`.
 - Custom config: `OPENCODE_CONFIG` env var path.
@@ -1778,15 +1798,16 @@ restart that did nothing. OpenCode's own TUI and desktop replace the service on
 a version mismatch the same way, and the replacement hands persistent terminals
 and open turns to the new process. A newer service is kept so OpenChamber never
 downgrades what other clients run. Only release versions are compared: preview
-builds such as `0.0.0-next-10` do not order as semver and a preview CLI keeps
-its own registration file, so a preview on either side is reused as is. The
+builds such as `0.0.0-next-10` do not order as semver, so a preview on either
+side is never replaced. The
 version probe and the service command both go through the managed launch
 resolver, so a Windows `opencode.cmd` shim becomes the native executable: the
 client spawns the service without a shell, and a service stopped for
 replacement could not be started again from a shim. When
 the CLI version cannot be read, in enterprise mode, or when a failed switch to
-the managed server rolls back to the shared one, OpenChamber reuses whatever
-service is registered and never restarts it.
+the managed server rolls back to the shared one, OpenChamber never restarts
+the registered service: it reuses it when its version is supported (see the
+next entry).
 
 The same replacement makes the update toast work in shared mode. The upgrade
 capability reports `supported` while OpenChamber is connected through the
@@ -1811,6 +1832,22 @@ managed server to the shared service: the task then runs after the managed
 server stops. A flag shared across restarts was
 rejected because an overlapping restart could overwrite another call's answer.
 
+### Why an unsupported shared service is left alone and not replaced
+
+Before OpenChamber attaches to a shared service, `shared-service.ts` reads the
+service's version (from `/api/info`, or from the legacy `/global/health` that a
+1.x daemon answers on) and applies `isSupportedOpenCodeVersion`, the same check
+readiness runs. A service that fails it (another app's preview
+build such as `0.0.0-dev-1383`, which registers in the standard `service.json`,
+or a 1.x daemon) throws `UnsupportedSharedServiceError`; the lifecycle logs it
+and starts the managed OpenCode at startup and on every restart, with the
+setting still on, so a later restart attaches again once a supported service is
+registered. Attaching first and letting readiness reject it left the app on an
+error screen that no binary path could fix. Replacing the service with the
+installed CLI was rejected: it stops a daemon another app started and runs its
+sessions on a different OpenCode build. A version that cannot be read is
+attached as before and left to the readiness check.
+
 ### External local OpenCode plugin bridge (`external-plugin-bridge.ts`)
 
 When OpenChamber connects to an externally started local OpenCode server (such
@@ -1821,13 +1858,25 @@ does not spawn OpenCode and cannot pass `OPENCODE_CONFIG` or callback env vars.
   folder at `<dataDir>/plugins/openchamber/` combining OpenChamber's agent tools,
   limit-failover `retry` hook, `prompt`/compaction hooks, the
   `permission.evaluate` hook, and `session-title` transforms, plus an atomic `<dataDir>/runtime-bridge.json` file (mode `0600`)
-  holding `{ version, pid, url, token, failoverEnabled, tools }`.
+  holding `{ version, pid, instance, url, token, failoverEnabled, tools }`.
+  `instance` is the start identity of `pid` (`readProcessInstance` in
+  `../scheduled-tasks/process-instance.ts`).
 - **Invariants:**
   - The external plugin stays completely dormant (`ctx.tool.transform`,
     `ctx.agent.transform`, and hooks are no-ops) whenever
     `OPENCHAMBER_AGENT_TOOL_URL` is set in the OpenCode process env (managed
-    child), when `runtime-bridge.json` is absent, or when the recorded `pid` is
-    not alive.
+    child), when `runtime-bridge.json` is absent, when the recorded `pid` is
+    not alive, or when that `pid` no longer has the recorded `instance`. The
+    plugin computes the identity itself, when it first sees a bridge file and
+    once a minute while it is active; a file without `instance` or an identity
+    it cannot read is judged by the pid alone.
+  - The bridge file belongs to the OpenChamber whose `pid` still has the
+    recorded `instance`. A starting server leaves such a file alone, so two
+    running OpenChambers on one data folder do not take it from each other,
+    and replaces any other: a dead pid, a pid the OS gave to another process,
+    or a file without `instance`. An identity that cannot be read counts as
+    live: when the owner could not record its own (`instance: null`), a live
+    pid keeps the file, and so does an owner whose pid cannot be inspected.
   - While active, `ctx.tool.transform` registers enabled OpenChamber tools and
     removes replaced built-in OpenCode tools (`browser.*`,
     `generate_image` (`experimental_image_generate` before 2.4), `automation_*`, `opencode_worktree_create`,
@@ -1872,6 +1921,15 @@ does not spawn OpenCode and cannot pass `OPENCODE_CONFIG` or callback env vars.
   external local OpenCode as shared while OpenChamber is running and restoring
   native behavior as soon as OpenChamber exits keeps the contract simple and
   reliable.
+- **Why a start identity next to the pid and not a refresh time like the relay
+  host claim:** a refresh time needs the owner to rewrite or touch the file
+  every few seconds, and after a laptop wakes the file looks stale until the
+  next refresh, which would unload the tools in the middle of a turn. The bridge
+  file is written on start and on settings changes only, so it carries what
+  cannot go stale: which process wrote it. The plugin repeats the identity
+  format of `process-instance.ts` in its own source, because it runs inside
+  OpenCode; a change to that format needs a new field, since a plugin already
+  loaded in a running OpenCode keeps comparing the old one.
 
 ### Session title prompt
 

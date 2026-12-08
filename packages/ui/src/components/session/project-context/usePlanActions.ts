@@ -3,7 +3,7 @@ import React from 'react';
 import { toast } from '@/components/ui';
 import { useI18n } from '@/lib/i18n';
 import { resolveProjectContextId, type ProjectPlanLink, type ProjectRef } from '@/lib/projectContextApi';
-import { openSessionLink } from '@/lib/router/openSessionFromRoute';
+import { openSessionOrRun } from '@/lib/multirun/openSessionOrRun';
 import { useProjectContextStore } from '@/stores/useProjectContextStore';
 import { holdOpenPlan } from './openPlanViews';
 import { planDeleteKey, scheduleKnowledgeDelete } from './pendingKnowledgeDeletes';
@@ -69,7 +69,7 @@ export const usePlanActions = (
       ...(sessionId ? [{
         id: 'open-session' as const,
         label: t('rightSidebar.contextNotesTodo.plans.session.open'),
-        onSelect: () => void openSessionLink(sessionId, null),
+        onSelect: () => openSessionOrRun(sessionId),
       }] : []),
       {
         id: 'move',

@@ -390,7 +390,16 @@ folds into the completed compaction that carries its exact settlement
 it settles, so an empty native summary matches and two compactions with the
 same summary do not; a page's record takes the place of an event-derived copy
 left when the started event was missed; and a running compaction that started
-after the ended event was emitted is never the one it settles. A delta replaces the session's message
+after the ended event was emitted is never the one it settles. A failed event
+converges the same way, with one more condition. A failure has no summary, and
+two attempts can fail with the same reason, error, cost and tokens, so a failed
+event or copy also has to belong to that attempt: the record started no later
+than the failure, and the transcript holds no record created between the two.
+A failure this client never saw start, after other records, keeps its own card
+until a page returns its record. An older page never folds a failed compaction
+the transcript already holds: there that compaction can be a stored record,
+whose time is the attempt's start, so nothing lies between it and an identical
+attempt that ran right before it, and folding would drop a real card. A delta replaces the session's message
 array, so it clones the `message` slice like `message.updated` does. The
 timeline notice shows the summary as it grows (open while it streams only when
 "Expand reasoning while it streams" is on) and collapses it behind a toggle
@@ -534,6 +543,15 @@ answer lists no restored file and a reverted turn has no snapshot; a revert that
 restored files, or whose turns all have snapshots and edited nothing, stays silent
 about files.
 
+OpenCode's restore deletes a file a reverted turn created and keeps the folder it
+was in, and it never touches a folder made without files or the ignored files a
+turn wrote. After each stage, in the session and in each descendant it cascades
+to, `revert-stage.ts` sends the staged revert's `deleted` paths and each reverted
+turn's span (its prompt to its last reply, open for a turn the revert stopped) to
+`POST /api/fs/reverted-folders/remove`, which removes the folders the turns made
+(`packages/web/server/lib/fs`). A failed request is logged and
+leaves the folders; the revert stands.
+
 ### Why the reverted turns are read again from OpenCode
 
 The loaded messages come from pages the OpenChamber server strips of snapshots
@@ -581,6 +599,12 @@ The walk reads a snapshot, and a fork without `before` copies what the parent ho
 ## Stop before the model answers takes the prompt back
 
 The composer's Stop and Esc go through `stopCurrentOperation` (`prompt-take-back.ts`). When the latest prompt has no answer yet (no answer text and no tool call after it; reasoning does not count, and no shell, compaction, synthetic or skill record ran since, `unanswered-prompt.ts`), the stop interrupts, waits up to 5 seconds for the live status to go idle (no take-back when it does not), rereads the tail, checks that the same prompt is still the unanswered one, then stages and at once commits a revert at that prompt's transcript cut with `files: false` and puts its text, files and context chips back into the composer. Every other stop (a subagent, a goal, an operator, the read-only banner, a revert's own abort) keeps `abortCurrentOperation`. The take-back is skipped for a subagent session, a session with a staged revert, a non-empty follow-up queue, a prompt still waiting in OpenCode's inbox, or a composer that already holds text, files or comments, so it never overwrites what the user is typing.
+
+Both of its interrupts, the take-back's and the plain stop's, pass `resume`, as OpenCode's own app and TUI do: every steered item still waiting for the stopped step to end (the user's message, a child session's report, a pull request or extension wake, an answer-later reply, a steered `/compact`) goes to the model right after the stop, and with nothing steered the run just stops. A plain interrupt left such a message in OpenCode's inbox until the next send, while the chat showed it as sent and no reply came. A user message waiting in the inbox already skips the take-back, and a resumed background item adds a record after the prompt, so the take-back's reread finds the prompt answered and leaves it. OpenChamber's own follow-up queue never reaches OpenCode's inbox before the turn ends, so Queue mode behaves the same either way. The other stops listed above interrupt without `resume`, because they end the work for good.
+
+### Why Stop resumes every steered item and not only the user's own message
+
+Stop passes `resume` without looking at the inbox, so a waiting background item (a child's report, a wake) also starts the next turn. Resuming only when the user's own steered message waits would keep Stop a full stop in that case, at the cost of an inbox read before every Stop and a rule OpenCode's own app does not have. The maintainer chose OpenCode's behavior: a steered item was meant to reach the agent at the next step, and Stop ends the step, not the work the item asks for.
 
 ### Why the Reverted bar stays hidden for a take-back
 
@@ -782,6 +806,23 @@ The local (VS Code) message queue is keyed by directory as well, and
 `relocateSession` moves the session's queued messages and their in-flight
 marks to the destination key (`followSessionMove`). The server-owned queue is
 rekeyed by the server and arrives as a broadcast.
+
+### Why the app's directory follows a moved session
+
+When the open session moves to an admitted folder, `setSessionDirectory`
+switches the app's directory to the destination and activates its catalog with
+the composer's model, effort and agent carried over (`keepSelection`). A
+destination not admitted yet is opened through admission instead; one that
+waits for nested-repository trust is followed only while no model list has
+loaded, as before. Leaving the app in the
+source folder whenever its model list had loaded was the earlier rule, chosen
+so the session kept its model: the app then kept reading a folder no session
+used, saved it as the directory to restore, and the next launch started
+OpenCode and its local MCP servers there (#7951). Switching the directory
+without carrying the selection was rejected: a destination last used with
+another model showed that model for the moved session. Checking the stored
+directory at launch was tried in #7958 and dropped, because the app reads from
+the stored folder before any answer arrives.
 
 ### Why admission reacts to moves and not to the session list
 
@@ -1514,6 +1555,10 @@ Stale resync and child discovery each wait 30 s after a failed attempt completes
 A child session reaches the client in its own `session.created`, with `parentID`, from the global stream, so listing children every 15 s while a parent ran read the same few records again for as long as it worked. Discovery was added when children created elsewhere did not reach this stream; the stream is now one global stream from the server's OpenCode, which announces every session it creates. What the stream cannot deliver is a child created while it was away: a reconnect resync refreshes only sessions the store already knows. So each gap (a reconnect, a transport switch, or the watchdog's stale-stream resync) owes one discovery per directory, run on the first tick that finds live parents there and dropped after 30 s without one.
 
 A resync reports failure when its active-session snapshot is null, a session record cannot be fetched, the message loader reports a tail-load error, or a form or permission read fails. Successful parts still reconcile and failed parts retain their previous data. `resyncBlockingRequestsForDirectory` returns whether both requested lists succeeded; callers that only need its best-effort updates may ignore the result. Stream-reconnect recovery bypasses the watchdog delay, so a restored stream can repair state immediately. The watchdog's own stale-stream check is different: its reconnect-and-resync attempt waits out the stale-resync delay, while transport-level reconnects and gap recovery stay ungated.
+
+### Why a permission reply wins over an in-flight recovery list
+
+A resume or reconnect can read the pending list before another client answers, then receive the older list after the live reply closed the card. Recovery observes replies in its directory store until it applies the list, even when a reply had no card to remove. It drops only the matching session and request, then forgets the observations so a later read or a new ask can bring a genuinely pending request. In VS Code this also keeps already answered entries out of the list's auto-accept pass and prevents a reply received during that pass from showing a card.
 
 Discovery keeps the session-page helper's existing 3 attempts, with waits of 500 and 1,000 ms. An exhausted page starts the outer delay, and a complete empty list clears it. This preserves brief-error recovery within one attempt while pacing repeated failures of the whole discovery. Disposal, loss of recovery candidates, and a new SDK clear both mechanisms' delays. Late discovery completions from an obsolete watchdog or directory store publish nothing.
 

@@ -100,7 +100,7 @@ its optional runtime behavior; passing `undefined` preserves the existing timeou
 
 ## Entry and persistence
 
-`{ id, parentSessionId, sessionId, dispatchedAt, afterIdleId?, messageId?, follow?, targetIdleId?, held?, watching?, outgoing?, reportAt?, silent?, waiting?, checkIn?, reminded?, unreported?, statusNote? }` in
+`{ id, parentSessionId, sessionId, dispatchedAt, afterIdleId?, messageId?, follow?, awaitingTurn?, targetIdleId?, held?, watching?, outgoing?, reportAt?, silent?, waiting?, checkIn?, reminded?, unreported?, statusNote? }` in
 `<data-dir>/dispatch-results.json`, written atomically through a serialized
 write chain, owner-readable only. A file lock serializes writers across server
 processes. Each write updates only the entries changed by that operation and
@@ -113,11 +113,36 @@ coming. A failed write leaves the chain running for the next one. A missing file
 is nothing pending; a file that is not JSON or has no `entries` array is moved
 aside as `dispatch-results.json.corrupt-<timestamp>`; a failed read keeps writes off
 until a load succeeds; one malformed entry is dropped alone. At most 200
-entries, oldest dropped with a warning. Every field after `dispatchedAt` is
-optional, so a file an older server wrote still loads.
+entries. A registration that finds 200 frees the place of the follower that
+has been idle longest (oldest cursor, `afterIdleId`; message ids rise with
+time) and owes nothing: its answer went out (`awaitingTurn` is set at registration
+and on every new prompt to the pair, and cleared when a turn is delivered),
+nothing of it is held, minted or waiting, a check-in is not out, OpenCode does
+not list it as running, and no timer or tick of this server is on it. With no
+such follower, or when the running sessions cannot be read, the registration
+is refused (*Why only an idle follower that answered gives its place*). Every
+field after `dispatchedAt` is optional, so a file an older server wrote still
+loads; its followers have no `awaitingTurn`, so the live checks alone decide
+for them.
 
 Timers, retry counts and the in-flight guard are memory only: after a restart
 `start()` re-arms every watched session from a fresh tick.
+
+### Why only an idle follower that answered gives its place
+
+Every entry in the file stands for a parent that was told its result will
+arrive, and a parent that was told so ends its turn and waits. Dropping one to
+make room broke that promise in silence: the parent never heard again, and
+only a server log said why (#7802). A follower whose answer already went out
+and that runs nothing has kept that promise; freeing its place lets the new
+dispatch work, at a price the maintainer accepted: a later turn of that
+session no longer reaches its parent on its own, and the `pending` note the
+agent gets says so. The follower idle longest goes first because a worker the
+parent keeps prompting is the one most likely to end another turn soon. A one-answer entry, a
+follower that still owes an answer and one that still runs never give their
+place. When only those are left the registration is refused, a promise not
+yet made: the tool answers `not-scheduled` and tells the agent to read the
+answer itself, so no agent waits for a message that cannot come.
 
 ## When the turn is over
 
@@ -229,14 +254,16 @@ idle record it covers (`targetIdleId`); a retry after a crash resends exactly
 those turns under that id, so OpenCode's 409 acknowledges them, and newer
 turns follow under a new id in the same tick. When the link goes (the user
 took the session over) or the session is archived, the follower is dropped
-without sending what came after; a parent that answers 404 drops it too; a
+without sending what came after. An archived session starts no turn, so its
+`session.archived` event ticks it at once, and its entry leaves the file
+without waiting for a restart. A parent that answers 404 drops it too; a
 deleted session still reports that it stopped. A session record that does
 not parse is a failed read and retries, never a lost link. A hand-over
 registers the session whether or not it is running, without a baseline when
 the last idle record could not be read (then the time taken before the hand-over
-began is the baseline). Over 200 entries, one-answer entries, the new one
-included, are evicted before followers; a registration that does not survive
-that is refused and the tool says no result is coming. An entry stored before
+began is the baseline). A registration for a pair that already has a follower
+folds into it, marks it `awaitingTurn` again and takes no new place, so it is
+accepted at 200 too. An entry stored before
 `targetIdleId` existed settles its delivery and keeps following from the newest
 idle record. A session the parent only sent a prompt to, one
 the user talks to, keeps the one-answer entry.
@@ -250,12 +277,17 @@ A session a hub started here (`metadata.openchamber = { kind: 'operator-child', 
 The same data directory can be opened by two servers during development or a
 service replacement. Writing one server's full in-memory snapshot can move an
 unrelated follower's cursor backward or forget an outgoing message ID that the
-parent already accepted. Registration and eviction also use that snapshot, and
+parent already accepted. Registration also uses that snapshot, and
 a server that finds an existing follower uses its cursor. When concurrent
 registrations are promoted, the oldest pending registration wins unless a
 registration is already following or has an in-flight message. The lock
 covers the local read, compare and atomic write only. Requests to OpenCode
-stay outside it. Once a server has persisted a message ID, retries reuse
+stay outside it: a full file's registration reads what runs before it joins
+the write chain, then frees a place under the lock, and only a follower whose
+copy in this server matches the file, so a change not yet written cannot
+bring it back. A fold marks `awaitingTurn` through the same per-entry write
+as every other change, so a write of that entry already queued is not taken
+for a change by another server. Once a server has persisted a message ID, retries reuse
 that same ID.
 
 ## Delivery by status

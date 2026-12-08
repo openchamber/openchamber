@@ -59,7 +59,8 @@ same token.
    On `none`, or any failure on the way, OpenCode's own decision stands.
 5. While an account is borrowed, the plugin's `http.request` hook for that
    provider puts the borrowed account's secret (a key, or a sign-in's access
-   token) wherever the active account's stands in the request headers. The
+   token) wherever the active account's stands in the request headers, and
+   the borrowed account's workspace in place of the active one's. The
    borrow ends at `resetAt`, or as soon as another account is active; the next
    request then goes out as OpenCode built it.
 6. The plugin reports the ticket's outcome, and whether it borrowed, to
@@ -69,7 +70,8 @@ same token.
    moved to.
 
 Verified end to end on OpenCode 2.4.4 with a fake Console and Go endpoint
-(two sign-ins out of quota and a key): the turn that hit the limit finished on
+(two sign-ins out of quota in one workspace and a key of another, the
+endpoint refusing a credential sent with a foreign workspace id): the turn that hit the limit finished on
 the key while the first sign-in stayed active, the next session went out with
 the key at once, requests returned to the active account after the reset, and
 with every account out the session ended in OpenCode's limit error. The
@@ -121,6 +123,16 @@ account out it switched accounts first.
   `console-access.ts` reads it). Otherwise nothing is borrowed or announced
   and OpenCode's decision stands: the request goes to the active account's
   Console, and another Console's secret must not.
+- A borrowed account never goes out with the active account's workspace. The
+  Console's config pins the active sign-in's workspace (`metadata.orgID`) in
+  a header on every model request, `x-opencode-org-id`, and the gateway
+  answers 403 "Workspace access denied" to a credential of another workspace
+  sent with it (checked against the real gateway: a key with a sign-in's
+  workspace header is refused, the same key without the header answers). The
+  hook removes any header holding the active account's workspace id, then
+  sets `x-opencode-org-id` to the borrowed account's own when it has one. An
+  account without a workspace, which a key is, sends none. The config's base
+  URL and body carry no workspace (read from a live config on 2.4.4).
 - The secret of a borrowed account is read inside OpenCode at request time
   (`integration.connection.resolve`) and goes only into that request's
   headers. It never reaches the OpenChamber server, a log or the plugin's

@@ -13,6 +13,7 @@ import { ComposerActionButtons } from './ComposerActionButtons';
 type RenderOptions = {
     canSend?: boolean;
     canAbort?: boolean;
+    canQueueFollowUp?: boolean;
     hasContent?: boolean;
     followUpBehavior?: FollowUpBehavior;
     footerIconButtonClass?: string;
@@ -45,6 +46,7 @@ const renderActions = async (options: RenderOptions) => {
                     stopIconSizeClass="stop-icon-size"
                     canSend={options.canSend ?? true}
                     canAbort={options.canAbort ?? false}
+                    canQueueFollowUp={options.canQueueFollowUp ?? options.canAbort ?? false}
                     hasContent={options.hasContent ?? true}
                     currentSessionId="session-1"
                     newSessionDraftOpen={false}
@@ -85,7 +87,7 @@ describe('ComposerActionButtons', () => {
         expect(buttons).toHaveLength(1);
         expect(buttons[0]?.label).toBe('Queue message');
         expect(buttons[0]?.type).toBe('button');
-        expect(buttons[0]?.markup).toContain('#oc-arrow-up');
+        expect(buttons[0]?.markup).toContain('#oc-time');
         expect(primaryActions).toBe(1);
         expect(aborts).toBe(0);
     });
@@ -95,7 +97,13 @@ describe('ComposerActionButtons', () => {
 
         expect(buttons).toHaveLength(1);
         expect(buttons[0]?.label).toBe('Send message');
+        expect(buttons[0]?.markup).toContain('#oc-arrow-up');
         expect(primaryActions).toBe(1);
+    });
+
+    test('a running composer that cannot queue keeps the send arrow', async () => {
+        const { buttons } = await renderActions({ canAbort: true, canQueueFollowUp: false });
+        expect(buttons[0]?.markup).toContain('#oc-arrow-up');
     });
 
     test('a run with an empty input shows Stop in the disc', async () => {
@@ -166,4 +174,3 @@ describe('ComposerActionButtons', () => {
         });
     }
 });
-

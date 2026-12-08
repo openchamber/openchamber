@@ -163,6 +163,17 @@ describe('session assist context', () => {
     expect(context.turns[0].complete).toBe(true);
   });
 
+  it('keeps a user message without text as a new turn', async () => {
+    const context = await load(async () => page([
+      user('u1', 'Previous request'), assistant('a1', 'Previous reply'),
+      user('u2', ''), assistant('a2', 'What should I check in this image?'),
+    ]));
+    expect(context.turns.at(-1)).toMatchObject({
+      user: { id: 'u2', text: '[No text in user message]' },
+      assistant: { id: 'a2' },
+    });
+  });
+
   it('treats a failed or interrupted idle as evidence the turn did not finish', async () => {
     for (const outcome of ['failed', 'interrupted']) {
       expect(await load(async () => page([...pair(1), idle('i', outcome)]))).toBeNull();

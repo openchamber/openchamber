@@ -12,7 +12,7 @@ import { useMessageQueueStore, type FollowUpBehavior } from '@/stores/messageQue
 
 import { MobilePillComposer } from './MobilePillComposer';
 
-const renderPill = async (options: { hasContent: boolean; newSessionDraftOpen: boolean; canAbort?: boolean; dictationEnabled?: boolean; followUpBehavior?: FollowUpBehavior }) => {
+const renderPill = async (options: { hasContent: boolean; newSessionDraftOpen: boolean; canAbort?: boolean; canQueueFollowUp?: boolean; dictationEnabled?: boolean; followUpBehavior?: FollowUpBehavior }) => {
     const win = new Window({ url: 'http://localhost' });
     Object.defineProperty(win.navigator, 'mediaDevices', {
         value: { getUserMedia: () => Promise.resolve() },
@@ -40,6 +40,7 @@ const renderPill = async (options: { hasContent: boolean; newSessionDraftOpen: b
                 hasContent={options.hasContent}
                 isVSCode={false}
                 canAbort={options.canAbort ?? false}
+                canQueueFollowUp={options.canQueueFollowUp ?? options.canAbort ?? false}
                 footerIconButtonClass="icon-button"
                 iconSizeClass="icon-size"
                 sendIconSizeClass="send-icon-size"
@@ -81,6 +82,7 @@ describe('MobilePillComposer', () => {
 
         expect(markup).toContain('aria-label="Send message"');
         expect(markup).not.toContain('aria-label="Queue message"');
+        expect(markup).toContain('#oc-arrow-up');
     });
 
     test('a draft typed during a run makes the disc Send, which queues, with a bare Stop before it: a phone has no Escape', async () => {
@@ -88,6 +90,7 @@ describe('MobilePillComposer', () => {
 
         expect(markup).toContain('aria-label="Queue message"');
         expect(markup).not.toContain('aria-label="Send message"');
+        expect(markup).toContain('#oc-time');
         const mic = markup.indexOf('aria-label="Start dictation"');
         const stop = markup.indexOf('aria-label="Stop generating"');
         const queue = markup.indexOf('aria-label="Queue message"');
@@ -103,6 +106,12 @@ describe('MobilePillComposer', () => {
         expect(markup).toContain('aria-label="Send message"');
         expect(markup).not.toContain('aria-label="Queue message"');
         expect(markup).toContain('aria-label="Stop generating"');
+        expect(markup).toContain('#oc-arrow-up');
+    });
+
+    test('a running composer that cannot queue keeps the send arrow', async () => {
+        const markup = await renderPill({ hasContent: true, newSessionDraftOpen: false, canAbort: true, canQueueFollowUp: false });
+        expect(markup).toContain('#oc-arrow-up');
     });
 
     test('a run with an empty input shows Stop in the disc', async () => {

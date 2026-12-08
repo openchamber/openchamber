@@ -455,9 +455,12 @@ glyph in the muted text. Which glyph it shows:
   (`--status-error`) on the quiet disc (`data-idle`): a bright disc for the
   whole length of a run pulled the eye; the bare Stop shown beside
   Send (below) takes the same red square;
-- a turn running, input with content: Send again, taking the same path as
-  plain Enter under the follow-up setting: with Queue it queues and is
+- a turn running, input with content: the action takes the same path as
+  plain Enter under the follow-up setting: with Queue it shows the same
+  clock (`time`) as the queue row, queues the message and is
   labelled "Queue message", with Steer it steers into the running turn.
+  Steer, shell input, BTW, a waiting page and local or extension commands keep
+  the send arrow because the action does not queue there.
   Ctrl/Cmd+Enter sends now instead of the setting's choice, as it does for
   Enter.
 
@@ -2396,9 +2399,13 @@ The desktop model picker offers "Run on several models" right under Auto
 not a separate button: arrows and the pointer highlight it like Auto, and Enter
 runs it. On a new-session draft it turns the composer
 into parallel mode; elsewhere it opens a new draft in that mode with the typed
-text. The command palette and "Start new multi-run from this
-answer" reach the same mode through `useUIStore.requestParallelComposer`, which
-`useParallelComposer` consumes once. Mobile and BTW never enter it.
+text. The command palette, "Start new multi-run from this
+answer" and a saved plan's "Run on several models" reach the same mode through
+`useUIStore.requestParallelComposer`, which `useParallelComposer` consumes once.
+A request can ask for worktrees: the plan's run does, because the plan asks for
+one isolated attempt per model; a folder without git still drops them. The
+plan's request also names the plan, and a launch that created lanes links the
+first one to it. Mobile and BTW never enter it.
 
 The state lives in `parallel/useParallelComposer.ts`, local to `ChatInput`.
 The editor stays the one `ComposerEditor` and always shows the active variant's
@@ -2411,7 +2418,7 @@ lane) plus a summary button that opens the launch settings dialog: two fixed
 columns (where lanes work, base branch, setup | fusion, judge and its effort,
 prompt variants) where options that do not apply are disabled, not hidden, so
 the dialog keeps its size. Lanes share the project directory by default;
-worktrees are opt-in, and a tab row only
+worktrees are opt-in (on from the start for a plan's run), and a tab row only
 once there are two or more variants. Model pickers there render through a
 portal because the box clips its content; the footer drops the model button
 but keeps the agent picker (`ModelControls` with `agentOnly`), because every

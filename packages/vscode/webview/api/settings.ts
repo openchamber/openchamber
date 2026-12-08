@@ -25,7 +25,6 @@ export const createVSCodeSettingsAPI = (): SettingsAPI => ({
   },
 
   async restartOpenCode(): Promise<{ restarted: boolean }> {
-    await sendBridgeMessage('api:config/reload');
-    return { restarted: true };
+    return sendBridgeMessage<{ restarted: boolean }>('api:config/reload');
   },
 });

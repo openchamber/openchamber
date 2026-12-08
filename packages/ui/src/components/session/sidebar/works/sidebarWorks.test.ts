@@ -96,6 +96,12 @@ describe('sidebar works', () => {
       });
     });
 
+    test('a parent with more children than one call takes arguments still maps', () => {
+      const child = session('child', { parentID: 'parent' });
+      const many = buildSessionRootIndex([session('parent')], new Map([['parent', Array.from({ length: 1_000_000 }, () => child)]]));
+      expect(Object.fromEntries(many)).toEqual({ parent: 'parent', child: 'parent' });
+    });
+
     test('a root in work without a registered project stays hidden', () => {
       const index = buildSidebarWorkIndex([section]);
       const tracked = session('tracked', { ...outside, ...inWork });

@@ -2375,6 +2375,7 @@ describe('routeMessage skill invocation', () => {
       const stage = spyOn(opencodeClient, 'stageRevert').mockImplementation(async () => {
         started();
         await stageGate;
+        return { messageID: 'msg_boundary' };
       });
       try {
         const reverting = revertToMessage('session-command', 'msg_boundary');
@@ -3289,19 +3290,17 @@ describe('setSessionDirectory and the model list', () => {
     useSessionUIStore.setState({ currentSessionId: null, currentSessionDirectory: null });
   });
 
-  test('a session that never loaded the model list takes the new folder for it', () => {
-    useConfigStore.setState({ providersLoaded: false });
-    useSessionUIStore.getState().setSessionDirectory('session-a', '/projects/hortai');
-    expect(useDirectoryStore.getState().currentDirectory).toBe('/projects/hortai');
-    expect(useSessionUIStore.getState().currentSessionDirectory).toBe('/projects/hortai');
-  });
-
-  test('a loaded model list stays, and with it the model of the session', () => {
-    useConfigStore.setState({ providersLoaded: true });
-    useSessionUIStore.getState().setSessionDirectory('session-a', '/projects/hortai');
-    expect(useDirectoryStore.getState().currentDirectory).toBe('/projects/gone');
-    expect(useSessionUIStore.getState().currentSessionDirectory).toBe('/projects/hortai');
-  });
+  for (const providersLoaded of [false, true]) {
+    test(`[issue-7951] the app follows the open session to its new folder, model list ${providersLoaded ? 'loaded' : 'not loaded'}`, () => {
+      useConfigStore.setState({ providersLoaded });
+      useSessionUIStore.getState().setSessionDirectory('session-a', '/projects/hortai');
+      expect(useSessionUIStore.getState().currentSessionDirectory).toBe('/projects/hortai');
+      expect(useDirectoryStore.getState().currentDirectory).toBe('/projects/hortai');
+      expect(opencodeClient.getDirectory()).toBe('/projects/hortai');
+      // The folder the next launch starts in, so it does not go back to the one the session left.
+      expect(getDeferredSafeStorage().getItem('lastDirectory')).toBe('/projects/hortai');
+    });
+  }
 
   test('another session changes nothing', () => {
     useConfigStore.setState({ providersLoaded: false });

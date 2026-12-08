@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import http from 'node:http';
 
-import { configureOpenCodeCredentials, getProviderAuth, getStoredLogin, importStoredApiKey, openCodeCredentialSource, projectCredentialEntries, projectEnvironmentKeys, readLaunchEnvironment, readOpenCodeCredentials, readStoredApiKeys, renewStoredLogin } from './auth.js';
+import { configureOpenCodeCredentials, getProviderAuth, getStoredCredential, getStoredLogin, importStoredApiKey, openCodeCredentialSource, projectCredentialEntries, projectEnvironmentKeys, readLaunchEnvironment, readOpenCodeCredentials, readStoredApiKeys, renewStoredCredential, renewStoredLogin } from './auth.js';
 
 it('imports only stored keys and preserves the active OAuth login', async () => {
   const oauth = entry('openai', true, { type: 'oauth', methodID: 'device', refresh: 'fixture-refresh', access: 'fixture-access', expires: 0 });
@@ -387,5 +387,69 @@ describe('renewStoredLogin', () => {
     await expect(renewStoredLogin('openai', async () => ({}))).rejects.toThrow('not connected');
     configureOpenCodeCredentials({ list: async () => rows });
     await expect(renewStoredLogin('openai', async () => ({}))).rejects.toThrow('cannot write');
+  });
+
+  it('renewStoredCredential renews an inactive OAuth account by ID without activating it, preserves label, and handles concurrent OpenCode refreshes', async () => {
+    const secondary = {
+      id: 'cred_openai_secondary',
+      integrationID: 'openai',
+      label: 'Personal ChatGPT',
+      active: false,
+      value: { ...oauth, access: 'at-sec-old', refresh: 'rt-sec-old', expires: 1791500000000 },
+    };
+    rows.push(secondary);
+
+    const renewed = await renewStoredCredential('cred_openai_secondary', async (login) => {
+      expect(login.refresh).toBe('rt-sec-old');
+      return { access: 'at-sec-new', refresh: 'rt-sec-new', expires: 1791609900000, metadata: oauth.metadata };
+    });
+    expect(renewed).toEqual({
+      credentialID: 'cred_made_1',
+      login: { methodID: 'chatgpt-token-sharing', access: 'at-sec-new', expires: 1791609900000, metadata: oauth.metadata },
+    });
+    // Original active account stayed active; replacement kept activate: false and label.
+    expect(rows.find((row) => row.id === 'cred_openai_old')?.active).toBe(true);
+    expect(rows.find((row) => row.id === 'cred_made_1')).toEqual({
+      id: 'cred_made_1',
+      integrationID: 'openai',
+      label: 'Personal ChatGPT',
+      active: false,
+      value: { ...oauth, access: 'at-sec-new', refresh: 'rt-sec-new', expires: 1791609900000 },
+    });
+    expect(rows.find((row) => row.id === 'cred_openai_secondary')).toBeUndefined();
+
+    // Non-existent or API key credentials return null without writing.
+    await expect(getStoredCredential('missing')).resolves.toBeNull();
+    await expect(renewStoredCredential('missing', async () => { throw new Error('must not run'); })).resolves.toBeNull();
+
+    // Meanwhile refresh wins and drops exchanged tokens.
+    const meanwhileResult = await renewStoredCredential('cred_openai_old', async () => {
+      rows[0] = { ...rows[0], value: { ...oauth, access: 'at-opencode-won', refresh: 'rt-opencode-won', expires: 1791699900000 } };
+      return { access: 'at-stale', refresh: 'rt-stale', expires: 1791603600000 };
+    });
+    expect(meanwhileResult).toEqual({
+      credentialID: 'cred_openai_old',
+      login: { methodID: 'chatgpt-token-sharing', access: 'at-opencode-won', expires: 1791699900000, metadata: oauth.metadata },
+    });
+
+    // Concurrent renewStoredLogin and renewStoredCredential on the same active row share one exchange,
+    // and a concurrent label rename during the exchange is preserved on the replacement row.
+    let exchangeCount = 0;
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    const sharedExchange = async () => {
+      exchangeCount += 1;
+      await gate;
+      rows[0] = { ...rows[0], label: 'Renamed Work ChatGPT' };
+      return { access: 'at-shared', refresh: 'rt-shared', expires: 1791799900000, metadata: oauth.metadata };
+    };
+    const p1 = renewStoredCredential('cred_openai_old', sharedExchange);
+    const p2 = renewStoredLogin('openai', sharedExchange);
+    release();
+    const [r1, r2] = await Promise.all([p1, p2]);
+    expect(exchangeCount).toBe(1);
+    expect(r1?.login.access).toBe('at-shared');
+    expect(r2?.access).toBe('at-shared');
+    expect(rows.find((row) => row.id === r1?.credentialID)?.label).toBe('Renamed Work ChatGPT');
   });
 });

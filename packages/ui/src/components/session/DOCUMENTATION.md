@@ -44,6 +44,8 @@ own their contracts in `project-context/DOCUMENTATION.md` and
 - VS Code adds workspace folders through its host and offers no clone or OpenCode
   import entry. Mobile sheets keep the shared overlay width and avoid autofocus
   that would cover the folder list with the keyboard.
+- VS Code session-tabs mode passes the chosen workspace, folder and lead draft
+  intent from the sidebar to the editor that will own the draft.
 - Forks inside an isolated space stay there because a host worktree contains none
   of the space's changes. Goal and review loops require the OpenChamber server,
   so VS Code only displays their state.

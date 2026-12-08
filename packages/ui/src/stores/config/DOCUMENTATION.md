@@ -22,6 +22,10 @@ the OpenCode client owns transport and wire-to-domain conversion.
   resolved defaults. A failed load preserves the previous catalog.
 - Persistence keeps the existing `config-store` key, version, runtime check and
   selection-only snapshots. Catalog persistence stays in `../configCatalogCache.ts`.
+- Startup fails only for a problem of the server or OpenCode. An agent load that
+  fails for a reason owned by the opened folder (invalid project config, a folder
+  awaiting trust, a missing folder, a worktree whose setup failed) completes
+  startup, and that reason is shown for the folder.
 
 ## Decisions
 

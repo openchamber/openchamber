@@ -181,6 +181,15 @@ export const UsagePage: React.FC = () => {
   }
   if (machine && !online) return null;
 
+  const providerNotConfigured = (
+    <>
+      <p className="typography-ui-label font-medium text-[var(--status-warning)]">{t('settings.usage.page.state.providerNotConfiguredTitle')}</p>
+      <p className="typography-meta text-[var(--status-warning)]/80 mt-1">
+        {t('settings.usage.page.state.providerNotConfiguredDescription')}
+      </p>
+    </>
+  );
+
   if (!selectedProviderId) {
     return (
         <div className="flex h-full items-center justify-center text-muted-foreground">
@@ -243,17 +252,9 @@ export const UsagePage: React.FC = () => {
               <p dir="auto" className="typography-meta text-[var(--status-warning)] mt-1">{t('settings.usage.page.state.setUpOnMachine', { machine: machineName ?? machine })}</p>
             </>
           ) : selectedProviderId === 'claude' ? (
-            <>
-              <p className="typography-ui-label font-medium text-[var(--status-warning)]">{t('settings.usage.page.state.claudeSignedOutTitle')}</p>
-              <ClaudeCodeSignIn onSignedIn={() => void fetchProviderQuota('claude')} />
-            </>
+            <ClaudeCodeSignIn onSignedIn={() => void fetchProviderQuota('claude')} notConnected={providerNotConfigured} />
           ) : (
-            <>
-              <p className="typography-ui-label font-medium text-[var(--status-warning)]">{t('settings.usage.page.state.providerNotConfiguredTitle')}</p>
-              <p className="typography-meta text-[var(--status-warning)]/80 mt-1">
-                {t('settings.usage.page.state.providerNotConfiguredDescription')}
-              </p>
-            </>
+            providerNotConfigured
           )}
         </div>
       )}

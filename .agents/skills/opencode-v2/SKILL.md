@@ -77,8 +77,13 @@ the workaround goes and the record comes from OpenCode.
   `archive-store.js` entries to OpenCode after start
   (`packages/web/server/lib/opencode/DOCUMENTATION.md`, session archive state).
 - **1.x sessions created after the one-shot migration**:
-  `v1-migration-topup.js` rewinds the migration cursor before a managed start,
-  only when no revisited session has 2.x activity.
+  `v1-migration-topup.ts` runs before a managed start. It builds a temporary
+  copy of the database holding only the 1.x sessions with no 2.x copy that
+  1.x changed after the migration, lets the OpenCode about to start import
+  that copy, and adds the rows it wrote to the real database. OpenCode's
+  import rewrites every session it walks, so it never sees one already in
+  2.x. The bundled server carries the Bun build of that import, since the
+  Node build makes it a no-op (`packages/web/opencode-server/DOCUMENTATION.md`).
 - **Error bodies**: the generated client drops the body of an HTTP status a
   route does not declare, so session update/delete/archive report the status
   without OpenCode's message or log `ref`.
@@ -96,7 +101,7 @@ mutations; built-in provider plugins setting
 attribution headers only when the client has not set its own, so a client can
 name itself to a provider (today some plugins overwrite provider-level
 headers). Dropped: an import route for missing 1.x
-sessions (the top-up workaround is enough); `agent.list` waiting for plugin
+sessions (the top-up imports them on a copy of the database); `agent.list` waiting for plugin
 activation (2.4.0 made every route answer at once, and waiting is the
 client's job). Check the newest tag before re-asking.
 

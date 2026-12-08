@@ -73,7 +73,8 @@ Auto. There is no env gate — the feature shipped dark behind
   classifier as OpenCode named it, metadata included.
 - `safety-rules.ts` — rules that answer before any classifier: merging a pull
   or merge request always asks, in a shell command, an automation's program
-  or a tool named for it.
+  or a tool named for it. The hook sends only what OpenCode's rules ask about,
+  so a merge the rules allow runs without reaching this rule.
 - `routes.ts` — `/api/routing` (GET, PUT), `/api/routing/token` (PUT, DELETE),
   `/api/routing/classifier` (PUT), `/api/routing/classifier/custom` (PUT,
   DELETE), `/api/routing/classifier/gemini` (PUT, DELETE: the Gemini key),
@@ -132,7 +133,8 @@ Auto. There is no env gate — the feature shipped dark behind
   `legacySafetyNetEnabled`, when the stored session modes move into session
   metadata. `safetyNet.threshold` still applies.
 - `evaluateHookPermission` answers the `permission.evaluate` hook
-  (`../permission-auto-accept/hook.ts`), where no request id exists yet. It
+  (`../permission-auto-accept/hook.ts`) for an action OpenCode's rules ask
+  about, where no request id exists yet. It
   reads the tool call the event's `source` names from its message
   (`GET /api/session/:id/message/:messageID`, the call is `running` with its
   full input while the hook waits) and judges that input, so Jev reads the
@@ -258,7 +260,7 @@ work; letting finished work influence a follow-up's category sends simple
 follow-ups to the fallback through low-confidence answers. Warm-context cost
 belongs to cache preservation and leaves classification unchanged.
 
-### Why a merge always asks, before any classifier
+### Why an asked merge always asks, before any classifier
 
 A merge without a question is the costly mistake for every user. The local
 safety model learned from rules where GitHub work inside the task runs
@@ -268,6 +270,11 @@ matches `gh pr merge`, `glab mr merge`, `hub merge` and the merge endpoints
 of `gh api`, with global flags before the subcommand (`gh -R owner/repo pr
 merge`), behind a path (`/usr/local/bin/gh`) and inside a quoted
 `sh -c` string, plus MCP tools named after merging a pull or merge request.
+The rule sees only what the rules ask about: a merge the rules allow runs
+without the safety net, like any allowed action
+(`../permission-auto-accept/DOCUMENTATION.md`, *Why Safety judges only what
+the rules ask about*). Catching an allowed merge would mean sending every
+allowed shell command to the server.
 
 ### Why the safety question asks for consent and not destructiveness
 

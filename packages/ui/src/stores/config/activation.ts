@@ -19,15 +19,22 @@ export const createDirectoryActivation: ConfigSlice<'activateDirectory'> = (set,
 
         set((state) => {
             const snapshot = state.directoryScoped[directoryKey];
-            const carryManualModel = options?.preserveManualModel && state.activeDirectoryKey !== directoryKey
-                && sharesModelCatalog(fromDirectoryKey(state.activeDirectoryKey), configDirectory)
-                && state.selectionSource === 'manual' && Boolean(state.currentProviderId && state.currentModelId);
+            const leavesDirectory = state.activeDirectoryKey !== directoryKey;
+            const hasModel = Boolean(state.currentProviderId && state.currentModelId);
+            const sameCatalog = sharesModelCatalog(fromDirectoryKey(state.activeDirectoryKey), configDirectory);
+            const keepSelection = Boolean(options?.keepSelection) && leavesDirectory && sameCatalog && hasModel;
+            const carryManualModel = keepSelection
+                || (options?.preserveManualModel && leavesDirectory && sameCatalog && state.selectionSource === 'manual' && hasModel);
             const manualModel = carryManualModel ? {
                 currentProviderId: state.currentProviderId,
                 currentModelId: state.currentModelId,
                 currentVariant: state.currentVariant,
                 currentVariantSelection: state.currentVariantSelection,
                 selectionSource: 'manual' as const,
+            } : null;
+            const keptAgent = keepSelection ? {
+                currentAgentName: state.currentAgentName,
+                agentSelectionSource: state.currentAgentName ? 'manual' as const : state.agentSelectionSource,
             } : null;
             const carriedOverride = !manualModel && options?.preserveManualModel
                 && state.activeDirectoryKey !== directoryKey
@@ -50,7 +57,7 @@ export const createDirectoryActivation: ConfigSlice<'activateDirectory'> = (set,
                     activeDirectoryKey: directoryKey,
                     directoryScoped: carried ? {
                         ...state.directoryScoped,
-                        [directoryKey]: { ...snapshot, ...carried },
+                        [directoryKey]: { ...snapshot, ...carried, ...keptAgent },
                     } : state.directoryScoped,
                     providers: snapshot.providers,
                     agents: snapshot.agents,
@@ -60,14 +67,14 @@ export const createDirectoryActivation: ConfigSlice<'activateDirectory'> = (set,
                     currentModelId: manualModel?.currentModelId ?? snapshot.currentModelId,
                     currentVariant: carried ? carried.currentVariant : snapshot.currentVariant,
                     currentVariantSelection: carried?.currentVariantSelection ?? snapshot.currentVariantSelection ?? { override: undefined, inherited: snapshot.currentVariant },
-                    currentAgentName: snapshot.currentAgentName,
+                    currentAgentName: keptAgent ? keptAgent.currentAgentName : snapshot.currentAgentName,
                     selectedProviderId: snapshot.selectedProviderId,
                     agentModelSelections: snapshot.agentModelSelections,
                     defaultProviders: snapshot.defaultProviders,
                     opencodeDefaultAgent: snapshot.opencodeDefaultAgent,
                     opencodeDefaultModel: snapshot.opencodeDefaultModel,
                     selectionSource: manualModel?.selectionSource ?? snapshot.selectionSource ?? "auto",
-                    agentSelectionSource: snapshot.agentSelectionSource ?? "auto",
+                    agentSelectionSource: keptAgent?.agentSelectionSource ?? snapshot.agentSelectionSource ?? "auto",
                 };
             }
 
@@ -78,7 +85,7 @@ export const createDirectoryActivation: ConfigSlice<'activateDirectory'> = (set,
                     [directoryKey]: {
                         providers: [], agents: [], agentModelSelections: {}, defaultProviders: {},
                         selectedProviderId: '', currentAgentName: undefined,
-                        currentProviderId: '', currentModelId: '', ...carried,
+                        currentProviderId: '', currentModelId: '', ...carried, ...keptAgent,
                     },
                 } : state.directoryScoped,
                 providers: [],
@@ -89,14 +96,14 @@ export const createDirectoryActivation: ConfigSlice<'activateDirectory'> = (set,
                 currentModelId: manualModel?.currentModelId ?? "",
                 currentVariant: carried?.currentVariant,
                 currentVariantSelection: carried?.currentVariantSelection ?? { override: undefined, inherited: undefined },
-                currentAgentName: undefined,
+                currentAgentName: keptAgent?.currentAgentName,
                 selectedProviderId: "",
                 agentModelSelections: {},
                 defaultProviders: {},
                 opencodeDefaultAgent: undefined,
                 opencodeDefaultModel: undefined,
                 selectionSource: manualModel?.selectionSource ?? "auto",
-                agentSelectionSource: "auto",
+                agentSelectionSource: keptAgent?.agentSelectionSource ?? "auto",
             };
         });
 

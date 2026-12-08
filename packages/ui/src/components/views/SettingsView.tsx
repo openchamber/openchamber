@@ -81,6 +81,7 @@ import {
   type SettingsPageMeta,
 } from '@/lib/settings/metadata';
 import { buildSettingsSearchResults, type SettingsSearchResult } from '@/lib/settings/search';
+import { findSettingsSearchAnchor } from '@/lib/settings/search-notifications';
 import { useTrackerDescriptors } from '@/lib/trackers/registry';
 import { useSourceControlProviders } from '@/lib/source-control/providers/registry';
 import { acknowledgeNewSettingPage, getNewSettingPages } from '@/lib/settings/newSettings';
@@ -536,10 +537,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
       if (cancelled) {
         return;
       }
-      const escapedId = globalThis.CSS?.escape
-        ? globalThis.CSS.escape(targetId)
-        : targetId.replace(/[^a-zA-Z0-9_-]/g, '\\$&');
-      const target = containerRef.current?.querySelector<HTMLElement>(`[data-settings-item="${escapedId}"]`);
+      const target = findSettingsSearchAnchor(containerRef.current, targetId);
       if (!target) {
         attempts += 1;
         if (attempts < PENDING_ITEM_MAX_FRAMES) frame = window.requestAnimationFrame(reveal);

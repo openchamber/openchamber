@@ -29,7 +29,6 @@ type Props = {
   metaLineLead?: React.ReactNode;
   leadToggle?: React.ReactNode;
   leadIconClassName?: string;
-  leadMaskClassName?: string;
   leadIcon?: React.ReactNode;
   statusDot: React.ReactNode;
   pinnedMarker: React.ReactNode;
@@ -114,7 +113,6 @@ export const SessionTimelineRowBody: React.FC<Props> = ({
   metaLineLead = null,
   leadToggle = null,
   leadIconClassName,
-  leadMaskClassName,
   leadIcon: leadIconOverride = null,
   statusDot,
   pinnedMarker,
@@ -156,19 +154,14 @@ export const SessionTimelineRowBody: React.FC<Props> = ({
     : leadIconOverride ?? (machineLead
       ? <RowMarkTooltip label={machineLead.label}><span className="inline-flex size-3 flex-shrink-0 items-center justify-center">{spaceIcon}</span></RowMarkTooltip>
       : !metaLineLead && branchLabel ? spaceIcon : null);
-  const maskedLead = Boolean(leadToggle && !leadIcon && leadMaskClassName);
-  const branchText = (
-    <span className={cn('min-w-0 truncate typography-micro text-muted-foreground', maskedLead && leadMaskClassName)}>{branchLabel}</span>
-  );
+  const branchText = <span className="min-w-0 truncate typography-micro text-muted-foreground">{branchLabel}</span>;
   const placeBeforeBranch = project && !machineMark ? spaceIcon : null;
   const branchLine = metaLineLead ?? (branchLabel ? <>{placeBeforeBranch}{branchText}</> : null);
-  const leadSlot = leadToggle && (leadIcon || !maskedLead) ? (
+  const leadSlot = leadToggle ? (
     <span className="relative inline-flex size-3 flex-shrink-0 items-center justify-center">
       {leadIcon ? <span className={cn('inline-flex', leadIconClassName)}>{leadIcon}</span> : null}
       {leadToggle}
     </span>
-  ) : maskedLead ? (
-    <span className="absolute inset-y-0 start-0 z-10 inline-flex w-3 items-center justify-center">{leadToggle}</span>
   ) : leadIcon;
   const titleLine = (
     <div dir="auto" className={cn('oc-ui-start-align min-w-0 flex-1 truncate typography-ui-label font-normal', titleMark && !compact && '[--oc-actions-inset:1rem]', actionsMaskClass, titleClassName)}>{title}</div>

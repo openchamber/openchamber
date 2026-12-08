@@ -167,7 +167,7 @@ No credentials, device names or application contents are added to diagnostics.
 Pairing-payload transport candidates are a snapshot: when DHCP hands the host
 machine a new LAN address, a device's saved direct candidate goes stale and the
 device silently degrades to relay-only. To recover, an already-paired client can
-call `GET /api/client-auth/connection/candidates` (UI session or client bearer;
+call `GET /api/client-auth/connection/candidates` (UI session, tunnel session or client bearer;
 registered with the auth/access routes) over any live transport — including
 through the tunnel — to learn the server's **current** LAN URLs plus the relay
 candidate, and update its saved candidate set (mobile: `mobileConnections.ts`;

@@ -323,6 +323,7 @@ export const registerOpenChamberRoutes = (app: Application, dependencies: OpenCh
         checkForUpdates,
         getUpdateCommand,
         detectPackageManagerDetails,
+        getNpmUpdatePermissionError,
         isUnmanagedInstall,
       } = await import('../package-manager.js');
 
@@ -346,10 +347,19 @@ export const registerOpenChamberRoutes = (app: Application, dependencies: OpenCh
         });
       }
 
-      fs.rmSync(failedMarkPath, { force: true });
-
       const pmDetails = detectPackageManagerDetails();
       const pm = pmDetails.packageManager;
+      const permissionError = getNpmUpdatePermissionError(pm);
+      if (permissionError) {
+        return res.status(409).json({
+          code: 'UPDATE_NPM_PERMISSION_DENIED',
+          directory: permissionError.directory,
+          error: permissionError.message,
+        });
+      }
+
+      fs.rmSync(failedMarkPath, { force: true });
+
       const updateCmd = getUpdateCommand(pm, { targetVersion: updateInfo.version });
       const isContainer =
         fs.existsSync('/.dockerenv') ||

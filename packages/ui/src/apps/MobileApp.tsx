@@ -122,14 +122,13 @@ import {
 import { ReceivedPagePanel } from '@/components/chat/sharePages/received/ReceivedPagePanel';
 import { focusChatInput } from '@/components/chat/composer/editor/dom';
 import { isSharedPagesSurfaceShown } from '@/components/chat/sharePages/sharedPagesShown';
+import { LazyPluginPane } from '@/components/layout/LazyPluginPane';
 
 type MobileAppProps = {
   apis: RuntimeAPIs;
 };
 
 const NATIVE_RESUME_SYNC_EVENT_THROTTLE_MS = 1_000;
-
-const PluginPane = React.lazy(() => import('@/components/layout/PluginPane').then((module) => ({ default: module.PluginPane })));
 
 type MobileSurface = 'archive' | 'board' | 'overview' | 'instances' | 'scheduled' | 'settings' | 'update' | 'usage';
 
@@ -668,7 +667,7 @@ const MobileShell: React.FC<{
           >
             <ErrorBoundary>
               <React.Suspense fallback={null}>
-                <PluginPane key={guestPage.id} mode={pluginModeFromId(guestPage.id)} surface="page" />
+                <LazyPluginPane key={guestPage.id} mode={pluginModeFromId(guestPage.id)} surface="page" />
               </React.Suspense>
             </ErrorBoundary>
           </MobileFullscreenSurface>

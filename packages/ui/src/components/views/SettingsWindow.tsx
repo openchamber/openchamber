@@ -4,6 +4,7 @@ import { cn } from '@/lib/utils';
 import { useI18n } from '@/lib/i18n';
 import { registerCloseTabTarget } from '@/lib/closeTabTarget';
 import { SettingsView } from './SettingsView';
+import { useSettingsOverlayContainer } from './settingsOverlayContainer';
 
 interface SettingsWindowProps {
   open: boolean;
@@ -14,6 +15,7 @@ export const SettingsWindow: React.FC<SettingsWindowProps> = ({ open, onOpenChan
   const { t } = useI18n();
   const descriptionId = React.useId();
   const popupRef = React.useRef<HTMLDivElement>(null);
+  const container = useSettingsOverlayContainer((state) => state.container);
   const focusSettingsSearch = React.useCallback(() => {
     const popup = popupRef.current;
     return popup?.querySelector<HTMLElement>('[data-settings-search]') ?? popup ?? true;
@@ -44,8 +46,11 @@ export const SettingsWindow: React.FC<SettingsWindowProps> = ({ open, onOpenChan
         if (!next && hasOpenFloatingMenu()) return;
         onOpenChange(next);
       }}
+      onOpenChangeComplete={(next) => {
+        if (!next) useSettingsOverlayContainer.setState({ container: null });
+      }}
     >
-      <Dialog.Portal>
+      <Dialog.Portal container={container ?? undefined}>
         <Dialog.Backdrop
           className={cn(
             'oc-glass-backdrop fixed inset-0 z-50 bg-surface-overlay/60',

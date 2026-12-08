@@ -22,6 +22,7 @@ import { updateDialogCanaryI18n } from './update-dialog-canary.i18n'; import { u
 import { aboutReleaseNotesI18n } from './about-release-notes.i18n';
 import { themePackageI18n } from './theme-package.i18n';
 import { connectionUnavailableI18n } from './connection-unavailable.i18n';
+import { partLoadFailedI18n } from './part-load-failed.i18n';
 import { updateCheckErrorsI18n } from './update-check-errors.i18n';
 import { secretRequestI18n } from './secret-request.i18n';
 import { questionsInChatI18n } from './questions-in-chat.i18n';
@@ -262,6 +263,7 @@ export const dict: Record<I18nKey, string> = {
   ...aboutReleaseNotesI18n['pt-BR'],
   ...themePackageI18n['pt-BR'],
   ...connectionUnavailableI18n['pt-BR'],
+  ...partLoadFailedI18n['pt-BR'],
   ...updateCheckErrorsI18n['pt-BR'],
   ...secretRequestI18n['pt-BR'],
   ...questionsInChatI18n['pt-BR'],
@@ -1964,6 +1966,7 @@ export const dict: Record<I18nKey, string> = {
   "planView.actions.implement": "Implementar",
   "planView.actions.sendToNewSession": "Enviar a nova sessão",
   "planView.actions.sendToNewWorktreeSession": "Enviar a nova sessão de worktree",
+  "planView.actions.runOnSeveralModels": "Executar em vários modelos",
   "planView.actions.copyPlanContents": "Copiar conteúdo do plano",
   "planView.state.loading": "Carregando...",
   "diffView.binary.unavailable": "O conteúdo deste arquivo não pode ser visualizado.",
@@ -3543,6 +3546,8 @@ export const dict: Record<I18nKey, string> = {
   "updateDialog.status.waitingForServer": "Aguardando o servidor...",
   "updateDialog.status.autoReloadHint": "A página será recarregada automaticamente quando a atualização terminar.",
   "updateDialog.fallback.updateViaTerminal": "Ou atualize pelo terminal:",
+  "updateDialog.fallback.runAsRoot": "Execute no servidor como root:",
+  "updateDialog.error.npmPermissionDenied": "Não é possível gravar em {directory}.",
   "updateDialog.desktopHostInstall": "OpenChamber {version} está disponível. Atualize no computador em que ele roda.",
   "updateDialog.openCodeTooOld": "O OpenChamber {version} precisa do OpenCode {required}. Este servidor tem a {current}. Atualize o OpenCode primeiro.",
   "updateDialog.actions.copyCommand": "Copiar comando",

@@ -63,9 +63,15 @@ function Application() {
   return <main>Application mounted</main>;
 }
 
-const render = () => act(async () => {
-  root.render(<I18nProvider><OpenCodeCompatibilityGate><Application /></OpenCodeCompatibilityGate></I18nProvider>);
+const render = (subscribeForRecheck?: React.ComponentProps<typeof OpenCodeCompatibilityGate>['subscribeForRecheck']) => act(async () => {
+  root.render(<I18nProvider><OpenCodeCompatibilityGate subscribeForRecheck={subscribeForRecheck}><Application /></OpenCodeCompatibilityGate></I18nProvider>);
 });
+
+const subscribeToConnection = (recheck: () => void) => {
+  window.addEventListener('connectionChanged', recheck);
+  return () => window.removeEventListener('connectionChanged', recheck);
+};
+const changeConnection = () => act(async () => { window.dispatchEvent(new window.Event('connectionChanged')); });
 
 test('v1 recovery replaces the application once the check confirms an incompatible OpenCode', async () => {
   const splash = document.createElement('div');
@@ -125,11 +131,17 @@ test('turning the gate on checks the new server without remounting the applicati
   expect(host.textContent).toContain('Application mounted');
 });
 
-test('an unavailable compatibility endpoint leaves the existing connection recovery in charge', async () => {
+test('an unavailable endpoint leaves connection recovery in charge until it reports a new connection', async () => {
   respond = async () => new Response(null, { status: 503 });
-  await render();
+  await render(subscribeToConnection);
   expect(mounts).toBe(1);
   expect(host.textContent).not.toContain('OpenCode v2 required');
+  respond = async () => version('1.18.30');
+  await changeConnection();
+  expect(host.textContent).toContain('OpenCode v2 required');
+  respond = async () => version('2.4.5');
+  await changeConnection();
+  expect(host.textContent).toContain('Application mounted');
 });
 
 test('reconnect returns confirmed v1 without restarting, then uses the existing reload route after installation', async () => {
@@ -230,13 +242,14 @@ test('failed or unavailable checks preserve known v1; a successful v1 check clea
 test('checking again with v2 reloads only after the restart completes', async () => {
   let reloads = 0;
   Object.defineProperty(window.location, 'reload', { configurable: true, value: () => { reloads += 1; } });
-  await render();
+  await render(subscribeToConnection);
   let complete: (response: Response) => void = () => { throw new Error('Missing restart request'); };
   respond = async () => requests.at(-1)?.includes('/compatibility') ? version('2.0.14') : new Promise<Response>(resolve => { complete = resolve; });
   await checkAgain();
   expect(requests.at(-1)).toContain('/api/config/reload');
   expect(reloads).toBe(0);
   expect(host.textContent).not.toContain('Application mounted');
+  await changeConnection();
   await act(async () => complete(Response.json({ success: true })));
   expect(reloads).toBe(1);
 });

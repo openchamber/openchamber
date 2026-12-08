@@ -165,8 +165,7 @@ function collectTurns(messages: AssistMessage[]) {
       const text = [...attached.map((entry) => entry.text), message.text].filter(Boolean).join('\n\n');
       const authored = [...attached.map((entry) => entry.authored), message.authored].filter(Boolean).join('\n\n');
       attached = [];
-      if (!text) continue;
-      active = { user: { ...message, text, authored }, assistant: null, complete: false, changedFiles: null, activity: [] };
+      active = { user: { ...message, text: text || '[No text in user message]', authored }, assistant: null, complete: false, changedFiles: null, activity: [] };
       turns.push(active);
       continue;
     }

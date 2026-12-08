@@ -47,11 +47,11 @@ export const IntegrationCatalogCard: React.FC<IntegrationCatalogCardProps> = ({
         <div className="oc-tile-inset flex size-10 shrink-0 items-center justify-center rounded-[10px]">
           {logo}
         </div>
-        <div className="min-w-0 flex-1">
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <div className="truncate text-sm font-semibold text-foreground">{name}</div>
           <p
             className={cn(
-              'mt-0.5 truncate text-xs leading-snug text-muted-foreground',
+              'oc-truncate text-xs leading-snug text-muted-foreground',
               !keepDescriptionWhenNarrow && 'hidden @md:block',
             )}
           >

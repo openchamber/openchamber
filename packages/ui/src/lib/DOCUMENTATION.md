@@ -1,5 +1,9 @@
 # Hosted surface selection
 
+The VS Code host stamps its sidebar or editor role and session-tabs setting in
+the bootstrap. Restored session tabs carry a validated session id or draft
+target. The host uses the same draft schema for sidebar requests and restoration.
+
 ## Ownership
 
 `runtimeSurface.ts` owns the choice between the mobile and desktop app shells in a hosted browser. It stamps the answer on `window` at boot, and every `isMobileSurfaceRuntime()` caller reads that answer. Capacitor, Electron and VS Code have fixed surfaces and skip the heuristic. The live tablet layout inside the mobile shell belongs to `useTabletLayout` in `device.ts`.
@@ -9,6 +13,7 @@
 - An explicit stamp or `?surface=` override wins over the heuristic, and an override stops the resize watcher.
 - Rotating a phone never changes its surface, so it never reloads the document.
 - Tablets and fine-pointer touch desktops follow the viewport width: a coarse-pointer tablet is mobile up to 768 CSS px wide, so rotating it can still reload into the other shell.
+- Hover styles follow the device class `device.ts` puts on the root. Under `device-desktop` an element under the pointer gets them whatever the browser reports; under `device-mobile`, `device-tablet` or no class they need `@media (hover: hover)` (the `hover` variant in `index.css`). A hover rule written by hand in a stylesheet carries the same two conditions.
 
 ## Decisions
 
@@ -23,6 +28,10 @@ A rotated phone's viewport and `screen.width` both report the long side, so a wi
 ### Why the short-side rule reads only `(pointer: coarse)` and not the wider touch check
 
 `hover: none` and touch points also match touch laptops driven by a mouse. On those the short side would keep the mobile shell at full width, so they stay on the viewport width rule.
+
+### Why hover styles on desktop follow `:hover` and not only `@media (hover: hover)`
+
+Tailwind puts every `hover:` style behind `@media (hover: hover)`, and Chromium on Windows answers `hover: none` on a touch-first machine while a mouse is hovering. The desktop layout was already chosen for that machine, yet every control a row reveals on hover stayed invisible, with its tooltip still opening. The media check alone stays for phones and tablets, where a tap would otherwise leave the hover style stuck on the tapped control.
 
 # OpenChamber control stream
 
@@ -46,17 +55,23 @@ HMR can serve the UI and API from different origins while its local proxy URL to
 
 ## Ownership
 
-`chunkLoadRecovery.ts` owns import retries and recovery navigation; callers own their fallback.
+`chunkLoadRecovery.ts` owns import retries and the signal that a part of the app failed to load. `usePartLoadFailedNotice` turns that signal into the notice in the main window, the mobile app and the mini chat; callers of `importWithChunkRecovery` own their fallback.
 
 ## Invariants
 
-Imports retry once by default. Browser failures can reload; VS Code never navigates. `reloadOnFailure: false` preserves retries and errors while leaving navigation to the caller.
+- Every on-demand view goes through `lazyWithChunkRecovery`. The exceptions are the file previews in `views/files/view/LazyFileArtifacts.tsx` (see `views/files/DOCUMENTATION.md`) and the dev-only motion panel.
+- An import retries once. When it still fails with a missing-file error, the page is never reloaded: the user gets one notice with a Reload button, and a lazy view renders nothing, so the screen around it and any unsaved text stay. Other errors still reach the nearest error boundary.
+- VS Code shows no notice and its lazy views keep throwing: its webview inlines dynamic imports and cannot reload.
 
 ## Decisions
 
-### Why detached work can opt out of recovery navigation
+### Why a notice and not an automatic reload
 
-Image capture still needs the page after its source fallback succeeds, so detached loading preserves the page. Screen recovery stays unchanged.
+A tab left open across a server update asks for files the new build no longer has. Reloading by itself dropped whatever lived only in memory, such as an unsent question or a file edit before its autosave. The notice lets the user save first and reload when ready. Startup imports in `packages/web/src/*main.tsx` go through `importAtStartup` and do not reload either: before the app mounts there is no notice to show, so a missing file replaces the page with "OpenChamber didn't load" and a Reload button, in the stored language (`i18n/bootstrap.ts`). The entrypoints run through `startApp`, which logs a failed start once and leaves no unhandled rejection. A page left blank told the user nothing, and an automatic reload loops while the server is down.
+
+### Why a failed lazy view renders nothing
+
+Throwing sent the failure to the nearest error boundary, which on the phone is the whole drawer and on the desktop the whole window. Rendering nothing keeps the rest of the screen, and the notice says what to do. `React.lazy` keeps the result, so the view stays empty until the reload. An extension's chat block and its Work Status section have their own error line in place, so they load through `LazyPluginPaneWithOwnFallback`: it raises the same notice and still throws to that line.
 
 # Markdown plain-text projection
 

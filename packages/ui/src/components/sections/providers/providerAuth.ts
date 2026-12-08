@@ -10,6 +10,7 @@ import { z } from 'zod';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { isCapacitorApp } from '@/lib/platform';
 import type { Provider } from '@/lib/opencode/model';
+import { runtimeFetch } from '@/lib/runtime-fetch';
 
 export type CredentialConnection = Extract<ConnectionInfo, { type: 'credential' }>;
 
@@ -173,3 +174,46 @@ export function providerPageSections(input: {
     models: known || input.sources === 'failed',
   };
 }
+
+const accountRenewResponseSchema = z.discriminatedUnion('status', [
+  z.object({
+    status: z.literal('renewed'),
+    credentialID: z.string().min(1),
+    expires: z.number(),
+    methodID: z.string().min(1),
+  }),
+  z.object({
+    status: z.literal('needs_signin'),
+    methodID: z.string().min(1),
+  }),
+  z.object({
+    status: z.literal('unsupported'),
+    methodID: z.string().min(1),
+  }),
+  z.object({
+    status: z.literal('not_found'),
+  }),
+  z.object({
+    status: z.literal('failed'),
+    methodID: z.string().optional(),
+  }),
+]);
+
+type AccountRenewResult = z.infer<typeof accountRenewResponseSchema>;
+
+export type AccountRenewState =
+  | { status: 'renewed'; expires?: number }
+  | { status: 'needs_signin'; methodID?: string }
+  | { status: 'unsupported'; methodID?: string }
+  | { status: 'failed' };
+
+export const renewProviderAccount = async (credentialId: string): Promise<AccountRenewResult> => {
+  const response = await runtimeFetch(`/api/provider/accounts/${encodeURIComponent(credentialId)}/renew`, {
+    method: 'POST',
+    headers: { Accept: 'application/json' },
+  });
+  if (!response.ok) return { status: 'failed' };
+  const raw: unknown = await response.json().catch(() => null);
+  const parsed = accountRenewResponseSchema.safeParse(raw);
+  return parsed.success ? parsed.data : { status: 'failed' };
+};

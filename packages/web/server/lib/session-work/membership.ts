@@ -24,10 +24,11 @@ export const createWorkMembership = ({ chatRoots = [] }: { chatRoots?: string[] 
     return resolvedChatRoots.some((root) => resolved === root || resolved.startsWith(`${root}${path.sep}`));
   };
 
-  const canBeInWork = (session: WorkSession | null | undefined) => !!session
+  const canClassify = (session: WorkSession | null | undefined) => !!session
     && !sessionParentId(session)
-    && !isChatDirectory(sessionDirectory(session))
     && !notWorkSessionSchema.safeParse(session.metadata).success;
+  const canBeInWork = (session: WorkSession | null | undefined) => canClassify(session)
+    && !isChatDirectory(sessionDirectory(session));
 
   const isInWork = (session: WorkSession | null | undefined, pinnedInWork: boolean) => !!session
     && !sessionParentId(session)
@@ -41,5 +42,5 @@ export const createWorkMembership = ({ chatRoots = [] }: { chatRoots?: string[] 
     return isInWork(session, pinnedInWork) && suggestedAt !== undefined && suggestedAt >= (session?.time?.idle ?? 0);
   };
 
-  return { isChatDirectory, canBeInWork, isInWork, isDoneSuggested };
+  return { isChatDirectory, canBeInWork, canClassify, isInWork, isDoneSuggested };
 };

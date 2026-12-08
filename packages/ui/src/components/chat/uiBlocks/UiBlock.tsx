@@ -90,7 +90,7 @@ const display = (value: string | number) => {
 function Markdown({ source, className }: { source?: string; className?: string }) {
   const presentation = React.useContext(MarkdownPresentationContext);
   if (presentation?.purpose === 'image') {
-    return source ? <MarkdownContent content={source} purpose="image" theme={presentation.theme}
+    return source ? <MarkdownContent content={source} singleTilde={false} purpose="image" theme={presentation.theme}
       preparedHighlights={presentation.preparedHighlights} onExportCode={presentation.onExportCode}
       className={cn('oc-ui-block-text', className)}
     /> : null;
@@ -101,7 +101,7 @@ function Markdown({ source, className }: { source?: string; className?: string }
 function ScreenMarkdown({ source, className }: { source?: string; className?: string }) {
   const directory = useEffectiveDirectory() ?? '';
   if (!source) return null;
-  return <MarkdownContent content={source} mode="static" settled directory={directory} className={cn('oc-ui-block-text', className)} />;
+  return <MarkdownContent content={source} singleTilde={false} mode="static" settled directory={directory} className={cn('oc-ui-block-text', className)} />;
 }
 
 const isButtonNode = (value: BlockValue) => blockNode.safeParse(value).data?.typeName === 'Button';

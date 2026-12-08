@@ -2,6 +2,7 @@ import type { StoreApi } from "zustand"
 import type { FormRequest, PermissionRequest } from "@/lib/opencode/model"
 import { isVSCodeRuntime } from "@/lib/desktop"
 import { ChildStoreManager, type DirectoryStore } from "./child-store"
+import { watchDirectoryPermissionReplies } from "./directory-recovery-snapshots"
 import { settleAbsentBlockingRequests, useGlobalBlockingRequestsStore } from "./global-blocking-requests"
 import { noteQuestionFormSnapshot, readLiveForms } from "./recoverable-questions"
 import { opencodeClient } from "@/lib/opencode/client"
@@ -102,6 +103,7 @@ export async function resyncBlockingRequestsForDirectory(
 
   if (options?.includePermissions === false) return succeeded
 
+  const replies = watchDirectoryPermissionReplies(store)
   try {
     const beforeSignatures = new Map(
       candidates.map((sessionId) => [sessionId, requestSignature(before.permission[sessionId])]),
@@ -111,7 +113,7 @@ export async function resyncBlockingRequestsForDirectory(
     const grouped: Record<string, PermissionRequest[]> = {}
     for (const permission of pendingPermissions) {
       if (!permission?.id || !permission.sessionID) continue
-      if (!candidateIds.has(permission.sessionID)) continue
+      if (!candidateIds.has(permission.sessionID) || replies.has(permission)) continue
       const list = grouped[permission.sessionID]
       if (list) list.push(permission)
       else grouped[permission.sessionID] = [permission]
@@ -131,10 +133,10 @@ export async function resyncBlockingRequestsForDirectory(
         }),
       ))
 
-      for (const sessionId of Object.keys(grouped)) {
+      if (!isCurrentRuntime()) return false
+      for (const [sessionId, permissions] of Object.entries(grouped)) {
         const acceptedIds = acceptedIdsBySession.get(sessionId)
-        if (!acceptedIds) continue
-        const remaining = (grouped[sessionId] ?? []).filter((permission) => !acceptedIds.has(permission.id))
+        const remaining = permissions.filter((permission) => !acceptedIds?.has(permission.id) && !replies.has(permission))
         if (remaining.length > 0) grouped[sessionId] = remaining
         else delete grouped[sessionId]
       }
@@ -174,6 +176,8 @@ export async function resyncBlockingRequestsForDirectory(
     settleAbsentBlockingRequests(directory, "permissions", candidates, indexedBefore, grouped)
   } catch {
     succeeded = false
+  } finally {
+    replies.stop()
   }
   return succeeded
 }

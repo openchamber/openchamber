@@ -2,7 +2,11 @@ import * as vscode from 'vscode';
 import * as os from 'os';
 import * as path from 'path';
 import * as fs from 'fs';
+import { z } from 'zod';
 import type { BridgeResponse } from './bridge';
+import { readUntrackedFolders, removeRevertedFolders, revertedFoldersBodySchema } from '../../web/server/lib/fs/reverted-folders.js';
+
+const revertedFoldersPayloadSchema = revertedFoldersBodySchema.extend({ directory: z.string().trim().min(1) });
 
 type BridgeMessageInput = {
   id: string;
@@ -67,7 +71,7 @@ type FsDeps = {
   readUriAsAttachment: (uri: vscode.Uri, name: string) => Promise<ReadUriAsAttachmentResult>;
 };
 
-const runGitCheckIgnore = async (
+const runGitWithinTimeout = async (
   execGit: FsDeps['execGit'],
   args: string[],
   cwd: string,
@@ -153,7 +157,7 @@ export async function handleFsBridgeMessage(
       }
 
       try {
-        const result = await runGitCheckIgnore(deps.execGit, ['check-ignore', '--', ...pathsToCheck], normalized);
+        const result = await runGitWithinTimeout(deps.execGit, ['check-ignore', '--', ...pathsToCheck], normalized);
         if (!result) {
           return { id, type, success: true, data: { entries, directory: normalized, path: normalized } };
         }
@@ -402,6 +406,25 @@ export async function handleFsBridgeMessage(
       await vscode.workspace.fs.writeFile(saveUri, Buffer.from(content, 'utf8'));
 
       return { id, type, success: true, data: { saved: true, path: saveUri.fsPath || saveUri.toString() } };
+    }
+
+    case 'api:fs:reverted-folders:remove': {
+      const input = revertedFoldersPayloadSchema.safeParse(payload);
+      if (!input.success) {
+        return { id, type, success: false, error: 'directory, files and turns are required' };
+      }
+      const { directory, ...folders } = input.data;
+      const canonical = await fs.promises.realpath(directory).catch(() => null);
+      if (!canonical) {
+        return { id, type, success: false, error: 'Directory not found' };
+      }
+      const readGit = async (args: string[]) => {
+        const result = await runGitWithinTimeout(deps.execGit, args, canonical).catch(() => null);
+        return result?.exitCode === 0 ? result.stdout : null;
+      };
+      const listUntrackedFolders = () => readUntrackedFolders(readGit);
+      const removed = await removeRevertedFolders({ directory: canonical, ...folders }, { fsPromises: fs.promises, path, listUntrackedFolders });
+      return { id, type, success: true, data: { removed } };
     }
 
     case 'api:fs:reveal': {

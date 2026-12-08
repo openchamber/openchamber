@@ -1,10 +1,10 @@
 import { accessSync, constants as fsConstants } from 'node:fs';
 import path from 'node:path';
-import { discover, ensure } from '@opencode/client/service';
+import { discover, ensure, headers } from '@opencode/client/service';
 import type { Endpoint } from '@opencode/client/service';
 import { isEnterpriseMode } from '../enterprise-mode.js';
 import { compareVersions } from '../version-order.js';
-import { readOpenCodeCliVersion } from './compatibility.js';
+import { isSupportedOpenCodeVersion, readExternalOpenCodeVersion, readOpenCodeCliVersion } from './compatibility.js';
 
 export interface SharedOpenCodeServiceEndpoint {
   origin: string;
@@ -140,6 +140,22 @@ const RELEASE_VERSION = /^\d+\.\d+\.\d+$/;
 const notOlderThan = (installed: string) => (running: string) => !RELEASE_VERSION.test(running)
   || compareVersions(running, installed) >= 0;
 
+export class UnsupportedSharedServiceError extends Error {
+  version: string;
+
+  constructor(version: string) {
+    super(`The shared OpenCode service runs OpenCode ${version}, which this OpenChamber does not support.`);
+    this.name = 'UnsupportedSharedServiceError';
+    this.version = version;
+  }
+}
+
+const supported = async ({ url, auth }: Parameters<typeof parseSharedServiceEndpoint>[0]) => {
+  const version = await readExternalOpenCodeVersion(url, headers(auth ? { url, auth } : { url }) ?? {}).catch(() => null);
+  if (version && !isSupportedOpenCodeVersion(version)) throw new UnsupportedSharedServiceError(version);
+  return parseSharedServiceEndpoint({ url, auth });
+};
+
 export const connectSharedOpenCodeService = async ({
   binary = null,
   env = process.env,
@@ -165,11 +181,11 @@ export const connectSharedOpenCodeService = async ({
         console.log(`Restarting shared OpenCode service ${previousVersion ?? 'unknown'} with installed ${installedVersion}`);
       },
     });
-    return { ...parseSharedServiceEndpoint(endpoint), replaced };
+    return { ...(await supported(endpoint)), replaced };
   }
   const existing = await discoverService().catch(() => undefined);
   if (existing) {
-    return parseSharedServiceEndpoint(existing);
+    return supported(existing);
   }
   if (enterpriseMode) {
     throw new Error('No running shared OpenCode service was found. Enterprise mode does not start a user-configured OpenCode daemon.');
@@ -177,8 +193,7 @@ export const connectSharedOpenCodeService = async ({
   if (!launch) {
     throw new Error('No running shared OpenCode service was found, and no OpenCode CLI binary is configured to start one. Install the OpenCode CLI or set the OpenCode binary path.');
   }
-  const started = await ensureService(buildServiceLaunchSpec(launch, env, platform));
-  return parseSharedServiceEndpoint(started);
+  return supported(await ensureService(buildServiceLaunchSpec(launch, env, platform)));
 };
 
 export const createSharedOpenCodeServiceConnector = ({
@@ -259,6 +274,21 @@ export const attachSharedService = async (
     target.onOpenCodeRestarted?.();
   }
   return endpoint.replaced === true;
+};
+
+export const attachSupportedSharedService = async (
+  connector: SharedOpenCodeServiceConnector | null,
+  target: SharedServiceLifecycleTarget,
+  options?: { stopManaged?: boolean },
+) => {
+  if (!connector) return null;
+  try {
+    return { replaced: await attachSharedService(connector, target, options) };
+  } catch (error) {
+    if (!(error instanceof UnsupportedSharedServiceError)) throw error;
+    console.warn(`${error.message} Leaving it running and starting OpenChamber's own OpenCode.`);
+    return null;
+  }
 };
 
 export const restoreSharedServiceState = async (

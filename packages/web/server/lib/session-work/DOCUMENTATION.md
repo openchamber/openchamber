@@ -10,6 +10,13 @@ same call says whether the turn handed over changes worth a look (the
 composer then offers an AI review or a walkthrough). The same turn-end Jev call tells session assist whether the
 Small Model is worth waking.
 
+Opt-in notification events also consume the same check. They ask for the
+measured looks-done signs or the existing `waits_reader` sign even with
+composer assistance off. They can classify a managed Chat without placing it
+In work. Only the hint settings can write hint metadata.
+If a notification is the only reason to classify, Jev receives the reply
+without fenced code, and no prompt, attachment or conversation history.
+
 ## Files
 
 - `questions.ts` — the turn-end Jev questions (measured wording, see
@@ -21,7 +28,7 @@ Small Model is worth waking.
 - `membership.ts` — which sessions can be in work and which ones the block
   shows.
 - `runtime.ts` — `createSessionWorkRuntime`: `processPayload` (a sent message,
-  a turn start), `evaluateTurnEnd` (called by session assist), `stop`.
+  a turn start, archive, or deletion), `evaluateTurnEnd` (called by session assist), `stop`.
 
 ## State
 
@@ -136,7 +143,7 @@ used for warning text.
   nothing closes them but the user.
 - Only top-level, unarchived project sessions that are not review sessions,
   `/btw` side questions or scheduled task runs (`openchamber.kind` `review` /
-  `btw` / `scheduled`) open or are asked about. A run's marker is set when
+  `btw` / `scheduled`) open or are asked about for a hint. A run's marker is set when
   the scheduled-tasks runtime creates the session; a user fork drops it
   (`fork-inheritance.js`, `sessionForkInheritance.ts`), so the fork counts. Managed Chats (under the
   `chatRoots` the server passes in) are plain conversations and never in work.

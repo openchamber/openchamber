@@ -13,7 +13,7 @@ import { waitForWorktreeBootstrap } from '@/lib/worktrees/worktreeBootstrap';
 import { resolveCreatedWorktreeStartDirectory } from '@/lib/worktrees/worktreeStartDirectory';
 import { getRootBranch } from '@/lib/worktrees/worktreeStatus';
 import { normalizePath as normalizePathImpl } from '@/lib/pathNormalization';
-import { checkIsGitRepository } from '@/lib/gitApi';
+import { checkIsGitRepository, getGitBranches } from '@/lib/gitApi';
 import { useDirectoryStore } from './useDirectoryStore';
 import { useProjectsStore } from './useProjectsStore';
 import { useSnippetsStore } from './useSnippetsStore';
@@ -45,6 +45,17 @@ const generateWorktreeNameSeed = (groupSlug: string, modelSlug: string): string 
 };
 
 const normalizePath = (value: string | null | undefined): string => normalizePathImpl(value) ?? '';
+
+const freeBranchGroup = (groupSlug: string, localBranches: readonly string[]): string => {
+  const usedGroups = new Set(localBranches.map((branch) => branch.replace(/^g\d+\//, '').split('/')[0]));
+  let candidate = groupSlug;
+  for (let suffix = 2; usedGroups.has(candidate); suffix += 1) candidate = `${groupSlug}-${suffix}`;
+  return candidate;
+};
+
+const readLocalBranches = (directory: string): Promise<string[]> => (
+  getGitBranches(directory, { remote: 'local' }).then((state) => state.all, () => [])
+);
 
 export const registerMultiRunSession = (session: Session, directory: string): Session => {
   const normalizedDirectory = normalizePath(directory);
@@ -217,6 +228,8 @@ export const useMultiRunStore = create<MultiRunStore>()(
           assertCurrent();
           const rootTrackingRemote = shouldIsolateRuns ? await resolveRootTrackingRemote(directory) : null;
           assertCurrent();
+          const branchGroup = shouldIsolateRuns ? freeBranchGroup(groupSlug, await readLocalBranches(directory)) : groupSlug;
+          assertCurrent();
 
           const createdRuns: Array<{
             sessionId: string;
@@ -254,8 +267,8 @@ export const useMultiRunStore = create<MultiRunStore>()(
               const modelSlug = toModelSlug(model.providerID, model.modelID);
               const runGroup = groups.length > 1 ? `g${gi + 1}` : undefined;
               const modelPart = count > 1
-                ? generateWorktreeNameSeed(groupSlug, `${modelSlug}/${index}`)
-                : generateWorktreeNameSeed(groupSlug, modelSlug);
+                ? generateWorktreeNameSeed(branchGroup, `${modelSlug}/${index}`)
+                : generateWorktreeNameSeed(branchGroup, modelSlug);
               const preferredName = runGroup
                 ? `${runGroup}/${modelPart}`
                 : modelPart;

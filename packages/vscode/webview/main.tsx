@@ -21,12 +21,14 @@ import { processVSCodePermissionAutoAccept } from '@openchamber/ui/sync/vscode-p
 import type { AssistantMessage } from '@openchamber/ui/lib/opencode/model';
 import { syncEventSessionID, type SyncEvent } from '@openchamber/ui/lib/opencode/events';
 import { focusChatInput } from '@openchamber/ui/components/chat/composer/editor/dom';
-import { hostViewerStateSchema, reportHostViewerState } from '@openchamber/ui/lib/surfaceAttention';
 import { vscodeSettingsNavigationSchema } from '@openchamber/ui/lib/settings/vscodeNavigation';
 import { applyVSCodeSettingsNavigation } from '@openchamber/ui/apps/vscodeSettingsNavigation';
-import { applyVSCodeSessionNavigation, vscodeSessionNavigationSchema } from '@openchamber/ui/apps/vscodeSessionNavigation';
+import type { VSCodeSessionDraft } from '@openchamber/ui/lib/vscodeSessionEditorState';
+import { workDraftComposerKey } from '@openchamber/ui/lib/chatDraftPersistence';
+import { registerSessionNavigation } from './sessionNavigationBridge';
 import { BRIDGE_JSON_PUT_ROUTES } from './bridgeJsonPutRoutes';
 import { handleProviderBridgeRequest } from './providerBridgeRoutes';
+import { handleFsBridgeRequest } from './fsBridgeRoutes';
 import { jsonResponse } from './jsonResponse';
 
 type ConnectionStatus = 'connecting' | 'connected' | 'error' | 'disconnected';
@@ -50,6 +52,8 @@ declare global {
       panelType?: 'chat' | 'settings';
       initialSessionId?: string | null;
       initialComposer?: 'parallel' | null;
+      initialDraft?: VSCodeSessionDraft;
+      editorDraftId?: string;
     };
     __OPENCHAMBER_VSCODE_THEME__?: VSCodeThemePayload['theme'];
     __OPENCHAMBER_VSCODE_SHIKI_THEMES__?: { light?: Record<string, unknown>; dark?: Record<string, unknown> } | null;
@@ -95,8 +99,9 @@ const handleConnectionMessage = (event: MessageEvent) => {
   if (msg?.type === 'connectionStatus') {
     const payload: ConnectionStatus = msg.status;
     const error: string | undefined = msg.error;
-    const prevCliAvailable = window.__OPENCHAMBER_CONNECTION__?.cliAvailable ?? true;
-    window.__OPENCHAMBER_CONNECTION__ = { status: payload, error, cliAvailable: prevCliAvailable };
+    const previous = window.__OPENCHAMBER_CONNECTION__;
+    if (previous?.status === payload && previous.error === error) return;
+    window.__OPENCHAMBER_CONNECTION__ = { status: payload, error, cliAvailable: previous?.cliAvailable ?? true };
     window.dispatchEvent(new CustomEvent('openchamber:connection-status', { detail: { status: payload, error } }));
   }
 };
@@ -591,23 +596,8 @@ const handleLocalApiRequest = async (input: RequestInfo | URL, url: URL, init: R
     });
   }
 
-  if (pathname.startsWith('/api/fs/list')) {
-    const targetPath = url.searchParams.get('path') || '';
-    const respectGitignore = url.searchParams.get('respectGitignore') === 'true';
-    const data = await sendBridgeMessage('api:fs:list', { path: targetPath, respectGitignore });
-    return new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } });
-  }
-
-  if (pathname.startsWith('/api/fs/mkdir')) {
-    const body = await extractJsonBody(input, init, method);
-    const data = await sendBridgeMessage('api:fs:mkdir', { path: body.path });
-    return new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } });
-  }
-
-  if (pathname.startsWith('/api/fs/home')) {
-    const data = await sendBridgeMessage('api:fs/home');
-    return new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } });
-  }
+  const fsRoute = await handleFsBridgeRequest(input, url, init, method, sendBridgeMessage);
+  if (fsRoute) return fsRoute;
 
   if (pathname.startsWith('/api/vscode/pick-files')) {
     const data = await sendBridgeMessage('api:files/pick');
@@ -948,8 +938,8 @@ const handleLocalApiRequest = async (input: RequestInfo | URL, url: URL, init: R
   }
 
   if (pathname.startsWith('/api/config/reload')) {
-    await sendBridgeMessage('api:config/reload');
-    return new Response(JSON.stringify({ restarted: true }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    const result = await sendBridgeMessage<{ restarted: boolean }>('api:config/reload');
+    return jsonResponse(result, result.restarted ? 200 : 503);
   }
 
   if (pathname === '/api/config/plugins' && method === 'GET') {
@@ -1105,11 +1095,8 @@ const handleLocalApiRequest = async (input: RequestInfo | URL, url: URL, init: R
   }
 
   if (pathname === '/api/opencode/health' && method === 'GET') {
-    const connectionStatus = window.__OPENCHAMBER_CONNECTION__?.status;
-    return new Response(JSON.stringify({ healthy: connectionStatus === 'connected' }), {
-      status: 200,
-      headers: { 'Content-Type': 'application/json' },
-    });
+    const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+    return jsonResponse(await sendBridgeMessageWithOptions('api:opencode/health', undefined, { signal: signal ?? undefined }));
   }
 
   if (pathname === '/api/opencode/compatibility' && method === 'GET') {
@@ -1445,17 +1432,19 @@ onCommand('addLineComment', (payload) => {
       const sessionState = useSessionUIStore.getState();
       const currentSessionId = sessionState.currentSessionId ?? null;
       const draft = sessionState.newSessionDraft;
+      const editorDraftId = window.__VSCODE_CONFIG__?.editorDraftId;
       return {
         currentSessionId,
         sessionDirectory: currentSessionId ? sessionState.getDirectoryForSession(currentSessionId) ?? null : null,
         draftOpen: Boolean(draft?.open),
         draftDirectory: draft?.open ? draft.bootstrapPendingDirectory ?? draft.directoryOverride ?? null : null,
+        draftSessionKey: editorDraftId && draft?.workDraftId === editorDraftId ? workDraftComposerKey(editorDraftId) : undefined,
         currentDirectory: useDirectoryStore.getState().currentDirectory ?? null,
       };
     };
     const resolveTarget = () => resolveCommentTarget(targetSnapshot(), targetSessionId);
 
-    if (needsComposerDraft(targetSnapshot(), record.openInComposer === true, targetSessionId)) {
+    if (!window.__VSCODE_CONFIG__?.editorDraftId && needsComposerDraft(targetSnapshot(), record.openInComposer === true, targetSessionId)) {
       useSessionUIStore.getState().openNewSessionDraft();
       window.dispatchEvent(new CustomEvent('openchamber:navigate', { detail: { view: 'chat' } }));
     }
@@ -1691,16 +1680,7 @@ const showOpenChamberNotification = (payload: { title: string; body: string; ses
   void sendBridgeMessage('api:notifications:show', { ...payload, messageId }).catch(() => undefined);
 };
 
-onCommand('openSession', (payload) => {
-  const navigation = vscodeSessionNavigationSchema.safeParse(payload);
-  if (navigation.success) applyVSCodeSessionNavigation(navigation.data);
-});
-
-onCommand('viewerStateChanged', (payload) => {
-  const parsed = hostViewerStateSchema.safeParse(payload);
-  if (!parsed.success) return;
-  reportHostViewerState(parsed.data);
-});
+registerSessionNavigation();
 
 const readyNotificationCooldowns = new Map<string, number>();
 const errorNotificationCooldowns = new Map<string, number>();

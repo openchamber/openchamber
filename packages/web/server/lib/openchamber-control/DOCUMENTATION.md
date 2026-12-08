@@ -713,7 +713,11 @@ constructor retains its existing `Object.assign` behavior.
 - `session.send` to an archived top-level session restores it, with its
   archived subsessions, once OpenCode accepts the prompt, as a send from the
   composer does: the user follows that session and would otherwise find it
-  only in the archive. A failed restore is logged and leaves the send standing.
+  only in the archive. A send from the owner to its archived `ownWork` child
+  restores just that child and registers result delivery again, unless
+  `returnResult: false` or `wait: true` was supplied. The dispatch's pre-send
+  idle record is the baseline for a new registration. A failed restore is
+  logged and leaves the send standing.
 - `session.create`, `session.send` and `session.fork` called from a session
   pass that session as `promptedBySessionId` (except a send to the caller
   itself). The session service records it on the prompt's message as

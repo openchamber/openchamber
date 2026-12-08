@@ -176,6 +176,8 @@ const uiStorePersistOptions = {
           error: { ...EMPTY_NOTIFICATION_TEMPLATES.error },
           question: { ...EMPTY_NOTIFICATION_TEMPLATES.question },
           subtask: { ...EMPTY_NOTIFICATION_TEMPLATES.subtask },
+          workDone: { ...EMPTY_NOTIFICATION_TEMPLATES.workDone },
+          waitingOnYou: { ...EMPTY_NOTIFICATION_TEMPLATES.waitingOnYou },
         };
       }
     }
@@ -395,6 +397,8 @@ const uiStorePersistOptions = {
     mobileKeepScreenAwake: state.mobileKeepScreenAwake,
     questionsInChat: state.questionsInChat,
     notifyOnCompletion: state.notifyOnCompletion,
+    notifyOnWorkDone: state.notifyOnWorkDone,
+    notifyOnWaitingOnYou: state.notifyOnWaitingOnYou,
     notifyOnPullRequests: state.notifyOnPullRequests,
     notifyOnError: state.notifyOnError,
     notifyOnQuestion: state.notifyOnQuestion,

@@ -138,9 +138,10 @@ import { registerNotificationRoutes } from './lib/notifications/routes.js';
 import { createNotificationEmitterRuntime } from './lib/notifications/emitter-runtime.js';
 import { createNotificationTriggerRuntime } from './lib/notifications/runtime.js';
 import { createPushRuntime } from './lib/notifications/push-runtime.js';
+import { createDiskPushTagsStore } from './lib/notifications/push-tags.js';
 import { createApnsRuntime } from './lib/notifications/apns-runtime.js';
 import { createNotificationTemplateRuntime } from './lib/notifications/template-runtime.js';
-import { createPermissionAutoAcceptRuntime } from './lib/permission-auto-accept/runtime.js';
+import { createPermissionAutoAcceptRuntime, withStoredMode } from './lib/permission-auto-accept/runtime.js';
 import { createMessageQueueRuntime } from './lib/message-queue/runtime.js';
 import { createAutoReviewRuntime } from './lib/auto-review/runtime.js';
 import { createDispatchResultsRuntime } from './lib/dispatch-results/runtime.js';
@@ -251,7 +252,6 @@ import type { Request, Response } from './lib/shared/http-contracts.js';
 import type { ForwardEventPayload, StreamSocket } from './lib/event-stream/contracts.js';
 import type { ScheduledTaskEventClient } from './lib/scheduled-tasks/routes.js';
 import { isBoolean, isRecord, isString } from './lib/shared/object-guards.js';
-import type { JsonValue } from './lib/shared/json-values.js';
 import type { TranslatedEvent } from './lib/event-stream/translate-v2.js';
 import type { MemoryChangedEvent } from './lib/agent-memory/contracts.js';
 import type { ControlInput, SessionReadAction, SessionReadResults } from './lib/openchamber-control/contracts.js';
@@ -687,6 +687,7 @@ const broadcastOpenChamberUiEvent = createGlobalUiEventBroadcaster({
 const sessionMetadataStore = createSessionMetadataStore({
   dataDir: OPENCHAMBER_DATA_DIR,
   prepareTakeover: (...args) => dispatchResultsRuntime.prepareTakeover(...args),
+  withStoredFields: async (sessionID, metadata) => withStoredMode(metadata, (await permissionAutoAcceptRuntime.storedModes()).get(sessionID)),
   openCode: {
     read: (...args) => createOpenCodeSessionMetadata({ buildOpenCodeUrl, getOpenCodeAuthHeaders }).read(...args),
     write: (sessionID, metadata, options) => createOpenCodeSessionMetadata({ buildOpenCodeUrl, getOpenCodeAuthHeaders }).write(sessionID, metadata, options).then(() => {
@@ -1047,21 +1048,7 @@ const notificationTriggerRuntime = createNotificationTriggerRuntime({
   sendPushToAllUiSessions,
   sendApnsToAllUiSessions,
   clearApnsNotifications,
-  openPushTagsStore: {
-    read: async () => {
-      try {
-        const saved: JsonValue = JSON.parse(await fsPromises.readFile(PUSH_OPEN_TAGS_FILE_PATH, 'utf8'));
-        return saved;
-      } catch (error) {
-        if (isRecord(error) && error.code === 'ENOENT') return null;
-        throw error;
-      }
-    },
-    write: async (state) => {
-      await fsPromises.mkdir(path.dirname(PUSH_OPEN_TAGS_FILE_PATH), { recursive: true });
-      await fsPromises.writeFile(PUSH_OPEN_TAGS_FILE_PATH, JSON.stringify({ version: 1, ...state }), { encoding: 'utf8', mode: 0o600 });
-    },
-  },
+  openPushTagsStore: createDiskPushTagsStore(PUSH_OPEN_TAGS_FILE_PATH),
   isAnyInteractiveClientVisible,
   isAnyUiVisible,
   buildOpenCodeUrl,
@@ -1268,9 +1255,8 @@ const permissionAutoAcceptRuntime = createPermissionAutoAcceptRuntime({
   persistSettings,
   updateMetadata: (sessionID, decide, directory) => updateSessionMetadataWith(sessionID, decide, { directory }),
   resolveLegacyEnabledMode: async () => ((await routingRuntime.legacySafetyNetEnabled()) ? 'safety' : 'auto'),
-  readDefaultMode: spacePermissionDefaultFile
-    ? () => readSpacePermissionDefault(spacePermissionDefaultFile)
-    : undefined,
+  readDefaultMode: spacePermissionDefaultFile ? () => readSpacePermissionDefault(spacePermissionDefaultFile) : undefined,
+  legacyClients: process.env.OPENCHAMBER_SPACE_IDLE_STOP_FILE ? null : { sessionIndex: sessionIndexRuntime.index, broadcast: broadcastOpenChamberUiEvent },
 });
 permissionAutoAcceptRuntime.start();
 
@@ -1452,7 +1438,9 @@ const openCodeWatcherRuntime = createOpenCodeWatcherRuntime({
   onPayload: (payload, { spaceId, nodeId }) => {
     if (!spaceId && !nodeId) void chatDirectoryCleanupRuntime.processPayload(payload);
     maybeCacheSessionInfoFromEvent(payload, { spaceId: spaceId ?? nodeId });
-    void maybeSendPushForTrigger(payload, { spaceId: spaceId ?? (nodeId ? `node:${nodeId}` : null) });
+    if (spaceId || nodeId || payload.type !== 'session.idle') {
+      void maybeSendPushForTrigger(payload, { spaceId: spaceId ?? (nodeId ? `node:${nodeId}` : null) });
+    }
     sessionRuntime.processOpenCodeSsePayload(payload, { spaceId: spaceId ?? nodeId });
   },
   onConnect: () => { void chatDirectoryCleanupRuntime.onConnected(); return desktopUpdateSessions.connect(); },
@@ -1476,12 +1464,18 @@ globalMessageStreamHub.subscribeStatus((status) => {
 console.log('[session-assist] listening for session events');
 globalMessageStreamHub.subscribeEvent((event) => {
   const directory = isString(event?.directory) && event.directory && event.directory !== 'global' ? event.directory : '';
-  for (const payload of event?.translated?.() ?? []) {
+  const translated = event?.translated?.() ?? [];
+  const idle = translated.find((payload) => payload.type === 'session.idle');
+  const idleProps = idle?.properties;
+  const notificationReplyId = isString(idleProps?.sessionID) && !('aborted' in idleProps && idleProps.aborted === true)
+    ? notificationTriggerRuntime.peekTurnReply(idleProps.sessionID) : undefined;
+  let verdict: ReturnType<typeof sessionAssistRuntime.processPayload>;
+  for (const payload of translated) {
     followRenamedSession(payload, (sessionID) => openCodeSessionClient().session.get({ sessionID }));
     agentToolRuntime?.processSessionEvent(payload);
     sessionLineage.observe(payload);
     turnDurationRecorder.processPayload(payload, directory || payload.properties?.directory || '');
-    sessionAssistRuntime.processPayload(payload, directory || payload.properties?.directory || '');
+    verdict = sessionAssistRuntime.processPayload(payload, directory || payload.properties?.directory || '', notificationReplyId) ?? verdict;
     sessionWorkRuntime.processPayload(payload, directory || payload.properties?.directory || '');
     sessionGoalRuntime.processPayload(payload, directory || payload.properties?.directory || '');
     contextObligatoryRuntime.processPayload(payload, directory || payload.properties?.directory || '');
@@ -1490,6 +1484,7 @@ globalMessageStreamHub.subscribeEvent((event) => {
     trackerSessionStatus.processPayload(payload, { spaceId: event?.spaceId ?? null });
     extensionSessionEvents.processPayload(payload, directory || payload.properties?.directory || '');
   }
+  if (idle) void maybeSendPushForTrigger(idle, { verdict });
 });
 
 const processForwardedEventPayload: ForwardEventPayload = (payload, emitSyntheticEvent, { spaceId = null, nodeId = null, translated } = { spaceId: null }) => {
@@ -1557,7 +1552,7 @@ const mcpOAuthSignIn = createMcpOAuthSignIn({
 const serverUtilsRuntime = createServerUtilsRuntime({
   getArchivedSessions: () => openChamberSessionService.archiveStore.getAll(),
   getUnreadBaseline: () => unreadBaseline.get(),
-  getStoredSessionMetadata: () => sessionMetadataStore.listUnmigrated(),
+  getStoredSessionState: async () => ({ metadata: await sessionMetadataStore.listUnmigrated(), modes: await permissionAutoAcceptRuntime.storedModes() }),
   getMergeSpaceSessionList: () => async (payload, limit, machineId) => mergeMachineSessions(spacesHost && !machineId ? await spacesHost.mergeSessionList(payload) : payload, limit, machineId),
   machineAwareHostLimit,
   getSpaceEventHub: () => globalMessageStreamHub,
@@ -1616,10 +1611,7 @@ const buildManagedOpenCodePath: typeof serverUtilsRuntime.buildManagedOpenCodePa
 
 const savesSecrets = !process.env.OPENCHAMBER_SPACE_IDLE_STOP_FILE;
 const environmentStore = createEnvironmentStore({ filePath: path.join(OPENCHAMBER_USER_CONFIG_ROOT, 'environment.json'), savesSecrets, storageIdOf });
-const listConfiguredProjects = async () => {
-  const settings = await readSettingsFromDiskMigrated();
-  return sanitizeProjects(settings?.projects || []) ?? [];
-};
+const listConfiguredProjects = async () => sanitizeProjects((await readSettingsFromDiskMigrated())?.projects || []) ?? [];
 const environmentRuntime = composeEnvironmentRuntime({
   store: environmentStore,
   listProjects: listConfiguredProjects,
@@ -1628,6 +1620,9 @@ const environmentRuntime = composeEnvironmentRuntime({
   readOpenCodeServiceEnv: () => readOpenCodeServiceEnv(OPENCODE_CONFIG_DIR),
   isEnterpriseMode: () => isEnterpriseMode(),
   projectIdsSharing: projectIdsSharingStorage,
+}, {
+  isBundledDesktop: () => process.env.OPENCHAMBER_RUNTIME === 'desktop' && !isExternalOpenCode && !ENV_SKIP_OPENCODE_START && lastOpenCodeLaunchDiagnostics?.wrapperType === 'bundled-server',
+  readConfig: (directory, signal) => openCodeSessionClient(directory).config.get(undefined, { signal }),
 });
 const staticRoutesRuntime = createStaticRoutesRuntime({
   fs,
@@ -2233,7 +2228,6 @@ const finishOpenCodeBootstrap = () => {
     console.warn(`Global event watcher startup failed: ${error?.message || error}`);
   });
   for (const [name, migrate] of [
-    ['session metadata migration', () => sessionMetadataStore.migrateLegacy()],
     ['session archive migration', () => openChamberSessionService.sessionArchive.migrateLegacy()],
     ['mapped drive session repair', async () => getSessionDirectoryCanonicalizer() && relocateSessionsFromDriveTargets({ projects: await readProjectPaths(() => readSettingsFromDiskMigrated())(), client: openCodeSessionClient() })],
   ] as const) void waitForOpenCodeReady().then(migrate).catch((error) => console.warn(`[openchamber-sessions] ${name} failed:`, error?.message ?? error));
@@ -2810,6 +2804,7 @@ async function main(options: WebUiServerOptions = {}) {
 
   quietCompaction.registerRoutes(app);
   sessionIndexRuntime.registerRoutes(app);
+  permissionAutoAcceptRuntime.registerLegacyRoutes(app);
   registerProjectIdentityRoutes(app, { projectIdentityRuntime });
   accountSync.registerRoutes(app); void accountSync.start().catch((error) => console.warn('[account-sync] not started:', error));
   registerSessionProjectRoutes(app, {

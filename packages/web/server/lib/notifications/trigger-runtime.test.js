@@ -4,6 +4,7 @@ import { HUB_PUSH_DEADLINE_MS, createTurnPushGate } from '../nodes/push-rule.js'
 import { createNotificationTriggerRuntime } from './runtime.js';
 import { createNotificationTemplateRuntime } from './template-runtime.js';
 import { translateWireEvent } from '../event-stream/translate-v2.js';
+import { sealPushContent } from './push-seal.js';
 
 /**
  * The "ready" push is built from the translated `message.updated` events.
@@ -389,11 +390,11 @@ describe('a machine\'s turn', () => {
 });
 
 describe('push content in enterprise mode', () => {
-  const makePushRuntime = ({ readSessionMetadata = async () => ({}) } = {}) => {
+  const makePushRuntime = ({ readSessionMetadata = async () => ({}), settings = {} } = {}) => {
     const sendPushToAllUiSessions = vi.fn(async () => undefined);
     const sendApnsToAllUiSessions = vi.fn(async () => undefined);
     const runtime = createNotificationTriggerRuntime({
-      readSettingsFromDisk: async () => ({ nativeNotificationsEnabled: true, notificationMode: 'always', notifyOnCompletion: true }),
+      readSettingsFromDisk: async () => ({ nativeNotificationsEnabled: true, notificationMode: 'always', notifyOnCompletion: true, ...settings }),
       prepareNotificationLastMessage: async ({ message }) => message,
       buildTemplateVariables: async () => ({ session_name: 'Fix the billing export' }),
       extractLastMessageText: () => 'The customer table is migrated',
@@ -411,6 +412,80 @@ describe('push content in enterprise mode', () => {
     });
     return { runtime, sendPushToAllUiSessions, sendApnsToAllUiSessions };
   };
+
+  it('delivers the opted-in waiting verdict once through web and APNs, even with generic completion on', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ data: {} })));
+    const { runtime, sendPushToAllUiSessions, sendApnsToAllUiSessions } = makePushRuntime({
+      settings: {
+        notifyOnWaitingOnYou: true, locale: 'uk',
+        notificationTemplates: { waitingOnYou: { title: 'Потрібна відповідь', message: '{last_message}' } },
+      },
+    });
+    await runtime.maybeSendPushForTrigger(stepStarted('ses_1', 'msg_1'));
+    const verdict = Promise.resolve({ kind: 'waitingOnYou', messageId: 'msg_1', isCurrent: () => true });
+    await runtime.maybeSendPushForTrigger(turnEnded('ses_1'), { verdict });
+    expect(sendPushToAllUiSessions).toHaveBeenCalledTimes(1);
+    expect(sendPushToAllUiSessions.mock.calls[0][0]).toMatchObject({
+      title: 'Потрібна відповідь', tag: 'ready-ses_1', data: { messageId: 'msg_1' },
+    });
+    expect(sendApnsToAllUiSessions.mock.calls[0][0]).toMatchObject({
+      title: 'Агент чекає на тебе', sealed: { body: 'Потрібна відповідь: The customer table is migrated' },
+    });
+  });
+
+  it('drops a classified turn after a disconnected stream, including its generic fallback', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ data: {} })));
+    const { runtime, sendPushToAllUiSessions } = makePushRuntime({ settings: { notifyOnWaitingOnYou: true } });
+    await runtime.maybeSendPushForTrigger(stepStarted('ses_1', 'msg_1'));
+    const verdict = Promise.withResolvers();
+    const delivery = runtime.maybeSendPushForTrigger(turnEnded('ses_1'), { verdict: verdict.promise });
+    runtime.forgetTurnReplies();
+    verdict.resolve({ kind: 'waitingOnYou', messageId: 'msg_1', isCurrent: () => true });
+    await delivery;
+    expect(sendPushToAllUiSessions).not.toHaveBeenCalled();
+  });
+
+  it('keeps a custom verdict template within the sealed push budget', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ data: {} })));
+    const { runtime, sendApnsToAllUiSessions } = makePushRuntime({
+      settings: {
+        notifyOnWaitingOnYou: true,
+        notificationTemplates: { waitingOnYou: { title: '待'.repeat(1000), message: '{last_message}' } },
+      },
+    });
+    await runtime.maybeSendPushForTrigger(stepStarted('ses_1', 'msg_1'));
+    await runtime.maybeSendPushForTrigger(turnEnded('ses_1'), {
+      verdict: Promise.resolve({ kind: 'waitingOnYou', messageId: 'msg_1', isCurrent: () => true }),
+    });
+    const { title, sealed } = sendApnsToAllUiSessions.mock.calls[0][0];
+    expect(title).toBe('Waiting on you');
+    expect(Buffer.byteLength(sealPushContent(Buffer.alloc(32).toString('base64'), sealed))).toBeLessThan(2_000);
+  });
+
+  it('waits the quiet period for work done and drops it if the user resumes first', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ data: {} })));
+    const { runtime, sendPushToAllUiSessions } = makePushRuntime({
+      settings: { notifyOnWorkDone: true, notifyOnCompletion: false },
+    });
+    const verdict = Promise.resolve({ kind: 'workDone', messageId: 'msg_1', isCurrent: () => true });
+    for (const id of ['ses_done', 'ses_resumed']) {
+      await runtime.maybeSendPushForTrigger(stepStarted(id, 'msg_1'));
+      await runtime.maybeSendPushForTrigger(turnEnded(id), { verdict });
+    }
+    await vi.advanceTimersByTimeAsync(599_999);
+    expect(sendPushToAllUiSessions).not.toHaveBeenCalled();
+    await runtime.maybeSendPushForTrigger({
+      type: 'session.status',
+      properties: { sessionID: 'ses_resumed', status: { type: 'busy' }, turnStartedAt: Date.now() },
+    });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(sendPushToAllUiSessions).toHaveBeenCalledTimes(1);
+    expect(sendPushToAllUiSessions.mock.calls[0][0]).toMatchObject({
+      title: 'Work looks done', data: { sessionId: 'ses_done', messageId: 'msg_1' },
+    });
+    vi.useRealTimers();
+  });
 
   it('sends only the scenario title and the deep link, on both channels', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});

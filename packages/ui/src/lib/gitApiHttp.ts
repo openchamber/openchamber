@@ -1,6 +1,6 @@
 import { machinePathOf, upstreamKeyOf } from '@/lib/locations/location';
 import { keyOnUpstreamOf, networkRequestOnServer, projectOverviewBody, routeOfOperation, worktreeResultOnUpstreamOf } from './gitUpstreamPaths';
-import { readGitStatus } from './git-status/batch';
+import { parseGitStatus, readGitStatus } from './git-status/batch';
 import { z } from 'zod';
 import type {
   GitStatus,
@@ -1019,8 +1019,7 @@ export async function getGitStatus(directory: string, options?: { mode?: 'light'
         if (unreadable.success) throw new GitRepositoryUnreadableError(unreadable.data.error);
         throw new Error(`Failed to get git status: ${response.statusText}`);
       }
-      // SAFETY: `/api/git/status` is this app's own route; its body is a GitStatus.
-      return await response.json() as GitStatus;
+      return parseGitStatus(await response.json());
     });
     const payload = result.status;
     if (getStatusCacheVersion(runtimeKey, directory) === cacheVersion) {

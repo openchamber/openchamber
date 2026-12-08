@@ -204,14 +204,26 @@ captured model. The UI retains both kinds in the same projection.
 Scheduled send guards and terminal result callbacks apply only to scheduled
 items. A definitive before-send target or task refusal with 404 or 409 removes
 that item and lets the next item proceed. This includes removed or retargeted
-tasks and moved targets. Other validation errors and all send failures use the
-existing queue retry policy, including model-switch 404 or 409 responses.
+tasks and moved targets. Other validation errors, an OpenCode that does not
+report the session's state, and all send failures, including model-switch 404
+or 409 responses, use the queue's backoff with a limit: each failed attempt
+reports `queued` with the reason, and the tenth removes the item and reports
+`failed` with it, so the next item proceeds. The count is in memory and starts
+again after a restart. Ordinary items keep retrying without a limit.
 Successful send reports `sent` without waiting for an assistant reply. Removing,
 clearing or evicting a waiting scheduled item reports `cancelled`. Scheduled
 items can be reordered and removed, but cannot be taken for editing or manual
 send. Bulk take returns only ordinary items and leaves scheduled items queued.
 Disable, delete and retarget use `cancelScheduledTask`. Existing composer
 persistence, retries, directory query and delivery gates remain unchanged.
+
+### Why a scheduled item gives up and an ordinary one does not
+
+A person sees an ordinary message waiting in the composer queue and can remove
+it. Nobody watches a scheduled prompt: one that cannot be sent kept its task
+"queued" forever and refused every later run of that task as already queued.
+After the limit the task shows the failure and its reason, and a recurring
+task runs again at its next time.
 
 ## Queue file
 

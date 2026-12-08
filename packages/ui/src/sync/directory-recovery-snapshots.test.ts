@@ -1,6 +1,9 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, spyOn, test } from "bun:test"
+import { Window } from "happy-dom"
 import { createStore } from "zustand/vanilla"
 import type { PermissionRequest, FormRequest, Session } from "@/lib/opencode/model"
+import { opencodeClient } from "@/lib/opencode/client"
+import { configureRuntimeUrlResolver, getRuntimeUrlResolver, setRuntimeUrlResolver } from "@/lib/runtime-url"
 import { INITIAL_STATE, type State } from "./types"
 import {
   readDirectoryPermissionSnapshot,
@@ -13,6 +16,7 @@ import { createEventRoutingIndex, handleEvent } from "./sync-context"
 import { getRuntimeKey } from "../lib/runtime-switch"
 import { replaceGlobalSessionStatusById } from "./global-session-status"
 import { trackPromptInFlight, withPromptsInFlight } from "./prompts-in-flight"
+import { resyncBlockingRequestsForDirectory } from "./blocking-request-recovery"
 
 const deferred = <T>() => {
   let resolve!: (value: T) => void
@@ -99,6 +103,59 @@ describe("directory recovery snapshots", () => {
     recordDirectoryRecoveryEvent(store, { type: "permission.replied", properties: { sessionID: "session", requestID: permission.id } })
     response.resolve([permission])
     expect(await snapshot).toEqual({})
+  })
+
+  test("a pending-list refresh keeps an answered permission closed and leaves other requests available", async () => {
+    const manager = new ChildStoreManager()
+    const store = manager.ensureChild("/repo", { bootstrap: false })
+    const other = { ...permission, id: "other", sessionID: "second" }
+    store.setState({ session: [session, { ...session, id: "second" }], permission: { session: [permission] } })
+    const previous = getRuntimeUrlResolver()
+    const dom = new Window()
+    const animationFrame = Object.getOwnPropertyDescriptor(globalThis, "requestAnimationFrame")
+    Object.defineProperty(globalThis, "requestAnimationFrame", {
+      configurable: true, value: dom.requestAnimationFrame.bind(dom),
+    })
+    configureRuntimeUrlResolver({ apiBaseUrl: "https://recovery.test" })
+    opencodeClient.reconnectToRuntimeBaseUrl()
+    const started = deferred<void>()
+    const response = deferred<Response>()
+    let pendingPermissions = response.promise
+    const fetch = spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const path = new URL(input instanceof Request ? input.url : input.toString()).pathname
+      if (path === "/api/permission/request") {
+        started.resolve()
+        return pendingPermissions
+      }
+      return Response.json({ data: [] })
+    })
+    try {
+      const recovery = resyncBlockingRequestsForDirectory("/repo", store)
+      await started.promise
+      const routing = createEventRoutingIndex()
+      for (const [sessionID, requestID] of [[session.id, permission.id], [session.id, other.id]]) {
+        handleEvent("/repo", { type: "permission.replied", properties: { sessionID, requestID } },
+          manager, routing, getRuntimeKey(), true)
+      }
+      expect(store.getState().permission[session.id]).toEqual([])
+      response.resolve(Response.json({ data: [permission, other] }))
+      expect(await recovery).toBe(true)
+      expect(store.getState().permission[session.id] ?? []).toEqual([])
+      expect(store.getState().permission.second).toEqual([other])
+
+      pendingPermissions = Promise.resolve(Response.json({ data: [permission, other] }))
+      expect(await resyncBlockingRequestsForDirectory("/repo", store)).toBe(true)
+      expect(store.getState().permission[session.id]).toEqual([permission])
+    } finally {
+      response.resolve(Response.json({ data: [] }))
+      fetch.mockRestore()
+      setRuntimeUrlResolver(previous)
+      opencodeClient.reconnectToRuntimeBaseUrl()
+      manager.disposeAll()
+      if (animationFrame) Object.defineProperty(globalThis, "requestAnimationFrame", animationFrame)
+      else Reflect.deleteProperty(globalThis, "requestAnimationFrame")
+      await dom.happyDOM.close()
+    }
   })
 
   test("a settled form cannot be reopened by an old HTTP response", async () => {

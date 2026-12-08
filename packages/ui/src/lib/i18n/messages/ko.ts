@@ -22,6 +22,7 @@ import { updateDialogCanaryI18n } from './update-dialog-canary.i18n'; import { u
 import { aboutReleaseNotesI18n } from './about-release-notes.i18n';
 import { themePackageI18n } from './theme-package.i18n';
 import { connectionUnavailableI18n } from './connection-unavailable.i18n';
+import { partLoadFailedI18n } from './part-load-failed.i18n';
 import { updateCheckErrorsI18n } from './update-check-errors.i18n';
 import { secretRequestI18n } from './secret-request.i18n';
 import { questionsInChatI18n } from './questions-in-chat.i18n';
@@ -252,6 +253,7 @@ export const dict: Record<I18nKey, string> = {
   ...aboutReleaseNotesI18n.ko,
   ...themePackageI18n.ko,
   ...connectionUnavailableI18n.ko,
+  ...partLoadFailedI18n.ko,
   ...updateCheckErrorsI18n.ko,
   ...secretRequestI18n.ko,
   ...questionsInChatI18n.ko,
@@ -2008,6 +2010,7 @@ export const dict: Record<I18nKey, string> = {
   'planView.actions.implement': '구현',
   'planView.actions.sendToNewSession': '새 세션으로 보내기',
   'planView.actions.sendToNewWorktreeSession': '새 워크트리 세션으로 보내기',
+  'planView.actions.runOnSeveralModels': '여러 모델에서 실행',
   'planView.actions.copyPlanContents': '플랜 내용 복사',
   'planView.state.loading': '로드 중…',
   'diffView.binary.unavailable': '이 파일의 콘텐츠는 볼 수 없습니다.',
@@ -3587,6 +3590,8 @@ export const dict: Record<I18nKey, string> = {
   'updateDialog.status.waitingForServer': '서버 대기 중…',
   'updateDialog.status.autoReloadHint': '업데이트가 완료되면 페이지가 자동으로 새로고침됩니다.',
   'updateDialog.fallback.updateViaTerminal': '또는 터미널에서 업데이트:',
+  'updateDialog.fallback.runAsRoot': '서버에서 root로 실행:',
+  'updateDialog.error.npmPermissionDenied': '{directory}에 쓸 수 없습니다.',
   'updateDialog.desktopHostInstall': 'OpenChamber {version}을(를) 사용할 수 있습니다. 실행 중인 컴퓨터에서 업데이트하세요.',
   'updateDialog.openCodeTooOld': 'OpenChamber {version}에는 OpenCode {required}이(가) 필요합니다. 이 서버는 {current}입니다. 먼저 OpenCode를 업데이트하세요.',
   'updateDialog.actions.copyCommand': '명령어 복사',

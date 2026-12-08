@@ -18,6 +18,7 @@ const ownerOf = (key: string, index: number, fingerprint: string) => `${OWNER_PR
 const MAX_TIMER_DELAY_MS = 2_147_483_647;
 const REARM_DELAY_MS = 1_000;
 const RETRY_DELAY_MS = 5 * 60_000;
+const WALL_CLOCK_CHECK_MS = 60_000;
 const MAX_QUEUED_EVENTS = 5;
 export const MAX_QUEUED_WEBHOOK_EVENTS = 20;
 const WEBHOOK_ARGS_LIMIT = 3_000_000;
@@ -283,7 +284,7 @@ export const createWorkflowTriggers = ({
   const armCron = (entry: TriggerEntry, current: Armed, index: number, trigger: CronTrigger, from = now()) => {
     const due = nextCronFire(trigger, from);
     if (due === null) return;
-    schedule(current, due - now(), () => {
+    schedule(current, Math.min(due - now(), WALL_CLOCK_CHECK_MS), () => {
       if (armed.get(entry.key) !== current) return;
       if (now() < due) return armCron(entry, current, index, trigger, from);
       void fire(entry, index, { kind: 'cron', cron: trigger.cron, timezone: trigger.timezone ?? null, scheduledFor: new Date(due).toISOString() }, String(due), current.fingerprint);

@@ -4,7 +4,6 @@ import type { useComposerReferenceDrafts } from './useComposerReferenceDrafts';
 import type { useComposerMentionPaths } from './useComposerMentionPaths';
 import type { useComposerLanguage } from './useComposerLanguage';
 import type { useComposerEditorState } from './useComposerEditorState';
-import type { useComposerEditorActions } from './useComposerEditorActions';
 import type { useComposerDraftText } from './useComposerDraftText';
 import type { useComposerAutocompleteState } from './useComposerAutocompleteState';
 import type { ComposerSendHandlers } from './composerSendHandlers';
@@ -26,14 +25,13 @@ type Dependencies = {
     i18n: Pick<ReturnType<typeof useI18n>, 't'>;
     mentionPaths: Pick<ReturnType<typeof useComposerMentionPaths>, 'toMentionPath'>;
     language: Pick<ReturnType<typeof useComposerLanguage>, 'rememberSessionMentions'>;
-    editorActions: Pick<ReturnType<typeof useComposerEditorActions>, 'updateAutocompleteState'>;
     referenceDrafts: Pick<ReturnType<typeof useComposerReferenceDrafts>, 'handleGuestAttach'>;
     sessionScope: Pick<ReturnType<typeof useComposerSessionScope>, 'currentSessionId'>;
     sendHandlers: Pick<ComposerSendHandlers, 'handleSubmitRef'>;
 };
 
 export function useComposerCompletions({
-    editorState, autocompleteState, draftText, i18n, mentionPaths, language, editorActions,
+    editorState, autocompleteState, draftText, i18n, mentionPaths, language,
     referenceDrafts, sessionScope, sendHandlers,
 }: Dependencies) {
     const { composerRef } = editorState;
@@ -42,7 +40,6 @@ export function useComposerCompletions({
     const { t } = i18n;
     const { toMentionPath } = mentionPaths;
     const { rememberSessionMentions } = language;
-    const { updateAutocompleteState } = editorActions;
     const { handleGuestAttach } = referenceDrafts;
     const { currentSessionId } = sessionScope;
     const { handleSubmitRef } = sendHandlers;
@@ -55,6 +52,7 @@ export function useComposerCompletions({
         const lastAtSymbol = value.substring(0, cursorPosition).lastIndexOf('@');
         const start = lastAtSymbol === -1 ? cursorPosition : lastAtSymbol;
 
+        editor.focus();
         completingMentionRef.current = true;
         try {
             editor.replaceRange(start, cursorPosition, `@${name} `);
@@ -62,7 +60,6 @@ export function useComposerCompletions({
             completingMentionRef.current = false;
         }
         closeAutocomplete();
-        editor.focus();
     });
 
     const handleAgentSelect = useStableHandler((name: string) => {
@@ -78,34 +75,36 @@ export function useComposerCompletions({
         completeMentionSelection(mentionPath);
     });
 
-    const handleSessionSelect = useStableHandler((session: Session) => {
-        const message = composerText.get();
-        const cursorPosition = composerRef.current?.getSelection().start ?? message.length;
-        const lastAtSymbol = message.substring(0, cursorPosition).lastIndexOf('@');
-        const start = lastAtSymbol === -1 ? cursorPosition : lastAtSymbol;
-        const inserted = `${sessionLinkText(session.id)} `;
-        rememberSessionMentions([sessionReference(session)]);
-        const newMessage = message.substring(0, start) + inserted + message.substring(cursorPosition);
-        setMessage(newMessage);
-        const nextCursor = start + inserted.length;
-        requestAnimationFrame(() => {
-            composerRef.current?.setSelection(nextCursor);
-            updateAutocompleteState(newMessage, nextCursor);
-        });
+    const replaceTypedToken = (tokenStart: (textBeforeCursor: string) => number, text: string) => {
+        const editor = composerRef.current;
+        const message = editor?.getValue() ?? composerText.get();
+        const cursorPosition = editor?.getSelection().start ?? message.length;
+        const start = tokenStart(message.substring(0, cursorPosition));
         closeAutocomplete();
-        composerRef.current?.focus();
+        editor?.focus();
+        if (start === -1) return;
+        if (editor) editor.replaceRange(start, cursorPosition, text, start + text.length);
+        else setMessage(message.substring(0, start) + text + message.substring(cursorPosition));
+    };
+
+    const handleSessionSelect = useStableHandler((session: Session) => {
+        rememberSessionMentions([sessionReference(session)]);
+        replaceTypedToken((text) => {
+            const lastAtSymbol = text.lastIndexOf('@');
+            return lastAtSymbol === -1 ? text.length : lastAtSymbol;
+        }, `${sessionLinkText(session.id)} `);
     });
 
     const handleExtensionMentionSelect = useStableHandler((mention: GuestMention) => {
         const editor = composerRef.current;
         if (editor) {
+            editor.focus();
             const value = editor.getValue();
             const cursorPosition = editor.getSelection().start;
             const lastAtSymbol = value.substring(0, cursorPosition).lastIndexOf('@');
             if (lastAtSymbol !== -1) editor.replaceRange(lastAtSymbol, cursorPosition, '');
         }
         closeAutocomplete();
-        editor?.focus();
         const pickedIn = JSON.stringify(currentChatDraftIdentityRef.current);
         void resolveGuestMention(mention).then((item) => {
             if (!item) {
@@ -117,51 +116,14 @@ export function useComposerCompletions({
     });
 
     const handleSkillSelect = useStableHandler((skillName: string) => {
-        const message = composerText.get();
-        const textarea = composerRef.current;
-        const cursorPosition = textarea?.getSelection().start ?? message.length;
-        const textBeforeCursor = message.substring(0, cursorPosition);
-        const skillSigilIndex = lastPrefixSigilIndex(textBeforeCursor, '$');
-
-        if (skillSigilIndex !== -1) {
-            const newMessage =
-                message.substring(0, skillSigilIndex) +
-                `$${skillName} ` +
-                message.substring(cursorPosition);
-            setMessage(newMessage);
-
-            const nextCursor = skillSigilIndex + skillName.length + 2;
-            requestAnimationFrame(() => {
-                if (composerRef.current) {
-                    composerRef.current.setSelection(nextCursor);
-                }
-                updateAutocompleteState(newMessage, nextCursor);
-            });
-        }
-
-        closeAutocomplete();
-
-        composerRef.current?.focus();
+        replaceTypedToken((text) => lastPrefixSigilIndex(text, '$'), `$${skillName} `);
     });
 
     const handleSnippetSelect = useStableHandler((_snippet: unknown, trigger: string) => {
-        const message = composerText.get();
-        const textarea = composerRef.current;
-        const cursorPosition = textarea?.getSelection().start ?? message.length;
-        const textBeforeCursor = message.substring(0, cursorPosition);
-        const lastHashSymbol = textBeforeCursor.lastIndexOf('#');
-        const startIndex = lastHashSymbol !== -1 ? lastHashSymbol : cursorPosition;
-        const newMessage = `${message.substring(0, startIndex)}#${trigger} ${message.substring(cursorPosition)}`;
-        setMessage(newMessage);
-        const nextCursor = startIndex + trigger.length + 2;
-        requestAnimationFrame(() => {
-            if (composerRef.current) {
-                composerRef.current.setSelection(nextCursor);
-            }
-            updateAutocompleteState(newMessage, nextCursor);
-        });
-        closeAutocomplete();
-        composerRef.current?.focus();
+        replaceTypedToken((text) => {
+            const lastHashSymbol = text.lastIndexOf('#');
+            return lastHashSymbol === -1 ? text.length : lastHashSymbol;
+        }, `#${trigger} `);
     });
 
     const snippetDraftText = useComposerTextValue(
@@ -174,19 +136,7 @@ export function useComposerCompletions({
     });
 
     const handleEmojiSelect = useStableHandler((emoji: string) => {
-        const message = composerText.get();
-        const cursorPosition = composerRef.current?.getSelection().start ?? message.length;
-        const startIndex = Math.max(0, cursorPosition - autocompleteQuery.length - 1);
-        const inserted = `${emoji} `;
-        const newMessage = `${message.substring(0, startIndex)}${inserted}${message.substring(cursorPosition)}`;
-        setMessage(newMessage);
-        const nextCursor = startIndex + inserted.length;
-        requestAnimationFrame(() => {
-            composerRef.current?.setSelection(nextCursor);
-            updateAutocompleteState(newMessage, nextCursor);
-        });
-        closeAutocomplete();
-        composerRef.current?.focus();
+        replaceTypedToken((text) => Math.max(0, text.length - autocompleteQuery.length - 1), `${emoji} `);
     });
 
     const handleCommandSelect = useStableHandler((command: CommandInfo) => {

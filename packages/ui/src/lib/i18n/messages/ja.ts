@@ -22,6 +22,7 @@ import { updateDialogCanaryI18n } from './update-dialog-canary.i18n'; import { u
 import { aboutReleaseNotesI18n } from './about-release-notes.i18n';
 import { themePackageI18n } from './theme-package.i18n';
 import { connectionUnavailableI18n } from './connection-unavailable.i18n';
+import { partLoadFailedI18n } from './part-load-failed.i18n';
 import { updateCheckErrorsI18n } from './update-check-errors.i18n';
 import { secretRequestI18n } from './secret-request.i18n';
 import { questionsInChatI18n } from './questions-in-chat.i18n';
@@ -252,6 +253,7 @@ export const dict: Record<I18nKey, string> = {
   ...aboutReleaseNotesI18n.ja,
   ...themePackageI18n.ja,
   ...connectionUnavailableI18n.ja,
+  ...partLoadFailedI18n.ja,
   ...updateCheckErrorsI18n.ja,
   ...secretRequestI18n.ja,
   ...questionsInChatI18n.ja,
@@ -2004,6 +2006,7 @@ export const dict: Record<I18nKey, string> = {
   'planView.actions.implement': '実装',
   'planView.actions.sendToNewSession': '新しいセッションに送信',
   'planView.actions.sendToNewWorktreeSession': '新しいワークツリーセッションに送信',
+  'planView.actions.runOnSeveralModels': '複数のモデルで実行',
   'planView.actions.copyPlanContents': '計画内容をコピー',
   'planView.state.loading': '読み込み中...',
   'diffView.binary.unavailable': 'このファイルの内容は表示できません。',
@@ -3583,6 +3586,8 @@ export const dict: Record<I18nKey, string> = {
   'updateDialog.status.waitingForServer': 'サーバーを待機中...',
   'updateDialog.status.autoReloadHint': '更新が完了すると自動的にページが再読み込みされます。',
   'updateDialog.fallback.updateViaTerminal': 'またはターミナルで更新:',
+  'updateDialog.fallback.runAsRoot': 'サーバーで root として実行:',
+  'updateDialog.error.npmPermissionDenied': '{directory} に書き込めません。',
   'updateDialog.desktopHostInstall': 'OpenChamber {version} が利用可能です。実行しているコンピューター上で更新してください。',
   'updateDialog.openCodeTooOld': 'OpenChamber {version} には OpenCode {required} が必要です。このサーバーは {current} です。先に OpenCode を更新してください。',
   'updateDialog.actions.copyCommand': 'コマンドをコピー',

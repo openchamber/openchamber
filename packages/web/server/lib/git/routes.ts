@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { registerGitStatusBatchRoute } from './status-batch.js';
+import { registerGitStatusBatchRoute, type NonRepositoryStatus } from './status-batch.js';
 import { registerGitRangeRoutes } from './range-routes.js';
 import { isPlainObject, isString } from '../shared/guards.js';
 import { whileReachable } from '../directory-reachability/while-reachable.js';
@@ -209,13 +209,8 @@ export function registerGitRoutes(app: Application, {
     ? createWorktreeInstanceDisposer({ buildOpenCodeUrl, getOpenCodeAuthHeaders })
     : undefined);
 
-  const nonRepoStatusPayload = () => ({
-    isGitRepository: false,
-    files: [],
-    branch: null,
-    ahead: 0,
-    behind: 0,
-  });
+  const nonRepoStatus = (): NonRepositoryStatus => ({ current: '', tracking: null, ahead: 0, behind: 0, files: [], isClean: true });
+  const nonRepoStatusPayload = () => ({ isGitRepository: false, ...nonRepoStatus() });
 
   type ListedWorktree = { path: string; provenance?: { kind: 'contributor-fork'; revision: number; trust: 'untrusted'; push: 'destination-selection-required' } };
   const enrichWorktreeProvenance = async <Worktree extends ListedWorktree>(worktrees: Worktree[]) => {
@@ -849,10 +844,7 @@ export function registerGitRoutes(app: Application, {
   registerGitStatusBatchRoute(app, (directory, mode) => whileReachable(directory, async () => {
     const { getStatus, isGitRepository, observeWorktreeTopology } = await getGitLibraries();
     const isRepo = await isGitRepository(directory, probeOptions);
-    if (!isRepo) return {
-      isGitRepository: false,
-      status: { current: '', tracking: null, ahead: 0, behind: 0, files: [], isClean: true },
-    };
+    if (!isRepo) return { isGitRepository: false, status: nonRepoStatus() };
     void observeWorktreeTopology(directory);
     return { isGitRepository: true, status: await getStatus(directory, { mode }) };
   }));

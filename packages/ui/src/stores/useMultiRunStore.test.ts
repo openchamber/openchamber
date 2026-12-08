@@ -43,6 +43,7 @@ let createdCount = 0;
 let rejectNextMembership = false;
 let onCreate = () => {};
 let isGitRepository = false;
+let localBranches = ['main'];
 let waitForWorktreeSetup = false;
 let bootstrapReady = false;
 let releaseBootstrap = () => {};
@@ -123,7 +124,7 @@ environment.respond(async (url, init) => {
     return Response.json({ projects: directories.map((path) => ({ directory: path, isGitRepository, root: '/repo', worktrees: [] })) });
   }
   if (url.pathname === '/api/git/status') return Response.json({ isClean: true, current: 'main', tracking: null, ahead: 0, behind: 0, files: [] });
-  if (url.pathname === '/api/git/branches') return Response.json({ current: 'main', all: ['main'], branches: { main: { name: 'main', current: true } } });
+  if (url.pathname === '/api/git/branches') return Response.json({ current: 'main', all: localBranches, branches: { main: { name: 'main', current: true } } });
   if (url.pathname === '/api/git/toplevel') return Response.json({ root: '/repo', prefix: '' });
   if (url.pathname === '/api/git/worktrees' && init?.method === 'POST') {
     worktreeCreates.push({ directory: url.searchParams.get('directory'), body });
@@ -200,6 +201,7 @@ beforeEach(async () => {
   objectiveFiles.clear();
   rejectGoalFor = rejectPromptFor = null;
   createdCount = 0;
+  localBranches = ['main'];
   rejectNextMembership = isGitRepository = waitForWorktreeSetup = bootstrapReady = false;
   onCreate = () => {};
   bootstrapGate = new Promise<void>((resolve) => { releaseBootstrap = resolve; });
@@ -268,6 +270,12 @@ describe('useMultiRunStore', () => {
     expect(upsertedSessions()[0]?.directory).toBe('/repo-worktrees/fix-thing');
     expect(registeredDirectories).toEqual([{ sessionID: 'ses_multirun', directory: '/repo-worktrees/fix-thing' }]);
     expect(useSessionUIStore.getState().worktreeMetadata.get('ses_multirun')?.path).toBe('/repo-worktrees/fix-thing');
+  });
+  test('a run again under the same title gets branches of its own', async () => {
+    isGitRepository = true;
+    localBranches = ['main', 'fix-thing/p-model-0', 'fix-thing-2/p-model-0'];
+    expect((await run(true))?.failedCount).toBe(0);
+    expect(worktreeCreates.map((entry) => entry.body.branchName)).toEqual(['fix-thing-3/p-model-0']);
   });
   test('waits for isolated worktree bootstrap when setup wait is enabled', async () => {
     isGitRepository = waitForWorktreeSetup = true;

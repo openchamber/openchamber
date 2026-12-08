@@ -632,12 +632,13 @@ describe('OpenChamber control service', () => {
     await service.execute('session.create', { title: 'Side task', prompt: 'Go' }, '/repo', { contextSessionId: 'ses_caller' });
     expect(sessionService.create).toHaveBeenCalledWith({ directory: '/repo', title: 'Side task', prompt: 'Go', promptedBySessionId: 'ses_caller' });
 
+    sessionService.send.mockResolvedValue({ sessionId: 'ses_other', directory: '/repo', promptDispatched: true });
     await service.execute('session.send', { sessionId: 'ses_other', directory: '/repo', prompt: 'Go' }, '/repo', { contextSessionId: 'ses_caller' });
-    expect(sessionService.send).toHaveBeenLastCalledWith('ses_other', { directory: '/repo', prompt: 'Go', promptedBySessionId: 'ses_caller' });
+    expect(sessionService.send).toHaveBeenLastCalledWith('ses_other', { directory: '/repo', prompt: 'Go', promptedBySessionId: 'ses_caller' }, 'ses_caller');
 
     // A session prompting itself has nothing to link back to.
     await service.execute('session.send', { sessionId: 'ses_caller', directory: '/repo', prompt: 'Go' }, '/repo', { contextSessionId: 'ses_caller' });
-    expect(sessionService.send).toHaveBeenLastCalledWith('ses_caller', { directory: '/repo', prompt: 'Go' });
+    expect(sessionService.send).toHaveBeenLastCalledWith('ses_caller', { directory: '/repo', prompt: 'Go' }, 'ses_caller');
   });
 
   it('names the calling session\'s task, and says so when the server cannot', async () => {
@@ -2432,6 +2433,8 @@ describe('pr.unwatch', () => {
         await expect(run('wait.start', { source: 'pr', args: { url: URL_9 } })).resolves.toMatchObject({ watching: { url: URL_9, number: 9 } });
         await run('wait.start', { source: 'pr', args: JSON.stringify({ url: URL_7 }) });
         await run('wait.start', { source: ' pr ', url: URL_8 });
+        await expect(run('wait.start', { source: 'pr', args: JSON.stringify({ url: URL_9, ulr: URL_8 }) }))
+          .rejects.toMatchObject({ statusCode: 400, message: 'Unknown argument "ulr"; a pull request wait takes url' });
         expect(watched()).toEqual([7, 8, 9]);
         expect(extensionWaits.startWait).not.toHaveBeenCalled();
         await expect(run('wait.start', { source: 'pr', args: {} })).rejects.toMatchObject({ statusCode: 400 });

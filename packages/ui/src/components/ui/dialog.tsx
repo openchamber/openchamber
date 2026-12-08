@@ -7,6 +7,7 @@ import { Icon } from "@/components/icon/Icon";
 import { PopupOverlayScrollbar } from "@/components/ui/AttachedOverlayScrollbar";
 import { DockedPanelSurfaceContext } from "@/hooks/usePageColors";
 import { useDeviceInfo, useTabletLayout } from "@/lib/device";
+import { OverlayContainerContext } from "./overlay-container";
 
 let openDialogCount = 0;
 
@@ -41,7 +42,8 @@ function DialogTrigger({
 function DialogPortal({
   ...props
 }: React.ComponentProps<typeof BaseDialog.Portal>) {
-  return <BaseDialog.Portal {...props} />
+  const container = React.useContext(OverlayContainerContext)
+  return <BaseDialog.Portal container={container ?? undefined} {...props} />
 }
 
 const DialogOverlay = React.forwardRef<

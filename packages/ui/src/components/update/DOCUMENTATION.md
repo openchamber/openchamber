@@ -8,6 +8,7 @@ This module owns update notifications, compatibility recovery, and the release-n
 
 - Compatibility checks leave the application mounted while pending or disabled. Only confirmed incompatibility replaces it; failed reads leave connection recovery in charge and preserve any known incompatibility.
 - A runtime switch during native preflight invalidates the old check before it can request the new endpoint. A `null` result means the desktop shell already confirms compatibility for its managed OpenCode.
+- The VS Code root asks the gate to recheck when its extension host reports a connection change. An external server that comes back at an unsupported version must show the version requirement even when the configured address stays the same.
 - Recovery removes the initial HTML loading overlay because the application cannot finish initializing against OpenCode v1.
 - An OpenCode 2.x below the minimum needs update guidance. The recovery screen shows the binary path so users with several installations can identify the one in use.
 - Update availability and installation support are independent. External runtimes still receive announcements even when the host cannot upgrade their CLI.

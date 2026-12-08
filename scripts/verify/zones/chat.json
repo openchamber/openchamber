@@ -152,7 +152,7 @@
         {
           "id": "queue-takes-top",
           "kind": "path",
-          "title": "A queued prompt comes into view when the long reply before it ends, and its own reply stops at its start",
+          "title": "A queued prompt leaves a stopped reader on the reply they are reading, and the scroll-to-bottom button takes them to it",
           "steps": [
             {"do": "session.create", "as": "s", "title": "Chat queue anchor"},
             {"do": "open", "session": "s"},
@@ -163,9 +163,10 @@
             {"do": "press", "key": "Enter"},
             {"do": "see", "on": "composer.queue", "text": "queued behind the stream"},
             {"do": "gone", "on": "composer.queue", "timeout": 120},
+            {"do": "see", "on": "chat.heading", "text": "1. Executing a call in a bytecode virtual machine", "inView": true},
+            {"do": "click", "on": "chat.scrollToBottom"},
             {"do": "see", "on": "chat.userBubble", "text": "queued behind the stream", "inView": true},
-            {"do": "session.idle", "session": "s", "timeout": 60},
-            {"do": "see", "on": "chat.heading", "text": "1. Executing a call in a bytecode virtual machine", "inView": true}
+            {"do": "session.idle", "session": "s", "timeout": 60}
           ]
         },
         {
@@ -1704,6 +1705,7 @@
             {"do": "session.create", "as": "s", "title": "Chat sticky prompt"},
             {"do": "session.send", "session": "s", "prompt": "Long one", "model": "perf/code-20000cps"},
             {"do": "open", "session": "s"},
+            {"do": "click", "on": "chat.scrollToBottom"},
             {"do": "see", "on": "chat.message", "text": "Fixture code", "inView": true},
             {"do": "see", "on": "chat.userBubble", "text": "Long one", "inView": true}
           ]
@@ -1785,7 +1787,7 @@
         {
           "id": "waiting",
           "kind": "path",
-          "title": "A plugin notice that arrives before the first step shows under its prompt and stays there",
+          "title": "A plugin notice that arrives before the first step shows under its prompt and stays there after Stop hands it to the agent",
           "steps": [
             {"do": "session.create", "as": "s", "title": "Chat waiting notice"},
             {"do": "open", "session": "s"},
@@ -1796,7 +1798,7 @@
             {"do": "see", "on": "chat.notice", "text": "Verify plugin warm-up", "inView": true},
             {"do": "above", "on": "chat.userBubble", "text": "Wait before answering", "to": {"on": "chat.notice", "text": "Verify plugin warm-up"}},
             {"do": "click", "on": "composer.stop"},
-            {"do": "session.idle", "session": "s", "timeout": 10},
+            {"do": "session.idle", "session": "s", "timeout": 45},
             {"do": "see", "on": "chat.notice", "text": "Verify plugin warm-up", "count": 1},
             {"do": "above", "on": "chat.userBubble", "text": "Wait before answering", "to": {"on": "chat.notice", "text": "Verify plugin warm-up"}}
           ]

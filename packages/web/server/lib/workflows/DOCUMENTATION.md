@@ -320,7 +320,9 @@ its triggers started.
   user to turn it on.
 - **Arming.** A cron trigger is a timer to `computeNextRunAt`
   (`../scheduled-tasks/next-run.ts`); a time missed while the server was down
-  is not caught up. An event trigger keeps one wait in `../extension-waits` or
+  is not caught up. The timer waits at most a minute and checks the wall clock
+  again, as scheduled tasks do, because a Node timer stops counting while the
+  machine sleeps and one long timer would fire late by the time asleep. An event trigger keeps one wait in `../extension-waits` or
   `../pr-watch` under a session id of its own, `wftrigger_<hash>`
   (`isWorkflowTriggerOwner`), hashed from the workflow, the trigger's index and
   the approved fingerprint, so a wait of an earlier version that outlives its

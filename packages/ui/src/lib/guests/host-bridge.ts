@@ -29,6 +29,7 @@ import {
   type GuestConnection,
   type GuestMessage,
   type GuestRequest,
+  type GuestServiceRequest,
   type GuestSettings,
   type HostMessage,
   type HostReadyContext,
@@ -48,6 +49,7 @@ import type { GuestOpenCommitResult } from '@/lib/guests/open-commit';
 import type { GuestOpenSurfaceResult } from '@/lib/guests/open-surface';
 import type { GuestOpenWalkthroughResult } from '@/lib/guests/open-walkthrough';
 import type { GuestRequestProxyResult } from '@/lib/guests/oauth';
+import type { GuestServiceProxyResult } from '@/lib/guests/service';
 
 import { isContextPanelMode, type ContextPanelMode } from '@/lib/surfaces/modes';
 
@@ -86,7 +88,7 @@ type HostBridgeEffects = {
   oauthStart: () => Promise<boolean>;
   oauthDisconnect: () => Promise<boolean>;
   request: (request: GuestRequest) => Promise<GuestRequestProxyResult>;
-  serviceRequest: (request: GuestRequest) => Promise<GuestRequestProxyResult>;
+  serviceRequest: (request: GuestServiceRequest) => Promise<GuestServiceProxyResult>;
   serviceStatus: () => Promise<
     | { ok: true; result: { status: import('@openchamber/sdk').ServiceStatus } }
     | { ok: false; code: HostRequestErrorCode; message: string }

@@ -60,9 +60,9 @@ export const createRunTracker = <T>(infoOf: (step: T) => Message) => {
     };
 };
 
-export type RunTracker<T> = ReturnType<typeof createRunTracker<T>>;
+type RunTracker<T> = ReturnType<typeof createRunTracker<T>>;
 
-export const observeRun = <T>(run: RunTracker<T>, info: Message, step: () => T): void => {
+const observeRun = <T>(run: RunTracker<T>, info: Message, step: () => T): void => {
     if (isBackgroundReportEntry(info)) run.end();
     else if (info.role === 'user') run.prompt(info.time.created);
     else if (info.role === 'assistant') run.step(step());
@@ -70,7 +70,7 @@ export const observeRun = <T>(run: RunTracker<T>, info: Message, step: () => T):
     else if (!isSkippedTimelineRole(info.role)) run.end();
 };
 
-export type ReportFold = 'step' | 'prompt';
+type ReportFold = 'step' | 'prompt';
 
 export const reportFoldOf = <T>(run: RunTracker<T>, info: Message): ReportFold | null => {
     if (!isStepReport(info)) return null;

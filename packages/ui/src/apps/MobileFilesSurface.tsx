@@ -39,8 +39,9 @@ import { runGuestAction } from '@/lib/guests/run-action';
 import { MobileRowMenu } from './mobileSidebar/MobileRowMenu';
 import { mobileFilesList, type MobileFilesListedFor, type MobileFilesRoute } from './mobileFilesList';
 import { MOBILE_HEADER_BUTTON_CLASS, MOBILE_HEADER_CLASS, MOBILE_HEADER_TITLE_CLASS } from '@/components/ui/mobileHeader';
+import { lazyWithChunkRecovery } from '@/lib/chunkLoadRecovery';
 
-const LazyFilesEditor = React.lazy(() =>
+const LazyFilesEditor = lazyWithChunkRecovery(() =>
   import('@/components/views/FilesView').then((module) => ({ default: module.FilesView })),
 );
 

@@ -127,18 +127,48 @@ mock.module('@/components/sections/agents/ModelSelector', () => ({
     providerId,
     modelId,
     onChange,
+    variant,
+    onVariantChange,
   }: {
     providerId: string;
     modelId: string;
     onChange: (providerId: string, modelId: string) => void;
-  }) => (
-    <button
-      type="button"
-      onClick={() => onChange(providerId, modelId === 'small' ? 'other' : modelId)}
-    >
-      {providerId}/{modelId}
-    </button>
-  ),
+    variant?: string;
+    onVariantChange?: (variant: string | undefined) => void;
+  }) => {
+    const provider = configState.providers.find((entry) => entry.id === providerId);
+    const model = provider?.models.find((entry) => entry.id === modelId);
+    const rawVariants = model?.variants;
+    const variantIds = Array.isArray(rawVariants)
+      ? rawVariants.map((entry) => entry.id)
+      : rawVariants
+        ? Object.keys(rawVariants)
+        : [];
+    const displayVariants = variant && !variantIds.includes(variant) ? [...variantIds, variant] : variantIds;
+    const formatVariant = (id: string) => id.charAt(0).toUpperCase() + id.slice(1);
+    return (
+      <div>
+        <button
+          type="button"
+          onClick={() => onChange(providerId, modelId === 'small' ? 'other' : modelId)}
+        >
+          {providerId}/{modelId}
+        </button>
+        {onVariantChange && displayVariants.length > 0 ? (
+          <div data-select-value={variant ?? '__default__'}>
+            {displayVariants.map((id) => (
+              <button key={id} type="button" onClick={() => onVariantChange(id)}>
+                {formatVariant(id)}
+              </button>
+            ))}
+            <button type="button" onClick={() => onVariantChange(undefined)}>
+              select-default
+            </button>
+          </div>
+        ) : null}
+      </div>
+    );
+  },
 }));
 mock.module('@/components/sections/commands/AgentSelector', () => ({
   AgentSelector: ({ onChange }: { onChange: (agentName: string) => void }) => (
@@ -411,7 +441,8 @@ describe('DefaultsSettings', () => {
     });
 
     const smallSelect = host.querySelector('[data-select-value="__default__"]');
-    const selectMedium = smallSelect?.querySelector<HTMLButtonElement>('button');
+    const selectMedium = Array.from(smallSelect?.querySelectorAll<HTMLButtonElement>('button') ?? [])
+      .find((button) => button.textContent === 'Medium');
     expect(selectMedium).toBeTruthy();
     await act(async () => {
       selectMedium?.click();
@@ -483,7 +514,9 @@ describe('DefaultsSettings', () => {
     const walkthroughSelect = host.querySelector('[data-select-value="__default__"]');
     expect(walkthroughSelect).toBeTruthy();
     await act(async () => {
-      walkthroughSelect?.querySelector<HTMLButtonElement>('button')?.click();
+      Array.from(walkthroughSelect?.querySelectorAll<HTMLButtonElement>('button') ?? [])
+        .find((button) => button.textContent === 'Medium')
+        ?.click();
       await Promise.resolve();
     });
     expect(updateCalls.some((call) => call.walkthroughModelVariant === 'medium')).toBe(true);

@@ -843,7 +843,7 @@ describe('workflow runtime', () => {
     const created = [];
     agents.createSession = async (input) => { created.push(input); return 'ses_unexpected'; };
     const ended = [];
-    const { runtime, store, dataDir } = await setup(agents, { onTriggeredRunEnded: (key) => ended.push(key) });
+    const { runtime, dataDir } = await setup(agents, { onTriggeredRunEnded: (key) => ended.push(key) });
     const { runId } = await runtime.startTriggered({
       directory: dataDir,
       script: script("return agent('check ' + args.trigger.kind)"),
@@ -851,13 +851,12 @@ describe('workflow runtime', () => {
       trigger: { key: 'nightly', index: 0, kind: 'cron' },
       note: 'Started on its schedule',
     });
-    const run = await waitFor(async () => {
-      const current = await store.get(runId);
-      return current?.state === 'completed' ? current : null;
-    });
+    // The working state can read as completed before the terminal save and callback.
+    await waitFor(() => ended.length > 0);
+    const run = await reload(dataDir).get(runId);
     expect(created).toEqual([]);
     expect(agents.calls[0]).toMatchObject({ parentSessionId: null });
-    expect(run).toMatchObject({ parentSessionId: null, result: 'done: check cron', trigger: { key: 'nightly' } });
+    expect(run).toMatchObject({ state: 'completed', parentSessionId: null, result: 'done: check cron', trigger: { key: 'nightly' } });
     expect(run.report).toBeUndefined();
     expect(agents.reports).toEqual([]);
     await waitFor(() => ended.length > 0);
@@ -995,18 +994,18 @@ describe('workflow runtime', () => {
       ['bad id', "return agent('x', { id: 5 })", 'id must be a non-empty string'],
       ['long forkFrom', `return agent('x', { forkFrom: '${'n'.repeat(121)}' })`, 'forkFrom must be a non-empty string'],
       ['unknown forkFrom', "return agent('x', { forkFrom: 'nope' })", 'forkFrom "nope" must name a successfully completed agent'],
-      ['unawaited forkFrom', "return parallel([() => agent('a', { id: 'a' }), () => agent('b', { forkFrom: 'a' })])", 'forkFrom "a" must name a successfully completed agent'],
+      ['unfinished forkFrom', "return parallel([() => agent('hold source', { id: 'a' }), () => agent('b', { forkFrom: 'a' })])", 'forkFrom "a" must name a successfully completed agent'],
       ['duplicate id', "await agent('a', { id: 'a' })\nreturn agent('b', { id: 'a' })", 'Duplicate agent id "a"'],
       ['a failed source', "await agent('gone', { id: 'dead' })\nreturn agent('b', { forkFrom: 'dead' })", 'forkFrom "dead" must name a successfully completed agent'],
     ]) {
-      const agents2 = fakeAgentSessions({ answer: (prompt) => (prompt === 'gone' ? null : `done: ${prompt}`) });
+      const agents2 = fakeAgentSessions({ hang: ['hold source'], answer: (prompt) => (prompt === 'gone' ? null : `done: ${prompt}`) });
       const failed = await setup(agents2);
       const proposed = await failed.act('workflow.run', { script: script(scriptBody) });
       await failed.runtime.approve({ runId: proposed.runId });
       const ended = await failed.finished(proposed.runId);
       expect(ended.state, name).toBe('failed');
       expect(ended.error, name).toContain(message);
-      // The invalid call dispatched no prompt (the parallel case may have run 'a').
+      // The invalid call dispatched no prompt, even if the parallel source started.
       expect(agents2.started.filter((prompt) => prompt === 'b' || prompt === 'x'), name).toEqual([]);
     }
   });

@@ -21,6 +21,8 @@ import { PROJECT_DATA_SEARCH_ITEMS } from './search-project-data';
 import { SKILLS_SEARCH_ITEMS } from './search-skills';
 import { DESKTOP_APP_SEARCH_ITEMS } from './search-desktop-app';
 import { REMOTE_MACHINE_SEARCH_ITEMS } from './search-remote-machines';
+import { NOTIFICATION_SEARCH_ITEMS } from './search-notifications';
+import { PANEL_SIDES_SEARCH_ITEMS } from './search-panel-sides';
 
 type SettingsSearchTitle =
   | { titleKey: I18nKey; titleParams?: I18nParams; literalTitle?: never }
@@ -251,13 +253,7 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     keywords: ['files', 'tree', 'move', 'drag', 'drop', 'confirm'],
     isAvailable: (ctx) => !ctx.isMobile && !ctx.isVSCode,
   },
-  {
-    id: 'appearance.file-tree-side',
-    page: 'general',
-    titleKey: 'settings.openchamber.visual.field.fileTreeSide',
-    keywords: ['files', 'tree', 'explorer', 'left', 'right', 'side', 'editor'],
-    isAvailable: (ctx) => !ctx.isMobile && !ctx.isVSCode,
-  },
+  ...PANEL_SIDES_SEARCH_ITEMS,
   {
     id: 'appearance.layout-animations',
     page: 'general',
@@ -1274,33 +1270,7 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
   { id: 'account.signin', page: 'account', titleKey: 'settings.account.section.account', keywords: ['sign in', 'sign out', 'login', 'logout', 'profile', 'openchamber.dev'], isAvailable: (ctx) => !ctx.isVSCode && ctx.accountsAvailable },
   { id: 'account.sync', page: 'account', titleKey: 'settings.account.section.sync', keywords: ['sync', 'encryption', 'recovery kit', 'devices', 'approve device', 'restore'], isAvailable: (ctx) => !ctx.isVSCode && ctx.accountsAvailable },
   { id: 'account.export', page: 'account', titleKey: 'settings.account.export.title', keywords: ['export', 'download', 'backup', 'archive', 'takeout'], isAvailable: (ctx) => !ctx.isVSCode && !ctx.isMobile && ctx.accountsAvailable },
-  {
-    id: 'notifications.delivery',
-    page: 'notifications',
-    titleKey: 'settings.notifications.page.delivery.title',
-    keywords: ['desktop notifications', 'system notifications'],
-  },
-  {
-    id: 'notifications.events',
-    page: 'notifications',
-    titleKey: 'settings.notifications.page.events.title',
-    keywords: ['completion', 'subtasks', 'errors', 'questions'],
-  },
-  {
-    id: 'notifications.pullRequests',
-    page: 'notifications',
-    titleKey: 'settings.notifications.pullRequests.label',
-    descriptionKey: 'settings.notifications.pullRequests.info',
-    keywords: ['pull requests', 'merge queue', 'auto-merge', 'checks', 'github'],
-    isAvailable: (ctx) => !ctx.isVSCode,
-  },
-  {
-    id: 'notifications.push',
-    page: 'notifications',
-    titleKey: 'settings.notifications.page.push.title',
-    keywords: ['background', 'push'],
-    isAvailable: (ctx) => ctx.isWeb && !ctx.isDesktop && !ctx.isVSCode,
-  },
+  ...NOTIFICATION_SEARCH_ITEMS,
 
   {
     id: 'integrations.browse',

@@ -46,8 +46,7 @@ import { createExtensionSessionLinks } from './extension-session-links.js';
 import { createRegisteredProjectLookup } from './project-paths.js';
 import { withSessionLocation } from './session-location-gate.js';
 import { createSessionWorktreeMover, type SessionMoveWorktree } from './worktree-move.js';
-import { sessionParentId } from '../session-lineage.js';
-import { listArchivedSubsessions } from './archived-subsessions.js';
+import { restoreAfterSend } from './archived-subsessions.js';
 import { createStartDirectoryResolver, type StartDirectoryResult } from './worktree-start-directory.js';
 import { assertExistingBranchAvailable, resolvePullRequestInput, resolveWorktreeInputIn, worktreeFields } from './worktree-input.js';
 import { hasMessage } from './contracts.js';
@@ -216,6 +215,7 @@ export interface ExistingResult extends CreateResult {
   sourceSessionId?: string;
   baselineAssistantMessageId?: string;
   baselineIdleRecordId?: string | null;
+  resumedOwnWork?: true;
   model: ModelSelection;
 }
 type CreateOptions = Pick<CreateSessionOptions, 'titleByUser' | 'startedByExtension' | 'operatorParentId' | 'remoteOwner' | 'remoteHubLabel' | 'chosenByAuto' | 'lead'> & { beforePrompt?: (sessionId: string) => Promise<void> };
@@ -1276,22 +1276,6 @@ export const createOpenChamberSessionService = (dependencies: SessionServiceDepe
     return result;
   };
 
-  const restoreAfterSend = async (client: SessionClient, sessionID: string) => {
-    try {
-      const session = await client.session.get({ sessionID });
-      if (sessionParentId(session)) return;
-      const archivedAt = await sessionArchive.archivedAt(sessionID);
-      if (!archivedAt) return;
-      const subsessionIDs = await listArchivedSubsessions(client, sessionID);
-      if (await sessionArchive.archivedAt(sessionID) !== archivedAt) return;
-      const { failedIds } = await sessionArchive.unarchive([sessionID]);
-      if (failedIds.length > 0) return;
-      if (subsessionIDs.length > 0) await sessionArchive.unarchive(subsessionIDs);
-    } catch (error) {
-      console.warn(`[openchamber-sessions] could not restore ${sessionID} after a send:`, (hasMessage(error) ? error.message : undefined) ?? error);
-    }
-  };
-
   const create = async (payload: SessionPayload = {}, options: CreateOptions = {}) => {
     const projectId = asNonEmptyString(payload.projectId) || asNonEmptyString(payload.projectID);
     if (projectId !== CHATS_SCOPE_PUBLIC_ID) return createInDirectory(payload, options);
@@ -1311,7 +1295,7 @@ export const createOpenChamberSessionService = (dependencies: SessionServiceDepe
     }
   };
 
-  const runExisting = async (action: 'send' | 'fork', sourceSessionId: string | undefined, payload: SessionPayload | null = {}) => {
+  const runExisting = async (action: 'send' | 'fork', sourceSessionId: string | undefined, payload: SessionPayload | null = {}, senderSessionId: string | null = null) => {
     const sourceSessionID = asNonEmptyString(sourceSessionId);
     if (payload === null) throw new TypeError("Cannot read properties of null (reading 'prompt')");
     const prompt = asNonEmptyString(payload.prompt);
@@ -1389,7 +1373,6 @@ export const createOpenChamberSessionService = (dependencies: SessionServiceDepe
         clearResponseStyle: action === 'fork',
         promptedBySessionId: asNonEmptyString(payload.promptedBySessionId),
       });
-      if (action === 'send' && dispatch.promptDispatched) await restoreAfterSend(client, targetSessionID);
       const result: ExistingResult = {
         action,
         sessionId: targetSessionID,
@@ -1398,6 +1381,9 @@ export const createOpenChamberSessionService = (dependencies: SessionServiceDepe
         promptDispatched: dispatch.promptDispatched,
         dispatchedAsCommand: dispatch.dispatchedAsCommand,
       };
+      if (action === 'send' && dispatch.promptDispatched && await restoreAfterSend(client, sessionArchive, targetSessionID, senderSessionId)) {
+        result.resumedOwnWork = true;
+      }
       if (action === 'fork') result.sourceSessionId = sourceSessionID;
       const title = action === 'fork' ? asNonEmptyString(targetSession?.title) : await readSessionTitle(client, targetSessionID);
       if (title) result.title = title;
@@ -1516,7 +1502,7 @@ export const createOpenChamberSessionService = (dependencies: SessionServiceDepe
     compareAndSetMetadata,
     getMetadata,
     setSessionLinks,
-    send: (sessionID: string | undefined, payload: SessionPayload | null | undefined) => runExisting('send', sessionID, payload),
+    send: (sessionID: string | undefined, payload: SessionPayload | null | undefined, senderSessionId?: string) => runExisting('send', sessionID, payload, senderSessionId),
     fork: (sessionID: string | undefined, payload: SessionPayload | null | undefined) => runExisting('fork', sessionID, payload),
     moveToWorktree,
   };

@@ -80,7 +80,8 @@ new-session draft decline it.
   edge fade while tabs hide behind it.
 - A long title fades out at its end (`.session-tab-title` in `index.css`)
   rather than ending in an ellipsis, which read as clutter next to the state
-  mark.
+  mark. Only the wrapper clips the title. Its mask has vertical room for the
+  letter tails, offset by a negative margin so the title stays centered.
 - The running or unread mark sits at the tab's end and takes room only while
   shown. The project icon sits at the start; on hover or keyboard focus the
   close button takes its slot, so the tab reserves no room for a control.
@@ -335,6 +336,9 @@ so it survives the sidebar closing and reopening. A folder change remounts the t
   bootstrap catches up with connection state posted before listener registration
   and completes only after live provider and agent loads; persisted catalogs
   cannot mark a cold start complete.
+- With VS Code session tabs enabled, the sidebar uses the compact session list
+  at every width and mounts no chat. The editor chat waits for its own session
+  directory before selecting the restored session or a notification's reply.
 
 ## Decisions
 

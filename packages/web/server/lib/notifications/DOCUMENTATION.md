@@ -283,6 +283,12 @@ The `settings` parameter for `prepareNotificationLastMessage` supports `maxLastM
 
 ## Decisions
 
+### Why classified turn notices share the ready tag
+
+The host's turn-end event supplies the same classification used for composer hints, tied to that reply. Opt-in "Waiting on you" sends when the check completes. "Work looks done" sends after ten quiet minutes; opening or continuing the chat cancels it. `ready-notice.ts` owns that wait without persisting timers. The next turn, archive, deletion or stream loss invalidates a pending verdict. A matching verdict takes the place of that turn's generic completion, so a turn gets at most one ready notice. Without a verdict, the Agent completion preference alone controls the fallback.
+
+Both notices use the ready tag, click target, visibility gates and delivery channels. The server sends a localized scenario title on unsealed phone pushes and, in enterprise mode, strips conversation text using the usual fanout. A device with sealed notifications gets the rendered template. Classifier notices run on the host server only; spaces keep generic completion.
+
 ### Why channel delivery has a server-side notification kind
 
 The server already forwards `share-answer` to extension channels. The SDK's

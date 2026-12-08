@@ -22,6 +22,7 @@ import { updateDialogCanaryI18n } from './update-dialog-canary.i18n'; import { u
 import { aboutReleaseNotesI18n } from './about-release-notes.i18n';
 import { themePackageI18n } from './theme-package.i18n';
 import { connectionUnavailableI18n } from './connection-unavailable.i18n';
+import { partLoadFailedI18n } from './part-load-failed.i18n';
 import { updateCheckErrorsI18n } from './update-check-errors.i18n';
 import { secretRequestI18n } from './secret-request.i18n';
 import { questionsInChatI18n } from './questions-in-chat.i18n';
@@ -262,6 +263,7 @@ export const dict: Record<I18nKey, string> = {
   ...aboutReleaseNotesI18n.es,
   ...themePackageI18n.es,
   ...connectionUnavailableI18n.es,
+  ...partLoadFailedI18n.es,
   ...updateCheckErrorsI18n.es,
   ...secretRequestI18n.es,
   ...questionsInChatI18n.es,
@@ -1964,6 +1966,7 @@ export const dict: Record<I18nKey, string> = {
   "planView.actions.implement": "Implementar",
   "planView.actions.sendToNewSession": "Enviar a nueva sesión",
   "planView.actions.sendToNewWorktreeSession": "Enviar a nueva sesión de worktree",
+  "planView.actions.runOnSeveralModels": "Ejecutar en varios modelos",
   "planView.actions.copyPlanContents": "Copiar contenido del plan",
   "planView.state.loading": "Cargando...",
   "diffView.binary.unavailable": "El contenido de este archivo no puede visualizarse.",
@@ -3543,6 +3546,8 @@ export const dict: Record<I18nKey, string> = {
   "updateDialog.status.waitingForServer": "Esperando al servidor...",
   "updateDialog.status.autoReloadHint": "La página se recargará automáticamente cuando la actualización finalice.",
   "updateDialog.fallback.updateViaTerminal": "O actualiza desde la terminal:",
+  "updateDialog.fallback.runAsRoot": "Ejecuta en el servidor como root:",
+  "updateDialog.error.npmPermissionDenied": "No se puede escribir en {directory}.",
   "updateDialog.desktopHostInstall": "OpenChamber {version} está disponible. Actualízalo en el ordenador donde se ejecuta.",
   "updateDialog.openCodeTooOld": "OpenChamber {version} necesita OpenCode {required}. Este servidor tiene {current}. Actualiza OpenCode primero.",
   "updateDialog.actions.copyCommand": "Copiar comando",

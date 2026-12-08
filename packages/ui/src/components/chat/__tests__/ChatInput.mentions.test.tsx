@@ -64,6 +64,7 @@ const responseFor = (input: RequestInfo | URL) => {
     const name = directory === DIRECTORY ? 'root-skill' : 'folder-skill';
     return Response.json({ skills: [{ id: name, name, path: `${directory}/.opencode/skills/${name}/SKILL.md`, scope: 'project' }] });
   }
+  if (path === '/api/config/snippets') return Response.json([{ name: 'greet', content: 'Hello', aliases: [], filePath: `${DIRECTORY}/.opencode/snippets/greet.md`, source: 'project' }]);
   if (path.endsWith('/event')) return new Response(new ReadableStream(), { headers: { 'content-type': 'text/event-stream' } });
   if (path.endsWith('/location')) return Response.json(location);
   if (path.endsWith('/session/active')) return Response.json({ data: {} });
@@ -364,6 +365,38 @@ test('Enter completes an agent query before the next frame and later s/k cannot 
     await type('k');
     expect(view.state.doc.toString()).toBe('@coder sk');
     expect(rows().length).toBe(0);
+  });
+});
+
+test('an agent query typed before the frame after a skill pick keeps its suggestions and its place', async () => {
+  invalidateSkillsLoadCache(DIRECTORY);
+  useSkillsStore.setState({ skills: [], skillsByDirectory: {} });
+  await withComposer(async ({ container, view, type, rows }) => {
+    await type('$root');
+    expect(rows().some((row) => row.textContent?.includes('root-skill'))).toBe(true);
+    // No settle() between the pick and the typing: the clock stands still, so no frame runs between them.
+    await act(async () => view.contentDOM.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })));
+    expect(view.state.doc.toString()).toBe('$root-skill ');
+    await act(async () => view.dispatch({
+      changes: { from: view.state.selection.main.from, insert: '@cod' },
+      selection: { anchor: view.state.selection.main.from + 4 }, userEvent: 'input.type',
+    }));
+    await type('');
+    expect(view.state.doc.toString()).toBe('$root-skill @cod');
+    expect(view.state.selection.main.head).toBe(view.state.doc.length);
+    expect(container.querySelector('[title="$root-skill"]')).not.toBeNull();
+    expect(rows().some((row) => row.textContent?.includes('@coder'))).toBe(true);
+  });
+});
+
+test('a picked snippet replaces its typed name and leaves the caret after it', async () => {
+  await withComposer(async ({ view, type, key }) => {
+    await type('say #gre');
+    await key('Enter');
+    expect(view.state.doc.toString()).toBe('say #greet ');
+    expect(view.state.selection.main.head).toBe(view.state.doc.length);
+    await type('now');
+    expect(view.state.doc.toString()).toBe('say #greet now');
   });
 });
 

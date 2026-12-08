@@ -179,6 +179,13 @@ turn. `index.js` broadcasts it as `openchamber:session-assist` with the
 session's directory, and clients keep a chat's OpenCode location until the
 wait ends, because these reads would start a stopped directory again.
 
+Opting into a classified notification keeps the shared turn-end check active
+on successful turns when the recap and suggestion are both off. The host hands
+the result of that exact event to notifications. The check alone neither arms
+the Small Model timer nor announces assistance as pending.
+An attachment-only prompt still starts a turn. Its placeholder keeps the
+reply from being attributed to the preceding prompt.
+
 Stopping the runtime clears pending timers/runs and aborts in-flight operations.
 No failed session blocks another session. A generation failure is logged with
 its cause (status, code, bounded message) so a cold-start 503 can be told from

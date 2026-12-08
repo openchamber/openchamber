@@ -28,6 +28,7 @@ import {
   isProviderConnectRequest,
 } from '../enterprise-mode.js';
 import { discoverProviderModels } from './model-discovery.js';
+import { renewProviderAccount } from './login-exchange.js';
 import { registeredProviderProjects, registerMachineProviderSetup } from './machine-provider-setup.js';
 import { checkProviderRemoval, readDisabledProviders, setProviderDisabled } from './providers.js';
 import { registerSettingsProjections } from './settings-projections.js';
@@ -526,6 +527,20 @@ export const registerOpenCodeRoutes = <Settings extends { opencodeBinary?: unkno
   const machineClientFor = createSkillClientFactory(getOpenCodeAuthHeaders, buildOpenCodeUrl);
   const readRegisteredProjects = async () => registeredProviderProjects.parse(await readSettingsFromDiskMigrated());
   registerMachineProviderSetup(app, refuseInEnterpriseMode, resolveProjectDirectory, machineClientFor, readRegisteredProjects);
+
+  app.post<unknown, { credentialId: string }>('/api/provider/accounts/:credentialId/renew', refuseInEnterpriseMode, async (req, res) => {
+    const credentialId = isString(req.params?.credentialId) ? req.params.credentialId.trim() : '';
+    if (!credentialId) {
+      return res.status(400).json({ error: 'Credential ID is required' });
+    }
+    try {
+      const result = await renewProviderAccount(credentialId);
+      return res.json(result);
+    } catch (error) {
+      console.error('Failed to renew provider account:', error);
+      return res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to renew provider account' });
+    }
+  });
   app.post('/api/provider/discover-models', refuseInEnterpriseMode, async (req, res) => {
     try {
       const body = routeInputFields(req.body);

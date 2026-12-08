@@ -22,6 +22,7 @@ import { updateDialogCanaryI18n } from './update-dialog-canary.i18n'; import { u
 import { aboutReleaseNotesI18n } from './about-release-notes.i18n';
 import { themePackageI18n } from './theme-package.i18n';
 import { connectionUnavailableI18n } from './connection-unavailable.i18n';
+import { partLoadFailedI18n } from './part-load-failed.i18n';
 import { updateCheckErrorsI18n } from './update-check-errors.i18n';
 import { secretRequestI18n } from './secret-request.i18n';
 import { questionsInChatI18n } from './questions-in-chat.i18n';
@@ -1886,6 +1887,7 @@ export const dict: Record<I18nKey, string> = {
   'planView.actions.implement': 'تنفيذ',
   'planView.actions.sendToNewSession': 'إرسال إلى جلسة جديدة',
   'planView.actions.sendToNewWorktreeSession': 'إرسال إلى جلسة جديدة في شجرة عمل (worktree)',
+  'planView.actions.runOnSeveralModels': 'التشغيل على عدة نماذج',
   'planView.actions.copyPlanContents': 'نسخ محتويات الخطة',
   'planView.state.loading': 'جارٍ التحميل…',
   'diffView.binary.unavailable': 'لا يمكن عرض محتوى هذا الملف.',
@@ -3461,6 +3463,8 @@ export const dict: Record<I18nKey, string> = {
   'updateDialog.status.waitingForServer': 'في انتظار الخادم…',
   'updateDialog.status.autoReloadHint': 'ستُعاد تحميل الصفحة تلقائيًا عند اكتمال التحديث.',
   'updateDialog.fallback.updateViaTerminal': 'أو حدّث عبر الطرفية:',
+  'updateDialog.fallback.runAsRoot': 'نفّذ على الخادم بحساب root:',
+  'updateDialog.error.npmPermissionDenied': 'تعذّرت الكتابة في {directory}.',
   'updateDialog.desktopHostInstall': 'يتوفر OpenChamber {version}. حدّثه على الكمبيوتر الذي يعمل عليه.',
   'updateDialog.openCodeTooOld': 'يتطلب OpenChamber {version} الإصدار OpenCode {required}. يعمل هذا الخادم بالإصدار {current}. حدّث OpenCode أولًا.',
   'updateDialog.actions.copyCommand': 'نسخ الأمر',
@@ -4042,6 +4046,7 @@ export const dict: Record<I18nKey, string> = {
   ...aboutReleaseNotesI18n.ar,
   ...themePackageI18n.ar,
   ...connectionUnavailableI18n.ar,
+  ...partLoadFailedI18n.ar,
   ...updateCheckErrorsI18n.ar,
   ...secretRequestI18n.ar,
   ...questionsInChatI18n.ar,
@@ -4137,6 +4142,9 @@ export const dict: Record<I18nKey, string> = {
   'settings.openchamber.visual.field.fileTreeSide': 'جانب شجرة الملفات',
   'settings.openchamber.visual.option.fileTreeSide.left': 'اليمين',
   'settings.openchamber.visual.option.fileTreeSide.right': 'اليسار',
+  'settings.openchamber.visual.field.panelRailPosition': 'موضع شريط اللوحات',
+  'settings.openchamber.visual.option.panelRailPosition.right': 'اليسار',
+  'settings.openchamber.visual.option.panelRailPosition.bottom': 'الأسفل',
   'gitView.publish.pushTo': 'دفع إلى…',
   'spaces.create.access.login': 'استخدام تسجيل دخولي إلى {name}',
   'spaces.create.access.loginNoEnd': 'لا تنتهي صلاحية تسجيل الدخول هذا. احذف المساحة لاستعادته.',

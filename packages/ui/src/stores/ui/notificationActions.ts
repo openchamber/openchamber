@@ -6,6 +6,8 @@ export const createNotificationActions: UIStoreSlice<
   | 'setNotifyOnSubtasks'
   | 'setDockBadgeEnabled'
   | 'setNotifyOnCompletion'
+  | 'setNotifyOnWorkDone'
+  | 'setNotifyOnWaitingOnYou'
   | 'setNotifyOnPullRequests'
   | 'setNotifyOnError'
   | 'setNotifyOnQuestion'
@@ -32,6 +34,10 @@ export const createNotificationActions: UIStoreSlice<
   },
 
   setNotifyOnCompletion: (value) => { set({ notifyOnCompletion: value }); },
+
+  setNotifyOnWorkDone: (value) => { set({ notifyOnWorkDone: value }); },
+
+  setNotifyOnWaitingOnYou: (value) => { set({ notifyOnWaitingOnYou: value }); },
 
   setNotifyOnPullRequests: (value) => { set({ notifyOnPullRequests: value }); },
 

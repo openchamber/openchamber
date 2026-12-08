@@ -52,7 +52,7 @@ import { holdOrder, rankByLatestActivity } from './projectSort';
 import { useExpandedParents } from '../sessions/useExpandedParents';
 import { getChatsRootFromDirectory, isChatDirectoryPath } from '@/lib/chatDirectories';
 import { useChatsRoot } from '@/hooks/useChatsRoot';
-import { isVSCodeWithoutWorkspace } from '@/lib/vscodeBootstrap';
+import { isVSCodeWithoutWorkspace, sidebarOpensVSCodeSessionTabs } from '@/lib/vscodeBootstrap';
 import { isCapacitorApp } from '@/lib/platform';
 import { deriveTimelineActivityItems } from '../recent/activitySections';
 import { resolveSidebarSessionLocations, type SidebarSessionLocation } from '../recent/sessionLocation';
@@ -1266,7 +1266,7 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
   ]);
   return <>
     <SidebarTerminalActivity />
-    <ProjectSessionSelectionEffect
+    {!sidebarOpensVSCodeSessionTabs() && <ProjectSessionSelectionEffect
       projectSections={projectSections}
       activeProjectId={view.activeProjectId}
       initialActiveSessionByProject={actions.initialActiveSessionByProject}
@@ -1276,7 +1276,7 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
       setSessionSwitcherOpen={actions.setSessionSwitcherOpen}
       sessionOwnerBySessionId={ownership.bySessionId}
       handleSessionSelect={selectSessionForProject}
-    />
+    />}
     <SessionPrefetchProvider
       sortedSessions={collection.orderedSessions}
       workSessions={workSessions}

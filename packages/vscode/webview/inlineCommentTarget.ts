@@ -3,6 +3,7 @@ export interface CommentTargetSnapshot {
     sessionDirectory: string | null;
     draftOpen: boolean;
     draftDirectory: string | null;
+    draftSessionKey?: string;
     currentDirectory: string | null;
 }
 
@@ -43,7 +44,7 @@ export function resolveCommentTarget(snapshot: CommentTargetSnapshot, targetSess
     }
     if (snapshot.draftOpen) {
         const directory = snapshot.draftDirectory ?? snapshot.currentDirectory;
-        return directory ? { directory, sessionKey: 'draft' } : null;
+        return directory ? { directory, sessionKey: snapshot.draftSessionKey ?? 'draft' } : null;
     }
     return null;
 }

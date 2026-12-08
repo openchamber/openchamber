@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { PERMISSION_MODES, isPermissionMode, toPermissionMode } from './modes.js';
+import { createLegacyPermissionClients } from './legacy-clients.js';
 import { withAgentPolicy } from '../enterprise-mode.js';
 import { isSessionNotFound } from '../openchamber-sessions/session-metadata-store.js';
 import { createOpenCodeClient } from '../openchamber-sessions/opencode-client.js';
@@ -8,6 +9,7 @@ import { sessionWalkParentId } from '../session-lineage.js';
 import { isString } from '../event-stream/guards.js';
 import type { JsonValue } from '../shared/json-values.js';
 import type { GlobalStreamEvent } from '../event-stream/global-hub.js';
+import type { Application } from '../shared/http-contracts.js';
 import type { SessionMetadata } from '../openchamber-sessions/session-metadata-store.js';
 import type { PermissionMode } from './modes.js';
 import type { PermissionAutoAcceptOptions, PermissionDirectory } from './contracts.js';
@@ -26,10 +28,24 @@ const metadataObjectSchema = z.looseObject({});
 const permissionsSchema = z.object({ mode: z.enum(PERMISSION_MODES) });
 const metadataModeSchema = z.object({ permissions: permissionsSchema });
 const sessionInfoSchema = z.object({ id: z.string().min(1), parentID: z.string().nullish(), metadata: metadataObjectSchema.optional().catch(undefined) });
+const startedTurnSchema = z.union([
+  z.object({ type: z.literal('message.updated'), properties: z.object({ sessionID: z.string().min(1), info: z.object({ role: z.literal('user') }) }) }),
+  z.object({ type: z.literal('session.status'), properties: z.object({ sessionID: z.string().min(1), status: z.object({ type: z.enum(['busy', 'retry']) }) }) }),
+]);
 const forkedSessionSchema = z.object({ sessionID: z.string().min(1), parentID: z.string().min(1) })
   .refine(({ sessionID, parentID }) => sessionID !== parentID);
 
 export const sessionModeOf = (metadata: SessionMetadata | null | undefined): PermissionMode | null => metadataModeSchema.safeParse(metadata).data?.permissions.mode ?? null;
+
+export const withStoredMode = <Metadata extends SessionMetadata | undefined>(metadata: Metadata, mode: PermissionMode | undefined): Metadata | SessionMetadata => (
+  mode && !sessionModeOf(metadata) ? { ...metadata, permissions: { mode } } : metadata
+);
+
+export const withStoredSessionMode = <Session>(session: Session, storedModes: ReadonlyMap<string, PermissionMode>): Session => {
+  const record = sessionInfoSchema.safeParse(session).data;
+  const metadata = record && withStoredMode(record.metadata, storedModes.get(record.id));
+  return record && metadata !== record.metadata ? { ...session, metadata } : session;
+};
 
 export const withSessionMode = (mode: PermissionMode) => (current: SessionMetadata | undefined) => (
   sessionModeOf(current) === mode ? null : { permissions: { mode } }
@@ -49,9 +65,82 @@ export function createPermissionAutoAcceptRuntime({
   updateMetadata,
   resolveLegacyEnabledMode = async () => 'auto',
   readDefaultMode = async () => withAgentPolicy((await readSettingsFromDiskMigrated()) ?? {})[DEFAULT_MODE_SETTINGS_KEY],
+  legacyClients = null,
 }: PermissionAutoAcceptOptions) {
-  let migration: Promise<void> | null = null;
-  let migrated = false;
+  const warn = (what: string) => (error: Error) => console.warn(`[permission-auto-accept] failed to ${what}:`, error?.message ?? error);
+
+  let storedModes: Map<string, PermissionMode> | null = null;
+  let storedRevision = 0;
+  let storedLoad: Promise<Map<string, PermissionMode>> | null = null;
+  let storedWrite = Promise.resolve();
+
+  const persistStoredModes = () => {
+    storedWrite = storedWrite.then(async () => {
+      storedRevision += 1;
+      await persistSettings({ [SETTINGS_KEY]: { sessions: Object.fromEntries(storedModes ?? []), revision: storedRevision } });
+    }).catch(warn('save the stored session modes'));
+    return storedWrite;
+  };
+
+  const loadStoredModes = () => {
+    if (storedModes) return Promise.resolve(storedModes);
+    storedLoad ??= (async () => {
+      const settings = await readSettingsFromDiskMigrated();
+      const stored = storedPolicySchema.parse(settings?.[SETTINGS_KEY] ?? {});
+      const entries = Object.entries(stored.sessions);
+      const legacyEnabledMode = entries.some(([, entry]) => entry === true) ? await resolveLegacyEnabledMode() : 'auto';
+      const modes = new Map<string, PermissionMode>();
+      for (const [sessionId, entry] of entries) {
+        const mode = toPermissionMode(entry, legacyEnabledMode);
+        if (mode) modes.set(sessionId, mode);
+      }
+      storedRevision = stored.revision;
+      storedModes = modes;
+      if (entries.some(([, entry]) => !isPermissionMode(entry))) await persistStoredModes();
+      return modes;
+    })().finally(() => { storedLoad = null; });
+    return storedLoad;
+  };
+
+  const readStoredModes = (): Promise<ReadonlyMap<string, PermissionMode>> => loadStoredModes().catch((error: Error) => {
+    warn('read the stored session modes')(error);
+    return new Map();
+  });
+
+  const storedModeOwner = async (sessionId: string, directory: string, modes: ReadonlyMap<string, PermissionMode>) => {
+    let current: string | null = sessionId;
+    for (let depth = 0; current && depth < LINEAGE_LIMIT; depth += 1) {
+      if (modes.has(current)) return current;
+      const session = await readSession(current, directory);
+      if (sessionModeOf(session.metadata)) return null;
+      current = session.parentID;
+    }
+    return null;
+  };
+
+  const moveStoredMode = async (sessionId: string, directory: string) => {
+    const modes = await loadStoredModes();
+    if (modes.size === 0) return;
+    const owner = await storedModeOwner(sessionId, directory, modes).catch((error) => {
+      if (isSessionNotFound(error)) return null;
+      throw error;
+    });
+    const mode = owner ? modes.get(owner) : undefined;
+    if (!owner || !mode) return;
+    try {
+      await updateMetadata(owner, (current) => ({ permissions: { mode: sessionModeOf(current) ?? mode } }), directory);
+    } catch (error) {
+      if (!isSessionNotFound(error)) throw error;
+    }
+    if (modes.delete(owner)) await persistStoredModes();
+  };
+
+  const movingFor = new Set<string>();
+  const moveStoredModeOnce = (sessionId: string, directory: string) => {
+    if (movingFor.has(sessionId) || storedModes?.size === 0) return;
+    movingFor.add(sessionId);
+    void moveStoredMode(sessionId, directory).catch(warn('move the stored session mode')).finally(() => movingFor.delete(sessionId));
+  };
 
   const setSessionMode = async (sessionId: JsonValue | undefined, mode: JsonValue | undefined, directory?: PermissionDirectory) => {
     if (!isString(sessionId) || !sessionId.trim()) throw new TypeError('sessionId is required');
@@ -61,52 +150,17 @@ export function createPermissionAutoAcceptRuntime({
     return next;
   };
 
+  const legacy = legacyClients ? createLegacyPermissionClients({ setSessionMode, globalEventHub, storedModes: readStoredModes, ...legacyClients }) : null;
+
   const effectiveMode = async (sessionId: string, directory: string) => {
     let current: string | null = sessionId;
     for (let depth = 0; current && depth < LINEAGE_LIMIT; depth += 1) {
       const session = await readSession(current, directory);
-      const mode = sessionModeOf(session.metadata);
+      const mode = sessionModeOf(session.metadata) ?? (await readStoredModes()).get(current);
       if (mode) return mode;
       current = session.parentID;
     }
     return null;
-  };
-
-  const migrateStoredModes = async () => {
-    const settings = await readSettingsFromDiskMigrated();
-    const stored = storedPolicySchema.parse(settings?.[SETTINGS_KEY] ?? {});
-    const entries = Object.entries(stored.sessions);
-    if (entries.length === 0) return true;
-    const legacyEnabledMode = entries.some(([, entry]) => entry === true) ? await resolveLegacyEnabledMode() : 'auto';
-    const remaining: Record<string, PermissionMode> = {};
-    let moved = 0;
-    let dropped = 0;
-    for (const [sessionId, entry] of entries) {
-      const mode = toPermissionMode(entry, legacyEnabledMode);
-      if (!mode) continue;
-      try {
-        await updateMetadata(sessionId, (current) => (sessionModeOf(current) ? null : { permissions: { mode } }), '');
-        moved += 1;
-      } catch (error) {
-        if (isSessionNotFound(error)) dropped += 1;
-        else remaining[sessionId] = mode;
-      }
-    }
-    const left = Object.keys(remaining).length;
-    if (moved + dropped > 0) await persistSettings({ [SETTINGS_KEY]: { sessions: remaining, revision: stored.revision + 1 } });
-    console.log(`[permission-auto-accept] moved ${moved} stored session modes into session metadata, ${dropped} sessions gone, ${left} left for the next connect`);
-    return left === 0;
-  };
-
-  const migrate = () => {
-    if (migrated) return Promise.resolve();
-    if (!migration) {
-      migration = migrateStoredModes()
-        .then((done) => { migrated = done !== false; })
-        .catch((error: Error) => console.warn('[permission-auto-accept] could not move stored session modes:', error?.message ?? error))
-        .finally(() => { migration = null; });
-    }
-    return migration;
   };
 
   const applyDefaultMode = async (sessionId: string, directory: string) => {
@@ -130,8 +184,6 @@ export function createPermissionAutoAcceptRuntime({
     if (mode) await updateMetadata(sessionId, (current) => (sessionModeOf(current) ? null : { permissions: { mode } }), directory);
   };
 
-  const warn = (what: string) => (error: Error) => console.warn(`[permission-auto-accept] failed to ${what}:`, error?.message ?? error);
-
   const processEvent = (event: GlobalStreamEvent) => {
     const directory = event.directory !== 'global' && isString(event.directory) ? event.directory : '';
     for (const payload of event?.translated?.() ?? []) {
@@ -140,6 +192,8 @@ export function createPermissionAutoAcceptRuntime({
         if (fork.success) void inheritForkMode(fork.data.sessionID, fork.data.parentID, directory).catch(warn('give the fork its source mode'));
         continue;
       }
+      const turn = startedTurnSchema.safeParse(payload);
+      if (turn.success) moveStoredModeOnce(turn.data.properties.sessionID, directory);
       if (payload.type !== 'session.created') continue;
       const info = sessionInfoSchema.safeParse(payload.properties?.info);
       if (!info.success) continue;
@@ -154,17 +208,15 @@ export function createPermissionAutoAcceptRuntime({
 
   const start = () => {
     const unsubscribeEvent = globalEventHub.subscribeEvent(processEvent);
-    const unsubscribeStatus = globalEventHub.subscribeStatus((status) => {
-      if (status?.type === 'connect') void migrate();
-    });
-    void migrate();
+    const stopLegacyClients = legacy?.start();
+    void readStoredModes();
     return () => {
       unsubscribeEvent();
-      unsubscribeStatus();
+      stopLegacyClients?.();
     };
   };
 
-  return { setSessionMode, effectiveMode, migrate, start };
+  return { setSessionMode, effectiveMode, storedModes: readStoredModes, start, registerLegacyRoutes: (app: Application) => legacy?.registerRoutes(app) };
 }
 
 export type PermissionAutoAcceptRuntime = ReturnType<typeof createPermissionAutoAcceptRuntime>;

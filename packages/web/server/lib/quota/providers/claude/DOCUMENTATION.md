@@ -9,6 +9,9 @@ belong to the parent module. Its Claude semantics are documented in
 
 ## Invariants
 
+- Nothing is read until OpenCode has an active `anthropic`, `claude`,
+  `claude-agent` or `claude-code` credential or environment key. Without one
+  the provider is not configured, for the default and an explicit home alike.
 - Without an explicit Claude home, credential discovery checks the macOS
   Keychain, the Claude Code credentials file, OpenCode credentials and the
   environment in that order. An explicit home checks only that home's Keychain

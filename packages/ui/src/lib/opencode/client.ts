@@ -1358,9 +1358,9 @@ class OpencodeService {
     })
   }
 
-  async abortSession(id: string, directory?: string | null): Promise<boolean> {
+  async abortSession(id: string, directory?: string | null, options?: { resume?: boolean }): Promise<boolean> {
     stopPendingResends(id)
-    const result = await call("session.interrupt", () => this.clientFor(directory).session.interrupt({ sessionID: id }))
+    const result = await call("session.interrupt", () => this.clientFor(directory).session.interrupt({ sessionID: id, resume: options?.resume }))
     return result.interrupted
   }
 
