@@ -1,7 +1,7 @@
 import { MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, readSettingsRoot, resolveRestoredWindowBounds } from './early-startup.mjs';
 import { getWindowStateSnapshot } from './window-state.mjs';
 import { createWindowGeometryState } from './window-geometry-state.mjs';
-import { showWindow } from './window-hide.mjs';
+import { onWindowVisibility, showWindow } from './window-hide.mjs';
 import { buildContextWindowUrl, isContextWindowOwnerId, readContextWindowState } from './context-window.mjs';
 
 const COMMANDS = new Set(['desktop_open_context_window', 'desktop_reveal_context_window', 'desktop_take_context_window_restore']);
@@ -17,6 +17,7 @@ export const createContextWindowController = ({
   isMainWindow,
   isBrowserPanelPopup,
   log,
+  platform = process.platform,
 }) => {
   const panels = new Map();
   const restoreTaken = new WeakSet();
@@ -42,27 +43,44 @@ export const createContextWindowController = ({
     && !isBrowserPanelPopup(browserWindow);
 
   const followOwner = (owner, ownerId, panel) => {
+    let hiddenWithOwner = false;
     const hide = () => {
-      if (!panel.isDestroyed()) panel.hide();
+      if (panel.isDestroyed()) return;
+      hiddenWithOwner = true;
+      panel.hide();
     };
     const show = () => {
+      if (platform === 'darwin' && !hiddenWithOwner) return;
+      hiddenWithOwner = false;
       if (!panel.isDestroyed() && !panel.isVisible()) panel.showInactive();
     };
     const closeWithOwner = () => {
       if (panel.isDestroyed()) return;
-      panel.__ocContextWindowKeepOnRestart = owner.__ocBackgroundClosing === true || (process.platform !== 'darwin'
+      panel.__ocContextWindowKeepOnRestart = owner.__ocBackgroundClosing === true || (platform !== 'darwin'
         && !BrowserWindow.getAllWindows().some((window) => window !== owner && isAppWindow(window)));
       panel.close();
     };
-    owner.on('hide', hide);
-    owner.on('show', show);
+    const stopFollowingVisibility = platform === 'darwin'
+      ? onWindowVisibility(owner, (event) => {
+        if (event === 'hide') hide();
+        else if (event === 'show') show();
+      })
+      : (() => {
+        owner.on('hide', hide);
+        owner.on('show', show);
+        return () => {
+          if (!owner.isDestroyed()) {
+            owner.removeListener('hide', hide);
+            owner.removeListener('show', show);
+          }
+        };
+      })();
     owner.once('closed', closeWithOwner);
     panel.once('closed', () => {
       geometry.cancel(panel);
       if (panels.get(ownerId) === panel) panels.delete(ownerId);
+      stopFollowingVisibility();
       if (!owner.isDestroyed()) {
-        owner.removeListener('hide', hide);
-        owner.removeListener('show', show);
         owner.removeListener('closed', closeWithOwner);
       }
       if (isQuitting() || panel.__ocContextWindowKeepOnRestart) return;

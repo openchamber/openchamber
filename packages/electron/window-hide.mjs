@@ -1,4 +1,27 @@
 const requests = new WeakMap();
+const visibilityListeners = new WeakMap();
+
+const notifyVisibility = (browserWindow, event) => {
+  const listeners = visibilityListeners.get(browserWindow);
+  if (!listeners) return;
+  for (const listener of [...listeners]) {
+    listener(event);
+  }
+};
+
+export const onWindowVisibility = (browserWindow, listener) => {
+  if (!browserWindow || typeof listener !== 'function') return () => {};
+  let listeners = visibilityListeners.get(browserWindow);
+  if (!listeners) {
+    listeners = new Set();
+    visibilityListeners.set(browserWindow, listeners);
+  }
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size === 0) visibilityListeners.delete(browserWindow);
+  };
+};
 
 export const isWindowHidePending = (browserWindow) => requests.get(browserWindow)?.hidden === true;
 
@@ -6,6 +29,7 @@ export const hideWindow = (browserWindow, platform = process.platform, { restore
   if (!browserWindow || browserWindow.isDestroyed()) return;
   if (platform !== 'darwin') {
     browserWindow.hide();
+    notifyVisibility(browserWindow, 'hide');
     return;
   }
   const previous = requests.get(browserWindow);
@@ -42,6 +66,7 @@ export const hideWindow = (browserWindow, platform = process.platform, { restore
       cleanup();
     } else if (request.hidden) {
       browserWindow.hide();
+      notifyVisibility(browserWindow, 'hide');
     } else {
       cleanup();
       if (request.restoreFullScreen && request.wasFullScreen) browserWindow.setFullScreen(true);
@@ -60,12 +85,16 @@ export const hideWindow = (browserWindow, platform = process.platform, { restore
   browserWindow.on('leave-full-screen', onLeave);
   browserWindow.once('closed', cleanup);
   if (request.wasFullScreen) exitFullScreen();
-  else browserWindow.hide();
+  else {
+    browserWindow.hide();
+    notifyVisibility(browserWindow, 'hide');
+  }
 };
 
 export const showWindow = (browserWindow) => {
   if (!browserWindow || browserWindow.isDestroyed()) return;
   const restoreFullScreen = requests.get(browserWindow)?.show();
   browserWindow.show();
+  notifyVisibility(browserWindow, 'show');
   if (restoreFullScreen) browserWindow.setFullScreen(true);
 };

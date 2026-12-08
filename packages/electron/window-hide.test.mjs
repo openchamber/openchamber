@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import test from 'node:test';
 
-import { hideWindow, isWindowHidePending, showWindow } from './window-hide.mjs';
+import { hideWindow, isWindowHidePending, onWindowVisibility, showWindow } from './window-hide.mjs';
 
 const createWindow = ({ fullScreen }) => {
   const window = new EventEmitter();
@@ -172,4 +172,34 @@ test('a transition that never completes leaves a full-screen window visible', ()
   const window = createWindow({ fullScreen: true });
   hideWindow(window, 'darwin');
   assert.deepEqual(window.calls, ['setFullScreen:false']);
+});
+
+test('onWindowVisibility notifies on explicit hide and show and stops after unsubscribe', () => {
+  const window = createWindow({ fullScreen: false });
+  const events = [];
+  const unsubscribe = onWindowVisibility(window, (event) => events.push(event));
+
+  hideWindow(window, 'darwin');
+  showWindow(window);
+  unsubscribe();
+  hideWindow(window, 'darwin');
+  showWindow(window);
+
+  assert.deepEqual(events, ['hide', 'show']);
+});
+
+test('onWindowVisibility waits for full-screen exit before notifying hide on macOS', () => {
+  const window = createWindow({ fullScreen: true });
+  const events = [];
+  onWindowVisibility(window, (event) => events.push(event));
+
+  hideWindow(window, 'darwin');
+  assert.deepEqual(events, []);
+
+  window.fullScreen = false;
+  window.emit('leave-full-screen');
+  assert.deepEqual(events, ['hide']);
+
+  showWindow(window);
+  assert.deepEqual(events, ['hide', 'show']);
 });
