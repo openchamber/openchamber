@@ -181,3 +181,14 @@ test('a reviewed file asked for from outside opens in its repository when that r
   await body.ask({ path: 'web/src/index.ts', staged: false, nonce: 1 });
   expect(body.files()).toEqual(['/ README.md', '/web src/app.ts', '/web src/index.ts']);
 }, 60_000);
+
+test('in multi-repo mode, a repository with only unstaged files omits the Changes header and offers stage-all on its row', async () => {
+  const root = '/body-quiet-headers';
+  const web = `${root}/web`;
+  const body = await mountBody(root, [
+    { directory: root, files: ['README.md'] },
+    { directory: web, files: ['src/index.ts'] },
+  ]);
+  expect(body.container.textContent).not.toContain('gitView.changes.unstaged');
+  expect(Boolean(body.rowOf(web)?.querySelector('button[aria-label="Stage all in web"]'))).toBe(true);
+}, 60_000);
