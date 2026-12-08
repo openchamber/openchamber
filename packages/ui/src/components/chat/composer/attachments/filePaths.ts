@@ -109,9 +109,11 @@ export function normalizeDroppedPath(rawPath: string): string {
 
 export { normalizePath } from '@/lib/pathNormalization';
 
+const withUpperCaseDrive = (path: string): string => path.replace(/^[a-z]:/, (drive) => drive.toUpperCase());
+
 export function toProjectRelativeMentionPath(absolutePath: string, root: string): string {
-    const normalizedAbsolutePath = absolutePath.replace(/\\/g, '/').trim();
-    const normalizedRoot = (root || '').replace(/\\/g, '/').replace(/\/+$/, '');
+    const normalizedAbsolutePath = withUpperCaseDrive(absolutePath.replace(/\\/g, '/').trim());
+    const normalizedRoot = withUpperCaseDrive((root || '').replace(/\\/g, '/').replace(/\/+$/, ''));
     if (!normalizedRoot) return normalizedAbsolutePath;
     if (normalizedAbsolutePath === normalizedRoot) return normalizedAbsolutePath;
 
