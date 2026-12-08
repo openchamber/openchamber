@@ -1,4 +1,6 @@
 import { linkedWorktreeOf } from '../openchamber-sessions/work-naming.js';
+import { fileURLToPath } from 'node:url';
+import { helperShellCommand } from '../git/helper-launch.js';
 import { isBridgePluginLoaded } from '../opencode/external-plugin-bridge.js';
 import { createSessionKnowledgeRuntime } from './runtime.js';
 import { remoteDirectoryKind } from '../upstreams/remote-directory.js';
@@ -48,6 +50,14 @@ export const createManagedSessionKnowledgeRuntime = ({
   };
   const runtime = createSessionKnowledgeRuntime({
     ...dependencies,
+    heavyRunHelper: directory => {
+      if (!isManagedOpenCode() || remoteDirectoryKind(directory) || directory.startsWith('/nodes/')) return 'openchamber-heavy';
+      const runner = fileURLToPath(new URL('../../../bin/heavy.cjs', import.meta.url)).replace(/([/\\]app\.asar)([/\\])/, '$1.unpacked$2');
+      const executable = process.versions.bun ? 'node' : process.execPath;
+      return process.platform === 'win32'
+        ? `${process.versions.electron ? "$env:ELECTRON_RUN_AS_NODE='1'; " : ''}& '${executable.replaceAll("'", "''")}' '${runner.replaceAll("'", "''")}'`
+        : helperShellCommand(runner, [], { execPath: executable });
+    },
     isAgentMemoryEnabled,
     isToolHost,
     isMemoryToolAvailable: isAgentMemoryEnabled,

@@ -48,6 +48,9 @@ export async function buildServer(outputDirectory = path.join(webRoot, 'build'))
   await copyAssets('bin');
   await vendorAccountCore(outputDirectory);
   await fs.chmod(path.join(outputDirectory, 'bin', 'cli.js'), 0o755);
+  const heavyBin = path.join(outputDirectory, 'bin', 'heavy.cjs');
+  await fs.writeFile(heavyBin, `#!/usr/bin/env node\n${await fs.readFile(heavyBin, 'utf8')}`);
+  await fs.chmod(heavyBin, 0o755);
   console.log(`Server build ready: ${outputDirectory}`);
 }
 

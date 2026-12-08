@@ -58,6 +58,12 @@ openchamber stop                     # Stop server
 openchamber update                   # Update to latest version
 ```
 
+Builds, test suites and stands can share a queue on this computer, without
+signing in. `openchamber-heavy run "Web build" -- bun run build` waits for a
+slot and runs the build. `openchamber-heavy status` shows who is running and
+who is waiting. `openchamber-heavy limit` shows the limit; pass a number to
+set it or `auto` to use the computer's CPU and memory.
+
 `startup enable` saves provider tokens, SSH agent settings, and other CLI configuration from your shell into the native service. The snapshot does not save `PATH`. Use `--no-env-snapshot` for a minimal service environment.
 
 On Linux the snapshot also leaves out login-session values such as `DISPLAY`, `WAYLAND_DISPLAY` and input-method settings. If you enabled the service on Linux with an earlier version, run `openchamber startup enable` again with your original flags, and `OPENCHAMBER_UI_PASSWORD` again if you set it inline, from the shell whose environment the service should use. That rewrites the snapshot; restarting the service alone keeps the old one.

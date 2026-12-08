@@ -222,9 +222,10 @@ const directToolNames = ({ rendering, secrets, workflows }: Pick<GuidanceOptions
   workflows ? 'openchamber_workflow' : '',
 ].filter(Boolean);
 
-const buildGuidance = ({ linking, naming, rendering, secrets, workflows, projectActions, lead = false }: GuidanceOptions) => {
+const buildGuidance = ({ linking, naming, rendering, secrets, workflows, projectActions, heavyRunHelper, lead = false }: GuidanceOptions) => {
   const directTools = directToolNames({ rendering, secrets, workflows });
   return [
+    heavyRunHelper && `Before starting a build, simulator, test suite or stand here, run ${heavyRunHelper} wait "short label" through your shell with a short foreground timeout. A queued wait becomes a background shell and wakes you when admitted. Its result names the ticket. Run the same helper with claim TICKET -- EXECUTABLE ARGS to start the job. Keep the command in the foreground of that shell for its whole lifetime. The helper's status command shows running and waiting labels in order.`,
     linking ? SESSION_LINK_GUIDANCE : '',
     linking && naming ? WORK_NAME_GUIDANCE : '',
     linking && !lead ? DISPATCH_GUIDANCE : '',
@@ -239,10 +240,10 @@ const buildGuidance = ({ linking, naming, rendering, secrets, workflows, project
   ].filter(Boolean).join('\n\n');
 };
 
-export const buildKnowledgeEntries = ({ notes, plans, memory, linking = false, naming = false, rendering = false, secrets = false, workflows = false, projectActions = false, checkout = null, responseStyleInstruction, extensions, lead }: KnowledgeInput) => {
+export const buildKnowledgeEntries = ({ notes, plans, memory, linking = false, naming = false, rendering = false, secrets = false, workflows = false, projectActions = false, heavyRunHelper, checkout = null, responseStyleInstruction, extensions, lead }: KnowledgeInput) => {
   const entries: KnowledgeEntries = {
     [KNOWLEDGE_ENTRY_KEYS.memory]: truncate(buildMemoryBlock(memory)),
-    [KNOWLEDGE_ENTRY_KEYS.guidance]: buildGuidance({ linking, naming, rendering, secrets, workflows, projectActions, lead: linking && Boolean(lead) }),
+    [KNOWLEDGE_ENTRY_KEYS.guidance]: buildGuidance({ linking, naming, rendering, secrets, workflows, projectActions, heavyRunHelper, lead: linking && Boolean(lead) }),
   };
   if (notes && plans) entries[KNOWLEDGE_ENTRY_KEYS.pinned] = truncate(buildPinnedBlock({ notes, plans }));
   if (responseStyleInstruction !== undefined) {
@@ -379,7 +380,7 @@ export const createSessionKnowledgeRuntime = (dependencies: SessionKnowledgeDepe
     const workflows = hasTools && await Promise.resolve(isWorkflowAvailable()).catch(() => false);
     const projectActions = hasTools && Boolean(directory) && await Promise.resolve(hasProjectActions(directory)).catch(() => false);
 
-    return { notes, plans, memory, linking, naming, rendering, secrets, workflows, projectActions, checkout, toolHost };
+    return { notes, plans, memory, linking, naming, rendering, secrets, workflows, projectActions, heavyRunHelper: dependencies.heavyRunHelper?.(directory), checkout, toolHost };
   };
 
   const collectSummary = async (directory: string, pins: SessionPins = { notes: [], plans: [] }): Promise<KnowledgeSummary> => {

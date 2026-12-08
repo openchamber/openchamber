@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 
 import { DISPATCH_GUIDANCE, KNOWLEDGE_ENTRY_KEYS, RENDER_PAGE_GUIDANCE, REPLY_COMMAND_GUIDANCE, SECRET_REQUEST_GUIDANCE, SESSION_LINK_GUIDANCE, WAKE_REPLY_GUIDANCE, WORK_NAME_GUIDANCE, WORKFLOW_GUIDANCE, PROJECT_ACTIONS_GUIDANCE, buildKnowledgeEntries, createSessionKnowledgeRuntime, directToolsGuidance } from './runtime.js';
 import { UI_BLOCKS_GUIDANCE } from './ui-blocks-guidance.js';
+import { createManagedSessionKnowledgeRuntime } from './managed-runtime.js';
 
 const DIRECTORY = '/work/project';
 const PROJECT_ID = 'path_project';
@@ -91,6 +92,26 @@ const pinnedStore = () => createMetadataStub({
 });
 
 describe('writing the knowledge into a session', () => {
+  test('only a managed local shell receives this installation’s heavy-run helper path', async () => {
+    let managed = false;
+    const issued = new Map();
+    const runtime = createManagedSessionKnowledgeRuntime({
+      isManagedOpenCode: () => managed, readExternalBridgeToken: () => null,
+      readSettings: async () => ({}), isAgentMemoryEnabled: async () => false,
+      isWorkflowToolEnabled: async () => false, hasProjectActions: async () => false,
+      listWorktrees: async () => [], resolveProjectId: async () => null,
+      openCodeSessionClient: () => ({ experimental: { session: { instructions: { entry: {
+        put: async ({ key, value }) => issued.set(key, value),
+        remove: async ({ key }) => issued.delete(key),
+      } } } } }),
+    });
+    await runtime.sync('ses_external', DIRECTORY);
+    expect(issued.get(GUIDANCE)).toContain('run openchamber-heavy wait');
+    expect(issued.get(GUIDANCE)).not.toContain('heavy.cjs');
+    managed = true;
+    await runtime.sync('ses_local', DIRECTORY);
+    expect(issued.get(GUIDANCE)).toContain('heavy.cjs');
+  });
   test('puts each source under its own key and removes the empty ones', async () => {
     const instructionEntries = createEntriesStub();
     const runtime = createRuntime({ ...pinnedStore(), instructionEntries });

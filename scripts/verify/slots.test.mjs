@@ -1,57 +1,32 @@
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
-import { acquireSlot, releaseSlot, slotLimit, takeSlot } from "./slots.mjs"
+import "../../packages/web/scripts/register-server-sources.mjs"
 
-const scratch = (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "oc-verify-slots-"))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
-  return dir
-}
+const { openHeavyRuns } = await import("../../packages/web/server/lib/heavy-runs/queue.ts")
 
-test("a third stand waits until one of two running ones finishes", async (t) => {
-  const dir = scratch(t)
-  const alive = new Set([11, 12, 13])
-  const isAlive = (pid) => alive.has(pid)
-  const first = await acquireSlot({ log: () => undefined, dir, slots: 2, pid: 11, isAlive })
-  await acquireSlot({ log: () => undefined, dir, slots: 2, pid: 12, isAlive })
-  const messages = []
-  let waits = 0
-  const third = acquireSlot({ log: (line) => messages.push(line), dir, slots: 2, pid: 13, isAlive, wait: async () => { waits += 1; if (waits === 3) first() } })
-  await third
-  assert.equal(waits, 3)
-  assert.equal(messages.length, 1)
-  assert.match(messages[0], /processes 11, 12/)
-  assert.deepEqual(takeSlot({ dir, slots: 2, pid: 14, isAlive: (pid) => alive.has(pid) || pid === 14 }), { holders: [13, 12] })
-})
-
-test("a slot left by a process that is gone is taken over", (t) => {
-  const dir = scratch(t)
-  writeFileSync(join(dir, "slot-1"), "999")
-  writeFileSync(join(dir, "slot-2"), "not a pid")
-  assert.deepEqual(takeSlot({ dir, slots: 2, pid: 21, isAlive: () => false }), { file: join(dir, "slot-1") })
-  assert.deepEqual(takeSlot({ dir, slots: 2, pid: 22, isAlive: (pid) => pid === 21 }), { file: join(dir, "slot-2") })
-})
-
-test("a run gives back only a slot it still holds", (t) => {
-  const dir = scratch(t)
-  const { file } = takeSlot({ dir, slots: 1, pid: 31, isAlive: () => true })
-  writeFileSync(file, "32")
-  releaseSlot({ file, pid: 31 })
-  assert.deepEqual(takeSlot({ dir, slots: 1, pid: 33, isAlive: () => true }), { holders: [32] })
-})
-
-test("while another process is looking at the slots, a run steps back instead of deciding", (t) => {
-  const dir = scratch(t)
-  mkdirSync(join(dir, "guard"))
-  assert.equal(takeSlot({ dir, slots: 2, pid: 41, isAlive: () => true }), null)
-})
-
-test("the limit falls back to the default for a missing or invalid setting", () => {
-  assert.equal(slotLimit(undefined), 2)
-  assert.equal(slotLimit("0"), 2)
-  assert.equal(slotLimit("four"), 2)
-  assert.equal(slotLimit("4"), 4)
+test("queued stands keep their order across callers and a reservation can be claimed only once", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "oc-heavy-runs-"))
+  const first = openHeavyRuns({ dir, pressure: () => null })
+  const second = openHeavyRuns({ dir, pressure: () => null })
+  t.after(() => { first.close(); second.close(); rmSync(dir, { recursive: true }) })
+  first.setCapacity(1)
+  assert.equal(second.capacity(), 1)
+  const holder = await first.acquire("Build", false, assert.fail)
+  const reasons = []
+  const oldest = second.acquire("Stand", true, reason => reasons.push(reason))
+  const next = first.acquire("Suite", false, reason => reasons.push(reason))
+  assert.deepEqual(first.list().map(row => row.state), ["running", "waiting", "waiting"])
+  assert.match(reasons[0], /Build/)
+  assert.match(reasons[1], /Stand/)
+  first.release(holder)
+  const reservation = await oldest
+  assert.equal(first.claim(reservation), true)
+  assert.equal(second.claim(reservation), false)
+  assert.equal(first.list()[1].state, "waiting")
+  first.release(reservation)
+  second.release(await next)
+  assert.deepEqual(first.list(), [])
 })

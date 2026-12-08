@@ -65,6 +65,8 @@
     "appId": "dev.openchamber.desktop",
     "productName": "OpenChamber",
     "asarUnpack": [
+      "node_modules/@openchamber/web/build/bin/heavy.cjs",
+      "node_modules/@openchamber/web/build/server/lib/heavy-runs/**/*",
       "node_modules/7zip-bin/win/**/*",
       "node_modules/@openchamber/web/build/server/built-in-extensions/**/*",
       "node_modules/@openchamber/web/build/server/lib/git/credential-helper.js",

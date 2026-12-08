@@ -6,7 +6,8 @@
   "main": "./build/server/index.js",
   "types": "./build/server/index.d.ts",
   "bin": {
-    "openchamber": "./build/bin/cli.js"
+    "openchamber": "./build/bin/cli.js",
+    "openchamber-heavy": "./build/bin/heavy.cjs"
   },
   "exports": {
     ".": {
