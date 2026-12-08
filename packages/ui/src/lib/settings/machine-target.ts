@@ -2,13 +2,16 @@ import { createContext, useSyncExternalStore } from 'react';
 import { create } from 'zustand';
 import { z } from 'zod';
 import { locationOf } from '@/lib/locations/location';
-import { useNodesStore } from '@/lib/locations/nodes-store';
+import { machineProjectOfSession, useNodesStore } from '@/lib/locations/nodes-store';
 import { captureRuntimeInstance, getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useAgentsStore } from '@/stores/useAgentsStore';
 import { useCommandsStore } from '@/stores/useCommandsStore';
 import { useMcpConfigStore } from '@/stores/useMcpConfigStore';
 import { useSkillsStore } from '@/stores/useSkillsStore';
+import { useUIStore } from '@/stores/useUIStore';
+import { useSessionUIStore } from '@/sync/session-ui-store';
+import { resolveSettingsDirectory } from '@/hooks/useSettingsDirectory';
 import { getSafeStorage } from '@/stores/utils/safeStorage';
 import { captureDraftGuard } from './draft-guard';
 
@@ -82,17 +85,35 @@ useNodesStore.subscribe(clearUnpairedTargets);
 
 export function captureSettingsTarget(area: SettingsTargetArea) {
   const current = () => useChoice.getState()[area] ?? null;
-  return captureDraftGuard(current(), current).draftActive;
+  const guard = captureDraftGuard(current(), current);
+  const route = settingsTarget(area).routeDirectory;
+  return () => guard.draftActive() && settingsTarget(area).routeDirectory === route;
 }
 
-function resolveTarget(saved: Choice | undefined, runtime: string, nodes: ReturnType<typeof useNodesStore.getState>, projects: ReturnType<typeof useProjectsStore.getState>['projects'], scope: 'checkout' | 'machine' = 'checkout') {
+const NO_SESSION_EVIDENCE = [] as const;
+
+function resolveTarget(
+  saved: Choice | undefined,
+  runtime: string,
+  nodes: ReturnType<typeof useNodesStore.getState>,
+  { projects, activeProjectId }: Pick<ReturnType<typeof useProjectsStore.getState>, 'projects' | 'activeProjectId'>,
+  settingsProjectPath: string | null,
+  sessionDirectory: string | null,
+  area: SettingsTargetArea,
+  scope: 'checkout' | 'machine' = 'checkout',
+) {
   const choice = saved?.runtime === runtime ? saved : null;
-  const machine = choice?.machine ?? null;
+  const sessionLocation = locationOf(sessionDirectory);
+  const machine = choice ? choice.machine : area !== 'usage' && sessionLocation.kind === 'node' ? sessionLocation.nodeId : null;
   const node = machine ? nodes.nodes.get(machine) : undefined;
+  const localProjects = projects.filter((project) => locationOf(project.path).kind === 'local');
   const directories = machine
     ? nodes.reportedCheckouts.get(machine) ?? []
-    : projects.map((project) => project.path).filter((path) => locationOf(path).kind === 'local');
-  const directory = scope === 'machine' ? null : choice?.directory ?? null;
+    : localProjects.map((project) => project.path);
+  const directory = scope === 'machine' || area === 'usage' ? null
+    : choice ? choice.directory
+      : machine ? machineProjectOfSession(node ?? null, { directory: sessionDirectory }, NO_SESSION_EVIDENCE)?.directory ?? null
+        : resolveSettingsDirectory(settingsProjectPath, localProjects, activeProjectId);
   const available = (!machine || (node?.reach === 'online' && (!directory || node.projectsKnown !== false)))
     && (!directory || directories.includes(directory));
   const pending = machine !== null && !node && !nodes.loaded;
@@ -103,12 +124,18 @@ export function useSettingsTarget(area: SettingsTargetArea, scope: 'checkout' | 
   const choice = useChoice((state) => state[area]);
   const nodes = useNodesStore();
   const projects = useProjectsStore((state) => state.projects);
+  const activeProjectId = useProjectsStore((state) => state.activeProjectId);
+  const settingsProjectPath = useUIStore((state) => state.settingsProjectPath);
+  const sessionDirectory = useSessionUIStore((state) => state.currentSessionDirectory);
   const runtime = useSyncExternalStore(subscribeRuntimeEndpointChanged, getRuntimeKey, getRuntimeKey);
-  return resolveTarget(choice, runtime, nodes, projects, scope);
+  return resolveTarget(choice, runtime, nodes, { projects, activeProjectId }, settingsProjectPath, sessionDirectory, area, scope);
 }
 
 export function settingsTarget(area: SettingsTargetArea) {
-  return resolveTarget(useChoice.getState()[area], getRuntimeKey(), useNodesStore.getState(), useProjectsStore.getState().projects);
+  return resolveTarget(
+    useChoice.getState()[area], getRuntimeKey(), useNodesStore.getState(), useProjectsStore.getState(),
+    useUIStore.getState().settingsProjectPath, useSessionUIStore.getState().currentSessionDirectory, area,
+  );
 }
 
 export function captureSettingsDirectory(area: SettingsTargetArea, directory: string | null, runtimeActive = captureRuntimeInstance()) {

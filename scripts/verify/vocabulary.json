@@ -347,7 +347,6 @@
   "agents.name": {"selector": "[data-settings-item=\"agents.name\"] input", "means": "The name of a new agent draft."},
   "agents.scope": {"selector": "[data-settings-item=\"agents.name\"] [role=\"combobox\"]", "means": "Global or Project scope of a new agent."},
   "agents.option": {"selector": "[role=\"option\"]", "means": "An option in an agent field's open select; pair with its label."},
-  "settings.projectControl": {"selector": "[role=\"combobox\"][aria-label=\"Switch project\"]", "means": "The checkout selector on a Settings page."},
   "agents.field": {"selector": "[data-settings-item=\"agents.{field}\"] input, [data-settings-item=\"agents.{field}\"] textarea", "means": "An agent field by its settings anchor: variant, steps, temperature, top-p, system-prompt."},
   "agents.description": {"selector": "[role=\"dialog\"] textarea[rows=\"2\"]", "means": "The agent's description field."},
   "agents.value": {"selector": "[data-settings-item=\"agents.{field}\"] input[value=\"{value}\"]", "means": "An agent input holding exactly the given value, such as an empty variant after clearing the model."},

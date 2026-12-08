@@ -111,8 +111,6 @@
         {"do": "open"},
         {"do": "click", "on": "sidebar.settings"},
         {"do": "click", "on": "dialog.button", "text": "Agents", "exact": true, "timeout": 60},
-        {"do": "click", "on": "settings.projectControl"},
-        {"do": "click", "on": "agents.option", "text": "relay-desk", "exact": true},
         {"do": "click", "on": "agents.row", "text": "net-helper"},
         {"do": "field", "on": "agents.description", "equals": "Original helper"},
         {"do": "click", "on": "agents.description", "clicks": 3},
