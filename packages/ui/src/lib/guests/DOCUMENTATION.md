@@ -133,6 +133,10 @@ Project Knowledge uses the same in-memory selection as its tab buttons. An exten
 
 A loopback address is a dev server or a container port the user just started, so it belongs beside the chat the way a project action's preview does. Any other link follows the user's setting for links in chat.
 
+### Why `host.openUrl` tries the Tracker first and not a new `openPullRequest`
+
+An extension's issue or pull request link opens where the same link in a chat message opens: the Tracker beside the chat, or the Issues and PRs board on the phone, while "Open issues and pull requests in OpenChamber" is on. The browser panel is not signed in to the forge, so a private repository's page there is a 404. A separate `openPullRequest` call would need a features flag and a second code path in every extension, and it would ignore the user's setting; `openGuestLink` takes `useShowTrackerItem` from its caller instead, so one call serves every link. `openGuestLink` adds the Tracker step in front of `openGuestUrl`; sidebar marks keep calling `openGuestUrl`, because the phone's marks open their link through their own path and both should match. Mini Chat skips the Tracker because it has no context panel, as its chat links do.
+
 ### Why `host.openCommit` reads the commit itself
 
 The guest only names a hash. The host validates it, reads the commit from the open project, selects it exactly as the Diff view's commit picker would, and opens the view in commit scope, so nothing the frame sends reaches git unchecked. When the open folder is not a git repository itself, the host looks in the selected nested repository first and then in the other repositories found below the folder, the way the Diff view does. It selects the one that holds the commit, so the Diff view shows that repository. The phone's Changes tab reads the same selection in its commit scope, once it shows that repository.

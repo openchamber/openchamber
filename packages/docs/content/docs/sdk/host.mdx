@@ -47,7 +47,7 @@ Access tokens never appear here or in a `request` result.
 | Call | What it does |
 | --- | --- |
 | `toast({ kind, message })` | show a toast in the app. `kind` is `info`, `success`, or `error`. |
-| `openUrl(url)` | open a URL; in the desktop app a local address opens in the browser panel beside the chat |
+| `openUrl(url)` | open a URL where the same link in a chat message opens. With a project open, an issue or pull request link from GitHub, GitLab or another forge opens in the Tracker beside the chat, or on the phone on the Issues and PRs board, while the user's "Open issues and pull requests in OpenChamber" setting is on. In the desktop app a local address opens in the browser panel beside the chat. |
 | `openSurface(surfaceId, options?)` | open a built-in panel or your own extension panel, optionally at a [destination](#panel-destinations) |
 | `writeClipboard(text)` | copy text. 1 to 32000 characters. |
 | `compose({ text, mode? })` | put text in the chat box without sending. `mode` is `append` (default) or `replace`. 1 to 16000 characters after trim. |
