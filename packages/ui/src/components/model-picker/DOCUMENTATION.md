@@ -3,8 +3,9 @@
 ## Ownership
 
 `ModelPickerList` is the searchable model list every model picker draws: the
-composer's model menu and its phone sheet, the multi-run model chooser and the
-agent model selector in Settings. It owns the rows (Auto, the leading action, Favorites,
+composer's model menu and its phone sheet, the multi-run model chooser, the
+agent model selector in Settings and the picker an extension asks for
+(`components/layout/GuestModelPicker.tsx`). It owns the rows (Auto, the leading action, Favorites,
 Recent, one section per provider), keyboard navigation from the search field,
 the details card, starring, collapsing and reordering. Callers own the menu
 around it, the footer's text and what a pick does.

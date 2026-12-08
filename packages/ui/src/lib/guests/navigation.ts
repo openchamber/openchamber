@@ -1,11 +1,15 @@
+import type { GuestModelRef } from '@openchamber/sdk';
+
 import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { isMiniChatWindow } from '@/lib/miniChatWindow';
 
+import { requestGuestModelPick, type GuestModelPickFrame } from './model-pick';
 import { listNestedRepositories, openGuestCommit, readCurrentBranch } from './open-commit';
 import { openGuestWalkthrough, readWalkthroughRepository } from './open-walkthrough';
 
-export const guestNavigationEffects = (frameDirectory: () => string | null) => ({
+export const guestNavigationEffects = (frameDirectory: () => string | null, modelPickFrame?: GuestModelPickFrame) => ({
+  pickModel: (current: GuestModelRef | null) => requestGuestModelPick(modelPickFrame, frameDirectory(), current),
   openCommit: (sha: string) => {
     const git = getRegisteredRuntimeAPIs()?.git ?? null;
     return openGuestCommit({

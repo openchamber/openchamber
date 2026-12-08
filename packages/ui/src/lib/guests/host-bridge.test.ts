@@ -31,6 +31,7 @@ const effects = (overrides: Partial<BridgeEffects> = {}): BridgeEffects => ({
   shellStop: overrides.shellStop ?? (async () => ({ stopped: true })),
   microphoneOpen: overrides.microphoneOpen ?? (async () => {}),
   microphoneClose: overrides.microphoneClose ?? (() => {}),
+  pickModel: overrides.pickModel ?? (async () => null),
   storage: overrides.storage ?? (async () => ({ storage: true, op: 'keys', keys: [] })),
   setStatusControls: overrides.setStatusControls ?? (() => {}),
   openSession: overrides.openSession ?? (() => {}),
@@ -64,6 +65,30 @@ const effects = (overrides: Partial<BridgeEffects> = {}): BridgeEffects => ({
 });
 
 describe('answerGuestMessage', () => {
+  test('answers a model pick with what the user chose, or null when they cancelled', async () => {
+    const message: GuestMessage = {
+      channel: OPENCHAMBER_SDK_CHANNEL, v: 1, type: 'pick-model', id: 'pick-1',
+      payload: { current: { providerID: 'anthropic', modelID: 'claude-sonnet' } },
+    };
+    const shown: Array<{ providerID: string; modelID: string } | null> = [];
+    const chosen = await answerGuestMessage(message, effects({
+      pickModel: async (current) => { shown.push(current); return { providerID: 'openai', modelID: 'gpt' }; },
+    }));
+    expect(shown).toEqual([{ providerID: 'anthropic', modelID: 'claude-sonnet' }]);
+    expect(chosen).toMatchObject({ id: 'pick-1', ok: true, payload: { model: { providerID: 'openai', modelID: 'gpt' } } });
+
+    const cancelled = await answerGuestMessage({ ...message, payload: {} }, effects({
+      pickModel: async (current) => { shown.push(current); return null; },
+    }));
+    expect(shown.at(-1)).toBeNull();
+    expect(cancelled).toMatchObject({ id: 'pick-1', ok: true, payload: { model: null } });
+
+    const refused = await answerGuestMessage(message, effects({
+      pickModel: () => Promise.reject(new HostRequestError('HOST_REJECTED', 'A model picker is already open.')),
+    }));
+    expect(refused).toMatchObject({ ok: false, code: 'HOST_REJECTED', error: 'A model picker is already open.' });
+  });
+
   test('returns the project icon the host resolved and reports a refusal', async () => {
     const message: GuestMessage = {
       channel: OPENCHAMBER_SDK_CHANNEL, v: 1, type: 'project-icon', id: 'icon-1', payload: { projectId: 'proj-1' },

@@ -70,6 +70,7 @@ const host = connectHost();
 | `setBadge(count)` | 레일 아이콘에 점을 표시하고 숫자(0부터 999까지)를 툴팁에 보여 주며, `null`이면 지웁니다 |
 | `openCommit(sha)` | 현재 프로젝트의 해당 커밋으로 Diff 뷰를 엽니다. `sha`는 16진수 7~64자이며, 커밋은 OpenChamber가 직접 읽습니다. |
 | `openWalkthrough({ base })` | 현재 프로젝트의 '이 브랜치'로 워크스루를 열고 `base`(`main`, `origin/main` 또는 전체 ref)와 비교합니다. base는 브랜치에서 선택한 기준이 되며, 사용자는 계속 바꿀 수 있고 '워크스루 생성'은 직접 누릅니다. 저장소에 없는 base는 `NOT_FOUND`로 거부되고 아무것도 바뀌지 않습니다. 휴대폰, Mini Chat, VS Code에서는 `UNSUPPORTED`입니다. |
+| `pickModel({ current })` | OpenChamber의 모델 선택기를 띄우고 사용자가 고른 모델을 `{ providerID, modelID }`로 받습니다. 닫으면 `null`입니다. |
 | `setHeight(px)` | Work Status 섹션의 높이를 정합니다. OpenChamber는 24~480픽셀 사이로 유지하고, 더 긴 콘텐츠는 페이지 안에서 스크롤됩니다. 다른 곳에서는 무시됩니다. |
 | `onFileOpen(listener)` | 파일 편집기: 편집할 파일을 받습니다. `{ path, name, readOnly }`에 더해 `encoding: "text"`이면 `content`, `encoding: "binary"`이면 `bytes`가 들어 있습니다. 페이지 안에서 Cmd/Ctrl+S로도 저장되게 합니다. |
 | `onFileSnapshot(handler)` | 파일 편집기: 편집된 파일 전체를 `{ content, version }`(바이너리 편집기는 `{ bytes, version }`)으로 반환합니다. OpenChamber는 저장할 때와 소스 보기나 전체 화면으로 전환하기 전에 호출합니다. |
@@ -158,6 +159,17 @@ host.onSessionLifecycle((event) => {
 `tool`은 `activity`가 `running`인 동안 세션이 다루고 있는 것입니다. 지금 실행 중인 도구 호출이거나, 에이전트가 결과를 생각하는 동안에는 마지막으로 끝난 호출입니다. `name`은 OpenCode가 부르는 이름(`read`, `edit`, `bash`)이고, `target`은 호출이 가리키는 파일이나 폴더로 세션 `directory` 기준 상대 경로(바깥이면 이름만)이며, 가리키지 않으면 `null`입니다. 셸 명령의 텍스트는 여기에 절대 들어가지 않습니다. `context`는 세션의 최근 단계 이후 컨텍스트 창이 얼마나 찼는지입니다. `tokens`는 담고 있던 토큰 수, `limit`은 모델의 창 크기이며 호스트가 모르면 `null`입니다. `tool`은 세션이 실행 중이 아닐 때 `null`이고, `context`는 호스트가 단계를 보기 전과 압축 후 다음 단계가 측정할 때까지 `null`입니다. 이전 호스트는 두 필드를 모두 생략합니다.
 
 `host.storage.get(key)`, `set(key, value)`, `delete(key)`, `keys()`는 추가 권한 없이 연결된 서버에 자체 JSON을 저장합니다. 없는 키는 `undefined`, 저장된 null은 null입니다. 키는1~128자, 값은 UTF-8 기준64 KiB, 전체는2 MiB와2,000키까지입니다. 프로젝트별 데이터는 키에 프로젝트 ID를 넣으세요. 쓰기는 직렬화되고 원자적으로 처리되며 실패 시 기존 데이터를 유지합니다. 업데이트와 재설치 후에도 유지되며 확장 프로그램 제거 시 삭제됩니다.
+
+## 모델 선택기
+
+`pickModel()`은 채팅 입력의 모델 선택기를 엽니다. 검색, 즐겨찾기, 최근, 제공자별 그룹이 그대로 있습니다. 확장은 사용자가 고른 모델만 받습니다. 모델 목록, 제공자 설정, 키는 전달되지 않습니다. 권한은 필요 없습니다.
+
+```ts
+const model = await host.pickModel({ current: saved });
+if (model) save(model.providerID, model.modelID);
+```
+
+사용자가 선택기를 닫으면 `null`을 돌려줍니다. 이 호출은 사용자를 최대 24시간 기다립니다. `current`는 이미 갖고 있는 모델을 선택된 상태로 표시합니다. 프레임 안의 클릭에서 호출하세요. 클릭 없이 호출하면 `HOST_REJECTED`입니다. 먼저 `onReady`에서 `features.modelPicker`를 확인하세요. 이전 버전의 OpenChamber는 `UNSUPPORTED`로 답합니다. 선택기는 한 번에 하나만 열리므로, 열려 있는 동안의 두 번째 호출은 `HOST_REJECTED`입니다.
 
 ## request
 
