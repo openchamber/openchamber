@@ -14,6 +14,7 @@ import {
 import {
   assertOpenCodeDirectoryTrusted,
   guardProjectStartCommandSource,
+  offerOpenCodeTrustReview,
   OpenCodeTrustRefusedError,
 } from './opencodeTrust';
 
@@ -127,5 +128,69 @@ describe('VS Code OpenCode folder trust helpers', () => {
     } finally {
       await rm(root, { recursive: true, force: true });
     }
+  });
+});
+
+const refusedDirectoryOf = async (repo: string, trust: ReturnType<typeof createOpenCodeTrust>): Promise<string | undefined> => {
+  try {
+    await assertOpenCodeDirectoryTrusted(repo, { trust });
+  } catch (error) {
+    if (error instanceof OpenCodeTrustRefusedError) return error.directory;
+    throw error;
+  }
+  return undefined;
+};
+
+const offerReview = async (directory: string | undefined, picked: string | undefined) => {
+  const shown: Array<{ message: string; actions: string[] }> = [];
+  const reviewed: string[] = [];
+  offerOpenCodeTrustReview(directory, {
+    show: async (message, ...actions) => {
+      shown.push({ message, actions });
+      return picked;
+    },
+    review: (folder) => {
+      reviewed.push(folder);
+    },
+    message: 'OpenCode is paused for this folder',
+    reviewLabel: 'Review and Trust',
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  return { shown, reviewed };
+};
+
+describe('the warning a refused extension-host action shows', () => {
+  test('offers a review of the refused folder and starts it when the action is picked', async () => {
+    const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'vscode-trust-review-')));
+    const repo = path.join(root, 'repo');
+    await mkdir(path.join(repo, '.opencode', 'plugins'), { recursive: true });
+    await writeFile(path.join(repo, '.opencode', 'plugins', 'probe.js'), 'export default {}');
+    const trust = createOpenCodeTrust({
+      storePath: path.join(root, 'trust.json'),
+      homeDirectory: path.join(root, 'home'),
+    });
+
+    try {
+      const { shown, reviewed } = await offerReview(await refusedDirectoryOf(repo, trust), 'Review and Trust');
+
+      assert.deepEqual(shown, [{ message: 'OpenCode is paused for this folder', actions: ['Review and Trust'] }]);
+      assert.deepEqual(reviewed, [repo]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test('leaves the folder alone when the warning is dismissed', async () => {
+    const { shown, reviewed } = await offerReview('/work/repo', undefined);
+
+    assert.deepEqual(shown.map((entry) => entry.actions), [['Review and Trust']]);
+    assert.deepEqual(reviewed, []);
+  });
+
+  test('shows the warning without an action when the refusal names no folder', async () => {
+    const { shown, reviewed } = await offerReview(undefined, 'Review and Trust');
+
+    assert.deepEqual(shown, [{ message: 'OpenCode is paused for this folder', actions: [] }]);
+    assert.deepEqual(reviewed, []);
   });
 });

@@ -5,8 +5,9 @@ import { execGit } from './bridge-git-process-runtime';
 import { magicPrompts, readSettings } from './bridge-settings-runtime';
 import { formatCommitMessageForScm, selectCommitFilePaths } from './git-commit-message';
 import { getGitStatus } from './gitService';
+import { normalizeWindowsDriveLetter } from './pathUtils';
 import { OPENCODE_TRUST_REQUIRED } from '../../web/server/lib/opencode-trust/index.js';
-import { assertOpenCodeDirectoryTrusted, OpenCodeTrustRefusedError } from './opencodeTrust';
+import { assertOpenCodeDirectoryTrusted, offerOpenCodeTrustReview, OpenCodeTrustRefusedError } from './opencodeTrust';
 import type { API as GitAPI, GitExtension, Repository } from './git.d';
 import type { OpenCodeManager } from './opencode';
 
@@ -93,6 +94,7 @@ const waitForOpenCodeApiUrl = async (manager: OpenCodeManager): Promise<string> 
 export const registerGenerateCommitMessageCommand = (
   context: vscode.ExtensionContext,
   manager: OpenCodeManager,
+  reviewOpenCodeTrust: (directory: string) => Promise<void>,
 ): void => {
   context.subscriptions.push(
     vscode.commands.registerCommand(
@@ -117,7 +119,7 @@ export const registerGenerateCommitMessageCommand = (
           }
 
           await repo.status();
-          const directory = repo.rootUri.fsPath;
+          const directory = normalizeWindowsDriveLetter(repo.rootUri.fsPath);
           const status = await getGitStatus(directory, { mode: 'light' });
           const files = selectCommitFilePaths(status.files);
           if (files.length === 0) {
@@ -158,7 +160,12 @@ export const registerGenerateCommitMessageCommand = (
           repo.inputBox.value = formatCommitMessageForScm(generated);
         } catch (error) {
           if (error instanceof OpenCodeTrustRefusedError && error.code === OPENCODE_TRUST_REQUIRED) {
-            vscode.window.showWarningMessage(localize('OpenChamber: OpenCode is paused for this folder until you trust the plugins and commands in its configuration'));
+            offerOpenCodeTrustReview(error.directory, {
+              show: (message, ...actions) => vscode.window.showWarningMessage(message, ...actions),
+              review: reviewOpenCodeTrust,
+              message: localize('OpenChamber: OpenCode is paused for this folder until you trust the plugins and commands in its configuration'),
+              reviewLabel: localize('Review and Trust'),
+            });
             return;
           }
           const message = error instanceof Error ? error.message : String(error);

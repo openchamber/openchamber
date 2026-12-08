@@ -747,7 +747,9 @@ export async function activate(context: vscode.ExtensionContext) {
     })
   );
 
-  registerGenerateCommitMessageCommand(context, openCodeManager);
+  registerGenerateCommitMessageCommand(context, openCodeManager, async (directory) => {
+    if (await revealChatViewForPayload()) chatViewProvider?.reviewOpenCodeTrust(directory);
+  });
 
   void openCodeManager.start();
 }

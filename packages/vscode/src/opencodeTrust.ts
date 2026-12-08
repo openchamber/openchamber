@@ -83,6 +83,23 @@ export const assertOpenCodeDirectoryTrusted = async (
   }
 };
 
+type OpenCodeTrustReviewOffer = {
+  show: (message: string, ...actions: string[]) => PromiseLike<string | undefined>;
+  review: (directory: string) => void | Promise<void>;
+  message: string;
+  reviewLabel: string;
+};
+
+export const offerOpenCodeTrustReview = (directory: string | undefined, offer: OpenCodeTrustReviewOffer): void => {
+  if (!directory) {
+    void offer.show(offer.message);
+    return;
+  }
+  void Promise.resolve(offer.show(offer.message, offer.reviewLabel)).then((picked) => {
+    if (picked === offer.reviewLabel) return offer.review(directory);
+  });
+};
+
 export const guardProjectStartCommandSource = (
   source: ProjectStartCommandSource,
   trust: OpenCodeTrustGuard = openCodeTrust,
