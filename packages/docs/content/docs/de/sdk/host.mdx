@@ -70,6 +70,7 @@ Zugriffstokens tauchen hier nie auf, auch nicht in einem `request`-Ergebnis.
 | `setBadge(count)` | dein Symbol in der Leiste mit einem Punkt markieren und die Zahl (0 bis 999) im Tooltip zeigen, oder `null`, um sie zu entfernen |
 | `openCommit(sha)` | die Diff-Ansicht für diesen Commit des aktuellen Projekts öffnen. `sha` hat 7 bis 64 Hex-Zeichen; OpenChamber liest den Commit selbst. |
 | `openWalkthrough({ base })` | das Walkthrough im Bereich Branch des aktuellen Projekts öffnen, verglichen mit `base`: `main`, `origin/main` oder einer vollständigen Ref. Die Basis wird zur gewählten Basis des Branches; der Nutzer kann sie weiter ändern und klickt Generieren selbst. Eine Basis, die das Repository nicht hat, wird mit `NOT_FOUND` abgelehnt und ändert nichts. Auf dem Telefon, im Mini-Chat und in VS Code `UNSUPPORTED`. |
+| `pickModel({ current })` | OpenChambers eigene Modellauswahl zeigen und das Modell bekommen, das der Nutzer gewählt hat, als `{ providerID, modelID }`, oder `null`, wenn er sie geschlossen hat |
 | `setHeight(px)` | die Höhe deines Work-Status-Abschnitts setzen. OpenChamber hält sie zwischen 24 und 480 Pixeln; höherer Inhalt scrollt in deiner Seite. Anderswo wird es ignoriert. |
 | `onFileOpen(listener)` | Datei-Editoren: die zu bearbeitende Datei erhalten, `{ path, name, readOnly }` plus `encoding: "text"` mit `content` oder `encoding: "binary"` mit `bytes`. Sorgt außerdem dafür, dass Cmd/Ctrl+S in deiner Seite speichert. |
 | `onFileSnapshot(handler)` | Datei-Editoren: `{ content, version }` zurückgeben (oder `{ bytes, version }` bei einem binären Editor), die ganze bearbeitete Datei. OpenChamber ruft es zum Speichern auf und bevor zur Quelltextansicht oder in den Vollbildmodus gewechselt wird. |
@@ -158,6 +159,17 @@ Ohne `send` ersetzt `prompt` den Text im Chatfeld. Mit `send: true` sendet es di
 `tool` ist das, womit die Sitzung arbeitet, solange `activity` `running` ist: der laufende Werkzeugaufruf oder der zuletzt beendete, während der Agent über dessen Ergebnis nachdenkt. Felder: `name`, wie OpenCode es nennt (`read`, `edit`, `bash`), und `target`, die Datei oder der Ordner aus dem Aufruf relativ zum `directory` der Sitzung (bei einem Pfad außerhalb nur der Name), oder `null`, wenn der Aufruf keinen nennt. Der Text eines Shell-Befehls erscheint hier nie. `context` gibt an, wie voll das Kontextfenster nach dem letzten Schritt der Sitzung war: `tokens`, die es enthielt, und `limit`, das Fenster des Modells, oder `null`, wenn der Host es nicht kennt. `tool` ist `null`, solange die Sitzung nicht läuft; `context` ist `null`, bevor der Host einen Schritt gesehen hat, und nach einer Komprimierung bis zum nächsten Schritt. Ältere Hosts lassen beide Felder weg.
 
 `host.storage.get(key)`, `set(key, value)`, `delete(key)` und `keys()` speichern eigenes JSON ohne weitere Berechtigung. Fehlende Schlüssel liefern `undefined`, gespeichertes null bleibt null. Schlüssel haben 1 bis 128 Zeichen, Werte höchstens 64 KiB UTF-8, der gesamte Speicher 2 MiB und 2.000 Schlüssel. Nutze Projekt-IDs im Schlüssel für projektspezifische Daten. Schreibvorgänge sind serialisiert und atomar; Fehler erhalten vorhandene Daten. Updates und Neuinstallationen behalten den Speicher; Entfernen löscht ihn auf dem verbundenen Server.
+
+## Modellauswahl
+
+`pickModel()` öffnet die Modellauswahl aus der Chat-Eingabe, mit Suche, Favoriten, Kürzlich und den Anbietergruppen. Deine Erweiterung bekommt das gewählte Modell und sonst nichts: keine Modellliste, keine Anbietereinstellungen, keine Schlüssel. Eine Berechtigung braucht der Aufruf nicht.
+
+```ts
+const model = await host.pickModel({ current: saved });
+if (model) save(model.providerID, model.modelID);
+```
+
+Schließt der Nutzer die Auswahl, liefert der Aufruf `null`. Er wartet bis zu 24 Stunden auf den Nutzer. `current` markiert das Modell, das du schon hast, als ausgewählt. Prüfe zuerst `features.modelPicker` in `onReady`; ältere OpenChamber-Versionen antworten mit `UNSUPPORTED`. Es ist immer nur eine Auswahl offen, ein zweiter Aufruf währenddessen ist `HOST_REJECTED`.
 
 ## request
 

@@ -1,4 +1,4 @@
-import { connectHost } from '@openchamber/sdk';
+import { connectHost, type GuestModelRef } from '@openchamber/sdk';
 import { applyHostReady, mountBadge, mountBanner, mountButton, mountCheckbox, mountEmpty, mountList, mountMenu, mountProgress, mountSearchField, mountSelect, mountSeparator, mountSpinner, mountSwitch, mountTabs, mountTextField } from '@openchamber/sdk/ui';
 import { card, codeSample, createExample, element, feedback, metrics, paragraph, row } from '../../shared.ts';
 
@@ -76,6 +76,16 @@ host.onReady((context) => {
   mountButton(actionRow, { label: 'Open Files', variant: 'ghost', onClick: () => { void notice.run(() => host.openSurface('file')); } });
   mountButton(actionRow, { label: 'Open docs', variant: 'ghost', onClick: () => { void notice.run(() => host.openUrl('https://docs.openchamber.dev/sdk/')); } });
   codeSample(actions, 'await host.compose({ text, mode: "append" });\nawait host.writeClipboard(text);\nawait host.toast({ kind: "success", message: "Done" });');
+  const models = card(panel('actions'), 'Ask for a model', 'OpenChamber shows its own model picker. Your extension gets the chosen model and nothing else.');
+  let chosen: GuestModelRef | null = null;
+  const chosenLine = paragraph(models, 'No model chosen yet.');
+  mountButton(row(models), { label: 'Pick a model', variant: 'outline', onClick: () => { void notice.run(async () => {
+    const model = await host.pickModel(chosen ? { current: chosen } : {});
+    if (!model) { notice.show('Nothing changed', 'The picker was closed without a choice.'); return; }
+    chosen = model; chosenLine.textContent = `${model.providerID}/${model.modelID}`;
+    notice.show('Model chosen', 'Your extension got its two ids.', 'success');
+  }); } });
+  codeSample(models, 'const model = await host.pickModel({ current });\nif (model) save(model.providerID, model.modelID);');
 
   const storage = card(panel('storage'), 'Leave a note for later', 'Saved on the connected instance, under this extension’s own namespace. Reopen the panel to find it again.');
   let note = ''; let edited = false;

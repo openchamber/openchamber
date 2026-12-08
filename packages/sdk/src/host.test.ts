@@ -1534,3 +1534,60 @@ describe('bytes between a panel and its service', () => {
     host.dispose();
   });
 });
+
+describe('pickModel', () => {
+  const envelope = { channel: OPENCHAMBER_SDK_CHANNEL, v: OPENCHAMBER_SDK_API_VERSION } as const;
+  const pickerReady: HostMessage = { ...ready, payload: { ...ready.payload, features: { modelPicker: true } } };
+  const connect = (data: HostMessage = pickerReady, requestTimeoutMs?: number) => {
+    const frame = createFrame();
+    const host = connectHost({ target: frame, acceptSource: () => true, requestTimeoutMs });
+    frame.dispatch(new MessageEvent('message', { data }));
+    const asked = () => frame.posted.filter((message) => message.type === 'pick-model');
+    const answer = (model: { providerID: string; modelID: string } | null) => {
+      const request = asked().at(-1);
+      if (!request) throw new Error('No pick-model was posted.');
+      frame.dispatch(new MessageEvent('message', { data: { ...envelope, type: 'result', id: request.id, ok: true, payload: { model } } }));
+    };
+    return { host, asked, answer };
+  };
+
+  test('is UNSUPPORTED on a host without the picker, before asking anything', async () => {
+    const { host, asked } = connect(ready);
+    await expect(host.pickModel()).rejects.toMatchObject({ code: 'UNSUPPORTED' });
+    expect(asked()).toEqual([]);
+    host.dispose();
+  });
+
+  test('returns the model the user chose and null when they cancel', async () => {
+    const { host, asked, answer } = connect();
+    const chosen = host.pickModel({ current: { providerID: 'anthropic', modelID: 'claude-sonnet' } });
+    expect(asked().at(-1)).toMatchObject({ payload: { current: { providerID: 'anthropic', modelID: 'claude-sonnet' } } });
+    answer({ providerID: 'openrouter', modelID: 'meta/llama-3' });
+    expect(await chosen).toEqual({ providerID: 'openrouter', modelID: 'meta/llama-3' });
+
+    const cancelled = host.pickModel();
+    expect(asked().at(-1)).toMatchObject({ payload: {} });
+    answer(null);
+    expect(await cancelled).toBeNull();
+    host.dispose();
+  });
+
+  test('keeps waiting for the user after an ordinary call has timed out', async () => {
+    const { host, answer } = connect(pickerReady, 0);
+    const chosen = host.pickModel();
+    await expect(host.toast({ kind: 'info', message: 'Hello' })).rejects.toMatchObject({ code: 'HOST_TIMEOUT' });
+    answer({ providerID: 'openai', modelID: 'gpt' });
+    expect(await chosen).toEqual({ providerID: 'openai', modelID: 'gpt' });
+    host.dispose();
+  });
+
+  test('refuses a current model the host would drop, and an answer that names no model', async () => {
+    const { host, asked, answer } = connect();
+    await expect(host.pickModel({ current: { providerID: '', modelID: 'gpt' } })).rejects.toMatchObject({ code: 'HOST_REJECTED' });
+    expect(asked()).toEqual([]);
+    const malformed = host.pickModel();
+    answer({ providerID: 'openai', modelID: '' });
+    await expect(malformed).rejects.toMatchObject({ code: 'HOST_REJECTED' });
+    host.dispose();
+  });
+});

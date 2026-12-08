@@ -70,6 +70,7 @@ Tokens de acesso nunca aparecem aqui nem no resultado de um `request`.
 | `setBadge(count)` | marca o seu ícone da barra lateral com um ponto e mostra o número (0 a 999) na dica dele, ou `null` para limpá-lo |
 | `openCommit(sha)` | abrir a visualização Diff nesse commit do projeto atual. `sha` tem de 7 a 64 caracteres hexadecimais; o OpenChamber lê o commit sozinho. |
 | `openWalkthrough({ base })` | abrir o Percurso em Este branch do projeto atual, comparado com `base`: `main`, `origin/main` ou uma ref completa. A base passa a ser a base escolhida do branch; o usuário ainda pode mudá-la e é ele quem clica em Gerar percurso. Uma base que o repositório não tem é rejeitada com `NOT_FOUND` e nada muda. No celular, no Mini Chat e no VS Code, `UNSUPPORTED`. |
+| `pickModel({ current })` | mostrar o seletor de modelos do OpenChamber e receber o modelo que o usuário escolheu, como `{ providerID, modelID }`, ou `null` se ele fechou |
 | `setHeight(px)` | definir a altura da sua seção do Work Status. O OpenChamber a mantém entre 24 e 480 pixels; conteúdo mais alto rola dentro da sua página. Em outros lugares é ignorado. |
 | `onFileOpen(listener)` | editores de arquivos: receber o arquivo a editar, `{ path, name, readOnly }` mais `encoding: "text"` com `content`, ou `encoding: "binary"` com `bytes`. Também faz Cmd/Ctrl+S salvar dentro da sua página. |
 | `onFileSnapshot(handler)` | editores de arquivos: devolver `{ content, version }` (ou `{ bytes, version }` num editor binário), o arquivo editado inteiro. O OpenChamber chama isso para salvar e antes de trocar para a visualização do código-fonte ou para tela cheia. |
@@ -158,6 +159,17 @@ Sem `send`, `prompt` substitui o texto da caixa de chat. Com `send: true` ele en
 `tool` é aquilo com que a sessão trabalha enquanto `activity` é `running`: a chamada de ferramenta em andamento ou a última que terminou enquanto o agente pensa no resultado. Campos: `name` como o OpenCode a chama (`read`, `edit`, `bash`) e `target`, o arquivo ou a pasta que a chamada nomeia, relativo ao `directory` da sessão (só o nome quando fica fora dele), ou `null` quando não nomeia nenhum. O texto de um comando de shell nunca aparece aqui. `context` mostra o quanto a janela de contexto estava cheia após o último passo da sessão: `tokens` que ela continha e `limit`, a janela do modelo, ou `null` quando o host não a conhece. `tool` é `null` enquanto a sessão não está rodando; `context` é `null` antes de o host ver um passo e após uma compactação até o próximo passo. Hosts mais antigos omitem os dois.
 
 `host.storage.get(key)`, `set(key, value)`, `delete(key)` e `keys()` guardam JSON próprio no servidor conectado sem outra permissão. Chave ausente retorna `undefined`; null salvo continua null. Chaves têm 1 a 128 caracteres, cada valor até 64 KiB UTF-8, o total até 2 MiB e 2.000 chaves. Inclua o ID do projeto na chave para dados por projeto. Escritas são serializadas e atômicas; falhas preservam os dados. Atualizar ou reinstalar mantém o armazenamento; desinstalar o remove.
+
+## Seletor de modelos
+
+`pickModel()` abre o seletor de modelos da entrada do chat, com a busca, Favoritos, Recentes e os grupos de provedores. Sua extensão recebe o modelo escolhido e nada mais: nem a lista de modelos, nem as configurações dos provedores, nem as chaves. Não precisa de nenhuma capacidade.
+
+```ts
+const model = await host.pickModel({ current: saved });
+if (model) save(model.providerID, model.modelID);
+```
+
+A chamada retorna `null` quando o usuário fecha o seletor, e espera por ele por até 24 horas. `current` marca como selecionado o modelo que você já tem. Verifique antes `features.modelPicker` em `onReady`; versões anteriores do OpenChamber respondem `UNSUPPORTED`. Só um seletor fica aberto por vez, então uma segunda chamada enquanto ele está aberto dá `HOST_REJECTED`.
 
 ## request
 

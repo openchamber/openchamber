@@ -71,6 +71,7 @@ Access tokens never appear here or in a `request` result.
 | `setBadge(count)` | mark your rail icon with a dot and put the count (0 to 999) in its tooltip, or `null` to clear it |
 | `openCommit(sha)` | open the Diff view on that commit of the current project. `sha` is 7 to 64 hex characters; OpenChamber reads the commit itself. |
 | `openWalkthrough({ base })` | open Walkthrough on This branch of the current project, compared with `base`: `main`, `origin/main`, or a full ref. The base becomes the branch's chosen base; the user can still change it and clicks Generate themselves. A base the repository does not have rejects with `NOT_FOUND` and changes nothing. The phone, Mini Chat and VS Code reject with `UNSUPPORTED`. |
+| `pickModel({ current })` | show OpenChamber's own model picker and get the model the user chose, as `{ providerID, modelID }`, or `null` if they closed it |
 | `setHeight(px)` | set the height of your Work Status section. OpenChamber keeps it between 24 and 480 pixels; taller content scrolls inside your page. Other places ignore it. |
 | `onFileOpen(listener)` | file editors: get the file to edit, `{ path, name, readOnly }` plus `encoding: "text"` with `content`, or `encoding: "binary"` with `bytes`. Also makes Cmd/Ctrl+S in your page save. |
 | `onFileSnapshot(handler)` | file editors: return `{ content, version }` (or `{ bytes, version }` for a binary editor), the whole edited file. OpenChamber calls it to save and before switching to the source view or fullscreen. |
@@ -226,6 +227,17 @@ button.addEventListener("click", async () => {
 Open it from a click inside your frame: the audio starts only from the user's gesture. Check `features.microphone` in `onReady` first; older hosts and hidden background frames answer `UNSUPPORTED`. One microphone is open per frame, so a second call while it's open is `HOST_REJECTED`. A refusal by the user or the system is `DENIED`, no input device is `NOT_FOUND`, and an unapproved capability is `NOT_GRANTED`.
 
 `close()` stops the capture and ends the track. `onEnded` tells you when OpenChamber stopped it on its own: `revoked` when the user withdrew the capability or paused the extension, `device-lost` when the device went away. Reloading or removing the frame stops it too. The stream is mono, with echo cancellation, noise suppression and auto gain on.
+
+## Model picker
+
+`pickModel()` opens the model picker from the chat input, with its search, Favorites, Recent and provider groups. Your extension gets the model the user chose and nothing else: no model list, no provider settings, no keys. It needs no capability.
+
+```ts
+const model = await host.pickModel({ current: saved });
+if (model) save(model.providerID, model.modelID);
+```
+
+The call resolves with `null` when the user closes the picker, and it waits for them for up to 24 hours. `current` marks the model you already have as selected. Check `features.modelPicker` in `onReady` first; older versions of OpenChamber answer `UNSUPPORTED`. One picker is open at a time, so a second call while it's open is `HOST_REJECTED`.
 
 ## Persistent extension data
 

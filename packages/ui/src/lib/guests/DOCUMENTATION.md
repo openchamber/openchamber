@@ -2,7 +2,7 @@
 
 ## Ownership
 
-This module is the client half of installed extensions: the catalog and its parsers, the one activity gate every surface shares, rail surfaces and the phone's equivalents, actions, commands, items and links, sidebar marks, tool presentations, extension frames (direct, relay, shared-surface socket), install/update/uninstall, device storage, the microphone, and the workspace/shell projections and project icon a guest reads. The server owns installation, approval records, frame grants, the guest service proxy and the wire schemas in `packages/sdk`; this module only decides what the app shows and what it hands a frame.
+This module is the client half of installed extensions: the catalog and its parsers, the one activity gate every surface shares, rail surfaces and the phone's equivalents, actions, commands, items and links, sidebar marks, tool presentations, extension frames (direct, relay, shared-surface socket), install/update/uninstall, device storage, the microphone, the model picker a guest asks for, and the workspace/shell projections and project icon a guest reads. The server owns installation, approval records, frame grants, the guest service proxy and the wire schemas in `packages/sdk`; this module only decides what the app shows and what it hands a frame.
 
 ## Invariants
 
@@ -43,6 +43,7 @@ This module is the client half of installed extensions: the catalog and its pars
 - An extension tab in the context panel, restored or open, is hidden and its frame unmounted while the catalog is still loading or the extension's folders leave the scope out (`isGuestTabHidden`, `useGuestTabsInScope`). The tab stays stored and returns when the scope covers it, such as a worktree whose project resolves later.
 - Its service, tools, logos, quota, links and blocks in existing messages, and Settings ignore folders. Mention search still asks the server for every extension; the composer drops the rows of those outside the scope.
 - A frame's workspace reads and subscriptions live in `workspace-effects.ts`, behind the frame's `sessions` grant. `project-icon` reads the icon the sidebar draws: a custom image through the same themed `/api/projects/:id/icon` route as the sidebar, returned as a data URL, and the preset symbol with the resolved colour when the project has no image, the route refuses, or the image is over `GUEST_PROJECT_ICON_MAX_BYTES`. The read never changes the project or the frame; a failure is the preset, not an error the guest must handle.
+- `host.pickModel` shows the app's own model picker in the host document and answers with the chosen model's provider id and model id, or `null`. Nothing else about the catalog reaches the frame. One picker is open per window; a second request is refused and leaves the first alone. The open picker is held with the frame's subscriptions (`guestNavigationEffects` hands the bridge's map to `model-pick.ts`, which keeps it under the empty key, one no guest subscription id can be), so it closes as cancelled wherever those are released: the frame reloads or unmounts, the extension is paused or loses approval, the runtime switches. An answer for a retired bridge is never posted.
 - The Add dialog sends its folders with the install request, an empty list included (`useInstallFolders`). A folder typed but not added counts; a relative one stops the install with the invalid-folder toast (`withPendingFolder`), so a half-filled field never installs an extension everywhere. When the source is already installed and the field is empty, the field takes the stored folders once per dialog. A reinstall from the dialog sends what the field shows, so an emptied field clears the limit in the same server write as the replace. Installs started outside the dialog send no folders, and the server keeps the stored ones.
 
 ## Decisions
@@ -128,6 +129,10 @@ The phone has no rail. A surface with a workspace tab opens it, an extension's t
 ### Why a guest destination uses the existing selection and item slot
 
 Project Knowledge uses the same in-memory selection as its tab buttons. An extension panel takes the item from the same slot a chip click uses, so a panel that already has a frame receives `onItem` without a reload. The SDK handoff belongs to the open directory, host runtime, and installation. An item carries a receipt port because an iframe can navigate without changing its element or window reference. The receiving SDK answers through that port after `onItem`. A newer click can replace a waiting item; the superseded call rejects. If the user changes projects while the panel loads, the next panel cannot take that item. On mobile, Work Status still unmounts when the workspace leaves that tab, so the calling frame may be gone when the reply arrives.
+
+### Why the guest model picker is a dialog and not a menu at the button
+
+The button that asks sits inside a sandboxed frame, so the host has no element to anchor a menu to, and a background frame has no place on screen at all. A dialog (a sheet on the phone) works the same from a panel, a page, a Work Status section, a chat block and a hidden frame. It draws `ModelPickerList`, the list every model picker in the app draws, with the composer's desktop and phone options, and names the extension under the title so the user sees who gets the answer. It offers no Auto and no effort: an extension stores a concrete model id.
 
 ### Why `host.openUrl` treats loopback specially
 

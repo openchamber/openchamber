@@ -70,6 +70,7 @@ Erişim token'ları burada da, `request` sonucunda da asla görünmez.
 | `setBadge(count)` | şerit simgenizi bir noktayla işaretler ve sayıyı (0 ile 999 arası) ipucunda gösterir, `null` ile temizler |
 | `openCommit(sha)` | geçerli projenin o commit'inde Diff görünümünü açar. `sha` 7 ile 64 onaltılık karakterdir; commit'i OpenChamber kendisi okur. |
 | `openWalkthrough({ base })` | geçerli projenin Bu branch kapsamında İnceleme turunu açar ve `base` ile karşılaştırır: `main`, `origin/main` ya da tam bir ref. Base, branch için seçilen base olur; kullanıcı onu yine değiştirebilir ve İnceleme turu oluştur düğmesine kendisi basar. Depoda olmayan bir base `NOT_FOUND` ile reddedilir ve hiçbir şeyi değiştirmez. Telefonda, Mini Chat'te ve VS Code'da `UNSUPPORTED`. |
+| `pickModel({ current })` | OpenChamber'ın kendi model seçicisini gösterir ve kullanıcının seçtiği modeli `{ providerID, modelID }` olarak verir; seçici kapatılırsa `null` döner |
 | `setHeight(px)` | Work Status bölümünüzün yüksekliğini ayarlar. OpenChamber bunu 24 ile 480 piksel arasında tutar; daha uzun içerik sayfanızın içinde kayar. Başka yerlerde yok sayılır. |
 | `onFileOpen(listener)` | dosya düzenleyiciler: düzenlenecek dosyayı alır, `{ path, name, readOnly }` ile birlikte `encoding: "text"` ve `content` ya da `encoding: "binary"` ve `bytes`. Ayrıca sayfanızda Cmd/Ctrl+S ile kaydetmeyi sağlar. |
 | `onFileSnapshot(handler)` | dosya düzenleyiciler: düzenlenmiş dosyanın tamamını `{ content, version }` (ikili bir düzenleyicide `{ bytes, version }`) olarak döndürür. OpenChamber bunu kaydetmek için ve kaynak görünümüne ya da tam ekrana geçmeden önce çağırır. |
@@ -167,6 +168,17 @@ await host.storage.delete("board");
 ```
 
 Ek izin gerekmez. Depolama, bağlı sunucuda bu uzantıya aittir, yeniden yüklemelerde, güncellemelerde ve yeniden kurulumlarda korunur, kaldırma işleminde silinir. `get`, olmayan anahtar için `undefined` döndürür; kaydedilmiş JSON null değeri null kalır. Anahtarlar 1 ile 128 karakter arasındadır. Serileştirilmiş her JSON değeri en fazla 64 KiB UTF-8, toplam 2 MiB ve 2.000 anahtardır. Projeye özel veriler için anahtarda proje kimliği kullanın. Yazmalar sıralı ve atomiktir; hatalar mevcut veriyi korur.
+
+## Model seçici
+
+`pickModel()`, sohbet girişindeki model seçiciyi açar: arama, Favoriler, Son kullanılan ve sağlayıcı grupları aynen oradadır. Uzantınız yalnızca kullanıcının seçtiği modeli alır: model listesi, sağlayıcı ayarları ve anahtarlar gelmez. Yetenek gerekmez.
+
+```ts
+const model = await host.pickModel({ current: saved });
+if (model) save(model.providerID, model.modelID);
+```
+
+Kullanıcı seçiciyi kapatırsa çağrı `null` döner. Çağrı, kullanıcıyı 24 saate kadar bekler. `current`, elinizdeki modeli seçili olarak işaretler. Önce `onReady` içinde `features.modelPicker` değerine bakın; eski OpenChamber sürümleri `UNSUPPORTED` yanıtı verir. Aynı anda tek bir seçici açık olur, bu yüzden açıkken yapılan ikinci çağrı `HOST_REJECTED` olur.
 
 ## request
 

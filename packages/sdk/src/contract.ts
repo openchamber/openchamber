@@ -2,6 +2,7 @@
 import { OPENCHAMBER_SDK_API_VERSION, OPENCHAMBER_SDK_CHANNEL } from './api-version.ts';
 import type { FileEditorChange, FileEditorDocument, FileSnapshotRequest, FileSnapshotResultPayload } from './file-editor.ts';
 import type { GuestMicrophoneEndReason, MicrophoneOpenRequest, MicrophoneOpenResult } from './microphone.ts';
+import type { GuestModelPickerFeatures, GuestPickModelMessage, PickModelResult } from './model-picker.ts';
 import type { OpenCommitRequest, OpenSurfaceOptions, OpenWalkthroughRequest } from './navigation.ts';
 import type { GuestSessionLinkFeatures, GuestSessionLinkMessages } from './session-links.ts';
 import type { GuestServiceRequest, GuestServiceResult } from './service-bytes.ts';
@@ -172,7 +173,7 @@ export type HostResultPayload =
   | FileListResult
   | FileStatResult
   | GenerateResult
-  | MicrophoneOpenResult;
+  | MicrophoneOpenResult | PickModelResult;
 
 export const isStartSessionResult = (
   value: HostResultPayload | undefined,
@@ -198,7 +199,7 @@ export type HostReadyContext = {
   item: GuestItem | null;
   block?: GuestBlockCall;
   popover?: GuestPopoverContext;
-  features?: GuestSessionLinkFeatures & Partial<Record<
+  features?: GuestSessionLinkFeatures & GuestModelPickerFeatures & Partial<Record<
     'deviceStorage' | 'statusControls' | 'popovers' | 'lateGenerateResults' | 'microphone' | 'openSessionAnchor' | 'serviceBytes', true
   >>;
   device?: HostDevice;
@@ -655,6 +656,7 @@ export type GuestMessage =
   | GuestShellStopMessage
   | GuestMicrophoneOpenMessage
   | GuestMicrophoneCloseMessage
+  | GuestPickModelMessage
   | GuestCall<'storage', GuestStorageRequest>
   | GuestCall<'open-session', { sessionId: string; messageId?: string }>
   | GuestHelloMessage

@@ -70,6 +70,7 @@ Les tokens d'accès n'apparaissent jamais ici ni dans un résultat de `request`.
 | `setBadge(count)` | marque votre icône de la barre latérale d'un point et affiche le nombre (0 à 999) dans son infobulle, ou `null` pour l'effacer |
 | `openCommit(sha)` | ouvrir la vue Diff sur ce commit du projet courant. `sha` fait de 7 à 64 caractères hexadécimaux ; OpenChamber lit le commit lui-même. |
 | `openWalkthrough({ base })` | ouvrir le Parcours sur Cette branche du projet courant, comparée à `base` : `main`, `origin/main` ou une ref complète. La base devient la base choisie de la branche ; l'utilisateur peut encore la changer et clique lui-même sur Générer le parcours. Une base absente du dépôt est rejetée avec `NOT_FOUND` et rien ne change. Sur le téléphone, dans le Mini Chat et dans VS Code, `UNSUPPORTED`. |
+| `pickModel({ current })` | afficher le sélecteur de modèles d'OpenChamber et obtenir le modèle choisi par l'utilisateur, sous la forme `{ providerID, modelID }`, ou `null` s'il l'a fermé |
 | `setHeight(px)` | régler la hauteur de votre section Work Status. OpenChamber la maintient entre 24 et 480 pixels ; un contenu plus haut défile dans votre page. Ailleurs, c'est ignoré. |
 | `onFileOpen(listener)` | éditeurs de fichiers : recevoir le fichier à modifier, `{ path, name, readOnly }` plus `encoding: "text"` avec `content`, ou `encoding: "binary"` avec `bytes`. Permet aussi d'enregistrer avec Cmd/Ctrl+S dans votre page. |
 | `onFileSnapshot(handler)` | éditeurs de fichiers : renvoyer `{ content, version }` (ou `{ bytes, version }` pour un éditeur binaire), le fichier modifié complet. OpenChamber l'appelle pour enregistrer et avant de passer à la vue source ou en plein écran. |
@@ -158,6 +159,17 @@ Sans `send`, `prompt` remplace le texte de la zone de chat. Avec `send: true`, i
 `tool` est ce avec quoi la session travaille tant que `activity` vaut `running` : l'appel d'outil en cours, ou le dernier terminé pendant que l'agent réfléchit à son résultat. Champs : `name` tel qu'OpenCode le nomme (`read`, `edit`, `bash`) et `target`, le fichier ou le dossier nommé par l'appel, relatif au `directory` de la session (seulement le nom s'il est en dehors), ou `null` si l'appel n'en nomme aucun. Le texte d'une commande shell n'y apparaît jamais. `context` indique le remplissage de la fenêtre de contexte après la dernière étape de la session : `tokens` qu'elle contenait et `limit`, la fenêtre du modèle, ou `null` si l'hôte ne la connaît pas. `tool` vaut `null` tant que la session ne tourne pas ; `context` vaut `null` avant que l'hôte ait vu une étape et après une compaction jusqu'à l'étape suivante. Les hôtes plus anciens omettent les deux.
 
 `host.storage.get(key)`, `set(key, value)`, `delete(key)` et `keys()` conservent votre JSON sans permission supplémentaire. Une clé absente donne `undefined`, null enregistré reste null. Clés de 1 à 128 caractères, valeur de 64 KiB UTF-8 maximum, ensemble de 2 MiB et 2 000 clés maximum. Incluez l'ID du projet dans la clé pour des données propres à un projet. Les écritures sont sérialisées et atomiques ; les erreurs préservent les données. Les mises à jour et réinstallations le conservent ; la désinstallation supprime ce stockage sur le serveur connecté.
+
+## Sélecteur de modèles
+
+`pickModel()` ouvre le sélecteur de modèles de la saisie du chat, avec sa recherche, Favoris, Récent et les groupes de fournisseurs. Votre extension reçoit le modèle choisi et rien d'autre : ni la liste des modèles, ni les réglages des fournisseurs, ni les clés. L'appel ne demande aucune capacité.
+
+```ts
+const model = await host.pickModel({ current: saved });
+if (model) save(model.providerID, model.modelID);
+```
+
+L'appel renvoie `null` quand l'utilisateur ferme le sélecteur, et il l'attend jusqu'à 24 heures. `current` marque comme sélectionné le modèle que vous avez déjà. Vérifiez d'abord `features.modelPicker` dans `onReady` ; les versions plus anciennes d'OpenChamber répondent `UNSUPPORTED`. Un seul sélecteur est ouvert à la fois, donc un second appel pendant qu'il est ouvert donne `HOST_REJECTED`.
 
 ## request
 
