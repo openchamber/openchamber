@@ -8,7 +8,7 @@ import { installWebUpdate, reportedUnreachable, waitForUpdateApplied } from '@/l
 import { parseUpdateCheckResponse } from '@/stores/useUpdateStore';
 import { retryMachine, type Machine } from './nodes-api';
 
-export const MACHINE_UPDATE_CAPABILITY = 'node.update.v1';
+const MACHINE_UPDATE_CAPABILITY = 'node.update.v1';
 
 const CHECK_MAX_AGE_MS = 30 * 60_000;
 const FAILED_CHECK_RETRY_MS = 5 * 60_000;
@@ -25,7 +25,7 @@ export type MachineUpdateRun =
   | { phase: 'installing' | 'restarting' | 'queued' }
   | { phase: 'failed'; reason: 'request' | 'install' | 'unchanged' | 'timeout'; error: string | null; version: string | null };
 
-export type MachineUpdateOutcome =
+type MachineUpdateOutcome =
   | { kind: 'updated'; version: string | null; machine: Machine | null }
   | { kind: 'queued' }
   | { kind: 'cancelled' }
@@ -39,7 +39,7 @@ type State = {
 
 export const useMachineUpdateStore = create<State>(() => ({ runtime: getRuntimeKey(), checks: {}, runs: {} }));
 
-export type MachineUpdateConfirm = { name: string; busy: number; start: () => void };
+type MachineUpdateConfirm = { name: string; busy: number; start: () => void };
 export const useMachineUpdateConfirm = create<{ pending: MachineUpdateConfirm | null }>(() => ({ pending: null }));
 
 const runtimeChange = { controller: new AbortController() };
@@ -60,7 +60,7 @@ export const machineUpdateSupport = (machine: Pick<Machine, 'reach' | 'last' | '
   return machine.last.capabilities.includes(MACHINE_UPDATE_CAPABILITY) ? 'remote' : 'on-machine';
 };
 
-export const machineUpdateFetch = (machineId: string): typeof runtimeFetch => (input, init: RuntimeFetchOptions = {}) => {
+const machineUpdateFetch = (machineId: string): typeof runtimeFetch => (input, init: RuntimeFetchOptions = {}) => {
   const url = new URL(String(input), 'http://machine');
   const query = new URLSearchParams(url.search);
   query.set('directory', `/nodes/${machineId}`);

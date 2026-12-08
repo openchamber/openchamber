@@ -37,7 +37,7 @@ export const startServerAccountKeys = ({ dataDir, appVersion, credentials, chann
   forgetSyncState: (keyspace: string) => Promise<void>;
   onUnauthorized: (accountId: string) => void;
   env?: NodeJS.ProcessEnv;
-}) => {
+}): AccountKeysRuntime => {
   const crashAfter = (env[CRASH_AFTER_PUBLISH_ENV] ?? '').trim();
   const keyFile = createKeyFile(dataDir);
   const runtimeOptions: AccountKeysRuntimeOptions = {
@@ -81,6 +81,17 @@ export const startServerAccountKeys = ({ dataDir, appVersion, credentials, chann
   return runtime;
 };
 
+type ServerAccounts = {
+  account: ReturnType<typeof startServerAccountRuntime>;
+  keys: AccountKeysRuntime;
+  browsers: BrowserDevices;
+  members: ReturnType<typeof createLiveMembers>;
+  channels: AccountChannels;
+  onSignedOut: (listener: (accountId: string) => void) => () => boolean;
+  registerRoutes: (app: Application) => void;
+  stop: () => void;
+};
+
 export const startServerAccounts = ({ dataDir, appVersion, broadcast, forgetSyncState, crypto, relayKeyStore }: {
   dataDir: string;
   appVersion: string;
@@ -88,7 +99,7 @@ export const startServerAccounts = ({ dataDir, appVersion, broadcast, forgetSync
   forgetSyncState: (keyspace: string) => Promise<void>;
   crypto: typeof import('node:crypto');
   relayKeyStore: RelayKeyStore;
-}) => {
+}): ServerAccounts => {
   let keys: AccountKeysRuntime | null = null;
   let browsers: BrowserDevices | null = null;
   const members = createLiveMembers();

@@ -98,7 +98,7 @@ interface QuotaStore extends QuotaSettingsState {
   reconcileClaudeSelection: (options: { changed: boolean }) => Promise<void>;
 }
 
-export const resolveDropdownProviderIds = (saved: readonly string[] | null, known: readonly QuotaProviderId[]): QuotaProviderId[] => (
+const resolveDropdownProviderIds = (saved: readonly string[] | null, known: readonly QuotaProviderId[]): QuotaProviderId[] => (
   saved === null
     ? [...known]
     : saved.filter((entry): entry is QuotaProviderId => known.some((id) => id === entry))

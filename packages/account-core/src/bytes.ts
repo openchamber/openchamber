@@ -73,7 +73,7 @@ export const concat = (...parts: Uint8Array[]): Uint8Array => {
   return out;
 };
 
-export const uint16 = (value: number): Uint8Array => {
+const uint16 = (value: number): Uint8Array => {
   if (!Number.isInteger(value) || value < 0 || value > 0xffff) return fail('invalid-input', 'uint16 out of range');
   return new Uint8Array([value >>> 8, value & 0xff]);
 };
@@ -81,11 +81,6 @@ export const uint16 = (value: number): Uint8Array => {
 export const uint32 = (value: number): Uint8Array => {
   if (!Number.isInteger(value) || value < 0 || value > 0xffffffff) return fail('invalid-input', 'uint32 out of range');
   return new Uint8Array([value >>> 24, (value >>> 16) & 0xff, (value >>> 8) & 0xff, value & 0xff]);
-};
-
-export const readUint16 = (bytes: Uint8Array, offset: number): number => {
-  if (offset + 2 > bytes.length) return fail('unsupported-format', 'Truncated uint16');
-  return (bytes[offset]! << 8) | bytes[offset + 1]!;
 };
 
 export const readUint32 = (bytes: Uint8Array, offset: number): number => {

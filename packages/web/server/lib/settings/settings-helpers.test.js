@@ -1138,6 +1138,7 @@ describe('settings registry gate', () => {
     inputBarOffset: 10,
     customProviderIcons: { 'campus-llm': 'cloud' },
     customProviderLogos: { acme: { mime: 'image/png', updatedAt: 1 } },
+    machinePreviewDomain: 'preview.example',
   };
 
   it('accepts a valid value for every persistable registry key (no server-side drift)', () => {

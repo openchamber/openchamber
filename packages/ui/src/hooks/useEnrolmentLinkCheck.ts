@@ -1,6 +1,6 @@
 import React from 'react';
 
-export type EnrolmentLinkCheck = { state: 'loading' } | { state: 'shown'; code: string } | { state: 'wrong' } | { state: 'failed' };
+type EnrolmentLinkCheck = { state: 'loading' } | { state: 'shown'; code: string } | { state: 'wrong' } | { state: 'failed' };
 
 export const useEnrolmentLinkCheck = (
   enrolmentId: string | null,

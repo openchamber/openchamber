@@ -31,11 +31,6 @@ export const hkdfHmacKey = async (ikm: Uint8Array, salt: Uint8Array, info: strin
 export const hmacSha256 = async (key: CryptoKey, data: Uint8Array): Promise<Uint8Array> =>
   new Uint8Array(await crypto.subtle.sign('HMAC', key, owned(data)));
 
-export const importAesKey = (raw: Uint8Array): Promise<CryptoKey> => {
-  if (raw.length !== 32) return Promise.reject(fail('invalid-input', 'AES key must be 32 bytes'));
-  return crypto.subtle.importKey('raw', owned(raw), { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
-};
-
 export const aesGcmEncrypt = async (key: CryptoKey, nonce: Uint8Array, plaintext: Uint8Array, additionalData: Uint8Array): Promise<Uint8Array> => {
   if (nonce.length !== 12) return fail('invalid-input', 'Nonce must be 12 bytes');
   return new Uint8Array(await crypto.subtle.encrypt(
