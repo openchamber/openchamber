@@ -3,9 +3,8 @@ import * as vscode from 'vscode';
 import { generateBridgeCommitMessage } from './bridge-git-special-runtime';
 import { execGit } from './bridge-git-process-runtime';
 import { magicPrompts, readSettings } from './bridge-settings-runtime';
-import { formatCommitMessageForScm, selectCommitFilePaths } from './git-commit-message';
+import { commitRepositoryDirectory, formatCommitMessageForScm, selectCommitFilePaths } from './git-commit-message';
 import { getGitStatus } from './gitService';
-import { normalizeWindowsDriveLetter } from './pathUtils';
 import { OPENCODE_TRUST_REQUIRED } from '../../web/server/lib/opencode-trust/index.js';
 import { assertOpenCodeDirectoryTrusted, offerOpenCodeTrustReview, OpenCodeTrustRefusedError } from './opencodeTrust';
 import type { API as GitAPI, GitExtension, Repository } from './git.d';
@@ -119,7 +118,7 @@ export const registerGenerateCommitMessageCommand = (
           }
 
           await repo.status();
-          const directory = normalizeWindowsDriveLetter(repo.rootUri.fsPath);
+          const directory = commitRepositoryDirectory(repo.rootUri.fsPath);
           const status = await getGitStatus(directory, { mode: 'light' });
           const files = selectCommitFilePaths(status.files);
           if (files.length === 0) {
