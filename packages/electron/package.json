@@ -73,7 +73,8 @@
       "node_modules/@openchamber/web/build/server/lib/git/ssh-wrapper-runtime.js",
       "node_modules/@openchamber/web/build/server/lib/git/repository-credential-helper.js",
       "node_modules/@openchamber/web/build/server/lib/git/repository-credential-helper-runtime.js",
-      "**/node_modules/piper-phonemize-node/espeak-ng-data/**/*"
+      "**/node_modules/piper-phonemize-node/espeak-ng-data/**/*",
+      "**/node_modules/@transcribe-cpp/**/*"
     ],
     "files": [
       "dist-bundle/entry.mjs",

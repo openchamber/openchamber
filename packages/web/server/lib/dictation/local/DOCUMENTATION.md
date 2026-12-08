@@ -110,6 +110,9 @@ cased `PATH` key; reuse that key to avoid ambiguous child-process lookup.
 
 Unknown Whisper language codes terminate the native process. Cantonese is
 enabled only for the large-v3 turbo export; Qwen3-ASR uses language names.
+Cohere Transcribe 2.0 Nano rejects any code outside its 14 supported languages
+with `TRANSCRIBE_ERR_UNSUPPORTED_LANGUAGE`, so unknown codes fall back to auto
+detection.
 The multi-language Kokoro model supports English and Chinese, with default
 speakers 0 and 3 respectively.
 
@@ -140,3 +143,26 @@ file, and `piper-phonemize-node` keeps its addon in the platform package, so
 its `espeak-ng-data` is listed in `asarUnpack` and the phonemizer initializes
 espeak-ng from the `app.asar.unpacked` path. The packaged-app check requires
 that data unpacked.
+
+### Why Cohere Transcribe 2.0 Nano uses transcribe-cpp and Q4_K_M GGUF
+
+`sherpa-onnx` does not support Cohere Transcribe 2.0 Nano yet, and Swift/Metal
+ports only run on macOS 26 Apple Silicon. `transcribe-cpp` ships prebuilt
+per-platform native packages (`darwin-arm64-metal`, `darwin-x64-cpu`,
+`linux-x64-cpu-vulkan`, `linux-arm64-cpu-vulkan`, `win32-x64-cpu-vulkan`) with
+ggml Metal, Vulkan and CPU backends, so it fits the forked worker without
+requiring Python or PyTorch. Because `@transcribe-cpp/*` packages contain shared
+libraries rather than `.node` addons, `asarUnpack` unpacks them and
+`transcribe-cpp-loader.ts` points `TRANSCRIBE_LIBRARY` at the unpacked file;
+hosts without a native library (currently `win32-arm64`) hide the model in
+status and fall back to the default model if it was saved on another host.
+
+The catalog downloads the verified `Q4_K_M` GGUF directly (335 MB, 1.59% WER on
+LibriSpeech test-clean, matching `Q8_0` and `BF16` within 0.01 pp) instead of a
+larger archive. Direct `.gguf` downloads verify the 4-byte `GGUF` header during
+staging before promotion so HTML error pages or truncated responses are
+discarded instead of installed. Decoding requests `transcriptStyle: 'clean'` to
+drop filler words and `timestamps: 'none'` to skip alignment heads the composer
+does not use; segments shorter than 20 ms (320 samples) return empty text
+instead of hitting `TRANSCRIBE_ERR_INVALID_ARG`, and `OutputTruncated` recovers
+any partial transcript rather than failing the segment.

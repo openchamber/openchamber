@@ -1,6 +1,6 @@
 
 import { createWriteStream } from 'fs';
-import { mkdir, rename, rm, stat } from 'fs/promises';
+import { mkdir, open, rename, rm, stat } from 'fs/promises';
 import path from 'path';
 import { Readable } from 'stream';
 import { pipeline } from 'stream/promises';
@@ -124,6 +124,17 @@ async function isNonEmptyFile(filePath: string) {
   }
 }
 
+async function isValidGgufFile(filePath: string) {
+  const handle = await open(filePath, 'r');
+  try {
+    const header = Buffer.alloc(4);
+    const { bytesRead } = await handle.read(header, 0, 4, 0);
+    return bytesRead === 4 && header.toString('ascii') === 'GGUF';
+  } finally {
+    await handle.close();
+  }
+}
+
 export async function isLocalSttModelInstalled(modelsDir: string, modelId: string) {
   const spec = getLocalSttModelSpec(modelId);
   return hasRequiredFiles(path.join(modelsDir, spec.extractedDir), spec.requiredFiles);
@@ -148,9 +159,20 @@ export async function ensureLocalSttModel({ modelsDir, modelId, onProgress }: En
 
   const stagingDir = path.join(modelsDir, `.staging-${spec.extractedDir}-${Date.now()}`);
   try {
-    await extractTarArchive(archivePath, stagingDir);
-
     const stagedModelDir = path.join(stagingDir, spec.extractedDir);
+    if (spec.archiveFormat === 'file') {
+      const targetFilename = spec.requiredFiles[0] ?? archiveFilename;
+      if (targetFilename.endsWith('.gguf') && !(await isValidGgufFile(archivePath))) {
+        throw new Error(
+          `Downloaded ${archiveFilename}, but it is not a valid GGUF model file. The download was discarded; retry to re-download.`,
+        );
+      }
+      await mkdir(stagedModelDir, { recursive: true });
+      await rename(archivePath, path.join(stagedModelDir, targetFilename));
+    } else {
+      await extractTarArchive(archivePath, stagingDir);
+    }
+
     if (!(await hasRequiredFiles(stagedModelDir, spec.requiredFiles))) {
       await rm(archivePath, { force: true }).catch(() => undefined);
       throw new Error(

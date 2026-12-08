@@ -5,6 +5,7 @@ import { EventEmitter } from 'events';
 import { fileURLToPath } from 'url';
 
 import { applySherpaLoaderEnv } from './sherpa-loader.js';
+import { applyTranscribeCppLoaderEnv } from './transcribe-cpp-loader.js';
 import {
   committedPayloadSchema,
   createSessionResultSchema,
@@ -53,6 +54,7 @@ function quietly(action: () => void) {
 function forkDictationWorker() {
   const env = { ...process.env };
   applySherpaLoaderEnv(env);
+  applyTranscribeCppLoaderEnv(env);
   const options: ForkOptions & { windowsHide: boolean } = {
     env,
     serialization: 'advanced',

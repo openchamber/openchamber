@@ -207,3 +207,48 @@ describe('Windows model installation', () => {
     expect(result.downloads).toEqual([]);
   });
 });
+
+describe('direct GGUF model installation', () => {
+  it('downloads and promotes a direct GGUF model file without archive extraction', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'oc-gguf-download-'));
+    const modelId = 'cohere-transcribe-2.0-nano-q4';
+    const spec = getLocalSttModelSpec(modelId);
+    const ggufBytes = Buffer.from('GGUF\x03\x00\x00\x00fixture');
+    const nativeFetch = globalThis.fetch;
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => (
+      nativeFetch(`data:application/octet-stream;base64,${ggufBytes.toString('base64')}`)
+    ));
+    try {
+      const progress = [];
+      const modelDir = await ensureLocalSttModel({
+        modelsDir: root,
+        modelId,
+        onProgress: (downloadedBytes, totalBytes) => progress.push([downloadedBytes, totalBytes]),
+      });
+      expect(modelDir).toBe(path.join(root, spec.extractedDir));
+      expect(await isLocalSttModelInstalled(root, modelId)).toBe(true);
+      expect(progress.at(-1)).toEqual([ggufBytes.length, null]);
+      expect(fetchMock).toHaveBeenCalledExactlyOnceWith(spec.archiveUrl);
+    } finally {
+      fetchMock.mockRestore();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('discards a non-GGUF payload downloaded for a GGUF model', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'oc-gguf-corrupt-'));
+    const modelId = 'cohere-transcribe-2.0-nano-q4';
+    const htmlBytes = Buffer.from('<html>not a gguf model</html>');
+    const nativeFetch = globalThis.fetch;
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => (
+      nativeFetch(`data:application/octet-stream;base64,${htmlBytes.toString('base64')}`)
+    ));
+    try {
+      await expect(ensureLocalSttModel({ modelsDir: root, modelId })).rejects.toThrow(/not a valid GGUF model file/);
+      expect(await isLocalSttModelInstalled(root, modelId)).toBe(false);
+    } finally {
+      fetchMock.mockRestore();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});

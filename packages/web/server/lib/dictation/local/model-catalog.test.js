@@ -31,12 +31,17 @@ describe('local STT catalog', () => {
     nemo_transducer: ['encoder', 'decoder', 'joiner', 'tokens'],
     whisper: ['encoder', 'decoder', 'tokens'],
     qwen3_asr: ['convFrontend', 'encoder', 'decoder', 'tokenizer'],
+    cohere_transcribe_2: ['model'],
   };
 
   it('every entry has the files its model type loads', () => {
     for (const [id, spec] of Object.entries(LOCAL_STT_MODEL_CATALOG)) {
       expect(Object.keys(spec.files).sort(), id).toEqual([...filesByType[spec.type]].sort());
-      expect(spec.archiveUrl, id).toMatch(/^https:\/\/github\.com\/(k2-fsa\/sherpa-onnx|openchamber\/openchamber)\/releases\/download\/asr-models\//);
+      if (spec.archiveFormat === 'file') {
+        expect(spec.archiveUrl, id).toMatch(/^https:\/\/huggingface\.co\/handy-computer\/cohere-transcribe-2\.0-nano-gguf\/resolve\/main\/.+\.gguf$/);
+      } else {
+        expect(spec.archiveUrl, id).toMatch(/^https:\/\/github\.com\/(k2-fsa\/sherpa-onnx|openchamber\/openchamber)\/releases\/download\/asr-models\//);
+      }
     }
   });
 

@@ -58,4 +58,25 @@ describe('dictation model choice', () => {
     await installModel(modelsDir, 'parakeet-tdt-0.6b-v2-int8');
     expect(await activeModel('qwen3-asr-0.6b-int8')).toBe('qwen3-asr-0.6b-int8');
   });
+
+  it('exposes Cohere Transcribe 2.0 Nano only when transcribe-cpp is available', async () => {
+    const supported = createDictationService({ modelsDir, isTranscribeCppSupported: () => true });
+    const unsupported = createDictationService({ modelsDir, isTranscribeCppSupported: () => false });
+    try {
+      const supportedStatus = await supported.getStatus({ provider: 'local', localModel: 'cohere-transcribe-2.0-nano-q4' });
+      expect(supportedStatus.activeModel).toBe('cohere-transcribe-2.0-nano-q4');
+      expect(supportedStatus.models.map((m) => m.id)).toContain('cohere-transcribe-2.0-nano-q4');
+
+      const unsupportedStatus = await unsupported.getStatus({ provider: 'local', localModel: 'cohere-transcribe-2.0-nano-q4' });
+      expect(unsupportedStatus.activeModel).toBe('parakeet-ultra-int8');
+      expect(unsupportedStatus.models.map((m) => m.id)).not.toContain('cohere-transcribe-2.0-nano-q4');
+      expect(await unsupported.requestModelDownload('cohere-transcribe-2.0-nano-q4')).toEqual({
+        ok: false,
+        error: 'Model is not supported on this platform',
+      });
+    } finally {
+      supported.shutdown();
+      unsupported.shutdown();
+    }
+  });
 });

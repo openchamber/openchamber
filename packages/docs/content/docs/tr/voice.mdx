@@ -31,10 +31,11 @@ Yerel modeller:
 - **Parakeet v3** aynı 25 dili tanır. v3'te kalmak için bunu seçin.
 - **Parakeet v2** yalnızca İngilizceyi tanır.
 - **Whisper large-v3 turbo** 99 dili tanır. Parakeet'ten yaklaşık dokuz kat yavaştır, bu yüzden uzun dikteler birkaç saniye sonra görünür.
+- **Cohere Transcribe 2.0 Nano**, İngilizce, Fransızca, Almanca, İspanyolca, Çince, Japonca, Korece ve Arapça dahil 14 dili tanır ve dolgu sözcükleri olmadan temizlenmiş metin üretir.
 - **Qwen3-ASR 0.6B**, Çince, Japonca, Korece ve Arapça dahil 30 dili tanır. Ukraynacayı tanımaz.
 - **Whisper tiny** en küçük indirmedir ve yavaş bilgisayarlar içindir.
 
-Whisper ve Qwen3-ASR modelleri dili kendileri algılar ve kısa bir ifadede yanlış dili seçebilir. Model listesinin altındaki **Dil** alanına dil kodunuzu girin, örneğin `uk` veya `en`, böylece tahmin etmeyi bırakırlar.
+Whisper, Qwen3-ASR ve Cohere Transcribe 2.0 Nano modelleri dili kendileri algılar ve kısa bir ifadede yanlış dili seçebilir. Model listesinin altındaki **Dil** alanına dil kodunuzu girin, örneğin `uk` veya `en`, böylece tahmin etmeyi bırakırlar.
 
 **Yanlış duyulan kelimeleri düzelt** seçeneğini açarsanız, dikteyi durdurduktan sonra Small Model'iniz (Ayarlar → Oturumlar → Small Model) metni gözden geçirir. Konuşma modelinin yanlış duyduğu kelimeleri değiştirir ve "ee" gibi dolgu seslerini çıkarır. Metin bu sırada Small Model'in sağlayıcısına gider ve bir iki saniye sonra görünür. Small Model yoksa metin duyulduğu gibi eklenir.
 

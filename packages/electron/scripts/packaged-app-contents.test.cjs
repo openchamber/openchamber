@@ -83,9 +83,12 @@ test('packaging keeps only the target Windows decoder and no decoders on macOS o
         [`${web}/bin/cli.js`, false],
         ['node_modules/luxon/build/node/luxon.js.map', false],
         ['node_modules/@openchamber/sdk/dist/index.js.map', false],
+        ['node_modules/@transcribe-cpp/darwin-arm64-metal/libtranscribe.dylib', true],
+        ['node_modules/@transcribe-cpp/darwin-arm64-metal/contract.json', true],
       ]) {
         assert.equal(filter(path.join(appDir, file), { isDirectory: () => false }), included, file);
       }
+      assert.equal(build.asarUnpack.includes('**/node_modules/@transcribe-cpp/**/*'), true);
     }
   }
 });
