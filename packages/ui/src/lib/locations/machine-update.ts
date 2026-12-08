@@ -4,7 +4,7 @@ import { z } from 'zod';
 import type { UpdateInfo } from '@/lib/desktop';
 import { runtimeFetch, type RuntimeFetchOptions } from '@/lib/runtime-fetch';
 import { captureRuntimeInstance, getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
-import { installWebUpdate, waitForUpdateApplied } from '@/lib/web-update';
+import { installWebUpdate, reportedUnreachable, waitForUpdateApplied } from '@/lib/web-update';
 import { parseUpdateCheckResponse } from '@/stores/useUpdateStore';
 import { retryMachine, type Machine } from './nodes-api';
 
@@ -156,7 +156,7 @@ export const startMachineUpdate = async (machineId: string): Promise<MachineUpda
   }
 
   setRun(machineId, { phase: 'restarting' });
-  const applied = await waitForUpdateApplied(installed.target, previousVersion, { fetchUpdate, unchangedAfterDownCode: 'node_unreachable', signal });
+  const applied = await waitForUpdateApplied(installed.target, previousVersion, { fetchUpdate, wentDownWhen: reportedUnreachable('node_unreachable'), signal });
   if (!isCurrentRuntime()) return { kind: 'cancelled' };
   if (applied.status === 'timeout') return fail({ phase: 'failed', reason: 'timeout', error: null, version: null });
   if (applied.status === 'failed') return fail({ phase: 'failed', reason: 'request', error: applied.error, version: null });

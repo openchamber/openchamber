@@ -42,7 +42,10 @@ retry. Starting another installation clears the previous restart error.
 The shared UI's `lib/web-update.ts` parses install/check responses and waits
 for the installed native target version, rather than treating absence of a
 newer release as installation success. Poll requests have individual deadlines
-within a ten-minute overall deadline.
+within a ten-minute overall deadline. A server that refused connections and then answers on
+its previous version ends the wait as a failed update, so the dialog says which
+version still runs instead of waiting out the deadline; a timed-out check is no
+proof of a restart and does not count.
 
 - `registerOpenChamberRoutes(app, dependencies)`: registers OpenChamber endpoints:
   - `GET /api/openchamber/update-check`

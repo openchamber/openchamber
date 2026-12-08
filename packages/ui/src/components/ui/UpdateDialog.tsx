@@ -240,7 +240,7 @@ export const UpdateDialog: React.FC<UpdateDialogProps> = ({
 
     if (applied.status === 'applied') {
       window.location.reload();
-    } else if (applied.status === 'install-failed') {
+    } else if (applied.status === 'install-failed' || applied.status === 'unchanged') {
       setWebUpdateState('failed');
       setStillRunningVersion(applied.currentVersion || info?.currentVersion || '');
     } else {

@@ -49,10 +49,17 @@ export async function installWebUpdate(fetchUpdate = runtimeFetch): Promise<Inst
   }
 }
 
+type PollFailure = { code: string | undefined } | { thrown: unknown };
+
+const wasRefused = (failure: PollFailure) => 'thrown' in failure
+  && !(failure.thrown instanceof DOMException && (failure.thrown.name === 'TimeoutError' || failure.thrown.name === 'AbortError'));
+
+export const reportedUnreachable = (code: string) => (failure: PollFailure) => 'code' in failure && failure.code === code;
+
 export async function waitForUpdateApplied(
   target: UpdateTarget,
   previousVersion?: string,
-  { fetchUpdate = runtimeFetch, maxWaitMs = 10 * 60 * 1000, intervalMs = 2000, unchangedAfterDownCode, signal: cancel }: { fetchUpdate?: typeof runtimeFetch; maxWaitMs?: number; intervalMs?: number; unchangedAfterDownCode?: string; signal?: AbortSignal } = {},
+  { fetchUpdate = runtimeFetch, maxWaitMs = 10 * 60 * 1000, intervalMs = 2000, wentDownWhen = wasRefused, signal: cancel }: { fetchUpdate?: typeof runtimeFetch; maxWaitMs?: number; intervalMs?: number; wentDownWhen?: (failure: PollFailure) => boolean; signal?: AbortSignal } = {},
 ): Promise<AppliedResult> {
   const deadline = Date.now() + maxWaitMs;
   let wentDown = false;
@@ -76,7 +83,7 @@ export async function waitForUpdateApplied(
         }
       } else {
         const parsed = errorResponse.safeParse(await response.json().catch(() => null));
-        if (unchangedAfterDownCode !== undefined && parsed.success && parsed.data.code === unchangedAfterDownCode) wentDown = true;
+        if (wentDownWhen({ code: parsed.success ? parsed.data.code : undefined })) wentDown = true;
         if (parsed.success && parsed.data.code === 'DESKTOP_UPDATE_RESTART_FAILED') {
           return { status: 'failed', error: parsed.data.error };
         }
@@ -88,8 +95,9 @@ export async function waitForUpdateApplied(
           if (health.ok) return { status: 'applied' };
         }
       }
-    } catch {
+    } catch (error) {
       // A restarting host can disconnect or time out; retry within the deadline.
+      if (wentDownWhen({ thrown: error })) wentDown = true;
     }
     const remaining = deadline - Date.now();
     if (remaining > 0) await new Promise(resolve => setTimeout(resolve, Math.min(intervalMs, remaining)));
