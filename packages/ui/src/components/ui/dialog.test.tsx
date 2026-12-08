@@ -15,6 +15,7 @@ Object.assign(globalThis, {
 const { createRoot } = await import('react-dom/client');
 const { Dialog, DialogContent } = await import('./dialog');
 const { OverlayContainerContext } = await import('./overlay-container');
+const { KeepAlive } = await import('./KeepAlive');
 const { I18nProvider } = await import('@/lib/i18n');
 
 let reactRoot: Root | null = null;
@@ -67,5 +68,32 @@ describe('DialogContent', () => {
     ));
     expect(screen.querySelector('[data-slot="dialog-content"]')).not.toBeNull();
     expect(screen.querySelector('[data-slot="dialog-overlay"]')).not.toBeNull();
+  });
+
+  test('a dialog open in a retained screen leaves the window with it, and is back as it was when the screen returns', async () => {
+    // Issue 8370: a page opened full screen stayed over the next session, with Esc and its close button dead.
+    reactRoot = createRoot(document.body.appendChild(document.createElement('div')));
+    const show = (screen: string) => act(async () => reactRoot?.render(
+      <I18nProvider>
+        <KeepAlive cacheKey={screen} capacity={2}>
+          <Dialog open={screen === 'page'}>
+            <DialogContent aria-label="Window">Body</DialogContent>
+          </Dialog>
+        </KeepAlive>
+      </I18nProvider>,
+    ));
+    const hidden = () => Boolean(popup?.closest('[hidden]'));
+    await show('page');
+    const popup = document.querySelector('[data-slot="dialog-content"]');
+    expect(popup).not.toBeNull();
+    expect(hidden()).toBe(false);
+
+    await show('other');
+    expect(hidden()).toBe(true);
+    expect(document.querySelector('[data-slot="dialog-overlay"]')?.closest('[hidden]')).not.toBeNull();
+
+    await show('page');
+    expect(document.querySelector('[data-slot="dialog-content"]')).toBe(popup);
+    expect(hidden()).toBe(false);
   });
 });

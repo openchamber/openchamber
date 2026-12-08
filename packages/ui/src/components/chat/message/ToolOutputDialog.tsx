@@ -5,7 +5,7 @@ import { FileTypeIcon } from '@/components/icons/FileTypeIcon';
 import { PdfArtifact } from '@/components/views/files/previews/PdfArtifact';
 import { File as PierreFile, PatchDiff } from '@pierre/diffs/react';
 import { HighlightedCode } from '@/components/code/HighlightedCode';
-import { createPortal } from 'react-dom';
+import { OverlayPortal } from '@/components/ui/overlay-portal';
 
 import { cn } from '@/lib/utils';
 import { SimpleMarkdownRenderer } from '../MarkdownRenderer';
@@ -442,7 +442,7 @@ const ImagePreviewDialog: React.FC<ToolPreviewLifecycle & {
         </div>
     );
 
-    return createPortal(content, document.body);
+    return <OverlayPortal>{content}</OverlayPortal>;
 };
 
 
@@ -894,7 +894,7 @@ const MermaidPreviewDialog: React.FC<ToolPreviewLifecycle & {
         </div>
     );
 
-    return createPortal(content, document.body);
+    return <OverlayPortal>{content}</OverlayPortal>;
 };
 
 const dataUrlBytes = (url: string): Uint8Array<ArrayBuffer> | null => {

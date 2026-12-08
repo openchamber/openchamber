@@ -463,17 +463,11 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
     const isStreamingPhase = streamPhase === 'streaming' || streamPhase === 'cooldown';
     const hasEverStreamed = useHasEverStreamedMessage(message.info.id, isStreamingPhase);
 
-    const setImagePreviewOpen = useUIStore((state) => state.setImagePreviewOpen);
-
-    const handleShowPopup = React.useCallback((content: ToolPopupContent) => {
-        setPopupContent(content);
-        setImagePreviewOpen(true);
-    }, [setImagePreviewOpen]);
+    const handleShowPopup = setPopupContent;
 
     const handlePopupChange = React.useCallback((open: boolean) => {
         setPopupContent((prev) => ({ ...prev, open }));
-        setImagePreviewOpen(open);
-    }, [setImagePreviewOpen]);
+    }, []);
 
     const isAnimationSettled = 'animationSettled' in message.info && Boolean(message.info.animationSettled);
     const allowAnimation = shouldAnimateMessage && !isAnimationSettled && !isStreamingPhase && !hasEverStreamed;
