@@ -18,6 +18,13 @@ This module owns workflow response parsing, event-fed run state, saved-workflow 
 
 ## Decisions
 
+### Why workflow reads resolve the session store at request time
+
+The sync provider subscribes to run activity during module initialization.
+Loading the session UI store from the workflow API at import time reaches the
+sync provider before the workflow store exists. Workflow reads resolve the
+session store when they need the directory for the request.
+
 ### Measured cost of live agent activity
 
 Live activity reads the run directory's store (see `components/chat/workflows/DOCUMENTATION.md`). Measured on the dev build in headless Chrome with twelve agents working (two runs of six, tool calls and streamed text), main-thread time per second over eight five-second windows each: the wide panel's Progress with the live rows and column, median 16 ms of script and 38 ms of tasks; the same view with them switched off, 13 ms and 20 ms. That is under 2% of a core for the feature, inside the renderer budget, so no server-side activity feed was added.

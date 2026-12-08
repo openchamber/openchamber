@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 import { runtimeFetch } from '@/lib/runtime-fetch';
-import { useSessionUIStore } from '@/sync/session-ui-store';
+import { captureRuntimeInstance } from '@/lib/runtime-switch';
 import { machinePathOf, nodeDirectoryKey, nodeIdOfLocation } from '@/lib/locations/location';
 import { workflowArgsSpecSchema, type WorkflowArgs } from './args';
 import {
@@ -23,6 +23,9 @@ const failure = async (response: Response, fallback: string): Promise<Error> => 
 };
 
 export async function fetchWorkflowRuns(sessionId: string): Promise<WorkflowRun[]> {
+  const isCurrent = captureRuntimeInstance();
+  const { useSessionUIStore } = await import('@/sync/session-ui-store');
+  if (!isCurrent()) throw new Error('Runtime changed before reading workflow runs');
   const directory = useSessionUIStore.getState().getDirectoryForSession(sessionId);
   const response = await runtimeFetch('/api/openchamber/workflows', { directory, query: { sessionId } });
   if (!response.ok) throw await failure(response, 'Could not read workflow runs');
