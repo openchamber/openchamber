@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import test from 'node:test';
 
-import { hideWindow, isWindowHidePending, showWindow } from './window-hide.mjs';
+import { followWindowVisibility, hideWindow, isWindowHidePending, showWindow } from './window-hide.mjs';
 
 const createWindow = ({ fullScreen }) => {
   const window = new EventEmitter();
@@ -16,6 +16,63 @@ const createWindow = ({ fullScreen }) => {
   window.setFullScreen = (value) => window.calls.push(`setFullScreen:${value}`);
   return window;
 };
+
+const createWindowPair = () => {
+  const createVisibleWindow = () => {
+    const window = createWindow({ fullScreen: false });
+    window.visible = true;
+    window.minimized = false;
+    window.isVisible = () => window.visible;
+    window.isMinimized = () => window.minimized;
+    window.hide = () => { window.visible = false; };
+    window.show = () => { window.visible = true; };
+    window.showInactive = window.show;
+    return window;
+  };
+  const owner = createVisibleWindow();
+  const panel = createVisibleWindow();
+  const stopFollowing = followWindowVisibility(owner, panel, 'darwin');
+  return { owner, panel, stopFollowing };
+};
+
+test('a covered macOS owner keeps its panel visible', () => {
+  const { owner, panel } = createWindowPair();
+  owner.emit('hide');
+  assert.equal(panel.isVisible(), true);
+
+  owner.hide();
+  owner.emit('hide');
+  assert.equal(panel.isVisible(), false);
+});
+
+test('a macOS panel follows minimize and restore without an occlusion change', () => {
+  const { owner, panel } = createWindowPair();
+  owner.minimized = true;
+  owner.visible = false;
+  owner.emit('minimize');
+  owner.emit('show');
+  assert.equal(panel.isVisible(), false);
+
+  owner.minimized = false;
+  owner.visible = true;
+  owner.emit('restore');
+  assert.equal(panel.isVisible(), true);
+});
+
+test('a macOS panel follows app hide and show without an occlusion change', () => {
+  const { owner, panel, stopFollowing } = createWindowPair();
+  hideWindow(owner, 'darwin');
+  assert.equal(panel.isVisible(), false);
+  owner.emit('show');
+  assert.equal(panel.isVisible(), false);
+
+  showWindow(owner);
+  assert.equal(panel.isVisible(), true);
+
+  stopFollowing();
+  hideWindow(owner, 'darwin');
+  assert.equal(panel.isVisible(), true);
+});
 
 test('hides a window that is not in full screen right away', () => {
   const window = createWindow({ fullScreen: false });
