@@ -487,7 +487,7 @@ describe('useSessionGrouping malformed hierarchy fallbacks', () => {
     } satisfies SessionSidebarRowModelArgs;
     const listed = (rows: ReturnType<typeof buildSessionSidebarRowModel>['rows']) => rows.flatMap((row) => (
       row.kind === 'group-header' ? [`worktree ${row.group.label} @${row.depth}`]
-        : row.kind === 'session' ? [`${row.node.session.id} @${row.depth}${row.secondaryMeta?.place ? ` ${row.secondaryMeta.place}:${row.secondaryMeta.branchLabel}` : ''}`]
+        : row.kind === 'session' ? [`${row.node.session.id} @${row.depth}${row.secondaryMeta?.place ? ` ${row.secondaryMeta.place}:${row.secondaryMeta.place === 'machine' ? row.secondaryMeta.machineName : row.secondaryMeta.branchLabel}` : ''}`]
           : row.kind === 'show-control' ? ['show more'] : []
     ));
     expect(listed(buildSessionSidebarRowModel(rowArgs).rows)).toEqual([

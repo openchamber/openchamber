@@ -905,7 +905,8 @@ describe('buildSessionSidebarRowModel', () => {
         if (row.kind === 'remote-session') return [`remote ${row.remote.id} @${row.depth}`];
         if (row.kind === 'group-header') return [`worktree ${row.group.label} @${row.depth}`];
         if (row.kind !== 'session') return [];
-        const place = row.secondaryMeta?.place ? ` ${row.secondaryMeta.place}:${row.secondaryMeta.branchLabel}` : '';
+        const meta = row.secondaryMeta;
+        const place = meta?.place ? ` ${meta.place}:${meta.place === 'machine' ? meta.machineName : meta.branchLabel}` : '';
         return [`${row.node.session.id} @${row.depth} owns:${row.ownsWork}${place}`];
       })).toEqual([
         'folder Remote folder @0',
