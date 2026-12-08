@@ -14,6 +14,7 @@ import {
   type SettingsSurface,
 } from './settings-files.js';
 import { SettingsWriteConflict, type SettingsFileChange } from './settings-file-state.js';
+import { DEFAULT_NOTIFICATION_SWITCHES, hasOnlyDefaultNotificationTemplates } from './notification-defaults.js';
 
 const registry: { fields: Record<string, { perSurface?: boolean; derived?: boolean; computed?: boolean; secret?: boolean; owner?: string }> } =
   createRequire(import.meta.url)('./settings-registry.json');
@@ -70,23 +71,15 @@ export const profileRevisionOf = (units: ProfileUnits): string =>
 const startupProfileDefaults = {
   lightThemeId: 'openchamber-light',
   darkThemeId: 'openchamber-dark',
-  notifyOnSubtasks: true,
-  notifyOnCompletion: true,
-  notifyOnPullRequests: true,
-  notifyOnError: true,
-  notifyOnQuestion: true,
-  notificationTemplates: {
-    completion: { title: '', message: '' },
-    error: { title: '', message: '' },
-    question: { title: '', message: '' },
-    subtask: { title: '', message: '' },
-  },
+  ...DEFAULT_NOTIFICATION_SWITCHES,
 } satisfies ProfileUnits;
 
 const startupDefaultTexts = new Map(Object.entries(startupProfileDefaults).map(([key, value]) => [key, sortedText(value)]));
 
 export const hasOnlyStartupProfileDefaults = (units: ProfileUnits): boolean =>
-  Object.entries(units).every(([key, value]) => startupDefaultTexts.get(key) === sortedText(value));
+  Object.entries(units).every(([key, value]) => key === 'notificationTemplates'
+    ? hasOnlyDefaultNotificationTemplates(value)
+    : startupDefaultTexts.has(key) && startupDefaultTexts.get(key) === sortedText(value));
 
 export const applyProfileUnits = (previous: PreferenceFields, units: ProfileUnits, now: number): ProfileApplication => {
   const fields: PreferenceFields = {};

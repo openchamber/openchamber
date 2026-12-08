@@ -181,6 +181,22 @@ describe('profile adapter', () => {
     expect((await b.settingsRuntime.readSettingsFromDisk()).fontSize).toBe(21);
   });
 
+  it('treats older empty notification templates as defaults and keeps a custom template', async () => {
+    const b = await machine('b');
+    const olderTemplates = {
+      completion: { title: '', message: '' },
+      error: { title: '', message: '' },
+      question: { title: '', message: '' },
+      subtask: { title: '', message: '' },
+    };
+    await b.settingsRuntime.persistSettings({ notificationTemplates: olderTemplates });
+    expect(b.adapter.isFirstSyncDefault((await b.adapter.read(PROFILE_KEY)).item)).toBe(true);
+
+    const customTemplates = { ...olderTemplates, workDone: { title: 'Ready to review', message: '' } };
+    await b.settingsRuntime.persistSettings({ notificationTemplates: customTemplates });
+    expect(b.adapter.isFirstSyncDefault((await b.adapter.read(PROFILE_KEY)).item)).toBe(false);
+  });
+
   it('keeps instance, machine-bound and derived keys on their machine', async () => {
     const a = await machine('a');
     const b = await machine('b');

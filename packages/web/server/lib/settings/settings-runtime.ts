@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { createProjectIdFromPath, projectConfigFileStemOf } from '../projects/project-id.js';
 import { createSettingsFileState, SettingsWriteConflict, type SettingsFileChange } from './settings-file-state.js';
 import { changeOfSave, createProfileSync } from './settings-profile-sync.js';
+import { DEFAULT_NOTIFICATION_SWITCHES, EMPTY_NOTIFICATION_TEMPLATES } from './notification-defaults.js';
 import { createSessionProjectRegistrar } from './settings-session-project.js';
 import { createExclusiveSettingsSave } from './settings-exclusive-save.js';
 import { backupHiddenLegacyProfile } from './settings-legacy-profile-backup.js';
@@ -73,15 +74,6 @@ const hasActionFields = (value: unknown): value is { command?: unknown; name?: u
 const hasProjectFields = (value: unknown): value is { id?: unknown; path?: unknown } => value != null;
 const hasPresetFields = (value: unknown): value is { id?: unknown; name?: unknown; hostname?: unknown } => value != null;
 const isList = (value: unknown): value is unknown[] => Array.isArray(value);
-
-const EMPTY_NOTIFICATION_TEMPLATES = {
-  completion: { title: '', message: '' },
-  error: { title: '', message: '' },
-  question: { title: '', message: '' },
-  subtask: { title: '', message: '' },
-  workDone: { title: '', message: '' },
-  waitingOnYou: { title: '', message: '' },
-};
 
 const emptyNotificationTemplates = () => Object.fromEntries(
   Object.entries(EMPTY_NOTIFICATION_TEMPLATES).map(([event, template]) => [event, { ...template }]),
@@ -860,14 +852,7 @@ export const createSettingsRuntime = (deps: SettingsRuntimeDependencies) => {
     let changed = false;
     const next = { ...settings };
 
-    if (!isBoolean(settings.notifyOnSubtasks)) {
-      next.notifyOnSubtasks = true;
-      changed = true;
-    }
-    for (const [key, enabled] of Object.entries({
-      notifyOnCompletion: true, notifyOnPullRequests: true, notifyOnError: true, notifyOnQuestion: true,
-      notifyOnWorkDone: false, notifyOnWaitingOnYou: false,
-    })) {
+    for (const [key, enabled] of Object.entries(DEFAULT_NOTIFICATION_SWITCHES)) {
       if (isBoolean(settings[key])) continue;
       next[key] = enabled;
       changed = true;

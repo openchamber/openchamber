@@ -1020,6 +1020,7 @@ describe('dispatch results runtime', () => {
       const bound = (...waitingOn) => ({ state: 'waiting', summary: 'Build running', waitingFor: 'the build', minutes: 20, waitingOn });
       const startBound = async (report, overrides = {}) => {
         const run = await start({ jobs: [buildJob], waitGraceMs: 30, ...overrides });
+        run.runtime.start();
         run.openCode.state.shells.sh_build = { id: 'sh_build', status: 'running', file: build.file };
         run.end(report, 'Started the build');
         await run.reaches('ses_parent', 1);
