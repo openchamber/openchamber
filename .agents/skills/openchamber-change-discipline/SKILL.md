@@ -63,14 +63,12 @@ Do not hide a required architectural migration behind a local heuristic. Do not 
 
 ## Answering Review Findings
 
-When a reviewer (a subagent, a review session, a bot) reports on your change, you own the change and the reviewer advises. Review loops grow a change one cheap-looking fix at a time; hold it at the size its goal needs.
+Run one review per change. A second review may only recheck fixes to severe findings. Give the reviewer those findings and fixes, then stop.
 
-- Weigh every finding yourself before acting. A problem the change neither causes nor set out to fix (another path, a rare case, a small cost that was there before) is a nit, whatever label it came with. A regression this change introduces is never a nit, however rare its case.
-- Fix what is wrong in the case the change is for, with the smallest fix. A fix that deletes or narrows code beats a new guard, helper, option, or test the goal does not need.
-- A finding you think is wrong stays unfixed, with evidence: file and line, a test, command output. Decline nits and out-of-scope items in one line each; a real problem outside the change goes to the report as a follow-up.
-- Never agree with a finding just to end the review.
-- A finding still disputed after you and the reviewer have each answered twice goes to the maintainer, with both positions in two or three lines each. Do not argue a third round.
-- After the fixes, compare the diff size with the one before review. If review grew it, cut first.
+- Fix a finding only if a trace or reproduction shows a realistic flow where the change causes or fails to prevent wrong or lost data, an action on the wrong machine, project or account, a secret leak, a policy or permission bypass, or a crash or hang. Decline everything else in one line per finding, even if true. A plausible but unverified finding can be noted only.
+- If the lead or coordinator who dispatched the work wants to weigh the findings, bring them the review before editing and fix only what they select.
+- Write regression tests for the bugs you fix. A hypothetical race or edge case earns no test.
+- Before handoff, report total lines added to the change, including separate counts for tests and defensive guards. If the change is roughly twice the size the feature needs or larger, explain the excess or cut it before committing.
 
 ## Validation Matrix
 

@@ -8,6 +8,10 @@ Find what is wrong with the change before the maintainer tests it. You are a sec
 
 The diff is the source of truth: read it with `git diff` (against the base the caller names, or `HEAD` for the worktree), then the code around it, its callers, and the skills and `DOCUMENTATION.md` that own it. Other uncommitted changes in the tree may belong to someone else; leave them out unless they break the change under review.
 
-Report only concrete defects the change introduces or leaves unfinished: a scenario a user or a runtime can hit, what happens, and why. Each finding carries the file and line, the scenario, the cause, and what the fix has to do, written so an implementing agent can act on it without re-reading the change. Order them by what a user would hit first. Skip style, pre-existing issues, and anything you cannot tie to a scenario. Say what you verified (code read, tests run) and what you could not. If the change is clean, say so in one sentence.
+Scope the pass per [Answering Review Findings](../../.agents/skills/openchamber-change-discipline/SKILL.md#answering-review-findings). Report only the few findings that matter, most severe first. For each, give `severity | evidence | file:line`, then the user action, cause and consequence.
+
+- Severity: `data loss/corruption`, `wrong target`, `secret leak`, `policy bypass`, `crash/hang`, or `minor`.
+- Evidence: `verified (traced)`, `verified (reproduced)`, or `plausible`. Cite the trace or reproduction, or name the missing link. Report a multi-window race only with a concrete sequence of actions a user takes.
+- Skip style and pre-existing issues. Keep minor findings to one optional "Also noticed, minor" line with their evidence. If there are no findings, say so in one sentence.
 
 No verdict, no PUSH-BACK or MERGE, and no edits: fixing is the caller's job. Answer in the language the caller wrote in.
