@@ -1185,6 +1185,7 @@ export const settingsDict = {
   'settings.openchamber.spaces.idleStop.resetAria': '恢復為 4 小時',
   'settings.openchamber.spaces.idleStop.loadFailed': '無法載入此設定。',
   'settings.openchamber.tools.title': 'OpenChamber 工具',
+  'settings.openchamber.tools.restartHint': '開啟或關閉工具後，請重新啟動 OpenChamber 伺服器。',
   'settings.openchamber.tools.field.agentControlTool': '智慧代理控制工具',
   'settings.openchamber.tools.field.agentControlToolAria': '啟用智慧代理控制工具',
   "settings.openchamber.tools.field.agentControlToolSummary": "建立並驅動工作階段和工作樹，但不會刪除它們。",

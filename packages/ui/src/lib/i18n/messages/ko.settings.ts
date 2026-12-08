@@ -1236,6 +1236,7 @@ export const settingsDict = {
   'settings.openchamber.spaces.idleStop.resetAria': '4시간으로 되돌리기',
   'settings.openchamber.spaces.idleStop.loadFailed': '이 설정을 불러오지 못했습니다.',
   'settings.openchamber.tools.title': 'OpenChamber 도구',
+  'settings.openchamber.tools.restartHint': '도구를 켜거나 끈 후 OpenChamber 서버를 다시 시작하세요.',
   'settings.openchamber.tools.field.agentControlTool': '에이전트 제어 도구',
   'settings.openchamber.tools.field.agentControlToolAria': '에이전트 제어 도구 활성화',
   "settings.openchamber.tools.field.agentControlToolSummary": "세션과 워크트리를 만들고 조종하지만 삭제하지는 않습니다.",

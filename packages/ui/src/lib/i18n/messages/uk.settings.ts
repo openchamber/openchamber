@@ -1236,6 +1236,7 @@ export const settingsDict = {
   "settings.openchamber.spaces.idleStop.resetAria": "Повернути 4 години",
   "settings.openchamber.spaces.idleStop.loadFailed": "Не вдалося завантажити це налаштування.",
   "settings.openchamber.tools.title": "Інструменти OpenChamber",
+  "settings.openchamber.tools.restartHint": "Після ввімкнення чи вимкнення інструментів перезапустіть сервер OpenChamber.",
   "settings.openchamber.tools.field.agentControlTool": "Інструмент керування для агентів",
   "settings.openchamber.tools.field.agentControlToolAria": "Увімкнути інструмент керування для агентів",
   "settings.openchamber.tools.field.agentControlToolSummary": "Створювати й вести сесії та worktree, але не видаляти їх.",
