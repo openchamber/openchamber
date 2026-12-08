@@ -105,8 +105,13 @@ before touching the filesystem). Rationale: metadata rides every
 - `routes.js` — `PUT/GET/DELETE /api/goals/objective/:sessionId`
   (OpenChamber-owned, registered before the generic proxy; JSON parsing via
   the `/api/goals` family in core-routes). The UI writes the file BEFORE
-  patching the goal metadata and falls back to an inline objective when the
-  write fails; `clearSessionGoal` deletes the file best-effort.
+  patching the goal metadata, because the loop reads the file as soon as the
+  metadata lets it run, and falls back to an inline objective when the
+  write fails; `clearSessionGoal` deletes the file best-effort. An edit sends
+  `goalId` with the PUT, and the route writes the file only while that goal is
+  the stored one and not complete (`409` otherwise) and answers with the
+  `goalId` it checked. A server without the check ignores the field and answers
+  without it, so the UI knows which servers decide the edit at the write.
 - The tick resolves the effective objective fresh on every cycle (the file
   is live-editable mid-goal) and falls back to the inline `objective` when
   the file is unreadable — a goal never dies because a file went away.
@@ -420,6 +425,12 @@ preserve the objective-file-before-metadata and metadata-before-dispatch
 ordering used by create and scheduled goals.
 
 ## Limitations
+
+- An edit's objective file is live as soon as the server accepts it, because
+  the file is keyed by session. When the goal completes, or another client
+  replaces it, between that file write and the edit's metadata write, the Save
+  fails and the goal keeps its status, id, budget and turn count, while its
+  objective already reads the edited text.
 
 - If goal metadata cannot be read or saved at retry exhaustion, settlement
   cannot be persisted or notified. The tick logs the failure and stops until
