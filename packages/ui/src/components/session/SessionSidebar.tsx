@@ -21,7 +21,7 @@ import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/icon/Icon';
 import { NewWorktreeDialog } from './NewWorktreeDialog';
 import { useSessionSearchEffects } from './sidebar/shell/useSessionSearchEffects';
-import { useOnMachineCheckoutReveal } from '@/hooks/useMachineCheckoutNavigation';
+import { useSidebarSearchState } from './sidebar/shell/useSidebarSearchState';
 import { useNestedSessionDiscovery } from '@/hooks/useNestedSessionDiscovery';
 import { useSessionMultiSelectStore } from '@/stores/useSessionMultiSelectStore';
 import { updateDesktopSettings } from '@/lib/persistence';
@@ -111,8 +111,7 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
   streamPerfCount(`ui.session_sidebar.render.${mobileVariant ? 'mobile' : 'desktop'}`);
   streamPerfCount(`ui.session_sidebar.render.${isVisible ? 'visible' : 'hidden'}`);
   const { t } = useI18n();
-  const [sessionSearchText, setSessionSearchText] = React.useState('');
-  const [sessionSearchScope, setSessionSearchScope] = React.useState<SearchScope>('everything');
+  const { sessionSearchText, sessionSearchScope, setSessionSearchScope, resetSessionSearch, applySessionSearchText } = useSidebarSearchState(phone?.clearSearch);
   const [searchMatchCount, setSearchMatchCount] = React.useState<number | null>(0);
   const [searchStatus, setSearchStatus] = React.useState<ContentSearchStatus>(IDLE_SEARCH_STATUS);
   const sessionSearchInputRef = React.useRef<HTMLInputElement | null>(null);
@@ -155,18 +154,6 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
   const setActiveProjectIdOnly = useProjectsStore((state) => state.setActiveProjectIdOnly);
   const updateProjectMeta = useProjectsStore((state) => state.updateProjectMeta);
   const reorderProjects = useProjectsStore((state) => state.reorderProjects);
-
-  const clearPhoneSearch = phone?.clearSearch;
-  const resetSessionSearch = React.useCallback(() => {
-    setSessionSearchText('');
-    setSessionSearchScope('everything');
-    clearPhoneSearch?.();
-  }, [clearPhoneSearch]);
-  useOnMachineCheckoutReveal(resetSessionSearch);
-  const applySessionSearchText = React.useCallback((text: string) => {
-    setSessionSearchText(text);
-    if (text === '') setSessionSearchScope('everything');
-  }, []);
 
   const setSettingsDialogOpen = useUIStore((state) => state.setSettingsDialogOpen);
   const setSessionSwitcherOpen = useUIStore((state) => state.setSessionSwitcherOpen);

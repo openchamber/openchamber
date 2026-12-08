@@ -14,6 +14,7 @@ import os from 'os';
 import crypto from 'crypto';
 import http2 from 'node:http2';
 import { createUiAuth, getBearerTokenFromRequest } from './lib/ui-auth/ui-auth.js';
+import { createPairingTransports } from './lib/client-auth/pairing-transports.js';
 import { createTunnelAuth, hubBearerCheck } from './lib/tunnels/tunnel-auth.js';
 import { createManagedTunnelConfigRuntime } from './lib/tunnels/managed-config.js';
 import { createTunnelProviderRegistry } from './lib/tunnels/registry.js';
@@ -26,7 +27,6 @@ import {
   isLoopbackBindHost,
   isNetworkExposedBindHost,
   isUnsafeUnauthenticatedLanAllowed,
-  readAdvertisedLanUrl,
 } from './lib/security/bind-host.js';
 import { isEnterpriseMode, isNetworkAccessBlocked, NETWORK_ACCESS_BLOCKED_ERROR, readEnterprisePolicy, watchEnterprisePolicy, withAgentPolicy } from './lib/enterprise-mode.js';
 import {
@@ -2370,68 +2370,9 @@ async function main(options: WebUiServerOptions = {}) {
   await scheduledChatsScope.refreshRealRoot();
   await startProjectIdentities(async () => sanitizeProjectList((await readSettingsFromDiskMigrated()).projects));
 
-  const requestReachedLanAddress = (req: Request | null) => {
-    const raw = isString(req?.socket?.localAddress) ? req.socket.localAddress : '';
-    const address = raw.startsWith('::ffff:') ? raw.slice(7) : raw;
-    if (!/^\d+\.\d+\.\d+\.\d+$/.test(address)) return null;
-    if (address.startsWith('127.')) return null;
-    return address;
-  };
-  const advertisedLanUrl = readAdvertisedLanUrl();
-  const resolvePairingTransports = (req: Request) => {
-    const activePort = tunnelRuntimeContext.getActivePort() || port;
-    const local = `http://127.0.0.1:${activePort}`;
-    if (advertisedLanUrl) {
-      return { local, lan: advertisedLanUrl, relayAvailable: !relayBlockedByEnterprise() };
-    }
-    let lanHost: string | null = null;
-    if (isNetworkExposedBindHost(effectiveBindHost)) {
-      lanHost = requestReachedLanAddress(req);
-      try {
-        if (!lanHost) {
-          for (const list of Object.values(os.networkInterfaces())) {
-            for (const entry of (list || [])) {
-              if (entry.family === 'IPv4' && !entry.internal) { lanHost = entry.address; break; }
-            }
-            if (lanHost) break;
-          }
-        }
-      } catch {
-        lanHost = null;
-      }
-    } else {
-      const h = String(effectiveBindHost || '').toLowerCase();
-      if (h && h !== '127.0.0.1' && h !== 'localhost' && h !== '::1') lanHost = effectiveBindHost;
-    }
-    const lan = lanHost ? `http://${lanHost.includes(':') ? `[${lanHost}]` : lanHost}:${activePort}` : null;
-    return { local, lan, relayAvailable: !relayBlockedByEnterprise() };
-  };
-  const resolveDirectLanUrls = (req: Request | null) => {
-    if (advertisedLanUrl) return [advertisedLanUrl];
-    const activePort = tunnelRuntimeContext.getActivePort() || port;
-    const urls: string[] = [];
-    const push = (host: string | null | undefined) => {
-      if (!isString(host) || !host) return;
-      const url = `http://${host.includes(':') ? `[${host}]` : host}:${activePort}`;
-      if (!urls.includes(url)) urls.push(url);
-    };
-    if (isNetworkExposedBindHost(effectiveBindHost)) {
-      push(requestReachedLanAddress(req));
-      try {
-        for (const list of Object.values(os.networkInterfaces())) {
-          for (const entry of (list || [])) {
-            if (entry.family === 'IPv4' && !entry.internal) push(entry.address);
-          }
-        }
-      } catch {
-        return urls;
-      }
-    } else {
-      const h = String(effectiveBindHost || '').toLowerCase();
-      if (h && h !== '127.0.0.1' && h !== 'localhost' && h !== '::1') push(effectiveBindHost);
-    }
-    return urls;
-  };
+  const { resolvePairingTransports, resolveDirectLanUrls } = createPairingTransports(
+    effectiveBindHost, () => tunnelRuntimeContext.getActivePort() || port, relayBlockedByEnterprise,
+  );
   const uiPassword = isString(options.uiPassword)
     ? options.uiPassword
     : (isString(process.env.OPENCHAMBER_UI_PASSWORD) ? process.env.OPENCHAMBER_UI_PASSWORD : null);

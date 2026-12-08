@@ -1118,10 +1118,7 @@ export const createSettingsRuntime = (deps: SettingsRuntimeDependencies) => {
     readSettingsFromDisk, readSettingsFromDiskStrict, readSettingsFromDiskMigrated,
     writeSettingsToDisk: (settings: SettingsDocument, options?: SettingsWriteOptions) => exclusive.withLock(() => writeSettingsToDisk(settings, options)),
     persistSettings, persistResolvedSettings, updateSettingsFromDisk,
-    async readAuthoritativeSkillCatalogs() {
-      const current = await settingsFileState.read('settings');
-      if (current.status === 'failed') throw new Error('Cannot read skill catalogs from settings.json');
-      return current.document?.skillCatalogs; },
+    readAuthoritativeSkillCatalogs: settingsFileState.readAuthoritativeSkillCatalogs,
     registerSessionProject,
     watchSettingsFiles: settingsFileState.watch,
     reconcileExternalSettings: async (change: SettingsFileChange) => notifyExternal(await reconcileExternal(change)),

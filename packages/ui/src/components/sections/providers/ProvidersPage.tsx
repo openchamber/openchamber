@@ -18,9 +18,7 @@ import { useDeviceInfo } from '@/lib/device';
 import type { ModelMetadata } from '@/types';
 import { useI18n } from '@/lib/i18n';
 import { formatCompactNumber } from '@/lib/numberFormat';
-import { runtimeFetch } from '@/lib/runtime-fetch';
 import { captureRuntimeInstance, getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
-import { updateDesktopSettings } from '@/lib/persistence';
 import { useProviderModelVisibility } from '@/hooks/useProviderModelVisibility';
 import { listCanonicalProviders, listConnectableProviders } from './connectableProviders';
 import { fetchProviderSource, type ProviderSources } from './providerSource';
@@ -64,17 +62,15 @@ import { ProviderLogoImageControl } from './ProviderLogoImageControl';
 import { MachineProviderLogoControl } from './MachineProviderLogoControl';
 import { MachineProviderDiscovery } from './MachineProviderDiscovery';
 import { MachineProviderLabels } from './MachineProviderLabels';
-import { writeMachineProviderIcon } from '@/lib/customProviderIcons';
 import { providerCreationAttempt } from './provider-creation-attempt';
 import { useMachineProviderLogo } from '@/hooks/useMachineProviderLogo';
-import { providerLogoUploadSupported, uploadProviderLogo } from '@/lib/customProviderLogos';
+import { providerLogoUploadSupported } from '@/lib/customProviderLogos';
+import { persistCustomProvider } from './custom-provider-persistence';
 
 import { ProviderAuthMethodCards } from './ProviderAuthMethodCards';
 import { ProviderAuthMethodsLoading } from './ProviderAuthMethodsLoading';
 import type { IntegrationKeyRequest } from './ProviderApiKeyForm';
 import {
-  buildIntegrationKeyRequest,
-  buildProviderUpsertRequest,
   CUSTOM_PROVIDER_ID,
   isConfigDefinedCustomProvider,
   isCustomOpenAICompatibleProvider,
@@ -85,7 +81,7 @@ import {
   type ProviderConfigScope,
   type StoredProviderSource,
 } from './custom-provider-form';
-import { connectProviderKey, removeProviderCredentials, storeCustomProviderKey } from './provider-key-writes';
+import { connectProviderKey, removeProviderCredentials } from './provider-key-writes';
 
 const formatTokens = (value?: number | null) => {
   if (typeof value !== 'number' || Number.isNaN(value)) {
@@ -298,71 +294,31 @@ export const ProvidersPage: React.FC = () => {
 
   const handleSaveCustomProvider = async (plan: CustomProviderPersistPlan) => {
     const current = captureRuntimeInstance();
-    const busyKey = `custom:${plan.providerID}`;
-    setAuthBusyKey(busyKey);
+    setAuthBusyKey(`custom:${plan.providerID}`);
     setLastCustomPersistId(plan.providerID);
     setCustomAuthFailureHint(null);
 
     try {
-      const keyRequest = buildIntegrationKeyRequest(plan);
-      const upsertBody = buildProviderUpsertRequest(plan, {
-        scope: editingCustomProviderId
+      await persistCustomProvider(plan, {
+        directory: settingsDirectory, remote, current,
+        resolveScope: () => editingCustomProviderId
           ? (editingCustomScope ?? resolveProviderConfigScope(providerSources[editingCustomProviderId]))
           : 'user',
-      });
-      const attempt = remote && settingsDirectory ? providerCreationAttempt(settingsDirectory, plan.providerID) : null;
-      const response = await runtimeFetch(remote ? '/api/provider/create/machine' : '/api/provider', {
-        directory: settingsDirectory,
-        query: settingsDirectory ? { directory: settingsDirectory } : { machineOnly: '1' },
-        method: remote ? 'POST' : 'PUT',
-        headers: {
-          Accept: 'application/json',
-          'Content-Type': 'application/json',
+      }, {
+        t, setCustomProviderIcon, applyLogoPlan,
+        onKeyFailure: () => setCustomAuthFailureHint(t('settings.providers.page.custom.authFailure.keyAfterConfig')),
+        onSaved: (finishAttempt) => {
+          toast.success(t('settings.providers.page.toast.customProviderSaved', { provider: plan.name }));
+          setCandidateProviderId('');
+          setEditingCustomProviderId(null);
+          setEditingCustomFormInitial(null);
+          setEditingCustomScope(null);
+          setCustomAuthFailureHint(null);
+          setLastCustomPersistId(null);
+          finishAttempt();
+          markAuthWriteSucceeded(plan.providerID);
         },
-        body: JSON.stringify(remote ? { ...upsertBody, attempt: attempt?.begin(), key: keyRequest?.key } : upsertBody),
       });
-      const payload = await response.json().catch(() => null);
-      if (!response.ok) {
-        if (response.status === 410 || payload?.attemptRetired === true) attempt?.finish();
-        throw new Error(payload?.error || t('settings.providers.page.toast.customProviderSaveFailed'));
-      }
-      if (!current()) return;
-      if (keyRequest && !remote) {
-        try {
-          await storeCustomProviderKey(settingsDirectory, keyRequest);
-        } catch (error) {
-          setCustomAuthFailureHint(t('settings.providers.page.custom.authFailure.keyAfterConfig'));
-          throw error;
-        }
-      }
-
-      if (!current()) return;
-      if (remote && settingsDirectory) {
-        if (plan.icon) await writeMachineProviderIcon(settingsDirectory, plan.providerID, plan.icon).catch(() => {
-          if (current()) toast.error(t('settings.common.status.saveFailedReason', { reason: t('settings.providers.page.custom.field.icon.label') }));
-        });
-        if (current() && plan.logo.kind === 'upload') await uploadProviderLogo(plan.providerID, plan.logo.file, settingsDirectory).catch((error) => {
-          if (current()) toast.error(t('settings.providers.page.logo.toast.uploadFailed', { reason: error instanceof Error ? error.message : String(error) }));
-        });
-        if (!current()) return;
-      } else {
-        const nextCustomProviderIcons = { ...useUIStore.getState().customProviderIcons };
-        if (plan.icon) nextCustomProviderIcons[plan.providerID] = plan.icon;
-        else delete nextCustomProviderIcons[plan.providerID];
-        await updateDesktopSettings({ customProviderIcons: nextCustomProviderIcons });
-        setCustomProviderIcon(plan.providerID, plan.icon);
-        await applyLogoPlan(plan.providerID, plan.logo);
-      }
-
-      toast.success(t('settings.providers.page.toast.customProviderSaved', { provider: plan.name }));
-      setCandidateProviderId('');
-      setEditingCustomProviderId(null);
-      setEditingCustomFormInitial(null);
-      setEditingCustomScope(null);
-      setCustomAuthFailureHint(null);
-      setLastCustomPersistId(null);
-      attempt?.finish();
-      markAuthWriteSucceeded(plan.providerID);
     } catch (error) {
       console.error('Failed to save custom provider:', error);
       toast.error(

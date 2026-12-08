@@ -151,7 +151,7 @@
     {
       "id": "custom",
       "name": "Custom provider drafts and validation",
-      "sources": ["packages/ui/src/components/sections/providers/ProvidersPage.tsx", "packages/ui/src/components/sections/providers/CustomProviderForm.tsx", "packages/ui/src/components/sections/providers/CustomProviderModelRow.tsx", "packages/ui/src/components/sections/providers/custom-provider-form.ts"],
+      "sources": ["packages/ui/src/components/sections/providers/ProvidersPage.tsx", "packages/ui/src/components/sections/providers/CustomProviderForm.tsx", "packages/ui/src/components/sections/providers/CustomProviderModelRow.tsx", "packages/ui/src/components/sections/providers/custom-provider-form.ts", "packages/ui/src/components/sections/providers/custom-provider-persistence.ts"],
       "what": "A custom provider draft chooses a protocol and models, validates connection details, headers and certificates, and keeps edits when saving fails.",
       "reach": "Settings > Providers > Connect provider > Custom provider.",
       "proof": "Invalid fields and duplicate rows show errors; model rows add, collapse and remove; protocol changes show their selection; a failed write keeps the form.",
@@ -407,7 +407,7 @@
     {
       "id": "failures",
       "name": "Failed discovery and provider writes",
-      "sources": ["packages/ui/src/components/sections/providers/ProvidersPage.tsx", "packages/ui/src/components/sections/providers/CustomProviderForm.tsx"],
+      "sources": ["packages/ui/src/components/sections/providers/ProvidersPage.tsx", "packages/ui/src/components/sections/providers/CustomProviderForm.tsx", "packages/ui/src/components/sections/providers/custom-provider-persistence.ts"],
       "what": "A failed model discovery or save reports the failure and leaves the draft editable.",
       "reach": "Fill a custom provider draft and use Find models or Save provider while that request is blocked.",
       "proof": "The error appears, the manual model remains, and saving is available again.",
@@ -512,7 +512,7 @@
     {
       "id": "logo",
       "name": "A custom provider's logo draft",
-      "sources": ["packages/ui/src/components/sections/providers/CustomProviderForm.tsx", "packages/ui/src/components/sections/providers/ProviderLogoImageControl.tsx", "packages/ui/src/components/sections/providers/ProvidersPage.tsx"],
+      "sources": ["packages/ui/src/components/sections/providers/CustomProviderForm.tsx", "packages/ui/src/components/sections/providers/ProviderLogoImageControl.tsx", "packages/ui/src/components/sections/providers/ProvidersPage.tsx", "packages/ui/src/components/sections/providers/custom-provider-persistence.ts"],
       "what": "An image chosen for a custom provider is previewed before saving and can be removed; unsupported files are refused.",
       "reach": "Custom provider > Logo > Upload image.",
       "proof": "A valid SVG previews, Remove image clears it, and a text file shows an error without a preview.",

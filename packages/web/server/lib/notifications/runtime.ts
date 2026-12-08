@@ -12,6 +12,7 @@ import type { JsonValue, NotificationPayload, StoredSessionMetadata } from './co
 import { createPushTags, isPluginTag, keepNewest, OPEN_PUSH_TAGS_LIMIT, type PushClaim, type PushTagsStore } from './push-tags.js';
 import { createPluginPush } from './plugin-push.js';
 import { createTurnDecisions, isPushOnly, pushesHere, type TurnPushDependencies } from './turn-push.js';
+import { createTriggerSource, type TriggerSourceDependencies } from './trigger-source.js';
 import { createPushFanout, type NotificationKind, type PushOptions, type TriggerPushPayload } from './push-fanout.js';
 import type { createNotificationTemplateRuntime, NotificationTemplateEvent, NotificationTemplateInfo } from './template-runtime.js';
 import type { createNotificationEmitterRuntime } from './emitter-runtime.js';
@@ -20,7 +21,6 @@ import type { NotificationMessageSettings } from './message.js';
 import type { ExtensionNotificationDelivery } from './extension-channels.js';
 import type { AutoReviewOptions } from '../auto-review/runtime.js';
 import type { TurnNotificationVerdict } from '../session-work/runtime.js';
-import type { SessionActivityOptions, SessionReadFetch } from '../opencode/session-activity.js';
 import { isSafetyHoldMessage } from '../routing/safety-rules.js';
 import {
   defaultNotificationTemplates,
@@ -29,10 +29,6 @@ import {
 } from './template-locales.js';
 
 type TemplateRuntime = ReturnType<typeof createNotificationTemplateRuntime>;
-type TriggerSource = Pick<SessionActivityOptions, 'buildOpenCodeUrl' | 'getOpenCodeAuthHeaders'> & {
-  fetchImpl: SessionReadFetch;
-  isSpace?: boolean;
-};
 type WindowFocusResolver = () => boolean;
 type JsonField = JsonValue | undefined;
 type Timer = ReturnType<typeof setTimeout>;
@@ -121,10 +117,9 @@ interface NotificationTriggerSettings extends NotificationMessageSettings {
   notifyOnPullRequests?: JsonField;
 }
 
-export interface NotificationTriggerDependencies extends TurnPushDependencies, Pick<TemplateRuntime,
+export interface NotificationTriggerDependencies extends TurnPushDependencies, TriggerSourceDependencies, Pick<TemplateRuntime,
   'buildTemplateVariables' | 'extractLastMessageText' | 'fetchLastAssistantMessageText'
-  | 'resolveNotificationTemplate' | 'shouldApplyResolvedTemplateMessage'>,
-  Pick<SessionActivityOptions, 'buildOpenCodeUrl' | 'getOpenCodeAuthHeaders'> {
+  | 'resolveNotificationTemplate' | 'shouldApplyResolvedTemplateMessage'> {
   readSettingsFromDisk: () => Promise<NotificationTriggerSettings>;
   prepareNotificationLastMessage: typeof import('./message.js').prepareNotificationLastMessage;
   emitDesktopNotification: ReturnType<typeof createNotificationEmitterRuntime>['emitDesktopNotification'];
@@ -136,12 +131,7 @@ export interface NotificationTriggerDependencies extends TurnPushDependencies, P
   isAnyInteractiveClientVisible?: () => boolean;
   isAnyUiVisible?: () => boolean;
   readSessionMetadata?: ((sessionId: string, options?: { signal?: AbortSignal }) => Promise<StoredSessionMetadata | undefined>) | null;
-  getSpacesHost?: () => {
-    openCodeFetchFor: (spaceId: string) => TriggerSource['fetchImpl'];
-    index: { claimedBy: (sessionId: string) => string | null };
-  } | null;
   isInAutoReview?: (sessionId: string, turnEndedAt: number) => boolean;
-  openRemoteFetch?: ((remoteKey: string) => TriggerSource['fetchImpl'] | null) | null;
   deliverToExtensionChannels?: ((delivery: ExtensionNotificationDelivery) => PromiseLike<void> | void) | null;
   getIsWindowFocused?: WindowFocusResolver | null;
 }
@@ -194,20 +184,11 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
     buildOpenCodeUrl,
     getOpenCodeAuthHeaders,
     readSessionMetadata = null,
-    getSpacesHost = () => null, openRemoteFetch = null, gateTurnPush = null, subscribeRemoteTurnEnds = null,
+    getSpacesHost = () => null, gateTurnPush = null, subscribeRemoteTurnEnds = null,
     isInAutoReview = () => false,
     deliverToExtensionChannels = null,
   } = deps;
-  const hostSource: TriggerSource = { buildOpenCodeUrl, getOpenCodeAuthHeaders, fetchImpl: (...args) => fetch(...args) };
-  const unreachableSpaceFetch = async () => { throw new Error('isolated spaces are off'); };
-  const sourceFor = (spaceId: string | null): TriggerSource => (spaceId
-    ? {
-        buildOpenCodeUrl: (fetchPath) => `http://space${fetchPath}`,
-        getOpenCodeAuthHeaders: () => ({}),
-        fetchImpl: (spaceId.startsWith('node:') ? openRemoteFetch?.(spaceId) : getSpacesHost()?.openCodeFetchFor(spaceId)) ?? unreachableSpaceFetch,
-        isSpace: true,
-      }
-    : hostSource);
+  const { hostSource, sourceFor } = createTriggerSource(deps);
   const hostActivityProbe = createSessionActivityProbe({ ...hostSource, timeoutMs: 2000 });
 
   const isPausedForSubagents = async (sessionId: string, spaceId: string | null) => {

@@ -6,17 +6,28 @@ import { directoryReachability } from '../directory-reachability/index.js';
 import { REMOTE_MACHINES_BLOCKED_ERROR, areRemoteMachinesBlocked } from '../enterprise-mode.js';
 import { GIT_LAUNCH_DIRECTORY, gitArgsIn } from '../git/git-launch.js';
 import { redactGitText } from '../git/redaction.js';
-import type { RemoteCredential } from '../git/remote-credential.js';
+import { createRemoteCredentials, type ManagedGitAccounts, type RemoteCredential } from '../git/remote-credential.js';
 import { buildGitEnv, getGitBinary, getRemotes, resolveWorktreeTopLevel, runGitCommand } from '../git/service.js';
 import type { SatelliteGit } from '../node-self/satellite.js';
 import { parseSatelliteUrl, satelliteRemoteOf } from '../node-self/satellite-url.js';
 import { repositoryIdentityOfRemotes } from '../projects/repository-identity.js';
+import { isString } from '../shared/object-guards.js';
 import { runCommand } from '../spaces/run-command.js';
 
 const GIT_TIMEOUT_MS = 60_000;
 let leaseCredential: ((remoteUrl: string, cwd: string, base: NodeJS.ProcessEnv, timeoutMs: number) => Promise<RemoteCredential | null>) | null = null;
 
 export const shareSatelliteCredentials = (lease: typeof leaseCredential) => { leaseCredential = lease; };
+
+export const configureSatelliteCredentials = (accounts: ManagedGitAccounts, readSettings: () => Promise<{ defaultGitIdentityId?: unknown }>) => {
+  shareSatelliteCredentials(createRemoteCredentials({
+    accounts,
+    readDefaultIdentityId: async () => {
+      const { defaultGitIdentityId } = await readSettings();
+      return isString(defaultGitIdentityId) && defaultGitIdentityId ? defaultGitIdentityId : null;
+    },
+  }));
+};
 
 const noninteractiveGitEnv = async (cwd: string) => {
   const env = await buildGitEnv(cwd);

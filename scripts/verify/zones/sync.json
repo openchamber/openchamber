@@ -1020,7 +1020,7 @@
     {
       "id": "search",
       "name": "Searching sessions from the sidebar",
-      "sources": ["packages/ui/src/components/session/sidebar/shell/SidebarHeader.tsx", "packages/ui/src/components/session/sidebar/sidebarConversationSearch.ts", "packages/ui/src/components/session/sidebar/useSidebarConversationSearch.ts", "packages/ui/src/components/session/sidebar/SidebarConversationRow.tsx", "packages/ui/src/components/session/sidebar/list/SessionProjectCollection.tsx", "packages/ui/src/components/session/sidebar/list/sessionCollection.ts", "packages/ui/src/components/session/sidebar/sessionSidebarRowModel.ts"],
+      "sources": ["packages/ui/src/components/session/sidebar/shell/SidebarHeader.tsx", "packages/ui/src/components/session/sidebar/shell/useSidebarSearchState.ts", "packages/ui/src/components/session/sidebar/sidebarConversationSearch.ts", "packages/ui/src/components/session/sidebar/useSidebarConversationSearch.ts", "packages/ui/src/components/session/sidebar/SidebarConversationRow.tsx", "packages/ui/src/components/session/sidebar/list/SessionProjectCollection.tsx", "packages/ui/src/components/session/sidebar/list/sessionCollection.ts", "packages/ui/src/components/session/sidebar/sessionSidebarRowModel.ts"],
       "what": "Typing in the sidebar's search field lists the sessions whose title matches, in place of the tree; Escape brings the tree back.",
       "reach": "The Search field at the top of the left sidebar.",
       "proof": "Only the matching session is listed while the query stands, and every row is back after Escape.",

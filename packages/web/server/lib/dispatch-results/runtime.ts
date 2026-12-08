@@ -7,6 +7,7 @@ import { createDispatchResultStore } from './store.js';
 import { combinedOutcome, DELETED_OUTCOME, joinBodies, NOTHING_LEFT_NOTICE, NEXT_TURN_NOTICE, outcomeBody, stillRunningNotice, WAIT_LIMIT_MS } from './result-text.js';
 import { createOwnWork } from './own-work.js';
 import { createBoundWaitReads } from './bound-wait-reads.js';
+import { archivedEventSchema, deletedEventSchema, dispatchEventSchema, statusEventSchema } from './events.js';
 import { REPORT_STATES, sessionReportMetadataSchema } from './report.js';
 import { createStatusDelivery, statusEntryFields } from './status-delivery.js';
 import { buildDispatchResultMessage, createMessageId, DISPATCH_RESULT_SOURCE, type DispatchOutcome, type DispatchResultMessage } from './message.js';
@@ -90,24 +91,6 @@ export type DispatchPermissionRule = NonNullable<z.output<typeof sessionRecordSc
 
 const messagePageSchema = z.object({ data: z.array(z.unknown()) });
 
-const statusEventSchema = z.object({
-  type: z.literal('session.status'),
-  properties: z.object({ sessionID: z.string().min(1), status: z.object({ type: z.string().min(1) }) }),
-});
-
-const deletedEventSchema = z.object({
-  type: z.literal('session.deleted'),
-  properties: z.object({ sessionID: z.string().min(1) }),
-});
-
-const metadataEventSchema = z.object({ type: z.literal('session.metadata.updated'), properties: z.object({ sessionID: z.string().min(1), metadata: z.unknown() }) });
-
-const archivedEventSchema = z.object({
-  type: z.literal('session.archived'),
-  properties: z.object({ sessionID: z.string().min(1) }),
-});
-
-const dispatchEventSchema = z.union([deletedEventSchema, archivedEventSchema, statusEventSchema, metadataEventSchema]);
 const errorCodeSchema = z.object({ code: z.string() });
 
 export type DispatchEntry = z.infer<typeof entrySchema>;
