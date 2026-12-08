@@ -758,6 +758,37 @@ describe('relay probe while the runtime is on the relay', () => {
     expect(await dialedWithin('direct', 300)).toBe(0);
   }, 20_000);
 
+  test('a LAN address that answers with a proxy sign-in page keeps the device on the relay', async () => {
+    // An authenticating reverse proxy in front of the server: without its own
+    // cookie it redirects every request to a sign-in page that answers 200.
+    const proxy = await serveTestHttp((request, response) => {
+      if (request.url?.startsWith('/login')) {
+        response.setHeader('Content-Type', 'text/html');
+        response.end('<!doctype html><title>Sign in</title>');
+        return;
+      }
+      response.writeHead(307, { Location: '/login' });
+      response.end();
+    });
+    try {
+      installRelayWindow();
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify([
+        {
+          id: 'relay-device', label: 'Relay', lastUsedAt: 1, clientToken: 'relay-token',
+          candidates: [{ kind: 'direct', url: proxy.url.toString().replace(/\/$/, '') }, { kind: 'relay', relay: liveRelay }],
+        },
+      ]));
+      connectThroughRuntimeTunnel(async () => Response.json({ authenticated: true, scope: 'client' }));
+      switchRuntimeEndpoint({ apiBaseUrl: 'https://localhost', clientToken: 'relay-token', runtimeKey: `relay:${liveRelay.serverId}@${liveRelay.relayUrl}`, relay: liveRelay });
+
+      expect(await reprobeActiveConnection({ fast: false })).toBe('unchanged');
+      expect(getActiveRelayTunnel()?.getStatus().state).toBe('connected');
+    } finally {
+      proxy.close();
+      restoreRelayGlobals();
+    }
+  });
+
   test('a relay refusal for another reason stays unreachable', async () => {
     try {
       installRelayWindow();

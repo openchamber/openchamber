@@ -71,7 +71,7 @@
 
 - Native metadata contains token presence and transport information; bearer tokens live in secure storage and are persisted before switching endpoints. Browser-hosted mobile stores tokens inline and retains `SessionAuthGate`; native mobile uses its own per-instance login flow.
 - A device's secure-token identity prefers relay identity, then server identity, then URL. A URL alone can identify multiple containerized servers. The stable installation ID deduplicates pairing and password login into one server-side device record; unavailable storage degrades that ID to the current session.
-- Direct health probes carry no bearer token. An explicit server-identity mismatch rejects the address before pairing or login secrets reach it; legacy health responses without an identity retain their compatibility behavior. Bearer validation excludes cookies so a surviving browser session cannot conceal a revoked token.
+- Direct health probes carry no bearer token. When the device knows which server it expects (it has a relay candidate, or a push named the server), an address counts only if `/health` reports that identity; any other answer, an identity-less one included, rejects the address before pairing or login secrets reach it and before a reprobe leaves a working transport. Without an expected identity, health responses without one retain their compatibility behavior. Bearer validation excludes cookies so a surviving browser session cannot conceal a revoked token.
 - Native and relay connections require a bearer token when authentication is enabled. A connection saved as tokenless remains valid when authentication is disabled. Failure to read an expected secure token is transient during resume and must not force login.
 - A connection flow closes only tunnels it opens and does not transfer to the runtime. It borrows a matching live runtime tunnel because a second dial can displace the device's existing relay leg. Successful probes and login transfer their open tunnel before switching endpoints to avoid another handshake.
 - Direct health reads run concurrently and their answers retain candidate priority. Relay starts after a short direct head start, or immediately when the device last used relay. Losing probe work is discarded and owned tunnels close; explicit token rejection applies across transports and ends the search.
@@ -177,6 +177,10 @@ Switching instances resets the shell and clears `ready`. Opening the session as 
 ### Why a direct connection learns its pushServerId from /health
 
 A manually added instance had no relay identity on file, so a push from it carried an id that matched no saved entry. The health probe already runs on every connect; keeping the reported id under a separate field makes a later notification switch possible without re-pairing, and without changing the key the client token is stored under.
+
+### Why a direct address must report the expected identity and not just answer
+
+A server behind an authenticating reverse proxy advertises the proxy address as its LAN address (`OPENCHAMBER_LAN_URL`). Without the proxy's own sign-in, the proxy answers `/health` and `/auth/session` with its sign-in page, status 200. The probe used to accept any answer without an identity, so the candidate refresh moved a relay-paired phone onto that address and every later request failed. Every server that offers a relay reports its identity in `/health`, so requiring it costs real LAN addresses nothing. Hiding the address on the server was rejected: the server cannot tell whether a phone can pass the proxy, and the variable also serves Docker hosts whose LAN address is reachable.
 
 ### Why a visited extension tab keeps its frame and not a fresh load per visit
 
