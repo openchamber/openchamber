@@ -789,6 +789,31 @@ describe('relay probe while the runtime is on the relay', () => {
     }
   });
 
+  test('a push token skips a proxy sign-in page and reaches the server over the relay', async () => {
+    try {
+      installRelayWindow();
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify([
+        {
+          id: 'relay-device', label: 'Relay', lastUsedAt: 1, clientToken: 'relay-token',
+          candidates: [{ kind: 'direct', url: 'https://proxy.example' }, { kind: 'relay', relay: liveRelay }],
+        },
+      ]));
+      const directCalls: string[] = [];
+      Object.defineProperty(globalThis, 'fetch', { configurable: true, value: async (input: RequestInfo | URL) => {
+        directCalls.push(String(input));
+        return new Response('<!doctype html><title>Sign in</title>', { headers: { 'Content-Type': 'text/html' } });
+      } });
+      const runtime = connectThroughRuntimeTunnel(async () => Response.json({ ok: true }));
+
+      await syncPushTokenToSavedConnections({ token: 'device-token' }, 'register');
+
+      expect(directCalls).not.toContain('https://proxy.example/api/push/apns-token');
+      expect(runtime.requests).toContain('/api/push/apns-token');
+    } finally {
+      restoreRelayGlobals();
+    }
+  });
+
   test('a relay refusal for another reason stays unreachable', async () => {
     try {
       installRelayWindow();
