@@ -23,6 +23,7 @@ import { refreshSpacesJourney, useSpaceTakesNoNewSession } from '@/lib/spaces/sp
 import { useDirectoryOffline } from '@/lib/locations/liveness';
 import { setSpaceTaskTitle } from '@/lib/spaces/spaces-api';
 import { spaceOfCreationRequest } from '@/lib/spaces/space-creation-requests';
+import { useMachineBranch } from '@/hooks/useMachineBranch';
 import { collectWorkSessions, finishFolderWork, finishSpaceWork, finishWorktreeWork, findWorkLead, isWorkInWork, pickLatestWorkSession, trackWork, type FinishWorktreeWorkOutcome } from './workActions';
 
 const CURRENT_SESSION = '\u0000session';
@@ -96,17 +97,20 @@ export function useWorktreeWork({ group, projectId, collapsed, onNavigate }: Arg
   const selected = isCurrent && (collapsed || (current !== CURRENT_SESSION && !openDraftHasRow));
   const [finishing, setFinishing] = React.useState(false);
 
-  const title = space ? space.taskTitle?.title?.trim() || null : worktree?.title?.trim() || null;
-  const branch = group.branch?.trim() || worktree?.branch?.trim() || null;
-  const spaceName = space ? group.label : null;
-  const nameByBranch = useSessionDisplayStore((state) => state.worktreeNameByBranch);
-  const ownName = space ? spaceName : branch;
   const latestSession = React.useMemo(() => pickLatestWorkSession(group.sessions), [group.sessions]);
   const leadSession = React.useMemo(() => findWorkLead(group.sessions), [group.sessions]);
   const leadAvatar = getLeadAvatar(leadSession);
   const sessionToOpen = leadSession ?? latestSession;
-  const label = machine ? sessionToOpen?.title?.trim() || group.label : (nameByBranch ? ownName ?? title : title ?? ownName) ?? group.label;
-  const secondName = machine ? machine.name : [title, ownName, sessionToOpen?.title?.trim()].find((name) => name && name !== label) ?? null;
+  const machineBranch = useMachineBranch(machine ? directory : null);
+  const title = space
+    ? space.taskTitle?.title?.trim() || null
+    : machine ? sessionToOpen?.title?.trim() || null : worktree?.title?.trim() || null;
+  const branch = group.branch?.trim() || worktree?.branch?.trim() || machineBranch;
+  const spaceName = space ? group.label : null;
+  const nameByBranch = useSessionDisplayStore((state) => state.worktreeNameByBranch);
+  const ownName = space ? spaceName : branch;
+  const label = (nameByBranch ? ownName ?? title : title ?? ownName) ?? group.label;
+  const secondName = [title, ownName, sessionToOpen?.title?.trim()].find((name) => name && name !== label) ?? null;
   const canRename = machine === null;
   const canNewChat = !spaceTakesNoNewSession && !machineOffline;
 

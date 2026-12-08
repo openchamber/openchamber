@@ -22,6 +22,7 @@ import { MobileGuestMarks } from './MobileGuestMarks';
 import { refTintStyle } from '@/lib/source-control/prVisualState';
 import { isMultiLineTimelineContext, isPinnedZoneRowKey, sessionExpansionKey, type SessionSidebarRow } from '@/components/session/sidebar/sessionSidebarRowModel';
 import { isChatDirectoryPath } from '@/lib/chatDirectories';
+import { useMachineBranch } from '@/hooks/useMachineBranch';
 import { useI18n } from '@/lib/i18n';
 import { TrackBlockedByPinItem } from '@/components/session/sidebar/sessions/TrackBlockedByPinItem';
 import { isSessionPinned } from '@/lib/sessionPins';
@@ -129,7 +130,12 @@ export const MobileSessionRow: React.FC<{
     [detailed, row.projectId, row.renderContext],
   ));
   const projectNamed = useZoneProjectNames();
-  const branch = resolveTooltipBranchLabel(row.secondaryMeta, node.worktree?.branch ?? null);
+  const place = row.secondaryMeta?.place ?? null;
+  const machineName = place === 'machine' ? row.secondaryMeta?.machineName ?? null : null;
+  const machineBranch = useMachineBranch(place === 'machine' ? normalizePath(session.directory ?? null) : null);
+  const branch = place === 'machine'
+    ? machineBranch ?? row.secondaryMeta?.branchLabel ?? null
+    : resolveTooltipBranchLabel(row.secondaryMeta, node.worktree?.branch ?? null);
   const { refLines } = useSessionRefLines(session, node.worktree, false);
   const primaryRef = refLines[0] ?? null;
   const moreRefCount = Math.max(0, refLines.length - 1);
@@ -144,9 +150,8 @@ export const MobileSessionRow: React.FC<{
       {withLabel && moreRefCount > 0 ? <span className="leading-none tabular-nums text-muted-foreground">+{moreRefCount}</span> : null}
     </span>
   ) : null);
-  const place = row.secondaryMeta?.place ?? null;
   const machineMark = place === 'machine'
-    ? <Icon name="server" className="size-3.5 shrink-0 text-muted-foreground" aria-hidden={false} role="img" aria-label={branch ? t('sessions.sidebar.group.machineNamed', { machine: branch }) : t('sessions.sidebar.group.machine')} />
+    ? <Icon name="server" className="size-3.5 shrink-0 text-muted-foreground" aria-hidden={false} role="img" aria-label={machineName ? t('sessions.sidebar.group.machineNamed', { machine: machineName }) : t('sessions.sidebar.group.machine')} />
     : null;
   const projectRoot = useProjectsStore(React.useCallback(
     (state) => (row.projectId ? state.projects.find((entry) => entry.id === row.projectId)?.path ?? null : null),
@@ -267,8 +272,8 @@ export const MobileSessionRow: React.FC<{
         secondLine={hasSecondLine ? <>
           {machineMark}
           {lead}
-          {place === 'machine' ? null : branch ? <>
-            {place
+          {branch ? <>
+            {place === 'space'
               ? <Icon name={rowPlaceIcon(place)} className="size-3.5 shrink-0" aria-hidden={false} role="img" aria-label={t('sessions.sidebar.group.space')} />
               : <Icon name="git-branch" className="size-3.5 shrink-0" />}
             <span className="block min-w-0 truncate typography-micro">{branch}</span>

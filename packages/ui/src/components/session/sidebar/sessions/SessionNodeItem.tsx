@@ -124,6 +124,7 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
     tooltipProjectLabel,
     tooltipBranchLabel,
     branchPlace,
+    machineName,
     refLines,
     branchPrIconColor,
     primaryRef,
@@ -261,6 +262,7 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
         tooltipProjectLabel={tooltipProjectLabel}
         tooltipBranchLabel={tooltipBranchLabel}
         branchPlace={branchPlace}
+        machineName={machineName}
         primaryRef={primaryRef}
         moreRefCount={moreRefCount}
         goal={goalMark}
@@ -287,7 +289,7 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
     : null;
   const leadIconClassName = alwaysShowActions ? 'opacity-0' : 'group-hover:opacity-0 group-has-[:focus-visible]:opacity-0';
   const leadAvatar = getLeadAvatar(session);
-  const placeMark = rowPlaceMark(branchPlace, { space: t('sessions.sidebar.group.space'), machine: tooltipBranchLabel ? t('sessions.sidebar.group.machineNamed', { machine: tooltipBranchLabel }) : t('sessions.sidebar.group.machine') });
+  const placeMark = rowPlaceMark(branchPlace, { space: t('sessions.sidebar.group.space'), machine: machineName ? t('sessions.sidebar.group.machineNamed', { machine: machineName }) : t('sessions.sidebar.group.machine') });
   const treeSlot = isTwoLineRow
     ? null
     : leadAvatar
@@ -447,6 +449,7 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
                     projectLabel={tooltipProjectLabel}
                     branchLabel={tooltipBranchLabel}
                     branchPlace={branchPlace}
+                    machineName={machineName}
                     branchPrIconColor={branchPrIconColor}
                     refLines={refLines}
                     trackerDirectory={trackerDirectory}

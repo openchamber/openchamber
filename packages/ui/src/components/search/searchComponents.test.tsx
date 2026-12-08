@@ -90,7 +90,7 @@ test('empty context does not render metadata or a separator', () => withDom(asyn
 const HOME = '/home/me';
 const CHAT_DIRECTORY = `${HOME}/.config/openchamber/chats/ses_chat`;
 const locationOf = (overrides: Partial<SidebarSessionLocation>): SidebarSessionLocation => ({
-  projectId: 'p', groupDirectory: '/repo', projectLabel: 'repo', branchLabel: null, place: null, worktree: null, ...overrides,
+  projectId: 'p', groupDirectory: '/repo', projectLabel: 'repo', branchLabel: null, machineName: null, place: null, worktree: null, ...overrides,
 });
 const contextOf = (input: Partial<ConversationContextInput>) => conversationContextFromLocation({
   location: null, directory: null, project: null, projectRoot: '/repo', homeDirectory: HOME, ...input,

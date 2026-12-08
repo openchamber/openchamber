@@ -8,6 +8,7 @@ import { resolveTooltipBranchLabel } from './sessionNodeItemUtils';
 import type { SecondaryMeta } from './sessionNodeItemProps';
 import { useSessionRowGuestMarks } from './useRowGuestMarks';
 import { useSessionRefLines } from './useSessionRefLines';
+import { useMachineBranch } from '@/hooks/useMachineBranch';
 
 type SessionRowContextInput = {
   node: SessionNode;
@@ -49,8 +50,12 @@ export function useSessionRowContext({
   );
   const tooltipProjectLabel = secondaryMeta?.projectLabel
     ?? (projectLabelFromStore ? formatProjectLabel(projectLabelFromStore) : null);
-  const tooltipBranchLabel = resolveTooltipBranchLabel(secondaryMeta, node.worktree?.branch ?? null);
   const branchPlace = secondaryMeta?.place ?? null;
+  const machineBranch = useMachineBranch(branchPlace === 'machine' ? sessionDirectory : null);
+  const tooltipBranchLabel = branchPlace === 'machine'
+    ? machineBranch ?? secondaryMeta?.branchLabel ?? null
+    : resolveTooltipBranchLabel(secondaryMeta, node.worktree?.branch ?? null);
+  const machineName = branchPlace === 'machine' ? secondaryMeta?.machineName ?? null : null;
   const { refLines, branchPrIconColor } = useSessionRefLines(session, node.worktree, isVSCode);
   const primaryRef = refLines[0] ?? null;
   const moreRefCount = Math.max(0, refLines.length - 1);
@@ -69,6 +74,7 @@ export function useSessionRowContext({
     tooltipProjectLabel,
     tooltipBranchLabel,
     branchPlace,
+    machineName,
     refLines,
     branchPrIconColor,
     primaryRef,

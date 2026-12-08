@@ -17,6 +17,7 @@ type SessionRowTooltipBodyProps = {
   projectLabel: string | null;
   branchLabel: string | null;
   branchPlace: RowPlace | null;
+  machineName: string | null;
   branchPrIconColor: string | undefined;
   refLines: readonly SessionRefLine[];
   trackerDirectory: string | null;
@@ -31,6 +32,7 @@ export function SessionRowTooltipBody({
   projectLabel,
   branchLabel,
   branchPlace,
+  machineName,
   branchPrIconColor,
   refLines,
   trackerDirectory,
@@ -52,10 +54,16 @@ export function SessionRowTooltipBody({
       ) : null}
       {branchLabel ? (
         <div className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
-          {branchPlace
-            ? <Icon name={rowPlaceIcon(branchPlace)} className="h-3 w-3 flex-shrink-0" aria-hidden={false} role="img" aria-label={branchPlace === 'space' ? t('sessions.sidebar.group.space') : t('sessions.sidebar.group.machine')} />
+          {branchPlace === 'space'
+            ? <Icon name={rowPlaceIcon(branchPlace)} className="h-3 w-3 flex-shrink-0" aria-hidden={false} role="img" aria-label={t('sessions.sidebar.group.space')} />
             : <Icon name="git-branch" className={cn('h-3 w-3 flex-shrink-0', branchPrIconColor && 'oc-ref-tint')} style={branchPrIconColor ? refTintStyle(branchPrIconColor) : undefined} />}
           <span className="min-w-0 truncate">{branchLabel}</span>
+        </div>
+      ) : null}
+      {branchPlace === 'machine' && machineName ? (
+        <div className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
+          <Icon name={rowPlaceIcon(branchPlace)} className="h-3 w-3 flex-shrink-0" aria-hidden={false} role="img" aria-label={t('sessions.sidebar.group.machine')} />
+          <span dir="auto" className="min-w-0 truncate">{machineName}</span>
         </div>
       ) : null}
       {refLines.length > 0 ? <SidebarRefLinks items={refLines} directory={trackerDirectory} /> : null}

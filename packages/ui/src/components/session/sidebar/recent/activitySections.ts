@@ -6,7 +6,7 @@ type SidebarActivityItem = {
   node: SessionNode;
   projectId: string | null;
   groupDirectory: string | null;
-  secondaryMeta: { projectLabel?: string | null; branchLabel?: string | null; place?: RowPlace | null } | null;
+  secondaryMeta: { projectLabel?: string | null; branchLabel?: string | null; machineName?: string | null; place?: RowPlace | null } | null;
   getSecondaryMeta?: (sessionId: string) => SidebarActivityItem['secondaryMeta'];
 };
 
@@ -27,6 +27,7 @@ export const deriveTimelineActivityItems = ({
     secondaryMeta: {
       projectLabel: location?.projectLabel ?? null,
       branchLabel: location?.branchLabel ?? null,
+      machineName: location?.machineName ?? null,
       place: location?.place ?? null,
     },
   };

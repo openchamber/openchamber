@@ -160,7 +160,8 @@ export const SessionTimelineRowBody: React.FC<Props> = ({
   const branchText = (
     <span className={cn('min-w-0 truncate typography-micro text-muted-foreground', maskedLead && leadMaskClassName)}>{branchLabel}</span>
   );
-  const branchLine = metaLineLead ?? (branchLabel && !machineMark ? <>{project ? spaceIcon : null}{branchText}</> : null);
+  const placeBeforeBranch = project && !machineMark ? spaceIcon : null;
+  const branchLine = metaLineLead ?? (branchLabel ? <>{placeBeforeBranch}{branchText}</> : null);
   const leadSlot = leadToggle && (leadIcon || !maskedLead) ? (
     <span className="relative inline-flex size-3 flex-shrink-0 items-center justify-center">
       {leadIcon ? <span className={cn('inline-flex', leadIconClassName)}>{leadIcon}</span> : null}
@@ -189,8 +190,8 @@ export const SessionTimelineRowBody: React.FC<Props> = ({
     {secondLine ? <div className="relative flex h-4 w-full min-w-0 items-center gap-1">
       {machineMark ? <RowMarkTooltip label={machineMark.label}><span className="inline-flex size-3 flex-shrink-0 items-center justify-center">{spaceIcon}</span></RowMarkTooltip> : null}
       {leadSlot}
-      {project && projectNamed ? <TimelineProjectName project={project} fallback={projectLabel} separated={Boolean(branchLine) && !metaLineLead && !spaceIcon} /> : null}
-      {project ? branchLine : metaLineLead ?? (branchLabel && !machineLead ? branchText : null)}
+      {project && projectNamed ? <TimelineProjectName project={project} fallback={projectLabel} separated={Boolean(branchLine) && !metaLineLead && !placeBeforeBranch} /> : null}
+      {project ? branchLine : metaLineLead ?? (branchLabel ? branchText : null)}
       <span className="ms-auto flex flex-shrink-0 items-center gap-1">
         {goal}
         {zombieIndicator ?? prBadge}

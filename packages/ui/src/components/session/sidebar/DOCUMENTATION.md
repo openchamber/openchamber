@@ -244,14 +244,19 @@ through `resolveSidebarSessionLocations` (live root branch included). A
 session of an isolated space has the space's name where the branch goes and
 `place: 'space'` on its location, so the zone rows of the desktop and the phone
 mark it with the container icon the space's group carries, never with the
-branch icon. A session on another machine has the machine's name there and
-`place: 'machine'`, marked with the computer icon; the place comes from the
-session's own folder. A one-line zone row has no second line
-for the name, so the place icon sits in the row's lead slot, named in its
-tooltip ("Machine: <name>"). A chevron or a lead's avatar wins the lead slot;
-the place icon then moves to the row's end marks, so it never disappears. A
-two-line row shows the icon without the machine's name as text. The phone shows
-the same icon among a one-line row's end marks. The phone lists the same rows
+branch icon. A session on another machine is built exactly like the same
+local row plus one mark: `place: 'machine'` (from the session's own folder)
+puts the server icon in front, the machine's name goes in `machineName` and
+shows only in tooltips, and the branch is the branch the machine's checkout is
+on. The machine reports no branch in its project list, so the row reads it from
+the machine's own Git status through the hub (`hooks/useMachineBranch.ts`, which asks
+once per folder and shows nothing for a detached head or a folder that never
+answered). A one-line zone row puts the server icon in the row's lead slot,
+named in its tooltip ("Machine: <name>"). A chevron or a lead's avatar wins the
+lead slot; the place icon then moves to the row's end marks, so it never
+disappears. A two-line row reads "server, project, branch", never the
+machine's name as text. The phone shows the same icon among a one-line row's
+end marks. The phone lists the same rows
 (see The phone). VS Code excludes
 worktrees and, when a workspace folder is open, managed Chats. Empty VS Code
 windows show Chats. Folder windows retain their workspace-scoped grouped list
@@ -2148,8 +2153,13 @@ other sub-folder of the checkout stays with the checkout. Each machine session r
 icon with the machine named in its tooltip, never as visible text (`place:
 'machine'` from the session's own folder; see the place mark above). A machine
 worktree is an ordinary worktree group, ranked among the local worktrees; its
-header carries the server icon and names the machine, and its sessions carry no
-mark of their own. Ownership prefers the checkout the machine lists the
+row is laid out like a local worktree's (worktree icon before the branch, the
+same "Name worktrees by branch" naming) with the server icon added: it takes the
+one-line row's leading slot and leads the detailed meta line, and the tooltip
+names the machine and the branch. A machine worktree keeps no task name of its
+own, so its session's title stands in for one (a local worktree's task name is
+seeded from its session's title the same way). Its sessions carry no mark of
+their own. Ownership prefers the checkout the machine lists the
 worktree under and then uses an unambiguous project id learned from sessions on
 that machine. Each session retains its own directory for requests.
 

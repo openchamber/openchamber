@@ -77,11 +77,11 @@ function contextWithoutExtras({ location, directory, project, projectRoot, homeD
     return {
       project,
       folderLabel: null,
-      branchLabel: location.place ? null : location.branchLabel,
+      branchLabel: location.place === 'space' ? null : location.branchLabel,
       worktreeFolder: worktree?.label ?? null,
       worktreePath: worktree?.path ?? null,
       spaceLabel: location.place === 'space' ? location.branchLabel : null,
-      machineLabel: location.place === 'machine' ? location.branchLabel : null,
+      machineLabel: location.machineName,
     };
   }
   if (isChatDirectory(directory, homeDirectory)) return EMPTY_CONVERSATION_CONTEXT;

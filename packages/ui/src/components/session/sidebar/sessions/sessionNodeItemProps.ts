@@ -9,6 +9,7 @@ import type { BlockingBadgeSessionScope } from './sessionNodeItemUtils';
 export type SecondaryMeta = {
   projectLabel?: string | null;
   branchLabel?: string | null;
+  machineName?: string | null;
   place?: RowPlace | null;
 };
 

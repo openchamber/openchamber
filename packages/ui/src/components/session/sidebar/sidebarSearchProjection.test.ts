@@ -115,8 +115,8 @@ test('every result names its project, a worktree result its branch too', () => {
   const worktree: WorktreeMetadata = { path: '/wt/feature', projectDirectory: '/repo/a', branch: 'feature/search', label: 'feature' };
   input.contentSearchResults = [searchResult('a-0'), searchResult('a-wt', { directory: '/wt/feature' })];
   input.searchLocationById = new Map([
-    ['a-0', { projectId: 'a', groupDirectory: '/repo/a', projectLabel: 'a', branchLabel: 'main', place: null, worktree: null }],
-    ['a-wt', { projectId: 'a', groupDirectory: '/wt/feature', projectLabel: 'a', branchLabel: 'feature/search', place: null, worktree }],
+    ['a-0', { projectId: 'a', groupDirectory: '/repo/a', projectLabel: 'a', branchLabel: 'main', machineName: null, place: null, worktree: null }],
+    ['a-wt', { projectId: 'a', groupDirectory: '/wt/feature', projectLabel: 'a', branchLabel: 'feature/search', machineName: null, place: null, worktree }],
   ]);
   input.searchProjectById = new Map([['a', { id: 'a', label: 'A' }]]);
 
@@ -131,7 +131,7 @@ test('a result in a space names the space in place of a branch', () => {
   const input = searchFixture();
   input.contentSearchResults = [searchResult('a-0')];
   input.searchLocationById = new Map([['a-0', {
-    projectId: 'a', groupDirectory: '/spaces/space-a', projectLabel: 'a', branchLabel: 'Review space', place: 'space', worktree: null,
+    projectId: 'a', groupDirectory: '/spaces/space-a', projectLabel: 'a', branchLabel: 'Review space', machineName: null, place: 'space', worktree: null,
   }]]);
   input.searchProjectById = new Map([['a', { id: 'a', label: 'A' }]]);
 
@@ -144,7 +144,7 @@ test('a deleted worktree shows its folder when no branch is known', () => {
   const input = searchFixture();
   input.contentSearchResults = [searchResult('deleted-worktree', { metadata: null, directory: '/deleted/worktrees/fix-search' })];
   input.searchLocationById = new Map([['deleted-worktree', {
-    projectId: 'a', groupDirectory: '/repo/a', projectLabel: 'a', branchLabel: null, place: null, worktree: { path: '/deleted/worktrees/fix-search', projectDirectory: '/repo/a', branch: '', label: 'fix-search' },
+    projectId: 'a', groupDirectory: '/repo/a', projectLabel: 'a', branchLabel: null, machineName: null, place: null, worktree: { path: '/deleted/worktrees/fix-search', projectDirectory: '/repo/a', branch: '', label: 'fix-search' },
   }]]);
   input.searchProjectById = new Map([['a', { id: 'a', label: 'A' }]]);
 

@@ -216,10 +216,11 @@ export function WorktreeWorkRow(props: Props): React.ReactNode {
   const stateMark = worktreeRemoving || finishing
     ? <Spinner className="h-3 w-3" />
     : activityState ? <CollapsedActivityIndicator state={activityState} /> : null;
+  const machineMark = (className: string) => machineLocation ? (
+    <Icon name="server" className={cn(className, 'flex-shrink-0 text-muted-foreground')} aria-hidden={false} role="img" aria-label={t('sessions.sidebar.group.machineNamed', { machine: machineLocation.name })} />
+  ) : null;
   const workMark = (className: string) => space ? (
     <Icon name="instance" className={cn(className, 'flex-shrink-0 text-muted-foreground')} aria-hidden={false} role="img" aria-label={t('sessions.sidebar.group.space')} />
-  ) : machineLocation ? (
-    <Icon name="server" className={cn(className, 'flex-shrink-0 text-muted-foreground')} aria-hidden={false} role="img" aria-label={t('sessions.sidebar.group.machineNamed', { machine: machineLocation.name })} />
   ) : (
     <Icon
       name="worktree"
@@ -230,7 +231,7 @@ export function WorktreeWorkRow(props: Props): React.ReactNode {
       aria-label={t('sessions.sidebar.work.worktreeMark')}
     />
   );
-  const slotMark = workMark('h-3.5 w-3.5');
+  const slotMark = machineMark('h-3.5 w-3.5') ?? workMark('h-3.5 w-3.5');
   const chevron = expandable ? (
     <span
       role="button"
@@ -510,7 +511,7 @@ export function WorktreeWorkRow(props: Props): React.ReactNode {
                 ) : null}
                 {space ? <SpaceStatusMark spaceId={space.id} /> : null}
                 {machineLocation ? <MachineStatusMark nodeId={machineLocation.nodeId} /> : null}
-                {!detailed && machineLocation ? <span dir="auto" className="min-w-0 max-w-24 truncate typography-micro text-muted-foreground">{machineLocation.name}</span> : null}
+                {!detailed && expandable && alwaysShowActions ? machineMark('h-3 w-3') : null}
                 {pinnedMark}
                 {detailed ? null : ref}
                 {detailed ? null : marks}
@@ -559,9 +560,12 @@ export function WorktreeWorkRow(props: Props): React.ReactNode {
         </div>
         {detailed ? (
           <div className="flex h-4 w-full min-w-0 items-center gap-1">
+            {machineLocation ? <RowMarkTooltip label={t('sessions.sidebar.group.machineNamed', { machine: machineLocation.name })}>
+              <span className="inline-flex size-3 flex-shrink-0 items-center justify-center">{machineMark('h-3 w-3')}</span>
+            </RowMarkTooltip> : null}
             {lead}
             {namesProject ? <TimelineProjectName project={project} fallback={projectLabel} separated={false} /> : null}
-            {mixed && project && (space || machineLocation) ? workMark('h-3 w-3') : null}
+            {mixed && project && space ? workMark('h-3 w-3') : null}
             {mixed && project && !space && lineName && lineName === branch ? workMark('h-3 w-3') : null}
             {lineName ? (
               <span dir="auto" className="min-w-0 truncate typography-micro text-muted-foreground">{lineName}</span>

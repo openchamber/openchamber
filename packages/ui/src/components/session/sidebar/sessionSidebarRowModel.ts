@@ -32,7 +32,7 @@ export type SessionSidebarActivityItem = {
   blockingBadgeSessionScopes?: readonly BlockingBadgeSessionScope[];
   projectId: string | null;
   groupDirectory: string | null;
-  secondaryMeta: { projectLabel?: string | null; branchLabel?: string | null; place?: RowPlace | null } | null;
+  secondaryMeta: { projectLabel?: string | null; branchLabel?: string | null; machineName?: string | null; place?: RowPlace | null } | null;
   getSecondaryMeta?: (sessionId: string) => SessionSidebarActivityItem['secondaryMeta'];
 };
 
@@ -561,7 +561,7 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
     const detailedMeta = detailedWorks && group.branch ? { branchLabel: group.branch } : undefined;
     const getSecondaryMeta = group.machine ? undefined : (sessionId: string): SessionSidebarActivityItem['secondaryMeta'] => {
       const nodeId = nodeIdOfLocation(sessionById.get(sessionId)?.directory);
-      return nodeId ? { branchLabel: args.machineNodes?.get(nodeId)?.name || null, place: 'machine' } : detailedMeta ?? null;
+      return nodeId ? { branchLabel: null, machineName: args.machineNodes?.get(nodeId)?.name || null, place: 'machine' } : detailedMeta ?? null;
     };
     const insideWork = isGroupWork(group);
     const empty = sourceNodes.length === 0

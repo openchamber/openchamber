@@ -18,6 +18,7 @@ export type SidebarSessionLocation = {
   groupDirectory: string | null;
   projectLabel: string | null;
   branchLabel: string | null;
+  machineName: string | null;
   place: RowPlace | null;
   worktree: WorktreeMetadata | null;
 };
@@ -34,6 +35,8 @@ type ResolveArgs = {
   spaceLabelById?: ReadonlyMap<string, string>;
   machineNameById?: ReadonlyMap<string, string>;
 };
+
+const visibleBranch = (branch: string | null): string | null => (branch && branch !== 'HEAD' ? branch : null);
 
 export const resolveSidebarSessionLocations = ({
   sessions,
@@ -63,6 +66,7 @@ export const resolveSidebarSessionLocations = ({
         groupDirectory: indexedOwner.scopeDirectory,
         projectLabel: formatProjectLabel(owner.label?.trim() || formatDirectoryName(owner.normalizedPath, homeDirectory) || owner.normalizedPath),
         branchLabel: (indexedOwner.spaceId && spaceLabelById?.get(indexedOwner.spaceId)) || null,
+        machineName: null,
         place: 'space',
         worktree: null,
       });
@@ -74,7 +78,8 @@ export const resolveSidebarSessionLocations = ({
         projectId: owner.id,
         groupDirectory: indexedOwner.scopeDirectory,
         projectLabel: formatProjectLabel(owner.label?.trim() || formatDirectoryName(owner.normalizedPath, homeDirectory) || owner.normalizedPath),
-        branchLabel: machineNameById?.get(nodeId) || null,
+        branchLabel: visibleBranch(resolveBranchLiveFirst(directory, indexedOwner.scopeDirectory, null, gitBranches)),
+        machineName: machineNameById?.get(nodeId) || null,
         place: 'machine',
         worktree: null,
       });
@@ -111,6 +116,7 @@ export const resolveSidebarSessionLocations = ({
       groupDirectory: directory,
       projectLabel,
       branchLabel: hidden ? null : branch,
+      machineName: null,
       place: null,
       worktree,
     });

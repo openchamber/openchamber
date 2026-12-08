@@ -154,7 +154,7 @@ test("a session on another machine carries the server mark named for the machine
   const onMachine = parentNode([node(session('ses_child', 'ses_parent'))]);
   onMachine.session = { ...onMachine.session, directory: '/nodes/f0f00f5875a1/srv/app', title: 'Fix login' };
   for (const detailed of [false, true]) {
-    await render({ ...row(false, onMachine), detailed, secondaryMeta: { branchLabel: 'Studio', place: 'machine' } });
+    await render({ ...row(false, onMachine), detailed, secondaryMeta: { machineName: 'Studio', place: 'machine' } });
     // A parent row keeps its chevron, and the mark still shows.
     expect(host.querySelector('[aria-expanded]')).not.toBeNull();
     expect(host.querySelector('[aria-label="Machine: Studio"]')).not.toBeNull();
@@ -190,7 +190,7 @@ test('a two-line row of a session on another machine puts the server mark before
         <ThemeSystemContext.Provider value={theme}>
           <SyncRuntimeContext.Provider value={runtime}>
             <MobileSidebarActionsProvider value={actions}>
-              <MobileSessionRow row={{ ...row(undefined, onMachine), projectId: 'project-a', renderContext: 'timeline-mixed', secondaryMeta: { branchLabel: 'Studio', place: 'machine' } }} geometry={MOBILE_TREE_GEOMETRY} toggleParent={() => undefined} />
+              <MobileSessionRow row={{ ...row(undefined, onMachine), projectId: 'project-a', renderContext: 'timeline-mixed', secondaryMeta: { machineName: 'Studio', place: 'machine' } }} geometry={MOBILE_TREE_GEOMETRY} toggleParent={() => undefined} />
             </MobileSidebarActionsProvider>
           </SyncRuntimeContext.Provider>
         </ThemeSystemContext.Provider>

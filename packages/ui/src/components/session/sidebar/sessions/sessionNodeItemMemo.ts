@@ -18,6 +18,7 @@ const getNodeSessionDirectory = (node: SessionNode): string | null => {
 const isSecondaryMetaEqual = (prev?: SecondaryMeta | null, next?: SecondaryMeta | null): boolean => {
   return (prev?.projectLabel ?? null) === (next?.projectLabel ?? null)
     && (prev?.branchLabel ?? null) === (next?.branchLabel ?? null)
+    && (prev?.machineName ?? null) === (next?.machineName ?? null)
     && (prev?.place ?? null) === (next?.place ?? null);
 };
 

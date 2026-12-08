@@ -944,7 +944,7 @@ describe('buildSessionSidebarRowModel', () => {
         pinnedWorktrees: [{ kind: 'group', group: machineWorktree, groupKey: `project-a:${machineWorktree.id}`, projectId: 'project-a' }],
         pinnedItems: [{
           node: root.sessions[1], projectId: 'project-a', groupDirectory: checkout,
-          secondaryMeta: { branchLabel: 'island', place: 'machine' },
+          secondaryMeta: { branchLabel: null, machineName: 'island', place: 'machine' },
         }],
       });
       expect(outside.rows.filter((row) => row.kind === 'group-header' && row.group === machineWorktree)).toMatchObject([
@@ -952,7 +952,7 @@ describe('buildSessionSidebarRowModel', () => {
         { mixed: false, group: { machine: { name: 'island' } } },
       ]);
       expect(outside.rows.find((row) => row.kind === 'session' && row.key.startsWith('activity:pinned:'))).toMatchObject({
-        secondaryMeta: { branchLabel: 'island', place: 'machine' },
+        secondaryMeta: { branchLabel: null, machineName: 'island', place: 'machine' },
       });
     });
 

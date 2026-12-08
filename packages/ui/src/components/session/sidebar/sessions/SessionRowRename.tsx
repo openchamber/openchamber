@@ -22,6 +22,7 @@ type SessionRowRenameProps = {
   tooltipProjectLabel: string | null;
   tooltipBranchLabel: string | null;
   branchPlace: RowPlace | null;
+  machineName: string | null;
   primaryRef: SessionRefLine | null;
   moreRefCount: number;
   goal: React.ReactNode;
@@ -44,6 +45,7 @@ export function SessionRowRename({
   tooltipProjectLabel,
   tooltipBranchLabel,
   branchPlace,
+  machineName,
   primaryRef,
   moreRefCount,
   goal,
@@ -111,7 +113,7 @@ export function SessionRowRename({
           title={renameForm}
           titleClassName="text-foreground"
           branchLabel={tooltipBranchLabel}
-          placeMark={rowPlaceMark(branchPlace, { space: t('sessions.sidebar.group.space'), machine: t('sessions.sidebar.group.machine') })}
+          placeMark={rowPlaceMark(branchPlace, { space: t('sessions.sidebar.group.space'), machine: machineName ? t('sessions.sidebar.group.machineNamed', { machine: machineName }) : t('sessions.sidebar.group.machine') })}
           statusDot={null}
           pinnedMarker={null}
           timeSlot={null}

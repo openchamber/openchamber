@@ -33,17 +33,17 @@ const resolveLocations = (
 };
 
 describe('resolveSidebarSessionLocations', () => {
-  test('a session in a machine project of its own names the project and the machine, with the machine mark', () => {
+  test('a session in a machine project of its own names the project, the branch the machine reported and the machine, with the machine mark', () => {
     const machineDirectory = '/nodes/f0f00f5875a1/home/exedev/mh-proj';
     const machineProjects = [...projects, { id: 'machine-proj', normalizedPath: machineDirectory, label: 'mh-proj' }];
     const records = [session('machine', machineDirectory)];
     const ownership = createSessionOwnershipIndex(records, machineProjects, new Map(), false);
     const location = resolveSidebarSessionLocations({
       sessions: records, projects: machineProjects, ownerBySessionId: ownership.bySessionId,
-      availableWorktreesByProject: new Map(), gitBranches: new Map(), homeDirectory: null, hideBranchMatchingProjectLabel: true,
+      availableWorktreesByProject: new Map(), gitBranches: new Map([[machineDirectory, 'feature/login']]), homeDirectory: null, hideBranchMatchingProjectLabel: true,
       machineNameById: new Map([['f0f00f5875a1', 'island-sideboard']]),
     }).get('machine');
-    expect(location).toMatchObject({ projectId: 'machine-proj', projectLabel: 'mh-proj', branchLabel: 'island-sideboard', place: 'machine' });
+    expect(location).toMatchObject({ projectId: 'machine-proj', projectLabel: 'mh-proj', branchLabel: 'feature/login', machineName: 'island-sideboard', place: 'machine' });
   });
 
   test('keeps a restored missing-worktree session in Timeline with its actual request directory', () => {
@@ -59,7 +59,7 @@ describe('resolveSidebarSessionLocations', () => {
       });
       expect(locations.get(restored.id)).toEqual({
         projectId: 'repo', groupDirectory: restored.directory, projectLabel: 'Repo',
-        branchLabel: null, place: null, worktree: null,
+        branchLabel: null, machineName: null, place: null, worktree: null,
       });
       const items = deriveTimelineActivityItems({
         sessions: [restored], getSessionLocation: (id) => locations.get(id) ?? null,
@@ -191,7 +191,7 @@ describe('resolveSidebarSessionLocations', () => {
       spaceLabelById: new Map([[SPACE, 'Fix login']]),
     });
     expect(locations.get('in-space')).toEqual({
-      projectId: 'repo', groupDirectory: `/spaces/${SPACE}/repo`, projectLabel: 'Repo', branchLabel: 'Fix login', place: 'space', worktree: null,
+      projectId: 'repo', groupDirectory: `/spaces/${SPACE}/repo`, projectLabel: 'Repo', branchLabel: 'Fix login', machineName: null, place: 'space', worktree: null,
     });
     expect(locations.get('at-root')?.branchLabel).toBeNull();
     expect(locations.get('at-root')?.place).toBeNull();
