@@ -20,6 +20,7 @@ export const settingsDict = {
   'settings.machines.loadFailed': "Не вдалося завантажити машини.",
   'settings.machines.requestFailed': "Не вдалося виконати запит до машини.",
   'settings.machines.thisComputer': "Цей комп’ютер",
+  'settings.view.nav.machineOffline': "офлайн",
   'settings.machines.slots.label': "Агентів одночасно",
   "settings.machines.slots.info": "Скільки сесій може працювати тут одночасно. Зменште, якщо паралельні тести чи збірки гальмують цей комп'ютер.",
   'settings.machines.slots.loadFailed': "Не вдалося прочитати, скільки агентів може працювати тут одночасно.",

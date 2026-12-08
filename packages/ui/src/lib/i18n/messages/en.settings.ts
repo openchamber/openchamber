@@ -20,6 +20,7 @@ export const settingsDict = {
   'settings.machines.loadFailed': "Couldn't load machines.",
   'settings.machines.requestFailed': "Couldn't complete the machine request.",
   'settings.machines.thisComputer': "This computer",
+  'settings.view.nav.machineOffline': "offline",
   'settings.machines.slots.label': "Agents at once",
   "settings.machines.slots.info": "How many sessions can work here at the same time. Lower it if parallel tests or builds slow this computer down.",
   'settings.machines.slots.loadFailed': "Couldn't read how many agents can work here at once.",

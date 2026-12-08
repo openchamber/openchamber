@@ -20,6 +20,7 @@ export const settingsDict = {
   'settings.machines.loadFailed': "無法載入機器清單。",
   'settings.machines.requestFailed': "無法完成機器請求。",
   'settings.machines.thisComputer': "這台電腦",
+  'settings.view.nav.machineOffline': "離線",
   'settings.machines.slots.label': "同時執行的代理",
   "settings.machines.slots.info": "這裡同時能執行多少個工作階段。如果平行的測試或建置讓這台電腦變慢，就調低它。",
   'settings.machines.slots.loadFailed': "無法讀取這裡同時能執行多少個代理。",

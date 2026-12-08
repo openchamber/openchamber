@@ -20,6 +20,7 @@ export const settingsDict = {
   'settings.machines.loadFailed': "تعذّر تحميل الأجهزة.",
   'settings.machines.requestFailed': "تعذّر إكمال طلب الجهاز.",
   'settings.machines.thisComputer': "هذا الكمبيوتر",
+  'settings.view.nav.machineOffline': "غير متصل",
   'settings.machines.slots.label': "الوكلاء في وقت واحد",
   "settings.machines.slots.info": "عدد الجلسات التي يمكنها العمل هنا في الوقت نفسه. خفّضه إذا كانت الاختبارات أو عمليات البناء المتوازية تبطئ هذا الجهاز.",
   'settings.machines.slots.loadFailed': "تعذّرت قراءة عدد الوكلاء الذين يمكنهم العمل هنا في وقت واحد.",

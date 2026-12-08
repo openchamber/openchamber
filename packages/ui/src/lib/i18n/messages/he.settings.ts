@@ -20,6 +20,7 @@ export const settingsDict = {
   'settings.machines.loadFailed': "לא ניתן לטעון את רשימת המחשבים.",
   'settings.machines.requestFailed': "לא ניתן להשלים את הבקשה למחשב.",
   'settings.machines.thisComputer': "מחשב זה",
+  'settings.view.nav.machineOffline': "לא מחובר",
   'settings.machines.slots.label': "סוכנים במקביל",
   "settings.machines.slots.info": "כמה הפעלות יכולות לעבוד כאן בו בזמן. כדאי להוריד אם בדיקות או בניות במקביל מאטות את המחשב הזה.",
   'settings.machines.slots.loadFailed': "לא ניתן לקרוא כמה סוכנים יכולים לעבוד כאן במקביל.",

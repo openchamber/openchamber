@@ -1,8 +1,7 @@
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
-import { MobileDraftMachineSheet } from '@/components/chat/composer/ui/DraftMachinePicker';
-import { dropdownTriggerVariants } from '@/components/ui/dropdown-trigger';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useConfirmSnippetReplacement } from '@/components/sections/snippets/useConfirmSnippetReplacement';
 import { useI18n } from '@/lib/i18n';
 import { isVSCodeRuntime } from '@/lib/desktop';
@@ -12,7 +11,7 @@ import { useNodesStore } from '@/lib/locations/nodes-store';
 import { captureSettingsTarget, selectSettingsTarget, settingsTarget, SettingsTargetSelection } from '@/lib/settings/machine-target';
 import { useAgentsStore } from '@/stores/useAgentsStore';
 import { useCommandsStore } from '@/stores/useCommandsStore';
-import { useLoadMachineMarks } from '@/hooks/useMachines';
+import { useLoadMachineMarks, useMachines } from '@/hooks/useMachines';
 import { useMcpConfigStore } from '@/stores/useMcpConfigStore';
 import { useSkillsStore } from '@/stores/useSkillsStore';
 
@@ -33,41 +32,59 @@ export function SettingsTargetSelectionProvider({ children }: { children: React.
   return <SettingsTargetSelection.Provider value={select}>{children}{dialog}</SettingsTargetSelection.Provider>;
 }
 
-function SettingsMachinePicker({ mobile, machine }: { mobile: boolean; machine: string | null }) {
+function useMachineName() {
   const { t } = useI18n();
   const nodes = useNodesStore((state) => state.nodes);
+  return (id: string | null) => id ? nodes.get(id)?.name || id : t('settings.machines.thisComputer');
+}
+
+function MachineLabel({ machine, name }: { machine: string | null; name: string }) {
+  return (
+    <>
+      <Icon name={machine ? 'server' : 'computer'} className="size-3.5 shrink-0" />
+      <span dir="auto" className="truncate">{name}</span>
+    </>
+  );
+}
+
+function SettingsMachinePicker({ machine }: { machine: string | null }) {
+  const { t } = useI18n();
+  const nodes = useMachines();
+  const name = useMachineName();
   const select = React.useContext(SettingsTargetSelection);
-  const [open, setOpen] = React.useState(false);
   const choose = (id: string) => {
     if (id !== (machine ?? 'local')) select?.(id === 'local' ? null : id, null);
   };
-  const name = (id: string | null) => id ? nodes.get(id)?.name || id : t('settings.machines.thisComputer');
-  const label = (id: string | null) => (
-    <span className="inline-flex min-w-0 items-center gap-1.5">
-      <Icon name={id ? 'server' : 'computer'} className="size-3.5 shrink-0 text-muted-foreground" />
-      <span dir="auto" className="truncate">{name(id)}</span>
-    </span>
-  );
-  if (mobile) return (
-    <>
-      <button type="button" className={cn(dropdownTriggerVariants({ size: 'touch' }), 'max-w-full normal-case tracking-normal')}
-        aria-label={t('desktopHostSwitcher.title')} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>
-        {label(machine)}<Icon name="arrow-down-s" className="size-4" />
-      </button>
-      <MobileDraftMachineSheet open={open} onClose={() => setOpen(false)} selectedValue={machine ?? 'local'} onSelect={choose}
-        options={[{ id: 'local', label: name(null), isLocal: true }, ...[...nodes.keys()].map((id) => ({ id, label: name(id) }))]} />
-    </>
+  const option = (id: string | null, online: boolean) => (
+    <DropdownMenuRadioItem key={id ?? 'local'} value={id ?? 'local'} disabled={!online} closeOnClick className="items-center pointer-coarse:min-h-11">
+      <span className={cn('size-1.5 shrink-0 rounded-full', online ? 'bg-[var(--status-success)]' : 'bg-muted-foreground')} aria-hidden />
+      <span dir="auto" className="min-w-0 [overflow-wrap:anywhere]">{name(id)}</span>
+      {!online && <span className="ms-auto ps-2 typography-meta text-muted-foreground">{t('settings.view.nav.machineOffline')}</span>}
+    </DropdownMenuRadioItem>
   );
   return (
-    <Select value={machine ?? 'local'} onValueChange={choose}>
-      <SelectTrigger aria-label={t('desktopHostSwitcher.title')} className="min-w-0 max-w-full normal-case tracking-normal">
-        <SelectValue>{label(machine)}</SelectValue>
-      </SelectTrigger>
-      <SelectContent fitContent>
-        <SelectItem value="local">{label(null)}</SelectItem>
-        {[...nodes.keys()].map((id) => <SelectItem key={id} value={id}>{label(id)}</SelectItem>)}
-      </SelectContent>
-    </Select>
+    <DropdownMenu>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <DropdownMenuTrigger asChild>
+            <button type="button" aria-label={`${t('desktopHostSwitcher.title')}: ${name(machine)}`} className={cn(
+              'oc-row-icon-button after:top-auto! after:bottom-0! -my-0.5 -me-1 inline-flex min-w-0 items-center gap-1 rounded-md px-1 py-0.5 normal-case tracking-normal font-normal text-muted-foreground outline-hidden',
+              'hover:bg-interactive-hover hover:text-foreground focus-visible:bg-interactive-hover focus-visible:text-foreground data-[popup-open]:bg-interactive-hover data-[popup-open]:text-foreground',
+            )}>
+              <MachineLabel machine={machine} name={name(machine)} />
+              <Icon name="arrow-down-s" className="size-3 shrink-0" />
+            </button>
+          </DropdownMenuTrigger>
+        </TooltipTrigger>
+        <TooltipContent side="top" sideOffset={6}>{name(machine)}</TooltipContent>
+      </Tooltip>
+      <DropdownMenuContent align="end" className="w-max min-w-44 max-w-[min(20rem,calc(100vw-2rem))]">
+        <DropdownMenuRadioGroup value={machine ?? 'local'} onValueChange={(value) => choose(String(value))}>
+          {option(null, true)}
+          {nodes.map((node) => option(node.id, node.reach === 'online'))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
@@ -80,6 +97,20 @@ export function SettingsMachineMark({ machine }: { machine: string }) {
   );
 }
 
+function SettingsMachineScope({ machine }: { machine: string | null }) {
+  const name = useMachineName()(machine);
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span className="inline-flex min-w-0 items-center gap-1 normal-case tracking-normal font-normal">
+          <MachineLabel machine={machine} name={name} />
+        </span>
+      </TooltipTrigger>
+      <TooltipContent side="top" sideOffset={6}>{name}</TooltipContent>
+    </Tooltip>
+  );
+}
+
 export function SettingsNavGroup({ group, first, mobile, machine, children }: {
   group: SettingsPageMeta['group']; first: boolean; mobile: boolean; machine: string | null; children: React.ReactNode;
 }) {
@@ -88,13 +119,13 @@ export function SettingsNavGroup({ group, first, mobile, machine, children }: {
   return (
     <div className="space-y-0.5">
       <div className={cn(
-        'flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-3 pb-1 text-muted-foreground sm:px-2 sm:pb-0.5',
+        'flex items-center justify-between gap-1 px-3 pb-1 text-muted-foreground sm:px-2 sm:pb-0.5',
         mobile ? 'typography-micro font-semibold uppercase tracking-wide' : 'typography-ui-label font-medium',
         first ? 'pt-1' : 'pt-4 sm:pt-3',
       )}>
-        {t(`settings.view.nav.group.${group}`)}
-        {scoped && group === 'opencode' && <SettingsMachinePicker mobile={mobile} machine={machine} />}
-        {scoped && group === 'content' && machine && <SettingsMachineMark machine={machine} />}
+        <span className="shrink-0">{t(`settings.view.nav.group.${group}`)}</span>
+        {scoped && group === 'opencode' && <SettingsMachinePicker machine={machine} />}
+        {scoped && group === 'content' && <SettingsMachineScope machine={machine} />}
       </div>
       <div className={cn('space-y-0.5', scoped && machine && 'border-s border-edge-strong')}>{children}</div>
     </div>

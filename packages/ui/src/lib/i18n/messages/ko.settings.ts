@@ -20,6 +20,7 @@ export const settingsDict = {
   'settings.machines.loadFailed': "머신 목록을 불러오지 못했습니다.",
   'settings.machines.requestFailed': "머신 요청을 완료하지 못했습니다.",
   'settings.machines.thisComputer': "이 컴퓨터",
+  'settings.view.nav.machineOffline': "오프라인",
   'settings.machines.slots.label': "동시 에이전트 수",
   "settings.machines.slots.info": "여기서 동시에 작업할 수 있는 세션 수입니다. 병렬 테스트나 빌드로 이 컴퓨터가 느려지면 낮추세요.",
   'settings.machines.slots.loadFailed': "여기서 동시에 작업할 수 있는 에이전트 수를 읽지 못했습니다.",

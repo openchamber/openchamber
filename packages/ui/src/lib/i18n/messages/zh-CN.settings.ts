@@ -20,6 +20,7 @@ export const settingsDict = {
   'settings.machines.loadFailed': "无法加载机器列表。",
   'settings.machines.requestFailed': "无法完成机器请求。",
   'settings.machines.thisComputer': "此计算机",
+  'settings.view.nav.machineOffline': "离线",
   'settings.machines.slots.label': "同时运行的智能体",
   "settings.machines.slots.info": "这里同时能运行多少个会话。如果并行的测试或构建让这台电脑变慢，就调低它。",
   'settings.machines.slots.loadFailed': "无法读取这里同时能运行多少个智能体。",

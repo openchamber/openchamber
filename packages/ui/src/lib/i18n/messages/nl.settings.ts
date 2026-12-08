@@ -20,6 +20,7 @@ export const settingsDict = {
   'settings.machines.loadFailed': "Kon de machines niet laden.",
   'settings.machines.requestFailed': "Kon de aanvraag voor de machine niet voltooien.",
   'settings.machines.thisComputer': "Deze computer",
+  'settings.view.nav.machineOffline': "offline",
   'settings.machines.slots.label': "Agents tegelijk",
   "settings.machines.slots.info": "Hoeveel sessies hier tegelijk kunnen werken. Verlaag dit als parallelle tests of builds deze computer vertragen.",
   'settings.machines.slots.loadFailed': "Kon niet lezen hoeveel agents hier tegelijk kunnen werken.",

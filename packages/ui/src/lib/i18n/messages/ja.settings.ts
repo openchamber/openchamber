@@ -20,6 +20,7 @@ export const settingsDict = {
   'settings.machines.loadFailed': "マシンを読み込めませんでした。",
   'settings.machines.requestFailed': "マシンへのリクエストを完了できませんでした。",
   'settings.machines.thisComputer': "このコンピューター",
+  'settings.view.nav.machineOffline': "オフライン",
   'settings.machines.slots.label': "同時に動くエージェント",
   "settings.machines.slots.info": "ここで同時に動けるセッション数です。並列のテストやビルドでこのコンピューターが重くなるなら下げてください。",
   'settings.machines.slots.loadFailed': "ここで同時に動けるエージェント数を読み込めませんでした。",
