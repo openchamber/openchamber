@@ -294,7 +294,7 @@ if (model) save(model.providerID, model.modelID);
 
 `current` marks a model as the selected one; a model the user no longer has is ignored. The extension learns the chosen model's two ids and nothing else: no model list, no provider settings, no keys. No capability is needed. The picker lists the models of the frame's project and leaves out Auto and the models the user hid.
 
-Check `features.modelPicker` in `onReady` first: an older host answers `UNSUPPORTED`, and so does a popover frame. The call waits for the user for up to `GUEST_MODEL_PICK_TIMEOUT_MS` (24 hours), where other calls give up after 20 s. One picker is open at a time, so a call while another is open is `HOST_REJECTED`. The picker closes with `null` when the frame that asked reloads, or when its extension is paused or removed. Ids are at most `GUEST_MODEL_PROVIDER_ID_MAX` (128) and `GUEST_MODEL_ID_MAX` (256) characters.
+Check `features.modelPicker` in `onReady` first: an older host answers `UNSUPPORTED`, and so do a popover frame and a hidden background frame. The call waits for the user for up to `GUEST_MODEL_PICK_TIMEOUT_MS` (24 hours), where other calls give up after 20 s. One picker is open at a time, so a call while another is open is `HOST_REJECTED`. The picker closes with `null` when the frame that asked reloads, or when its extension is paused or removed. Ids are at most `GUEST_MODEL_PROVIDER_ID_MAX` (128) and `GUEST_MODEL_ID_MAX` (256) characters.
 
 ### Extension storage
 

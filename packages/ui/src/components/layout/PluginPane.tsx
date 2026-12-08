@@ -243,7 +243,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
       && (surface === 'panel' || surface === 'page' || surface === 'status')) features.popovers = true;
     if (!headless) features.lateGenerateResults = true;
     if (!headless && canCaptureGuestMicrophone()) features.microphone = true;
-    if (!isVSCodeRuntime()) { features.sessionLinks = true; if (!popoverHost && !popover) features.modelPicker = true; }
+    if (!isVSCodeRuntime()) { features.sessionLinks = true; if (!popoverHost && !popover && !headless) features.modelPicker = true; }
     return {
     theme: {
       mode: currentTheme.metadata.variant === 'dark' ? 'dark' : 'light',
@@ -888,7 +888,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
           if (!guestEnabledRef.current) return;
           useGuestBadgeStore.getState().setBadge(guestIdRef.current, count);
         },
-        ...guestNavigationEffects(() => directoryRef.current || null, { guestId: requestingGuestId, holds: subscriptions, supported: () => !childPopover && !popover && !isVSCodeRuntime() }),
+        ...guestNavigationEffects(() => directoryRef.current || null, { guestId: requestingGuestId, holds: subscriptions, supported: () => !childPopover && !popover && !headless && !isVSCodeRuntime() }),
         resize: (height) => {
           onResizeRef.current?.(height);
         },

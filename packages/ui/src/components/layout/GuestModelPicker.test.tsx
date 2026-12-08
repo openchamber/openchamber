@@ -101,3 +101,12 @@ test('Escape in the search field closes the picker as cancelled', async () => {
   expect(await pick).toBeNull();
   expect(document.querySelector('[role="option"]')).toBeNull();
 });
+
+test('says the models are loading while the catalog of the frame folder has not arrived, and lists nothing', async () => {
+  const pick = requestGuestModelPick({ guestId: 'workflow', supported: () => true, holds: new Map() }, '/another/project', null);
+  await act(async () => root.render(<I18nProvider><GuestModelPicker /></I18nProvider>));
+  expect(document.querySelector('[data-guest-model-picker-state]')?.getAttribute('data-guest-model-picker-state')).toBe('loading');
+  expect(document.querySelector('[role="option"]')).toBeNull();
+  await act(async () => useGuestModelPickStore.getState().request?.settle(null));
+  expect(await pick).toBeNull();
+});

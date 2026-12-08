@@ -9,7 +9,10 @@ import {
 } from '@/components/ui/dialog';
 import { MobileOverlayPanel } from '@/components/ui/MobileOverlayPanel';
 import { ModelPickerList, type ModelPickerEntry, type ModelPickerProvider } from '@/components/model-picker/ModelPickerList';
+import { Icon } from '@/components/icon/Icon';
+import { Spinner } from '@/components/ui/spinner';
 import { useModelLists } from '@/hooks/useModelLists';
+import { useOpenCodeReadiness } from '@/hooks/useOpenCodeReadiness';
 import { useDeviceInfo } from '@/lib/device';
 import { useGuestModelPickStore } from '@/lib/guests/model-pick';
 import { useGuestsStore } from '@/lib/guests/store';
@@ -25,6 +28,7 @@ export const GuestModelPicker: React.FC = () => {
   ));
   const directory = request?.directory ?? undefined;
   const providers: ModelPickerProvider[] = useConfigStore((state) => selectProvidersForDirectory(state, directory));
+  const { isReady, isUnavailable } = useOpenCodeReadiness('models', directory, true);
   const hiddenModels = useUIStore((state) => state.hiddenModels);
   const toggleFavoriteModel = useUIStore((state) => state.toggleFavoriteModel);
   const isFavoriteModel = useUIStore((state) => state.isFavoriteModel);
@@ -58,7 +62,12 @@ export const GuestModelPicker: React.FC = () => {
 
   const cancel = () => request.settle(null);
   const title = t('settings.agents.modelSelector.title');
-  const picker = (
+  const picker = !isReady ? (
+    <div role="status" data-guest-model-picker-state={isUnavailable ? 'unavailable' : 'loading'} className="typography-meta flex items-center gap-2 px-4 py-6 text-muted-foreground">
+      {isUnavailable ? <Icon name="error-warning" className="size-4" /> : <Spinner className="size-4" />}
+      {isUnavailable ? t('common.unavailable') : t('common.loading')}
+    </div>
+  ) : (
     <ModelPickerList
       providers={providers}
       providerOrder={providerOrder}
