@@ -22,7 +22,7 @@ export const settingsDict = {
   'settings.machines.thisComputer': "Ten komputer",
   'settings.view.nav.machineOffline': "offline",
   'settings.view.nav.machinePickerHint': "Edycja ustawień OpenCode na {machine}. Kliknij, aby zmienić maszynę.",
-  'settings.view.nav.machineScopeHint': "Biblioteka na {machine}. Podąża za maszyną wybraną obok OpenCode.",
+  'settings.view.nav.libraryMachinePickerHint': "Edycja biblioteki na {machine}. Kliknij, aby zmienić maszynę.",
   'settings.machines.slots.label': "Agenci jednocześnie",
   "settings.machines.slots.info": "Ile sesji może tu pracować jednocześnie. Zmniejsz, jeśli równoległe testy lub buildy spowalniają ten komputer.",
   'settings.machines.slots.loadFailed': "Nie udało się odczytać, ilu agentów może tu pracować jednocześnie.",

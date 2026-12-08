@@ -13,7 +13,7 @@ export function usePluginPageStore(): PluginPageStore {
   const directory = useContext(SettingsDirectoryContext);
   const page = useMemo(() => {
     if (directory === undefined) return ambient;
-    const destination = captureSettingsDirectory(directory);
+    const destination = captureSettingsDirectory('opencode', directory);
     return { store: createPluginsStore(destination, true), directory: destination };
   }, [directory]);
   useProjectsStore((state) => state.activeProjectId);

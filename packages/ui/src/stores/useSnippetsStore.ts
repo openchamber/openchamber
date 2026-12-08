@@ -269,18 +269,18 @@ export const useSnippetsStore = createSnippetsStore(getRequestDirectory);
 let settingsStore: { key: string; store: typeof useSnippetsStore; active: () => boolean } | null = null;
 export function getSettingsSnippetsStore() {
   if (isVSCodeRuntime()) return useSnippetsStore;
-  const directory = settingsTarget().routeDirectory;
+  const directory = settingsTarget('library').routeDirectory;
   const key = JSON.stringify([getRuntimeKey(), directory]);
   if (settingsStore?.key === key && settingsStore.active()) return settingsStore.store;
   const active = captureRuntimeInstance();
-  const store = createSnippetsStore(captureSettingsDirectory(directory, active), (writtenDirectory) => {
+  const store = createSnippetsStore(captureSettingsDirectory('library', directory, active), (writtenDirectory) => {
     if (active() && isSameUpstream(getRequestDirectory(), writtenDirectory)) useSnippetsStore.getState().invalidateRegistry();
-  }, () => settingsTarget().directory !== null);
+  }, () => settingsTarget('library').directory !== null);
   settingsStore = { key, store, active };
   return store;
 }
 
 export function useSettingsSnippetsStore() {
-  useSettingsTarget();
+  useSettingsTarget('library');
   return getSettingsSnippetsStore();
 }

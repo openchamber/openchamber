@@ -567,7 +567,7 @@ export const useCommandsStore = create<CommandsStore>()(
         },
 
         deleteCommand: async (name: string, requestedDirectory?: string | null) => {
-          const targetActive = captureSettingsTarget();
+          const targetActive = captureSettingsTarget('opencode');
           const generation = commandsGeneration;
           try {
             const directory = resolveDirectory(requestedDirectory);

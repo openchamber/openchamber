@@ -59,14 +59,14 @@ describe('useCommandsStore', () => {
     const { selectSettingsTarget } = await import('../lib/settings/machine-target');
     const response = deferred<Response>();
     runtimeFetchImpl = () => response.promise;
-    selectSettingsTarget(null, '/workspace/project');
+    selectSettingsTarget('opencode', null, '/workspace/project');
     const deleting = useCommandsStore.getState().deleteCommand('same', '/workspace/project');
-    selectSettingsTarget(null, '/workspace/other');
+    selectSettingsTarget('opencode', null, '/workspace/other');
     useCommandsStore.setState({ selectedCommandName: 'same' });
     response.resolve(Response.json({ requiresManualRestart: true }));
     expect(await deleting).toBe(true);
     expect(useCommandsStore.getState().selectedCommandName).toBe('same');
-    selectSettingsTarget(null, null);
+    selectSettingsTarget('opencode', null, null);
   });
   beforeEach(() => {
     selectProject('/workspace/project');

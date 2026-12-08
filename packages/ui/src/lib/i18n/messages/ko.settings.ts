@@ -22,7 +22,7 @@ export const settingsDict = {
   'settings.machines.thisComputer': "이 컴퓨터",
   'settings.view.nav.machineOffline': "오프라인",
   'settings.view.nav.machinePickerHint': "{machine}의 OpenCode 설정을 편집 중입니다. 클릭하여 머신을 전환하세요.",
-  'settings.view.nav.machineScopeHint': "{machine}의 라이브러리입니다. OpenCode 옆에서 선택한 머신을 따릅니다.",
+  'settings.view.nav.libraryMachinePickerHint': "{machine}의 라이브러리를 편집 중입니다. 클릭하여 머신을 전환하세요.",
   'settings.machines.slots.label': "동시 에이전트 수",
   "settings.machines.slots.info": "여기서 동시에 작업할 수 있는 세션 수입니다. 병렬 테스트나 빌드로 이 컴퓨터가 느려지면 낮추세요.",
   'settings.machines.slots.loadFailed': "여기서 동시에 작업할 수 있는 에이전트 수를 읽지 못했습니다.",

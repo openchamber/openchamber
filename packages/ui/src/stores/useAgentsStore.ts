@@ -695,7 +695,7 @@ export const useAgentsStore = create<AgentsStore>()(
         },
 
         deleteAgent: async (name: string, scope?: AgentScope, requestedDirectory?: string | null) => {
-          const targetActive = captureSettingsTarget();
+          const targetActive = captureSettingsTarget('opencode');
           try {
             const configDirectory = resolveDirectory(requestedDirectory);
             const queryParams = configDirectory ? `?directory=${encodeURIComponent(configDirectory)}` : '';

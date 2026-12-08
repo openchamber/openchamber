@@ -313,7 +313,7 @@ export const MagicPromptsPage: React.FC = () => {
   const selectedPromptId = useMagicPromptsStore((state) => state.selectedPromptId);
   const runtimeKey = useRuntimeKey();
   const legacyDirectory = useSettingsDirectory();
-  const target = useSettingsTarget();
+  const target = useSettingsTarget('library');
   const directory = isVSCodeRuntime() ? null : target.routeDirectory;
   const settingsDirectory = isVSCodeRuntime() ? legacyDirectory : target.directory;
   const node = useNodesStore((state) => target.machine ? state.nodes.get(target.machine) : undefined);

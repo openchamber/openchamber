@@ -5,13 +5,17 @@ import { SettingsDirectoryContext } from '@/hooks/useSettingsDirectory';
 import { useI18n } from '@/lib/i18n';
 import { useNodesStore } from '@/lib/locations/nodes-store';
 import { getRuntimeKey } from '@/lib/runtime-switch';
-import { useSettingsTarget } from '@/lib/settings/machine-target';
+import { SettingsTargetAreaContext, type SettingsTargetArea, useSettingsTarget } from '@/lib/settings/machine-target';
 import { SettingsPageLayout } from './SettingsPageLayout';
 import { SettingsProjectSelector } from './SettingsProjectSelector';
 
-export function SettingsMachineTarget({ children, scope }: { children: React.ReactNode; scope: 'checkout' | 'machine' }) {
+export function SettingsMachineTarget({ area, children, scope }: { area: SettingsTargetArea; children: React.ReactNode; scope: 'checkout' | 'machine' }) {
+  return <SettingsTargetAreaContext.Provider value={area}><MachineTargetGate area={area} scope={scope}>{children}</MachineTargetGate></SettingsTargetAreaContext.Provider>;
+}
+
+function MachineTargetGate({ area, children, scope }: { area: SettingsTargetArea; children: React.ReactNode; scope: 'checkout' | 'machine' }) {
   const { t } = useI18n();
-  const target = useSettingsTarget(scope);
+  const target = useSettingsTarget(area, scope);
   const { machine } = target;
   const machineName = useNodesStore((state) => machine ? state.nodes.get(machine)?.name || machine : null);
   const { support, retry } = useMachineSettingsSupport(machine, target.available);

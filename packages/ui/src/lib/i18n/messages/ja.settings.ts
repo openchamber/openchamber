@@ -22,7 +22,7 @@ export const settingsDict = {
   'settings.machines.thisComputer': "このコンピューター",
   'settings.view.nav.machineOffline': "オフライン",
   'settings.view.nav.machinePickerHint': "{machine} の OpenCode 設定を編集中。クリックしてマシンを切り替えます。",
-  'settings.view.nav.machineScopeHint': "{machine} のライブラリ。OpenCode の横で選んだマシンに従います。",
+  'settings.view.nav.libraryMachinePickerHint': "{machine} のライブラリを編集中。クリックしてマシンを切り替えます。",
   'settings.machines.slots.label': "同時に動くエージェント",
   "settings.machines.slots.info": "ここで同時に動けるセッション数です。並列のテストやビルドでこのコンピューターが重くなるなら下げてください。",
   'settings.machines.slots.loadFailed': "ここで同時に動けるエージェント数を読み込めませんでした。",

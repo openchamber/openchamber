@@ -10,7 +10,7 @@ import { useUIStore } from '@/stores/useUIStore';
 import { accountsAvailableIn, useOpenChamberAccountStore } from '@/stores/useOpenChamberAccountStore';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useSettingsDirectory } from '@/hooks/useSettingsDirectory';
-import { useSettingsTarget } from '@/lib/settings/machine-target';
+import { settingsTargetArea, useSettingsTarget } from '@/lib/settings/machine-target';
 import { SettingsMachineTarget } from '@/components/sections/shared/SettingsMachineTarget';
 import { SettingsMachineMark, SettingsNavGroup, SettingsTargetSelectionProvider } from '@/components/sections/shared/SettingsTargetPicker';
 import { useConfirmSnippetReplacement } from '@/components/sections/snippets/useConfirmSnippetReplacement';
@@ -251,9 +251,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
   const activeProjectId = useProjectsStore((state) => state.activeProjectId);
   const legacyDirectory = useSettingsDirectory();
   const scope = settingsSlug === 'behavior' ? 'machine' : 'checkout';
-  const target = useSettingsTarget(scope);
-  const pageGroup = getSettingsPageMeta(settingsSlug)?.group;
-  const targeted = (pageGroup === 'opencode' || pageGroup === 'content') && !runtimeCtx.isVSCode;
+  const area = settingsTargetArea(getSettingsPageMeta(settingsSlug)?.group);
+  const target = useSettingsTarget(area ?? 'opencode', scope);
+  const targeted = area !== null && !runtimeCtx.isVSCode;
   const settingsDirectory = targeted ? target.routeDirectory : legacyDirectory;
   const catalogReloadRevision = useConfigStore((state) => state.catalogReloadRevision);
 
@@ -894,7 +894,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
                 .filter((entry) => entry.pages.length > 0);
 
               return visibleGroups.map(({ group, pages }, groupIndex) => (
-                <SettingsNavGroup key={group} group={group} first={groupIndex === 0} mobile={isMobile} machine={target.machine}>
+                <SettingsNavGroup key={group} group={group} first={groupIndex === 0} mobile={isMobile}>
                   {pages.map((page) => {
                     const selected = settingsSlug === page.slug && !(isMobile && mobileStage === 'nav');
                     const iconName = getSettingsNavIcon(page.slug);
@@ -940,8 +940,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
     );
   };
 
-  const withMachineTarget = (content: React.ReactNode) => targeted
-    ? <SettingsMachineTarget scope={scope}>{content}</SettingsMachineTarget> : content;
+  const withMachineTarget = (content: React.ReactNode) => targeted && area
+    ? <SettingsMachineTarget area={area} scope={scope}>{content}</SettingsMachineTarget> : content;
 
   const renderMobileStage = () => {
     if (mobileStage === 'nav') {

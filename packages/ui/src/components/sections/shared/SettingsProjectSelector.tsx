@@ -9,7 +9,7 @@ import {
 import { ProjectLabel, ProjectPickerSheet } from '@/components/chat/composer/ui/DraftTargetSelectors';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useUIStore } from '@/stores/useUIStore';
-import { SettingsTargetSelection, useSettingsTarget } from '@/lib/settings/machine-target';
+import { SettingsTargetAreaContext, SettingsTargetSelection, useSettingsTarget } from '@/lib/settings/machine-target';
 import { locationOf } from '@/lib/locations/location';
 import { useNodesStore } from '@/lib/locations/nodes-store';
 import { dropdownTriggerVariants } from '@/components/ui/dropdown-trigger';
@@ -26,7 +26,8 @@ export const SettingsProjectSelector: React.FC<{ className?: string }> = ({ clas
   const isMobile = useUIStore((state) => state.isMobile);
   const [sheetOpen, setSheetOpen] = React.useState(false);
   const sortedProjects = useProjectsInSidebarOrder(useProjectsStore((state) => state.projects));
-  const target = useSettingsTarget();
+  const area = React.useContext(SettingsTargetAreaContext);
+  const target = useSettingsTarget(area);
   const node = useNodesStore((state) => target.machine ? state.nodes.get(target.machine) : null);
   const select = React.useContext(SettingsTargetSelection);
   if (isVSCodeRuntime() || (!target.directories.length && !target.directory)) return null;
@@ -41,7 +42,7 @@ export const SettingsProjectSelector: React.FC<{ className?: string }> = ({ clas
   const activeProject = target.directory ? projects.find((p) => p.path === target.directory) ?? checkout(target.directory) : global;
   const handleSelect = (id: string) => {
     const project = projects.find((entry) => entry.id === id);
-    if (project) select?.(target.machine, project.path || null);
+    if (project) select?.(area, target.machine, project.path || null);
   };
 
   if (isMobile) {

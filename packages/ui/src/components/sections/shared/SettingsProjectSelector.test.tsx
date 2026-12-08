@@ -19,8 +19,8 @@ test('mobile picker lists every project in the sidebar order and changes only th
   const initialProjects = useProjectsStore.getState();
   const initialUI = useUIStore.getState();
   const initialDisplay = useSessionDisplayStore.getState();
-  const initialTarget = settingsTarget();
-  selectSettingsTarget(null, null);
+  const initialTarget = settingsTarget('opencode');
+  selectSettingsTarget('opencode', null, null);
   // The sidebar sorts A to Z, so the reversed stored order must come out ascending.
   useSessionDisplayStore.setState({ sidebarViewMode: 'projects', projectSortOrder: 'a-z' });
   useProjectsStore.setState({ projects: [...projects].reverse(), activeProjectId: projects[0].id });
@@ -43,19 +43,19 @@ test('mobile picker lists every project in the sidebar order and changes only th
     expect(rows[0].textContent).toBe('Project 00');
     expect(rows[54].textContent).toBe('Project 54');
     await act(async () => rows[54].click());
-    expect(settingsTarget().directory).toBe('/projects/54');
+    expect(settingsTarget('opencode').directory).toBe('/projects/54');
     expect(useProjectsStore.getState().activeProjectId).toBe('project-0');
     expect(document.querySelector('[role="dialog"]')).toBeNull();
     expect(trigger?.textContent).toBe('Project 54');
     await act(async () => {
-      selectSettingsTarget(null, null);
+      selectSettingsTarget('opencode', null, null);
       useProjectsStore.setState({ projects: [] });
     });
     expect(container.textContent).toBe('');
   } finally {
     await act(async () => root.unmount());
     useProjectsStore.setState(initialProjects);
-    selectSettingsTarget(initialTarget.machine, initialTarget.directory);
+    selectSettingsTarget('opencode', initialTarget.machine, initialTarget.directory);
     useUIStore.setState(initialUI);
     useSessionDisplayStore.setState(initialDisplay);
     for (const [key, descriptor] of previous) {

@@ -745,7 +745,7 @@ export const useSkillsStore = create<SkillsStore>()(
         },
 
         deleteSkill: async (name: string, requestedDirectory?: string | null, location?: { scope: SkillScope; source: SkillSource; installationId?: string }) => {
-          const targetActive = captureSettingsTarget();
+          const targetActive = captureSettingsTarget('library');
           try {
             const directory = resolveDirectory(requestedDirectory);
             const params = new URLSearchParams();

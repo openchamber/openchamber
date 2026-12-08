@@ -161,7 +161,7 @@ beforeEach(() => {
     return response;
   });
   switchRuntimeEndpoint({ apiBaseUrl: 'https://runtime-a.test', runtimeKey: 'runtime-a' });
-  selectSettingsTarget(null, null);
+  selectSettingsTarget('library', null, null);
 
   initialProjects = useProjectsStore.getState();
   initialUI = useUIStore.getState();
@@ -182,7 +182,7 @@ afterEach(async () => {
 const useProjects = (projects: Array<{ id: string; path: string; label?: string }>, options: { active?: string; settings?: string | null } = {}) => {
   for (const project of projects) server.projects.set(project.id, { path: project.path, stored: { kind: 'missing' } });
   useProjectsStore.setState({ projects, activeProjectId: options.active ?? projects[0]?.id ?? null });
-  selectSettingsTarget(null, options.settings ?? projects[0]?.path ?? null);
+  selectSettingsTarget('library', null, options.settings ?? projects[0]?.path ?? null);
 };
 
 const mount = async () => {
@@ -255,7 +255,7 @@ test('opens on Global and edits the project the Settings selector names, never t
 
   // A worktree registered as a project of its own keeps its own identity.
   await act(async () => {
-    selectSettingsTarget(null, '/work/parent/.worktrees/feature');
+    selectSettingsTarget('library', null, '/work/parent/.worktrees/feature');
     await flush();
   });
   expect(lastCall()).toBe('GET /api/magic-prompts?projectId=parent-wt');

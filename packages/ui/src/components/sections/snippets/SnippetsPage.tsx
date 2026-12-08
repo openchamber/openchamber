@@ -108,7 +108,7 @@ export const SnippetsPage: React.FC = () => {
 
 const SnippetEditor: React.FC<{ snippet: Snippet | null; draft: SnippetDraft | null; initial: SnippetForm }> = ({ snippet, draft, initial: initialForm }) => {
   const useSnippetsStore = useSettingsSnippetsStore();
-  const target = useSettingsTarget();
+  const target = useSettingsTarget('library');
   const { t } = useI18n();
   const {
     snippets,

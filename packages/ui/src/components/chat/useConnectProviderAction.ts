@@ -14,7 +14,7 @@ export function useConnectProviderAction(directory: string | null | undefined, c
     disabled: offline,
     onSelect() {
       if (machine && useNodesStore.getState().nodes.get(machine)?.reach !== 'online') return;
-      selectSettingsTarget(machine, null);
+      selectSettingsTarget('opencode', machine, null);
       const ui = useUIStore.getState();
       ui.setSettingsProvidersConnectRequested(true);
       ui.setSettingsPage('providers');

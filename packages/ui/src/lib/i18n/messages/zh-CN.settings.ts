@@ -22,7 +22,7 @@ export const settingsDict = {
   'settings.machines.thisComputer': "此计算机",
   'settings.view.nav.machineOffline': "离线",
   'settings.view.nav.machinePickerHint': "正在编辑 {machine} 上的 OpenCode 设置。点击切换机器。",
-  'settings.view.nav.machineScopeHint': "{machine} 上的资料库。跟随 OpenCode 旁选择的机器。",
+  'settings.view.nav.libraryMachinePickerHint': "正在编辑 {machine} 上的资料库。点击切换机器。",
   'settings.machines.slots.label': "同时运行的智能体",
   "settings.machines.slots.info": "这里同时能运行多少个会话。如果并行的测试或构建让这台电脑变慢，就调低它。",
   'settings.machines.slots.loadFailed': "无法读取这里同时能运行多少个智能体。",

@@ -9,7 +9,7 @@ export function useCatalogPageStore(): typeof useSkillsCatalogStore {
   const directory = useContext(SettingsDirectoryContext);
   return useMemo(() => {
     if (directory === undefined) return useSkillsCatalogStore;
-    return createSkillsCatalogStore(captureSettingsDirectory(directory), true);
+    return createSkillsCatalogStore(captureSettingsDirectory('library', directory), true);
   }, [directory]);
 }
 export function useCatalogStore<T>(select: Parameters<typeof useSkillsCatalogStore<T>>[0]) {

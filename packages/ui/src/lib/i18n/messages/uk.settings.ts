@@ -22,7 +22,7 @@ export const settingsDict = {
   'settings.machines.thisComputer': "Цей комп’ютер",
   'settings.view.nav.machineOffline': "офлайн",
   'settings.view.nav.machinePickerHint': "Налаштування OpenCode на {machine}. Натисніть, щоб змінити машину.",
-  'settings.view.nav.machineScopeHint': "Бібліотека на {machine}. Слідує за машиною, вибраною біля OpenCode.",
+  'settings.view.nav.libraryMachinePickerHint': "Бібліотека на {machine}. Натисніть, щоб змінити машину.",
   'settings.machines.slots.label': "Агентів одночасно",
   "settings.machines.slots.info": "Скільки сесій може працювати тут одночасно. Зменште, якщо паралельні тести чи збірки гальмують цей комп'ютер.",
   'settings.machines.slots.loadFailed': "Не вдалося прочитати, скільки агентів може працювати тут одночасно.",

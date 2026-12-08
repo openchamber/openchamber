@@ -45,9 +45,9 @@ type WebSearchStore = {
   removeKey: (providerId: string) => Promise<boolean>;
 };
 
-const currentDirectory = (): string | null => isVSCodeRuntime() ? opencodeClient.getDirectory() ?? null : settingsTarget().routeDirectory;
+const currentDirectory = (): string | null => isVSCodeRuntime() ? opencodeClient.getDirectory() ?? null : settingsTarget('opencode').routeDirectory;
 
-export const getWebSearchScopeKey = (): string => JSON.stringify([getRuntimeKey(), currentDirectory(), isVSCodeRuntime() || settingsTarget().available]);
+export const getWebSearchScopeKey = (): string => JSON.stringify([getRuntimeKey(), currentDirectory(), isVSCodeRuntime() || settingsTarget('opencode').available]);
 
 let readGeneration = 0;
 let selectionRevision = 0;
@@ -60,7 +60,7 @@ const remoteChoiceSchema = sourceBodySchema.extend({ selection: z.union([z.liter
 
 const readChoice = async (directory: string | null) => {
   const remote = nodeIdOfLocation(directory) !== null;
-  const machineOnly = !isVSCodeRuntime() && settingsTarget().directory === null;
+  const machineOnly = !isVSCodeRuntime() && settingsTarget('opencode').directory === null;
   const response = await runtimeFetch('/api/config/websearch', {
     query: { directory: directory || undefined, scope: machineOnly ? 'machine' : undefined, view: remote ? 'selection' : undefined },
   });
@@ -142,7 +142,7 @@ export const useWebSearchStore = create<WebSearchStore>()((set, get) => ({
          method: 'PUT',
         query: {
           directory: current.snapshot.directory || undefined,
-          scope: !isVSCodeRuntime() && settingsTarget().directory === null ? 'machine' : undefined,
+          scope: !isVSCodeRuntime() && settingsTarget('opencode').directory === null ? 'machine' : undefined,
         },
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify({ selection: webSearchSelectionToConfig(selection) }),

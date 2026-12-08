@@ -208,7 +208,7 @@ function mcpMutations(
   async function write(change: McpWrite, directory?: string | null): Promise<McpMutationResult> {
     const runtimeActive = captureRuntimeInstance();
     const { action } = change;
-    const targetActive = captureSettingsTarget();
+    const targetActive = captureSettingsTarget('opencode');
     try {
       const body = action === 'delete' ? undefined : buildMcpBody(change.config);
       const configDirectory = resolveDirectory(directory);
