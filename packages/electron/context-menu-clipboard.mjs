@@ -1,5 +1,5 @@
 export const createCopyLinkMenuHook = ({ clipboard, ClipboardItem, onError }) => (defaultActions, properties) => {
-  // external: https://github.com/sindresorhus/electron-context-menu/tree/v4.1.2 defaultActions.copyLink returns the existing item, so replace only its handler.
+  // external: https://github.com/sindresorhus/electron-context-menu/tree/v5.1.0 defaultActions.copyLink returns the existing item, so replace only its handler.
   defaultActions.copyLink().click = async () => {
     try {
       await clipboard.write([
@@ -16,4 +16,11 @@ export const createCopyLinkMenuHook = ({ clipboard, ClipboardItem, onError }) =>
     }
   };
   return [];
+};
+
+export const contextMenuItems = {
+  showSaveImageAs: true,
+  showCopyImage: true,
+  showCopyLink: true,
+  showFileUrlItems: true,
 };

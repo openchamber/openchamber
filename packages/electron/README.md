@@ -192,10 +192,11 @@ identify app documents because DevTools can have no `hostWebContents`.
 
 Native Copy link uses `context-menu-clipboard.mjs` to write URL text and bookmark
 metadata together through Electron's `ClipboardItem` API. `electron-context-menu`
-4.1.2 still uses the old object-shaped clipboard write. Inside its `prepend` hook,
+5.1.0 writes the same item but shows an error dialog when the write fails. Inside its `prepend` hook,
 `defaultActions.copyLink()` returns the existing item, so replacing that item's
 handler preserves menu order, visibility and live translations. Copy failures are
-logged without clipboard data.
+logged without clipboard data. `showFileUrlItems` keeps Copy Link on `file://`
+links, which the library hides by default since 5.0.
 
 Linux exposes a second clipboard, PRIMARY, that the web Clipboard API cannot
 reach. The local-page preload bridge publishes `clipboard.selection` only on

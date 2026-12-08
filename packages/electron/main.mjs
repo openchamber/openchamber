@@ -129,7 +129,7 @@ import {
 } from './quake-mode.mjs';
 import { createContextMenuLabels, menuLabel, normalizeMenuLocale, roleMenuItem } from './menu-locales.mjs';
 import { menuAccelerator, normalizeMenuShortcuts } from './menu-shortcuts.mjs';
-import { createCopyLinkMenuHook } from './context-menu-clipboard.mjs';
+import { contextMenuItems, createCopyLinkMenuHook } from './context-menu-clipboard.mjs';
 import { createCopyMenuAction } from './menu-copy-action.mjs';
 import {
   CANARY_MIRROR_UPDATER_FEED,
@@ -4905,9 +4905,7 @@ contextMenu({
     onError: () => log.warn('[context-menu] Failed to copy link to clipboard'),
   }),
   showInspectElement: isDev,
-  showSaveImageAs: true,
-  showCopyImage: true,
-  showCopyLink: true,
+  ...contextMenuItems,
 });
 
 app.on('web-contents-created', (_event, contents) => {

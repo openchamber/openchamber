@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { app, BrowserWindow, clipboard, ClipboardItem } from 'electron';
 import contextMenu from 'electron-context-menu';
-import { createCopyLinkMenuHook } from '../context-menu-clipboard.mjs';
+import { contextMenuItems, createCopyLinkMenuHook } from '../context-menu-clipboard.mjs';
 import { createContextMenuLabels } from '../menu-locales.mjs';
 
 const profile = mkdtempSync(path.join(os.tmpdir(), 'openchamber-copy-link-'));
@@ -40,9 +40,7 @@ const run = async () => {
       window: win,
       labels,
       showInspectElement: true,
-      showSaveImageAs: true,
-      showCopyImage: true,
-      showCopyLink: true,
+      ...contextMenuItems,
       onShow() { nextMenu.resolve(this); },
     };
     let dispose = contextMenu(options);
