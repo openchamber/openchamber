@@ -41,7 +41,7 @@ function useMachineName() {
 function MachineLabel({ machine, name }: { machine: string | null; name: string }) {
   return (
     <>
-      <Icon name={machine ? 'server' : 'computer'} className="size-3.5 shrink-0" />
+      <Icon name={machine ? 'server' : 'computer'} className="size-3 shrink-0" />
       <span dir="auto" className="truncate">{name}</span>
     </>
   );
@@ -68,11 +68,11 @@ function SettingsMachinePicker({ machine }: { machine: string | null }) {
         <TooltipTrigger asChild>
           <DropdownMenuTrigger asChild>
             <button type="button" aria-label={`${t('desktopHostSwitcher.title')}: ${name(machine)}`} className={cn(
-              'oc-row-icon-button after:top-auto! after:bottom-0! -my-0.5 -me-1 inline-flex min-w-0 items-center gap-1 rounded-md px-1 py-0.5 normal-case tracking-normal font-normal text-muted-foreground outline-hidden',
+              'oc-row-icon-button after:absolute after:top-auto! after:bottom-0! -my-0.5 -me-1 inline-flex min-w-0 items-center gap-1 rounded-md px-1 py-0.5 normal-case tracking-normal font-normal text-muted-foreground outline-hidden',
               'hover:bg-interactive-hover hover:text-foreground focus-visible:bg-interactive-hover focus-visible:text-foreground data-[popup-open]:bg-interactive-hover data-[popup-open]:text-foreground',
             )}>
               <MachineLabel machine={machine} name={name(machine)} />
-              <Icon name="arrow-down-s" className="size-3 shrink-0" />
+              <Icon name="arrow-down-s" className="-ms-0.5 size-3 shrink-0" />
             </button>
           </DropdownMenuTrigger>
         </TooltipTrigger>
@@ -102,8 +102,9 @@ function SettingsMachineScope({ machine }: { machine: string | null }) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <span className="inline-flex min-w-0 items-center gap-1 normal-case tracking-normal font-normal">
+        <span className="-me-1 inline-flex min-w-0 items-center gap-1 px-1 normal-case tracking-normal font-normal">
           <MachineLabel machine={machine} name={name} />
+          <Icon name="arrow-down-s" className="invisible -ms-0.5 size-3 shrink-0" />
         </span>
       </TooltipTrigger>
       <TooltipContent side="top" sideOffset={6}>{name}</TooltipContent>
@@ -123,11 +124,17 @@ export function SettingsNavGroup({ group, first, mobile, machine, children }: {
         mobile ? 'typography-micro font-semibold uppercase tracking-wide' : 'typography-ui-label font-medium',
         first ? 'pt-1' : 'pt-4 sm:pt-3',
       )}>
-        <span className="shrink-0">{t(`settings.view.nav.group.${group}`)}</span>
+        {scoped ? (
+          // Both scoped headers reserve the wider of the two labels, so the machine names below each other get the same room and line up.
+          <span className="grid shrink-0">
+            <span className="col-start-1 row-start-1">{t(`settings.view.nav.group.${group}`)}</span>
+            <span className="invisible col-start-1 row-start-1" aria-hidden>{t(`settings.view.nav.group.${group === 'opencode' ? 'content' : 'opencode'}`)}</span>
+          </span>
+        ) : <span className="shrink-0">{t(`settings.view.nav.group.${group}`)}</span>}
         {scoped && group === 'opencode' && <SettingsMachinePicker machine={machine} />}
         {scoped && group === 'content' && <SettingsMachineScope machine={machine} />}
       </div>
-      <div className={cn('space-y-0.5', scoped && machine && 'border-s border-edge-strong')}>{children}</div>
+      <div className="space-y-0.5">{children}</div>
     </div>
   );
 }
