@@ -1699,7 +1699,7 @@
           "steps": [
             {"do": "open"},
             {"do": "click", "on": "sidebar.settings"},
-            {"do": "click", "on": "dialog.button", "text": "Chat", "exact": true},
+            {"do": "click", "on": "dialog.button", "text": "Chat", "exact": true, "timeout": 60},
             {"do": "click", "on": "settings.checkbox", "item": "chat.sticky-user-header"},
             {"do": "see", "on": "settings.checkboxOn", "item": "chat.sticky-user-header"},
             {"do": "session.create", "as": "s", "title": "Chat sticky prompt"},

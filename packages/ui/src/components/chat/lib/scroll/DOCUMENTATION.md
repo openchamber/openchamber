@@ -158,7 +158,7 @@ server's, mounts its list before the unread turn arrives, and the entry finds
 nothing. The hook then keeps the entry open (`lateUnreadRef`) and takes the
 same target from the first data change that offers one
 (`takeLateUnreadTarget`), also over a remembered position the stale rows
-offered first. A gesture, a running turn, a send, a message link, a
+offered first. A gesture, a running turn, a send, a jump to the end, a message link, a
 waiting page's reveal or another session ends that wait, so a reply the reader
 watched arrive never moves them: it can only land a reader who opened the
 session and touched nothing. The turn a working session is still running is
