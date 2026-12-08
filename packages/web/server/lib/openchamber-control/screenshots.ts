@@ -2,6 +2,7 @@ import path from 'node:path';
 import fsPromises from 'node:fs/promises';
 import { z } from 'zod';
 import { readToolEnvelope } from './tool-envelope.js';
+import { stageProjectFile } from '../node-self/project-files-disk.js';
 
 export const SCREENSHOT_DIRECTORY = path.join('.openchamber', 'screenshots');
 
@@ -30,6 +31,7 @@ export interface ScreenshotRequest {
   base64: unknown;
   mime?: unknown;
   label?: unknown;
+  machineSessionDirectory?: string | undefined;
   now?: Date;
   fs?: Pick<typeof fsPromises, 'mkdir' | 'writeFile'>;
 }
@@ -41,6 +43,7 @@ export const writeScreenshot = async ({
   base64,
   mime = 'image/jpeg',
   label,
+  machineSessionDirectory,
   now = new Date(),
   fs = fsPromises,
 }: ScreenshotRequest) => {
@@ -58,8 +61,18 @@ export const writeScreenshot = async ({
   );
   const absolutePath = path.join(directory, relativePath);
 
-  await fs.mkdir(path.dirname(absolutePath), { recursive: true });
-  await fs.writeFile(absolutePath, Buffer.from(base64, 'base64'));
+  const bytes = Buffer.from(base64, 'base64');
+  if (machineSessionDirectory !== undefined) {
+    const root = await fsPromises.realpath(machineSessionDirectory);
+    const target = await fsPromises.realpath(directory);
+    const relative = path.relative(root, target);
+    if (path.isAbsolute(relative) || relative === '..' || relative.startsWith(`..${path.sep}`)) throw new Error('The capture must stay inside the session folder');
+    const stored = await stageProjectFile(root, path.join(relative, relativePath).split(path.sep).join('/'), [], bytes, 0o600, false);
+    if (stored !== 'written') throw new Error('The capture file already exists');
+  } else {
+    await fs.mkdir(path.dirname(absolutePath), { recursive: true });
+    await fs.writeFile(absolutePath, bytes);
+  }
 
   return { path: relativePath.split(path.sep).join('/'), absolutePath };
 };

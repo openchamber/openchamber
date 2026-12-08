@@ -1,4 +1,5 @@
 import type { BrowserControlRequest } from './broker.js';
+import { acceptsToolViewEvent } from '../nodes/tool-view.js';
 import { createPreferredBrowserClient, type BrowserEventClient } from './preferred-client.js';
 
 export type BrowserClientEvent =
@@ -18,7 +19,7 @@ export const createBrowserClientEvents = <Client extends BrowserEventClient>({ c
   const send = (event: BrowserClientEvent, accepts: (client: Client) => boolean): number => {
     let delivered = 0;
     for (const client of clients) {
-      if (!accepts(client)) continue;
+      if (!accepts(client) || !acceptsToolViewEvent(client, event)) continue;
       try {
         writeEvent(client, event);
         delivered += 1;

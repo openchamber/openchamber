@@ -1,6 +1,7 @@
 import { getRuntimeUrlResolver } from './runtime-url';
 import { notificationPropertiesSchema } from './notifications/notificationShapes';
 import { runtimeFetch } from './runtime-fetch';
+import { readControlEvents } from './readControlEvents';
 import { useAuthSessionStore, waitForAuthSession } from './runtime-auth-expiry';
 import { getRuntimeExtraHeadersSync } from './runtime-auth';
 import { isCapacitorApp } from './platform';
@@ -60,6 +61,7 @@ const fileOpenRequestSchema = z.object({
 type FileOpenRequestEvent = { type: 'file-open-request' } & z.infer<typeof fileOpenRequestSchema>;
 
 const planOpenRequestSchema = z.object({
+  nodePlan: z.object({ raw: z.string().nullable() }).optional(),
   projectId: z.string().min(1),
   planId: z.string().min(1),
   title: z.string(),
@@ -301,37 +303,12 @@ const connectFetchStream = (canControlBrowser: boolean) => {
         await response.body?.cancel();
         throw new Error(`OpenChamber events returned ${response.status}`);
       }
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let pending = '';
-      let data: string[] = [];
       resetHeartbeatTimer();
-      try {
-        while (!controller.signal.aborted) {
-          const { value, done } = await reader.read();
-          if (done) break;
-          pending += decoder.decode(value, { stream: true });
-          let newline = pending.indexOf('\n');
-          while (newline !== -1) {
-            const line = pending.slice(0, newline).replace(/\r$/, '');
-            pending = pending.slice(newline + 1);
-            if (line === '') {
-              if (data.length && !controller.signal.aborted) {
-                resetHeartbeatTimer();
-                const envelope = parseEnvelope(data.join('\n'));
-                if (envelope) dispatchFromEnvelope(envelope);
-              }
-              data = [];
-            } else if (line === 'data' || line.startsWith('data:')) {
-              data.push(line === 'data' ? '' : line.slice(5).replace(/^ /, ''));
-            }
-            newline = pending.indexOf('\n');
-          }
-        }
-      } finally {
-        if (!controller.signal.aborted) await reader.cancel();
-        reader.releaseLock();
-      }
+      await readControlEvents(response.body, controller.signal, (data) => {
+        resetHeartbeatTimer();
+        const envelope = parseEnvelope(data);
+        if (envelope) dispatchFromEnvelope(envelope);
+      });
     } catch {
       // A failed or ended stream follows the same reconnect path as EventSource.
     }
@@ -378,6 +355,8 @@ const getEventProperties = (properties: unknown): Record<string, unknown> | null
 };
 
 const guestServiceEventSchema = z.object({ guestId: z.string().min(1), topic: z.string().min(1), data: z.json() });
+
+export const dispatchToolViewEvent = (envelope: { type: string; properties: unknown }) => dispatchFromEnvelope(envelope);
 
 const dispatchFromEnvelope = (envelope: { type: string; properties: unknown }) => {
   if (envelope.type === 'openchamber:terminal-sessions-changed') {

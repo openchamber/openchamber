@@ -43,6 +43,7 @@ export interface UpstreamPolicy {
   logTag: string;
   name(id: string): string;
   isKnown(id: string): Promise<boolean>;
+  eventStreamGuard?: (path: string) => (() => boolean) | undefined;
   notFound: UpstreamFailure;
   describeFailure<Failure>(error: Failure): UpstreamFailure;
   isStaleStream<Failure>(error: Failure): boolean;

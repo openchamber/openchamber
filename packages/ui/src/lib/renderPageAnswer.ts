@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import type { JsonValue } from '@/lib/opencode/model';
+import { useSessionUIStore } from '@/sync/session-ui-store';
 import { runtimeFetch } from './runtime-fetch';
 
 const errorSchema = z.object({ error: z.string().min(1) }).catch({ error: '' });
@@ -9,6 +10,7 @@ export async function answerRenderedPage(input: {
     callId: string;
 } & ({ summary: string; data: JsonValue } | { notDrawn: string[] } | { declined: true })): Promise<void> {
     const response = await runtimeFetch('/api/openchamber/render/answer', {
+        directory: useSessionUIStore.getState().getDirectoryForSession(input.sessionId),
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(input),

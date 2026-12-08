@@ -907,12 +907,12 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
 
     if (action === 'browser.capture') {
       const directory = asNonEmptyString(input.directory) || asNonEmptyString(contextDirectory);
-      if (!directory) {
-        throw new OpenChamberControlError('directory is required to save a screenshot', 400);
-      }
-      const isCapture = (value: unknown): value is { base64?: unknown; mime?: unknown; url?: unknown; title?: unknown; viewport?: unknown; width?: unknown; height?: unknown } => Boolean(value) && typeof value === 'object';
-      const capture = isCapture(result) ? result : {};
+      if (!directory) throw new OpenChamberControlError('directory is required to save a screenshot', 400);
+      const capture = isRecord(result) ? result : {};
+      const machineCapture = capture.machineCapture === true;
+      if (machineCapture && !contextDirectory) throw new OpenChamberControlError('A capture needs the session folder', 400);
       const saved = await writeScreenshot({
+        machineSessionDirectory: machineCapture ? asNonEmptyString(contextDirectory) ?? undefined : undefined,
         directory,
         base64: capture.base64,
         mime: capture.mime,

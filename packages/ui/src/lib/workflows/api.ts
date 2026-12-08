@@ -1,6 +1,8 @@
 import { z } from 'zod';
 
 import { runtimeFetch } from '@/lib/runtime-fetch';
+import { useSessionUIStore } from '@/sync/session-ui-store';
+import { machinePathOf, nodeDirectoryKey, nodeIdOfLocation } from '@/lib/locations/location';
 import { workflowArgsSpecSchema, type WorkflowArgs } from './args';
 import {
   workflowAgentDetailSchema,
@@ -21,17 +23,29 @@ const failure = async (response: Response, fallback: string): Promise<Error> => 
 };
 
 export async function fetchWorkflowRuns(sessionId: string): Promise<WorkflowRun[]> {
-  const response = await runtimeFetch('/api/openchamber/workflows', { query: { sessionId } });
+  const directory = useSessionUIStore.getState().getDirectoryForSession(sessionId);
+  const response = await runtimeFetch('/api/openchamber/workflows', { directory, query: { sessionId } });
   if (!response.ok) throw await failure(response, 'Could not read workflow runs');
-  return workflowRunListSchema.parse(await response.json()).runs;
+  const { runs } = workflowRunListSchema.parse(await response.json());
+  const node = nodeIdOfLocation(directory);
+  return node ? runs.filter((run) => run.parentSessionId === sessionId).map((run) => machineWorkflowRun(node, run)) : runs;
 }
 
+export const machineWorkflowRun = (node: string, run: WorkflowRun): WorkflowRun => ({
+  ...run, directory: nodeDirectoryKey(node, run.directory),
+  agents: run.agents.map((agent) => agent.directory ? { ...agent, directory: nodeDirectoryKey(node, agent.directory) } : agent),
+});
+
 export async function fetchProjectWorkflowRuns(directories: readonly string[]): Promise<WorkflowRun[]> {
+  const directory = directories[0];
+  const node = nodeIdOfLocation(directory);
+  if (directories.some((path) => nodeIdOfLocation(path) !== node)) throw new Error('A workflow project must belong to one machine.');
   const query = new URLSearchParams();
-  for (const directory of directories) query.append('directory', directory);
-  const response = await runtimeFetch(`/api/openchamber/workflows?${query.toString()}`);
+  for (const path of directories) query.append('directory', path);
+  const response = await runtimeFetch(`/api/openchamber/workflows?${query.toString()}`, { directory });
   if (!response.ok) throw await failure(response, 'Could not read workflow runs');
-  return workflowRunListSchema.parse(await response.json()).runs;
+  const { runs } = workflowRunListSchema.parse(await response.json());
+  return node ? runs.map((run) => machineWorkflowRun(node, run)) : runs;
 }
 
 const savedTriggerSchema = z.union([
@@ -139,35 +153,40 @@ export async function startSavedWorkflow(input: { directory: string; scriptDirec
 
 const rerunSchema = z.object({ runId: z.string().min(1), sessionId: z.string().min(1).nullable() });
 
-export async function rerunWorkflowRun(runId: string, input: { scriptDirectory: string | null; args?: WorkflowArgs | undefined }): Promise<z.infer<typeof rerunSchema>> {
-  const response = await runtimeFetch(`/api/openchamber/workflows/${encodeURIComponent(runId)}/rerun`, {
+const scriptPath = (directory: string, path?: string | null) =>
+  path && nodeIdOfLocation(directory) === nodeIdOfLocation(path) ? machinePathOf(path) : undefined;
+
+export async function rerunWorkflowRun(run: WorkflowRun, input: { scriptDirectory: string | null; args?: WorkflowArgs | undefined }): Promise<z.infer<typeof rerunSchema>> {
+  const response = await runtimeFetch(`/api/openchamber/workflows/${encodeURIComponent(run.id)}/rerun`, {
+    directory: run.directory,
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ scriptDirectory: input.scriptDirectory ?? undefined, args: input.args }),
+    body: JSON.stringify({ scriptDirectory: scriptPath(run.directory, input.scriptDirectory), args: input.args }),
   });
   if (!response.ok) throw await failure(response, 'Could not run the workflow again');
   return rerunSchema.parse(await response.json());
 }
 
-export async function fetchWorkflowRunDetail(runId: string, scriptDirectory?: string | null): Promise<WorkflowRunDetail> {
-  const response = await runtimeFetch(`/api/openchamber/workflows/${encodeURIComponent(runId)}`, scriptDirectory ? { query: { scriptDirectory } } : undefined);
+export async function fetchWorkflowRunDetail(run: Pick<WorkflowRun, 'id' | 'directory'>, scriptDirectory?: string | null): Promise<WorkflowRunDetail> {
+  const response = await runtimeFetch(`/api/openchamber/workflows/${encodeURIComponent(run.id)}`, { directory: run.directory, query: { scriptDirectory: scriptPath(run.directory, scriptDirectory) } });
   if (!response.ok) throw await failure(response, 'Could not read the workflow run');
   return workflowRunDetailSchema.parse(await response.json());
 }
 
-export async function fetchWorkflowAgentDetail(runId: string, key: string): Promise<WorkflowAgentDetail> {
-  const response = await runtimeFetch(`/api/openchamber/workflows/${encodeURIComponent(runId)}/agents/${encodeURIComponent(key)}`);
+export async function fetchWorkflowAgentDetail(run: Pick<WorkflowRun, 'id' | 'directory'>, key: string): Promise<WorkflowAgentDetail> {
+  const response = await runtimeFetch(`/api/openchamber/workflows/${encodeURIComponent(run.id)}/agents/${encodeURIComponent(key)}`, { directory: run.directory });
   if (!response.ok) throw await failure(response, 'Could not read the workflow agent');
   return workflowAgentDetailSchema.parse(await response.json());
 }
 
-export async function deleteWorkflowRun(runId: string): Promise<void> {
-  const response = await runtimeFetch(`/api/openchamber/workflows/${encodeURIComponent(runId)}`, { method: 'DELETE' });
+export async function deleteWorkflowRun(run: WorkflowRun): Promise<void> {
+  const response = await runtimeFetch(`/api/openchamber/workflows/${encodeURIComponent(run.id)}`, { method: 'DELETE', directory: run.directory });
   if (!response.ok) throw await failure(response, 'Could not delete the workflow run');
 }
 
-export async function answerWorkflowQuestion(runId: string, answer: { key: string; choice: string | null; note: string }): Promise<void> {
-  const response = await runtimeFetch(`/api/openchamber/workflows/${encodeURIComponent(runId)}/answer`, {
+export async function answerWorkflowQuestion(run: WorkflowRun, answer: { key: string; choice: string | null; note: string }): Promise<void> {
+  const response = await runtimeFetch(`/api/openchamber/workflows/${encodeURIComponent(run.id)}/answer`, {
+    directory: run.directory,
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(answer),
@@ -175,8 +194,9 @@ export async function answerWorkflowQuestion(runId: string, answer: { key: strin
   if (!response.ok) throw await failure(response, 'The workflow did not take the answer');
 }
 
-export async function sendWorkflowRunAction(runId: string, action: WorkflowRunAction): Promise<void> {
-  const response = await runtimeFetch(`/api/openchamber/workflows/${encodeURIComponent(runId)}/${action}`, {
+export async function sendWorkflowRunAction(run: WorkflowRun, action: WorkflowRunAction): Promise<void> {
+  const response = await runtimeFetch(`/api/openchamber/workflows/${encodeURIComponent(run.id)}/${action}`, {
+    directory: run.directory,
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: '{}',

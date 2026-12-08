@@ -1,7 +1,8 @@
 import { asNonEmptyString } from '../shared/guards.js';
 import { randomUUID } from 'node:crypto';
 import { controlErrorFields } from '../openchamber-control/error.js';
-import { isOwnOriginRequest, markOwnOriginClient } from '../upstreams/own-origin.js';
+import { hubServerIdOfRequest, wantsOwnState, markOwnOriginClient } from '../upstreams/own-origin.js';
+import { registerToolView } from '../nodes/tool-view.js';
 import type { ControlErrorFields } from '../openchamber-control/error.js';
 import type { Application, Request, Response } from '../shared/http-contracts.js';
 import type { createScheduledTasksRuntime } from './runtime.js';
@@ -215,8 +216,17 @@ export const registerScheduledTaskRoutes = (app: Application, dependencies: Sche
     }
   });
 
-  app.get('/api/openchamber/events', (req, res) => {
+  app.get(['/api/openchamber/events', '/api/openchamber/sessions/:toolSession/tool-events'], async (req, res) => {
     const client: ScheduledTaskEventClient = res;
+    if (await wantsOwnState(req)) markOwnOriginClient(res);
+    if (req.params.toolSession !== undefined) {
+      const id = asNonEmptyString(req.params.toolSession);
+      const hub = hubServerIdOfRequest(req);
+      if (!hub || !id || !/^ses_[A-Za-z0-9]{8,64}$/.test(id)) {
+        return res.status(403).json({ error: 'A tool view needs a paired hub and a session.' });
+      }
+      req.once('close', registerToolView(client, id, hub));
+    }
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
     res.setHeader('Connection', 'keep-alive');
@@ -225,7 +235,6 @@ export const registerScheduledTaskRoutes = (app: Application, dependencies: Sche
 
     client.openchamberBrowserCapable = req.query?.browser === '1';
     client.openchamberConnectionId = randomUUID();
-    if (isOwnOriginRequest(req)) markOwnOriginClient(res);
 
     const clients = getOpenChamberEventClients();
     clients.add(res);

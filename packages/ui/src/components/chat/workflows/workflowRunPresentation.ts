@@ -7,7 +7,7 @@ import type { I18nKey } from '@/lib/i18n/messages/en';
 import type { Message } from '@/lib/opencode/model';
 import { findSessionModelKey } from '@/lib/routing/contextWindowLimits';
 import { sendWorkflowRunAction, type WorkflowRunAction } from '@/lib/workflows/api';
-import type { WorkflowAgent, WorkflowAgentState, WorkflowRunState } from '@/lib/workflows/model';
+import type { WorkflowAgent, WorkflowAgentState, WorkflowRun, WorkflowRunState } from '@/lib/workflows/model';
 import { normalizePath } from '@/lib/pathNormalization';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { subscribeDirectorySessionMessages, type ChildStoreManager } from '@/sync/child-store';
@@ -113,15 +113,16 @@ export const useWorkflowAgentModel = (agent: WorkflowAgent, runDirectory: string
 
 type WorkflowRunActions = {
   pending: string | null;
-  act: (runId: string, action: WorkflowRunAction) => void;
+  act: (run: WorkflowRun, action: WorkflowRunAction) => void;
 };
 
 export const useWorkflowRunAction = (): WorkflowRunActions => {
   const { t } = useI18n();
   const [pending, setPending] = React.useState<string | null>(null);
-  const act = React.useCallback((runId: string, action: WorkflowRunAction) => {
+  const act = React.useCallback((run: WorkflowRun, action: WorkflowRunAction) => {
+    const runId = run.id;
     setPending(runId);
-    void sendWorkflowRunAction(runId, action)
+    void sendWorkflowRunAction(run, action)
       .catch((error: Error) => {
         toast.error(t('chat.workflow.actionFailed'), { description: error.message });
       })

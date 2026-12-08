@@ -483,7 +483,7 @@ const WebviewBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tab
 
   const stageUpload = React.useCallback((ticket: UploadTicket): Promise<string[]> => stageBrowserUpload(ticket, (files) => (
     invokeDesktopCommand<{ paths: string[] }>('desktop_browser_stage_upload', { files }).then((reply) => reply.paths)
-  )), []);
+  ), tabsDirectory), [tabsDirectory]);
 
   const performControlAction = React.useCallback(async (
     action: string,

@@ -92,11 +92,11 @@ export const WorkStatusWorkflowsSection: React.FC<Props> = ({ sessionId, directo
                 ariaLabel={[t('chat.workStatus.workflow.openRun', { name: run.name }), t(look.labelKey)].join('. ')}
                 value={run.state === 'awaiting-approval' ? (
                   <>
-                    <WorkStatusRowAction tone="info" disabled={busy} onClick={() => act(run.id, 'approve')}>{t('chat.workflow.action.run')}</WorkStatusRowAction>
-                    <WorkStatusRowAction disabled={busy} onClick={() => act(run.id, 'decline')}>{t('chat.workflow.action.decline')}</WorkStatusRowAction>
+                    <WorkStatusRowAction tone="info" disabled={busy} onClick={() => act(run, 'approve')}>{t('chat.workflow.action.run')}</WorkStatusRowAction>
+                    <WorkStatusRowAction disabled={busy} onClick={() => act(run, 'decline')}>{t('chat.workflow.action.decline')}</WorkStatusRowAction>
                   </>
                 ) : canResumeWorkflowRun(run) ? (
-                  <WorkStatusRowAction disabled={busy} onClick={() => act(run.id, 'resume')}>{t('chat.workflow.action.resume')}</WorkStatusRowAction>
+                  <WorkStatusRowAction disabled={busy} onClick={() => act(run, 'resume')}>{t('chat.workflow.action.resume')}</WorkStatusRowAction>
                 ) : run.state === 'waiting' ? (
                   <WorkStatusValue tone="warning">{t(look.labelKey)}</WorkStatusValue>
                 ) : progress ? (
@@ -122,16 +122,16 @@ export const WorkStatusWorkflowsSection: React.FC<Props> = ({ sessionId, directo
     if (run.state === 'awaiting-approval') {
       return (
         <>
-          <WorkStatusRowAction tone="info" disabled={busy} onClick={() => act(run.id, 'approve')}>{t('chat.workflow.action.run')}</WorkStatusRowAction>
-          <WorkStatusRowAction disabled={busy} onClick={() => act(run.id, 'decline')}>{t('chat.workflow.action.decline')}</WorkStatusRowAction>
+          <WorkStatusRowAction tone="info" disabled={busy} onClick={() => act(run, 'approve')}>{t('chat.workflow.action.run')}</WorkStatusRowAction>
+          <WorkStatusRowAction disabled={busy} onClick={() => act(run, 'decline')}>{t('chat.workflow.action.decline')}</WorkStatusRowAction>
         </>
       );
     }
     if (run.state === 'running' || run.state === 'waiting') {
-      return <WorkStatusRowAction disabled={busy} onClick={() => act(run.id, 'stop')}>{t('chat.workflow.action.stop')}</WorkStatusRowAction>;
+      return <WorkStatusRowAction disabled={busy} onClick={() => act(run, 'stop')}>{t('chat.workflow.action.stop')}</WorkStatusRowAction>;
     }
     if (canResumeWorkflowRun(run)) {
-      return <WorkStatusRowAction disabled={busy} onClick={() => act(run.id, 'resume')}>{t('chat.workflow.action.resume')}</WorkStatusRowAction>;
+      return <WorkStatusRowAction disabled={busy} onClick={() => act(run, 'resume')}>{t('chat.workflow.action.resume')}</WorkStatusRowAction>;
     }
     return null;
   };

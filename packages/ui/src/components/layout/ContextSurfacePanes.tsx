@@ -13,6 +13,7 @@ import { useDraftRemoteTarget } from '@/lib/locations/useDraftRemoteTarget';
 import { panelContentDirectory } from '@/lib/spaces/space-creation-requests';
 import { SpacePreparing } from '@/components/session/spaces/SpacePreparing';
 import { resolvePlanRequestOwner, useProjectContextOwner } from '@/hooks/useProjectContextOwner';
+import { useViewedNodePlan } from '@/lib/viewedNodePlan';
 import { browserPanelKey, useFieldDictationStore, useFieldPanelOpen } from '@/lib/dictation/fieldDictation';
 import { knowledgePanelKey } from '@/hooks/useKnowledgeDraft';
 import { useSessionUIStore } from '@/sync/session-ui-store';
@@ -175,6 +176,11 @@ export const ContextSurfacePanes: React.FC = () => {
   }), [effectiveDirectory, openContextFile]);
   React.useEffect(() => subscribeOpenchamberEvents((event) => {
     if (event.type !== 'plan-open-request') return;
+    if (event.nodePlan && event.sessionId && event.directory) {
+      useViewedNodePlan.setState({ plan: { ...event.nodePlan, directory: event.directory, sessionId: event.sessionId, title: event.title } });
+      useUIStore.getState().openContextPanelTab(event.directory, { mode: 'notes' });
+      return;
+    }
     const directory = event.directory ?? effectiveDirectory;
     const projectRef = resolvePlanRequestOwner(directory, event.projectId);
     if (!directory || !projectRef) return;

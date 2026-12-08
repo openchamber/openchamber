@@ -1,6 +1,7 @@
 /** The card an agent asks for a secret on (`openchamber_secret`) and the secret tool's settings row — merged into each locale's main dictionary. */
 export const secretRequestI18n = {
   en: {
+    'chat.secretRequest.onMachine': 'Answer this card in the OpenChamber window on the machine running this session.',
     'chat.secretRequest.inputLabel': 'Secret value',
     'chat.secretRequest.showSecret': 'Show secret',
     'chat.secretRequest.hideSecret': 'Hide secret',
@@ -36,6 +37,7 @@ export const secretRequestI18n = {
     'settings.openchamber.tools.field.agentSecretToolSummary': 'Let agents ask you for an API key, token or password on a private card in the chat. The value stays out of the conversation.',
   },
   nl: {
+    'chat.secretRequest.onMachine': 'Beantwoord deze kaart in het OpenChamber-venster op de machine waarop deze sessie draait.',
     'chat.secretRequest.inputLabel': 'Waarde van het geheim',
     'chat.secretRequest.showSecret': 'Geheim tonen',
     'chat.secretRequest.hideSecret': 'Geheim verbergen',
@@ -71,6 +73,7 @@ export const secretRequestI18n = {
     'settings.openchamber.tools.field.agentSecretToolSummary': 'Laat agents je om een API-sleutel, token of wachtwoord vragen via een privékaart in de chat. De waarde blijft buiten het gesprek.',
   },
   de: {
+    'chat.secretRequest.onMachine': 'Beantworte diese Karte im OpenChamber-Fenster auf dem Rechner, auf dem diese Sitzung läuft.',
     'chat.secretRequest.inputLabel': 'Wert des Geheimnisses',
     'chat.secretRequest.showSecret': 'Geheimnis anzeigen',
     'chat.secretRequest.hideSecret': 'Geheimnis verbergen',
@@ -106,6 +109,7 @@ export const secretRequestI18n = {
     'settings.openchamber.tools.field.agentSecretToolSummary': 'Agenten können dich über eine private Karte im Chat nach einem API-Schlüssel, Token oder Passwort fragen. Der Wert bleibt aus dem Gespräch heraus.',
   },
   es: {
+    'chat.secretRequest.onMachine': 'Responde a esta tarjeta en la ventana de OpenChamber de la máquina que ejecuta la sesión.',
     'chat.secretRequest.inputLabel': 'Valor del secreto',
     'chat.secretRequest.showSecret': 'Mostrar secreto',
     'chat.secretRequest.hideSecret': 'Ocultar secreto',
@@ -141,6 +145,7 @@ export const secretRequestI18n = {
     'settings.openchamber.tools.field.agentSecretToolSummary': 'Permite que los agentes te pidan una clave de API, un token o una contraseña en una tarjeta privada del chat. El valor queda fuera de la conversación.',
   },
   fr: {
+    'chat.secretRequest.onMachine': 'Répondez à cette carte dans la fenêtre OpenChamber de la machine qui exécute cette session.',
     'chat.secretRequest.inputLabel': 'Valeur du secret',
     'chat.secretRequest.showSecret': 'Afficher le secret',
     'chat.secretRequest.hideSecret': 'Masquer le secret',
@@ -176,6 +181,7 @@ export const secretRequestI18n = {
     'settings.openchamber.tools.field.agentSecretToolSummary': 'Permet aux agents de vous demander une clé d\'API, un jeton ou un mot de passe sur une carte privée dans le chat. La valeur reste hors de la conversation.',
   },
   ja: {
+    'chat.secretRequest.onMachine': 'このセッションを実行しているマシンの OpenChamber ウィンドウで回答してください。',
     'chat.secretRequest.inputLabel': 'シークレットの値',
     'chat.secretRequest.showSecret': 'シークレットを表示',
     'chat.secretRequest.hideSecret': 'シークレットを隠す',
@@ -211,6 +217,7 @@ export const secretRequestI18n = {
     'settings.openchamber.tools.field.agentSecretToolSummary': 'エージェントがチャット内の非公開カードで API キー、トークン、パスワードを尋ねられるようにします。値は会話に残りません。',
   },
   ko: {
+    'chat.secretRequest.onMachine': '이 세션을 실행 중인 컴퓨터의 OpenChamber 창에서 응답하세요.',
     'chat.secretRequest.inputLabel': '비밀 값',
     'chat.secretRequest.showSecret': '비밀 표시',
     'chat.secretRequest.hideSecret': '비밀 숨기기',
@@ -246,6 +253,7 @@ export const secretRequestI18n = {
     'settings.openchamber.tools.field.agentSecretToolSummary': '에이전트가 채팅의 비공개 카드로 API 키, 토큰, 비밀번호를 요청할 수 있습니다. 값은 대화에 남지 않습니다.',
   },
   pl: {
+    'chat.secretRequest.onMachine': 'Odpowiedz na tę kartę w oknie OpenChamber na komputerze, na którym działa sesja.',
     'chat.secretRequest.inputLabel': 'Wartość sekretu',
     'chat.secretRequest.showSecret': 'Pokaż sekret',
     'chat.secretRequest.hideSecret': 'Ukryj sekret',
@@ -281,6 +289,7 @@ export const secretRequestI18n = {
     'settings.openchamber.tools.field.agentSecretToolSummary': 'Pozwala agentom poprosić cię o klucz API, token lub hasło na prywatnej karcie w czacie. Wartość nie trafia do rozmowy.',
   },
   'pt-BR': {
+    'chat.secretRequest.onMachine': 'Responda a este cartão na janela do OpenChamber da máquina que executa a sessão.',
     'chat.secretRequest.inputLabel': 'Valor do segredo',
     'chat.secretRequest.showSecret': 'Mostrar segredo',
     'chat.secretRequest.hideSecret': 'Ocultar segredo',
@@ -316,6 +325,7 @@ export const secretRequestI18n = {
     'settings.openchamber.tools.field.agentSecretToolSummary': 'Permite que os agentes peçam uma chave de API, um token ou uma senha em um cartão privado no chat. O valor fica fora da conversa.',
   },
   tr: {
+    'chat.secretRequest.onMachine': 'Bu kartı oturumun çalıştığı makinedeki OpenChamber penceresinde yanıtlayın.',
     'chat.secretRequest.inputLabel': 'Gizli değer',
     'chat.secretRequest.showSecret': 'Gizli değeri göster',
     'chat.secretRequest.hideSecret': 'Gizli değeri gizle',
@@ -351,6 +361,7 @@ export const secretRequestI18n = {
     'settings.openchamber.tools.field.agentSecretToolSummary': 'Ajanların sohbette özel bir kartla senden API anahtarı, token veya parola istemesine izin verir. Değer sohbete girmez.',
   },
   uk: {
+    'chat.secretRequest.onMachine': 'Відповідай на цю картку у вікні OpenChamber на машині, де працює сесія.',
     'chat.secretRequest.inputLabel': 'Значення секрету',
     'chat.secretRequest.showSecret': 'Показати секрет',
     'chat.secretRequest.hideSecret': 'Приховати секрет',
@@ -386,6 +397,7 @@ export const secretRequestI18n = {
     'settings.openchamber.tools.field.agentSecretToolSummary': 'Дозволяє агентам просити у вас API-ключ, токен або пароль у приватній картці в чаті. Значення не потрапляє в розмову.',
   },
   'zh-CN': {
+    'chat.secretRequest.onMachine': '请在运行此会话的机器上的 OpenChamber 窗口中回答。',
     'chat.secretRequest.inputLabel': '密钥值',
     'chat.secretRequest.showSecret': '显示密钥',
     'chat.secretRequest.hideSecret': '隐藏密钥',
@@ -421,6 +433,7 @@ export const secretRequestI18n = {
     'settings.openchamber.tools.field.agentSecretToolSummary': '允许智能体在聊天中的私密卡片上向你索取 API 密钥、令牌或密码。值不会进入对话。',
   },
   'zh-TW': {
+    'chat.secretRequest.onMachine': '請在執行此工作階段的機器上的 OpenChamber 視窗中回答。',
     'chat.secretRequest.inputLabel': '密鑰值',
     'chat.secretRequest.showSecret': '顯示密鑰',
     'chat.secretRequest.hideSecret': '隱藏密鑰',
@@ -456,6 +469,7 @@ export const secretRequestI18n = {
     'settings.openchamber.tools.field.agentSecretToolSummary': '允許代理程式在聊天中的私密卡片上向你索取 API 金鑰、權杖或密碼。值不會進入對話。',
   },
   ar: {
+    'chat.secretRequest.onMachine': 'أجب عن هذه البطاقة في نافذة OpenChamber على الجهاز الذي يشغّل هذه الجلسة.',
     'chat.secretRequest.inputLabel': 'قيمة السر',
     'chat.secretRequest.showSecret': 'إظهار السر',
     'chat.secretRequest.hideSecret': 'إخفاء السر',
@@ -491,6 +505,7 @@ export const secretRequestI18n = {
     'settings.openchamber.tools.field.agentSecretToolSummary': 'يتيح للوكلاء طلب مفتاح API أو رمز أو كلمة مرور منك عبر بطاقة خاصة في المحادثة. تبقى القيمة خارج المحادثة.',
   },
   he: {
+    'chat.secretRequest.onMachine': 'יש לענות על הכרטיס בחלון OpenChamber במחשב שבו פועלת השיחה.',
     'chat.secretRequest.inputLabel': 'ערך הסוד',
     'chat.secretRequest.showSecret': 'הצגת הסוד',
     'chat.secretRequest.hideSecret': 'הסתרת הסוד',

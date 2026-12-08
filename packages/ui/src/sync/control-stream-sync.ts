@@ -1,4 +1,5 @@
 import { subscribeOpenchamberEvents, type ControlStreamSyncEvent } from '@/lib/openchamberEvents';
+import { subscribeNodeToolView } from '@/lib/nodeToolView';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { useWorkflowRunsStore } from '@/lib/workflows/store';
 import { reseedHostStatuses, seedGlobalSessionStatusFromHost } from './host-session-status-seed';
@@ -11,6 +12,7 @@ export const subscribeControlStreamSync = (
   showShareAnswer = showShareAnswerToast,
 ): (() => void) => {
   const machines = new Set<string>();
+  const stopToolView = subscribeNodeToolView();
   let all = false;
   let cancel: (() => void) | undefined;
   const flush = () => {
@@ -36,5 +38,5 @@ export const subscribeControlStreamSync = (
       apply(event.event);
     }
   });
-  return () => { cancel?.(); unsubscribe(); };
+  return () => { cancel?.(); stopToolView(); unsubscribe(); };
 };

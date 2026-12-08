@@ -11,7 +11,6 @@ import { answerWorkflowQuestion } from '@/lib/workflows/api';
 import { openWorkflowQuestions, workflowQuestionPageId, type WorkflowQuestion, type WorkflowRun } from '@/lib/workflows/model';
 
 const QuestionForm: React.FC<{ run: WorkflowRun; question: WorkflowQuestion }> = ({ run, question }) => {
-  const runId = run.id;
   const { t } = useI18n();
   const [choice, setChoice] = React.useState<string | null>(null);
   const [note, setNote] = React.useState('');
@@ -22,7 +21,7 @@ const QuestionForm: React.FC<{ run: WorkflowRun; question: WorkflowQuestion }> =
   const send = () => {
     if (!ready) return;
     setSending(true);
-    answerWorkflowQuestion(runId, { key: question.key, choice, note: note.trim() })
+    answerWorkflowQuestion(run, { key: question.key, choice, note: note.trim() })
       .catch((error: Error) => {
         toast.error(t('chat.workflow.question.failed'), { description: error.message });
         setSending(false);

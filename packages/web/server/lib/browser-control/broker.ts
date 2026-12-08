@@ -73,6 +73,8 @@ export const createBrowserControlBroker = ({
     timer: ReturnType<typeof setTimeout>;
     finish: (outcome: Outcome) => void;
     claimed: boolean;
+    sessionId: string | null;
+    action: string;
   }>();
 
   const settle = (requestId: string, outcome: Outcome) => {
@@ -139,8 +141,13 @@ export const createBrowserControlBroker = ({
           });
         }, boundedTimeout);
 
-        pending.set(requestId, { finish, timer, claimed: false });
+        pending.set(requestId, { finish, timer, claimed: false, sessionId: context?.sessionId ?? null, action });
       });
+    },
+
+    matchesView(requestId: string, sessionId: string, action: string) {
+      const entry = pending.get(requestId);
+      return Boolean(entry && entry.sessionId && entry.sessionId === sessionId && entry.action === action);
     },
 
     claim(requestId: string) {

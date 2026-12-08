@@ -60,7 +60,7 @@ const useRunStarters = (directory: string | null, savedDirectory: string | null,
 
   const runAgain = React.useCallback(async (run: WorkflowRun, known: WorkflowRunDetail | null) => {
     const [detail] = await Promise.all([
-      fetchWorkflowRunDetail(run.id, savedDirectory).catch(() => known),
+      fetchWorkflowRunDetail(run, savedDirectory).catch(() => known),
       savedDirectory ? useSavedWorkflowsStore.getState().load(savedDirectory) : undefined,
     ]);
     const file = detail?.saved ?? null;
@@ -79,7 +79,7 @@ const useRunStarters = (directory: string | null, savedDirectory: string | null,
       spec: workflow?.args ?? null,
       from: detail?.args,
       run: async (args) => {
-        const started = await rerunWorkflowRun(run.id, { scriptDirectory: savedDirectory, args });
+        const started = await rerunWorkflowRun(run, { scriptDirectory: savedDirectory, args });
         select(selectionKey, started.runId);
         onStarted();
       },

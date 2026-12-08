@@ -11,6 +11,7 @@ import { OpenChamberLogo } from '@/components/ui/OpenChamberLogo';
 import { AppStartupOverlay } from '@/components/ui/AppStartupOverlay';
 import { ChatView } from '@/components/views/ChatView';
 import { PlanView } from '@/components/views/PlanView';
+import { NodePlanView } from '@/components/views/NodePlanView';
 import { SettingsView } from '@/components/views/SettingsView';
 import { AppLinkConfirmDialog } from '@/components/chat/AppLinkConfirmDialog';
 import { SnippetQuickCreateDialog } from '@/components/snippets/SnippetQuickCreateDialog';
@@ -44,10 +45,9 @@ import { useAgentMemorySync } from '@/hooks/useAgentMemorySync';
 import { useBrowserProviderSync } from '@/hooks/useBrowserProviderSync';
 import { useGuestCatalogSync } from '@/hooks/useGuestCatalogSync';
 import { useGuestMarksSync } from '@/hooks/useGuestMarksSync';
-import { resolvePlanRequestOwner } from '@/hooks/useProjectContextOwner';
+import { subscribeMobilePlanRequests, type MobilePlan } from './mobilePlanRequests';
 import { opencodeClient } from '@/lib/opencode/client';
 import type { RuntimeAPIs } from '@/lib/api/types';
-import type { ProjectRef } from '@/lib/projectContextApi';
 import { readTabletLayout, useOrientation, useTabletLayout } from '@/lib/device';
 import { useHardwareKeyboard } from '@/lib/hardwareKeyboard';
 import { useI18n } from '@/lib/i18n';
@@ -162,7 +162,7 @@ const MobileShell: React.FC<{
     setWorkspaceTab((current) => (shown.some((id) => id === current) || (current === 'pages' && pagesShown) || current === 'workflows' ? current : shown[0]));
     setWorkspaceOpen(true);
   }, []);
-  const [openPlan, setOpenPlan] = React.useState<{ id: string; title: string; projectRef: ProjectRef } | null>(null);
+  const [openPlan, setOpenPlan] = React.useState<MobilePlan | null>(null);
   const [openReceivedPage, setOpenReceivedPage] = React.useState<{ receivedId: string; title: string } | null>(null);
 
   const [settingsInitialMobileStage, setSettingsInitialMobileStage] = React.useState<'nav' | 'page-content'>('nav');
@@ -284,12 +284,7 @@ const MobileShell: React.FC<{
     });
   }), [closeSurface, openFilesSurface, t]);
 
-  React.useEffect(() => subscribeOpenchamberEvents((event) => {
-    if (event.type !== 'plan-open-request') return;
-    const projectRef = resolvePlanRequestOwner(event.directory ?? useDirectoryStore.getState().currentDirectory, event.projectId);
-    if (!projectRef) return;
-    setOpenPlan({ id: event.planId, title: event.title, projectRef });
-  }), []);
+  React.useEffect(() => subscribeMobilePlanRequests(setOpenPlan), []);
 
   const openChangesSurface = React.useCallback((diff: MobileChangesInitialDiff | null = null) => {
     setChangesRequest(diff ? { diff } : null);
@@ -618,14 +613,14 @@ const MobileShell: React.FC<{
             title={openPlan.title}
           >
             <ErrorBoundary>
-              <PlanView
+              {openPlan.nodePlan ? <NodePlanView plan={openPlan.nodePlan} /> : <PlanView
                 savedProjectPlan={{ projectRef: openPlan.projectRef, planId: openPlan.id }}
                 onClose={() => setOpenPlan(null)}
                 onNavigatedToChat={() => {
                   closeSurface();
                   closeWorkspace();
                 }}
-              />
+              />}
             </ErrorBoundary>
           </MobileFullscreenSurface>
         ) : null}

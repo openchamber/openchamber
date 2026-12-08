@@ -573,5 +573,20 @@ export const createBrowserPanelDriver = () => {
     }
   };
 
-  return { run };
+  /** @param {Electron.WebContents} contents */
+  const captureViewport = async (contents) => {
+    try {
+      const image = await contents.capturePage();
+      if (!image.isEmpty()) return { mime: 'image/jpeg', base64: image.toJPEG(82).toString('base64'), ...image.getSize() };
+    } catch (error) {
+      if (!String(error).includes('UnknownVizError')) throw error;
+    }
+    const state = await stateFor(contents);
+    await state.ready;
+    const { cssVisualViewport: viewport } = await send(state, 'Page.getLayoutMetrics');
+    const clip = { x: viewport.pageX, y: viewport.pageY, width: viewport.clientWidth, height: viewport.clientHeight, scale: 1 };
+    const { data } = await send(state, 'Page.captureScreenshot', { format: 'jpeg', quality: 82, captureBeyondViewport: true, clip });
+    return { mime: 'image/jpeg', base64: data, width: clip.width, height: clip.height };
+  };
+  return { run, captureViewport };
 };

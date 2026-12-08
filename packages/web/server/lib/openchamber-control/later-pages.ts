@@ -239,7 +239,7 @@ export function createLaterPages({
     return run;
   };
 
-  const snapshot = () => ({ revision, pages: Array.from(pages.values(), publicPage) });
+  const snapshot = (sessionId?: string) => ({ revision, pages: Array.from(sessionId ? pagesOf(sessionId) : pages.values(), publicPage) });
 
   const open = async ({ sessionId, callId, title, field, question = '', questionCaptured, directory }: LaterPageInput) => {
     const key = keyOf(sessionId, callId);

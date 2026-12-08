@@ -1,4 +1,5 @@
 import type { NotificationPayload, NotificationUiEvent, SseWriter } from './contracts.js';
+import { acceptsToolViewEvent, grantViewedPlan } from '../nodes/tool-view.js';
 
 type DesktopNotificationHandler = (payload: NotificationPayload) => void;
 
@@ -29,8 +30,11 @@ export const createNotificationEmitterRuntime = (dependencies: NotificationEmitt
     onDesktopNotification = cb;
   };
 
-  const writeSseEvent = <Payload>(res: SseWriter, payload: Payload, serializedPayload = JSON.stringify(payload)) => {
-    res.write(`data: ${serializedPayload}\n\n`);
+  const writeSseEvent = <Payload>(res: SseWriter, payload: Payload, serializedPayload?: string) => {
+    if (!acceptsToolViewEvent(res, payload)) return false;
+    const plan = grantViewedPlan(res, payload);
+    res.write(`data: ${plan ? JSON.stringify(plan) : serializedPayload ?? JSON.stringify(payload)}\n\n`);
+    return true;
   };
 
   const emitDesktopNotification = (payload: NotificationPayload | null | undefined) => {

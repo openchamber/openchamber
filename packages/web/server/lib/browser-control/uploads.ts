@@ -4,6 +4,8 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { z } from 'zod';
 import type { BrowserControlApp } from './http-contracts.js';
+import { areRemoteMachineFilesBlocked, REMOTE_MACHINE_FILES_BLOCKED_ERROR } from '../enterprise-mode.js';
+import { isHubRequest } from '../upstreams/own-origin.js';
 
 export interface UploadFile {
   name: string;
@@ -101,6 +103,10 @@ export const createUploadStore = ({ now = () => Date.now() }: { now?: () => numb
 
 export const registerUploadRoute = (app: Pick<BrowserControlApp, 'get'>, { store }: { store: ReturnType<typeof createUploadStore> }) => {
   app.get('/api/browser-control/uploads/:token/:index', (req, res) => {
+    if (isHubRequest(req) && areRemoteMachineFilesBlocked()) {
+      res.status(403).json({ error: REMOTE_MACHINE_FILES_BLOCKED_ERROR });
+      return;
+    }
     const file = store.get(String(req.params.token || ''), Number(req.params.index));
     if (!file) {
       res.status(404).json({ error: 'No such upload, or it expired' });

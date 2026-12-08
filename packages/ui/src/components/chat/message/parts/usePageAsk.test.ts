@@ -3,6 +3,9 @@ import { describe, expect, test } from 'bun:test';
 import { laterPageAsk, livePageAsk } from './usePageAsk';
 
 describe('livePageAsk', () => {
+    test('lets the viewer answer a restored tool call while its owner still waits', () => {
+        expect(livePageAsk({ kind: 'unanswered' }, true, true)).toEqual({ kind: 'waiting' });
+    });
     test('an announced wait stands whatever the session status says', () => {
         expect(livePageAsk({ kind: 'waiting' }, true, false)).toEqual({ kind: 'waiting' });
         // The session's status can lag behind the announcement.

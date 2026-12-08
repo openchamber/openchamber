@@ -289,11 +289,12 @@ export function createUpstreamForwarder({ connections = null, requester = null, 
 
   const isEventStream = (upstream: UpstreamAnswer) => String(upstream.headers['content-type'] ?? '').toLowerCase().includes('text/event-stream');
 
-  const pipeEventStream = (upstream: Readable, res: Response) => {
+  const pipeEventStream = (upstream: Readable, res: Response, allows: (() => boolean) | undefined) => {
     const abort = new AbortController();
     let queue = Promise.resolve(true);
     const enqueue = (chunk: Buffer) => {
-      queue = queue.catch(() => false).then((canContinue) => (canContinue ? writeSseChunkWithBackpressure(res, chunk, abort.signal) : false));
+      queue = queue.catch(() => false).then((canContinue) =>
+        canContinue && allows?.() !== false ? writeSseChunkWithBackpressure(res, chunk, abort.signal) : false);
       return queue;
     };
     res.setHeader('cache-control', 'no-cache');
@@ -304,6 +305,7 @@ export function createUpstreamForwarder({ connections = null, requester = null, 
     const stop = () => {
       abort.abort();
       upstream.destroy();
+      if (!res.writableEnded) res.end();
     };
     res.on('close', stop);
     upstream.on('data', (chunk: Buffer) => {
@@ -360,7 +362,7 @@ export function createUpstreamForwarder({ connections = null, requester = null, 
       return;
     }
     if (isEventStream(upstream)) {
-      pipeEventStream(upstream.body, res);
+      pipeEventStream(upstream.body, res, policy.eventStreamGuard?.(innerPath));
       finish('done');
       return;
     }

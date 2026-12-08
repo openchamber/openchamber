@@ -1,4 +1,5 @@
 import express from 'express';
+import { isHubRequest } from '../upstreams/own-origin.js';
 import { OPENCHAMBER_PROJECT_ACTIONS_ACTIONS, OPENCHAMBER_TERMINAL_ACTIONS } from './actions.js';
 import { asControlError } from './error.js';
 import { NODE_AGENT_ROUTE, TARGETED_AGENT_ACTIONS, HOLDER_AGENT_ACTIONS, SCHEDULER_ACTIONS } from '../nodes/agent-actions.js';
@@ -97,11 +98,13 @@ export const registerOpenChamberControlRoutes = (app: Application, { controlServ
     }
   });
 
-  app.get('/api/openchamber/render/later', async (_req, res) => {
+  app.get('/api/openchamber/render/later', async (req, res) => {
     if (!laterPages) return res.status(503).json({ error: 'This server cannot keep pages open for a later answer' });
     try {
       await laterPages.load();
-      return res.json(laterPages.snapshot());
+      const sessionId = asNonEmptyString(req.query.sessionId) ?? undefined;
+      if (!sessionId && await hubCallerOf(req)) return res.status(400).json({ error: 'A hub must name the session whose pages it is reading.' });
+      return res.json(laterPages.snapshot(sessionId));
     } catch (error) {
       const controlError = asControlError(error, 'Could not read the pages');
       return res.status(controlError.statusCode).json({ error: controlError.message });
@@ -109,6 +112,7 @@ export const registerOpenChamberControlRoutes = (app: Application, { controlServ
   });
 
   app.get('/api/openchamber/secret/fields', (req, res) => {
+    if (isHubRequest(req)) return res.status(403).json({ error: 'Open this card in the session machine’s own window.' });
     try {
       return res.json(controlService.secretFields(req.query ?? {}));
     } catch (error) {
@@ -118,6 +122,7 @@ export const registerOpenChamberControlRoutes = (app: Application, { controlServ
   });
 
   app.post('/api/openchamber/secret/forget-saved', express.json({ limit: '4kb' }), async (req, res) => {
+    if (isHubRequest(req)) return res.status(403).json({ error: 'Open this card in the session machine’s own window.' });
     try {
       return res.json(await controlService.forgetSavedSecret(req.body ?? {}));
     } catch (error) {
@@ -127,6 +132,7 @@ export const registerOpenChamberControlRoutes = (app: Application, { controlServ
   });
 
   app.post('/api/openchamber/secret/answer', express.json({ limit: '512kb' }), async (req, res) => {
+    if (isHubRequest(req)) return res.status(403).json({ error: 'Open this card in the session machine’s own window.' });
     try {
       return res.json(await controlService.answerSecret(req.body ?? {}));
     } catch (error) {

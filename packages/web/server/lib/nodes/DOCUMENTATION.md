@@ -346,3 +346,9 @@ The record is read for every list and probe and may be copied into a bug report;
 ### Why a machine clones with its own sign-in and not from the hub
 
 A clone that fails on auth reports `needs_sign_in` and nothing is sent. Pushing the repository from the hub over its channel would put a private repository on a machine the user never signed in on, and pushes from that machine would fail anyway.
+
+## Paired session tool views
+
+A hub window opens `/api/openchamber/sessions/:sessionId/tool-events` on the machine that owns the selected session. The node checks the paired caller and filters events by their session before writing. The ordinary paired control stream does not carry tool requests. Local windows keep their existing control stream. Both ends check the remote-machines policy while forwarding tool events.
+
+`knowledge.show` grants the subscribed hub a single read of the specified plan. Closing the stream ends its grants. File opens use the ordinary node file viewer. Browser actions run in the viewing window; only tabs opened by the same machine and session are eligible. The reply and upload requests return to the issuing node. Secret prompts can only be answered on that machine.

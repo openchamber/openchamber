@@ -15,6 +15,7 @@ import { admittedSessionOf, promptMessageIdOf, VIA_MESSAGE_HEADER } from './push
 import { NODE_ID } from './registry.js';
 import { NODE_QUOTA_CAPABILITY, NODE_UPDATE_CAPABILITY } from '../node-self/status.js';
 import { isSettingsSdkRoute } from '../opencode/settings-sdk-scope.js';
+import { areRemoteMachinesBlocked } from '../enterprise-mode.js';
 
 export const MAX_TRANSLATED_BODY_BYTES = 50 * 1024 * 1024;
 
@@ -177,6 +178,7 @@ export function createNodeDispatcher({ nodes, sessions, project = (_, record) =>
     logTag: '[nodes]',
     name: (nodeId) => `machine ${nodeId}`,
     isKnown: (nodeId) => nodes.isKnown(nodeId),
+    eventStreamGuard: (path) => /\/tool-events\/?(?:\?|$)/i.test(path) ? () => !areRemoteMachinesBlocked() : undefined,
     notFound: { status: 404, code: 'node_not_found', message: 'There is no such machine.' },
     describeFailure: describeNodeFailure,
     isStaleStream: () => false,

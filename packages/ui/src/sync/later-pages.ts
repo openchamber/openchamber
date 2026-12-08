@@ -30,14 +30,16 @@ const NONE: ReadonlyMap<string, readonly LaterPage[]> = new Map();
 const useLaterPagesStore = create<LaterPagesState>(() => ({ bySession: NONE }));
 
 const appliedRevisions = new Map<string, number>();
+const remoteSessions = new Set<string>();
 let snapshotRevision = -1;
 
 const publish = (next: Map<string, readonly LaterPage[]>): void => {
   useLaterPagesStore.setState({ bySession: next.size === 0 ? NONE : next });
 };
 
-export const applyLaterPages = (revision: number, sessionID: string, pages: readonly LaterPage[]): void => {
-  if (snapshotRevision > revision || (appliedRevisions.get(sessionID) ?? -1) > revision) return;
+export const applyLaterPages = (revision: number, sessionID: string, pages: readonly LaterPage[], remote = false): void => {
+  if ((!remote && snapshotRevision > revision) || (appliedRevisions.get(sessionID) ?? -1) > revision) return;
+  if (remote) remoteSessions.add(sessionID);
   appliedRevisions.set(sessionID, revision);
   const current = useLaterPagesStore.getState().bySession;
   if (pages.length === 0 && !current.has(sessionID)) return;
@@ -50,7 +52,7 @@ export const applyLaterPages = (revision: number, sessionID: string, pages: read
 export const applyLaterPagesSnapshot = (snapshot: z.infer<typeof laterPagesSnapshotSchema>): void => {
   if (snapshotRevision > snapshot.revision) return;
   snapshotRevision = snapshot.revision;
-  const isNewer = (sessionID: string) => (appliedRevisions.get(sessionID) ?? -1) > snapshot.revision;
+  const isNewer = (sessionID: string) => remoteSessions.has(sessionID) || (appliedRevisions.get(sessionID) ?? -1) > snapshot.revision;
   const next = new Map<string, LaterPage[]>();
   for (const [sessionID, pages] of useLaterPagesStore.getState().bySession) if (isNewer(sessionID)) next.set(sessionID, [...pages]);
   for (const page of snapshot.pages) {
@@ -66,6 +68,7 @@ export const useLaterPage = (sessionID: string, callID: string): LaterPage | und
 );
 
 export const resetLaterPagesForRuntimeSwitch = (): void => {
+  remoteSessions.clear();
   appliedRevisions.clear();
   snapshotRevision = -1;
   publish(new Map());

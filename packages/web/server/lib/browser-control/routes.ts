@@ -1,4 +1,7 @@
 import { z } from 'zod';
+import { isHubRequest } from '../upstreams/own-origin.js';
+import { isRecord } from '../shared/guards.js';
+import { areRemoteMachineFilesBlocked, REMOTE_MACHINE_FILES_BLOCKED_ERROR } from '../enterprise-mode.js';
 
 import type { createBrowserControlBroker } from './broker.js';
 import type { BrowserControlApp, BrowserControlHandler } from './http-contracts.js';
@@ -10,6 +13,8 @@ const activeBodySchema = z.object({
 });
 
 interface ResultBody {
+  sessionId?: unknown;
+  action?: unknown;
   requestId?: unknown;
   ok?: unknown;
   data?: unknown;
@@ -21,7 +26,7 @@ const isString = (value: unknown): value is string => typeof value === 'string';
 
 export function registerBrowserControlRoutes(app: Pick<BrowserControlApp, 'post'>, { express, broker, preferredClient }: {
   express: { json: (options: { limit: string }) => BrowserControlHandler };
-  broker: Pick<ReturnType<typeof createBrowserControlBroker>, 'claim' | 'resolve'>;
+  broker: Pick<ReturnType<typeof createBrowserControlBroker>, 'claim' | 'resolve' | 'matchesView'>;
   preferredClient: Pick<PreferredBrowserClient, 'markActive'>;
 }) {
   app.post('/api/browser-control/active', express.json({ limit: '4kb' }), (req, res) => {
@@ -45,10 +50,14 @@ export function registerBrowserControlRoutes(app: Pick<BrowserControlApp, 'post'
       res.status(400).json({ error: 'requestId is required' });
       return;
     }
+    if (isHubRequest(req) && (!isResultBody(body) || !isString(body.sessionId) || !isString(body.action) || !broker.matchesView(requestId, body.sessionId, body.action))) {
+      res.status(403).json({ error: 'This request does not belong to this browser session.' });
+      return;
+    }
     res.json({ granted: broker.claim(requestId) });
   });
 
-  app.post('/api/browser-control/result', express.json({ limit: '2mb' }), (req, res) => {
+  const result: BrowserControlHandler = (req, res) => {
     const body: unknown = req.body;
     if (!isResultBody(body)) {
       res.status(400).json({ error: 'A JSON body is required' });
@@ -61,12 +70,23 @@ export function registerBrowserControlRoutes(app: Pick<BrowserControlApp, 'post'
       return;
     }
 
+    if (isHubRequest(req) && (!isString(body.sessionId) || !isString(body.action) || !broker.matchesView(requestId, body.sessionId, body.action))) {
+      res.status(403).json({ error: 'This request does not belong to this browser session.' });
+      return;
+    }
+    if (isHubRequest(req) && body.action === 'browser.capture' && (req.url?.split('?')[0] !== '/api/browser-control/capture-result' || areRemoteMachineFilesBlocked())) {
+      res.status(403).json({ error: REMOTE_MACHINE_FILES_BLOCKED_ERROR });
+      return;
+    }
     const matched = broker.resolve(requestId, {
       ok: body.ok === true,
-      data: body.data ?? null,
+      data: isHubRequest(req) && body.action === 'browser.capture' && isRecord(body.data)
+        ? { ...body.data, machineCapture: true } : body.data ?? null,
       error: isString(body.error) ? body.error : '',
     });
 
     res.json({ matched });
-  });
+  };
+  app.post('/api/browser-control/result', express.json({ limit: '2mb' }), result);
+  app.post('/api/browser-control/capture-result', express.json({ limit: '2mb' }), result);
 }

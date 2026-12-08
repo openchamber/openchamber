@@ -95,11 +95,11 @@ export const AgentDetails: React.FC<{ run: WorkflowRun; agent: WorkflowAgent; on
   React.useEffect(() => {
     let current = true;
     setFailed(false);
-    fetchWorkflowAgentDetail(run.id, agent.key)
+    fetchWorkflowAgentDetail({ id: run.id, directory: run.directory }, agent.key)
       .then((next) => { if (current) setDetail(next); })
       .catch(() => { if (current) setFailed(true); });
     return () => { current = false; };
-  }, [agent.key, agent.state, run.id]);
+  }, [agent.key, agent.state, run.id, run.directory]);
 
   return (
     <div className={cn('flex flex-col gap-2', inset && 'oc-tile mb-1.5 ms-5 rounded-lg px-3 py-2.5')}>

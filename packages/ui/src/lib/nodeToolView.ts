@@ -1,0 +1,127 @@
+import { z } from 'zod';
+import { useSessionUIStore } from '@/sync/session-ui-store';
+import { applyLaterPages, laterPagesUpdatedEventSchema, laterPagesSnapshotSchema } from '@/sync/later-pages';
+import { canDriveBrowserPage } from './browser/hostCapability';
+import { parseBrowserControlEvent } from './browser/controlEvents';
+import { buildControlStreamQuery, controlStreamSilenceLimitMs } from './controlStreamHeartbeat';
+import { isVSCodeRuntime } from './desktop';
+import { nodeDirectoryKey, nodeIdOfLocation } from './locations/location';
+import { dispatchToolViewEvent } from './openchamberEvents';
+import { readControlEvents } from './readControlEvents';
+import { runtimeFetch } from './runtime-fetch';
+import { workflowRunSchema } from './workflows/model';
+import { useWorkflowRunsStore } from './workflows/store';
+import { machineWorkflowRun } from './workflows/api';
+import { afterDelay } from './timing/afterDelay';
+
+const envelope = z.object({ type: z.string(), properties: z.record(z.string(), z.unknown()) });
+const machinePath = z.string().regex(/^(?:\/|[A-Za-z]:[\\/])/);
+
+const connectToolView = (sessionId: string | null, directory: string | null) => {
+    const node = nodeIdOfLocation(directory);
+    if (!node || !sessionId || !directory || isVSCodeRuntime()) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let cancelRetry: (() => void) | undefined;
+    let delay = 500;
+    const loadLater = async () => {
+      const result = await runtimeFetch('/api/openchamber/render/later', { directory, query: { sessionId }, signal });
+      if (!result.ok) return;
+      const snapshot = laterPagesSnapshotSchema.parse(await result.json());
+      if (!signal.aborted) applyLaterPages(snapshot.revision, sessionId, snapshot.pages.filter((p) => p.sessionID === sessionId), true);
+    };
+    const receive = (raw: string) => {
+      let wire: unknown;
+      try { wire = JSON.parse(raw); } catch { return; }
+      const event = envelope.safeParse(wire).data;
+      if (!event) return;
+      const { type, properties } = event;
+      if (type === 'openchamber:event-stream-ready') {
+        void useWorkflowRunsStore.getState().load(sessionId);
+        void loadLater().catch(() => undefined);
+        return;
+      }
+      if (type === 'openchamber:heartbeat') { delay = 500; return; }
+      if (type === 'openchamber:browser-control-request') {
+        const request = parseBrowserControlEvent(event);
+        if (request?.type !== 'browser-control-request' || request.context.sessionId !== sessionId) return;
+        dispatchToolViewEvent({ type, properties: { ...request, preferredConnectionId: null, context: { directory, sessionId } } });
+        return;
+      }
+      if (type === 'openchamber:render-later.updated') {
+        const update = laterPagesUpdatedEventSchema.safeParse(event).data?.properties;
+        if (update?.sessionID === sessionId) applyLaterPages(update.revision, sessionId, update.pages.filter((p) => p.sessionID === sessionId), true);
+        return;
+      }
+      if (type === 'openchamber:workflow-run') {
+        const run = workflowRunSchema.safeParse(properties.run).data;
+        if (run?.parentSessionId !== sessionId) return;
+        dispatchToolViewEvent({ type, properties: { run: machineWorkflowRun(node, run) } });
+        return;
+      }
+      if (type === 'openchamber:workflow-run-removed' && properties.parentSessionId === sessionId) dispatchToolViewEvent(event);
+      if ((type === 'openchamber:page-waiting' || type === 'openchamber:page-settled') && properties.sessionID === sessionId) {
+        dispatchToolViewEvent({ type, properties: { ...properties, directory } });
+      }
+      if (properties.sessionId !== sessionId) return;
+      if (type === 'openchamber:file-open-request') {
+        const path = machinePath.safeParse(properties.path).data;
+        if (path) dispatchToolViewEvent({ type, properties: { path: nodeDirectoryKey(node, path), sessionId, directory } });
+      }
+      if (type === 'openchamber:plan-open-request' && typeof properties.grant === 'string') {
+        const show = (raw: string | null) => {
+          if (!signal.aborted) dispatchToolViewEvent({ type, properties: { ...properties, directory, nodePlan: { raw } } });
+        };
+        void runtimeFetch(`/api/openchamber/sessions/${encodeURIComponent(sessionId)}/tool-plan`, {
+          method: 'POST', directory, signal, headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ grant: properties.grant }),
+        }).then(async (response) => show(response.ok ? z.object({ raw: z.string() }).parse(await response.json()).raw : null)).catch(() => show(null));
+      }
+    };
+    const connect = async () => {
+      const attempt = new AbortController();
+      const abort = () => attempt.abort();
+      signal.addEventListener('abort', abort, { once: true });
+      let cancelTimeout = afterDelay(controlStreamSilenceLimitMs(), abort);
+      try {
+        const result = await runtimeFetch(`/api/openchamber/sessions/${encodeURIComponent(sessionId)}/tool-events`, {
+          directory, query: buildControlStreamQuery(canDriveBrowserPage()), signal: attempt.signal,
+          headers: { Accept: 'text/event-stream' }, credentials: 'include',
+        });
+        if (result.ok && result.body) await readControlEvents(result.body, attempt.signal, (raw) => {
+          cancelTimeout();
+          cancelTimeout = afterDelay(controlStreamSilenceLimitMs(), abort);
+          receive(raw);
+        });
+        else {
+          await result.body?.cancel();
+          if (result.status === 403 || result.status === 404) delay = 30_000;
+        }
+      } catch { if (signal.aborted) return; }
+      finally { cancelTimeout(); signal.removeEventListener('abort', abort); }
+      if (signal.aborted) return;
+      cancelRetry = afterDelay(delay, () => { void connect(); });
+      delay = Math.min(delay * 2, 30_000);
+    };
+    void connect();
+    return () => { controller.abort(); cancelRetry?.(); };
+};
+
+export const subscribeNodeToolView = () => {
+  let previousSession: string | null = null;
+  let previousDirectory: string | null = null;
+  let disconnect: (() => void) | undefined;
+  const update = () => {
+    const state = useSessionUIStore.getState();
+    const id = state.currentSessionId;
+    const directory = id ? state.currentSessionDirectory : null;
+    if (id === previousSession && directory === previousDirectory) return;
+    previousSession = id;
+    previousDirectory = directory;
+    disconnect?.();
+    disconnect = connectToolView(id, directory);
+  };
+  update();
+  const unsubscribe = useSessionUIStore.subscribe(update);
+  return () => { unsubscribe(); disconnect?.(); };
+};

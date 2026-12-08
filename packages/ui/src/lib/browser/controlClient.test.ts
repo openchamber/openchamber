@@ -297,6 +297,23 @@ describe('choosing the tab an action runs in', () => {
     });
   });
 
+  test('a paired session cannot operate a user tab or a matching session on another machine', async () => {
+    const directory = '/nodes/aaaaaaaaaaaa/repo';
+    const ran: string[] = [];
+    cleanups.push(tab('mine', ran, { directory, ownerSessionId: 'session' }));
+    cleanups.push(tab('user', ran, { directory }));
+    cleanups.push(tab('elsewhere', ran, { directory: '/nodes/bbbbbbbbbbbb/repo', ownerSessionId: 'session' }));
+    for (const tabId of ['user', 'elsewhere']) {
+      emit('browser.click', { selector: 'button', tabId }, { directory, sessionId: 'session' });
+      await wait(50);
+      expect(posted.at(-1)?.ok).toBe(false);
+    }
+    emit('browser.snapshot', {}, { directory, sessionId: 'session' });
+    await wait(50);
+    expect(ran).toEqual(['mine:browser.snapshot']);
+    expect(posted.at(-1)?.data).toMatchObject({ tabs: [{ id: 'mine' }] });
+  });
+
   test('refuses an unknown tab instead of acting on another one', async () => {
     const ran: string[] = [];
     cleanups.push(tab('shown', ran));

@@ -106,13 +106,13 @@ const WorkflowRunCardBody: React.FC<{ run: WorkflowRun }> = ({ run }) => {
       {run.state === 'awaiting-approval' ? (
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <ButtonTooltip label={t('contextTooltips.workspace.workflow.approve')} className="shrink-0">
-            <Button type="button" size="sm" disabled={busy} onClick={() => act(run.id, 'approve')}>
+            <Button type="button" size="sm" disabled={busy} onClick={() => act(run, 'approve')}>
               <Icon name="play" className="size-3.5" />
               {t('chat.workflow.action.run')}
             </Button>
           </ButtonTooltip>
           <ButtonTooltip label={t('contextTooltips.workspace.workflow.decline')} className="shrink-0">
-            <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => act(run.id, 'decline')}>
+            <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => act(run, 'decline')}>
               {t('chat.workflow.action.decline')}
             </Button>
           </ButtonTooltip>
@@ -120,7 +120,7 @@ const WorkflowRunCardBody: React.FC<{ run: WorkflowRun }> = ({ run }) => {
       ) : run.state === 'running' || run.state === 'waiting' ? (
         <div className="mt-3 flex items-center gap-2">
           <ButtonTooltip label={t('contextTooltips.workspace.workflow.stop')} className="shrink-0">
-            <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => act(run.id, 'stop')}>
+            <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => act(run, 'stop')}>
               <Icon name="stop" className="size-3.5" />
               {t('chat.workflow.action.stop')}
             </Button>
@@ -129,7 +129,7 @@ const WorkflowRunCardBody: React.FC<{ run: WorkflowRun }> = ({ run }) => {
       ) : canResumeWorkflowRun(run) ? (
         <div className="mt-3 flex items-center gap-2">
           <ButtonTooltip label={t('contextTooltips.workspace.workflow.resume')} className="shrink-0">
-            <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => act(run.id, 'resume')}>
+            <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => act(run, 'resume')}>
               <Icon name="restart" className="size-3.5" />
               {t('chat.workflow.action.resume')}
             </Button>

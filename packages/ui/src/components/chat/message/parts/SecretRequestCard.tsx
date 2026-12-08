@@ -13,6 +13,7 @@ import { answerSecretRequest, forgetSavedSecret, readSecretRunFields, type Secre
 import { useIsCallWaiting } from '@/sync/global-blocking-requests';
 import { useUIStore } from '@/stores/useUIStore';
 import { useSessionDirectory } from '@/sync/sync-context';
+import { nodeIdOfLocation } from '@/lib/locations/location';
 
 import ToolPartRow from './ToolPart';
 
@@ -94,6 +95,7 @@ export function SecretRequestCard({ part, request }: { part: ToolPart; request: 
     }, [directory, part.callID, part.sessionID, t]);
 
     const blockRef = useWaitingIntoView(!sent);
+    if (nodeIdOfLocation(directory)) return <p className="oc-tile p-4">{t('chat.secretRequest.onMachine')}</p>;
     if (sent) return <SecretCallRow part={part} />;
 
     return (
@@ -174,7 +176,8 @@ export function SecretRunCard({ part, run }: { part: ToolPart; run: RequestedSec
     const [busy, setBusy] = React.useState(false);
     const [sent, setSent] = React.useState<SentRun | null>(null);
     const waiting = useIsCallWaiting(part.sessionID, part.callID) && sent === null;
-    const [card, setCard] = useSecretCardFields(part, directory, waiting);
+    const remote = nodeIdOfLocation(directory) !== null;
+    const [card, setCard] = useSecretCardFields(part, directory, waiting && !remote);
 
     const asking = waiting && card !== null && (card.fields.length > 0 || card.saved.length > 0);
     const blockRef = useWaitingIntoView(asking);
@@ -219,6 +222,7 @@ export function SecretRunCard({ part, run }: { part: ToolPart; run: RequestedSec
         }
     }, [directory, part.callID, part.sessionID, setCard, t]);
 
+    if (remote && waiting) return <p className="oc-tile p-4">{t('chat.secretRequest.onMachine')}</p>;
     if (!asking) {
         if (waiting) return null;
         return <SecretCallRow part={part} />;
@@ -321,7 +325,8 @@ export function SecretForgetCard({ part }: { part: ToolPart }) {
     const [busy, setBusy] = React.useState(false);
     const [sent, setSent] = React.useState(false);
     const waiting = useIsCallWaiting(part.sessionID, part.callID) && !sent;
-    const [card, setCard] = useSecretCardFields(part, directory, waiting);
+    const remote = nodeIdOfLocation(directory) !== null;
+    const [card, setCard] = useSecretCardFields(part, directory, waiting && !remote);
     const asking = waiting && card !== null && card.saved.length > 0;
     const blockRef = useWaitingIntoView(asking);
 
@@ -340,6 +345,7 @@ export function SecretForgetCard({ part }: { part: ToolPart }) {
         }
     }, [directory, part.callID, part.sessionID, setCard, t]);
 
+    if (remote && waiting) return <p className="oc-tile p-4">{t('chat.secretRequest.onMachine')}</p>;
     if (!asking || !card) {
         if (waiting) return null;
         return <SecretCallRow part={part} />;

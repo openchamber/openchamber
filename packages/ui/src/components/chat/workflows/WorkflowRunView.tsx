@@ -59,13 +59,13 @@ const RunActions: React.FC<{ run: WorkflowRun; onRunAgain: () => void }> = ({ ru
   if (run.state === 'awaiting-approval') {
     return (
       <>
-        {action('chat.workflow.action.run', 'contextTooltips.workspace.workflow.approve', 'play', () => act(run.id, 'approve'), 'default')}
-        {action('chat.workflow.action.decline', 'contextTooltips.workspace.workflow.decline', 'close', () => act(run.id, 'decline'))}
+        {action('chat.workflow.action.run', 'contextTooltips.workspace.workflow.approve', 'play', () => act(run, 'approve'), 'default')}
+        {action('chat.workflow.action.decline', 'contextTooltips.workspace.workflow.decline', 'close', () => act(run, 'decline'))}
       </>
     );
   }
-  if (run.state === 'running' || run.state === 'waiting') return action('chat.workflow.action.stop', 'contextTooltips.workspace.workflow.stop', 'stop', () => act(run.id, 'stop'));
-  if (canResumeWorkflowRun(run)) return action('chat.workflow.action.resume', 'contextTooltips.workspace.workflow.resume', 'restart', () => act(run.id, 'resume'));
+  if (run.state === 'running' || run.state === 'waiting') return action('chat.workflow.action.stop', 'contextTooltips.workspace.workflow.stop', 'stop', () => act(run, 'stop'));
+  if (canResumeWorkflowRun(run)) return action('chat.workflow.action.resume', 'contextTooltips.workspace.workflow.resume', 'restart', () => act(run, 'resume'));
   return action('workflows.panel.run.again', 'workflows.panel.run.againTooltip', 'refresh', onRunAgain);
 };
 
@@ -82,7 +82,7 @@ const RunMenu: React.FC<{ run: WorkflowRun; onRunAgain: () => void; onOpenOwner:
     });
     if (!confirmed) return;
     try {
-      await deleteWorkflowRun(run.id);
+      await deleteWorkflowRun(run);
       useWorkflowRunsStore.getState().remove(runGroupOf(run), run.id);
     } catch (error) {
       toast.error(t('workflows.panel.delete.failed'), { description: error instanceof Error ? error.message : undefined });

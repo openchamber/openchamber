@@ -220,6 +220,7 @@ import { createBrowserControlRouter, type BrowserProviderReset } from './lib/bro
 import { createDevServerScanner } from './lib/dev-servers/routes.js';
 import { createDevTunnelRuntime } from './lib/dev-tunnel/runtime.js';
 import { registerBrowserControlRoutes } from './lib/browser-control/routes.js';
+import { registerViewedPlanRoute } from './lib/nodes/tool-view.js';
 import { createUploadStore, registerUploadRoute } from './lib/browser-control/uploads.js';
 import { createManagedConfigRuntime, retireClaudePlugin } from './lib/opencode/managed-config-file.js';
 import { createSharedOpenCodeServiceConnector, resolveServiceCliBinary } from './lib/opencode/shared-service.js';
@@ -668,7 +669,7 @@ const notificationEmitterRuntime = createNotificationEmitterRuntime({
   getBroadcastGlobalUiEvent: () => broadcastGlobalUiEvent,
 });
 
-const writeSseEvent: typeof notificationEmitterRuntime.writeSseEvent = (...args) => notificationEmitterRuntime.writeSseEvent(...args);
+const writeSseEvent = notificationEmitterRuntime.writeSseEvent;
 const emitDesktopNotification: typeof notificationEmitterRuntime.emitDesktopNotification = (...args) => notificationEmitterRuntime.emitDesktopNotification(...args);
 const broadcastGlobalUiEvent = createGlobalUiEventBroadcaster({
   sseClients: uiNotificationClients,
@@ -2050,8 +2051,7 @@ const writeToUiSseClients = <Payload>(payload: Payload) => {
   let delivered = 0;
   for (const client of uiOpenChamberEventClients) {
     try {
-      writeSseEvent(client, payload);
-      delivered += 1;
+      if (writeSseEvent(client, payload)) delivered += 1;
     } catch {
       uiOpenChamberEventClients.delete(client);
     }
@@ -2786,7 +2786,7 @@ async function main(options: WebUiServerOptions = {}) {
 
   registerBrowserControlRoutes(app, { express, broker: browserControlBroker, preferredClient: browserClientEvents.preferredClient });
   registerUploadRoute(app, { store: browserUploadStore });
-
+  registerViewedPlanRoute(app, projectContextRuntime.readPlan);
   const devServerScanner = createDevServerScanner({ spawn, platform: process.platform });
   const listDevServers = () => devServerScanner.discover({
     ownPorts: [port, openCodePort].filter((value): value is number => isNumber(value) && Number.isInteger(value) && value > 0),

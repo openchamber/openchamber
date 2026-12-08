@@ -10,6 +10,8 @@ import { useProjectContextOwner } from '@/hooks/useProjectContextOwner';
 import { CHAT_DRAFT_PROJECT_ID } from '@/lib/chatDirectories';
 import type { ProjectRef } from '@/lib/projectContextApi';
 import { useI18n } from '@/lib/i18n';
+import { NodePlanView } from '@/components/views/NodePlanView';
+import { useViewedNodePlan } from '@/lib/viewedNodePlan';
 
 export const ProjectContextPanel: React.FC<{
   visible?: boolean;
@@ -22,6 +24,8 @@ export const ProjectContextPanel: React.FC<{
   const chatSessionDirectory = useSessionUIStore((state) => state.currentSessionDirectory);
 
   const projectRef = useProjectContextOwner(chatSessionDirectory);
+  const sessionId = useSessionUIStore((state) => state.currentSessionId);
+  const plan = useViewedNodePlan((state) => state.plan);
 
   const projects = useProjectsStore((state) => state.projects);
   const labeledProject = React.useMemo(
@@ -48,6 +52,7 @@ export const ProjectContextPanel: React.FC<{
     return gitDirectories.get(projectRef.path)?.isGitRepo === true;
   }, [gitDirectories, projectRef]);
 
+  if (plan && sessionId === plan.sessionId && chatSessionDirectory === plan.directory) return <NodePlanView plan={plan} />;
   return (
     <div className="h-full min-h-0 overflow-hidden bg-background">
       <ProjectNotesTodoPanel

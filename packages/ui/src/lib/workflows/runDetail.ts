@@ -12,11 +12,11 @@ export const useWorkflowRunDetail = (run: WorkflowRun, scriptDirectory: string |
   React.useEffect(() => {
     if (!wanted) return undefined;
     let current = true;
-    fetchWorkflowRunDetail(run.id, scriptDirectory)
+    fetchWorkflowRunDetail({ id: run.id, directory: run.directory }, scriptDirectory)
       .then((detail) => { if (current) setState({ key, detail, failed: false }); })
       .catch(() => { if (current) setState((previous) => ({ key, detail: previous.detail?.runId === run.id ? previous.detail : null, failed: true })); });
     return () => { current = false; };
-  }, [key, run.id, scriptDirectory, wanted]);
+  }, [key, run.id, run.directory, scriptDirectory, wanted]);
   const own = state.detail?.runId === run.id ? state.detail : null;
   return { detail: own, failed: state.key === key && state.failed };
 };

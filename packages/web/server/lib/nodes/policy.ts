@@ -1,4 +1,4 @@
-import { ENTERPRISE_MODE_ERROR, isEnterpriseMode, isProviderConnectRequest, routeSegments } from '../enterprise-mode.js';
+import { areRemoteMachineFilesBlocked, REMOTE_MACHINE_FILES_BLOCKED_ERROR, ENTERPRISE_MODE_ERROR, isEnterpriseMode, isProviderConnectRequest, routeSegments } from '../enterprise-mode.js';
 import { isProviderLogoWrite, matchesProviderAction } from '../appearance/provider-logo-id.js';
 import { NODE_AGENT_ROUTE } from './agent-actions.js';
 
@@ -18,6 +18,7 @@ export const HOST_ONLY_ROUTES = Object.freeze([
   '/api/credential',
   '/api/integration',
   '/api/openchamber/tunnel',
+  '/api/openchamber/secret',
   '/api/openchamber/nodes',
   '/api/openchamber/spaces',
 ]);
@@ -120,6 +121,9 @@ export function machineReadPath(method: string, pathname: string) {
 }
 
 export const classifyNodeRoute = (method: string, pathname: string): NodeRouteRefusal | null => {
+  if (/^api\/browser-control\/(?:uploads\/|capture-result$)/i.test(routeSegments(pathname)?.join('/') ?? '') && areRemoteMachineFilesBlocked()) {
+    return { status: 403, code: 'enterprise_mode', message: REMOTE_MACHINE_FILES_BLOCKED_ERROR };
+  }
   if (/^api\/routing(?:\/|$)/i.test(routeSegments(pathname)?.join('/') ?? '')) {
     return { status: 403, code: 'host_only_route', message: 'Use machine classification settings for a paired machine.' };
   }
