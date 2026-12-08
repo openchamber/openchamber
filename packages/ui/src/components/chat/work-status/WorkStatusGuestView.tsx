@@ -22,9 +22,10 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Switch } from '@/components/ui/switch';
 import { toast } from '@/components/ui/toast';
+import { useShowTrackerItem } from '@/components/sourceBoard/openTrackerItem';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { isGuestIconName } from '@/lib/guests/icon';
-import { openGuestUrl } from '@/lib/guests/open-url';
+import { openGuestLink } from '@/lib/guests/open-url';
 import {
   createGuestStatusViewReader,
   postGuestStatusAction,
@@ -418,6 +419,7 @@ export const GuestStatusViewBody: React.FC<{
   onStatusControls: (binding: GuestStatusControlBinding | null) => void;
 }> = ({ guestId, source, directory, sessionId, onStatusControls }) => {
   const { t, locale } = useI18n();
+  const showTrackerItem = useShowTrackerItem();
   const { view, failure, refresh } = useGuestStatusView(guestId, source.path, source.interval, directory, sessionId, locale);
   const [busy, setBusy] = React.useState<ReadonlySet<string>>(EMPTY_SET);
   const [chosen, setChosen] = React.useState<ReadonlyMap<string, string>>(EMPTY_CHOICES);
@@ -452,8 +454,8 @@ export const GuestStatusViewBody: React.FC<{
   }, [directory, guestId, locale, refresh, sessionId, source.path, t]);
 
   const openUrl = React.useCallback((url: string) => {
-    void openGuestUrl(url, directory, true);
-  }, [directory]);
+    void openGuestLink(url, directory, true, showTrackerItem);
+  }, [directory, showTrackerItem]);
 
   const viewControls = view?.controls;
   const controls = React.useMemo(() => viewControls?.map((control) => {
