@@ -1706,7 +1706,8 @@
             {"do": "session.send", "session": "s", "prompt": "Long one", "model": "perf/code-20000cps"},
             {"do": "open", "session": "s"},
             {"do": "click", "on": "chat.scrollToBottom"},
-            {"do": "see", "on": "chat.message", "text": "Fixture code", "inView": true},
+            {"do": "see", "on": "chat.message", "text": "Each function is independent", "inView": true},
+            {"do": "steady", "on": "chat.message", "text": "Each function is independent", "inView": true, "count": 1},
             {"do": "see", "on": "chat.userBubble", "text": "Long one", "inView": true}
           ]
         }

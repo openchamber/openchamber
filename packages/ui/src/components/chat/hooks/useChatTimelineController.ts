@@ -31,7 +31,7 @@ interface UseChatTimelineControllerOptions {
     scrollRef: React.RefObject<HTMLDivElement | null>;
     messageListRef: React.RefObject<MessageListHandle | null>;
     loadMoreMessages: (sessionId: string, direction: 'up' | 'down') => Promise<void>;
-    goToBottom: (mode?: 'instant' | 'smooth') => void;
+    goToBottom: ReturnType<typeof import('@/hooks/useChatTimelineScroll').useChatTimelineScroll>['goToBottom'];
     releaseAutoFollow: () => void;
     isPinned: boolean;
     showScrollButton: boolean;
@@ -772,13 +772,13 @@ export const useChatTimelineController = ({
     const resumeToBottom = React.useCallback(async () => {
         setPendingRevealWork(false);
         setIsLoadingOlder(false);
-        goToBottom('smooth');
+        goToBottom('smooth', { takeViewport: true });
     }, [goToBottom]);
 
     const resumeToBottomInstant = React.useCallback(async () => {
         setPendingRevealWork(false);
         setIsLoadingOlder(false);
-        goToBottom('instant');
+        goToBottom('instant', { takeViewport: true });
     }, [goToBottom]);
 
     const handleActiveTurnChange = React.useCallback((turnId: string | null) => {

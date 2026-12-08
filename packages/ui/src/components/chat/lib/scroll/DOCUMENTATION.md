@@ -14,6 +14,9 @@ The transcript is the engine's list (`components/chat/engine/transcriptList.ts`,
   Pixel offsets alone become invalid as history windows and row measurements
   change. Restore reasserts alignment until measurements stabilize within its
   frame limit, because one write can be invalidated by the next measurement.
+  Scroll to bottom cancels an active restore and any pending unread landing
+  before moving, so neither pulls the reader back to the start of the reply.
+  Keeping the end pinned while older history loads leaves the restore running.
 - Anchor capture compares mounted messages by their visible positions because
   pooled DOM order can differ from timeline order. A sticky header touching the
   top edge reports its pinned position rather than its turn's true start, so
