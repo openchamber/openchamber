@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { afterDelay } from '@/lib/timing/afterDelay';
 import { onNextFrame } from '@/lib/timing/onNextFrame';
+import { useUIStore } from '@/stores/useUIStore';
 
 export type ToolPreviewLifecycle = {
     onOpenChangeComplete?: (open: boolean) => void;
@@ -14,6 +15,12 @@ export function useToolDialogEntry(open: boolean, animateEntry: boolean): boolea
     useEffect(() => {
         if (!ready && open) setReady(true);
     }, [open, ready]);
+    const setImagePreviewOpen = useUIStore((state) => state.setImagePreviewOpen);
+    useEffect(() => {
+        if (!open) return;
+        setImagePreviewOpen(true);
+        return () => setImagePreviewOpen(false);
+    }, [open, setImagePreviewOpen]);
     return open && ready;
 }
 

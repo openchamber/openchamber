@@ -96,7 +96,13 @@ test('an evicted or unmounted entry leaves nothing of its own in the document', 
   const outside = () => [...document.body.children].filter((node) => node !== host).length;
   await render('A', 'A', 1);
   const retained = outside();
+  expect(retained).toBe(1);
   await render('B', 'B', 1);
+  expect(outside()).toBe(retained);
+  const DropHidden = ({ visible, children }: { visible: boolean; children: React.ReactNode }) => (visible ? children : null);
+  for (const name of ['C', 'D']) {
+    await act(async () => root.render(<KeepAlive cacheKey={name} capacity={4} retention={DropHidden}><Content name={name} text={name} /></KeepAlive>));
+  }
   expect(outside()).toBe(retained);
   await act(async () => root.render(null));
   expect(outside()).toBe(0);
