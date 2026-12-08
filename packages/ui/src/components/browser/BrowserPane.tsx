@@ -712,16 +712,14 @@ const WebviewBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tab
     return { title, url };
   }, []);
 
-  React.useEffect(
-    () => registerBrowserController({
-      tabId: tabID,
-      directory: tabDirectory,
-      ownerSessionId,
-      describe: describeTab,
-      run: runControlAction,
-    }),
-    [describeTab, ownerSessionId, runControlAction, tabDirectory, tabID],
-  );
+  React.useEffect(() => registerBrowserController({
+    tabId: tabID,
+    directory: tabDirectory,
+    ownerSessionId,
+    visible,
+    describe: describeTab,
+    run: runControlAction,
+  }), [describeTab, ownerSessionId, runControlAction, tabDirectory, tabID, visible]);
 
   React.useEffect(() => {
     const host = annotationHost;
