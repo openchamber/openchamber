@@ -22,7 +22,7 @@
   "machines.connectionDialog": {"selector": "[data-slot=\"dialog-content\"]:has([data-slot=\"dialog-title\"])", "means": "A machine connection dialog; use its title to distinguish the two directions."},
   "machines.connectionOption": {"selector": "[data-slot=\"dialog-content\"] [role=\"button\"][aria-pressed] .typography-settings-field-label", "means": "A connection method or device type in a machine connection dialog, by its label."},
   "machines.connectionField": {"selector": "[data-slot=\"dialog-content\"] form :is(input, textarea, [role=\"combobox\"])[id=\"{label}\"]", "means": "A connection form field by its ID."},
-  "machines.connectionTransport": {"selector": "[data-slot=\"dialog-content\"] form [role=\"combobox\"]", "means": "The network selector for a phone pairing QR code."},
+  "machines.connectionTransport": {"selector": "[data-slot=\"dialog-content\"] form [role=\"group\"][aria-label=\"Where will you use this device?\"]", "means": "The network selector for a phone pairing QR code."},
   "machines.autoInclude": {"selector": "[data-settings-item=\"machines.auto-local\"] [role=\"checkbox\"]", "means": "Inclusion of this computer in auto machine selection."},
   "machines.localLimit": {"selector": "input[aria-label=\"Agents at once\"]", "means": "The session limit on this computer."},
   "dialog.field": {"selector": "[role=\"dialog\"] input[value=\"{value}\"]", "means": "A text field of the open dialog holding exactly value, such as the name Save as snippet suggests."},
