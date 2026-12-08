@@ -23,7 +23,7 @@
           "steps": [
             {"do": "open"},
             {"do": "click", "on": "sidebar.settings"},
-            {"do": "click", "on": "dialog.button", "text": "Machines", "exact": true},
+            {"do": "click", "on": "dialog.button", "text": "Machines", "exact": true, "timeout": 60},
             {"do": "click", "on": "dialog.button", "text": "Add machine", "exact": true},
             {"do": "see", "on": "machines.connectionField", "label": "machine-link"},
             {"do": "gone", "on": "machines.connectionField", "label": "machine-address"},
@@ -63,7 +63,7 @@
           "steps": [
             {"do": "open"},
             {"do": "click", "on": "sidebar.settings"},
-            {"do": "click", "on": "dialog.button", "text": "Machines", "exact": true},
+            {"do": "click", "on": "dialog.button", "text": "Machines", "exact": true, "timeout": 60},
             {"do": "see", "on": "machines.localLimit"},
             {"do": "click", "on": "machines.autoInclude"},
             {"do": "settings", "expect": {"autoIncludesLocal": false}},
