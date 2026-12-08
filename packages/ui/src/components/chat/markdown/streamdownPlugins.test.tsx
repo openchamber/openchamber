@@ -269,6 +269,44 @@ describe('Streamdown math and CJK compatibility', () => {
     expect(result.textContent).toContain('$50M to $72M');
   });
 
+  test('keeps currency-prefixed prices literal without breaking real formulas (#8357)', () => {
+    const cases = [
+      'HK$158 это примерно **$20,3 в месяц**, и НДС в этой цене нет. Гонконгский доллар привязан к американскому, курс держится около 7,8 HK$ за $1, поэтому пересчёт почти не меняется:',
+      '**Американская цена без налога.** $19,99 и $99,99 указаны до налога с продаж, в некоторых штатах это до 10%. В Гонконге налога нет, и 158 HK$ это окончательная сумма.',
+      'HK$158 is about **$20.3 a month**, about 7.8 HK$ to $1.',
+      'It costs $20, or US$ 20 in total, or HK$ 158, or R$ 100.',
+      'It costs $20, or **HK$ 158** a month, or *US$ 20* total.',
+      'Price is $50 (HK$ 390) or about 30 AU$ / 33 NZ$ / 158 HKD$.',
+      '价格是 $20，约158 HK$。',
+      '价格是 $20（HK$ 158）。',
+    ];
+    for (const source of cases) {
+      const result = render(source);
+      expect(result.querySelectorAll('.katex')).toHaveLength(0);
+    }
+    const first = render(cases[0]);
+    expect(first.querySelector('strong')?.textContent).toBe('$20,3 в месяц');
+    expect(first.textContent).toContain('7,8 HK$ за $1');
+    const second = render(cases[1]);
+    expect(second.textContent).toContain('10%. В Гонконге налога нет, и 158 HK$ это окончательная сумма.');
+    const english = render(cases[2]);
+    expect(english.querySelector('strong')?.textContent).toBe('$20.3 a month');
+    expect(english.textContent).toContain('7.8 HK$ to $1.');
+
+    const mixed = render('HK$158($x$) and $20 (about 158 HK$) with $a$, $x^2$, $P = NP$, $x \\in HK$, $10 R$, and For $R$ 2-tuples.');
+    expect(Array.from(mixed.querySelectorAll('.katex annotation')).map(node => node.textContent)).toEqual([
+      'x',
+      'a',
+      'x^2',
+      'P = NP',
+      'x \\in HK',
+      '10 R',
+      'R',
+    ]);
+    expect(mixed.textContent).toContain('HK$158(');
+    expect(mixed.textContent).toContain('$20 (about 158 HK$)');
+  });
+
   test('bracket display math may own a line inside a list item or a quote', () => {
     for (const source of ['- item\n\n  \\[x^2\\]', '- item\n  \\[x^2\\]', '> q\n> \\[x\\]', '1. a\n   \\[\n   y\n   \\]']) {
       expect(render(source).querySelectorAll('.katex').length).toBeGreaterThan(0);
