@@ -163,7 +163,7 @@ describe('createNodeSessions', () => {
       reach: 'online',
       route: 'ssh',
       slots: { total: 2, busy: 1, free: 1 },
-      projects: [{ directory: `/nodes/${A}/home/me/repo`, path: '/home/me/repo', name: 'repo', identity: 'github.com/me/repo', hubProjectDirectory: '/Users/me/repo', hubProjectDirectories: ['/Users/me/repo'], worktrees: [`/nodes/${A}/home/me/repo-fix`] }],
+      projects: [{ directory: `/nodes/${A}/home/me/repo`, path: '/home/me/repo', name: 'repo', identity: 'github.com/me/repo', hubProjectDirectory: '/Users/me/repo', hubProjectDirectories: ['/Users/me/repo'], worktrees: [`/nodes/${A}/home/me/repo-fix`], worktreeDetails: [{ branch: 'fix', directory: `/nodes/${A}/home/me/repo-fix` }] }],
     });
     await sessions.mergeSessionList({ data: [] });
     expect(requests).toHaveLength(2);
