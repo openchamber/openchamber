@@ -92,7 +92,9 @@ const createRouteRegistry = () => {
         routes.set(`PUT ${routePath}`, handler);
       },
       delete(routePath, handler) {
-        routes.set(`DELETE ${routePath}`, handler);
+        for (const path of [routePath].flat()) {
+          routes.set(`DELETE ${path}`, (req, ...args) => handler({ path, ...req }, ...args));
+        }
       },
     },
     getRoute(method, routePath) {
@@ -1119,6 +1121,10 @@ describe('git worktree removal instance disposal', () => {
       directory: '/repo/wt',
       deleteLocalBranch: false,
       disposeInstance: undefined,
+      isContributorCheckout: undefined,
+      keepUncommittedChanges: true,
+      registeredOnly: false,
+      teardownCommand: undefined,
     }, { bootstrapStore: worktreeBootstrapStore });
   });
 });
