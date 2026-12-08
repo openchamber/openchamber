@@ -33,6 +33,7 @@ import {
   verifyFirstHead,
   type Head,
 } from '../src/index.ts';
+import { enrolmentCheckCode } from '../src/enrolment.ts';
 
 const signInDeviceId = () => `dev_${toBase64Url(randomBytes(20)).replace(/[-_]/g, 'a').slice(0, 26)}`;
 
@@ -69,6 +70,9 @@ describe('ceremony building blocks', () => {
     const typedCode = formatEnrolmentCode(code).toLowerCase();
     expect(await enrolmentTagMatches({ ...tagInput, codeKey: await enrolmentCodeKey(typedCode, enrolNonce) }, tag)).toBe(true);
     expect(await enrolmentTagMatches({ ...tagInput, encPub: (await newDevice()).encPublicKey, codeKey }, tag)).toBe(false);
+    const shownOnNewDevice = await enrolmentCheckCode({ ...tagInput, codeKey });
+    expect(await enrolmentCheckCode({ ...tagInput, codeKey: await enrolmentCodeKey(typedCode, enrolNonce) })).toBe(shownOnNewDevice);
+    expect(await enrolmentCheckCode({ ...tagInput, signPub: (await newDevice()).signPublicKey, codeKey })).not.toBe(shownOnNewDevice);
 
     const next: Head = {
       ...head, seq: 2, prev: verified.digest, at: 2,

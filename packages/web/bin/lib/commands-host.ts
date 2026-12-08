@@ -95,7 +95,7 @@ export function createHostCommand({ serveCommand, startupStatus = getStartupStat
       if (progress.step !== 'done') emit({ ...progress, event: progress.step });
       if (isQuietMode(options)) {
         if (progress.step === 'sign-in') process.stdout.write(`sign-in ${progress.verificationUriComplete ?? progress.verificationUri} ${progress.userCode}\n`);
-        if (progress.step === 'enrolment') process.stdout.write(progress.match ? `match ${progress.match}\n` : `enrol ${progress.code} ${progress.link}\n`);
+        if (progress.step === 'enrolment') process.stdout.write(progress.match ? `match ${progress.match}\n` : `enrol ${progress.code} ${progress.link}${progress.check ? ` ${progress.check}` : ''}\n`);
         return;
       }
       if (!human) return;
@@ -129,8 +129,10 @@ export function createHostCommand({ serveCommand, startupStatus = getStartupStat
             logStatus('info', 'Asked to join with the invitation; the device that made it approves on its own.');
           } else {
             note([
-              'On a device already in your account, open Settings › Account and approve this machine,',
-              `typing the code ${progress.code}, or scan the code below with the OpenChamber app.`,
+              'Approve it on a device already in your account:',
+              `  on a computer, paste ${progress.code} into its request in Settings › Account;`,
+              '  on a phone, scan the code below with the camera or the OpenChamber app.',
+              ...(progress.check ? [`A phone that opens the scan shows ${progress.check.slice(0, 3)} ${progress.check.slice(3)}, the same as here.`] : []),
             ].join('\n'), "Give this machine access to your account's synced data");
             void showQr(progress.link);
           }

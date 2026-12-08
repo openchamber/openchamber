@@ -48,6 +48,9 @@ export const EnrolmentCodePanel: React.FC<{ enrolment: Enrolment; busy: boolean;
             <p className="typography-meta text-muted-foreground">{t('settings.account.storage.code.description')}</p>
           </div>
           {qr ? <img src={qr} alt={t('settings.account.storage.code.qrAlt')} className="size-44 rounded-md bg-white p-1" /> : null}
+          {enrolment.check ? (
+            <p className="typography-meta text-muted-foreground">{t('settings.account.storage.code.check', { code: groupedMatch(enrolment.check) })}</p>
+          ) : null}
           {typed ? (
             <code className="inline-block select-all rounded-md border border-[var(--interactive-border)] bg-[var(--surface-elevated)] px-3 py-1.5 font-mono text-xl tracking-widest text-foreground">
               {enrolment.code}

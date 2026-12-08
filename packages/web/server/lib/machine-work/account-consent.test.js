@@ -119,6 +119,9 @@ describe('account consent on the receiving machine', () => {
       const refused = await hub('get', '/api/openchamber-account/status');
       expect({ status: refused.status, code: refused.body.code }).toEqual({ status: 403, code: 'consent_required' });
       expect((await hub('get', '/API/OpenChamber-Account/status')).status).toBe(403);
+      for (const variant of ['/api/openchamber-account/status/', '//api/openchamber-account/status', '/api//openchamber-account/status', '/api/openchamber%2Daccount/status', '/API/OpenChamber-Account/Status?x=1']) {
+        expect((await hub('get', variant)).status, variant).not.toBe(200);
+      }
     }
     const hub = machine.as(await machine.hubWith('open'));
     expect((await hub('post', askRoute).send({ email: 'me@example.com' })).body.consent.state).toBe('pending');

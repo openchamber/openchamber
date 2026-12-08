@@ -6,8 +6,10 @@ import { namespaceDataKey, objectIdKey } from '../kdf.ts';
 import type { ChannelMessage } from '../protocol.ts';
 import { randomBytes, toBase64Url } from '../bytes.ts';
 import { enrolmentMatchChoices, ENROLMENT_SECRET_BYTES, generateEnrolmentCode } from '../enrolment.ts';
+import { KeysActionError } from './action-error.ts';
+import { admitWithRetry } from './admit.ts';
 import { accountLinkText } from './links.ts';
-import { firstHeadDigest, approveByMatch, confirmMatchHere, enrolmentMatchFor, pinRequest, type PinnedRequest, approveEnrolment, cancelEnrolment, CeremonyError, ceremonyErrorOf, checkEnrolment, kitCheckMatches, prepareNewKit, prepareSetup, restoreFromKit, rotate, settlePublished, startEnrolment, unlock, type CeremonyContext, type CutoverBuilder, type NewKitMaterial, type Unlocked } from './ceremonies.ts';
+import { firstHeadDigest, approveByMatch, confirmMatchHere, enrolmentCheckFor, enrolmentClaimHere, enrolmentMatchFor, type EnrolmentClaim, pinRequest, type PinnedRequest, approveEnrolment, cancelEnrolment, CeremonyError, ceremonyErrorOf, checkEnrolment, kitCheckMatches, prepareNewKit, prepareSetup, restoreFromKit, rotate, settlePublished, startEnrolment, unlock, type CeremonyContext, type CutoverBuilder, type NewKitMaterial, type Unlocked } from './ceremonies.ts';
 import { KeysUnreadableError, type AccountKeyStore, type StorageKeyAccess } from './contracts.ts';
 import { createKeysApi, KeysApiError, type AccountDevice, type KeysApiOptions, type KeysServerStatus, type PendingEnrolmentWire } from './keys-api.ts';
 
@@ -23,7 +25,7 @@ export type PublicAccountKeys = {
   keys: KeyState;
   syncs: boolean;
   draft: 'setup' | 'new-kit' | null;
-  enrolment: { code: string; expiresAt: number; link: string; match: string | null; matchConfirmed: boolean } | null;
+  enrolment: { code: string; expiresAt: number; link: string; check: string; match: string | null; matchConfirmed: boolean } | null;
   enrolmentEnded: 'denied' | 'expired' | 'failed' | 'cancelled' | 'gone' | null;
   invitation: { link: string; expiresAt: number } | null;
   joined: { deviceId: string; at: number } | null;
@@ -51,7 +53,7 @@ type Entry = {
   server: KeysServerStatus | null;
   accountDevices: AccountDevice[];
   draft: Draft | null;
-  enrolment: { code: string; expiresAt: number; enrolmentId: string; match: string | null; matchConfirmed: boolean } | null;
+  enrolment: { code: string; expiresAt: number; enrolmentId: string; check: string; match: string | null; matchConfirmed: boolean } | null;
   enrolmentEnded: PublicAccountKeys['enrolmentEnded'];
   invitation: { code: string; expiresAt: number; tried: Set<string> } | null;
   challenges: Map<string, PinnedRequest>;
@@ -79,17 +81,8 @@ const STATUS_POLL_MS = 5 * 60_000;
 const MAX_CEREMONY_RETRIES = 3;
 
 
-export class KeysActionError extends Error {
-  readonly code: string;
-  readonly status: number;
 
-  constructor(code: string, status: number, message: string) {
-    super(message);
-    this.name = 'KeysActionError';
-    this.code = code;
-    this.status = status;
-  }
-}
+export { KeysActionError };
 
 type RuntimeTimers = { after(callback: () => void, ms: number): () => void; every(callback: () => void, ms: number): () => void };
 
@@ -137,7 +130,7 @@ export const createAccountKeysRuntime = (options: {
       syncs: entry.credential.accountId === syncAccountId(),
       draft: entry.draft?.kind ?? null,
       enrolment: entry.keys === 'waiting-approval' && entry.enrolment ? {
-        code: entry.enrolment.code, expiresAt: entry.enrolment.expiresAt, match: entry.enrolment.match, matchConfirmed: entry.enrolment.matchConfirmed,
+        code: entry.enrolment.code, expiresAt: entry.enrolment.expiresAt, check: entry.enrolment.check, match: entry.enrolment.match, matchConfirmed: entry.enrolment.matchConfirmed,
         link: accountLinkText({ type: 'add-device', accountId: entry.credential.accountId, enrolmentId: entry.enrolment.enrolmentId, code: entry.enrolment.code }),
       } : null,
       invitation: entry.invitation && entry.unlocked ? {
@@ -382,7 +375,7 @@ export const createAccountKeysRuntime = (options: {
         const progress = await checkEnrolment(entry.ctx, pending);
         if (progress.state === 'waiting') {
           entry.keys = 'waiting-approval';
-          entry.enrolment = { code: progress.code, expiresAt: progress.expiresAt, enrolmentId: progress.enrolmentId, match: progress.match, matchConfirmed: progress.matchConfirmed };
+          entry.enrolment = { code: progress.code, expiresAt: progress.expiresAt, enrolmentId: progress.enrolmentId, check: progress.check, match: progress.match, matchConfirmed: progress.matchConfirmed };
           schedulePoll(entry);
         } else if (progress.state === 'done') {
           entry.unlocked = progress.unlocked;
@@ -666,8 +659,9 @@ export const createAccountKeysRuntime = (options: {
       return act(entry, async () => {
         const earlier = (await entry.ctx.store.read())?.pending;
         if (earlier?.type === 'enrol') {
-          const progress = await checkEnrolment(entry.ctx, earlier);
-          if (progress.state === 'done') {
+          let progress: Awaited<ReturnType<typeof checkEnrolment>> | null = await checkEnrolment(entry.ctx, earlier);
+          if (progress.state === 'waiting') progress = await cancelEnrolment(entry.ctx, earlier);
+          if (progress?.state === 'done') {
             entry.unlocked = progress.unlocked;
             entry.server = await entry.ctx.api.status();
             entry.keys = 'ready';
@@ -700,24 +694,34 @@ export const createAccountKeysRuntime = (options: {
     approveEnrolment: (accountId: string, enrolmentId: string, code: string) => {
       const entry = entryOf(accountId);
       return act(entry, async () => {
-        for (let attempt = 0; ; attempt++) {
-          entry.server = await entry.ctx.api.status();
-          if (!entry.unlocked || entry.unlocked.head.digest !== entry.server.head?.digest) entry.unlocked = await unlock(entry.ctx);
-          await rotateIfWaiting(entry);
-          const enrolment = entry.server.pendingEnrolments.find((pending) => pending.id === enrolmentId);
-          if (!enrolment) throw new KeysActionError('enrolment-ended', 410, 'That request is no longer waiting');
-          const devices = await entry.ctx.api.devices().catch(() => entry.accountDevices);
-          entry.accountDevices = devices;
-          try {
-            const result = await approveEnrolment(entry.ctx, entry.unlocked, enrolment, code, devices.find((device) => device.id === enrolment.deviceId)?.kind);
-            if (!result.ok) return { approved: false as const, attemptsLeft: result.attemptsLeft };
-            entry.unlocked = result.unlocked;
-            entry.server = await entry.ctx.api.status();
-            return { approved: true as const };
-          } catch (error) {
-            if (!(error instanceof KeysApiError && error.code === 'head_changed') || attempt >= MAX_CEREMONY_RETRIES - 1) throw error;
+        const result = await admitWithRetry(entry, () => rotateIfWaiting(entry), enrolmentId, (enrolment, unlocked, kind) => approveEnrolment(entry.ctx, unlocked, enrolment, code, kind));
+        return result.ok ? { approved: true as const } : { approved: false as const, attemptsLeft: result.attemptsLeft };
+      });
+    },
+    checkEnrolmentCode: (accountId: string, enrolmentId: string, code: string) => {
+      const entry = entryOf(accountId);
+      return act(entry, async () => {
+        entry.server = await entry.ctx.api.status();
+        const enrolment = entry.server.pendingEnrolments.find((pending) => pending.id === enrolmentId);
+        if (!enrolment) throw new KeysActionError('enrolment-ended', 410, 'That request is no longer waiting');
+        return { check: await enrolmentCheckFor(entry.ctx, enrolment, code) };
+      });
+    },
+    enrolmentClaim: (accountId: string) => {
+      const entry = entryOf(accountId);
+      return serialize(entry, async () => (entry.keys === 'waiting-approval' ? enrolmentClaimHere(entry.ctx) : null));
+    },
+    approveVouched: (accountId: string, claim: EnrolmentClaim) => {
+      const entry = entryOf(accountId);
+      return act(entry, async () => {
+        const result = await admitWithRetry(entry, () => rotateIfWaiting(entry), claim.enrolmentId, (enrolment, unlocked, kind) => {
+          if (enrolment.deviceId !== claim.deviceId || enrolment.encPub !== claim.encPub || enrolment.signPub !== claim.signPub) {
+            throw new KeysActionError('claim-mismatch', 409, 'The request is not the one the device described');
           }
-        }
+          return approveEnrolment(entry.ctx, unlocked, enrolment, claim.code, kind, { reportMismatch: false });
+        });
+        if (result.ok) entry.joined = { deviceId: claim.deviceId, at: now() };
+        return { approved: result.ok };
       });
     },
     startMatch: (accountId: string, enrolmentId: string) => {
@@ -743,26 +747,10 @@ export const createAccountKeysRuntime = (options: {
       return act(entry, async () => {
         const pinned = entry.challenges.get(enrolmentId);
         if (!pinned) throw new KeysActionError('match-not-started', 409, 'Start confirming this request first');
-        for (let attempt = 0; ; attempt++) {
-          entry.server = await entry.ctx.api.status();
-          if (!entry.unlocked || entry.unlocked.head.digest !== entry.server.head?.digest) entry.unlocked = await unlock(entry.ctx);
-          await rotateIfWaiting(entry);
-          const enrolment = entry.server.pendingEnrolments.find((pending) => pending.id === enrolmentId);
-          if (!enrolment) throw new KeysActionError('enrolment-ended', 410, 'That request is no longer waiting');
-          const devices = await entry.ctx.api.devices().catch(() => entry.accountDevices);
-          entry.accountDevices = devices;
-          try {
-            const result = await approveByMatch(entry.ctx, entry.unlocked, enrolment, pinned, chosen, devices.find((device) => device.id === enrolment.deviceId)?.kind);
-            entry.challenges.delete(enrolmentId);
-            entry.choices.delete(enrolmentId);
-            if (!result.ok) return { approved: false as const, reason: result.reason };
-            entry.unlocked = result.unlocked;
-            entry.server = await entry.ctx.api.status();
-            return { approved: true as const };
-          } catch (error) {
-            if (!(error instanceof KeysApiError && error.code === 'head_changed') || attempt >= MAX_CEREMONY_RETRIES - 1) throw error;
-          }
-        }
+        const result = await admitWithRetry(entry, () => rotateIfWaiting(entry), enrolmentId, (enrolment, unlocked, kind) => approveByMatch(entry.ctx, unlocked, enrolment, pinned, chosen, kind));
+        entry.challenges.delete(enrolmentId);
+        entry.choices.delete(enrolmentId);
+        return result.ok ? { approved: true as const } : { approved: false as const, reason: result.reason };
       });
     },
     denyEnrolment: (accountId: string, enrolmentId: string) => {

@@ -81,6 +81,7 @@ export const createPhoneStorageBackend = (): AccountStorageBackend => {
       return accounts();
     }),
     approve: (accountId, enrolmentId, code) => guarded(() => phoneKeysRuntime().approveEnrolment(accountId, enrolmentId, code)),
+    checkCode: (accountId, enrolmentId, code) => guarded(() => phoneKeysRuntime().checkEnrolmentCode(accountId, enrolmentId, code)),
     deny: (accountId, enrolmentId) => guarded(async () => {
       await phoneKeysRuntime().denyEnrolment(accountId, enrolmentId);
       return accounts();

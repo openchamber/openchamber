@@ -18,9 +18,15 @@ The ceremonies, the `/v1/keys` client and the runtime state machine live in `@op
 - Revocations waiting in the keyspace are rotated by the first enrolled device that sees them, after any status read (start, a channel message, the Account page, a commit refused with 423). The rotation marks exactly the waiting devices, wraps the new key to every remaining device and to the recovery key, and lists every namespace with objects in a cutover manifest.
 - Sign-out (here or on the site) removes the account's keys and its sync state from this machine; synced files stay. A token the service answers 401 asks the account runtime to check and sign out.
 - Only the first signed-in account syncs on a machine (`syncs: true`); keys are kept for every signed-in account.
+- A new device's request shows a six-digit check code (`enrolment.check`), and an approving device that opens an `add-device` link (a phone's camera, a link from anywhere) shows the same check before approving (`POST .../keys/enrolments/:id/check`, `{ check: null }` when the code does not open the request's tag). It is derived from the PBKDF2 code key and the whole request (keyspace, enrolment id, device id, both keys), so it is a check that the request is the one on the person's own screen and gives nothing toward the code. The binding stays the code-bound grant.
+- Starting an enrolment withdraws the device's earlier request that still waits, so nobody approves a request the device no longer follows.
 - An invitation (`POST .../keys/invitation`) lives in memory for 10 minutes. Requests are checked against its code locally, without reporting a mismatch to the service, so unrelated requests keep their attempts; the matching one is approved without a click, because only a device that scanned the QR can know the code.
 
 ## Decisions
+
+### Why adding a machine is approved with its code and not by comparing codes on the other device alone
+
+A new machine pins whatever key chain it first verifies, and only devices of that chain can connect to it later. In a fresh machine everything arrives through the account service, so if the person's only action were picking a code on another device, the service could run the whole exchange with a device and a chain of its own and the machine would pin it. So one action must carry something from one screen to the other that the service never sees: the 12-character code, scanned from the QR with a phone or pasted into the request on a computer. Then a person needs two steps in all, signing in and approving. Comparing codes stays available and still asks for a confirmation on the new device as well, because the comparison binds only the device it is confirmed on. A password-authenticated key exchange over a short code was the other way to get one step; WebCrypto has none, and writing one ourselves was rejected.
 
 ### Why the ceremonies take a store interface instead of the file
 

@@ -88,6 +88,18 @@ export const registerAccountKeysRoutes = (app: Application, runtime: AccountKeys
       return fail(res, error instanceof Error ? error : new Error(String(error)));
     }
   });
+  app.post(`${BASE}/accounts/:accountId/keys/enrolments/:enrolmentId/check`, json, async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const accountId = param(req, 'accountId');
+    const enrolmentId = param(req, 'enrolmentId');
+    const parsed = codeSchema.safeParse(req.body);
+    if (!accountId || !enrolmentId || !parsed.success) return res.status(400).json({ error: 'Type the code shown on the new device', code: 'bad-code' });
+    try {
+      return res.json(await runtime.checkEnrolmentCode(accountId, enrolmentId, parsed.data.code));
+    } catch (error) {
+      return fail(res, error instanceof Error ? error : new Error(String(error)));
+    }
+  });
   app.post(`${BASE}/accounts/:accountId/keys/enrolments/:enrolmentId/match`, async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const accountId = param(req, 'accountId');

@@ -17,7 +17,7 @@ const accountKeysSchema = z.object({
   keys: keyStateSchema,
   syncs: z.boolean(),
   draft: z.enum(['setup', 'new-kit']).nullable(),
-  enrolment: z.object({ code: z.string(), expiresAt: z.number(), link: z.string().optional(), match: z.string().nullable().optional(), matchConfirmed: z.boolean().optional() }).nullable(),
+  enrolment: z.object({ code: z.string(), expiresAt: z.number(), link: z.string().optional(), check: z.string().nullable().optional(), match: z.string().nullable().optional(), matchConfirmed: z.boolean().optional() }).nullable(),
   enrolmentEnded: z.enum(['denied', 'expired', 'failed', 'cancelled', 'gone']).nullable(),
   pendingEnrolments: z.array(z.object({
     id: z.string(), deviceId: z.string(), deviceName: z.string().nullable(), kind: z.string().nullable(), createdAt: z.number(),
@@ -129,6 +129,8 @@ const serverStorageApi = {
   cancelEnrolment: (accountId: string) => request('DELETE', keysRoute(accountId, '/enrol'), accountKeysListSchema),
   approve: (accountId: string, enrolmentId: string, code: string) =>
     request('POST', keysRoute(accountId, `/enrolments/${encodeURIComponent(enrolmentId)}/approve`), z.object({ approved: z.boolean(), attemptsLeft: z.boolean().optional() }), { code }),
+  checkCode: (accountId: string, enrolmentId: string, code: string) =>
+    request('POST', keysRoute(accountId, `/enrolments/${encodeURIComponent(enrolmentId)}/check`), z.object({ check: z.string().nullable() }), { code }),
   deny: (accountId: string, enrolmentId: string) => request('POST', keysRoute(accountId, `/enrolments/${encodeURIComponent(enrolmentId)}/deny`), accountKeysListSchema, {}),
   restore: (accountId: string, kit: string) => request('POST', keysRoute(accountId, '/restore'), accountKeysListSchema, { kit }),
   rejoin: (accountId: string) => request('POST', keysRoute(accountId, '/rejoin'), accountKeysListSchema, {}),

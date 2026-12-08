@@ -5,9 +5,11 @@ import { z } from 'zod';
 import type { MachinesExtension, MachinesHubAccess } from '../nodes/wiring.js';
 import { areRemoteMachinesBlocked, REMOTE_MACHINES_BLOCKED_ERROR } from '../enterprise-mode.js';
 import { NODES_ROUTE } from '../nodes/http.js';
+import { identifyHubCaller } from '../nodes/wiring.js';
 import type { OpenChamberAccountRuntime } from '../openchamber-account/runtime.js';
 import { createAccountConsent, ACCOUNT_CONSENT_ROUTE, type AccountConsentDependencies } from './account-consent.js';
 import { createAccountMachines } from './account-machines.js';
+import { createPairedEnrolments, ENROLMENT_CLAIM_ROUTE, registerEnrolmentClaimRoute } from './enrolment-claim.js';
 import { MACHINE_ACCESS_ROUTE, type MachineAccess } from './machine-access.js';
 import { registerMachineIntakeRoutes } from './intake.js';
 import type { MoveSessionAccess } from './move-participant.js';
@@ -53,9 +55,13 @@ export const machineWorkExtension = ({ accountKeys, validateDirectory, sessions,
   });
   const accountMachines = accountsEnabled() ? createAccountMachines({ hub, account: accountRuntime, keys: accountKeys, isBlocked: areRemoteMachinesBlocked, autoConnect: personDevice }) : null;
   accountMachines?.start();
+  const pairedEnrolments = accountMachines ? createPairedEnrolments({
+    keys: accountKeys, knownNodes: hub.knownNodes, requestNode: hub.requestNode, ownServerId: hub.getServerId, isBlocked: areRemoteMachinesBlocked,
+  }) : null;
+  pairedEnrolments?.start();
   const consent = accountMachines ? createAccountConsent({ clientOfToken, broadcast }) : null;
   return {
-    close: () => { work.close(); accountMachines?.stop(); },
+    close: () => { work.close(); accountMachines?.stop(); pairedEnrolments?.stop(); },
     guard: consent ? (req, res, next) => consent.guard(req, res, () => work.guardMovedSessions(req, res, next)) : work.guardMovedSessions,
     beforeRelayDial: async (route) => { await accountMachines?.wake(route.serverId); },
     renewAccountNode: accountMachines?.renew,
@@ -65,6 +71,7 @@ export const machineWorkExtension = ({ accountKeys, validateDirectory, sessions,
         answerAccountsOff(app, `${NODES_ROUTE}/account-machines`);
         answerAccountsOff(app, ACCOUNT_CONSENT_ROUTE);
         answerAccountsOff(app, MACHINE_ACCESS_ROUTE);
+        answerAccountsOff(app, ENROLMENT_CLAIM_ROUTE);
         work.registerRoutes(app, express);
         registerMachineIntakeRoutes(app, { express, registerProject, readProjects: hub.readProjectPaths });
         return;
@@ -90,6 +97,7 @@ export const machineWorkExtension = ({ accountKeys, validateDirectory, sessions,
         }
       });
       consent.registerRoutes(app, express);
+      registerEnrolmentClaimRoute(app, { express, keys: accountKeys, identity: hub.getRelayIdentity, hubOf: identifyHubCaller, hubConsents: consent.hubConsents });
       machineAccess.registerRoutes(app, express, clientOfToken);
       work.registerRoutes(app, express);
       registerMachineIntakeRoutes(app, { express, registerProject, readProjects: hub.readProjectPaths });

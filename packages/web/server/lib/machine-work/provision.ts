@@ -28,7 +28,7 @@ const keysSchema = z.object({
     accountId: z.string(),
     keys: z.string(),
     syncs: z.boolean(),
-    enrolment: z.object({ code: z.string(), expiresAt: z.number(), link: z.string(), match: z.string().nullable(), matchConfirmed: z.boolean() }).nullable(),
+    enrolment: z.object({ code: z.string(), expiresAt: z.number(), link: z.string(), check: z.string().nullable().catch(null), match: z.string().nullable(), matchConfirmed: z.boolean() }).nullable(),
     enrolmentEnded: z.string().nullable(),
     error: z.string().nullable(),
   }).passthrough()),
@@ -61,7 +61,7 @@ export type ProvisionProgress =
   | { step: 'sign-in'; userCode: string; verificationUri: string; verificationUriComplete: string | null; expiresAt: number }
   | { step: 'signed-in'; accountId: string; email: string }
   | { step: 'storage-not-set-up' }
-  | { step: 'enrolment'; code: string; link: string; expiresAt: number; match: string | null }
+  | { step: 'enrolment'; code: string; link: string; check: string | null; expiresAt: number; match: string | null }
   | { step: 'keys-ready' }
   | { step: 'syncing'; waiting: string[] }
   | { step: 'synced'; kinds: string[]; held: number }
@@ -231,7 +231,7 @@ export async function provisionWithAccount({ call, onProgress, consent, invitati
         if (shownCode !== enrolment.code || shownMatch !== enrolment.match) {
           shownCode = enrolment.code;
           shownMatch = enrolment.match;
-          onProgress({ step: 'enrolment', code: enrolment.code, link: enrolment.link, expiresAt: enrolment.expiresAt, match: enrolment.match });
+          onProgress({ step: 'enrolment', code: enrolment.code, link: enrolment.link, check: enrolment.check, expiresAt: enrolment.expiresAt, match: enrolment.match });
         }
         if (enrolment.match && !enrolment.matchConfirmed && confirmMatch) {
           await confirmMatch(enrolment.match);

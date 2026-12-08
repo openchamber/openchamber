@@ -42,11 +42,14 @@ const askSchema = z.object({ email: z.string().trim().min(1).max(320).nullable()
 const answerSchema = z.object({ allow: z.boolean() });
 
 const pathnameOf = (req: Request) => {
+  const raw = (req.originalUrl || req.url || '/').split(/[?#]/, 1)[0] ?? '/';
+  let decoded: string;
   try {
-    return new URL(req.originalUrl || req.url || '/', 'http://localhost').pathname.toLowerCase();
+    decoded = decodeURIComponent(raw);
   } catch {
-    return '';
+    decoded = raw;
   }
+  return decoded.replace(/\\/g, '/').replace(/\/{2,}/g, '/').replace(/\/+$/, '').toLowerCase();
 };
 
 const isAccountRoute = (pathname: string) => pathname === ACCOUNT_ROUTE || pathname.startsWith(`${ACCOUNT_ROUTE}/`);
@@ -183,5 +186,10 @@ export function createAccountConsent({ clientOfToken, broadcast, now = Date.now 
     });
   };
 
-  return { guard, registerRoutes };
+  const hubConsents = async (req: Request) => {
+    const hub = await hubOf(req);
+    return hub !== null && allows(hub);
+  };
+
+  return { guard, registerRoutes, hubConsents };
 }

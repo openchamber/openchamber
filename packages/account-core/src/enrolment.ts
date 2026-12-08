@@ -7,6 +7,12 @@ import { hkdfHmacKey, hmacSha256, LABEL, owned, sha256 } from './kdf.ts';
 const ENROLMENT_CODE_LENGTH = 12;
 const ENROLMENT_PBKDF2_ITERATIONS = 600_000;
 export const ENROLMENT_NONCE_BYTES = 16;
+const ENROLMENT_MATCH_DIGITS = 6;
+
+const digitsOf = (bytes: Uint8Array): string => {
+  const value = ((bytes[0]! << 24) | (bytes[1]! << 16) | (bytes[2]! << 8) | bytes[3]!) >>> 0;
+  return String(value % 10 ** ENROLMENT_MATCH_DIGITS).padStart(ENROLMENT_MATCH_DIGITS, '0');
+};
 
 export const generateEnrolmentCode = (): string => crockfordFromBits(randomBytes(8), ENROLMENT_CODE_LENGTH * 5);
 
@@ -45,8 +51,14 @@ export const enrolmentTag = async (input: EnrolmentTagInput): Promise<Uint8Array
 export const enrolmentTagMatches = async (input: EnrolmentTagInput, tag: Uint8Array): Promise<boolean> =>
   bytesEqual(await enrolmentTag(input), tag);
 
+export const enrolmentCheckCode = async (input: EnrolmentTagInput): Promise<string> => {
+  if (input.codeKey.length !== 32) return fail('invalid-input', 'Code key must be 32 bytes');
+  const key = await hkdfHmacKey(input.codeKey, new Uint8Array(0), `${LABEL} enrol check`);
+  return digitsOf(await hmacSha256(key, aad(`${LABEL} enrol check`, assertKeyspaceId(input.keyspace), assertDeviceId(input.enrolmentId),
+    assertDeviceId(input.deviceId), input.encPub, input.signPub)));
+};
+
 export const ENROLMENT_SECRET_BYTES = 32;
-const ENROLMENT_MATCH_DIGITS = 6;
 
 export const enrolmentCommit = (secret: Uint8Array): Promise<Uint8Array> => {
   if (secret.length !== ENROLMENT_SECRET_BYTES) return fail('invalid-input', 'Enrolment secret must be 32 bytes');
@@ -60,11 +72,6 @@ type EnrolmentMatchInput = {
   encPub: Uint8Array;
   signPub: Uint8Array;
   approverSignPub: Uint8Array;
-};
-
-const digitsOf = (bytes: Uint8Array): string => {
-  const value = ((bytes[0]! << 24) | (bytes[1]! << 16) | (bytes[2]! << 8) | bytes[3]!) >>> 0;
-  return String(value % 10 ** ENROLMENT_MATCH_DIGITS).padStart(ENROLMENT_MATCH_DIGITS, '0');
 };
 
 export const enrolmentMatchCode = async (input: EnrolmentMatchInput): Promise<string> => {

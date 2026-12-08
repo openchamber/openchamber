@@ -35,6 +35,12 @@ export const AccountStorageSection: React.FC<{ accounts: AccountSummary[] }> = (
   const { busy, run, canScan, scanToJoin, followLink, requestActions } = useEnrolmentFlows(storage, keys);
 
   const pendingLink = usePendingAccountLink(keys);
+  const checkBackend = storage.backend;
+  const checkAccountId = keys?.accountId ?? null;
+  const checkLinkCode = React.useCallback(async (enrolmentId: string, code: string) => {
+    if (!checkBackend || !checkAccountId) return null;
+    return (await checkBackend.checkCode(checkAccountId, enrolmentId, code)).check;
+  }, [checkBackend, checkAccountId]);
 
   const retire = async (namespace: string, retired: boolean) => {
     const target = storage.backend;
@@ -182,6 +188,7 @@ export const AccountStorageSection: React.FC<{ accounts: AccountSummary[] }> = (
               link={pendingLink.link}
               keys={keys}
               busy={busy}
+              checkCode={checkLinkCode}
               onConfirm={(link) => { pendingLink.dismiss(); void followLink(keys.accountId, link); }}
               onDismiss={pendingLink.dismiss}
             />
