@@ -34,6 +34,7 @@ const collect = (screen, scheme) => {
   try {
     hints = run("node", [cli, "compare", path.join(dir, `react.${scheme}.tree.json`), path.join(dir, `nsh.${scheme}.tree.json`)]);
   } catch (error) {
+    if (error.status !== 1) throw error;
     hints = error.stdout;
   }
   writeFileSync(path.join(dir, `compare.${scheme}.txt`), hints);
