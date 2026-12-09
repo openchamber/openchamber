@@ -2,9 +2,8 @@ import {
   connectHost,
   HostRequestError,
   isGuestMessageItem,
-  isGuestAttachItem, isGuestLinkItem, isGuestSessionItem,
+  isGuestAttachItem, isGuestLinkItem, isGuestSessionItem, isGuestToolItem,
   type AttachIssueRequest,
-  type GuestLinkItem,
   type GuestMessageItem,
   type GuestSessionItem,
   type JsonValue,
@@ -188,15 +187,15 @@ const renderSessionAction = (item: GuestSessionItem): void => {
   mountButton(actions, { label: 'Close', variant: 'ghost', onClick: () => void host.close() });
 };
 
-const renderLink = (item: GuestLinkItem): void => {
-  const task = findTask(item.identifier);
+const renderTask = (identifier: string, url?: string): void => {
+  const task = findTask(identifier);
   if (task) {
     renderDetails(attachPayload(task));
     return;
   }
   const page = newPage();
-  mountBadge(page, { label: item.identifier, tone: 'warning' });
-  mountText(page, { text: item.url ? `This board has no task ${item.identifier}. [${item.url}](${item.url})` : `This board has no task ${item.identifier}.`, onOpenUrl: (href) => { void host.openUrl(href); } });
+  mountBadge(page, { label: identifier, tone: 'warning' });
+  mountText(page, { text: url ? `This board has no task ${identifier}. [${url}](${url})` : `This board has no task ${identifier}.`, onOpenUrl: (href) => { void host.openUrl(href); } });
   mountButton(page, { label: 'Close', variant: 'ghost', onClick: () => void host.close() });
 };
 
@@ -214,7 +213,9 @@ host.onItem((item) => {
   } else if (isGuestSessionItem(item)) {
     renderSessionAction(item);
   } else if (isGuestLinkItem(item)) {
-    renderLink(item);
+    renderTask(item.identifier, item.url);
+  } else if (isGuestToolItem(item)) {
+    renderTask(item.value);
   } else if (isGuestAttachItem(item)) {
     renderDetails(item);
   } else {

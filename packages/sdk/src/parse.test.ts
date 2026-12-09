@@ -1019,6 +1019,7 @@ describe('contributes.tools card', () => {
       },
       fields: new Array(GUEST_TOOL_CARD_FIELDS_MAX).fill(null).map((_, index) => ({ label: `Field ${index}`, value: `{output.fields.${index}}` })),
       link: { label: 'Open in tracker', url: '{output.url}' },
+      open: { label: 'l'.repeat(40), item: '{output.key}' },
     };
     const result = withCard(card);
     expect(message(result)).toBe('ok');
@@ -1030,7 +1031,7 @@ describe('contributes.tools card', () => {
       expect(message(withCard(card))).toBe('ok');
     }
     expect(withCard({ link: { label: 'Open', url: '{output.url}' } })).toMatchObject({
-      ok: false, code: 'invalid-tools', message: 'contributes.tools[0].card: needs label, title, status or fields; a link alone is not a card.',
+      ok: false, code: 'invalid-tools', message: 'contributes.tools[0].card: needs label, title, status or fields; a link or an open control alone is not a card.',
     });
     expect(withCard({})).toMatchObject({ ok: false, code: 'invalid-tools' });
   });
@@ -1071,6 +1072,12 @@ describe('contributes.tools card', () => {
       { title: '{output.title}', link: { url: '{output.url}' } },
       { title: '{output.title}', link: { label: 'Open', url: '{output.url}', target: '_self' } },
       { title: '{output.title}', link: { label: 'l'.repeat(41), url: '{output.url}' } },
+      { open: { label: 'Open', item: '{output.key}' } },
+      { title: '{output.title}', open: '{output.key}' },
+      { title: '{output.title}', open: { item: '{output.key}' } },
+      { title: '{output.title}', open: { label: 'Open' } },
+      { title: '{output.title}', open: { label: 'Open', item: '{output.key}', surface: 'dialog' } },
+      { title: '{output.title}', open: { label: 'l'.repeat(41), item: '{output.key}' } },
     ];
     for (const card of cases) {
       expect(withCard(card)).toMatchObject({ ok: false, code: 'invalid-tools' });
@@ -1088,6 +1095,9 @@ describe('contributes.tools card', () => {
       { label: '{metadata.key}' },
       { status: { value: '{output.state} {settings.site}' } },
       { fields: [{ label: 'Owner', value: '{input.owner}' }] },
+      { title: '{output.title}', open: { label: 'Open', item: '{input.key}' } },
+      { title: '{output.title}', open: { label: 'Open', item: 'DEMO-1' } },
+      { title: '{output.title}', open: { label: 'Open', item: '{output.key} {settings.site}' } },
       // Not placeholders, so nothing reads the output.
       { title: '{output.}' },
       { title: '{ output.title }' },
@@ -1171,6 +1181,17 @@ describe('contributes.tools card', () => {
       apiVersion: 1,
       contributes: { panel: validBlock.contributes.panel, tools: [{ match: 'x', title: '{settings.site} {input.key}' }] },
     }))).toBe('ok');
+  });
+
+  test('an open control opens the panel, so it needs panel.entry', () => {
+    const card = { title: '{output.title}', open: { label: 'Open in panel', item: '{output.key}' } };
+    expect(message(withCard(card))).toBe('ok');
+    expect(parseManifest({
+      apiVersion: 1,
+      contributes: { panel: { id: 'tools-only', name: 'Tools Only', icon: 'tools' }, tools: [{ match: 'x', output: 'card', card }] },
+    })).toMatchObject({
+      ok: false, code: 'invalid-tools', message: 'contributes.tools[0].card.open: opens panel.entry with the item the card shows; declare panel.entry.',
+    });
   });
 
   test('names the settings the card links read, each once', () => {

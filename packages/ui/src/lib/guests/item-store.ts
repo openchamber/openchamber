@@ -7,10 +7,12 @@ import { normalizeContextPanelDirectoryKey } from '@/stores/ui/contextTabs';
 
 import type { InstalledGuest } from './types.ts';
 
+type GuestItemDelivery = 'delivered' | 'superseded' | 'failed';
+
 type PendingItem = {
   item: GuestItem;
   owner?: string;
-  finish?: (delivered: boolean) => void;
+  finish?: (delivery: GuestItemDelivery) => void;
   makeReceipt?: (document: symbol, onReceived: () => void) => MessagePort | null;
 };
 
@@ -34,7 +36,7 @@ type GuestItemState = {
 export const useGuestItemStore = create<GuestItemState>((set, get) => ({
   pendingItemByGuest: {},
   setPendingItem: (guestId, item, owner) => {
-    get().pendingItemByGuest[guestId]?.finish?.(false);
+    get().pendingItemByGuest[guestId]?.finish?.('superseded');
     set((state) => ({ pendingItemByGuest: { ...state.pendingItemByGuest, [guestId]: { item, owner } } }));
   },
   takePendingItem: (guestId, owner) => {
@@ -51,10 +53,10 @@ export const useGuestItemStore = create<GuestItemState>((set, get) => ({
 
 export const requestGuestPanelItem = (
   guestId: string, item: GuestItem, owner: string, expiresAt = Date.now() + GUEST_REQUEST_TIMEOUT_MS - 1000,
-): Promise<boolean> => {
+): Promise<GuestItemDelivery> => {
   const delay = expiresAt - Date.now();
-  if (delay <= 0) return Promise.resolve(false);
-  useGuestItemStore.getState().pendingItemByGuest[guestId]?.finish?.(false);
+  if (delay <= 0) return Promise.resolve('failed');
+  useGuestItemStore.getState().pendingItemByGuest[guestId]?.finish?.('superseded');
   return new Promise((resolve) => {
     let receipt: { document: symbol; port: MessagePort } | null = null;
     const makeReceipt = (document: symbol, onReceived: () => void): MessagePort | null => {
@@ -65,7 +67,7 @@ export const requestGuestPanelItem = (
       port1.onmessage = onReceived;
       return port2;
     };
-    const finish = (delivered: boolean) => {
+    const finish = (delivery: GuestItemDelivery) => {
       cancelTimeout();
       receipt?.port.close();
       useGuestItemStore.setState((state) => {
@@ -74,10 +76,10 @@ export const requestGuestPanelItem = (
         delete remaining[guestId];
         return { pendingItemByGuest: remaining };
       });
-      resolve(delivered);
+      resolve(delivery);
     };
     const pending = { item, owner, finish, makeReceipt };
-    const cancelTimeout = afterDelay(delay, () => finish(false));
+    const cancelTimeout = afterDelay(delay, () => finish('failed'));
     useGuestItemStore.setState((state) => ({ pendingItemByGuest: { ...state.pendingItemByGuest, [guestId]: pending } }));
   });
 };

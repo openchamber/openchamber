@@ -27,7 +27,6 @@ import {
   GUEST_TOOL_CARD_FIELDS_MAX,
   GUEST_TOOL_CARD_TONES_MAX,
   PANEL_ID,
-  guestToolLinkSettingIds,
   hasGuestPage,
   isGuestFilesystemPattern,
   isGuestIcon,
@@ -91,7 +90,7 @@ import {
   GUEST_FILE_EDITOR_TITLE_MAX,
   isFileEditorPattern,
 } from './file-editor.ts';
-import { toolsSchema } from './tool-presentation-schemas.ts';
+import { toolRuleIssues, toolsSchema } from './tool-presentation-schemas.ts';
 
 const APPROVABLE_HOSTNAME = /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/;
 const isApprovableOrigin = (value: string): boolean => {
@@ -685,19 +684,7 @@ export const openChamberManifestSchema = z.object({
     openchamber: z.string().trim().regex(OPENCHAMBER_ENGINE_PATTERN),
   }).strict().optional(),
   contributes: contributesSchema.superRefine((contributes, ctx) => {
-    const settingFields = new Map((contributes.integration?.settings ?? []).map((field) => [field.id, field]));
-    contributes.tools?.forEach((tool, index) => {
-      for (const id of guestToolLinkSettingIds([tool])) {
-        const field = settingFields.get(id);
-        if (field && !field.secret) continue;
-        ctx.addIssue({
-          code: 'custom', path: ['tools', index, 'card', 'link', 'url'],
-          message: field
-            ? `{settings.${id}} names a secret field, and a link reads only a field without "secret".`
-            : `{settings.${id}} names no contributes.integration.settings field.`,
-        });
-      }
-    });
+    for (const issue of toolRuleIssues(contributes)) ctx.addIssue({ code: 'custom', ...issue });
     const providesSourceControl = contributes.service?.provides?.includes('source-control') === true;
     if (providesSourceControl !== (contributes.sourceControl !== undefined)) {
       ctx.addIssue({
@@ -988,7 +975,7 @@ const failureFromIssue = (issue: { path: ReadonlyArray<PropertyKey>; code: strin
     }
     return fail('invalid-tools', issue.code === 'custom' && segments.includes('card')
       ? `${fieldPath(issue.path)}: ${issue.message}`
-      : `contributes.tools lists up to 16 entries with a match of 1 to 128 characters ([A-Za-z0-9_.:-], "*" only at the end), optional name (1 to 40), icon (Remixicon name or package .svg path), title and subtitle templates (1 to 200), output "auto" | "text" | "json" | "markdown" | "code" | "table" | "card", language (code only), columns (table only, 1 to 16), and card (card only): { label?, title?, status?: { value, tones?: up to ${GUEST_TOOL_CARD_TONES_MAX} of "status text": ${GUEST_TONES.map((tone) => `"${tone}"`).join(' | ')} }, fields?: 1 to ${GUEST_TOOL_CARD_FIELDS_MAX} of { label, value }, link?: { label, url } } with no other keys, where label, title, status.value, fields[].value and link.url are templates (1 to 200) and the other labels are text (1 to 40).`);
+      : `contributes.tools lists up to 16 entries with a match of 1 to 128 characters ([A-Za-z0-9_.:-], "*" only at the end), optional name (1 to 40), icon (Remixicon name or package .svg path), title and subtitle templates (1 to 200), output "auto" | "text" | "json" | "markdown" | "code" | "table" | "card", language (code only), columns (table only, 1 to 16), and card (card only): { label?, title?, status?: { value, tones?: up to ${GUEST_TOOL_CARD_TONES_MAX} of "status text": ${GUEST_TONES.map((tone) => `"${tone}"`).join(' | ')} }, fields?: 1 to ${GUEST_TOOL_CARD_FIELDS_MAX} of { label, value }, link?: { label, url }, open?: { label, item } } with no other keys, where label, title, status.value, fields[].value, link.url and open.item are templates (1 to 200) and the other labels are text (1 to 40).`);
   }
   if (path.startsWith('contributes.providerLogos')) {
     return fail(

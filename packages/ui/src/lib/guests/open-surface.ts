@@ -27,7 +27,7 @@ import type { InstalledGuest } from './types.ts';
 
 export type GuestOpenSurfaceResult =
   | { ok: true }
-  | { ok: false; code: HostRequestErrorCode; message: string };
+  | { ok: false; code: HostRequestErrorCode; message: string; superseded?: true };
 
 type OpenGuestSurfaceOptions = {
   mode: ContextPanelMode;
@@ -111,9 +111,12 @@ export const openGuestPanelItem = (
 ): GuestOpenSurfaceResult | Promise<GuestOpenSurfaceResult> => {
   const opened = openGuestSurface({ mode: pluginModeFromId(guest.id), directory, supported: true });
   if (!opened.ok) return opened;
-  return requestGuestPanelItem(guest.id, item, guestPanelItemOwner(guest, directory), expiresAt).then((delivered) => delivered
-    ? opened
-    : { ok: false, code: 'HOST_UNAVAILABLE', message: 'The extension panel did not receive the item.' });
+  return requestGuestPanelItem(guest.id, item, guestPanelItemOwner(guest, directory), expiresAt).then((delivery) => {
+    if (delivery === 'delivered') return opened;
+    return delivery === 'superseded'
+      ? { ok: false, code: 'HOST_UNAVAILABLE', message: 'A newer item replaced this one before the panel received it.', superseded: true }
+      : { ok: false, code: 'HOST_UNAVAILABLE', message: 'The extension panel did not receive the item.' };
+  });
 };
 
 const waitForDetachedCatalog = (expiresAt: number): Promise<void> => {

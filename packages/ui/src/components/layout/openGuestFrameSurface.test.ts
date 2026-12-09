@@ -32,7 +32,7 @@ const previousSessionUI = useSessionUIStore.getState();
 const previousDirectory = useDirectoryStore.getState().currentDirectory;
 
 afterEach(() => {
-  useGuestItemStore.getState().pendingItemByGuest[guest.id]?.finish?.(false);
+  useGuestItemStore.getState().pendingItemByGuest[guest.id]?.finish?.('failed');
   setSyncRefs(sdk, new ChildStoreManager(), '');
   useSessionUIStore.setState({
     currentSessionId: previousSessionUI.currentSessionId,

@@ -50,16 +50,31 @@ describe('useGuestItemStore', () => {
     expect(useGuestItemStore.getState().takePendingItem('tasks-demo', 'first-owner')?.item).toEqual(item);
   });
 
-  test('a superseded SDK item does not report delivery', async () => {
+  test('a superseded SDK item reports supersession, not delivery or failure', async () => {
     useGuestItemStore.setState({ pendingItemByGuest: {} });
     const first = requestGuestPanelItem('tasks-demo', item, 'owner');
     const second = requestGuestPanelItem('tasks-demo', { ...item, id: 'DEMO-2' }, 'owner');
-    expect(await first).toBe(false);
+    expect(await first).toBe('superseded');
     expect(useGuestItemStore.getState().takePendingItem('tasks-demo', 'owner')).toBeNull();
     const pending = useGuestItemStore.getState().pendingItemByGuest['tasks-demo'];
     expect(pending.item).toMatchObject({ id: 'DEMO-2' });
-    pending.finish?.(true);
-    expect(await second).toBe(true);
+    pending.finish?.('delivered');
+    expect(await second).toBe('delivered');
+    expect(useGuestItemStore.getState().pendingItemByGuest['tasks-demo']).toBeUndefined();
+  });
+
+  test('an item parked by another source supersedes a waiting request, and only the new item stays', async () => {
+    useGuestItemStore.setState({ pendingItemByGuest: {} });
+    const request = requestGuestPanelItem('tasks-demo', item, 'owner');
+    useGuestItemStore.getState().setPendingItem('tasks-demo', { ...item, id: 'DEMO-2' }, 'owner');
+    expect(await request).toBe('superseded');
+    expect(useGuestItemStore.getState().takePendingItem('tasks-demo', 'owner')?.item).toMatchObject({ id: 'DEMO-2' });
+    expect(useGuestItemStore.getState().takePendingItem('tasks-demo', 'owner')).toBeNull();
+  });
+
+  test('a request the panel never takes fails and leaves nothing to replay', async () => {
+    useGuestItemStore.setState({ pendingItemByGuest: {} });
+    expect(await requestGuestPanelItem('tasks-demo', item, 'owner', Date.now() + 20)).toBe('failed');
     expect(useGuestItemStore.getState().pendingItemByGuest['tasks-demo']).toBeUndefined();
   });
 });

@@ -6,6 +6,7 @@ import { useUIStore } from '@/stores/useUIStore';
 import { getSafeSessionStorage } from '@/stores/utils/safeStorage';
 import { openGuestSurfaceInContextWindow, startContextWindowOwner } from './owner';
 import { startContextWindowPanel } from './panel';
+import { contextWindowMessageSchema } from './protocol';
 import * as role from './role';
 import { useContextWindowStore } from './store';
 
@@ -49,3 +50,8 @@ test('the owner receives a failure reply when the detached tab cannot open', asy
     await dom.happyDOM.close();
   }
 }, 2000);
+
+test('a superseded reply crosses to the owner window still marked superseded', () => {
+  const result = { ok: false, code: 'HOST_UNAVAILABLE', message: 'Replaced.', superseded: true } as const;
+  expect(contextWindowMessageSchema.parse({ kind: 'guest-surface-opened', ownerId: 'owner', requestId: 'request', result })).toMatchObject({ result });
+});

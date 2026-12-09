@@ -96,7 +96,9 @@ export const contextWindowMessageSchema = z.discriminatedUnion('kind', [
     requestId: z.string(),
     result: z.discriminatedUnion('ok', [
       z.object({ ok: z.literal(true) }),
-      z.object({ ok: z.literal(false), code: z.enum(HOST_REQUEST_ERROR_CODES), message: z.string() }),
+      z.object({
+        ok: z.literal(false), code: z.enum(HOST_REQUEST_ERROR_CODES), message: z.string(), superseded: z.literal(true).optional(),
+      }),
     ]),
   }),
   z.object({

@@ -373,7 +373,8 @@ Quando uma ferramenta responde com um único objeto, como uma issue, `output: "c
         { "label": "Assignee", "value": "{output.fields.assignee.displayName}" },
         { "label": "Priority", "value": "{output.fields.priority.name}" }
       ],
-      "link": { "label": "Open in Jira", "url": "{output.url}" }
+      "link": { "label": "Open in Jira", "url": "{output.url}" },
+      "open": { "label": "Open in panel", "item": "{output.key}" }
     }
   }
 ]
@@ -387,7 +388,9 @@ Uma parte cujo valor não está na saída fica de fora. Se nada do que você ind
 
 O link só abre um endereço `https`. `"{output.url}"` usa o endereço da saída como ele está. Você também pode escrever o endereço por conta própria em volta dos valores, como `"https://tracker.example.com/browse/{output.key}"`. Nesse caso cada valor passa por percent-encoding, então não consegue mudar o host nem o caminho que você escreveu. Uma extensão com `settings` de integração (veja Contas e rede acima) também pode ler uma configuração que não é secreta: `"https://{settings.site}/browse/{output.key}"`, em que o usuário salvou um nome de host como `acme.atlassian.net` em `site`. Uma configuração que contém um endereço completo, uma porta ou um caminho não gera link, e um valor ausente também não.
 
-`card` precisa de uma versão do OpenChamber mais nova que a 2.7.0. Uma versão mais antiga recusa a extensão como inválida, e `engines.openchamber` não muda isso.
+`open` adiciona um botão que abre sua extensão no item que o card mostra, com `ready.item` (ou `onItem`) definido como `{ kind: "tool", tool, value }`: no seu diálogo quando `attach` é `"dialog"`, senão no painel da barra lateral. `tool` é o nome com que o seu `match` foi comparado: o que o OpenCode informa numa chamada direta ou, num script do Code Mode que fez uma única chamada, essa chamada com sublinhados no lugar dos pontos (`tasks.get` vira `tasks_get`), então as duas dão o mesmo `tool`. `value` é o que o modelo `item` resolveu. Compile o painel com o SDK da mesma versão: ele confirma o item ao OpenChamber, que do contrário avisa que o item não abriu. Restrinja o tipo com `isGuestToolItem`. Isso precisa de `panel.entry`. Cada linha de uma lista ganha seu próprio botão para o seu item. O botão só aparece onde o seu painel pode abrir, então no celular só com `panel.mobile`.
+
+`card` precisa de uma versão do OpenChamber mais nova que a 2.7.0. Uma versão mais antiga recusa a extensão como inválida, e `engines.openchamber` não muda isso. `card.open` precisa de uma versão mais nova que a 2.9.1, e uma mais antiga o recusa do mesmo jeito.
 
 ## O logo do seu provedor
 
