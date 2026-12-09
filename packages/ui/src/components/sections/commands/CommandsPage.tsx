@@ -46,6 +46,20 @@ interface CommandFormState {
   template: string;
 }
 
+const writtenForm = (config: CommandConfig): CommandFormState => {
+  const parsedModel = parseModelSelection(config.model);
+  return {
+    draftName: '',
+    draftScope: 'user',
+    description: config.description || '',
+    agent: config.agent || '',
+    model: parsedModel ? `${parsedModel.providerID}/${parsedModel.modelID}` : '',
+    variant: parsedModel?.variant || '',
+    subagent: config.subagent === true,
+    template: config.template || '',
+  };
+};
+
 export const CommandsPage: React.FC = () => {
   const { t } = useI18n();
   const {
@@ -202,19 +216,7 @@ export const CommandsPage: React.FC = () => {
     }
 
     const config = buildConfig(commandName);
-    const parsedModel = parseModelSelection(config.model);
-    const pending = {
-      identity: formIdentity,
-      form: {
-        ...saved,
-        description: config.description || '',
-        agent: config.agent || '',
-        model: parsedModel ? `${parsedModel.providerID}/${parsedModel.modelID}` : '',
-        variant: parsedModel?.variant || '',
-        subagent: config.subagent === true,
-        template: config.template || '',
-      },
-    };
+    const pending = { identity: formIdentity, form: writtenForm(config) };
     writeEchoRef.current = pending;
     try {
       const success = await updateCommand(commandName, config, settingsDirectory);
@@ -251,10 +253,15 @@ export const CommandsPage: React.FC = () => {
     setIsCreating(true);
     const { runtimeActive, draftActive } = captureDraftGuard(commandDraft, () => useCommandsStore.getState().commandDraft);
     try {
-      const success = await createCommand(buildConfig(commandName), settingsDirectory);
+      const config = buildConfig(commandName);
+      const success = await createCommand(config, settingsDirectory);
       if (!draftActive()) return;
       if (success) {
         setCommandDraft(null);
+        if (useCommandsStore.getState().selectedCommandName === selectedCommandName) {
+          savedRef.current = writtenForm(config);
+          setSelectedCommand(commandName);
+        }
         toast.success(t('settings.commands.page.toast.created'));
       } else {
         toast.error(t('settings.commands.page.toast.createFailed'));

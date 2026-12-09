@@ -384,6 +384,7 @@ export const AgentsPage: React.FC = () => {
       if (!draftActive()) return;
       if (result.ok) {
         setAgentDraft(null);
+        if (useAgentsStore.getState().selectedAgentName === selectedAgentName) setSelectedAgent(agentName);
         toast.success(t('settings.agents.page.toast.created'));
       } else {
         toast.error(t('settings.agents.page.toast.createFailed'));

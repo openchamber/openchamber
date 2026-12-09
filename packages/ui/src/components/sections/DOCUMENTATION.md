@@ -126,7 +126,7 @@ A new agent, command, skill or MCP server is a draft in its store, not a file.
 Nothing is written while the draft is being filled in: the page shows Create and
 Cancel, Create validates (name, and whatever else the entity needs) and writes
 once, and Cancel drops the draft. Abandoning a half-typed entity leaves nothing
-on disk. Once the entity exists, the page switches to the autosave rules above.
+on disk. Once the entity exists, the page selects it under the name it was created with and switches to the autosave rules above. Agents and commands move the selection only while it is still on the draft, so a row picked while Create runs stays selected. Commands also take the created values as their saved baseline, since OpenCode can list the new command after the user has started editing it, and that late list is an echo of the create.
 
 `skills/` follows the same split for supporting files: editing an existing file
 writes when the dialog closes, while a new file is only created on confirm.
