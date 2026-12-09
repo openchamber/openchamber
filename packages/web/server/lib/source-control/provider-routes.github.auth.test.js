@@ -1239,7 +1239,7 @@ describe('gh CLI account consent', () => {
   const ghSignedIn = () => `#!/bin/sh\nprintf '%s\\n' "$GH_HOST" >> '${path.join(directory, 'invoked-hosts.txt')}'\necho cli-token\n`;
   const writeGh = (script) => fs.writeFile(path.join(directory, 'bin', 'gh'), script, { mode: 0o755 });
   const onlyLabGh = () => {
-    process.env.PATH = [path.join(directory, 'bin'), '/usr/bin', '/bin'].join(path.delimiter);
+    process.env.PATH = path.join(directory, 'bin');
   };
   const breakGh = async () => {
     await fs.chmod(path.join(directory, 'bin', 'gh'), 0o644);
