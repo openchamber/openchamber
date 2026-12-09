@@ -33,6 +33,9 @@ export interface PluginEntry {
   resolvedPath?: string;
 }
 
+export const getPluginRegistryKey = (entry: Pick<PluginEntry, 'parsedKind' | 'spec' | 'resolvedPath'>): string =>
+  entry.parsedKind === 'path' && entry.resolvedPath ? entry.resolvedPath : entry.spec;
+
 export interface PluginFile {
   id: string;
   fileName: string;
@@ -259,7 +262,7 @@ export function createPluginsStore(getPluginsConfigDirectory: () => string | nul
         },
 
         loadRegistryInfo: async (opts) => {
-          const specs = dedupeSpecs(opts?.specs ?? get().entries.map((entry) => entry.spec));
+          const specs = dedupeSpecs(opts?.specs ?? get().entries.map(getPluginRegistryKey));
           if (specs.length === 0) {
             set({ isLoadingRegistry: false });
             return true;
@@ -348,7 +351,7 @@ export function createPluginsStore(getPluginsConfigDirectory: () => string | nul
         updateToLatest: async (id) => {
           const entry = get().entries.find((plugin) => plugin.id === id);
           if (!entry) return { ok: false };
-          const info = get().registryInfo[entry.spec];
+          const info = get().registryInfo[getPluginRegistryKey(entry)];
           if (!info || info.kind !== 'npm-ok' || !info.hasUpdate || !info.latestVersion) {
             return { ok: false };
           }
@@ -365,14 +368,15 @@ export function createPluginsStore(getPluginsConfigDirectory: () => string | nul
             return response;
           }, get);
           if (result.ok) {
-            void get().loadRegistryInfo({ specs: [input.spec], force: true });
+            const entry = get().entries.find((plugin) => plugin.spec === input.spec && plugin.scope === input.scope);
+            void get().loadRegistryInfo({ specs: [entry ? getPluginRegistryKey(entry) : input.spec], force: true });
           }
           return result;
         },
 
         updateEntry: async (id, input) => {
-          const existingSpec = get().entries.find((plugin) => plugin.id === id)?.spec;
-          const nextSpec = input.spec ?? existingSpec;
+          const existing = get().entries.find((plugin) => plugin.id === id);
+          const nextSpec = input.spec ?? existing?.spec;
           const result = await runPluginMutation('Updating plugin entry…', async (configDirectory) => {
             const response = await runtimeFetch(buildPluginsUrl(`/api/config/plugins/entry/${encodeURIComponent(id)}`, configDirectory), {
               method: 'PATCH',
@@ -382,7 +386,8 @@ export function createPluginsStore(getPluginsConfigDirectory: () => string | nul
             return response;
           }, get);
           if (result.ok && nextSpec) {
-            void get().loadRegistryInfo({ specs: [nextSpec], force: true });
+            const entry = get().entries.find((plugin) => plugin.spec === nextSpec && plugin.scope === existing?.scope);
+            void get().loadRegistryInfo({ specs: [entry ? getPluginRegistryKey(entry) : nextSpec], force: true });
           }
           return result;
         },
@@ -434,7 +439,12 @@ export function createPluginsStore(getPluginsConfigDirectory: () => string | nul
           }
           if (result.ok && entryToDelete) {
             const nextRegistryInfo = { ...get().registryInfo };
-            delete nextRegistryInfo[entryToDelete.spec];
+            const remainingEntries = get().entries;
+            for (const key of new Set([entryToDelete.spec, getPluginRegistryKey(entryToDelete)])) {
+              if (!remainingEntries.some((entry) => getPluginRegistryKey(entry) === key)) {
+                delete nextRegistryInfo[key];
+              }
+            }
             set({ registryInfo: nextRegistryInfo });
           }
           return result;
@@ -517,15 +527,14 @@ function buildPluginsUrl(path: string, directory: string | null): string {
 
 function buildRegistryUrl(specs: string[], force: boolean, directory: string | null): string {
   const params = new URLSearchParams();
+  for (const spec of specs) params.append('spec', spec);
   if (force) params.set('refresh', 'true');
   if (directory) params.set('directory', directory);
-  const suffix = params.toString();
-  const specsParam = `specs=${specs.map(encodeURIComponent).join(',')}`;
-  return `/api/config/plugins/registry?${specsParam}${suffix ? `&${suffix}` : ''}`;
+  return `/api/config/plugins/registry?${params.toString()}`;
 }
 
 function dedupeSpecs(specs: string[]): string[] {
-  return Array.from(new Set(specs.map((spec) => spec.trim()).filter(Boolean)));
+  return Array.from(new Set(specs.filter((spec) => spec.trim().length > 0)));
 }
 
 function chunkSpecs(specs: string[]): string[][] {

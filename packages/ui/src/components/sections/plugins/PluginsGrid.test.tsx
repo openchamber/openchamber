@@ -103,6 +103,26 @@ test('keeps independent declarations and different same-name or nested targets',
   expect(JSON.parse(container.querySelector('textarea')?.value ?? '{}')).toEqual({ owner: 'project' });
 });
 
+test('two declarations of one relative spec keep separate registry results', async () => {
+  await act(async () => {
+    usePluginsStore.setState({
+      entries: [
+        { id: 'user', kind: 'config', scope: 'user', parsedKind: 'path', spec: '../plugins/shared', sourcePath: '/config/opencode.json', resolvedPath: '/config/plugins/shared' },
+        { id: 'project', kind: 'config', scope: 'project', parsedKind: 'path', spec: '../plugins/shared', sourcePath: '/project/.opencode/opencode.json', resolvedPath: '/project/.opencode/plugins/shared' },
+      ],
+      files: [],
+      selectedId: null,
+      draft: null,
+      registryInfo: {
+        '/config/plugins/shared': { kind: 'path-ok', spec: '/config/plugins/shared', absolutePath: '/config/plugins/shared' },
+        '/project/.opencode/plugins/shared': { kind: 'path-missing', spec: '/project/.opencode/plugins/shared', absolutePath: '/project/.opencode/plugins/shared' },
+      },
+    });
+    render(<PluginsGrid onAdd={() => {}} onDelete={() => {}} />);
+  });
+  expect(container.textContent?.match(/Invalid plugin/g)?.length).toBe(1);
+});
+
 test('a linked package and its real directory keep separate cards', async () => {
   await act(async () => usePluginsStore.setState({
     entries: [],

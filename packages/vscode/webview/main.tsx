@@ -30,6 +30,7 @@ import { BRIDGE_JSON_PUT_ROUTES } from './bridgeJsonPutRoutes';
 import { handleProviderBridgeRequest } from './providerBridgeRoutes';
 import { handleFsBridgeRequest } from './fsBridgeRoutes';
 import { jsonResponse } from './jsonResponse';
+import { parsePluginRegistrySpecs } from './pluginRegistrySpecs';
 
 type ConnectionStatus = 'connecting' | 'connected' | 'error' | 'disconnected';
 
@@ -955,8 +956,7 @@ const handleLocalApiRequest = async (input: RequestInfo | URL, url: URL, init: R
 
   if (pathname === '/api/config/plugins/registry' && method === 'GET') {
     try {
-      const rawSpecs = url.searchParams.get('specs') || '';
-      const specs = rawSpecs ? rawSpecs.split(',').map((spec) => spec.trim()).filter(Boolean) : [];
+      const specs = parsePluginRegistrySpecs(url);
       const directory = getRequestDirectoryHint(url, input, init);
       const data = await sendBridgeMessage('api:config/plugins', {
         method,

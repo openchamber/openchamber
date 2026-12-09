@@ -12,7 +12,7 @@ import type { ProjectDirectoryResolution } from '../projects/project-directory-r
 import type { Application, Request, Response } from '../shared/http-contracts.js';
 import type { ParsedNpmSpec } from './plugin-spec.js';
 import type { PluginSwitchStore } from './plugin-switches.js';
-import type { PluginInput, PluginFileInput } from './plugins.js';
+import type { PluginEntry, PluginInput, PluginFileInput } from './plugins.js';
 import type { JsonValue } from '../shared/json-values.js';
 
 type Directory = ProjectDirectoryResolution['directory'];
@@ -22,7 +22,7 @@ type PluginEntryInput = PluginInput;
 
 export interface PluginRouteDependencies {
   resolveOptionalProjectDirectory(request: Request): Promise<Pick<ProjectDirectoryResolution, 'directory' | 'error'>>;
-  listPluginEntries(directory: Directory, store: PluginSwitchStore | null): PluginListing[];
+  listPluginEntries(directory: Directory, store: PluginSwitchStore | null): PluginEntry[];
   getPluginEntry(id: string | undefined, directory: Directory, store: PluginSwitchStore | null): PluginListing | null;
   createPluginEntry(entry: PluginEntryInput, directory: Directory): void;
   updatePluginEntry(id: string, updates: PluginEntryInput, directory: Directory, paired?: boolean): void;
@@ -183,20 +183,43 @@ export const registerPluginRoutes = (app: Application, dependencies: PluginRoute
       if (directoryError) {
         return res.status(400).json({ error: directoryError });
       }
+      const exactParam = req.query.spec;
+      const exactSpecs = (Array.isArray(exactParam) ? exactParam : [exactParam]).filter(isString);
       const rawSpecs = (req.query.specs || '').toString();
-      const specs = rawSpecs
-        ? rawSpecs.split(',').map((spec) => {
-          try {
-            return decodeURIComponent(spec);
-          } catch {
-            return spec;
-          }
-        }).filter((spec) => spec.length > 0)
-        : [];
+      const specs = exactSpecs.length > 0
+        ? exactSpecs
+        : rawSpecs
+          ? rawSpecs.split(',').map((spec) => {
+            try {
+              return decodeURIComponent(spec);
+            } catch {
+              return spec;
+            }
+          }).filter((spec) => spec.length > 0)
+          : [];
       const uniqueSpecs = Array.from(new Set(specs));
       if (uniqueSpecs.length > 100) {
         return res.status(400).json({ error: 'too many specs' });
       }
+
+      let configuredPaths: Map<string, string[]> | undefined;
+      const configuredPathsFor = (spec: string): string[] => {
+        if (!spec.startsWith('./') && !spec.startsWith('../')) return [];
+        if (!configuredPaths) {
+          configuredPaths = new Map();
+          try {
+            for (const entry of listPluginEntries(directory, pluginSwitchStore)) {
+              if (!entry.resolvedPath) continue;
+              const paths = configuredPaths.get(entry.spec) ?? [];
+              paths.push(entry.resolvedPath);
+              configuredPaths.set(entry.spec, paths);
+            }
+          } catch (error) {
+            console.warn('[API:GET /api/config/plugins/registry] Failed to read configured plugin paths:', error);
+          }
+        }
+        return configuredPaths.get(spec) ?? [];
+      };
 
       const refresh = req.query.refresh === 'true';
       const npmJobs = new Map<string, { specs: string[]; parsedBySpec: Map<string, ParsedNpmSpec> }>();
@@ -232,19 +255,33 @@ export const registerPluginRoutes = (app: Application, dependencies: PluginRoute
         if (parsedKindForSpec(spec) === 'control') continue;
 
         if (parsedKindForSpec(spec) === 'path') {
-          const { absolutePath } = parsePathSpec(spec, { homedir: os.homedir(), cwd: directory || os.homedir() });
-          try {
-            fs.statSync(absolutePath);
-          } catch {
-            results.push({ kind: 'path-missing', spec, absolutePath });
-            continue;
+          const configured = configuredPathsFor(spec);
+          const absolutePaths = configured.length > 0
+            ? configured
+            : [parsePathSpec(spec, { homedir: os.homedir(), cwd: directory || os.homedir() }).absolutePath];
+
+          let missingPath: string | undefined;
+          let unreadablePath: string | undefined;
+          for (const absolutePath of absolutePaths) {
+            try {
+              fs.statSync(absolutePath);
+            } catch {
+              missingPath ??= absolutePath;
+              continue;
+            }
+            try {
+              fs.accessSync(absolutePath, fs.constants.R_OK);
+            } catch {
+              unreadablePath ??= absolutePath;
+            }
           }
 
-          try {
-            fs.accessSync(absolutePath, fs.constants.R_OK);
-            results.push({ kind: 'path-ok', spec, absolutePath });
-          } catch {
-            results.push({ kind: 'path-unreadable', spec, absolutePath });
+          if (missingPath) {
+            results.push({ kind: 'path-missing', spec, absolutePath: missingPath });
+          } else if (unreadablePath) {
+            results.push({ kind: 'path-unreadable', spec, absolutePath: unreadablePath });
+          } else {
+            results.push({ kind: 'path-ok', spec, absolutePath: absolutePaths[0] });
           }
           continue;
         }
