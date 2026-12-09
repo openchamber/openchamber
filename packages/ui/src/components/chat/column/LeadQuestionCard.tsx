@@ -96,14 +96,16 @@ export const LeadQuestionCard: React.FC<{
             <Button
               type="button"
               variant={picked || (option === recommended && draft?.pick === undefined) ? 'default' : 'outline'}
-              className="w-fit max-w-full"
+              className="h-auto min-h-8 w-fit max-w-full whitespace-normal py-1 text-start"
               aria-pressed={picked}
               disabled={disabled}
               onClick={() => onPick(option.label)}
             >
               {picked ? <Icon name="check" className="size-3.5" /> : null}
-              <span className="min-w-0 truncate">{option.label}</span>
-              {option === recommended ? <span className="min-w-0 truncate font-normal opacity-70">{t('chat.leadDigest.recommended')}</span> : null}
+              <span className="min-w-0 [overflow-wrap:anywhere]">
+                {option.label}
+                {option === recommended ? <>{' '}<span className="whitespace-nowrap font-normal opacity-70">{t('chat.leadDigest.recommended')}</span></> : null}
+              </span>
             </Button>
           );
           return option.effect ? (
