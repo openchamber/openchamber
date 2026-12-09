@@ -2612,6 +2612,7 @@ export const dict: LocaleDictionary = {
   'chat.chatInput.draftPicker.searchBranches': 'Rechercher des branches...',
   'chat.chatInput.draftPicker.noProjectsFound': 'Aucun projet trouvé.',
   'chat.chatInput.draftPicker.addProject': 'Ajouter un projet…',
+  'chat.chatInput.draftPicker.noBranchesFound': 'Aucune branche ni worktree trouvée.',
   'chat.chatInput.worktrees': 'Worktrees',
   'chat.chatInput.worktreeQuick': 'Worktree rapide',
   'chat.chatInput.worktreeCustom': 'Nouveau worktree…',

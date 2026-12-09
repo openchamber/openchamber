@@ -2747,6 +2747,7 @@ export const dict = {
   'chat.chatInput.draftPicker.searchBranches': 'Branch\'lerde ara...',
   'chat.chatInput.draftPicker.noProjectsFound': 'Proje bulunamadı.',
   'chat.chatInput.draftPicker.addProject': 'Proje ekle…',
+  'chat.chatInput.draftPicker.noBranchesFound': 'Dal veya çalışma ağacı bulunamadı.',
   'chat.chatInput.worktrees': 'Worktree\'ler',
   'chat.chatInput.worktreeQuick': 'Hızlı worktree',
   'chat.chatInput.worktreeCustom': 'Yeni worktree…',
