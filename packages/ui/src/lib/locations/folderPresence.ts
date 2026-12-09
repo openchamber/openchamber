@@ -8,7 +8,7 @@ import { runtimeFetch } from '@/lib/runtime-fetch';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { locationOf, upstreamKeyOf } from './location';
 
-export type FolderPresence = 'available' | 'missing' | 'unknown';
+type FolderPresence = 'available' | 'missing' | 'unknown';
 
 const statsSchema = z.object({
   results: z.array(z.object({ path: z.string(), isDirectory: z.boolean().optional(), reason: z.string().optional() })),

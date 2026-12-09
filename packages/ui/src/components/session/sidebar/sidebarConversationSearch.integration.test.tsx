@@ -185,7 +185,8 @@ test('a listed conversation whose title does not match is found by its message, 
   await act(async () => setQuery('target'));
   await runContentSearch();
 
-  expect(listed()).toEqual(['a-0', 'a-1']);
+  // Listed once, where the sidebar keeps it: in the archived block.
+  expect(listed()).toEqual(['a-0', 'ARCHIVED', 'a-1']);
 });
 
 test('a content hit outside the admitted directories is left out', async () => {
