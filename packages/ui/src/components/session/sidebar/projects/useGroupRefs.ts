@@ -3,7 +3,7 @@ import { useI18n } from '@/lib/i18n';
 import { getLinkedSidebarIssues, type LinkedSidebarIssue } from '@/lib/linkedIssues';
 import { formatChangeRequestReference } from '@/lib/source-control/providers/terminology';
 import { useRepositoryUrlMatcher } from '@/lib/source-control/repositoryUrlMatcher';
-import { repositoryThread, workItem } from '@/lib/trackedItems/fromLinks';
+import { linkedWorkItem, repositoryThread } from '@/lib/trackedItems/fromLinks';
 import { useFreshestSourceControlVisualSummaryForBranch } from '@/stores/useGitHubPrStatusStore';
 import { useTrackedIssueStates, useTrackedWorkItemStates } from '@/stores/useTrackedItemsStore';
 import type { Session } from '@/lib/opencode/model';
@@ -45,7 +45,9 @@ export const useGroupRefs = (group: SessionGroup, sessions: readonly Session[], 
   );
   const issueStates = useTrackedIssueStates(repositoryIssueItems);
   const trackerItems = React.useMemo(
-    () => issues.flatMap((issue) => (issue.source === 'tracker' ? [workItem(issue.provider, issue.identifier)] : [])),
+    () => issues.flatMap((issue) => (issue.source === 'tracker'
+      ? [linkedWorkItem(issue)]
+      : [])),
     [issues],
   );
   const trackerStates = useTrackedWorkItemStates(trackerItems);

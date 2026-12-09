@@ -35,7 +35,7 @@ const neutralItem = {
 /** A server that serves `/api/tracker`; `answer` answers everything after the providers read. */
 const trackerServer = (answer: (path: string) => Response) => {
   fetchMock.mockImplementation(async (path: string) => (
-    path === '/api/tracker/providers' ? Response.json({ providers: [BUILT_IN_LINEAR_TRACKER] }) : answer(path)
+    path === '/api/tracker/providers?patterns=full' ? Response.json({ providers: [BUILT_IN_LINEAR_TRACKER] }) : answer(path)
   ));
 };
 
@@ -70,6 +70,21 @@ describe('web trackers: an extension tracker\'s status', () => {
     const api = createWebTrackerAPI({ fetch: fetchMock });
     await expect(api.authStatus('ext-youtrack')).resolves.toMatchObject({ account: { login: 'mona@corp' }, accounts: [{ login: 'mona@corp' }] });
   });
+
+  it('reads the server of each account and the servers with a saved OAuth client', async () => {
+    trackerServer(() => Response.json({
+      connected: true,
+      account: { id: 'u-2', name: 'Bob', instance: 'https://b.example.com', current: true },
+      accounts: [
+        { id: 'u-1', name: 'Mona', instance: 'https://a.example.com', current: false },
+        { id: 'u-2', name: 'Bob', instance: 'https://b.example.com', current: true },
+      ],
+      connect: { instance: 'https://b.example.com', instances: { kind: 'user', label: 'Server address' }, hasClient: true, redirectUri: null },
+    }));
+    const status = await createWebTrackerAPI({ fetch: fetchMock }).authStatus('ext-youtrack');
+    expect(status.accounts?.map((account) => `${account.id}@${account.instance}`)).toEqual(['u-1@https://a.example.com', 'u-2@https://b.example.com']);
+    expect(status.connect).toMatchObject({ instance: 'https://b.example.com', hasClient: true });
+  });
 });
 
 describe('web trackers: providers', () => {
@@ -77,7 +92,7 @@ describe('web trackers: providers', () => {
     fetchMock.mockResolvedValueOnce(Response.json({ providers: [{ ...BUILT_IN_LINEAR_TRACKER, name: 'Linear EU' }] }));
     const providers = await createWebTrackerAPI({ fetch: fetchMock }).providers();
     expect(providers.map((provider) => [provider.id, provider.name])).toEqual([['linear', 'Linear EU']]);
-    expect(lastPath()).toBe('/api/tracker/providers');
+    expect(lastPath()).toBe('/api/tracker/providers?patterns=full');
   });
 
   it('answers with the built-in Linear descriptor when the server predates the route', async () => {
@@ -135,10 +150,10 @@ describe('web trackers: providers', () => {
     // The older server has no `/api/tracker`; its first call asks before it reads.
     runtime = 'url:https://old.example';
     fetchMock.mockImplementation(async (path: string) => (
-      path === '/api/tracker/providers' ? new Response('Not Found', { status: 404 }) : Response.json({ connected: false })
+      path === '/api/tracker/providers?patterns=full' ? new Response('Not Found', { status: 404 }) : Response.json({ connected: false })
     ));
     await api.authStatus('linear');
-    expect(fetchMock.mock.calls.slice(-2).map(([path]) => path)).toEqual(['/api/tracker/providers', '/api/linear/auth/status']);
+    expect(fetchMock.mock.calls.slice(-2).map(([path]) => path)).toEqual(['/api/tracker/providers?patterns=full', '/api/linear/auth/status']);
   });
 });
 
@@ -228,6 +243,8 @@ describe('web trackers: the neutral routes', () => {
     expect(lastBody()).toBe(JSON.stringify({ identifier: 'ENG-12', body: 'Fixed', account: null }));
     await expect(api.commentCreate('linear', { identifier: 'ENG-12', body: 'Fixed', account: 'u-1' })).resolves.toEqual({ connected: true, comment: { id: 'c-1' } });
     expect(lastBody()).toBe(JSON.stringify({ identifier: 'ENG-12', body: 'Fixed', account: 'u-1' }));
+    await api.commentCreate('linear', { identifier: 'ENG-12', body: 'Fixed', account: 'u-1', instance: 'https://b.example.com' });
+    expect(lastBody()).toBe(JSON.stringify({ identifier: 'ENG-12', body: 'Fixed', account: 'u-1', instance: 'https://b.example.com' }));
     trackerServer(() => Response.json({ connected: true, comment: null }));
     await expect(api.commentCreate('linear', { identifier: 'ENG-404', body: 'Fixed' })).resolves.toEqual({ connected: true, comment: null });
     trackerServer(() => Response.json({ connected: false }));
@@ -266,6 +283,13 @@ describe('web trackers: the neutral routes', () => {
     await api.refreshItemReads('linear', 'ENG-12');
     expect(lastPath()).toBe('/api/tracker/linear/read-cache/refresh?scope=item&identifier=ENG-12');
     expect(fetchMock.mock.calls.at(-1)?.[1]?.method).toBe('POST');
+  });
+
+  it('reads a skip for a destination site with no connected account', async () => {
+    trackerServer(() => Response.json({ connected: true, posted: false, skipped: 'account-not-connected' }));
+    const api = createWebTrackerAPI({ fetch: fetchMock });
+    await expect(api.sessionStatusPost('ext-jira', { kind: 'completed', sessionId: 's1' }))
+      .resolves.toEqual({ connected: true, posted: false, skipped: 'account-not-connected' });
   });
 });
 

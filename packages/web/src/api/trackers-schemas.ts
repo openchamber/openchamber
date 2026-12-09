@@ -100,6 +100,7 @@ const relatedExtras = {
 
 const summaryFields = {
   provider: text,
+  instance: z.string().trim().min(1).max(2_048).optional().catch(undefined),
   id: text,
   identifier: text,
   title,
@@ -181,6 +182,7 @@ const accountSchema: z.ZodType<TrackerAccount> = z.object({
   id: text,
   login: z.string().max(256).nullable().optional().catch(undefined),
   name: optionalText,
+  instance: z.string().trim().min(1).max(2_048).nullable().optional().catch(undefined),
   user: personSchema.optional(),
   current: z.boolean().catch(false),
   authorizedAt: z.number().nullish().catch(null),
@@ -199,6 +201,7 @@ const connectInfoSchema: z.ZodType<TrackerConnectInfo> = z.object({
     z.object({ kind: z.literal('user'), label: z.string().trim().min(1).max(64), placeholder: z.string().trim().min(1).max(256).optional() }),
   ]),
   hasClient: z.boolean().catch(false),
+  clients: z.array(z.string().trim().min(1).max(2_048)).catch([]).optional(),
   redirectUri: z.string().trim().min(1).max(2_048).nullable().catch(null),
 });
 
@@ -212,7 +215,7 @@ export const authStatusSchema: z.ZodType<TrackerAuthStatus> = z.union([
   }),
 ]);
 
-const CONNECT_FAILURES = ['UNSUPPORTED', 'INSTANCE_REQUIRED', 'INSTANCE_MISMATCH', 'UNSUPPORTED_INSTANCE', 'TOKEN_REQUIRED', 'TOKEN_REFUSED', 'USERNAME_REQUIRED', 'USERNAME_INVALID', 'CLIENT_MISSING', 'CONNECT_SUPERSEDED', 'ACCOUNT_MISMATCH', 'ACCOUNT_NOT_FOUND', 'TRACKER_UNAVAILABLE'] as const satisfies readonly TrackerConnectFailureCode[];
+const CONNECT_FAILURES = ['UNSUPPORTED', 'INSTANCE_REQUIRED', 'INSTANCE_INVALID', 'INSTANCE_MISMATCH', 'UNSUPPORTED_INSTANCE', 'TOKEN_REQUIRED', 'TOKEN_REFUSED', 'USERNAME_REQUIRED', 'USERNAME_INVALID', 'CLIENT_MISSING', 'CONNECT_SUPERSEDED', 'ACCOUNT_MISMATCH', 'ACCOUNT_NOT_FOUND', 'TRACKER_UNAVAILABLE'] as const satisfies readonly TrackerConnectFailureCode[];
 const connectFailureSchema = z.object({ error: z.string().optional(), code: z.string().optional() });
 
 
@@ -252,6 +255,6 @@ export const sessionStatusResultSchema: z.ZodType<TrackerSessionStatusPostResult
   z.object({
     connected: z.literal(true),
     posted: z.literal(false),
-    skipped: z.enum(['already-posted', 'issue-not-found', 'not-started', 'disabled', 'origin-not-public', 'other-server']),
+    skipped: z.enum(['already-posted', 'issue-not-found', 'not-started', 'disabled', 'origin-not-public', 'other-server', 'instance-unknown', 'account-not-connected']),
   }),
 ]);

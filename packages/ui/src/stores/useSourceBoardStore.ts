@@ -24,9 +24,9 @@ const EMPTY_CHOICE: SourceBoardChoice = { projectId: null, tab: 'repository', tr
 
 type SourceBoardState = {
   choices: Record<string, SourceBoardChoice>;
-  trackerFocus: { provider: string; identifier: string } | null;
+  trackerFocus: { provider: string; identifier: string; instance: string; url: string } | null;
   update: (patch: Partial<SourceBoardChoice>) => void;
-  focusTrackerItem: (provider: string, identifier: string) => void;
+  focusTrackerItem: (provider: string, identifier: string, instance: string, url: string) => void;
   clearTrackerFocus: () => void;
   repositoryFocus: { kind: RepositoryReferenceKind; query: string } | null;
   focusRepositoryItem: (projectId: string, kind: RepositoryReferenceKind, query: string) => void;
@@ -77,9 +77,9 @@ export const useSourceBoardStore = create<SourceBoardState>()(
           },
         };
       }),
-      focusTrackerItem: (provider, identifier) => {
+      focusTrackerItem: (provider, identifier, instance, url) => {
         get().update({ tab: `tracker:${provider}`, trackerContainerByProvider: { [provider]: null } });
-        set({ trackerFocus: { provider, identifier } });
+        set({ trackerFocus: { provider, identifier, instance, url } });
       },
       clearTrackerFocus: () => set({ trackerFocus: null }),
       repositoryFocus: null,

@@ -147,8 +147,8 @@ export const SourceBoardActions: React.FC<{
         void resolveComposerReferences([selectionOf(item)], {
             sourceControl,
             context: readContext,
-            readTrackerDetail: (provider, itemId) => (trackers
-                ? readTrackerItemDetail(trackers, provider, itemId)
+            readTrackerDetail: (provider, itemId, instance) => (trackers
+                ? readTrackerItemDetail(trackers, provider, itemId, instance)
                 : Promise.reject(new Error('Trackers are not available here'))),
             trackerName: (provider) => readTrackerDescriptor(provider).name,
         }).then(({ references, failures }) => {

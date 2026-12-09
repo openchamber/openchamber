@@ -88,6 +88,16 @@ describe('tracked items interest', () => {
     expect(posts[2]).toEqual({ path: '/api/tracked-items/presence', body: { connectionId: 'c1', visible: false } });
   });
 
+  test('sends both sites for the same issue key instead of collapsing them', async () => {
+    const { interest, posts, ready } = setup();
+    const onA = { provider: 'jira', kind: 'work-item' as const, identifier: 'PROJ-7', instance: 'https://a.example.com' };
+    const onB = { provider: 'jira', kind: 'work-item' as const, identifier: 'PROJ-7', instance: 'https://b.example.com' };
+    interest.declare(Symbol('board'), [onA, onB]);
+    ready('c1');
+    await settle(0);
+    expect(posts[0].body.items).toEqual([onA, onB]);
+  });
+
   test('keeps the set within what the server accepts, the surfaces declared first in full', async () => {
     const { interest, posts, ready } = setup();
     const sidebar = Symbol('sidebar');

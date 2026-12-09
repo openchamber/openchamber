@@ -102,6 +102,22 @@ describe('tracker routes', () => {
     expect(response.body).toEqual({ providers: [descriptorFor('fake', { filters: { people: true, priority: true, saved: true } })] });
   });
 
+  it('caps /providers for shipped readers while the current reader asks for every pattern', async () => {
+    const patterns = Array.from({ length: 10 }, (_, index) => ({
+      host: 'fake.test',
+      path: `^/project${index}/([A-Za-z][A-Za-z0-9_]{0,31}-\\d{1,16})(?:/|$)`,
+      origin: 'https://fake.test',
+    }));
+    const big = createApp([{ descriptor: { ...descriptorFor('fake'), urlPatterns: patterns }, load: async () => tracker }]);
+    // A client capped at eight patterns still sees the tracker and a usable set.
+    const shipped = await request(big).get('/api/tracker/providers').expect(200);
+    expect(shipped.body.providers).toHaveLength(1);
+    expect(shipped.body.providers[0].id).toBe('fake');
+    expect(shipped.body.providers[0].urlPatterns).toEqual(patterns.slice(0, 8));
+    const current = await request(big).get('/api/tracker/providers?patterns=full').expect(200);
+    expect(current.body.providers[0].urlPatterns).toEqual(patterns);
+  });
+
   it('answers 404 UNKNOWN_TRACKER for an unknown provider on every route', async () => {
     const calls = [
       request(app).get('/api/tracker/nope/auth/status'),
@@ -207,8 +223,8 @@ describe('tracker routes', () => {
     expect(tracker.filters).toHaveBeenLastCalledWith({ account: 'u-1' });
     await request(app).get('/api/tracker/fake/items/list?savedFilter=f-1&account=u-1').expect(200);
     expect(tracker.list).toHaveBeenLastCalledWith(expect.objectContaining({ savedFilter: 'f-1', account: 'u-1' }));
-    await request(app).get(`/api/tracker/fake/filters?account=${'a'.repeat(1_025)}`).expect(400);
-    await request(app).get(`/api/tracker/fake/items/list?savedFilter=f-1&account=${'a'.repeat(1_025)}`).expect(400);
+    await request(app).get(`/api/tracker/fake/filters?account=${'a'.repeat(2_306)}`).expect(400);
+    await request(app).get(`/api/tracker/fake/items/list?savedFilter=f-1&account=${'a'.repeat(2_306)}`).expect(400);
   });
 
   it('answers 200 { connected: false } when disconnected', async () => {
@@ -272,8 +288,10 @@ describe('tracker routes', () => {
     const commented = createApp([{ descriptor: descriptorFor('commented', { comments: true }), load: async () => tracker }]);
     await request(commented).post('/api/tracker/commented/comments').send({ identifier: 'ENG-12', body: 'Fixed', account: ' u-1 ' }).expect(200);
     expect(tracker.comments.create).toHaveBeenCalledWith({ identifier: 'ENG-12', body: 'Fixed', account: ' u-1 ' });
-    await request(commented).post('/api/tracker/commented/comments').send({ identifier: 'ENG-12', body: 'Fixed', account: 'x'.repeat(1_025) }).expect(400);
-    expect(tracker.comments.create).toHaveBeenCalledTimes(1);
+    await request(commented).post('/api/tracker/commented/comments').send({ identifier: 'ENG-12', body: 'Fixed', account: 'u-1', instance: 'https://b.example.com' }).expect(200);
+    expect(tracker.comments.create).toHaveBeenLastCalledWith({ identifier: 'ENG-12', body: 'Fixed', account: 'u-1', instance: 'https://b.example.com' });
+    await request(commented).post('/api/tracker/commented/comments').send({ identifier: 'ENG-12', body: 'Fixed', account: 'x'.repeat(2_306) }).expect(400);
+    expect(tracker.comments.create).toHaveBeenCalledTimes(2);
   });
 
   it('reads and writes mapping, preferences and session status', async () => {
@@ -468,8 +486,8 @@ describe('tracker routes over an extension tracker', () => {
       ['post', '/api/tracker/ext-yt/auth/token', { token: 't', username: long(257) }, 'username'],
       ['post', '/api/tracker/ext-yt/auth/token', { token: 't', instance: `https://${long(2_048)}.example.com` }, 'instance'],
       ['post', '/api/tracker/ext-yt/auth/start', { instance: `https://${long(2_048)}.example.com` }, 'instance'],
-      ['post', '/api/tracker/ext-yt/auth/start', { accountId: long(257) }, 'accountId'],
-      ['post', '/api/tracker/ext-yt/auth/token', { token: 't', accountId: long(257) }, 'accountId'],
+      ['post', '/api/tracker/ext-yt/auth/start', { accountId: long(2_306) }, 'accountId'],
+      ['post', '/api/tracker/ext-yt/auth/token', { token: 't', accountId: long(2_306) }, 'accountId'],
       ['put', '/api/tracker/ext-yt/auth/oauth-client', { clientId: long(513) }, 'clientId'],
       ['put', '/api/tracker/ext-yt/auth/oauth-client', { clientId: 'c', clientSecret: long(4_097) }, 'clientSecret'],
       ['put', '/api/tracker/ext-yt/mapping', { defaultProjectPath: `/${long(4_096)}` }, 'defaultProjectPath'],

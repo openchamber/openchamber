@@ -57,6 +57,7 @@ export type ComposerReference =
         identifier: string;
         title: string;
         url: string;
+        instance?: string;
         contextText: string;
         author?: ComposerReferenceAuthor;
     }
@@ -81,7 +82,9 @@ export const composerReferenceKey = (reference: ComposerReference): string => {
         case 'change-request':
             return `repository:${reference.url.toLowerCase()}`;
         case 'tracker-item':
-            return `${reference.provider}:${reference.identifier.toUpperCase()}`;
+            return reference.instance
+                ? `${reference.provider}:${reference.instance.toLowerCase()}:${reference.identifier.toUpperCase()}`
+                : `${reference.provider}:${reference.identifier.toUpperCase()}`;
         case 'guest':
             return `guest:${reference.providerId}:${reference.id}`;
         case 'shared-page':
@@ -136,6 +139,7 @@ export const toLinkedIssue = (reference: ComposerReference, linkedAt: number): L
             return buildLinkedTrackerItem({
                 provider: reference.provider,
                 identifier: reference.identifier,
+                instance: reference.instance,
                 title: reference.title,
                 url: reference.url,
                 author: reference.author,
@@ -198,8 +202,8 @@ export const toContextReference = (reference: ComposerReference): ComposerContex
             if (reference.sourceLinks?.length) entry.sourceLinks = reference.sourceLinks;
             return entry;
         }
-        case 'tracker-item':
-            return {
+        case 'tracker-item': {
+            const entry: Extract<ComposerContextReference, { kind: 'tracker-item' }> = {
                 kind: 'tracker-item',
                 provider: reference.provider,
                 identifier: reference.identifier,
@@ -207,6 +211,9 @@ export const toContextReference = (reference: ComposerReference): ComposerContex
                 url: reference.url,
                 contextText: reference.contextText,
             };
+            if (reference.instance) entry.instance = reference.instance;
+            return entry;
+        }
         case 'guest': {
             const entry: Extract<ComposerContextReference, { kind: 'guest' }> = {
                 kind: 'guest',
