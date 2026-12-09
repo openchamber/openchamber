@@ -599,6 +599,13 @@
         "desktop"
       ]
     },
+    "sidebarEdgePeekEnabled": {
+      "scope": "profile",
+      "surfaces": [
+        "web",
+        "desktop"
+      ]
+    },
     "openLinksInBrowserPanel": {
       "scope": "profile",
       "surfaces": [

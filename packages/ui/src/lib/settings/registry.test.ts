@@ -126,6 +126,38 @@ describe('settings registry', () => {
       useUIStore.setState(original, true);
     }
   });
+  test('edge peek stays on by default and a saved false reaches a fresh client and survives a reload', async () => {
+    const options = useUIStore.persist.getOptions();
+    const original = useUIStore.getState();
+    let saved: Parameters<NonNullable<typeof options.storage>['setItem']>[1] = { state: original, version: options.version };
+    try {
+      expect(useUIStore.getInitialState().sidebarEdgePeekEnabled).toBe(true);
+      expect(SETTINGS_REGISTRY.sidebarEdgePeekEnabled.scope).toBe('profile');
+      useUIStore.persist.setOptions({ storage: { getItem: () => saved, setItem: (_name, value) => { saved = value; }, removeItem: () => undefined } });
+      for (const enabled of [false, true]) {
+        const parsed = parseSettingsDocument(JSON.parse(JSON.stringify({ sidebarEdgePeekEnabled: enabled })));
+        expect(parsed).toEqual({ sidebarEdgePeekEnabled: enabled });
+        if (!parsed) throw new Error('Expected valid settings');
+        applySettingsToStores(parsed);
+        expect(useUIStore.getState().sidebarEdgePeekEnabled).toBe(enabled);
+        expect(readAutoSaveSnapshot().sidebarEdgePeekEnabled).toBe(enabled);
+        const persisted = saved;
+        useUIStore.persist.setOptions({ storage: { getItem: () => persisted, setItem: () => undefined, removeItem: () => undefined } });
+        useUIStore.getState().setSidebarEdgePeekEnabled(!enabled);
+        await useUIStore.persist.rehydrate();
+        expect(useUIStore.getState().sidebarEdgePeekEnabled).toBe(enabled);
+        useUIStore.persist.setOptions({ storage: { getItem: () => saved, setItem: (_name, value) => { saved = value; }, removeItem: () => undefined } });
+      }
+      useUIStore.getState().setSidebarEdgePeekEnabled(false);
+      applySettingsToStores({});
+      expect(useUIStore.getState().sidebarEdgePeekEnabled).toBe(false);
+      expect(parseSettingsDocument({ sidebarEdgePeekEnabled: 'false' })).toEqual({});
+    } finally {
+      useUIStore.persist.setOptions(options);
+      useUIStore.setState(original, true);
+    }
+  });
+
   test('round-trips the small model thinking variant', () => {
     expect(parseSettingsDocument({ smallModelVariant: 'high' })).toEqual({ smallModelVariant: 'high' });
     expect(parseSettingsDocument({ smallModelVariant: '' })).toEqual({});
