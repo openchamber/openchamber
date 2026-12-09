@@ -84,27 +84,39 @@ const formatPoint = (value: number, unit: GuestStatusChartUnit | undefined): str
 
 
 type ViewState = { view: GuestStatusView | null; failure: GuestStatusViewFailure | null };
+type SummaryListener = (summary: GuestStatusView['summary']) => void;
 
 const EMPTY_STATE: ViewState = { view: null, failure: null };
 
-const useGuestStatusView = (guestId: string, path: string, interval: number, directory: string | null, sessionId: string | null, locale: string) => {
+const useGuestStatusView = (
+  guestId: string,
+  path: string,
+  interval: number,
+  directory: string | null,
+  sessionId: string | null,
+  locale: string,
+  onSummary?: SummaryListener,
+) => {
   const [state, setState] = React.useState<ViewState>(EMPTY_STATE);
   const pollerRef = React.useRef<StatusViewPoller | null>(null);
   React.useEffect(() => {
     const poller = startStatusViewPolling({
       read: createGuestStatusViewReader(guestId, path, { directory, sessionId, locale }),
       interval,
-      onRead: (result) => setState((current) => {
-        if (result.ok) return current.view === result.view && current.failure === null ? current : { view: result.view, failure: null };
-        return current.failure === result.failure ? current : { view: current.view, failure: result.failure };
-      }),
+      onRead: (result) => {
+        if (result.ok) onSummary?.(result.view.summary);
+        setState((current) => {
+          if (result.ok) return current.view === result.view && current.failure === null ? current : { view: result.view, failure: null };
+          return current.failure === result.failure ? current : { view: current.view, failure: result.failure };
+        });
+      },
     });
     pollerRef.current = poller;
     return () => {
       poller.stop();
       pollerRef.current = null;
     };
-  }, [directory, guestId, interval, locale, path, sessionId]);
+  }, [directory, guestId, interval, locale, onSummary, path, sessionId]);
   const refresh = React.useCallback(() => pollerRef.current?.refresh() ?? Promise.resolve(), []);
   return { ...state, refresh };
 };
@@ -417,10 +429,11 @@ export const GuestStatusViewBody: React.FC<{
   directory: string | null;
   sessionId: string | null;
   onStatusControls: (binding: GuestStatusControlBinding | null) => void;
-}> = ({ guestId, source, directory, sessionId, onStatusControls }) => {
+  onSummary?: SummaryListener;
+}> = ({ guestId, source, directory, sessionId, onStatusControls, onSummary }) => {
   const { t, locale } = useI18n();
   const showTrackerItem = useShowTrackerItem();
-  const { view, failure, refresh } = useGuestStatusView(guestId, source.path, source.interval, directory, sessionId, locale);
+  const { view, failure, refresh } = useGuestStatusView(guestId, source.path, source.interval, directory, sessionId, locale, onSummary);
   const [busy, setBusy] = React.useState<ReadonlySet<string>>(EMPTY_SET);
   const [chosen, setChosen] = React.useState<ReadonlyMap<string, string>>(EMPTY_CHOICES);
 

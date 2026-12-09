@@ -36,6 +36,7 @@ Public author pages live in `packages/docs/content/docs/sdk.mdx`, `sdk/host.mdx`
 - Host push listeners run independently. A listener that throws reports its error without preventing later listeners from receiving the same push.
 - A late generate answer already handed to a frame stays queued there while no listener exists. Removing the last listener must not discard an outcome the host already considers delivered.
 - Service events do not replay. A newly opened frame reads current state from the service before relying on subsequent events.
+- A source-backed `GuestStatusView` may carry a `summary` string of 1 to 60 characters after trimming. The host shows the last successful summary in the folded heading for the same project and session. Folding stops source reads, and frame-backed sections never provide a summary.
 - File-save shortcuts use capture phase so an editor library's own Cmd/Ctrl+S handler cannot swallow the host's save request.
 - File-editor documents have a larger limit than ordinary file API calls because drawings with embedded images and office documents need several megabytes. Files above the editor limit stay in the host's view.
 - Browser provider context comes from the host's tool-call scope. A null project or session is unknown and must not become a shared scope key. Unknown tab IDs fail instead of targeting another tab; `settled: false` means loading continues and does not indicate a failed open.
