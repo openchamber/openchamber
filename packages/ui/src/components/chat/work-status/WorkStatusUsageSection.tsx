@@ -9,7 +9,7 @@ import { useMinuteTickerNow } from '@/hooks/useDurationTicker';
 import { preloadProviderLogos } from '@/hooks/useProviderLogo';
 import { useIsVSCodeRuntime } from '@/hooks/useRuntimeAPIs';
 import { useQuotaRetryElapsed, useWorkStatusAccounts } from '@/hooks/useWorkStatusAccounts';
-import { compactQuotaValueLabel, formatQuotaResetLabel, formatQuotaResetShort, formatQuotaWindowValueLabel, isExtensionQuotaProviderId } from '@/lib/quota';
+import { compactQuotaValueLabel, formatQuotaResetLabel, formatQuotaResetRelative, formatQuotaResetShort, formatQuotaWindowValueLabel, isExtensionQuotaProviderId } from '@/lib/quota';
 import { useQuotaAutoRefresh, useQuotaDropdownProviderIds, useQuotaProviders, useQuotaScope, useQuotaStore, type QuotaMachine } from '@/stores/useQuotaStore';
 import { nodeIdOfLocation } from '@/lib/locations/location';
 import { selectSettingsTarget, settingsTarget } from '@/lib/settings/machine-target';
@@ -420,13 +420,16 @@ function UsageRows({ providerId, rows, displayMode, giftResetMachine }: {
 }) {
   const { t } = useI18n();
   const timeFormatPreference = useUIStore((state) => state.timeFormatPreference);
+  const resetDisplay = useQuotaStore((state) => state.resetDisplay);
+  const now = useMinuteTickerNow(resetDisplay === 'relative');
   return rows.map((row) => {
     const displayPercent = displayMode === 'remaining' ? row.window.remainingPercent : row.window.usedPercent;
     const metricLabel = formatQuotaWindowValueLabel(row.window, displayPercent, t, displayMode);
     const shownMetric = compactQuotaValueLabel(metricLabel);
     const resetFallback = row.window.resetAfterFormatted ?? row.window.resetAtFormatted;
     const { resetAt } = row.window;
-    const resetLabel = formatQuotaResetShort(resetAt, resetFallback, timeFormatPreference, { providerId });
+    const resetLabel = (resetDisplay === 'relative' ? formatQuotaResetRelative(resetAt, { now }) : null)
+      ?? formatQuotaResetShort(resetAt, resetFallback, timeFormatPreference, { providerId });
     const resetFull = formatQuotaResetLabel(resetAt, resetFallback, timeFormatPreference, providerId);
     const rowLabel = row.subtitle ? `${row.subtitle} · ${row.label}` : row.label;
     const tooltipLines = [

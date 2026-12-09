@@ -536,3 +536,46 @@ test('a paired machine session offers no account view, since that machine refuse
     useQuotaStore.setState(previousQuota);
   }
 });
+
+test("picking relative reset times turns the row's clock time into a countdown", async () => {
+  const { root, container, close } = mountUsage();
+  const WorkStatusUsageSection = await loadUsageSection();
+  const previousQuota = useQuotaStore.getState();
+  const previousUI = useUIStore.getState();
+  const previousProvider = useConfigStore.getState().currentProviderId;
+  const load = spyOn(useQuotaStore.getState(), 'ensureLoadedForRuntime').mockImplementation(async () => {});
+  try {
+    useUIStore.setState({ workStatusExpandedSections: { usage: true } });
+    useConfigStore.setState({ currentProviderId: 'openai' });
+    useQuotaStore.setState({ savedDropdownProviderIds: ['codex'], displayMode: 'usage', resetDisplay: 'absolute' });
+    seedScope({
+      results: [{
+        providerId: 'codex',
+        providerName: 'Codex',
+        ok: true,
+        configured: true,
+        fetchedAt: 0,
+        usage: { windows: { '5h': {
+          usedPercent: 40,
+          remainingPercent: 60,
+          windowSeconds: 5 * 60 * 60,
+          resetAfterSeconds: null,
+          resetAt: Date.now() + (2 * 60 + 30) * 60_000,
+          resetAtFormatted: null,
+          resetAfterFormatted: null,
+        } } },
+      }],
+    });
+    await act(async () => root.render(await withWebRuntime(<WorkStatusUsageSection directory={null} />)));
+    expect(container.textContent ?? '').not.toContain('in 2h');
+
+    await act(async () => useQuotaStore.getState().setResetDisplay('relative'));
+    expect(/in 2h (29|30)m/.test(container.textContent ?? '')).toBe(true);
+  } finally {
+    await close();
+    load.mockRestore();
+    useUIStore.setState(previousUI);
+    useQuotaStore.setState(previousQuota);
+    useConfigStore.setState({ currentProviderId: previousProvider });
+  }
+});
