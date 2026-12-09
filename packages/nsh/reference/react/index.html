@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>OpenChamber React reference</title>
+    <style>
+      html, body { margin: 0; background: var(--background); }
+      /* Computed colors must be the end state of a forced :hover or :active. */
+      *, *::before, *::after { transition: none !important; animation: none !important; }
+      #fixture { display: inline-block; background: var(--background); color: var(--foreground); }
+    </style>
+  </head>
+  <body>
+    <div id="fixture"></div>
+    <script type="module" src="./main.tsx"></script>
+  </body>
+</html>

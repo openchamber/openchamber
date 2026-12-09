@@ -1,0 +1,48 @@
+[package]
+name = "openchamber-layout-dump"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Dumps the layout tree of a harness fixture (bounds, texts, colors) as JSON, headless."
+
+# A crate of its own: never part of the app's build, so `nsh check` and
+# `nsh test` never compile it.
+[workspace]
+
+# The features `nsh test`'s headless runner builds these crates with
+# (.nsh/rust/test/Cargo.toml), so in the shared target they are the same
+# artifacts and only this crate compiles.
+[dependencies]
+nsh-core = "=0.9.0"
+nsh-engine = "=0.9.0"
+nsh-testing = { version = "=0.9.0", features = ["js"] }
+nsh-base = { version = "=0.9.0", features = ["emoji-picker"] }
+openchamber-native = { path = "../../ext/openchamber-native" }
+serde_json = "1"
+
+# CoreText lays the texts out on macOS, so widths are the real window's;
+# elsewhere the headless engine's approximate widths.
+[target.'cfg(target_os = "macos")'.dependencies]
+nsh-platform-macos = "=0.9.0"
+
+# The dev profile nsh writes for the app's workspace (.nsh/rust/Cargo.toml):
+# the same settings give the same artifacts in the shared target.
+[profile.dev.package."*"]
+opt-level = 3
+debug = "line-tables-only"
+
+[profile.dev.package.quickjs-jit-sys]
+opt-level = 3
+
+[profile.dev.package.taffy]
+opt-level = 3
+
+[profile.dev.package.objc2]
+opt-level = 3
+
+[profile.dev.package.objc2-encode]
+opt-level = 3
+
+[profile.dev.package."openchamber-native"]
+opt-level = 0
+debug = true
