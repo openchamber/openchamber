@@ -1,7 +1,7 @@
 import { computed, localeSettings, signal, Storage } from "nsh";
-import { setLocale as setNshLocale, t as nshT, type TranslationKey } from "nsh/i18n";
+import { addTranslations, setLocale as setNshLocale, t as nshT, type TranslationKey } from "nsh/i18n";
 
-import type { I18nParameters, I18nValue } from "./catalog.generated";
+import { CATALOG_URLS, type I18nParameters, type I18nValue } from "./catalog.generated";
 import { applyPluralTemplate, formatTemplate, templateParts, type I18nParams } from "./format";
 import { hasRightToLeftText, isolateInsertedText } from "./textDirection";
 import { NumberFormat, PluralRules, setDefaultIntlTag } from "./intl";
@@ -42,14 +42,54 @@ const systemIntlLocale = () => getIntlLocale(normalizeLocale(localeSettings().la
 
 setDefaultIntlTag(systemIntlLocale);
 
+export const loadingLocale = signal<Locale | null>(null);
+
+const loaded = new Set<Locale>([DEFAULT_LOCALE]);
+const loads = new Map<Locale, Promise<void>>();
+
+export function loadLocale(target: Locale): Promise<void> {
+  if (target === "en" || loaded.has(target)) return Promise.resolve();
+  let pending = loads.get(target);
+  if (!pending) {
+    pending = (async () => {
+      const response = await fetch(CATALOG_URLS[target]);
+      if (!response.ok) throw new Error(`the ${target} catalog did not load (${response.status})`);
+      const dictionary = (await response.json()) as Record<string, string>;
+      addTranslations({ [target]: dictionary });
+      loaded.add(target);
+    })().finally(() => loads.delete(target));
+    loads.set(target, pending);
+  }
+  return pending;
+}
+
 export function applyLocale(next: Locale): void {
+  if (!loaded.has(next)) throw new Error(`load ${next} with loadLocale before applying it`);
   setNshLocale(next);
   current.set(next);
 }
 
-export async function setLocale(next: Locale): Promise<void> {
+let latestRequest = 0;
+
+export async function showLocale(next: Locale): Promise<boolean> {
+  const request = ++latestRequest;
+  loadingLocale.set(next);
+  try {
+    await loadLocale(next);
+  } catch {
+    if (request === latestRequest) loadingLocale.set(null);
+    return false;
+  }
+  if (request !== latestRequest) return false;
   applyLocale(next);
+  loadingLocale.set(null);
+  return true;
+}
+
+export async function setLocale(next: Locale): Promise<boolean> {
+  if (!(await showLocale(next))) return false;
   await Storage.setItem(LOCALE_STORAGE_KEY, JSON.stringify({ locale: next }));
+  return true;
 }
 
 async function storedLocale(): Promise<Locale | undefined> {
@@ -76,8 +116,8 @@ export async function detectInitialLocale(hostLanguage?: string): Promise<Locale
 
 export async function initializeLocale(hostLanguage?: string): Promise<Locale> {
   const initial = await detectInitialLocale(hostLanguage);
-  applyLocale(initial);
-  return initial;
+  await showLocale(initial);
+  return current();
 }
 
 const translateRaw = nshT as unknown as (key: string) => string;

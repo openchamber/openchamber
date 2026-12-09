@@ -1,6 +1,8 @@
 // The translations of the React app (packages/ui/src/lib/i18n/messages) as
-// the NSH app reads them: one rust-i18n JSON file per locale in `locales/`,
-// written by `codegen.mjs`. Shared by the generator and its check.
+// the NSH app reads them: one JSON file per locale, English in `locales/`
+// (rust-i18n's format, bundled) and the others in src/lib/i18n/catalogs
+// (fetched on demand), written by `codegen.mjs`. Shared by the generator and
+// its check.
 //
 // React writes a parameter as `{name}` and NSH as `%{name}`; ICU blocks
 // (`{count, plural, one {# file} other {# files}}`) stay as written, since
@@ -17,6 +19,7 @@ export const REPO_DIR = path.resolve(PACKAGE_DIR, '../..');
 export const MESSAGES_DIR = path.join(REPO_DIR, 'packages/ui/src/lib/i18n/messages');
 export const RUNTIME_FILE = path.join(REPO_DIR, 'packages/ui/src/lib/i18n/runtime.ts');
 export const LOCALES_DIR = path.join(PACKAGE_DIR, 'locales');
+export const CATALOGS_DIR = path.join(PACKAGE_DIR, 'src/lib/i18n/catalogs');
 
 const ICU_ARGUMENT = /^\s*([A-Za-z_]\w*)\s*,\s*(plural|selectordinal|select)\s*,/;
 const SIMPLE_NAME = /^[A-Za-z_]\w*$/;
@@ -99,8 +102,11 @@ export async function readReactCatalog() {
   return catalog;
 }
 
+// English is the bundled base (`locales/`, which NSH's `t` and its types
+// read); every other language is an asset the app fetches when it switches
+// to it, as the React app imports a dictionary on demand.
 export function localeFile(locale) {
-  return path.join(LOCALES_DIR, `${locale}.json`);
+  return locale === 'en' ? path.join(LOCALES_DIR, 'en.json') : path.join(CATALOGS_DIR, `${locale}.json`);
 }
 
 // The newest modification time among the generator's inputs.

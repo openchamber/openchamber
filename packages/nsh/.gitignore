@@ -4,3 +4,4 @@ tests/i18n/differential.sweep.json
 locales/
 tests/i18n/differential-sweep.test.tsx
 src/lib/i18n/catalog.generated.ts
+src/lib/i18n/catalogs/

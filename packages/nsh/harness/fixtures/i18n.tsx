@@ -1,7 +1,6 @@
 import { host, Text, View } from "nsh";
 
 import {
-  applyLocale,
   applyPlural,
   currentIntlLocale,
   direction,
@@ -11,6 +10,7 @@ import {
   LOCALES,
   normalizeLocale,
   setLocale,
+  showLocale,
   t,
   template,
   type Locale,
@@ -36,7 +36,7 @@ function Row(props: { id: string; name: string; value: () => string }) {
 
 export function I18nFixture() {
   const requested = host.params.locale;
-  if (typeof requested === "string" && (LOCALES as readonly string[]).includes(requested)) applyLocale(normalizeLocale(requested));
+  if (typeof requested === "string" && (LOCALES as readonly string[]).includes(requested)) void showLocale(normalizeLocale(requested));
   else void initializeLocale();
   const status = () => t("chat.statusRow.modelStatus", { model: "Opus", status: applyPlural(template("chat.agentStatus.read.count"), 3) });
   const limit = () => t("chat.agentStatus.limit.later", {

@@ -23,9 +23,11 @@ const SWEEP_TEST = `// Written by tools/i18n/differential.mjs, with the sweep it
 import { expect, test } from "nsh/test";
 
 import sweep from "./differential.sweep.json";
+import { LOCALES, loadLocale } from "../../src/lib/i18n";
 import { report, sameZone, type Fixture } from "./differential-run";
 
-test("every differential case matches the React implementation", () => {
+test("every differential case matches the React implementation", async () => {
+  await Promise.all(LOCALES.map(loadLocale));
   const data = sweep as Fixture;
   const cases = data.sweep ?? [];
   expect(report("differential sweep", sameZone(data) ? cases : cases.filter((entry) => !entry.zoned), data)).toBe(0);
