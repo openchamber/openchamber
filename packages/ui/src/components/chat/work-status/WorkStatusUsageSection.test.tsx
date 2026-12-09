@@ -10,6 +10,7 @@ import { quotaScopeKey, quotaScopeOf, useQuotaStore, type QuotaScope } from '@/s
 import { useUIStore } from '@/stores/useUIStore';
 import { installHookTestDom } from '@/components/session/sidebar/test-utils/testDom';
 import type { ProviderResult } from '@/types';
+import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
 
 // Base UI reads the DOM environment when its module loads, so the section is
 // imported after a test installs its DOM, never at file load.
@@ -17,6 +18,11 @@ const seedScope = (partial: Partial<QuotaScope>) => useQuotaStore.setState((stat
   scopes: { ...state.scopes, [quotaScopeKey(null)]: { ...quotaScopeOf(state), ...partial } },
 }));
 const loadUsageSection = async () => (await import('./WorkStatusUsageSection')).WorkStatusUsageSection;
+
+const withWebRuntime = async (node: React.ReactNode) => {
+  const { createWebAPIs } = await import('../../../../../web/src/api/index');
+  return <RuntimeAPIContext.Provider value={createWebAPIs()}><I18nProvider>{node}</I18nProvider></RuntimeAPIContext.Provider>;
+};
 
 const mountUsage = () => {
   const dom = new Window({ url: 'http://usage.test' });
@@ -85,7 +91,7 @@ test('the collapsed headline shows the compacted count the row shows', async () 
         } } },
       }],
     });
-    await act(async () => root.render(<I18nProvider><WorkStatusUsageSection directory={null} /></I18nProvider>));
+    await act(async () => root.render(await withWebRuntime(<WorkStatusUsageSection directory={null} />)));
     const heading = container.querySelector('[data-work-status-heading]')?.textContent ?? '';
     expect(heading).toContain('AI Credits4.1K / 20K');
     expect(heading).not.toContain('used');
@@ -154,7 +160,7 @@ test('provider folds are independent, remembered, and leave the active headline 
     useConfigStore.setState({ currentProviderId: 'openai' });
     useQuotaStore.setState({ savedDropdownProviderIds: dropdownProviderIds, displayMode: 'usage' });
     seedScope({ results });
-    await act(async () => root.render(<I18nProvider><WorkStatusUsageSection visible={false} directory={null} /></I18nProvider>));
+    await act(async () => root.render(await withWebRuntime(<WorkStatusUsageSection visible={false} directory={null} />)));
     await click(usage());
 
     const codexButton = provider('Codex');
@@ -326,7 +332,7 @@ test('the reset list is read only while the usage section is looked at, an unrea
     useUIStore.setState({ workStatusExpandedSections: {} });
     useQuotaStore.setState({ savedDropdownProviderIds: ['claude', 'codex'], displayMode: 'usage' });
     seedScope({ results: [usageAnswer('claude', 'Claude'), usageAnswer('codex', 'Codex')] });
-    await act(async () => root.render(<I18nProvider><WorkStatusUsageSection visible directory={null} /></I18nProvider>));
+    await act(async () => root.render(await withWebRuntime(<WorkStatusUsageSection visible directory={null} />)));
     expect(requests.filter((path) => path.endsWith('/limit-resets'))).toEqual([]);
 
     await act(async () => useUIStore.setState({ workStatusExpandedSections: { usage: true } }));
@@ -408,7 +414,7 @@ test('a session on a paired machine reads and spends that machine\'s limit reset
       displayMode: 'usage',
       scopes: { ...state.scopes, [quotaScopeKey(MACHINE)]: { ...quotaScopeOf(state, MACHINE), results: [usageAnswer('claude', 'Claude')] } },
     }));
-    await act(async () => root.render(<I18nProvider><WorkStatusUsageSection visible directory={`/nodes/${MACHINE}/Users/me/project`} /></I18nProvider>));
+    await act(async () => root.render(await withWebRuntime(<WorkStatusUsageSection visible directory={`/nodes/${MACHINE}/Users/me/project`} />)));
     for (let turn = 0; turn < 50 && spendButtonsIn(container).length === 0; turn += 1) await act(async () => { await Promise.resolve(); });
 
     await act(async () => spendButtonsIn(container)[0]?.click());
@@ -449,7 +455,7 @@ test('initial visible usage waits for readiness, then runs ahead of queued backg
   });
   try {
     useConfigStore.setState({ isInitialized: false });
-    await act(async () => root.render(<I18nProvider><WorkStatusUsageSection directory={null} /></I18nProvider>));
+    await act(async () => root.render(await withWebRuntime(<WorkStatusUsageSection directory={null} />)));
     expect(load.mock.calls.length).toBe(0);
     await act(async () => useConfigStore.setState({ isInitialized: true }));
     expect(load.mock.calls.length).toBe(0);
@@ -469,5 +475,64 @@ test('initial visible usage waits for readiness, then runs ahead of queued backg
     if (locationDescriptor) Object.defineProperty(window, 'location', locationDescriptor);
     else Reflect.deleteProperty(window, 'location');
     dom.restore();
+  }
+});
+
+test('Reconnect on a local account opens Providers on this computer, not the machine Settings last targeted', async () => {
+  const { dom, root, container, close } = mountUsage();
+  const WorkStatusUsageSection = await loadUsageSection();
+  const { selectSettingsTarget, settingsTarget } = await import('@/lib/settings/machine-target');
+  const previousUI = useUIStore.getState();
+  const previousQuota = useQuotaStore.getState();
+  const requests: string[] = [];
+  const network = spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    const url = new URL(input instanceof Request ? input.url : input.toString(), dom.location.href);
+    requests.push(url.pathname);
+    if (url.pathname === '/api/quota/accounts/usage') {
+      return Response.json({ accounts: [{ providerId: 'codex', id: 'acc-1', integrationId: 'openai', label: 'Work', status: 'expired', reading: null }] });
+    }
+    throw new Error(`Unexpected request: ${url.pathname}`);
+  });
+  try {
+    selectSettingsTarget('opencode', 'a1b2c3d4e5f6', null);
+    useUIStore.setState({ workStatusExpandedSections: { usage: true }, isSettingsDialogOpen: false });
+    useQuotaStore.setState({ savedDropdownProviderIds: ['codex'] });
+    seedScope({ loadedRuntimeKey: 'test', results: [] });
+    await act(async () => root.render(await withWebRuntime(<WorkStatusUsageSection directory="/work/app" />)));
+    const toggle = container.querySelector<HTMLButtonElement>('button');
+    if (toggle?.textContent !== 'Show all accounts') throw new Error('Missing account toggle');
+    await act(async () => toggle.click());
+    const reconnect = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+      .find((button) => button.getAttribute('aria-label')?.startsWith('Login expired.'));
+    if (!reconnect) throw new Error(`Missing reconnect row: ${container.textContent}`);
+    await act(async () => reconnect.click());
+    expect(settingsTarget('opencode').machine).toBeNull();
+    expect(useUIStore.getState().isSettingsDialogOpen).toBe(true);
+    expect(useUIStore.getState().settingsProvidersOpenRequested).toBe('openai');
+    expect(requests).toEqual(['/api/quota/accounts/usage']);
+  } finally {
+    await close();
+    network.mockRestore();
+    selectSettingsTarget('opencode', null, null);
+    useUIStore.setState(previousUI);
+    useQuotaStore.setState(previousQuota);
+  }
+});
+
+test('a paired machine session offers no account view, since that machine refuses the account read', async () => {
+  const { root, container, close } = mountUsage();
+  const WorkStatusUsageSection = await loadUsageSection();
+  const previousQuota = useQuotaStore.getState();
+  const machine = 'a1b2c3d4e5f6';
+  try {
+    useQuotaStore.setState((state) => ({
+      savedDropdownProviderIds: ['codex'],
+      scopes: { ...state.scopes, [quotaScopeKey(machine)]: { ...quotaScopeOf(state, machine), loadedRuntimeKey: 'test', results: [] } },
+    }));
+    await act(async () => root.render(await withWebRuntime(<WorkStatusUsageSection directory={`/nodes/${machine}/home/me/app`} />)));
+    expect(container.textContent).not.toContain('Show all accounts');
+  } finally {
+    await close();
+    useQuotaStore.setState(previousQuota);
   }
 });

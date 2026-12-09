@@ -504,9 +504,8 @@ export const ProvidersPage: React.FC = () => {
     );
   }
 
-  if (!selectedProvider) {
-    return (
-      <ClassificationTarget.Provider value={classifierTarget}>
+  if (!selectedProvider) return (
+    <ClassificationTarget.Provider value={classifierTarget}>
       <ProviderGrid
         providers={providers}
         catalog={catalog}
@@ -518,11 +517,11 @@ export const ProvidersPage: React.FC = () => {
         onOpenClassification={() => setSelectedProvider(CLASSIFICATION_PAGE_ID)}
         disabledProviders={disabledProviders}
         toggleLockReason={toggleLockReason}
+        requestedProviderId={selectedProviderId}
         onEnableProvider={(providerId) => void handleProviderDisabled(providerId, false)}
       />
-      </ClassificationTarget.Provider>
-    );
-  }
+    </ClassificationTarget.Provider>
+  );
 
   const providerModels = Array.isArray(selectedProvider.models) ? selectedProvider.models : [];
   const canHideModels = visibility.ready && !settingsOnlyProviders.includes(selectedProvider);

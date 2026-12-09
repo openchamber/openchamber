@@ -35,6 +35,7 @@ import { sessionCostI18n } from './session-cost.i18n';
 import { connectionHeartbeatI18n } from './connection-heartbeat.i18n';
 import { machineUsageI18n } from './machine-usage.i18n';
 import { openCodeProxyI18n } from './opencode-proxy.i18n';
+import { workStatusAccountsI18n } from './work-status-accounts.i18n';
 import { compactionSettingsI18n } from './compaction-settings.i18n';
 import { usageAccountSourceI18n } from './usage-account-source.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
@@ -267,6 +268,7 @@ export const dict: Record<I18nKey, string> = {
   ...connectionHeartbeatI18n['zh-TW'],
   ...machineUsageI18n['zh-TW'],
   ...openCodeProxyI18n['zh-TW'],
+  ...workStatusAccountsI18n['zh-TW'],
   ...compactionSettingsI18n['zh-TW'],
   ...usageAccountSourceI18n['zh-TW'],
   ...heapSnapshotI18n['zh-TW'],

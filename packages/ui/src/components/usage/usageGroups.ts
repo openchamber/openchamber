@@ -24,6 +24,29 @@ export type UsageProviderGroup = {
   status: string | null;
 };
 
+export function usageRows(
+  providerId: QuotaProviderId,
+  usage: ProviderResult['usage'] | undefined,
+  selectedModels: readonly string[],
+): UsageLimitRow[] {
+  const rows = Object.entries(usage?.windows ?? {}).map(([label, window]): UsageLimitRow =>
+    ({ key: `window-${label}`, label: formatWindowLabel(label), window }),
+  );
+  const modelEntries = Object.entries(usage?.models ?? {});
+  for (const [modelName, modelUsage] of selectVisibleModelEntries(providerId, modelEntries, selectedModels)) {
+    const first = Object.entries(modelUsage.windows ?? {})[0];
+    if (!first) continue;
+    const [label, window] = first;
+    rows.push({
+      key: `model-${modelName}-${label}`,
+      label: formatWindowLabel(label),
+      subtitle: modelName,
+      window,
+    });
+  }
+  return rows;
+}
+
 /**
  * Quota windows grouped by provider, shaped for the compact usage list.
  *
@@ -52,27 +75,7 @@ export const useUsageProviderGroups = (machine: QuotaMachine): UsageProviderGrou
       })
       .map((providerMeta) => {
         const result = resultsByProvider.get(providerMeta.id);
-        const rows: UsageLimitRow[] = [];
-
-        for (const [label, window] of Object.entries(result?.usage?.windows ?? {})) {
-          rows.push({ key: `window-${label}`, label: formatWindowLabel(label), window });
-        }
-
-        const modelEntries = Object.entries(result?.usage?.models ?? {});
-        const providerSelectedModels = selectedQuotaModels[providerMeta.id] ?? [];
-        const visibleModelEntries = selectVisibleModelEntries(providerMeta.id, modelEntries, providerSelectedModels);
-        for (const [modelName, modelUsage] of visibleModelEntries) {
-          const entries = Object.entries(modelUsage.windows ?? {});
-          if (entries.length === 0) continue;
-          const [label, window] = entries[0];
-          rows.push({
-            key: `model-${modelName}-${label}`,
-            label: formatWindowLabel(label),
-            subtitle: modelName,
-            window,
-          });
-        }
-
+        const rows = usageRows(providerMeta.id, result?.usage, selectedQuotaModels[providerMeta.id] ?? []);
         const refreshError = refreshErrors[providerMeta.id];
         let status: string | null = null;
         if (refreshError) {

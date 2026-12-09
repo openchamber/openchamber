@@ -17,6 +17,8 @@ This module fetches quota and usage signals for supported providers in the web s
 - Decoded Codex CLI profile claims identify the displayed account only. The claims are unverified and grant no authority.
 - Codex usage requests reject redirects because the bearer credential belongs to the fixed usage origin.
 - The Codex usage read never renews the stored OpenAI login. A plain 401 for a login whose stored `expires` has passed says the access token expired and that a Codex message renews it; any other plain 401 reads as an expired session.
+- Expanded Work Status usage reads stored credentials without activating or refreshing them. Only normalized account rows cross the HTTP boundary. Credential values, home paths, and provider payloads stay on the server.
+- A Claude or Codex 429 starts one cooldown for that access token. The compact read and the expanded account read both check it before any request, so neither view asks the provider again with that token before the deadline.
 - Unreadable API-key file or environment references resolve to no credential. Sending the unresolved reference as a bearer token would misreport missing configuration as an authentication failure.
 
 Node server entrypoints apply `../network-defaults.js` before serving requests,
@@ -80,6 +82,7 @@ the list loses its usage card with no error.
 ## Who reads quota
 
 - The Usage page and the work status panel, through `GET /api/quota/providers` and `GET /api/quota/:providerId` (`routes.js`).
+- Expanded Work Status uses `GET /api/quota/accounts/usage?providers=…` on web and Electron. `refresh=1` asks for a new sample, subject to retry cooldowns. VS Code and both mobile Work Status surfaces do not call it.
 - The `openchamber_usage` agent tool (`../openchamber-control/usage-read.js`), which calls the same `listConfiguredQuotaProviders` and `fetchQuotaForProvider` in-process, with the page's deadlines and fallback. It asks only `listUsagePageProviders()`: every registry entry except `github-copilot-addon`, which the page never reads, then the attached extensions. The UI's built-in list (`QUOTA_PROVIDERS` in `packages/ui/src/lib/quota/providers/index.ts`) and this one are kept equal by a test in `usage-read.test.js`, so a new provider is added to both, and a registry entry the page does not show joins `NOT_ON_USAGE_PAGE`.
 
 ## Internal-only provider module
@@ -288,6 +291,55 @@ The Claude provider already reads Claude Code's credentials the same way: a tool
 
 OpenCode renews a stored login only when a request goes through that provider, so a parked Codex login keeps an expired access token until the user chats with it, and the usage read gets a 401. Renewing the login from the usage read would spare the user that step, but OpenAI rotates the refresh token on every exchange, so a background quota read racing OpenCode's own refresh can spend the token OpenCode still holds and sign the chat out. The read reports the expired token instead, and renewal happens only on an action the user starts: a Codex request through OpenCode. The xAI provider makes the same choice for the same reason. `providers/codex-unauthorized.js` holds the check both runtimes use.
 
+## Expanded Work Status
+
+The account list uses the global OpenCode `credential.list` response, including parked rows. It groups known built-in integration aliases under the existing provider pick. OpenCode Zen and Go can share an integration; neither borrows the other's compact reading. Providers whose only usage source is outside the OpenCode account store stay in compact Usage.
+
+### Why account readings do not use the compact quota lookup
+
+The compact lookup may use a separate CLI login, a default home, an environment variable, an active credential, or a provider-specific fallback. Expanded usage reads only the exact stored credential for that row and issues read-only requests to the same provider usage APIs. It sends no telemetry or conversation content and does not add providers or external destinations. Other built-ins list accounts with an unavailable status until their usage source supports per-account attribution.
+
+OpenCode 2.3.2 registers legacy Codex logins as `chatgpt-browser` and `chatgpt-headless` on `openai`. Their request uses the stored bearer and workspace ID when present, rejects a conflicting response account ID, and shows the plan only when the response reports it. `chatgpt-token-sharing` lacks both the quota scope and a usable ID for matching the CLI fallback, so it has no account reading.
+
+A stored Anthropic OAuth login can supply its own usage, with the plan left blank when the API does not report it. The [OpenCode 2.3.2 Claude Agent contract](https://github.com/anomalyco/opencode/blob/v2.3.2/specs/v2/claude-agent-provider.md) registers `claude-login` as an external connection. The record says the user chose Claude Code. It has no Claude account UUID, organization UUID, or home. The active record therefore cannot identify the account in OpenChamber's compact Claude sample, which follows a local credential source. Claude Code can report rate limits while a turn runs, but the pinned OpenCode step data carries no stable link from that sample to an external credential row.
+
+Claude's OAuth profile read can identify a known token's account and organization. That identity can validate a reading for a known home, but there is no matching identity in the OpenCode 2.3.2 external row. [OpenCode 2.4.2](https://github.com/anomalyco/opencode/blob/v2.4.2/specs/v2/claude-agent-provider.md) supports `settings.configDir`, including lists and model overrides. This makes it possible to identify the configured Claude Code homes on that release. Those homes still have no link to stored external credentials.
+
+The token-sharing plugin validates an ID token during sign-in. It stores the issued client ID and scopes, but no verified subject or workspace ID. OpenAI's [sign-in contract](https://developers.openai.com/siwc/token-sharing-open-source/sign-in#4-validate-the-id-token-and-chatgpt-plan-permission) says email and the validated subject do not identify a workspace. OpenID discovery advertises a UserInfo endpoint, but token-sharing docs do not specify a workspace identifier from it. [Codex's native rate-limit reader](https://github.com/openai/codex/blob/main/codex-rs/app-server/src/request_processors/account_processor.rs) checks both workspace and user IDs before showing account-bound actions. The token-sharing registration lacks the documented identifiers needed for that comparison. A future quota read authorized by the same registration could use the exact stored credential.
+
+### Why a failed refresh keeps the previous sample time
+
+Every cache entry belongs to the same provider, credential ID, integration, method, and token version. An edited credential can keep its OpenCode ID, and a shared ChatGPT workspace ID does not prove individual ownership. Replacing the token therefore drops the old sample. Reads coalesce by that identity, reuse a fresh sample for three minutes, and are bounded by a 256-entry in-memory cache. Expiry, missing or unsupported logins, and transient failures are distinct. A failed provider read never replaces another account's sample or advances the time of its own last success. A failed inventory returns an error, never a successful empty list.
+
+The snapshot carries the credential's integration ID for navigation to Providers.
+Claude and Codex rate limits report a cooldown, with a retry deadline only when
+the provider supplies a usable `Retry-After`. Local backoff and generic failures
+do not report a retry time.
+
+A successful response whose meter value is blank, or not a number, is a
+transient failure, so the account keeps its last sample and that sample's time.
+`toNumber` reads a blank string as 0, and the other providers keep that
+behavior; the account readers check meters with `reportedNumber` first.
+
+### Why one cooldown per token and not per view
+
+Compact and expanded Usage can hold the same stored login. With a cooldown per
+view, a 429 in one view left the other free to ask again before the provider's
+deadline. `utils/cooldown.js` keeps one
+deadline per provider and access-token hash, so a replaced token starts clean.
+It parses all three HTTP-date forms of `Retry-After` (IMF-fixdate, RFC 850 and
+asctime), so a valid date never falls back to a shorter default wait. Codex
+keeps the full deadline the provider gives, however long, because retry timing
+stays the provider's: a request before `Retry-After` is the one the provider
+told us not to make. Claude keeps its older one-hour cap (below). Without a
+usable header Claude waits five minutes and Codex 15 seconds.
+
+The Codex CLI fallback is part of the same cooldown. When the stored login is
+refused with `rejected_by_access_enforcement`, compact Usage asks with the Codex
+CLI's token instead; that request checks and starts the cooldown of the CLI
+token, so a 429 there holds an expanded read of the same login stored in
+OpenCode, and the other way round. Unrelated tokens keep their own deadlines.
+
 ## Claude credential and limit semantics
 
 Claude quota reports the subscription limits Claude Code itself is bound by, read from `GET https://api.anthropic.com/api/oauth/usage`.
@@ -299,7 +351,7 @@ Claude quota reports the subscription limits Claude Code itself is bound by, rea
 - **Limits come from the `limits` array**, keyed by `kind`: `session` maps to the `5h` window, `weekly_all` to `7d`, and `weekly_scoped` to a per-model `7d` window named by `scope.model.display_name`. The legacy `five_hour`/`seven_day` fields are only a fallback; `seven_day_sonnet`/`seven_day_opus` are no longer populated by Anthropic. Unrecognized limit kinds and Anthropic's rotating internal code names (`nimbus_quill`, `tangelo`, ...) are ignored rather than guessed at.
 - **Extra usage** is reported as the `extra_usage` window from `spend`, only while `spend.enabled` is true, with a money `valueLabel`.
 - **The usage read stays Claude Code-free.** It asks `GET /api/oauth/usage` with the token and the OAuth beta header only, in both runtimes, and never for limit resets. Polling, the tray, the phone and the agent tool all go through it.
-- **Rate limiting**: Anthropic returns 429 aggressively. The last successful usage payload is cached in memory and served during a cooldown (`Retry-After`, else five minutes, capped at one hour). `Retry-After: 0` sets no cooldown, so the next refresh asks Anthropic again; a missing, unparseable or negative header, or an HTTP date that is not in the future, gets the five-minute default. The cache is keyed by a hash of the access and refresh tokens, so switching accounts drops it instead of showing the previous account's numbers. A changed hash clears the cooldown too, even when no payload was cached yet, so a Claude Code refresh is tried immediately. A credential whose `expiresAt` has already passed is reported as expired before the request and never starts a cooldown.
+- **Rate limiting**: Anthropic returns 429 aggressively. The last successful usage payload is cached in memory and served during a cooldown (`Retry-After`, else five minutes, capped at one hour). The expanded account read of the same token honors that cooldown, and its own 429 starts it. `Retry-After: 0` sets no cooldown, so the next refresh asks Anthropic again; a missing, unparseable or negative header, or an HTTP date that is not in the future, gets the five-minute default. The cache is keyed by a hash of the access and refresh tokens, so switching accounts drops it instead of showing the previous account's numbers. The cooldown belongs to the access token, so a Claude Code refresh or another account is tried immediately, even when no payload was cached yet. A credential whose `expiresAt` has already passed is reported as expired before the request and never starts a cooldown.
 - **Runtime parity**: Web/Electron and VS Code preserve the last successful Claude values during the same bounded 429 cooldown, and both check the token's expiry before the request, so an expired token reads as an expired session instead of a rate limit. Quota dispatchers also coalesce concurrent refreshes for the same provider in each runtime, while requests for different providers remain parallel.
 - **Request deadline**: the usage request, body included, gets 15 seconds and then reads as "Request timed out". Without it a request Anthropic never answers would hold the coalesced refresh open, and every later refresh would join it instead of asking again. Codex usage requests, the Codex CLI fallback included, have the same deadline in both runtimes. A deadline missed while reading a Codex 401 body or the CLI fallback is a timeout too, never an expired session or the usage-page message. VS Code's Node 18 host rejects a body read cut by the deadline with a generic `AbortError`, so `packages/vscode/src/usageRequest.ts` rethrows the deadline signal's own `TimeoutError` instead.
 
