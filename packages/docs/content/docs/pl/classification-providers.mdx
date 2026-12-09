@@ -75,13 +75,14 @@ Zapisany klucz od razu zostaje wybrany. Leży na serwerze OpenChamber w osobnym 
 
 ### Własny endpoint
 
-Dowolna usługa obsługująca API System One od TypeSafe: samodzielnie hostowana bramka, firmowe proxy albo dostawca, którego tu nie ma.
+Dowolna usługa obsługująca API System One od TypeSafe albo format Decisions API: samodzielnie hostowana bramka, firmowe proxy albo dostawca, którego tu nie ma. Format Decisions odpowiada API `/v1/decisions` używanemu przez OpenAI i Vercel AI Gateway, więc działają też firmowe bramki, które pośredniczą w ruchu do nich.
 
-1. W sekcji **Własny endpoint** wpisz **URL endpointu** i **Model** (na przykład `jev-latest`).
-2. Dodaj **Klucz API**, jeśli usługa go wymaga. Jest wysyłany jako token `Bearer`.
-3. Kliknij **Zapisz**.
+1. W sekcji **Własny endpoint** wybierz **Format API** pasujący do usługi: **System One** albo **Decisions**.
+2. Wpisz **URL endpointu** i **Model** (na przykład `jev-latest`).
+3. Dodaj **Klucz API**, jeśli usługa go wymaga. Jest wysyłany jako token `Bearer`.
+4. Kliknij **Zapisz**.
 
-Wklej pełny adres, pod którym odpowiada usługa, np. `https://api.typesafe.ai/v1/systemone` albo `https://proxy.company.internal/v1/decision` w przypadku firmowego proxy. OpenChamber wysyła zapytania dokładnie pod wklejony adres i niczego nie dopisuje do ścieżki. Działają tylko `http` i `https`, a klucz wpisuje się w osobne pole, nigdy w URL.
+Wklej pełny adres, pod którym odpowiada usługa, np. `https://api.typesafe.ai/v1/systemone` dla System One, `https://gateway.example.com/v1/decisions` dla Decisions albo `https://proxy.company.internal/v1/decision` w przypadku firmowego proxy. OpenChamber wysyła zapytania dokładnie pod wklejony adres i niczego nie dopisuje do ścieżki. Działają tylko `http` i `https`, a klucz wpisuje się w osobne pole, nigdy w URL.
 
 Zapisanie od razu wybiera ten endpoint. Tak jak klucz TypeSafe, endpoint i jego klucz leżą na serwerze OpenChamber w osobnym pliku, a klucz nigdy nie trafia do przeglądarki.
 
@@ -91,6 +92,7 @@ Serwer może też pobrać endpoint ze zmiennych środowiskowych, co przydaje si�
 OPENCHAMBER_JEV_URL=https://jev.example.com/v1/systemone
 OPENCHAMBER_JEV_MODEL=jev-latest        # opcjonalne, to wartość domyślna
 OPENCHAMBER_JEV_API_KEY=...             # opcjonalne
+# OPENCHAMBER_JEV_FORMAT=decisions      # opcjonalne, odkomentuj dla endpointu /v1/decisions
 ```
 
 Na laptopach, którymi zarządzasz, wpisz zamiast tego ten sam endpoint pod kluczem `jev` w [pliku polityki](/pl/security/) maszyny. Ma on pierwszeństwo przed środowiskiem.

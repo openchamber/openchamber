@@ -93,7 +93,7 @@ describe('enterprise policy', () => {
         enterpriseMode: true,
         organization: 'Acme',
         relayUrl: 'wss://relay.acme.test/ws',
-        jev: { url: 'https://llm.acme.test/v1', model: 'acme-jev', apiKey: 'k' },
+        jev: { url: 'https://llm.acme.test/v1', model: 'acme-jev', apiKey: 'k', format: 'decisions' },
       }),
     }));
     expect(policy).toEqual({
@@ -102,7 +102,7 @@ describe('enterprise policy', () => {
       organization: 'Acme',
       policyError: null,
       relayUrl: 'wss://relay.acme.test/ws',
-      jev: { url: 'https://llm.acme.test/v1', model: 'acme-jev', apiKey: 'k' },
+      jev: { url: 'https://llm.acme.test/v1', model: 'acme-jev', apiKey: 'k', format: 'decisions' },
       allowNetworkAccess: false,
       allowWebhooks: false,
       remoteMachines: false,
@@ -351,14 +351,15 @@ describe('enterprise policy', () => {
       OPENCHAMBER_RELAY_URL: 'wss://env-relay.test/ws',
       OPENCHAMBER_JEV_URL: 'https://env-jev.test',
       OPENCHAMBER_JEV_MODEL: 'env-model',
+      OPENCHAMBER_JEV_FORMAT: 'decisions',
     };
     const fileRelayOnly = readEnterprisePolicy(machine({ [LINUX_POLICY]: '{"relayUrl": "wss://file-relay.test/ws"}' }, { env }));
     expect(fileRelayOnly.relayUrl).toBe('wss://file-relay.test/ws');
-    expect(fileRelayOnly.jev).toEqual({ url: 'https://env-jev.test', model: 'env-model', apiKey: null });
+    expect(fileRelayOnly.jev).toEqual({ url: 'https://env-jev.test', model: 'env-model', apiKey: null, format: 'decisions' });
 
     const fileJev = readEnterprisePolicy(machine({ [LINUX_POLICY]: '{"jev": {"url": "https://file-jev.test"}}' }, { env }));
     // The file's endpoint comes whole: the environment's model does not mix into it.
-    expect(fileJev.jev).toEqual({ url: 'https://file-jev.test', model: null, apiKey: null });
+    expect(fileJev.jev).toEqual({ url: 'https://file-jev.test', model: null, apiKey: null, format: null });
   });
 
   it.each([
@@ -367,6 +368,8 @@ describe('enterprise policy', () => {
     ['a non-boolean switch', '{"enterpriseMode": "yes"}'],
     ['a non-string relay', '{"relayUrl": 42}'],
     ['a Jev model without a URL', '{"jev": {"model": "m"}}'],
+    ['a Jev format without a URL', '{"jev": {"format": "decisions"}}'],
+    ['a non-string Jev format', '{"jev": {"url": "https://x.test", "format": 42}}'],
   ])('keeps enterprise mode on and pins nothing when the file is %s', (_label, content) => {
     const policy = readEnterprisePolicy(machine(
       { [LINUX_POLICY]: content },

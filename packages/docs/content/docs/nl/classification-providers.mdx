@@ -75,13 +75,14 @@ Door een sleutel op te slaan selecteert u deze meteen. De sleutel blijft in een 
 
 ### Aangepast adres
 
-Elke dienst die de System One API van TypeSafe ondersteunt, zoals een zelfgehoste gateway, een bedrijfsproxy of een provider die hier niet vermeld staat.
+Elke dienst die de System One API van TypeSafe of het Decisions API-formaat ondersteunt, zoals een zelfgehoste gateway, een bedrijfsproxy of een provider die hier niet vermeld staat. Het Decisions-formaat komt overeen met de `/v1/decisions`-API van OpenAI en Vercel AI Gateway, zodat bedrijfsgateways die deze doorsturen ook werken.
 
-1. Vul onder **Aangepast adres** de **Endpoint-URL** en het **Model** in, bijvoorbeeld `jev-latest`.
-2. Voeg een **API-sleutel** toe als de dienst die vereist. Deze wordt als `Bearer`-token verstuurd.
-3. Klik op **Opslaan**.
+1. Kies onder **Aangepast adres** het **API-formaat** voor de dienst: **System One** of **Decisions**.
+2. Vul de **Endpoint-URL** en het **Model** in, bijvoorbeeld `jev-latest`.
+3. Voeg een **API-sleutel** toe als de dienst die vereist. Deze wordt als `Bearer`-token verstuurd.
+4. Klik op **Opslaan**.
 
-Plak het volledige adres waarop de dienst antwoordt, zoals `https://api.typesafe.ai/v1/systemone` of `https://proxy.company.internal/v1/decision` bij een bedrijfsproxy. OpenChamber roept het precies zo aan als u het plakt en voegt niets toe aan het pad. Alleen `http` en `https` worden ondersteund. De sleutel hoort in het eigen veld, nooit in de URL.
+Plak het volledige adres waarop de dienst antwoordt, zoals `https://api.typesafe.ai/v1/systemone` voor System One, `https://gateway.example.com/v1/decisions` voor Decisions of `https://proxy.company.internal/v1/decision` bij een bedrijfsproxy. OpenChamber roept het precies zo aan als u het plakt en voegt niets toe aan het pad. Alleen `http` en `https` worden ondersteund. De sleutel hoort in het eigen veld, nooit in de URL.
 
 Opslaan selecteert ook het adres. Net als de TypeSafe-sleutel blijven het adres en de bijbehorende sleutel in een eigen bestand op de OpenChamber-server. De sleutel wordt nooit naar de browser gestuurd.
 
@@ -89,8 +90,9 @@ Een server kan het adres ook uit omgevingsvariabelen halen. Dat is handig als u 
 
 ```bash
 OPENCHAMBER_JEV_URL=https://jev.example.com/v1/systemone
-OPENCHAMBER_JEV_MODEL=jev-latest        # optional, this is the default
-OPENCHAMBER_JEV_API_KEY=...             # optional
+OPENCHAMBER_JEV_MODEL=jev-latest        # optioneel, dit is de standaard
+OPENCHAMBER_JEV_API_KEY=...             # optioneel
+# OPENCHAMBER_JEV_FORMAT=decisions      # optioneel, verwijder # voor een /v1/decisions-endpoint
 ```
 
 Zet op beheerde laptops hetzelfde adres onder `jev` in het [beleidsbestand op de computer](/nl/security/#een-beleidsbestand-op-de-computer). Dat krijgt voorrang op de omgevingsvariabelen.

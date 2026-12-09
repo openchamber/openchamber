@@ -194,6 +194,7 @@ environment:
   OPENCHAMBER_JEV_URL: https://llm.acme.com/v1/systemone
   OPENCHAMBER_JEV_MODEL: acme-classifier
   OPENCHAMBER_JEV_API_KEY: ${ACME_JEV_KEY}
+  # OPENCHAMBER_JEV_FORMAT: decisions
   OPENCHAMBER_ALLOWED_EXTENSIONS: https://github.com/acme/
 ```
 
@@ -205,7 +206,7 @@ environment:
 
 - Giden bağlantılar için vekil sunucu ayarı kullanılamaz. Sunucu, başlatma ortamında tanımlanan vekil sunucuyu kullanır.
 - Model sağlayıcıları yalnızca OpenCode yapılandırmanızdan gelir. OpenChamber'da sağlayıcı bağlamak, bir sağlayıcıda oturum açmak, oturumu yenilemek, anahtar eklemek ya da özel sağlayıcı oluşturmak kapalıdır; var olan hesapları kaldırmak veya aralarında geçiş yapmak çalışmaya devam eder. Bu yalnızca uygulama üzerinden girişi kapatır; asıl kilit aşağıda anlatılan OpenCode politikasıdır. OpenCode yapılandırmanızdaki bir MCP sunucusunda oturum açmak çalışmaya devam eder, çünkü bu bir model sağlayıcısına değil o sunucuya ulaşır.
-- [Sınıflandırma sağlayıcıları (Jev)](/tr/classification-providers/) kapalı kalır; birinin Ayarlar'a yazdığı özel bir uç nokta da buna dahildir. Güvenlik ağı ve Auto sunulmaz, devam eden oturumlarda "tamamlanmış görünüyor" ipucu da çıkmaz. Jev'i kendi altyapınız üzerinden kullanmak için politika dosyasındaki `jev` ile ya da `OPENCHAMBER_JEV_URL` ile bir uç nokta sabitleyin (ayrıca `OPENCHAMBER_JEV_MODEL` ve gerekiyorsa `OPENCHAMBER_JEV_API_KEY`). Bu uç nokta varsayılan olur, yine de kapatılabilir ve başka bir şey seçilemez.
+- [Sınıflandırma sağlayıcıları (Jev)](/tr/classification-providers/) kapalı kalır; birinin Ayarlar'a yazdığı özel bir uç nokta da buna dahildir. Güvenlik ağı ve Auto sunulmaz, devam eden oturumlarda "tamamlanmış görünüyor" ipucu da çıkmaz. Jev'i kendi altyapınız üzerinden kullanmak için politika dosyasındaki `jev` ile ya da `OPENCHAMBER_JEV_URL` ile bir uç nokta sabitleyin (ayrıca `OPENCHAMBER_JEV_MODEL`, gerekiyorsa `OPENCHAMBER_JEV_API_KEY` ve `/v1/decisions` ağ geçidi için `format: "decisions"` veya `OPENCHAMBER_JEV_FORMAT=decisions`). Bu uç nokta varsayılan olur, yine de kapatılabilir ve başka bir şey seçilemez.
 - OpenAI üzerinden sesli okuma kapalıdır. Özel bir konuşma sentezi ya da transkripsiyon sunucusu aynı makinede çalışmalıdır. Yerel sesler ve yerel dikte modelleri çalışmaya devam eder.
 - Telefonlara ve tarayıcılara giden push bildirimleri yalnızca "Agent response is ready" gibi genel bir başlık taşır; mesaj metni ya da oturum adı içermez. Masaüstü bildirimleri makinenizde kalır ve metnin tamamını korur.
 - Güncelleme kontrolleri çalışmaya devam eder, böylece güvenlik düzeltmeleri size ulaşmaya devam eder; ama kullanım bilgisi asla bildirilmez, anonim kurulum kimliği bile gönderilmez.

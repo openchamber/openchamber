@@ -67,6 +67,16 @@ describe('settings search', () => {
     }
   });
 
+  test('finds the custom endpoint API format by its localized label wherever the editable endpoint shows', () => {
+    const label = ukDict['settings.classification.custom.format.label'];
+    const found = (ctx: typeof runtimeCtx) => buildSettingsSearchResults({ query: label, runtimeCtx: ctx, t: (key) => ukDict[key], getPageTitle: (page) => page })
+      .some((result) => result.id === 'providers.classification.format' && result.page === 'providers');
+    expect(found({ ...runtimeCtx, routingAvailable: true })).toBe(true);
+    expect(found(runtimeCtx)).toBe(false);
+    expect(found({ ...runtimeCtx, routingAvailable: true, enterpriseMode: true })).toBe(false);
+    expect(found({ ...runtimeCtx, routingAvailable: true, isVSCode: true })).toBe(false);
+  });
+
   test('uses the subscribed voice settings snapshot when one is supplied', () => {
     const voiceSettings = {
       showMessageTTSButtons: true,

@@ -397,7 +397,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
       useUIStore.getState().setSettingsProvidersConnectRequested(true);
     }
 
-    if (result.id === 'providers.classification') {
+    if (result.id === 'providers.classification' || result.id === 'providers.classification.format') {
       useUIStore.getState().setSettingsProvidersClassificationRequested(true);
     }
 

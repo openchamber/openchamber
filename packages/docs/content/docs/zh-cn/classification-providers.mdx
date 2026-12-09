@@ -75,13 +75,14 @@ Jev 从不写代码，也不会在你的聊天里回复。它只返回一个判�
 
 ### 自定义端点
 
-任何支持 TypeSafe System One API 的服务都可以：自托管的网关、公司代理，或这里没有列出的提供方。
+任何支持 TypeSafe System One API 或 Decisions API 格式的服务都可以：自托管的网关、公司代理，或这里没有列出的提供方。Decisions 格式对应 OpenAI 和 Vercel AI Gateway 提供的 `/v1/decisions` API，因此代理这些服务的公司网关也适用。
 
-1. 在 **自定义端点** 下填写 **端点 URL** 和 **模型**（例如 `jev-latest`）。
-2. 如果服务需要，添加 **API 密钥**。它会作为 `Bearer` 令牌发送。
-3. 点 **保存**。
+1. 在 **自定义端点** 下选择与服务对应的 **API 格式**：**System One** 或 **Decisions**。
+2. 填写 **端点 URL** 和 **模型**（例如 `jev-latest`）。
+3. 如果服务需要，添加 **API 密钥**。它会作为 `Bearer` 令牌发送。
+4. 点 **保存**。
 
-粘贴服务实际响应的完整地址，比如 `https://api.typesafe.ai/v1/systemone`，或者公司代理的 `https://proxy.company.internal/v1/decision`。OpenChamber 会按你粘贴的原样调用，不会在路径后追加任何内容。只支持 `http` 和 `https`，密钥要填在单独的输入框里，不要写进 URL。
+粘贴服务实际响应的完整地址，比如 System One 的 `https://api.typesafe.ai/v1/systemone`、Decisions 的 `https://gateway.example.com/v1/decisions`，或者公司代理的 `https://proxy.company.internal/v1/decision`。OpenChamber 会按你粘贴的原样调用，不会在路径后追加任何内容。只支持 `http` 和 `https`，密钥要填在单独的输入框里，不要写进 URL。
 
 保存的同时也会选中这个端点。和 TypeSafe 密钥一样，端点和它的密钥单独存放在 OpenChamber 服务器上的一个文件里，密钥从不发送到浏览器。
 
@@ -91,6 +92,7 @@ Jev 从不写代码，也不会在你的聊天里回复。它只返回一个判�
 OPENCHAMBER_JEV_URL=https://jev.example.com/v1/systemone
 OPENCHAMBER_JEV_MODEL=jev-latest        # 可选，这是默认值
 OPENCHAMBER_JEV_API_KEY=...             # 可选
+# OPENCHAMBER_JEV_FORMAT=decisions      # 可选，用于 /v1/decisions 端点时取消注释
 ```
 
 在你管理的笔记本电脑上，请改为把同一个端点写进机器[策略文件](/zh-cn/security/)的 `jev` 中。策略文件优先于环境变量。

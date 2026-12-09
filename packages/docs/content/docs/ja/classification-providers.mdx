@@ -75,13 +75,14 @@ OpenCode の **Google** プロバイダーにすでに API キーがあれば、
 
 ### カスタムエンドポイント
 
-TypeSafe の System One API に対応したサービスなら何でも使えます。セルフホストのゲートウェイ、社内プロキシ、ここに載っていないプロバイダーなどです。
+TypeSafe の System One API または Decisions API 形式に対応したサービスなら何でも使えます。セルフホストのゲートウェイ、社内プロキシ、ここに載っていないプロバイダーなどです。Decisions 形式は OpenAI と Vercel AI Gateway が提供する `/v1/decisions` 形式と同じなので、それらを中継する社内ゲートウェイでも使えます。
 
-1. **カスタムエンドポイント** で **エンドポイント URL** と **モデル**（例: `jev-latest`）を入力します。
-2. サービスが必要とする場合は **API キー** を追加します。キーは `Bearer` トークンとして送られます。
-3. **保存** を押します。
+1. **カスタムエンドポイント** で、サービスに合わせて **API 形式**（**System One** または **Decisions**）を選びます。
+2. **エンドポイント URL** と **モデル**（例: `jev-latest`）を入力します。
+3. サービスが必要とする場合は **API キー** を追加します。キーは `Bearer` トークンとして送られます。
+4. **保存** を押します。
 
-サービスが応答する完全なアドレスを貼り付けます。たとえば `https://api.typesafe.ai/v1/systemone`、社内プロキシなら `https://proxy.company.internal/v1/decision` のような形です。OpenChamber は貼り付けたとおりのアドレスを呼び出し、パスには何も付け足しません。使えるのは `http` と `https` だけで、キーは URL に含めず専用の欄に入力します。
+サービスが応答する完全なアドレスを貼り付けます。たとえば System One なら `https://api.typesafe.ai/v1/systemone`、Decisions なら `https://gateway.example.com/v1/decisions`、社内プロキシなら `https://proxy.company.internal/v1/decision` のような形です。OpenChamber は貼り付けたとおりのアドレスを呼び出し、パスには何も付け足しません。使えるのは `http` と `https` だけで、キーは URL に含めず専用の欄に入力します。
 
 保存するとそのエンドポイントが選択されます。TypeSafe キーと同じく、エンドポイントとそのキーは OpenChamber サーバー上の専用ファイルに置かれ、キーがブラウザーに送られることはありません。
 
@@ -91,6 +92,7 @@ TypeSafe の System One API に対応したサービスなら何でも使えま�
 OPENCHAMBER_JEV_URL=https://jev.example.com/v1/systemone
 OPENCHAMBER_JEV_MODEL=jev-latest        # 任意。これが既定値です
 OPENCHAMBER_JEV_API_KEY=...             # 任意
+# OPENCHAMBER_JEV_FORMAT=decisions      # 任意。/v1/decisions エンドポイントではコメントを外してください
 ```
 
 管理しているノート PC では、代わりにマシンの[ポリシーファイル](/ja/security/)の `jev` に同じエンドポイントを書きます。こちらが環境変数より優先されます。

@@ -75,13 +75,14 @@ Kaydedilen anahtar aynı zamanda seçilmiş olur. Anahtar OpenChamber sunucusund
 
 ### Özel uç nokta
 
-TypeSafe'in System One API'sini konuşan herhangi bir hizmet: kendi barındırdığınız bir ağ geçidi, bir şirket proxy'si veya burada listelenmeyen bir sağlayıcı.
+TypeSafe'in System One API'sini veya Decisions API biçimini konuşan herhangi bir hizmet: kendi barındırdığınız bir ağ geçidi, bir şirket proxy'si veya burada listelenmeyen bir sağlayıcı. Decisions biçimi, OpenAI ve Vercel AI Gateway'in sunduğu `/v1/decisions` API'siyle uyumludur; dolayısıyla bunlara proxy görevi gören şirket ağ geçitleri de çalışır.
 
-1. **Özel uç nokta** altında **Uç nokta URL'si** ve **Model** alanlarını doldurun (örneğin `jev-latest`).
-2. Hizmet gerektiriyorsa bir **API anahtarı** ekleyin. Anahtar `Bearer` token olarak gönderilir.
-3. **Kaydet**'e basın.
+1. **Özel uç nokta** altında hizmete uygun **API biçimi** seçeneğini seçin: **System One** veya **Decisions**.
+2. **Uç nokta URL'si** ve **Model** alanlarını doldurun (örneğin `jev-latest`).
+3. Hizmet gerektiriyorsa bir **API anahtarı** ekleyin. Anahtar `Bearer` token olarak gönderilir.
+4. **Kaydet**'e basın.
 
-Hizmetin yanıt verdiği tam adresi yapıştırın; örneğin `https://api.typesafe.ai/v1/systemone` ya da bir şirket proxy'si için `https://proxy.company.internal/v1/decision`. OpenChamber adresi yapıştırdığınız gibi çağırır ve yola hiçbir şey eklemez. Yalnızca `http` ve `https` çalışır; anahtar URL'ye değil, kendi alanına girilir.
+Hizmetin yanıt verdiği tam adresi yapıştırın; örneğin System One için `https://api.typesafe.ai/v1/systemone`, Decisions için `https://gateway.example.com/v1/decisions` ya da bir şirket proxy'si için `https://proxy.company.internal/v1/decision`. OpenChamber adresi yapıştırdığınız gibi çağırır ve yola hiçbir şey eklemez. Yalnızca `http` ve `https` çalışır; anahtar URL'ye değil, kendi alanına girilir.
 
 Kaydetmek uç noktayı da seçer. TypeSafe anahtarı gibi uç nokta ve anahtarı da OpenChamber sunucusunda kendi dosyasında durur ve anahtar asla tarayıcıya gönderilmez.
 
@@ -91,6 +92,7 @@ Bir sunucu uç noktasını ortam değişkenlerinden de alabilir; OpenChamber'ı 
 OPENCHAMBER_JEV_URL=https://jev.example.com/v1/systemone
 OPENCHAMBER_JEV_MODEL=jev-latest        # isteğe bağlı, varsayılan budur
 OPENCHAMBER_JEV_API_KEY=...             # isteğe bağlı
+# OPENCHAMBER_JEV_FORMAT=decisions      # isteğe bağlı, /v1/decisions uç noktası için yorum işaretini kaldırın
 ```
 
 Yönettiğiniz dizüstü bilgisayarlarda aynı uç noktayı bunun yerine makinedeki [politika dosyasına](/tr/security/) `jev` altında yazın. Dosya, ortam değişkenlerinden önce gelir.

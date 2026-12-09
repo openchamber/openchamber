@@ -75,13 +75,14 @@ Enregistrer une clé la sélectionne aussi. Elle reste sur le serveur OpenChambe
 
 ### Point de terminaison personnalisé
 
-N’importe quel service qui parle l’API System One de TypeSafe : une passerelle auto-hébergée, un proxy d’entreprise ou un fournisseur absent de cette liste.
+N’importe quel service qui parle l’API System One de TypeSafe ou le format de la Decisions API : une passerelle auto-hébergée, un proxy d’entreprise ou un fournisseur absent de cette liste. Le format Decisions correspond à l’API `/v1/decisions` proposée par OpenAI et Vercel AI Gateway, si bien que les passerelles d’entreprise qui les relaient fonctionnent aussi.
 
-1. Sous **Point de terminaison personnalisé**, remplissez les champs **URL du point de terminaison** et **Modèle** (par exemple `jev-latest`).
-2. Ajoutez une **Clé API** si le service en demande une. Elle est envoyée comme jeton `Bearer`.
-3. Cliquez sur **Enregistrer**.
+1. Sous **Point de terminaison personnalisé**, choisissez le **Format d’API** du service : **System One** ou **Decisions**.
+2. Remplissez les champs **URL du point de terminaison** et **Modèle** (par exemple `jev-latest`).
+3. Ajoutez une **Clé API** si le service en demande une. Elle est envoyée comme jeton `Bearer`.
+4. Cliquez sur **Enregistrer**.
 
-Collez l’adresse complète sur laquelle le service répond, comme `https://api.typesafe.ai/v1/systemone` ou `https://proxy.company.internal/v1/decision` pour un proxy d’entreprise. OpenChamber l’appelle telle que vous la collez et n’ajoute rien au chemin. Seuls `http` et `https` fonctionnent, et la clé va dans son propre champ, jamais dans l’URL.
+Collez l’adresse complète sur laquelle le service répond, comme `https://api.typesafe.ai/v1/systemone` pour System One, `https://gateway.example.com/v1/decisions` pour Decisions ou `https://proxy.company.internal/v1/decision` pour un proxy d’entreprise. OpenChamber l’appelle telle que vous la collez et n’ajoute rien au chemin. Seuls `http` et `https` fonctionnent, et la clé va dans son propre champ, jamais dans l’URL.
 
 Enregistrer sélectionne aussi le point de terminaison. Comme la clé TypeSafe, le point de terminaison et sa clé restent sur le serveur OpenChamber, dans leur propre fichier, et la clé n’est jamais envoyée au navigateur.
 
@@ -91,6 +92,7 @@ Un serveur peut aussi recevoir son point de terminaison depuis l’environnement
 OPENCHAMBER_JEV_URL=https://jev.example.com/v1/systemone
 OPENCHAMBER_JEV_MODEL=jev-latest        # facultatif, c’est la valeur par défaut
 OPENCHAMBER_JEV_API_KEY=...             # facultatif
+# OPENCHAMBER_JEV_FORMAT=decisions      # facultatif, décommentez pour un point de terminaison /v1/decisions
 ```
 
 Sur les portables que vous gérez, placez plutôt le même point de terminaison sous `jev` dans le [fichier de politique](/fr/security/) de la machine. Il l’emporte sur l’environnement.
