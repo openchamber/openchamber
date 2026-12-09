@@ -1,0 +1,228 @@
+---
+title: 添加模型提供商
+description: 在扩展中带上一个 OpenCode 插件，注册模型提供商、它的模型和一种登录方式，让 设置 → 提供商 显示它的状态，并且可以选用它的模型。
+---
+
+# 添加模型提供商
+
+扩展可以添加 OpenChamber 没有自带的模型提供商。它的 OpenCode 插件注册提供商及其模型、一个带登录方式的集成，并在账户登录后注册一个连接。之后，设置 → 提供商 会显示该提供商的状态和模型，这些模型也会出现在模型选择器中。
+
+本示例在 OpenChamber 2.8.2 和 OpenCode 2.4.3 上运行过。
+
+## 开始之前
+
+- 你知道扩展的插件会在哪里加载。[在你的包里带上一个 OpenCode 插件](/zh-cn/sdk/#在你的包里带上一个-opencode-插件)列出了限制：VS Code 和隔离空间内的会话永远拿不到它，企业模式只从管理员列出的仓库安装它。
+- 你有把自己的提供商作为 AI SDK 语言模型来调用的代码。示例使用一个占位模型。
+
+## 创建包
+
+`package.json`：
+
+```json
+{
+  "name": "@acme/acme-cloud",
+  "version": "1.0.0",
+  "type": "module",
+  "openchamber": {
+    "apiVersion": 1,
+    "engines": { "openchamber": ">=2.8.2" },
+    "contributes": {
+      "panel": { "id": "acme-cloud", "name": "Acme Cloud", "icon": "cloud" },
+      "opencodePlugin": "plugin",
+      "providerLogos": { "acme-cloud": "assets/acme-cloud.svg" }
+    }
+  }
+}
+```
+
+`opencodePlugin` 指定插件文件夹。即使没有页面，扩展也需要 `id`、`name` 和 `icon`。没有 `panel.entry` 时，它没有侧栏图标，它在 设置 → 扩展 中的卡片上写着 **无面板**。
+
+`assets/acme-cloud.svg`：
+
+```svg
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#2563eb" d="M7 18a4 4 0 0 1-.7-7.94A6 6 0 0 1 18 11a3.5 3.5 0 0 1-.5 7z"/></svg>
+```
+
+`providerLogos` 把你的插件注册的提供商 ID 对应到这个文件，即一个最大 1 MB 的 `.svg` 或 `.png`。如果文件缺失，安装会失败，并显示 "package.json is not a valid extension manifest"。其他规则见[你的提供商的徽标](/zh-cn/sdk/#你的提供商的徽标)。
+
+## 编写插件
+
+`plugin/index.js` 就是整个插件。它不导入任何东西，也不需要自己的 `package.json`。
+
+```js
+const ID = "acme-cloud";
+const NAME = "Acme Cloud";
+const SDK_PACKAGE = "acme-cloud-sdk";
+const METHOD = { id: "acme-cli", type: "external", label: "Acme CLI sign-in" };
+
+let modelNames = ["Large", "Small"];
+
+const toModel = (name) => ({
+  id: name.toLowerCase(),
+  modelID: name.toLowerCase(),
+  providerID: ID,
+  name: `Acme ${name}`,
+  capabilities: { tools: false, input: ["text"], output: ["text"] },
+  variants: [],
+  time: { released: 0 },
+  cost: [],
+  status: "active",
+  enabled: true,
+  limit: { context: 131072, output: 1024 },
+});
+
+// 一个始终回答 "Hello from Acme" 的占位模型。请换成调用你的提供商的模型。
+const USAGE = {
+  inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 },
+  outputTokens: { total: 1, text: 1, reasoning: 0 },
+};
+const FINISH = { unified: "stop", raw: "stop" };
+const createLanguageModel = (modelId) => ({
+  specificationVersion: "v3",
+  provider: ID,
+  modelId,
+  supportedUrls: {},
+  async doGenerate() {
+    return { content: [{ type: "text", text: "Hello from Acme" }], finishReason: FINISH, usage: USAGE, warnings: [] };
+  },
+  async doStream() {
+    const parts = [
+      { type: "stream-start", warnings: [] },
+      { type: "text-start", id: "reply" },
+      { type: "text-delta", id: "reply", delta: "Hello from Acme" },
+      { type: "text-end", id: "reply" },
+      { type: "finish", finishReason: FINISH, usage: USAGE },
+    ];
+    return {
+      stream: new ReadableStream({
+        start(controller) {
+          for (const part of parts) controller.enqueue(part);
+          controller.close();
+        },
+      }),
+    };
+  },
+});
+
+const LOCK = Symbol.for("acme-cloud.external-connect");
+
+async function ensureConnection(ctx) {
+  const previous = globalThis[LOCK] ?? Promise.resolve();
+  let unlock;
+  const next = new Promise((resolve) => { unlock = resolve; });
+  globalThis[LOCK] = next;
+  try {
+    await previous;
+    const active = await ctx.integration.connection.active(ID);
+    if (!active) {
+      await ctx.integration.connect.external({ integrationID: ID, methodID: METHOD.id });
+    }
+  } finally {
+    unlock();
+    if (globalThis[LOCK] === next) delete globalThis[LOCK];
+  }
+}
+
+export default {
+  id: ID,
+  async setup(ctx) {
+    await ctx.provider.transform((editor) => {
+      editor.add({
+        info: { id: ID, name: NAME, activation: "auto", package: `aisdk:${SDK_PACKAGE}` },
+        models: modelNames.map(toModel),
+      });
+    });
+
+    await ctx.aisdk.hook("sdk", (input) => {
+      if (input.package !== SDK_PACKAGE) return;
+      input.sdk = { languageModel: (modelId) => createLanguageModel(modelId) };
+    }, { providerID: ID });
+
+    await ctx.integration.transform((editor) => {
+      editor.update(ID, (integration) => { integration.name = NAME; });
+      editor.method.update({ integrationID: ID, method: METHOD });
+    });
+    // 模型是本地占位模型，没有需要检查的外部登录。
+    await ensureConnection(ctx);
+  },
+};
+```
+
+这个文件旁边什么都没有安装，所以请把真正的模型代码打包进这个文件。
+
+## 安装并检查
+
+1. 打开 设置 → 扩展，添加你的文件夹，然后选择 **允许并启用**。对话框里有一行 **向 OpenCode 添加插件**。插件代码以用户的全部权限在 OpenCode 内部运行，而且只有在用户允许之后才会运行。
+2. 打开 设置 → 提供商。Acme Cloud 卡片显示 **已连接**，并显示你的徽标和 2 个模型。
+3. 打开这张卡片。它列出两个模型和 1 个账户 **Acme Cloud**，账户标有 **外部凭据**，没有 API 密钥表单。
+4. 开始一个聊天，在模型选择器中选择 **Acme Large**，然后发送一条消息。回复是 "Hello from Acme"。
+
+如果提供商既不在网格中，也不在 **连接提供商** 中，说明插件没有注册它。设置 → 扩展 中的 **已启用** 只说明你批准了扩展。插件加载后，OpenCode 针对该项目的 `/api/plugin` 响应会列出 `acme-cloud`；设置 → 插件 则可能不列出由扩展带来的插件。
+
+## 提供商及其模型
+
+`ctx.provider.transform` 添加提供商及其模型。`sdk` 钩子会收到 `aisdk:` 后面的名称，即 `input.package`，它的 `languageModel` 返回你的模型。OpenCode 每次重建提供商列表时都会再次运行 transform 回调，所以模型放在回调读取的一个变量里。
+
+当你的插件得知新的模型列表时，修改这个变量并重新加载。下面几行放在接收该列表的回调里，位于 `setup` 内部，那里可以访问 `ctx`：
+
+```js
+modelNames = ["Large", "Medium"];
+await ctx.provider.reload();
+```
+
+已经打开的提供商页面会立即显示新模型。
+
+## 集成及其登录方式
+
+`ctx.integration.transform` 创建集成，也就是提供商的登录。OpenChamber 按 ID 把两者配对，所以集成使用提供商的 ID。第一个账户以集成的名称作为标签，之后的账户会得到另一个默认标签。
+
+登录方式的类型是 `key`、`oauth`、`command`、`env` 或 `external`。当凭据保存在 OpenCode 之外时使用 `external`，例如某个 CLI 自己的登录。OpenCode 会为它保存 `{ type: "external", methodID }`；如果登录方式带有 `form`，还会把回答作为元数据保存，所以不要在表单里索要机密信息。
+
+集成存在之后，在它拥有连接之前，OpenCode 不会把 `activation: "auto"` 的提供商及其模型放进它的列表。这时提供商会从提供商网格中消失，列在 **连接提供商** 下，带有你的登录方式和一个 **连接** 按钮。`activation: "enabled"` 让模型在没有连接时也可以选用。
+
+## 连接
+
+`setup` 在集成的 transform 之后调用 `ensureConnection`，因为对尚未注册的登录方式调用 `connect.external` 会抛出 `External method not found`。占位模型没有外部登录，所以示例立即连接。真正的插件会先运行自己的检查，确认账户已登录，例如询问 CLI，只有检查通过时才调用 `ensureConnection(ctx)`。[Google Antigravity 扩展](https://github.com/mattv8/openchamber-plugins/tree/main/plugins/antigravity)从 0.1.1 版开始这样做，它的提供商的登录保存在本地 CLI 中。
+
+每次调用 `connect.external` 都会添加一个账户，有 2 个账户时卡片显示 **账号：2**。OpenCode 会为它加载的每个项目位置运行 `setup`，位置卸载后再次加载时还会再运行一次，而所有位置共享凭据和插件存储。两个位置同时检查并连接时，会各添加一个账户，所以这个辅助函数用一把进程级的锁包住这两步。
+
+用户移除最后一个账户后，提供商会再次隐藏，OpenCode 的状态与第一次连接之前相同，所以辅助函数会在下次调用时再次连接。如果只想自动连接一次，请在 `ctx.storage` 中保存一条记录，并在锁内读取它。`ctx.storage` 在重启后仍然保留。
+
+## 报告登录问题
+
+在发现账户已退出登录的代码中运行下面这段，位于 `setup` 内部，那里可以访问 `ctx`：
+
+```js
+const connection = await ctx.integration.connection.active(ID);
+if (connection) {
+  await ctx.integration.connection.status({
+    integrationID: ID,
+    connection,
+    status: { status: "needs_auth", message: "Acme CLI is signed out. Run acme login in a terminal." },
+  });
+}
+```
+
+卡片显示 **需要重新登录**，账户行显示你的消息。如果在 `message` 旁边加上 `url`，账户行会有一个 **登录** 按钮，点击后打开该地址。没有 `url` 时，账户行没有这个按钮，所以请把要运行的命令写进消息里。
+
+登录恢复正常后，在发现它恢复的代码中清除报告：
+
+```js
+const connection = await ctx.integration.connection.active(ID);
+if (connection) {
+  await ctx.integration.connection.status({ integrationID: ID, connection, status: undefined });
+}
+```
+
+OpenCode 重启时会丢弃报告并保留连接，所以一旦你的插件发现账户仍处于退出登录状态，就再报告一次。在 OpenChamber 2.8.2 中，已经打开的提供商页面会保留旧状态，无论是设置的还是清除的，直到用户再次打开提供商页面。
+
+## 卡片显示什么
+
+| 卡片上 | 何时 |
+| --- | --- |
+| 没有卡片 | 集成没有连接的 `auto` 提供商。它在 **连接提供商** 下。 |
+| 没有状态 | 本示例去掉集成时。详情页提供 API 密钥表单并隐藏模型列表，这些模型在聊天中仍可选用。 |
+| **未登录** | 已列出但集成没有连接的提供商，例如使用 `activation: "enabled"` 时。 |
+| **已连接** | 1 个账户。 |
+| **账号：2** | 2 个账户。 |
+| **需要重新登录** | 任一账户带有 `needs_auth` 报告。 |
