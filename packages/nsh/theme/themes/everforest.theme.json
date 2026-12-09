@@ -192,6 +192,8 @@
       "tools-icon": "#656b62ff",
       "tools-title": "#232e35ff",
       "warning-text": "#99490fff",
+      "font-sans": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif",
+      "font-mono": "ui-monospace, \"SFMono-Regular\", \"Menlo\", \"Cascadia Mono\", \"Segoe UI Mono\", monospace",
       "btn-default-bg": "#eeebd2ff",
       "btn-default-bg-hover": "#e5e3c5ff",
       "btn-default-bg-active": "#dcdbb7ff",
@@ -226,7 +228,21 @@
       "btn-secondary-fg": "#232e35ff",
       "btn-ghost-bg-hover": "#0000000a",
       "btn-ghost-fg": "#232e35ff",
-      "btn-link-fg": "#556009ff"
+      "btn-link-fg": "#556009ff",
+      "oc-title-rest": "#434c4bff",
+      "oc-quiet-icon": "#9fa195ff",
+      "chat-user-message-border": "#6276140d",
+      "markdown-prose": "#2a353aff",
+      "markdown-inline-code-chip": "#e6e3d485",
+      "oc-composer-background": "#fdf8e8ff",
+      "oc-action-disc-idle": "#eeeadbff",
+      "muted-foreground-60": "#666b6299",
+      "agent-build": "#657042ff",
+      "work-status-meter-track": "#26333314",
+      "settings-backdrop": "#0000003d",
+      "status-warning-10": "#b158141a",
+      "oc-panel-card": "#faf5e6ff",
+      "select-trigger": "#fdf8e8ff"
     },
     "dark": {
       "accent": "#222a30ff",
@@ -420,6 +436,8 @@
       "tools-icon": "#8f978eff",
       "tools-title": "#fffefcff",
       "warning-text": "#e69875ff",
+      "font-sans": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif",
+      "font-mono": "ui-monospace, \"SFMono-Regular\", \"Menlo\", \"Cascadia Mono\", \"Segoe UI Mono\", monospace",
       "btn-default-bg": "#aec58c2c",
       "btn-default-bg-hover": "#acc2873a",
       "btn-default-bg-active": "#a6c0814d",
@@ -454,7 +472,21 @@
       "btn-secondary-fg": "#fffefcff",
       "btn-ghost-bg-hover": "#ffffff0d",
       "btn-ghost-fg": "#fffefcff",
-      "btn-link-fg": "#bed1a0ff"
+      "btn-link-fg": "#bed1a0ff",
+      "oc-title-rest": "#c6c9c4ff",
+      "oc-quiet-icon": "#5e6664ff",
+      "chat-user-message-border": "#b1c4890d",
+      "markdown-prose": "#f1f1eeff",
+      "markdown-inline-code-chip": "#333a4085",
+      "oc-composer-background": "#1e282eff",
+      "oc-action-disc-idle": "#333b40ff",
+      "muted-foreground-60": "#8f988e99",
+      "agent-build": "#9cae87ff",
+      "work-status-meter-track": "#ffffff24",
+      "settings-backdrop": "#0000005c",
+      "status-warning-10": "#e293761a",
+      "oc-panel-card": "#1a2127ff",
+      "select-trigger": "#222c32ff"
     }
   }
 }

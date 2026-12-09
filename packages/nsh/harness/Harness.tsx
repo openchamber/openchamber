@@ -1,8 +1,13 @@
 import { host, mount, Text, View } from "nsh";
 
 import { ButtonFixture } from "./fixtures/button";
+import { ChatFixture, SettingsFixture } from "./fixtures/screens";
 
-const fixtures = new Map([["button", ButtonFixture]]);
+const fixtures = new Map([
+  ["button", ButtonFixture],
+  ["chat", ChatFixture],
+  ["settings", SettingsFixture],
+]);
 
 function Harness() {
   const unit = String(host.params.unit ?? "");

@@ -80,6 +80,10 @@ window.readTokens = (id) => {
     if (!value || !CSS.supports("color", value)) continue;
     tokens[name.slice(2)] = hex(rgba(`var(${name})`));
   }
+  for (const name of ["font-sans", "font-mono"]) {
+    const value = root.getPropertyValue(`--${name}`).trim();
+    if (value) tokens[name] = value;
+  }
   for (const [name, value] of Object.entries(derivedTokens)) {
     if (name in tokens) throw new Error(`derived token ${name} shadows a theme variable`);
     tokens[name] = hex(resolve(value, theme.metadata.variant === "dark"));

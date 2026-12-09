@@ -8,11 +8,21 @@
   "tokens": {
     "btn-default-bg": {
       "light": "color-mix(in srgb, var(--primary-base) 10%, var(--background))",
-      "dark": { "over": ["color-mix(in srgb, var(--foreground) 1%, transparent)", "color-mix(in srgb, var(--primary-base) 16%, transparent)"] }
+      "dark": {
+        "over": [
+          "color-mix(in srgb, var(--foreground) 1%, transparent)",
+          "color-mix(in srgb, var(--primary-base) 16%, transparent)"
+        ]
+      }
     },
     "btn-default-bg-hover": {
       "light": "color-mix(in srgb, var(--primary-base) 16%, var(--background))",
-      "dark": { "over": ["color-mix(in srgb, var(--foreground) 1%, transparent)", "color-mix(in srgb, var(--primary-base) 22%, transparent)"] }
+      "dark": {
+        "over": [
+          "color-mix(in srgb, var(--foreground) 1%, transparent)",
+          "color-mix(in srgb, var(--primary-base) 22%, transparent)"
+        ]
+      }
     },
     "btn-default-bg-active": {
       "light": "color-mix(in srgb, var(--primary-base) 22%, var(--background))",
@@ -25,11 +35,21 @@
     },
     "btn-destructive-bg": {
       "light": "color-mix(in srgb, var(--status-error) 7%, var(--background))",
-      "dark": { "over": ["color-mix(in srgb, var(--foreground) 1%, transparent)", "color-mix(in srgb, var(--status-error) 9%, transparent)"] }
+      "dark": {
+        "over": [
+          "color-mix(in srgb, var(--foreground) 1%, transparent)",
+          "color-mix(in srgb, var(--status-error) 9%, transparent)"
+        ]
+      }
     },
     "btn-destructive-bg-hover": {
       "light": "color-mix(in srgb, var(--status-error) 11%, var(--background))",
-      "dark": { "over": ["color-mix(in srgb, var(--foreground) 1%, transparent)", "color-mix(in srgb, var(--status-error) 14%, transparent)"] }
+      "dark": {
+        "over": [
+          "color-mix(in srgb, var(--foreground) 1%, transparent)",
+          "color-mix(in srgb, var(--status-error) 14%, transparent)"
+        ]
+      }
     },
     "btn-destructive-bg-active": {
       "light": "color-mix(in srgb, var(--status-error) 16%, var(--background))",
@@ -42,11 +62,21 @@
     },
     "btn-info-bg": {
       "light": "color-mix(in srgb, var(--status-info) 4%, var(--background))",
-      "dark": { "over": ["color-mix(in srgb, var(--foreground) 1%, transparent)", "color-mix(in srgb, var(--status-info) 7%, transparent)"] }
+      "dark": {
+        "over": [
+          "color-mix(in srgb, var(--foreground) 1%, transparent)",
+          "color-mix(in srgb, var(--status-info) 7%, transparent)"
+        ]
+      }
     },
     "btn-info-bg-hover": {
       "light": "color-mix(in srgb, var(--status-info) 7%, var(--background))",
-      "dark": { "over": ["color-mix(in srgb, var(--foreground) 1%, transparent)", "color-mix(in srgb, var(--status-info) 10%, transparent)"] }
+      "dark": {
+        "over": [
+          "color-mix(in srgb, var(--foreground) 1%, transparent)",
+          "color-mix(in srgb, var(--status-info) 10%, transparent)"
+        ]
+      }
     },
     "btn-info-bg-active": {
       "light": "color-mix(in srgb, var(--status-info) 10%, var(--background))",
@@ -59,22 +89,62 @@
     },
     "btn-neutral-bg": {
       "light": "var(--secondary)",
-      "dark": { "over": ["color-mix(in srgb, var(--foreground) 1%, transparent)", "var(--secondary)"] }
+      "dark": {
+        "over": [
+          "color-mix(in srgb, var(--foreground) 1%, transparent)",
+          "var(--secondary)"
+        ]
+      }
     },
-    "btn-neutral-bg-hover": { "over": ["var(--interactive-hover)", "var(--secondary)"] },
-    "btn-neutral-bg-active": { "over": ["var(--interactive-active)", "var(--secondary)"] },
+    "btn-neutral-bg-hover": {
+      "over": [
+        "var(--interactive-hover)",
+        "var(--secondary)"
+      ]
+    },
+    "btn-neutral-bg-active": {
+      "over": [
+        "var(--interactive-active)",
+        "var(--secondary)"
+      ]
+    },
     "btn-neutral-fg": "var(--secondary-foreground)",
     "btn-outline-bg": {
       "light": "var(--surface-background)",
-      "dark": { "over": ["color-mix(in srgb, var(--foreground) 1%, transparent)", "var(--surface-elevated)"] }
+      "dark": {
+        "over": [
+          "color-mix(in srgb, var(--foreground) 1%, transparent)",
+          "var(--surface-elevated)"
+        ]
+      }
     },
     "btn-outline-bg-hover": {
-      "light": { "over": ["var(--interactive-hover)", "var(--surface-background)"] },
-      "dark": { "over": ["var(--interactive-hover)", "var(--surface-elevated)"] }
+      "light": {
+        "over": [
+          "var(--interactive-hover)",
+          "var(--surface-background)"
+        ]
+      },
+      "dark": {
+        "over": [
+          "var(--interactive-hover)",
+          "var(--surface-elevated)"
+        ]
+      }
     },
     "btn-outline-bg-active": {
-      "light": { "over": ["var(--interactive-active)", "var(--surface-background)"] },
-      "dark": { "over": ["var(--interactive-active)", "var(--surface-elevated)"] }
+      "light": {
+        "over": [
+          "var(--interactive-active)",
+          "var(--surface-background)"
+        ]
+      },
+      "dark": {
+        "over": [
+          "var(--interactive-active)",
+          "var(--surface-elevated)"
+        ]
+      }
     },
     "btn-outline-fg": "var(--foreground)",
     "btn-chip-bg": "color-mix(in srgb, var(--foreground) 5%, transparent)",
@@ -83,11 +153,55 @@
     "btn-chip-fg": "var(--foreground)",
     "btn-chip-fg-pressed": "var(--interactive-selection-foreground)",
     "btn-secondary-bg": "var(--secondary)",
-    "btn-secondary-bg-hover": { "over": ["var(--interactive-hover)", "var(--secondary)"] },
-    "btn-secondary-bg-active": { "over": ["var(--interactive-active)", "var(--secondary)"] },
+    "btn-secondary-bg-hover": {
+      "over": [
+        "var(--interactive-hover)",
+        "var(--secondary)"
+      ]
+    },
+    "btn-secondary-bg-active": {
+      "over": [
+        "var(--interactive-active)",
+        "var(--secondary)"
+      ]
+    },
     "btn-secondary-fg": "var(--secondary-foreground)",
     "btn-ghost-bg-hover": "var(--interactive-hover)",
     "btn-ghost-fg": "var(--foreground)",
-    "btn-link-fg": "var(--primary-text)"
+    "btn-link-fg": "var(--primary-text)",
+    "oc-title-rest": "color-mix(in oklab, var(--foreground) 50%, var(--muted-foreground))",
+    "oc-quiet-icon": "color-mix(in oklab, var(--muted-foreground) 60%, var(--background))",
+    "chat-user-message-border": "color-mix(in oklab, var(--primary) 5%, transparent)",
+    "markdown-prose": "color-mix(in oklab, var(--foreground) 88%, var(--muted-foreground))",
+    "markdown-inline-code-chip": {
+      "over": [
+        "color-mix(in srgb, var(--foreground) 4%, transparent)",
+        "color-mix(in srgb, var(--markdown-inline-code-bg) 50%, transparent)"
+      ]
+    },
+    "oc-composer-background": {
+      "light": "var(--surface-background)",
+      "dark": "color-mix(in oklab, var(--surface-elevated) 40%, var(--surface-background))"
+    },
+    "oc-action-disc-idle": {
+      "light": "color-mix(in srgb, var(--surface-foreground) 7%, var(--surface-background))",
+      "dark": "color-mix(in srgb, var(--surface-elevated-foreground) 9%, color-mix(in oklab, var(--surface-elevated) 40%, var(--surface-background)))"
+    },
+    "muted-foreground-60": "color-mix(in oklab, var(--muted-foreground) 60%, transparent)",
+    "agent-build": "color-mix(in oklab, var(--status-success) 55%, var(--muted-foreground))",
+    "work-status-meter-track": {
+      "light": "color-mix(in srgb, var(--foreground) 8%, transparent)",
+      "dark": "color-mix(in srgb, var(--foreground) 14%, transparent)"
+    },
+    "settings-backdrop": "color-mix(in oklab, var(--surface-overlay) 60%, transparent)",
+    "status-warning-10": "color-mix(in oklab, var(--status-warning) 10%, transparent)",
+    "oc-panel-card": {
+      "light": "color-mix(in srgb, var(--surface-muted) 50%, var(--oc-chat-background))",
+      "dark": "var(--surface-muted)"
+    },
+    "select-trigger": {
+      "light": "var(--surface-background)",
+      "dark": "var(--surface-elevated)"
+    }
   }
 }

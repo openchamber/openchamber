@@ -192,6 +192,8 @@
       "tools-icon": "#616274ff",
       "tools-title": "#4c4f69ff",
       "warning-text": "#983d07ff",
+      "font-sans": "ui-monospace, \"SFMono-Regular\", \"Menlo\", \"Cascadia Mono\", \"Segoe UI Mono\", monospace",
+      "font-mono": "ui-monospace, \"SFMono-Regular\", \"Menlo\", \"Cascadia Mono\", \"Segoe UI Mono\", monospace",
       "btn-default-bg": "#e2def0ff",
       "btn-default-bg-hover": "#dbd2eeff",
       "btn-default-bg-active": "#d3c7ebff",
@@ -226,7 +228,21 @@
       "btn-secondary-fg": "#4c4f69ff",
       "btn-ghost-bg-hover": "#0000000a",
       "btn-ghost-fg": "#4c4f69ff",
-      "btn-link-fg": "#672cb7ff"
+      "btn-link-fg": "#672cb7ff",
+      "oc-title-rest": "#56586fff",
+      "oc-quiet-icon": "#9798a6ff",
+      "chat-user-message-border": "#7627c40d",
+      "markdown-prose": "#4e516aff",
+      "markdown-inline-code-chip": "#dfe1e785",
+      "oc-composer-background": "#eff1f5ff",
+      "oc-action-disc-idle": "#e4e6ebff",
+      "muted-foreground-60": "#61627599",
+      "agent-build": "#496e4dff",
+      "work-status-meter-track": "#4d4d6614",
+      "settings-backdrop": "#36363613",
+      "status-warning-10": "#b1450a1a",
+      "oc-panel-card": "#eceef2ff",
+      "select-trigger": "#eff1f5ff"
     },
     "dark": {
       "accent": "#181825ff",
@@ -420,6 +436,8 @@
       "tools-icon": "#9399b2ff",
       "tools-title": "#cdd6f4ff",
       "warning-text": "#fab387ff",
+      "font-sans": "ui-monospace, \"SFMono-Regular\", \"Menlo\", \"Cascadia Mono\", \"Segoe UI Mono\", monospace",
+      "font-mono": "ui-monospace, \"SFMono-Regular\", \"Menlo\", \"Cascadia Mono\", \"Segoe UI Mono\", monospace",
       "btn-default-bg": "#cbaef92c",
       "btn-default-bg-hover": "#cba9f63a",
       "btn-default-bg-active": "#caa6f84d",
@@ -454,7 +472,21 @@
       "btn-secondary-fg": "#cdd6f4ff",
       "btn-ghost-bg-hover": "#c6d5f112",
       "btn-ghost-fg": "#cdd6f4ff",
-      "btn-link-fg": "#d1b1f8ff"
+      "btn-link-fg": "#d1b1f8ff",
+      "oc-title-rest": "#b9c1deff",
+      "oc-quiet-icon": "#6b6f86ff",
+      "chat-user-message-border": "#c49dff0d",
+      "markdown-prose": "#c8d1efff",
+      "markdown-inline-code-chip": "#3e3e5285",
+      "oc-composer-background": "#1c1c2aff",
+      "oc-action-disc-idle": "#2c2c3dff",
+      "muted-foreground-60": "#a7adc899",
+      "agent-build": "#a7cbb5ff",
+      "work-status-meter-track": "#cdd5f124",
+      "settings-backdrop": "#0000005c",
+      "status-warning-10": "#f5b1891a",
+      "oc-panel-card": "#181825ff",
+      "select-trigger": "#181825ff"
     }
   }
 }
