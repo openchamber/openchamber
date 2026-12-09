@@ -2836,13 +2836,13 @@ async function readStatus(normalizedDirectory: string, lightMode: boolean) {
     let aheadBase = null;
     let upstreamComparison;
 
-    if (!lightMode && !tracking && status.current && !unborn) {
+    const upstreamGone = !lightMode && Boolean(tracking) && ahead === 0 && behind === 0 && !(await refResolvesToCommit(git, '@{upstream}'));
+    if (!lightMode && (!tracking || upstreamGone) && status.current && !unborn) {
       const baseRef = await selectBaseRefForUnpublished();
-      if (baseRef) {
+      if (baseRef || upstreamGone) {
         const countRaw = await git
-          .raw(['rev-list', '--count', 'HEAD', '--not', baseRef, '--remotes'])
-          .then((value) => String(value || '').trim())
-          .catch(() => '');
+          .raw(['rev-list', '--count', '--ignore-missing', 'HEAD', '--not', ...(baseRef ? [baseRef] : []), '--remotes', '--'])
+          .then((value) => String(value || '').trim(), (error) => (upstreamGone ? Promise.reject(error) : ''));
         const count = parseInt(countRaw, 10);
         if (Number.isFinite(count)) {
           ahead = count;

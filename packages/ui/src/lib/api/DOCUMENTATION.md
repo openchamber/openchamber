@@ -12,7 +12,7 @@
 - List payloads stay small: a reference list body is cut at 20 000 characters and its detail carries the whole body, a preview detail carries the newest 50 comments, a cross-repository search reads up to 100 repositories, and list statuses cover up to 30 change requests.
 - A display URL is redacted. `GitRemote.fetchUrl` and `pushUrl`, and every `GitNetworkRedactedEndpoint`, never contain HTTP userinfo, query data or fragments, so no transport credential reaches the UI.
 - A private ref carries the data needed to restore the work it names: `refs/openchamber/runs/<group>/<session>` and `refs/openchamber/archive/<id>`.
-- `GitStatus.aheadBase` is set only when the branch has no upstream and `ahead` counts commits missing from that base ref and from every remote branch. Absent or null means no such count was made, so `ahead: 0` alone never proves nothing is lost.
+- `GitStatus.aheadBase` is set only when the branch has no upstream, or its upstream's remote branch is gone, and `ahead` counts commits missing from that base ref and from every remote branch. On a branch without an upstream, absent or null means no such count was made, so `ahead: 0` alone never proves nothing is lost.
 - In `GitStatus.diffStats`, a file edited in both scopes appears in both maps, and the two maps are never summed into one another.
 - A `revision` in a working-tree range listing changes exactly when that file's patch can change. It is a cache key, not a content hash.
 - An identity profile with no `transport` predates the field and means system Git; read it through `identityTransport`.
