@@ -25,7 +25,7 @@ const TaskRow: React.FC<{ todo: SessionTodo }> = ({ todo }) => {
   return (
     <WorkStatusRow
       leading={(
-        <span className="flex size-[13px] shrink-0 items-center justify-center">
+        <span className="flex size-[0.8125rem] shrink-0 items-center justify-center">
           <Icon name={icon.name} className="size-3" style={icon.color ? { color: icon.color } : undefined} />
         </span>
       )}

@@ -60,7 +60,7 @@ export const WorkStatusSubagentsSection: React.FC<Props> = ({ sessionId, directo
                 onClick={() => openSubagentsPanel(directory)}
                 aria-label={t('chat.workStatus.subagent.openPanel')}
               >
-                <Icon name="external-link" className="size-[13px]" />
+                <Icon name="external-link" className="size-[0.8125rem]" />
               </Button>
             </span>
           </TooltipTrigger>

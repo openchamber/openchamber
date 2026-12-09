@@ -60,7 +60,7 @@ export const AssistantTurnFooter = ({
                         alt=""
                         fallback={<AgentModelIcon agentName={footerAgentName} />}
                         tint
-                        className="h-[13px] w-[13px] flex-shrink-0 text-muted-foreground [&:is(img)]:grayscale [&:is(img)]:opacity-60"
+                        className="size-[0.8125rem] flex-shrink-0 text-muted-foreground [&:is(img)]:grayscale [&:is(img)]:opacity-60"
                     />
                 ) : (
                     <AgentModelIcon agentName={footerAgentName} />
@@ -158,4 +158,4 @@ export const AssistantTurnFooter = ({
     );
 };
 
-export const TURN_ACTION_GROUP_CLASS = 'flex shrink-0 items-center gap-1.5 pointer-events-none opacity-0 transition-opacity duration-150 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100 group-hover/message:pointer-events-auto group-hover/message:opacity-100 has-[[data-popup-open]]:pointer-events-auto has-[[data-popup-open]]:opacity-100 [&_button]:!h-[26px] [&_button]:!w-[26px] [&_svg]:!size-[13px]';
+export const TURN_ACTION_GROUP_CLASS = 'flex shrink-0 items-center gap-1.5 pointer-events-none opacity-0 transition-opacity duration-150 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100 group-hover/message:pointer-events-auto group-hover/message:opacity-100 has-[[data-popup-open]]:pointer-events-auto has-[[data-popup-open]]:opacity-100 [&_button]:!size-[1.625rem] [&_svg]:!size-[0.8125rem]';

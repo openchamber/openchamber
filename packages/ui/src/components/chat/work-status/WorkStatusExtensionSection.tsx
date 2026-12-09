@@ -64,7 +64,7 @@ const ExtensionSectionContent: React.FC<SectionProps & { sectionId: string }> = 
     <WorkStatusCollapsibleSection
       id={sectionId}
       title={guest.statusTitle ?? guest.name}
-      iconNode={<GuestIcon icon={resolveGuestIconName(guest.icon)} iconSrc={iconSrc} className="size-[13px] shrink-0 text-muted-foreground" />}
+      iconNode={<GuestIcon icon={resolveGuestIconName(guest.icon)} iconSrc={iconSrc} className="size-[0.8125rem] shrink-0 text-muted-foreground" />}
       defaultExpanded={defaultExpanded}
       summary={expanded ? undefined : summary}
       actionLayout={actionLayout}
