@@ -235,7 +235,7 @@ import { createTurnDurationRecorder } from './lib/openchamber-sessions/turn-dura
 import { createOpenCodeClient } from './lib/openchamber-sessions/opencode-client.js';
 import { createScheduledTaskService } from './lib/scheduled-tasks/service.js';
 import { createModelCatalogReader } from './lib/scheduled-tasks/model-catalog.js';
-import { createOpenChamberControlService, type ControlOptions, type SessionActionResult } from './lib/openchamber-control/service.js';
+import { createOpenChamberControlService, type ControlOptions } from './lib/openchamber-control/service.js';
 import { createSessionDraftsStore } from './lib/session-drafts/routes.js';
 import { createSessionFoldersStore } from './lib/session-folders/store.js';
 import { createPluginNotificationEmitter } from './lib/notifications/emit-route.js';
@@ -254,7 +254,7 @@ import type { ScheduledTaskEventClient } from './lib/scheduled-tasks/routes.js';
 import { isBoolean, isRecord, isString } from './lib/shared/object-guards.js';
 import type { TranslatedEvent } from './lib/event-stream/translate-v2.js';
 import type { MemoryChangedEvent } from './lib/agent-memory/contracts.js';
-import type { ControlInput, SessionReadAction, SessionReadResults } from './lib/openchamber-control/contracts.js';
+import type { ControlInput, SessionActionResult, SessionReadAction, SessionReadResults } from './lib/openchamber-control/contracts.js';
 import { createAccountSyncServer } from './lib/account-sync/server.js';
 import { createAccountSyncAdapters } from './lib/account-sync/adapters/index.js';
 import { createMagicPromptRuntime } from './lib/magic-prompts/runtime.js';
