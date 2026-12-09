@@ -156,6 +156,21 @@ describe("createEventPipeline", () => {
     expect(last.type === "session.status" && last.properties.status.type).toBe("retry")
   })
 
+  test("keeps a staged revert's marker ahead of a commit delivered in the same flush", async () => {
+    const { events } = await collect(
+      [
+        { ...base, type: "session.revert.staged", durable, data: { sessionID: "ses_1", revert: { messageID: "msg_u2" } } },
+        { ...base, type: "session.revert.committed", durable, data: { sessionID: "ses_1", to: "msg_u2" } },
+      ],
+      3,
+    )
+    expect(events).toEqual([
+      { type: "session.patched", properties: { sessionID: "ses_1", patch: { revert: { messageID: "msg_u2" } } } },
+      { type: "session.revert.committed", properties: { sessionID: "ses_1", to: "msg_u2" } },
+      { type: "session.patched", properties: { sessionID: "ses_1", patch: { revert: null } } },
+    ])
+  })
+
   test("folds successive session patches into one", async () => {
     const { events } = await collect(
       [
