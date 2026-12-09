@@ -34,6 +34,7 @@ interface SessionLeadServerOptions extends Pick<SessionLeadRuntimeOptions, 'buil
   syncBriefEntry: (sessionId: string, directory: string, brief: string) => Promise<boolean>;
   executeControl: ReturnType<typeof createOpenChamberControlService>['execute'];
   readWorkflowSettings: () => Promise<WorkflowApprovalSettings | null>;
+  readInstanceSettings: () => Promise<{ leadsAutoCompact?: unknown }>;
   createError: LeadActionDependencies['createError'];
   registerResult: Parameters<typeof LeadHandoverFactory>[0]['registerResult'];
 }
@@ -47,6 +48,7 @@ export const createSessionLeadServer = ({
   executeControl,
   listLeads,
   readWorkflowSettings,
+  readInstanceSettings,
   createError,
   buildOpenCodeUrl,
   getOpenCodeAuthHeaders,
@@ -65,6 +67,7 @@ export const createSessionLeadServer = ({
     buildOpenCodeUrl,
     getOpenCodeAuthHeaders,
     readModel: (sessionId, directory) => readSessionModel({ fetchImpl: fetch, buildOpenCodeUrl, getOpenCodeAuthHeaders }, sessionId, directory),
+    readSettings: readInstanceSettings,
     isSessionWarm,
     quiet,
     listChildren: async (sessionId) => childrenSchema.parse(await executeControl('session.list', { mine: true }, undefined, { contextSessionId: sessionId })).sessions,

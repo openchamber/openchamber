@@ -40,6 +40,7 @@ export interface SessionLeadRuntimeOptions {
   buildOpenCodeUrl: (route: string, directory: string) => string | URL;
   getOpenCodeAuthHeaders: () => Record<string, string>;
   readModel: (sessionId: string, directory: string) => Promise<LeadModel | null>;
+  readSettings?: (() => Promise<{ leadsAutoCompact?: unknown }>) | undefined;
   isSessionWarm?: ((sessionId: string, cacheLifetimeMs: number) => boolean) | undefined;
   listChildren: (sessionId: string) => Promise<LeadChild[]>;
   listLeads: (signal: AbortSignal) => Promise<{ id: string; directory: string }[]>;
@@ -120,6 +121,7 @@ export const createSessionLeadRuntime = ({
   buildOpenCodeUrl,
   getOpenCodeAuthHeaders,
   readModel,
+  readSettings = async () => ({}),
   isSessionWarm,
   listChildren,
   listLeads,
@@ -197,6 +199,11 @@ export const createSessionLeadRuntime = ({
   };
 
   const sleep = async (sessionId: string, directory: string, generation: number) => {
+    const settings = await readSettings().catch((error: Error) => {
+      warn('[session-lead] could not read settings; skipping this sleep compaction:', error.message);
+      return null;
+    });
+    if (!settings || settings.leadsAutoCompact === false) return;
     const model = await readModel(sessionId, directory).catch(() => null);
     const cacheLifetimeMs = sleepLifetime(model);
     const turn = await lastTurn(sessionId, directory);

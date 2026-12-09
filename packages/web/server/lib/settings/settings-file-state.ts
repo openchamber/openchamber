@@ -228,11 +228,12 @@ export const createSettingsFileState = ({
   const isUnreadable = (source: SettingsFileSource) => failures.has(source);
   const validate = (source: SettingsFileSource, text: string) => { parse(source, text); };
 
-  const readAuthoritativeSkillCatalogs = async () => {
+  const readAuthoritativeSettings = async (): Promise<SettingsDocument> => {
     const current = await read('settings');
-    if (current.status === 'failed') throw new Error('Cannot read skill catalogs from settings.json');
-    return current.document?.skillCatalogs;
+    if (current.status === 'failed') throw new Error('Cannot read settings.json');
+    return current.status === 'missing' ? {} : current.document;
   };
+  const readAuthoritativeSkillCatalogs = async () => (await readAuthoritativeSettings()).skillCatalogs;
 
-  return { read, readForWrite, validate, acknowledge, watch, readReported, readAccepted, hasUnreportedChanges, getRevision, getPendingChangedKeys, markReported, isUnreadable, takeSetAsideFiles, readAuthoritativeSkillCatalogs };
+  return { read, readForWrite, validate, acknowledge, watch, readReported, readAccepted, hasUnreportedChanges, getRevision, getPendingChangedKeys, markReported, isUnreadable, takeSetAsideFiles, readAuthoritativeSettings, readAuthoritativeSkillCatalogs };
 };

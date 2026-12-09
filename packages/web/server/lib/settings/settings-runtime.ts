@@ -1103,7 +1103,7 @@ export const createSettingsRuntime = (deps: SettingsRuntimeDependencies) => {
     readSettingsFromDisk, readSettingsFromDiskStrict, readSettingsFromDiskMigrated,
     writeSettingsToDisk: (settings: SettingsDocument, options?: SettingsWriteOptions) => exclusive.withLock(() => writeSettingsToDisk(settings, options)),
     persistSettings, persistResolvedSettings, updateSettingsFromDisk,
-    readAuthoritativeSkillCatalogs: settingsFileState.readAuthoritativeSkillCatalogs,
+    readAuthoritativeSettings: settingsFileState.readAuthoritativeSettings, readAuthoritativeSkillCatalogs: settingsFileState.readAuthoritativeSkillCatalogs,
     registerSessionProject,
     watchSettingsFiles: settingsFileState.watch,
     reconcileExternalSettings: async (change: SettingsFileChange) => notifyExternal(await reconcileExternal(change)),
