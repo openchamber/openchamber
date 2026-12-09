@@ -54,6 +54,7 @@
     "@gitbeaker/rest": "43.8.0",
     "@huggingface/tokenizers": "0.2.0",
     "@lydell/node-pty": "1.2.0-beta.12",
+    "@maduoduo/chamber": "workspace:*",
     "@octokit/rest": "^22.0.1",
     "@openchamber/sdk": "workspace:*",
     "@opencode/client": "2.5.1",

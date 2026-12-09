@@ -36,6 +36,7 @@
     "lint": "oxlint -c ../../oxlint.config.ts --report-unused-disable-directives src"
   },
   "dependencies": {
+    "@larksuiteoapi/node-sdk": "1.74.0",
     "@openchamber/ui": "workspace:*",
     "@opencode/client": "2.4.3",
     "react": "^19.1.1",

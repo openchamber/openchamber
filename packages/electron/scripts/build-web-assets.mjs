@@ -12,6 +12,7 @@ const __dirname = path.dirname(__filename);
 const repoRoot = path.resolve(__dirname, '..', '..', '..');
 const webDir = path.join(repoRoot, 'packages', 'web');
 const sdkDir = path.join(repoRoot, 'packages', 'sdk');
+const maduoduoDir = path.join(repoRoot, 'packages', 'maduoduo');
 const electronDir = path.join(repoRoot, 'packages', 'electron');
 
 const resourcesDir = path.join(electronDir, 'resources');
@@ -112,6 +113,9 @@ const bunExe = resolveBun();
 
 console.log('[electron] building @openchamber/sdk dist...');
 run(bunExe, ['run', 'build'], sdkDir);
+
+console.log('[electron] building @maduoduo/chamber server dist...');
+run(bunExe, ['run', 'build'], maduoduoDir);
 
 console.log('[electron] building web UI dist...');
 run(bunExe, ['run', 'build'], webDir);

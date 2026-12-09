@@ -117,6 +117,17 @@ interface NotificationTriggerSettings extends NotificationMessageSettings {
   notifyOnPullRequests?: JsonField;
 }
 
+export interface FeishuNotificationPayload {
+  title?: string;
+  body?: string;
+  sessionName?: string;
+  sessionId?: string;
+  modelName?: string;
+}
+
+type FeishuNotifyResolver = (sessionId: string, directory: string | undefined) => boolean | PromiseLike<boolean>;
+type FeishuNotifySender = (payload: FeishuNotificationPayload) => void | PromiseLike<void>;
+
 export interface NotificationTriggerDependencies extends TurnPushDependencies, TriggerSourceDependencies, Pick<TemplateRuntime,
   'buildTemplateVariables' | 'extractLastMessageText' | 'fetchLastAssistantMessageText'
   | 'resolveNotificationTemplate' | 'shouldApplyResolvedTemplateMessage'> {
@@ -134,6 +145,10 @@ export interface NotificationTriggerDependencies extends TurnPushDependencies, T
   isInAutoReview?: (sessionId: string, turnEndedAt: number) => boolean;
   deliverToExtensionChannels?: ((delivery: ExtensionNotificationDelivery) => PromiseLike<void> | void) | null;
   getIsWindowFocused?: WindowFocusResolver | null;
+  shouldSendFeishuCompletion?: FeishuNotifyResolver;
+  sendFeishuCompletion?: FeishuNotifySender;
+  shouldSendFeishuError?: FeishuNotifyResolver;
+  sendFeishuError?: FeishuNotifySender;
 }
 
 const jsonField = (value: JsonField | StoredSessionMetadata, key: string): JsonField => isJsonObject(value) ? value[key] : undefined;
@@ -187,6 +202,10 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
     getSpacesHost = () => null, gateTurnPush = null, subscribeRemoteTurnEnds = null,
     isInAutoReview = () => false,
     deliverToExtensionChannels = null,
+    shouldSendFeishuCompletion,
+    sendFeishuCompletion,
+    shouldSendFeishuError,
+    sendFeishuError,
   } = deps;
   const { hostSource, sourceFor } = createTriggerSource(deps);
   const hostActivityProbe = createSessionActivityProbe({ ...hostSource, timeoutMs: 2000 });
@@ -712,6 +731,17 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
           { requireNoSse: true, deadlineAt },
         ));
         if (!isPushOnly(payload)) sendToChannels({ kind: 'ready', title, body, tag: `ready-${sessionId}`, sessionId, directory: notificationDirectory, sessionName }, settings);
+
+        const feishuCompletion = (await shouldSendFeishuCompletion?.(sessionId, notificationDirectory)) === true;
+        if (feishuCompletion && sendFeishuCompletion) {
+          void Promise.resolve(sendFeishuCompletion({
+            title,
+            body,
+            sessionName,
+            sessionId,
+            modelName: formatModelId(info?.modelID),
+          })).catch((error) => console.warn('[Notification] Feishu completion delivery failed:', errorMessage(error) || error));
+        }
       }
 
       if (info?.role === 'assistant' && info?.finish === 'error' && sessionId) {
@@ -805,6 +835,16 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
           { requireNoSse: true, deadlineAt },
         ));
         if (!isPushOnly(payload)) sendToChannels({ kind: 'error', title, body, tag: `error-${sessionId}`, sessionId, directory: notificationDirectory, sessionName }, settings);
+
+        const feishuError = (await shouldSendFeishuError?.(sessionId, notificationDirectory)) === true;
+        if (feishuError && sendFeishuError) {
+          void Promise.resolve(sendFeishuError({
+            title,
+            body,
+            sessionName,
+            sessionId,
+          })).catch((error) => console.warn('[Notification] Feishu error delivery failed:', errorMessage(error) || error));
+        }
       }
 
       return;

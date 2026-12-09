@@ -70,6 +70,7 @@ interface ShutdownDependencies {
   getServerAccount: () => { dispose: Cleanup } | null;
   getRelayReconcileTimer: () => Timer | null;
   getSpacesHost?: () => Close | null;
+  getCommunityRuntime?: () => Stop | null;
   stopFolderWatches?: Cleanup;
   stopExecCommands?: Cleanup;
 }
@@ -131,6 +132,7 @@ export const createGracefulShutdownRuntime = (dependencies: ShutdownDependencies
     getServerAccount,
     getRelayReconcileTimer,
     getSpacesHost = () => null,
+    getCommunityRuntime = () => null,
     stopFolderWatches = () => {},
     stopExecCommands = stopActiveCommands,
   } = dependencies;
@@ -166,6 +168,7 @@ export const createGracefulShutdownRuntime = (dependencies: ShutdownDependencies
 
     const cleanupOperations = [
       stopExecCommands,
+      () => getCommunityRuntime()?.stop(),
       () => clearInterval(getRelayReconcileTimer() ?? undefined),
       () => getGuestSurfaceRuntime()?.stop(),
       () => getRealtimeProxyRuntime()?.stop(),

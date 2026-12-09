@@ -122,6 +122,8 @@ import { isAutoModel, JEV_BACKGROUND_TIMEOUT_MS } from './lib/routing/defaults.j
 import { createMessageSearchRuntime } from './lib/message-search/runtime.js';
 import { applyOwnedArchiveState } from './lib/opencode/proxy.js';
 import { getMaduoduoBuildProfile } from './lib/maduoduo/customer-provider-policy.js';
+import { createCommunityRuntime, parsePermissionEvent } from './lib/maduoduo/community-runtime.js';
+import type { CommunityRuntime } from './lib/maduoduo/community-runtime.js';
 import { createMaduoduoLicenseRuntime } from './lib/maduoduo/license/index.js';
 import { createScheduledTasksRuntime } from './lib/scheduled-tasks/runtime.js';
 import { createRunCheckCommand } from './lib/scheduled-tasks/run-check.js';
@@ -1034,6 +1036,8 @@ const extensionNotificationChannels = createExtensionNotificationChannels({
   isAnyUiVisible,
 });
 
+let communityRuntime: CommunityRuntime | null = null;
+
 const notificationTriggerRuntime = createNotificationTriggerRuntime({
   readSettingsFromDisk,
   prepareNotificationLastMessage,
@@ -1056,6 +1060,16 @@ const notificationTriggerRuntime = createNotificationTriggerRuntime({
   getSpacesHost: () => spacesHost, openRemoteFetch: openMachineFetch, gateTurnPush: gateMachinePush, subscribeRemoteTurnEnds: subscribeMachineTurnEnds,
   isInAutoReview: (sessionId, turnEndedAt) => autoReviewRuntime.speaksFor(sessionId, turnEndedAt),
   deliverToExtensionChannels: (delivery) => extensionNotificationChannels.deliver(delivery),
+  shouldSendFeishuCompletion: async (sessionId, directory) => Boolean(communityRuntime?.feishu.shouldSendCompletion())
+    && Boolean(await communityRuntime?.dd.shouldNotifyFeishuSession(sessionId, directory)),
+  sendFeishuCompletion: async (payload) => {
+    await communityRuntime?.feishu.sendCompletion(payload);
+  },
+  shouldSendFeishuError: async (sessionId, directory) => Boolean(communityRuntime?.feishu.shouldSendError())
+    && Boolean(await communityRuntime?.dd.shouldNotifyFeishuSession(sessionId, directory)),
+  sendFeishuError: async (payload) => {
+    await communityRuntime?.feishu.sendError(payload);
+  },
 });
 
 const maybeSendPushForTrigger: typeof notificationTriggerRuntime.maybeSendPushForTrigger = (...args) => notificationTriggerRuntime.maybeSendPushForTrigger(...args);
@@ -2308,6 +2322,7 @@ const gracefulShutdownRuntime = createGracefulShutdownRuntime({
   getRelayService: () => relayServiceInstance, getServerAccount: () => serverAccount,
   getRelayReconcileTimer: () => relayReconcileTimer,
   getSpacesHost: () => spacesHost,
+  getCommunityRuntime: () => communityRuntime,
   stopFolderWatches: async () => { await accountSync.stop(); stopEnterprisePolicyWatch(); featureRoutesRuntime.stopFolderWatches(); await managedConfigRuntime?.close(); },
 });
 
@@ -2697,6 +2712,30 @@ async function main(options: WebUiServerOptions = {}) {
   const { tunnelService, startTunnelWithNormalizedRequest } = tunnelRuntimeContext;
   tunnelRuntimeContextHolder = tunnelRuntimeContext;
 
+  communityRuntime = createCommunityRuntime({
+    dataDir: OPENCHAMBER_DATA_DIR,
+    buildOpenCodeUrl,
+    getOpenCodeAuthHeaders,
+    getDefaultModel: async () => {
+      try {
+        const settings = await readSettingsFromDisk();
+        return isString(settings?.defaultModel) ? settings.defaultModel.trim() : '';
+      } catch {
+        return '';
+      }
+    },
+    getPublicBaseUrl: () => process.env.OPENCHAMBER_PUBLIC_URL || tunnelRuntimeContextHolder?.tunnelService?.getPublicUrl?.() || '',
+    isSessionAutoAccepting: (sessionId, directory) => permissionAutoAcceptRuntime.isSessionAutoAccepting(sessionId, directory),
+  });
+  globalMessageStreamHub.subscribeEvent((event) => {
+    for (const translated of event.translated()) {
+      if (translated.type !== 'permission.asked') continue;
+      const request = parsePermissionEvent(translated.properties);
+      if (!request) continue;
+      void communityRuntime?.handlePermissionAsked(request, event.directory || undefined);
+    }
+  });
+
   const relayService = createRelayService({
     crypto,
     readSettingsFromDiskMigrated,
@@ -2882,6 +2921,10 @@ async function main(options: WebUiServerOptions = {}) {
     workflowRuntime,
   });
   void extensionServiceLifetime.reconcile();
+
+  app.use('/api/dd', express.json({ limit: '32kb' }));
+  app.use('/api/feishu', express.json({ limit: '64kb' }));
+  communityRuntime?.registerRoutes(app);
 
   guestSurfaceRuntime = createGuestSurfaceRuntime({
     server,
