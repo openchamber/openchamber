@@ -14,6 +14,10 @@ const repliesSchema = z.array(z.unknown())
 
 export const sanitizeSelectionQuickReplies = (candidate: SettingsDocument, result: SanitizedSettings) => {
   if (!Array.isArray(candidate.selectionQuickReplies)) return;
+  if (candidate.selectionQuickReplies.length === 0) {
+    result.selectionQuickReplies = [];
+    return;
+  }
   const replies = repliesSchema.safeParse(candidate.selectionQuickReplies);
-  if (replies.success) result.selectionQuickReplies = replies.data;
+  if (replies.success && replies.data.length > 0) result.selectionQuickReplies = replies.data;
 };
