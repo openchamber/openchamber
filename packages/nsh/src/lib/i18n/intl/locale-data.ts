@@ -1,0 +1,47 @@
+import { INTL_DATA } from "./data.generated";
+import type { LocaleTable, TagEntry } from "./data";
+
+export type ResolvedLocale = { tag: string; entry: TagEntry; table: LocaleTable; language: string };
+
+const resolved = new Map<string, ResolvedLocale>();
+
+let defaultTag: () => string = () => "en-US";
+
+export function setDefaultIntlTag(read: () => string): void {
+  defaultTag = read;
+}
+
+function lookup(tag: string): string | undefined {
+  if (tag in INTL_DATA.tags) return tag;
+  const lower = tag.toLowerCase();
+  const exact = Object.keys(INTL_DATA.tags).find((known) => known.toLowerCase() === lower);
+  if (exact) return exact;
+  const language = lower.split(/[-_]/)[0];
+  return Object.keys(INTL_DATA.tags).find((known) => known.toLowerCase() === language);
+}
+
+export function resolveLocale(locales: string | readonly string[] | undefined): ResolvedLocale {
+  const requested = locales === undefined ? [] : typeof locales === "string" ? [locales] : [...locales];
+  const tag = requested.map(lookup).find((known) => known !== undefined) ?? lookup(defaultTag()) ?? "en-US";
+  let entry = resolved.get(tag);
+  if (!entry) {
+    const tagEntry = INTL_DATA.tags[tag];
+    entry = { tag, entry: tagEntry, table: INTL_DATA.tables[tagEntry.table], language: tagEntry.plural.split("-")[0] };
+    resolved.set(tag, entry);
+  }
+  return entry;
+}
+
+export function namesAt(index: number): string[] {
+  return INTL_DATA.pool[index];
+}
+
+export function shapeIndex(key: string): number {
+  return INTL_DATA.shapes.indexOf(key);
+}
+
+export function localizeDigits(text: string, digits: string | null): string {
+  if (!digits) return text;
+  const map = Array.from(digits);
+  return text.replace(/[0-9]/g, (digit) => map[Number(digit)]);
+}
