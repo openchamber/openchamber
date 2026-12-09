@@ -243,11 +243,25 @@ jobs:
           exit 1
 
       - name: Post intake comment and labels
+        # The intake step can end without a comment (a refused tool, an empty
+        # completion, or the 25m timeout). Its failure already marks the run
+        # red; this step runs anyway so the reporter is not left with silence.
+        # A cancelled run stays quiet: a newer run for the issue replaces it.
+        if: ${{ !cancelled() && steps.app-token.outcome == 'success' }}
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}
         run: |
           message="$RUNNER_TEMP/intake-message.md"
+          if [ ! -s "$message" ]; then
+            # Best-effort: a failure to post must not hide the original error.
+            # Only people with write access can rerun intake (see the gate job),
+            # so the notice tells the reporter what happens next, not a command.
+            gh api "repos/${GITHUB_REPOSITORY}/issues/${ISSUE_NUMBER}/comments" \
+              -f body='The automatic intake ended without a result, so this issue was not triaged automatically. Nothing is needed from you: a maintainer will triage it or rerun intake with `@openchamber-bot triage`.' > /dev/null \
+              || echo "::warning::could not post the intake-failure notice"
+            exit 0
+          fi
           trailer_pattern='^[[:space:]]*<!-- intake (\{.*\}) -->[[:space:]]*$'
 
           trailer="$(grep -E "$trailer_pattern" "$message" | tail -n 1 | sed -E "s/${trailer_pattern}/\\1/")"
