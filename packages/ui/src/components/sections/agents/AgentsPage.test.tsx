@@ -278,3 +278,53 @@ test('a permission change saves while the agent config is still being read', asy
   await act(async () => { deny.click(); });
   expect(writes).toEqual([{ name: 'slow', keys: ['permissions'] }]);
 });
+
+test('temperature, Top P, and Steps save on change without waiting for blur', async () => {
+  const writes: Array<{ temperature?: number; top_p?: number; steps?: number | null }> = [];
+  const agent = { id: 'nums', name: 'nums', displayName: 'Nums', mode: 'subagent' as const,
+    request: { settings: {}, headers: {}, body: {} }, hidden: false, permissions: [] };
+  useAgentsStore.setState({
+    selectedAgentName: 'nums', agentDraft: null, agentsByDirectory: { __default__: [agent] },
+    getAgentByName: () => agent,
+    fetchAgentEntity: async () => ({ source: 'json', scope: 'user', path: '/nums.md', legacy: false,
+      config: { steps: 20, request: { settings: {}, headers: {}, body: { temperature: 0.5, top_p: 0.9 } } } }),
+    fetchAgentPermissions: async () => ({ global: [], agent: [], effective: [], source: 'json', path: '/nums.md' }),
+    updateAgent: async (_name, config) => {
+      writes.push({ temperature: config.request?.body?.temperature, top_p: config.request?.body?.top_p, steps: config.steps });
+      return { ok: true };
+    },
+  });
+  await act(async () => { root.render(<I18nProvider><AgentsPage /></I18nProvider>); });
+  const numberInput = (value: string) => [...container.querySelectorAll<HTMLInputElement>('input')]
+    .find((entry) => entry.value === value);
+  const temperatureInput = numberInput('0.5');
+  const topPInput = numberInput('0.9');
+  const stepsInput = numberInput('20');
+  if (!temperatureInput || !topPInput || !stepsInput) throw new Error('Missing numeric agent fields');
+  expect(temperatureInput.closest('fieldset')?.disabled).toBe(false);
+
+  // Stepper click (a button, never a text-input blur) must save the new temperature.
+  const increase = temperatureInput.parentElement?.querySelectorAll('button')[1];
+  if (!increase) throw new Error('Missing temperature increase button');
+  await act(async () => { increase.click(); });
+  expect(writes).toEqual([{ temperature: 0.6, top_p: 0.9, steps: 20 }]);
+
+  // Typing a new Top P must save without blurring the field.
+  const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+  if (!setValue) throw new Error('Missing input setter');
+  await act(async () => { setValue.call(topPInput, '0.3'); topPInput.dispatchEvent(new Event('input', { bubbles: true })); });
+  expect(writes).toEqual([
+    { temperature: 0.6, top_p: 0.9, steps: 20 },
+    { temperature: 0.6, top_p: 0.3, steps: 20 },
+  ]);
+
+  // Stepper click must save the new Steps value.
+  const decrease = stepsInput.parentElement?.querySelectorAll('button')[0];
+  if (!decrease) throw new Error('Missing steps decrease button');
+  await act(async () => { decrease.click(); });
+  expect(writes).toEqual([
+    { temperature: 0.6, top_p: 0.9, steps: 20 },
+    { temperature: 0.6, top_p: 0.3, steps: 20 },
+    { temperature: 0.6, top_p: 0.3, steps: 19 },
+  ]);
+});
