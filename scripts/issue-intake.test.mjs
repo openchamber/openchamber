@@ -168,3 +168,36 @@ test('two attempts without any comment fail the step', { skip: !workflowToolsAva
   assert.equal(result.comment, null);
   assert.match(result.stdout, /::error::issue-intake finished without a comment for #42/);
 });
+
+// The "Post intake comment and labels" step when intake left no comment, with
+// a stand-in for gh that records every call and fails when POST_FAILS is set.
+function postStepWithoutComment({ postFails = false } = {}) {
+  const temp = mkdtempSync(join(tmpdir(), 'issue-intake-test-'));
+  try {
+    const result = runBash(`
+      gh() {
+        echo "gh $1 $2" >&2
+        [ "$POST_FAILS" = 1 ] && return 1
+        return 0
+      }
+      ${step('Post intake comment and labels')}
+    `, { RUNNER_TEMP: temp, POST_FAILS: postFails ? '1' : '0' });
+    const calls = result.stderr.split('\n').filter((line) => line.startsWith('gh '));
+    return { ...result, calls };
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+}
+
+test('a run without a comment posts one notice and changes no labels', { skip: !workflowToolsAvailable }, () => {
+  const result = postStepWithoutComment();
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(result.calls, ['gh api repos/example/repo/issues/42/comments']);
+});
+
+test('a failed notice post only warns', { skip: !workflowToolsAvailable }, () => {
+  const result = postStepWithoutComment({ postFails: true });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /::warning::could not post the intake-failure notice/);
+});
+
